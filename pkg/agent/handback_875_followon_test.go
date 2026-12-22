@@ -68,9 +68,12 @@ import (
 // hand-back, is refused immediately, with the unattended reason in the
 // audit. Expected GREEN on release.
 func TestHandBackAuditReasonTaskRun_875(t *testing.T) {
-	f, _, _ := newAtt2181HandBackTree(t, "handback-875-audit")
 	auditDir := t.TempDir()
-	f.al.auditLogger = newAuditLoggerForCancelTest(t, auditDir)
+	// The audited fixture installs the audit logger before the task
+	// goroutines start — a post-start assignment races with turn goroutines
+	// reading al.auditLogger — and the oracle below reads the chain's audit
+	// trail from auditDir.
+	f, _, _ := newAtt2181HandBackTreeAudited(t, "handback-875-audit", auditDir)
 
 	// The hand-back: the parent's continuation turn runs from it and calls
 	// the ask-policy tool — the same drive the #875 rider row uses.

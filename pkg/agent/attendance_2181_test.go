@@ -703,6 +703,44 @@ func newAtt2181HandBackTree(t *testing.T, title string) (*att2181Fixture, *task.
 	return f, tk, f.att2181RunSession(t, tk.ID)
 }
 
+// newAtt2181HandBackTreeAudited is newAtt2181HandBackTree for the #875 audit
+// oracle: it installs the loop's audit logger BEFORE ExecuteTask starts the
+// task goroutines, so the whole chain's audit trail — including the
+// post-hand-back refusal — is captured. Assigning after the fixture returns
+// races with task goroutines reading al.auditLogger in assembleInitialContext
+// (RecoverOrphanedToolCalls); the go statement that starts ExecuteTask orders
+// this pre-start write before every reader.
+func newAtt2181HandBackTreeAudited(t *testing.T, title, auditDir string) (*att2181Fixture, *task.Task, string) {
+	t.Helper()
+	scenario := testutil.NewScenario().
+		// Parent turn 1: delegate the helper, then wait for it.
+		WithToolCall("delegate", `{"agent_id":"`+att2181HelperAgent+`","task":"do the helper part"}`).
+		WithText("waiting for my helper").
+		// Parent turn 2 (from the hand-back): the ask-policy call, then finish.
+		WithToolCall(att2181AskTool, `{"command":"`+att2181AskCommand+`"}`).
+		WithText("finished after the hand-back")
+	f := newAtt2181Fixture(t, scenario)
+
+	// The helper parks: its turn stays running until the test releases it.
+	helperInst, ok := f.al.GetRegistry().GetAgent(att2181HelperAgent)
+	require.True(t, ok)
+	park := &att2181ParkedHelper{release: make(chan struct{})}
+	helperInst.Provider = park
+	t.Cleanup(func() { park.release2181() })
+
+	// Audit logger BEFORE ExecuteTask: no task goroutine exists yet, so the
+	// write is ordered before every read.
+	f.al.auditLogger = newAuditLoggerForCancelTest(t, auditDir)
+
+	tk := f.newAtt2181Task(t, title, "")
+	require.NoError(t, f.te.ExecuteTask(context.Background(), tk.ID, nil))
+
+	// Parent turn 1: the delegate launch lands; the helper parks.
+	require.Eventually(t, func() bool { return park.enteredCount() >= 1 },
+		15*time.Second, 20*time.Millisecond, "the delegated helper never reached its provider")
+	return f, tk, f.att2181RunSession(t, tk.ID)
+}
+
 // att2181ParkedHelper parks the helper's turn at the process edge (model
 // provider) until released.
 type att2181ParkedHelper struct {
