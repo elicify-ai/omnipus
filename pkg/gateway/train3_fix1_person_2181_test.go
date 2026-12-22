@@ -32,9 +32,35 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/shellrule"
 	"github.com/stretchr/testify/require"
 )
+
+// pinNoKernelSandboxFor2181 pins "no enforcing kernel sandbox" for the
+// person-started shell-ask rows. Their asks must be decided by the row's own
+// escalation class (the no-sandbox gate, D8's network pre-flight, the D3
+// operator rule) — never by which host the binary runs on. Without the pin,
+// an enforcing boot anywhere earlier in this test binary registers the boot
+// turn-policy base (pkg/gateway/sandbox_apply.go::publishTurnPolicyBase calls
+// sandbox.RegisterTurnPolicyBase after a successful enforcing Apply), the
+// no-sandbox gate goes quiet (it is gated on !sandbox.TurnPolicyBaseInstalled(),
+// pkg/tools/shell_no_sandbox_gate.go), and the gate-sourced row silently ran
+// its bash with no ask on the GitHub runner — CI run 50953559775 job
+// 157300217351, "Condition never satisfied" at :109, green 3/3 on runner-d.
+// The pin uses the product's own existing seam (sandbox.RegisterTurnPolicyBase /
+// sandbox.RegisteredTurnPolicyBase, pkg/sandbox/turn_policy.go) — the same
+// hook pkg/agent/tool_search_levels_without_sandbox_test.go already uses —
+// and restores whatever was registered when the row ends. Test code only.
+func pinNoKernelSandboxFor2181(t *testing.T) {
+	t.Helper()
+	if prev, ok := sandbox.RegisteredTurnPolicyBase(); ok {
+		t.Cleanup(func() { sandbox.RegisterTurnPolicyBase(&prev) })
+	} else {
+		t.Cleanup(func() { sandbox.RegisterTurnPolicyBase(nil) })
+	}
+	sandbox.RegisterTurnPolicyBase(nil) // no enforcing kernel sandbox
+}
 
 // awaitPersonApprovalFor2181 is the test branch's awaitPersonApprovalFor
 // (bebead94e5, harness +12) under a name that cannot clash with the
@@ -62,6 +88,7 @@ func (h *l11263Harness) awaitPersonApprovalFor2181(t *testing.T, runSession, too
 // class (a curl command) is unchanged from the refusal-era twin, which the
 // landing head keeps byte-for-byte for scheduled roots.
 func TestTrain3Fix1Person_AutoShellEscalationInATaskAsksInRunChat(t *testing.T) {
+	pinNoKernelSandboxFor2181(t)
 	call := l11263Call("approval-shell", "bash", map[string]any{"command": "curl -s --max-time 3 http://127.0.0.1:9/train3-fix1"})
 	worker := l11263Script(call, l11263Claim())
 	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
@@ -96,6 +123,10 @@ func TestTrain3Fix1Person_AutoShellEscalationInATaskAsksInRunChat(t *testing.T) 
 // TestTrain3Fix1_AutoShellNoSandboxEscalationInATaskIsTheTaskPlanRefusal,
 // kept byte-for-byte for scheduled roots.
 func TestTrain3Fix1Person_AutoShellNoSandboxEscalationInATaskAsksInRunChat(t *testing.T) {
+	// This row's ask comes from the no-kernel-sandbox gate alone (a
+	// relative-path write: no absolute path for D7, no network need for D8),
+	// so the pin is decisive here — the gate must actually be active.
+	pinNoKernelSandboxFor2181(t)
 	call := l11263Call("nosandbox-shell", "bash", map[string]any{"command": "touch notes/x"})
 	worker := l11263Script(call, l11263Claim())
 	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
@@ -131,6 +162,7 @@ func TestTrain3Fix1Person_AutoShellNoSandboxEscalationInATaskAsksInRunChat(t *te
 // TestTrain3Fix1_AutoShellRuleAskEscalationInATaskIsTheTaskPlanRefusal,
 // kept byte-for-byte for scheduled roots.
 func TestTrain3Fix1Person_AutoShellRuleAskEscalationInATaskAsksInRunChat(t *testing.T) {
+	pinNoKernelSandboxFor2181(t)
 	call := l11263Call("ruleask-shell", "bash", map[string]any{"command": "echo rule-ask-control"})
 	worker := l11263Script(call, l11263Claim())
 	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker},
