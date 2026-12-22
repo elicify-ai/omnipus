@@ -980,7 +980,26 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 			"R-09/R-10 controls: the exact binding object (server id and tool names), the env and header plants absent (scan above)")
 		assert.Equal(t, "r46 worker soul", created["soul"],
 			"R-15 control on a NATIVE target: the free-text class is returned as stored (the 3p carrier above pins the same keys absent)")
-		assert.Equal(t, map[string]any{}, created["stored_overrides"], "created read: no policies were set, the empty map")
+		// Round 7 (checker r6, wrong raw-policy oracle): a legitimately created
+		// worker is seeded with the catalog's built-in policies before persist
+		// (agent.go prepareConfig seeds and, for the Worker tier, tightens
+		// them), and table 2.3a requires the full read to return that RAW
+		// stored map (S-17, stale keys included) — so the old empty-map
+		// expectation was a false oracle, not a missing-feature RED. The
+		// expected value is the independent PRE-READ of what this test stored:
+		// the persisted policy map read back from the store above (cstH2,
+		// before the read under judgment) — never the production mapper or
+		// reader called to build it, and never a copy of this read's output.
+		require.NotNil(t, cstH2.Agent.Tools,
+			"pre-read fixture: the created worker stores its tools config (2.3a)")
+		wantOverrides := map[string]any{}
+		for toolName, pol := range cstH2.Agent.Tools.Builtin.Policies {
+			wantOverrides[toolName] = string(pol)
+		}
+		require.NotEmpty(t, wantOverrides,
+			"pre-read fixture: the created worker stores the seeded built-in policy map (2.3a/S-17); an empty stored map would recreate the false empty-map oracle")
+		assert.Equal(t, wantOverrides, created["stored_overrides"],
+			"2.3a/S-17: the created record's full read returns the raw stored policy map, exactly as persisted (the pre-read fixture map above)")
 		crSub, isMap := created["subagents"].(map[string]any)
 		require.True(t, isMap, "created read: subagents present (CA pin: always present)")
 		assert.Equal(t, []any{}, crSub["allow_agents"], "created read: allow_agents [] when none (CA pin)")
@@ -1375,7 +1394,23 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 			"R-09/R-10 controls (registered): the exact binding object (server id and tool names), the env and header plants absent (scan above)")
 		assert.Equal(t, "r47 worker soul", created47["soul"],
 			"R-15 control on a NATIVE target: the free-text class is returned as stored")
-		assert.Equal(t, map[string]any{}, created47["stored_overrides"], "created read: no policies were set, the empty map")
+		// Round 7 (checker r6, wrong raw-policy oracle — the same correction as
+		// the never-registered cell above): the created record stores the
+		// seeded built-in policy map and table 2.3a returns it raw (S-17), so
+		// the old empty-map expectation was false. Expected value = the
+		// independent PRE-READ stored map (cstH47p above, before the read under
+		// judgment), not the production mapper or reader and not a copy of this
+		// read's output.
+		require.NotNil(t, cstH47p.Agent.Tools,
+			"pre-read fixture: the created worker stores its tools config (2.3a)")
+		wantOverrides47 := map[string]any{}
+		for toolName, pol := range cstH47p.Agent.Tools.Builtin.Policies {
+			wantOverrides47[toolName] = string(pol)
+		}
+		require.NotEmpty(t, wantOverrides47,
+			"pre-read fixture: the created worker stores the seeded built-in policy map (2.3a/S-17); an empty stored map would recreate the false empty-map oracle")
+		assert.Equal(t, wantOverrides47, created47["stored_overrides"],
+			"2.3a/S-17: the created record's full read returns the raw stored policy map, exactly as persisted (the pre-read fixture map above)")
 		crSub47, isMap47 := created47["subagents"].(map[string]any)
 		require.True(t, isMap47, "created read: subagents present (CA pin: always present)")
 		assert.Equal(t, []any{}, crSub47["allow_agents"], "created read: allow_agents [] when none (CA pin)")
