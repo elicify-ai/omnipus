@@ -127,7 +127,9 @@ export const FIRST_SEND_DELIVERY_DEADLINE_MS = 30_000
 /**
  * Call only after the send returned true. Takes the attempt's identity, never the
  * pending record: writing an old copy back would undo a model picked meanwhile.
- * The timer is never cleared; an attempt that has ended no longer matches.
+ * The timer is never cleared. An attempt that was confirmed, abandoned or replaced no longer
+ * matches. Signing out, closing the view or switching to another chat does not end an
+ * attempt: the timer still marks it "not confirmed", and the unsent notice shows that.
  */
 function armFirstSendDeadline(context: FirstSendContext, clientMessageId: string, attemptGeneration: number): void {
   setTimeout(() => {
