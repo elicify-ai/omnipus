@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -702,6 +703,20 @@ func criterionJudgmentParam() map[string]any {
 	}
 }
 
+// dodProvenanceParam is the `provenance` property of a dod item, shared by
+// set_goal, create_task and update_task (#2084 F1). Whether it is mandatory is
+// each schema's own `required` list: set_goal's has it, the task tools' do not.
+func dodProvenanceParam() map[string]any {
+	return map[string]any{
+		"type": "string",
+		"enum": task.CriterionProvenanceValues(),
+		"description": "stated: you are naming this quality gate explicitly. workspace: derived " +
+			"from workspace/project instructions. floor: a built-in universal gate — do not use " +
+			"this value yourself, the tool applies floor items automatically when dod is empty. " +
+			"inferred: bounded inference you are proposing, shown for approval.",
+	}
+}
+
 // parseCriteriaArgs converts the create_task tool's raw "criteria" argument
 // (a []any of map[string]any — the shape LLM tool-call arguments always
 // decode into) into []task.AcceptanceCriterion. Every criterion is
@@ -766,6 +781,29 @@ func parseCriteriaArgs(raw []any, authorAgentID string) ([]task.AcceptanceCriter
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// setDoDProvenance copies the optional provenance of each raw dod item onto
+// its parsed entry; dod is parseCriteriaArgs' result for the same raw list.
+// Only create_task and update_task call it, for dod only: criteria and the plan
+// tools take no provenance (#2084 F1). Absent (or null) stays empty; anything
+// else must be one of the known layers.
+func setDoDProvenance(dod []task.AcceptanceCriterion, raw []any) error {
+	allowed := task.CriterionProvenanceValues()
+	for i, item := range raw {
+		m, _ := item.(map[string]any) // parseCriteriaArgs refused every non-object
+		value, present := m["provenance"]
+		if !present || value == nil {
+			continue
+		}
+		provenance, isString := value.(string)
+		if !isString || !slices.Contains(allowed, provenance) {
+			return fmt.Errorf("dod[%d]: invalid provenance %q (must be one of: %s)",
+				i, fmt.Sprint(value), strings.Join(allowed, ", "))
+		}
+		dod[i].Provenance = task.CriterionProvenance(provenance)
+	}
+	return nil
 }
 
 // allCheckCriteria reports whether criteria is non-empty and EVERY entry is
@@ -959,8 +997,9 @@ func (t *TaskCreateTool) Parameters() map[string]any {
 							},
 							"description": "Required when kind is \"check\"; must be omitted for other kinds",
 						},
-						"behavior": task.BehaviorCriterionParamSchema(),
-						"judgment": criterionJudgmentParam(),
+						"behavior":   task.BehaviorCriterionParamSchema(),
+						"judgment":   criterionJudgmentParam(),
+						"provenance": dodProvenanceParam(),
 					},
 					"required": []string{"text"},
 				},
@@ -1398,6 +1437,9 @@ func (tc *taskCreateToolExecute) prepareContract() (*ToolResult, bool) {
 	}
 	var dErr error
 	tc.dod, dErr = parseCriteriaArgs(rawDoD, tc.callerID)
+	if dErr == nil {
+		dErr = setDoDProvenance(tc.dod, rawDoD)
+	}
 	if dErr != nil {
 		return ErrorResult(fmt.Sprintf("task_create failed: dod: %v", dErr)), true
 	}
@@ -1963,8 +2005,9 @@ func (t *TaskUpdateTool) Parameters() map[string]any {
 							},
 							"description": "Required when kind is \"check\"; must be omitted for other kinds",
 						},
-						"behavior": task.BehaviorCriterionParamSchema(),
-						"judgment": criterionJudgmentParam(),
+						"behavior":   task.BehaviorCriterionParamSchema(),
+						"judgment":   criterionJudgmentParam(),
+						"provenance": dodProvenanceParam(),
 					},
 					"required": []string{"text"},
 				},
@@ -2325,6 +2368,9 @@ func (tu *taskUpdateToolExecute) buildJudgedContract() (*ToolResult, bool) {
 			return ErrorResult("An update that changes the Definition of Done must leave at least one item."), true
 		}
 		parsed, dErr := parseCriteriaArgs(rawDoD, tu.callerID)
+		if dErr == nil {
+			dErr = setDoDProvenance(parsed, rawDoD)
+		}
 		if dErr != nil {
 			return ErrorResult(fmt.Sprintf("task_update failed: dod: %v", dErr)), true
 		}
