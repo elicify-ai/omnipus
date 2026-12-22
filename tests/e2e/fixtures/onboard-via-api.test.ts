@@ -29,6 +29,13 @@ type FakeOptions = {
   complete: boolean
   /** Status the fake answers for POST /api/v1/onboarding/complete. */
   completeStatus?: number
+  /**
+   * set-cookie list the fresh complete answer issues instead of the default
+   * both-cookie pair. Lets a test plant exactly the broken cookie set its
+   * name describes (issue #2229: the session cookie is the only credential
+   * the seeding calls get).
+   */
+  completeCookies?: string[]
   /** Make the provider PUT answer 403 even with a matching CSRF pair. */
   refuseProviderPUT?: boolean
 }
@@ -108,10 +115,13 @@ function startGateway(opts: FakeOptions): Promise<{ url: string; hits: Hit[]; cl
         }
         // Fresh complete: the answer sets BOTH cookies (sessionHeadersFrom
         // refuses one cookie without the other, mirroring the real gateway).
-        res.setHeader('set-cookie', [
-          'omnipus-session=complete-session; Path=/; HttpOnly',
-          'csrf=complete-csrf; Path=/; HttpOnly',
-        ])
+        res.setHeader(
+          'set-cookie',
+          opts.completeCookies ?? [
+            'omnipus-session=complete-session; Path=/; HttpOnly',
+            'csrf=complete-csrf; Path=/; HttpOnly',
+          ],
+        )
         res.end(JSON.stringify({ username: 'admin' }))
         return
       }
@@ -217,6 +227,59 @@ describe('onboardViaAPI seeds the fallback (design.md §7 R9)', () => {
     const gw = await startGateway({ complete: true, completeStatus: 200 })
     try {
       await expect(onboardViaAPI({ baseURL: gw.url })).rejects.toThrow(/state|complete/i)
+    } finally {
+      await gw.close()
+    }
+  })
+
+  // Issue #2229: the onboarding answer is the only credential the seeding
+  // calls get (the answer carries no bearer token). An answer that does not
+  // carry both cookies is broken and must be refused loudly — with neither
+  // cookie, or with only one of them — instead of seeding the agents with
+  // no credential or a half credential.
+  it('fails when the complete answer carries neither cookie', async () => {
+    scrubKeys()
+    process.env.MINIMAX_API_KEY_CI = 'test-key-aaaa'
+    process.env.OPENROUTER_API_KEY_CI = 'test-key-bbbb'
+    const gw = await startGateway({ complete: false, completeCookies: [] })
+    try {
+      await expect(onboardViaAPI({ baseURL: gw.url })).rejects.toThrow(
+        /neither the omnipus-session nor the CSRF cookie/,
+      )
+    } finally {
+      await gw.close()
+    }
+  })
+
+  it('fails when the complete answer carries only the session cookie', async () => {
+    scrubKeys()
+    process.env.MINIMAX_API_KEY_CI = 'test-key-aaaa'
+    process.env.OPENROUTER_API_KEY_CI = 'test-key-bbbb'
+    const gw = await startGateway({
+      complete: false,
+      completeCookies: ['omnipus-session=only-session; Path=/; HttpOnly'],
+    })
+    try {
+      await expect(onboardViaAPI({ baseURL: gw.url })).rejects.toThrow(
+        /only one of the omnipus-session and CSRF cookies \(got: omnipus-session\)/,
+      )
+    } finally {
+      await gw.close()
+    }
+  })
+
+  it('fails when the complete answer carries only the CSRF cookie', async () => {
+    scrubKeys()
+    process.env.MINIMAX_API_KEY_CI = 'test-key-aaaa'
+    process.env.OPENROUTER_API_KEY_CI = 'test-key-bbbb'
+    const gw = await startGateway({
+      complete: false,
+      completeCookies: ['csrf=only-csrf; Path=/; HttpOnly'],
+    })
+    try {
+      await expect(onboardViaAPI({ baseURL: gw.url })).rejects.toThrow(
+        /only one of the omnipus-session and CSRF cookies \(got: csrf\)/,
+      )
     } finally {
       await gw.close()
     }
