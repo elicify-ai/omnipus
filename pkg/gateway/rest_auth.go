@@ -6,9 +6,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -809,15 +807,9 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Generate bearer token and session token before the atomic update so we
-	// can return the bearer token in the response and issue the session cookie
-	// after the disk write succeeds.
-	token, err := generateUserToken(body.Username)
-	if err != nil {
-		slog.Error("auth: generate token failed", "error", err)
-		jsonErr(w, http.StatusInternalServerError, "login failed")
-		return
-	}
+	// Issue #2229: login mints, stores and returns no bearer token. The
+	// session cookie is the browser's sign-in; tools read the gateway's
+	// <OMNIPUS_HOME>/cli.token file instead.
 	// Mint session token + bcrypt hash outside the config lock — bcrypt is
 	// intentionally slow and must not hold configMu for its duration.
 	sessionToken, sessionHash, err := middleware.MintSessionToken()
@@ -827,21 +819,8 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Pre-compute the bearer-token bcrypt hash and its embedded ID outside the
-	// config lock (bcrypt is intentionally slow; must not hold configMu).
-	// SEC-1: bcrypt only the secret body (config.TokenSecret) so the input stays
-	// under bcrypt's 72-byte ceiling — the ID prefix is non-secret routing data.
-	tokenHash, err := bcrypt.GenerateFromPassword([]byte(config.TokenSecret(token)), bcrypt.DefaultCost)
-	if err != nil {
-		slog.Error("auth: hash token failed", "error", err)
-		jsonErr(w, http.StatusInternalServerError, "login failed")
-		return
-	}
-	tokenID := config.TokenIDFromRaw(token)
-	createdAt := time.Now().UTC().Format(time.RFC3339)
 	sessionIssuedAt := middleware.FormatSessionIssuedAt(time.Now())
 
-	var evictedTokens int
 	if err := a.safeUpdateConfigJSON(func(m map[string]any) error {
 		gw, ok := m["gateway"].(map[string]any)
 		if !ok {
@@ -870,12 +849,11 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(body.Password)) != nil {
 				return ErrInvalidCredentials
 			}
-			// SEC-1 / UAT #399: APPEND to the bearer-token set — never overwrite.
-			// Existing tokens for other tabs/devices/clients stay valid; the cap
-			// evicts only the oldest entries beyond config.MaxUserTokens.
-			evictedTokens = appendUserToken(userMap, tokenID, string(tokenHash), createdAt)
-			// Session-cookie token remains single-slot (one browser session
-			// cookie per login is the existing contract); overwrite as before.
+			// Issue #2229: the bearer-token set ("tokens") is left as it is —
+			// login adds no row and removes none, so rows stored before this
+			// change keep working. The session-cookie token is single-slot
+			// (one browser session cookie per login is the existing
+			// contract); overwrite as before.
 			userMap["session_token_hash"] = string(sessionHash)
 			// ADR-094 FR-015: the issue time next to the hash, so the
 			// planted-cookie guard can re-send this cookie with its
@@ -897,15 +875,10 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if evictedTokens > 0 {
-		slog.Info("auth: evicted oldest bearer tokens over cap",
-			"username", body.Username, "evicted", evictedTokens, "cap", config.MaxUserTokens)
-	}
-
-	// The new token is already live in memory: safeUpdateConfigJSON above ran
+	// The new session hash is already live in memory: safeUpdateConfigJSON above ran
 	// refreshConfigAndRewireServices → SwapConfig, so withAuth reads the updated
 	// Gateway.Users immediately. We deliberately do NOT call triggerReloadAndWait here: a
-	// full service reload for a token append needlessly restarts channels/cron
+	// full service reload for a session write needlessly restarts channels/cron
 	// and can cancel an in-flight scheduled run (#412 — every login churned a
 	// reload that canceled Run-now turns).
 
@@ -917,9 +890,9 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 
 	// Issue a fresh __Host-csrf cookie so the SPA can echo it on subsequent
 	// state-changing requests (issue #97). Login is the canonical moment to
-	// rotate CSRF tokens — it coincides with a new bearer token.
-	// Cookie mint failure means the OS RNG is broken — refuse to return the
-	// bearer token to avoid issuing a session that cannot make CSRF-protected
+	// rotate CSRF tokens — it coincides with a new session.
+	// Cookie mint failure means the OS RNG is broken — refuse to report a
+	// successful sign-in for a session that cannot make CSRF-protected
 	// requests.
 	if err := middleware.IssueCSRFCookie(w, r); err != nil {
 		slog.Error("auth: issue CSRF cookie failed", "error", err)
@@ -928,7 +901,6 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	jsonOK(w, gen.LoginResponse{
-		Token:    token,
 		Username: body.Username,
 	})
 }
@@ -1194,57 +1166,6 @@ func (a *restAPI) HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 	middleware.ClearSessionCookie(w, r)
 	middleware.ClearCSRFCookie(w, r)
 	jsonOK(w, gen.OperationResult{Success: true})
-}
-
-// generateUserToken creates a random bearer token for authentication.
-//
-// SEC-1 / UAT #399: the token embeds a short non-secret ID prefix
-// ("omnipus_<id>_<body>") so verification can index directly to the matching
-// hash in the user's token SET instead of bcrypt-looping every entry. Use
-// config.TokenIDFromRaw to recover the embedded ID and config.TokenSecret to
-// recover the bcrypt-hashed body when storing the token's hash in a token-set
-// entry. Token entropy is 256-bit (32 bytes) in the secret body, as before —
-// the 8-hex-char (32-bit) ID is non-secret routing metadata, not part of the
-// authentication secret.
-//
-// The signature accepts a (currently unused) username parameter so existing call
-// sites compile unchanged; the token is user-agnostic — the caller stamps the ID
-// after the fact via config.TokenIDFromRaw.
-func generateUserToken(_ string) (string, error) {
-	idBytes := make([]byte, 4) // 32-bit non-secret routing prefix
-	if _, err := rand.Read(idBytes); err != nil {
-		return "", fmt.Errorf("rand read failed: %w", err)
-	}
-	body := make([]byte, 32) // 256-bit secret body
-	if _, err := rand.Read(body); err != nil {
-		return "", fmt.Errorf("rand read failed: %w", err)
-	}
-	return "omnipus_" + hex.EncodeToString(idBytes) + "_" + hex.EncodeToString(body), nil
-}
-
-// appendUserToken adds a new token entry to a user's JSON token set (the
-// "tokens" array on the userMap), evicting the oldest entries beyond
-// config.MaxUserTokens. It returns the number of evicted entries so the caller
-// can log the eviction. Login appends, never evicts the caller's own token
-// unless the cap forces it.
-func appendUserToken(userMap map[string]any, id, hash, createdAt string) (evicted int) {
-	var tokens []any
-	if raw, ok := userMap["tokens"].([]any); ok {
-		tokens = raw
-	}
-	tokens = append(tokens, map[string]any{
-		"id":         id,
-		"hash":       hash,
-		"created_at": createdAt,
-	})
-	// Cap: keep the newest config.MaxUserTokens entries (slice is append-order,
-	// so the oldest are at the front).
-	if len(tokens) > config.MaxUserTokens {
-		evicted = len(tokens) - config.MaxUserTokens
-		tokens = tokens[evicted:]
-	}
-	userMap["tokens"] = tokens
-	return evicted
 }
 
 // revokeUserToken removes exactly ONE token entry — the one matching the

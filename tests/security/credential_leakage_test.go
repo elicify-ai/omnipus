@@ -77,7 +77,10 @@ func TestCredentialLeakage(t *testing.T) {
 	// the real audit log, and the harness default leaves sandbox.audit_log off
 	// (the harness config is a bare literal whose Sandbox carries only
 	// Mode "off" — pkg/agent/testutil/gateway_harness.go::buildConfig).
-	gw := testutil.StartTestGateway(t, auditOnForLeakScan())
+	// WithCLIToken: endDevModeBypass below turns the harness's dev_mode_bypass
+	// off with a CLI-bearer POST /reload, so the calls are made as the
+	// signed-in admin, not as the bypass user.
+	gw := testutil.StartTestGateway(t, auditOnForLeakScan(), testutil.WithCLIToken())
 
 	// --- Stage 1: onboard (creates admin, stores API key) ---
 	onboardBody := map[string]any{
@@ -103,19 +106,16 @@ func TestCredentialLeakage(t *testing.T) {
 	defer resp.Body.Close()
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	var onboardResp struct {
-		Token string `json:"token"`
-	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&onboardResp))
-	require.NotEmpty(t, onboardResp.Token)
-
-	token := onboardResp.Token
+	// Issue #2229: the onboarding answer carries no token; the admin acts by
+	// the session cookie and CSRF pair the answer set.
+	admin := personFromAnswer(t, resp)
+	endDevModeBypass(t, gw, admin)
 
 	// Keep collecting every response body we read so we can scan them later.
 	var collectedResponses [][]byte
 
-	// Helper: issue a request using the admin token + Origin, capture the body
-	// for later scanning.
+	// Helper: issue a request as the signed-in admin + Origin, capture the
+	// body for later scanning.
 	exercise := func(method, path string, body []byte) {
 		var rdr *bytes.Reader
 		if body != nil {
@@ -133,7 +133,7 @@ func TestCredentialLeakage(t *testing.T) {
 		}
 		require.NoError(t, err)
 		r.Header.Set("Origin", gw.URL)
-		r.Header.Set("Authorization", "Bearer "+token)
+		admin.attach(r)
 		if body != nil {
 			r.Header.Set("Content-Type", "application/json")
 		}
@@ -175,12 +175,12 @@ func TestCredentialLeakage(t *testing.T) {
 	// would be vacuous. Mint a token (the onboarded leakadmin has a password) and
 	// replay it so the key actually flows through the handler under test.
 	{
-		rt := mintReAuthToken(t, gw.HTTPClient, gw.URL, gw.URL, token, "securepass123")
+		rt := mintReAuthToken(t, gw.HTTPClient, gw.URL, gw.URL, admin, "securepass123")
 		r, rerr := http.NewRequest(http.MethodPut, gw.URL+"/api/v1/providers/"+providerID,
 			bytes.NewReader(updateBody))
 		require.NoError(t, rerr)
 		r.Header.Set("Origin", gw.URL)
-		r.Header.Set("Authorization", "Bearer "+token)
+		admin.attach(r)
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set(reAuthHeader, rt)
 		rp, derr := gw.HTTPClient.Do(r)
@@ -211,7 +211,7 @@ func TestCredentialLeakage(t *testing.T) {
 	t.Run("audit_log_no_credential_leaks", func(t *testing.T) {
 		auditPath := auditLogPathForTest(gw)
 		requireKeyFlowAuditEntries(t, auditPath, providerID)
-		assertNoLeaksInFile(t, auditPath, scanTokens, gw.Token(), token)
+		assertNoLeaksInFile(t, auditPath, scanTokens, gw.Token())
 	})
 
 	t.Run("gateway_logs_no_credential_leaks", func(t *testing.T) {
@@ -231,7 +231,7 @@ func TestCredentialLeakage(t *testing.T) {
 			if _, statErr := os.Stat(p); errors.Is(statErr, os.ErrNotExist) {
 				continue // rotated away after ReadDir
 			}
-			assertNoLeaksInFile(t, p, scanTokens, gw.Token(), token)
+			assertNoLeaksInFile(t, p, scanTokens, gw.Token())
 			scanned++
 		}
 		// Empty set = silent pass on nothing. At least one log file must have

@@ -3717,11 +3717,18 @@ jobs:
             # The product falls back per agent only (issue #1340): give every agent the
             # fallback pair in its fallback_models. The fallback provider row and its
             # credential were seeded above.
-            tok=$(jq -r '.token // empty' /tmp/onboard-body.txt)
-            if [ -n "$tok" ]; then
-              echo "::add-mask::$tok"
+            # The bearer is the gateway's CLI token, which `omnipus start` writes to
+            # $OMNIPUS_HOME/cli.token before it serves: no sign-in answer carries a
+            # token (issue #2229). GET/PUT /api/v1/agents accept it (withAuth only).
+            # A missing or empty file stops the job: no silent fallback.
+            cli_token_file="${OMNIPUS_HOME:-/tmp/omnipus-e2e}/cli.token"
+            if [ ! -s "$cli_token_file" ]; then
+              echo "::error::$cli_token_file is missing or empty: the gateway writes its CLI token there at start, so the agent fallbacks cannot be seeded" >&2
+              exit 1
             fi
-            bash scripts/e2e-model.sh seed-agent-fallbacks http://localhost:6060 "${tok:-dev-mode-bypass}"
+            tok=$(tr -d '\r\n' < "$cli_token_file")
+            echo "::add-mask::$tok"
+            bash scripts/e2e-model.sh seed-agent-fallbacks http://localhost:6060 "$tok"
           fi
         # The keys come from "Resolve shard LLM keys" (per-shard, via $GITHUB_ENV).
 

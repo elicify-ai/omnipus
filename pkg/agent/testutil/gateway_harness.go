@@ -34,6 +34,11 @@ const testMasterKey = "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1
 // testBearerToken is the bearer token injected when WithBearerAuth() is used.
 const testBearerToken = "test-bearer-token-for-harness"
 
+// testCLIToken is the plaintext of the CLI bearer WithCLIToken seeds. Legacy
+// shape ("omnipus_" + 64 hex, no embedded id), like every CLI token
+// clitoken.EnsureCLIToken mints.
+const testCLIToken = "omnipus_c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
+
 // runContextFunc is set by RegisterGatewayRunner. It matches the signature of
 // gateway.RunContext so the harness can call the real gateway without importing
 // the gateway package (which would create an import cycle).
@@ -98,6 +103,10 @@ type TestGateway struct {
 	// WithBearerAuth() was passed as an option. Read via Token().
 	bearerToken string
 
+	// cliToken is the plaintext CLI bearer seeded by WithCLIToken(). Empty
+	// otherwise. Read via CLIToken().
+	cliToken string
+
 	// mu guards the closed flag so Close is idempotent.
 	mu     sync.Mutex
 	closed bool
@@ -120,6 +129,10 @@ func (g *TestGateway) ConfigPath() string { return g.configPath }
 // Token returns the bearer token in use for authenticated requests.
 // Empty string means the gateway is running without token auth (DevModeBypass=true).
 func (g *TestGateway) Token() string { return g.bearerToken }
+
+// CLIToken returns the plaintext CLI bearer (gateway.cli_token) seeded by
+// WithCLIToken(). Empty string when the option was not passed.
+func (g *TestGateway) CLIToken() string { return g.cliToken }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Readiness polling — extracted so the decision logic is unit-testable without
@@ -538,6 +551,15 @@ func (sg *startTestGateway) prepare() {
 		}
 		sg.hc.adminTokenHash = config.BcryptHash(hash)
 	}
+	// WithCLIToken: bcrypt over the whole token, as clitoken.mintAndPersist
+	// does in production (MinCost keeps it fast).
+	if sg.hc.cliToken {
+		hash, err := bcrypt.GenerateFromPassword([]byte(testCLIToken), bcrypt.MinCost)
+		if err != nil {
+			sg.t.Fatalf("testutil.StartTestGateway: hash test CLI bearer: %v", err)
+		}
+		sg.hc.cliTokenHash = config.BcryptHash(hash)
+	}
 
 	sg.homeDir = sg.t.TempDir()
 	sg.configPath = filepath.Join(sg.homeDir, "config.json")
@@ -665,6 +687,9 @@ func (sg *startTestGateway) bootUntilReady() {
 
 		if sg.hc.bearerAuth {
 			sg.gw.bearerToken = testBearerToken
+		}
+		if sg.hc.cliToken {
+			sg.gw.cliToken = testCLIToken
 		}
 
 		bootGW := sg.gw
@@ -1229,6 +1254,12 @@ func buildConfig(hc *harnessConfig, homeDir string, port int) *config.Config {
 	} else {
 		// Allow unauthenticated access for tests that do not need auth.
 		cfg.Gateway.DevModeBypass = true
+	}
+
+	// WithCLIToken: the machine-only CLI bearer slot, independent of the
+	// auth mode above.
+	if hc.cliToken {
+		cfg.Gateway.CLIToken = &config.TokenEntry{Hash: hc.cliTokenHash}
 	}
 
 	return cfg
