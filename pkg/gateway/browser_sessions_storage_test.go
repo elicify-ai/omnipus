@@ -24,6 +24,7 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -286,7 +287,7 @@ func laneCRequireNoSavedFalseEvents(t *testing.T, home string) {
 func laneCRequireNoAuditFile(t *testing.T, home string) {
 	t.Helper()
 	_, statErr := os.Stat(filepath.Join(home, "system", "audit.jsonl"))
-	require.True(t, os.IsNotExist(statErr),
+	require.True(t, errors.Is(statErr, os.ErrNotExist),
 		"FR-088: with no auditor configured nothing is written to the audit home")
 	require.Empty(t, laneCAuditEvents(t, home), "FR-088: no audit events with no auditor configured")
 }

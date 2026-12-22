@@ -27,6 +27,7 @@ package gateway
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -403,7 +404,7 @@ func TestBrowserSessions_OldSingleSlotGrantsNothing(t *testing.T) {
 
 	// No entry is written to browser_sessions.json.
 	_, statErr := os.Stat(filepath.Join(home, laneCSessionsFile))
-	require.True(t, os.IsNotExist(statErr),
+	require.True(t, errors.Is(statErr, os.ErrNotExist),
 		"the old single-slot cookie must write no entry to browser_sessions.json (FR-100)")
 }
 
