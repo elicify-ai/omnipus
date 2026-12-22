@@ -97,7 +97,9 @@ func createdTaskID(t *testing.T, res *ToolResult) string {
 func TestF1_CreateTask_DoDProvenance_ValidValuesAcceptedAndStored(t *testing.T) {
 	for _, prov := range dodProvenanceValues {
 		t.Run(prov, func(t *testing.T) {
-			create, _, _, store, _ := newGoalLifecycleTools(t)
+			lt := newGoalLifecycleTools2(t)
+			create := lt.create
+			store := lt.taskStore
 			args := dodProvCreateArgs(prov, "")
 			err := validateToolArgs(create.Parameters(), args)
 			require.NoError(t, err, "create_task's schema must accept provenance %q on a dod item "+
@@ -112,7 +114,9 @@ func TestF1_CreateTask_DoDProvenance_ValidValuesAcceptedAndStored(t *testing.T) 
 // ---- 2. missing: accepted, stays empty -----------------------------------
 
 func TestF1_CreateTask_DoDProvenance_MissingStaysEmpty(t *testing.T) {
-	create, _, _, store, _ := newGoalLifecycleTools(t)
+	lt := newGoalLifecycleTools2(t)
+	create := lt.create
+	store := lt.taskStore
 	args := dodProvCreateArgs("", "")
 	require.NoError(t, validateToolArgs(create.Parameters(), args))
 	id := createdTaskID(t, create.Execute(goalLifecycleCtx(), args))
@@ -123,7 +127,9 @@ func TestF1_CreateTask_DoDProvenance_MissingStaysEmpty(t *testing.T) {
 // ---- 3. bogus: refused, names the four values ----------------------------
 
 func TestF1_CreateTask_DoDProvenance_UnknownValueRefusedNamingAllowedValues(t *testing.T) {
-	create, _, _, store, _ := newGoalLifecycleTools(t)
+	lt := newGoalLifecycleTools2(t)
+	create := lt.create
+	store := lt.taskStore
 	args := dodProvCreateArgs("bogus", "")
 
 	// Schema layer: provenance must be a KNOWN property of the dod item (so the
@@ -147,7 +153,9 @@ func TestF1_CreateTask_DoDProvenance_UnknownValueRefusedNamingAllowedValues(t *t
 // ---- 4. criteria items: still refused ------------------------------------
 
 func TestF1_CreateTask_CriteriaProvenance_StillRefusedNothingCreated(t *testing.T) {
-	create, _, _, store, _ := newGoalLifecycleTools(t)
+	lt := newGoalLifecycleTools2(t)
+	create := lt.create
+	store := lt.taskStore
 	args := dodProvCreateArgs("", "stated")
 	err := validateToolArgs(create.Parameters(), args)
 	require.Error(t, err, "provenance on a criteria item must stay refused by the schema (set_goal offers it only on dod)")
@@ -207,7 +215,8 @@ func TestF1_UpdateTask_DoDProvenance_UnknownValueRefusedNamingAllowedValues(t *t
 }
 
 func TestF1_UpdateTask_CriteriaProvenance_StillRefused(t *testing.T) {
-	_, update, _, _, _ := newGoalLifecycleTools(t)
+	lt := newGoalLifecycleTools2(t)
+	update := lt.update
 	args := map[string]any{"task_id": "task-x", "criteria": []any{
 		map[string]any{"kind": "prose", "text": "the report is filed", "provenance": "stated"},
 	}}
@@ -235,7 +244,8 @@ func TestF1_Schemas_DoDHasProvenanceSameAsSetGoal_CriteriaHasNone(t *testing.T) 
 	require.NotNil(t, want, "instrument: set_goal's dod item must advertise provenance")
 	require.Nil(t, dodItemProvenanceSchema(t, setGoal, "criteria"), "instrument: set_goal offers provenance only on dod")
 
-	_, update, _, _, _ := newGoalLifecycleTools(t)
+	lt := newGoalLifecycleTools2(t)
+	update := lt.update
 	for name, params := range map[string]map[string]any{
 		"create_task": (&TaskCreateTool{}).Parameters(),
 		"update_task": update.Parameters(),
@@ -260,7 +270,8 @@ func TestF1_Schemas_DoDHasProvenanceSameAsSetGoal_CriteriaHasNone(t *testing.T) 
 // create_task and update_task ever differ, in values or order. (The developer
 // should expose one shared list/helper and have all three schemas use it.)
 func TestF1_ProvenanceEnumHasOneSource(t *testing.T) {
-	_, update, _, _, _ := newGoalLifecycleTools(t)
+	lt := newGoalLifecycleTools2(t)
+	update := lt.update
 	enumOf := func(params map[string]any) []string {
 		p := dodItemProvenanceSchema(t, params, "dod")
 		if p == nil {
@@ -304,7 +315,9 @@ func TestF1_DoDProvenance_CannotChangeTaskLevelProvenance(t *testing.T) {
 	}
 
 	t.Run("create_task", func(t *testing.T) {
-		create, _, _, store, _ := newGoalLifecycleTools(t)
+		lt := newGoalLifecycleTools2(t)
+		create := lt.create
+		store := lt.taskStore
 		res := create.Execute(webTurn(), dodProvCreateArgs("floor", ""))
 		id := createdTaskID(t, res)
 		// Instrument: the dod value really was read (else this proves nothing).
