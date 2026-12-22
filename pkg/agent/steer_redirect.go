@@ -261,3 +261,20 @@ func (al *AgentLoop) reportUndeliveredRedirect(sessionID string, rec *session.Li
 		fmt.Sprintf("Redirect for session %s was not applied: %v. Re-issue delegate redirect, or use delegate resume.",
 			sessionID, cause), nil)
 }
+
+// RedirectPending reports whether a redirect of sessionID has stopped (or is
+// stopping) its turn and has not yet dispatched the replacement turn or given
+// up: the redirect's own mark (task_redirect_stop.go::markRedirectStop) is
+// still held. The delegate steer action reads it through the steering sink
+// (pkg/tools/delegate_followup.go) so that a steer racing the redirect is put
+// on the existing steering queue — a steer accepted after the redirect's Stop
+// stays queued for the redirected turn (supersedePendingSteers, F1) — instead
+// of reviving the session itself, which would make the redirect's own revive
+// find the session live and drop the replacement (#2181 / #1214). No new
+// state: the mark already exists for every redirect this file starts.
+func (al *AgentLoop) RedirectPending(sessionID string) bool {
+	if al == nil {
+		return false
+	}
+	return al.taskExecutor.oldestRedirectMarkID(sessionID) != 0
+}

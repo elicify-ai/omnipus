@@ -25,6 +25,8 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
 // testMasterKey is the fixed AES key used by all test harnesses.
@@ -467,6 +469,44 @@ func StartTestGateway(t *testing.T, opts ...Option) *TestGateway {
 	sg := &startTestGateway{t: t, opts: opts}
 
 	sg.t.Helper()
+
+	// Issue #2236: the real boot writes the process-wide sandbox turn-policy
+	// base (pkg/gateway/sandbox_apply.go registers the operator's input when a
+	// boot enforces and unregisters it on the permissive and degraded paths;
+	// an off boot returns before touching it), and nothing restores it when
+	// the test gateway stops. Save what was registered before the boot and
+	// put it back when the test ends, so a test running after this one sees
+	// the base it would have seen running alone. Registered FIRST, so LIFO
+	// runs it LAST — after Close's gateway shutdown and after the stderr
+	// restore below: the base goes back only once the gateway has fully
+	// stopped and the process is otherwise back as the test found it.
+	if prevBase, prevOK := sandbox.RegisteredTurnPolicyBase(); prevOK {
+		prev := prevBase
+		sg.t.Cleanup(func() {
+			sandbox.RegisterTurnPolicyBase(&prev)
+		})
+	} else {
+		sg.t.Cleanup(func() {
+			sandbox.RegisterTurnPolicyBase(nil)
+		})
+	}
+
+	// Issue #2236 (CA 15:17Z): an enforcing boot ALSO stores a process-wide
+	// startup-grants record — pkg/gateway/sandbox_apply.go:835-837 stores
+	// as.startupGrantRecord (built at :519-524 under the confined model) right
+	// after the turn-policy base above — and it stays for the whole process
+	// (pkg/preview/component/startup_grants.go:167): a later Office/PDF
+	// preview test in the same process would be refused. No reader for the
+	// previous record exists, so the only safe restore is back to nil: refuse
+	// to run when a record is already active (a previous test leaked), and
+	// clear at cleanup otherwise. Callers that boot with enforce exercise this
+	// path; off and permissive boots never store a record.
+	if component.StartupGrantsActive() {
+		sg.t.Fatalf("#2236: component startup grants are already active before StartTestGateway — a previous test left its startup-grants record in this process and no reader exists to save it; refusing to boot on top (issue #2236)")
+	}
+	sg.t.Cleanup(func() {
+		component.SetStartupGrants(nil)
+	})
 
 	// logger.InitPanic dup2s fd 2 onto the panic log for the rest of the
 	// process. The cleanup RunContext defers does not put it back, so every
