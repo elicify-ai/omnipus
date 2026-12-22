@@ -7,7 +7,7 @@ Evidence folder: `epic-1428-resume-2026-12-22/` in the coordination repo.
 
 ## 0. Scope, said plainly
 
-Step 4 of #1428 is **only half solved by this landing**: it covers the **first message of a new chat** (the one state machine that has an `unconfirmed` state). **Follow-up messages in an existing chat get no deadline here**: they have no such state today (`UserDeliveryState` has none, `src/lib/userDeliveryState.ts:19`), and adding one is a new state, outside this lane (CA ruling 22 Dec 16:55Z, correcting the map's "one timer per sent message"). This sentence goes into the epic and the landing text. The remaining half goes to the founder as a proposal (PM) before #1428 closes.
+Step 4 of #1428 is **only half solved by this landing**: it covers the **first message of a new chat without an uploaded file** (the one state machine that has an `unconfirmed` state). **Follow-up messages in an existing chat get no deadline here**: they have no such state today (`UserDeliveryState` has none, `src/lib/userDeliveryState.ts:19`), and adding one is a new state, outside this lane (CA ruling 22 Dec 16:55Z, correcting the map's "one timer per sent message"). This sentence goes into the epic and the landing text. A first message **with an uploaded file** behaves like a follow-up and gets no deadline either (B8). The remaining half goes to the founder as a proposal (PM) before #1428 closes.
 
 ## 1. Problem
 
@@ -26,7 +26,7 @@ Every attempt already carries a number, `attemptGeneration` (`src/store/chat/typ
 | B5 | The user presses Retry | Same `client_message_id`, **new `attemptGeneration`** (`first-send.ts:231`); a new timer starts (B1). The old timer ends later, finds a different generation and does nothing. An ID alone would not be enough, because Retry keeps the ID. |
 | B6 | Abandon, chat saved, disconnect, page leaves the chat | Nothing to clear: at B2 the pending record is gone, or its status/generation differs, so nothing happens. `markFirstSendDisconnected` already sets `unconfirmed`. |
 | B7 | A different first message replaces the pending one | Same: the generation/ID differ at B2. |
-| B8 | An attachment is still uploading | Not counted: the timer starts only when the send call returns true. |
+| B8 | The first message has an uploaded file | Not covered: with an upload the chat is created first, then the file is uploaded, then the message goes into that existing chat (`runPipeline`: `createForKey`, upload, send), so it never uses `startOrdinaryFirstSend` and has no `unconfirmed` state. It behaves like a follow-up and gets no deadline (CA ruling 22 Dec 18:51Z). |
 
 One constant, `FIRST_SEND_DELIVERY_DEADLINE_MS = 30_000`, in `src/store/chat/first-send.ts`, with a comment giving the reason. CA ruling: 30 s is right, because the receipt waits only for the save, not for the AI answer, and the existing heartbeat closes a dead connection after 60 s at the earliest, so 30 s warns sooner. `src/store/chat/types.ts` stays unchanged.
 
@@ -66,7 +66,7 @@ Store tests with fake timers. "Visible result" means the chat state a person see
 | T4 | B5: Retry keeps the same `client_message_id` and gets a new generation; second deadline gives `unconfirmed` again |
 | T5 | B5 race: send, disconnect, Retry; the **first** timer ending must not move the second attempt to `unconfirmed` early (the second stays `sending`/`retrying` until its own deadline) |
 | T6 | B6/B7 visible result: after abandon, save, disconnect or replacement, no late `unconfirmed` appears on the visible chat |
-| T7 | B8: an upload longer than the constant does not give `unconfirmed` while uploading |
+| T7 | B8: with an uploaded file there is no `unconfirmed` during or after the upload (no deadline on this path; an early-timer variant makes no visible difference here and is not tested) |
 | T8 | Frames: exactly **one** message frame per send and per Retry (count the frames; the earlier test took the first sent message with `:118` and never counted) |
 | T9 | Model choice: the person picks another model while the message is `sending`; when the deadline ends the choice is still there (the timer did not write back an old record) |
 
