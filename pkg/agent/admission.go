@@ -317,6 +317,12 @@ type steerAdmission struct {
 	active     map[string]steerQueueEntry
 	queue      []steerQueueEntry
 	resolveCap func() int
+	// resolveCapDetail, when non-nil, replaces resolveCap and also reports
+	// the configured limit and whether the live memory floor
+	// (applyMemoryCap) is what sets the cap (#2181 B2). Production wiring
+	// (AgentLoop.steerAdmission) sets it; the plain resolveCap form stays for
+	// direct-int test construction.
+	resolveCapDetail func() (capped, configured int, memoryBound bool)
 	// turns counts the DETACHED goroutines this gate's dispatch front has
 	// in flight — the admitted turn itself (steer_launcher.go's
 	// `go al.runDispatchedSteeredTurn`) and the promotion of the next
@@ -349,18 +355,33 @@ func (g *steerAdmission) tryAdmit(sessionID string, gen int) (admitted bool, que
 // tryAdmitRun is tryAdmit with the admission's execution identity: the
 // queue entry it appends copies runID unchanged (execution_identity.go).
 func (g *steerAdmission) tryAdmitRun(sessionID string, gen int, runID string, bootSeq uint64) (admitted bool, queuePosition, concurrencyLimit int) {
+	admitted, queuePosition, concurrencyLimit, _, _ = g.tryAdmitRunDetail(sessionID, gen, runID, bootSeq)
+	return admitted, queuePosition, concurrencyLimit
+}
+
+// tryAdmitRunDetail is tryAdmitRun plus memoryLimited: true when the cap
+// that queued this session is the live memory floor rather than the
+// configured limit (#2181 B2), so the caller can name memory as the reason;
+// configuredLimit is then the configured limit the floor replaced (0
+// otherwise). Both are zero values whenever the session was admitted.
+func (g *steerAdmission) tryAdmitRunDetail(sessionID string, gen int, runID string, bootSeq uint64) (admitted bool, queuePosition, concurrencyLimit int, memoryLimited bool, configuredLimit int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 
-	effectiveCap := g.capLocked()
+	effectiveCap, configured, memoryBound := g.capDetailLocked()
 	entry := steerQueueEntry{sessionID: sessionID, generation: gen, runID: runID, bootSeq: bootSeq}
 	_, sameSessionActive := g.active[sessionID]
 	if len(g.active) >= effectiveCap || sameSessionActive {
 		g.queue = append(g.queue, entry)
-		return false, len(g.queue), effectiveCap
+		// A same-session requeue is not a cap decision, so it never names
+		// memory even when the floor is in effect.
+		if memoryBound && !sameSessionActive {
+			return false, len(g.queue), effectiveCap, true, configured
+		}
+		return false, len(g.queue), effectiveCap, false, 0
 	}
 	g.active[sessionID] = entry
-	return true, 0, effectiveCap
+	return true, 0, effectiveCap, false, 0
 }
 
 // release frees sessionID's admission slot (a turn ended — D9: "a session
@@ -413,12 +434,27 @@ func (g *steerAdmission) releaseLocked(sessionID string) (steerQueueEntry, bool)
 // capLocked is the cap in effect for this gate now: the resolver's value,
 // minimum 1. Called with g.mu held by tryAdmitRun and releaseLocked.
 func (g *steerAdmission) capLocked() int {
+	c, _, _ := g.capDetailLocked()
+	return c
+}
+
+// capDetailLocked is capLocked plus the configured limit and whether the
+// live memory floor sets the cap (#2181 B2). The minimum-1 rule is
+// unchanged; a resolver value below 1 falls back to 1 and is never reported
+// as memory-bound. configured is 0 when unknown (the plain resolveCap form).
+func (g *steerAdmission) capDetailLocked() (capped, configured int, memoryBound bool) {
+	if g.resolveCapDetail != nil {
+		if c, conf, memoryBound := g.resolveCapDetail(); c > 0 {
+			return c, conf, memoryBound
+		}
+		return 1, 0, false
+	}
 	if g.resolveCap != nil {
 		if c := g.resolveCap(); c > 0 {
-			return c
+			return c, 0, false
 		}
 	}
-	return 1
+	return 1, 0, false
 }
 
 // hasReservation reports whether release promoted this exact generation into
@@ -524,11 +560,12 @@ func (al *AgentLoop) steerAdmission() *steerAdmission {
 	if g, ok := steerAdmissionRegistry[al]; ok {
 		return g
 	}
-	g := newSteerAdmission(func() int {
+	g := newSteerAdmission(nil)
+	g.resolveCapDetail = func() (int, int, bool) {
 		n, _ := al.GetConfig().Performance.EffectiveMaxParallelAgents()
-		capped, _ := applyMemoryCap(n)
-		return capped
-	})
+		capped, memoryBound := applyMemoryCap(n)
+		return capped, n, memoryBound
+	}
 	steerAdmissionRegistry[al] = g
 	return g
 }

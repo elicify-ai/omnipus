@@ -385,10 +385,14 @@ func TestHO3_ScheduledRunRedirectKeepsTaskAndGoalActiveWhileAnsweringThenEndsAsS
 
 // T7 — GUARD (passes on both heads): a plain Stop with no redirect still
 // ends the task as today — Failed "Stopped: …", no attempt used, no
-// restart, no second worker call, no Judge call, exactly one goal outcome
-// line carrying the result. Mirrors task_run_hard_stop_test.go's hard-stop
+// restart, no second worker call, no Judge call. Mirrors
+// task_run_hard_stop_test.go's hard-stop
 // pins through the person's own StopSession, so the redirect round cannot
-// have changed what a plain Stop does.
+// have changed what a plain Stop does. RE-AIMED (CA #cross-team 21 Dec
+// 18:04Z; MAJ-003 kept: a person's Stop keeps the paired goal record
+// ACTIVE — a stop is not an adjudication, plan_engine's goal-record
+// settlement): the goal-record-ending pin became the goal-record-stays-
+// active pin (no goal outcome line for a person's Stop).
 func TestHO3_Guard_APlainStopWithoutARedirectStillEndsTheTask(t *testing.T) {
 	worker := newHO3Worker()
 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
@@ -417,11 +421,10 @@ func TestHO3_Guard_APlainStopWithoutARedirectStillEndsTheTask(t *testing.T) {
 	require.Zero(t, final.AttemptCount, "guard: no attempt is used")
 	require.Equal(t, 1, worker.callCount(), "guard: the stopped worker is not prompted again")
 	require.Zero(t, judge.callCount(), "guard: no Judge call")
-	waitForGoalOutcomeEntry(t, al.GetSessionStore(), running.SessionID)
-	require.Equal(t, 1, ho3GoalOutcomeCount(t, al, running.SessionID),
-		"guard: exactly one goal outcome line for the ending")
-	entry := requireOneGoalOutcome(t, al.GetSessionStore(), running.SessionID, taskGoalRecordOf(t, tk.ID).GoalID)
-	require.Contains(t, entry.Content, stoppedTurnResult, "guard: the outcome line carries the task's result")
+	require.Equal(t, "active", string(taskGoalRecordOf(t, tk.ID).State),
+		"MAJ-003 (CA 21 Dec 18:04Z): a person's Stop keeps the paired goal record ACTIVE — a stop is not an adjudication")
+	require.Zero(t, ho3GoalOutcomeCount(t, al, running.SessionID),
+		"guard (MAJ-003, CA 21 Dec 18:04Z): no goal outcome line for a person's Stop — the goal record stays active, not ended")
 }
 
 // T8 — HO-3: if the redirect's restart is refused, the held task ends as

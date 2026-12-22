@@ -21,6 +21,9 @@ type inputOrigin struct {
 	channelPerson string // display name of a channel person
 	connection    string // the connection (channel instance) it arrived on
 	peerAgentID   string // the agent that sent a peer request
+	gatewayUser   string // the signed-in person who sent it (bus.InboundMessage.GatewayUserID)
+	channel       string // the inbound message's channel, for an error reply (#2181 2(b))
+	chatID        string // the inbound message's chat, for an error reply (#2181 2(b))
 	// approval retains the ranked room-aware approval provenance alongside
 	// the channel provenance used by secret policy. Private, never wire data.
 	approval approvalOrigin
@@ -35,7 +38,12 @@ type inputOrigin struct {
 // .InstanceID, set only by the adapters' single publication point); a peer
 // request's owner wake carries the sending agent.
 func inboundInputOrigin(msg bus.InboundMessage) inputOrigin {
-	o := inputOrigin{provenance: msg.Provenance}
+	o := inputOrigin{
+		provenance:  msg.Provenance,
+		gatewayUser: strings.TrimSpace(msg.GatewayUserID),
+		channel:     msg.Channel,
+		chatID:      msg.ChatID,
+	}
 	if conn := strings.TrimSpace(msg.InstanceID); conn != "" {
 		o.connection = conn
 		o.channelPerson = firstNonBlank(msg.Sender.DisplayName, msg.Sender.Username, msg.Sender.CanonicalID, msg.Peer.ID)

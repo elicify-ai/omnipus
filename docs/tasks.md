@@ -48,9 +48,9 @@ Task tags are shown in the info panel and List, not on Board cards or Graph node
 
 To start a saved task later, press **Run** on its card (a play symbol), drag it into **In Progress**, or press **Start Task** in the panel. The engine then drives it: the agent works toward the goal, each run is judged against your criteria, and the card's status follows.
 
-### Task runs never ask for approval
+### Task runs ask for approval only when someone can answer
 
-A task run never stops to ask you for approval, however you started it (changed 2026-10-13). Tool calls that Auto-approve, an operator `command_rules` rule or a running time allowance for that agent cover run as usual. Any other call that would need approval is refused at once: the task's conversation shows "Not run: needs approval, and task and plan runs never ask.", the agent reports what was blocked, and the task ends **Failed** with that explanation. Helpers the agent starts follow the same rule, and writing into the task's conversation does not change it. To let a task use such a tool, turn Auto-approve on, add a rule, or set the tool to Allow — see [security](security.md#task-plan-scheduled-and-other-unattended-runs). On a host without an enforcing kernel sandbox, Auto-approve runs only read-only shell commands and rule-covered ones, so more runs end blocked there.
+Tool calls that Auto-approve, an operator `command_rules` rule or a running time allowance for that agent cover run as usual. Any other call that needs approval goes to whoever started the run. If you started it (**Run**, **Start Task**, **Create & Run now**, dragging it into **In Progress**, or the Calendar's **Run now**), the approval card appears in the task's own conversation. If an agent started it with `run_task` from a chat with you, the card appears in that chat. If nobody can be asked — the task's own Calendar trigger, the queue, an auto-advance, or an agent with no chat behind it — the call is refused at once: the task's conversation shows "Not run: needs approval, and nobody can be asked in this run.", the agent reports what was blocked, and the task ends **Failed** with that explanation. Helpers the agent starts follow the same rule, and writing into the task's conversation does not change it. To let a task use such a tool, turn Auto-approve on, add a rule, or set the tool to Allow — see [security](security.md#task-plan-scheduled-and-other-unattended-runs). On a host without an enforcing kernel sandbox, Auto-approve runs only read-only shell commands and rule-covered ones, so more runs end blocked there.
 
 ### If the task conversation cannot be created
 
@@ -145,7 +145,7 @@ The Board has one column per status; the List has a Status column.
 | Done | The last run passed | Final — a passing run or you set it |
 | Failed | The last run failed, was stopped, or a queued start was refused | Retry opens a fresh run |
 
-A task you stop shows as orange **Cancelled** rather than red **Failed**, inside the same Failed column.
+A task you stop shows as orange **Cancelled** rather than red **Failed**, inside the same Failed column. This includes pressing **Stop** in the task run's own chat; the task's info panel then shows **Cancelled** as well.
 
 An **In Progress** task shows a spinning-arrow indicator on its Board card, List row, and Graph node, including task nodes in a plan's graph. A running plan's tile in the Plans band uses the same indicator. These task and plan indicators show no token counts; Chat keeps its existing token counter. The arrow follows the item's reported status, not a separate measure of model activity. With reduced motion enabled, it stays visible but does not spin.
 

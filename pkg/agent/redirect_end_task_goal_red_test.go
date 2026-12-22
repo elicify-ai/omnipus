@@ -362,7 +362,12 @@ func TestRedirectEnd_ScheduledRunRedirectGetsOneAnsweringTurnThenEndsAsTheStopDi
 // through the task chat's Run-now entry, ends the task with the release
 // Stop semantics — Failed with the contract's stopped-turn result, no
 // attempt used, no Judge round, the stopped worker never prompted again.
-// This pins the ending cases 1 and 2 must equal.
+// This pins the ending cases 1 and 2 must equal. RE-AIMED (CA #cross-team
+// 21 Dec 18:04Z; MAJ-003 kept: a person's Stop keeps the paired goal
+// record ACTIVE — a stop is not an adjudication, plan_engine's
+// goal-record settlement): the goal outcome line pins became the
+// goal-record-stays-active pins (no goal outcome line for a person's
+// Stop); the same-record and no-try checks stay.
 func TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound(t *testing.T) {
 	worker := newREWorker(0)
 	al, judgeInst := newGoalLoopTestLoop(t, worker, nil)
@@ -396,12 +401,13 @@ func TestRedirectEnd_Control_APlainStopEndsTheTaskWithoutAJudgeRound(t *testing.
 	require.Zero(t, final.AttemptCount, "no attempt is used")
 	require.Equal(t, 1, worker.callCount(), "the stopped worker is never prompted again")
 	require.Zero(t, judge.callCount(), "no Judge round")
-	waitForGoalOutcomeEntry(t, al.GetSessionStore(), running.SessionID)
-	require.Equal(t, 1, ho3GoalOutcomeCount(t, al, running.SessionID),
-		"exactly one goal outcome line for the ending")
-	entry := requireOneGoalOutcome(t, al.GetSessionStore(), running.SessionID, goalID)
-	require.Contains(t, entry.Content, stoppedTurnResult, "the outcome line carries the task's result")
 	after := taskGoalRecordOf(t, tk.ID)
+	require.Equal(t, "active", string(after.State),
+		"MAJ-003 (CA 21 Dec 18:04Z): a person's Stop keeps the paired goal record ACTIVE — a stop is not an adjudication")
+	require.Equal(t, goalID, after.GoalID,
+		"MAJ-003 (CA 21 Dec 18:04Z): the active record is the run's own paired record, not a replacement")
+	require.Zero(t, ho3GoalOutcomeCount(t, al, running.SessionID),
+		"MAJ-003 (CA 21 Dec 18:04Z): no goal outcome line for a person's Stop — the goal record stays active, not ended")
 	require.Equal(t, roundBefore, after.Round, "a plain Stop uses no try")
 }
 

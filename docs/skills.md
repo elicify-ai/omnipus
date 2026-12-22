@@ -173,7 +173,7 @@ Each skill has its own permission on the **Skills** tab of **Skills & Tools**: *
 - **Each row says when the skill was last used**, or "Never used". A verified skill is marked **Verified**. A skill set to Full shows roughly what it costs each turn, for example "about 3,200 tokens".
 - **Too much at Full.** When the skills set to Full take more than half of an agent's model context, the Skills tab warns: "The skills set to Full take more than half of the model's context for Mia. Set some of them to Name and short description, or choose a model with a larger context." The figures are read again after each saved change and when you come back to the window.
 - **If the permissions cannot be read**, the rows still show but cannot be changed, and the page says "Permissions could not be loaded." with **Retry**.
-- **Task and plan runs never wait.** A skill that still needs an answer is refused there with "Not run: needs approval, and task and plan runs never ask." and the agent carries on with what it can do.
+- **Runs nobody can be asked in never wait.** In a task or plan run that nobody can be asked in, a skill that still needs an answer is refused with "Not run: needs approval, and nobody can be asked in this run." and the agent carries on with what it can do. A run you started, or one an agent started from a chat with you, asks like a chat does.
 
 ## What a skill folder contains
 
