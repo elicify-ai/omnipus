@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 )
 
@@ -230,12 +231,35 @@ func onboardCSRFAdmin(t *testing.T, gw *testutil.TestGateway, password string) s
 	raw, _ := io.ReadAll(resp.Body)
 	require.Equal(t, http.StatusOK, resp.StatusCode,
 		"onboarding must succeed to seed the CSRF admin (body=%s)", string(raw))
+	requireOnboardingAnswerShape(t, raw, "csrfadmin")
 	person := personFromAnswer(t, resp)
 
 	// Turn the harness's dev_mode_bypass off and wait until the seeded admin's
 	// session cookie authenticates (see endDevModeBypass for why).
 	endDevModeBypass(t, gw, person)
 	return person
+}
+
+// requireOnboardingAnswerShape checks the body of a successful
+// POST /api/v1/onboarding/complete against its contract
+// (contracts/components/schemas/OnboardingCompleteResponse.yaml): a JSON
+// object, no "token" field (issue #2229: no sign-in answer carries a
+// token), only the contract's fields, and the username that was set up.
+func requireOnboardingAnswerShape(t *testing.T, raw []byte, wantUsername string) {
+	t.Helper()
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(raw, &fields),
+		"the onboarding answer must be a JSON object (body=%s)", string(raw))
+	_, hasToken := fields["token"]
+	require.False(t, hasToken,
+		"issue #2229: the onboarding answer must carry no token field (body=%s)", string(raw))
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	var answer generated.OnboardingCompleteResponse
+	require.NoError(t, dec.Decode(&answer),
+		"the onboarding answer must hold only the contract's fields (body=%s)", string(raw))
+	require.Equal(t, wantUsername, answer.Username,
+		"the onboarding answer must name the account that was set up (body=%s)", string(raw))
 }
 
 // reAuthHeader mirrors pkg/gateway's unexported const of the same name — the

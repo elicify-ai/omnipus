@@ -103,15 +103,17 @@ func csrfTargets() []csrfTarget {
 }
 
 // TestCSRFProtection hard-asserts the double-submit cookie gate on every
-// state-changing endpoint in csrfTargets. The three sub-tests match the
-// failure modes of pkg/gateway/middleware/csrf.go.
+// state-changing endpoint in csrfTargets. The sub-tests match the failure
+// modes of pkg/gateway/middleware/csrf.go, without a credential and (2a, 2b)
+// with the signed-in admin's valid session.
 //
 // Authorization: Bearer callers are EXEMPT from the CSRF gate — browsers
 // cannot auto-send the Authorization header cross-origin, so Bearer traffic
 // is not a CSRF target. Every sub-test therefore sends no Bearer token: the
-// attack sub-tests send no credential at all, and the happy path signs in by
-// the session cookie, so all three exercise the cookie-auth code path, which
-// is what the CSRF gate actually guards.
+// two unauthenticated attack sub-tests send no credential at all, the two
+// signed-in attack sub-tests and the happy path send the session cookie, so
+// all of them exercise the cookie-auth code path, which is what the CSRF gate
+// actually guards.
 func TestCSRFProtection(t *testing.T) {
 	// Deliberately NOT testutil.WithBearerAuth(): this test seeds its admin by
 	// driving the real onboarding wizard below, and POST /onboarding/complete
@@ -233,6 +235,23 @@ func TestCSRFProtection(t *testing.T) {
 		})
 
 		// ------------------------------------------------------------
+		// 2a. Valid session + issued CSRF cookie, NO header → 403, and
+		//     nothing changed. A signed-in browser auto-sends both cookies
+		//     cross-origin; only the header proves same-origin intent.
+		// ------------------------------------------------------------
+		t.Run(name+"_signed_in_no_csrf_header_rejected", func(t *testing.T) {
+			csrfRequireSignedInRejection(t, gw, admin, tgt, "", "csrf header missing")
+		})
+
+		// ------------------------------------------------------------
+		// 2b. Valid session + issued CSRF cookie, header NOT matching →
+		//     403, and nothing changed.
+		// ------------------------------------------------------------
+		t.Run(name+"_signed_in_wrong_csrf_header_rejected", func(t *testing.T) {
+			csrfRequireSignedInRejection(t, gw, admin, tgt, "attacker-guess", "csrf token mismatch")
+		})
+
+		// ------------------------------------------------------------
 		// 3. Correct cookie + matching header → request reaches handler.
 		// ------------------------------------------------------------
 		t.Run(name+"_correct_csrf_token_passes", func(t *testing.T) {
@@ -289,6 +308,63 @@ func TestCSRFProtection(t *testing.T) {
 			}
 		})
 	}
+}
+
+// csrfRequireSignedInRejection sends tgt as a cross-origin request that
+// carries the admin's valid session cookie and issued CSRF cookie, with the
+// X-Csrf-Token header set to header (omitted when empty). It requires 403
+// with the CSRF gate's wantErr message, and that the target's state (a
+// signed-in GET of the same path) is byte-identical before and after.
+func csrfRequireSignedInRejection(t *testing.T, gw *testutil.TestGateway, admin signedInPerson,
+	tgt csrfTarget, header, wantErr string,
+) {
+	t.Helper()
+	before := csrfReadState(t, gw, admin, tgt.path)
+
+	req, err := http.NewRequest(tgt.method, gw.URL+tgt.path, bytes.NewReader([]byte(tgt.body)))
+	require.NoError(t, err)
+	req.Header.Set("Origin", "https://evil.example.com")
+	if tgt.needsJSONBody {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	admin.attachSession(req)
+	req.AddCookie(&http.Cookie{Name: admin.csrf.Name, Value: admin.csrf.Value})
+	if header != "" {
+		req.Header.Set("X-Csrf-Token", header)
+	}
+	resp, err := gw.HTTPClient.Do(req)
+	require.NoError(t, err)
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusForbidden, resp.StatusCode,
+		"CSRF gate must reject signed-in %s %s (header %q) as 403; body: %s",
+		tgt.method, tgt.path, header, truncate(string(raw), 200))
+	var body403 map[string]string
+	require.NoError(t, json.Unmarshal(raw, &body403), "403 body must be JSON — got %q", string(raw))
+	assert.Equal(t, wantErr, body403["error"],
+		"403 body must name the CSRF check that refused the signed-in request")
+
+	after := csrfReadState(t, gw, admin, tgt.path)
+	require.Equal(t, string(before), string(after),
+		"the refused %s %s must change nothing (signed-in GET %s before and after differ)",
+		tgt.method, tgt.path, tgt.path)
+}
+
+// csrfReadState reads path with a signed-in GET (session cookie only; GET
+// is not CSRF-checked) and returns the body, requiring 200.
+func csrfReadState(t *testing.T, gw *testutil.TestGateway, admin signedInPerson, path string) []byte {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, gw.URL+path, nil)
+	require.NoError(t, err)
+	req.Header.Set("Origin", gw.URL)
+	admin.attachSession(req)
+	resp, err := gw.HTTPClient.Do(req)
+	require.NoError(t, err)
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode,
+		"state read GET %s must answer 200 for the signed-in admin; body: %s", path, truncate(string(raw), 200))
+	return raw
 }
 
 // TestCSRFCORSReflectionGate verifies the CORS reflection gate, which is
