@@ -81,6 +81,7 @@ A scheduled task that finishes or fails notifies you and pops up by default. A m
   - If the task was deleted while its run was waiting, the run is dropped.
   - Each of these cases is recorded as a warning in the audit log, with the task and a short reason, such as `task_unreadable`, `dispatch_failed`, `agent_missing` or `task_deleted`. The full error is in the gateway log.
 - A fire that came due while the server was down is marked **missed** on the Calendar (in the occurrence's chip status), so the gap is visible instead of silent. One record per missed instant, at most the 20 most recent per task per boot; the run itself is never replayed. A one-time task's missed fire shows on the task's run history (the Calendar grid renders recurring schedules).
+- If the routine was created in a chat app such as Telegram, Omnipus also sends one line to that chat for each missed day. It tries this once, at the next start. Routines created in the web chat get no message; look at the Calendar.
 - A failed run does not stop the series. The next occurrence fires anyway; the failure is shown on its Week/Day chip.
 - The fastest repeat is once a minute.
 - Monthly on day 29, 30, or 31 lands on the last day of shorter months, so nothing is skipped in February.
