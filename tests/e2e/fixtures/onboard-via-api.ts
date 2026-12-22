@@ -49,17 +49,20 @@ async function send(
  * onboarding answer, plus the CSRF value echoed in X-Csrf-Token (cookie
  * callers must pass the double-submit check). The onboarding answer carries
  * no bearer token (issue #2229), so the session cookie is the credential.
- * An answer with neither cookie yields no headers — the calls then rely on
- * dev-mode bypass, as CI's seeded config sets (the same fallback the former
- * optional bearer had). One cookie without the other is refused: that
- * answer is broken, not cookie-free.
+ * An answer without both cookies is refused: that answer is broken, and
+ * the calls must not fall back to running with no credential.
  */
 function sessionHeadersFrom(setCookies: string[]): Record<string, string> {
   const pairs = cookiePairs(setCookies);
   const session = pairs.get('omnipus-session');
   const csrfName = pairs.has('__Host-csrf') ? '__Host-csrf' : 'csrf';
   const csrf = pairs.get(csrfName);
-  if (!session && !csrf) return {};
+  if (!session && !csrf) {
+    throw new Error(
+      'onboard-via-api: POST /api/v1/onboarding/complete answered 200 with neither ' +
+        'the omnipus-session nor the CSRF cookie',
+    );
+  }
   if (!session || !csrf) {
     throw new Error(
       'onboard-via-api: POST /api/v1/onboarding/complete answered 200 with only one of ' +
@@ -332,7 +335,7 @@ async function putFallbackProviderInSetupWindow(
 /**
  * Step 4: give every agent the fallback in its fallback_models. headers sign
  * each call in with the session the onboarding answer set
- * (sessionHeadersFrom); empty, the calls rely on dev-mode bypass.
+ * (sessionHeadersFrom).
  */
 async function seedAgentFallbackModels(baseURL: string, headers: Record<string, string>): Promise<void> {
   const list = await send(baseURL, 'GET', '/api/v1/agents', undefined, headers);
