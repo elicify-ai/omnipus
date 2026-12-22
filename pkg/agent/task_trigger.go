@@ -591,16 +591,20 @@ func (s *TaskTriggerScheduler) recordMissed(taskID string, occurrenceMs *int64, 
 // CA ruling): one line per missed local day,
 // `"<routine>" did not run on <Weekday D Month>: Omnipus was not running at that time.`
 // The day is the missed instant's date in the routine's own time zone. The
-// line is sent through the existing AsyncNotifier route as is, with nothing
-// added before or after it. It is sent only for instants this boot newly
-// recorded as missed (recordMissed's durable, once-per-instant record), so a
-// later boot never repeats it.
+// exact line goes straight out on the outbound message bus, with nothing added
+// before or after it. It must not go through the inbound bus: a message there
+// starts a full agent turn, so the owner would get what the model writes
+// instead of this line, at the cost of a model call, and the agent might redo
+// the missed job. It is sent only for instants this boot newly recorded as
+// missed (recordMissed's durable, once-per-instant record), so a later boot
+// never repeats it.
 //
 // A routine with no source chat is NOT notified here: the CA ruled that the
 // "system" channel and the task chat are not places the owner sees, and that
 // notice waits for the #1604 notification centre (OPEN on #2181). That case is
-// logged at Warn so it is not silent. A delivery failure is logged at Warn;
-// the missed record itself is already saved and the boot continues.
+// logged at Warn so it is not silent. The send never blocks the boot: when the
+// outbound queue is full or closed the line is dropped and logged at Warn, and
+// the boot continues; the missed record itself is already saved.
 func (s *TaskTriggerScheduler) tellOwnerMissedFires(t *task.Task, instants []int64) {
 	if t == nil || len(instants) == 0 {
 		return
@@ -610,26 +614,19 @@ func (s *TaskTriggerScheduler) tellOwnerMissedFires(t *task.Task, instants []int
 			"task_id", t.ID, "missed", len(instants))
 		return
 	}
-	if s.executor == nil || s.executor.agentLoop == nil || s.executor.agentLoop.asyncNotifier == nil {
-		slog.Warn("task_trigger: missed fire not told to the owner: no notifier is wired",
+	if s.executor == nil || s.executor.agentLoop == nil || s.executor.agentLoop.bus == nil {
+		slog.Warn("task_trigger: missed fire not told to the owner: no message bus is wired",
 			"task_id", t.ID, "missed", len(instants))
 		return
 	}
 	for _, line := range missedFireLines(t, instants) {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		err := s.executor.agentLoop.asyncNotifier.Notify(ctx, AsyncNotifyEvent{
-			Channel:    t.SourceChannel,
-			ChatID:     t.SourceChatID,
-			AgentID:    t.AgentID,
-			SourceKind: "task_missed_fire",
-			Content:    line,
-			// The task record stores no provenance yet: unresolved (I-2).
-			Provenance: bus.UnresolvedProvenance(),
-		})
-		cancel()
-		if err != nil {
-			slog.Warn("task_trigger: could not tell the owner about a missed fire",
-				"task_id", t.ID, "error", err)
+		if !s.executor.agentLoop.bus.TryPublishOutbound(bus.OutboundMessage{
+			Channel: t.SourceChannel,
+			ChatID:  t.SourceChatID,
+			Content: line,
+		}) {
+			slog.Warn("task_trigger: could not tell the owner about a missed fire: the outbound queue is full or closed",
+				"task_id", t.ID)
 		}
 	}
 }
