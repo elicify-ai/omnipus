@@ -208,6 +208,40 @@ func plantTokenRow2229R2(t *testing.T, tmpDir, username string) string {
 	return raw
 }
 
+// plantSessionHash2229R2 writes a live session-cookie credential for
+// <username> into config.json on disk — session_token_hash = bcrypt(raw) —
+// mirroring what a session-cookie sign-in persists. Gives the password
+// change's "clear session_token_hash" step a live value to clear, so the
+// empty-after assertion proves revocation rather than "never set".
+func plantSessionHash2229R2(t *testing.T, tmpDir, username, raw string) string {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte(raw), bcrypt.MinCost)
+	require.NoError(t, err)
+	rawCfg, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rawCfg, &m))
+	gwMap, ok := m["gateway"].(map[string]any)
+	require.True(t, ok, "config.gateway must be an object")
+	users, ok := gwMap["users"].([]any)
+	require.True(t, ok, "config.gateway.users must be an array")
+	planted := false
+	for _, u := range users {
+		um, ok := u.(map[string]any)
+		if !ok || um["username"] != username {
+			continue
+		}
+		um["session_token_hash"] = string(hash)
+		planted = true
+		break
+	}
+	require.True(t, planted, "user %q must exist in config.json to plant a session hash", username)
+	out, err := json.Marshal(m)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.json"), out, 0o600))
+	return string(hash)
+}
+
 // tokenSetHashes2229R2 returns the sorted list of hashes in <username>'s
 // tokens[] set from config.json on disk. Compared as a whole sorted set, not
 // a count: a sign-in that appended a row fails, and so does one that removed
@@ -940,6 +974,28 @@ func TestHandleLogout_Success(t *testing.T) {
 	api.HandleLogout(w, req)
 
 	require.Equal(t, http.StatusNoContent, w.Code, "logout must return 204 No Content")
+
+	// The revocation must not take the user record or the tokens key with it:
+	// logout removes a token entry, it must not delete the user or the key.
+	// Read back in this test — tokenSetHashes2229R2 reports only the token
+	// set, so a deleted user or a deleted key would make its empty result
+	// vacuous.
+	diskAfter, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
+	require.NoError(t, err)
+	var diskMapAfter map[string]any
+	require.NoError(t, json.Unmarshal(diskAfter, &diskMapAfter))
+	gwMapAfter, ok := diskMapAfter["gateway"].(map[string]any)
+	require.True(t, ok, "gateway config must survive logout")
+	usersAfter, ok := gwMapAfter["users"].([]any)
+	require.True(t, ok, "the users array must survive logout — logout revokes a token, it must not delete the user")
+	require.Len(t, usersAfter, 1, "exactly the one user must remain after logout")
+	userMapAfterLogout, ok := usersAfter[0].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "logoutuser", userMapAfterLogout["username"],
+		"the logoutuser record must still be present after logout")
+	_, tokensKeyPresent := userMapAfterLogout["tokens"]
+	require.True(t, tokensKeyPresent,
+		"the tokens key must still be present on the user record after logout (revocation empties entries; it must not delete the key)")
 
 	// Verify persistence: the planted token is removed from tokens[] on disk.
 	assert.Empty(t, tokenSetHashes2229R2(t, tmpDir, "logoutuser"),
@@ -1991,6 +2047,29 @@ func TestHandleChangePassword_InvalidatesExistingToken(t *testing.T) {
 		"a planted token row must be live on disk before the password change (precondition)")
 	require.True(t, verifyRawInSet2229R2(t, tmpDir, "tknuser", plantedRaw),
 		"precondition: the planted token must verify before the password change")
+
+	// Step 1b: plant a live session-cookie hash too — a signed-in browser
+	// session must be revoked by the password change, not only the bearer
+	// set. Required present (and verifying) BEFORE the change; the Step 3a
+	// empty-after assertion proves revocation only because this precondition
+	// holds.
+	sessionRaw := "session-cookie-raw-change-password-2229"
+	plantedSessionHash := plantSessionHash2229R2(t, tmpDir, "tknuser", sessionRaw)
+	diskDataBefore, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
+	require.NoError(t, err)
+	var diskCfgBefore map[string]any
+	require.NoError(t, json.Unmarshal(diskDataBefore, &diskCfgBefore))
+	gwMapBefore, ok := diskCfgBefore["gateway"].(map[string]any)
+	require.True(t, ok, "gateway key must be present in config.json before the password change")
+	usersBefore, ok := gwMapBefore["users"].([]any)
+	require.True(t, ok, "users array must be present in config.json before the password change")
+	require.Len(t, usersBefore, 1)
+	userMapBefore, ok := usersBefore[0].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, plantedSessionHash, userMapBefore["session_token_hash"],
+		"precondition: a live session_token_hash must sit on disk before the password change")
+	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(plantedSessionHash), []byte(sessionRaw)),
+		"precondition: the planted session hash must verify against its raw cookie value")
 
 	// Step 2: Change password — must clear token_hash and session_token_hash.
 	cpBody := `{"current_password":"OldTokenPass1","new_password":"NewTokenPass2"}`

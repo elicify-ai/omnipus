@@ -42,9 +42,8 @@
 //     The contracts themselves are guarded by make verify-contracts.
 //
 // Oracles come from the issue text and the ruling above, never from the
-// current handler output. Strengthened after the gpt-6.1-sol check of
-// 8b5de7fc64 (REPORT-2229-red-check.md, WARN score 0) and the CA refinement
-// of 15:51Z: complete-key-set comparison, nothing-replaces-it delivery scan,
+// current handler output. Strengthened after an independent check of
+// 8b5de7fc64: complete-key-set comparison, nothing-replaces-it delivery scan,
 // hash-set identity, onboarding-cookie guard, bounded retry.
 package gateway
 

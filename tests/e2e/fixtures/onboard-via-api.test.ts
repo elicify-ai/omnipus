@@ -176,6 +176,19 @@ describe('onboardViaAPI seeds the fallback (design.md §7 R9)', () => {
       // Each agent update carries the revision that agent's list entry reported.
       expect(gw.hits[4].body).toEqual({ revision: 'rev-mia', fallback_models })
       expect(gw.hits[5].body).toEqual({ revision: 'rev-jim', fallback_models })
+      // Each agent update must arrive under the same authenticated browser
+      // context the flow received: the session cookie and the CSRF cookie the
+      // complete answer issued, with the matching X-Csrf-Token. Without this,
+      // a helper that drops credentials on the agent calls would still pass
+      // wherever the gateway runs with auth bypass on.
+      const miaPut = gw.hits[4]
+      expect(miaPut.cookies['omnipus-session']).toBe('complete-session')
+      expect(miaPut.cookies['csrf']).toBe('complete-csrf')
+      expect(miaPut.headers['x-csrf-token']).toBe('complete-csrf')
+      const jimPut = gw.hits[5]
+      expect(jimPut.cookies['omnipus-session']).toBe('complete-session')
+      expect(jimPut.cookies['csrf']).toBe('complete-csrf')
+      expect(jimPut.headers['x-csrf-token']).toBe('complete-csrf')
     } finally {
       await gw.close()
     }
