@@ -272,10 +272,10 @@ async function cookieValueOf(context: BrowserContext): Promise<string> {
  * so the measurement sees what the app really opened. Must be installed BEFORE
  * the context's first page is created. Used to MEASURE that the chat WebSocket
  * closes within the spec's 15-second window after the End click — a fact no
- * screen assertion can see (the red-round runs already proved this wrapper sees
+ * screen assertion can see (the earlier red runs already proved this wrapper sees
  * the app's /api/v1/chat/ws handshakes).
  *
- * CORRECTION (an early M-G22 mutant trace, 17:37Z run): an earlier version of this
+ * CORRECTION (an early M-G22 mutant trace): an earlier version of this
  * comment said the close code is "recorded but NOT asserted". That left a
  * mutation hole: B's client discovers an ended sign-in itself (the live-browser
  * panel's REST poll hits 401 → forceLogout → navigation closes the sockets
@@ -662,7 +662,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       // Strict mode: the product auto-titles the chat from its first message
       // ("Extra chat — G-22 sent message"), and that sidebar span also
       // contains this text — a bare getByText resolves to 2 elements (the
-      // strict-mode violation an earlier run failed on, 17:34Z). Assert B's own
+      // strict-mode violation an earlier run failed on). Assert B's own
       // message bubble, not any text carrying the phrase.
       await expect(
         pageB.getByTestId('user-message').filter({ hasText: 'G-22 sent message' }),
@@ -718,7 +718,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
         mock.calls(),
         'the stand-in still holds the tool round at the End dialog (the turn is running while B is ended)',
       ).toBe(1)
-      // #1096 addition 1 (red-round evidence): record the first 401 B's page
+      // #1096 addition 1 (red evidence): record the first 401 B's page
       // receives from here on — B's own discovery path (the live-browser
       // panel's REST poll → forceLogout → client-side closes) against the
       // server's terminal request. Printed with the socket times below.
@@ -754,7 +754,6 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
             })),
         heldIds,
       )
-      // eslint-disable-next-line no-console
       console.log(
         'G22-SOCKET-TIMES-pre endClickedAt=', endClickedAt,
         'first401OnB=', JSON.stringify(first401OnB),
@@ -795,7 +794,6 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
             })),
         heldIds,
       )
-      // eslint-disable-next-line no-console
       console.log(
         'G22-SOCKET-TIMES endClickedAt=', endClickedAt,
         'first401OnB=', JSON.stringify(first401OnB),

@@ -74,7 +74,7 @@ export async function startTerminalOutcomeProvider(opts?: { narration?: string; 
         (tool.function as Record<string, unknown> | undefined)?.name === 'ToolSearch');
       if (calls !== 1 || !offered) {
         if (finalAnswer !== '' && calls === 2) {
-          // Additive (G-22 running-turn row, CA 16:38Z): the released tool
+          // Additive (G-22 running-turn row, #1096): the released tool
           // round makes the gateway call the model a second time with the
           // tool result; answer it with the plain final text so the turn
           // completes. The default (finalAnswer unset) still refuses this
