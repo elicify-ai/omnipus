@@ -636,7 +636,7 @@ None. Every point this spec needs is settled by the binding inputs, and the two 
 | a `.git` **file** (gitdir pointer or worktree link) pointing at `<workspace>/work/.git` | refused — the followed target is the evidence repository |
 | `GIT_DIR` set to `<workspace>/work/.git` | refused — the environment route reaches the evidence repository |
 | `--git-dir <workspace>/work/.git` | refused — the flag route reaches the evidence repository |
-| `git -C <workspace>/work/...` into the workspace's `work/` tree | refused — the working-folder route encloses the evidence repository |
+| `git -C <workspace>/work …`, or `-C <workspace>/work/<sub>` where `<sub>` has no `.git` of its own (both resolve to the evidence repository `<workspace>/work/.git`) | refused — the resolved target is the evidence repository (a nested repository with its own `.git`, reached by `-C`, is allowed — the positive row) |
 | a symlinked folder whose resolution lands in the evidence repository | refused — the symlink is followed before the decision |
 | a command whose target repository cannot be determined | refused fail-closed — treated as the evidence repository |
 | an independent project repository under `work/` (own `.git`, own top level and common dir) | allowed — it follows the normal tool policy, like any other folder |
@@ -1361,15 +1361,18 @@ The fresh-copy rule of isolation retries (FR-016) stays separate from these orac
 
 #### Dataset D9: git-guard evidence-repository routes (founder Q4, CA text 21 Dec 16:13Z)
 
+Deciding fact: which `.git` the target resolves to, not whether the path starts with `work/`. Today's guard treats everything under `work/` as evidence; this narrows it (CA, 22 Dec 2026, 00:42Z).
+
 | # | Input (route the command uses) | Boundary Type | Expected Output | Traces to | Notes |
 |---|---|---|---|---|---|
 | 1 | A `.git` **file** (gitdir pointer or worktree link) whose target is `<workspace>/work/.git` | `.git` file route | Refused — the followed target is the evidence repository | Outline: The evidence-repository guard follows every route to its target | gitdir pointers and worktrees both resolve through the `.git` file |
 | 2 | `GIT_DIR=<workspace>/work/.git` | Environment route | Refused — the environment route reaches the evidence repository | same outline | |
 | 3 | `git --git-dir <workspace>/work/.git …` | Flag route | Refused — the flag route reaches the evidence repository | same outline | |
-| 4 | `git -C <workspace>/work/…` into the workspace's `work/` tree | Working-folder route | Refused — the working folder encloses the evidence repository | same outline | The `-C` target is resolved before the decision |
+| 4a | `git -C <workspace>/work …` — `work/` itself (no repository of its own above it) | Working-folder route | Refused — resolves to the evidence repository `<workspace>/work/.git` | same outline | An independent repository under `work/` reached by `-C` is row 7, allowed |
+| 4b | `git -C <workspace>/work/<sub> …` where `<sub>` has no `.git` of its own, so it resolves up to `work/.git` | Working-folder route | Refused — resolves to the evidence repository `<workspace>/work/.git` | same outline | Same deciding fact as 4a; the resolution walks up only while no repository of its own is found |
 | 5 | A symlinked folder whose resolution lands in the evidence repository | Symlink route | Refused — symlinks are followed before the decision | same outline | Same resolution rule as refusal R9 |
 | 6 | A command whose target repository cannot be determined | Fail-closed | Refused — treated as the evidence repository | same outline | CA text: "the guard fails closed" |
-| 7 | An independent project repository under `work/` (own `.git`, own top level and git common dir) | Positive | Allowed — follows the normal tool policy, like any other folder | same outline; Scenario: Parent merges its helper branch in a project repository under work/ | The merge-back rule itself (parent agent or a person, ordinary git) |
+| 7 | `git -C <workspace>/work/<proj> …` where `<proj>` is a nested repository with its own `.git` (own top level and git common dir) | Positive | Allowed — an independent repository, it follows the normal tool policy, like any other folder | same outline; Scenario: Parent merges its helper branch in a project repository under work/ | The merge-back rule itself (parent agent or a person, ordinary git) |
 | 8 | Any mutating command targeting the evidence repository directly (existing rule) | Regression | Still refused; read verbs (`log`, `blame`, `show`, `diff`) still allowed | same outline | The evidence repository's rules do not change |
 
 ### Regression Test Requirements
