@@ -6,7 +6,7 @@
  * uat-validator lanes; this file is the automated surface the e2e shards own
  * from the landing onwards.
  *
- * CA ruling 22 Dec 2026 06:01Z, re-oracle of G-27 under ADR-067: the preview
+ * #1096, re-oracle of G-27 under ADR-067: the preview
  * URL lives only in the sandboxed iframe. G-27 therefore reads the preview
  * URL from the Library preview iframe's src, asserts the /library-preview/
  * prefix BEFORE using it, and drives the FR-092 revocation leg through
@@ -27,7 +27,7 @@
  * login-crosstalk guard sanctions this file under class (b) for exactly that
  * reason.
  *
- * The #598 fixture rule (Chief Architect ruling, 19 Dec): the cap stays 10
+ * The #598 fixture rule (the chief architect's 19 Dec decision): the cap stays 10
  * and no test raises it. Eviction is by last use (D-5), so the G-20 rows keep
  * their own row's sign-in USED between scripted sign-ins — it is never the
  * one used longest ago. The list rows assert max_sessions === 10.
@@ -47,14 +47,14 @@ import { GatewayProcess } from './fixtures/gateway-process'
 import { E2E_MODEL } from './fixtures/e2e-model'
 import { startTerminalOutcomeProvider, TERMINAL_NARRATION } from './fixtures/terminal-outcome-provider'
 
-// retries: 0 lives in the SPEC FILE so every runner of it — CI shards
-// included, which never load the diag job's config — gets it; a
+// retries: 0 lives in the SPEC FILE so every consumer of it — CI shards
+// included, which never load a test-local config — gets it; a
 // flake-classified re-run must never turn a real red into a green.
 // #1096: serial mode dropped — a red in one row must not skip the rest
 // (the rows are independent: each builds its own gateway, provider, users,
 // teardown). Rows still run one at a time in declaration order (config:
-// workers:1, fullyParallel:false). retries stays 0 here AND in the diag
-// config — the CI default is 3, and a flake-classified re-run must never
+// workers:1, fullyParallel:false). retries stays 0 here AND in the
+// test config — the CI default is 3, and a flake-classified re-run must never
 // turn a real red into a green.
 test.describe.configure({ retries: 0 })
 
@@ -64,8 +64,8 @@ test.describe.configure({ retries: 0 })
 // baseURL pointed at its row's own gateway.
 test.use({ storageState: { cookies: [], origins: [] } })
 // A row boots a real gateway, drives several browser contexts through the SPA
-// and holds 15-second windows open. 180 s: measured from the sixrows-2 run,
-// the slowest of the seven tests is 23.8 s (G-22) — under the ruling's 90 s
+// and holds 15-second windows open. 180 s: measured from an earlier
+// the slowest of the seven tests is 23.8 s (G-22) — under the 90 s
 // threshold; the file-level timeout here wins over any run config.
 test.setTimeout(180_000)
 
@@ -76,7 +76,7 @@ const OTHERS_PATH = '/api/v1/auth/browser-sessions/sign-out-others'
 /** One row's own isolated gateway: a local mock provider answers the model
  * calls (the fixture onboards with a fixed placeholder key — never a real
  * secret), and the admin credentials match the rows' own literals below.
- * seedUsers (G-24 only, CA 15:34Z) pre-seeds gateway.users[] rows into
+ * seedUsers (G-24 only, #1096) pre-seeds gateway.users[] rows into
  * config.json BEFORE the gateway starts; with an admin row present the
  * fixture's onboarding POST is refused with 409 and tolerated by the fixture
  * (gateway-process.ts onboardAndLogin), and login works against the seeded
@@ -96,7 +96,7 @@ async function startRowGateway(opts: { seedUsers?: GatewaySeedUser[]; finalAnswe
   return { mock, gw }
 }
 
-/** The gateway.users[] row wire shape this spec seeds (CA 15:34Z): the keys
+/** The gateway.users[] row wire shape this spec seeds (#1096): the keys
  * of UserConfig / TokenEntry (pkg/config/config.go:1515-1547) — username,
  * password_hash (bcrypt), tokens[] with a legacy whole-token bcrypt row
  * (id "" — no embedded id, the #2229 guard's appendLegacyRow2229 shape). */
@@ -106,7 +106,7 @@ interface GatewaySeedUser {
   tokens: Array<{ id: string; hash: string; created_at: string }>
 }
 
-// G-24 CA 15:34Z: the app-token leg's credentials, generated ONCE (Go
+// G-24 (#1096): the app-token leg's credentials, generated ONCE (Go
 // golang.org/x/crypto/bcrypt, cost 4 = bcrypt.MinCost, zz-tokgen one-off,
 // 2026-12-22) and embedded — the fixture has no bcrypt dependency, and these
 // are hermetic test-gateway credentials, not secrets (the plaintext password
@@ -120,7 +120,7 @@ const G24_LEGACY_APP_TOKEN = 'omnipus_2375a6d196c23df90a0d6d485ec38a4d0921ca77e8
 const G24_LEGACY_TOKEN_HASH = '$2a$04$wd0eXsx7Y2r2gKpUX5Vyeerj9wVY9Kh3klR7mp4iY..y8ngDq2VKq'
 const G24_SEED_PW_HASH = '$2a$04$Q/55BUj2ASbczbaePuGqzep8qGoCOOlETfsNAHUGuvYCmTs8wIYju'
 
-/** The G-24 gateway's pre-seeded admin user row (CA 15:34Z): the admin this
+/** The G-24 gateway's pre-seeded admin user row (#1096): the admin this
  * file signs in everywhere (password admin123, hash above) plus the legacy
  * app-token row the bearer leg exercises. created_at is a fixed old date —
  * oldest-first eviction would never touch a fresh one-row set anyway. */
@@ -152,7 +152,7 @@ async function seedLibraryDocument(gw: GatewayProcess): Promise<string> {
 }
 
 /** Sign in through the real form on this row's own gateway. The primer load
- * first: on a loaded runner a fresh context's first bundle parse can outlast
+ * first: on a loaded machine a fresh context's first bundle parse can outlast
  * the shared login helper's own budgets, so the sign-in must measure the
  * sign-in, not a cold start. The premise (the form renders) is setup, not a
  * row oracle. */
@@ -190,7 +190,7 @@ async function scriptedSignIn(username: string, password: string, baseURL: strin
   const res = await jar.post('/api/v1/auth/login', {
     data: { username, password },
     // A wedged server must fail loudly with a named error, not hang the
-    // whole test budget (CA ruling 22 Dec 09:22Z).
+    // whole test budget (#1096).
     timeout: 30_000,
   })
   expect(res.status(), 'a scripted sign-in must succeed').toBe(200)
@@ -202,10 +202,10 @@ async function scriptedSignIn(username: string, password: string, baseURL: strin
   return { jar, cookieValue: value }
 }
 
-/** The app-token observable (G-24 CA point 3): an authenticated API address
+/** The app-token observable (G-24's bearer leg): an authenticated API address
  * that accepts account bearer tokens via Authorization: Bearer. The token is
  * NOT the login answer's — #2229 removes that field two days after lane C
- * lands (CA 15:34Z). It is the SEEDED legacy row: an "omnipus_" + 64-hex
+ * lands (#1096). It is the SEEDED legacy row: an "omnipus_" + 64-hex
  * token (no embedded id) whose WHOLE raw string is bcrypt-hashed in
  * gateway.users[admin].tokens[], written into the test gateway's config.json
  * BEFORE it starts — the exact shape of the #2229 guard "old token row still
@@ -266,13 +266,13 @@ async function cookieValueOf(context: BrowserContext): Promise<string> {
   return session!.value
 }
 
-/** The socket observable (CA 15:20Z ruling, G-22): wraps window.WebSocket in
+/** The socket observable (G-22): wraps window.WebSocket in
  * every page of this context so each socket the app opens is recorded into
  * window.__wsEvents (id, url, openedAt, closedAt, code, errorAt) — page-side,
  * so the measurement sees what the app really opened. Must be installed BEFORE
  * the context's first page is created. Used to MEASURE that the chat WebSocket
  * closes within the spec's 15-second window after the End click — a fact no
- * screen assertion can see (the DIAG runs already proved this wrapper sees
+ * screen assertion can see (the red-round runs already proved this wrapper sees
  * the app's /api/v1/chat/ws handshakes).
  *
  * CORRECTION (an early M-G22 mutant trace, 17:37Z run): an earlier version of this
@@ -516,7 +516,7 @@ test.describe('G-19 — two browsers, Sign out, and the #1595 cookie jars', () =
       const ctxC = await browser.newContext({ baseURL: gw.baseURL })
       const pageC = await ctxC.newPage()
       await signInViaForm(pageC, gw)
-      // The #1595 case's other half (lead/CA 15:21Z gap): the driver's OLD
+      // The #1595 case's other half (the gap the first #1595 fix left): the driver's OLD
       // cookie, checked RIGHT AFTER the browser signs in — a browser sign-in
       // must end no other sign-in (Q2 A: Sign out ends this browser only, and
       // a fresh sign-in ends no one until the cap evicts).
@@ -622,7 +622,7 @@ test.describe('G-20 — the cap and eviction (scripted jars)', () => {
 
 // ── G-22 ─────────────────────────────────────────────────────────────────────
 
-// #1096 running-turn ruling: the stand-in's final answer, streamed on its
+// #1096 running-turn requirement: the stand-in's final answer, streamed on its
 // SECOND model call — the one the gateway makes after the held tool round is
 // released. Plain prose, no tool calls: the turn must FINISH, and this text
 // in the same chat after B returns is the proof it finished (ADR-082 — only
@@ -635,13 +635,13 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
     try {
       const ctxA = await browser.newContext({ baseURL: gw.baseURL })
       const ctxB = await browser.newContext({ baseURL: gw.baseURL })
-      // CA 15:20Z ruling — MEASURE in B that the WebSocket closes within 15 s
+      // #1096 — MEASURE in B that the WebSocket closes within 15 s
       // after End (spec's 15-second window): instrument B's sockets BEFORE any
       // page exists, so every WebSocket the app opens is recorded.
       await recordWebSockets(ctxB)
       const pageA = await ctxA.newPage()
       const pageB = await ctxB.newPage()
-      // #1096: the G22-FAULT2-DIAG test-side forwarder is OUT — it
+      // #1096: the removed test-side console forwarder is OUT — it
       // waited for a line the finished product never writes (dead code), and
       // fault 2 is closed (#1096: an earlier e2e trace shows A's stray
       // notice was the plain forced text — A's stray notice is fault 1, and
@@ -651,7 +651,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
 
       // B: a chat with one sent message, one typed-but-unsent message, and the
       // live-browser panel open — in a SECOND chat, opened through the app's
-      // own public surfaces (CA ruling 13:30Z: the existing freshChat helper —
+      // own public surfaces (#1096: the existing freshChat helper —
       // POST /api/v1/sessions + the /sessions/<id> deep-link route; no
       // test-only hook). The default place after sign-in is the first agent's
       // main chat (workspaceEntryFlow.ts), so this chat differs from it — that
@@ -667,7 +667,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       await expect(
         pageB.getByTestId('user-message').filter({ hasText: 'G-22 sent message' }),
       ).toBeVisible()
-      // #1096 running-turn ruling: the stand-in answers call 1 with its
+      // #1096 running-turn requirement: the stand-in answers call 1 with its
       // narration and then HOLDS the tool round — the turn is left RUNNING
       // while B is ended. The narration painting proves call 1 was answered.
       await expect(pageB.getByText(TERMINAL_NARRATION, { exact: true })).toBeVisible({ timeout: 30_000 })
@@ -678,7 +678,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       await expect(pageB.locator('[aria-label="Live browser panel"]')).toBeVisible({ timeout: 30_000 })
       await pageB.getByRole('combobox', { name: 'Message input' }).fill('G-22 unsent message')
 
-      // The return place, read BEFORE A ends B (CA 13:30Z item 3): the second
+      // The return place, read BEFORE A ends B (the return-place requirement): the second
       // chat's session id (freshChat's own binding guard proved
       // data-active-session-id on it) and its full address. The address must
       // carry that chat's open=<session id> — if the app never puts it there,
@@ -689,7 +689,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       const addrBefore = pageB.url()
       expect(
         addrBefore,
-        'the second chat is open=<session id> in the address (CA 13:30Z item 3)',
+        'the second chat is open=<session id> in the address (#1096)',
       ).toContain(`open=${fc.sessionId}`)
 
       // #1096 rework (review findings 1+6): the close window starts at the
@@ -718,7 +718,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
         mock.calls(),
         'the stand-in still holds the tool round at the End dialog (the turn is running while B is ended)',
       ).toBe(1)
-      // #1096 addition 1 (red diagnostics): record the first 401 B's page
+      // #1096 addition 1 (red-round evidence): record the first 401 B's page
       // receives from here on — B's own discovery path (the live-browser
       // panel's REST poll → forceLogout → client-side closes) against the
       // server's terminal request. Printed with the socket times below.
@@ -756,7 +756,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       )
       // eslint-disable-next-line no-console
       console.log(
-        'G22-SOCKDIAG-pre endClickedAt=', endClickedAt,
+        'G22-SOCKET-TIMES-pre endClickedAt=', endClickedAt,
         'first401OnB=', JSON.stringify(first401OnB),
         'sockets=', JSON.stringify(sockDiagPre),
       )
@@ -797,7 +797,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       )
       // eslint-disable-next-line no-console
       console.log(
-        'G22-SOCKDIAG endClickedAt=', endClickedAt,
+        'G22-SOCKET-TIMES endClickedAt=', endClickedAt,
         'first401OnB=', JSON.stringify(first401OnB),
         'sockets=', JSON.stringify(sockDiag),
       )
@@ -835,7 +835,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
           // #1096: the frame TEXT identifies WHICH error frame —
           // "This browser's sign-in has ended.", the sign-in-ended ErrorFrame
           // (pkg/gateway/browser_signin_sockets.go signInEndedMessage; the
-          // CA's ruling pins the text as the held-socket check). A reconnect
+          // #1096 pins the text as the held-socket check). A reconnect
           // of the ended sign-in is also refused with an error frame + 1008,
           // so text + held-id matching together prove it was THIS socket's
           // terminal request.
@@ -877,7 +877,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       // again either (checked after the re-sign-in below as well).
       await expect(pageB.getByText('Authentication failed for the live browser view')).not.toBeVisible()
 
-      // #1096 running-turn ruling: B is ended — release the stand-in's
+      // #1096 running-turn requirement: B is ended — release the stand-in's
       // held tool round NOW. The turn keeps running on the gateway (ADR-082:
       // only an explicit Stop ends a turn), completes after the release, and
       // its final answer must be in the same chat when B returns (asserted
@@ -885,7 +885,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       mock.finishToolRound()
 
       // After signing in again, B is back on the chat it was on (FR-097
-      // return). CA 13:30Z correction: NOT loginAs — its opening page.goto('/')
+      // return). #1096 correction: NOT loginAs — its opening page.goto('/')
       // re-enters the app and the route guard then saves "/" as the return
       // place over the saved chat (src/routes/-authenticatedBeforeLoad.ts:26
       // and :51-54). B is ALREADY on the sign-in screen, so the row signs in
@@ -895,14 +895,14 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       // signInViaForm applies before the row drives the app.
       await completeLoginForm(pageB, { username: 'admin', password: 'admin123' })
       await expect(pageB.getByRole('banner')).toBeVisible({ timeout: 30_000 })
-      // CA 13:30Z item 3, two checks. Either one alone can be satisfied by the
+      // #1096: two checks. Either one alone can be satisfied by the
       // last-chat-per-workspace localStorage (src/store/session.ts:79) without
       // the return place surviving, so BOTH must hold.
       await expect(
         pageB.locator(`[data-active-session-id="${fc.sessionId}"]`),
         'FR-097: the re-opened surface is bound to the session B was on',
       ).toBeVisible({ timeout: 30_000 })
-      // CA 13:48Z: the address check WAITS (30 s) instead of one read — the
+      // #1096: the address check WAITS (30 s) instead of one read — the
       // reload after sign-in takes a moment. Strictness unchanged: toHaveURL
       // with a string is exact full-URL equality, so open=<session id> must
       // match (FR-097: B returns to the address B was on, not the default
@@ -933,17 +933,17 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       // present) is absent. Any text it could carry — forced sign-out or
       // server error — renders through that single element.
       await openAccountMenu(pageA)
-      // #1096: the test-side FAULT-2 diagnostics are REMOVED — the
-      // sign-in page consumes and deletes the three notice keys at once
-      // (consumeSignOutNotice, src/lib/authLogout.ts) and the stored value is
-      // only a total, so neither the keys nor the non-2xx list can say which
-      // part fed the count. The runner-only diagnostic build (job-6/
-      // diag-unsentcounts.py, applied by the job script, never committed,
-      // restored in the EXIT trap) logs countUnsentForSignOut's parts
-      // instead: drafts, unsent list, queue, message statuses — numbers +
-      // chat ids, no message text.
       await pageA.getByRole('menuitem', { name: 'Sign out' }).click()
       await expect(pageA).toHaveURL(/#\/login/)
+      // #1096: the notice element mounts in an effect AFTER the sign-in
+      // page's first draw (src/routes/login.tsx), so a no-notice read
+      // taken at once can pass on an undrawn page. The page must be
+      // drawn and its effects run first: the Username field visible and
+      // holding a typed value — then the no-notice check below means
+      // something.
+      await expect(pageA.locator('#login-username')).toBeVisible({ timeout: 30_000 })
+      await pageA.locator('#login-username').fill('g22')
+      await expect(pageA.locator('#login-username')).toHaveValue('g22')
       await expect(pageA.getByTestId('logout-notice')).not.toBeVisible()
 
       await ctxA.close()
@@ -976,7 +976,7 @@ test.describe('G-23 — the Sign-in section: three entry points, End, bulk, stal
       await openSignInSection(page)
       // Setup premise: the session list is fetched after the section mounts;
       // the End-button reads below must see rendered rows, not the loading
-      // state (CA ruling 22 Dec 09:22Z). The shared-row assert stays as is.
+      // state (#1096). The shared-row assert stays as is.
       await expect(page.getByRole('button', { name: /^End / }).first()).toBeVisible({ timeout: 30_000 })
       // #1096: each entry must prove it LANDS on Sign-in — heading AND
       // address. Entry 1 rides the account menu from the workspace, so its
@@ -1098,7 +1098,7 @@ test.describe('G-23 — the Sign-in section: three entry points, End, bulk, stal
 test.describe('G-24 — a password change ends every browser and every app token', () => {
   test('local mode: two browsers and a script are all signed out after A changes the password', async ({ browser }) => {
     // This row's gateway carries the SEEDED admin + legacy app-token row
-    // (CA 15:34Z — see g24SeedUsers above): the bearer leg's token exists
+    // (#1096 — see g24SeedUsers above): the bearer leg's token exists
     // before the gateway starts, so no sign-in answer is ever read for it.
     const { mock, gw } = await startRowGateway({ seedUsers: g24SeedUsers() })
     try {
@@ -1115,7 +1115,7 @@ test.describe('G-24 — a password change ends every browser and every app token
         stateRes.status,
         'G-24 setup: the seeded gateway must accept marking onboarding complete',
       ).toBe(200)
-      // CA 15:22Z points 1-4 for this row, each with its own check:
+      // Four requirements for this row, each with its own check (#1096):
       // 1. the cookie VALUES of A and B are read BEFORE the change and the
       //    SAVED values are used afterwards (the server clears A's cookie
       //    with its answer; reading after would find none or send an empty
@@ -1127,8 +1127,8 @@ test.describe('G-24 — a password change ends every browser and every app token
       //    signed-in-browsers-spec.md:1119 "two browsers and a script with an
       //    app token", FR-083:1326 clears every app token): 200 before, 401
       //    after, on an address that accepts app tokens (GET /api/v1/
-      //    workspaces behind checkBearerAuth, rest.go:604 withAuth). CA
-      //    15:34Z: the token is NOT the login answer's — #2229 removes that
+      //    workspaces behind checkBearerAuth, rest.go:604 withAuth).
+      //    #1096: the token is NOT the login answer's — #2229 removes that
       //    field — it is the seeded legacy row, and FR-083's token clearing
       //    (um["tokens"], rest_auth.go:1207-1208) is what must 401 it.
       // 4. BOTH changes WAIT FOR the finished answer — waitForResponse on
@@ -1151,10 +1151,10 @@ test.describe('G-24 — a password change ends every browser and every app token
         await page.getByLabel(/current password/i).fill(current)
         await page.getByLabel(/^new password/i).fill(next)
         await page.getByLabel(/confirm new password/i).fill(next)
-        // CA point 4 (lead 15:22Z; the sixrows-2 G-24 red raced a change that
+        // Requirement 4 (#1096; an earlier red run raced a change that
         // had not finished): the POST response is armed BEFORE the click and
         // its status is asserted — the server hashes, ends sign-ins, reloads
-        // the config store and only then answers (CA 15:10Z), so until the
+        // the config store and only then answers (#1096), so until the
         // 200 the sign-out checks below would race a half-applied change.
         const respPromise = page.waitForResponse(
           (r) => r.url().includes('/api/v1/auth/change-password') && r.request().method() === 'POST',
@@ -1168,11 +1168,11 @@ test.describe('G-24 — a password change ends every browser and every app token
         ).toBe(200)
       }
 
-      // CA point 1: the values are saved BEFORE the change and reused after.
+      // Requirement 1: the values are saved BEFORE the change and reused after.
       const aCookie = await cookieValueOf(ctxA)
       const bCookie = await cookieValueOf(ctxB)
 
-      // CA point 2 + 3: every observable works BEFORE the change — 200 on the
+      // Requirements 2 + 3: every observable works BEFORE the change — 200 on the
       // same addresses the after-checks use, and the app token's Bearer leg.
       await expectSignedIn(pageA.request, aCookie, 'A is signed in before the change')
       await expectSignedIn(pageB.request, bCookie, 'B is signed in before the change')
@@ -1187,11 +1187,11 @@ test.describe('G-24 — a password change ends every browser and every app token
       await expectBearerOut(script.jar, G24_LEGACY_APP_TOKEN, 'the script\'s APP TOKEN is refused after the change (Bearer 401)')
 
       // Restore the password at once so the rest of the run keeps its account.
-      // CA point 4 applies to this change too: same armed wait, same 200.
+      // Requirement 4 applies to this change too: same armed wait, same 200.
       await signInViaForm(pageA, gw, 'admin123-new')
       await changePasswordOn(pageA, 'admin123-new', 'admin123', 'change back to admin123')
 
-      // CA point 4's last leg: the OLD password works again.
+      // Requirement 4's last leg: the OLD password works again.
       const again = await scriptedSignIn('admin', 'admin123', gw.baseURL)
       await expectSignedIn(again.jar, again.cookieValue, 'the old password signs in again after the change back')
 
@@ -1210,7 +1210,7 @@ test.describe('G-24 — a password change ends every browser and every app token
 // are covered by the Go integration RED tests (browser_sessions_preview_
 // test.go) and the hands-on G-27 lane, and are deliberately not driven here.
 //
-// CA ruling 22 Dec 2026 06:01Z, re-oracle of G-27 under ADR-067: the preview
+// #1096, re-oracle of G-27 under ADR-067: the preview
 // URL lives only in the sandboxed iframe — the row reads it from the iframe's
 // src attribute and asserts the /library-preview/ prefix BEFORE using it; the
 // revocation leg runs through context fetches in this same row.
@@ -1254,7 +1254,7 @@ test.describe('G-27 — ending a browser revokes its preview links', () => {
       const servedB = await pageB.request.get(bPreviewUrl!, { timeout: 30_000 })
       expect(servedB.status(), 'B\'s freshly minted preview serves before the revocation').toBe(200)
 
-      // CA addition (lead 13:15Z): a live link also serves from a PRIVATE
+      // #1096 addition: a live link also serves from a PRIVATE
       // window before the sign-out — the grant rides the minted URL, not a
       // session. Proof rule: if this fetch were ever refused while B is
       // signed in, the private-window channel would not carry live grants
@@ -1290,7 +1290,7 @@ test.describe('G-27 — ending a browser revokes its preview links', () => {
       // product's. (Correction to the earlier round report: the round before never
       // reached that check at all — its G-27 stopped at the old flow
       // defect, spec.ts:1287.) The direct-address entry stays (#1096's
-      // shell-less-Library diagnosis and the earlier goBack disproof are
+      // shell-less-Library analysis and the earlier goBack disproof are
       // the record; G-23 entry 3 proves the app honors ?tab=devices and
       // entry 1 the canonical tab=signin address).
       const pageA2 = await ctxA.newPage()
