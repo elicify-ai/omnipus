@@ -171,7 +171,7 @@ func (e *localOnboardEnv) auditEvents(t *testing.T) []map[string]any {
 // bcrypt password hash and NO token row, the session and CSRF cookies are
 // issued, and the JSON response carries the username and NO token (#2229
 // removes the bootstrap token; the cookies are the bootstrapped credential).
-// CA-RULING-1556 R2 group A (was
+// Turned over (was
 // TestLocalOnboardingComplete_Success_CreatesAdminAndIssuesSessionAndToken,
 // which asserted the token the answer used to carry — renamed because the
 // old name is no longer true). The cookie/CSRF/password checks stay.

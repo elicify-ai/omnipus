@@ -491,7 +491,7 @@ func StartTestGateway(t *testing.T, opts ...Option) *TestGateway {
 		})
 	}
 
-	// Issue #2236 (CA 15:17Z): an enforcing boot ALSO stores a process-wide
+	// Issue #2236: an enforcing boot ALSO stores a process-wide
 	// startup-grants record — pkg/gateway/sandbox_apply.go:835-837 stores
 	// as.startupGrantRecord (built at :519-524 under the confined model) right
 	// after the turn-policy base above — and it stays for the whole process

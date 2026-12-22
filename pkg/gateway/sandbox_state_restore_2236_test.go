@@ -114,12 +114,12 @@ func Test2236GatewayBootRestoresTurnPolicyBase(t *testing.T) {
 // process-wide sandbox state is back at the zero state once they ended — each
 // of them restores what it changed at cleanup. Two pieces of state are
 // checked: the turn-policy base (an enforcing call registers; permissive and
-// degraded paths unregister) and the component startup-grants record (CA
-// 15:17Z: the enforce + confined path stores one for the whole process,
+// degraded paths unregister) and the component startup-grants record (the
+// enforce + confined path stores one for the whole process,
 // pkg/gateway/sandbox_apply.go:835-837 and :519-524; nothing but an explicit
 // SetStartupGrants(nil) clears it).
 // This file sorts after both leaker files, so declaration order runs this
-// test last; the proof job records the actual order with -v.
+// test last; the -v output records the actual order.
 func Test2236BaseZeroAfterLeakers2236(t *testing.T) {
 	if sandbox.TurnPolicyBaseInstalled() {
 		base, _ := sandbox.RegisteredTurnPolicyBase()

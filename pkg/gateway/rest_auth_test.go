@@ -95,7 +95,7 @@ func newTestRestAPIWithHomeAuth(t *testing.T) *restAPI {
 // Then 200 with {"username":"testuser"} — no "token" key at all,
 // And the omnipus-session cookie is set,
 // And config.json's token set is unchanged.
-// CA-RULING-1556 R2 group A (was TestHandleLogin_Success, which asserted a
+// Turned over (was TestHandleLogin_Success, which asserted a
 // non-empty "token" — exactly the field #2229 removes; renamed because the
 // old name is no longer true).
 func TestHandleLogin_Success_NoTokenInAnswer(t *testing.T) {
@@ -159,11 +159,11 @@ func newRestAPIWithSingleUser(t *testing.T, username, passwordHash string) *rest
 	}
 }
 
-// --- #2229 R2 helpers (CA-RULING-1556) ---
+// --- #2229 helpers ---
 //
 // #2229 removes the sign-in token from the login and onboarding answers. The
 // old tests in this file asserted that sign-in ISSUES a bearer token; the
-// ruling (CA-RULING-1556) turns each of them around or re-proves it from a
+// requirement turns each of them around or re-proves it from a
 // PLANTED old row: every token row a user already holds must keep working,
 // and no sign-in may append or issue anything new. These helpers build and
 // inspect that state.
@@ -173,8 +173,8 @@ func newRestAPIWithSingleUser(t *testing.T, username, passwordHash string) *rest
 // that predates #2229: a legacy "omnipus_<64hex>" raw whose set-entry hash
 // is bcrypt over the full raw (for the legacy form TokenSecret(raw) == raw,
 // so the hash also verifies through VerifyTokenAgainst's scan branch).
-// Returns the raw token. CA-RULING-1556 R2 group B: "same proof, token from
-// a PLANTED old row".
+// Returns the raw token. Same proof as the sign-in rows, token from
+// a PLANTED old row.
 func plantTokenRow2229R2(t *testing.T, tmpDir, username string) string {
 	t.Helper()
 	raw, hash := legacyRawToken2229(t)
@@ -245,7 +245,7 @@ func plantSessionHash2229R2(t *testing.T, tmpDir, username, raw string) string {
 // tokenSetHashes2229R2 returns the sorted list of hashes in <username>'s
 // tokens[] set from config.json on disk. Compared as a whole sorted set, not
 // a count: a sign-in that appended a row fails, and so does one that removed
-// or rewrote one. CA-RULING-1556 R2 group A.
+// or rewrote one.
 func tokenSetHashes2229R2(t *testing.T, tmpDir, username string) []string {
 	t.Helper()
 	rawCfg, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
@@ -441,7 +441,7 @@ func TestHandleLogin_MethodNotAllowed(t *testing.T) {
 // Then neither answer carries a token field,
 // And the two omnipus-session cookies differ,
 // And each cookie authenticates its own user through withAuth(validate).
-// CA-RULING-1556 R2 group C (was TestHandleLogin_DifferentInputProducesDifferentToken,
+// Turned over (was TestHandleLogin_DifferentInputProducesDifferentToken,
 // which compared the removed answer tokens; renamed because its old name is
 // no longer true — sign-ins no longer produce tokens at all).
 func TestHandleLogin_TwoUsers_IndependentSessions(t *testing.T) {
@@ -584,14 +584,14 @@ func TestHandleLogin_ConcurrentRequests(t *testing.T) {
 // TestHandleValidateToken_ValidToken verifies that GET /api/v1/auth/validate
 // accepts a valid bearer token for user "testuser". The valid token comes
 // from a PLANTED old token-set row: #2229 keeps every existing row working
-// (CA-RULING-1556 R2 row 6) and login no longer issues tokens, so a planted
+// and login no longer issues tokens, so a planted
 // row is the only way to obtain one.
 // BDD: Given user "testuser" whose in-memory account holds one planted
 // legacy bearer-token row,
 // When GET /api/v1/auth/validate is called through the REAL withAuth
 // middleware with Authorization: Bearer <planted raw>,
 // Then 200 with {"username":"testuser"}.
-// CA-RULING-1556 R2 group B — must stay green before and after #2229.
+// Must stay green before and after #2229.
 func TestHandleValidateToken_ValidToken(t *testing.T) {
 	tmpDir := t.TempDir()
 	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcrypt.DefaultCost)
@@ -948,7 +948,7 @@ func injectUser(r *http.Request, username string) *http.Request {
 // issues tokens for the test to log out),
 // When that user POSTs /auth/logout presenting the planted token,
 // Then 204 No Content is returned and the planted row is gone from tokens[].
-// CA-RULING-1556 R2 group B (was proven from a login-issued token; same
+// Proven from a planted old row (was proven from a login-issued token; same
 // proof, token from a planted old row — green before and after #2229).
 // Traces to: Milestone 1 — HandleLogout implementation (pkg/gateway/rest_auth.go)
 func TestHandleLogout_Success(t *testing.T) {
@@ -1072,7 +1072,7 @@ func TestHandleLogout_TokenNoLongerValid(t *testing.T) {
 // When that user POSTs /auth/logout presenting planted token-1,
 // Then token-1 is removed from the on-disk set,
 // And planted token-2 still verifies.
-// CA-RULING-1556 R2 group B — green before and after #2229.
+// Green before and after #2229.
 func TestHandleLogout_RevokesOnlyPresentedToken(t *testing.T) {
 	api, tmpDir := newTestRestAPIWithUser(t, "multiuser", "multi-pass-123")
 
@@ -1268,7 +1268,7 @@ func TestHandleChangePassword_Success(t *testing.T) {
 // When POST /auth/login with the new password is called,
 // Then 200 OK with no token field in the answer,
 // And the omnipus-session cookie authenticates as cpuser2 through withAuth.
-// CA-RULING-1556 R2 group C (was TestHandleChangePassword_NewPasswordEnablesLogin,
+// Turned over (was TestHandleChangePassword_NewPasswordEnablesLogin,
 // which asserted a non-empty token — renamed because the old name is no
 // longer true).
 // Traces to: Milestone 1 — HandleChangePassword implementation (pkg/gateway/rest_auth.go)
@@ -1470,7 +1470,7 @@ func TestHandleChangePassword_Unauthenticated(t *testing.T) {
 // And config.json holds session_token_hash = bcrypt(session cookie value),
 // And the session cookie value string is NOT present anywhere in config.json,
 // And no bearer-token row was appended.
-// CA-RULING-1556 R2 group A (was TestHandleLogin_StoresBcryptedTokenHash,
+// Turned over (was TestHandleLogin_StoresBcryptedTokenHash,
 // which verified the removed answer token's hash; renamed because the old
 // name is no longer true — the credential now guarded is the session cookie).
 func TestHandleLogin_SessionCookieNotPlaintextInConfig(t *testing.T) {
@@ -1961,7 +1961,7 @@ func TestLogin_AfterOnboardingWithoutRestart(t *testing.T) {
 // TestHandleValidateToken_TriggerReloadNotConfigured keeps its original
 // point — validate works in the unit-test environment where reload is not
 // configured — but the valid bearer now comes from a PLANTED old token-set
-// row (login no longer issues tokens; CA-RULING-1556 R2 group B), and the
+// row (login no longer issues tokens), and the
 // request goes through the REAL withAuth middleware instead of a hand-built
 // context injection.
 // BDD: Given user "testuser" whose in-memory account holds one planted
@@ -2029,7 +2029,7 @@ func TestHandleValidateToken_TriggerReloadNotConfigured(t *testing.T) {
 //     /auth/validate through the real withAuth, returns 401.
 //
 // The existing token comes from a PLANTED old token-set row (login no longer
-// issues tokens; CA-RULING-1556 R2 group B — green before and after #2229).
+// issues tokens; green before and after #2229).
 //
 // BDD: Given a user "tknuser" with password "OldTokenPass1" whose tokens[]
 // set on disk holds one planted old row,

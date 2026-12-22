@@ -3,7 +3,7 @@
 // Copyright (c) 2026 Omnipus contributors
 
 // cli_token_reload_2229_test.go — issue #2229 GUARD row: with sign-in answers
-// no longer carrying a token (Chief Architect ruling of 22 Dec 2026), the
+// no longer carrying a token (issue #2229), the
 // tool token is the file <OMNIPUS_HOME>/cli.token, written at every gateway
 // start (pkg/app/internal/gateway/command.go → clitoken.EnsureCLIToken), and
 // /reload with that bearer keeps working.

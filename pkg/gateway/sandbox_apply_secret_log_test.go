@@ -154,7 +154,7 @@ func TestApplySandbox_SecretSetLog_Linux_Enforce_Protected(t *testing.T) {
 		}
 	})
 
-	// Issue #2236 (CA 15:17Z): the enforce call below also stores a
+	// Issue #2236: the enforce call below also stores a
 	// process-wide startup-grants record — this test's config omits the
 	// filesystem model, which resolves to confined (pkg/gateway/
 	// sandbox_apply.go:343), so componentStartupGrants returns ok and
@@ -260,7 +260,7 @@ func TestApplySandbox_SecretSetLog_ModelIncludedInBothVariants(t *testing.T) {
 		}
 	})
 
-	// Issue #2236 (CA 15:17Z): the protected subtest below (enforce + confined)
+	// Issue #2236: the protected subtest below (enforce + confined)
 	// also stores a process-wide startup-grants record —
 	// pkg/gateway/sandbox_apply.go:835-837, record built at :519-524 — and it
 	// stays for the whole process (pkg/preview/component/startup_grants.go:167),

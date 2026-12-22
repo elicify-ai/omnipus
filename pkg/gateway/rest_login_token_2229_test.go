@@ -2,11 +2,11 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-// rest_login_token_2229_test.go — issue #2229 (founder decision 21 Dec 2026,
-// Q1 A): "each sign-in response (login and onboarding complete) carries a
+// rest_login_token_2229_test.go — issue #2229 (the founder decision):
+// "each sign-in response (login and onboarding complete) carries a
 // long-lived access token that the web app never stores or uses. Stop
-// creating it." Bound by the Chief Architect ruling of 22 Dec 2026 on the
-// #2229 read-only map: no sign-in answer contains a token; the tool token is
+// creating it." Bound by the #2229 read-only map: no sign-in answer contains
+// a token; the tool token is
 // the file <OMNIPUS_HOME>/cli.token written at every gateway start; token
 // leaves BOTH LoginResponse AND OnboardingCompleteResponse; NOTHING REPLACES
 // IT; neither route stores a token row any more; existing leftover rows keep
@@ -29,7 +29,7 @@
 //     row-6 login subtest turns with the follow-up: a browser login removes
 //     the user's old rows (issue #2229 follow-up).
 //
-// Expected key lists and their source (CA refinement 22 Dec 15:51Z:
+// Expected key lists and their source (the rule:
 // "compare the COMPLETE set of top-level JSON keys in the answer with the
 // expected list — the current answer keys minus token"):
 //   - login: the pre-change answer is gen.LoginResponse{token, username}
@@ -42,9 +42,9 @@
 //     outcomes), so expected = {username} or {username, warning}.
 //     The contracts themselves are guarded by make verify-contracts.
 //
-// Oracles come from the issue text and the ruling above, never from the
-// current handler output. Strengthened after an independent check of
-// 8b5de7fc64: complete-key-set comparison, nothing-replaces-it delivery scan,
+// Oracles come from the issue text and the requirement above, never from the
+// current handler output. Strengthened to: complete-key-set comparison,
+// nothing-replaces-it delivery scan,
 // hash-set identity, onboarding-cookie guard, bounded retry.
 package gateway
 
@@ -206,10 +206,10 @@ func loginAdmin2229(t *testing.T, gw *testutil.TestGateway) *signInResponse2229 
 	return ans
 }
 
-// assertAnswerKeys2229 — CA refinement 22 Dec 15:51Z: compare the COMPLETE
+// assertAnswerKeys2229 — compare the COMPLETE
 // set of top-level JSON keys in a real sign-in answer against the expected
-// list ("the current answer keys minus token", Chief Architect ruling of
-// 22 Dec 2026: "token leaves LoginResponse AND OnboardingCompleteResponse;
+// list ("the current answer keys minus token" — #2229:
+// "token leaves LoginResponse AND OnboardingCompleteResponse;
 // nothing replaces it"). One check catches renamed, missing and extra fields.
 // allowedSets lists the acceptable complete key sets (sorted); the onboarding
 // answer carries the documented conditional warning field, so it allows both
@@ -230,11 +230,11 @@ func assertAnswerKeys2229(t *testing.T, body []byte, what string, allowedSets ..
 		}
 	}
 	require.Fail(t, "issue #2229: sign-in answer key set must match the expected list",
-		"%s: got keys %v; allowed sets: %v — the ruling removes token and nothing replaces it",
+		"%s: got keys %v; allowed sets: %v — the requirement removes token and nothing replaces it",
 		what, got, allowedSets)
 }
 
-// assertNoBearerDelivery2229 — CA ruling line 6: "nothing replaces it". No
+// assertNoBearerDelivery2229 — #2229: "nothing replaces it". No
 // response header, and no cookie other than the session and CSRF pair, may
 // carry a bearer-like value ("omnipus_" prefix): a renamed field or a second
 // delivery channel for the token fails here, on the pre-change code AND after
@@ -247,7 +247,7 @@ func assertNoBearerDelivery2229(t *testing.T, header http.Header, cookies []*htt
 		}
 		for _, v := range vals {
 			require.NotContains(t, v, "omnipus_",
-				"issue #2229 (ruling: nothing replaces it): response header %q carries a bearer-like value", key)
+				"issue #2229 (requirement: nothing replaces it): response header %q carries a bearer-like value", key)
 		}
 	}
 	for _, c := range cookies {
@@ -256,7 +256,7 @@ func assertNoBearerDelivery2229(t *testing.T, header http.Header, cookies []*htt
 			continue // the sign-in cookies themselves
 		}
 		require.NotContains(t, c.Value, "omnipus_",
-			"issue #2229 (ruling: nothing replaces it): response cookie %q carries a bearer-like value", c.Name)
+			"issue #2229 (requirement: nothing replaces it): response cookie %q carries a bearer-like value", c.Name)
 	}
 }
 
@@ -336,7 +336,7 @@ func legacyRawToken2229(t *testing.T) (raw string, hash string) {
 
 // appendLegacyRow2229 appends a legacy token row (no id, whole-token hash) to
 // <username>'s tokens in config.json on disk — simulating a leftover row from
-// an install that predates the #2229 change, which the ruling says is kept
+// an install that predates the #2229 change, which the requirement says is kept
 // working and never migrated.
 func appendLegacyRow2229(t *testing.T, gw *testutil.TestGateway, username, hash string) {
 	t.Helper()
@@ -435,7 +435,7 @@ func TestOnboardingAnswer2229_NoTokenField(t *testing.T) {
 }
 
 // TestSignIn2229_StoresNoNewTokenRow — RED row 3, both routes. Neither route
-// stores a new row in the user's token list any more (ruling: "neither route
+// stores a new row in the user's token list any more (#2229: "neither route
 // stores a token row any more"). The login subtest requires the token list
 // EMPTY after the login — issue #2229 follow-up: the first browser login
 // removes the user's old rows; the before-login positive control still
@@ -489,7 +489,7 @@ func TestSignIn2229_StoresNoNewTokenRow(t *testing.T) {
 }
 
 // TestCookieSignIn2229_WorksAfterSignIn — GUARD row 4. Cookie sign-in keeps
-// working after BOTH sign-ins (ruling line 10: "sign-in by cookie works after
+// working after BOTH sign-ins (#2229: "sign-in by cookie works after
 // both"): the cookies ONBOARDING issues (local mode's own sign-in) and the
 // cookies LOGIN issues, each authenticated against a protected request before
 // and independent of the other, each with the same unauthenticated 401
@@ -539,7 +539,7 @@ func TestCookieSignIn2229_WorksAfterSignIn(t *testing.T) {
 }
 
 // TestOldLoginTokenRow2229_StillWorks — GUARD row 6. An OLD existing
-// login-token row keeps working (ruling: "an OLD existing login token still
+// login-token row keeps working (#2229: "an OLD existing login token still
 // works (no clean-up of old rows)"; issue: "Existing leftover rows are not
 // migrated"). Two subtests:
 //

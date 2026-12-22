@@ -4,8 +4,8 @@
 
 // login_response_2229_test.go — issue #2229 at the contract layer: the
 // generated wire types for the two sign-in answers must marshal without a
-// "token" field. Founder decision 21 Dec 2026 (Q1 A): the web app never
-// stores or uses the token; Chief Architect ruling of 22 Dec 2026: token
+// "token" field. Issue #2229 (the founder decision): the web app never
+// stores or uses the token; the requirement: token
 // leaves LoginResponse AND OnboardingCompleteResponse; nothing replaces it.
 //
 // LoginResponse.Token has json tag "token" without omitempty on the
@@ -13,7 +13,7 @@
 // row is RED today, green after the field leaves the type (which also makes
 // it compile — the struct literal never names Token). The
 // OnboardingCompleteResponse row is a GUARD (green today — omitempty and
-// unset — green after): per CA refinement 22 Dec 15:51Z the schema RED is
+// unset — green after): the schema RED is
 // carried by the real-answer key-set checks in
 // pkg/gateway/rest_login_token_2229_test.go, and the contract side by make
 // verify-contracts.
@@ -43,7 +43,7 @@ func TestLoginResponseWire2229_NoTokenField(t *testing.T) {
 }
 
 // TestOnboardingCompleteResponseWire2229_NoTokenField — GUARD row at the
-// type layer (re-labeled per CA refinement 22 Dec 15:51Z: the schema RED
+// type layer (the schema RED
 // lives in the real-answer key-set checks — rest_login_token_2229_test.go's
 // assertAnswerKeys2229 — and the contracts are guarded by make
 // verify-contracts). Without a populated Token the zero-value marshal emits
