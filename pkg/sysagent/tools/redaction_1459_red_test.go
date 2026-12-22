@@ -1304,6 +1304,51 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	require.Len(t, upd47Chain, 2, "registered update: the primary plus the one updated fallback row")
 	assert.Equal(t, "prov-46c", upd47Chain[1].(map[string]any)["provider"],
 		"registered update: the R-07 row's provider id in the chain")
+
+	// Registered native model-change update, the other two provider classes
+	// (round 6, checker place 2): the R-07 key-ref row alone does not put the
+	// credential-store backing value (R-06) or the URL-carried credential
+	// (R-08) in play on a registered model-change update, so a builder that
+	// expanded only those rows could stay green. This second registered
+	// update carries exactly the two rows the update contract caps
+	// fallback_models at (AgentUpdateRequest.yaml maxItems: 2): the R-06
+	// credential-ref row (its backing value lives in the real credential
+	// store behind the row's reference — never a plaintext provider row) and
+	// the R-08 URL-credential row. Valid requests only: provider ids in the
+	// request, no external-CLI fallback request (the record is the native
+	// Subagent above, the only target fallback_models is valid for).
+	// Persisted state FIRST, then the reply's recursive scan and its exact
+	// chain rows.
+	upd47b := systools.NewAgentUpdateTool(d4).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"id": creH47ID, "revision": cstH47b.Revision,
+			"fallback_models": []any{
+				map[string]any{"provider": "prov-46b", "model": "m9"},
+				map[string]any{"provider": "prov-46d", "model": "m9"},
+			}})
+	require.False(t, upd47b.IsError, "%s", upd47b.ForLLM)
+	cstH47c, err := s4.ReadState(creH47ID)
+	require.NoError(t, err)
+	assert.Equal(t, config.FallbackModelSlice{
+		{Provider: "prov-46b", Model: "m9"}, {Provider: "prov-46d", Model: "m9"},
+	}, cstH47c.Agent.FallbackModels,
+		"R-06/R-08: both rows persisted exactly as updated on the native record (read back before the reply is judged)")
+	var upd47bMap map[string]any
+	require.NoError(t, json.Unmarshal([]byte(upd47b.ForLLM), &upd47bMap), "the update reply is JSON")
+	d4Absent(t, "registered update R-06/R-08 rows", upd47bMap)
+	upd47bChanged, ok := upd47bMap["changed_fields"].([]any)
+	require.True(t, ok, "registered R-06/R-08 update: changed_fields is a list")
+	assert.Contains(t, upd47bChanged, "fallback_models", "registered R-06/R-08 update: the receipt names the changed holder")
+	upd47bChain, hasUpd47bChain := upd47bMap["model_chain"].([]any)
+	if !hasUpd47bChain {
+		t.Fatal("BLOCKED: update_agent result model_chain not implemented — required by FR-006 / D-4 provider rows on the registered update builder")
+	}
+	require.Len(t, upd47bChain, 3, "registered R-06/R-08 update: the primary plus the two updated fallback rows")
+	assert.Equal(t, "prov-46a", upd47bChain[0].(map[string]any)["provider"],
+		"registered R-06/R-08 update: chain row 0 is the stored pin's provider id")
+	assert.Equal(t, "prov-46b", upd47bChain[1].(map[string]any)["provider"],
+		"registered R-06/R-08 update: chain row 1 is the R-06 credential-ref row's provider id")
+	assert.Equal(t, "prov-46d", upd47bChain[2].(map[string]any)["provider"],
+		"registered R-06/R-08 update: chain row 2 is the R-08 URL-credential row's provider id")
 }
 
 func TestRedact_Logs_PlantedValues(t *testing.T) {
