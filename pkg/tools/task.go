@@ -712,7 +712,7 @@ func dodProvenanceParam() map[string]any {
 		"enum": task.CriterionProvenanceValues(),
 		"description": "stated: you are naming this quality gate explicitly. workspace: derived " +
 			"from workspace/project instructions. floor: a built-in universal gate — do not use " +
-			"this value yourself, the tool applies floor items automatically when dod is empty. " +
+			"this value yourself. " +
 			"inferred: bounded inference you are proposing, shown for approval.",
 	}
 }
