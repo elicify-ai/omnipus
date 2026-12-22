@@ -87,6 +87,11 @@ afterEach(() => {
   vi.advanceTimersByTime(2_000)
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  // CA 18:44Z: restore spies — since CA 19:17:53Z the storage-denied row's
+  // spy sits on Storage.prototype.setItem and discriminates (throws only for
+  // the sessionStorage receiver), but a spy left installed would still stand
+  // between every later row and the real Storage — restore it.
+  vi.restoreAllMocks()
 })
 
 // ── The neutral notice (FR-097) ─────────────────────────────────────────────
@@ -128,9 +133,27 @@ describe('FR-104 — forceLogout remembers the in-app location through -loginRet
   })
 
   it('storage denied: forceLogout still redirects and leaves no throw (memory only)', () => {
-    vi.spyOn(window.sessionStorage, 'setItem').mockImplementation(() => {
-      throw new DOMException('denied', 'SecurityError')
+    // CA 19:17:53Z setup (supersedes the 19:03Z instance spy, which the
+    // runner round proved misses a direct sessionStorage.setItem — the
+    // developer's fix run hit "expected [Function] to throw an error" at the
+    // proof below): spy on Storage.prototype.setItem, throw only when the
+    // receiver IS the sessionStorage object (where forceLogout's writes live
+    // — storeItem/takeItem in authLogout.ts, captureLoginReturn in
+    // -loginReturn.ts), and hand every other receiver to the original so
+    // localStorage stays live (CA 19:03Z: blocking it makes setUsername at
+    // src/store/auth.ts:58 throw UNHANDLED). The proof is doubled (CA
+    // 19:17Z): a sessionStorage write must throw AND a localStorage write
+    // must still land — R2, the proof is weakened nowhere.
+    const originalSetItem = Storage.prototype.setItem
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key: string, value: string) {
+      if (this === window.sessionStorage) {
+        throw new DOMException('denied', 'SecurityError')
+      }
+      return originalSetItem.call(this, key, value)
     })
+    expect(() => window.sessionStorage.setItem('storage-denied-proof', 'v')).toThrow('denied')
+    window.localStorage.setItem('storage-denied-proof', 'kept')
+    expect(window.localStorage.getItem('storage-denied-proof')).toBe('kept')
     expect(() => forceLogout('elsewhere')).not.toThrow()
     expect(window.location.hash).toBe('#/login')
   })

@@ -128,23 +128,52 @@ function parseCounts(raw: string | null): UnsentCounts | null {
   }
 }
 
-// FR-105: while the account menu's Sign out waits for its answer, a 1008
-// close or a 401 on this browser does not start forceLogout's own notice or
-// redirect; the manual result decides the notice and the manual flow
-// redirects. Error painting is still suppressed meanwhile.
-let manualSignOutPending = false
+// FR-105 (CA rulings 22 Dec 2026 18:10Z and 19:17Z): from the account menu's
+// Sign out until this page reloads (every sign-in reloads it) or the person
+// is back in the app, a 1008 close or a 401 on this browser does not start
+// forceLogout's own notice or redirect; the manual result decides the notice
+// and the manual flow redirects. Error painting is still suppressed
+// meanwhile. The logout answer arriving does NOT end it: a 1008 or a late 401
+// after the answer belongs to the same voluntary sign-out. No timer ends it.
+//
+// "Back in the app" is the app routes' sign-in gate letting the person in,
+// and only a gate check that started after the answer counts. The gate takes
+// the answer count when its check starts (manualSignOutTicket); every answer
+// adds one, so a check that started earlier sees a moved count.
+let manualSignOutActive = false
+let manualAnswerPending = false
+let manualAnswerSeq = 0
 
-/** Marks the manual Sign out as waiting for its answer (Sidebar). */
+/** Marks the manual Sign out as started; its answer is outstanding. */
 export function beginManualSignOut(): void {
-  manualSignOutPending = true
+  manualSignOutActive = true
+  manualAnswerPending = true
+}
+
+/** The answer count when the gate's check starts; pass it to endManualSignOut. */
+export function manualSignOutTicket(): number {
+  return manualAnswerSeq
 }
 
 /**
- * Ends the manual Sign out's wait and keeps its result for the sign-in
- * screen: `null` for a plain success (no notice), else the FR-105 result.
+ * The gate let the person in (back in the app without a reload, e.g. after a
+ * failed manual Sign out whose session still works): a later forced sign-out
+ * shows its own notice again. Only when no answer is outstanding now and no
+ * answer arrived since the gate's check started.
+ */
+export function endManualSignOut(ticket: number): void {
+  if (manualAnswerPending || ticket !== manualAnswerSeq) return
+  manualSignOutActive = false
+}
+
+/**
+ * Keeps the manual Sign out's result for the sign-in screen: `null` for a
+ * plain success (no notice), else the FR-105 result. The manual sign-out
+ * stays in charge of the notice afterwards (see manualSignOutActive).
  */
 export function finishManualSignOut(result: ManualSignOutResult | null): void {
-  manualSignOutPending = false
+  manualAnswerPending = false
+  manualAnswerSeq += 1
   reasonSlot = null
   countsSlot = null
   takeItem(LOGOUT_REASON_KEY)
@@ -180,9 +209,9 @@ function currentAppPath(): string | null {
 }
 
 export function forceLogout(reason: LogoutReason = 'elsewhere'): void {
-  // FR-105: the manual Sign out in flight decides the notice and redirects
-  // on its own; only the error-paint suppression applies meanwhile.
-  if (manualSignOutPending) {
+  // FR-105: the manual Sign out decides the notice and redirects on its own;
+  // only the error-paint suppression applies meanwhile.
+  if (manualSignOutActive) {
     _redirecting = true
     setTimeout(() => {
       _redirecting = false

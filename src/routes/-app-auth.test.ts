@@ -70,6 +70,11 @@ vi.mock('./authValidation', () => ({
 const mockForceLogout = vi.fn()
 vi.mock('@/lib/authLogout', () => ({
   forceLogout: (...args: unknown[]) => mockForceLogout(...args),
+  // CA 19:20Z: the gate (round 2) also calls manualSignOutTicket and
+  // endManualSignOut — the mock answers the counter design's no-op defaults
+  // (a fresh ticket and an end that does nothing) so no check here changes.
+  manualSignOutTicket: vi.fn(() => 0),
+  endManualSignOut: vi.fn(),
 }))
 
 async function getBeforeLoad(): Promise<() => Promise<void>> {

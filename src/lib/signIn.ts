@@ -68,8 +68,9 @@ function isSignedOutAnswer(err: unknown): boolean {
  * signed-in-browsers-spec.md FR-105/FR-106: the wait for the server's answer
  * ends after at most 15 seconds, and the result decides the notice on the
  * sign-in screen: `null` for a success (no notice), `'error'` for any error
- * answer, `'no_answer'` when no answer came. While it waits, forceLogout
- * shows no notice of its own (beginManualSignOut).
+ * answer, `'no_answer'` when no answer came. From the start of the Sign out
+ * until the page reloads or the person is back in the app, forceLogout shows
+ * no notice of its own (beginManualSignOut, authLogout.ts).
  */
 export async function signOutHere(client: QueryClient = queryClient): Promise<ManualSignOutResult | null> {
   beginManualSignOut()
