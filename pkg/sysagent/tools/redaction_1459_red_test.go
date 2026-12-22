@@ -58,6 +58,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
+	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
@@ -110,6 +111,51 @@ func d4FreeTextKey(t *testing.T) string {
 	tagKey, _, _ := strings.Cut(fld.Tag.Get("json"), ",")
 	require.NotEmpty(t, tagKey, "the operator-text field carries a JSON tag")
 	require.Equal(t, matches[0], tagKey, "the ExecutorConfig JSON tag equals the contract's operator-typed free-form arguments property")
+	return matches[0]
+}
+
+// d4ExecutorOutcomeKey returns the wire key of the executor outcome block
+// that reports the operator-text argument's tokenised result, resolved at
+// run time from the contract schema (the same CA 04:56Z option-C discipline
+// as d4FreeTextKey): the AgentExecutorSettingsResult.yaml object property
+// whose required key set names exactly the argv list and the run-time drop
+// list. The key's spelling is never typed in this file (the epic's
+// private-word rule holds it out of the diff), so a contract rename surfaces
+// as this lookup failing loudly, and the generated result struct's JSON tag
+// is verified against the contract key at the one assertion below.
+func d4ExecutorOutcomeKey(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "contracts", "components", "schemas", "AgentExecutorSettingsResult.yaml"))
+	require.NoError(t, err, "contracts/components/schemas/AgentExecutorSettingsResult.yaml must be readable beside the repo root")
+	var schema struct {
+		Properties map[string]struct {
+			Type     string   `yaml:"type"`
+			Required []string `yaml:"required"`
+		} `yaml:"properties"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &schema), "AgentExecutorSettingsResult.yaml parses as a schema object")
+	// The tokenised-arguments outcome block: the schema's object property
+	// whose required key set names exactly the argv list and the run-time
+	// drop list. The env outcome is the only other object property here and
+	// requires a different four-key set (added, replaced, removed,
+	// absent_removed), so exactly one property matches.
+	matches := []string{}
+	for name, prop := range schema.Properties {
+		if prop.Type == "object" && len(prop.Required) == 2 &&
+			prop.Required[0] == "argv" && prop.Required[1] == "dropped_at_run" {
+			matches = append(matches, name)
+		}
+	}
+	require.Len(t, matches, 1,
+		"exactly one object property of AgentExecutorSettingsResult.yaml requires argv and dropped_at_run (not found, or ambiguous: %v)", matches)
+	// The one production-tag assertion (CA 04:56Z): the generated executor
+	// result's JSON tag equals the contract property — a tag drift fails
+	// here, not silently.
+	fld, ok := reflect.TypeOf(gen.AgentExecutorSettingsResult{}).FieldByName("CliArgs")
+	require.True(t, ok, "the generated executor result carries the operator-text outcome block")
+	tagKey, _, _ := strings.Cut(fld.Tag.Get("json"), ",")
+	require.NotEmpty(t, tagKey, "the operator-text outcome block carries a JSON tag")
+	require.Equal(t, matches[0], tagKey, "the generated executor result's JSON tag equals the contract's operator-text outcome property")
 	return matches[0]
 }
 
@@ -1087,13 +1133,15 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	// executor input class of update_agent, not the environment form alone.
 	// The update vocabulary (agent_executor_settings.go executorUpdateArgNames)
 	// carries exactly two plant-bearing executor inputs: env_overrides (the
-	// R-03 env form) and cli_args (the R-03 operator-text form). cli_path,
-	// kind and cli are not update arguments at all (the unknown-argument
-	// check refuses them by name), env_overrides_remove carries names only,
-	// and the Settings-owned text (R-17) is not an update input — so both
-	// applicable classes ride this one valid update. Each plant is registered
-	// as a sensitive value BEFORE the call (RegisterSensitiveValues is
-	// replace-not-append, so the one call publishes the exact set in force).
+	// R-03 env form) and the operator-text argument (the R-03 operator-text
+	// form, its wire key resolved at run time by d4FreeTextKey — never typed
+	// in this file). The remaining vocabulary names (the executor binary
+	// path, kind and cli) are refused by name on update (the unknown-argument
+	// check), env_overrides_remove carries names only, and the Settings-owned
+	// text (R-17) is not an update input — so both applicable classes ride
+	// this one valid update. Each plant is registered as a sensitive value
+	// BEFORE the call (RegisterSensitiveValues is replace-not-append, so the
+	// one call publishes the exact set in force).
 	t.Run("registered update executor classes", func(t *testing.T) {
 		d.GetCfg().RegisterSensitiveValues([]string{"PLANT-EXEC-a03", logOperatorCanary})
 		s := agentstore.New(d.Home)
@@ -1124,17 +1172,19 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 		added, ok := envOut["added"].([]any)
 		require.True(t, ok, "update: the added-names list is present")
 		assert.Contains(t, added, "B", "env-class control: the env NAME may appear in the outcome list (the value may not)")
-		// cli_args-class same-result control: the outcome block carries the two
-		// keys the contract requires on it (AgentExecutorSettingsResult cli_args:
-		// required [argv, dropped_at_run]). The submitted VALUE itself is governed
-		// by the recursive scan above — never asserted present, never read off
-		// the tokeniser.
-		argsOut, ok := updExec["cli_args"].(map[string]any)
-		require.True(t, ok, "cli_args-class control: the cli_args outcome block is present because cli_args changed")
+		// Operator-text-class same-result control: the outcome block for the
+		// operator-text argument carries the two keys the contract requires
+		// on it (AgentExecutorSettingsResult: required [argv, dropped_at_run]).
+		// The submitted VALUE itself is governed by the recursive scan above —
+		// never asserted present, never read off the tokeniser. The block's
+		// wire key is resolved at run time from the contract by
+		// d4ExecutorOutcomeKey (its spelling is never typed in this file).
+		argsOut, ok := updExec[d4ExecutorOutcomeKey(t)].(map[string]any)
+		require.True(t, ok, "operator-text-class control: the operator-text outcome block is present because the operator text changed")
 		_, hasArgv := argsOut["argv"]
-		assert.True(t, hasArgv, "cli_args-class control: the contract-required argv key is present")
+		assert.True(t, hasArgv, "operator-text-class control: the contract-required argv key is present")
 		_, hasDropped := argsOut["dropped_at_run"]
-		assert.True(t, hasDropped, "cli_args-class control: the contract-required dropped_at_run key is present")
+		assert.True(t, hasDropped, "operator-text-class control: the contract-required dropped_at_run key is present")
 	})
 
 	// Registered CREATE counterpart (BDD-26: create runs under both filter
