@@ -301,126 +301,142 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 		Home: "PLANT-PATH-a18"}
 	d, _ := a1459Fixture(t, a, "", "")
 	got := a1459ReadAll(t, d, "sparse1")
-
-	assert.Equal(t, "", got["model"], "2.3a: empty string when unset")
-	assert.Equal(t, "", got["provider"], "2.3a: empty string when unset")
-	// Nullable keys are required: presence first, then the exact null — a
-	// bare Nil also accepts the key's omission (checker N2, round 5).
-	require.Contains(t, got, "reasoning_effort", "2.3a/S-19: the nullable effort key is present")
-	assert.Nil(t, got["reasoning_effort"], "2.3a/S-19: null when unset")
-	assert.Equal(t, []any{}, got["fallback_models"], "2.3a/S-20: [] when none")
-	assert.Equal(t, map[string]any{}, got["model_params"], "2.3a: model_params is an empty object when unset (contract owner confirms)")
-	lf, ok := got["legacy_fallbacks"]
-	if !ok {
-		t.Fatal("BLOCKED: AgentDetail.legacy_fallbacks not implemented — required by FR-001")
-	}
-	assert.Equal(t, []any{}, lf, "contract: [] when none")
-	assert.Equal(t, true, got["memory_enabled"], "2.3a: the effective value; unset inherits the true default")
-	require.Contains(t, got, "max_tool_iterations", "2.3a: the normalised cap key is present")
-	assert.Nil(t, got["max_tool_iterations"], "2.3a: null when 0 or negative (normalised)")
-	require.Contains(t, got, "context_window_override", "2.3a: the nullable window-override key is present")
-	assert.Nil(t, got["context_window_override"], "2.3a: null when unset")
-	sg, ok := got["skill_grants"]
-	if !ok {
-		t.Fatal("BLOCKED: AgentDetail.skill_grants not implemented — required by FR-001")
-	}
-	assert.Equal(t, map[string]any{}, sg, "contract: empty object when none")
-	sso, ok := got["stored_skill_overrides"]
-	if !ok {
-		t.Fatal("BLOCKED: AgentDetail.stored_skill_overrides not implemented — required by FR-001")
-	}
-	assert.Equal(t, map[string]any{}, sso, "contract: empty object when none")
-
-	// R-18 / S-15: the stored workspace path is never returned — the field is
-	// absent (Q2 = A: derived from the id) and the plant appears nowhere.
-	_, hasWorkspace := got["workspace"]
-	assert.False(t, hasWorkspace, "S-15: the workspace field stays out of every output")
-	raw, err := json.Marshal(got)
-	require.NoError(t, err)
-	assert.NotContains(t, string(raw), "PLANT-PATH-a18", "R-18: the planted workspace path never appears in the all-fields output")
-
-	sub, ok := got["subagents"]
-	if !ok {
-		t.Fatal("BLOCKED: AgentDetail.subagents not implemented — required by FR-001 (CA pin: ALWAYS present, even with no subagent settings)")
-	}
-	subMap, isMap := sub.(map[string]any)
-	require.True(t, isMap, "subagents is an object")
-	assert.Equal(t, []any{}, subMap["allow_agents"], "CA pin: allow_agents is [] when none")
-	_, hasModel := subMap["model"]
-	assert.False(t, hasModel, "CA pin: subagents.model is ABSENT (key missing) when not set — not null, not {}")
+	// Round 6 (checker place 5, staging): the assertions below run in per-cell
+	// subtests so one missing-feature failure cannot hide the next cell's
+	// verdict — the nullable-key checks after the earlier stops were dead
+	// predicates, and dead predicates are not coverage. The fatals stay
+	// fatals: none is converted to a skip and no assertion is removed.
+	t.Run("unset rows", func(t *testing.T) {
+		assert.Equal(t, "", got["model"], "2.3a: empty string when unset")
+		assert.Equal(t, "", got["provider"], "2.3a: empty string when unset")
+		// Nullable keys are required: presence first, then the exact null — a
+		// bare Nil also accepts the key's omission (checker N2, round 5).
+		require.Contains(t, got, "reasoning_effort", "2.3a/S-19: the nullable effort key is present")
+		assert.Nil(t, got["reasoning_effort"], "2.3a/S-19: null when unset")
+		assert.Equal(t, []any{}, got["fallback_models"], "2.3a/S-20: [] when none")
+		assert.Equal(t, map[string]any{}, got["model_params"], "2.3a: model_params is an empty object when unset (contract owner confirms)")
+		lf, ok := got["legacy_fallbacks"]
+		if !ok {
+			t.Fatal("BLOCKED: AgentDetail.legacy_fallbacks not implemented — required by FR-001")
+		}
+		assert.Equal(t, []any{}, lf, "contract: [] when none")
+	})
+	t.Run("nullable normalised keys", func(t *testing.T) {
+		assert.Equal(t, true, got["memory_enabled"], "2.3a: the effective value; unset inherits the true default")
+		require.Contains(t, got, "max_tool_iterations", "2.3a: the normalised cap key is present")
+		assert.Nil(t, got["max_tool_iterations"], "2.3a: null when 0 or negative (normalised)")
+		require.Contains(t, got, "context_window_override", "2.3a: the nullable window-override key is present")
+		assert.Nil(t, got["context_window_override"], "2.3a: null when unset")
+	})
+	t.Run("skill fields", func(t *testing.T) {
+		sg, ok := got["skill_grants"]
+		if !ok {
+			t.Fatal("BLOCKED: AgentDetail.skill_grants not implemented — required by FR-001")
+		}
+		assert.Equal(t, map[string]any{}, sg, "contract: empty object when none")
+		sso, ok := got["stored_skill_overrides"]
+		if !ok {
+			t.Fatal("BLOCKED: AgentDetail.stored_skill_overrides not implemented — required by FR-001")
+		}
+		assert.Equal(t, map[string]any{}, sso, "contract: empty object when none")
+	})
+	t.Run("workspace excluded", func(t *testing.T) {
+		// R-18 / S-15: the stored workspace path is never returned — the field
+		// is absent (Q2 = A: derived from the id) and the plant appears nowhere.
+		_, hasWorkspace := got["workspace"]
+		assert.False(t, hasWorkspace, "S-15: the workspace field stays out of every output")
+		raw, err := json.Marshal(got)
+		require.NoError(t, err)
+		assert.NotContains(t, string(raw), "PLANT-PATH-a18", "R-18: the planted workspace path never appears in the all-fields output")
+	})
+	t.Run("subagents pins", func(t *testing.T) {
+		sub, ok := got["subagents"]
+		if !ok {
+			t.Fatal("BLOCKED: AgentDetail.subagents not implemented — required by FR-001 (CA pin: ALWAYS present, even with no subagent settings)")
+		}
+		subMap, isMap := sub.(map[string]any)
+		require.True(t, isMap, "subagents is an object")
+		assert.Equal(t, []any{}, subMap["allow_agents"], "CA pin: allow_agents is [] when none")
+		_, hasModel := subMap["model"]
+		assert.False(t, hasModel, "CA pin: subagents.model is ABSENT (key missing) when not set — not null, not {}")
+	})
 
 	// Round 3 (checker R8): the exact STORED value of every held name this
 	// sparse fixture can pin. The unset forms are 2.3a's own semantics (""
 	// when unset, [] / {} when none, null when normalised away); the visual
 	// defaults are the spec's named normaliser (WireIdentity, 2.3a).
-	assert.Equal(t, "Sparse One", got["name"], "2.3a: name as stored")
-	assert.Equal(t, "", got["description"], "2.3a: empty string when unset")
-	assert.Equal(t, "Main", got["type"], "2.3a: the wireAgentType detail value")
-	assert.Equal(t, false, got["locked"], "2.3a: stored value (unset = false)")
-	// Identity default literals are the oracle (checker N4 round 5: the
-	// production-derived triple that sat here was deleted in favour of these
-	// contract literals — same property, independent source). The sparse
-	// fixture stores no figure, role or colour, so 2.3a ("defaults are
-	// supplied") reads the documented defaults: figure "Omnipus"
-	// (AgentFigure.yaml: "Default Omnipus, applied by the server when omitted
-	// on create or missing in stored config"), role "general"
-	// (docs/agents.md, create defaults "Omnipus", "general", "#8E9196"),
-	// colour Pewter "#8E9196" (AgentColor.yaml: a stored value outside the
-	// ten canonical hexes is returned as the default (Pewter) on read).
-	assert.Equal(t, "Omnipus", got["figure"], "2.3a: the documented default figure when none is stored")
-	assert.Equal(t, "general", got["role"], "2.3a: the documented default role when none is stored")
-	assert.Equal(t, "#8E9196", got["color"], "AgentColor.yaml: the Pewter default when no colour is stored")
-	assert.Equal(t, "", got["voice"], "2.3a: empty string when unset")
-	assert.Equal(t, []any{}, got["skills"], "2.3a: [] when none")
-	assert.Equal(t, []any{}, got["stale_skill_grants"], "no skills, so no stale grants — the exact empty array")
-	assert.Equal(t, []any{}, got["programs"], "2.3a: program ids, [] when none")
-	assert.Equal(t, []any{}, got["connectors"], "2.3a/CA pin: connectors [] when no binding")
-	assert.Equal(t, map[string]any{}, got["stored_overrides"], "2.3a: the raw stored policy map, {} when none")
-	sperms, ok := got["skill_permissions"].([]any)
-	require.True(t, ok, "skill_permissions is an array")
-	assert.Equal(t, []any{}, sperms, "C-23: one row per usable skill — none, so the exact empty array")
-	perms, ok := got["tool_permissions"].([]any)
-	require.True(t, ok, "tool_permissions is an array")
-	// The required bash row is found and counted EXACTLY (checker N3): a scan
-	// that only checks the row "if found" passes an empty or bash-less array,
-	// so the row's absence is a failure here, and there is exactly one.
-	bashRows := 0
-	for _, row := range perms {
-		m, isMap := row.(map[string]any)
-		if !isMap {
-			continue
-		}
-		if name, _ := m["tool"].(string); name == "bash" {
-			bashRows++
-			// The derivable cell of a policy-less agent: bash has no stored
-			// key, so its override is exactly null ("the stored value of the
-			// tool's exact key, else null") — the key present, the value
-			// exactly null, never a bare Nil that accepts omission.
-			require.Contains(t, m, "override", "bash row: override key present (contract: required)")
-			assert.Nil(t, m["override"], "bash's override is exactly JSON null with no stored key")
-			// The complete row key set (contract AgentToolPermission.yaml:
-			// required tool/effective/override, description present unless
-			// effective is deny, additionalProperties: false). The effective
-			// value itself rides the fixture ceiling, which is not a spec
-			// fact — the stated limit, never invented; the contract's enum
-			// and the key set ARE facts.
-			eff, isStr := m["effective"].(string)
-			require.True(t, isStr, "bash row: effective is a string, got %T", m["effective"])
-			assert.Contains(t, []any{"allow", "ask", "deny"}, eff,
-				"bash row: effective is one of the contract's enum values")
-			wantRowKeys := []string{"tool", "effective", "override"}
-			if eff != "deny" {
-				wantRowKeys = append(wantRowKeys, "description")
+	t.Run("stored values and defaults", func(t *testing.T) {
+		assert.Equal(t, "Sparse One", got["name"], "2.3a: name as stored")
+		assert.Equal(t, "", got["description"], "2.3a: empty string when unset")
+		assert.Equal(t, "Main", got["type"], "2.3a: the wireAgentType detail value")
+		assert.Equal(t, false, got["locked"], "2.3a: stored value (unset = false)")
+		// Identity default literals are the oracle (checker N4 round 5: the
+		// production-derived triple that sat here was deleted in favour of these
+		// contract literals — same property, independent source). The sparse
+		// fixture stores no figure, role or colour, so 2.3a ("defaults are
+		// supplied") reads the documented defaults: figure "Omnipus"
+		// (AgentFigure.yaml: "Default Omnipus, applied by the server when omitted
+		// on create or missing in stored config"), role "general"
+		// (docs/agents.md, create defaults "Omnipus", "general", "#8E9196"),
+		// colour Pewter "#8E9196" (AgentColor.yaml: a stored value outside the
+		// ten canonical hexes is returned as the default (Pewter) on read).
+		assert.Equal(t, "Omnipus", got["figure"], "2.3a: the documented default figure when none is stored")
+		assert.Equal(t, "general", got["role"], "2.3a: the documented default role when none is stored")
+		assert.Equal(t, "#8E9196", got["color"], "AgentColor.yaml: the Pewter default when no colour is stored")
+		assert.Equal(t, "", got["voice"], "2.3a: empty string when unset")
+		assert.Equal(t, []any{}, got["skills"], "2.3a: [] when none")
+		assert.Equal(t, []any{}, got["stale_skill_grants"], "no skills, so no stale grants — the exact empty array")
+		assert.Equal(t, []any{}, got["programs"], "2.3a: program ids, [] when none")
+		assert.Equal(t, []any{}, got["connectors"], "2.3a/CA pin: connectors [] when no binding")
+		assert.Equal(t, map[string]any{}, got["stored_overrides"], "2.3a: the raw stored policy map, {} when none")
+	})
+	t.Run("tool permissions", func(t *testing.T) {
+		sperms, ok := got["skill_permissions"].([]any)
+		require.True(t, ok, "skill_permissions is an array")
+		assert.Equal(t, []any{}, sperms, "C-23: one row per usable skill — none, so the exact empty array")
+		perms, ok := got["tool_permissions"].([]any)
+		require.True(t, ok, "tool_permissions is an array")
+		// The required bash row is found and counted EXACTLY (checker N3): a scan
+		// that only checks the row "if found" passes an empty or bash-less array,
+		// so the row's absence is a failure here, and there is exactly one.
+		bashRows := 0
+		for _, row := range perms {
+			m, isMap := row.(map[string]any)
+			if !isMap {
+				continue
 			}
-			gotRowKeys := make([]string, 0, len(m))
-			for k := range m {
-				gotRowKeys = append(gotRowKeys, k)
+			if name, _ := m["tool"].(string); name == "bash" {
+				bashRows++
+				// The derivable cell of a policy-less agent: bash has no stored
+				// key, so its override is exactly null ("the stored value of the
+				// tool's exact key, else null") — the key present, the value
+				// exactly null, never a bare Nil that accepts omission.
+				require.Contains(t, m, "override", "bash row: override key present (contract: required)")
+				assert.Nil(t, m["override"], "bash's override is exactly JSON null with no stored key")
+				// The complete row key set (contract AgentToolPermission.yaml:
+				// required tool/effective/override, description present unless
+				// effective is deny, additionalProperties: false). The effective
+				// value itself rides the fixture ceiling, which is not a spec
+				// fact — the stated limit, never invented; the contract's enum
+				// and the key set ARE facts.
+				eff, isStr := m["effective"].(string)
+				require.True(t, isStr, "bash row: effective is a string, got %T", m["effective"])
+				assert.Contains(t, []any{"allow", "ask", "deny"}, eff,
+					"bash row: effective is one of the contract's enum values")
+				wantRowKeys := []string{"tool", "effective", "override"}
+				if eff != "deny" {
+					wantRowKeys = append(wantRowKeys, "description")
+				}
+				gotRowKeys := make([]string, 0, len(m))
+				for k := range m {
+					gotRowKeys = append(gotRowKeys, k)
+				}
+				assert.ElementsMatch(t, wantRowKeys, gotRowKeys,
+					"bash row: the complete key set (required three, description unless deny, no extras)")
 			}
-			assert.ElementsMatch(t, wantRowKeys, gotRowKeys,
-				"bash row: the complete key set (required three, description unless deny, no extras)")
 		}
-	}
-	assert.Equal(t, 1, bashRows, "exactly one bash permission row exists in the array (checker N3: not a find-if-present scan)")
+		assert.Equal(t, 1, bashRows, "exactly one bash permission row exists in the array (checker N3: not a find-if-present scan)")
+	})
 	// The one chain row of a model-less agent with no default model (the
 	// fixture's default pair is the zero value, FR-040): model "", provider
 	// exactly JSON null (the CA ruling: ca-ruling-row18-null-1459-2026-12-17.md
@@ -435,50 +451,54 @@ func TestGetAgent_FullFieldMapping_FromStorageTable(t *testing.T) {
 	// required seven plus the conditional warning, no extras, no omissions
 	// (checker N3: a bare Len cannot tell an omitted nullable key from an
 	// unrelated extra key; an omitted key breaks that ElementsMatch).
-	sparseChain, ok := got["model_chain"].([]any)
-	require.True(t, ok, "model_chain is an array")
-	require.Len(t, sparseChain, 1, "one entry: the primary")
-	sparseRow, isRow := sparseChain[0].(map[string]any)
-	require.True(t, isRow, "model_chain entries are objects")
-	assert.Equal(t, "primary", sparseRow["position"], "the model-less row is the primary")
-	assert.Equal(t, "", sparseRow["model"], "2.3a/section 4: empty string when no model is set")
-	_, hasProvider := sparseRow["provider"]
-	assert.True(t, hasProvider, "provider key present (contract: required)")
-	assert.Nil(t, sparseRow["provider"], "provider exactly null (CA row-18 ruling, contract wins)")
-	assert.Equal(t, false, sparseRow["provider_configured"], "nothing configured: the non-nullable false")
-	assert.Nil(t, sparseRow["model_offered"], "nothing askable: exactly null")
-	assert.Nil(t, sparseRow["accepts_images"], "nothing askable: exactly null")
-	assert.Nil(t, sparseRow["effort_options"], "no model, so no effort options: exactly null")
-	sparseWarn, hasWarn := sparseRow["warning"].(string)
-	assert.True(t, hasWarn, "the no-model warning is present")
-	assert.Contains(t, sparseWarn, "no model set", "section 4 'no default model and no agent model': the warning says no model set")
-	// The exact key set (checker N3): a Len(...,8) is a count, not a key
-	// assertion — an omitted nullable key plus an unrelated extra key keeps
-	// eight entries and passes a bare-Nil check. The contract's required
-	// seven keys plus the present warning is the whole legal set
-	// (additionalProperties: false).
-	sparseRowKeys := make([]string, 0, len(sparseRow))
-	for k := range sparseRow {
-		sparseRowKeys = append(sparseRowKeys, k)
-	}
-	assert.ElementsMatch(t,
-		[]string{"position", "model", "provider", "provider_configured", "model_offered", "accepts_images", "effort_options", "warning"},
-		sparseRowKeys, "the model-less row carries exactly the contract's key set — no omitted required key, no extras")
-	// The remaining computed fields have no stored fixture value and no
-	// spec-pinned fact (existing computed fields, "unchanged" per 2.3a):
-	// presence/type is the stated limit for them.
-	assert.Contains(t, got, "activation_status", "activation_status present")
-	_, ok = got["editable_fields"].([]any)
-	require.True(t, ok, "editable_fields is an array")
-	_, ok = got["has_main_chat"].(bool)
-	require.True(t, ok, "has_main_chat is a boolean")
-	_, ok = got["runnable"].(bool)
-	require.True(t, ok, "runnable is a boolean")
-	assert.NotContains(t, got, "executor", "no executor view without an executor block")
-	assert.NotContains(t, got, "program_warning", "no program warning without an executor run risk")
+	t.Run("sparse chain row", func(t *testing.T) {
+		sparseChain, ok := got["model_chain"].([]any)
+		require.True(t, ok, "model_chain is an array")
+		require.Len(t, sparseChain, 1, "one entry: the primary")
+		sparseRow, isRow := sparseChain[0].(map[string]any)
+		require.True(t, isRow, "model_chain entries are objects")
+		assert.Equal(t, "primary", sparseRow["position"], "the model-less row is the primary")
+		assert.Equal(t, "", sparseRow["model"], "2.3a/section 4: empty string when no model is set")
+		_, hasProvider := sparseRow["provider"]
+		assert.True(t, hasProvider, "provider key present (contract: required)")
+		assert.Nil(t, sparseRow["provider"], "provider exactly null (CA row-18 ruling, contract wins)")
+		assert.Equal(t, false, sparseRow["provider_configured"], "nothing configured: the non-nullable false")
+		assert.Nil(t, sparseRow["model_offered"], "nothing askable: exactly null")
+		assert.Nil(t, sparseRow["accepts_images"], "nothing askable: exactly null")
+		assert.Nil(t, sparseRow["effort_options"], "no model, so no effort options: exactly null")
+		sparseWarn, hasWarn := sparseRow["warning"].(string)
+		assert.True(t, hasWarn, "the no-model warning is present")
+		assert.Contains(t, sparseWarn, "no model set", "section 4 'no default model and no agent model': the warning says no model set")
+		// The exact key set (checker N3): a Len(...,8) is a count, not a key
+		// assertion — an omitted nullable key plus an unrelated extra key keeps
+		// eight entries and passes a bare-Nil check. The contract's required
+		// seven keys plus the present warning is the whole legal set
+		// (additionalProperties: false).
+		sparseRowKeys := make([]string, 0, len(sparseRow))
+		for k := range sparseRow {
+			sparseRowKeys = append(sparseRowKeys, k)
+		}
+		assert.ElementsMatch(t,
+			[]string{"position", "model", "provider", "provider_configured", "model_offered", "accepts_images", "effort_options", "warning"},
+			sparseRowKeys, "the model-less row carries exactly the contract's key set — no omitted required key, no extras")
+	})
+	t.Run("computed presence", func(t *testing.T) {
+		// The remaining computed fields have no stored fixture value and no
+		// spec-pinned fact (existing computed fields, "unchanged" per 2.3a):
+		// presence/type is the stated limit for them.
+		assert.Contains(t, got, "activation_status", "activation_status present")
+		_, ok := got["editable_fields"].([]any)
+		require.True(t, ok, "editable_fields is an array")
+		_, ok = got["has_main_chat"].(bool)
+		require.True(t, ok, "has_main_chat is a boolean")
+		_, ok = got["runnable"].(bool)
+		require.True(t, ok, "runnable is a boolean")
+		assert.NotContains(t, got, "executor", "no executor view without an executor block")
+		assert.NotContains(t, got, "program_warning", "no program warning without an executor run risk")
 
-	a1459TimePresent(t, got, "created_at") // stamped by the store; format is the oracle, not the instant
-	a1459TimeNull(t, got, "updated_at")    // never PUT-updated: null when zero (2.3a)
+		a1459TimePresent(t, got, "created_at") // stamped by the store; format is the oracle, not the instant
+		a1459TimeNull(t, got, "updated_at")    // never PUT-updated: null when zero (2.3a)
+	})
 }
 
 func TestGetAgent_MaxToolIterations_NegativeNormalised(t *testing.T) {
