@@ -1235,11 +1235,35 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	require.Len(t, cstH47.Agent.FallbackModels, 2, "fixture: both accepted provider-class rows attached")
 	assert.Equal(t, "prov-46d", cstH47.Agent.FallbackModels[1].Provider, "fixture: the R-08 URL-credential row is the second fallback")
 	assert.Equal(t, []string{"alpha-skill"}, cstH47.Agent.Skills, "fixture: the skill attached")
+	// The associated grant, exact (round 6, checker place 3): the registered
+	// pair's skill association was proven only by name; the bound generation
+	// is the exact fixture witness that the association is real before any
+	// reply below is judged (R4).
+	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(cstH47.Agent.SkillGrants),
+		"fixture: the grant bound at persist with the installed generation (R-12 associated)")
 	require.Len(t, cstH47.Agent.Tools.MCP.Servers, 1, "fixture: the MCP binding attached")
+	// The associated program (round 6, checker place 3): the registered
+	// create/update pair had no native program attachment, so the registered
+	// model-change update judged a record carrying no program reference — a
+	// builder that expanded a program only on that update could stay green.
+	// create_agent has no programs argument (FR-024): the attach is the real
+	// set_agent_permissions write, the same writer test 46 uses before its
+	// update, and it runs BEFORE the created read and the registered update
+	// below, so those results are judged for a record that really carries
+	// the program (a later read of another record does not count).
+	perm47 := systools.NewAgentPermissionsTool(d4).Execute(tools.WithAgentID(context.Background(), "omnipus"),
+		map[string]any{"id": creH47ID, "revision": cstH47.Revision, "programs": []any{"prog-46"}})
+	require.False(t, perm47.IsError, "%s", perm47.ForLLM)
+	cstH47p, err := s4.ReadState(creH47ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"prog-46"}, []string(cstH47p.Agent.Programs),
+		"fixture: the program is attached through the real permissions write (R-11 associated)")
 	created47 := t8Read(t, d4, map[string]any{"id": creH47ID, "fields": []any{"all"}})
 	d4Absent(t, "registered created holder worker", created47)
 	assert.Equal(t, "prov-46a", created47["provider"], "R-05 control: the provider id is returned, its row key is not")
 	assert.Equal(t, []any{"alpha-skill"}, created47["skills"], "R-12 context: the skill name at its exact path")
+	assert.Equal(t, []any{"prog-46"}, created47["programs"],
+		"R-11 control (registered): the program id is returned on THIS created record's read, its git login and token are not (scan above)")
 	assert.Equal(t, "r47 worker soul", created47["soul"],
 		"R-15 control on a NATIVE target: the free-text class is returned as stored")
 
@@ -1286,7 +1310,7 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	// name), so they have no update writer; their cells ride the get, create
 	// and log builders and the permissions write.
 	upd47 := systools.NewAgentUpdateTool(d4).Execute(tools.WithAgentID(context.Background(), "omnipus"),
-		map[string]any{"id": creH47ID, "revision": cstH47.Revision,
+		map[string]any{"id": creH47ID, "revision": cstH47p.Revision,
 			"fallback_models": []any{map[string]any{"provider": "prov-46c", "model": "m9"}},
 			"skills":          []any{"alpha-skill"}})
 	require.False(t, upd47.IsError, "%s", upd47.ForLLM)
@@ -1297,6 +1321,14 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	var upd47Map map[string]any
 	require.NoError(t, json.Unmarshal([]byte(upd47.ForLLM), &upd47Map), "the update reply is JSON")
 	d4Absent(t, "registered update native holders", upd47Map)
+	// Same-result receipt controls (test 46 parity, round 6): the reply names
+	// the holders this update changed, so an empty or unrelated receipt
+	// cannot pass the scan above.
+	upd47Changed, ok := upd47Map["changed_fields"].([]any)
+	require.True(t, ok, "registered update: changed_fields is a list")
+	for _, holder := range []string{"fallback_models", "skills"} {
+		assert.Contains(t, upd47Changed, holder, "registered update: the receipt names %s", holder)
+	}
 	upd47Chain, hasUpd47Chain := upd47Map["model_chain"].([]any)
 	if !hasUpd47Chain {
 		t.Fatal("BLOCKED: update_agent result model_chain not implemented — required by FR-006 / D-4 provider rows on the registered update builder")
