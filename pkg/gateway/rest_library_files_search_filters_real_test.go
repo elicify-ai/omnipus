@@ -439,7 +439,87 @@ func TestLibraryFilesSearch_NonRegularIgnoreFileSkippedNotBlocking(t *testing.T)
 		"SEC-6: both non-regular ignore files in the searched folder are counted")
 }
 
-// walkSlotHandle2205 holds one shared walk slot (MV-11) for T-I-13.
+// TestLibraryFilesSearch_AncestorNonRegularIgnoreFileSkippedNotBlocking is
+// SEC-6's ancestor leg (chief architect, 2026-12-23 16:25Z, item 1): a
+// non-regular ignore file ABOVE the searched folder — a named pipe named
+// .gitignore in the work tree root while the search is scoped to sub/ — must
+// not block the search either. The ancestor layer load runs through the same
+// safe open (rest_library_files_search_ignore.go::fileSearchIgnoreFS, wired
+// by buildFileSearchRoots), and an ancestor ignore file that cannot be read
+// degrades to "no rules from that file" WITHOUT entering
+// ignore_files_unreadable — only ignore files inside the searched folder are
+// counted there. The readable ancestor .ignore beside the pipe is the load
+// proof: its rule must still prune sub/excluded.txt, so a build that stopped
+// loading ancestor layers at all cannot pass this test either (its mutant
+// would list excluded.txt and fail the hit list).
+//
+// Windows is excluded by this file's build tag, like the sibling FIFO test
+// above (Mkfifos have no Windows leg in this fixture).
+func TestLibraryFilesSearch_AncestorNonRegularIgnoreFileSkippedNotBlocking(t *testing.T) {
+	api, ws := buildLibraryTestAPI(t)
+	dir := workDir(api, ws)
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "sub"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sub", "inside.txt"), []byte("needle thread\n"), 0o600))
+	// Would be a content hit if the walk reached it; the ancestor rule keeps
+	// it out, so its absence is evidence the ancestor layer loaded and
+	// applied. "needle" is in neither file's NAME (MV-14), so the unpruned
+	// tree would yield exactly two hits and the pruned one exactly one.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "sub", "excluded.txt"), []byte("needle kept out\n"), 0o600))
+	// The ancestor ignore files, one level ABOVE the searched folder: the
+	// readable .ignore whose rule prunes excluded.txt, and the pipe under
+	// test beside it.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".ignore"), []byte("excluded.txt\n"), 0o600))
+	require.NoError(t, syscall.Mkfifo(filepath.Join(dir, ".gitignore"), 0o600))
+	// The same slot repair as the sibling test: a hung ancestor open keeps
+	// its walk slot after a RED failure; an O_RDWR|O_NONBLOCK open of the
+	// pipe always succeeds and satisfies a pending reader open, so the
+	// abandoned search finishes and releases its slot.
+	t.Cleanup(func() {
+		if f, err := os.OpenFile(filepath.Join(dir, ".gitignore"), os.O_RDWR|syscall.O_NONBLOCK, 0); err == nil {
+			f.Close()
+		}
+	})
+
+	type resultT struct {
+		code int
+		body []byte
+	}
+	resultCh := make(chan resultT, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/library/"+ws+"/files/search",
+			bytes.NewBufferString(`{"query":"needle","path":"sub"}`))
+		r.Header.Set("Content-Type", "application/json")
+		api.HandleLibrary(w, r)
+		resultCh <- resultT{code: w.Code, body: w.Body.Bytes()}
+	}()
+
+	var res resultT
+	select {
+	case res = <-resultCh:
+	case <-time.After(15 * time.Second):
+		t.Fatal("SEC-6: the search hung on a non-regular ignore file ABOVE the searched " +
+			"folder — an ancestor .gitignore/.ignore must be opened through the safe open " +
+			"and refused without waiting, the same as one inside the searched folder")
+	}
+	require.Equal(t, http.StatusOK, res.code, string(res.body))
+
+	var resp gen.FileSearchResponse
+	require.NoError(t, json.Unmarshal(res.body, &resp), string(res.body))
+	assert.False(t, resp.Truncated, "SEC-6: the scoped search finishes normally, not truncated")
+	paths := make([]string, 0, len(resp.Hits))
+	for _, h := range resp.Hits {
+		paths = append(paths, h.Path)
+	}
+	require.Len(t, paths, 1,
+		"SEC-6: the ancestor rule pruned excluded.txt and kept inside.txt — got %v", paths)
+	assert.Equal(t, "sub/inside.txt", paths[0])
+	require.NotNil(t, resp.Stats.IgnoreFilesUnreadable,
+		"SEC-6: the counter is reported even when nothing inside the scope was unreadable")
+	assert.Equal(t, 0, *resp.Stats.IgnoreFilesUnreadable,
+		"SEC-6: only ignore files inside the searched folder are counted — the ancestor pipe is not")
+}
+
 type walkSlotHandle2205 struct{ held bool }
 
 func acquireWalkSlot2205(t *testing.T) walkSlotHandle2205 {
