@@ -875,6 +875,24 @@ jobs:
             }
           '
 
+      - name: Run agent profile phone-width containment test in Playwright
+        # #2132: the F1 locked-banner geometry spec is a component-harness
+        # browser test with its own config (it builds and previews its own
+        # harness page); it is not collected by the shared playwright.config.ts.
+        # Chromium is already installed by the step above.
+        if: matrix.group == 'lib-store'
+        env:
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/agent-profile-sheet-results.json
+        run: |
+          npx playwright test --config=playwright.agent-profile-sheet.config.ts --reporter=list,json
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            const { stats } = JSON.parse(readFileSync("agent-profile-sheet-results.json", "utf8"));
+            if (stats.expected !== 8 || stats.unexpected !== 0 || stats.skipped !== 0 || stats.flaky !== 0) {
+              throw new Error("Expected eight passing phone-width containment tests: " + JSON.stringify(stats));
+            }
+          '
+
       - name: Upload local input fixture failure evidence
         if: failure() && matrix.group == 'lib-store'
         uses: actions/upload-artifact@v7
@@ -882,6 +900,7 @@ jobs:
           name: input-fixture-failure
           path: |
             input-fixture-results.json
+            agent-profile-sheet-results.json
             test-results/
           retention-days: 7
 
