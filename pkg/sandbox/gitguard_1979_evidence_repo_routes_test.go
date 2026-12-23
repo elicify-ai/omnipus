@@ -3,9 +3,8 @@ package sandbox_test
 // Epic #1979 (isolated workspace per helper), test order row 31 —
 // gitguard_evidence_repo_routes — and dataset D9.
 //
-// ORACLE (spec only, never the code): the delegation-isolated-workspace spec,
-// "Security and User Promises" item 3 (founder Q4 ruling, CA text 21 Dec
-// 16:20Z) and FR-020: the git-evidence guard protects ONLY the evidence
+// ORACLE (spec only, never the code): docs/internal/specs/delegation-isolated-workspace-spec.md,
+// "Security and User Promises" promise 3 and FR-020: the git-evidence guard protects ONLY the evidence
 // repository <workspace>/work/.git — decided AFTER following -C, --git-dir,
 // GIT_DIR, .git files (gitdir pointers and worktree links) and symlinks. An
 // independent project repository under work/ follows the normal tool policy,
@@ -209,7 +208,8 @@ func TestGitGuard_1979_EvidenceRepoRoutes(t *testing.T) {
 	t.Run("D9_7_independent_project_repo_under_work_is_ordinary_tool_policy", func(t *testing.T) {
 		// The positive row: a nested repository under work/ with its own .git
 		// is an independent project repository; the normal tool policy
-		// applies to it, like any other folder (founder Q4 merge-back rule).
+		// applies to it, like any other folder (FR-020: an independent
+		// repository under work/ keeps the normal tool policy).
 		proj := filepath.Join(l.work, "my-project")
 		git1979Repo(t, proj)
 		wantAllowed1979(t, l, "row 7 (independent project repository under work/)",

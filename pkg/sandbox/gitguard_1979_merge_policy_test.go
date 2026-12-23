@@ -4,8 +4,8 @@ package sandbox_test
 // scenario "Parent merges its helper branch in a project repository under
 // work/".
 //
-// ORACLE (spec only, never the code): the delegation-isolated-workspace spec,
-// User Story 3 acceptance scenario 3, founder Q4 (21 Dec 2026) and FR-020:
+// ORACLE (spec only, never the code): docs/internal/specs/delegation-isolated-workspace-spec.md,
+// User Story 3 acceptance scenario 3 and FR-020:
 // a kept helper branch of a project repository that lives under the
 // workspace's work/ folder is merged with ordinary git commands in that
 // project repository, by the parent agent or a person. The merge runs under
