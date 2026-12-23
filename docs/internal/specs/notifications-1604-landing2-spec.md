@@ -1,6 +1,8 @@
+Status: In review
+
 # #1604 second half — scope, steps, re-grounding and traceability
 
-**Status:** Spec, checkpoint 1 draft. Written 23 Dec 2026 by Team B (owner of all of #1604 from landing 2 on, founder Q110 A, 3 Dec 2026).
+**Stage:** Spec, checkpoint 1 draft. Written 23 Dec 2026 by Team B (owner of all of #1604 from landing 2 on, founder Q110 A, 3 Dec 2026).
 **Normative design:** `docs/internal/specs/notifications-spec.md` (the "main spec"), including the landing-2 rulings ported into it on 23 Dec 2026 from `backup/notifications-1604-mac-l2` (commits `a97d2d388`, `b825222d1`, `e1de566a3`, `3511ae622`). Where this file and the main spec disagree, the main spec wins, except on scope, steps and the dated rulings in §3 and §5 here, which this file freezes.
 **Not "Part 2".** In the main spec, "Part 2" is external delivery through channels (§1.2, §29). It is out of scope here. This file is the second half of Part 1.
 
