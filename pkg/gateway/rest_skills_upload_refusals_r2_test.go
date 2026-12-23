@@ -353,14 +353,15 @@ func r2CoreBadZipFixtures(t *testing.T) []struct {
 	markers   []string
 } {
 	truncAsset := strings.Repeat("1573r2-trunc-content-secretabcdefghij", 200)
-	fixtures := []struct {
+	type fixtureRow = struct {
 		name      string
 		fileName  string
 		data      []byte
 		entryName string
 		ruleWords []string
 		markers   []string
-	}{
+	}
+	fixtures := append(make([]fixtureRow, 0, 7), []fixtureRow{
 		{
 			name:     "path_traversal_entry",
 			fileName: "1573r2-r10-trav.zip",
@@ -420,7 +421,7 @@ func r2CoreBadZipFixtures(t *testing.T) []struct {
 			ruleWords: []string{"entries", "entry", "many", "limit", "files"},
 			markers:   nil,
 		},
-	}
+	}...)
 	// The corrupt-entry and truncated-data extras need byte surgery after the
 	// plain build, so they are appended here.
 	corrupt := uat2BuildZip(t, []uat2ZipEntry{
