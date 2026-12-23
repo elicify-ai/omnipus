@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { PreviewPagesLightboxContent, PreviewViewerPage } from '@/store/ui'
+import { Button } from '@/components/ui/button'
 import { PreviewPageViewer } from './PreviewPageViewer'
 import { PREVIEW_GROUP_ATTR, PREVIEW_THUMB_ATTR, thumbAttrValue } from './previewGroups'
 
@@ -157,8 +158,10 @@ describe('PreviewPageViewer (§5.4, docs/documents.md)', () => {
         value={value}
         targets={
           <>
-            <button type="button" {...{ [PREVIEW_THUMB_ATTR]: thumbAttrValue(GROUP, 1) }}>page 1</button>
-            <button type="button" data-testid="opening-thumb" {...{ [PREVIEW_THUMB_ATTR]: thumbAttrValue(GROUP, value.openerPage) }}>page 2</button>
+            {/* Catalogued Button, not a raw control (design-system rule 1): the
+                stand-in for the page thumbnails the message thread renders. */}
+            <Button {...{ [PREVIEW_THUMB_ATTR]: thumbAttrValue(GROUP, 1) }}>page 1</Button>
+            <Button data-testid="opening-thumb" {...{ [PREVIEW_THUMB_ATTR]: thumbAttrValue(GROUP, value.openerPage) }}>page 2</Button>
           </>
         }
       />,
@@ -205,7 +208,7 @@ describe('PreviewPageViewer (§5.4, docs/documents.md)', () => {
     const user = userEvent.setup()
     render(
       <>
-        <button type="button">Outside the viewer</button>
+        <Button>Outside the viewer</Button>
         <PreviewPageViewer content={content(0, [1, 2, 3, 4])} onClose={vi.fn()} />
       </>,
     )
