@@ -29,7 +29,7 @@ func StageUploadedSkill(uploadPath, stagingRoot string) (slug, stagedDir string,
 		return "", "", refuseUpload(fmt.Sprintf("uploaded skill exceeds %d bytes", MaxUploadedSkillPackageBytes))
 	}
 	ext := strings.ToLower(filepath.Ext(uploadPath))
-	slug = stripUploadRenameSuffix(strings.TrimSuffix(filepath.Base(uploadPath), filepath.Ext(uploadPath)))
+	slug = uploadSlug(uploadPath)
 	if !ValidSlug(slug) {
 		return "", "", refuseUpload("uploaded filename must provide a valid skill id")
 	}
@@ -65,6 +65,8 @@ func StageUploadedSkill(uploadPath, stagingRoot string) (slug, stagedDir string,
 		})
 		if err == nil {
 			err = validateStagedZipInstruction(stagedDir, slug)
+		} else if errors.Is(err, utils.ErrZipRejected) {
+			err = refuseUploadErr(err)
 		}
 	default:
 		return "", "", refuseUpload(fmt.Sprintf("unsupported uploaded skill type %q; use .md or .zip", ext))
@@ -77,7 +79,7 @@ func StageUploadedSkill(uploadPath, stagingRoot string) (slug, stagedDir string,
 }
 
 // ErrUploadRefused marks a staging failure caused by the uploaded file itself
-// (its name, type, size, or its SKILL.md), as opposed to a storage fault. The
+// (its name, type, size, archive, or its SKILL.md), as opposed to a storage fault. The
 // install handler answers it 400 with the error's text (UAT run 2 R2-2).
 var ErrUploadRefused = errors.New("uploaded skill refused")
 
@@ -95,12 +97,27 @@ func refuseUpload(text string) error { return &uploadRefusalError{text: text} }
 
 func refuseUploadErr(err error) error { return &uploadRefusalError{text: err.Error(), cause: err} }
 
+// AuditUploadRefusal writes the refused skill.write entry for an upload that
+// StageUploadedSkill refused (#1573): the skill id the file name asked for and
+// the reason, never file content. Any other err (nil, a storage fault) writes
+// nothing.
+func AuditUploadRefusal(actor ChangeActor, uploadPath string, err error) {
+	if !errors.Is(err, ErrUploadRefused) {
+		return
+	}
+	auditRefusal(ChangeRequest{Kind: KindInstall, Actor: actor}, uploadSlug(uploadPath), err.Error())
+}
+
 // validateStagedZipInstruction checks the extracted zip's root SKILL.md. A
 // missing one is the uploader's mistake (often a zip whose files sit inside
 // one top-level folder, which is not accepted); any other read failure is a
 // storage fault.
 func validateStagedZipInstruction(stagedDir, slug string) error {
-	data, err := os.ReadFile(filepath.Join(stagedDir, "SKILL.md"))
+	path := filepath.Join(stagedDir, "SKILL.md")
+	if info, statErr := os.Stat(path); statErr == nil && info.IsDir() {
+		return refuseUpload("ZIP has a folder named SKILL.md at its root; SKILL.md must be a file")
+	}
+	data, err := os.ReadFile(path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		return refuseUpload("ZIP must contain SKILL.md at its root; a zip whose files sit inside one top-level folder is not accepted")
@@ -117,6 +134,11 @@ func validateStagedZipInstruction(stagedDir, slug string) error {
 // a repeated same-named upload (pkg/gateway/rest_uploads.go): exactly 19
 // digits (UAT run 2 R2-3, chief ruling option B).
 var uploadRenameSuffix = regexp.MustCompile(`_[0-9]{19}$`)
+
+// uploadSlug is the skill id an upload's file name asks for (not yet checked).
+func uploadSlug(uploadPath string) string {
+	return stripUploadRenameSuffix(strings.TrimSuffix(filepath.Base(uploadPath), filepath.Ext(uploadPath)))
+}
 
 // stripUploadRenameSuffix removes exactly that suffix; any other name is
 // returned unchanged, so `good-skill_123` is still refused by the slug check.
