@@ -273,5 +273,30 @@ describe('PermissionSaveQueue.load() read ordering (#1963 FE-C1)', () => {
       expect(queue.loadError).toBeUndefined()
       expect(queue.loading).toBe(false)
     })
+
+    it('7. control: an older read that fails while a newer read runs changes nothing', async () => {
+      const earlierMap = storedState({ 'skill-earlier': 'allow' })
+      const newerMap = storedState({ 'skill-newer': 'ask' })
+      const olderError = new Error('older read failed')
+
+      void queue.load() // the earlier read stores what the page shows now
+      await deliverRead(0, earlierMap)
+      expect(queue.stored).toEqual(earlierMap)
+
+      void queue.load() // read A (older)
+      void queue.load() // read B (newer)
+      expect(transport.reads.length).toBe(3)
+
+      await failRead(1, olderError) // A (older) fails while B (newer) is still out
+      expect(queue.stored, 'the shown permissions stay as they were before the failed read').toEqual(earlierMap)
+      expect(queue.loadError, 'the older read error is not shown while the newer read still runs').toBeUndefined()
+      expect(queue.loading, 'loading must stay true while the newer read still runs').toBe(true)
+
+      await deliverRead(2, newerMap) // B (newer) answers
+      expect(queue.stored, 'the newer map is stored').toEqual(newerMap)
+      expect(queue.stored?.skill_policies['skill-newer']).toBe('ask')
+      expect(queue.loadError).toBeUndefined()
+      expect(queue.loading).toBe(false)
+    })
   })
 })
