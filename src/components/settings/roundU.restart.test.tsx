@@ -306,9 +306,12 @@ it('U-06: Port save-back leaves no automatic offer with empty pending or only th
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Restart now?' })).toBeNull())
   const bothBanner = screen.getByTestId('settings-restart-banner')
   await userEvent.click(within(bothBanner).getByRole('button', { name: 'Show changes' }))
-  expect(within(bothBanner).getAllByRole('listitem').map(item => item.textContent), 'US-4 AS3 / FR-035: Show changes lists both pending settings with running and saved values').toEqual([
-    'Port: running 8080, after the restart 8081 · needs a restart',
-    `${PROXY_LABEL}: running unknown, after the restart true · needs a restart`,
+  // F55 wording (4th pin, re-aimed): the shipped banner rows state values in
+  // words — "{label} — Now: {X}. After the restart: {Y}. ({reason})" — never
+  // the old "running/after the restart ·" compact format.
+  expect(within(bothBanner).getAllByRole('listitem').map(item => item.textContent), 'US-4 AS3 / FR-035: Show changes lists both pending settings with Now and After-the-restart values').toEqual([
+    'Port — Now: 8080. After the restart: 8081. (needs a restart)',
+    `${PROXY_LABEL} — Now: unknown. After the restart: On. (needs a restart)`,
   ])
   await userEvent.click(within(screen.getByTestId('settings-restart-banner')).getByRole('button', { name: 'Restart now' }))
   const bothWindow = await screen.findByRole('dialog', { name: 'Restart now?' })
@@ -344,7 +347,7 @@ it('U-06: Port save-back leaves no automatic offer with empty pending or only th
   const remainingBanner = screen.getByTestId('settings-restart-banner')
   await userEvent.click(within(remainingBanner).getByRole('button', { name: 'Show changes' }))
   expect(within(remainingBanner).getAllByRole('listitem').map(item => item.textContent), 'US-4 AS3 / FR-035: Show changes lists only the proxy left after Port save-back').toEqual([
-    `${PROXY_LABEL}: running unknown, after the restart true · needs a restart`,
+    `${PROXY_LABEL} — Now: unknown. After the restart: On. (needs a restart)`,
   ])
   await userEvent.click(within(screen.getByTestId('settings-restart-banner')).getByRole('button', { name: 'Restart now' }))
   const remainingWindow = await screen.findByRole('dialog', { name: 'Restart now?' })
