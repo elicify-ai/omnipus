@@ -19,6 +19,9 @@ package gateway
 //
 // Oracles (none read off the implementation):
 //   - The intended behaviour above (#2183).
+//   - A file that carries both keys is shown as the loader makes of it: the
+//     shown value is ON if either of the two is true, exactly like the
+//     loader (#2183).
 //   - docs/connectors.md, "Mention only": the bot answers a group only when
 //     mentioned. The effective state of the setting is what the bot does.
 //   - pkg/channels/base.go::BaseChannel.ShouldRespondInGroup is the runtime
@@ -308,4 +311,207 @@ func TestConfigureChannel_FlatLegacyMentionOnly_BothKeysSaveDropsOldKey(t *testi
 	live := f.al.GetConfig().Channels["discord"]
 	require.False(t, live.GroupTrigger.MentionOnly,
 		"the setting stays off after a reload — the flat key the old tab sent must not survive the save")
+}
+
+// writeRawConflictingMentionOnlyShape rewrites one channel instance RAW into
+// the both-keys shape: the legacy flat "mention_only": true beside a
+// group_trigger that already says mention_only false — the two keys
+// disagree, and the loader resolves the disagreement by turning the setting
+// ON. Same raw-write rule as the sibling helpers: a plain json round-trip
+// with os.WriteFile, no cfgfile.Save. omitType deletes the "type" key so the
+// entry is discord only by its map key (ADR-029 key grammar).
+func writeRawConflictingMentionOnlyShape(t *testing.T, f *wu6Fixture, id string, omitType bool) {
+	t.Helper()
+	raw, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	channelsMap, ok := doc["channels"].(map[string]any)
+	require.True(t, ok, "instrument: seeded config carries channels")
+	inst, ok := channelsMap[id].(map[string]any)
+	require.True(t, ok, "instrument: seeded config carries the discord instance")
+	if omitType {
+		delete(inst, "type")
+	}
+	inst["mention_only"] = true
+	inst["group_trigger"] = map[string]any{"mention_only": false}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.f1277.configPath, out, 0600))
+
+	// Instrument: the both-keys shape is really on disk.
+	var reread map[string]any
+	raw, err = os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &reread))
+	channelsMap, ok = reread["channels"].(map[string]any)
+	require.True(t, ok, "instrument: rewritten config carries channels")
+	diskInst, ok := channelsMap[id].(map[string]any)
+	require.True(t, ok, "instrument: rewritten config carries the discord instance")
+	require.Equal(t, true, diskInst["mention_only"], "instrument: flat key true on disk")
+	nested, ok := diskInst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: group_trigger object on disk")
+	require.Equal(t, false, nested["mention_only"], "instrument: nested value false on disk")
+	if omitType {
+		_, hasType := diskInst["type"]
+		require.False(t, hasType, "instrument: the object carries no type key")
+	}
+}
+
+// writeRawConflictingMentionOnlyFile is the both-keys shape with the type key kept.
+func writeRawConflictingMentionOnlyFile(t *testing.T, f *wu6Fixture, id string) {
+	t.Helper()
+	writeRawConflictingMentionOnlyShape(t, f, id, false)
+}
+
+// writeRawOmittedTypeConflictingMentionOnlyFile is the both-keys shape with
+// no type key.
+func writeRawOmittedTypeConflictingMentionOnlyFile(t *testing.T, f *wu6Fixture, id string) {
+	t.Helper()
+	writeRawConflictingMentionOnlyShape(t, f, id, true)
+}
+
+// Case 6 (typed): a file where BOTH keys exist and disagree — the legacy flat
+// mention_only true beside a group_trigger that says false. The loader turns
+// the setting ON (the flat true wins while the nested value is false), so the
+// shown value must be ON too: ON if either of the two is true, exactly like
+// the loader. A screen that shows the nested value alone shows OFF while the
+// bot behaves ON.
+func TestGetChannelConfig_BothMentionOnlyKeys_AnswersAsTheLoaderTreatsIt(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawConflictingMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	live := f.al.GetConfig().Channels["discord"]
+	require.True(t, live.GroupTrigger.MentionOnly,
+		"instrument: the loader itself treats this file as ON")
+
+	before, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+
+	answer := tLegacyConfigGet(t, f, "discord")
+	requireEffectiveMentionOnlyAnswer(t, answer, true, "GET answers the effective setting")
+
+	after, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after),
+		"a config read must not rewrite the file (no rewrite at start)")
+}
+
+// Case 6 (omitted type): the same both-keys file with no type key.
+func TestGetChannelConfig_OmittedTypeBothMentionOnlyKeys_AnswersAsTheLoaderTreatsIt(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawOmittedTypeConflictingMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	live := f.al.GetConfig().Channels["discord"]
+	require.True(t, live.GroupTrigger.MentionOnly,
+		"instrument: the loader itself treats this file as ON")
+
+	before, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+
+	answer := tLegacyConfigGet(t, f, "discord")
+	requireEffectiveMentionOnlyAnswer(t, answer, true, "GET answers the effective setting")
+
+	after, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after),
+		"a config read must not rewrite the file (no rewrite at start)")
+}
+
+// Case 7 (typed): the both-keys file, then a Configure request that carries
+// NO group_trigger. The answer must show ON (the loader's view), while the
+// save leaves both keys exactly as the file had them.
+func TestConfigureChannel_BothMentionOnlyKeys_NoGroupTriggerRequestAnswersOn(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawConflictingMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	resp := tLegacyConfigure(t, f, "discord", `{"allow_from":["discord:98"]}`)
+	requireEffectiveMentionOnlyAnswer(t, resp.AdditionalProperties, true, "the Configure answer")
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	require.Equal(t, true, inst["mention_only"],
+		"a request without group_trigger leaves the old key exactly as the file had it")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the saved entry carries group_trigger")
+	require.Equal(t, false, nested["mention_only"],
+		"a request without group_trigger leaves group_trigger exactly as the file had it")
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.True(t, live.GroupTrigger.MentionOnly,
+		"the effective setting stays on: the loader turns the surviving flat key back on")
+}
+
+// Case 7 (omitted type): the same request on the both-keys file with no type key.
+func TestConfigureChannel_OmittedTypeBothMentionOnlyKeys_NoGroupTriggerRequestAnswersOn(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawOmittedTypeConflictingMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	resp := tLegacyConfigure(t, f, "discord", `{"allow_from":["discord:98"]}`)
+	requireEffectiveMentionOnlyAnswer(t, resp.AdditionalProperties, true, "the Configure answer")
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	require.Equal(t, true, inst["mention_only"],
+		"a request without group_trigger leaves the old key exactly as the file had it")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the saved entry carries group_trigger")
+	require.Equal(t, false, nested["mention_only"],
+		"a request without group_trigger leaves group_trigger exactly as the file had it")
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.True(t, live.GroupTrigger.MentionOnly,
+		"the effective setting stays on: the loader turns the surviving flat key back on")
+}
+
+// Case 8 (typed): the both-keys file, then a save OFF (the request the fixed
+// screen sends: group_trigger.mention_only false). The save drops the old
+// flat key and the setting stays off after a reload — this is the guard half:
+// with the save-side drop in place it is expected green, and it must stay
+// green when the shown-value rule changes.
+func TestConfigureChannel_BothMentionOnlyKeys_SaveOffDropsOldKeyAndStaysOff(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawConflictingMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	resp := tLegacyConfigure(t, f, "discord", `{"group_trigger":{"mention_only":false}}`)
+	requireEffectiveMentionOnlyAnswer(t, resp.AdditionalProperties, false, "the Configure answer")
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	_, hasFlat := inst["mention_only"]
+	require.False(t, hasFlat, "the save drops the old flat key")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the saved entry carries group_trigger")
+	require.Equal(t, false, nested["mention_only"], "the saved entry stores the off value nested")
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.False(t, live.GroupTrigger.MentionOnly,
+		"the setting stays off after a reload — no flat key survives the save")
+}
+
+// Case 8 (omitted type): the same save-off on the both-keys file with no type key.
+func TestConfigureChannel_OmittedTypeBothMentionOnlyKeys_SaveOffDropsOldKeyAndStaysOff(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawOmittedTypeConflictingMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	resp := tLegacyConfigure(t, f, "discord", `{"group_trigger":{"mention_only":false}}`)
+	requireEffectiveMentionOnlyAnswer(t, resp.AdditionalProperties, false, "the Configure answer")
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	_, hasFlat := inst["mention_only"]
+	require.False(t, hasFlat, "the save drops the old flat key")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the saved entry carries group_trigger")
+	require.Equal(t, false, nested["mention_only"], "the saved entry stores the off value nested")
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.False(t, live.GroupTrigger.MentionOnly,
+		"the setting stays off after a reload — no flat key survives the save")
 }
