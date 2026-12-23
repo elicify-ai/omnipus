@@ -1,0 +1,574 @@
+// Omnipus - Ultra-lightweight personal AI agent
+// License: MIT
+// Copyright (c) 2026 Omnipus contributors
+
+// isolation_copy.go carries an isolated delegated child's copy through launch
+// and admission (#1979): the pre-launch checks R1-R7 and R9 (FR-004), the
+// three admission cases and their deferred outcomes D-A1..D-A4 (FR-009,
+// FR-030, FR-037), and the turn root every steered turn of a copy-bearing
+// session takes (FR-010, S8 inheritance). The run end step and the Stop
+// texts live elsewhere.
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/gitevidence"
+	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/steer"
+	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/pkg/workspace"
+)
+
+// isolationCopiesFolder is the folder under a workspace that holds every
+// isolated copy (FR-007): workspaces/<workspace-id>/children/.
+const isolationCopiesFolder = "children"
+
+// isolationAncestorLimit bounds the walk up the delegation tree when a
+// session looks for the copy it inherits (S8).
+const isolationAncestorLimit = 64
+
+func isolationCopyDir(home, workspaceID, childSessionID string) string {
+	return filepath.Join(workspace.WorkspaceDir(home, workspaceID), isolationCopiesFolder, childSessionID)
+}
+
+// isolationCheckFailure is one failed isolation check: refusal is the exact
+// pre-launch text (R1-R7, R9) and reason the short phrase the D-A1 outcome
+// names when the same check fails later, at admission.
+type isolationCheckFailure struct {
+	refusal string
+	reason  string
+}
+
+// isolationCheckInput is what the shared checks need. callerCopy is the copy
+// the delegating session works in ("" when none); checkBranch applies R6,
+// which only a first creation does (FR-009).
+type isolationCheckInput struct {
+	home        string
+	workspaceID string
+	given       string
+	branch      string
+	helper      string
+	callerCopy  string
+	checkBranch bool
+}
+
+// isolationSource is the resolved repository a copy is made from.
+type isolationSource struct {
+	topLevel string
+	identity gitevidence.RepoIdentity
+	base     string
+}
+
+// runIsolationChecks applies the pre-launch checks in their fixed order R1,
+// R2, R3, R9, R4, R5, R6, R7 (FR-004); the first failure is returned.
+func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationCheckFailure) {
+	repo := filepath.ToSlash(filepath.Clean(in.given))
+	resolved, fail := resolveIsolationPath(in.home, in.workspaceID, in.given)
+	if fail != nil {
+		return isolationSource{}, fail
+	}
+	id, err := gitevidence.InspectRepository(resolved)
+	if err != nil {
+		return isolationSource{}, isolationR2(repo)
+	}
+	base, err := gitevidence.ResolveCopyBase(id.TopLevel)
+	if errors.Is(err, gitevidence.ErrNoCommits) {
+		return isolationSource{}, &isolationCheckFailure{
+			refusal: fmt.Sprintf("delegate: refused — %q has no commits yet, so a copy has nothing to base on. Make a first commit, or delegate without isolation.", repo),
+			reason:  "it has no commits yet",
+		}
+	}
+	if err != nil {
+		return isolationSource{}, isolationR2(repo)
+	}
+	if record, rerr := gitevidence.InspectRepository(workspace.WorkDir(in.home, in.workspaceID)); rerr == nil && gitevidence.SameRepository(id, record) {
+		return isolationSource{}, &isolationCheckFailure{
+			refusal: fmt.Sprintf("delegate: refused — %q is Omnipus's own record-keeping area, not a project repository. Name a project folder you keep yourself.", repo),
+			reason:  "it is Omnipus's own record-keeping area",
+		}
+	}
+	if !gitevidence.GitAvailable() {
+		return isolationSource{}, &isolationCheckFailure{
+			refusal: fmt.Sprintf("%s was not started: an isolated copy needs git, which is not installed here.", in.helper),
+			reason:  "git is not installed here",
+		}
+	}
+	if in.callerCopy != "" {
+		return isolationSource{}, &isolationCheckFailure{
+			refusal: fmt.Sprintf("delegate: refused — this session already works in its own isolated copy (%s). Its helpers share that copy; ask for isolation only from a session that has none.", in.callerCopy),
+			reason:  "the delegating session works in an isolated copy",
+		}
+	}
+	if in.checkBranch {
+		exists, berr := gitevidence.BranchExists(id.TopLevel, in.branch)
+		if berr != nil {
+			return isolationSource{}, isolationR2(repo)
+		}
+		if exists {
+			return isolationSource{}, &isolationCheckFailure{
+				refusal: fmt.Sprintf("delegate: refused — %s already has a branch named %s, so a new copy cannot use it. Rename or remove that branch first.", repo, in.branch),
+				reason:  "the branch " + in.branch + " already exists",
+			}
+		}
+	}
+	if within(resolvedOrLexical(filepath.Join(workspace.WorkspaceDir(in.home, in.workspaceID), isolationCopiesFolder)), resolved) {
+		return isolationSource{}, &isolationCheckFailure{
+			refusal: fmt.Sprintf("delegate: refused — %q is inside the folder Omnipus keeps isolated copies in. Name a repository you keep yourself.", repo),
+			reason:  "it is inside the isolated-copies folder",
+		}
+	}
+	return isolationSource{topLevel: id.TopLevel, identity: id, base: base}, nil
+}
+
+func isolationR2(repo string) *isolationCheckFailure {
+	return &isolationCheckFailure{
+		refusal: fmt.Sprintf("delegate: refused — %q is not a git repository, so there are no commits to base a copy on. Initialise or clone the project there first, or delegate without isolation.", repo),
+		reason:  "it is not a git repository",
+	}
+}
+
+// resolveIsolationPath applies R1: the given path must be relative, carry no
+// ".." segment, and resolve (symlinks followed) inside the workspace. A
+// missing folder resolves lexically and is left to R2.
+func resolveIsolationPath(home, workspaceID, given string) (string, *isolationCheckFailure) {
+	r1 := &isolationCheckFailure{
+		refusal: fmt.Sprintf("delegate: refused — isolation.repo must be a path relative to the workspace root and name a folder inside it. %q does not.", given),
+		reason:  "the path does not name a folder inside the workspace",
+	}
+	if filepath.IsAbs(given) || strings.HasPrefix(given, "/") || strings.HasPrefix(given, `\`) {
+		return "", r1
+	}
+	for _, seg := range strings.FieldsFunc(given, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return "", r1
+		}
+	}
+	root, err := filepath.EvalSymlinks(workspace.WorkspaceDir(home, workspaceID))
+	if err != nil {
+		return "", r1
+	}
+	joined := filepath.Join(root, given)
+	resolved, err := filepath.EvalSymlinks(joined)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return "", r1
+		}
+		resolved = joined
+	}
+	if !within(root, resolved) {
+		return "", r1
+	}
+	return resolved, nil
+}
+
+// within reports whether path is dir or inside it.
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func resolvedOrLexical(path string) string {
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		return resolved
+	}
+	return filepath.Clean(path)
+}
+
+// isolationHelperName is <helper> in the S5 text: the agent's display name
+// for a native child, its program name for a third-party worker.
+func (al *AgentLoop) isolationHelperName(agentID string, is3P bool) string {
+	inst, ok := al.GetRegistry().GetAgent(agentID)
+	if !ok {
+		return agentID
+	}
+	if is3P {
+		if executor := executorConfigOf(inst); executor != nil && strings.TrimSpace(executor.CLI) != "" {
+			return executor.CLI
+		}
+	}
+	if name := strings.TrimSpace(inst.Name); name != "" {
+		return name
+	}
+	return agentID
+}
+
+// nearestIsolationRecord returns the record of the closest session at or
+// above sessionID that carries a copy request or a copy-removed marker
+// (S8: helpers without their own isolation inherit their parent's copy).
+// found false means no copy applies anywhere on the path (FR-035).
+func (al *AgentLoop) nearestIsolationRecord(sessionID string) (rec *session.LifecycleRecord, found bool, err error) {
+	lifecycle := al.GetSessionLifecycleStore()
+	if lifecycle == nil || strings.TrimSpace(sessionID) == "" {
+		return nil, false, nil
+	}
+	id := sessionID
+	for range isolationAncestorLimit {
+		cur, loadErr := lifecycle.Load(id)
+		if errors.Is(loadErr, session.ErrLifecycleNotFound) {
+			return nil, false, nil
+		}
+		if loadErr != nil {
+			return nil, false, fmt.Errorf("isolated copy: read session %s: %w", id, loadErr)
+		}
+		if cur.Isolation != nil || cur.IsolationCopyRemoved != nil {
+			return cur, true, nil
+		}
+		parent := cur.SteeringSessionID()
+		if parent == "" || parent == id {
+			return nil, false, nil
+		}
+		id = parent
+	}
+	return nil, false, fmt.Errorf("isolated copy: delegation chain above %s is deeper than %d", sessionID, isolationAncestorLimit)
+}
+
+// errIsolationCopyUnusable refuses a turn whose session has a copy that
+// cannot serve it: never a silent fall-back to the shared folder.
+var errIsolationCopyUnusable = errors.New("isolated copy unusable")
+
+// isolationTurnRoot is the folder a steered session's turns root in under
+// isolation: its own bound copy, or the nearest ancestor's (S8). "" means
+// no copy applies and the turn keeps the existing resolution (FR-035). A
+// copy that applies but is not an intact bound checkout refuses the turn.
+func (al *AgentLoop) isolationTurnRoot(sessionID string) (string, error) {
+	rec, found, err := al.nearestIsolationRecord(sessionID)
+	if err != nil || !found {
+		return "", err
+	}
+	c := rec.Isolation
+	switch {
+	case c == nil:
+		return "", fmt.Errorf("%w: the isolated copy of session %s was removed at its final end", errIsolationCopyUnusable, rec.SessionID)
+	case !c.Bound():
+		return "", fmt.Errorf("%w: the isolated copy of session %s has not been created", errIsolationCopyUnusable, rec.SessionID)
+	case c.Survivor():
+		return "", fmt.Errorf("%w: only part of the isolated copy of session %s is left", errIsolationCopyUnusable, rec.SessionID)
+	}
+	return c.Path, nil
+}
+
+// withIsolationTurnRoot puts the copy a steered turn roots in onto its ctx
+// (FR-010) through the resolver's copy override. Every steered turn body
+// passes here (steer_turn_body.go::runSteeredTurnBodyInner).
+func (al *AgentLoop) withIsolationTurnRoot(ctx context.Context, rec *session.LifecycleRecord) (context.Context, error) {
+	if rec == nil {
+		return ctx, nil
+	}
+	root, err := al.isolationTurnRoot(rec.SessionID)
+	if err != nil {
+		return ctx, err
+	}
+	return WithIsolationCopyWorkDirOverride(ctx, root), nil
+}
+
+// callerIsolationCopy is the copy the delegating session works in, for R5:
+// its own or an inherited one. A recorded but unusable copy still counts.
+func (al *AgentLoop) callerIsolationCopy(steeringSessionID string) (string, error) {
+	rec, found, err := al.nearestIsolationRecord(steeringSessionID)
+	if err != nil || !found || rec.Isolation == nil {
+		return "", err
+	}
+	if path := rec.Isolation.Path; path != "" {
+		return path, nil
+	}
+	return isolationCopyDir(omnipusHome(), rec.WorkspaceID, rec.SessionID), nil
+}
+
+// checkIsolationPreLaunch runs R1-R7 and R9 for a steered delegate launch
+// before any record exists (FR-004). The refusal is the exact text, with no
+// child session left behind.
+func (l *SteerLauncher) checkIsolationPreLaunch(req steer.LaunchRequest, childID, workspaceID string, is3P bool) error {
+	if req.Isolation == nil {
+		return nil
+	}
+	if req.Origin.Kind != steer.OriginKindDelegate {
+		return fmt.Errorf("steer: launch: %w: isolation is accepted on a delegate run only", steer.ErrInvalidEdge)
+	}
+	callerCopy, err := l.al.callerIsolationCopy(req.SteeringSessionID)
+	if err != nil {
+		return fmt.Errorf("steer: launch: %w: %w", steer.ErrStoreWrite, err)
+	}
+	_, fail := runIsolationChecks(isolationCheckInput{
+		home: omnipusHome(), workspaceID: workspaceID, given: req.Isolation.Repo,
+		branch: gitevidence.ChildCopyBranch(childID), helper: l.al.isolationHelperName(req.TargetAgentID, is3P),
+		callerCopy: callerCopy, checkBranch: true,
+	})
+	if fail != nil {
+		return &tools.DelegateIsolationRefusalError{Text: fail.refusal}
+	}
+	return nil
+}
+
+// isolationAdmissionOutcome is the result of an isolated admission. The
+// zero value means admitted; a non-empty text is a deferred outcome
+// (D-A1..D-A4): the session ends stopped with that text. cause is the
+// underlying failure, when there was one, carried to the caller's error.
+type isolationAdmissionOutcome struct {
+	text  string
+	cause error
+}
+
+func (o isolationAdmissionOutcome) stopped() bool { return o.text != "" }
+
+// withCause attaches the underlying failure so the caller's error carries it.
+func (o isolationAdmissionOutcome) withCause(err error) isolationAdmissionOutcome {
+	o.cause = err
+	return o
+}
+
+func admissionRulesOutcome(repo, reason string) isolationAdmissionOutcome {
+	return isolationAdmissionOutcome{text: fmt.Sprintf(
+		"The helper could not start: %s no longer meets the isolation rules (%s). Nothing was delegated; delegate again.", repo, reason)}
+}
+
+// admitIsolationCopy settles an isolated child's copy at admission, after
+// the session won its slot and before its first turn (FR-009). It returns a
+// deferred outcome when admission must stop the session, or an error when
+// the record could not be read or written before any copy existed.
+func (al *AgentLoop) admitIsolationCopy(ctx context.Context, rec *session.LifecycleRecord, claim executionClaim) (isolationAdmissionOutcome, error) {
+	c := rec.Isolation
+	home := omnipusHome()
+	repo := filepath.ToSlash(filepath.Clean(c.Repo))
+	if !isolationAgentStillMember(home, rec.AgentID, rec.WorkspaceID) {
+		// FR-037: authority is re-checked at the actual start.
+		return admissionRulesOutcome(repo, "the helper's agent is no longer a member of this workspace"), nil
+	}
+	callerCopy, err := al.callerIsolationCopy(rec.SteeringSessionID())
+	if err != nil {
+		return isolationAdmissionOutcome{}, err
+	}
+	copyDir := isolationCopyDir(home, rec.WorkspaceID, rec.SessionID)
+	branch := gitevidence.ChildCopyBranch(rec.SessionID)
+	in := isolationCheckInput{
+		home: home, workspaceID: rec.WorkspaceID, given: c.Repo, branch: branch,
+		helper: al.isolationHelperName(rec.AgentID, rec.Is3P), callerCopy: callerCopy,
+	}
+	if c.Bound() {
+		return al.continueIsolationBinding(rec, in, repo, claim)
+	}
+	src, fail := runIsolationChecks(in)
+	if fail != nil {
+		return admissionRulesOutcome(repo, fail.reason), nil
+	}
+	if c.SourceRepo != "" && resolvedOrLexical(c.SourceRepo) != resolvedOrLexical(src.topLevel) {
+		return admissionRulesOutcome(repo, "it is no longer the repository recorded for this helper"), nil
+	}
+	if _, statErr := os.Lstat(copyDir); statErr == nil {
+		if ok, _ := gitevidence.VerifyRecoveryCandidate(src.topLevel, copyDir, branch); ok {
+			return al.adoptIsolationLeftover(rec, src, copyDir, branch, claim)
+		}
+	}
+	// First creation: the branch-collision rule applies (FR-009, FR-037).
+	in.checkBranch = true
+	if _, fail := runIsolationChecks(in); fail != nil {
+		return admissionRulesOutcome(repo, fail.reason), nil
+	}
+	return al.createIsolationCopy(ctx, rec, src, repo, copyDir, branch, claim)
+}
+
+func (al *AgentLoop) continueIsolationBinding(rec *session.LifecycleRecord, in isolationCheckInput, repo string, claim executionClaim) (isolationAdmissionOutcome, error) {
+	c := rec.Isolation
+	if c.Survivor() {
+		return admissionRulesOutcome(repo, "only part of its isolated copy is left"), nil
+	}
+	src, fail := runIsolationChecks(in)
+	if fail != nil {
+		return admissionRulesOutcome(repo, fail.reason), nil
+	}
+	if resolvedOrLexical(c.SourceRepo) != resolvedOrLexical(src.topLevel) {
+		return admissionRulesOutcome(repo, "it is no longer the repository this helper's copy was made from"), nil
+	}
+	if cp, inspectErr := gitevidence.InspectRepository(c.Path); inspectErr != nil || cp.CommonDir != src.identity.CommonDir {
+		return admissionRulesOutcome(repo, "its isolated copy at "+c.Path+" is missing or no longer a checkout of it").withCause(inspectErr), nil
+	}
+	return isolationAdmissionOutcome{}, al.mutateIsolationAdmission(rec, claim, func(cur *session.IsolationCopy) { cur.AdmissionOutcome = "" })
+}
+
+func (al *AgentLoop) adoptIsolationLeftover(rec *session.LifecycleRecord, src isolationSource, copyDir, branch string, claim executionClaim) (isolationAdmissionOutcome, error) {
+	if !isFullCommitIDString(rec.Isolation.BaseCommit) {
+		return isolationAdmissionOutcome{text: fmt.Sprintf(
+			"The helper could not start: its earlier isolated copy has no recorded starting point, so it cannot be taken over safely. The copy stays at %s; merge or remove it by hand.", copyDir)}, nil
+	}
+	if err := al.bindIsolationCopy(rec, src, copyDir, branch, claim); err != nil {
+		// The adopted leftover is not this admission's own creation: the
+		// narrow rule never removes it (FR-030).
+		return isolationAdmissionOutcome{text: fmt.Sprintf(
+			"The helper's isolated copy could not be recorded; it stays at %s. Remove it by hand when you no longer need it.", copyDir)}.withCause(err), nil
+	}
+	return isolationAdmissionOutcome{}, nil
+}
+
+func (al *AgentLoop) createIsolationCopy(ctx context.Context, rec *session.LifecycleRecord, src isolationSource, repo, copyDir, branch string, claim executionClaim) (isolationAdmissionOutcome, error) {
+	base := rec.Isolation.BaseCommit
+	if base == "" {
+		base = src.base
+	}
+	// FR-037: the base is on the record before any copy exists.
+	if err := al.mutateIsolationAdmission(rec, claim, func(cur *session.IsolationCopy) {
+		if cur.BaseCommit == "" {
+			cur.BaseCommit = base
+		}
+		if cur.SourceRepo == "" {
+			cur.SourceRepo = src.topLevel
+		}
+	}); err != nil {
+		return isolationAdmissionOutcome{}, err
+	}
+	if createErr := gitevidence.CreateChildCopy(ctx, src.topLevel, copyDir, branch, base); createErr != nil {
+		text := fmt.Sprintf("The isolated copy of %s could not be created: %q. The helper stopped before starting; nothing was delegated.", repo, gitOutput(createErr))
+		left, settleErr := gitevidence.SettleAdmissionCopy(ctx, src.topLevel, copyDir, branch, base)
+		if !left.Empty() {
+			text += fmt.Sprintf(" Some partial files remain at %s; remove them by hand when you no longer need them.", leftoverPlace(left, repo))
+		}
+		return isolationAdmissionOutcome{text: text, cause: errors.Join(createErr, settleErr)}, nil
+	}
+	bindErr := al.bindIsolationCopy(rec, src, copyDir, branch, claim)
+	if bindErr == nil {
+		return isolationAdmissionOutcome{}, nil
+	}
+	left, settleErr := gitevidence.SettleAdmissionCopy(ctx, src.topLevel, copyDir, branch, base)
+	if errors.Is(bindErr, errIsolationStopDuringCreation) {
+		// A Stop landed while the copy was being created: the narrow
+		// admission rule settles this admission's own copy (FR-030); the
+		// Stop itself owns the landing.
+		text := "The helper was stopped while its isolated copy was being created; the copy was removed."
+		if !left.Empty() {
+			text = fmt.Sprintf("The helper was stopped while its isolated copy was being created; part of the copy remains at %s.", leftoverPlace(left, repo))
+		}
+		recordErr := al.mutateIsolationOutcome(rec.SessionID, rec.Generation, text)
+		return isolationAdmissionOutcome{}, fmt.Errorf("%w: %s: %w", steer.ErrDispatchCancelled, text, errors.Join(settleErr, recordErr))
+	}
+	cause := errors.Join(bindErr, settleErr)
+	if !left.Empty() {
+		return isolationAdmissionOutcome{cause: cause, text: fmt.Sprintf(
+			"The helper's isolated copy could not be recorded; it stays at %s. Remove it by hand when you no longer need it.", copyDir)}, nil
+	}
+	return isolationAdmissionOutcome{cause: cause, text: "The helper's isolated copy could not be recorded, so it was removed and the helper stopped; delegate again."}, nil
+}
+
+var errIsolationStopDuringCreation = errors.New("isolated copy: a Stop landed during creation")
+
+var errIsolationAdmissionSuperseded = errors.New("isolated copy: admission no longer owns the session")
+
+// mutateIsolationAdmission changes the record's copy bookkeeping only while
+// this admission still owns the session.
+func (al *AgentLoop) mutateIsolationAdmission(rec *session.LifecycleRecord, claim executionClaim, change func(*session.IsolationCopy)) error {
+	return al.GetSessionLifecycleStore().Mutate(rec.SessionID, func(cur *session.LifecycleRecord) error {
+		if cur == nil || cur.Generation != rec.Generation || !claim.matches(cur) || cur.Isolation == nil {
+			return errIsolationAdmissionSuperseded
+		}
+		change(cur.Isolation)
+		return nil
+	})
+}
+
+// bindIsolationCopy records the binding. A Stop fence on the current
+// generation means the Stop landed during creation: no binding is written.
+func (al *AgentLoop) bindIsolationCopy(rec *session.LifecycleRecord, src isolationSource, copyDir, branch string, claim executionClaim) error {
+	now := time.Now().UTC()
+	return al.GetSessionLifecycleStore().Mutate(rec.SessionID, func(cur *session.LifecycleRecord) error {
+		if cur == nil || cur.Generation != rec.Generation || !claim.matches(cur) || cur.Isolation == nil {
+			return errIsolationAdmissionSuperseded
+		}
+		if (cur.Stop != nil && cur.Stop.Generation == cur.Generation) || cur.State == session.LifecycleStopped {
+			return errIsolationStopDuringCreation
+		}
+		if cur.Isolation.SourceRepo == "" {
+			cur.Isolation.SourceRepo = src.topLevel
+		}
+		cur.Isolation.Path, cur.Isolation.Branch, cur.Isolation.BoundAt = copyDir, branch, &now
+		cur.Isolation.AdmissionOutcome = ""
+		return nil
+	})
+}
+
+// mutateIsolationOutcome records the deferred outcome text on the record so
+// status repeats it.
+func (al *AgentLoop) mutateIsolationOutcome(sessionID string, generation int, text string) error {
+	return al.GetSessionLifecycleStore().Mutate(sessionID, func(cur *session.LifecycleRecord) error {
+		if cur == nil || cur.Generation != generation || cur.Isolation == nil {
+			return errIsolationAdmissionSuperseded
+		}
+		cur.Isolation.AdmissionOutcome = text
+		return nil
+	})
+}
+
+// stopForIsolationAdmission ends the session stopped with the deferred
+// outcome (FR-030): the text goes on the record for status, the stop lands
+// through the same fence-less landing a never-ran Stop uses, and the caller
+// receives the outcome. The admission slot was already released.
+func (al *AgentLoop) stopForIsolationAdmission(rec *session.LifecycleRecord, outcome isolationAdmissionOutcome) error {
+	var errs []error
+	if outcome.cause != nil {
+		errs = append(errs, outcome.cause)
+	}
+	if err := al.mutateIsolationOutcome(rec.SessionID, rec.Generation, outcome.text); err != nil {
+		errs = append(errs, err)
+	}
+	if err := al.landSteeredStopReport(context.Background(), rec.SessionID, rec.Generation, ""); err != nil {
+		errs = append(errs, err)
+	}
+	stopped := &tools.DelegateAdmissionStoppedError{Text: outcome.text}
+	if len(errs) > 0 {
+		return fmt.Errorf("%w: %w: %w", steer.ErrDispatchCancelled, stopped, errors.Join(errs...))
+	}
+	return fmt.Errorf("%w: %w", steer.ErrDispatchCancelled, stopped)
+}
+
+// isolationAgentStillMember re-checks, at the actual start, that the child's
+// agent still belongs to the workspace its copy is in (FR-037).
+func isolationAgentStillMember(home, agentID, workspaceID string) bool {
+	if strings.TrimSpace(workspaceID) == "" {
+		return false
+	}
+	resolved, ok := workspace.FindForAgentPreferring(home, agentID, workspaceID)
+	return ok && resolved == workspaceID
+}
+
+// gitOutput is git's own output from a failed engine command, or the error
+// text when git gave none.
+func gitOutput(err error) string {
+	var gitErr *gitevidence.GitError
+	if errors.As(err, &gitErr) && strings.TrimSpace(gitErr.Output) != "" {
+		return strings.TrimSpace(gitErr.Output)
+	}
+	return err.Error()
+}
+
+func leftoverPlace(left gitevidence.AdmissionLeftover, repo string) string {
+	if left.Folder != "" {
+		return left.Folder
+	}
+	return fmt.Sprintf("branch %s in %s", left.Branch, repo)
+}
+
+func isFullCommitIDString(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// isolationStopNoticeLine is the stop notice sentence naming a kept copy
+// (FR-015): every Stop keeps a bound copy, so every stop notice of a session
+// with an intact binding names it. "" for a session without one.
+func isolationStopNoticeLine(rec *session.LifecycleRecord) string {
+	if rec == nil || !rec.Isolation.Bound() || rec.Isolation.Survivor() {
+		return ""
+	}
+	return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s, branch %s. Nothing was merged.",
+		rec.Isolation.Path, rec.Isolation.Branch)
+}

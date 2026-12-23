@@ -581,6 +581,14 @@ func (t *DelegateTool) Description() string {
 		"multi-step work or work you must verify before relying on it; leave it off for a quick lookup or " +
 		"a single action. A helper never inherits your goal or criteria, and it cannot set a goal for " +
 		"itself: only criteria and dod on this call give it one. " +
+		"Optional isolation={\"repo\": \"work/<project>\"} on run gives the helper its own linked git copy of " +
+		"that repository (a project folder with checked-out files and at least one commit, inside the " +
+		"workspace), on a new branch, created when the helper starts; without it the helper works in " +
+		"the shared folder, or in your own copy if you have one. You cannot ask for isolation from a session " +
+		"that already works in a copy. A clean copy is removed at the helper's final end; a changed one is " +
+		"kept, never merged — merge its branch yourself with git. status and peek report the copy as " +
+		"isolation_path, isolation_branch and isolation_changed (true: changes kept; false: found clean but " +
+		"not removed; absent: not decided yet). These are recorded facts, not a live check of the disk. " +
 		"action=\"status\" checks on a previously-delegated session by its session_id — the only way " +
 		"to address a child; use list_jobs to see everything you have outstanding. " +
 		"action=\"inbox\" drains messages the child has pushed back to you (progress/" +
@@ -756,6 +764,23 @@ func (t *DelegateTool) Parameters() map[string]any {
 					"a skill by name inside \"task\" does not have this effect — it is only a hopeful hint " +
 					"the target's own judgement may or may not act on.",
 			},
+			"isolation": map[string]any{
+				"type":                 "object",
+				"additionalProperties": false,
+				"required":             []string{"repo"},
+				"properties": map[string]any{
+					"repo": map[string]any{
+						"type":      "string",
+						"minLength": 1,
+						"description": "A path relative to the workspace root naming a git repository inside " +
+							"that workspace, for example \"work/my-project\". The folder itself must be a project " +
+							"folder with checked-out files and at least one commit.",
+					},
+				},
+				"description": "Optional (action=\"run\" only): the helper works in its own linked git copy " +
+					"of this repository, on a new branch, instead of the shared folder. Absent means the " +
+					"shared folder (or your own copy, if you work in one); there is no off value.",
+			},
 			"critical": map[string]any{
 				"type":        "boolean",
 				"description": "Optional (action=\"run\" only): continue running after the parent finishes gracefully.",
@@ -820,6 +845,11 @@ func (t *DelegateTool) execute(ctx context.Context, args map[string]any) *ToolRe
 	// delegation spawn/query and are NOT gated.
 	if isSessionMessagingAction(action) && !t.sessionMessagingPlaneEnabled() {
 		return ErrorResult("delegate." + action + ": the session-messaging plane is disabled (session_messaging.enabled = false)")
+	}
+
+	// #1979 FR-023: isolation belongs to run only.
+	if _, present := args["isolation"]; present && action != "run" {
+		return ErrorResult("invalid_argument: isolation (accepted on action=\"run\" only)")
 	}
 
 	switch action {

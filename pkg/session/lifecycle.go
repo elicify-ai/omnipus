@@ -217,6 +217,10 @@ type IsolationCopy struct { // not-wire-format: server-only isolation bookkeepin
 	// binding instead (the record then carries IsolationCopyRemoved).
 	FolderRemoved bool `json:"folder_removed,omitempty"`
 	BranchRemoved bool `json:"branch_removed,omitempty"`
+	// AdmissionOutcome is the exact deferred admission text (D-A1..D-A4)
+	// when admission stopped the session; status repeats it. A successful
+	// admission clears it.
+	AdmissionOutcome string `json:"admission_outcome,omitempty"`
 }
 
 // Bound reports whether admission has recorded the copy's binding.

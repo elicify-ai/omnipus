@@ -718,7 +718,14 @@ func isolationReportFields(rec *session.LifecycleRecord) (path, branch *string, 
 // for a session without a recorded binding, so the prose of a non-isolated
 // child is unchanged.
 func isolationStatusClause(rec *session.LifecycleRecord) string {
-	if rec == nil || !rec.Isolation.Bound() {
+	if rec == nil || rec.Isolation == nil {
+		return ""
+	}
+	if outcome := rec.Isolation.AdmissionOutcome; outcome != "" {
+		// FR-030: a deferred admission outcome is repeated as recorded.
+		return "; " + outcome
+	}
+	if !rec.Isolation.Bound() {
 		return ""
 	}
 	c := rec.Isolation

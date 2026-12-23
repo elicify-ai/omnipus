@@ -459,3 +459,68 @@ func RemoveChildCopy(ctx context.Context, repoDir, copyDir, branch, base string)
 	res.BranchRemoved = true
 	return res, nil
 }
+
+// AdmissionLeftover is what a settled admission copy left on disk: the
+// folder, the branch, or both. Empty means nothing remains.
+type AdmissionLeftover struct {
+	Folder string
+	Branch string
+}
+
+// Empty reports whether nothing was left behind.
+func (l AdmissionLeftover) Empty() bool { return l.Folder == "" && l.Branch == "" }
+
+// SettleAdmissionCopy applies the narrow admission rule (#1979 FR-030, CA
+// 15:27Z Q3) to the copy one admission created at copyDir on branch from
+// base: it removes only a commit-free copy. A folder is removed only while
+// it is a checkout whose HEAD is still base, through git worktree remove
+// without force, so a dirty or locked copy stays. The branch is deleted only
+// while it still points at base. A folder that is not a checkout (a partial
+// creation) is never deleted; it is reported. Every refusal or failure is
+// part of the returned leftover, and err joins the failures.
+func SettleAdmissionCopy(ctx context.Context, repoDir, copyDir, branch, base string) (AdmissionLeftover, error) {
+	var left AdmissionLeftover
+	var errs []error
+	if !systemGitAvailable() {
+		return AdmissionLeftover{Folder: copyDir, Branch: branch}, ErrGitMissing
+	}
+	if !isFullHexHash(base) {
+		return AdmissionLeftover{Folder: copyDir, Branch: branch}, fmt.Errorf("gitevidence: base %q is not a full commit id", base)
+	}
+	if _, err := os.Lstat(copyDir); err == nil {
+		if ferr := settleAdmissionFolder(ctx, repoDir, copyDir, base); ferr != nil {
+			left.Folder = copyDir
+			errs = append(errs, ferr)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		left.Folder = copyDir
+		errs = append(errs, fmt.Errorf("gitevidence: check copy folder %s: %w", copyDir, err))
+	}
+	exists, err := BranchExists(repoDir, branch)
+	switch {
+	case err != nil:
+		left.Branch = branch
+		errs = append(errs, err)
+	case exists:
+		if _, derr := gitInRepo(ctx, repoDir, "update-ref", "-d", "refs/heads/"+branch, base); derr != nil {
+			left.Branch = branch
+			errs = append(errs, derr)
+		}
+	}
+	return left, errors.Join(errs...)
+}
+
+func settleAdmissionFolder(ctx context.Context, repoDir, copyDir, base string) error {
+	if _, err := InspectRepository(copyDir); err != nil {
+		return fmt.Errorf("gitevidence: %s is not a checkout, so it is kept: %w", copyDir, err)
+	}
+	head, err := gitInRepo(ctx, copyDir, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(head) != base {
+		return fmt.Errorf("gitevidence: %s is not at its base commit, so it is kept", copyDir)
+	}
+	_, err = gitInRepo(ctx, repoDir, "worktree", "remove", copyDir)
+	return err
+}
