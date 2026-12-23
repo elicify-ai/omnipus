@@ -63,7 +63,7 @@ jobs:
           ulimit -n 8192
           echo "fd limit: $(ulimit -n)"
           mkdir -p tests/perf/results
-          CGO_ENABLED=0 go test -tags goolm,stdjson \
+          CGO_ENABLED=0 go test -tags goolm,stdjson -count=1 \
             -run '^(TestBootUnder1Second|TestPerTurnSLO|TestNoTranscriptDataLoss|TestMediaResolveSLO|TestCompactionBoundsMemory|TestLoad2000Sessions)$' \
             -timeout 15m -v ./tests/perf/...
           # -benchtime=1x: exactly one iteration per benchmark. The CI
@@ -80,7 +80,7 @@ jobs:
           # exceed the 10-minute step timeout on shared runners — each
           # iteration is ~11s wall-time (gateway boot + 100 turns + close),
           # and Go's adaptive scaler overshoots the target.
-          CGO_ENABLED=0 go test -tags goolm,stdjson \
+          CGO_ENABLED=0 go test -tags goolm,stdjson -count=1 \
             -bench=. -benchtime=1x -benchmem -run='^$' \
             -timeout 8m ./tests/perf/... | tee tests/perf/results/bench-$(date -u +%Y-%m-%d).txt
 

@@ -138,8 +138,12 @@ jobs:
         # hit the deadline with nothing stuck: one test was running at the
         # alarm). -timeout is 50m and the job limit 65 until the slow S1
         # tests are measured and cut.
+        #
+        # -count=1 (#1137): setup-go restores Go's build cache, which also holds
+        # stored test passes. Without the flag, 83 of 156 packages on arm64 were
+        # reported `ok ... (cached)` and did not run. Keep it.
         shell: bash
-        run: go test -tags goolm,stdjson,s1seams -short -timeout 50m ./...
+        run: go test -tags goolm,stdjson,s1seams -count=1 -short -timeout 50m ./...
 
       - name: Smoke boot + /health
         # Run the compiled binary once with --allow-empty on the local runner

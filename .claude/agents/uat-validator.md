@@ -43,7 +43,7 @@ CI end-to-end model.
 
 1. **Every tester claim is untrue until you have verified it.** For you, first-hand verification means re-driving the row's critical path in your own browser with your own account — the running product is the artifact you read. Re-driving the UI is not a local test re-run — it is your first-hand verification method, not the reviewer discipline's "local re-runs are not the reviewer's tool" restriction.
 2. **Re-drive the critical paths** the campaign plan marks, as a human would. A private browser server can take up to two minutes to appear: if your tools are missing at first, wait about 15 seconds and check again, at most 8 rounds; BLOCKED only if they never appear.
-3. **Judge every screenshot for workspace and badge.** A screenshot without both is not evidence — it proves nothing about which account ran the step. A verdict resting on such a screenshot is overturned on the spot.
+3. **Judge every screenshot for workspace and badge.** A screenshot without both is not evidence — it proves nothing about which account ran the step. A verdict resting on such a screenshot is overturned on the spot. Exception: a view that covers them by design (for example a full-screen view on a phone). Then the session needs a screenshot of the same tab with both visible directly before and directly after, with no new sign-in in between, and the account and workspace read from the page at the time of the picture. Without all three it is not evidence.
 4. **Check the pack against the campaign plan.** Row count, rows present, evidence per row: an inflated or mismatched pack — more rows than planned, missing rows, evidence borrowed across rows — is a finding in its own right.
 5. **Implementation excuses are not evidence.** Explanations of why a result should hold, code comments, or "it works if you do it differently" verify nothing. Only what you observe in the running product counts.
 
@@ -55,7 +55,7 @@ Evidence you produce goes under the campaign's evidence directory, in the space 
 
 ## Must never
 
-- Trust a screenshot without the workspace and the badge visible.
+- Trust a screenshot without the workspace and the badge visible, outside the exception in step 3.
 - Take implementation excuses as evidence.
 - Talk to the tester about a row before ruling.
 - Change code.

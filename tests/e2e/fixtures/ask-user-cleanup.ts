@@ -94,12 +94,26 @@ export async function cancelAndReportAskUserQuestions(
   deadlineMs = TEARDOWN_DEADLINE_MS,
 ): Promise<CancelResult> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<CancelResult>((resolve) => {
-    timer = setTimeout(() => resolve({ cancelled: 0, unresolved: 1 }), deadlineMs);
+  // US-5 verdict (lead, 21 Dec): the deadline fallback used to report its
+  // phantom `{ cancelled: 0, unresolved: 1 }` through the SAME card wording
+  // as a real uncancelled card — on a dead page it read as "1 card could not
+  // be cancelled" when no card was ever on screen (run 7: the page died on
+  // ERR_INSUFFICIENT_RESOURCES mid-navigation). The timeout now reports
+  // itself AS a timeout, with its own annotation type; the real-card path
+  // below is byte-identical, and the return shape is unchanged.
+  let timedOut = false;
+  const deadlineResult = new Promise<CancelResult>((resolve) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      resolve({ cancelled: 0, unresolved: 1 });
+    }, deadlineMs);
   });
-  const result = await Promise.race([cancelOpenAskUserQuestions(page), timedOut]);
+  const result = await Promise.race([cancelOpenAskUserQuestions(page), deadlineResult]);
   if (timer !== undefined) clearTimeout(timer);
-  if (result.unresolved > 0) {
+  if (timedOut) {
+    warn(`cancelOnTeardown: the ask-user teardown deadline (${deadlineMs} ms) TIMED OUT before the cancel finished — a teardown timeout, not an open card (#1769)`);
+    testInfo.annotations.push({ type: 'ask-user-teardown-timeout', description: `deadline ${deadlineMs} ms exceeded` });
+  } else if (result.unresolved > 0) {
     warn(`cancelOnTeardown: ${result.unresolved} AskUserQuestion card(s) could not be cancelled (#1769)`);
     testInfo.annotations.push({ type: 'ask-user-left-open', description: `${result.unresolved} unresolved` });
   }

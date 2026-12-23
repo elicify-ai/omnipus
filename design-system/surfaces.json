@@ -8203,6 +8203,10 @@
       "lane": 6
     },
     {
+      "source": "src/components/settings/settingsSearch.ts",
+      "lane": 6
+    },
+    {
       "source": "src/components/settings/useSaveBar.ts",
       "lane": 6
     },
