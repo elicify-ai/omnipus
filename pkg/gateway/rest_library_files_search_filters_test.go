@@ -77,6 +77,11 @@ func TestLibraryFilesSearch_FilterValidation(t *testing.T) {
 		{"filter set, query null", `{"query":null,"min_size_bytes":0}`, "query is required; send an empty string to list files by filters alone", 400},
 		{"query null without a filter", `{"query":null}`, "query is required; send an empty string to list files by filters alone", 400},
 		{"empty words and no filter", `{"query":""}`, "query is required unless a filter is set", 400},
+		// 15.1: query "May be empty only when at least one filter is set" —
+		// an EMPTY list sets no filter (filters.go counts only non-empty
+		// lists), so it cannot license an empty query.
+		{"empty file_types list is no filter", `{"query":"","file_types":[]}`, "query is required unless a filter is set", 400},
+		{"empty include_globs list is no filter", `{"query":"","include_globs":[]}`, "query is required unless a filter is set", 400},
 		{"non-RFC3339 date", `{"query":"leaf","modified_after":"2026-12-01"}`, "invalid JSON body", 400},
 		{"string for a size", `{"query":"leaf","min_size_bytes":"10"}`, "invalid JSON body", 400},
 		{"size beyond 64 bits", `{"query":"leaf","max_size_bytes":9223372036854775808}`, "invalid JSON body", 400},

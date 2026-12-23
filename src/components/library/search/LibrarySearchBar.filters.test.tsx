@@ -194,6 +194,24 @@ function type(text: string) {
   fireEvent.change(screen.getByTestId('library-search-input'), { target: { value: text } })
 }
 
+/** Sets a kit DatePicker (section 12: the range dialog hosts the kit calendar,
+ *  the same control CreateTaskSlideOver.test.tsx drives): open the field,
+ *  step the calendar to the date's month, click the day cell. */
+async function pickDay(user: ReturnType<typeof userEvent.setup>, label: string, isoDate: string) {
+  await user.click(screen.getByLabelText(label))
+  const [y, m] = isoDate.split('-').map(Number)
+  const now = new Date()
+  const diff = (y - now.getFullYear()) * 12 + (m - 1 - now.getMonth())
+  const nav = diff >= 0 ? /go to the next month/i : /go to the previous month/i
+  for (let i = 0; i < Math.abs(diff); i++) fireEvent.click(screen.getByRole('button', { name: nav }))
+  const btn = document.querySelector(`[data-day="${isoDate}"] button`)
+  if (!btn) throw new Error(`no day button for ${isoDate}`)
+  fireEvent.click(btn)
+}
+
+/** The triggers render only once folder detection settles in files mode
+ *  (D-12: the row exists only in files mode; the mode is unknown while the
+ *  detection request is pending), so every trigger lookup waits. */
 async function setFilters(user: ReturnType<typeof userEvent.setup>, selections: {
   types?: string[]
   modified?: string
@@ -201,23 +219,24 @@ async function setFilters(user: ReturnType<typeof userEvent.setup>, selections: 
   size?: string
 }) {
   if (selections.types) {
-    await user.click(screen.getByRole('button', { name: /^Type filter:/ }))
+    await user.click(await screen.findByRole('button', { name: /^Type filter:/ }, WAIT))
     for (const name of selections.types) {
       await user.click(screen.getByRole('menuitemcheckbox', { name }))
     }
     await user.keyboard('{Escape}')
   }
   if (selections.modified) {
-    await user.click(screen.getByRole('button', { name: /^Modified filter:/ }))
-    await user.click(screen.getByRole('menuitemradio', { name: selections.modified }))
+    await user.click(await screen.findByRole('button', { name: /^Modified filter:/ }, WAIT))
+    // Section 12: the kit FilterMenu renders single-choice items as menuitem.
+    await user.click(screen.getByRole('menuitem', { name: selections.modified }))
   }
   if (selections.created) {
-    await user.click(screen.getByRole('button', { name: /^Created filter:/ }))
-    await user.click(screen.getByRole('menuitemradio', { name: selections.created }))
+    await user.click(await screen.findByRole('button', { name: /^Created filter:/ }, WAIT))
+    await user.click(screen.getByRole('menuitem', { name: selections.created }))
   }
   if (selections.size) {
-    await user.click(screen.getByRole('button', { name: /^Size filter:/ }))
-    await user.click(screen.getByRole('menuitemradio', { name: selections.size }))
+    await user.click(await screen.findByRole('button', { name: /^Size filter:/ }, WAIT))
+    await user.click(screen.getByRole('menuitem', { name: selections.size }))
   }
 }
 
@@ -238,9 +257,11 @@ function lastBody(fn: unknown): FileSearchRequest {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('LibrarySearchFilters: files mode only (T-I-14, BS-41)', () => {
-  it('NEW: shows the four filter triggers in a plain folder, with the unselected accessible names of section 11', () => {
+  it('NEW: shows the four filter triggers in a plain folder, with the unselected accessible names of section 11', async () => {
     renderBar({ info: plainFolderInfo() })
-    expect(screen.getByRole('button', { name: 'Type filter: any type' })).toBeInTheDocument()
+    // D-12: the row exists only in files mode, which is known once folder
+    // detection answers — wait for it, then the whole row is there.
+    expect(await screen.findByRole('button', { name: 'Type filter: any type' }, WAIT)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Modified filter: any time' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Created filter: any time' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Size filter: any size' })).toBeInTheDocument()
@@ -290,7 +311,7 @@ describe('LibrarySearchBar: left-out, skip and empty states (T-I-16)', () => {
   it('NEW: filters alone with no hits shows the exact BS-47 sentence and a Clear filters button (10.1)', async () => {
     const user = userEvent.setup()
     renderBar({ info: plainFolderInfo(), filesRes: filesResponse({ hits: [] }) })
-    await setFilters(user, { size: 'under 100 KB' })
+    await setFilters(user, { size: 'Under 100 KB' })
 
     await waitFor(
       () => expect(screen.getByText('No files under “01-Areas” match these filters.')).toBeInTheDocument(),
@@ -308,7 +329,7 @@ describe('LibrarySearchBar: left-out, skip and empty states (T-I-16)', () => {
         stats: { files_visited: 1, bytes_scanned: 10, files_skipped_problems: 0, files_pruned_ignored: 0, files_skipped_per_file_cap: 0, hits_capped_per_file: 0 },
       }),
     })
-    await setFilters(user, { types: ['PDFs'], size: 'under 100 KB' })
+    await setFilters(user, { types: ['PDFs'], size: 'Under 100 KB' })
     type('annual report')
     await waitFor(() => expect(searchFilesFn).toHaveBeenCalled(), WAIT)
 
@@ -343,7 +364,7 @@ describe('LibrarySearchBar: left-out, skip and empty states (T-I-16)', () => {
         },
       }),
     })
-    await setFilters(user, { created: 'created today' })
+    await setFilters(user, { created: 'Today' })
     type('note')
 
     const leftOut = await screen.findByTestId('library-search-files-no-created-date', undefined, WAIT)
@@ -493,7 +514,11 @@ describe('useFileSearch: snapshot and previous results (T-I-15, BS-45, D-18)', (
 
   it('NEW: the 429 retry re-runs the SAME request — same words and same filters (BS-45, D-4 snapshot reuse)', async () => {
     const user = userEvent.setup()
-    const searchFilesFn = vi.fn().mockRejectedValueOnce(new ApiError(429, 'Too many requests'))
+    // US-6: a filter alone already lists files, so the filters-only request
+    // is call 1 (empty hits); the typed search is call 2 and 429s; the retry
+    // is call 3.
+    const searchFilesFn = vi.fn().mockResolvedValueOnce(filesResponse({ hits: [] }))
+    searchFilesFn.mockRejectedValueOnce(new ApiError(429, 'Too many requests'))
     searchFilesFn.mockResolvedValueOnce(
       filesResponse({
         hits: [{ path: 'report.pdf', match_kind: 'name' }],
@@ -505,13 +530,15 @@ describe('useFileSearch: snapshot and previous results (T-I-15, BS-45, D-18)', (
     await setFilters(user, { types: ['PDFs'] })
     type('report')
 
-    await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(1), WAIT)
+    await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(2), WAIT)
     // The 429 keeps the bar silent (existing grace behaviour — BASE).
     expect(screen.queryByTestId('library-search-error')).toBeNull()
 
-    await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(2), WAIT)
-    const first = (searchFilesFn.mock.calls as unknown as [string, FileSearchRequest][])[0][1]
-    const retry = (searchFilesFn.mock.calls as unknown as [string, FileSearchRequest][])[1][1]
+    await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(3), WAIT)
+    const first = (searchFilesFn.mock.calls as unknown as [string, FileSearchRequest][])[1][1]
+    const retry = (searchFilesFn.mock.calls as unknown as [string, FileSearchRequest][])[2][1]
+    expect(first.query).toBe('report')
+    expect(retry).toEqual(first)
     expect(retry.query).toBe(first.query)
     expect(retry.file_types).toEqual(first.file_types)
     await waitFor(() => expect(screen.getByTestId('file-search-name-hit')).toHaveTextContent('report.pdf'), WAIT)
@@ -565,8 +592,8 @@ describe('useFileSearch: snapshot and previous results (T-I-15, BS-45, D-18)', (
 
 describe('range dialog: draft, blank, inverted, cancel (T-I-18, BS-9, D-17)', () => {
   async function openModifiedDialog(user: ReturnType<typeof userEvent.setup>) {
-    await user.click(screen.getByRole('button', { name: 'Modified filter: any time' }))
-    await user.click(screen.getByRole('menuitemradio', { name: /Custom range/ }))
+    await user.click(await screen.findByRole('button', { name: 'Modified filter: any time' }, WAIT))
+    await user.click(screen.getByRole('menuitem', { name: /Custom range/ }))
   }
 
   it('NEW: both dates blank — Apply disabled with the exact hint, and no request (10.2)', async () => {
@@ -588,8 +615,8 @@ describe('range dialog: draft, blank, inverted, cancel (T-I-18, BS-9, D-17)', ()
     const { searchFilesFn } = renderBar({ info: plainFolderInfo(), filesRes: filesResponse({ hits: [] }) })
     await openModifiedDialog(user)
 
-    fireEvent.change(screen.getByLabelText('Modified from'), { target: { value: '2027-12-10' } })
-    fireEvent.change(screen.getByLabelText('Modified to'), { target: { value: '2027-12-05' } })
+    await pickDay(user, 'Modified from', '2027-12-10')
+    await pickDay(user, 'Modified to', '2027-12-05')
     await user.click(screen.getByRole('button', { name: 'Apply' }))
 
     const error = screen.getByText('The start date must be on or before the end date.')
@@ -606,13 +633,15 @@ describe('range dialog: draft, blank, inverted, cancel (T-I-18, BS-9, D-17)', ()
     await openModifiedDialog(user)
 
     // A valid draft is typed but never applied.
-    fireEvent.change(screen.getByLabelText('Modified from'), { target: { value: '2027-12-01' } })
+    await pickDay(user, 'Modified from', '2027-12-01')
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
 
     // Reopened: the draft is gone; the applied range is still "any time".
     await openModifiedDialog(user)
-    expect(screen.getByLabelText('Modified from')).toHaveValue('')
-    expect(screen.getByRole('button', { name: 'Modified filter: any time' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Modified from')).toHaveTextContent('Pick a date')
+    // The modal Dialog hides the background from the accessibility tree, so
+    // the trigger is only reachable with hidden.
+    expect(screen.getByRole('button', { name: 'Modified filter: any time', hidden: true })).toBeInTheDocument()
 
     // Close (X) discards the same way.
     await user.click(screen.getByRole('button', { name: 'Close' }))
@@ -631,8 +660,8 @@ describe('range dialog: draft, blank, inverted, cancel (T-I-18, BS-9, D-17)', ()
     const { searchFilesFn } = renderBar({ info: plainFolderInfo(), filesRes: filesResponse({ hits: [] }) })
     await openModifiedDialog(user)
 
-    fireEvent.change(screen.getByLabelText('Modified from'), { target: { value: '2027-12-01' } })
-    fireEvent.change(screen.getByLabelText('Modified to'), { target: { value: '2027-12-05' } })
+    await pickDay(user, 'Modified from', '2027-12-01')
+    await pickDay(user, 'Modified to', '2027-12-05')
     await user.click(screen.getByRole('button', { name: 'Apply' }))
 
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), WAIT)
@@ -686,12 +715,12 @@ describe('filters persist and reset (T-I-19, BS-22, BS-23, D-13)', () => {
   it('NEW: closing and reopening the Library panel resets every filter to its "any" state (BS-23, D-13)', async () => {
     const user = userEvent.setup()
     const first = renderBar({ info: plainFolderInfo() })
-    await setFilters(user, { types: ['PDFs'], modified: 'modified in the last 7 days', size: 'under 100 KB' })
+    await setFilters(user, { types: ['PDFs'], modified: 'Last 7 days', size: 'Under 100 KB' })
 
     first.unmount()
     renderBar({ info: plainFolderInfo() })
 
-    expect(screen.getByRole('button', { name: 'Type filter: any type' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Type filter: any type' }, WAIT)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Modified filter: any time' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Size filter: any size' })).toBeInTheDocument()
   })
@@ -739,7 +768,7 @@ describe('keyboard-only journey (T-I-21, section 11)', () => {
     const user = userEvent.setup()
     renderBar({ info: plainFolderInfo(), filesRes: filesResponse({ hits: [] }) })
 
-    const trigger = screen.getByRole('button', { name: 'Modified filter: any time' })
+    const trigger = await screen.findByRole('button', { name: 'Modified filter: any time' }, WAIT)
     await user.tab()
     expect(document.activeElement).not.toBe(null)
     trigger.focus()
@@ -758,9 +787,9 @@ describe('keyboard-only journey (T-I-21, section 11)', () => {
   it('NEW: the Tab loop runs from → to → Cancel → (disabled Apply skipped) → Close → from; Escape returns focus to the trigger (section 11, D-17)', async () => {
     const user = userEvent.setup()
     renderBar({ info: plainFolderInfo(), filesRes: filesResponse({ hits: [] }) })
-    const trigger = screen.getByRole('button', { name: 'Modified filter: any time' })
+    const trigger = await screen.findByRole('button', { name: 'Modified filter: any time' }, WAIT)
     await user.click(trigger)
-    await user.click(screen.getByRole('menuitemradio', { name: /Custom range/ }))
+    await user.click(screen.getByRole('menuitem', { name: /Custom range/ }))
     await waitFor(() => expect(screen.getByRole('dialog')).toBeInTheDocument(), WAIT)
 
     const from = screen.getByLabelText('Modified from')
@@ -783,11 +812,11 @@ describe('keyboard-only journey (T-I-21, section 11)', () => {
   it('NEW: an inverted draft marks the To field through the kit Field contract (aria-invalid + described-by alert) (section 11)', async () => {
     const user = userEvent.setup()
     renderBar({ info: plainFolderInfo(), filesRes: filesResponse({ hits: [] }) })
-    await user.click(screen.getByRole('button', { name: 'Modified filter: any time' }))
-    await user.click(screen.getByRole('menuitemradio', { name: /Custom range/ }))
+    await user.click(await screen.findByRole('button', { name: 'Modified filter: any time' }, WAIT))
+    await user.click(screen.getByRole('menuitem', { name: /Custom range/ }))
 
-    fireEvent.change(screen.getByLabelText('Modified from'), { target: { value: '2027-12-10' } })
-    fireEvent.change(screen.getByLabelText('Modified to'), { target: { value: '2027-12-05' } })
+    await pickDay(user, 'Modified from', '2027-12-10')
+    await pickDay(user, 'Modified to', '2027-12-05')
     await user.click(screen.getByRole('button', { name: 'Apply' }))
 
     const toField = screen.getByLabelText('Modified to')
@@ -863,7 +892,8 @@ describe('search activation (T-I-22, BS-27, BS-28, BS-51, D-20)', () => {
     await setFilters(user, { types: ['PDFs'] })
     type('a'.repeat(1024))
 
-    await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(1), WAIT)
+    // US-6: the filters-only request is call 1; the typed search is call 2.
+    await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(2), WAIT)
     expect(lastBody(searchFilesFn).query).toHaveLength(1024)
     expect(screen.queryByTestId('library-search-query-too-long')).toBeNull()
   })
@@ -879,15 +909,20 @@ describe('search activation (T-I-22, BS-27, BS-28, BS-51, D-20)', () => {
     const { rerender } = renderBar({ info: plainFolderInfo(), filesRes: searchFilesFn })
 
     await setFilters(user, { types: ['PDFs'] })
-    type('report')
+    // US-6: the filters-only request is call 1 (signals[0]); the typed search
+    // is call 2 (signals[1]).
     await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(1), WAIT)
-    expect(signals[0]).toBeDefined()
+    type('report')
+    await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(2), WAIT)
+    expect(lastBody(searchFilesFn).query).toBe('report')
+    expect(signals[1]).toBeDefined()
 
     type(`${'a'.repeat(1025)}`)
     expect(screen.getByTestId('library-search-query-too-long')).toHaveTextContent('Shorten it to search.')
-    await waitFor(() => expect(signals[0]?.aborted).toBe(true), WAIT)
+    await waitFor(() => expect(signals[1]?.aborted).toBe(true), WAIT)
     // Nothing new goes out while the text stays invalid.
-    expect(searchFilesFn).toHaveBeenCalledTimes(1)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(searchFilesFn).toHaveBeenCalledTimes(2)
     // The filter survives the invalid text (D-20 keeps the filters).
     expect(screen.getByRole('button', { name: 'Type filter: PDFs' })).toBeInTheDocument()
     void rerender

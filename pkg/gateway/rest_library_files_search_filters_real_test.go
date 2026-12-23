@@ -102,6 +102,9 @@ func TestLibraryFilesSearch_ModifiedAndSizeRealFiles(t *testing.T) {
 	// BS-16 through the route: DS-3's boundary sizes with a max bound.
 	apiS, wsS := buildLibraryTestAPI(t)
 	dirS := workDir(apiS, wsS)
+	// workDir is a path join only — the second tree must create its own root
+	// (fixture repair; the first tree's MkdirAll above does not cover it).
+	require.NoError(t, os.MkdirAll(dirS, 0o700))
 	for _, tc := range []struct {
 		name  string
 		size  int64
@@ -153,7 +156,11 @@ func TestLibraryFilesSearch_CreatedRealFiles(t *testing.T) {
 			"BS-12: all three candidates counted as having no creation date")
 		return
 	}
-	require.Len(t, resp.Hits, 3, "BS-11: all three created-today files listed")
+	// Six hits, not three: "new" matches each file's NAME and its TEXT
+	// ("body new1.txt"), and the engine emits a name hit and still runs the
+	// content scan — one file may appear twice (MV-14; the architecture lead
+	// ruled this in round 3; 15.2 keeps no-filter behaviour unchanged).
+	require.Len(t, resp.Hits, 6, "BS-11: all three created-today files, name hit + content hit each")
 	for _, h := range resp.Hits {
 		require.NotNil(t, h.CreatedAt, "BS-11: each hit shows its creation date")
 		assert.True(t, h.CreatedAt.After(todayStart.Add(-24*time.Hour)) && h.CreatedAt.Before(time.Now().Add(24*time.Hour)),

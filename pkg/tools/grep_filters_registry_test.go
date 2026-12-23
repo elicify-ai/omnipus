@@ -76,11 +76,12 @@ func seedFilterTreeWork(t *testing.T, dir string) {
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
 		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
 	}
-	// DS-7 size/modified twins.
-	small := make([]byte, 2_000)
-	copy(small, "the invoice amount\n")
-	big := make([]byte, 2_000_000)
-	copy(big, "the invoice amount\n")
+	// DS-7 size/modified twins — REAL TEXT: NUL padding would make them
+	// binary and never content-scanned (the engine's binary rule), so
+	// "invoice" could never match their text (DS-7: "every file's TEXT
+	// contains 'invoice'").
+	small := []byte("the invoice amount\n" + strings.Repeat("x", 2_000-19))
+	big := []byte("the invoice amount\n" + strings.Repeat("x", 2_000_000-19))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "Content", "c-small.txt"), small, 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "Content", "c-big.txt"), big, 0o600))
 	now := time.Now()
@@ -95,15 +96,59 @@ func seedFilterTreeWork(t *testing.T, dir string) {
 	}
 }
 
+// ds7PairFile is one file of an isolated DS-7 pair; age 0 keeps the natural
+// mtime.
+type ds7PairFile struct {
+	name string // slash path, relative to the workspace work dir
+	body string
+	age  time.Duration
+}
+
+// ds7PairHarness seeds a workspace holding ONLY the subtest's own DS-7 pair
+// and returns the registry caller. BS-50's "for each filter only the
+// admitted file is a hit" is a per-pair claim: in the shared DS-1 tree every
+// twin is text containing "invoice", so each filter would admit the other
+// twins alongside the pair and the rejection could not be proven.
+func ds7PairHarness(t *testing.T, files []ds7PairFile) func(map[string]any) (string, bool) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv(config.EnvHome, home)
+	const wsID, agentID = "ws-ds7-pair", "agent-ds7-pair"
+	work := seedGrepWorkspace(t, home, wsID, agentID)
+	now := time.Now()
+	for _, f := range files {
+		p := filepath.Join(work, filepath.FromSlash(f.name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+		require.NoError(t, os.WriteFile(p, []byte(f.body), 0o600))
+		if f.age != 0 {
+			mt := now.Add(-f.age)
+			require.NoError(t, os.Chtimes(p, mt, mt))
+		}
+	}
+	reg := NewToolRegistry()
+	reg.Register(NewGrepTool(work, true))
+	ctx := WithTurnWorkspaceDir(WithAgentID(context.Background(), agentID), work)
+	return func(args map[string]any) (string, bool) {
+		res := reg.ExecuteWithContext(ctx, "grep", args, "", "", nil)
+		require.NotNil(t, res, "registry returned no result")
+		return res.ForLLM, res.IsError
+	}
+}
+
 // pathsInResult2205 reads the hit paths out of the tool's rendered result.
 // Render shapes (pkg/tools/grep.go::renderGrepResult): a name hit is
 // "<path>  (name match)"; a content hit is "<path>:<line>:  <excerpt>"; a
-// context line is "<path>-<line>-  <text>". Header lines (grep …, stats: …,
-// "(no hits)") are skipped.
+// context line is "<path>-<line>-  <text>". Header lines (grep …, the match
+// count, stats: …) are skipped, and "(no hits)" ends the parse — everything
+// after it is the zero-hit explanation block ("N file(s)/director(ies) were
+// pruned …", "N file(s) were skipped as binary …"), never paths.
 func pathsInResult2205(out string) []string {
 	var paths []string
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
+		if line == "(no hits)" {
+			break
+		}
 		if line == "" || strings.HasPrefix(line, "grep ") || strings.HasPrefix(line, "stats:") ||
 			strings.HasPrefix(line, "(") || strings.HasPrefix(line, "match") {
 			continue
@@ -172,16 +217,24 @@ func TestGrep_FiltersMatchLibraryEndpoint(t *testing.T) {
 	}
 	baseRows := []row{
 		{
+			// A file whose NAME and TEXT both contain the word yields a name
+			// hit AND a content hit — MV-14 emits the name hit and still
+			// dispatches the content scan, and the spec keeps no-filter
+			// behaviour unchanged (15.2), so the doubled paths are the
+			// engine's contract, ruled by the architecture lead (r3).
 			name:  "file_types other+spreadsheets",
 			args:  map[string]any{"file_types": []any{"other", "spreadsheets"}},
 			query: "report",
-			want:  []string{"k-README", "k-report-q3.xlsx", "k-report.csv"},
+			want:  []string{"k-README", "k-report-q3.xlsx", "k-report-q3.xlsx", "k-report.csv", "k-report.csv"},
 		},
 		{
+			// Smart case: "PDF" is uppercase, so matching is case-sensitive —
+			// k-B.PDF matches by name and text (two hits), k-a.pdf only by
+			// text (its name has no uppercase PDF).
 			name:  "file_types pdfs",
 			args:  map[string]any{"file_types": []any{"pdfs"}},
 			query: "PDF",
-			want:  []string{"k-B.PDF", "k-a.pdf"},
+			want:  []string{"k-B.PDF", "k-B.PDF", "k-a.pdf"},
 		},
 	}
 
@@ -215,10 +268,13 @@ func TestGrep_FiltersMatchLibraryEndpoint(t *testing.T) {
 			want:  []string{"k-deck.Pptx"},
 		},
 		row{
+			// Size arithmetic: only the two big twins clear a 1000-byte
+			// minimum — c-small is 2,000 bytes, c-big is 2,000,000; the four
+			// 18/19-byte files stay out.
 			name:  "min_size_bytes above zero",
 			args:  map[string]any{"min_size_bytes": int64(1000)},
 			query: "invoice",
-			want:  []string{"Content/c-big.txt", "Content/c-new.txt", "Content/c-old.txt", "Content/c-a.json", "Content/c-a.txt"},
+			want:  []string{"Content/c-big.txt", "Content/c-small.txt"},
 		},
 		row{
 			name:  "max_size_bytes on a boundary",
@@ -277,21 +333,34 @@ func TestGrep_FiltersMatchLibraryEndpoint(t *testing.T) {
 		}
 	}
 
-	// DS-7 content-only pairs, filter by filter: exactly one admitted twin.
+	// DS-7 content-only pairs, filter by filter — each pair isolated in its
+	// own folder (see ds7PairHarness): exactly one admitted twin.
 	t.Run("DS-7 documents admits c-a.txt only", func(t *testing.T) {
-		out, isErr := call(map[string]any{"pattern": "invoice", "file_types": []any{"documents"}})
+		callPair := ds7PairHarness(t, []ds7PairFile{
+			{name: "Content/c-a.txt", body: "the invoice total\n"},
+			{name: "Content/c-a.json", body: "the invoice total\n"},
+		})
+		out, isErr := callPair(map[string]any{"pattern": "invoice", "file_types": []any{"documents"}})
 		require.False(t, isErr, out)
 		got := pathsInResult2205(out)
 		assertFilteredPaths2205(t, "documents", got, []string{"Content/c-a.txt"})
 	})
 	t.Run("DS-7 under 100KB admits c-small.txt only", func(t *testing.T) {
-		out, isErr := call(map[string]any{"pattern": "invoice", "max_size_bytes": int64(102399)})
+		callPair := ds7PairHarness(t, []ds7PairFile{
+			{name: "Content/c-small.txt", body: "the invoice amount\n" + strings.Repeat("x", 2_000-19)},
+			{name: "Content/c-big.txt", body: "the invoice amount\n" + strings.Repeat("x", 2_000_000-19)},
+		})
+		out, isErr := callPair(map[string]any{"pattern": "invoice", "max_size_bytes": int64(102399)})
 		require.False(t, isErr, out)
 		got := pathsInResult2205(out)
 		assertFilteredPaths2205(t, "under 100KB", got, []string{"Content/c-small.txt"})
 	})
 	t.Run("DS-7 modified last 30 days admits c-new.txt only", func(t *testing.T) {
-		out, isErr := call(map[string]any{"pattern": "invoice", "modified_after": d30Start.Format(time.RFC3339)})
+		callPair := ds7PairHarness(t, []ds7PairFile{
+			{name: "Content/c-new.txt", body: "the invoice amount\n", age: time.Hour},
+			{name: "Content/c-old.txt", body: "the invoice amount\n", age: 400 * 24 * time.Hour},
+		})
+		out, isErr := callPair(map[string]any{"pattern": "invoice", "modified_after": d30Start.Format(time.RFC3339)})
 		require.False(t, isErr, out)
 		got := pathsInResult2205(out)
 		assertFilteredPaths2205(t, "last 30 days", got, []string{"Content/c-new.txt"})
@@ -451,8 +520,11 @@ func TestGrep_TypeFilter(t *testing.T) {
 
 	out, isErr := call(map[string]any{"pattern": "report", "file_types": []any{"spreadsheets"}})
 	require.False(t, isErr, "BS-32: a valid type filter must run, got: %s", out)
+	// Both k-report* files match by name AND text — two hits each (MV-14:
+	// the name hit is emitted and the content scan still runs; the spec
+	// keeps no-filter behaviour unchanged, 15.2).
 	got := pathsInResult2205(out)
-	assertFilteredPaths2205(t, "spreadsheets", got, []string{"k-report-q3.xlsx", "k-report.csv"})
+	assertFilteredPaths2205(t, "spreadsheets", got, []string{"k-report-q3.xlsx", "k-report-q3.xlsx", "k-report.csv", "k-report.csv"})
 }
 
 // TestGrep_ProtectedAliasRefused is spec row 34 (BS-39, SEC-2) through the
