@@ -18644,6 +18644,15 @@ type DelegatePeekActionAction string
 
 // DelegatePeekResponse Response to `delegate` `action: peek` (ADR-053 §5.1). Read-only Agent-View parity snapshot — does not ack, steer, or consume the child's unacked ceiling (m8).
 type DelegatePeekResponse struct {
+	// IsolationBranch The branch created for this child's copy. Present under the same recorded-binding conditions as isolation_path, including a partial removal where only the branch (or only the folder) survived — the hand-back and prose name the survivor.
+	IsolationBranch *string `json:"isolation_branch,omitempty"`
+
+	// IsolationChanged Result of the end-of-copy check, as recorded at the disposition. Absent until that check has run (the child is still working, stopped or queued — a Stop never runs the disposition). true: the check found changes and the copy is kept. false: the check found the copy clean but a binding survives — removal was deferred, failed, or only partly succeeded (for example the folder is gone and the branch remains). A clean copy whose folder and branch were both removed clears the binding, so all three fields are absent.
+	IsolationChanged *bool `json:"isolation_changed,omitempty"`
+
+	// IsolationPath Absolute path of this child's isolated copy. Present while the session carries a recorded isolation binding — from admission until the disposition completes — and absent otherwise (no isolation, or a fully removed copy, which clears the binding). These are recorded facts, written at admission and updated only by the disposition; they are not a live disk probe and are never re-derived per read.
+	IsolationPath *string `json:"isolation_path,omitempty"`
+
 	// LatestCheckpointSummary The most recent checkpoint summary, if any.
 	LatestCheckpointSummary *string `json:"latest_checkpoint_summary,omitempty"`
 
@@ -19174,6 +19183,12 @@ type DelegateRunAction struct {
 		ZeroOutputPushes int `json:"zero_output_pushes"`
 	} `json:"goal,omitempty"`
 
+	// Isolation Optional (action="run" only). When present, the child works in its own linked git worktree copy of the named repository instead of the shared workspace folder. When absent, today's behaviour applies unchanged (ADR-032): the child works in the shared workspace folder — or in the parent's isolated copy when the parent has one and the child inherits it (S8); native helper concurrency is unchanged, and the per-path run lock applies to third-party program dispatches only. There is no "off" value and no mode enum — absence is the off switch (CA-3).
+	Isolation *struct {
+		// Repo A path relative to the workspace root naming a git repository inside that workspace, for example "work/my-project". Absolute paths, ".." segments, paths that resolve outside the workspace, and paths inside the isolated-copies folder are refused before the child starts.
+		Repo string `json:"repo"`
+	} `json:"isolation,omitempty"`
+
 	// Label Human-readable label for the spawned span (subagent_start.task_label).
 	Label *string `json:"label,omitempty"`
 
@@ -19338,6 +19353,15 @@ type DelegateStatusActionAction string
 
 // DelegateStatusResponse Response to `delegate` `action: status` (ADR-053 §5.1) — the event-driven V-1 payload assembled from checkpoints + messages (no transcript poll-scrape). Wraps the durable `SessionLifecycleRecord` rather than re-declaring its fields (DoD-11).
 type DelegateStatusResponse struct {
+	// IsolationBranch The branch created for this child's copy. Present under the same recorded-binding conditions as isolation_path, including a partial removal where only the branch (or only the folder) survived — the hand-back and prose name the survivor.
+	IsolationBranch *string `json:"isolation_branch,omitempty"`
+
+	// IsolationChanged Result of the end-of-copy check, as recorded at the disposition. Absent until that check has run (the child is still working, stopped or queued — a Stop never runs the disposition). true: the check found changes and the copy is kept. false: the check found the copy clean but a binding survives — removal was deferred, failed, or only partly succeeded (for example the folder is gone and the branch remains). A clean copy whose folder and branch were both removed clears the binding, so all three fields are absent.
+	IsolationChanged *bool `json:"isolation_changed,omitempty"`
+
+	// IsolationPath Absolute path of this child's isolated copy. Present while the session carries a recorded isolation binding — from admission until the disposition completes — and absent otherwise (no isolation, or a fully removed copy, which clears the binding). These are recorded facts, written at admission and updated only by the disposition; they are not a live disk probe and are never re-derived per read.
+	IsolationPath *string `json:"isolation_path,omitempty"`
+
 	// LastCheckpoint The most recent checkpoint, if any (absent when none — no schema `nullable: true`; see `SessionLifecycleRecord.needs_input` for why an optional nested object stays plain-optional in this contract set).
 	LastCheckpoint *struct {
 		CommitRef   *string    `json:"commit_ref,omitempty"`
