@@ -2061,7 +2061,7 @@ goals remain refused, FR-J1).
 | 21 | Status-line guard syntax | `scripts/check-spec-status.sh` (anchored whole-line regex over five values) — read rounds 1–2; v4 line 7 is exactly `Status: Draft` | Verified |
 | 22 | Runtime unknowns | Claude's exact counter/backstop stop ordering (FR-B5's OPEN design point); the proof run's network half (FR-C3/HO-4 — the write halves met, runs 5–6); `turn.completed` frequency in a genuinely multi-turn conversation; real Codex error wordings (out-of-credit — FR-C4); tool-only-run shape; tagged/task/untagged **and history-first** replay behaviour at runtime; `--ask-for-approval`'s effect in 0.179.0 (Q12); all test outcomes | Unknown (named captures/decisions: HO-3, HO-10, FR-A2, B-H5/B-H6/B-H9, B-E9 tests; Q1/Q3 answered 23 Dec 2026 — §21; **Q2 closed round 7 — §22**; Q12 OPEN) |
 | 23 | Round-6 code reads (the FR-E7 seam and the shown-sentence fact; the Q3 counter) | `driver_opencode.go:248-268` (non-zero exit → exactly one fatal `EventKindError` carrying the stderr tail); `external_run_error.go:42-84` (fatal error → classified catalogue sentence shown/persisted, raw text log-only, ADR-051 B2); `cli_failure_kinds.go:271-312` (the database wording matches no typed table → generic `CodeExternalCLIFailed`); `LLMError.yaml:235-239` (the generic sentence); `driver_claude.go:444-457` (per-assistant-event counter and its cap) — all read this round, **not run** | Verified (reading) |
-| 24 | Round-7 reads and rulings (the Q2 closure; checker findings applied) | The CA ruling of 23 Dec 2026, 14:29Z (`/workspace/omnipus-coordination/epic-1969-evidence/ca-ruling-q2-codex-resume-20261223.md`); wpa-report-v6 runs 5–6 (a bare resume loses workspace-write — the in-workspace write fails while the run exits 0 with no error; `-c 'sandbox_mode="workspace-write"'` restores it, the outside write still refused); `driver_codex.go::buildArgs` re-read this round — the resume branch builds no sandbox (`:314-329`), the fresh run passes `--sandbox workspace-write` (`:331-333`); the four Check-B findings applied (§22) | Verified (reading + the ruling); the proof run's network half Unknown |
+| 24 | Round-7 reads and rulings (the Q2 closure; checker findings applied) | The CA ruling of 23 Dec 2026, 14:29Z (`ca-ruling-q2-codex-resume-20261223.md`); wpa-report-v6 runs 5–6 (a bare resume loses workspace-write — the in-workspace write fails while the run exits 0 with no error; `-c 'sandbox_mode="workspace-write"'` restores it, the outside write still refused); `driver_codex.go::buildArgs` re-read this round — the resume branch builds no sandbox (`CodexDriver.buildArgs`, `:300-325`), the fresh run passes `--sandbox workspace-write` (`:330`); the four Check-B findings applied (§22) | Verified (reading + the ruling); the proof run's network half Unknown |
 
 **Gaps this draft deliberately leaves open**: the Codex half of the
 WP-A captures (FR-A2's status as FR-A2 records it; the round-6 session's
@@ -2174,9 +2174,9 @@ older reports' references stay unambiguous.
 This round puts the answered questions and the new recordings into the spec.
 Sources: the CA rulings of 12:31Z (relayed by the lead), the founder's
 answers of 13:41Z, the WP-A receipts v1–v6
-(`/workspace/omnipus-coordination/epic-1969-evidence/wpa-receipts-v1..v6*.md`)
-and reports (`/workspace/logs/1969/wpa-report-v2.md`, `wpa-report-v3.md`),
-the two checker reports (`/workspace/logs/1969/wpa-checker-report-v1.md`,
+(`wpa-receipts-v1..v6*.md`)
+and reports (`wpa-report-v2.md`, `wpa-report-v3.md`),
+the two checker reports (`wpa-checker-report-v1.md`,
 `-v2.md`), and the recordings on branch `work/1969-wpa-public-1` (the
 scrubbed public snapshot of the capture work; one commit `cd37484e4` on the
 release tip `cebd68478`; the private capture branch stays unpublished per
@@ -2200,10 +2200,10 @@ re-check rounds) are left exactly as written.
 ## 22. Changes in round 7 (23 Dec 2026)
 
 This round applies the four Check-B findings of the round-6 checker
-(`/workspace/logs/1969/wpa-checker-report-v3.md`: B-MAJ-01, B-MAJ-02,
+(`wpa-checker-report-v3.md`: B-MAJ-01, B-MAJ-02,
 B-MAJ-03, B-MIN-01) and closes Q2 per the CA ruling of 14:29Z
-(`/workspace/omnipus-coordination/epic-1969-evidence/ca-ruling-q2-codex-resume-20261223.md`;
-evidence: `/workspace/logs/1969/wpa-report-v6.md`, runs 5–6). Every existing
+(`ca-ruling-q2-codex-resume-20261223.md`;
+evidence: `wpa-report-v6.md`, runs 5–6). Every existing
 FR/scenario ID is unchanged; four scenarios are added (B-C6…B-C9); no
 requirement was weakened; B-B2 is explicitly **not** waived.
 
