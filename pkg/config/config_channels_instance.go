@@ -106,10 +106,27 @@ func KnownChannelTypes() []string {
 	return names
 }
 
+// applyDiscordFlatMentionOnly is the one legacy Discord conversion, shared by
+// the loader (migrateChannelConfigs) and by CanonicalChannelInstance. A flat
+// mention_only true on an instance whose type is already "discord" means
+// group_trigger.mention_only true. The flat key stays; removing it is recorded
+// debt. The predicate matches the typed-singleton rule exactly, including that
+// an empty type filled later from the map key is not converted. Idempotent.
+// It never writes a file. Reports whether inst changed.
+func applyDiscordFlatMentionOnly(inst *ChannelInstanceConfig) bool {
+	if inst == nil || inst.Type != "discord" || !inst.MentionOnly || inst.GroupTrigger.MentionOnly {
+		return false
+	}
+	inst.GroupTrigger.MentionOnly = true
+	return true
+}
+
 // CanonicalChannelInstance returns the representation the loader accepts for
 // one supported entry. Fingerprints and revision checks use this same view so
 // an omitted optional type is not mistaken for an unapplied write. It operates
-// on a value copy and never mutates a published configuration snapshot.
+// on a value copy and never mutates a published configuration snapshot. The
+// copy runs applyDiscordFlatMentionOnly, so a file unchanged since load
+// compares equal to the running copy (#2183).
 func CanonicalChannelInstance(key string, inst ChannelInstanceConfig) (ChannelInstanceConfig, bool) {
 	effectiveType := strings.TrimSpace(inst.Type)
 	if effectiveType == "" {
@@ -118,6 +135,9 @@ func CanonicalChannelInstance(key string, inst ChannelInstanceConfig) (ChannelIn
 	if _, known := knownChannelTypes[effectiveType]; !known {
 		return inst, false
 	}
+	// Before Type is filled from the key, so the conversion sees the same
+	// explicit type the loader's migrateChannelConfigs sees.
+	applyDiscordFlatMentionOnly(&inst)
 	if inst.Type == "" {
 		inst.Type = effectiveType
 	}

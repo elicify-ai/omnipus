@@ -2836,13 +2836,11 @@ func decodeConfigData(data []byte, path string, onSelfHeal SelfHealWriteHook) (*
 // the operator picks a provider explicitly.
 
 func (c *Config) migrateChannelConfigs() {
-	// Discord: mention_only -> group_trigger.mention_only (preserved from the typed singleton era).
-	// The map may have zero, one, or more discord instances. Walk the
-	// map and normalise any instance of type "discord" that has the legacy flag set
-	// without the group_trigger equivalent.
+	// Discord legacy flat mention_only. The rule itself lives only in
+	// applyDiscordFlatMentionOnly, which CanonicalChannelInstance also
+	// runs, so load and the saved-vs-running compare cannot drift.
 	for id, inst := range c.Channels {
-		if inst.Type == "discord" && inst.MentionOnly && !inst.GroupTrigger.MentionOnly {
-			inst.GroupTrigger.MentionOnly = true
+		if applyDiscordFlatMentionOnly(&inst) {
 			c.Channels[id] = inst
 		}
 	}
