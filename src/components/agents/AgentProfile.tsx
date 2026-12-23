@@ -2366,22 +2366,28 @@ export function AgentProfile({ agentId: agentIdProp }: AgentProfileProps = {}) {
           note, not an alarm: the catalogued Callout info variant, which is
           polite (role="status"). Hidden for non-locked agents.
           ADR-090: ordinary built-ins protect identity and base instructions;
-          system agents protect capabilities and allow instruction edits. */}
+          system agents protect capabilities and allow instruction edits.
+          The inset is the wrapper's padding: Callout is w-full, so side margins
+          on it would push it past the sheet's edge. */}
       {agent.type === 'core' && agent.locked && (
-        <Callout variant="info" data-testid="locked-banner" className="mx-[var(--space-5)] mt-[var(--space-3)]">
-          <CalloutTitle>This is a built-in core agent</CalloutTitle>
-          <CalloutDescription>
-            Identity and base instructions are protected. You can change the model, tool permissions, connectors and assigned skills.
-          </CalloutDescription>
-        </Callout>
+        <div className="px-[var(--space-5)] pt-[var(--space-3)]">
+          <Callout variant="info" data-testid="locked-banner">
+            <CalloutTitle>This is a built-in core agent</CalloutTitle>
+            <CalloutDescription>
+              Identity and base instructions are protected. You can change the model, tool permissions, connectors and assigned skills.
+            </CalloutDescription>
+          </Callout>
+        </div>
       )}
       {isSystemAgent && agent.locked && (
-        <Callout variant="info" data-testid="locked-banner" className="mx-[var(--space-5)] mt-[var(--space-3)]">
-          <CalloutTitle>System agent</CalloutTitle>
-          <CalloutDescription>
-            Identity and capabilities are fixed. Edit the instructions in Personality to change how this agent plans or reviews work.
-          </CalloutDescription>
-        </Callout>
+        <div className="px-[var(--space-5)] pt-[var(--space-3)]">
+          <Callout variant="info" data-testid="locked-banner">
+            <CalloutTitle>System agent</CalloutTitle>
+            <CalloutDescription>
+              Identity and capabilities are fixed. Edit the instructions in Personality to change how this agent plans or reviews work.
+            </CalloutDescription>
+          </Callout>
+        </div>
       )}
 
       {/* Scrollable body. */}
