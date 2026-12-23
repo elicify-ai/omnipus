@@ -4277,6 +4277,39 @@ func (e FileSearchRequestCase) Valid() bool {
 	}
 }
 
+// Defines values for FileSearchRequestFileTypes.
+const (
+	FileSearchRequestFileTypesCode         FileSearchRequestFileTypes = "code"
+	FileSearchRequestFileTypesDocuments    FileSearchRequestFileTypes = "documents"
+	FileSearchRequestFileTypesImages       FileSearchRequestFileTypes = "images"
+	FileSearchRequestFileTypesOther        FileSearchRequestFileTypes = "other"
+	FileSearchRequestFileTypesPdfs         FileSearchRequestFileTypes = "pdfs"
+	FileSearchRequestFileTypesSlides       FileSearchRequestFileTypes = "slides"
+	FileSearchRequestFileTypesSpreadsheets FileSearchRequestFileTypes = "spreadsheets"
+)
+
+// Valid indicates whether the value is a known member of the FileSearchRequestFileTypes enum.
+func (e FileSearchRequestFileTypes) Valid() bool {
+	switch e {
+	case FileSearchRequestFileTypesCode:
+		return true
+	case FileSearchRequestFileTypesDocuments:
+		return true
+	case FileSearchRequestFileTypesImages:
+		return true
+	case FileSearchRequestFileTypesOther:
+		return true
+	case FileSearchRequestFileTypesPdfs:
+		return true
+	case FileSearchRequestFileTypesSlides:
+		return true
+	case FileSearchRequestFileTypesSpreadsheets:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for FileSearchResponseHitsMatchKind.
 const (
 	FileSearchResponseHitsMatchKindContent FileSearchResponseHitsMatchKind = "content"
@@ -19981,6 +20014,9 @@ type FileSearchHit struct {
 	// ContextBefore Up to context_lines lines preceding the match, in file order.
 	ContextBefore *[]string `json:"context_before,omitempty"`
 
+	// CreatedAt #2205. The file's creation time (UTC). Present on a file hit only when the request set created_after or created_before — then always known, because a file of unknown creation time never matches a created bound. Never null; absent on directory hits and whenever the request had no created bound.
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+
 	// Excerpt Bounded window of the matching line around the first match — at most 512 BYTES (MV-6; maxLength here is a character-level outer guard), always valid UTF-8 (runes never split). Omitted when unavailable.
 	Excerpt *string `json:"excerpt,omitempty"`
 
@@ -19996,8 +20032,14 @@ type FileSearchHit struct {
 	// MatchKind Whether the file matched by its name/path or by a content line.
 	MatchKind FileSearchHitMatchKind `json:"match_kind"`
 
+	// ModifiedAt #2205. The file's modification time (UTC). Present on every file hit; absent on directory hits. Comes only from a metadata read that passed the protected-file check for that name.
+	ModifiedAt *time.Time `json:"modified_at,omitempty"`
+
 	// Path Workspace-relative path of the matched file or directory (see is_dir).
 	Path string `json:"path"`
+
+	// SizeBytes #2205. The file's size in bytes. Present on every file hit; absent on directory hits. Comes only from a metadata read that passed the protected-file check for that name.
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
 }
 
 // FileSearchHitMatchKind Whether the file matched by its name/path or by a content line.
@@ -20013,8 +20055,17 @@ type FileSearchRequest struct {
 	// ContextLines Lines of context to attach before and after each content hit. KB-6c SUPERSEDES the earlier v1 decision (spec R2-MIN-005) to leave this at 0 from the SPA: one bare line is rarely enough to judge a hit, and raising it to 1 needed no backend, contract or engine change — the engine already fills context_before/context_after, the SPA simply was not asking. The SPA bar now sends 1.
 	ContextLines *int `json:"context_lines,omitempty"`
 
+	// CreatedAfter #2205. Creation time on or after this instant (inclusive). A file whose creation time is not reported never matches a created bound and is counted in stats.files_without_created_date. Creation times are read only when a created bound is set. Must be earlier than created_before, else 400 ("created_after must be earlier than created_before"). Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+	CreatedAfter *time.Time `json:"created_after,omitempty"`
+
+	// CreatedBefore #2205. Creation time strictly before this instant (same unknown rule as created_after). Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+	CreatedBefore *time.Time `json:"created_before,omitempty"`
+
 	// ExcludeGlobs doublestar patterns removed from consideration.
 	ExcludeGlobs *[]string `json:"exclude_globs,omitempty"`
+
+	// FileTypes #2205. Only files whose extension (text after the last dot, letter case ignored) is in one of the named sets match; "other" = in none of the six named sets, or no extension. Multiple values are a union, ANDed with the globs. While any filter is set, only files are hits. Sets are defined once, in pkg/filegrep. Duplicates, unknown values and more than 7 entries are refused (400), checked in that order: more than 7 entries ("file_types must have at most 7 entries"), then an unknown value ("unknown file type: <name>"), then a repeat ("file_types must not repeat a type: <name>"). Null means the same as omitted.
+	FileTypes *[]FileSearchRequestFileTypes `json:"file_types,omitempty"`
 
 	// IncludeGlobs doublestar patterns (e.g. "**/*.md"); when non-empty, only matching paths are considered.
 	IncludeGlobs *[]string `json:"include_globs,omitempty"`
@@ -20049,10 +20100,23 @@ type FileSearchRequest struct {
 	// MatchAllWords KB-7b: split query on whitespace into words and require every word to be present somewhere in the file — not necessarily on the same line — collapsing a matching file to ONE hit (FileSearchHit.match_count carries how many lines actually matched) instead of one hit per matching line. The SPA bar always sets this true, so "quarterly report" finds a file that discusses both words in different paragraphs, matching how a person reads the query. Ignored when regex is true — a regex pattern is one expression written on purpose, never split on whitespace. Default false so an API caller that wants today's literal-substring, one-hit-per-line behavior (e.g. the agent grep tool's own semantics) gets it without asking.
 	MatchAllWords *bool `json:"match_all_words,omitempty"`
 
+	// MaxSizeBytes #2205. At most this many bytes (inclusive); must be >= min_size_bytes. Negative → 400 ("max_size_bytes must not be negative"). Null means the same as omitted.
+	MaxSizeBytes *int64 `json:"max_size_bytes,omitempty"`
+
+	// MinSizeBytes #2205. At least this many bytes (inclusive). Negative → 400 ("min_size_bytes must not be negative"). Greater than max_size_bytes → 400 ("min_size_bytes must not be greater than max_size_bytes"). Null means the same as omitted.
+	MinSizeBytes *int64 `json:"min_size_bytes,omitempty"`
+
+	// ModifiedAfter #2205. Modification time on or after this instant (inclusive). Must be earlier than modified_before, else 400 ("modified_after must be earlier than modified_before"). Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+	ModifiedAfter *time.Time `json:"modified_after,omitempty"`
+
+	// ModifiedBefore #2205. Modification time strictly before this instant. Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+	ModifiedBefore *time.Time `json:"modified_before,omitempty"`
+
 	// Path Workspace-relative folder to scope the search to. Omitted or empty means the workspace root. Must resolve inside the confined root; a path outside it is refused with the Library's standard taxonomy.
 	Path *string `json:"path,omitempty"`
 
 	// Query The search text. With regex:false (default) it is matched literally under the selected case mode against file names/paths and text-file content. With regex:true it is an RE2 pattern (linear-time; no backreferences/lookaround — which is what makes agent-supplied patterns safe).
+	// #2205: required and never null — omitted or null is refused with 400 ("query is required; send an empty string to list files by filters alone"). May be empty only when at least one filter is set (`file_types`, `include_globs`, or any date or size bound); then every file passing the filters is one hit with match_kind `name` and no content scan. Empty with no filter → 400 ("query is required unless a filter is set"). Empty or whitespace-only words count as empty.
 	Query string `json:"query"`
 
 	// Regex Treat query as an RE2 pattern. The SPA bar never sets this.
@@ -20061,6 +20125,9 @@ type FileSearchRequest struct {
 
 // FileSearchRequestCase Case mode for BOTH name and content matching. smart (default) derives the mode from the pattern: any uppercase letter makes it sensitive, otherwise insensitive.
 type FileSearchRequestCase string
+
+// FileSearchRequestFileTypes defines model for FileSearchRequest.FileTypes.
+type FileSearchRequestFileTypes string
 
 // FileSearchResponse Response from POST /api/v1/library/{workspace_id}/files/search (ADR-081).
 // HONESTY CONTRACT: a bounded result is never presented as complete. Whenever any request-level bound stopped the walk, `truncated` is true and `truncated_reason` names which bound (MV-3). Layering rule (MV-3a): the ENGINE enforces the accumulated output-byte budget (reason "max_output"); the agent grep tool's 64,000-char serialization cap is applied after and only overrides the reason when the engine set none. The per-file content cap is a per-file skip counted in stats, NOT a request-level truncation.
@@ -20073,6 +20140,9 @@ type FileSearchResponse struct {
 
 		// ContextBefore Up to context_lines lines preceding the match, in file order.
 		ContextBefore *[]string `json:"context_before,omitempty"`
+
+		// CreatedAt #2205. The file's creation time (UTC). Present on a file hit only when the request set created_after or created_before — then always known, because a file of unknown creation time never matches a created bound. Never null; absent on directory hits and whenever the request had no created bound.
+		CreatedAt *time.Time `json:"created_at,omitempty"`
 
 		// Excerpt Bounded window of the matching line around the first match — at most 512 BYTES (MV-6; maxLength here is a character-level outer guard), always valid UTF-8 (runes never split). Omitted when unavailable.
 		Excerpt *string `json:"excerpt,omitempty"`
@@ -20089,8 +20159,14 @@ type FileSearchResponse struct {
 		// MatchKind Whether the file matched by its name/path or by a content line.
 		MatchKind FileSearchResponseHitsMatchKind `json:"match_kind"`
 
+		// ModifiedAt #2205. The file's modification time (UTC). Present on every file hit; absent on directory hits. Comes only from a metadata read that passed the protected-file check for that name.
+		ModifiedAt *time.Time `json:"modified_at,omitempty"`
+
 		// Path Workspace-relative path of the matched file or directory (see is_dir).
 		Path string `json:"path"`
+
+		// SizeBytes #2205. The file's size in bytes. Present on every file hit; absent on directory hits. Comes only from a metadata read that passed the protected-file check for that name.
+		SizeBytes *int64 `json:"size_bytes,omitempty"`
 	} `json:"hits"`
 
 	// LimitsApplied Echo of the EFFECTIVE limits after clamping (R2-MIN-007) — the clamp disclosure that keeps this surface as honest as the vault search's limit_clamped. Compare against what you requested to detect a clamp.
@@ -20115,6 +20191,12 @@ type FileSearchResponse struct {
 		// FilesFilteredGlob Files or directories the walk reached but rejected via include_globs/exclude_globs. Distinct from files_pruned_ignored: a request-scoped glob filter is a different reason than a repository-level .gitignore/.ignore/always-pruned/hidden rule, and conflating the two would hide which one actually explains a given search's shape. Left optional for the same backward-compatibility reason as dirs_visited above.
 		FilesFilteredGlob *int `json:"files_filtered_glob,omitempty"`
 
+		// FilesFilteredMetadata #2205. Candidates rejected by a date or size bound, including a file whose creation time is unknown under a created bound. A file is counted once, at the first check it fails. Left optional for the same backward-compatibility reason as dirs_visited above.
+		FilesFilteredMetadata *int `json:"files_filtered_metadata,omitempty"`
+
+		// FilesFilteredType #2205. Candidates rejected by the request's file_types. A file is counted once, at the first check it fails. Left optional for the same backward-compatibility reason as dirs_visited above.
+		FilesFilteredType *int `json:"files_filtered_type,omitempty"`
+
 		// FilesPrunedIgnored Entries pruned by .gitignore/.ignore or the always-pruned set — hidden-by-ignore is observable.
 		FilesPrunedIgnored int `json:"files_pruned_ignored"`
 
@@ -20130,8 +20212,11 @@ type FileSearchResponse struct {
 		// FilesSkippedProblems Files skipped because unreadable/vanished mid-walk (per-file failures; a lost ROOT is truncated_reason root_lost instead).
 		FilesSkippedProblems int `json:"files_skipped_problems"`
 
-		// FilesVisited Files the walk reached (name-checked).
+		// FilesVisited Files that passed the hidden, ignore and glob checks (candidates), including those then rejected by type or a date/size bound (#2205). Every candidate is charged to the Files budget before any type or metadata check. Unchanged in meaning when no filter is set: the files the walk reached (name-checked).
 		FilesVisited int `json:"files_visited"`
+
+		// FilesWithoutCreatedDate #2205. Present (possibly 0) exactly when the request had a created bound (created_after or created_before); absent otherwise. Candidates that passed every earlier check (type, size, modified) and whose creation time is unknown — whether or not they contain the search words, because the creation check runs before name and content matching. Such files are also counted in files_filtered_metadata. A creation time that could not be read for a single file under a healthy root is counted in files_skipped_problems instead; a lost root is truncated_reason root_lost.
+		FilesWithoutCreatedDate *int `json:"files_without_created_date,omitempty"`
 
 		// HitsCappedPerFile Files whose hits were cut at the per-file match cap.
 		HitsCappedPerFile int `json:"hits_capped_per_file"`

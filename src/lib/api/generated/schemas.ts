@@ -1505,6 +1505,9 @@ type FileSearchResponse = {
     files_skipped_binary?: number | undefined;
     ignore_files_unreadable?: number | undefined;
     files_skipped_long_line?: number | undefined;
+    files_filtered_type?: number | undefined;
+    files_filtered_metadata?: number | undefined;
+    files_without_created_date?: number | undefined;
   };
 };
 type FileSearchHit = {
@@ -1516,6 +1519,9 @@ type FileSearchHit = {
   excerpt?: string | undefined;
   context_before?: Array<string> | undefined;
   context_after?: Array<string> | undefined;
+  size_bytes?: number | undefined;
+  modified_at?: string | undefined;
+  created_at?: string | undefined;
 };
 type VaultSearchResponse = {
   collection_id: string;
@@ -8126,7 +8132,7 @@ export const KnowledgeBaseInfo = z.object({
     .optional(),
 });
 export const FileSearchRequest = z.object({
-  query: z.string().min(1).max(1024),
+  query: z.string().min(0).max(1024),
   path: z.string().max(4096).optional(),
   regex: z.boolean().optional().default(false),
   match_all_words: z.boolean().optional().default(false),
@@ -8137,6 +8143,26 @@ export const FileSearchRequest = z.object({
   include_hidden: z.boolean().optional().default(false),
   include_globs: z.array(z.string().max(512)).max(32).optional(),
   exclude_globs: z.array(z.string().max(512)).max(32).optional(),
+  file_types: z
+    .array(
+      z.enum([
+        "documents",
+        "spreadsheets",
+        "slides",
+        "pdfs",
+        "images",
+        "code",
+        "other",
+      ])
+    )
+    .max(7)
+    .nullish(),
+  modified_after: z.string().datetime({ offset: true }).nullish(),
+  modified_before: z.string().datetime({ offset: true }).nullish(),
+  created_after: z.string().datetime({ offset: true }).nullish(),
+  created_before: z.string().datetime({ offset: true }).nullish(),
+  min_size_bytes: z.number().int().gte(0).nullish(),
+  max_size_bytes: z.number().int().gte(0).nullish(),
   context_lines: z.number().int().gte(0).lte(5).optional().default(0),
   limits: z
     .object({
@@ -8160,6 +8186,9 @@ export const FileSearchHit: z.ZodType<FileSearchHit> = z.object({
   excerpt: z.string().max(2048).optional(),
   context_before: z.array(z.string().max(2048)).max(5).optional(),
   context_after: z.array(z.string().max(2048)).max(5).optional(),
+  size_bytes: z.number().int().gte(0).optional(),
+  modified_at: z.string().datetime({ offset: true }).optional(),
+  created_at: z.string().datetime({ offset: true }).optional(),
 });
 export const FileSearchResponse: z.ZodType<FileSearchResponse> = z.object({
   hits: z.array(FileSearchHit),
@@ -8198,6 +8227,9 @@ export const FileSearchResponse: z.ZodType<FileSearchResponse> = z.object({
     files_skipped_binary: z.number().int().optional(),
     ignore_files_unreadable: z.number().int().optional(),
     files_skipped_long_line: z.number().int().optional(),
+    files_filtered_type: z.number().int().optional(),
+    files_filtered_metadata: z.number().int().optional(),
+    files_without_created_date: z.number().int().optional(),
   }),
 });
 export const VaultSearchRequest = z.object({
@@ -12933,6 +12965,8 @@ Chat copies (#1449 D26, FR-086): deleting a file that has an associated chat cop
 HONESTY: any bound stopping the walk sets truncated with a machine-readable reason; limit clamps are echoed in limits_applied; a walk/mount root lost mid-search is root_lost, never a quiet empty result. The SPA bar sends regex:false always (a person&#x27;s query is a literal with smart-case); regex:true is the explicit API/tool opt-in.
 
 Concurrency: at most 2 walks run per gateway (shared with the agent grep tool); excess requests receive 429 with Retry-After. A client disconnect cancels the server-side walk. POST rather than GET because a free-text query does not belong in a URL that lands in request logs.
+
+Filters (#2205): file_types (seven named sets), modified_after / modified_before, created_after / created_before (on or after the start, strictly before the end) and min_size_bytes / max_size_bytes (both inclusive). Filters combine with AND, with each other and with the words and globs. While any filter is set, or the query is empty, only files are hits — folders are still searched through but never listed; an empty query with at least one filter lists every matching file, sorted by path, possibly cut off with a stated reason. Creation times are read only when a created bound is set; a file of unknown creation time never matches one and is counted in stats.files_without_created_date. Decoding is strict: an unknown body member is refused with 400 and runs no search. Every invalid input is refused with 400 and runs no search, whatever the gateway&#x27;s inbound schema validation setting; with that setting off (the default) the error text is exactly one of &quot;modified_after must be earlier than modified_before&quot;, &quot;created_after must be earlier than created_before&quot;, &quot;min_size_bytes must not be negative&quot;, &quot;max_size_bytes must not be negative&quot;, &quot;min_size_bytes must not be greater than max_size_bytes&quot;, &quot;unknown file type: &lt;name&gt;&quot;, &quot;file_types must not repeat a type: &lt;name&gt;&quot;, &quot;file_types must have at most 7 entries&quot;, &quot;query is required; send an empty string to list files by filters alone&quot;, &quot;query is required unless a filter is set&quot;, or &quot;invalid JSON body&quot; (unknown member, malformed date, wrong value type, integer beyond 64 bits); with it on, the schema check may refuse first with its own 400 text. Checks run in this order: decoding, query present and a string, the existing words/path/glob bounds, file_types (count, then unknown, then repeat), sizes (negative, then min greater than max), modified range, created range, the empty-words rule. An explicit null in a filter field means the same as omitting it; query stays required and non-null.
 `,
     requestFormat: "json",
     parameters: [

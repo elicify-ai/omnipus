@@ -12573,6 +12573,38 @@ paths:
         grep tool); excess requests receive 429 with Retry-After. A client
         disconnect cancels the server-side walk. POST rather than GET because
         a free-text query does not belong in a URL that lands in request logs.
+
+
+        Filters (#2205): file_types (seven named sets), modified_after /
+        modified_before, created_after / created_before (on or after the
+        start, strictly before the end) and min_size_bytes / max_size_bytes
+        (both inclusive). Filters combine with AND, with each other and with
+        the words and globs. While any filter is set, or the query is empty,
+        only files are hits — folders are still searched through but never
+        listed; an empty query with at least one filter lists every matching
+        file, sorted by path, possibly cut off with a stated reason. Creation
+        times are read only when a created bound is set; a file of unknown
+        creation time never matches one and is counted in
+        stats.files_without_created_date. Decoding is strict: an unknown body
+        member is refused with 400 and runs no search. Every invalid input is
+        refused with 400 and runs no search, whatever the gateway's inbound
+        schema validation setting; with that setting off (the default) the
+        error text is exactly one of "modified_after must be earlier than
+        modified_before", "created_after must be earlier than
+        created_before", "min_size_bytes must not be negative",
+        "max_size_bytes must not be negative", "min_size_bytes must not be
+        greater than max_size_bytes", "unknown file type: <name>",
+        "file_types must not repeat a type: <name>", "file_types must have at
+        most 7 entries", "query is required; send an empty string to list
+        files by filters alone", "query is required unless a filter is set",
+        or "invalid JSON body" (unknown member, malformed date, wrong value
+        type, integer beyond 64 bits); with it on, the schema check may refuse
+        first with its own 400 text. Checks run in this order: decoding,
+        query present and a string, the existing words/path/glob bounds,
+        file_types (count, then unknown, then repeat), sizes (negative, then
+        min greater than max), modified range, created range, the empty-words
+        rule. An explicit null in a filter field means the same as omitting
+        it; query stays required and non-null.
       tags:
       - Library
       security:

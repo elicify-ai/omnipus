@@ -393,12 +393,15 @@ func fileSearchOptionsFromRequest(req gen.FileSearchRequest) filegrep.Options {
 type fileSearchHitWire = struct { // not-wire-format: type alias of the generated gen.FileSearchResponse.Hits element shape, not a new wire type
 	ContextAfter  *[]string                           `json:"context_after,omitempty"`
 	ContextBefore *[]string                           `json:"context_before,omitempty"`
+	CreatedAt     *time.Time                          `json:"created_at,omitempty"`
 	Excerpt       *string                             `json:"excerpt,omitempty"`
 	IsDir         *bool                               `json:"is_dir,omitempty"`
 	Line          *int                                `json:"line,omitempty"`
 	MatchCount    *int                                `json:"match_count,omitempty"`
 	MatchKind     gen.FileSearchResponseHitsMatchKind `json:"match_kind"`
+	ModifiedAt    *time.Time                          `json:"modified_at,omitempty"`
 	Path          string                              `json:"path"`
+	SizeBytes     *int64                              `json:"size_bytes,omitempty"`
 }
 
 // fileSearchResponseFromResult maps a filegrep.Result onto the wire
