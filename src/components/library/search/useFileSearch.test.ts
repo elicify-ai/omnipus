@@ -22,6 +22,7 @@ import {
   FILE_SEARCH_RETRY_DELAY_MS,
   type FileSearchResponse,
 } from './useFileSearch'
+import type { FileSearchFilters } from './fileSearchFilters'
 
 function response(over: Partial<FileSearchResponse> = {}): FileSearchResponse {
   return {
@@ -107,7 +108,11 @@ describe('useFileSearch — debounce', () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe('useFileSearch — the request the human bar sends (FR-016, MV-11)', () => {
-  it('sends regex:false, case:smart, include_hidden:false, match_all_words:true, context_lines:1 and a 3s deadline, unconditionally', async () => {
+  // The deadline below is the UNFILTERED figure (spec 15.5): a plain word
+  // search keeps the bar's tight interactive bound. The moment any filter is
+  // set the request asks for the full limit instead — that half of the rule
+  // is pinned in "the deadline follows the filters" below.
+  it('sends regex:false, case:smart, include_hidden:false, match_all_words:true, context_lines:1 and a 3s deadline for an unfiltered search', async () => {
     const searchFn = vi.fn().mockResolvedValue(response())
     renderHook(() =>
       useFileSearch({ workspaceId: 'ws-1', folderPath: '', query: 'f(x)', debounceMs: 5, searchFn }),
@@ -144,6 +149,126 @@ describe('useFileSearch — the request the human bar sends (FR-016, MV-11)', ()
     rerender({ folderPath: '' })
     await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(2))
     expect(searchFn.mock.calls[1]?.[1]).not.toHaveProperty('path')
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MV-11 / spec 15.5 — the deadline follows the filters (chief architect
+// ruling 2026-12-23 16:53Z): an unfiltered search keeps the bar's tight
+// interactive bound (3000 ms); the moment ANY filter is set — file type,
+// size, modified or created date — the request asks for the engine's full
+// time limit (10000 ms), because a filtered walk legitimately takes longer
+// than a plain word scan. A 429 (busy) retry sends the SAME value as its own
+// request. The expected values here are the ruling's literals, deliberately
+// NOT read from the code's constants — the constants must follow the ruling.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('useFileSearch — the deadline follows the filters (spec 15.5)', () => {
+  it('sends deadline_ms 3000 for a plain word search with NO filter set', async () => {
+    const searchFn = vi.fn().mockResolvedValue(response())
+    renderHook(() =>
+      useFileSearch({ workspaceId: 'ws-1', folderPath: '', query: 'report', debounceMs: 5, searchFn }),
+    )
+    await waitFor(() => expect(searchFn).toHaveBeenCalled())
+    expect((searchFn.mock.calls[0]?.[1] as { limits: { deadline_ms: number } }).limits).toEqual({
+      deadline_ms: 3000,
+    })
+  })
+
+  it('sends deadline_ms 10000 as soon as ANY ONE filter is set — each kind alone', async () => {
+    const cases: { kind: string; filters: FileSearchFilters }[] = [
+      { kind: 'file type', filters: { types: ['spreadsheets'] } },
+      { kind: 'size', filters: { size: 'under100kb' } },
+      { kind: 'modified date', filters: { modified: { preset: 'today' } } },
+      { kind: 'created date', filters: { created: { preset: 'today' } } },
+    ]
+    for (const c of cases) {
+      const searchFn = vi.fn().mockResolvedValue(response())
+      renderHook(() =>
+        useFileSearch({
+          workspaceId: 'ws-1', folderPath: '', query: 'report', filters: c.filters, debounceMs: 5, searchFn,
+        }),
+      )
+      await waitFor(() => expect(searchFn).toHaveBeenCalled())
+      expect(
+        (searchFn.mock.calls[0]?.[1] as { limits: { deadline_ms: number } }).limits,
+        `${c.kind} filter alone must ask for the full 10000 ms limit`,
+      ).toEqual({ deadline_ms: 10000 })
+    }
+  })
+
+  it('sends deadline_ms 10000 for a FILTERS-ONLY listing (no words at all)', async () => {
+    const searchFn = vi.fn().mockResolvedValue(response())
+    renderHook(() =>
+      useFileSearch({
+        workspaceId: 'ws-1', folderPath: '', query: '', filters: { types: ['pdfs'] }, debounceMs: 5, searchFn,
+      }),
+    )
+    await waitFor(() => expect(searchFn).toHaveBeenCalled())
+    expect((searchFn.mock.calls[0]?.[1] as { limits: { deadline_ms: number } }).limits).toEqual({
+      deadline_ms: 10000,
+    })
+  })
+
+  it('the 429 retry sends the SAME deadline value as its own request — unfiltered (3000)', async () => {
+    const searchFn = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(429, 'Too many requests'))
+      .mockResolvedValueOnce(response())
+    renderHook(() =>
+      useFileSearch({ workspaceId: 'ws-1', folderPath: '', query: 'report', debounceMs: 5, searchFn }),
+    )
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(1))
+    await settle(FILE_SEARCH_RETRY_DELAY_MS + 50)
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(2))
+    const deadlines = searchFn.mock.calls.map(
+      (c) => (c[1] as { limits: { deadline_ms: number } }).limits.deadline_ms,
+    )
+    expect(deadlines).toEqual([3000, 3000])
+  })
+
+  it('the 429 retry sends the SAME deadline value as its own request — filtered (10000)', async () => {
+    const searchFn = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError(429, 'Too many requests'))
+      .mockResolvedValueOnce(response())
+    renderHook(() =>
+      useFileSearch({
+        workspaceId: 'ws-1', folderPath: '', query: 'report', filters: { types: ['spreadsheets'] }, debounceMs: 5, searchFn,
+      }),
+    )
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(1))
+    await settle(FILE_SEARCH_RETRY_DELAY_MS + 50)
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(2))
+    const deadlines = searchFn.mock.calls.map(
+      (c) => (c[1] as { limits: { deadline_ms: number } }).limits.deadline_ms,
+    )
+    expect(deadlines).toEqual([10000, 10000])
+  })
+
+  it('a filter click (or a new word) cancels the running request AT ONCE via AbortSignal', async () => {
+    const searchFn = vi.fn().mockImplementation(() => new Promise(() => {})) // never resolves
+    const { rerender } = renderHook(
+      ({ filters, q }: { filters: FileSearchFilters; q: string }) =>
+        useFileSearch({ workspaceId: 'ws-1', folderPath: '', query: q, filters, debounceMs: 5, searchFn }),
+      { initialProps: { filters: { types: ['pdfs'] } as FileSearchFilters, q: 'report' } },
+    )
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(1))
+    const running = searchFn.mock.calls[0]?.[2] as AbortSignal
+    expect(running.aborted).toBe(false)
+
+    // A filter CLICK while the (now full-limit) search runs: the new request
+    // starts and the old one is aborted at once — a long filtered search
+    // must never keep holding the shared walk slot (MV-11).
+    rerender({ filters: { types: ['pdfs'], size: 'under100kb' }, q: 'report' })
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(2))
+    expect(running.aborted).toBe(true)
+
+    // And a NEW WORD does the same to a filtered search still running.
+    const second = searchFn.mock.calls[1]?.[2] as AbortSignal
+    rerender({ filters: { types: ['pdfs'], size: 'under100kb' }, q: 'different' })
+    await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(3))
+    expect(second.aborted).toBe(true)
   })
 })
 
