@@ -1750,7 +1750,14 @@ stay listed so the resolution and its verification are traceable.
 | Q10 | Which body sets `externalLiveOutput` for task runs without disturbing the dedup-by-id scheme? | **OPEN** | H3; the flag is steered-body-only today. Recommendation: the task-run external body sets it before the run; the steered body and `recordExternalOutput` stay untouched; fixture test proves live ids == saved row ids |
 | Q11 | G11 endpoint policy | **RESOLVED (CA addendum)** — applied as D14, verified: the fixed nonconfigurable prompt (`rest_executor_smoketest.go:128-132`, `:526`); the nil-handler denial and its protecting test; `driver_claude.go:482-499` reports every `tool_use` as a PermissionRequest (the fault FR-B2 fixes); the endpoint regression reuses the suite's real-driver stub-binary technique | — |
 
-## 15. Founder decisions pending (nothing in those items proceeds without the answer)
+## 15. Founder decisions (answered 23 Dec 2026, 09:33Z)
+
+**Answers (founder, 23 Dec 2026, 09:33Z, relayed by the Project Manager):**
+1. §15.1 **Option A: the Claude Code helper stays as today** (asks for nothing); the user docs say plainly what the risk is and that this mode suits isolated machines (FR-X1, `docs/agents.md`). No Claude permission-flag code change.
+2. §15.2 **The sentence for a stopped helper whose history is partly unsaved is exactly: "This helper was stopped."** Nothing about missing messages (founder's words: "do not mention the missing messages"). The internal typed warning may stay attached, but no parent-facing text beyond this sentence ships; the evidence row records the approved sentence and its source.
+3. §15.3 **No migration code and no live-record rewrite by this epic.** The old inert tool settings on existing third-party helper agents are cleaned by hand on the live instance by the Mac team after #1969 lands (copy saved first). New helpers get none (FR-F3). FR-F4 and B-F6 below become: a hand-clean-up receipt from the Mac team, not a code change.
+
+The original question text follows for the record.
 
 1. **Claude Code permission posture** (scope 1): keep the full bypass (it asks
    for nothing; Claude's own sandbox is off until someone turns it on, and the
