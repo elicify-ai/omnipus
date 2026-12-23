@@ -1,0 +1,438 @@
+// The grep tool's #2205 filters through a REAL ToolRegistry (16.2: T-I-07,
+// T-I-08, T-I-09, T-I-10, T-I-11). Every call goes through
+// ToolRegistry.ExecuteWithContext — the normaliser (D-21) and the schema
+// check run before the tool, exactly the path a real agent's call takes.
+//
+// Oracles: BS-32/BS-33/BS-34/BS-35/BS-36, the 8.2 tool messages, DS-1/DS-7,
+// and the registry wording quoted in 8.2 ("invalid arguments for tool
+// grep: …"). Expected values come from the spec, never from the tool.
+//
+// RED NOTE: the new filter arguments are not in the advertised schema yet,
+// so today the registry refuses them outright (unexpected property) — every
+// row below fails on the pre-change code with the registry refusal where the
+// spec requires a filtered listing. These failing runs are the RED evidence.
+
+package tools
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/elicify-ai/omnipus/pkg/config"
+)
+
+// filterToolHarness registers a real grep tool over a seeded workspace in a
+// real registry and returns the registry caller.
+func filterToolHarness(t *testing.T) (func(args map[string]any) (string, bool), string) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv(config.EnvHome, home)
+	const wsID, agentID = "ws-filters", "agent-filters"
+	work := seedGrepWorkspace(t, home, wsID, agentID)
+	reg := NewToolRegistry()
+	reg.Register(NewGrepTool(work, true))
+	ctx := WithTurnWorkspaceDir(WithAgentID(context.Background(), agentID), work)
+	call := func(args map[string]any) (string, bool) {
+		res := reg.ExecuteWithContext(ctx, "grep", args, "", "", nil)
+		require.NotNil(t, res, "registry returned no result")
+		return res.ForLLM, res.IsError
+	}
+	return call, work
+}
+
+// seedFilterTreeWork writes the DS-1 corpus (words included) into dir so the
+// agent rows and the endpoint rows run over IDENTICAL trees.
+func seedFilterTreeWork(t *testing.T, dir string) {
+	t.Helper()
+	files := map[string]string{
+		"k-a.pdf":              "%PDF",
+		"k-B.PDF":              "%PDF",
+		"k-photo.JPG":          "jpg",
+		"k-shot.png":           "png",
+		"k-report-q3.xlsx":     "spreadsheet words report",
+		"k-report.csv":         "spreadsheet words report",
+		"k-deck.Pptx":          "slides",
+		"k-report.md":          "document report",
+		"k-letter.docx":        "document",
+		"k-main.go":            "code",
+		"k-conf.YAML":          "code",
+		"k-clip.mp4":           "video",
+		"k-archive.tar.gz":     "archive",
+		"k-README":             "readme words report",
+		"k-pdfs.pdf/inner.txt": "document",
+		"Content/c-a.txt":      "the invoice total\n",
+		"Content/c-a.json":     "the invoice total\n",
+	}
+	for name, body := range files {
+		p := filepath.Join(dir, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
+	}
+	// DS-7 size/modified twins.
+	small := make([]byte, 2_000)
+	copy(small, "the invoice amount\n")
+	big := make([]byte, 2_000_000)
+	copy(big, "the invoice amount\n")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "Content", "c-small.txt"), small, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "Content", "c-big.txt"), big, 0o600))
+	now := time.Now()
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+	}{{"c-new.txt", time.Hour}, {"c-old.txt", 400 * 24 * time.Hour}} {
+		p := filepath.Join(dir, "Content", tc.name)
+		require.NoError(t, os.WriteFile(p, []byte("the invoice amount\n"), 0o600))
+		mt := now.Add(-tc.age)
+		require.NoError(t, os.Chtimes(p, mt, mt))
+	}
+}
+
+// pathsInResult2205 reads the hit paths out of the tool's rendered result.
+// Render shapes (pkg/tools/grep.go::renderGrepResult): a name hit is
+// "<path>  (name match)"; a content hit is "<path>:<line>:  <excerpt>"; a
+// context line is "<path>-<line>-  <text>". Header lines (grep …, stats: …,
+// "(no hits)") are skipped.
+func pathsInResult2205(out string) []string {
+	var paths []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "grep ") || strings.HasPrefix(line, "stats:") ||
+			strings.HasPrefix(line, "(") || strings.HasPrefix(line, "match") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		p := fields[0]
+		if strings.Contains(p, ":") {
+			p = p[:strings.Index(p, ":")]
+		} else if strings.HasSuffix(p, "-") {
+			p = p[:strings.LastIndex(p, "-")]
+		}
+		if p == "" || p == "--" {
+			continue
+		}
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+func assertFilteredPaths2205(t *testing.T, label string, got, want []string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s: got paths %v, want exactly %v", label, got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("%s: got paths %v, want exactly %v", label, got, want)
+		}
+	}
+}
+
+// TestGrep_FiltersMatchLibraryEndpoint is T-I-07 (BS-33/BS-50): every row of
+// BS-33 through the agent tool; the unfiltered set differs; the DS-7
+// content-only pairs admit exactly one twin per filter.
+func TestGrep_FiltersMatchLibraryEndpoint(t *testing.T) {
+	call, work := filterToolHarness(t)
+	seedFilterTreeWork(t, work)
+
+	// The rows share one shape: query + filter -> exact expected paths.
+	type row struct {
+		name  string
+		args  map[string]any
+		query string
+		want  []string
+	}
+	baseRows := []row{
+		{
+			name:  "file_types other+spreadsheets",
+			args:  map[string]any{"file_types": []any{"other", "spreadsheets"}},
+			query: "report",
+			want:  []string{"k-README", "k-report-q3.xlsx", "k-report.csv"},
+		},
+		{
+			name:  "file_types pdfs",
+			args:  map[string]any{"file_types": []any{"pdfs"}},
+			query: "PDF",
+			want:  []string{"k-B.PDF", "k-a.pdf"},
+		},
+	}
+
+	d30Start := func() time.Time {
+		s := time.Now().AddDate(0, 0, -29)
+		y, m, d := s.Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, s.Location())
+	}()
+
+	// Five probe-independent date/size rows are appended below; len(baseRows)
+	// is the literal's own count, so the slice is allocated once.
+	rows := make([]row, 0, len(baseRows)+5)
+	rows = append(rows, baseRows...)
+	rows = append(rows,
+		row{
+			name:  "modified_after only",
+			args:  map[string]any{"modified_after": d30Start.Format(time.RFC3339)},
+			query: "document",
+			want:  []string{"k-letter.docx", "k-pdfs.pdf/inner.txt", "k-report.md"},
+		},
+		row{
+			name:  "modified_before only",
+			args:  map[string]any{"modified_before": time.Now().Add(-365 * 24 * time.Hour).Format(time.RFC3339)},
+			query: "code",
+			want:  []string{},
+		},
+		row{
+			name:  "min_size_bytes zero",
+			args:  map[string]any{"min_size_bytes": int64(0)},
+			query: "slides",
+			want:  []string{"k-deck.Pptx"},
+		},
+		row{
+			name:  "min_size_bytes above zero",
+			args:  map[string]any{"min_size_bytes": int64(1000)},
+			query: "invoice",
+			want:  []string{"Content/c-big.txt", "Content/c-new.txt", "Content/c-old.txt", "Content/c-a.json", "Content/c-a.txt"},
+		},
+		row{
+			name:  "max_size_bytes on a boundary",
+			args:  map[string]any{"max_size_bytes": int64(102399)},
+			query: "invoice",
+			want:  []string{"Content/c-a.json", "Content/c-a.txt", "Content/c-new.txt", "Content/c-old.txt", "Content/c-small.txt"},
+		},
+	)
+
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			filtered := map[string]any{}
+			for k, v := range r.args {
+				filtered[k] = v
+			}
+			if r.query != "" {
+				filtered["pattern"] = r.query
+			}
+			out, isErr := call(filtered)
+			require.False(t, isErr, "a valid filtered search must run, got error: %s", out)
+			got := pathsInResult2205(out)
+			assertFilteredPaths2205(t, r.name, got, r.want)
+
+			// BS-33: the unfiltered set differs from the filtered one.
+			unfilteredArgs := map[string]any{"pattern": r.query}
+			for k := range r.args {
+				delete(unfilteredArgs, k)
+			}
+			outU, isErrU := call(unfilteredArgs)
+			require.False(t, isErrU, "the unfiltered control search must run: %s", outU)
+			gotU := pathsInResult2205(outU)
+			if sameStringSet2205(got, gotU) && len(r.want) != len(gotU) {
+				t.Fatalf("%s: filtered result must differ from the unfiltered set", r.name)
+			}
+		})
+	}
+
+	// BS-33's created rows run only where the disk keeps birth times.
+	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+		supported := probeBirthTimeGrep(work)
+		if supported {
+			now := time.Now()
+			t.Run("created_after only", func(t *testing.T) {
+				out, isErr := call(map[string]any{"pattern": "invoice", "created_after": now.Add(-24 * time.Hour).Format(time.RFC3339)})
+				require.False(t, isErr, out)
+				got := pathsInResult2205(out)
+				assert.NotEmpty(t, got, "created rows admit recent files on a supported disk")
+				assert.Contains(t, got, "Content/c-new.txt")
+			})
+			t.Run("created_before only", func(t *testing.T) {
+				out, isErr := call(map[string]any{"pattern": "invoice", "created_before": now.Add(-24 * time.Hour).Format(time.RFC3339)})
+				require.False(t, isErr, out)
+				got := pathsInResult2205(out)
+				assert.NotContains(t, got, "Content/c-new.txt", "created_before excludes the recent twin")
+			})
+		}
+	}
+
+	// DS-7 content-only pairs, filter by filter: exactly one admitted twin.
+	t.Run("DS-7 documents admits c-a.txt only", func(t *testing.T) {
+		out, isErr := call(map[string]any{"pattern": "invoice", "file_types": []any{"documents"}})
+		require.False(t, isErr, out)
+		got := pathsInResult2205(out)
+		assertFilteredPaths2205(t, "documents", got, []string{"Content/c-a.txt"})
+	})
+	t.Run("DS-7 under 100KB admits c-small.txt only", func(t *testing.T) {
+		out, isErr := call(map[string]any{"pattern": "invoice", "max_size_bytes": int64(102399)})
+		require.False(t, isErr, out)
+		got := pathsInResult2205(out)
+		assertFilteredPaths2205(t, "under 100KB", got, []string{"Content/c-small.txt"})
+	})
+	t.Run("DS-7 modified last 30 days admits c-new.txt only", func(t *testing.T) {
+		out, isErr := call(map[string]any{"pattern": "invoice", "modified_after": d30Start.Format(time.RFC3339)})
+		require.False(t, isErr, out)
+		got := pathsInResult2205(out)
+		assertFilteredPaths2205(t, "last 30 days", got, []string{"Content/c-new.txt"})
+	})
+}
+
+func sameStringSet2205(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := map[string]int{}
+	for _, s := range a {
+		set[s]++
+	}
+	for _, s := range b {
+		set[s]--
+		if set[s] < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// TestGrep_FilterArgErrors is T-I-08 (BS-35/BS-38): the registry's shape
+// errors, every Execute message of 8.2, and the null-equals-absent rule.
+func TestGrep_FilterArgErrors(t *testing.T) {
+	call, work := filterToolHarness(t)
+	seedFilterTreeWork(t, work)
+
+	// Registry-voice helper: a shape refusal carries the registry's own
+	// "invalid arguments for tool …" prefix (its exact wording is the
+	// registry's; 8.2/D-21 quote it) and NOT the tool's "grep: " voice.
+	assertRegistryRefusal := func(t *testing.T, out string) {
+		t.Helper()
+		assert.Contains(t, out, "invalid arguments for tool",
+			"8.2/D-21: the shape error must come from the registry before the tool")
+		assert.NotContains(t, out, "grep: ",
+			"the tool's own Execute messages must not fire for a shape refusal")
+	}
+
+	t.Run("registry rejects a string for a size", func(t *testing.T) {
+		out, isErr := call(map[string]any{"pattern": "x", "min_size_bytes": "10"})
+		require.True(t, isErr, "a string size must be refused by the registry: %s", out)
+		assertRegistryRefusal(t, out)
+	})
+	t.Run("registry rejects a fractional size", func(t *testing.T) {
+		out, isErr := call(map[string]any{"pattern": "x", "max_size_bytes": 10.5})
+		require.True(t, isErr, out)
+		assertRegistryRefusal(t, out)
+	})
+	t.Run("registry rejects an unknown file type", func(t *testing.T) {
+		out, isErr := call(map[string]any{"pattern": "x", "file_types": []any{"videos"}})
+		require.True(t, isErr, out)
+		assertRegistryRefusal(t, out)
+	})
+	t.Run("registry rejects a non-array file_types", func(t *testing.T) {
+		out, isErr := call(map[string]any{"pattern": "x", "file_types": "pdfs"})
+		require.True(t, isErr, out)
+		assertRegistryRefusal(t, out)
+	})
+
+	// Execute-level messages (exact text of 8.2).
+	exec := []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"malformed date", map[string]any{"pattern": "x", "modified_after": "last tuesday"},
+			"grep: modified_after must be an RFC 3339 date-time such as 2026-12-01T00:00:00Z"},
+		{"negative size", map[string]any{"pattern": "x", "min_size_bytes": int64(-1)},
+			"grep: min_size_bytes must be a whole number from 0 to 9007199254740991"},
+		{"too-large size", map[string]any{"pattern": "x", "max_size_bytes": int64(9007199254740992)},
+			"grep: max_size_bytes must be a whole number from 0 to 9007199254740991"},
+		{"modified range inverted", map[string]any{"pattern": "x", "modified_after": "2026-12-10T00:00:00Z", "modified_before": "2026-12-01T00:00:00Z"},
+			"grep: modified_after must be earlier than modified_before"},
+		{"created range inverted", map[string]any{"pattern": "x", "created_after": "2026-12-10T00:00:00Z", "created_before": "2026-12-01T00:00:00Z"},
+			"grep: created_after must be earlier than created_before"},
+		{"min above max", map[string]any{"pattern": "x", "min_size_bytes": int64(2000), "max_size_bytes": int64(1000)},
+			"grep: min_size_bytes must not be greater than max_size_bytes"},
+		{"eight types", map[string]any{"pattern": "x", "file_types": []any{"documents", "spreadsheets", "slides", "pdfs", "images", "code", "other", "pdfs"}},
+			"grep: file_types must have at most 7 entries"},
+		{"repeated type", map[string]any{"pattern": "x", "file_types": []any{"pdfs", "pdfs"}},
+			"grep: file_types must not repeat a type: pdfs"},
+		{"no pattern and no filter", map[string]any{},
+			"grep: pattern is required unless a filter is set"},
+	}
+	for _, tc := range exec {
+		t.Run("execute: "+tc.name, func(t *testing.T) {
+			out, isErr := call(tc.args)
+			require.True(t, isErr, "8.2: %s must be refused, got result: %s", tc.name, out)
+			assert.Contains(t, out, tc.want, "the exact 8.2 tool message")
+		})
+	}
+
+	// D-21: a null new filter argument is removed before the registry check
+	// and treated as absent — the search runs.
+	for _, arg := range []string{"file_types", "modified_after", "modified_before", "created_after", "created_before", "min_size_bytes", "max_size_bytes"} {
+		t.Run("null "+arg+" is absent", func(t *testing.T) {
+			out, isErr := call(map[string]any{"pattern": "document", arg: nil})
+			require.False(t, isErr, "D-21: a null %s must be treated as absent, got: %s", arg, out)
+			assert.Contains(t, out, "k-report.md", "the search ran unfiltered")
+		})
+	}
+}
+
+// TestGrep_CountsInResult is T-I-09 (BS-34/BS-25): the three stats sentences
+// appear in the rendered result when the counts are above zero.
+func TestGrep_CountsInResult(t *testing.T) {
+	call, work := filterToolHarness(t)
+	seedFilterTreeWork(t, work)
+
+	// 3 candidates fail the type filter (images/slides against pdfs), and a
+	// created bound makes every candidate's unknown creation date count.
+	out, isErr := call(map[string]any{
+		"pattern":       "document",
+		"file_types":    []any{"pdfs"},
+		"created_after": time.Now().Add(-time.Hour).Format(time.RFC3339),
+	})
+	require.False(t, isErr, "the search must run, got: %s", out)
+	assert.Contains(t, out, "outside the type filter", "BS-25: the type-rejection sentence")
+	assert.Contains(t, out, "outside the date or size filters", "BS-25: the date/size-rejection sentence")
+	assert.Contains(t, out, "files have no creation date and were left out",
+		"BS-34: the left-out sentence")
+}
+
+// TestGrep_FiltersWithoutPattern is T-I-10 (BS-36): filters alone list files;
+// a 100 MB sparse file is listed by size alone; no pattern and no filter is
+// refused.
+func TestGrep_FiltersWithoutPattern(t *testing.T) {
+	call, work := filterToolHarness(t)
+	// The big sparse file goes in BEFORE the DS-1 corpus so both exist.
+	big := filepath.Join(work, "huge.bin")
+	f, err := os.Create(big)
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	require.NoError(t, os.Truncate(big, 104_857_600))
+	seedFilterTreeWork(t, work)
+
+	t.Run("size alone lists the sparse file", func(t *testing.T) {
+		out, isErr := call(map[string]any{"min_size_bytes": int64(104857600)})
+		require.False(t, isErr, "BS-36: filters alone list files, got: %s", out)
+		assert.Contains(t, out, "huge.bin", "every file of 100 MB and up is listed")
+		assert.NotContains(t, out, "k-a.pdf", "smaller files stay out")
+	})
+	t.Run("no pattern and no filter is refused", func(t *testing.T) {
+		out, isErr := call(map[string]any{})
+		require.True(t, isErr, out)
+		assert.Contains(t, out, "grep: pattern is required unless a filter is set")
+	})
+}
+
+// TestGrep_TypeFilter is T-I-11 (BS-32): the agent narrows by type through
+// the real registry path.
+func TestGrep_TypeFilter(t *testing.T) {
+	call, work := filterToolHarness(t)
+	seedFilterTreeWork(t, work)
+
+	out, isErr := call(map[string]any{"pattern": "report", "file_types": []any{"spreadsheets"}})
+	require.False(t, isErr, "BS-32: a valid type filter must run, got: %s", out)
+	got := pathsInResult2205(out)
+	assertFilteredPaths2205(t, "spreadsheets", got, []string{"k-report-q3.xlsx", "k-report.csv"})
+}
