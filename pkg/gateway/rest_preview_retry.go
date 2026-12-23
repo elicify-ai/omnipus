@@ -40,8 +40,7 @@ const (
 	previewRetryCodeUnavailable  = "preview_renderer_unavailable"
 
 	// previewRetryCodeDuplicateID refuses a Retry whose requested call id is
-	// carried by more than one record in the chat (#1610, architect
-	// 2026-12-23): the settle addresses the physically last carrier of the
+	// carried by more than one record in the chat (#1610): the settle addresses the physically last carrier of the
 	// id while the check reads the first, so no occurrence can be picked
 	// safely.
 	previewRetryCodeDuplicateID = "preview_call_id_not_unique"
@@ -122,7 +121,7 @@ func (a *restAPI) handlePreviewRetry(w http.ResponseWriter, r *http.Request, ses
 		return
 	}
 	if idCount > 1 {
-		// #1610 (architect 2026-12-23): more than one record carries this id,
+		// #1610: more than one record carries this id,
 		// so no occurrence can be picked safely — the check above read the
 		// first, the settle would address the last, and picking either could
 		// show pages of the wrong file. Refused before admission and before
@@ -211,10 +210,8 @@ func writePreviewRetryRefusal(w http.ResponseWriter, sessionID, toolCallID strin
 	case previewRetryCodeUnavailable:
 		jsonErrCode(w, status, previewRetryMsgUnavailable, code)
 	case previewRetryCodeDuplicateID:
-		// Interim text (steering 2026-12-23 03:49Z item 4): the closest
-		// existing refusal text, until the PM approves a dedicated sentence
-		// — the proposed wording is in the dispatch report and must not ship
-		// without it.
+		// Interim text: the closest existing refusal text, until a dedicated
+		// user-facing sentence for this case is approved (#1610).
 		jsonErrCode(w, status, "preview not found", code)
 	default:
 		jsonErr(w, status, "internal server error")
@@ -226,7 +223,7 @@ func writePreviewRetryRefusal(w http.ResponseWriter, sessionID, toolCallID strin
 // together with idCount — how many tool-call records of ANY tool in this
 // one scan carry the id.
 //
-// #1610 (architect 2026-12-23): the settle addresses the physically LAST
+// #1610: the settle addresses the physically LAST
 // carrier of the id (transcript_effects.go::LocateChatToolCall) while this
 // check reads the FIRST, so with two carriers a Retry could render one
 // call's file and settle its result onto the other's record;
