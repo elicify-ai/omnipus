@@ -1158,6 +1158,68 @@ func redactChannelConfig(channelID string, cfg map[string]any) map[string]any {
 	return out
 }
 
+// channelEffectiveType is the saved entry's type, or the type taken from the
+// instance key when the entry omits it.
+func channelEffectiveType(channelID string, entry map[string]any) string {
+	if entry != nil {
+		if raw, ok := entry["type"].(string); ok {
+			if trimmed := strings.TrimSpace(raw); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	base, _ := config.ParseInstanceKey(channelID)
+	return base
+}
+
+// presentDiscordMentionOnly adjusts a Discord config map for a settings
+// answer only. An explicit group_trigger.mention_only is kept. When that
+// key is absent and the old flat mention_only key is present, the answer
+// shows that flat value under group_trigger.mention_only, so a file that
+// only has the old key displays as on. The flat key is left out of the
+// answer. The nested map is copied before it is changed, so this never
+// alters the map that was just written. Other channel types, and a Discord
+// entry that has neither key, are unchanged.
+func presentDiscordMentionOnly(channelID string, entry map[string]any) {
+	if entry == nil || channelEffectiveType(channelID, entry) != "discord" {
+		return
+	}
+	nested, _ := entry["group_trigger"].(map[string]any)
+	if nested != nil {
+		if _, set := nested["mention_only"]; set {
+			delete(entry, "mention_only")
+			return
+		}
+	}
+	flat, present := entry["mention_only"]
+	if !present {
+		return
+	}
+	shown := map[string]any{}
+	for k, v := range nested {
+		shown[k] = v
+	}
+	on, _ := flat.(bool)
+	shown["mention_only"] = on
+	entry["group_trigger"] = shown
+	delete(entry, "mention_only")
+}
+
+// dropDiscordFlatMentionOnly removes the old flat mention_only key from a
+// Discord entry after the request has been merged into it. The delete has
+// to follow the merge: a request can send the flat key and group_trigger
+// together, and deleting first would let the merge write the flat key back.
+// A request that does not carry group_trigger leaves the stored key alone.
+func dropDiscordFlatMentionOnly(channelID string, entry, updates map[string]any) {
+	if _, carried := updates["group_trigger"]; !carried {
+		return
+	}
+	if channelEffectiveType(channelID, entry) != "discord" {
+		return
+	}
+	delete(entry, "mention_only")
+}
+
 // getChannelConfig handles GET /api/v1/channels/{id}.
 // Returns the channel's config with credential fields redacted.
 func (a *restAPI) getChannelConfig(w http.ResponseWriter, channelID string) {
@@ -1167,6 +1229,7 @@ func (a *restAPI) getChannelConfig(w http.ResponseWriter, channelID string) {
 		jsonServerFailure(w, http.StatusInternalServerError, "could not read config", err)
 		return
 	}
+	presentDiscordMentionOnly(channelID, chCfg)
 	jsonOK(w, redactChannelConfig(channelID, chCfg))
 }
 
@@ -1495,6 +1558,7 @@ func (a *restAPI) configureChannel(w http.ResponseWriter, r *http.Request, chann
 		for _, field := range channelSensitiveFields[chBaseType] {
 			delete(ch, field)
 		}
+		dropDiscordFlatMentionOnly(channelID, ch, updates)
 		channels[channelID] = ch
 		updatedCh = ch
 		return nil
@@ -1531,6 +1595,7 @@ func (a *restAPI) configureChannel(w http.ResponseWriter, r *http.Request, chann
 	// FR-050/FR-052: restart from desired-vs-applied state and report the
 	// true outcome (T-6).
 	applied := a.applyConfiguredChannel(channelID, beforeCfg, storedCount > 0)
+	presentDiscordMentionOnly(channelID, updatedCh)
 	jsonOK(w, configureResponse(redactChannelConfig(channelID, updatedCh), applied))
 }
 
