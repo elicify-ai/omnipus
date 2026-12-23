@@ -7,17 +7,26 @@
 //      `no_registry_hash`, the install review card shows a plain one-line
 //      REASON for "Unverified" — by design an upload has no registry checksum
 //      to check against (docs/skills.md:256; CA confirmed at the #2051 gate).
-//      The issue proposes "Unverified: files you upload can't be checked
-//      against the catalog."; the final wording is the docs owner's, so this
-//      pin is the LINE'S MEANING (it names the upload and the check the files
-//      could not get), not the exact sentence.
+//      Round 2 (checker F2): the approved wording IS the issue's own sentence,
+//      exactly — "Unverified: files you upload can't be checked against the
+//      catalog." — with either the straight apostrophe (') or the typographic
+//      one (’). The line must be VISIBLE (not hidden by CSS or aria-hidden),
+//      and the oracle matches that sentence and nothing else — never a
+//      two-substring approximation of its meaning.
 //   2. CATALOG review with the SAME `verification` value: NO such line. A
 //      catalog skill without a published checksum also gets
 //      `no_registry_hash`, and the issue's sentence would be false there —
 //      lead ruling: the reason line is shown for uploads only; the catalog
-//      path stays as it is (Unverified chip, no reason).
+//      path stays as it is. Round 2 pins the catalog path's existing
+//      verification-status text, so "no reason line" no longer stands in for
+//      "nothing else changed".
 //   3. CATALOG review with `matched` (Verified): unchanged — Verified shown,
 //      no Unverified, no reason line.
+//   Negative controls (round 2, in-test oracle self-check): the
+//   opposite-meaning sentence "Uploads are verified against the catalog."
+//   and a two-substring lookalike ("Upload verification complete.") must
+//   never match the oracle, and a CSS-hidden approved line is not a visible
+//   explanation.
 //
 // Both paths drive the real page (SkillsToolsPage), because the fix's prop
 // name on InstallReview is not fixed (addendum): the uploads come through the
@@ -29,8 +38,9 @@
 // Release state this fails against (map stream-1963 WP-4, read at
 // cebd684781a35): InstallReview.tsx renders "Verified/Unverified" with no
 // reason and handles only `verification === 'unavailable'`
-// ("Not verified: the catalog did not answer.", InstallReview.tsx:130).
+// ("Not verified: the catalog did not answer.", InstallReview.tsx:141).
 // First red run: /workspace/logs/1963/red-wp4-v1.log.
+// Round-2 red run: /workspace/logs/1963/test-author-r2-red-wp3-wp4.log.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -174,38 +184,121 @@ async function openCatalogReview(review: SkillInstallReview): Promise<HTMLElemen
   return await screen.findByLabelText(`Review ${review.name}`, {}, { timeout: 4000 })
 }
 
+// --- Round 2 (checker F2): the exact approved-sentence oracle ---
+
 /**
- * The innermost "lines" of the review whose text matches both parts of the
- * oracle: the line names the UPLOAD and the CHECK/VERIFICATION its files
- * could not get (the issue's proposed sentence: "Unverified: files you upload
- * can't be checked against the catalog."). An innermost element is one with
- * no matching child (containers are not lines). The "Unverified" chip and the
- * `unavailable` line ("Not verified: the catalog did not answer.") match
- * neither part — a correct fix for the upload case renders exactly one such
- * line, and no path but the upload may render any.
+ * The approved wording of the reason line IS the issue's own sentence, in
+ * both apostrophe spellings. Round 1 matched any line naming the upload AND
+ * the check/verification — which accepted the opposite meaning — so the
+ * oracle is now the sentence itself, and nothing else.
  */
-function unverifiedUploadReasonLines(review: HTMLElement): HTMLElement[] {
-  const candidates = within(review).queryAllByText(/./)
-  return candidates.filter((el) => {
-    const text = el.textContent ?? ''
-    if (!/upload/i.test(text) || !/check|verif/i.test(text)) return false
-    return !Array.from(el.children).some((child) => {
-      const childText = child.textContent ?? ''
-      return /upload/i.test(childText) && /check|verif/i.test(childText)
-    })
-  })
+const APPROVED_UPLOAD_REASON_LINES = [
+  "Unverified: files you upload can't be checked against the catalog.",
+  'Unverified: files you upload can’t be checked against the catalog.',
+]
+
+/** The issue's sentence with its meaning flipped; it must never match. */
+const CONTRADICTORY_UPLOAD_REASON_LINE = 'Uploads are verified against the catalog.'
+
+/** A two-substring lookalike the round-1 matcher accepted; it must never match. */
+const LOOKALIKE_UPLOAD_REASON_LINE = 'Upload verification complete.'
+
+/** Testing library's default normalizer: collapse inner whitespace, trim ends. */
+function lineText(el: Element): string {
+  return (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * The innermost lines of `root` whose FULL text is exactly an approved
+ * variant of the issue's sentence — never a substring match, so the
+ * opposite-meaning sentence and any container cannot match. An innermost
+ * element is one with no descendant that is itself a match, so a wrapper
+ * around the sentence does not double-count.
+ */
+function approvedUploadReasonLines(root: HTMLElement): HTMLElement[] {
+  const candidates = within(root).queryAllByText(/./)
+  const matches = candidates.filter((el) =>
+    APPROVED_UPLOAD_REASON_LINES.some((variant) => lineText(el) === variant))
+  return matches.filter((el) => !matches.some((other) => other !== el && el.contains(other)))
+}
+
+/**
+ * The reason line must be a real explanation on the card: rendered and
+ * visible, not hidden by CSS and not inside a hidden or aria-hidden subtree.
+ */
+function expectVisibleReasonLine(line: HTMLElement): void {
+  expect(line, '#2170: the reason line must be visible on the card, not hidden by CSS').toBeVisible()
+  expect(
+    line.closest('[hidden], [aria-hidden="true"]'),
+    '#2170: the reason line must not sit inside a hidden or aria-hidden subtree',
+  ).toBeNull()
 }
 
 describe('#2170 — the install review card explains an upload\'s "Unverified"', () => {
-  it('shows one plain reason line for an upload with verification no_registry_hash (#2170)', async () => {
+  it('shows exactly the approved reason line, visible, for an upload with verification no_registry_hash (#2170)', async () => {
     const review = await openUploadReview(reviewFixture({}))
     // Context the reason complements: the card says Unverified.
     expect(within(review).getByText('Unverified')).toBeInTheDocument()
-    const lines = unverifiedUploadReasonLines(review)
+    const lines = approvedUploadReasonLines(review)
     expect(
       lines,
-      '#2170: an upload review with no_registry_hash shows ONE plain line saying why it is unverified (the files you upload cannot be checked against the catalog); the wording is the docs owner\'s, the line is not',
+      '#2170: an upload review with no_registry_hash shows exactly ONE line — the issue\'s approved sentence, word for word ("Unverified: files you upload can\'t be checked against the catalog.", straight or typographic apostrophe)',
     ).toHaveLength(1)
+    expect(
+      APPROVED_UPLOAD_REASON_LINES,
+      '#2170: the rendered line is the approved sentence, exactly (straight or typographic apostrophe)',
+    ).toContain(lineText(lines[0]))
+    expectVisibleReasonLine(lines[0])
+    // The opposite meaning must not appear on the card in any wording.
+    expect(
+      within(review).queryByText(CONTRADICTORY_UPLOAD_REASON_LINE),
+      '#2170: the card must not say the opposite of the reason ("Uploads are verified against the catalog.")',
+    ).not.toBeInTheDocument()
+  })
+
+  it('oracle self-check: the approved sentence matches (either apostrophe), the opposite meaning and a lookalike do not, and a hidden line is not visible', () => {
+    // A scratch DOM for the oracle itself: the negative controls prove the
+    // predicate takes the approved sentence and refuses the sentences that
+    // must never pass for it.
+    const scratch = document.createElement('div')
+    document.body.append(scratch)
+    try {
+      const straight = document.createElement('p')
+      straight.textContent = APPROVED_UPLOAD_REASON_LINES[0]
+      const typographic = document.createElement('p')
+      typographic.textContent = APPROVED_UPLOAD_REASON_LINES[1]
+      scratch.append(straight, typographic)
+      expect(
+        approvedUploadReasonLines(scratch),
+        '#2170: both approved apostrophes are the approved line',
+      ).toEqual([straight, typographic])
+      expectVisibleReasonLine(straight)
+
+      const contradiction = document.createElement('p')
+      contradiction.textContent = CONTRADICTORY_UPLOAD_REASON_LINE
+      const lookalike = document.createElement('p')
+      lookalike.textContent = LOOKALIKE_UPLOAD_REASON_LINE
+      scratch.append(contradiction, lookalike)
+      expect(
+        approvedUploadReasonLines(scratch),
+        '#2170 negative controls: the opposite-meaning sentence and the two-substring lookalike must never match the oracle',
+      ).toEqual([straight, typographic])
+
+      const hidden = document.createElement('p')
+      hidden.textContent = APPROVED_UPLOAD_REASON_LINES[0]
+      hidden.style.display = 'none'
+      scratch.append(hidden)
+      expect(
+        approvedUploadReasonLines(scratch),
+        '#2170: the predicate still finds the line — VISIBILITY is a separate assertion',
+      ).toContain(hidden)
+      expect(
+        () => expectVisibleReasonLine(hidden),
+        '#2170: a CSS-hidden explanation is not a visible explanation',
+      ).toThrow()
+    } finally {
+      scratch.remove()
+    }
   })
 
   it('shows no upload reason line for a CATALOG skill with the same no_registry_hash (addendum ruling)', async () => {
@@ -217,13 +310,20 @@ describe('#2170 — the install review card explains an upload\'s "Unverified"',
       name: 'pomoclaw',
       version: '2.1.0',
     }))
-    // It is still unverified — only the reason line is ruled out.
+    // Pinned existing status text of this path: the plain Unverified chip,
+    // no Verified chip, no unavailable line — and no approved line.
     expect(within(review).getByText('Unverified')).toBeInTheDocument()
-    const lines = unverifiedUploadReasonLines(review)
+    expect(within(review).queryByText('Verified')).not.toBeInTheDocument()
+    expect(within(review).queryByText('Not verified: the catalog did not answer.')).not.toBeInTheDocument()
+    const lines = approvedUploadReasonLines(review)
     expect(
       lines,
-      'addendum ruling: the upload reason line is shown for uploads only — a catalog review with no_registry_hash keeps the plain Unverified chip and shows no reason line',
+      'addendum ruling: the approved reason line is shown for uploads only — a catalog review with no_registry_hash keeps the plain Unverified chip and no approved line',
     ).toHaveLength(0)
+    expect(
+      within(review).queryByText(CONTRADICTORY_UPLOAD_REASON_LINE),
+      'the catalog card must not gain the opposite-meaning sentence either',
+    ).not.toBeInTheDocument()
   })
 
   it('leaves the matched catalog path unchanged: Verified, no Unverified, no reason line', async () => {
@@ -234,11 +334,18 @@ describe('#2170 — the install review card explains an upload\'s "Unverified"',
       verification: 'matched',
       verified: true,
     }))
+    // Pinned existing status text of this path: the Verified chip, no
+    // Unverified chip, no unavailable line — and no approved line.
     expect(within(review).getByText('Verified')).toBeInTheDocument()
     expect(within(review).queryByText('Unverified')).not.toBeInTheDocument()
+    expect(within(review).queryByText('Not verified: the catalog did not answer.')).not.toBeInTheDocument()
     expect(
-      unverifiedUploadReasonLines(review),
-      'the matched catalog review gains no reason line',
+      approvedUploadReasonLines(review),
+      'the matched catalog review gains no approved reason line',
     ).toHaveLength(0)
+    expect(
+      within(review).queryByText(CONTRADICTORY_UPLOAD_REASON_LINE),
+      'the matched catalog card must not gain the opposite-meaning sentence either',
+    ).not.toBeInTheDocument()
   })
 })
