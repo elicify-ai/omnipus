@@ -1,19 +1,17 @@
-Lane: Spec Author model: glm-5.3-flash (round 4) Checker model: gpt-6.1-sol (round 3, BLOCK R3-F01–R3-F07) Commit: cebd684781a35702428e7639c1fd28f765d76dca
-
 # Feature Spec — Epic #1969: same user experience for Claude Code, Codex and OpenCode helpers (draft v4)
 
-**Created**: 2026-12-23 by the spec author (glm-5.3-flash), round 4 after the
-independent re-check (gpt-6.1-sol) returned BLOCK on v3b (R3-F01–R3-F07).
+**Created**: 2026-12-23, after four independent re-check rounds (the last one
+returned no build-blocking finding).
 Status: Draft
 Provenance note (lead, after the round-4 re-check WARN R4-W02): "this round"
 below means the round of the receipt it cites. The open-PR sweep ("23 open
 PRs", only #1343 touches the two ErrorFrame schema files) was made in round 3
 and carried into round 4 without a rerun by the author; the independent
 checker reran it in round 4 and reproduced it (report
-`spec-check-1969-report-v4.md`). Source facts were read at
+the round-4 re-check report (coordination repo)). Source facts were read at
 `cebd684781a35702428e7639c1fd28f765d76dca`. Re-check the PR sweep at kickoff.
 Explanation: every load-bearing code claim below was re-verified at worktree
-`/workspace/wt/a-map-1969` = `cebd684781a35702428e7639c1fd28f765d76dca`
+the release head `cebd684781a35702428e7639c1fd28f765d76dca`
 (= `origin/release/v0.1.1`) during this round; §18 lists round 3's changes to
 v2 finding by finding, §19 lists round 4's changes to v3b the same way —
 what changed, what was checked and what was rejected. Certainty labels:
@@ -239,8 +237,9 @@ re-run in this draft).
    Verified), which is exactly why the tagged live path could not carry the
    refusal row id. The correction is **option A**: `ErrorFrame.yaml` gains an
    optional `entry_id` = the saved refusal row's id, plus the same optional
-   field on `pkg/gateway/inboundschemas/ErrorFrame.yaml` (both edited by the
-   WP-H backend owner in one commit). The SPA's live path already consumes
+   field on `pkg/gateway/inboundschemas/ErrorFrame.yaml` (that copy is made
+   by `scripts/gen-contracts.sh`, never edited by hand; the WP-H backend owner
+   changes the contract file and commits the regenerated copy in the same commit). The SPA's live path already consumes
    such a field (`§4` — the frame reader itself needs no change); the
    untagged path keeps the notice-id mechanism (FR-H3), and the shared check
    closes every arrival order — live-first, replay-first **and
@@ -697,9 +696,10 @@ re-run in this draft).
   rate-limit and provider failures (`ReplayErrorFrame.yaml:2-13`, Verified
   stale) — is corrected. (b) `contracts/components/schemas/ErrorFrame.yaml`
   gains an optional `entry_id` (string) = the saved refusal row's id, and the
-  same field lands in `pkg/gateway/inboundschemas/ErrorFrame.yaml` — both
-  schema files edited by the WP-H backend owner **in one commit** with both
-  generated trees regenerated (CA addendum; verified this round that no other
+  same field appears in `pkg/gateway/inboundschemas/ErrorFrame.yaml` — that
+  copy is produced by `scripts/gen-contracts.sh` (never edited by hand); the
+  WP-H backend owner edits the contract schema and commits **in one commit**
+  the regenerated copy and both generated trees (CA addendum; verified this round that no other
   open PR touches these two files except #1343, which rebases over WP-H per
   D15). `entry_id` on `ReplayErrorFrame` stays the dedup key (`:34-40`) and
   keeps meaning the refusal row's id — the same id the live frame now also
@@ -1752,10 +1752,15 @@ stay listed so the resolution and its verification are traceable.
 
 ## 15. Founder decisions pending (nothing in those items proceeds without the answer)
 
-1. **Claude Code permission posture** (scope 1): keep the full bypass (also
-   disables Claude's own sandbox) or move to `--permission-mode dontAsk` +
-   fixed allow list (refuses rather than hangs in `-p`, but blocks shell
-   commands a coding helper needs). CA design already queued it for the PM
+1. **Claude Code permission posture** (scope 1): keep the full bypass (it asks
+   for nothing; Claude's own sandbox is off until someone turns it on, and the
+   bypass only lets a command leave it without asking), move to
+   `--permission-mode dontAsk` + fixed allow list (refuses rather than hangs
+   in `-p`, but blocks shell commands a coding helper needs), or let Claude's
+   own checker decide (auto mode: in between; not available with every
+   provider and not tried here). CA recommendation: keep as today and say
+   plainly in the docs that Anthropic advises this mode only for isolated
+   machines. CA design already queued it for the PM
    inbox. WP-E's Claude part is frozen until answered; Codex/OpenCode need no
    founder choice (D1–D3).
 2. **H1 warning wording**: the exact sentence shown to the parent when a
@@ -1795,7 +1800,7 @@ goals remain refused, FR-J1).
 
 | # | Claim | Evidence | Certainty |
 |---|---|---|---|
-| 1 | Commit read = `cebd684781a35702428e7639c1fd28f765d76dca`, clean | `git -C /workspace/wt/a-map-1969 rev-parse HEAD` + `git status --short` this round | Verified |
+| 1 | Commit read = `cebd684781a35702428e7639c1fd28f765d76dca`, clean | `git rev-parse HEAD` + `git status --short` on the release head | Verified |
 | 2 | G19 option-A premises: ErrorFrame/ErrorPayload have no refused-input field; SPA live path reads/threads `entry_id`; notice helpers dedup on a supplied id **by `errorEntryId` only** (canonical-id half missing — FR-H5 extends them) | `contracts/components/schemas/ErrorFrame.yaml` (closed properties list), `ErrorPayload.yaml` (llm_error only); `src/lib/llm-error.ts:266-272`; `frames.ts:1869`, `:1936`, `:1980-1982`; `error-notice-frames.ts:27`, `:47-62`, `:67` — all read this round | Verified |
 | 2b | Canonical-history-first arrival order is real: saved system errors load canonically (`id`, no `errorEntryId`); history-merge adopts a live owner only when one exists | `src/lib/api/sessions.ts:822-858` (`id: raw.id`, `:824`); `src/store/chat/history-merge.ts:389-408` (errorOwner branch `:391-397`, fall-through to own row) — read this round (round-4 R3-F01) | Verified |
 | 2c | Task-chat G19 carrier gap: the saved entry is discarded and the shared sender takes no row id | `pkg/gateway/ws_task_chat_refusal.go:116` (`_, saveErr :=`), `pkg/gateway/ws_recipient.go:204-217` (signature, no entry id; callers `:120`, `:124` — and `sendRecipientRefusal` callers `websocket_chat.go:238`, `:254`, `ws_recipient.go:87`, `:137`, `:141`) — read this round (round-4 R3-F05) | Verified |
@@ -1830,10 +1835,10 @@ items are closed by the CA rulings; no new design OPEN item replaced them.
 
 ## 18. Changes since v2 (checker findings R2-F01–R2-F09)
 
-The checker's report (`/workspace/logs/maps-2026-12-23/spec-check-1969-report-v2.md`)
+The checker's report (the round-2 re-check report (kept in the coordination repo))
 returned BLOCK (1 blocker, 7 important, 1 nit). Every finding was re-verified
 in the code at `cebd684` this round before being acted on; none was rejected.
-The CA addendum (`/workspace/logs/maps-2026-12-23/spec-1969-v3-addendum-1.md`)
+The CA addendum (the Chief Architect's rulings addendum of 23 Dec 2026 (kept in the coordination repo))
 ruled the design questions; every ruling's code premise was verified here
 and held (no repo/ruling disagreement to report).
 
@@ -1863,7 +1868,7 @@ historical record of what changed in v3b and is left as written.)*
 ## 19. Changes since v3b (checker findings R3-F01–R3-F07)
 
 The checker's round-3 report
-(`/workspace/logs/maps-2026-12-23/spec-check-1969-report-v3.md`) returned
+(the round-3 re-check report (kept in the coordination repo)) returned
 BLOCK (5 important, 2 nits, no blocker). Every finding was re-verified in the
 code at `cebd684` this round before being acted on; **none was rejected**.
 The CA rulings (addendum 23 Dec 06:10Z) were not re-opened. Note on R3-F01:
