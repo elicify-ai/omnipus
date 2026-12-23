@@ -36,8 +36,23 @@
 // Addendum ruling 2: no assertion is made about a FAILED re-read after an
 // install — that gap is a separate issue, not this round.
 //
+// Round 3 (checker F4/F7, checker-red-tests-report-v2.md): the harness no
+// longer forces an implementation order. The held fresh read is exposed to
+// the test BEFORE anything that may depend on it is awaited — the test waits
+// for the post-install GET at the transport edge, not for the new row; while
+// the read is held a RENDERED row must not claim the new permission (the
+// row's existence is not required: a read-first fix publishes it only with
+// the delivered response); the release delivers the successful cohort AND
+// opens the edge, so later successful reads (a sequential follow-up read a
+// valid implementation may need) are never stranded by the wrapper itself —
+// pinned by a named sequential-read control. Both valid orders must reach
+// the domain assertions: refetching skills in parallel with the read, and
+// reading the permissions first and invalidating the skills list only after
+// (read-first-then-invalidate-skills).
+//
 // First red run: /workspace/logs/1963/red-wp3-v1.log.
 // Round-2 red run: /workspace/logs/1963/test-author-r2-red-wp3-wp4.log.
+// Round-3 red run: /workspace/logs/1963/test-author-r3-red-wp3-wp4.log.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -204,8 +219,11 @@ function isPermissionsGet(entry: { method: string; path: string }): boolean {
  * edge the shared helper owns (no helper edit, no product edit): after
  * `hold()` every NEW GET /security/permissions is counted at request time and
  * held UNANSWERED — the successful response is deferred, not failed — until
- * `release()` lets the helper answer it. The helper keeps recording every
- * request and answer in `seen`.
+ * `release()` delivers the held cohort. Round 3 (checker F7): `release()`
+ * also OPENS the edge again — later successful reads flow through, so a
+ * valid implementation that needs a sequential follow-up read is never
+ * starved by the wrapper itself (pinned by the sequential-read control
+ * below). The helper keeps recording every request and answer in `seen`.
  */
 function freshReadControl() {
   let holding = false
@@ -226,6 +244,9 @@ function freshReadControl() {
     hold: () => { holding = true },
     requestedCount: () => requested,
     release: async () => {
+      // F7: the hold is over — the held cohort is delivered AND every later
+      // successful read is served, exactly as the open edge would.
+      holding = false
       const resolvers = held.splice(0)
       await act(async () => {
         resolvers.forEach((resolve) => resolve())
@@ -255,19 +276,23 @@ async function waitForFreshReadRequested(control: FreshReadControl): Promise<voi
 }
 
 /**
- * Drives the catalog install to the new row with the fresh-read control
- * armed. The skills list gains the row only after the install completed. The
- * moment the install status answers installed, the server's permission state
- * gains the new skill at `policy` AND every later permissions GET is held —
- * a successful response the test has not delivered yet; the mount-time read
- * before the install answered without the new skill. Returns the row, the
- * control and the permissions-GET boundary recorded before any post-install
- * read (the mount-time read).
+ * Drives the catalog install to the installed outcome with the fresh-read
+ * control armed. The moment the install status answers installed, the
+ * server's permission state gains the new skill at `policy` AND every later
+ * permissions GET is held — a successful response the test has not delivered
+ * yet; the mount-time read before the install answered without the new skill.
+ *
+ * Round 3 (checker F4): the control is exposed to the caller BEFORE the test
+ * waits for anything that may depend on the held response. The helper waits
+ * only for the post-install GET to be REQUESTED at the transport edge — never
+ * for the Tools group or the new row, which a correct implementation may
+ * publish only AFTER the delivered response (read-first-then-invalidate-
+ * skills). Refetching skills in parallel with the read must work too.
  */
-async function installPomoAndFindRow(policy: 'ask' | 'deny'): Promise<{
-  row: HTMLElement
+async function installPomoWithFreshReadHeld(policy: 'ask' | 'deny'): Promise<{
   control: FreshReadControl
   boundaryGets: number
+  user: ReturnType<typeof userEvent.setup>
 }> {
   const control = freshReadControl()
   vi.stubGlobal('fetch', control.fetch)
@@ -293,41 +318,75 @@ async function installPomoAndFindRow(policy: 'ask' | 'deny'): Promise<{
   const review = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
   await user.click(within(review).getByRole('button', { name: 'Install skill' }))
 
-  // The new row appears without any reload (the ['skills'] refetch the
-  // install already does today). It sits in its category group, which is
-  // collapsed until opened — opening the group is the step a person takes
-  // to look at the new row (no reload, same mounted page).
-  await user.click(await screen.findByRole('button', { name: /^tools/i }))
-  const row = await screen.findByTestId('skill-row-pomoclaw', {}, { timeout: 4000 })
-  return { row, control, boundaryGets }
+  // #2166: a NEW read of the permissions edge must be requested after the
+  // installed outcome — a fix that only repaints the row from client-side
+  // state never requests one and fails here. NOTHING else is awaited before
+  // the control is back in the caller's hands: in particular not the new
+  // row (checker F4 — a read-first fix renders it only after the delivered
+  // response below).
+  await waitForFreshReadRequested(control)
+  return { control, boundaryGets, user }
+}
+
+/**
+ * Round 3 (checker F4): while the fresh read is held unanswered, the new row
+ * must not claim the new permission from client-side state — IF the row is
+ * already rendered. The row's existence is NOT required: a correct
+ * read-first fix publishes it only after the delivered response. The skills
+ * list may have refetched in parallel with the read, so the row CAN be
+ * there; its category group is collapsed until opened, and opening it is
+ * the step a person takes to look at the new row (no reload, same mounted
+ * page) — so the group is opened whenever it exists.
+ */
+async function expectNoPermissionClaimedWhileFreshReadHeld(
+  user: ReturnType<typeof userEvent.setup>,
+): Promise<void> {
+  await settle()
+  const toolsGroup = await screen.findByRole('button', { name: /^tools/i }, { timeout: 1500 }).catch(() => null)
+  if (toolsGroup) await user.click(toolsGroup)
+  const row = screen.queryByTestId('skill-row-pomoclaw')
+  if (!row) return
+  expect(
+    within(row).getByRole('button', { name: /^ask$/i }),
+    '#2166: while the fresh GET /security/permissions is held unanswered the row must not claim Ask from client-side state — the pressed state may only come from the delivered fresh response',
+  ).not.toHaveAttribute('aria-pressed', 'true')
+  expect(
+    within(row).getByRole('button', { name: /^deny$/i }),
+    '#2166: while the fresh GET is held unanswered the row must not claim any permission for the new skill',
+  ).not.toHaveAttribute('aria-pressed', 'true')
+}
+
+/**
+ * Finds the new row AFTER the delivered response, opening its collapsed
+ * category group if it is not open yet (the step a person takes to look at
+ * the new row; no reload, same mounted page). In the parallel order the row
+ * is already rendered — and its group already opened by the held check; in
+ * the read-first order the group appears only once the skills refetch that
+ * follows the delivered response has run.
+ */
+async function findInstalledPomoRow(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+  const already = screen.queryByTestId('skill-row-pomoclaw')
+  if (already) return already
+  await user.click(await screen.findByRole('button', { name: /^tools/i }, { timeout: 4000 }))
+  return await screen.findByTestId('skill-row-pomoclaw', {}, { timeout: 4000 })
 }
 
 describe('#2166 — right after an install the new row shows Ask pressed without a reload', () => {
   it('presses Ask on the new row from a fresh GET /security/permissions after the install completes', async () => {
-    const { row, control, boundaryGets } = await installPomoAndFindRow('ask')
-
-    // #2166: a NEW read of the permissions edge must be requested after the
-    // installed outcome — a fix that only repaints the row from client-side
-    // state never requests one and fails here.
-    await waitForFreshReadRequested(control)
+    const { control, boundaryGets, user } = await installPomoWithFreshReadHeld('ask')
 
     // The fresh read is held: a successful response exists on the edge but
-    // the test has not delivered it. While it is held the row must not claim
-    // the new permission — a fix that paints the row locally, with or without
-    // firing a request whose answer it then ignores, fails here.
-    await settle()
-    expect(
-      within(row).getByRole('button', { name: /^ask$/i }),
-      '#2166: while the fresh GET /security/permissions is held unanswered the row must not claim Ask from client-side state — the pressed state may only come from the delivered fresh response',
-    ).not.toHaveAttribute('aria-pressed', 'true')
-    expect(
-      within(row).getByRole('button', { name: /^deny$/i }),
-      '#2166: while the fresh GET is held unanswered the row must not claim any permission for the new skill',
-    ).not.toHaveAttribute('aria-pressed', 'true')
+    // the test has not delivered it. While it is held a RENDERED row must
+    // not claim the new permission — a fix that paints the row locally, with
+    // or without firing a request whose answer it then ignores, fails here.
+    // (A read-first fix has no row yet: its row may only come with the
+    // delivered response — checker F4.)
+    await expectNoPermissionClaimedWhileFreshReadHeld(user)
 
     // Deliver the fresh response: the row follows it — Ask pressed, without
     // a reload.
     await control.release()
+    const row = await findInstalledPomoRow(user)
     await waitFor(() => {
       expect(
         within(row).getByRole('button', { name: /^ask$/i }),
@@ -350,24 +409,16 @@ describe('#2166 — right after an install the new row shows Ask pressed without
   })
 
   it('uses the delivered response: when the fresh read says Deny the row selects Deny, not Ask', async () => {
-    const { row, control, boundaryGets } = await installPomoAndFindRow('deny')
+    const { control, boundaryGets, user } = await installPomoWithFreshReadHeld('deny')
 
-    await waitForFreshReadRequested(control)
-    await settle()
-    expect(
-      within(row).getByRole('button', { name: /^ask$/i }),
-      '#2166: while the fresh GET /security/permissions is held unanswered the row must not claim Ask from client-side state',
-    ).not.toHaveAttribute('aria-pressed', 'true')
-    expect(
-      within(row).getByRole('button', { name: /^deny$/i }),
-      '#2166: while the fresh GET is held unanswered the row must not claim any permission for the new skill',
-    ).not.toHaveAttribute('aria-pressed', 'true')
+    await expectNoPermissionClaimedWhileFreshReadHeld(user)
 
     // Deliver the fresh response, which says Deny for the new skill: the row
     // must follow the DELIVERED state — Deny selected, Ask NOT selected. A
     // fix that repaints Ask from client-side knowledge, or fires the read and
     // ignores its answer, fails here.
     await control.release()
+    const row = await findInstalledPomoRow(user)
     await waitFor(() => {
       expect(
         within(row).getByRole('button', { name: /^deny$/i }),
@@ -384,5 +435,43 @@ describe('#2166 — right after an install the new row shows Ask pressed without
       gets.length,
       '#2166: the fresh read must be served by the network helper after the install — the mount-time read alone is not enough',
     ).toBeGreaterThanOrEqual(boundaryGets + 1)
+  })
+
+  it('oracle self-check (checker F7): the held read is served on release and later reads are not stranded', async () => {
+    // The wrapper's release lifecycle, at the transport edge, with the real
+    // permissions fixture behind it: while held the GET is counted and NOT
+    // served; release() delivers the successful response; and a later
+    // successful read flows through WITHOUT a second release — a valid
+    // implementation that needs a sequential follow-up read is never
+    // starved by the wrapper itself.
+    const control = freshReadControl()
+    vi.stubGlobal('fetch', control.fetch)
+    try {
+      control.hold()
+      const held = control.fetch('/api/v1/security/permissions')
+      expect(
+        control.requestedCount(),
+        '#2166: the held GET is counted at the transport edge',
+      ).toBe(1)
+      expect(
+        permissions().seen.filter(isPermissionsGet),
+        '#2166: a held GET is NOT served before release',
+      ).toHaveLength(0)
+      await control.release()
+      const answered = await held
+      expect(
+        answered.status,
+        '#2166: release() delivers the held successful response',
+      ).toBe(200)
+      expect(permissions().seen.filter(isPermissionsGet)).toHaveLength(1)
+      const followup = await control.fetch('/api/v1/security/permissions')
+      expect(
+        followup.status,
+        '#2166: after release() a later successful read is served WITHOUT a second release (checker F7)',
+      ).toBe(200)
+      expect(permissions().seen.filter(isPermissionsGet)).toHaveLength(2)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
