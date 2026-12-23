@@ -1,7 +1,8 @@
 # Feature Specification: Calendar Recurrence Redesign (Recurring Tasks are Calendar Events)
 
 **Created**: 2026-07-19
-**Status**: Draft (Revision 3)
+**Status**: Implemented
+**Revision note**: written as Revision 3; later revisions below (up to Revision 6) are in the same file
 **Branch**: `feat/calendar-scheduler-ui`
 **Input**: Three operator-recorded work items (2026-07-19): (1) *Calendar Polish / Bug / P1* — scheduled tasks expect a raw cron expression for recurring events; replace with an Outlook-style recurring-meeting UI; (2) *Calendar Task Split / Enhancement / P1* — recurring tasks are created and managed only in the calendar, filtered out of Board and List, with a calendar-specific slide-over instead of the generic task form; (3) *Calendar Polish / Enhancement / P2* — calendar gets filters, at minimum by agent.
 
