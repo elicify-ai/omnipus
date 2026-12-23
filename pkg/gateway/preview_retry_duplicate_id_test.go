@@ -4,7 +4,7 @@
 
 package gateway
 
-// #1610 refusal (architect decisions 2026-12-23 02:55Z and 03:49Z): when the
+// #1610 refusal: when the
 // requested call id is not unique in the chat, Retry is REFUSED — the settle
 // addresses the physically last carrier of the id
 // (transcript_effects.go::LocateChatToolCall) while the check reads the
@@ -17,18 +17,17 @@ package gateway
 //     equally ambiguous (the settle matches any carrier of the id) →
 //     refused;
 //   - an EMPTY id is refused even when it matches exactly once, and when
-//     every call shares it (1610-PROOF.md's provider-omits-ids shape) —
+//     every call shares it (the shape of a provider that omits ids) —
 //     with such a provider Retry is never available; the preview itself
 //     works;
 //   - a unique id keeps today's success path unchanged. Relied-on existing
 //     test: TestOfficePreview_RetryOffpageSnapshotKeepsSavedGroup
 //     (202 → real render → settle → snapshot, unique id).
 //
-// No ids are generated anywhere here and the provider surface is untouched
-// (steering 03:49Z item 3). The refusal TEXT is interim ("preview not
-// found", the closest existing text, per steering item 4 — the proposed
-// sentence goes to the PM first), so the status and code are the oracle,
-// not the words.
+// No ids are generated anywhere here and the provider surface is untouched.
+// The refusal TEXT is interim ("preview not found", the closest existing
+// text, until a dedicated sentence is approved), so the status and code are
+// the oracle, not the words.
 
 import (
 	"encoding/json"
@@ -186,10 +185,9 @@ func TestPreviewRetry_CrossToolDuplicateIDRefused(t *testing.T) {
 	require.Equal(t, "read_file", call.Tool, "the last carrier is the other tool's record and stays untouched")
 }
 
-// TestPreviewRetry_EmptyCallIDRefused pins the empty-id rule (steering
-// 03:49Z item 2): an empty id is refused even when it matches exactly once,
+// TestPreviewRetry_EmptyCallIDRefused pins the empty-id rule: an empty id is refused even when it matches exactly once,
 // and when every call in the chat shares the same empty id — the
-// provider-omits-ids shape of the proof.
+// provider-omits-ids shape.
 func TestPreviewRetry_EmptyCallIDRefused(t *testing.T) {
 	f := newOfficeRetryFixture(t)
 	data := officepreview.PDF(1)
