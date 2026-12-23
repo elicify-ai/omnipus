@@ -1,6 +1,6 @@
 # #1428 rest: delivery deadline for a first message (step 4) — spec
 
-Status: Draft
+Status: Implemented
 Revision note: draft 3 by Team C, 22 Dec 2026. Draft 1 was checked by the Chief Architect ("fits, with changes", 22 Dec 16:55Z); draft 2 carried those changes and was approved at 17:07Z; draft 3 (18:51Z) changes only section 0, B8 and T7 (a first message with an uploaded file is not covered) and was confirmed by the Chief Architect at 18:52Z as the valid version.
 Base: release tip `cebd684781a35702428e7639c1fd28f765d76dca` (file:line read on `24c35e3dd8a1a61bd1b8c20ed77d349f85046fec`; `src/lib/bound-send.ts` is byte-identical on both tips).
 Parallel map: `decisions/2026-12-22-ca-1428-rest-map.md` in the coordination repo. One lane, one frontend developer, no backend change.
