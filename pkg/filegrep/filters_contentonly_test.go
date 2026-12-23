@@ -3,7 +3,13 @@ package filegrep
 // T-U-22 (library-search-2205-spec.md 16.2, BS-50; DS-7; E-23): content-only
 // hits obey every filter exactly like name hits and carry the same metadata;
 // the rejected twin of each pair is counted, never listed; with NO filter,
-// both twins of every pair are content hits carrying size and modified time.
+// both twins of each pair are content hits carrying size and modified time.
+//
+// Each pair gets its OWN folder: BS-50 pins "for each filter only the
+// admitted file is a hit", which a shared folder would break — DS-7's
+// admitted twins share extensions (three .txt files), so a Documents search
+// over one folder would admit all of them. The bodies are real text (FR-005:
+// NUL-padded buffers are binary and never content-scanned).
 //
 // RED NOTE: references the Options filter surface and Hit metadata of 15.2.
 // The compile failure naming them is this file's saved RED.
@@ -11,41 +17,40 @@ package filegrep
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
 
-// tu22Tree is DS-7 (folder "Content"; every file's TEXT contains "invoice",
-// no file's name does): three admitted/rejected twins, one per filter kind.
-func tu22Tree(t *testing.T) string {
+// tu22PairDir writes one DS-7 pair into its own temp folder: admitted and
+// rejected twin, each with text containing "invoice" EXACTLY ONCE (one
+// matching line = one hit; BS-50 counts files, not occurrences), padded with
+// plain filler to the requested size. NUL padding would make the file binary
+// and never content-scanned (FR-005).
+func tu22PairDir(t *testing.T, admitted, rejected string, admitSize, rejectSize int64, admitMod, rejectMod time.Time) string {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "Content"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	write := func(name string, size int, mod time.Time) {
+	write := func(name string, size int64, mod time.Time) {
 		t.Helper()
-		p := filepath.Join(dir, "Content", name)
-		body := make([]byte, size)
-		copy(body, "the invoice amount is due\n")
-		if err := os.WriteFile(p, body, 0o600); err != nil {
+		p := filepath.Join(dir, name)
+		var b strings.Builder
+		b.WriteString("the invoice amount is due\n") // the one occurrence
+		if pad := int(size) - b.Len(); pad > 0 {
+			b.WriteString(strings.Repeat("x", pad))
+		}
+		if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
 			t.Fatalf("write %s: %v", name, err)
 		}
 		if err := os.Chtimes(p, mod, mod); err != nil {
 			t.Fatalf("chtimes %s: %v", name, err)
 		}
 	}
-	now := time.Now()
-	write("c-a.txt", 64, now.Add(-time.Hour))          // Documents: admitted
-	write("c-a.json", 64, now.Add(-time.Hour))         // Documents: rejected (type)
-	write("c-small.txt", 2_000, now.Add(-time.Hour))   // Under 100 KB: admitted
-	write("c-big.txt", 2_000_000, now.Add(-time.Hour)) // Under 100 KB: rejected (size)
-	write("c-new.txt", 64, now.Add(-time.Hour))        // Last 30 days: admitted
-	write("c-old.txt", 64, now.Add(-400*24*time.Hour)) // Last 30 days: rejected (modified)
+	write(admitted, admitSize, admitMod)
+	write(rejected, rejectSize, rejectMod)
 	return dir
 }
 
-// tu22ContentSearch runs the word "invoice" (name never matches) with the
+// tu22ContentSearch runs the word "invoice" (no name contains it) with the
 // given options and returns the hit paths.
 func tu22ContentSearch(t *testing.T, dir string, opts Options) []string {
 	t.Helper()
@@ -63,6 +68,8 @@ func tu22ContentSearch(t *testing.T, dir string, opts Options) []string {
 	return hitPaths2205(res.Hits)
 }
 
+// tu22Opts builds the "Modified: Last 30 days" bound (D-4: local calendar
+// days; start = 30 days back at local midnight).
 func tu22Opts(mod time.Time) Options {
 	d30 := mod.AddDate(0, 0, -29)
 	y, m, d := d30.Date()
@@ -71,17 +78,17 @@ func tu22Opts(mod time.Time) Options {
 }
 
 func TestFilter_ContentOnlyHits(t *testing.T) {
-	dir := tu22Tree(t)
-	content := filepath.Join(dir, "Content")
+	now := time.Now()
+	hourAgo := now.Add(-time.Hour)
 
-	// Documents: only c-a.txt; the json twin is counted outside the type
-	// filter.
-	typeOpts := Options{FileTypes: []string{"documents"}}
-	gotDocs := tu22ContentSearch(t, content, typeOpts)
+	// DS-7 pair 1: Documents — c-a.txt (.txt) admitted, c-a.json (Code) is
+	// the rejected twin, counted outside the type filter.
+	docsDir := tu22PairDir(t, "c-a.txt", "c-a.json", 64, 64, hourAgo, hourAgo)
+	gotDocs := tu22ContentSearch(t, docsDir, Options{FileTypes: []string{"documents"}})
 	if len(gotDocs) != 1 || filepath.Base(gotDocs[0]) != "c-a.txt" {
 		t.Fatalf("Documents: got %v, want exactly c-a.txt", gotDocs)
 	}
-	resDocs, err := Search(t.Context(), tu01Roots(t, content), func() Options { o := typeOpts; o.Query = "invoice"; return o }())
+	resDocs, err := Search(t.Context(), tu01Roots(t, docsDir), Options{Query: "invoice", Case: CaseInsensitive, FileTypes: []string{"documents"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,14 +96,14 @@ func TestFilter_ContentOnlyHits(t *testing.T) {
 		t.Fatalf("Documents: the rejected twin must be counted, got %d", resDocs.Stats.FilesFilteredType)
 	}
 
-	// Under 100 KB: only c-small.txt; c-big.txt counted outside the size
-	// filter.
-	sizeOpts := Options{MaxSizeBytes: 102_399, HasMaxSizeBytes: true}
-	gotSize := tu22ContentSearch(t, content, sizeOpts)
+	// DS-7 pair 2: Under 100 KB — c-small.txt (2,000 bytes) admitted,
+	// c-big.txt (2,000,000) rejected, counted outside the date/size filter.
+	sizeDir := tu22PairDir(t, "c-small.txt", "c-big.txt", 2_000, 2_000_000, hourAgo, hourAgo)
+	gotSize := tu22ContentSearch(t, sizeDir, Options{MaxSizeBytes: 102_399, HasMaxSizeBytes: true})
 	if len(gotSize) != 1 || filepath.Base(gotSize[0]) != "c-small.txt" {
 		t.Fatalf("Under 100 KB: got %v, want exactly c-small.txt", gotSize)
 	}
-	resSize, err := Search(t.Context(), tu01Roots(t, content), func() Options { o := sizeOpts; o.Query = "invoice"; return o }())
+	resSize, err := Search(t.Context(), tu01Roots(t, sizeDir), Options{Query: "invoice", Case: CaseInsensitive, MaxSizeBytes: 102_399, HasMaxSizeBytes: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,15 +111,15 @@ func TestFilter_ContentOnlyHits(t *testing.T) {
 		t.Fatalf("Under 100 KB: the rejected twin must be counted, got %d", resSize.Stats.FilesFilteredMetadata)
 	}
 
-	// Modified last 30 days: only c-new.txt; c-old.txt counted outside the
-	// date filter.
-	now := time.Now()
+	// DS-7 pair 3: Modified last 30 days — c-new.txt (1 hour ago) admitted,
+	// c-old.txt (400 days ago) rejected.
 	modOpts := tu22Opts(now)
-	gotMod := tu22ContentSearch(t, content, modOpts)
+	modDir := tu22PairDir(t, "c-new.txt", "c-old.txt", 64, 64, hourAgo, now.Add(-400*24*time.Hour))
+	gotMod := tu22ContentSearch(t, modDir, modOpts)
 	if len(gotMod) != 1 || filepath.Base(gotMod[0]) != "c-new.txt" {
 		t.Fatalf("Last 30 days: got %v, want exactly c-new.txt", gotMod)
 	}
-	resMod, err := Search(t.Context(), tu01Roots(t, content), func() Options { o := modOpts; o.Query = "invoice"; return o }())
+	resMod, err := Search(t.Context(), tu01Roots(t, modDir), func() Options { o := modOpts; o.Query = "invoice"; o.Case = CaseInsensitive; return o }())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,14 +127,14 @@ func TestFilter_ContentOnlyHits(t *testing.T) {
 		t.Fatalf("Last 30 days: the rejected twin must be counted, got %d", resMod.Stats.FilesFilteredMetadata)
 	}
 
-	// No filter: BOTH twins of every pair are content hits carrying size and
-	// modified time.
-	resNone, err := Search(t.Context(), tu01Roots(t, content), Options{Query: "invoice", Case: CaseInsensitive})
+	// No filter: BOTH files of a pair are content hits carrying size and
+	// modified time (BS-50's closing "And", E-23).
+	resNone, err := Search(t.Context(), tu01Roots(t, docsDir), Options{Query: "invoice", Case: CaseInsensitive})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(resNone.Hits) != 6 {
-		t.Fatalf("no filter: all six files are content hits, got %d (%v)", len(resNone.Hits), hitPaths2205(resNone.Hits))
+	if len(resNone.Hits) != 2 {
+		t.Fatalf("no filter: both pair files are content hits, got %d (%v)", len(resNone.Hits), hitPaths2205(resNone.Hits))
 	}
 	for _, h := range resNone.Hits {
 		if h.Size == 0 || h.ModTime.IsZero() {

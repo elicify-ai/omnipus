@@ -55,15 +55,17 @@ func TestFilter_ModifiedHalfOpen(t *testing.T) {
 	y12 := time.Date(2025, 12, 23, 0, 0, 0, 0, time.Local)           // "Last 12 months"
 	customEnd := time.Date(2026, 12, 14, 0, 0, 0, 0, time.Local)     // BS-8: To = 2026-12-13 -> day after To, 00:00
 
+	// Expected sets are DS-2's, ORDERED BY PATH: 8.2 pins "Hits are sorted by
+	// path" (byte order: m-1h < m-20d < m-3d < m-400d < m-edge7 < m-midnight).
 	cases := []struct {
 		name  string
 		after *time.Time
 		arr   []string
 	}{
-		{"Today", &midnightToday, []string{"m-midnight.txt", "m-1h.txt"}},
-		{"Last 7 days", &d7, []string{"m-midnight.txt", "m-1h.txt", "m-3d.txt"}},
-		{"Last 30 days", &d30, []string{"m-midnight.txt", "m-1h.txt", "m-3d.txt", "m-edge7.txt", "m-20d.txt"}},
-		{"Last 12 months", &y12, []string{"m-midnight.txt", "m-1h.txt", "m-3d.txt", "m-edge7.txt", "m-20d.txt"}},
+		{"Today", &midnightToday, []string{"m-1h.txt", "m-midnight.txt"}},
+		{"Last 7 days", &d7, []string{"m-1h.txt", "m-3d.txt", "m-midnight.txt"}},
+		{"Last 30 days", &d30, []string{"m-1h.txt", "m-20d.txt", "m-3d.txt", "m-edge7.txt", "m-midnight.txt"}},
+		{"Last 12 months", &y12, []string{"m-1h.txt", "m-20d.txt", "m-3d.txt", "m-edge7.txt", "m-midnight.txt"}},
 		{"Custom To only", nil, []string{"m-20d.txt", "m-400d.txt"}},
 	}
 
@@ -112,7 +114,7 @@ func TestFilter_ModifiedHalfOpen(t *testing.T) {
 	if contains2205(got, "m-1h.txt") {
 		t.Fatalf("E-7: a file modified exactly at the end bound must be excluded, got %v", got)
 	}
-	want := []string{"m-midnight.txt", "m-3d.txt", "m-edge7.txt", "m-20d.txt", "m-400d.txt"}
+	want := []string{"m-20d.txt", "m-3d.txt", "m-400d.txt", "m-edge7.txt", "m-midnight.txt"}
 	for i := range want {
 		if i >= len(got) || got[i] != want[i] {
 			t.Fatalf("E-7: got %v, want exactly %v", got, want)
