@@ -317,7 +317,17 @@ test('T-E-04: filters alone list PDFs in path order; empty state and Clear filte
     await expect(page.getByText('No files under “the workspace root” match these filters.')).toBeVisible();
     await page.getByRole('button', { name: 'Clear filters' }).click();
     await expect(page.getByTestId('library-search-input')).toHaveValue('');
-    await expect(page.getByTestId('file-tree')).toBeVisible();
+    // BS-47's restored listing, asserted on the REAL explorer's own markers
+    // (the old `file-tree` testid exists only in vitest stubs, never in the
+    // app). The search panel (library-search-results,
+    // LibrarySearchBar.tsx::file search results list) is gone, and the
+    // folder's own rows are back (library-row-<path>,
+    // LibraryEntryRow.tsx::LibraryEntryRow). The DIRECTORY row k-pdfs.pdf is
+    // the sharpest proof of restoration: search never lists folders (D-5),
+    // so only the folder listing can show it.
+    await expect(page.locator('[data-testid="library-search-results"]')).toHaveCount(0);
+    await expect(page.getByTestId('library-row-k-pdfs.pdf')).toBeVisible();
+    await expect(page.getByTestId('library-row-k-a.pdf')).toBeVisible();
   } finally {
     await gw?.stop();
   }
