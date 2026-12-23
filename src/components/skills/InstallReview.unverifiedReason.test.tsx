@@ -12,7 +12,15 @@
 //      catalog." — with either the straight apostrophe (') or the typographic
 //      one (’). The line must be VISIBLE (not hidden by CSS or aria-hidden),
 //      and the oracle matches that sentence and nothing else — never a
-//      two-substring approximation of its meaning.
+//      two-substring approximation of its meaning. Round 3 (checker F5/F6):
+//      "visible" means the card's VISIBLE text — the sentence counts when it
+//      is split across plain inline children, and words inside a
+//      display:none or aria-hidden descendant do NOT count. The oracle
+//      selects from the rendered text itself (a text-node walk that skips
+//      hidden subtrees), not from a queryAllByText pre-selection — Testing
+//      Library's byText only sees an element's own text nodes, which
+//      silently dropped every container whose sentence lives in inline
+//      children.
 //   2. CATALOG review with the SAME `verification` value: NO such line. A
 //      catalog skill without a published checksum also gets
 //      `no_registry_hash`, and the issue's sentence would be false there —
@@ -22,11 +30,19 @@
 //      "nothing else changed".
 //   3. CATALOG review with `matched` (Verified): unchanged — Verified shown,
 //      no Unverified, no reason line.
-//   Negative controls (round 2, in-test oracle self-check): the
+//   Round 3 (checker F3): the round-1 absence guard — NO line naming the
+//   upload AND the check/verification, in ANY wording — is restored on both
+//   catalog paths, alongside the strict exact-sentence oracle on the upload
+//   card and every existing status pin. The checker's catalog regression is
+//   a named negative control: a catalog card that adds "Uploaded files
+//   cannot be checked against the catalog." must FAIL the guards.
+//   Negative controls (rounds 2+3, named oracle controls): the
 //   opposite-meaning sentence "Uploads are verified against the catalog."
 //   and a two-substring lookalike ("Upload verification complete.") must
-//   never match the oracle, and a CSS-hidden approved line is not a visible
-//   explanation.
+//   never match the oracle; a CSS-hidden approved line is not a visible
+//   explanation; the approved sentence split across two visible inline
+//   spans IS a match; explanatory words hidden by display:none or
+//   aria-hidden inside a descendant are NOT.
 //
 // Both paths drive the real page (SkillsToolsPage), because the fix's prop
 // name on InstallReview is not fixed (addendum): the uploads come through the
@@ -41,6 +57,10 @@
 // ("Not verified: the catalog did not answer.", InstallReview.tsx:141).
 // First red run: /workspace/logs/1963/red-wp4-v1.log.
 // Round-2 red run: /workspace/logs/1963/test-author-r2-red-wp3-wp4.log.
+// Round-3 red run: /workspace/logs/1963/test-author-r3-red-wp3-wp4.log
+// (release still RED; the checker's round-2 counterexamples are named
+// in-file controls now: valid inline-split accepted, hidden/aria-hidden
+// descendants and the extra catalog paragraph rejected).
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -203,23 +223,102 @@ const CONTRADICTORY_UPLOAD_REASON_LINE = 'Uploads are verified against the catal
 /** A two-substring lookalike the round-1 matcher accepted; it must never match. */
 const LOOKALIKE_UPLOAD_REASON_LINE = 'Upload verification complete.'
 
-/** Testing library's default normalizer: collapse inner whitespace, trim ends. */
-function lineText(el: Element): string {
-  return (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+/**
+ * The catalog regression the round-2 guards accepted (checker F3): a plain
+ * paragraph that explains an upload's verification in other words than the
+ * approved sentence. The exact-sentence oracle cannot see it; only the
+ * restored round-1 leaf guard below does — the named negative control pins
+ * that it must FAIL the guards on a catalog card.
+ */
+const CATALOG_EXTRA_UPLOAD_LINE = 'Uploaded files cannot be checked against the catalog.'
+
+/**
+ * Round 3 (checker F5): whether `el` roots a subtree that is not rendered to
+ * users and not exposed to assistive tech — the `hidden` attribute, an
+ * aria-hidden subtree, or CSS hiding. CSS is checked on the subtree root AND
+ * its ancestors (jsdom does not inherit display into a child's computed
+ * style), so an inline `display:none` / `visibility:hidden` anywhere on the
+ * path to the element hides the subtree.
+ */
+function isHiddenSubtree(el: Element): boolean {
+  if (el.closest('[hidden], [aria-hidden="true"]') !== null) return true
+  for (let node: Element | null = el; node !== null; node = node.parentElement) {
+    const style = window.getComputedStyle(node)
+    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return true
+  }
+  return false
 }
 
 /**
- * The innermost lines of `root` whose FULL text is exactly an approved
+ * Round 3 (checker F5/F6): the text of `root` a person can actually read and
+ * assistive tech can actually hear — every text node below it, in document
+ * order, EXCEPT the ones inside a hidden subtree. Whitespace is normalized
+ * the way Testing Library normalizes (collapse inner whitespace, trim ends),
+ * so markup between the words does not matter: the sentence counts when it
+ * is split across plain inline children, and it does NOT count when its
+ * explanatory words sit in a hidden or aria-hidden descendant.
+ */
+function visibleText(root: Element): string {
+  const parts: string[] = []
+  const walk = (node: Node): void => {
+    for (const child of Array.from(node.childNodes)) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        parts.push(child.textContent ?? '')
+      } else if (child.nodeType === Node.ELEMENT_NODE && !isHiddenSubtree(child as Element)) {
+        walk(child)
+      }
+    }
+  }
+  walk(root)
+  return parts.join('').replace(/\s+/g, ' ').trim()
+}
+
+/**
+ * The innermost elements of `root` whose VISIBLE text is exactly an approved
  * variant of the issue's sentence — never a substring match, so the
- * opposite-meaning sentence and any container cannot match. An innermost
+ * opposite-meaning sentence and any larger container cannot match; words in
+ * hidden or aria-hidden subtrees do not count (checker F5). An innermost
  * element is one with no descendant that is itself a match, so a wrapper
- * around the sentence does not double-count.
+ * around the sentence does not double-count. Round 3 (checker F6): the
+ * candidates are the descendants of `root` themselves — NOT a queryAllByText
+ * pre-selection, whose byText matcher only sees an element's own text nodes
+ * and silently dropped every container whose approved sentence lives in
+ * inline children.
  */
 function approvedUploadReasonLines(root: HTMLElement): HTMLElement[] {
-  const candidates = within(root).queryAllByText(/./)
+  const candidates: HTMLElement[] = []
+  const collect = (node: Element): void => {
+    for (const child of Array.from(node.children)) {
+      if (isHiddenSubtree(child)) continue
+      candidates.push(child as HTMLElement)
+      collect(child)
+    }
+  }
+  collect(root)
   const matches = candidates.filter((el) =>
-    APPROVED_UPLOAD_REASON_LINES.some((variant) => lineText(el) === variant))
+    APPROVED_UPLOAD_REASON_LINES.some((variant) => visibleText(el) === variant))
   return matches.filter((el) => !matches.some((other) => other !== el && el.contains(other)))
+}
+
+/**
+ * Round 3 (checker F3): the round-1 absence guard, restored VERBATIM from
+ * prior CHECK head 4b2112194 — the innermost "lines" whose text names the
+ * UPLOAD and the CHECK/VERIFICATION its files could not get, whatever the
+ * wording. An innermost element is one with no matching child (containers
+ * are not lines). On a catalog review ANY such line is forbidden — including
+ * a paragraph like "Uploaded files cannot be checked against the catalog.",
+ * which the exact-sentence oracle alone cannot see.
+ */
+function unverifiedUploadReasonLines(review: HTMLElement): HTMLElement[] {
+  const candidates = within(review).queryAllByText(/./)
+  return candidates.filter((el) => {
+    const text = el.textContent ?? ''
+    if (!/upload/i.test(text) || !/check|verif/i.test(text)) return false
+    return !Array.from(el.children).some((child) => {
+      const childText = child.textContent ?? ''
+      return /upload/i.test(childText) && /check|verif/i.test(childText)
+    })
+  })
 }
 
 /**
@@ -247,7 +346,7 @@ describe('#2170 — the install review card explains an upload\'s "Unverified"',
     expect(
       APPROVED_UPLOAD_REASON_LINES,
       '#2170: the rendered line is the approved sentence, exactly (straight or typographic apostrophe)',
-    ).toContain(lineText(lines[0]))
+    ).toContain(visibleText(lines[0]))
     expectVisibleReasonLine(lines[0])
     // The opposite meaning must not appear on the card in any wording.
     expect(
@@ -256,48 +355,178 @@ describe('#2170 — the install review card explains an upload\'s "Unverified"',
     ).not.toBeInTheDocument()
   })
 
-  it('oracle self-check: the approved sentence matches (either apostrophe), the opposite meaning and a lookalike do not, and a hidden line is not visible', () => {
-    // A scratch DOM for the oracle itself: the negative controls prove the
-    // predicate takes the approved sentence and refuses the sentences that
-    // must never pass for it.
-    const scratch = document.createElement('div')
-    document.body.append(scratch)
+  // --- Round 3: named oracle controls (checker F3/F5/F6) ---
+
+  /** A minimal card with the status chip, attached to the document (jsdom computes styles only in the document). */
+  function attachedCard(status: string): HTMLElement {
+    const card = document.createElement('section')
+    const chip = document.createElement('span')
+    chip.textContent = status
+    card.append(chip)
+    document.body.append(card)
+    return card
+  }
+
+  /** A plain paragraph with exactly `text`. */
+  function paragraph(text: string): HTMLParagraphElement {
+    const p = document.createElement('p')
+    p.textContent = text
+    return p
+  }
+
+  it('oracle control (valid, plain): the approved sentence matches in both apostrophes, whitespace-normalized', () => {
+    const card = attachedCard('Unverified')
     try {
-      const straight = document.createElement('p')
-      straight.textContent = APPROVED_UPLOAD_REASON_LINES[0]
-      const typographic = document.createElement('p')
-      typographic.textContent = APPROVED_UPLOAD_REASON_LINES[1]
-      scratch.append(straight, typographic)
+      const straight = paragraph(APPROVED_UPLOAD_REASON_LINES[0])
+      const typographic = paragraph(`  ${APPROVED_UPLOAD_REASON_LINES[1].replace('files you upload', 'files  you\n upload')}  `)
+      card.append(straight, typographic)
       expect(
-        approvedUploadReasonLines(scratch),
-        '#2170: both approved apostrophes are the approved line',
+        approvedUploadReasonLines(card),
+        '#2170: both approved apostrophes are the approved line, and markup whitespace between its words does not matter',
       ).toEqual([straight, typographic])
       expectVisibleReasonLine(straight)
+    } finally {
+      card.remove()
+    }
+  })
 
-      const contradiction = document.createElement('p')
-      contradiction.textContent = CONTRADICTORY_UPLOAD_REASON_LINE
-      const lookalike = document.createElement('p')
-      lookalike.textContent = LOOKALIKE_UPLOAD_REASON_LINE
-      scratch.append(contradiction, lookalike)
+  it('oracle control (valid, inline split — checker F6): the exact sentence split across two visible inline spans still counts', () => {
+    const card = attachedCard('Unverified')
+    try {
+      const line = document.createElement('p')
+      const label = document.createElement('span')
+      label.textContent = 'Unverified: '
+      const reason = document.createElement('span')
+      reason.textContent = "files you upload can't be checked against the catalog."
+      line.append(label, reason)
+      card.append(line)
+      // The counterexample this control pins: the raw text is there, but no
+      // single element owns it as its own text nodes.
       expect(
-        approvedUploadReasonLines(scratch),
-        '#2170 negative controls: the opposite-meaning sentence and the two-substring lookalike must never match the oracle',
-      ).toEqual([straight, typographic])
+        within(line).queryAllByText(/./),
+        '#2170 F6: the setup — no element owns the whole sentence as its own text nodes',
+      ).toEqual([label, reason])
+      const lines = approvedUploadReasonLines(card)
+      expect(
+        lines,
+        '#2170 F6: inline styling of the approved sentence is not a DOM contract — all visible words count wherever they sit',
+      ).toEqual([line])
+      expect(APPROVED_UPLOAD_REASON_LINES).toContain(visibleText(lines[0]))
+      expectVisibleReasonLine(lines[0])
+    } finally {
+      card.remove()
+    }
+  })
 
-      const hidden = document.createElement('p')
-      hidden.textContent = APPROVED_UPLOAD_REASON_LINES[0]
+  it('oracle control (invalid, hidden child — checker F5): explanatory words in a display:none descendant do not count', () => {
+    const card = attachedCard('Unverified')
+    try {
+      const line = document.createElement('p')
+      line.append(document.createTextNode('Unverified: '))
+      const hidden = document.createElement('span')
       hidden.style.display = 'none'
-      scratch.append(hidden)
+      hidden.textContent = "files you upload can't be checked against the catalog."
+      line.append(hidden)
+      card.append(line)
+      // The counterexample this control pins: the container's raw text is
+      // the exact approved sentence, but the explanatory words are not
+      // rendered — so no line counts and the upload card fails the oracle.
       expect(
-        approvedUploadReasonLines(scratch),
-        '#2170: the predicate still finds the line — VISIBILITY is a separate assertion',
-      ).toContain(hidden)
+        line.textContent?.replace(/\s+/g, ' ').trim(),
+        '#2170 F5: the setup — the raw text IS the approved sentence',
+      ).toBe(APPROVED_UPLOAD_REASON_LINES[0])
+      expect(line).toBeVisible()
+      expect(hidden).not.toBeVisible()
+      expect(
+        approvedUploadReasonLines(card),
+        '#2170 F5: a visible container whose explanatory words are hidden does not carry the reason',
+      ).toHaveLength(0)
+    } finally {
+      card.remove()
+    }
+  })
+
+  it('oracle control (invalid, aria-hidden child — checker F5): explanatory words in an aria-hidden descendant do not count', () => {
+    const card = attachedCard('Unverified')
+    try {
+      const line = document.createElement('p')
+      line.append(document.createTextNode('Unverified: '))
+      const hidden = document.createElement('span')
+      hidden.setAttribute('aria-hidden', 'true')
+      hidden.textContent = "files you upload can't be checked against the catalog."
+      line.append(hidden)
+      card.append(line)
+      expect(hidden).toHaveAttribute('aria-hidden', 'true')
+      expect(
+        approvedUploadReasonLines(card),
+        '#2170 F5: words excluded from assistive output do not carry the reason',
+      ).toHaveLength(0)
+    } finally {
+      card.remove()
+    }
+  })
+
+  it('oracle control (invalid): the opposite-meaning sentence and the two-substring lookalike never match', () => {
+    const card = attachedCard('Unverified')
+    try {
+      const contradiction = paragraph(CONTRADICTORY_UPLOAD_REASON_LINE)
+      const lookalike = paragraph(LOOKALIKE_UPLOAD_REASON_LINE)
+      card.append(contradiction, lookalike)
+      expect(
+        approvedUploadReasonLines(card),
+        '#2170 negative controls: the opposite-meaning sentence and the two-substring lookalike must never match the oracle',
+      ).toHaveLength(0)
+    } finally {
+      card.remove()
+    }
+  })
+
+  it('oracle control (invalid, whole line hidden): a CSS-hidden approved line is no match at all and no visible explanation', () => {
+    const card = attachedCard('Unverified')
+    try {
+      const hidden = paragraph(APPROVED_UPLOAD_REASON_LINES[0])
+      hidden.style.display = 'none'
+      card.append(hidden)
+      // Round 3: the oracle itself now refuses hidden words, AND the
+      // independent visibility assertion still rejects the element.
+      expect(
+        approvedUploadReasonLines(card),
+        '#2170: a hidden explanation is not a line the oracle counts',
+      ).toHaveLength(0)
       expect(
         () => expectVisibleReasonLine(hidden),
         '#2170: a CSS-hidden explanation is not a visible explanation',
       ).toThrow()
     } finally {
-      scratch.remove()
+      card.remove()
+    }
+  })
+
+  it('oracle control (catalog regression — checker F3): an extra upload-verification paragraph on a catalog card must FAIL the guards', () => {
+    // The checker's exact regression, as a named negative control: a catalog
+    // card (either status) that adds "Uploaded files cannot be checked
+    // against the catalog." keeps every status pin and passes the
+    // exact-sentence guard, but MUST fail the restored round-1 absence
+    // guard — no line naming the upload and the check it cannot get.
+    for (const status of ['Unverified', 'Verified']) {
+      const card = attachedCard(status)
+      try {
+        card.append(paragraph(CATALOG_EXTRA_UPLOAD_LINE))
+        expect(
+          approvedUploadReasonLines(card),
+          `#2170 F3: the exact approved-sentence guard alone does NOT catch the extra paragraph on a ${status} card — this is why the round-1 leaf guard is restored`,
+        ).toHaveLength(0)
+        expect(
+          unverifiedUploadReasonLines(card),
+          `#2170 F3: a catalog card that adds "Uploaded files cannot be checked against the catalog." must FAIL the no-upload-reason guards`,
+        ).toHaveLength(1)
+        expect(
+          () => expect(unverifiedUploadReasonLines(card)).toHaveLength(0),
+          `#2170 F3: asserting the absence guard on that ${status} card throws — the regression is rejected`,
+        ).toThrow()
+      } finally {
+        card.remove()
+      }
     }
   })
 
@@ -311,13 +540,18 @@ describe('#2170 — the install review card explains an upload\'s "Unverified"',
       version: '2.1.0',
     }))
     // Pinned existing status text of this path: the plain Unverified chip,
-    // no Verified chip, no unavailable line — and no approved line.
+    // no Verified chip, no unavailable line — and no reason line of ANY
+    // upload-check wording (round 3 restores the round-1 guard, checker F3)
+    // and no approved line.
     expect(within(review).getByText('Unverified')).toBeInTheDocument()
     expect(within(review).queryByText('Verified')).not.toBeInTheDocument()
     expect(within(review).queryByText('Not verified: the catalog did not answer.')).not.toBeInTheDocument()
-    const lines = approvedUploadReasonLines(review)
     expect(
-      lines,
+      unverifiedUploadReasonLines(review),
+      'addendum ruling (round 3, checker F3): the upload reason line is shown for uploads only — a catalog review with no_registry_hash keeps the plain Unverified chip and NO line naming the upload and the check it cannot get, in any wording ("Uploaded files cannot be checked against the catalog." fails here)',
+    ).toHaveLength(0)
+    expect(
+      approvedUploadReasonLines(review),
       'addendum ruling: the approved reason line is shown for uploads only — a catalog review with no_registry_hash keeps the plain Unverified chip and no approved line',
     ).toHaveLength(0)
     expect(
@@ -335,10 +569,16 @@ describe('#2170 — the install review card explains an upload\'s "Unverified"',
       verified: true,
     }))
     // Pinned existing status text of this path: the Verified chip, no
-    // Unverified chip, no unavailable line — and no approved line.
+    // Unverified chip, no unavailable line — and no reason line of ANY
+    // upload-check wording (round 3 restores the round-1 guard, checker F3)
+    // and no approved line.
     expect(within(review).getByText('Verified')).toBeInTheDocument()
     expect(within(review).queryByText('Unverified')).not.toBeInTheDocument()
     expect(within(review).queryByText('Not verified: the catalog did not answer.')).not.toBeInTheDocument()
+    expect(
+      unverifiedUploadReasonLines(review),
+      'round 3 (checker F3): the matched catalog review gains no line naming the upload and the check it cannot get, in any wording ("Uploaded files cannot be checked against the catalog." fails here)',
+    ).toHaveLength(0)
     expect(
       approvedUploadReasonLines(review),
       'the matched catalog review gains no approved reason line',
