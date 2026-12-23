@@ -1173,34 +1173,30 @@ func channelEffectiveType(channelID string, entry map[string]any) string {
 }
 
 // presentDiscordMentionOnly adjusts a Discord config map for a settings
-// answer only. An explicit group_trigger.mention_only is kept. When that
-// key is absent and the old flat mention_only key is present, the answer
-// shows that flat value under group_trigger.mention_only, so a file that
-// only has the old key displays as on. The flat key is left out of the
-// answer. The nested map is copied before it is changed, so this never
-// alters the map that was just written. Other channel types, and a Discord
-// entry that has neither key, are unchanged.
+// answer only. The shown group_trigger.mention_only is on when either that
+// nested value or the old flat mention_only is true, the same rule the
+// loader uses. The flat key is left out of the answer. The nested map is
+// copied before it is changed, so this never alters the map that was just
+// written. Other channel types, and a Discord entry that has neither key,
+// are unchanged.
 func presentDiscordMentionOnly(channelID string, entry map[string]any) {
 	if entry == nil || channelEffectiveType(channelID, entry) != "discord" {
 		return
 	}
 	nested, _ := entry["group_trigger"].(map[string]any)
+	flatOn, flatSet := entry["mention_only"].(bool)
+	nestedOn, nestedSet := false, false
 	if nested != nil {
-		if _, set := nested["mention_only"]; set {
-			delete(entry, "mention_only")
-			return
-		}
+		nestedOn, nestedSet = nested["mention_only"].(bool)
 	}
-	flat, present := entry["mention_only"]
-	if !present {
+	if !flatSet && !nestedSet {
 		return
 	}
 	shown := map[string]any{}
 	for k, v := range nested {
 		shown[k] = v
 	}
-	on, _ := flat.(bool)
-	shown["mention_only"] = on
+	shown["mention_only"] = flatOn || nestedOn
 	entry["group_trigger"] = shown
 	delete(entry, "mention_only")
 }
