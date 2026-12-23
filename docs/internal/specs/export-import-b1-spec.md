@@ -316,6 +316,7 @@ A person wants to save one of their own agents as a bundle file and know exactly
 2. **Given** no agent is chosen, **When** the person looks at the step, **Then** **Review** is unavailable and a hint says to choose an agent.
 3. **Given** an agent is chosen, **When** the person selects **Review**, **Then** the review shows the agent's name and kind, each file with a plain label and size, the bundle size, everything left out with reasons, any secrets to enter again, the "text you wrote is copied as it is" notice, and a fixed statement of what is never included.
 4. **Given** the review, **When** the person selects **Download**, **Then** the browser saves a file named after the agent ending in `.omnpkg`, and the step shows the saved name and its actual size.
+   > **Update 23 Dec 2026 (#1975):** The Download step shows the review's file name and size estimate; the browser handles saving the downloaded file.
 5. **Given** the person has no custom agents, **When** they start an export, **Then** an empty state explains that built-in agents are on every install and are not exported, and nothing can be reviewed.
 6. **Given** the chosen agent cannot be exported (blank prompt, unreadable or too large file, a worker without a description), **When** the person selects **Review**, **Then** a plain-language message names the reason and the person stays on the choose step.
 7. **Given** the review is open, **When** the person reloads the page within 30 minutes, **Then** the same review is shown again.
@@ -417,7 +418,7 @@ A person who leaves or restarts the import wizard should not block later imports
 | Export & Import page (landing) | — | — | platform edition: "Export & Import is not available in this edition." | — | heading "Export & Import", two cards: **Start export** ("Save one or more of your agents as a bundle file."), **Start import** ("Add one or more agents from a bundle file.") *(Clarification 2026-12-02, B2 gate rounds 2 and 3, Project Manager rulings: both card sentences name several agents because a bundle can hold several; no new scope.)* |
 | Export · Choose agent | skeleton list while agents load | "You have no agents of your own yet. Built-in agents are on every install and are not exported." | agent list failed: query error state with **Retry**; plan refusal: inline error above **Review** | filter shows no match: "No agent matches." | radio list (name, kind label Main / Worker / External worker, description), filter field, note "A bundle holds one agent in this version.", **Review** |
 | Export · Review | "Preparing the review…" (spinner, announced) | — | plan read 404 → back to Choose with notice; network error with **Retry** | — | agent name + kind; "What goes into the bundle" table (Settings `agent.json`, Prompt `SOUL.md`, Instructions `AGENT.md` with sizes); "About N KB"; "Left out" list; "Enter again after import" list (if any); free-text callout (warning tone); "Never included" statement; **Back**, **Download** |
-| Export · Download | "Checking the review…" then "Creating the bundle…" | — | mapped error text + **Back to review**; review no longer held on the server (re-read just before the download) → Choose notice | — | "Saved <file name> (<size>)." **Export another**, **Done** |
+| Export · Download | "Preparing your file…" and "A large file can take a few minutes before your browser shows the download." | — | A failed plan read shows its error with **Retry** and **Change choice**; an unavailable or expired plan returns to Choose with the stale notice. File-request errors appear in the new tab; the app page does not receive them. | — | "Your file is ready", file name and size estimate; **Download file**, **Change choice**, "Left out of the file" when applicable, **Export another**, **Done** |
 | Import · Choose file | "Checking the bundle…" (spinner, announced) after a file is chosen | file button "Choose a bundle file" with hint "Bundle files end in .omnpkg" | mapped error text (role alert), stays on step | — | moves to Preview |
 | Import · Preview | — | — | — | skipped items / warnings shown in their own groups | "Will be added": source name → final name (+ "renamed: an agent with this name exists; it is not changed"); "Skipped"; "Warnings"; "Enter again after import"; "Can be imported until <time>"; **Cancel**, **Continue** |
 | Import · Confirm | workspace list loading: select disabled with spinner | no active workspace: "Create a workspace first." with no **Import** | mapped apply error inline; workspace list error with **Retry** | no default workspace: nothing pre-chosen | "Added as new. Existing agents are never changed."; workspace select; **Back**, **Import** (busy state while applying) |
@@ -427,13 +428,17 @@ A person who leaves or restarts the import wizard should not block later imports
 | Quick Export button (agent edit sheet) | — | not rendered for built-in agents, or when the identity mode is not `local` | — | — | outline button **Export** in the header row |
 | Stepper (both wizards) | — | — | — | — | ordered step labels; current step marked; "Step n of m" for screen readers |
 
+> **Update 23 Dec 2026 (#1975):** the Export · Download row previously said "Checking the review…" then "Creating the bundle…" for loading, "mapped error text + **Back to review**" for errors and ""Saved <file name> (<size>)." for success. It now states the shipped step (see the Update 9 Dec 2026 note, CA ruling 217, R8: the download is a plain link that opens a new tab; its errors stay in that tab).
+
 ## User Journey
 
 **Export.** Sidebar → **Export & Import** (US-1.1, 1.2) → **Start export** → Choose agent (US-2.1, 2.2, 2.5) → **Review** (US-2.3, 2.6; server review US-6.1) → **Download** (US-2.4) → **Done** returns to the landing. Shortcut: agent edit sheet → **Export** (US-3.1) lands on Choose with the agent ticked. Reload/expiry: US-2.7, 2.8.
 
 **Import.** Sidebar → **Export & Import** → **Start import** → Choose file (US-4.1, US-5.1–5.3) → Preview (US-4.1, 4.2) → **Continue** → Confirm (US-4.3, 4.6) → **Import** → Result (US-4.4, 4.5; failures US-5.4, 5.5, 5.7, 5.8). **Cancel** on Preview or Confirm discards the upload (US-7.1, 7.3) and returns to the landing. Reloads: US-5.6, 5.9, 5.10.
 
-Back navigation: Review → Choose keeps the chosen agent; Download → Review; Confirm → Preview; Preview **Cancel** → landing; Result never undoes.
+Back navigation: Review → Choose keeps the chosen agent; Download → Choose via **Change choice** (keeps the current wizard's choice; a reload does not restore that choice); Confirm → Preview; Preview **Cancel** → landing; Result never undoes.
+
+> **Update 23 Dec 2026 (#1975):** the fragment previously read "Download → Review"; the Download step has no Back button. **Change choice** returns to Choose and the wizard keeps the current choice in its state; a reload does not restore it.
 
 **Address (URL) state** — validated search parameters of `/export-import`:
 
@@ -538,6 +543,7 @@ Boundary conditions:
 - Cancel races apply → handled per the checkpoint-based interleavings in "Cancel and apply at the same moment" (cancel before apply, cancel while apply is paused, normal apply completion, cancel after a preparation refusal); no exclusive-or or success-count assertion (MAJ-003, R2-MAJ-004). Cancel cannot remove the folder → `staging_cleanup_failed`, slot freed, removal attempted again at a later upload or a repeated cancel; the files stay if removal keeps failing.
 - Imported agent's type lookup fails → result kept, "Open it from the Team." (MAJ-005).
 - Agent edited between Review and Download → the download holds the content at download time; the Download step shows the actual size (may differ from "About N KB"). Accepted for B1 (ADR D-E3.2: content inside reviewed elements is taken as of capture).
+  > **Update 23 Dec 2026 (#1975):** The Download step shows the review's file name and size estimate; the browser handles saving the downloaded file.
 - Huge bundle: on export, the prompt and instructions are bounded at 1 MiB each (a larger file is `agent_file_unreadable` / too large); the agent's settings record is **not** bounded by the export (inherited S1a limitation: the store reads it whole). B1 does not change this; DOC-001 states it. On import, > 64 MiB is refused in the browser, and 413 from the server if sent anyway; the server's 256 MiB unpacked limit stays.
 - Wrong file (text, zip, empty) → `not_a_package` text.
 - Duplicate name → preview shows the suffixed name; 99 suffixes taken → `name_suffix_exhausted` text on Confirm.
@@ -760,6 +766,8 @@ Boundary conditions:
 - **When** the person selects "Download"
 - **Then** the browser receives a file named `Writer.omnpkg`
 - **And** the step shows "Saved Writer.omnpkg (<actual size>)."
+
+> **Update 23 Dec 2026 (#1975):** The Download step shows the review's file name and size estimate; the browser handles saving the downloaded file.
 
 #### Scenario: No own agents
 **Traces to**: User Story 2, Acceptance Scenario 5
