@@ -669,7 +669,8 @@ func buildFileSearchRoots(homePath, workspaceID string, libRoot *library.Root, r
 		// Guarded at the mount's own root, then narrowed: fs.Sub prefixes
 		// every name back onto the guard, so the carve-out still judges the
 		// full host path no matter how deep the scope reaches — and the
-		// .gitignore reads LoadAncestorIgnore performs go through it too.
+		// .gitignore reads LoadAncestorIgnore performs go through it too,
+		// with the root's safe open (fileSearchIgnoreFS).
 		mfs := tools.GuardCarveOuts(target, mr.FS(), policy)
 		_, rest, _ := strings.Cut(rel, "/")
 		opener := fileSearchOpener(target, mfs, mr, rest)
@@ -682,7 +683,7 @@ func buildFileSearchRoots(homePath, workspaceID string, libRoot *library.Root, r
 			// one, and filegrep's within-walk unreadable-ignore-file
 			// counting (Stats.IgnoreFilesUnreadable) already covers the
 			// common case for THIS request's own scope.
-			ancestor, _ = filegrep.LoadAncestorIgnore(mfs, rest)
+			ancestor, _ = filegrep.LoadAncestorIgnore(fileSearchIgnoreFS{open: fileSearchOpener(target, mfs, mr, "")}, rest)
 			sub, subErr := newFileSearchScopedFS(mfs, rest)
 			if subErr != nil {
 				closeAll()
@@ -707,7 +708,7 @@ func buildFileSearchRoots(homePath, workspaceID string, libRoot *library.Root, r
 	name := rel
 	var wsAncestor []filegrep.AncestorIgnoreLayer
 	if rel != "" {
-		wsAncestor, _ = filegrep.LoadAncestorIgnore(wfs, rel)
+		wsAncestor, _ = filegrep.LoadAncestorIgnore(fileSearchIgnoreFS{open: fileSearchOpener(workDirPath, wfs, wr, "")}, rel)
 		sub, subErr := newFileSearchScopedFS(wfs, rel)
 		if subErr != nil {
 			closeAll()

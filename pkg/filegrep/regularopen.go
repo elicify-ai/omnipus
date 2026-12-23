@@ -12,9 +12,9 @@ import (
 )
 
 // RegularOpener is the safe-open capability a caller supplies on a Root
-// (Root.OpenRegular). The engine uses it only for reads that need an open
-// file handle beyond the content scan — today the Linux creation-time read,
-// which runs only while a created bound is set.
+// (Root.OpenRegular). The engine uses it for reads that need an open file
+// handle beyond the content scan: the root's .gitignore/.ignore files and the
+// Linux creation-time read, which runs only while a created bound is set.
 //
 // Contract for an implementation:
 //   - name is a slash-separated fs.ValidPath relative to the Root's FS,
@@ -27,8 +27,8 @@ import (
 //     the name is never reopened.
 //
 // A Root without the capability (an in-memory file system in tests) reports
-// every creation time as unknown. OpenRegularIn implements the open part for
-// an *os.Root.
+// every creation time as unknown and reads ignore files with a plain open.
+// OpenRegularIn implements the open part for an *os.Root.
 type RegularOpener func(name string) (fs.File, error)
 
 // ErrNotRegular is wrapped by OpenRegularIn when the opened handle is not a

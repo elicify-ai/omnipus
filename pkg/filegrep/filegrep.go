@@ -221,8 +221,10 @@ type Root struct {
 	// OpenRegular is the caller's safe-open capability for this root (see
 	// RegularOpener). It is a field rather than an optional method on FS
 	// because fs.Sub, which callers use to scope a root to a folder, does
-	// not pass extra methods through. Nil means the root cannot open files
-	// for metadata reads, so creation times on it are unknown.
+	// not pass extra methods through. The engine also reads the root's
+	// .gitignore/.ignore files through it. Nil means the root cannot open
+	// files safely: creation times on it are unknown and ignore files are
+	// read with a plain open, which only an in-memory file system may rely on.
 	OpenRegular RegularOpener
 }
 
@@ -933,7 +935,7 @@ func (s *state) walkRoot(ctx context.Context, root Root) error {
 	}
 	ancestor := ancestorContext{prefix: root.ScopePrefix, layers: ancestorLayers}
 
-	layers, unreadable := loadIgnoreLayer(root.FS, "")
+	layers, unreadable := loadIgnoreLayer(root.FS, root.OpenRegular, "")
 	s.countIgnoreFileUnreadable(unreadable)
 	walkErr := s.walkDir(ctx, scanCtx, root, "", 1, layers, ancestor, jobs)
 	walkerFoundGenuineStop := walkErr != nil && !errors.Is(walkErr, errStopped)
@@ -1126,7 +1128,7 @@ func (s *state) visitDir(ctx, scanCtx context.Context, root Root, name, rel stri
 		// why the two reasons are not conflated.
 		s.res.Stats.FilesFilteredGlob++
 	}
-	subLayers, subUnreadable := loadIgnoreLayer(root.FS, rel)
+	subLayers, subUnreadable := loadIgnoreLayer(root.FS, root.OpenRegular, rel)
 	s.countIgnoreFileUnreadable(subUnreadable)
 	sub := append(layers, subLayers...)
 	return s.walkDir(ctx, scanCtx, root, rel, depth+1, sub, ancestor, jobs)

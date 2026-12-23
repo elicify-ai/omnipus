@@ -19,7 +19,6 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/filegrep"
-	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // Messages of the files-search filters (#2205). The handler's check order is
@@ -160,21 +159,19 @@ func applyFileSearchFilterStats(resp *gen.FileSearchResponse, opts filegrep.Opti
 }
 
 // fileSearchPreOpenHook is a test seam: when set, it is called with the host
-// path of a file just before the filters' safe open of that file (the
-// creation-date read), so a test can change the file's kind at exactly that
-// moment. Production never sets it. A test stores its function with Swap and
+// path of a file just before a Library root's safe open of that file (the
+// creation-date read and the .gitignore/.ignore reads), so a test can change
+// the file's kind at exactly that moment. Production never sets it. A test stores its function with Swap and
 // restores the previous value when done.
 var fileSearchPreOpenHook atomic.Pointer[func(hostPath string)]
 
 // fileSearchOpener builds the engine's safe-open capability for a Library
 // root: the carve-out guard's check and one non-blocking open through the
 // admitted os.Root (tools.RegularOpenerFor), with names relative to the
-// scoped root prefixed by scope. nil when the guard has no such capability.
+// scoped root prefixed by scope. Never nil: see fileSearchSafeOpen for a
+// guard without the capability.
 func fileSearchOpener(hostAbs string, guarded fs.FS, bound *os.Root, scope string) filegrep.RegularOpener {
-	open := tools.RegularOpenerFor(guarded, bound)
-	if open == nil {
-		return nil
-	}
+	open := fileSearchSafeOpen(guarded, bound)
 	return func(name string) (fs.File, error) {
 		full := name
 		if scope != "" {
