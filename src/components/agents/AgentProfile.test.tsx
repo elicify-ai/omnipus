@@ -1467,7 +1467,9 @@ describe('AgentProfile — locked banner (spec §6 BDD #13)', () => {
     renderProfile('mia')
     await screen.findByText('Mia')
     const banner = screen.getByTestId('locked-banner')
-    expect(banner).toHaveAttribute('role', 'alert')
+    // F61 re-aim (steer-4): the locked banner is an informational status
+    // callout, not an alarm — same test, re-aimed to the decided behaviour.
+    expect(banner).toHaveAttribute('role', 'status')
     expect(banner).toHaveTextContent(/built-in core agent/i)
     expect(banner).toHaveTextContent(/identity and base instructions are protected/i)
   })
