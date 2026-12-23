@@ -843,7 +843,13 @@ function expectFaded(id: string): void {
 function expectFullStrength(id: string): void {
   const raw = inlineOpacity(id)
   if (raw === '') return // no inline opacity: the computed value in a browser is 1
-  expect(Number(raw), `node ${id} must render at full strength — saw "${raw}"`).toBeGreaterThanOrEqual(0.9)
+  // The spec's "Graph fade" row requires full strength at opacity 1 — also
+  // while a faded node has focus or hover (team-list-2063-spec.md:362) — so
+  // an explicit inline value must be exactly 1, not merely close to it.
+  expect(
+    Number(raw),
+    `node ${id} must render at full strength — inline opacity must be exactly 1 (spec "Graph fade", team-list-2063-spec.md:362) — saw "${raw}"`,
+  ).toBe(1)
 }
 
 function spokenText(id: string): string {

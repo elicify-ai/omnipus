@@ -2015,6 +2015,27 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
       for (const p of peers) {
         await expect(page.getByTestId(`team-node-${p.id}`)).toHaveAttribute('data-faded', 'true');
       }
+      // The data-faded flag flips when the fade STARTS, and the source and
+      // its peers fade together — so the equality poll above is already
+      // satisfied before the fade begins and cannot settle the reads below
+      // (US-7 AS-2/3: the faded baseline is the settled 0.30–0.50 band
+      // opacity, team-list-2063-spec.md:362). Before reading the baseline,
+      // wait until no animation is running on the source or either peer
+      // (Element.getAnimations() empty); only then read.
+      const fadedIds = [jim!.id, ...peers.map((p) => p.id)];
+      await expect
+        .poll(
+          async () =>
+            (
+              await Promise.all(
+                fadedIds.map((id) =>
+                  page.getByTestId(`team-node-${id}`).evaluate((el) => el.getAnimations().length),
+                ),
+              )
+            ).reduce((running, count) => running + count, 0),
+          { timeout: 4000 },
+        )
+        .toBe(0);
       const jimStart = await opacityOf(jim!.id);
       const peerStarts = await Promise.all(peers.map((p) => opacityOf(p.id)));
       // Round 10 (CHECK r9 F1): the peer is the live reference for the final
@@ -2142,6 +2163,24 @@ test.describe('#2063 US-7 AS-7 — faded node returns to faded after the Delegat
         .toBe(0);
       await expect(page.getByTestId(`team-node-${jim!.id}`)).toHaveAttribute('data-faded', 'true');
       await expect(page.getByTestId(`team-node-${peer.id}`)).toHaveAttribute('data-faded', 'true');
+      // Same settle as the starting baseline: the equality poll above is
+      // satisfied while both nodes still fade together, so the oracle reads
+      // below must also wait until no animation is running on the source or
+      // the peer (Element.getAnimations() empty) before reading — the
+      // settled 0.30–0.50 band is the oracle (team-list-2063-spec.md:362).
+      await expect
+        .poll(
+          async () =>
+            (
+              await Promise.all(
+                [jim!.id, peer.id].map((id) =>
+                  page.getByTestId(`team-node-${id}`).evaluate((el) => el.getAnimations().length),
+                ),
+              )
+            ).reduce((running, count) => running + count, 0),
+          { timeout: 4000 },
+        )
+        .toBe(0);
       const jimAfter = await opacityOf(jim!.id);
       const peerAfter = await opacityOf(peer.id);
       const miaAfter = await opacityOf(mia!.id);
