@@ -515,3 +515,92 @@ func TestConfigureChannel_OmittedTypeBothMentionOnlyKeys_SaveOffDropsOldKeyAndSt
 	require.False(t, live.GroupTrigger.MentionOnly,
 		"the setting stays off after a reload — no flat key survives the save")
 }
+
+// writeRawFlatTrueNestedFalseWithPrefixesFile rewrites the discord instance
+// RAW into the shape an old screen and a prefix restriction together produce:
+// the flat mention_only true beside a group_trigger that says mention_only
+// false and carries a prefixes list. Plain json round-trip with os.WriteFile,
+// no cfgfile.Save.
+func writeRawFlatTrueNestedFalseWithPrefixesFile(t *testing.T, f *wu6Fixture, id string) {
+	t.Helper()
+	raw, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	channelsMap, ok := doc["channels"].(map[string]any)
+	require.True(t, ok, "instrument: seeded config carries channels")
+	inst, ok := channelsMap[id].(map[string]any)
+	require.True(t, ok, "instrument: seeded config carries the discord instance")
+	inst["mention_only"] = true
+	inst["group_trigger"] = map[string]any{"mention_only": false, "prefixes": []any{"/ask"}}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.f1277.configPath, out, 0600))
+
+	// Instrument: the shape is really on disk.
+	var reread map[string]any
+	raw, err = os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &reread))
+	channelsMap, ok = reread["channels"].(map[string]any)
+	require.True(t, ok, "instrument: rewritten config carries channels")
+	diskInst, ok := channelsMap[id].(map[string]any)
+	require.True(t, ok, "instrument: rewritten config carries the discord instance")
+	require.Equal(t, true, diskInst["mention_only"], "instrument: flat key true on disk")
+	nested, ok := diskInst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: group_trigger object on disk")
+	require.Equal(t, false, nested["mention_only"], "instrument: nested value false on disk")
+	require.Equal(t, []any{"/ask"}, nested["prefixes"], "instrument: prefix list on disk")
+}
+
+// Guard: a prefix restriction saved beside the setting in group_trigger
+// survives both answers and the disk. GET answers the effective value and
+// keeps the prefixes; a save that carries no group_trigger leaves the whole
+// nested object, and its answer keeps the prefixes too. A presentation that
+// rebuilt the nested object with only mention_only, or a save that replaced
+// it with a partial one, would silently drop the restriction and the bot
+// would answer unprefixed messages.
+func TestGroupTriggerPrefixesSurviveGetAndConfigureAnswers(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawFlatTrueNestedFalseWithPrefixesFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	live := f.al.GetConfig().Channels["discord"]
+	require.True(t, live.GroupTrigger.MentionOnly,
+		"instrument: the loader turns this file ON")
+	require.Equal(t, []string{"/ask"}, live.GroupTrigger.Prefixes,
+		"instrument: the loader keeps the prefix restriction")
+
+	before, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+
+	answer := tLegacyConfigGet(t, f, "discord")
+	requireEffectiveMentionOnlyAnswer(t, answer, true, "GET answers the effective setting")
+	nested, ok := answer["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the GET answer carries group_trigger")
+	require.Equal(t, []any{"/ask"}, nested["prefixes"], "GET keeps the saved prefix restriction")
+
+	after, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after),
+		"a config read must not rewrite the file (no rewrite at start)")
+
+	resp := tLegacyConfigure(t, f, "discord", `{"allow_from":["discord:98"]}`)
+	requireEffectiveMentionOnlyAnswer(t, resp.AdditionalProperties, true, "the Configure answer")
+	nestedAnswer, ok := resp.AdditionalProperties["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the Configure answer carries group_trigger")
+	require.Equal(t, []any{"/ask"}, nestedAnswer["prefixes"], "the Configure answer keeps the saved prefix restriction")
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	nestedDisk, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the saved entry carries group_trigger")
+	require.Equal(t, true, inst["mention_only"],
+		"a request without group_trigger leaves the old key as the file had it")
+	require.Equal(t, false, nestedDisk["mention_only"],
+		"a request without group_trigger leaves the nested value as the file had it")
+	require.Equal(t, []any{"/ask"}, nestedDisk["prefixes"], "the save keeps the prefix restriction on disk")
+
+	reloadThroughRealLoader(t, f)
+	live = f.al.GetConfig().Channels["discord"]
+	require.Equal(t, []string{"/ask"}, live.GroupTrigger.Prefixes, "the prefix restriction survives a reload")
+}

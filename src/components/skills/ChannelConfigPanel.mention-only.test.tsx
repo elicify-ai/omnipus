@@ -137,4 +137,27 @@ describe('#2183 Discord mention-only field key', () => {
       expect(Object.prototype.hasOwnProperty.call(body, 'mention_only')).toBe(false)
     }
   })
+
+  it('switching a saved-on Mention only off submits group_trigger.mention_only false', async () => {
+    // Oracle: issue #2183 — saving the switch OFF must reach the server as an
+    // effective off value. The real control switches the saved-on state off,
+    // and the submitted body carries group_trigger.mention_only false, never
+    // a flat mention_only key; a body that dropped the false or sent true
+    // would leave the bot mention-only with the switch showing off.
+    const user = userEvent.setup()
+    renderPanel({ group_trigger: { mention_only: true } })
+    const toggle = await openAdvanced(user)
+    expect(toggle).toBeChecked()
+    await user.click(toggle)
+    expect(toggle).not.toBeChecked()
+
+    await save(user)
+
+    expect(configureBodies).toEqual([{ allow_from: [], group_trigger: { mention_only: false } }])
+    for (const body of configureBodies) {
+      const nested = body.group_trigger as Record<string, unknown> | undefined
+      expect(nested?.mention_only).toBe(false)
+      expect(Object.prototype.hasOwnProperty.call(body, 'mention_only')).toBe(false)
+    }
+  })
 })
