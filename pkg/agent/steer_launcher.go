@@ -1262,25 +1262,6 @@ func (al *AgentLoop) dispatchSteeredSessionWithReservation(_ context.Context, se
 		return steer.DispatchResult{State: steer.DispatchRunning, Generation: gen}, nil
 	}
 
-	// #1979 FR-009: an isolated child's copy is settled at admission, after
-	// the slot is won and before its first turn; never at queue time.
-	if rec.Isolation != nil {
-		outcome, admitErr := al.admitIsolationCopy(context.Background(), rec, claim)
-		if admitErr != nil || outcome.stopped() {
-			al.drainSteerQueue(claim)
-			gate.entryMu.Unlock()
-			entryLocked = false
-			if admitErr != nil {
-				return steer.DispatchResult{}, fmt.Errorf("steer: dispatch: isolated copy: %w", admitErr)
-			}
-			return steer.DispatchResult{}, al.stopForIsolationAdmission(rec, outcome)
-		}
-		if rec, err = lifecycle.Load(sessionID); err != nil {
-			al.drainSteerQueue(claim)
-			return steer.DispatchResult{}, fmt.Errorf("steer: dispatch: %w: %w", steer.ErrStoreWrite, err)
-		}
-	}
-
 	secretInputs := al.queuedSecretWakeItems(claim)
 	hasOrdinaryInput := len(rec.PendingUserMessages) > 0
 	ts, buildErr := al.reconstructSteeredTurn(rec, nil)
@@ -1311,6 +1292,15 @@ func (al *AgentLoop) dispatchSteeredSessionWithReservation(_ context.Context, se
 	entryLocked = false
 	if turnRegisteredTestHook != nil {
 		turnRegisteredTestHook(sessionID, ts)
+	}
+
+	// #1979 FR-009: an isolated child's copy is settled after the slot is
+	// won and the run registered, outside the admission lock (git can take
+	// seconds), and before the running write; never at queue time.
+	if rec.Isolation != nil {
+		if isoErr := al.admitIsolationAfterRegistration(rec, claim, ts); isoErr != nil {
+			return steer.DispatchResult{}, isoErr
+		}
 	}
 
 	if dispatchStateWriteTestHook != nil {
