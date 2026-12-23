@@ -49,6 +49,9 @@ const (
 	previewRetryMsgChanged      = "the source file changed since the preview"
 	previewRetryMsgUnavailable  = "the PDF renderer is not available"
 
+	// previewRetryMsgDuplicateID is the approved user-facing wording (#1610).
+	previewRetryMsgDuplicateID = "This preview cannot be retried here. Ask the agent to preview the file again."
+
 	// previewRetryReasonNotSaved is the unavailable_reason of a Retry that
 	// rendered but whose chat record could not be saved (contract
 	// MediaPreview.unavailable_reason "storage_failed").
@@ -210,9 +213,8 @@ func writePreviewRetryRefusal(w http.ResponseWriter, sessionID, toolCallID strin
 	case previewRetryCodeUnavailable:
 		jsonErrCode(w, status, previewRetryMsgUnavailable, code)
 	case previewRetryCodeDuplicateID:
-		// Interim text: the closest existing refusal text, until a dedicated
-		// user-facing sentence for this case is approved (#1610).
-		jsonErrCode(w, status, "preview not found", code)
+		// Approved user-facing wording (#1610).
+		jsonErrCode(w, status, previewRetryMsgDuplicateID, code)
 	default:
 		jsonErr(w, status, "internal server error")
 	}
