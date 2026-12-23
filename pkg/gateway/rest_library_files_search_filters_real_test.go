@@ -17,6 +17,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -60,6 +62,13 @@ func TestLibraryFilesSearch_ModifiedAndSizeRealFiles(t *testing.T) {
 	write("Finance/budget-2024.xlsx", 2_000_000, 400*24*time.Hour, "budget old book")
 	write("Finance/forecast.xlsx", 2_000_000, 4*24*time.Hour, "forecast book")
 	write("Finance/totals.csv", 2_000_000, 4*24*time.Hour, "the budget total\n")
+	// totals.csv must be a CONTENT hit (DS-4: "text contains 'budget', name
+	// does not"), so its body is REAL TEXT — the helper above NUL-pads, and
+	// NUL bytes make a file binary and never content-scanned (the engine's
+	// binary rule), so "budget" could never match its text.
+	totalsBody := []byte("the budget total\n" + strings.Repeat("x", 2_000_000-17))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "Finance", "totals.csv"), totalsBody, 0o600))
+	require.NoError(t, os.Chtimes(filepath.Join(dir, "Finance", "totals.csv"), now.Add(-4*24*time.Hour), now.Add(-4*24*time.Hour)))
 
 	// DS-4: words + type + modified + size.
 	start := now.AddDate(0, 0, -29)
@@ -221,6 +230,16 @@ func TestFilesSearch_ProtectedAliasMetadata(t *testing.T) {
 	wPlain := libPostJSON(t, api, "/api/v1/library/"+ws+"/files/search", `{"query":"probe"}`)
 	require.Equal(t, http.StatusOK, wPlain.Code, wPlain.Body.String())
 	respPlain := decodeJSON[gen.FileSearchResponse](t, wPlain)
+	// The same query matches the control's name too, so the answer must be
+	// NON-empty: require the control here, so an empty or alias-only answer
+	// cannot pass the loop below (BS-39: the file is refused, the search is
+	// not broken).
+	plainPaths := make([]string, 0, len(respPlain.Hits))
+	for _, h := range respPlain.Hits {
+		plainPaths = append(plainPaths, filepath.Base(h.Path))
+	}
+	require.Contains(t, plainPaths, "aliasprobe-control.txt",
+		"BS-39: the plain search must still find the control; an empty answer proves nothing")
 	for _, h := range respPlain.Hits {
 		assert.NotEqual(t, "aliasprobe.dat", filepath.Base(h.Path),
 			"BS-39: a plain search must not list the alias")
@@ -265,15 +284,26 @@ func TestFilesSearch_ProtectedAliasMetadata(t *testing.T) {
 	assert.Equal(t, respTwin.Stats.FilesFilteredMetadata, resp.Stats.FilesFilteredMetadata,
 		"BS-39/D-7: the metadata counter must be identical with and without the alias")
 
-	// macOS leg: the same with a created filter — the alias's birth time is
-	// TODAY (it was linked just now), so it passes the created bound and only
-	// the protected check can refuse it; the control (created today, old
-	// mtime) is the listed proof the bound admits.
+	// macOS leg: the same with a created filter. Platform fact (verified with
+	// `touch -m -t 201905060708 f; stat -f %SB f`, coordination folder
+	// gates-step3/btime-probe): setting a macOS file's MODIFIED time earlier
+	// than its birth pulls the BIRTH back to the same instant — the 2019
+	// Chtimes above therefore gave BOTH files 2019 birth times. The leg
+	// re-creates both as fresh inodes (birth AND mtime today), so the created
+	// bound admits them and only the protected check can refuse the alias
+	// (BS-39's "And on macOS the same with a created filter"). No
+	// modified_before here: today's mtime would fail the 2020 bound.
 	if runtime.GOOS == "darwin" && probeBirthTime(dir) {
+		require.NoError(t, os.Remove(alias))
+		require.NoError(t, os.Remove(controlPath))
+		require.NoError(t, os.Remove(secret))
+		require.NoError(t, os.WriteFile(secret, probeBody, 0o600))
+		require.NoError(t, os.Link(secret, alias))
+		require.NoError(t, os.WriteFile(controlPath, controlBody, 0o600))
 		y, m, d := time.Now().Date()
 		todayStart := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
 		wC := libPostJSON(t, api, "/api/v1/library/"+ws+"/files/search",
-			`{"query":"aliasprobe","created_after":"`+todayStart.Format(time.RFC3339)+`","modified_before":"2020-01-01T00:00:00Z"}`)
+			`{"query":"aliasprobe","created_after":"`+todayStart.Format(time.RFC3339)+`"}`)
 		require.Equal(t, http.StatusOK, wC.Code, wC.Body.String())
 		respC := decodeJSON[gen.FileSearchResponse](t, wC)
 		require.Len(t, respC.Hits, 1, "BS-39 (created leg): the control proves the bound admits")
@@ -283,15 +313,41 @@ func TestFilesSearch_ProtectedAliasMetadata(t *testing.T) {
 }
 
 // kindChangeHookForSearch installs the deterministic kind-change hook BS-40
-// requires: the hook flips ONE listed regular file to non-regular at the
-// moment the new filters open it. The Library route has no such seam in the
-// pre-change code, so this returns ok=false today; the test then fails with
-// the loud BLOCKED fatal below — a named missing element, never a silent
-// skip. When the developers add the seam (the established shape is grep's
-// settable pre-open hook in pkg/tools), this function drives it.
-func kindChangeHookForSearch(t *testing.T) (release func(), ok bool) {
+// requires, through the production seam
+// pkg/gateway/rest_library_files_search_filters.go::fileSearchPreOpenHook —
+// an atomic.Pointer[func(hostPath string)] the route calls with the host path
+// JUST BEFORE the safe open of the creation read. The hook flips ONE listed
+// regular file (victim) to a FIFO at exactly that moment, so the file is
+// listed as regular and is no longer regular when the new filters open it.
+// The previous hook value is restored by the returned func; a failed or
+// never-fired flip surfaces as a test error there, never silently.
+func kindChangeHookForSearch(t *testing.T, victim string) (restore func()) {
 	t.Helper()
-	return nil, false
+	flipped := false
+	var flipErr error
+	fn := func(hostPath string) {
+		if flipped || filepath.Base(hostPath) != filepath.Base(victim) {
+			return
+		}
+		flipped = true
+		if err := os.Remove(hostPath); err != nil {
+			flipErr = err
+			return
+		}
+		if err := syscall.Mkfifo(hostPath, 0o600); err != nil {
+			flipErr = err
+		}
+	}
+	prev := fileSearchPreOpenHook.Swap(&fn)
+	return func() {
+		fileSearchPreOpenHook.Store(prev)
+		if flipErr != nil {
+			t.Errorf("BS-40: the pre-open hook could not flip %s to a FIFO: %v", victim, flipErr)
+		}
+		if !flipped {
+			t.Errorf("BS-40: the pre-open hook never fired for %s — the creation read did not go through the safe-open path", victim)
+		}
+	}
 }
 
 // walkSlotHandle2205 holds one shared walk slot (MV-11) for T-I-13.
@@ -330,19 +386,18 @@ func TestLibraryFilesSearch_KindChangeDuringOpen(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("BS-40 is specified for Linux (16.5); this runner is another OS")
 	}
-	hookRelease, hookOK := kindChangeHookForSearch(t)
-	if !hookOK {
-		t.Fatal("BLOCKED: the Library files-search route has no deterministic kind-change test hook — " +
-			"required by library-search-2205-spec.md 16.2 T-I-13 / BS-40 (the hook must flip the kind of " +
-			"one listed file to non-regular at the moment the new filters open it)")
-	}
-	defer hookRelease()
-
 	api, ws := buildLibraryTestAPI(t)
 	dir := workDir(api, ws)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "victim.txt"), []byte("body\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "bystander.txt"), []byte("bystander\n"), 0o600))
+
+	// The deterministic kind change (BS-40): victim.txt is a regular file
+	// when listed, and is swapped to a FIFO at the exact moment the filters'
+	// safe open reaches it. The hook drives the production seam; the test
+	// never skips on a missing capability.
+	restoreHook := kindChangeHookForSearch(t, filepath.Join(dir, "victim.txt"))
+	defer restoreHook()
 
 	// Hold the OTHER shared walk slot for the whole check (MV-11: two slots).
 	slot := acquireWalkSlot2205(t)

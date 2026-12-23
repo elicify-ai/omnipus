@@ -127,19 +127,25 @@ func TestFilter_ContentOnlyHits(t *testing.T) {
 		t.Fatalf("Last 30 days: the rejected twin must be counted, got %d", resMod.Stats.FilesFilteredMetadata)
 	}
 
-	// No filter: BOTH files of a pair are content hits carrying size and
-	// modified time (BS-50's closing "And", E-23).
-	resNone, err := Search(t.Context(), tu01Roots(t, docsDir), Options{Query: "invoice", Case: CaseInsensitive})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(resNone.Hits) != 2 {
-		t.Fatalf("no filter: both pair files are content hits, got %d (%v)", len(resNone.Hits), hitPaths2205(resNone.Hits))
-	}
-	for _, h := range resNone.Hits {
-		if h.Size == 0 || h.ModTime.IsZero() {
-			t.Fatalf("E-23: content hit %q must carry size and modified time with no filter, got size=%d mod=%v",
-				h.Path, h.Size, h.ModTime)
+	// No filter: BOTH files of EVERY pair are content hits carrying size and
+	// modified time (BS-50's closing "And", E-23) — all three pair folders.
+	for pair, pairDir := range map[string]string{
+		"Documents pair":    docsDir,
+		"Under 100 KB pair": sizeDir,
+		"Last 30 days pair": modDir,
+	} {
+		resNone, err := Search(t.Context(), tu01Roots(t, pairDir), Options{Query: "invoice", Case: CaseInsensitive})
+		if err != nil {
+			t.Fatalf("no-filter search (%s): %v", pair, err)
+		}
+		if len(resNone.Hits) != 2 {
+			t.Fatalf("no filter (%s): both pair files are content hits, got %d (%v)", pair, len(resNone.Hits), hitPaths2205(resNone.Hits))
+		}
+		for _, h := range resNone.Hits {
+			if h.Size == 0 || h.ModTime.IsZero() {
+				t.Fatalf("E-23 (%s): content hit %q must carry size and modified time with no filter, got size=%d mod=%v",
+					pair, h.Path, h.Size, h.ModTime)
+			}
 		}
 	}
 }

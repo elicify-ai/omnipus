@@ -44,7 +44,9 @@ func TestCreatedTime_Windows(t *testing.T) {
 	}
 	wfd, ok := fi.Sys().(*syscall.Win32FileAttributeData)
 	// syscall.Filetime has no IsZero: a zero FILETIME is both halves zero.
-	supported := ok && wfd.CreationTime.HighDateTime == 0 && wfd.CreationTime.LowDateTime == 0
+	// "Supported" means the record CARRIES a creation time, so both halves
+	// zero (the missing date, E-12/BS-43) must read NOT supported.
+	supported := ok && !(wfd.CreationTime.HighDateTime == 0 && wfd.CreationTime.LowDateTime == 0)
 
 	res, err := Search(t.Context(), tu01Roots(t, dir), Options{
 		Query: "created-today", Case: CaseSmart,
