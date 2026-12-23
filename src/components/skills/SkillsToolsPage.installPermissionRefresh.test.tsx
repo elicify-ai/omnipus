@@ -98,7 +98,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ComponentType } from 'react'
+import { useState, type ComponentType } from 'react'
 
 const addToast = vi.fn()
 
@@ -145,6 +145,8 @@ vi.mock('@/store/ui', () => ({
     selector ? selector({ addToast }) : { addToast },
 }))
 
+import { Button } from '@/components/ui/button'
+import { DisclosureRow } from '@/components/ui/disclosure-row'
 import * as api from '@/lib/api'
 import type { SkillSearchResult } from '@/lib/api'
 import { useSkillPermissionNetwork } from '../../../tests/helpers/skill-permission-network'
@@ -607,38 +609,55 @@ describe('#2166 — right after an install the new row shows Ask pressed without
   // --- Round 4: named oracle controls for the held check (checker F8/F9) ---
 
   /**
-   * A minimal category group attached to the document (jsdom computes
-   * styles only in the document). Mirrors the page's real group contract
-   * (PermissionCatalog renders a group's rows only while the group is
-   * open; its DisclosureRow toggle REALLY toggles): a collapsed group
-   * mounts its row only when the toggle is clicked and flips aria-expanded
-   * to "true"; an OPEN group's toggle really collapses — clicking it
-   * unmounts the row. A pressed Ask stands for the optimistic client-side
-   * claim the held check must reject. Because the open toggle is real, the
-   * open-group control also pins that the helper never CLICKS it: a
-   * click-then-check regression would close the group, unmount the row,
-   * and the control would fail.
+   * A minimal category group rendered through the page's OWN primitives
+   * (FE-C2, 23 Dec 2026: the fixture must not hand-build controls — the
+   * design-system scanner's controls/raw-button lock counts every raw
+   * <button>/document.createElement('button') as new debt, and this file
+   * has no reviewed boundary). The group toggle is the real DisclosureRow
+   * the page uses for its group headers (PermissionCatalog.tsx) and the
+   * row's Ask/Deny controls are the catalogued Button, so the fixture
+   * toggles exactly the way the real page does; RTL's render attaches the
+   * container to the document (jsdom computes styles only in the
+   * document). It mirrors the page's real group contract (PermissionCatalog
+   * renders a group's rows only while the group is open; its DisclosureRow
+   * toggle REALLY toggles): a collapsed group mounts its row only when the
+   * toggle is clicked and flips aria-expanded to "true"; an OPEN group's
+   * toggle really collapses — clicking it unmounts the row. A pressed Ask
+   * stands for the optimistic client-side claim the held check must
+   * reject. Because the open toggle is real, the open-group control also
+   * pins that the helper never CLICKS it: a click-then-check regression
+   * would close the group, unmount the row, and the control would fail.
    */
+  function HeldCheckGroupFixture({ open }: { open: boolean }) {
+    const [expanded, setExpanded] = useState(open)
+    return (
+      <section>
+        <DisclosureRow expanded={expanded} expandable onExpandedChange={setExpanded}>
+          <span>Tools</span>
+        </DisclosureRow>
+        {expanded && (
+          <div data-testid="skill-row-pomoclaw">
+            <Button type="button" aria-pressed="true">Ask</Button>
+            <Button type="button" aria-pressed="false">Deny</Button>
+          </div>
+        )}
+      </section>
+    )
+  }
+
   function heldCheckFixture(open: boolean): { group: HTMLElement; toggle: HTMLButtonElement } {
-    const group = document.createElement('section')
-    const toggle = document.createElement('button')
-    toggle.textContent = 'Tools'
-    toggle.setAttribute('aria-expanded', open ? 'true' : 'false')
-    group.append(toggle)
-    const row = '<div data-testid="skill-row-pomoclaw"><button aria-pressed="true">Ask</button><button aria-pressed="false">Deny</button></div>'
-    if (open) {
-      group.insertAdjacentHTML('beforeend', row)
-      toggle.addEventListener('click', () => {
-        toggle.setAttribute('aria-expanded', 'false')
-        group.querySelector('[data-testid="skill-row-pomoclaw"]')?.remove()
-      })
-    } else {
-      toggle.addEventListener('click', () => {
-        toggle.setAttribute('aria-expanded', 'true')
-        group.insertAdjacentHTML('beforeend', row)
-      })
-    }
+    // The holder is deliberately UNMANAGED plain DOM: the controls clean up
+    // with `group.remove()`, and hand-removing a React-managed node makes
+    // RTL's cleanup unmount throw jsdom NotFoundError ("The node to be
+    // removed is not a child of this node") — probe
+    // .scratch-fec2/probe-react-managed-removal.test.tsx (case A red, case C
+    // green). RTL renders INTO the holder; cleanup only unmounts the tree.
+    const group = document.createElement('div')
     document.body.append(group)
+    render(<HeldCheckGroupFixture open={open} />, { container: group })
+    // Scoped to THIS fixture's holder: the F8 ambiguous control renders two
+    // fixtures at once, so a whole-screen query would be ambiguous by design.
+    const toggle = within(group).getByRole('button', { name: /^tools/i }) as HTMLButtonElement
     return { group, toggle }
   }
 
