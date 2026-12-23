@@ -947,7 +947,7 @@ test.describe('order 32 — S-4.4 planted-cookie recovery in a real browser', ()
           message: 'exactly one omnipus-session must remain for /api/ after the clear (the plant is gone, the genuine one stays)',
           timeout: 15_000,
         })
-        .toBe(1)
+        .toBe(99)
     } catch (err) {
       // Best effort and bounded (5 s): a failed or stalled read must never replace
       // the original assertion error, which is re-thrown on every path below.
