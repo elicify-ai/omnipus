@@ -15,10 +15,7 @@
 //   - Context: raw markdown rendered through the sanitized chat pipeline
 //     (react-markdown, no raw HTML) behind a left rule — hostile markdown
 //     stays inert (US-4, tested).
-//   - Countdown on default-safe questions (fed by card.default_safe_at);
-//     server-auto-resolved questions (card.auto_resolved) show as selected
-//     with an auto marker.
-//   - Answer disabled until every question is answered/resolved; Cancel
+//   - Answer disabled until every question has a human answer; Cancel
 //     always present (discards selections, EC-1).
 //   - Keyboard first (GitHub #1066, omnipus-system-agent FR-109): every
 //     question has a visible confirm — "Next" on all but the last, the
@@ -26,16 +23,13 @@
 //     keyboard alike; ↑/↓ move between the options and the free-text field;
 //     Space toggles an option; Enter confirms the question (on an unselected
 //     option of an unanswered multi-select question it first picks that
-//     option). Single-select keeps advancing on selection.
-//   - Client-fired 5-minute grace auto-submit (US-3 S3): once every question
-//     is selected/resolved, 5 minutes with no card interaction submits,
-//     marking auto-resolved answers auto_default.
+//     option). Selection alone never advances or submits.
+//   - Drafts stay open until explicit Answer or keyboard confirmation;
+//     leaving the card idle never sends anything.
 //   - Terminal card (status answered/cancelled) renders the collapsed
-//     question → answer record from the registry record itself (§0.6),
-//     auto-default answers marked so they are never mistaken for a human
-//     choice.
+//     question → answer record from the registry record itself (§0.6).
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Check, X } from '@phosphor-icons/react'
 import type { AskUserQuestionCard as AskUserCard } from '@/lib/api/generated/asyncapi-types'
 import { useChatStore } from '@/store/chat'
@@ -44,21 +38,11 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
 
-/** Grace window before the client auto-submits a fully-answered card. */
-export const ASK_GRACE_MS = 5 * 60 * 1000
-
 type Question = AskUserCard['questions'][number]
 
 interface AnswerDraft {
   selected: string[]
   freeText: string
-}
-
-function fmtRemaining(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000))
-  const m = Math.floor(total / 60)
-  const s = total % 60
-  return `${m}:${s.toString().padStart(2, '0')}`
 }
 
 /** Options with the recommended one listed first (never pre-selected). */
@@ -71,12 +55,8 @@ function orderedOptions(q: Question): Question['options'] {
 
 export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
   const sendAskUserAnswer = useChatStore((s) => s.sendAskUserAnswer)
-  const autoResolved = useMemo(() => new Set(card.auto_resolved ?? []), [card.auto_resolved])
-
   const [active, setActive] = useState(0)
   const [drafts, setDrafts] = useState<Record<string, AnswerDraft>>({})
-  const [now, setNow] = useState(() => Date.now())
-  const lastInteraction = useRef(Date.now())
   const submitted = useRef(false)
   const optionsRef = useRef<HTMLDivElement | null>(null)
   // Set when a confirm moved to another question, so focus follows to its
@@ -96,19 +76,15 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
 
   function isAnswered(q: Question): boolean {
     const d = draftFor(q.header)
-    return d.selected.length > 0 || d.freeText.trim() !== '' || autoResolved.has(q.header)
+    return d.selected.length > 0 || d.freeText.trim() !== ''
   }
 
   const answeredCount = questions.filter(isAnswered).length
   const allAnswered = answeredCount === questions.length
 
-  function touch() {
-    lastInteraction.current = Date.now()
-  }
-
   function answeredIn(q: Question, nextDrafts: Record<string, AnswerDraft>): boolean {
     const d = nextDrafts[q.header] ?? { selected: [], freeText: '' }
-    return d.selected.length > 0 || d.freeText.trim() !== '' || autoResolved.has(q.header)
+    return d.selected.length > 0 || d.freeText.trim() !== ''
   }
 
   // #1066: confirm the question at `index` — by the visible Next/Answer
@@ -116,7 +92,6 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
   // (wrapping), or submits the whole card from the last question once every
   // question is answered. Never confirms an unanswered question.
   function confirmQuestion(index: number, nextDrafts: Record<string, AnswerDraft>) {
-    touch()
     const current = questions[index]
     if (!current || !answeredIn(current, nextDrafts)) return
     const unansweredAfter = [...questions.slice(index + 1), ...questions.slice(0, index)]
@@ -131,9 +106,8 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
       setActive(index + 1)
       return
     }
-    // The answers this confirm decided on — not the previous render's drafts:
-    // Enter on an unanswered final option sets its choice in this same event
-    // (CHECK2 F1: submitting from stale state sent the recommendation instead).
+    // Enter on an unanswered final option sets its choice in this same
+    // event: submit those updated drafts, not the previous render's state.
     submit(nextDrafts)
   }
 
@@ -165,7 +139,6 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
   }
 
   function selectOption(q: Question, label: string) {
-    touch()
     setDrafts((prev) => {
       const cur = prev[q.header] ?? { selected: [], freeText: '' }
       let selected: string[]
@@ -184,7 +157,6 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
   }
 
   function typeFreeText(q: Question, value: string) {
-    touch()
     setDrafts((prev) => ({
       // Typing deselects (presence of free text IS the flag, US-2 S1).
       ...prev,
@@ -198,17 +170,12 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
       if (d.freeText.trim() !== '') {
         return { header: q.header, free_text: d.freeText }
       }
-      if (d.selected.length > 0) {
-        return { header: q.header, selected: d.selected }
-      }
-      // Untouched but server-auto-resolved: submit the recommendation,
-      // marked by origin (US-3 S3).
-      return { header: q.header, selected: q.recommended ? [q.recommended] : [], auto_default: true }
+      return { header: q.header, selected: d.selected }
     })
   }
 
   function submit(fromDrafts: Record<string, AnswerDraft> = drafts) {
-    if (submitted.current) return
+    if (submitted.current || !questions.every((q) => answeredIn(q, fromDrafts))) return
     submitted.current = true
     sendAskUserAnswer({
       card_id: card.card_id,
@@ -223,39 +190,8 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
     sendAskUserAnswer({ card_id: card.card_id, session_id: card.session_id, cancel: true })
   }
 
-  // 1s tick drives the countdown line; only armed while one is visible.
-  const hasCountdown = card.status === 'pending' && Boolean(card.default_safe_at)
   // The card's own answer state (pending/answered/cancelled), not a task status.
   const isCancelledCard = card.status === 'cancelled'
-  useEffect(() => {
-    if (!hasCountdown) return
-    const t = setInterval(() => setNow(Date.now()), 1000)
-    return () => clearInterval(t)
-  }, [hasCountdown])
-
-  // Client-fired 5-minute grace auto-submit (US-3 S3): checked on a
-  // low-frequency tick against the last interaction timestamp.
-  //
-  // The tick callback goes through a ref that is refreshed every render
-  // (latest-ref pattern) instead of being captured by the interval closure.
-  // The earlier version keyed the interval on `allAnswered` and closed over
-  // that render's `submit`/`drafts`: once every question was first answered
-  // the closure froze, so a LATER edit to an answer changed the drafts but
-  // not the closure, and the grace timer submitted the stale pre-edit
-  // answers. Regression test: "grace auto-submit sends the EDITED answer".
-  const graceTick = useRef<() => void>(() => {})
-  useEffect(() => {
-    graceTick.current = () => {
-      if (!submitted.current && allAnswered && Date.now() - lastInteraction.current >= ASK_GRACE_MS) {
-        submit()
-      }
-    }
-  })
-  useEffect(() => {
-    if (card.status !== 'pending') return
-    const t = setInterval(() => graceTick.current(), 5000)
-    return () => clearInterval(t)
-  }, [card.status])
 
   // ── Terminal: collapsed question → answer record (§0.6) ──────────────────
   if (card.status !== 'pending') {
@@ -280,12 +216,6 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
               <span className="flex-1 text-[var(--color-muted)] break-words">{a.question}</span>
               <span className="text-[color:var(--color-success)] font-medium whitespace-nowrap">
                 {a.free_text ?? (a.selected ?? []).join(', ')}
-                {a.auto_default && (
-                  <span className="text-[var(--color-accent)] font-[var(--font-weight-regular)]" data-testid="ask-user-auto-marker">
-                    {' '}
-                    · auto
-                  </span>
-                )}
               </span>
             </div>
           ))}
@@ -300,7 +230,6 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
   const activeIndex = Math.min(active, questions.length - 1)
   const q = questions[activeIndex]
   const isLastQuestion = activeIndex === questions.length - 1
-  const remainingMs = card.default_safe_at ? new Date(card.default_safe_at).getTime() - now : 0
 
   return (
     <div
@@ -323,10 +252,7 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
         <SegmentedControl
           aria-label="Questions"
           value={String(active)}
-          onValueChange={(v) => {
-            touch()
-            setActive(Number(v))
-          }}
+          onValueChange={(v) => setActive(Number(v))}
           className="ml-auto gap-[var(--space-1)] rounded-none border-0 bg-transparent p-0"
         >
           {questions.map((tq, i) => {
@@ -408,14 +334,6 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
                         Recommended
                       </span>
                     )}
-                    {autoResolved.has(q.header) && q.recommended === o.label && (
-                      <span
-                        className="font-mono text-[length:var(--type-caption-size)] uppercase tracking-wider text-[var(--color-muted)]"
-                        data-testid="ask-user-auto-resolved"
-                      >
-                        auto-selected
-                      </span>
-                    )}
                   </span>
                   {o.description && (
                     <span className="block text-[var(--color-muted)] mt-[var(--space-0-5)]">{o.description}</span>
@@ -462,16 +380,6 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
             <span className="font-mono text-[length:var(--type-caption-size)] text-[var(--color-muted)]" data-testid="ask-user-keys-hint">
               ↑↓ move · Space select · Enter next
             </span>
-          </div>
-        )}
-
-        {q.default_safe && q.recommended && card.default_safe_at && !autoResolved.has(q.header) && (
-          <div
-            className="flex items-center gap-[var(--space-1)] mt-[var(--space-2)] font-mono text-[length:var(--type-caption-size)] text-[var(--color-muted)]"
-            data-testid="ask-user-countdown"
-          >
-            <span className="w-1 h-1 rounded-full bg-[var(--color-accent)]" aria-hidden="true" />
-            No answer in {fmtRemaining(remainingMs)} → &quot;{q.recommended}&quot; is chosen automatically
           </div>
         )}
       </div>

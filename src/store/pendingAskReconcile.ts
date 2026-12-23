@@ -11,8 +11,8 @@
 //
 // Semantics:
 // - Hydrate: every card in the snapshot is written into its session's bucket
-//   (the server copy wins — it may carry newer server-side state, e.g.
-//   `auto_resolved` entries added while this tab was disconnected).
+//   (the server copy wins — it may carry updated question context while this
+//   tab was disconnected).
 // - Clear: a LOCALLY pending card the snapshot no longer lists resolved while
 //   we were disconnected (the terminal frame was missed) — clear it so the
 //   question zone and composer lock don't stick around for a dead card.
