@@ -1,11 +1,13 @@
-# Feature Spec — Epic #1969: same user experience for Claude Code, Codex and OpenCode helpers (draft v6)
+# Feature Spec — Epic #1969: same user experience for Claude Code, Codex and OpenCode helpers (draft v7)
 
 **Created**: 2026-12-23, after four independent re-check rounds (the last one
 returned no build-blocking finding), the decision round of 23 Dec 2026 (the
 founder's three answers, §15, and the CA's resolved questions Q4/Q6/Q9/Q10,
 §14 — §20 lists every change this round made and what it removed), and spec
 round 6 the same day (Q1 and Q3 answered, the founder's stopped-text answer,
-the OpenCode shared-database row, the WP-A recordings marked DONE — §21).
+the OpenCode shared-database row, the WP-A recordings marked DONE — §21), and
+spec round 7 the same day (the round-6 checker's four Check-B findings
+applied, and Q2 closed by the CA ruling of 14:29Z — §22).
 Status: Draft
 Provenance note (lead, after the round-4 re-check WARN R4-W02): "this round"
 below means the round of the receipt it cites. The open-PR sweep ("23 open
@@ -50,7 +52,9 @@ constraints on the decided design (FR-H5).
   decision round of 23 Dec 2026 changed (the founder's three answers and the
   CA's resolved questions applied — what was removed and why); §21 lists what
   round 6 changed the same day (Q1/Q3 answered, the founder's stopped-text
-  answer, the OpenCode shared-database row, WP-A's recordings DONE). v1's
+  answer, the OpenCode shared-database row, WP-A's recordings DONE); §22
+  lists what round 7 changed the same day (the round-6 checker's four
+  findings applied, Q2 closed per the CA ruling of 14:29Z). v1's
   findings and their round-2 disposition remain recorded in v2's §18,
   untouched.
 
@@ -279,7 +283,7 @@ re-run in this draft).
 | `driver_claude.go:416-426` | session id captured on system/init (`storeNativeID`) |
 | `driver_codex.go:53-61`, `:381-419` | item struct; only `agent_message`/`tool_call` parsed (G2) |
 | `driver_codex.go:421-443` | cap counts `turn.completed` events and fires when `*turnCount > maxTurns` (`:427-428`, `:429-439`); the M4 comment at `:421-426` says the CLI emits one **per turn**, the epic says one per run — the real frequency is **Unknown until the FR-A2 capture** (round-3 R2-F09 relabel); the cap redesign itself is FR-C2's tool-item count |
-| `driver_codex.go:306-326` | resume passes no sandbox; recorded check: `exec resume` rejects `--sandbox`, `--color`, `-C` (G6) |
+| `driver_codex.go:306-326`, `:314-329` | resume passes no sandbox; recorded check: `exec resume` rejects `--sandbox`, `--color`, `-C` (G6). **Q2 (round 7): CLOSED — the resume branch will carry `-c 'sandbox_mode="workspace-write"'` (a read-only request translated, never appended; never wider than the first run; `danger-full-access` blocked — FR-C3); the bare-resume finding is Verified (wpa-report-v6 runs 5–6: writes fail while the run exits 0 with no error)** |
 | `driver_opencode.go:353` | `--dangerously-skip-permissions` always (scope 1) |
 | `driver_opencode.go:705-710` | `ErrorEvent.Type` = 2.x `error.type` only; 1.x `error.name` deliberately out (G7) |
 | `driver_opencode.go:248-268` | a non-zero exit with no inline terminal event emits exactly **one** fatal `EventKindError` whose message carries the stderr tail (`opencode exited: …\nstderr:\n<tail>`) — the FR-E7 seam (read-verified round 6, **not run**); the fatal event goes down the typed CLI-failure path (`external_run_error.go:42-84`): the shown sentence is the classified catalogue sentence and the raw text is retained only in gateway.log (ADR-051 B2) |
@@ -350,8 +354,12 @@ re-run in this draft).
   by a same-length placeholder — receipts v6, checker O12 stays open); the
   `turnlimit` capture really ends in `error_max_turns`
   (`num_turns: 2`, `is_error: true`, the `result` key absent) and the
-  sign-in wording is captured, so no dependent FR stays capture-gated on the
-  Claude side.)*
+  sign-in wording is captured. **Qualification (round 7, checker
+  B-MAJ-02): this does not clear every Claude capture gate** — a dependent
+  FR stays capture-gated wherever its own required shape is absent from the
+  recordings, explicitly **FR-B1 / B-B2** (a successful result that is the
+  only answer): none of the six Claude recordings has that shape, so B-B2
+  stays OPEN and is not waived.)*
 - **FR-A2**: Same for `pkg/agent/runner/testdata/codex-<installed-version>/`
   (`plain`, `tool`, `badmodel`, `multiturn`). Codex has no native turn-limit
   event, so its fourth capture is a real multi-tool run (≥ 3 tool items) over
@@ -362,7 +370,9 @@ re-run in this draft).
   `codex-0.179.0/auth-failed.stdout.ndjson` exists (receipt v1 R-8, the real
   401-refresh wording); the four captures remain Unknown, blocked on Codex
   re-auth — the founder approved the Codex login at 13:41Z and will perform
-  it himself; HO-3/HO-4 and Q2 follow that login.)*
+  it himself; HO-3 follows that login. Q2 was closed separately, round 7, by
+  the CA ruling of 14:29Z on the resume runs of that session
+  (wpa-report-v6) — §14/§22.)*
 - **FR-A3**: Fixture-driven process-level tests for both connectors beside the
   OpenCode pattern (`driver_opencode_226_*` files — a mix of parser tests,
   process-level runs and fixture helpers, Verified) **and beside the existing
@@ -387,7 +397,8 @@ re-run in this draft).
   is the remaining open work**: only the real auth-failure capture exists
   (receipt v1 R-8); the four FR-A2 captures stay Unknown, blocked on Codex
   re-auth — the founder approved the login at 13:41Z and will perform it
-  himself; Q2, HO-3 and HO-4 follow it.
+  himself; HO-3 follows it. Q2 was closed separately in round 7 by the CA
+  ruling of 14:29Z on the resume runs of that session (§14/§22).
 
 ### WP-B — Claude connector correctness (G1, G3, G11, G13, G4, G14)
 
@@ -442,9 +453,10 @@ re-run in this draft).
   count each assistant message.id once.** Today's per-assistant-event counter
   (`driver_claude.go:444`) over-counts a message the CLI streams as several
   `assistant` events sharing one message.id. **RED test (recording, round 3
-  of WP-A)**: `testdata/claude-2.1.357/multievent.stdout.ndjson` — three
-  `assistant` events sharing `msg_011CiJezNGAmm4Tsd3aXLRat` (thinking, text,
-  Write tool-use), then a second message (`msg_011CiJezbiYtSsZXfdpCudQ5`),
+  of WP-A; ids neutralized round 7)**:
+  `testdata/claude-2.1.357/multievent.stdout.ndjson` — three
+  `assistant` events sharing one message id (**message A**; thinking, text,
+  Write tool-use), then a second message (**message B**),
   native `num_turns: 2`; the driver must count **2, not 4** — and a helper
   still allowed 1 turn must **not** be stopped because 3 events streamed (the
   3-event group of one message is one turn; the real limit stays reachable).
@@ -489,16 +501,40 @@ re-run in this draft).
   bare-start case (a run with zero items never trips the cap). Correct the
   doc claim at `docs/agents.md:393` to state what counts as a turn per
   program.
-- **FR-C3 (G6, resume keeps its sandbox)**: A resumed Codex conversation keeps
-  workspace-write. The supported mechanism (global flag position, `-c` config
-  override, profile) is settled from `codex exec resume --help` + one real
-  resume run that writes a file (open question Q2; the recorded check says
-  `exec resume` rejects `--sandbox`/`--color`/`-C`, `driver_codex.go:306-313`).
-  If no supported mechanism exists, the limitation is documented honestly in
-  `docs/agents.md` and recorded as a Codex-CLI gap — no undocumented flag is
-  invented (D9) — **and the behavioral row stays OPEN** (a doc sentence alone
-  does not pass B-C3; the receipt must also record the effective configuration
-  the resumed run actually used, round-2 acceptance wording).
+- **FR-C3 (G6, resume keeps its sandbox — Q2 CLOSED per the CA ruling, 23 Dec
+  2026, 14:29Z)**: **The real finding (Verified, wpa-report-v6 runs 5–6)**: a
+  resumed run today passes no sandbox (the resume branch of `buildArgs`
+  builds none — `driver_codex.go:314-329`, read this round, §17 row 24;
+  `exec resume` rejects `--sandbox`/`--color`/`-C`, `:306-313`), so Codex
+  falls back to read-only: writes fail while the run exits 0 with **no
+  error** — no `error` event, no `turn.failed`; the failure is silent to the
+  driver. **The required fix (decided)**: the resume branch carries
+  `-c 'sandbox_mode="workspace-write"'`. A user's extra `--sandbox
+  read-only` is **translated** to `-c sandbox_mode="read-only"` on resume —
+  never appended (the flag is rejected on resume); our value wins over an
+  extra `-c sandbox_mode` that would widen it; `danger-full-access` stays
+  blocked on resume; **a resumed run never gets more rights than the first
+  run**. The `docs/agents.md` resume sentence changes with FR-C5's docs
+  pass. **Tests (red first — §9)**: B-C6 (resume carries workspace-write),
+  B-C7 (resume carries read-only when set), B-C8 (danger-full-access never
+  passes on resume) — argv-assertion tests, no recording needed — plus
+  **one real proof run**: write inside the workspace works, write outside it
+  is refused, network behaves as on the first run. The write halves are
+  demonstrated (wpa-report-v6 runs 5–6); the network half was not exercised
+  in those runs and stays OPEN. The resume recordings stay private; the red
+  tests need none (their oracle is the driver's argv). **WP-C notes from the
+  same ruling (round 7)**: (d) **usage counting** — one `turn.completed` per
+  run is the usage-counting rule (observed: exactly one per successful run
+  on the round-6 single-turn captures, wpa-report-v6; whether a genuinely
+  multi-turn conversation emits one per turn is Unknown — FR-A2's receipt;
+  FR-C2's cap counts tool items regardless, so the cap is unaffected); (e)
+  **badmodel** — the driver's `parseLine` has no case for the non-fatal
+  warning `error` item (`severity: "warning"`), so the item is dropped:
+  **acceptable if the error reaches the chat** — the fatal `turn.failed`
+  error still ends the run as a typed error; one test row (**B-C9**); (f)
+  **`--ask-for-approval never`** — the parser accepts it, but it is absent
+  from the saved 0.179.0 `codex exec --help`; whether it still sets anything
+  is Unknown: left as is (D2 unchanged), recorded OPEN as Q12 (§14).
 - **FR-C4 (G8, out-of-credit wording)**: Codex's real out-of-credit wording
   (epic-reported example: "You've hit your usage limit") classifies as the
   out-of-credit **variant** (`CodeExternalCLIUpstreamRefused` +
@@ -569,12 +605,15 @@ re-run in this draft).
   `--dangerously-skip-permissions` (`driver_opencode.go:353`) with its
   documented non-interactive mechanism (`--auto`, plus a generated deny-only
   config if the capture shows it is needed). **The check is done (Q1
-  answered, 23 Dec 2026): the current flag is accepted — not silently
-  ignored — on both tested versions (2.6.6 and 1.19.6): file-write and shell
-  tasks run with and without it, no hang (receipts v1/v3, checker-verified),
-  and it stays undocumented in `--help` on both; the move to the documented
-  mechanism proceeds as decided — acceptance does not make an undocumented
-  flag the documented posture.** **Claude: no change (founder §15.1, option A — the helper stays
+  answered, 23 Dec 2026 — bounded to its HO-1 check): the current flag is
+  accepted in the recorded invocations on both tested versions (2.6.6 and
+  1.19.6); those file-write and shell samples completed with and without it,
+  no hang (receipts v1/v3, checker-verified); the flag's internal permission
+  effect is Unknown (checker B-MAJ-03: a rejected bogus flag cannot
+  distinguish an effective flag from an accepted no-op, and the effect was
+  never exercised). The flag stays undocumented in `--help` on both; the
+  move to the documented mechanism proceeds as decided — acceptance does not
+  make an undocumented flag the documented posture.** **Claude: no change (founder §15.1, option A — the helper stays
   exactly as today and asks for nothing)**. No `driver_claude.go` or
   `argsafety.go` claude-entry change for a Claude posture in this epic; the
   user docs say plainly what the risk is — Anthropic advises this mode only
@@ -1221,9 +1260,10 @@ re-run in this draft).
   capture still yields a genuine PermissionRequest after FR-B2, this scenario
   is recorded OPEN and returns to the CA.
 - **B-B9 one message streamed as several events counts once (new — round 6,
-  Q3)**: Given the `multievent` capture (three `assistant` events sharing
-  message id `msg_011CiJezNGAmm4Tsd3aXLRat`, then a second message,
-  native `num_turns: 2`), When the fixture test drives the driver over it
+  Q3; ids neutralized round 7)**: Given the `multievent` capture (three
+  `assistant` events sharing one message id — **message A** — then a second
+  message, **message B**, native `num_turns: 2`), When the fixture test
+  drives the driver over it
   with the cap at or above 2, Then the Omnipus turn count is **2, not 4**;
   and given the same capture with cap 1, Then the backstop does **not** stop
   the run because 3 events streamed (one message = one turn). The
@@ -1240,17 +1280,43 @@ re-run in this draft).
 - **B-C2 cap fires**: Given a multi-tool capture and configured cap `N`, When
   driven, Then the run terminates with the typed turn-limit notice when the
   observed unique completed-item count reaches `N` (DS-3 boundary sequences).
-- **B-C3 resume sandbox**: Given a real resume of a captured thread, When the
-  resumed run writes a file, Then the write succeeds under workspace-write
-  and the receipt records the effective configuration — or, if Q2 finds no
-  supported mechanism, the limitation is documented and the behavioral row
-  stays OPEN (never an undocumented flag; a doc sentence alone does not pass).
+- **B-C3 resume sandbox (rewritten — round 7, Q2 closed)**: Given the
+  driver's landed resume branch, When a thread is resumed, Then the spawned
+  command carries `-c 'sandbox_mode="workspace-write"'` — a user's
+  `--sandbox read-only` translated, never appended, a widening override
+  does not win, `danger-full-access` blocked (B-C6/B-C7/B-C8) — and the
+  HO-4 proof run records the effective configuration (write halves met,
+  runs 5–6; the network half OPEN).
 - **B-C4 out of credit**: Given the captured out-of-credit wording, When
   classified, Then the notice is the out-of-credit **variant**, not the
   generic and not the rate-limit sentence.
 - **B-C5 genuine rate limit stays rate limit**: Given a captured genuine
   rate-limit wording from the same program, When classified, Then it is the
   rate-limit sentence — a different kind from B-C4's (round-2 F08).
+- **B-C6 resume carries workspace-write (new — round 7, Q2 closed)**: Given
+  the driver's resume branch, When a thread is resumed with the landed args,
+  Then the spawned command carries `-c 'sandbox_mode="workspace-write"'` and
+  never the rejected `--sandbox` flag (asserted on the built argv; no
+  recording needed).
+- **B-C7 resume carries read-only when set (new — round 7, Q2 closed)**:
+  Given a first run the user ran with `--sandbox read-only`, When that
+  thread is resumed, Then the resume command carries
+  `-c sandbox_mode="read-only"` — translated, never appended — so the
+  resumed run never gets more rights than the first run.
+- **B-C8 danger-full-access never passes on resume (new — round 7, Q2
+  closed)**: Given a resume request that asks for wider rights (a user's
+  extra `-c sandbox_mode="danger-full-access"` or equivalent), When the
+  driver builds the resume args, Then our decided value wins and
+  `danger-full-access` never reaches the spawned command (a resumed run is
+  never wider than its first run).
+- **B-C9 badmodel warning item dropped, the error reaches the chat (new —
+  round 7, CA)**: Given the recorded `badmodel` stream shape (a non-fatal
+  `error` item with `severity: "warning"`, then the fatal error and
+  `turn.failed` — wpa-report-v6), When the fixture test drives the driver
+  over the `badmodel` capture (it lands with FR-A2's Codex set), Then the
+  warning item produces no user-visible content (dropped — accepted per the
+  CA) and the run still ends as a typed fatal error that reaches the helper
+  chat.
 
 **Same failure → same notice (WP-D)**
 
@@ -1712,10 +1778,10 @@ author):**
 
 | # | WP | Files (exclusive) | Test window / files (test author) | Gate |
 |---|---|---|---|---|
-| 1 | WP-A | new `testdata/{claude,codex}-<ver>/` (with qa-lead) | `driver_{claude,codex}_<ver>_fixture_test.go` — **with WP-A, before WP-B/C/D** | Claude recordings DONE (branch `work/1969-wpa-public-1`, receipts v1–v6); Q1/Q3 answered (§14/§21); the Codex captures + Q2 + HO-4 wait for the founder's Codex login (approved 13:41Z, performed by him) |
+| 1 | WP-A | new `testdata/{claude,codex}-<ver>/` (with qa-lead) | `driver_{claude,codex}_<ver>_fixture_test.go` — **with WP-A, before WP-B/C/D** | Claude recordings DONE (branch `work/1969-wpa-public-1`, receipts v1–v6); Q1/Q3 answered (§14/§21); **Q2 CLOSED round 7** (the CA ruling of 14:29Z — §14/§22); the FR-A2 Codex captures stay as FR-A2 records them |
 | 2 | WP-D | `driver_claude.go` (D1), `driver_opencode.go` (D2), `cli_failure_kinds.go` (D3) — serial, one at a time | classifier/driver test files before each driver edit | captures from WP-A |
 | 3 | WP-B | `driver_claude.go` | driver test files; **then** the G11 endpoint regression `pkg/gateway/rest_executor_smoketest_test.go` (new test only — `rest_executor_smoketest.go` is **not** edited; D14) | WP-A |
-| 4 | WP-C | `driver_codex.go` | driver + cap-boundary test files | WP-A |
+| 4 | WP-C | `driver_codex.go` | driver + cap-boundary test files, **then the three resume red tests (B-C6/B-C7/B-C8, argv-assertion) before the resume-branch change + the badmodel row (B-C9, after FR-A2's Codex set lands)** | WP-A; **Q2 CLOSED round 7 (the CA ruling of 14:29Z — §14/§22): the resume fix and its reds are this row's first work** |
 | 5 | WP-E | `driver_opencode.go`, `argsafety.go` (OpenCode entries only — no Claude posture change, §15.1; `driver_claude.go` is not edited for a posture) — same serial owner as WP-D/WP-B, never a second writer | `driver_buildargs_test.go`, `argsafety_test.go` rows before the flag change, plus the FR-E7 fake-process abort test (`driver_opencode` test file — B-E10) | Q1 answered (receipts v1/v3 — §21); FR-E7 needs no product change (the behavior exists; the tests pin it) |
 | 6 | WP-G | `pkg/agent/runner/runner.go` (D13's two interface methods; driver files only if a driver must implement the restore method), `pkg/agent/external_run_session.go`, `pkg/agent/external_dispatch.go`, `pkg/session/lifecycle.go` | `runner`/`external_run_session` test files (DS-5 rows incl. B-G5/B-G5b/B-G9) before the seam lands | biggest structural item; no wire change |
 | 7 | WP-H backend | `pkg/agent/session_refusal.go`, `pkg/agent/events.go`, `pkg/gateway/ws_refused_input.go`, **`pkg/gateway/ws_task_chat_refusal.go` (the G19 carrier: `refuseTaskChat` keeps the saved entry and passes its id — added round-4 R3-F05; WP-I edits this file later, serial window after WP-H's, same backend owner)**, **`pkg/gateway/ws_recipient.go` (`sendRecipientRefusalError` gains the optional saved-row-id parameter — added round-4 R3-F05)**, `pkg/session/daypartition.go`, `pkg/gateway/replay.go`, **`contracts/components/schemas/ErrorFrame.yaml` + `pkg/gateway/inboundschemas/ErrorFrame.yaml` + `contracts/components/schemas/ReplayErrorFrame.yaml` + regen (one commit, D6/D15 — #1343 rebases over this)** | `session_refusal`/`ws_refused_input`/`ws_task_chat_refusal` carrier/replay-projection test files (DS-6, incl. the task-chat saved-row-id rows) before the schema commit | no PR gate on the schema files (D15); #2241 recorded handoff for the generated trees; **H→I serial handoff on `ws_task_chat_refusal.go` recorded in the evidence folder** |
@@ -1793,7 +1859,7 @@ yet (no PASS is claimed).
 | FR-B6 | B-DOC | docs-verifier audit receipt (**audit-oracle**) |
 | FR-C1 | B-C1 | DS-3 rows (fixture + `driver_codex_toolname_test.go` extension) |
 | FR-C2 | B-C2 | DS-3 cap boundary sequences (unit) |
-| FR-C3 | B-C3 | hands-on HO-4 receipt + `driver_codex` resume unit test; behavioral row OPEN if no supported mechanism |
+| FR-C3 | B-C3, **B-C6, B-C7, B-C8** (the resume reds — links added round 7), **B-C9** (the badmodel warning-item row — link added round 7) | hands-on HO-4 proof-run receipt (write halves met, runs 5–6 — wpa-report-v6; the network half OPEN) + `driver_codex` resume unit tests (the three reds, argv-assertion) + the badmodel capture row; **the mechanism is decided (CA ruling 14:29Z — §14/§22)** — no "no supported mechanism" branch remains |
 | FR-C4 | B-C4, B-C5 (the distinct rate-limit control — link added round-3) | DS-4 rows (classifier unit tests, `pkg/agent`) |
 | FR-C5 | B-DOC | docs-verifier audit receipt (**audit-oracle**) |
 | FR-D1 | B-D1, B-D4 | DS-4 + DS-1 row 7/9 (unit/fixture) |
@@ -1839,15 +1905,19 @@ yet (no PASS is claimed).
 | FR-X2 | **B-X2** (its own declared scenario — link fixed round-3) | ancestry + blob-hash receipt in the evidence folder (**audit-oracle**; no import; round-2 F13) |
 | FR-X3 | B-J3 (verify), §11 ownership | `make verify-contracts` green + generated-tree diff reviewed by the backend owner (**audit-oracle**) |
 
-Totals: 57 FRs (FR-E7 added round 6 — §21), each with a scenario and a
-test/hands-on/audit-oracle row; **71 declared BDD scenarios** — the
-mechanical count of §9's declared bullets (B-H9 and B-E9 added round-4; B-E8
-and B-J2 removed in the decision round — §20; B-B9 and B-E10 added round 6 —
-§21; round 5's stated "70" was one more than its own mechanical §9 count of
-69 — corrected to the mechanical number here). Six of them
+Totals: 57 FRs (FR-E7 added round 6 — §21; no FR added round 7), each with a
+scenario and a test/hands-on/audit-oracle row; **76 declared BDD scenarios**
+(75 numbered plus B-DOC — the mechanical count of §9's declared bullets,
+B-DOC included; B-H9 and B-E9 added round-4; B-E8 and B-J2 removed in the
+decision round — §20; B-B9 and B-E10 added round 6 — §21; **B-C6, B-C7,
+B-C8 and B-C9 added round 7 — §22**; round 6's correction is withdrawn:
+round 5's stated "70" was correct — round 6's count of 71 excluded B-DOC,
+checker B-MIN-01). Seven of them
 (FR-B2's endpoint row if a genuine PermissionRequest remains, FR-B5's
-counter/backstop design point, FR-C3's
-behavioral half, FR-E5, **FR-F4 via
+counter/backstop design point, FR-C3's proof-run network half — the write
+halves are demonstrated by the round-6 resume runs, the network half was not
+exercised and the driver change plus the three red scenarios await
+implementation, **B-C9** capture-gated on FR-A2's Codex set, FR-E5, **FR-F4 via
 B-F6** until the Mac team's clean-up receipt exists — labels corrected round-4 R3-F07,
 B-H5/B-H6/**B-H9** at runtime) are **explicitly OPEN** pending their named
 capture, receipt or execution — stated per row, not silently passed.
@@ -1862,7 +1932,7 @@ their named audit-oracle rows — the stated exemption, not missing tests.
 | HO-1 | OpenCode posture check (Q1) — **ANSWERED, round 6: yes on both versions.** 2.6.6 (receipts v1 R-7a–e) and 1.19.6 (receipts v3 A1–A5): file-write and shell tasks run with and without `--dangerously-skip-permissions`, no hang (4–112 s against 120/240 s caps); checker-verified (wpa-checker-report-v1 §4). Wrong-flag note: 2.6.6 names the flag (`Unrecognized flag: …`); 1.19.6 prints only bare usage byte-identical to `run --help` — **match by exit code, never by text** | Pod OpenCode 1.19.6 authenticated (provider key present, e.g. `OPENROUTER_API_KEY` or `auth.json`); a scratch work folder; the current driver args | A real headless run completes without hanging on a permission-relevant action (a file write); the receipt (args, version, outcome) is saved to the epic evidence folder — **met: the receipts above** |
 | HO-2 | Claude Code captures (FR-A1) — **met, round 6** | Claude Code signed in on the pod (OAuth credentials under the config dir); model access; scratch folder; small `--max-turns` for the turn-limit run | The four `.stdout.ndjson` captures exist with receipts; the `turnlimit` capture really ends in `error_max_turns`; sign-in/credit wording captured or recorded Unknown with a named source (FR-A4) — **all met: `testdata/claude-2.1.357/` on `work/1969-wpa-public-1`, receipts v1–v6 (credit wording = the named documentary source, FR-A4's allowed alternative)** |
 | HO-3 | Codex captures (FR-A2) — **pending the founder's Codex login** (approved 13:41Z; he performs it himself) | Codex CLI authenticated (its own login); scratch folder; a task that makes ≥ 3 tool calls | The four captures exist with receipts (incl. the observed `turn.completed` count — Unknown until then); the out-of-credit wording is either captured or recorded Unknown with the doc source named (FR-A4) |
-| HO-4 | Codex resume sandbox (Q2/FR-C3) | Same Codex auth; the captured thread id from HO-3 | `codex exec resume --help` output recorded; a real resumed run writes a file under workspace-write with the effective configuration recorded, or the supported mechanism is documented as absent with the evidence |
+| HO-4 | Codex resume sandbox (Q2/FR-C3) — **write halves met, round 6 (runs 5–6, wpa-report-v6); the mechanism decided by the CA ruling of 14:29Z (§14/§22)** | Same Codex auth; the captured thread id from HO-3's `tool` run | **The CA's one proof run**: a real resumed run writes a file inside the workspace (succeeds), a write outside the workspace is refused, and network behaviour is the same as on the first run — **met: the write halves** (runs 5–6: the in-workspace write completed, the outside write was refused and the probe file never existed); **OPEN: the network half** (not exercised in those runs); the receipts record the exact args and outcomes (round 1's `resume --help` + flag-rejection record included) |
 | HO-5 | Posture receipts per program (FR-E6) | The candidate build; each program authenticated as in HO-1..3 | One real headless run per program under the landed posture; receipts show only documented flags; no hang; no new approval UI |
 | HO-6 | Same-steps UX pass per program (epic "Verification required") | Candidate build; all three programs authenticated; a helper per program with tool use; a task for WP-I; a second browser view for WP-H | For each program: start → answer once → follow-up continues (WP-G, incl. after a gateway restart) → tool rows live with outcomes → Stop → one forced error gives the same typed notice across programs; receipts in the evidence folder with cost and candidate identity |
 | HO-7 | Continue-after-restart (FR-G2) | Candidate build; one finished helper per program; gateway restart between answer and follow-up | The follow-up after restart continues the same CLI conversation; a helper without a saved record still gives today's saved refusal |
@@ -1878,16 +1948,19 @@ Q6, Q9 and Q10 were **resolved by the CA at 08:32Z the same day** (applied in
 this decision round — §20). **Round 6 (23 Dec 2026): Q1 and Q3 are
 ANSWERED** — Q1 by the CA ruling on the HO-1 receipts (both versions accept
 the driver flag, no hang), Q3 by the CA (count each assistant message.id
-once); both applied in this round (§21). **Q2 stays OPEN**: the founder
-approved the Codex login at 13:41Z and will perform it himself; HO-3/HO-4
-and FR-A2's Codex captures follow that login. They stay listed so the
-resolution and its verification are traceable.
+once); both applied in this round (§21). **Round 7 (23 Dec 2026, later): Q2
+is CLOSED** by the CA ruling of 14:29Z on the real resume runs
+(wpa-report-v6 runs 5–6) — a supported mechanism exists and is decided
+(applied in FR-C3/B-C3 — §22). **Q12 is new and OPEN**
+(`--ask-for-approval`'s effect in 0.179.0 — Unknown, left as is). HO-3 and
+FR-A2's four Codex captures stay as FR-A2 records them. They stay listed so
+the resolution and its verification are traceable.
 
 | # | Question | Status | Resolution / why it is real |
 |---|---|---|---|
 | Q1 | Does installed OpenCode 1.19.6 accept `--dangerously-skip-permissions`, or silently ignore it (then an `ask` could hang)? | **ANSWERED (CA ruling, 23 Dec 2026, 12:31Z)** | **Yes — accepted on both tested versions, and unnecessary besides.** 2.6.6 (pod) and 1.19.6 (the spec's version): file-write and shell tasks run **with and without** the flag, no hang (4–112 s against 120/240 s caps; receipts v1 R-7a–e, v3 A1–A5; both versions' `run --help` leave the flag undocumented). **Wrong-flag note (one row in this wording table; match by exit code, never by text)**: on a bogus flag, 2.6.6 names the error (`Unrecognized flag: …`) while 1.19.6 prints only bare usage byte-identical to `run --help` (stderr diff-verified, receipt v3 A3). Evidence independently checker-verified (wpa-checker-report-v1 §4 — the invocation/result ledger, the saved file contents and the bogus-flag outputs; wpa-checker-report-v2 §4 — the corrected, bounded acceptance wording). Applied in D3 and FR-E1: the move to the documented `--auto` posture proceeds as decided — acceptance does not make an undocumented flag the documented posture |
-| Q2 | How does a resumed Codex run keep workspace-write when `exec resume` rejects `--sandbox` (recorded check, `driver_codex.go:306-313`)? | **OPEN — waits for the founder's Codex login** (approved by the founder at 13:41Z; he performs it himself; HO-3/HO-4 and FR-A2's Codex captures follow that login) | Current-CLI behaviour Unknown; the epic calls the resumed-run sandbox loss a user-visible gap. HO-4 (`--help` + real resume run). If no supported mechanism exists: document honestly, file the Codex-CLI gap, keep the behavioral row OPEN — no undocumented flag |
-| Q3 | What is one Claude "turn" for the Omnipus backstop (assistant event vs message vs API round), and what does the `error_max_turns` result carry? | **ANSWERED (CA, 23 Dec 2026, 12:31Z)** | **Today's per-assistant-event counter over-counts** — one assistant message streamed as several `assistant` events sharing one message.id is counted several times (`driver_claude.go:444`). **Fix specified: count each assistant message.id once.** RED test: `claude-2.1.357/multievent.stdout.ndjson` (three assistant events sharing `msg_011CiJezNGAmm4Tsd3aXLRat`, then a second message, native `num_turns: 2`) — expected Omnipus count **2, not 4**, and a helper allowed 1 turn must not be stopped because 3 events streamed (FR-B5, B-B9). **Explicit OPEN design point kept (checker v1 §5)**: the native `num_turns` is not always the distinct-message-id count (`turnlimit.stdout.ndjson`: ONE assistant message id, native `num_turns: 2`, the cap firing after the `tool_result` event), so the exact counter/backstop contract and its stop ordering stay the implementer's design item with the two recordings as oracles — written OPEN in FR-B5 with its ordering test, not as solved. The `error_max_turns` result shape is captured (`is_error: true`, `terminal_reason: max_turns`, `num_turns: 2` with `--max-turns 1`, the `errors` list carrying the reached-maximum sentence, the `result` key absent — not null) |
+| Q2 | How does a resumed Codex run keep workspace-write when `exec resume` rejects `--sandbox` (recorded check, `driver_codex.go:306-313`)? | **CLOSED (CA ruling, 23 Dec 2026, 14:29Z)** | **A supported mechanism exists and works: `-c 'sandbox_mode="workspace-write"'` on `exec resume`** (`-c` is a documented, help-listed flag; resume has no dedicated sandbox flag — wpa-report-v6 runs 5–6, exit 0). **The real finding (Verified)**: a bare resume passes no sandbox — Codex falls back to read-only, writes fail while the run exits 0 with **no error** (silent to the driver). **Rules (applied in FR-C3)**: a user's extra `--sandbox read-only` is translated to `sandbox_mode="read-only"` on resume, never appended; our value wins over an extra `-c sandbox_mode` that would widen it; `danger-full-access` stays blocked; a resumed run never gets more rights than the first run. **Tests**: the red scenarios B-C6/B-C7/B-C8 + the one real proof run (HO-4: the write halves met by runs 5–6; the network half stays OPEN). The resume recordings stay private |
+| Q3 | What is one Claude "turn" for the Omnipus backstop (assistant event vs message vs API round), and what does the `error_max_turns` result carry? | **ANSWERED (CA, 23 Dec 2026, 12:31Z)** | **Today's per-assistant-event counter over-counts** — one assistant message streamed as several `assistant` events sharing one message.id is counted several times (`driver_claude.go:444`). **Fix specified: count each assistant message.id once.** RED test: `claude-2.1.357/multievent.stdout.ndjson` (three assistant events sharing one message id — message A — then a second message, message B, native `num_turns: 2`; the real ids were neutralized round 7, checker B-MAJ-01) — expected Omnipus count **2, not 4**, and a helper allowed 1 turn must not be stopped because 3 events streamed (FR-B5, B-B9). **Explicit OPEN design point kept (checker v1 §5)**: the native `num_turns` is not always the distinct-message-id count (`turnlimit.stdout.ndjson`: ONE assistant message id, native `num_turns: 2`, the cap firing after the `tool_result` event), so the exact counter/backstop contract and its stop ordering stay the implementer's design item with the two recordings as oracles — written OPEN in FR-B5 with its ordering test, not as solved. The `error_max_turns` result shape is captured (`is_error: true`, `terminal_reason: max_turns`, `num_turns: 2` with `--max-turns 1`, the `errors` list carrying the reached-maximum sentence, the `result` key absent — not null) |
 | Q4 | Home for CLI billing wording: new CLI-side table in `cli_failure_kinds.go` vs extending the provider-mirrored `billingPhrases` (SC-3 "must agree" rule, comment `translate_error_provider_messages.go:23-27`) | **RESOLVED (CA, 23 Dec 2026, 08:32Z)** | **The CLI programs get their own table** — CLI wording lives in its own CLI-side tables in `cli_failure_kinds.go`, not in a shared table with the native agents. The provider-mirrored `billingPhrases` list keeps exactly its five native-agent phrases and is not extended with CLI wording; classifier order unchanged (billing before rate-limit). Applied in FR-C4 and FR-D3 |
 | Q5 | G19 tagged-path replay identity | **RESOLVED (CA addendum, option A)** — applied as D6, verified: `ErrorFrame.yaml`/`ErrorPayload.yaml` carry no refused-input field (closed objects); the SPA live path already reads `entry_id` (`src/lib/llm-error.ts:269`, `frames.ts:1869`) and both notice helpers dedup on a supplied id (**by `errorEntryId` only — the canonical-id half the CA's shared check requires is missing there and is added by FR-H5, round-4 R3-F01**); `refuseTaskChat` already saves first (its saved entry is discarded today — carrier completed round-4 R3-F05); only #1343 among 23 open PRs touches the two schema files. **The checker's reverse-order counterexample was verified in code and became FR-H5's pinned constraint** (the `replayAlreadyApplied` shared-check extension); **round 4 added the canonical-history-first counterexample as a second pinned constraint** (the live helpers' extension) | — |
 | Q6 | What happens to a message sent during the task run's startup window (untraced)? | **RESOLVED (CA, 23 Dec 2026, 08:32Z)** | **Refuse during start-up with the approved sentence** (WP-L): the message is refused with the approved queued-helper sentence, shown and saved — never silently dropped, never queued into a consumer that does not exist (`liveExternalTaskRecord` requires a run in flight, `steer_route.go:162-185`); queue-after-startup was rejected as it needs a new holding mechanism. Applied in FR-I2, B-I4 and DS-8 |
@@ -1896,6 +1969,7 @@ resolution and its verification are traceable.
 | Q9 | What evidence may each "Check CLI" auth guess honestly use (Claude: which file; OpenCode: which auth.json/env keys does the installed version actually honour)? | **RESOLVED (CA, 23 Dec 2026, 08:32Z)** | **Only sign-ins that are really honoured** count as evidence: the evidence set per program may contain only the credential mechanisms/sign-ins the installed CLI demonstrably honours at run time (receipt: its docs/config plus a real check) — a file merely present or a key exported but unused is not evidence. The per-program evidence list is still pinned from real-install checks. Applied in FR-K2 and §11 row 10 |
 | Q10 | Which body sets `externalLiveOutput` for task runs without disturbing the dedup-by-id scheme? | **RESOLVED (CA, 23 Dec 2026, 08:32Z)** | **The task-run body sets the flag**: the task-run external body (`pkg/agent/task_executor_run.go`, which today constructs the turn without the flag, `:712`) sets `ts.externalLiveOutput` before the run; the steered body (`steer_turn_body.go:203`) and `recordExternalOutput` stay untouched; a fixture test proves live ids == saved row ids. Applied in FR-I3 and §11 row 12 |
 | Q11 | G11 endpoint policy | **RESOLVED (CA addendum)** — applied as D14, verified: the fixed nonconfigurable prompt (`rest_executor_smoketest.go:128-132`, `:526`); the nil-handler denial and its protecting test; `driver_claude.go:482-499` reports every `tool_use` as a PermissionRequest (the fault FR-B2 fixes); the endpoint regression reuses the suite's real-driver stub-binary technique | — |
+| Q12 | Does `--ask-for-approval never` still set anything in codex 0.179.0 (the parser accepts it; the flag is absent from the saved `codex exec --help`; fresh workspace-write runs needed no approval, so it was never exercised)? | **OPEN (Unknown — ❓; new round 7, CA)** | Left as is: D2's posture keeps the flag (the driver's own flags are never filtered by `buildArgs`), and no driver change is briefed for it. If a future driver change touches the approval posture, the CLI's own banner points at `--config 'approval_policy="never"'` as the documented mechanism — a decision for the lead/CA, not this spec's (wpa-report-v6 item 7) | — |
 
 ## 15. Founder decisions (answered 23 Dec 2026, 09:33Z)
 
@@ -1985,12 +2059,16 @@ goals remain refused, FR-J1).
 | 19 | Scope-2 baselines (create stores a map; PUT refusal; memory refusal; validator tolerance) | Carried from round 2 (`agent_create_core.go:403-446,467-477`; `seed.go:928+`; `rest_tools.go:163-170`; `validate.go:440-460`; `gateway_sandbox.go:233-283`; `agentmutation/policy.go`; `rest_agents_update.go`) — not re-read line-by-line this round; unchanged file set at the same commit | Verified (round 2, same commit) |
 | 20 | Backup content already present | Carried from round 2 (ancestry exits; blob hashes `29c86f8a…`/`3447ebc1…`) — same commit | Verified (round 2) |
 | 21 | Status-line guard syntax | `scripts/check-spec-status.sh` (anchored whole-line regex over five values) — read rounds 1–2; v4 line 7 is exactly `Status: Draft` | Verified |
-| 22 | Runtime unknowns | Codex resume mechanism (Q2 — waits for the founder's Codex login, approved 13:41Z); Claude's exact counter/backstop stop ordering (FR-B5's OPEN design point); `turn.completed` frequency per run; real Codex error wordings; tool-only-run shape; tagged/task/untagged **and history-first** replay behaviour at runtime; all test outcomes | Unknown (named captures/decisions: HO-3/HO-4, HO-10, FR-A2, B-H5/B-H6/B-H9, B-E9 tests; Q1/Q3 answered 23 Dec 2026 — §21) |
+| 22 | Runtime unknowns | Claude's exact counter/backstop stop ordering (FR-B5's OPEN design point); the proof run's network half (FR-C3/HO-4 — the write halves met, runs 5–6); `turn.completed` frequency in a genuinely multi-turn conversation; real Codex error wordings (out-of-credit — FR-C4); tool-only-run shape; tagged/task/untagged **and history-first** replay behaviour at runtime; `--ask-for-approval`'s effect in 0.179.0 (Q12); all test outcomes | Unknown (named captures/decisions: HO-3, HO-10, FR-A2, B-H5/B-H6/B-H9, B-E9 tests; Q1/Q3 answered 23 Dec 2026 — §21; **Q2 closed round 7 — §22**; Q12 OPEN) |
 | 23 | Round-6 code reads (the FR-E7 seam and the shown-sentence fact; the Q3 counter) | `driver_opencode.go:248-268` (non-zero exit → exactly one fatal `EventKindError` carrying the stderr tail); `external_run_error.go:42-84` (fatal error → classified catalogue sentence shown/persisted, raw text log-only, ADR-051 B2); `cli_failure_kinds.go:271-312` (the database wording matches no typed table → generic `CodeExternalCLIFailed`); `LLMError.yaml:235-239` (the generic sentence); `driver_claude.go:444-457` (per-assistant-event counter and its cap) — all read this round, **not run** | Verified (reading) |
+| 24 | Round-7 reads and rulings (the Q2 closure; checker findings applied) | The CA ruling of 23 Dec 2026, 14:29Z (`/workspace/omnipus-coordination/epic-1969-evidence/ca-ruling-q2-codex-resume-20261223.md`); wpa-report-v6 runs 5–6 (a bare resume loses workspace-write — the in-workspace write fails while the run exits 0 with no error; `-c 'sandbox_mode="workspace-write"'` restores it, the outside write still refused); `driver_codex.go::buildArgs` re-read this round — the resume branch builds no sandbox (`:314-329`), the fresh run passes `--sandbox workspace-write` (`:331-333`); the four Check-B findings applied (§22) | Verified (reading + the ruling); the proof run's network half Unknown |
 
-**Gaps this draft deliberately leaves open**: open question Q2 (Q1 and Q3
-answered 23 Dec 2026 — §21; Q4–Q11 resolved — §14); the Codex half of the
-WP-A captures (waits for the founder's Codex login, approved 13:41Z); FR-B5's
+**Gaps this draft deliberately leaves open**: the Codex half of the
+WP-A captures (FR-A2's status as FR-A2 records it; the round-6 session's
+receipts are wpa-report-v6); FR-C3's proof-run network half and the
+implementation of its red tests (Q2 CLOSED by the CA ruling of 14:29Z —
+§22; Q1 and Q3 answered — §21; Q4–Q11 resolved — §14; **Q12 new and OPEN —
+§22**); FR-B5's
 exact counter/backstop contract and stop ordering (the round-6 OPEN design
 point, its two recordings and its ordering test named); the WP-L approved
 sentence (D10 —
@@ -2002,8 +2080,9 @@ named ownership slots (backend developer, frontend developer, test author, docs 
 execution and hands-on receipts. The founder's decisions (§15.1–15.3 and the
 13:41Z stopped-text answer) are answered and applied (§20, §21). v2's
 Q5-mechanism and Q7-composition OPEN items are closed by the CA rulings;
-round 6 adds one new OPEN design point (FR-B5's counter/backstop contract)
-and no other.
+round 6 adds one new OPEN design point (FR-B5's counter/backstop contract);
+round 7 closes Q2 (the CA ruling of 14:29Z), adds Q12
+(`--ask-for-approval`, Unknown) and corrects the round-6 counts (§22).
 
 ## 18. Changes since v2 (checker findings R2-F01–R2-F09)
 
@@ -2107,13 +2186,37 @@ scenarios are added; no requirement was weakened.
 | Item | What changed (every place touched) |
 |---|---|
 | **Q1 ANSWERED** (CA ruling, 12:31Z) | §14 Q1 row OPEN → ANSWERED: `--dangerously-skip-permissions` is accepted on both tested versions — OpenCode 2.6.6 (pod; receipts v1 R-7a–e) and 1.19.6 (the spec's version; receipts v3 A1–A5) — and file-write and shell tasks run **with and without** it, no hang; the evidence is checker-verified (wpa-checker-report-v1 §4 — invocation ledger, file results, bogus-flag outputs; wpa-checker-report-v2 §4 — the corrected, bounded acceptance wording). **Wrong-flag note (recorded in the one §14 row — no new table)**: on a bogus flag 2.6.6 prints a named error (`Unrecognized flag: …`) while 1.19.6 prints only bare usage byte-identical to `run --help` (receipt v3 A3, stderr diff-verified) — **anything matching on exact wording must use the exit code, not the text**. Applied: §3 D3 (the check is done; the move to `--auto` proceeds as decided), FR-E1, §11 row 5's gate, HO-1 (met), §12 FR-E1 row, §17 row 22 |
-| **Q3 ANSWERED** (CA, 12:31Z) | §14 Q3 row OPEN → ANSWERED: today's per-assistant-event counter (`driver_claude.go:444`) over-counts — one assistant message streamed as several `assistant` events sharing one message.id is counted several times. **Fix specified: count each assistant message.id once.** The recording `claude-2.1.357/multievent.stdout.ndjson` (three assistant events sharing `msg_011CiJezNGAmm4Tsd3aXLRat` — thinking, text, Write tool-use — then a second message, native `num_turns: 2`; verified by this round's re-read of the public bytes) is the **RED test**: expected Omnipus count **2, not 4**, and a helper still allowed 1 turn must **not** be stopped because 3 events streamed. FR-B5 rewritten on the decided basis; new scenario **B-B9**; §12 FR-B5 row; §6 counter-row note; §1 item 4 note. **Explicit OPEN design point kept, not solved (checker report v1 §5)**: the native `num_turns` is **not** always the distinct-message-id count — `turnlimit.stdout.ndjson` carries ONE assistant message id with native `num_turns: 2`, the cap firing after the `tool_result` event — so the exact counter/backstop contract and its stop ordering stay the implementer's design item with the two recordings as oracles, written OPEN in FR-B5 with its ordering test (driven over `turnlimit`, the native cap fires and the backstop does not stop earlier) |
+| **Q3 ANSWERED** (CA, 12:31Z) | §14 Q3 row OPEN → ANSWERED: today's per-assistant-event counter (`driver_claude.go:444`) over-counts — one assistant message streamed as several `assistant` events sharing one message.id is counted several times. **Fix specified: count each assistant message.id once.** The recording `claude-2.1.357/multievent.stdout.ndjson` (three assistant events sharing one message id — message A; thinking, text, Write tool-use — then a second message, message B, native `num_turns: 2`; verified by this round's re-read of the public bytes; the real ids were neutralized round 7, checker B-MAJ-01) is the **RED test**: expected Omnipus count **2, not 4**, and a helper still allowed 1 turn must **not** be stopped because 3 events streamed. FR-B5 rewritten on the decided basis; new scenario **B-B9**; §12 FR-B5 row; §6 counter-row note; §1 item 4 note. **Explicit OPEN design point kept, not solved (checker report v1 §5)**: the native `num_turns` is **not** always the distinct-message-id count — `turnlimit.stdout.ndjson` carries ONE assistant message id with native `num_turns: 2`, the cap firing after the `tool_result` event — so the exact counter/backstop contract and its stop ordering stay the implementer's design item with the two recordings as oracles, written OPEN in FR-B5 with its ordering test (driven over `turnlimit`, the native cap fires and the backstop does not stop earlier) |
 | **New row — OpenCode shared-database abort** (CA, 12:31Z) | New **FR-E7** (WP-E) + scenario **B-E10** + §12 traceability row + §6 load-bearing row: two OpenCode versions on one database abort — 1.19.6 against the pod 2.6.6's shared database died with `Error: Unexpected error` / `Database is not empty and has no session table` (receipt v3 A1a: exit 1, stdout 0 bytes, stderr 85 bytes, no model call). **Requirement: the driver shows this as a clear error, never as "no answer."** Code evidence (verified by reading, NOT run): `driver_opencode.go:248-268` turns the non-zero exit into exactly one fatal error event whose message contains the stderr tail; the helper screen shows the classified catalogue sentence — today the generic `external_cli_failed` sentence (`LLMError.yaml:235-239`) — **not** the raw wording, which is log-only (`external_run_error.go:42-84`, ADR-051 B2); stated in the FR. **No code to merge versions** (CA: not wanted). Tests: the fake-process driver unit test (one fatal event, stderr tail carried) and the shown-and-saved typed-failure check; §11 row 5's test window names them |
 | **Founder 13:41Z — the stopped text stays as today** | §15 answer 2 rewritten as **ANSWERED, option A**: the parent sees exactly today's sentence "The helper was stopped by <who>. It will not resume on its own." (`helper_event_stop.go:24`) — nothing about missing messages; the A/B follow-up is closed and the shorter "This helper was stopped." is not taken. FR-J2's tombstone OPEN wording replaced by the answered sentence; §8 non-behavior 11 and §1 item 5 updated (no "unless the founder picks B" remains anywhere); §11 row 11: the conditional copy-change line ("if B, a copy-only change in the existing stopped-notice publisher plus a delivery/reload test") **removed** — WP-J carries no stopped-text work. No test-pin on today's wording existed in the spec to keep (round 5's only wording test was the removed B-branch conditional). H1 stays closed |
 | **Q2 stays OPEN** (founder 13:41Z) | §14 Q2 row: still OPEN, reason recorded — the founder approved the Codex login and will perform it himself; HO-3/HO-4 and FR-A2's four captures follow that login. FR-A2 marked OPEN (only the real `auth-failed` capture exists, receipt v1 R-8); §11 row 1's gate updated |
 | **WP-A recordings DONE** | FR-A1 marked DONE (the four named captures plus `signin-notoken` and `multievent` at `testdata/claude-2.1.357/` on branch `work/1969-wpa-public-1`; receipts v1–v6; checker-verified at the private scrub head `25491c935` — the public snapshot's one deliberate difference is the multievent thinking `signature` replaced by a same-length placeholder, receipts v6, checker finding O12 stays open; the `turnlimit` capture really ends in `error_max_turns`); the WP-A prerequisite paragraph updated (Claude half DONE, Codex half waits for the founder's login); HO-2 marked met, HO-3 pending; §17 row 22 and the gaps paragraph updated. The checker's own OPEN items (O2 the database no-change oracle, O3 the overwritten A1a raw bytes, O5 full spend, O6 service-side attestation, O7 receipt home-root references, O12 the opaque thinking signature, O13 wording follow-ups) remain **evidence-side facts recorded in the checker reports and receipts v6** — the spec has no checker-OPEN section, so they are listed here as history only, not turned into spec requirements |
-| **Counts** | 56 → **57 FRs** (FR-E7 added); declared BDD scenarios → **71** (B-B9 and B-E10 added; the mechanical §9 count — round 5's stated "70" was one more than its own mechanical count of 69, corrected to the mechanical number); 56 → **57 traceability rows**; **six** OPEN items in §12's totals (FR-B5's item becomes the counter/backstop design point; no other change). All existing IDs stable — FR-E7, B-B9 and B-E10 are new numbers in free slots |
+| **Counts** | 56 → **57 FRs** (FR-E7 added); declared BDD scenarios stated as 71 this round — **corrected round 7: the true count after this round's two additions is 72 (71 numbered scenarios plus B-DOC)** (B-B9 and B-E10 added; round 6's "71" undercounted because its counting command excluded B-DOC, and its claim that round 5's stated "70" was one more than its own mechanical count is **withdrawn** — 70 was correct; checker B-MIN-01); 56 → **57 traceability rows**; **six** OPEN items in §12's totals as stated this round (**seven after round 7** — B-C9 joins, FR-C3's item reworded; FR-B5's item becomes the counter/backstop design point; no other change). All existing IDs stable — FR-E7, B-B9 and B-E10 are new numbers in free slots |
 
 The draft is renamed **v6** for this round (title + Created line; §21
 documents the round). §20 (the decision round) and §18/§19 (the earlier
 re-check rounds) are left exactly as written.
+
+## 22. Changes in round 7 (23 Dec 2026)
+
+This round applies the four Check-B findings of the round-6 checker
+(`/workspace/logs/1969/wpa-checker-report-v3.md`: B-MAJ-01, B-MAJ-02,
+B-MAJ-03, B-MIN-01) and closes Q2 per the CA ruling of 14:29Z
+(`/workspace/omnipus-coordination/epic-1969-evidence/ca-ruling-q2-codex-resume-20261223.md`;
+evidence: `/workspace/logs/1969/wpa-report-v6.md`, runs 5–6). Every existing
+FR/scenario ID is unchanged; four scenarios are added (B-C6…B-C9); no
+requirement was weakened; B-B2 is explicitly **not** waived.
+
+| Item | What changed (every place touched) |
+|---|---|
+| **B-MAJ-01 — real message ids neutralized** | The two real Claude message ids (five occurrences) are replaced by the neutral labels **message A** (the id shared by the three `assistant` events) and **message B** (the later distinct message) in FR-B5, B-B9, §14 Q3 and §21's Q3 row — the 3+1 grouping and the expected counts (**2, not 4**; a cap of 1 not tripped by the 3-event group) are unchanged. No real id appears anywhere in the spec; the values remain only in the private recordings/fixtures (their fixture disposition is the lead's earlier exception, unchanged here) |
+| **B-MAJ-02 — capture-gate claim qualified** | FR-A1's "no dependent FR stays capture-gated on the Claude side" is replaced by the qualified rule: dependent rows stay capture-gated wherever their own required shape is absent — explicitly **FR-B1 / B-B2** (a successful result that is the only answer; none of the six Claude recordings has it). B-B2 stays OPEN and is not waived; FR-A1's named recordings stay captured/DONE |
+| **B-MAJ-03 — FR-E1 bounded wording** | "accepted — not silently ignored —" is replaced by the bounded statement: accepted in the recorded invocations; the file-write and shell samples completed with and without it; the **internal permission effect is Unknown**. Q1 stays ANSWERED for its bounded HO-1 check; the move to the documented `--auto` posture proceeds as decided |
+| **B-MIN-01 — scenario total corrected** | The declared total was **72** at the round-6 head (71 numbered scenarios plus B-DOC) and is **76** after this round (75 numbered plus B-DOC). Round 6's claim that round 5's stated "70" was wrong is **withdrawn** — 70 was correct; round 6's count of 71 excluded B-DOC. Corrected in §12's totals and §21's Counts row |
+| **Q2 CLOSED (CA ruling, 14:29Z)** | §14 Q2 row OPEN → CLOSED; §14 preamble updated; **Q12 added (OPEN)** for `--ask-for-approval` (Unknown, left as is). FR-C3 rewritten on the ruling: the real finding (a bare resume gets no sandbox → read-only fallback, writes fail, run exits 0 with no error — Verified, runs 5–6), the fix (resume carries `-c 'sandbox_mode="workspace-write"'`; a user's extra `--sandbox read-only` translated to `sandbox_mode="read-only"`, never appended; our value wins over a widening `-c`; `danger-full-access` blocked; a resumed run never gets more rights than the first run), the tests (three red scenarios B-C6/B-C7/B-C8 — argv-oracle, no recordings — plus the one real proof run: the write halves met by runs 5–6, the network half OPEN). B-C3 rewritten on the decided mechanism. The ruling's WP-C notes are recorded in FR-C3: (d) one `turn.completed` per run is the usage-counting rule (a genuinely multi-turn conversation stays Unknown); (e) the badmodel warning item is dropped — acceptable if the error reaches the chat (B-C9); (f) `--ask-for-approval` left as is (Q12); (g) the resume recordings stay private. §11 row 1's gate decoupled from Q2; §11 row 4's gate and test window updated; §6's `driver_codex` resume row noted; §12's FR-C3 row relinked; HO-4 updated (write halves met, network half OPEN); FR-A2's and WP-A's Q2 pointers decoupled (their capture status untouched); §17 rows 22/24 and the gaps paragraph updated |
+| **Counts** | FRs stay **57** (no FR added); declared BDD scenarios 72 → **76** (75 numbered plus B-DOC; B-C6, B-C7, B-C8, B-C9 added); traceability rows stay **57** (the links gained rows, not the table); OPEN items in §12's totals go **6 → 7** (B-C9 joins, capture-gated on FR-A2's Codex set; FR-C3's item reworded to its residual). All existing IDs stable — B-C6…B-C9 are new numbers in free slots |
+
+Not done in this round (the lead routes it): FR-A2/HO-3's Codex-capture
+status — wpa-report-v6 records the four captures as made, but marking them
+DONE in this spec is the WP-A lane's brief, not this one; FR-A2's text stands
+as written.
