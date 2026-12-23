@@ -676,3 +676,102 @@ func TestConfigureChannel_FlatLegacyMentionOnly_ExplicitOffStillTurnsMentionOnly
 	live := f.al.GetConfig().Channels["discord"]
 	require.False(t, live.GroupTrigger.MentionOnly, "mention-only stays off after a reload")
 }
+
+// A mention_only member whose value is JSON null is not an explicit choice.
+// With the stored flat key true, the save keeps mention-only on.
+func TestConfigureChannel_FlatLegacyMentionOnly_NullMentionOnlyKeepsMentionOnlyOn(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	tLegacyConfigure(t, f, "discord", `{"group_trigger":{"mention_only":null}}`)
+	requireSavedMentionOnlyOn(t, f)
+}
+
+// A mixed-case explicit false is still a choice: it turns mention-only off
+// even when the stored flat key is true.
+func TestConfigureChannel_FlatLegacyMentionOnly_MixedCaseExplicitOffWins(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	tLegacyConfigure(t, f, "discord", `{"group_trigger":{"MeNtIoN_OnLy":false}}`)
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	_, hasFlat := inst["mention_only"]
+	require.False(t, hasFlat, "the save drops the old flat key")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "the saved entry carries group_trigger")
+	keys := foldedKeys(nested, "mention_only")
+	require.NotEmpty(t, keys, "the saved entry keeps the explicit mention_only choice")
+	require.Equal(t, false, nested[keys[0]], "a mixed-case explicit false turns mention-only off")
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.False(t, live.GroupTrigger.MentionOnly, "mention-only stays off after a reload")
+}
+
+// writeRawFlatMentionOnlyFalseFile stores mention_only false beside an empty
+// group_trigger, the shape where the keep-on path must not apply.
+func writeRawFlatMentionOnlyFalseFile(t *testing.T, f *wu6Fixture, id string) {
+	t.Helper()
+	writeRawLegacyMentionOnlyFile(t, f, id)
+	raw, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	channelsMap, ok := doc["channels"].(map[string]any)
+	require.True(t, ok, "instrument: rewritten config carries channels")
+	inst, ok := channelsMap[id].(map[string]any)
+	require.True(t, ok, "instrument: rewritten config carries the discord instance")
+	inst["mention_only"] = false
+	out, err := json.MarshalIndent(doc, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.f1277.configPath, out, 0600))
+}
+
+// The keep-on path applies only when the stored flat value is true. A flat
+// false plus a prefixes-only save stays off.
+func TestConfigureChannel_FlatMentionOnlyFalse_PrefixesRequestStaysOff(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawFlatMentionOnlyFalseFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	tLegacyConfigure(t, f, "discord", `{"group_trigger":{"prefixes":["!"]}}`)
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	_, hasFlat := inst["mention_only"]
+	require.False(t, hasFlat, "the save drops the old flat key")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "the saved entry carries group_trigger")
+	require.Equal(t, []any{"!"}, nested["prefixes"], "the saved entry keeps the prefixes from the request")
+	if value, present := nested["mention_only"]; present {
+		require.Equal(t, false, value, "a flat false does not turn mention-only on")
+	}
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.False(t, live.GroupTrigger.MentionOnly, "mention-only stays off after a reload")
+}
+
+// A group_trigger that is not an object and not JSON null is a caller error.
+// The save is refused the same way a typed decode failure is refused, and the
+// stored file is left unchanged.
+func TestConfigureChannel_FlatLegacyMentionOnly_InvalidGroupTriggerIsRefused(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	before, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+
+	rec := t14Request(t, f, http.MethodPut, "/api/v1/channels/discord/configure", `{"group_trigger":"invalid"}`, true)
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	requireWireCode(t, body, "could_not_save", "a non-object group_trigger")
+
+	after, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after), "a refused save does not change the stored file")
+}

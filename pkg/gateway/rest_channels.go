@@ -1208,8 +1208,8 @@ func presentDiscordMentionOnly(channelID string, entry map[string]any) {
 // A request that does not carry group_trigger leaves the stored key alone.
 // When that flat value is true and the request's group_trigger does not name
 // mention_only, the nested value is set true first so the setting stays on.
-// A group_trigger that does name mention_only, in any letter case, keeps the
-// value the request sent.
+// A group_trigger that sets mention_only to a boolean, in any letter case,
+// keeps that value. A JSON null is not a choice.
 func dropDiscordFlatMentionOnly(channelID string, entry, updates map[string]any) {
 	if _, carried := updates["group_trigger"]; !carried {
 		return
@@ -1224,23 +1224,34 @@ func dropDiscordFlatMentionOnly(channelID string, entry, updates map[string]any)
 }
 
 // groupTriggerNamesMentionOnly reports whether the request's group_trigger
-// object has a mention_only member. The match ignores letter case the same
-// way the loader does.
+// object sets mention_only to a boolean. The name match ignores letter case
+// the same way the loader does. A JSON null, or any other non-boolean, is
+// not a choice.
 func groupTriggerNamesMentionOnly(updates map[string]any) bool {
 	nested, ok := updates["group_trigger"].(map[string]any)
 	if !ok || nested == nil {
 		return false
 	}
-	return len(foldedKeys(nested, "mention_only")) > 0
+	for _, key := range foldedKeys(nested, "mention_only") {
+		if _, isBool := nested[key].(bool); isBool {
+			return true
+		}
+	}
+	return false
 }
 
 // keepFlatMentionOnlyOn sets group_trigger.mention_only true on the saved
-// entry. A null or non-object group_trigger is replaced with that object.
+// entry. A JSON null is replaced with that object. Any other non-object is
+// left unchanged so the typed save still rejects it.
 func keepFlatMentionOnlyOn(entry map[string]any) {
-	nested, ok := entry["group_trigger"].(map[string]any)
-	if !ok || nested == nil {
-		nested = map[string]any{}
-		entry["group_trigger"] = nested
+	raw, present := entry["group_trigger"]
+	if present && raw == nil {
+		entry["group_trigger"] = map[string]any{"mention_only": true}
+		return
+	}
+	nested, ok := raw.(map[string]any)
+	if !ok {
+		return
 	}
 	nested["mention_only"] = true
 }
