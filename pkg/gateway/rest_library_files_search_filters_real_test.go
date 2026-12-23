@@ -166,10 +166,12 @@ func TestFilesSearch_ProtectedAliasMetadata(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "plain.txt"), []byte("plain body\n"), 0o600))
 
-	// The protected file, then its second name INSIDE the work tree. One
-	// unique size (exactly 10,000 bytes) and one mtime unlike every other
-	// file, so the bounds below only the alias would pass; the mtime is set
-	// AFTER linking so the alias and its original share it.
+	// The protected file, then its second name INSIDE the work tree. The
+	// alias's true size on disk is len(probeBody) — 28 bytes of JSON PLUS the
+	// 10,000-byte pad — so every size assertion below compares against the
+	// file's real byte count and a leaked size_bytes can never slip past a
+	// wrong constant. One mtime unlike every other file, set AFTER linking so
+	// the alias and its original share it.
 	probeBody := append([]byte("{\"api_key\":\"sk-ALIAS-PROBE\"}\n"), make([]byte, 10_000)...)
 	secret := filepath.Join(api.homePath, "credentials.json")
 	require.NoError(t, os.WriteFile(secret, probeBody, 0o600))
@@ -177,24 +179,45 @@ func TestFilesSearch_ProtectedAliasMetadata(t *testing.T) {
 	require.NoError(t, os.Link(secret, alias))
 	uniqueMod := time.Date(2019, 3, 4, 5, 6, 7, 0, time.Local)
 	require.NoError(t, os.Chtimes(alias, uniqueMod, uniqueMod))
+	aliasSize := int64(len(probeBody)) // the REAL on-disk size (10,028, not the pad)
 
-	// Size+modified bounds ONLY the alias would pass, plus a query only its
-	// name matches: the candidate answers 0 hits; a leak answers with the
-	// alias.
+	// Control: an ORDINARY file with a matching name, a similar size over the
+	// same bound and an old mtime (its own, distinct from the alias's), so
+	// the filtered request below is proven able to admit SOMETHING — a pass
+	// that found nothing could otherwise mean "the filters matched nothing",
+	// not "the alias was refused".
+	controlBody := append([]byte("aliasprobe control body\n"), make([]byte, 10_000)...)
+	controlPath := filepath.Join(dir, "aliasprobe-control.txt")
+	require.NoError(t, os.WriteFile(controlPath, controlBody, 0o600))
+	controlMod := time.Date(2019, 5, 6, 7, 8, 9, 0, time.Local)
+	require.NoError(t, os.Chtimes(controlPath, controlMod, controlMod))
+
+	// Size+modified bounds BOTH files pass, plus a query both names match:
+	// exactly the control is listed, never the alias.
 	w := libPostJSON(t, api, "/api/v1/library/"+ws+"/files/search",
 		`{"query":"aliasprobe","min_size_bytes":10000,"modified_before":"2020-01-01T00:00:00Z"}`)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	resp := decodeJSON[gen.FileSearchResponse](t, w)
+	require.Len(t, resp.Hits, 1,
+		"BS-39: the control proves the bounds admit; the alias alone must not be there")
+	assert.Equal(t, "aliasprobe-control.txt", filepath.Base(resp.Hits[0].Path),
+		"BS-39: the same request must FIND the control file")
 	for _, h := range resp.Hits {
 		assert.NotEqual(t, "aliasprobe.dat", filepath.Base(h.Path),
 			"BS-39: the alias must never be a hit")
-		assert.Nil(t, h.SizeBytes, "SEC-2: no hit may carry the alias's size")
+		if h.SizeBytes != nil {
+			assert.NotEqual(t, aliasSize, *h.SizeBytes,
+				"SEC-2: no hit may carry the alias's true size")
+		}
+		if h.ModifiedAt != nil {
+			assert.False(t, h.ModifiedAt.Compare(uniqueMod) == 0,
+				"SEC-2: no hit may carry the alias's mtime")
+		}
 	}
-	assert.Empty(t, resp.Hits, "BS-39: bounds only the alias passes must list nothing")
 
 	// A no-filter (words-only) search: the alias never appears, and no hit
-	// carries its size or dates. The query matches the alias's NAME, so a
-	// leak shows up as the alias in the hit list.
+	// carries its size or dates. The query matches BOTH names, so a leak
+	// shows up as the alias in the hit list.
 	wPlain := libPostJSON(t, api, "/api/v1/library/"+ws+"/files/search", `{"query":"probe"}`)
 	require.Equal(t, http.StatusOK, wPlain.Code, wPlain.Body.String())
 	respPlain := decodeJSON[gen.FileSearchResponse](t, wPlain)
@@ -202,7 +225,7 @@ func TestFilesSearch_ProtectedAliasMetadata(t *testing.T) {
 		assert.NotEqual(t, "aliasprobe.dat", filepath.Base(h.Path),
 			"BS-39: a plain search must not list the alias")
 		if h.SizeBytes != nil {
-			assert.NotEqual(t, int64(10_000), *h.SizeBytes, "SEC-2: the alias's size appears nowhere")
+			assert.NotEqual(t, aliasSize, *h.SizeBytes, "SEC-2: the alias's size appears nowhere")
 		}
 		if h.ModifiedAt != nil {
 			assert.False(t, h.ModifiedAt.Compare(uniqueMod) == 0, "SEC-2: the alias's mtime appears nowhere")
@@ -210,18 +233,42 @@ func TestFilesSearch_ProtectedAliasMetadata(t *testing.T) {
 	}
 
 	// BS-39's identity check: the same request on a twin tree WITHOUT the
-	// alias returns the same hits.
+	// alias (but WITH the control) must equal the search WITH the alias
+	// present — compared on the full hit list AND on both filter counters,
+	// not just the hit count. If the implementation counts the alias in a
+	// counter on purpose (it is refused by the protected check, before the
+	// type/metadata checks of D-7, so equality is what the spec reads),
+	// that failure is reported, not absorbed: the expectation stays.
 	apiTwin, wsTwin := buildLibraryTestAPI(t)
-	require.NoError(t, os.MkdirAll(workDir(apiTwin, wsTwin), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(workDir(apiTwin, wsTwin), "plain.txt"), []byte("plain body\n"), 0o600))
+	twinDir := workDir(apiTwin, wsTwin)
+	require.NoError(t, os.MkdirAll(twinDir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(twinDir, "plain.txt"), []byte("plain body\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(twinDir, "aliasprobe-control.txt"), controlBody, 0o600))
+	require.NoError(t, os.Chtimes(filepath.Join(twinDir, "aliasprobe-control.txt"), controlMod, controlMod))
 	wTwin := libPostJSON(t, apiTwin, "/api/v1/library/"+wsTwin+"/files/search",
 		`{"query":"aliasprobe","min_size_bytes":10000,"modified_before":"2020-01-01T00:00:00Z"}`)
 	require.Equal(t, http.StatusOK, wTwin.Code, wTwin.Body.String())
 	respTwin := decodeJSON[gen.FileSearchResponse](t, wTwin)
-	assert.Len(t, resp.Hits, len(respTwin.Hits),
-		"BS-39: the filtered result with the alias present must equal the search without it")
 
-	// macOS leg: the same with a created filter.
+	paths := make([]string, 0, len(resp.Hits))
+	for _, h := range resp.Hits {
+		paths = append(paths, h.Path)
+	}
+	twinPaths := make([]string, 0, len(respTwin.Hits))
+	for _, h := range respTwin.Hits {
+		twinPaths = append(twinPaths, h.Path)
+	}
+	assert.Equal(t, twinPaths, paths,
+		"BS-39: the filtered result with the alias present must equal the search without it (full hit list)")
+	assert.Equal(t, respTwin.Stats.FilesFilteredType, resp.Stats.FilesFilteredType,
+		"BS-39/D-7: the type counter must be identical with and without the alias")
+	assert.Equal(t, respTwin.Stats.FilesFilteredMetadata, resp.Stats.FilesFilteredMetadata,
+		"BS-39/D-7: the metadata counter must be identical with and without the alias")
+
+	// macOS leg: the same with a created filter — the alias's birth time is
+	// TODAY (it was linked just now), so it passes the created bound and only
+	// the protected check can refuse it; the control (created today, old
+	// mtime) is the listed proof the bound admits.
 	if runtime.GOOS == "darwin" && probeBirthTime(dir) {
 		y, m, d := time.Now().Date()
 		todayStart := time.Date(y, m, d, 0, 0, 0, 0, time.Local)
@@ -229,12 +276,9 @@ func TestFilesSearch_ProtectedAliasMetadata(t *testing.T) {
 			`{"query":"aliasprobe","created_after":"`+todayStart.Format(time.RFC3339)+`","modified_before":"2020-01-01T00:00:00Z"}`)
 		require.Equal(t, http.StatusOK, wC.Code, wC.Body.String())
 		respC := decodeJSON[gen.FileSearchResponse](t, wC)
-		for _, h := range respC.Hits {
-			assert.NotEqual(t, "aliasprobe.dat", filepath.Base(h.Path),
-				"BS-39 (created leg): the alias must never be a hit")
-			assert.Nil(t, h.CreatedAt, "SEC-2: the alias's creation date appears nowhere")
-		}
-		assert.Empty(t, respC.Hits)
+		require.Len(t, respC.Hits, 1, "BS-39 (created leg): the control proves the bound admits")
+		assert.Equal(t, "aliasprobe-control.txt", filepath.Base(respC.Hits[0].Path),
+			"BS-39 (created leg): the control is listed, never the alias")
 	}
 }
 

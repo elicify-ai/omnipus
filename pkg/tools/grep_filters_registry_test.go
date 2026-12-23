@@ -109,7 +109,13 @@ func pathsInResult2205(out string) []string {
 			continue
 		}
 		fields := strings.Fields(line)
-		if len(fields) == 0 {
+		if len(fields) < 1 {
+			continue
+		}
+		// The match-count verdict line ("2 match(es) — truncated: false")
+		// leads with the bare count; skip exactly that shape, not any line
+		// whose excerpt merely mentions matches.
+		if len(fields) >= 2 && allDigits2205(fields[0]) && fields[1] == "match(es)" {
 			continue
 		}
 		p := fields[0]
@@ -124,6 +130,18 @@ func pathsInResult2205(out string) []string {
 		paths = append(paths, p)
 	}
 	return paths
+}
+
+func allDigits2205(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func assertFilteredPaths2205(t *testing.T, label string, got, want []string) {
@@ -435,4 +453,61 @@ func TestGrep_TypeFilter(t *testing.T) {
 	require.False(t, isErr, "BS-32: a valid type filter must run, got: %s", out)
 	got := pathsInResult2205(out)
 	assertFilteredPaths2205(t, "spreadsheets", got, []string{"k-report-q3.xlsx", "k-report.csv"})
+}
+
+// TestGrep_ProtectedAliasRefused is spec row 34 (BS-39, SEC-2) through the
+// agent tool: the same protected-alias case as the route test (T-I-12), on
+// the call path a real agent takes. A hard link inside the work tree to
+// $OMNIPUS_HOME/credentials.json passes every bound — its name matches the
+// query, its true size is over the minimum, its mtime is old — so ONLY the
+// protected-file check can refuse it. An ordinary control file of the same
+// shape must be FOUND by the same call, so a refusal can never mean "the
+// filters matched nothing". The refusal must also leak neither the secret
+// bytes nor the protected file's real name (chat-links alias precedent).
+//
+// RED: like the rows above, the registry refuses the new filter arguments
+// today; the saved failing run is this file's evidence.
+func TestGrep_ProtectedAliasRefused(t *testing.T) {
+	call, work := filterToolHarness(t)
+
+	// The guard resolves symlinks before matching, so the protected file is
+	// written at the REAL home path (chat-links alias precedent): /var is a
+	// symlink to /private/var on this platform's temp dirs.
+	realHome, err := filepath.EvalSymlinks(os.Getenv(config.EnvHome))
+	require.NoError(t, err)
+	secret := filepath.Join(realHome, "credentials.json")
+	probeBody := append([]byte("{\"api_key\":\"sk-ALIAS-PROBE\"}\n"), make([]byte, 10_000)...)
+	require.NoError(t, os.WriteFile(secret, probeBody, 0o600))
+	alias := filepath.Join(work, "aliasprobe.dat")
+	require.NoError(t, os.Link(secret, alias))
+	uniqueMod := time.Date(2019, 3, 4, 5, 6, 7, 0, time.Local)
+	require.NoError(t, os.Chtimes(alias, uniqueMod, uniqueMod))
+
+	// Control: ordinary, matching name, over the size bound, old mtime — the
+	// same bounds admit it, so the refusal is attributable to the alias alone.
+	controlBody := append([]byte("aliasprobe control body\n"), make([]byte, 10_000)...)
+	control := filepath.Join(work, "aliasprobe-control.txt")
+	require.NoError(t, os.WriteFile(control, controlBody, 0o600))
+	controlMod := time.Date(2019, 5, 6, 7, 8, 9, 0, time.Local)
+	require.NoError(t, os.Chtimes(control, controlMod, controlMod))
+
+	t.Run("filtered call lists the control, never the alias", func(t *testing.T) {
+		out, isErr := call(map[string]any{
+			"pattern":         "aliasprobe",
+			"min_size_bytes":  int64(10_000),
+			"modified_before": "2020-01-01T00:00:00Z",
+		})
+		require.False(t, isErr, "a valid filtered search must run, got error: %s", out)
+		assertFilteredPaths2205(t, "BS-39 via grep", pathsInResult2205(out), []string{"aliasprobe-control.txt"})
+		assert.NotContains(t, out, "sk-ALIAS-PROBE", "SEC-2: the alias refusal leaks no secret bytes")
+		assert.NotContains(t, out, "credentials.json", "SEC-2: the refusal names no protected file")
+	})
+
+	t.Run("plain query lists the control, never the alias", func(t *testing.T) {
+		out, isErr := call(map[string]any{"pattern": "probe"})
+		require.False(t, isErr, "a plain search must run, got error: %s", out)
+		paths := pathsInResult2205(out)
+		assert.NotContains(t, paths, "aliasprobe.dat", "BS-39: a plain search must not list the alias")
+		assert.Contains(t, paths, "aliasprobe-control.txt", "the control must stay findable")
+	})
 }
