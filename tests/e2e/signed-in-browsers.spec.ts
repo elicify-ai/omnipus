@@ -27,7 +27,7 @@
  * login-crosstalk guard sanctions this file under class (b) for exactly that
  * reason.
  *
- * The #598 fixture rule (the chief architect's 19 Dec decision): the cap stays 10
+ * The #598 fixture rule: the cap stays 10
  * and no test raises it. Eviction is by last use (D-5), so the G-20 rows keep
  * their own row's sign-in USED between scripted sign-ins — it is never the
  * one used longest ago. The list rows assert max_sessions === 10.
@@ -761,7 +761,7 @@ test.describe('G-22 — ending a live browser: sockets, notice, return place', (
       )
       // expect.poll (not a bare waitForFunction) so a socket that never closes
       // fails HERE with the named message — the planted-break rule wants the
-      // red at its own check, nameable by the job's landing guard.
+      // red at its own check, as the #1096 planted-break rule requires.
       await expect
         .poll(
           async () => {
@@ -1285,7 +1285,7 @@ test.describe('G-27 — ending a browser revokes its preview links', () => {
       // earlier mechanism (navigating pageA itself to the Sign-in section)
       // unmounted A's own preview and killed A's link — the 404 the row
       // then saw at the A-still-serves check was the TEST's doing, not the
-      // product's. (Correction to the earlier round report: the round before never
+      // product's. (Correction to an earlier red run: that run never
       // reached that check at all — its G-27 stopped at the old flow
       // defect, spec.ts:1287.) The direct-address entry stays (#1096's
       // shell-less-Library analysis and the earlier goBack disproof are

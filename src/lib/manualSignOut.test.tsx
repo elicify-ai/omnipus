@@ -499,7 +499,7 @@ describe('after the manual answer, the manual result owns the notice until reloa
 // ── The spec's six orderings (signed-in-browsers-spec.md, Scenario Outline
 // "Manual Sign out tells the person what happened") vs what this file
 // covered before the ordering work: ordering 1 = the 204 row above; 3 (500 then
-// 1008) = the '204 then a later 1008' row above; 4 (1008 first, then 500) = the 1008-while-waiting row
+// 1008) = the '500 then a later 1008' row above; 4 (1008 first, then 500) = the 1008-while-waiting row
 // above; 5 (no answer in 15 s) = the FR-106 row above. Missing were
 // ordering 2 (1008 first, then 204) and ordering 6 (500 with storage
 // unavailable). Both added here as pins.
@@ -557,7 +557,7 @@ describe('the spec ordering table — the two rows the file did not cover', () =
 // Sign out's answer is HELD, the person moves (the app routes' sign-in gate
 // runs and the server still says signed in), the 204 lands, and only then a
 // 1008 arrives. The manual state stays in charge through all of it — the
-// sign-in screen shows NO notice: no manual-decision notice, and the late
+// sign-in screen shows NO notice: no manual-result notice, and the late
 // 1008 is absorbed by the still-open manual sign-out, so no forced notice
 // either (the same oracle shape ordering 2 pins). The gate's counter rule is
 // what keeps the state through a check that started before the answer
@@ -619,8 +619,8 @@ describe('the held-answer orderings (the gate and the manual state)', () => {
     // oracle below.
     const gateEndSpy = vi.spyOn(authLogoutModule, 'endManualSignOut')
     // The page change is started and its promise is KEPT — no .catch: the
-    // row awaits it at the end and accepts only the router's exact
-    // superseded-navigation cancellation there (anything else fails the row).
+    // row awaits it plainly at the end and accepts NO rejection; any
+    // rejection surfaces there and fails the row.
     let navPromise: Promise<unknown> | null = null
     await act(async () => {
       navPromise = router.navigate({ to: '/' })
@@ -682,8 +682,8 @@ describe('the held-answer orderings (the gate and the manual state)', () => {
     // observes; the row's last check stays the no-notice oracle below.
     const gateEndSpy = vi.spyOn(authLogoutModule, 'endManualSignOut')
     // The page change is started and its promise is KEPT — no .catch: the
-    // row awaits it at the end and accepts only the router's exact
-    // superseded-navigation cancellation there (anything else fails the row).
+    // row awaits it plainly at the end and accepts NO rejection; any
+    // rejection surfaces there and fails the row.
     let navPromise: Promise<unknown> | null = null
     await act(async () => {
       navPromise = router.navigate({ to: '/' })
