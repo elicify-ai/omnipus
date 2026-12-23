@@ -2670,9 +2670,6 @@ func decodeConfigData(data []byte, path string, onSelfHeal SelfHealWriteHook) (*
 		cfg.Agents.List[i].FallbackModels = NormalizeFallbacks(cfg, cfg.Agents.List[i].FallbackModels)
 	}
 
-	// Migrate legacy channel config fields to new unified structures
-	cfg.migrateChannelConfigs()
-
 	if cfg.Channels == nil {
 		cfg.Channels = make(map[string]ChannelInstanceConfig)
 	}
@@ -2686,6 +2683,10 @@ func decodeConfigData(data []byte, path string, onSelfHeal SelfHealWriteHook) (*
 
 	// Normalize channel map: populate Type from map key when absent, drop unknown types.
 	cfg.Channels = normalizeChannelMap(cfg.Channels)
+
+	// After the type is filled from the key. A discord entry that omits
+	// its type is converted the same way as one that states it.
+	cfg.migrateChannelConfigs()
 
 	// Reject typo'd channel identity Kind values so a mis-spelled kind fails
 	// loudly here instead of silently downgrading routing (route.go treats any
@@ -2836,13 +2837,13 @@ func decodeConfigData(data []byte, path string, onSelfHeal SelfHealWriteHook) (*
 // the operator picks a provider explicitly.
 
 func (c *Config) migrateChannelConfigs() {
-	// Discord: mention_only -> group_trigger.mention_only (preserved from the typed singleton era).
-	// The map may have zero, one, or more discord instances. Walk the
-	// map and normalise any instance of type "discord" that has the legacy flag set
-	// without the group_trigger equivalent.
+	// Discord flat mention_only. The rule itself lives only in
+	// applyDiscordFlatMentionOnly, which CanonicalChannelInstance also
+	// runs, so load and the saved-vs-running compare cannot drift.
+	// Runs after normalizeChannelMap, so Type is already the effective
+	// type, including when the file omitted it and the key supplied it.
 	for id, inst := range c.Channels {
-		if inst.Type == "discord" && inst.MentionOnly && !inst.GroupTrigger.MentionOnly {
-			inst.GroupTrigger.MentionOnly = true
+		if applyDiscordFlatMentionOnly(&inst, strings.TrimSpace(inst.Type)) {
 			c.Channels[id] = inst
 		}
 	}
