@@ -5,7 +5,7 @@
 # Feature Specification: Delegation — isolated workspace per child (worktree)
 
 **Created**: 2026-12-18
-**Input**: GitHub issue #1979 with all comments (`/workspace/logs/1979/issue-1979.txt`); the CA rulings listed in the ADR line above. No interview-me output exists for this lane; the founder's answers of 10 Dec 2026 (FQ-1979-1 B, FQ-1979-2/3 "like worktrees in Claude Code", isolation optional per call) and the Chief Architect's answers of 18 Dec 2026 (CA-1 to CA-10) are the settled decisions this spec writes down. Code facts were verified on release `845209d6597fa7f2dbc2bcf6aa3e1dcafe65f180` (branch `teamb/1979-spec`).
+**Input**: GitHub issue #1979 with all comments; the CA rulings listed in the ADR line above. No interview-me output exists for this lane; the founder's answers of 10 Dec 2026 (FQ-1979-1 B, FQ-1979-2/3 "like worktrees in Claude Code", isolation optional per call) and the Chief Architect's answers of 18 Dec 2026 (CA-1 to CA-10) are the settled decisions this spec writes down. Code facts were verified on release `845209d6597fa7f2dbc2bcf6aa3e1dcafe65f180` (branch `teamb/1979-spec`).
 **Epic**: #1979 (Stage: Building; Horizon: Now). Children in scope: #872 (worktree per child), #1050 (environment_setup isolation), #1261 (retry and plan gaps, lane B3 only).
 **Riders**: none beyond the epic's own children. The #2181 delegation-control package (B3, B9, B4, B2, B7, #1214, #875) touches the same files but lands first by founder order (10 Dec 2026, 17:20:13Z); it is an overlap, not a rider — see "Parallel map input".
 **Agent tool field table** (property by property; agent-tool parity per root `CLAUDE.md`):
