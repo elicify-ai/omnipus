@@ -238,8 +238,8 @@ func exactAtBound(t *testing.T, s *agentstore.Store, d *systools.Deps, delta int
 	require.NotEmpty(t, rev, "fixture: the stored revision is readable")
 	probe := func(pad int) int {
 		m := map[string]any{"id": id, "revision": rev, "soul": strings.Repeat("b", pad)}
-		b, err := json.Marshal(m)
-		require.NoError(t, err)
+		b, errMarshal := json.Marshal(m)
+		require.NoError(t, errMarshal)
 		return utf8.RuneCount(b)
 	}
 	pad := matrixResultBound - probe(0)

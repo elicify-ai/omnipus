@@ -309,7 +309,7 @@ func d4Fixture(t *testing.T) (*systools.Deps, *agentstore.Store, *config.Config)
 	require.NoError(t, err)
 	st, err := s.ReadState(a.ID)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(st.Agent.SkillGrants),
+	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, st.Agent.SkillGrants,
 		"fixture read-back FIRST: the persisted grant exists with its bound generation")
 	return d, s, cfg
 }
@@ -587,7 +587,7 @@ func TestRedact_S13_SkillGrantsNamesOnly(t *testing.T) {
 	require.NoError(t, err)
 	st, err := s.ReadState("gr1")
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(st.Agent.SkillGrants),
+	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, st.Agent.SkillGrants,
 		"fixture read-back: the bound generation is the control value")
 	got := t8Read(t, d, map[string]any{"id": "gr1", "fields": []any{"all"}})
 	sg, ok := got["skill_grants"]
@@ -948,7 +948,7 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 		require.Len(t, cstH.Agent.FallbackModels, 2, "fixture: both accepted fallback rows attached (the create contract caps the chain at two)")
 		assert.Equal(t, "prov-46d", cstH.Agent.FallbackModels[1].Provider, "fixture: the R-08 URL-credential row is the second fallback")
 		assert.Equal(t, []string{"alpha-skill"}, cstH.Agent.Skills, "fixture: the skill is attached")
-		assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(cstH.Agent.SkillGrants),
+		assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, cstH.Agent.SkillGrants,
 			"fixture: the grant bound at persist with the installed generation (R-12 attached)")
 		require.Len(t, cstH.Agent.Tools.MCP.Servers, 1, "fixture: the MCP binding is attached")
 		assert.Equal(t, "srv-46", cstH.Agent.Tools.MCP.Servers[0].ID, "fixture: the R-09/R-10 server is bound")
@@ -957,7 +957,7 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 		require.False(t, cperm.IsError, "%s", cperm.ForLLM)
 		cstH2, err = s.ReadState(creHID)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"prog-46"}, []string(cstH2.Agent.Programs),
+		assert.Equal(t, []string{"prog-46"}, cstH2.Agent.Programs,
 			"fixture: the program is attached through the real permissions write (R-11 attached)")
 		// Per-holder positive controls on the created record's own full read,
 		// each at its exact path, with the every-holder plant scan over the same
@@ -1107,9 +1107,15 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 			t.Fatal("BLOCKED: update_agent result model_chain not implemented — required by FR-006 / D-4 holder rows on the update builder")
 		}
 		require.Len(t, updNatChain, 3, "update native holders: the primary plus the two updated fallback rows")
-		assert.Equal(t, "prov-46a", updNatChain[0].(map[string]any)["provider"], "update native holders: chain row 0 is the stored pin's provider id")
-		assert.Equal(t, "prov-46b", updNatChain[1].(map[string]any)["provider"], "update native holders: chain row 1 is the R-06 row's provider id")
-		assert.Equal(t, "prov-46c", updNatChain[2].(map[string]any)["provider"], "update native holders: chain row 2 is the R-07 row's provider id")
+		updNatRow0, ok := updNatChain[0].(map[string]any)
+		require.True(t, ok, "update native holders: chain row 0 is a map[string]any")
+		assert.Equal(t, "prov-46a", updNatRow0["provider"], "update native holders: chain row 0 is the stored pin's provider id")
+		updNatRow1, ok := updNatChain[1].(map[string]any)
+		require.True(t, ok, "update native holders: chain row 1 is a map[string]any")
+		assert.Equal(t, "prov-46b", updNatRow1["provider"], "update native holders: chain row 1 is the R-06 row's provider id")
+		updNatRow2, ok := updNatChain[2].(map[string]any)
+		require.True(t, ok, "update native holders: chain row 2 is a map[string]any")
+		assert.Equal(t, "prov-46c", updNatRow2["provider"], "update native holders: chain row 2 is the R-07 row's provider id")
 	})
 }
 
@@ -1358,7 +1364,7 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 		// pair's skill association was proven only by name; the bound generation
 		// is the exact fixture witness that the association is real before any
 		// reply below is judged (R4).
-		assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(cstH47.Agent.SkillGrants),
+		assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, cstH47.Agent.SkillGrants,
 			"fixture: the grant bound at persist with the installed generation (R-12 associated)")
 		require.Len(t, cstH47.Agent.Tools.MCP.Servers, 1, "fixture: the MCP binding attached")
 		assert.Equal(t, "srv-46", cstH47.Agent.Tools.MCP.Servers[0].ID, "fixture: the R-09/R-10 server is bound")
@@ -1376,7 +1382,7 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 		require.False(t, perm47.IsError, "%s", perm47.ForLLM)
 		cstH47p, err = s4.ReadState(creH47ID)
 		require.NoError(t, err)
-		assert.Equal(t, []string{"prog-46"}, []string(cstH47p.Agent.Programs),
+		assert.Equal(t, []string{"prog-46"}, cstH47p.Agent.Programs,
 			"fixture: the program is attached through the real permissions write (R-11 associated)")
 		created47 := t8Read(t, d4, map[string]any{"id": creH47ID, "fields": []any{"all"}})
 		d4Absent(t, "registered created holder worker", created47)
@@ -1515,7 +1521,9 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 			t.Fatal("BLOCKED: update_agent result model_chain not implemented — required by FR-006 / D-4 provider rows on the registered update builder")
 		}
 		require.Len(t, upd47Chain, 2, "registered update: the primary plus the one updated fallback row")
-		assert.Equal(t, "prov-46c", upd47Chain[1].(map[string]any)["provider"],
+		upd47Row1, ok := upd47Chain[1].(map[string]any)
+		require.True(t, ok, "registered update: chain row 1 is a map[string]any")
+		assert.Equal(t, "prov-46c", upd47Row1["provider"],
 			"registered update: the R-07 row's provider id in the chain")
 	})
 
@@ -1563,11 +1571,17 @@ func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 			t.Fatal("BLOCKED: update_agent result model_chain not implemented — required by FR-006 / D-4 provider rows on the registered update builder")
 		}
 		require.Len(t, upd47bChain, 3, "registered R-06/R-08 update: the primary plus the two updated fallback rows")
-		assert.Equal(t, "prov-46a", upd47bChain[0].(map[string]any)["provider"],
+		upd47bRow0, ok := upd47bChain[0].(map[string]any)
+		require.True(t, ok, "registered R-06/R-08 update: chain row 0 is a map[string]any")
+		assert.Equal(t, "prov-46a", upd47bRow0["provider"],
 			"registered R-06/R-08 update: chain row 0 is the stored pin's provider id")
-		assert.Equal(t, "prov-46b", upd47bChain[1].(map[string]any)["provider"],
+		upd47bRow1, ok := upd47bChain[1].(map[string]any)
+		require.True(t, ok, "registered R-06/R-08 update: chain row 1 is a map[string]any")
+		assert.Equal(t, "prov-46b", upd47bRow1["provider"],
 			"registered R-06/R-08 update: chain row 1 is the R-06 credential-ref row's provider id")
-		assert.Equal(t, "prov-46d", upd47bChain[2].(map[string]any)["provider"],
+		upd47bRow2, ok := upd47bChain[2].(map[string]any)
+		require.True(t, ok, "registered R-06/R-08 update: chain row 2 is a map[string]any")
+		assert.Equal(t, "prov-46d", upd47bRow2["provider"],
 			"registered R-06/R-08 update: chain row 2 is the R-08 URL-credential row's provider id")
 	})
 }
@@ -1687,7 +1701,7 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 	}
 	cstH, err := s.ReadState(creHID)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(cstH.Agent.SkillGrants),
+	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, cstH.Agent.SkillGrants,
 		"log48 holders: the grant bound at persist (the holder is real before the log is judged)")
 	require.Len(t, cstH.Agent.Tools.MCP.Servers, 1, "log48 holders: the MCP binding attached")
 	perm48 := reg.Execute(tools.WithAgentID(context.Background(), "omnipus"), "set_agent_permissions",
@@ -1695,7 +1709,7 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 	require.False(t, perm48.IsError, "%s", perm48.ForLLM)
 	cstH2, err := s.ReadState(creHID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"prog-46"}, []string(cstH2.Agent.Programs),
+	assert.Equal(t, []string{"prog-46"}, cstH2.Agent.Programs,
 		"log48 holders: the program attached through the real permissions write")
 
 	logger.DisableFileLogging() // close/flush before inspecting the real sink
@@ -1825,7 +1839,7 @@ func TestRedact_FreeTextLeaves_EffortAndSubagentModel(t *testing.T) {
 		"PLANT-TOOL-2e": config.ToolPolicy("deny"),
 		"PLANT-POL-a24": config.ToolPolicy("ask"),
 		"bash":          config.ToolPolicy("ask"),
-	}, map[string]config.ToolPolicy(st.Agent.Tools.Builtin.Policies),
+	}, st.Agent.Tools.Builtin.Policies,
 		"R-24: the persisted policies after the validated write (asserted before the re-read)")
 	reread := t8Read(t, d, map[string]any{"id": "leaf1", "fields": []any{"all"}})
 	storedOver2, ok := reread["stored_overrides"].(map[string]any)
@@ -1892,7 +1906,7 @@ func establishNativeHolderFixture(t *testing.T, d *systools.Deps, s *agentstore.
 	require.Len(t, cst.Agent.FallbackModels, 2, "fixture: both accepted fallback rows attached (the create contract caps the chain at two)")
 	assert.Equal(t, "prov-46d", cst.Agent.FallbackModels[1].Provider, "fixture: the R-08 URL-credential row is the second fallback")
 	assert.Equal(t, []string{"alpha-skill"}, cst.Agent.Skills, "fixture: the skill is attached")
-	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, map[string]string(cst.Agent.SkillGrants),
+	assert.Equal(t, map[string]string{"alpha-skill": "gen-PLANT-04"}, cst.Agent.SkillGrants,
 		"fixture: the grant bound at persist with the installed generation (R-12 attached)")
 	require.Len(t, cst.Agent.Tools.MCP.Servers, 1, "fixture: the MCP binding is attached")
 	assert.Equal(t, "srv-46", cst.Agent.Tools.MCP.Servers[0].ID, "fixture: the R-09/R-10 server is bound")
@@ -1901,7 +1915,7 @@ func establishNativeHolderFixture(t *testing.T, d *systools.Deps, s *agentstore.
 	require.False(t, perm.IsError, "%s", perm.ForLLM)
 	cstPost, err := s.ReadState(creID)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"prog-46"}, []string(cstPost.Agent.Programs),
+	assert.Equal(t, []string{"prog-46"}, cstPost.Agent.Programs,
 		"fixture: the program is attached through the real permissions write (R-11 attached)")
 	return creID, cstPost
 }

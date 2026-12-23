@@ -126,7 +126,7 @@ func a1459Fixture(t *testing.T, a config.AgentConfig, soul, agentMD string) (*sy
 	if len(wantGrants) > 0 {
 		pre, err := s.ReadState(a.ID)
 		require.NoError(t, err, "fixture pre-read: the persisted state is readable")
-		require.Equal(t, wantGrants, map[string]string(pre.Agent.SkillGrants),
+		require.Equal(t, wantGrants, pre.Agent.SkillGrants,
 			"fixture pre-read: every expected grant is bound at persist with its identity-file generation")
 	}
 	if agentMD != "" {
@@ -548,7 +548,7 @@ func TestGetAgent_SparseOrphanedSkillOverrides(t *testing.T) {
 	st, err := s.ReadState("orphan1")
 	require.NoError(t, err)
 	assert.Equal(t, map[string]string{"alpha-skill": "gen-alpha", "gone-skill": "gen-gone-1"},
-		map[string]string(st.Agent.SkillGrants), "fixture: both skills bound at persist with their identity-file generations")
+		st.Agent.SkillGrants, "fixture: both skills bound at persist with their identity-file generations")
 
 	// Genuine orphan: the skill was bound at persist; its folder is removed
 	// afterwards (the test's own temp fixture — nothing outside it is touched).
@@ -630,7 +630,9 @@ func TestGetAgentThroughRegistry_AllFields(t *testing.T) {
 	names := a1459AllFieldNames()
 	args := map[string]any{"id": "full1", "fields": []any{}}
 	for _, n := range names {
-		args["fields"] = append(args["fields"].([]any), n)
+		cur, ok := args["fields"].([]any)
+		require.True(t, ok, "expected args[fields] to be a []any")
+		args["fields"] = append(cur, n)
 	}
 	r := reg.Execute(tools.WithAgentID(context.Background(), "full1"), "get_agent", args)
 	require.False(t, r.IsError, "every held name is selectable through the registry (FR-002): %s", r.ForLLM)
