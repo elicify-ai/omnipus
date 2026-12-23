@@ -35,14 +35,50 @@ function hasToken(el: Element, token: string) {
   return Array.from(el.classList).includes(token)
 }
 
-/** Walks up from the control to the row that also holds the label. */
-function sitsOnRightEdgeRow(control: Element) {
+/**
+ * F60 right-edge-row oracle (round 3, checker F4). Finds the row that
+ * actually OWNS the control and its label — the nearest flex justify-between
+ * ancestor — and requires that row itself to be horizontal, to lead with its
+ * label block and to hold the control in its own right slot. Returns null
+ * when the control sits on such a row's right edge, else the breach reason.
+ *
+ * `justify-between` alone decides nothing about direction: the saved checker
+ * mutant added an unprefixed `flex-col` to the SettingRow and kept every
+ * queried token while stacking the switch under its label, so direction is
+ * judged on the owning row, never on any flex ancestor. Vertical direction
+ * is rejected unprefixed (applies at every width) and behind a max-width
+ * container prefix (applies exactly at the narrow widths); a min-width
+ * prefix (sm:…/xl:/@min-*:) never applies at the tested narrow width and is
+ * not a vertical direction there. jsdom cannot measure geometry — the
+ * shipped-class contract is the proxy, the pixel-level check stays a browser
+ * check.
+ */
+function rightEdgeRowBreach(control: Element): string | null {
   let el: Element | null = control
   while (el) {
-    if (hasToken(el, 'flex') && hasToken(el, 'justify-between')) return true
+    if (hasToken(el, 'flex') && hasToken(el, 'justify-between')) {
+      const vertical = Array.from(el.classList).filter((token) =>
+        /(?:^|@max-[a-z0-9-]+:)(?:flex-col|flex-col-reverse)$/.test(token),
+      )
+      if (vertical.length > 0) {
+        return `the owning row also carries a vertical direction (${vertical.join(', ')}) — the switch stacks under (or below-reversed from) its label`
+      }
+      const first = el.firstElementChild
+      const last = el.lastElementChild
+      if (!first || !last) {
+        return 'the owning row has no element children to separate the label from the control'
+      }
+      if ((first.textContent ?? '').trim() === '') {
+        return 'the owning row does not lead with its label block'
+      }
+      if (!last.contains(control)) {
+        return 'the control does not sit in the owning row’s last (right) slot'
+      }
+      return null
+    }
     el = el.parentElement
   }
-  return false
+  return 'no flex justify-between row owns this control at all'
 }
 
 async function mountSection(section: SettingsSectionId) {
@@ -65,9 +101,9 @@ describe('F60 — switches sit on the same right-edge row in every section', () 
           `F60: the ${section} switch must be the catalogued kit Switch`,
         ).not.toBeNull()
         expect(
-          sitsOnRightEdgeRow(sw),
-          `F60: audit — switches sit on the right edge in four sections but under the label on the left in Gateway and Data; every switch must sit on the same right-edge row (flex justify-between)`,
-        ).toBe(true)
+          rightEdgeRowBreach(sw),
+          `F60: audit — switches sit on the right edge in four sections but under the label on the left in Gateway and Data; every switch must be owned by a HORIZONTAL label-left, switch-right row (round 3: vertical direction on the owning row is a breach, not a pass)`,
+        ).toBeNull()
         found.push(`${section}:${sw.getAttribute('id') ?? sw.getAttribute('aria-label')}`)
       }
       cleanup()
@@ -208,8 +244,59 @@ describe('F60 — SettingRow puts its switch at the right edge of the row (steer
         rowDiv!.lastElementChild!.contains(switchEl!),
         `F60: the ${label} switch must sit in the row's right slot`,
       ).toBe(true)
+      // Round 3 (checker F4): the row found above is only a token match — an
+      // unprefixed flex-col keeps every token above while stacking the switch
+      // under its label. The shared owning-row oracle rejects vertical and
+      // reversed direction on the row that actually holds this label and this
+      // switch.
+      expect(
+        rightEdgeRowBreach(switchEl!),
+        `F60 (round 3): the ${label} row must be HORIZONTAL on the row that owns the label and the switch — a flex-col/flex-col-reverse SettingRow stacks the switch under its label even though every token still matches`,
+      ).toBeNull()
       cleanup()
     }
+  })
+})
+
+describe('F60 — the right-edge-row oracle rejects a stacked SettingRow (negative controls, round 3)', () => {
+  it('the horizontal label-left, switch-right row passes; the same row with flex-col or flex-col-reverse fails', () => {
+    // Committed negative control for the checker-F4 mutant: the synthetic row
+    // mirrors the SettingRow inline shape; adding the vertical direction must
+    // flip the oracle even though every queried token is unchanged.
+    document.body.innerHTML = `
+      <div class="flex items-start justify-between gap-[var(--space-3)]" data-testid="setting-row">
+        <div class="min-w-0 flex-1 space-y-[var(--space-2)]"><span>Preview server</span></div>
+        <div class="shrink-0"><button type="button" role="switch" aria-checked="true"></button></div>
+      </div>`
+    const control = document.querySelector('[role="switch"]') as Element
+    expect(
+      rightEdgeRowBreach(control),
+      'control: the horizontal label-left, switch-right row passes the owning-row oracle',
+    ).toBeNull()
+    const row = document.querySelector('[data-testid="setting-row"]') as HTMLElement
+    row.classList.add('flex-col')
+    expect(
+      rightEdgeRowBreach(control),
+      'negative control (the saved checker-F4 mutant): the same row with flex-col stacks the switch under its label and must fail the oracle',
+    ).not.toBeNull()
+    row.classList.remove('flex-col')
+    row.classList.add('flex-col-reverse')
+    expect(
+      rightEdgeRowBreach(control),
+      'negative control: flex-col-reverse is also a vertical direction and must fail',
+    ).not.toBeNull()
+    row.classList.remove('flex-col-reverse')
+    row.classList.add('@max-md:flex-col')
+    expect(
+      rightEdgeRowBreach(control),
+      'negative control: a max-width-scoped flex-col applies exactly at the narrow widths and must fail there',
+    ).not.toBeNull()
+    row.classList.remove('@max-md:flex-col')
+    expect(
+      rightEdgeRowBreach(control),
+      'control: with every vertical direction removed the row passes again',
+    ).toBeNull()
+    document.body.innerHTML = ''
   })
 })
 
