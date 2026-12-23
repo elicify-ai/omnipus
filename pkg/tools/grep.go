@@ -101,7 +101,9 @@ func (t *GrepTool) Description() string {
 			"match case-sensitive) — set `regex: true` for full RE2 syntax (no backreferences/lookaround). "+
 			"Every file's NAME is always checked; TEXT content is scanned too (binaries are name-matched "+
 			"only, skipped for content), up to a %d MiB cap per file, always skipping `.git`, `.library`, "+
-			"`.omnipus-vault`, and anything `.gitignore`d. `include_globs`/`exclude_globs` filter by "+
+			"`.omnipus-vault`, and anything `.gitignore`d. A file whose name and content both match appears "+
+			"twice in one result: once as a `(name match)` line, once with its content lines. "+
+			"`include_globs`/`exclude_globs` filter by "+
 			"doublestar pattern (e.g. \"**/*.go\"). `context_lines` adds surrounding lines to each content "+
 			"match. A search is capped at %d total matches and %d matches per file by default — "+
 			"`max_matches`/`max_matches_per_file` may only LOWER those caps, never raise them. The "+
@@ -112,9 +114,12 @@ func (t *GrepTool) Description() string {
 			"code, other — other is an extension in none of those sets, or none), `modified_after`/"+
 			"`modified_before` and `created_after`/`created_before` (RFC 3339; the start is inclusive, the end "+
 			"exclusive) and `min_size_bytes`/`max_size_bytes` (inclusive). While a type, date or size filter is "+
-			"set only files are listed, never folders; with a filter and no `pattern`, every file passing the "+
-			"filters is listed by name. A file whose creation date the disk does not report never matches a "+
-			"created bound, and the result states how many were left out for that reason. Searches from "+
+			"set only files are listed, never folders; with no `pattern` and any filter set — a type, date or "+
+			"size bound or `include_globs` — every file passing the filters is listed by name. "+
+			"A file whose creation date the disk does not report never matches a created bound, and the result "+
+			"states how many were left out for that reason. In the stats line, the \"outside the type filter\" "+
+			"and \"outside the date or size filters\" counts are the files those filters rejected, and the "+
+			"no-creation-date count is included in the date-or-size count, not additional to it. Searches from "+
 			"this tool and the Library search bar share a small number of slots; when all are in use, a "+
 			"call waits briefly and then reports busy with a retry hint.",
 		filegrep.PerFileContentCap>>20, filegrep.DefaultMaxMatches, filegrep.DefaultMatchesPerFile,
@@ -130,8 +135,9 @@ func (t *GrepTool) Parameters() map[string]any {
 		"pattern": map[string]any{
 			"type": "string",
 			"description": "Text to search for. Literal by default; set `regex: true` to use RE2 syntax instead. " +
-				"May be omitted or empty when a filter (file_types, a date or size bound, or include_globs) " +
-				"is set: then every file passing the filters is listed by name, without a content search.",
+				"With no filter set, `pattern` is required. May be omitted or empty when a filter " +
+				"(file_types, a date or size bound, or include_globs) is set: then every file passing the " +
+				"filters is listed by name, without a content search.",
 		},
 		"regex": map[string]any{
 			"type":        "boolean",
