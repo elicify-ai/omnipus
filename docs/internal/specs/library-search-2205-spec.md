@@ -85,6 +85,7 @@ Not changed: the search words are still literal text (ADR-081 "Unified Library s
 | **2026-12-23** | **Safe open is a requirement of the new code** (section 9, SEC-1): every open the new filters cause is non-blocking, through the confined root, and the opened handle itself is checked to be a regular file |
 | **2026-12-23** | **Metadata authorisation is a requirement** (section 9, SEC-2): the protected-file check runs before a file's size or dates are read, matched or shown, and a protected file's metadata never appears through any name |
 | 2026-12-23 | A capped list is promised as "sorted by path, may be cut off" — not "the first N by path" |
+| 2026-12-23 | Whitespace-only words: the Library search box trims what is typed, so spaces alone count as empty; the agent `grep` tool does not trim — only an empty pattern counts as empty, and spaces or tabs are searched literally. The two differ on purpose (architecture-lead ruling) |
 
 ### 3.3 Decisions made in this spec
 
@@ -404,6 +405,7 @@ Existing promises this feature must keep: `docs/security.md` ("What reading, sea
 | SEC-3 | Strict decoding and the validation policy (D-8, D-16) | this spec |
 | SEC-4 | Work stays bounded: rejected candidates consume the Files budget (D-14); the deadline covers metadata work | ADR-081 D4 |
 | SEC-5 | A root lost after listing is reported as `root_lost` (D-9) | existing honesty contract |
+| SEC-6 | (2026-12-23) Every `.gitignore`/`.ignore` file the Library search reads, in the searched folder and above it, is opened as in SEC-1; one that is not a regular file is skipped — counted in `ignore_files_unreadable` when it lies in the searched folder — and the search continues. A Library root without the safe-open capability never falls back to a plain open: its ignore files are skipped and counted as unreadable. Agent `grep` already reads them this way and is unchanged | founder decision Q4, 23 Dec; security review F1 |
 
 STRIDE, briefly: spoofing/tampering/repudiation unchanged (read-only search, existing auth); information disclosure handled by SEC-2; denial of service by SEC-1 and SEC-4; no privilege change.
 
