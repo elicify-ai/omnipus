@@ -43,6 +43,20 @@
 //   explanation; the approved sentence split across two visible inline
 //   spans IS a match; explanatory words hidden by display:none or
 //   aria-hidden inside a descendant are NOT.
+//   Round 4 (checker F10/F11, checker-red-tests-report-v3.md): both open
+//   sides of the round-3 contract are closed. F10: "visible" also excludes
+//   ZERO OPACITY — an element, any of its ancestors, or a descendant
+//   CONTRIBUTING explanatory words at opacity: 0 does not count (jsdom
+//   computes inline opacity; ancestors are walked explicitly, exactly like
+//   display/visibility). F11: the catalog absence guard no longer
+//   preselects its candidates by a single text-node match — every
+//   container's FULL descendant text is evaluated against the unchanged
+//   broad upload + check/verification predicate, and duplicate containers
+//   are reduced to the innermost matching ones afterwards, so forbidden
+//   wording split across inline children (or sibling paragraphs) fails on
+//   both catalog statuses too. Negative controls added: a zero-opacity
+//   child inside a visible line must NOT carry the reason, and the
+//   inline-split forbidden catalog paragraph must FAIL the absence guard.
 //
 // Both paths drive the real page (SkillsToolsPage), because the fix's prop
 // name on InstallReview is not fixed (addendum): the uploads come through the
@@ -233,18 +247,31 @@ const LOOKALIKE_UPLOAD_REASON_LINE = 'Upload verification complete.'
 const CATALOG_EXTRA_UPLOAD_LINE = 'Uploaded files cannot be checked against the catalog.'
 
 /**
- * Round 3 (checker F5): whether `el` roots a subtree that is not rendered to
- * users and not exposed to assistive tech — the `hidden` attribute, an
- * aria-hidden subtree, or CSS hiding. CSS is checked on the subtree root AND
- * its ancestors (jsdom does not inherit display into a child's computed
- * style), so an inline `display:none` / `visibility:hidden` anywhere on the
- * path to the element hides the subtree.
+ * The same forbidden explanation, split across two visible inline children
+ * (round 4, checker F11): the paragraph owns no direct text nodes and each
+ * span carries only half the meaning, so the round-3 queryAllByText
+ * preselection had no candidate left and both catalog guards returned zero.
+ * The named negative control pins that the descendant-text guard fails it
+ * on either catalog status.
+ */
+const CATALOG_EXTRA_UPLOAD_LINE_SPLIT = ['Uploaded files ', 'cannot be checked against the catalog.'] as const
+
+/**
+ * Round 3 (checker F5), extended round 4 (checker F10): whether `el` roots a
+ * subtree that is not rendered to users and not exposed to assistive tech —
+ * the `hidden` attribute, an aria-hidden subtree, CSS hiding, or ZERO
+ * OPACITY. CSS is checked on the subtree root AND its ancestors (jsdom does
+ * not inherit display or opacity into a child's computed style), so inline
+ * `display:none` / `visibility:hidden` / `opacity:0` anywhere on the path to
+ * the element hides the subtree. A merely dimmed element (0 < opacity < 1)
+ * still counts as rendered — the pin is invisibility, not dimming.
  */
 function isHiddenSubtree(el: Element): boolean {
   if (el.closest('[hidden], [aria-hidden="true"]') !== null) return true
   for (let node: Element | null = el; node !== null; node = node.parentElement) {
     const style = window.getComputedStyle(node)
     if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return true
+    if (Number.parseFloat(style.opacity) === 0) return true
   }
   return false
 }
@@ -252,7 +279,9 @@ function isHiddenSubtree(el: Element): boolean {
 /**
  * Round 3 (checker F5/F6): the text of `root` a person can actually read and
  * assistive tech can actually hear — every text node below it, in document
- * order, EXCEPT the ones inside a hidden subtree. Whitespace is normalized
+ * order, EXCEPT the ones inside a hidden subtree (round 4, checker F10: a
+ * zero-opacity descendant is a hidden subtree, so its words are skipped
+ * too). Whitespace is normalized
  * the way Testing Library normalizes (collapse inner whitespace, trim ends),
  * so markup between the words does not matter: the sentence counts when it
  * is split across plain inline children, and it does NOT count when its
@@ -279,7 +308,8 @@ function visibleText(root: Element): string {
  * opposite-meaning sentence and any larger container cannot match; words in
  * hidden or aria-hidden subtrees do not count (checker F5). An innermost
  * element is one with no descendant that is itself a match, so a wrapper
- * around the sentence does not double-count. Round 3 (checker F6): the
+ * around the sentence does not double-count. Candidates inside a hidden or
+ * zero-opacity subtree are skipped outright (round 4, checker F10). Round 3 (checker F6): the
  * candidates are the descendants of `root` themselves — NOT a queryAllByText
  * pre-selection, whose byText matcher only sees an element's own text nodes
  * and silently dropped every container whose approved sentence lives in
@@ -302,16 +332,29 @@ function approvedUploadReasonLines(root: HTMLElement): HTMLElement[] {
 
 /**
  * Round 3 (checker F3): the round-1 absence guard, restored VERBATIM from
- * prior CHECK head 4b2112194 — the innermost "lines" whose text names the
- * UPLOAD and the CHECK/VERIFICATION its files could not get, whatever the
- * wording. An innermost element is one with no matching child (containers
- * are not lines). On a catalog review ANY such line is forbidden — including
- * a paragraph like "Uploaded files cannot be checked against the catalog.",
+ * prior CHECK head 4b2112194 — "lines" whose text names the UPLOAD and the
+ * CHECK/VERIFICATION its files could not get, whatever the wording. Round 4
+ * (checker F11): the candidates are ALL descendants of the review — no
+ * queryAllByText preselection, whose byText matcher only sees an element's
+ * OWN text nodes and silently dropped every container whose forbidden
+ * sentence lives in inline children or sibling paragraphs. The predicate is
+ * unchanged (evaluated on the candidate's FULL descendant text; a candidate
+ * counts as a line only when none of its children already matches, and
+ * duplicate containers are reduced to the innermost matching ones
+ * afterwards). On a catalog review ANY such line is forbidden — including
+ * "Uploaded files cannot be checked against the catalog.", split or not,
  * which the exact-sentence oracle alone cannot see.
  */
 function unverifiedUploadReasonLines(review: HTMLElement): HTMLElement[] {
-  const candidates = within(review).queryAllByText(/./)
-  return candidates.filter((el) => {
+  const candidates: HTMLElement[] = []
+  const collect = (node: Element): void => {
+    for (const child of Array.from(node.children)) {
+      candidates.push(child as HTMLElement)
+      collect(child)
+    }
+  }
+  collect(review)
+  const matches = candidates.filter((el) => {
     const text = el.textContent ?? ''
     if (!/upload/i.test(text) || !/check|verif/i.test(text)) return false
     return !Array.from(el.children).some((child) => {
@@ -319,11 +362,14 @@ function unverifiedUploadReasonLines(review: HTMLElement): HTMLElement[] {
       return /upload/i.test(childText) && /check|verif/i.test(childText)
     })
   })
+  return matches.filter((el) => !matches.some((other) => other !== el && el.contains(other)))
 }
 
 /**
  * The reason line must be a real explanation on the card: rendered and
  * visible, not hidden by CSS and not inside a hidden or aria-hidden subtree.
+ * Round 4 (checker F10): the line and every ancestor must also keep nonzero
+ * opacity — opacity: 0 hides the words from a sighted reader.
  */
 function expectVisibleReasonLine(line: HTMLElement): void {
   expect(line, '#2170: the reason line must be visible on the card, not hidden by CSS').toBeVisible()
@@ -331,6 +377,13 @@ function expectVisibleReasonLine(line: HTMLElement): void {
     line.closest('[hidden], [aria-hidden="true"]'),
     '#2170: the reason line must not sit inside a hidden or aria-hidden subtree',
   ).toBeNull()
+  for (let node: Element | null = line; node !== null; node = node.parentElement) {
+    const opacity = Number.parseFloat(window.getComputedStyle(node).opacity)
+    expect(
+      Number.isNaN(opacity) ? 1 : opacity,
+      '#2170 (checker F10): the reason line and every ancestor must keep nonzero opacity — opacity: 0 hides the words',
+    ).not.toBe(0)
+  }
 }
 
 describe('#2170 — the install review card explains an upload\'s "Unverified"', () => {
@@ -466,6 +519,49 @@ describe('#2170 — the install review card explains an upload\'s "Unverified"',
     }
   })
 
+  it('oracle control (invalid, opacity-zero child — checker F10): explanatory words at opacity 0 in a descendant do not count', () => {
+    const card = attachedCard('Unverified')
+    try {
+      const line = document.createElement('p')
+      line.append(document.createTextNode('Unverified: '))
+      const hidden = document.createElement('span')
+      hidden.style.opacity = '0'
+      hidden.textContent = "files you upload can't be checked against the catalog."
+      line.append(hidden)
+      card.append(line)
+      // The counterexample this control pins (checker F10): the container's
+      // raw text IS the approved sentence and the paragraph itself is
+      // visible, but the words that explain it are invisible — so no line
+      // counts and the upload card fails the oracle.
+      expect(
+        line.textContent?.replace(/\s+/g, ' ').trim(),
+        '#2170 F10: the setup — the raw text IS the approved sentence',
+      ).toBe(APPROVED_UPLOAD_REASON_LINES[0])
+      expect(line).toBeVisible()
+      expect(hidden).not.toBeVisible()
+      expect(getComputedStyle(hidden).opacity, '#2170 F10: the setup — the child really is at opacity 0').toBe('0')
+      expect(
+        approvedUploadReasonLines(card),
+        '#2170 F10: a visible container whose explanatory words sit at opacity 0 does not carry the reason',
+      ).toHaveLength(0)
+      // The same pin one level up: a wholly zero-opacity approved line is
+      // neither a match nor a visible explanation.
+      const whole = paragraph(APPROVED_UPLOAD_REASON_LINES[0])
+      whole.style.opacity = '0'
+      card.append(whole)
+      expect(
+        approvedUploadReasonLines(card),
+        '#2170 F10: a wholly zero-opacity approved line is not a match either',
+      ).toHaveLength(0)
+      expect(
+        () => expectVisibleReasonLine(whole),
+        '#2170 F10: a zero-opacity explanation is not a visible explanation',
+      ).toThrow()
+    } finally {
+      card.remove()
+    }
+  })
+
   it('oracle control (invalid): the opposite-meaning sentence and the two-substring lookalike never match', () => {
     const card = attachedCard('Unverified')
     try {
@@ -523,6 +619,42 @@ describe('#2170 — the install review card explains an upload\'s "Unverified"',
         expect(
           () => expect(unverifiedUploadReasonLines(card)).toHaveLength(0),
           `#2170 F3: asserting the absence guard on that ${status} card throws — the regression is rejected`,
+        ).toThrow()
+      } finally {
+        card.remove()
+      }
+    }
+  })
+
+  it('oracle control (catalog inline split — checker F11): forbidden wording split across inline spans must FAIL the guards on both catalog statuses', () => {
+    for (const status of ['Unverified', 'Verified']) {
+      const card = attachedCard(status)
+      try {
+        const line = document.createElement('p')
+        const first = document.createElement('span')
+        first.textContent = CATALOG_EXTRA_UPLOAD_LINE_SPLIT[0]
+        const second = document.createElement('span')
+        second.textContent = CATALOG_EXTRA_UPLOAD_LINE_SPLIT[1]
+        line.append(first, second)
+        card.append(line)
+        // The counterexample this control pins: the paragraph owns no text
+        // nodes of its own and each span carries only half the forbidden
+        // meaning — the round-3 byText preselection had no candidate left.
+        expect(
+          within(line).queryAllByText(/upload/i),
+          `#2170 F11: the setup — on a ${status} card no element owns the whole forbidden sentence as its own text nodes (only the upload half)`,
+        ).toEqual([first])
+        expect(
+          approvedUploadReasonLines(card),
+          `#2170 F11: the split paragraph is different wording, so the exact-sentence guard alone cannot catch it on a ${status} card`,
+        ).toHaveLength(0)
+        expect(
+          unverifiedUploadReasonLines(card),
+          `#2170 F11: a ${status} catalog card whose forbidden upload-check explanation is split across inline spans must FAIL the absence guard — full descendant text, not a text-node preselection`,
+        ).toHaveLength(1)
+        expect(
+          () => expect(unverifiedUploadReasonLines(card)).toHaveLength(0),
+          `#2170 F11: asserting the absence guard on that ${status} card throws — the split regression is rejected`,
         ).toThrow()
       } finally {
         card.remove()
