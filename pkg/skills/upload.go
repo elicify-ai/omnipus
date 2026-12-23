@@ -3,7 +3,6 @@ package skills
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -133,19 +132,15 @@ func validateStagedZipInstruction(stagedDir, slug string) error {
 
 // UploadInstallResult is the install result of a staged upload (#2169): no
 // registry answered for it, so it is unverified and its version is the one its
-// SKILL.md declares, read by the same rules as the skill list ("" when none).
+// SKILL.md declares, read by the skill list's own metadata reader ("" when
+// none, or when the frontmatter cannot be parsed: the install checks then
+// refuse the file with its reason).
 func UploadInstallResult(stagedDir string) (*InstallResult, error) {
-	raw, err := os.ReadFile(filepath.Join(stagedDir, "SKILL.md"))
+	metadata, err := (&SkillsLoader{}).getSkillMetadataChecked(filepath.Join(stagedDir, "SKILL.md"))
 	if err != nil {
 		return nil, fmt.Errorf("read staged SKILL.md: %w", err)
 	}
-	front, _ := splitFrontmatter(string(raw))
-	fm, err := parseFrontmatter(front)
-	if err != nil {
-		// No version is known; the install checks refuse the file with its reason.
-		slog.Warn("SKILL.md: failed to parse YAML frontmatter", "error", yamlErrorSummary(err))
-	}
-	return &InstallResult{Version: frontmatterFields(fm)["version"]}, nil
+	return &InstallResult{Version: metadata.Version}, nil
 }
 
 // uploadRenameSuffix is the `_<unix nanoseconds>` the upload handler adds to

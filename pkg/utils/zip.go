@@ -94,7 +94,10 @@ func ExtractZipFileWithLimits(zipPath string, targetDir string, limits ZipExtrac
 		return errors.New("invalid ZIP extraction limits")
 	}
 	reader, err := zip.OpenReader(zipPath)
-	if err != nil {
+	// With GODEBUG=zipinsecurepath=0 an unsafe entry name comes back as
+	// ErrInsecurePath plus a usable reader: ignore only that error, so the path
+	// check below decides on the entry, by name, the same way in both modes.
+	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
 		if isCorruptZip(err) {
 			return rejectZip("invalid ZIP: %w", err)
 		}
