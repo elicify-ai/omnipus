@@ -24,7 +24,9 @@
 // Grant scope (FR-024): for a shell (`bash`) command with time choices on
 // offer, a RadioGroup ("Allow this exact command" / "Allow commands starting
 // with <server-suggested prefix>") says what the time limit covers; the
-// selected scope is sent on timed actions only. The "prefix" option appears
+// selected scope is sent on timed actions only. A shell pre-flight card
+// (fs_preflight, network_preflight, blind_preflight) shows no RadioGroup and
+// sends no scope (P8 §5.3). The "prefix" option appears
 // only once the server supplied CommandSegmentInfo.suggested_prefix.
 // Per-segment display (FR-025/FR-027): when the frame carried segments, each
 // segment's command text is shown separately with its binary highlighted.
@@ -155,10 +157,16 @@ function useCountdown(expiresAt: number): { remainingMs: number; progressPct: nu
 // D8 network) carries the reason in its own args, not in a separate wire
 // field — pkg/tools/shell_permission_mode.go's requestPreflightApproval
 // sets args.adr092_kind ("fs_preflight" | "fs_preflight_blind" |
-// "network_preflight") and args.note (a human-readable sentence already
-// built server-side). Without this, the card looked exactly like an
-// ordinary "ask"-policy bash approval, with no hint that Auto had already
-// tried and failed to clear the call itself.
+// "network_preflight" | "blind_preflight") and args.note (a human-readable
+// sentence already built server-side). Without this, the card looked exactly
+// like an ordinary "ask"-policy bash approval, with no hint that Auto had
+// already tried and failed to clear the call itself.
+//
+// "blind_preflight" (P8 design §5) is the ONE card for a command whose files
+// and network addresses Omnipus could not read: its note (the visible
+// addresses and the port reach) is shown inside the "What approving does"
+// block, not in the banner. "fs_preflight_blind" is the file-only card used
+// when a running network allowance already covers the network part.
 //
 // The D3 "rule_ask" kind is a DIFFERENT thing — an ordinary operator
 // command-rule ask, not an Auto escalation (nothing tried and failed to
@@ -171,16 +179,24 @@ function useCountdown(expiresAt: number): { remainingMs: number; progressPct: nu
 // through the same banner with its own, non-escalation headline below.
 const ESCALATION_HEADLINES: Record<string, string> = {
   fs_preflight: 'This command wants to reach outside the workspace.',
-  fs_preflight_blind: "This command's filesystem reach could not be classified from its text alone.",
+  fs_preflight_blind: 'Omnipus could not read which files this command uses.',
   network_preflight: 'This command wants network access.',
+  blind_preflight: 'Omnipus could not read which files or network addresses this command uses.',
   rule_ask: 'An operator command rule requires approval for this command.',
 }
 
-function describeEscalation(args: Record<string, unknown>): { headline: string; detail: string } | null {
+// P8 design §5.3: for these shell pre-flight kinds the gateway records a
+// time choice as a path or network allowance and ignores `scope`
+// (pkg/gateway/approval_offers.go::shellPreflightKinds), so the card offers
+// no exact-command/prefix choice and the answer carries no `scope`.
+const SHELL_PREFLIGHT_KINDS: ReadonlySet<string> = new Set(['fs_preflight', 'network_preflight', 'blind_preflight'])
+
+function describeEscalation(args: Record<string, unknown>): { kind: string; headline: string; detail: string } | null {
   const kind = args.adr092_kind
   const note = args.note
   if (typeof kind !== 'string' || typeof note !== 'string' || note.length === 0) return null
   return {
+    kind,
     headline: ESCALATION_HEADLINES[kind] ?? 'This command needs more access than the sandbox currently grants.',
     detail: note,
   }
@@ -261,6 +277,9 @@ function ToolApprovalCard({
   // shell command too, and is the safer default (narrowest grant), so it is
   // selected on open regardless of whether a prefix suggestion exists.
   const isShellCommand = toolName === 'bash' && typeof args.command === 'string' && args.command.length > 0
+  // P8 §5.3: a shell pre-flight card's time choice is never a command grant.
+  const scopeChoiceApplies =
+    isShellCommand && !(typeof args.adr092_kind === 'string' && SHELL_PREFLIGHT_KINDS.has(args.adr092_kind))
   const [scope, setScope] = useState<NonNullable<ToolApprovalActionRequest['scope']>>('exact')
 
   // A prefix grant needs a server-suggested prefix to offer (FR-026's
@@ -334,11 +353,11 @@ function ToolApprovalCard({
       const timed = action === 'allow_for' || action === 'approve_version_allow_for'
       try {
         // ADR-092 D4/FR-024: a bash card's time limit keeps its narrow scope;
-        // every other body carries only the action and, when timed, its
-        // duration.
+        // every other body, shell pre-flight cards included (P8 §5.3),
+        // carries only the action and, when timed, its duration.
         const resp = await submitToolApproval(approvalId, action, {
           ...(timed && duration ? { duration } : {}),
-          ...(timed && isShellCommand ? { scope } : {}),
+          ...(timed && scopeChoiceApplies ? { scope } : {}),
         })
         if (timed) {
           // C-24/C-26: report what the server stored, never what was asked.
@@ -391,7 +410,7 @@ function ToolApprovalCard({
         setSubmitting(false)
       }
     },
-    [approvalId, dequeue, markResolved, addToast, submitting, isShellCommand, scope, resolvedAgentName, skillName],
+    [approvalId, dequeue, markResolved, addToast, submitting, scopeChoiceApplies, scope, resolvedAgentName, skillName],
   )
 
   // Safe-default handler for Escape / overlay-click / X close. The Dialog
@@ -425,7 +444,14 @@ function ToolApprovalCard({
   const replaceEntry = previewEntry?.mode === 'replace' ? previewEntry : undefined
   // The card shows only the entry's redacted copy (summary and raw dump alike).
   const shownArgs = previewEntry?.redactArgs ? previewEntry.redactArgs(args) : args
-  const argsJson = JSON.stringify(shownArgs, null, 2)
+  const escalation = replaceEntry ? null : describeEscalation(args)
+  // P8 §5.3: the combined card shows its note verbatim under "What approving
+  // does", so the raw dump leaves that one key out rather than repeat it.
+  const blindPreflight = escalation?.kind === 'blind_preflight'
+  const dumpedArgs = blindPreflight
+    ? Object.fromEntries(Object.entries(shownArgs).filter(([key]) => key !== 'note'))
+    : shownArgs
+  const argsJson = JSON.stringify(dumpedArgs, null, 2)
   const previewCtx: ToolApprovalPreviewContext = {
     toolName,
     args: shownArgs,
@@ -436,7 +462,6 @@ function ToolApprovalCard({
   const dialogTitleText = replaceEntry
     ? (replaceEntry.title?.(previewCtx) ?? 'Tool Approval Required')
     : 'Tool Approval Required'
-  const escalation = replaceEntry ? null : describeEscalation(args)
   const primaryLabel = replaceEntry?.primaryLabel ?? 'Approve Once'
   const secondaryLabel = replaceEntry?.secondaryLabel ?? 'Deny'
   const showCancelButton = replaceEntry ? (replaceEntry.showCancel ?? true) : true
@@ -551,10 +576,39 @@ function ToolApprovalCard({
                   <p className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-warning)]">
                     {escalation.headline}
                   </p>
-                  <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-warning)]/80">
-                    {escalation.detail}
-                  </p>
+                  {!blindPreflight && (
+                    <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-warning)]/80">
+                      {escalation.detail}
+                    </p>
+                  )}
                 </div>
+              </div>
+            )}
+
+            {/* P8 §5.3 (founder Q3): one card, honest about what approving
+                does — files for this run only, the server's address/reach
+                note, and what a time choice remembers. Shown above the
+                buttons, not only in the raw arguments. */}
+            {escalation && blindPreflight && (
+              <div
+                data-testid="blind-preflight-effects"
+                className="space-y-[var(--space-1)] rounded-lg bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]"
+              >
+                <p className="font-semibold">What approving does</p>
+                <p>
+                  <span className="font-semibold">Files:</span> This run only. No file access is added; the
+                  sandbox and protected-file rules still apply.
+                </p>
+                <p>
+                  <span className="font-semibold">Network:</span> {escalation.detail}
+                </p>
+                {!hasExpired && timeChoicesOffered && (
+                  <p>
+                    <span className="font-semibold">Allow for</span> remembers only network access, for{' '}
+                    {resolvedAgentName}, in all its chats, until it ends. Commands Omnipus cannot read still
+                    ask each time.
+                  </p>
+                )}
               </div>
             )}
 
@@ -660,8 +714,10 @@ function ToolApprovalCard({
 
         {/* ADR-092 D4/FR-024: what a bash card's time limit covers — only
             for a shell command with time choices on offer. "exact" is the
-            default; "prefix" appears only once the server suggested one. */}
-        {!hasExpired && timeChoicesOffered && isShellCommand && (
+            default; "prefix" appears only once the server suggested one.
+            A shell pre-flight card (file, network or combined) offers no
+            such choice (P8 §5.3). */}
+        {!hasExpired && timeChoicesOffered && scopeChoiceApplies && (
           <div className="px-[var(--space-3)] pb-[var(--space-2-5)]">
             <RadioGroup
               aria-label="What a time limit covers"
