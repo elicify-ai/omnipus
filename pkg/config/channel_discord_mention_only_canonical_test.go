@@ -164,3 +164,84 @@ func TestCanonicalChannelInstance_LegacyDiscordMentionOnlyMatchesLoadedConfig(t 
 			"a discord file already in the nested form compares equal in CanonicalChannelInstance")
 	})
 }
+
+// The omitted-type intersection (CHECK #2183 F1): the ADR-029 key grammar
+// (ParseInstanceKey) makes an entry under the key "discord" a Discord
+// connection even when its object omits "type" — the loader itself backfills
+// the type and accepts the file (normalizeChannelMap). The decided flat-true
+// meaning therefore applies to it too, and the same invariants must hold:
+// canonicalization is idempotent, and a file unchanged since load compares
+// equal to its loaded form in the compare form
+// (decisions/2026-12-10-ca-2183-discord-save-fix.md item 1;
+// docs/troubleshooting.md, saved_live_mismatch row).
+//
+// Why nested true is the decided meaning, not one acceptable reading: the
+// runtime reads ONLY group_trigger.mention_only
+// (pkg/channels/base.go::BaseChannel.ShouldRespondInGroup); no code reads the
+// flat field. If the conversion skipped key-derived entries, a saved flat
+// mention_only would silently have no effect on the connection — the same
+// silent-loss class #2183 documents. The flat key itself stays (decision
+// item 3's recorded debt).
+func TestCanonicalChannelInstance_OmittedTypeLegacyMentionOnlyMatchesLoadedConfig(t *testing.T) {
+	t.Run("canonical form is idempotent and carries the nested meaning", func(t *testing.T) {
+		var input config.ChannelInstanceConfig
+		require.NoError(t, json.Unmarshal([]byte(`{"mention_only":true,"group_trigger":{}}`), &input))
+		once, known := config.CanonicalChannelInstance("discord", input)
+		require.True(t, known, "instrument: the key-derived entry is a supported channel")
+		require.Equal(t, "discord", once.Type, "instrument: canonicalization backfills the type from the key")
+		require.True(t, once.GroupTrigger.MentionOnly,
+			"flat mention_only on a key-derived discord entry means group_trigger.mention_only")
+		require.True(t, once.MentionOnly, "the flat key is preserved, not removed (decision item 3)")
+		twice, known := config.CanonicalChannelInstance("discord", once)
+		require.True(t, known, "instrument: the canonical form is still a supported channel")
+		require.True(t, twice.GroupTrigger.MentionOnly, "the nested meaning survives a second canonicalization")
+		require.True(t, twice.MentionOnly, "the flat key survives a second canonicalization")
+		require.Equal(t, canonicalJSON(t, "discord", once), canonicalJSON(t, "discord", twice),
+			"canonicalizing an accepted omitted-type entry twice must not change the canonical form")
+	})
+
+	t.Run("unchanged omitted-type file equals its loaded form", func(t *testing.T) {
+		path := writeDiscordConfigFile(t, `{
+      "enabled": true,
+      "token_ref": "QA_A1_DISCORD_TOKEN",
+      "mention_only": true,
+      "group_trigger": {}
+    }`)
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+
+		loaded, err := config.LoadConfig(path)
+		require.NoError(t, err, "an omitted-type discord entry is a supported, loadable configuration")
+		loadedInst, ok := loaded.Channels["discord"]
+		require.True(t, ok, "instrument: the loader keeps the key-derived discord instance")
+		require.Equal(t, "discord", loadedInst.Type,
+			"instrument: the loader itself accepts the entry as discord (ADR-029 backfill)")
+		require.True(t, loadedInst.GroupTrigger.MentionOnly,
+			"the loaded copy converts the flat setting of a key-derived discord entry")
+		require.True(t, loadedInst.MentionOnly, "the flat key is preserved in the running copy")
+
+		saved := decodeSavedChannelsDoc(t, raw)
+		savedInst, ok := saved.Channels["discord"]
+		require.True(t, ok, "instrument: the saved side decodes the discord instance")
+
+		require.Equal(t, canonicalJSON(t, "discord", loadedInst), canonicalJSON(t, "discord", savedInst),
+			"an unchanged omitted-type discord file must compare equal in CanonicalChannelInstance")
+	})
+
+	t.Run("control: omitted-type slack entry is not converted and stays idempotent", func(t *testing.T) {
+		// The legacy conversion is Discord-specific (decision item 1). This
+		// control is green today and pins that a fix for the discord case
+		// does not start converting other channels' flat keys.
+		var input config.ChannelInstanceConfig
+		require.NoError(t, json.Unmarshal([]byte(`{"mention_only":true,"group_trigger":{}}`), &input))
+		once, known := config.CanonicalChannelInstance("slack", input)
+		require.True(t, known, "instrument: slack is a supported channel type")
+		require.False(t, once.GroupTrigger.MentionOnly,
+			"the legacy conversion must stay Discord-specific")
+		require.True(t, once.MentionOnly, "the flat key is preserved on other channels too")
+		twice, known := config.CanonicalChannelInstance("slack", once)
+		require.True(t, known, "instrument: the canonical form is still a supported channel")
+		require.Equal(t, canonicalJSON(t, "slack", once), canonicalJSON(t, "slack", twice),
+			"canonicalizing a non-discord omitted-type entry twice must not change the canonical form")
+	})
+}

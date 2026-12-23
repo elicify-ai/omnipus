@@ -158,3 +158,100 @@ func TestPutChannelOutbound_SavedLiveMismatch_ClearedByDisableEnable(t *testing.
 	require.Equal(t, map[string]any{"policy": "agent_may_start", "targets": []any{"discord:111"}}, stored,
 		"the recipient the recovery unblocked is persisted")
 }
+
+// writeRawOmittedTypeLegacyMentionOnlyFile rewrites the discord instance RAW
+// into the omitted-type legacy shape (CHECK #2183 F1): the object carries no
+// "type" key at all — under the ADR-029 key grammar the entry is a Discord
+// connection because of its key — with the flat "mention_only": true beside an
+// empty "group_trigger". Same raw-write rule as the typed helper above: no
+// cfgfile.Save, a plain json round-trip written with os.WriteFile.
+func writeRawOmittedTypeLegacyMentionOnlyFile(t *testing.T, f *wu6Fixture, id string) {
+	t.Helper()
+	raw, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	channelsMap, ok := doc["channels"].(map[string]any)
+	require.True(t, ok, "instrument: seeded config carries channels")
+	inst, ok := channelsMap[id].(map[string]any)
+	require.True(t, ok, "instrument: seeded config carries the discord instance")
+	delete(inst, "type")
+	inst["mention_only"] = true
+	inst["group_trigger"] = map[string]any{}
+	out, err := json.MarshalIndent(doc, "", "  ")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.f1277.configPath, out, 0600))
+
+	// Instrument: the omitted-type legacy shape is really on disk.
+	var reread map[string]any
+	raw, err = os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &reread))
+	channelsMap, ok = reread["channels"].(map[string]any)
+	require.True(t, ok, "instrument: rewritten config carries channels")
+	diskInst, ok := channelsMap[id].(map[string]any)
+	require.True(t, ok, "instrument: rewritten config carries the discord instance")
+	_, hasType := diskInst["type"]
+	require.False(t, hasType, "instrument: the object carries no type key")
+	require.Equal(t, true, diskInst["mention_only"], "instrument: legacy flat key on disk")
+	require.Equal(t, map[string]any{}, diskInst["group_trigger"], "instrument: empty group_trigger object on disk")
+}
+
+// The omitted-type recipient-save path (CHECK #2183 F1): an entry under the
+// key "discord" with NO type field, flat mention_only true and an empty
+// group_trigger is a supported, loadable Discord connection (ADR-029 key
+// grammar; the loader backfills the type). A file in that shape that nobody
+// has changed since load must accept adding an outgoing recipient
+// (docs/troubleshooting.md, saved_live_mismatch row; decisions/2026-12-10-
+// ca-2183-discord-save-fix.md item 1). RED on 268c29c02: the saved canonical
+// view skips the conversion (no explicit type) while the loaded canonical view
+// applies it, so the unchanged file still reads as an unapplied change.
+//
+// Relied-on real half-applied-change refusal controls, unchanged and named:
+// pkg/gateway/channel_outbound_divergence_spec_test.go::
+// TestT32_S28_PermissionSetCasesNeverTransferOrSilentlyExtendAGrant,
+// ::TestT32_S28F_SuccessfulRefreshMakesThePreviouslyRefusedExtensionAvailable
+// (a real divergence still refuses with 409), and
+// ::TestT32_CanonicalCorrespondence_BulkOmittedTypeIsNotASavedLiveMismatch
+// (an omitted type alone is no divergence). Removing or relaxing the 409
+// guard to turn this test green is not the fix.
+func TestPutChannelOutbound_OmittedTypeLegacyMentionOnly_AddTargetSaves(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawOmittedTypeLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	// Instruments that hold today: the loader accepts the key-derived entry
+	// as discord, and a running adapter confirms added ids.
+	live := f.al.GetConfig().Channels["discord"]
+	require.Equal(t, "discord", live.Type,
+		"instrument: the loader itself accepts the entry as discord (ADR-029 backfill)")
+	read := t14Read(t, f, "discord")
+	require.Equal(t, "running", string(read.Availability.State),
+		"instrument: the registered adapter survived the reload and the connection is running")
+
+	rec := t14Put(t, f, "discord", "agent_may_start", []string{"discord:111"}, read.Revision)
+	require.Equal(t, http.StatusOK, rec.Code,
+		"adding a recipient on an unchanged omitted-type file must save: %s", rec.Body.String())
+	var written gen.ChannelOutboundWriteResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &written))
+	require.Equal(t, []string{"discord:111"}, written.Outbound.Targets, "the added recipient is the stored list")
+
+	doc := readOutboundConfigChannelsFile(t, f)
+	inst, ok := doc["discord"].(map[string]any)
+	require.True(t, ok, "instrument: the persisted config carries the discord instance")
+	stored, ok := inst["outbound"].(map[string]any)
+	require.True(t, ok, "instrument: the persisted config carries outbound")
+	require.Equal(t, map[string]any{"policy": "agent_may_start", "targets": []any{"discord:111"}}, stored,
+		"the added recipient is persisted")
+	_, hasType := inst["type"]
+	require.False(t, hasType, "the save must not invent a type key")
+	require.Equal(t, true, inst["mention_only"], "the flat legacy key stays on disk")
+	require.Equal(t, map[string]any{}, inst["group_trigger"], "group_trigger stays as the file had it")
+
+	// The decided meaning after the fix (see the pkg/config sibling test for
+	// the oracle): the running copy of a key-derived discord entry carries the
+	// converted setting, and the flat key stays (decision item 3's debt).
+	require.True(t, live.GroupTrigger.MentionOnly,
+		"the running copy converts the flat setting of a key-derived discord entry")
+	require.True(t, live.MentionOnly, "the flat key is preserved in the running copy")
+}
