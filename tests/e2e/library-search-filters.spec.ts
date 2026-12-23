@@ -154,6 +154,11 @@ test('T-E-01: type filter with words and per-type sets, letter case ignored (BS-
     await page.getByRole('menuitemcheckbox', { name: 'PDFs' }).click();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('library-search-mode')).toHaveText(/PDFs/);
+    // CR-03's family: the summary can render before the replacement
+    // response lands, and the previous leg ALSO rendered exactly 2 rows — a
+    // count alone cannot tell stale from fresh. Wait for a row only the new
+    // response can contain before sampling names.
+    await expect(rows.filter({ hasText: 'k-B.PDF' })).toHaveCount(1);
     await expect(rows).toHaveCount(2);
     const pdfsOnly = await listedHitNames(page);
     expect(new Set(pdfsOnly)).toEqual(new Set(['k-B.PDF', 'k-a.pdf']));
@@ -179,6 +184,7 @@ test('T-E-02: size preset and a past modified range (BS-8, BS-16)', async ({ pag
     await login(page, gw, ws.id);
 
     // BS-16: "under 100 KB" keeps every DS-1 file and excludes big.bin.
+    const rows = page.locator('[data-testid="library-search-results"] [data-testid="file-search-name-hit"]');
     await page.getByRole('button', { name: 'Size filter: any size' }).click();
     // Section 12: the kit FilterMenu renders single-choice items as menuitem.
     await page.getByRole('menuitem', { name: 'Under 100 KB' }).click();
@@ -188,6 +194,12 @@ test('T-E-02: size preset and a past modified range (BS-8, BS-16)', async ({ pag
     // (fileSearchFilters.ts); the MENU label above is title-case — both
     // spellings are asserted for what they are.
     await expect(page.getByTestId('library-search-mode')).toHaveText(/under 100 KB/);
+    // CR-03: the summary can appear before the first response's rows do, so
+    // sampling names right after the summary wait can read an empty (or
+    // stale) list and reject correct behaviour. Wait for the expected rows —
+    // every seeded DS-1 file, all tiny, big.bin excluded (the count derives
+    // from the fixture itself) — BEFORE sampling names.
+    await expect(rows).toHaveCount(Object.keys(DS1_FILES).length);
     const under100k = await listedHitNames(page);
     expect(under100k).not.toContain('big.bin');
     expect(under100k).toContain('k-a.pdf');
@@ -201,6 +213,10 @@ test('T-E-02: size preset and a past modified range (BS-8, BS-16)', async ({ pag
     await pickDay(page, 'Modified to', '2020-12-31');
     await page.getByRole('button', { name: 'Apply' }).click();
     await expect(page.getByTestId('library-search-mode')).toHaveText(/modified from .*2020/);
+    // CR-03 again, second leg: the prior leg rendered 15 rows, so the count
+    // wait below can only be satisfied by the replacement response — then
+    // the sample is safe.
+    await expect(rows).toHaveCount(1);
     const pastOnly = await listedHitNames(page);
     expect(new Set(pastOnly)).toEqual(new Set(['k-report.csv']));
   } finally {
@@ -239,6 +255,7 @@ test('T-E-03: Created Today with an independent birth-time receipt selecting the
     } catch (err) {
       throw new Error(
         `birth-time probe failed on this runner; the expected branch cannot be selected: ${String(err)}`,
+        { cause: err },
       );
     }
     if (!/^\d+$/.test(receipt)) {
