@@ -125,7 +125,7 @@ The web app signs you in once, then uses a session cookie; signing in does not g
 |---|---|---|
 | `unauthorized: no users configured, complete onboarding first` | Fresh install: no account, no `OMNIPUS_BEARER_TOKEN` | Complete onboarding — next section |
 | `unauthorized: missing Bearer token` | A script sent no token, or your browser session expired | Sign in again, or send a Bearer token |
-| `unauthorized: invalid Bearer token` | The token matches no account and no command-line token. Tokens that earlier versions created at browser sign-in stop working the next time that person signs in. | Use the token in `cli.token`. |
+| `unauthorized: invalid Bearer token` | The token matches no account and no command-line token. Tokens that earlier versions created at browser sign-in usually stop working the next time that person signs in. To end all tokens of an account for certain, change its password. | Use the token in `cli.token`. |
 
 For local development only, `"dev_mode_bypass": true` under `gateway` lets requests through with no token; the gateway warns at boot and answers 503 on admin routes while it is on. Never enable it on a machine others can reach.
 
