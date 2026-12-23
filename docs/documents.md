@@ -171,7 +171,7 @@ Refusals, each starting with `preview_document:`:
 | `file exceeds the 50 MiB preview limit` | Larger files are not previewed |
 | `password-protected documents cannot be previewed` | Encrypted documents are refused |
 | `the document has N pages` | The requested pages are all past the end. A range that runs past the end is shortened instead, for example "pages 25–30 of 30 (requested 25–40)" |
-| `timed out after 120 s` or `stopped` | One preview may take at most 120 seconds, including waiting for its turn; Stop ends it at once |
+| `timed out after 120 s` or `stopped` | One preview may take at most 120 seconds, including waiting for its turn; Stop ends it at once. Ask the agent to preview the file again; asking for fewer pages (a page range) can keep the preview inside the limit |
 
 The agent reads the file with exactly the access `read_file` has: a file the
 agent may not read is refused with the same answer `read_file` gives.
