@@ -4,7 +4,11 @@
 //
 // Drives PreviewPageViewer with the catalogued dialog. Page changes must be
 // visible (indicator, image alt, polite "Page n of N") and the viewer node
-// must stay the same node — §5.4: keyed by the group, not the page.
+// must stay the same node — §5.4: keyed by the group, not the page. The
+// displayed image must be the page being viewed's own image (the fixture's
+// URL for it), and loading must show the placeholder with the picture hidden
+// until that page's image loads (§5.3 states table: "Enlarged view loading /
+// error → loading indicator").
 
 import { useState, type ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
@@ -37,6 +41,15 @@ function content(index: number, numbers: readonly number[], pageCount = numbers.
     pageCount,
     openerPage: pages[index].pageNumber,
   }
+}
+
+// The expected image URL for a fixture page: derived from the data this file
+// passes to the viewer (the page → image URL mapping above), never from the
+// component's internals.
+function fixtureSrc(pages: readonly PreviewViewerPage[], pageNumber: number): string {
+  const page = pages.find((candidate) => candidate.pageNumber === pageNumber)
+  if (!page) throw new Error(`fixture has no page ${pageNumber}`)
+  return page.src
 }
 
 function indicator(): HTMLElement {
@@ -77,6 +90,13 @@ describe('PreviewPageViewer (§5.4, docs/documents.md)', () => {
 
     expect(screen.getByRole('heading', { name: caption })).toBeInTheDocument()
     expect(screen.getByRole('img', { name: caption })).toBeInTheDocument()
+    // Until page 12's image loads, the viewer shows the loading placeholder
+    // with the picture hidden (§5.3 "Enlarged view loading") — and the
+    // picture is page 12's own image (the fixture's URL for it).
+    const opened = screen.getByRole('img', { name: caption })
+    expect(opened).toHaveAttribute('src', fixtureSrc(shown.pages, 12))
+    expect(screen.getByTestId('preview-page-loading')).toBeInTheDocument()
+    expect(opened).toHaveClass('invisible')
     expect(indicator()).toHaveTextContent('Page 12 of 30')
     const region = screen.getByTestId('preview-page-region')
     expect(region).toHaveFocus()
@@ -87,17 +107,50 @@ describe('PreviewPageViewer (§5.4, docs/documents.md)', () => {
 
   it('moves one page at a time with Next page and Previous page and announces Page n of N', async () => {
     const user = userEvent.setup()
-    await openViewer(content(1, [11, 12, 13], 30))
+    const shown = content(1, [11, 12, 13], 30)
+    await openViewer(shown)
+
+    // Before page 12's image loads (§5.3 "Enlarged view loading"): the
+    // loading placeholder is up, the picture is hidden behind it, and the
+    // picture is page 12's own image (the fixture's URL), not another page's.
+    let img = screen.getByRole('img', { name: `${DOC} · page 12 of 30` })
+    expect(img).toHaveAttribute('src', fixtureSrc(shown.pages, 12))
+    expect(screen.getByTestId('preview-page-loading')).toBeInTheDocument()
+    expect(img).toHaveClass('invisible')
+
+    // The page-12 image finishes loading: the placeholder goes and the
+    // picture is no longer hidden.
+    fireEvent.load(img)
+    img = screen.getByRole('img', { name: `${DOC} · page 12 of 30` })
+    expect(screen.queryByTestId('preview-page-loading')).toBeNull()
+    expect(img).not.toHaveClass('invisible')
 
     await user.click(screen.getByRole('button', { name: 'Next page' }))
     expect(indicator()).toHaveTextContent('Page 13 of 30')
     expect(announcement()).toHaveTextContent('Page 13 of 30')
-    expect(screen.getByRole('img', { name: `${DOC} · page 13 of 30` })).toBeInTheDocument()
+    // The displayed image is page 13's own image, and the viewer is back in
+    // the loading state until that page's image loads.
+    img = screen.getByRole('img', { name: `${DOC} · page 13 of 30` })
+    expect(img).toHaveAttribute('src', fixtureSrc(shown.pages, 13))
+    expect(screen.getByTestId('preview-page-loading')).toBeInTheDocument()
+    expect(img).toHaveClass('invisible')
+    fireEvent.load(img)
+    img = screen.getByRole('img', { name: `${DOC} · page 13 of 30` })
+    expect(screen.queryByTestId('preview-page-loading')).toBeNull()
+    expect(img).not.toHaveClass('invisible')
 
     await user.click(screen.getByRole('button', { name: 'Previous page' }))
     await user.click(screen.getByRole('button', { name: 'Previous page' }))
     expect(indicator()).toHaveTextContent('Page 11 of 30')
     expect(announcement()).toHaveTextContent('Page 11 of 30')
+    img = screen.getByRole('img', { name: `${DOC} · page 11 of 30` })
+    expect(img).toHaveAttribute('src', fixtureSrc(shown.pages, 11))
+    expect(screen.getByTestId('preview-page-loading')).toBeInTheDocument()
+    expect(img).toHaveClass('invisible')
+    fireEvent.load(img)
+    img = screen.getByRole('img', { name: `${DOC} · page 11 of 30` })
+    expect(screen.queryByTestId('preview-page-loading')).toBeNull()
+    expect(img).not.toHaveClass('invisible')
   })
 
   it('moves three pages with the Right arrow without remounting, then Left moves back one', async () => {
