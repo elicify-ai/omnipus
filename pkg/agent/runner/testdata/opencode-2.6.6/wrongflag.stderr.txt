@@ -1,0 +1,3 @@
+
+ERROR
+  Unrecognized flag: --definitely-not-a-real-flag in command opencode run
