@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -20,11 +21,37 @@ func WithBrowserSignIn(ctx context.Context, e *browsersession.Entry) context.Con
 	return context.WithValue(ctx, browserSignInCtxKey{}, e)
 }
 
+// browserSignInLookup is a deferred sign-in lookup stored under
+// browserSignInCtxKey. WithBrowserSignInLookup wraps it in sync.OnceValue,
+// so it is safe for concurrent use and runs its lookup at most once.
+type browserSignInLookup func() *browsersession.Entry
+
+// WithBrowserSignInLookup records a sign-in lookup that runs at most once, on
+// the first BrowserSignInFrom call, and never if nothing asks. The
+// dev_mode_bypass branch of checkBearerAuth uses it so the slow secret
+// compare runs only for the few routes that need the sign-in (#1096 FR-092).
+// A nil lookup records nothing. Contexts derived from the returned one see
+// the same once-lookup, so the compare never runs twice for one request.
+func WithBrowserSignInLookup(ctx context.Context, lookup func() *browsersession.Entry) context.Context {
+	if lookup == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, browserSignInCtxKey{}, browserSignInLookup(sync.OnceValue(lookup)))
+}
+
 // BrowserSignInFrom returns the sign-in that authenticated the request, or
-// nil for a bearer, CLI, env-token or anonymous request (FR-081).
+// nil for a bearer, CLI, env-token or anonymous request (FR-081). Under
+// dev_mode_bypass it runs the request's deferred lookup (at most once) and
+// returns its result: nil when the cookie does not resolve to a live sign-in.
 func BrowserSignInFrom(ctx context.Context) *browsersession.Entry {
-	e, _ := ctx.Value(browserSignInCtxKey{}).(*browsersession.Entry)
-	return e
+	switch v := ctx.Value(browserSignInCtxKey{}).(type) {
+	case *browsersession.Entry:
+		return v
+	case browserSignInLookup:
+		return v()
+	default:
+		return nil
+	}
 }
 
 // ResolveBrowserSignIn resolves the omnipus-session cookie against the

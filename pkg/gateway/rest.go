@@ -585,6 +585,8 @@ func (a *restAPI) withAuthAndBodyLimit(handler http.HandlerFunc, bodyLimit int64
 		ctx := r.Context()
 		if result.BrowserSignIn != nil {
 			ctx = middleware.WithBrowserSignIn(ctx, result.BrowserSignIn)
+		} else if result.browserSignInLookup != nil {
+			ctx = middleware.WithBrowserSignInLookup(ctx, result.browserSignInLookup)
 		}
 		if result.User != nil {
 			ctx = context.WithValue(ctx, UserContextKey{}, result.User)

@@ -163,8 +163,8 @@ const SECTION_NAMES = [
   'Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in',
   'Gateway', 'Data & retention', 'About',
 ];
-// #1096 FR-103: Sign-in sits right after Programs, still in Security
-// (src/components/settings/settingsSections.ts, group 1).
+// #1096 FR-103, spec :460: 13 sections; the Security group is Protection,
+// Sandbox & network, Keys & secrets, Programs, Sign-in.
 const SECURITY_NAMES = ['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in'];
 const PROGRAMS_READ = '**/api/v1/programs';
 // Settings C-6 corrected by 5cfdb112d: the switch saves through S1's

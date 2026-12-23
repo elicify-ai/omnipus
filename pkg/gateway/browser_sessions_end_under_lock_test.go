@@ -2,7 +2,7 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-// browser_sessions_end_under_lock_test.go — RED tests for #1096: the two
+// browser_sessions_end_under_lock_test.go — tests for #1096: the two
 // requests that end sign-ins check the caller's sign-in again under the
 // registry lock and answer 401 if it has ended (spec C-1 item 6 / FR-095).
 //

@@ -2,7 +2,7 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-// browser_sessions_bypass_mint_test.go — RED tests for #1096: the
+// browser_sessions_bypass_mint_test.go — tests for #1096: the
 // gateway.dev_mode_bypass cookie path (spec FR-092; the signed-in-browsers
 // spec's credentials × endpoints table and mint rows):
 //
@@ -13,17 +13,26 @@
 //	    LIVE browser sign-in can mint a preview token: 201 — the same
 //	    preview-mint route the e2e "preview-headed" test uses
 //	    (POST /api/v1/library/preview-token, the API's only success status).
-//	(2) after that sign-in is ended, the same cookie is refused: the mint
-//	    answers 401 with the mint handler's fixed session-less refusal
-//	    (spec :527: a link minted by an ended sign-in gets the same refusal
-//	    an unknown preview token gets today; :969 B's preview links refused).
-//	(3) bypass with NO Authorization header and NO session cookie — the
+//	    The minted preview URL then serves the granted bytes: 200, the body
+//	    carries the document (FR-092 positive control — a link that never
+//	    worked would make the post-end refusal meaningless).
+//	(2) bypass with a still-live cookie: the three sign-in list endpoints
+//	    answer 403 person_session_required (spec :926 credentials × endpoints
+//	    table, "dev bypass on" row: 403 person_session_required ×3). The 403
+//	    body carries error + code only — no identity — because the person
+//	    gate refuses before any identity resolution.
+//	(3) after that sign-in is ended, the same cookie is refused: the mint
+//	    answers 401 with the mint handler's fixed refusal text (spec :283,
+//	    C-1 item 6 / FR-095: a preview mint that authenticates after the end
+//	    checks the published set again under the grant store's lock and is
+//	    refused if the id is ended); and the SAME minted URL now answers the
+//	    unknown-token refusal — 404, none of the granted bytes (spec :527: a
+//	    link minted by an ended sign-in gets the same refusal an unknown
+//	    preview token gets today; FR-092).
+//	(4) bypass with NO Authorization header and NO session cookie — the
 //	    request still carries the CSRF pair a browser page carries: 401
 //	    "preview tokens can only be minted by an authenticated session"
-//	    (the mint handler's fixed refusal).
-//	(4) bypass with a live cookie: the three sign-in list endpoints still
-//	    answer 403 person_session_required (spec :926 credentials × endpoints
-//	    table, "dev bypass on" row: 403 person_session_required ×3).
+//	    (the mint handler's fixed refusal text).
 //
 // Oracles come from the spec and the release behaviour,
 // never from the new code. The env is the real HTTP surface: production
@@ -32,10 +41,10 @@
 // file, and a real workspace record + Library document on disk. The ONLY
 // fixture override is cfg.Gateway.DevModeBypass=true.
 //
-// The ended state in (2) is reached through the production store path
+// The ended state in (3) is reached through the production store path
 // (Store.Do + Tx.End, CauseSignOut) — the same call HandleLogout makes —
 // because under bypass the HTTP ending routes are 403 person_session_required
-// BY SPEC (the :926 row this same test asserts in (4)); the store call is
+// BY SPEC (the :926 row this same test asserts in (2)); the store call is
 // fixture mechanics, never the oracle.
 package gateway
 
@@ -72,7 +81,7 @@ const (
 )
 
 // laneCBypassMintGateway is laneCStartGatewayCfg with the api handle kept, so
-// the test can reach the production sign-in store for (2)'s ended state, and
+// the test can reach the production sign-in store for (3)'s ended state, and
 // with gateway.dev_mode_bypass=true — this file's mode under test. Everything
 // else mirrors laneCStartGatewayCfg exactly: fresh auth limiters (#598), the
 // config written to disk, the production registration, the boot's CSRF
@@ -134,9 +143,19 @@ func laneCBypassMintBodyWire() map[string]any {
 	}
 }
 
+// laneCBypassMintGetURL GETs the minted preview URL with the server's own
+// client: preview links are token-only URLs — no cookies, no Authorization.
+func laneCBypassMintGetURL(t *testing.T, srv *httptest.Server, path string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+	require.NoError(t, err)
+	res, err := srv.Client().Do(req)
+	require.NoError(t, err)
+	return res
+}
+
 // TestBrowserSessions_BypassLiveCookieMintsAndRefusal — the four
-// oracle items above. RED on the pre-change tree is the proof; a
-// green here is a finding, never a pass to celebrate.
+// oracle items above, on the real HTTP surface.
 func TestBrowserSessions_BypassLiveCookieMintsAndRefusal(t *testing.T) {
 	home := t.TempDir()
 	laneCBypassMintFixture(t, home)
@@ -147,7 +166,8 @@ func TestBrowserSessions_BypassLiveCookieMintsAndRefusal(t *testing.T) {
 	api, srv := laneCBypassMintGateway(t, home)
 	b := laneCBrowserFromEntry(t, srv, entry)
 
-	// (1) bypass + LIVE cookie, no Authorization header: 201.
+	// (1) bypass + LIVE cookie, no Authorization header: 201; then the minted
+	// preview URL serves the granted bytes (the FR-092 positive control).
 	res := b.do(http.MethodPost, "/api/v1/library/preview-token", laneCBypassMintBodyWire(), true)
 	defer res.Body.Close()
 	laneCRequireStatus(t, res, http.StatusCreated,
@@ -155,12 +175,42 @@ func TestBrowserSessions_BypassLiveCookieMintsAndRefusal(t *testing.T) {
 			"(#1096 FR-092: the same preview-mint route the e2e preview-headed test uses)")
 	minted := laneCDecode(t, res)
 	require.NotEmpty(t, minted["token"], "the 201 mint must return a token (the grant the url points at)")
-	require.NotEmpty(t, minted["url"], "the 201 mint must return the preview url (the mint's response shape)")
+	mintedURL, _ := minted["url"].(string)
+	require.NotEmpty(t, mintedURL, "the 201 mint must return the preview url (the mint's response shape)")
+	resServed := laneCBypassMintGetURL(t, srv, mintedURL)
+	defer resServed.Body.Close()
+	laneCRequireStatus(t, resServed, http.StatusOK,
+		"the minted preview URL must serve the granted bytes while the sign-in is live (FR-092 positive control)")
+	require.Contains(t, laneCReadBody(t, resServed), laneCBypassMintBody,
+		"the served body must carry the granted document bytes")
 
-	// (2) the sign-in is ended, then the SAME cookie must be refused: 401
-	// with the mint handler's fixed session-less refusal (spec :527/:969).
-	// Fixture mechanics through the production store path — the HTTP ending
-	// routes are 403 under bypass by spec, which (4) asserts.
+	// (2) bypass + STILL-LIVE cookie: the three sign-in list endpoints still
+	// 403 person_session_required (spec :926, "dev bypass on" row). The 403
+	// body carries error + code only — no identity — because the person gate
+	// refuses before any identity resolution; there is no bypass identity to
+	// assert on the wire.
+	rows := []struct {
+		method, path, what string
+	}{
+		{http.MethodGet, "/api/v1/auth/browser-sessions", "list"},
+		{http.MethodDelete, "/api/v1/auth/browser-sessions/" + entry.ID, "end one"},
+		{http.MethodPost, "/api/v1/auth/browser-sessions/sign-out-others", "sign out the others"},
+	}
+	for _, row := range rows {
+		resList := b.do(row.method, row.path, nil, true)
+		laneCRequireStatus(t, resList, http.StatusForbidden,
+			"the "+row.what+" route must stay behind the person gate under bypass "+
+				"(spec :926: dev bypass on → 403 person_session_required)")
+		got := laneCDecode(t, resList)
+		require.Equal(t, "person_session_required", got["code"],
+			"the "+row.what+" refusal must carry the person_session_required code (spec :926)")
+		resList.Body.Close()
+	}
+
+	// (3) the sign-in is ended, then the SAME cookie must be refused. Fixture
+	// mechanics through the production store path (Store.Do + Tx.End,
+	// CauseSignOut — the call HandleLogout makes): under bypass the HTTP
+	// ending routes are 403 by spec, which (2) asserts.
 	store := api.signInStore()
 	require.NotNil(t, store, "the sign-in store must be live after registration")
 	var endErr error
@@ -174,13 +224,24 @@ func TestBrowserSessions_BypassLiveCookieMintsAndRefusal(t *testing.T) {
 	defer res2.Body.Close()
 	laneCRequireStatus(t, res2, http.StatusUnauthorized,
 		"an ENDED sign-in's cookie must not mint a preview token under bypass "+
-			"(spec :527: the same refusal an unknown preview token gets today)")
+			"(spec :283, C-1 item 6 / FR-095: a mint authenticating after the end is refused)")
 	refused := laneCDecode(t, res2)
 	require.Equal(t, "preview tokens can only be minted by an authenticated session", refused["error"],
-		"the ended sign-in's refusal must be the mint handler's fixed session-less refusal")
+		"the ended sign-in's refusal must be the mint handler's fixed refusal text")
 
-	// (3) bypass with NO Authorization header and NO session cookie: 401 with
-	// the mint handler's fixed refusal. The request carries the CSRF pair the
+	// The SAME minted URL after the end: the unknown-token refusal — 404,
+	// none of the granted bytes (spec :527; FR-092: a fresh request with a
+	// revoked grant must be refused as an unknown grant is refused today —
+	// the refusal status the existing browser-sessions preview test pins).
+	resRevoked := laneCBypassMintGetURL(t, srv, mintedURL)
+	defer resRevoked.Body.Close()
+	laneCRequireStatus(t, resRevoked, http.StatusNotFound,
+		"the minted preview URL must answer the unknown-token refusal after the sign-in ends (spec :527)")
+	require.NotContains(t, laneCReadBody(t, resRevoked), laneCBypassMintBody,
+		"the refusal must not carry the granted document bytes")
+
+	// (4) bypass with NO Authorization header and NO session cookie: 401 with
+	// the mint handler's fixed refusal text. The request carries the CSRF pair the
 	// same way (1) does (cookie + matching X-CSRF-Token header) so it passes
 	// the CSRF gate and reaches the mint handler — the refusal must come from
 	// the mint, never from CSRFMiddleware. No jar: the CSRF cookie is the
@@ -200,24 +261,4 @@ func TestBrowserSessions_BypassLiveCookieMintsAndRefusal(t *testing.T) {
 	refusedNone := laneCDecode(t, res3)
 	require.Equal(t, "preview tokens can only be minted by an authenticated session", refusedNone["error"],
 		"the no-credential refusal must carry the mint handler's exact message")
-
-	// (4) bypass + live cookie: the three sign-in list endpoints still 403
-	// person_session_required (spec :926, "dev bypass on" row).
-	rows := []struct {
-		method, path, what string
-	}{
-		{http.MethodGet, "/api/v1/auth/browser-sessions", "list"},
-		{http.MethodDelete, "/api/v1/auth/browser-sessions/" + entry.ID, "end one"},
-		{http.MethodPost, "/api/v1/auth/browser-sessions/sign-out-others", "sign out the others"},
-	}
-	for _, row := range rows {
-		res4 := b.do(row.method, row.path, nil, true)
-		laneCRequireStatus(t, res4, http.StatusForbidden,
-			"the "+row.what+" route must stay behind the person gate under bypass "+
-				"(spec :926: dev bypass on → 403 person_session_required)")
-		got := laneCDecode(t, res4)
-		require.Equal(t, "person_session_required", got["code"],
-			"the "+row.what+" refusal must carry the person_session_required code (spec :926)")
-		res4.Body.Close()
-	}
 }

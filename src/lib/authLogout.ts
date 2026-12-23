@@ -137,12 +137,23 @@ function parseCounts(raw: string | null): UnsentCounts | null {
 // after the answer belongs to the same voluntary sign-out. No timer ends it.
 //
 // "Back in the app" is the app routes' sign-in gate letting the person in,
-// and only a gate check that started after the answer counts. The gate takes
-// the answer count when its check starts (manualSignOutTicket); every answer
-// adds one, so a check that started earlier sees a moved count.
+// and only a gate check that started after the sign-out counts. The gate
+// takes the sign-out count when its check starts (manualSignOutTicket); every
+// manual answer and every forced sign-out's count adds one, so a check that
+// started earlier sees a moved count.
+//
+// FR-097, one count per forced sign-out: the first forced sign-out counts and
+// stores the notice and sets forcedNoticeSaved; later calls for the same
+// sign-out (a late 1008 or 401, the other socket) store nothing, read or not.
+// By then the sign-out listeners have dropped the drafts while the outbound
+// queue is still there, so a second count would be wrong, and a notice stored
+// after the sign-in screen read the first one would show up later, stale.
+// Every sign-in reloads the page, which resets it; the gate letting the
+// person in without a reload resets it in endManualSignOut. No timer.
 let manualSignOutActive = false
 let manualAnswerPending = false
 let manualAnswerSeq = 0
+let forcedNoticeSaved = false
 
 /** Marks the manual Sign out as started; its answer is outstanding. */
 export function beginManualSignOut(): void {
@@ -150,20 +161,22 @@ export function beginManualSignOut(): void {
   manualAnswerPending = true
 }
 
-/** The answer count when the gate's check starts; pass it to endManualSignOut. */
+/** The sign-out count when the gate's check starts; pass it to endManualSignOut. */
 export function manualSignOutTicket(): number {
   return manualAnswerSeq
 }
 
 /**
  * The gate let the person in (back in the app without a reload, e.g. after a
- * failed manual Sign out whose session still works): a later forced sign-out
- * shows its own notice again. Only when no answer is outstanding now and no
- * answer arrived since the gate's check started.
+ * failed manual Sign out whose session still works): the sign-out, manual or
+ * forced, is over, and a later forced sign-out counts and shows its own
+ * notice again. Only when no manual answer is outstanding now and no answer
+ * or forced count happened since the gate's check started.
  */
 export function endManualSignOut(ticket: number): void {
   if (manualAnswerPending || ticket !== manualAnswerSeq) return
   manualSignOutActive = false
+  forcedNoticeSaved = false
 }
 
 /**
@@ -231,13 +244,20 @@ export function forceLogout(reason: LogoutReason = 'elsewhere'): void {
     // FR-097: count what this browser could not keep before the sign-out
     // listeners drop it. Counts and reason are kept in memory and, where
     // available, in session storage.
-    const counts = countUnsent()
-    reasonSlot = reason
-    countsSlot = counts
-    manualResultSlot = null
-    takeItem(MANUAL_RESULT_KEY)
-    storeItem(LOGOUT_REASON_KEY, reason)
-    storeItem(UNSENT_COUNTS_KEY, JSON.stringify(counts))
+    // One count per sign-out (forcedNoticeSaved above): later calls store
+    // nothing, read or not.
+    if (!forcedNoticeSaved) {
+      forcedNoticeSaved = true
+      // A gate check that started before this sign-out must not end it.
+      manualAnswerSeq += 1
+      const counts = countUnsent()
+      reasonSlot = reason
+      countsSlot = counts
+      manualResultSlot = null
+      takeItem(MANUAL_RESULT_KEY)
+      storeItem(LOGOUT_REASON_KEY, reason)
+      storeItem(UNSENT_COUNTS_KEY, JSON.stringify(counts))
+    }
   }
 
   // Sync the Zustand auth store if it is already loaded (avoids a circular

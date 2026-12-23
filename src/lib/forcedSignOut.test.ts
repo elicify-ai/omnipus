@@ -24,7 +24,13 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { LOGOUT_REASON_MESSAGE, forceLogout, consumeLogoutReason } from './authLogout'
+import {
+  LOGOUT_REASON_MESSAGE,
+  endManualSignOut,
+  forceLogout,
+  consumeLogoutReason,
+  manualSignOutTicket,
+} from './authLogout'
 import { BrowserLiveWsConnection } from './browserLiveWs'
 import { consumeLoginReturn, safeAppPath } from '@/routes/-loginReturn'
 
@@ -85,6 +91,11 @@ afterEach(() => {
   // forceLogout's 2-second debounce flag reset (authLogout.ts) so the next
   // test starts a fresh cycle; fake timers make that instant.
   vi.advanceTimersByTime(2_000)
+  // The one-count-per-sign-out state is reset the way the sign-in gate does
+  // it when it lets the person back in (endManualSignOut with the current
+  // ticket), so the next test's forced sign-out counts and stores its own
+  // notice again — setup only, no assertion changes.
+  endManualSignOut(manualSignOutTicket())
   vi.useRealTimers()
   vi.unstubAllGlobals()
   // Restore spies: the storage-denied row's

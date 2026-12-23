@@ -62,6 +62,11 @@ type AuthResult struct {
 	// BrowserSignIn is the sign-in that authenticated a cookie request
 	// (#1096); nil for every other credential.
 	BrowserSignIn *browsersession.Entry
+	// browserSignInLookup is set only by the dev_mode_bypass branch: a
+	// deferred lookup of the request's browser sign-in, which withAuth puts
+	// into the request context through middleware.WithBrowserSignInLookup
+	// (#1096 FR-092).
+	browserSignInLookup func() *browsersession.Entry
 }
 
 // resolveBearerIdentity resolves a raw bearer token (already stripped of the
@@ -183,11 +188,23 @@ func checkBearerAuth(ctx context.Context, w http.ResponseWriter, r *http.Request
 		// identity stays devBypassUser and ViaSessionCookie stays false, so
 		// person-only routes keep refusing. No cookie, or one that does not
 		// resolve to a live sign-in, leaves the result exactly as before.
-		result := AuthResult{Authenticated: true, User: &devBypassUser}
-		if user, entry, err := middleware.ResolveBrowserSignIn(r, signInStoreFromContext(ctx), cfg.Gateway.Users); err == nil && user != nil {
-			result.BrowserSignIn = entry
+		// The lookup is deferred: it includes a deliberately slow secret
+		// compare, and only preview minting and callerSignIn need the
+		// sign-in, so it runs once on first use (middleware.BrowserSignInFrom)
+		// and never for any other request. It captures this request, its
+		// store and this config's users, and lives only as long as the
+		// request. An error or a nil user yields no sign-in (fail closed).
+		store, users := signInStoreFromContext(ctx), cfg.Gateway.Users
+		return AuthResult{
+			Authenticated: true,
+			User:          &devBypassUser,
+			browserSignInLookup: func() *browsersession.Entry {
+				if user, entry, err := middleware.ResolveBrowserSignIn(r, store, users); err == nil && user != nil {
+					return entry
+				}
+				return nil
+			},
 		}
-		return result
 	}
 
 	if !strings.HasPrefix(auth, prefix) {

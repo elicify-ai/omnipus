@@ -201,8 +201,8 @@ test.describe('operator controls', () => {
     await page.goto('/#/settings');
     const sections = page.getByRole('navigation', { name: 'Settings sections' });
     const links = sections.getByRole('link');
-    // Settings FR-001/C-6, amended by #1096 FR-103: Sign-in is thirteenth
-    // overall, right after Programs (settingsSections.ts, group 1 Security).
+    // Settings FR-001/C-6, amended by #1096 FR-103 (spec :460): Sign-in is
+    // thirteenth overall, right after Programs, in Security.
     await expect(links).toHaveCount(13, { timeout: 20_000 });
     await expect(links).toHaveText([
       'Providers', 'Memory & recaps', 'System agents', 'Third-party agents', 'Limits',

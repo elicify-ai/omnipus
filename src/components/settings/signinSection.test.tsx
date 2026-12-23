@@ -1,5 +1,5 @@
 /**
- * signinSection.test.tsx — signed-in-browsers-spec.md, RED.
+ * signinSection.test.tsx — signed-in-browsers-spec.md.
  *
  * Test Plan order 25 (User Story 8; "UI Screens and States" S1–S6, dataset
  * D-17, FR-074, FR-090, FR-103, FR-106). The section mounts through the real
@@ -738,9 +738,6 @@ describe('CA R4 — the S5a stale warning announcements', () => {
 // exactly ONE status region, and for "no answer, refresh failed" the warning
 // text visible exactly once (any status copy of it may exist only as sr-only).
 // Oracles from the spec lines, never from the code.
-//
-// RED on the pre-change tree: if any row is green here that is a finding to
-// report, never a pass to celebrate.
 
 /** True when el or any ancestor carries the sr-only class (invisible by CSS). */
 function hasSrOnlyAncestor(el: Element): boolean {
@@ -768,7 +765,7 @@ async function expectG23OutcomeShape(text: string) {
   ).toBe(false)
   // Scoped to the Sign-in section's row container (data-settings-row, FR-075):
   // other components may render their own status regions elsewhere on the
-  // document; the CA's "ONE visible status region" is this section's.
+  // document; the one visible status region is this section's.
   const row = document.querySelector('[data-settings-row="signed-in-browsers"]')
   expect(row, 'the Sign-in section row container must be rendered').not.toBeNull()
   const regions = row!.querySelectorAll('[role="status"]')
@@ -879,5 +876,39 @@ describe('G-23 — outcome texts are visible, in the one status region, above th
         'a non-visible copy of the warning text may exist only as the status region sr-only copy (G-23)',
       ).not.toBeNull()
     }
+  })
+})
+
+describe('S6 — the outcome line stays until the next action', () => {
+  it('while a second action is pending, the first action\'s outcome text is already gone', async () => {
+    await openLoadedSection()
+    // First action completes: End Safari on iPadOS, its outcome line is drawn
+    // in the one status region (the G-23 shape rows pin that region).
+    routes = [
+      listRoute(),
+      endRoute('bbbbbbbbbbbbbbbb', () => {
+        currentList = currentList.filter((s) => s.id !== 'bbbbbbbbbbbbbbbb')
+        return { status: 204 }
+      }),
+    ]
+    fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
+    await screen.findByText('Safari on iPadOS is signed out.')
+    // The second action STARTS and stays pending (its End request hangs — the
+    // FR-106 no-answer shape): the confirm button shows its pending state
+    // ("Ending…", spec S4), and the first action's outcome line must already
+    // be gone. The outcome line stays only until the next action starts
+    // (spec :408, S6 Outcome; docs/settings.md:520: "it stays until your
+    // next action").
+    routes = [
+      listRoute(),
+      endRoute('cccccccccccccccc', () => ({ hang: true })),
+    ]
+    fireEvent.click(screen.getByRole('button', { name: 'End Firefox on Linux' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
+    await screen.findByRole('button', { name: 'Ending…' })
+    await waitFor(() =>
+      expect(screen.queryByText('Safari on iPadOS is signed out.')).not.toBeInTheDocument(),
+    )
   })
 })
