@@ -139,7 +139,8 @@ properties:
         type: integer
         description: >
           Finding F-E: a .gitignore/.ignore file the walk found but could
-          NOT read (permission denied, an I/O error) — as opposed to one
+          NOT read (permission denied, an I/O error, or not a regular file,
+          for example a pipe) — as opposed to one
           simply not existing, which is the routine, uncounted case. When
           nonzero, at least one directory's filtering did not apply the
           rules that file would have added (it degrades to "no additional

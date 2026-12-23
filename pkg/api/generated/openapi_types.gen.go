@@ -20221,7 +20221,7 @@ type FileSearchResponse struct {
 		// HitsCappedPerFile Files whose hits were cut at the per-file match cap.
 		HitsCappedPerFile int `json:"hits_capped_per_file"`
 
-		// IgnoreFilesUnreadable Finding F-E: a .gitignore/.ignore file the walk found but could NOT read (permission denied, an I/O error) — as opposed to one simply not existing, which is the routine, uncounted case. When nonzero, at least one directory's filtering did not apply the rules that file would have added (it degrades to "no additional rules from this file", same as a missing one). Left optional for the same backward-compatibility reason as dirs_visited above.
+		// IgnoreFilesUnreadable Finding F-E: a .gitignore/.ignore file the walk found but could NOT read (permission denied, an I/O error, or not a regular file, for example a pipe) — as opposed to one simply not existing, which is the routine, uncounted case. When nonzero, at least one directory's filtering did not apply the rules that file would have added (it degrades to "no additional rules from this file", same as a missing one). Left optional for the same backward-compatibility reason as dirs_visited above.
 		IgnoreFilesUnreadable *int `json:"ignore_files_unreadable,omitempty"`
 	} `json:"stats"`
 
