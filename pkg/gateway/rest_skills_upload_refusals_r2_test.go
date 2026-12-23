@@ -28,8 +28,17 @@ package gateway
 // list that says 2.3.4.
 //
 // Row 8 pins the storage-fault side: 502 with the fixed client text, ZERO
-// refused audit entries, no residue — with a fixture that is deterministic
-// under root (an occupied staging path), not a permission check.
+// refused audit entries, no residue — with fixtures that are deterministic
+// under root, not permission checks: an occupied staging path, a skills root
+// occupied by an ordinary file (a create fault), and a stored upload that
+// vanishes before the stage reads it (checker C3).
+//
+// Fix round (be-tests-fix, checker-be-diff-report-v1.md section 3): C1 — the
+// no-residue helper checks the installed slug on EVERY staging state and two
+// controls prove it; C2 — the row-5 rule oracle requires the rule meaning
+// (folder/directory plus must-be-a-file), not just the entry name; C3 — rows
+// 8 and 9 gained the missing variants; boundary — the budget expectations use
+// the spec's fixed 50 MiB, not the production constant.
 //
 // Out of scope by brief: F2 (the accepted `latest` label) and F4 (the
 // later-content-check refusal audit) wait for a CA ruling; no test here pins
@@ -51,6 +60,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -102,22 +112,97 @@ func r2RefusedEntries(entries []capturedAuditEntry1573) []capturedAuditEntry1573
 	return out
 }
 
-// r2AssertNoResidue pins "no installed change and no residual staged child":
-// the staging root is empty (or absent) and no skill was installed under the
-// upload's slug. A staging path that is not a directory at all (the row-8
-// storage-fault fixture leaves an ordinary file there) holds no staged child.
+// r2ResidueFindings reports every residue problem the no-residue oracle
+// hunts: residual staged children, an unreadable staging state, and — checked
+// on EVERY path, whatever state the staging root is in (checker finding C1) —
+// an installed skill under the upload's slug. Empty means clean.
+func r2ResidueFindings(t *testing.T, api *restAPI, slug string) []string {
+	t.Helper()
+	var findings []string
+	staged, readErr := os.ReadDir(filepath.Join(api.homePath, "skills", ".staging"))
+	switch {
+	case readErr == nil:
+		if len(staged) > 0 {
+			findings = append(findings, fmt.Sprintf("staging left %d children", len(staged)))
+		}
+	case errors.Is(readErr, os.ErrNotExist), errors.Is(readErr, syscall.ENOTDIR):
+		// No staging directory (or not a directory at all): no staged child
+		// can exist. The installed check below still runs (checker C1).
+	default:
+		findings = append(findings, fmt.Sprintf("reading staging: %v", readErr))
+	}
+	_, statErr := os.Stat(filepath.Join(api.homePath, "skills", slug))
+	switch {
+	case statErr == nil:
+		findings = append(findings, fmt.Sprintf("an installed skill was left under the upload's slug %q", slug))
+	case errors.Is(statErr, os.ErrNotExist), errors.Is(statErr, syscall.ENOTDIR):
+		// Nothing installed. ENOTDIR counts as nothing installed: no skill
+		// can sit under a non-directory (the row-8 occupied-root fixtures).
+	default:
+		findings = append(findings, fmt.Sprintf("stat installed slug: %v", statErr))
+	}
+	return findings
+}
+
+// r2AssertNoResidue pins "no installed change and no residual staged child"
+// through r2ResidueFindings: the staging root is empty (or absent/not a
+// directory) and no skill was installed under the upload's slug — the
+// installed slug is checked on EVERY staging state (checker finding C1),
+// because a rejected upload could leave an installed skill behind while
+// leaving no staging directory, and an early return would accept exactly
+// that.
 func r2AssertNoResidue(t *testing.T, api *restAPI, slug string) {
 	t.Helper()
-	staged, readErr := os.ReadDir(filepath.Join(api.homePath, "skills", ".staging"))
-	if readErr != nil {
-		if errors.Is(readErr, os.ErrNotExist) || errors.Is(readErr, syscall.ENOTDIR) {
-			return
-		}
-		t.Fatalf("reading staging: %v", readErr)
+	findings := r2ResidueFindings(t, api, slug)
+	require.Empty(t, findings, "no residue may be left behind; found: %v", findings)
+}
+
+// TestR2NoResidueHelper1573_InstalledSlugCheckedInEveryStagingState (checker
+// finding C1): the residue oracle must report a planted installed skill
+// whatever state the staging root is in — PRESENT, ABSENT, or NOT A
+// DIRECTORY. The two last states are the ones the original helper
+// early-returned on (its demonstrated false green).
+// Mutant (the C1 blind spot): making the installed-slug check conditional on
+// the staging read succeeding — the original helper's early-return flaw —
+// makes the staging_absent and staging_is_a_regular_file controls stop
+// reporting the planted residue and this test fail.
+func TestR2NoResidueHelper1573_InstalledSlugCheckedInEveryStagingState(t *testing.T) {
+	const slug = "1573r2-residue"
+	installedFinding := fmt.Sprintf("an installed skill was left under the upload's slug %q", slug)
+	for _, tc := range []struct {
+		name  string
+		stage func(t *testing.T, staging string)
+	}{
+		{
+			name:  "staging_present_and_empty",
+			stage: func(t *testing.T, staging string) { require.NoError(t, os.MkdirAll(staging, 0o755)) },
+		},
+		{
+			name:  "staging_absent",
+			stage: func(t *testing.T, staging string) { require.NoError(t, os.RemoveAll(staging)) },
+		},
+		{
+			name: "staging_is_a_regular_file",
+			stage: func(t *testing.T, staging string) {
+				require.NoError(t, os.RemoveAll(staging))
+				require.NoError(t, os.WriteFile(staging, []byte("occupied by an ordinary file"), 0o600))
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newTestRestAPIWithSkillsDirs(t, t.TempDir())
+			installed := filepath.Join(api.homePath, "skills", slug)
+			require.NoError(t, os.MkdirAll(installed, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(installed, "SKILL.md"), []byte("planted installed residue"), 0o644))
+			staging := filepath.Join(api.homePath, "skills", ".staging")
+			tc.stage(t, staging)
+
+			findings := r2ResidueFindings(t, api, slug)
+			require.Contains(t, findings, installedFinding,
+				"the residue oracle must report the planted installed skill whatever the staging state is (checker C1); staging state: %s; findings: %v",
+				tc.name, findings)
+		})
 	}
-	assert.Empty(t, staged, "staging is left empty after a refusal")
-	_, statErr := os.Stat(filepath.Join(api.homePath, "skills", slug))
-	assert.ErrorIs(t, statErr, os.ErrNotExist, "nothing was installed")
 }
 
 // r2AssertRefusalHTTP is the complete gateway oracle for one input-originated
@@ -187,6 +272,20 @@ func r2AssertRefusalHTTP(t *testing.T, w *httptest.ResponseRecorder, api *restAP
 		"the audit reason must never disclose a server path")
 
 	r2AssertNoResidue(t, api, slug)
+}
+
+// r2AssertRootInstructionFileRule is the row-5 rule oracle (checker finding
+// C2): the reason must carry the offending entry AND the rule meaning as two
+// separate facts — that the root instruction sits in a FOLDER (or directory)
+// and MUST be a FILE — never the entry name standing in for the broken rule.
+// A refusal whose whole text is the entry name fails here.
+func r2AssertRootInstructionFileRule(t *testing.T, where, reason string) {
+	t.Helper()
+	assert.Contains(t, reason, "SKILL.md", where+" must name the offending entry; got %q", reason)
+	assert.True(t, refusal1573MentionsAny(reason, []string{"folder", "directory"}),
+		where+" must say the root instruction sits in a folder/directory; got %q", reason)
+	assert.Contains(t, reason, "file", where+" must say the root instruction must be a file; got %q", reason)
+	assert.Contains(t, reason, "must", where+" must state the requirement, not just the entry; got %q", reason)
 }
 
 // --- byte-surgery fixtures (corrupt / truncated last entry) ------------------
@@ -299,6 +398,13 @@ func r2BuildBigZip(t *testing.T, entries []r2BigEntry) []byte {
 	return buf.Bytes()
 }
 
+// r2SpecPackageBudgetBytes is the SPEC's 50 MiB upload-package budget
+// (checker rows 6 and 9), pinned as an independent constant ON PURPOSE: an
+// expectation derived from skills.MaxUploadedSkillPackageBytes would scale
+// with any production change instead of catching it (the checker's additional
+// static limitation). A production limit moved to 51 MiB fails these tests.
+const r2SpecPackageBudgetBytes = 50 * 1024 * 1024
+
 // r2AggregateRows sizes the aggregate-boundary fixtures: instruction bytes
 // count into the expanded total, twelve fixed 4 MiB assets keep every asset
 // below the per-entry ceiling, and the filler carries the exact delta to the
@@ -308,7 +414,7 @@ func r2AggregateRows() []struct {
 	filler     int64
 	overBudget bool
 } {
-	const budget = skills.MaxUploadedSkillPackageBytes
+	const budget = r2SpecPackageBudgetBytes
 	mdLen := int64(len(gatewaySkillMDFor1573("1573r2-agg")))
 	fixed := int64(12) * 4 * 1024 * 1024
 	return []struct {
@@ -613,9 +719,12 @@ func TestInstallSkill1573_NulEntryName400AuditedAndCleaned(t *testing.T) {
 
 // TestInstallSkill1573_RootInstructionDirectory400AuditedAndCleaned (checker
 // row 5): an explicit SKILL.md/ directory entry (with a child under it)
-// answers 400 with a reason that says the root instruction must be a file.
-// Mutant: deleting the IsDir branch in validateStagedZipInstruction turns the
-// read failure into a raw storage error (502, no audit) and fails this test.
+// answers 400 with a reason that says the root instruction must be a file —
+// the entry AND the rule meaning, checked separately (checker C2).
+// Mutants: deleting the IsDir branch in validateStagedZipInstruction turns
+// the read failure into a raw storage error (502, no audit) and fails this
+// test; collapsing the message to the entry name alone (refuseUpload("SKILL.md"))
+// fails r2AssertRootInstructionFileRule below.
 func TestInstallSkill1573_RootInstructionDirectory400AuditedAndCleaned(t *testing.T) {
 	data := uat2BuildZip(t, []uat2ZipEntry{
 		{name: "SKILL.md/", mode: fs.ModeDir | 0o755},
@@ -625,7 +734,19 @@ func TestInstallSkill1573_RootInstructionDirectory400AuditedAndCleaned(t *testin
 	auditDir := r2WireAudit(t, api)
 	w := uat2InstallNamed(t, api, "1573r2-rootdir.zip", data, nil)
 	r2AssertRefusalHTTP(t, w, api, auditDir, "1573r2-rootdir.zip", "SKILL.md",
-		[]string{"folder", "SKILL.md", "file"}, []string{"1573r2-rootdir-content-secret"})
+		[]string{"folder", "file"}, []string{"1573r2-rootdir-content-secret"})
+
+	// C2: the entry name alone must not satisfy the rule oracle — both the
+	// client answer and the audit reason must explain the broken rule.
+	var resp struct {
+		Error string `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp), "body: %s", w.Body.String())
+	r2AssertRootInstructionFileRule(t, "the client answer", resp.Error)
+	for _, refused := range r2RefusedEntries(refusal1573ReadAudit(t, auditDir)) {
+		reason, _ := refused.Details["reason"].(string)
+		r2AssertRootInstructionFileRule(t, "the audit reason", reason)
+	}
 }
 
 // TestInstallSkill1573_AggregateExpansion400AuditedAndCleaned (checker row 6):
@@ -775,55 +896,111 @@ func TestInstallSkill1573_TruncatedAndEmptyZip400AuditedAndCleaned(t *testing.T)
 
 // --- row 8: storage faults stay 502 without a refusal audit ------------------
 
+// r2AssertStorageFault502 is the complete row-8 storage oracle (checker C3):
+// 502 with the fixed client storage text, ZERO refused skill.write entries,
+// and no residue — nothing installed under the upload's slug, no partial
+// staged child.
+func r2AssertStorageFault502(t *testing.T, w *httptest.ResponseRecorder, api *restAPI, auditDir, slug string) {
+	t.Helper()
+	body := w.Body.String()
+	assert.Equal(t, http.StatusBadGateway, w.Code,
+		"a server-side staging fault is not the caller's mistake; body: %s", body)
+	assert.Contains(t, body, "could not stage skill",
+		"the fixed staging-failure text must surface; body: %s", body)
+	assert.Contains(t, body, "server storage or configuration failed",
+		"the fixed client storage text must surface; body: %s", body)
+	assert.NotContains(t, body, api.homePath,
+		"the answer must never disclose a server path")
+
+	entries := refusal1573ReadAudit(t, auditDir)
+	refused := r2RefusedEntries(entries)
+	assert.Empty(t, refused,
+		"a storage fault writes NO refused audit entry; audit held: %v",
+		refusal1573RawList(entries))
+
+	r2AssertNoResidue(t, api, slug)
+}
+
 // TestInstallSkill1573_StorageFailuresStay502WithoutRefusalAudit (checker row
-// 8): a fault on the server's side of staging keeps 502 with the fixed client
-// storage text (no OS path), writes ZERO refused audit entries and leaves no
-// partial staged child. The fixture is deterministic under root: the staging
-// path is occupied by an ordinary regular file, so its creation fails on any
-// account.
-// Mutant: mapping the storage branch through refuseUpload (or auditing raw
-// errors in AuditUploadRefusal) turns this row into a 400/audited refusal and
-// fails the test.
+// 8): faults on the server's side of staging keep 502 with the fixed client
+// storage text (no OS path), write ZERO refused audit entries and leave no
+// partial staged child. All three fixtures are deterministic under root
+// (checker C3): the staging path occupied by an ordinary regular file (a
+// create fault), the skills ROOT itself occupied by an ordinary file (the
+// staging parent cannot be created), and a stored upload that VANISHES after
+// it was stored but before the stage reads it (a read fault — the same
+// vanished-upload fault the staging layer pins, driven through the real
+// media store).
+// Mutants: mapping the storage branch through refuseUpload (or auditing raw
+// errors in AuditUploadRefusal) turns every row into a 400/audited refusal;
+// classifying the vanished upload's open failure as a refusal does the same
+// for the vanished row — each fails the zero-refusal/502 oracle.
 func TestInstallSkill1573_StorageFailuresStay502WithoutRefusalAudit(t *testing.T) {
+	data := uat2BuildZip(t, []uat2ZipEntry{
+		{name: "SKILL.md", mode: 0o644, body: gatewaySkillMDFor1573("1573r2-storage")},
+	})
 	for _, tc := range []struct {
-		name string
+		name  string
+		slug  string
+		fault func(t *testing.T, api *restAPI, data []byte) *httptest.ResponseRecorder
+		check func(t *testing.T, api *restAPI)
 	}{
-		{name: "staging_path_is_a_regular_file"},
+		{
+			name: "staging_path_is_a_regular_file",
+			slug: "1573r2-storage",
+			fault: func(t *testing.T, api *restAPI, data []byte) *httptest.ResponseRecorder {
+				staging := filepath.Join(api.homePath, "skills", ".staging")
+				require.NoError(t, os.MkdirAll(filepath.Dir(staging), 0o755))
+				require.NoError(t, os.WriteFile(staging, []byte("occupied by an ordinary file"), 0o600))
+				return uat2InstallNamed(t, api, "1573r2-storage.zip", data, nil)
+			},
+			check: func(t *testing.T, api *restAPI) {
+				// The occupied staging path itself is untouched: no partial
+				// staged child appeared beside it.
+				info, statErr := os.Stat(filepath.Join(api.homePath, "skills", ".staging"))
+				require.NoError(t, statErr)
+				assert.True(t, info.Mode().IsRegular(), "the staging path must stay the ordinary file it was")
+			},
+		},
+		{
+			name: "skills_dir_is_a_regular_file",
+			slug: "1573r2-storagedir",
+			fault: func(t *testing.T, api *restAPI, data []byte) *httptest.ResponseRecorder {
+				skillsDir := filepath.Join(api.homePath, "skills")
+				require.NoError(t, os.RemoveAll(skillsDir))
+				require.NoError(t, os.WriteFile(skillsDir, []byte("occupied by an ordinary file"), 0o600))
+				return uat2InstallNamed(t, api, "1573r2-storagedir.zip", data, nil)
+			},
+			check: func(t *testing.T, api *restAPI) {
+				info, statErr := os.Stat(filepath.Join(api.homePath, "skills"))
+				require.NoError(t, statErr)
+				assert.True(t, info.Mode().IsRegular(), "the skills root must stay the ordinary file it was")
+			},
+		},
+		{
+			name: "stored_upload_vanishes_before_stage",
+			slug: "1573r2-vanished",
+			fault: func(t *testing.T, api *restAPI, data []byte) *httptest.ResponseRecorder {
+				const fileName = "1573r2-vanished.zip"
+				ref := uat2StoreUpload(t, api, fileName, data)
+				stored, _, err := api.mediaStore.ResolveWithMeta(ref)
+				require.NoError(t, err, "the stored upload must resolve while it exists")
+				require.NoError(t, os.Remove(stored), "the stored upload must vanish before the stage reads it")
+				// The vanished upload is installed with the SAME ref (no
+				// re-store): the install request resolves it to the gone file.
+				return uat2PostSkills(t, api, "/api/v1/skills/install", map[string]any{"upload_id": ref})
+			},
+			check: nil,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := newTestRestAPIWithSkillsDirs(t, t.TempDir())
 			auditDir := r2WireAudit(t, api)
-			staging := filepath.Join(api.homePath, "skills", ".staging")
-			require.NoError(t, os.MkdirAll(filepath.Dir(staging), 0o755))
-			require.NoError(t, os.WriteFile(staging, []byte("occupied by an ordinary file"), 0o600))
-
-			data := uat2BuildZip(t, []uat2ZipEntry{
-				{name: "SKILL.md", mode: 0o644, body: gatewaySkillMDFor1573("1573r2-storage")},
-			})
-			w := uat2InstallNamed(t, api, "1573r2-storage.zip", data, nil)
-			body := w.Body.String()
-
-			assert.Equal(t, http.StatusBadGateway, w.Code,
-				"a server-side staging fault is not the caller's mistake; body: %s", body)
-			assert.Contains(t, body, "could not stage skill",
-				"the fixed staging-failure text must surface; body: %s", body)
-			assert.Contains(t, body, "server storage or configuration failed",
-				"the fixed client storage text must surface; body: %s", body)
-			assert.NotContains(t, body, api.homePath,
-				"the answer must never disclose a server path")
-
-			entries := refusal1573ReadAudit(t, auditDir)
-			refused := r2RefusedEntries(entries)
-			assert.Empty(t, refused,
-				"a storage fault writes NO refused audit entry; audit held: %v",
-				refusal1573RawList(entries))
-
-			r2AssertNoResidue(t, api, "1573r2-storage")
-			// The occupied staging path itself is untouched: no partial staged
-			// child appeared beside it.
-			info, statErr := os.Stat(staging)
-			require.NoError(t, statErr)
-			assert.True(t, info.Mode().IsRegular(), "the staging path must stay the ordinary file it was")
+			w := tc.fault(t, api, data)
+			r2AssertStorageFault502(t, w, api, auditDir, tc.slug)
+			if tc.check != nil {
+				tc.check(t, api)
+			}
 		})
 	}
 }
@@ -835,19 +1012,28 @@ func TestInstallSkill1573_StorageFailuresStay502WithoutRefusalAudit(t *testing.T
 // filename, unsupported extension, over-budget upload, invalid/empty
 // instruction, no root instruction — must write EXACTLY ONE correctly
 // attributed, content-safe refused audit entry on both the direct-install and
-// the review route, and leave nothing behind. The later content-check refusal
-// (checker finding F4) stays out of scope here by brief.
+// the review route, and leave nothing behind. The non-empty INVALID
+// instruction variants (checker C3) are in the table too: a declared-empty
+// description, a description that merely restates the name, an over-limit
+// description, an oversize SKILL.md — each a distinct, really-enforced
+// staging rule (confirmed against the product by be-tests-fix-1-probes-v1).
+// The over-budget row additionally pins the SPEC's 50 MiB budget in the
+// client answer, so a production limit moved off the spec fails it.
+// The later content-check refusal (checker finding F4) stays out of scope
+// here by brief.
 // Mutant: calling AuditUploadRefusal with a wrong slug (or twice) breaks the
-// attribution/exact-one assertions below.
+// attribution/exact-one assertions below; moving the upload size limit past
+// 50 MiB makes upload_over_package_limit stage instead of refusing.
 func TestInstallSkill1573_PreExisting400RefusalsAuditOnce(t *testing.T) {
-	overBudget := bytes.Repeat([]byte{0x61}, skills.MaxUploadedSkillPackageBytes+1)
+	overBudget := bytes.Repeat([]byte{0x61}, r2SpecPackageBudgetBytes+1)
 	for _, tc := range []struct {
-		name      string
-		fileName  string
-		data      []byte
-		entryName string
-		ruleWords []string
-		markers   []string
+		name        string
+		fileName    string
+		data        []byte
+		entryName   string
+		ruleWords   []string
+		markers     []string
+		requireText []string
 	}{
 		{
 			name:      "invalid_filename",
@@ -866,12 +1052,13 @@ func TestInstallSkill1573_PreExisting400RefusalsAuditOnce(t *testing.T) {
 			markers:   nil,
 		},
 		{
-			name:      "upload_over_package_limit",
-			fileName:  "1573r2-toobig.md",
-			data:      overBudget,
-			entryName: "",
-			ruleWords: []string{"exceed", "bytes", "limit", "size"},
-			markers:   nil,
+			name:        "upload_over_package_limit",
+			fileName:    "1573r2-toobig.md",
+			data:        overBudget,
+			entryName:   "",
+			ruleWords:   []string{"exceed", "bytes", "limit", "size"},
+			markers:     nil,
+			requireText: []string{strconv.FormatInt(r2SpecPackageBudgetBytes, 10)},
 		},
 		{
 			name:      "empty_instruction",
@@ -891,6 +1078,46 @@ func TestInstallSkill1573_PreExisting400RefusalsAuditOnce(t *testing.T) {
 			ruleWords: []string{"SKILL.md", "root"},
 			markers:   nil,
 		},
+		// Non-empty INVALID instruction variants (checker C3), each a distinct
+		// really-enforced staging rule — messages confirmed against the
+		// product by be-tests-fix-1-probes-v1.log.txt.
+		{
+			name:     "instruction_description_declared_empty",
+			fileName: "1573r2-desces.zip",
+			data: uat2BuildZip(t, []uat2ZipEntry{{name: "SKILL.md", mode: 0o644, body: "---\nname: 1573r2-desces\ndescription:\n---\n\n# Title\n\n" +
+				"Use when a declared-empty description refusal needs a body paragraph.\n"}}),
+			entryName: "",
+			ruleWords: []string{"description", "required", "empty"},
+			markers:   nil,
+		},
+		{
+			name:     "instruction_description_restates_name",
+			fileName: "1573r2-descecho.zip",
+			data: uat2BuildZip(t, []uat2ZipEntry{{name: "SKILL.md", mode: 0o644, body: "---\nname: 1573r2-descecho\n" +
+				"description: 1573r2-descecho\n---\n\nBody.\n"}}),
+			entryName: "",
+			ruleWords: []string{"description", "restates", "name"},
+			markers:   nil,
+		},
+		{
+			name:     "instruction_description_too_long",
+			fileName: "1573r2-desclong.zip",
+			data: uat2BuildZip(t, []uat2ZipEntry{{name: "SKILL.md", mode: 0o644, body: "---\nname: 1573r2-desclong\ndescription: " +
+				strings.Repeat("x", skills.MaxDescriptionLength+1) + "\n---\n\nBody.\n"}}),
+			entryName: "",
+			ruleWords: []string{"description", "exceeds", "limit"},
+			markers:   nil,
+		},
+		{
+			name:     "instruction_oversize_markdown",
+			fileName: "1573r2-overmd.zip",
+			data: uat2BuildZip(t, []uat2ZipEntry{{name: "SKILL.md", mode: 0o644, body: "---\nname: 1573r2-overmd\n" +
+				"description: Use when an oversize instruction refusal needs a skill.\n---\n\n" +
+				strings.Repeat("a", skills.MaxSkillMarkdownBytes)}}),
+			entryName: "",
+			ruleWords: []string{"exceeds", "maximum", "size"},
+			markers:   nil,
+		},
 	} {
 		for _, route := range []string{"direct_install", "review"} {
 			t.Run(tc.name+"_"+route, func(t *testing.T) {
@@ -905,6 +1132,16 @@ func TestInstallSkill1573_PreExisting400RefusalsAuditOnce(t *testing.T) {
 				}
 				r2AssertRefusalHTTP(t, w, api, auditDir, tc.fileName, tc.entryName,
 					tc.ruleWords, tc.markers)
+				if len(tc.requireText) > 0 {
+					var resp struct {
+						Error string `json:"error"`
+					}
+					require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp), "body: %s", w.Body.String())
+					for _, want := range tc.requireText {
+						assert.Contains(t, resp.Error, want,
+							"the refusal must state %q; got %q", want, resp.Error)
+					}
+				}
 			})
 		}
 	}

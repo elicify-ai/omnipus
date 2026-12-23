@@ -34,6 +34,12 @@ package skills
 // the mutant named in be-tests-r2-report-v1.md per test is the one-line
 // production change that would turn it red. No production file is changed by
 // this diff.
+//
+// Fix round (be-tests-fix, checker-be-diff-report-v1.md section 3): C2 — the
+// row-5 rule oracle requires the rule meaning (folder/directory plus
+// must-be-a-file), not just the entry name; boundary — the budget
+// expectations use the spec's fixed 50 MiB constant, not the production
+// MaxUploadedSkillPackageBytes, so a changed production limit fails them.
 
 import (
 	"archive/zip"
@@ -328,9 +334,12 @@ func TestStageUploadedSkill1573R2_NulEntryNameIsTypedRefusal(t *testing.T) {
 // TestStageUploadedSkill1573R2_RootInstructionDirectoryIsTypedRefusal (checker
 // row 5): an explicit SKILL.md/ directory entry (with a child under it) is the
 // uploader's mistake — the refusal must say the root instruction must be a
-// file, and stay typed.
-// Mutant: deleting the IsDir branch in validateStagedZipInstruction turns the
-// read failure into a raw storage error and fails this test.
+// file, and stay typed. The entry AND the rule meaning are checked separately
+// (checker C2).
+// Mutants: deleting the IsDir branch in validateStagedZipInstruction turns
+// the read failure into a raw storage error and fails this test; collapsing
+// the message to the entry name alone (refuseUpload("SKILL.md")) fails
+// r2AssertRootInstructionFileRule below.
 func TestStageUploadedSkill1573R2_RootInstructionDirectoryIsTypedRefusal(t *testing.T) {
 	upload := filepath.Join(t.TempDir(), "1573r2-rootdir.zip")
 	refusal1573WriteZip(t, upload, []refusal1573ZipEntry{
@@ -340,20 +349,43 @@ func TestStageUploadedSkill1573R2_RootInstructionDirectoryIsTypedRefusal(t *test
 	stagingRoot := t.TempDir()
 	_, _, err := StageUploadedSkill(upload, stagingRoot)
 	r2AssertTypedRefusal(t, err, stagingRoot, "SKILL.md",
-		[]string{"folder", "SKILL.md", "file"}, []string{r2RootDirMarker})
+		[]string{"folder", "file"}, []string{r2RootDirMarker})
+	// C2: the entry name alone must not stand in for the broken rule.
+	r2AssertRootInstructionFileRule(t, "the staging refusal", err.Error())
+}
+
+// r2AssertRootInstructionFileRule is the row-5 rule oracle (checker finding
+// C2): the reason must carry the offending entry AND the rule meaning as two
+// separate facts — that the root instruction sits in a FOLDER (or directory)
+// and MUST be a FILE — never the entry name standing in for the broken rule.
+func r2AssertRootInstructionFileRule(t *testing.T, where, reason string) {
+	t.Helper()
+	assert.Contains(t, reason, "SKILL.md", where+" must name the offending entry; got %q", reason)
+	assert.True(t, refusal1573MentionsAny(reason, []string{"folder", "directory"}),
+		where+" must say the root instruction sits in a folder/directory; got %q", reason)
+	assert.Contains(t, reason, "file", where+" must say the root instruction must be a file; got %q", reason)
+	assert.Contains(t, reason, "must", where+" must state the requirement, not just the entry; got %q", reason)
 }
 
 // --- row 6: aggregate expansion with exact budget boundaries ------------------
+
+// r2SpecPackageBudgetBytes is the SPEC's 50 MiB upload-package budget
+// (checker rows 6 and 9), pinned as an independent constant ON PURPOSE: an
+// expectation derived from MaxUploadedSkillPackageBytes would scale with any
+// production change instead of catching it (the checker's additional static
+// limitation). A production limit moved to 51 MiB fails these tests.
+const r2SpecPackageBudgetBytes = 50 * 1024 * 1024
 
 // TestStageUploadedSkill1573R2_AggregateExpansionIsTypedRefusal (checker row
 // 6): every asset strictly below the per-entry ceiling, but the expanded total
 // over the 50 MiB package budget, is a typed refusal; the exact budget
 // boundaries (instruction bytes counted) split refusal from success at ±1
 // byte. Bodies are streamed so the test never holds the 50 MiB.
-// Mutant: changing MaxUploadedSkillPackageBytes moves the boundary this test
-// pins and fails the plus-one/over-budget rows.
+// Mutant: moving MaxUploadedSkillPackageBytes off the spec's 50 MiB changes
+// which archives are accepted and fails the plus-one/over-budget rows, whose
+// boundary comes from the fixed constant above.
 func TestStageUploadedSkill1573R2_AggregateExpansionIsTypedRefusal(t *testing.T) {
-	const budget = MaxUploadedSkillPackageBytes
+	const budget = r2SpecPackageBudgetBytes
 	md := r2ValidInstruction("1573r2-agg")
 	mdLen := int64(len(md))
 	fixedAssets := int64(12) * 4 * 1024 * 1024 // 48 MiB, each below the per-entry rule
@@ -575,13 +607,15 @@ func TestStageUploadedSkill1573R2_StorageFaultsAreNotRefusals(t *testing.T) {
 // --- row 9: >50 MiB upload (audit promise pinned at the gateway) --------------
 
 // TestStageUploadedSkill1573R2_UploadOverPackageLimitIsTypedRefusal (checker
-// row 9): an upload bigger than the 50 MiB package budget is refused before
-// any read, typed, with the budget in the reason.
-// Mutant: removing the size check in StageUploadedSkill (or refusing with a
-// raw error instead) fails this test.
+// row 9): an upload bigger than the spec's 50 MiB package budget is refused
+// before any read, typed, with THAT budget in the reason.
+// Mutants: removing the size check in StageUploadedSkill (or refusing with a
+// raw error instead) fails the typed-refusal assertions; moving the
+// production limit to 51 MiB makes this 50 MiB + 1 upload slip past the size
+// check and the reason no longer states the spec budget.
 func TestStageUploadedSkill1573R2_UploadOverPackageLimitIsTypedRefusal(t *testing.T) {
 	upload := filepath.Join(t.TempDir(), "1573r2-toobig.md")
-	big := bytes.Repeat([]byte{0x61}, MaxUploadedSkillPackageBytes+1)
+	big := bytes.Repeat([]byte{0x61}, r2SpecPackageBudgetBytes+1)
 	require.NoError(t, os.WriteFile(upload, big, 0o600))
 
 	stagingRoot := t.TempDir()
@@ -589,8 +623,8 @@ func TestStageUploadedSkill1573R2_UploadOverPackageLimitIsTypedRefusal(t *testin
 	require.Error(t, err, "an over-budget upload must be refused")
 	require.ErrorIs(t, err, ErrUploadRefused,
 		"the size refusal must be typed; got %q", err)
-	assert.Contains(t, err.Error(), fmt.Sprint(MaxUploadedSkillPackageBytes),
-		"the refusal must state the budget it enforces")
+	assert.Contains(t, err.Error(), fmt.Sprint(r2SpecPackageBudgetBytes),
+		"the refusal must state the spec budget it enforces")
 	left, readErr := os.ReadDir(stagingRoot)
 	require.NoError(t, readErr)
 	assert.Empty(t, left, "a refused upload leaves nothing staged")
