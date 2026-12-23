@@ -447,8 +447,10 @@ func (a *restAPI) sendPreviewRetryFrame(ctx context.Context, msg bus.OutboundMed
 }
 
 // previewRetryPublishKey marks the context of a Retry result's publish
-// (webchat_channel.go::sendPreviewGroup keeps it out of the active-turn
-// projection).
+// (webchat_channel.go::sendPreviewGroup uses it to classify the frame: a
+// saved Retry's projection item is marked durable-only, #2017; an
+// unavailable Retry's frame stays out of the projection entirely — journal
+// only, B07).
 type previewRetryPublishKey struct{}
 
 func withPreviewRetryPublish(ctx context.Context) context.Context {
