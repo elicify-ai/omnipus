@@ -21,7 +21,7 @@ ZERO=0000000000000000000000000000000000000000
 PASS_COUNT=0
 FAIL_COUNT=0
 HARNESS_ERRORS=0
-# CA design 2026-12-23 (#2252): a passing run removes the temporary folder this
+# #2252: a passing run removes the temporary folder this
 # run created itself; any other exit keeps it and prints its path (NO-DELETE
 # above), so a failure can still be examined.
 cleanup_selftest_tmp() {
