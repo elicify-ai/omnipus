@@ -25,9 +25,8 @@ package gateway
 //     (202 → real render → settle → snapshot, unique id).
 //
 // No ids are generated anywhere here and the provider surface is untouched.
-// The refusal TEXT is interim ("preview not found", the closest existing
-// text, until a dedicated sentence is approved), so the status and code are
-// the oracle, not the words.
+// The refusal sentence is the approved user-facing wording; the tests
+// assert it exactly, alongside the status and the code.
 
 import (
 	"encoding/json"
@@ -89,7 +88,8 @@ func seedLibraryFile(t *testing.T, f *officeRetryFixture, rel string, data []byt
 }
 
 // requireDuplicateRefusal asserts the duplicate-id refusal: 409 with the
-// new code, and no source path echoed (the route never echoes a source).
+// new code, the exact approved sentence, and no source path echoed (the
+// route never echoes a source).
 func requireDuplicateRefusal(t *testing.T, w *httptest.ResponseRecorder) {
 	t.Helper()
 	require.Equal(t, http.StatusConflict, w.Code, "%s", w.Body.String())
@@ -97,7 +97,9 @@ func requireDuplicateRefusal(t *testing.T, w *httptest.ResponseRecorder) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &response))
 	require.NotNil(t, response.Code, "%s", w.Body.String())
 	require.Equal(t, "preview_call_id_not_unique", *response.Code)
-	require.NotEmpty(t, response.Error)
+	require.Equal(t,
+		"This preview cannot be retried here. Ask the agent to preview the file again.",
+		response.Error, "the approved refusal sentence, verbatim")
 	require.NotContains(t, w.Body.String(), ".pdf", "refusal must not echo a source path")
 }
 
@@ -210,4 +212,19 @@ func TestPreviewRetry_EmptyCallIDRefused(t *testing.T) {
 	seedPreviewCall(t, f, "unique-entry", "unique-call", "a.pdf", data)
 	w = retryCallID(t, f, "unique-call")
 	require.NotEqual(t, http.StatusConflict, w.Code, "%s", w.Body.String())
+}
+
+// TestPreviewRetry_UnknownCallStillNotFound pins the genuine not-found case
+// (steering 07:43Z): the approved duplicate-id sentence must not touch the
+// plain 404 "preview not found" a request gets when no record carries the
+// requested id at all.
+func TestPreviewRetry_UnknownCallStillNotFound(t *testing.T) {
+	f := newOfficeRetryFixture(t)
+	data := officepreview.PDF(1)
+	seedLibraryFile(t, f, "a.pdf", data)
+	seedPreviewCall(t, f, "known-entry", "known-call", "a.pdf", data)
+
+	w := retryCallID(t, f, "no-such-call")
+	require.Equal(t, http.StatusNotFound, w.Code, "%s", w.Body.String())
+	require.Contains(t, w.Body.String(), "preview not found")
 }
