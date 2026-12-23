@@ -12,20 +12,34 @@
 // external-service change — never after an install — so the new row reads a
 // permissions state that predates the skill and no button is pressed.
 //
+// Round 2 (checker F1, checker-red-tests-report-v1.md §3/§4/§6): a lifetime
+// traffic count cannot tell a real fresh read from extra traffic, so the
+// oracle now walks the whole chain. After the installed outcome a NEW GET
+// /security/permissions is REQUIRED. Its successful response is HELD
+// unanswered until the test releases it, and while it is held the row must
+// not claim the new permission from client-side state. After the release the
+// row must follow the DELIVERED response, and a companion case serves Deny
+// for the new skill — Deny selected, Ask NOT selected — to prove the response
+// is used, not a client-only repaint. No assertion is made about a FAILED
+// re-read (addendum ruling 2 stands). The hold/release is a test-local
+// control on the same fetch edge the shared helper owns: no helper edit, no
+// product edit.
+//
 // Addendum ruling 1 (test-author-1963-addendum-1.md): the fixture permissions
 // must NOT contain the new skill — the existing catalog install test starts
 // with it already on Ask, which hides the bug. The server-side effect of the
 // install (the new skill now exists in the permission state, at the default
 // trust Ask) is modelled by flipping the fixture's stored state at the moment
 // the install status answers installed; a fix that only repaints the row
-// without re-reading the permissions edge cannot pass the GET assertion.
+// without re-reading the permissions edge cannot pass the fresh-GET chain.
 //
 // Addendum ruling 2: no assertion is made about a FAILED re-read after an
 // install — that gap is a separate issue, not this round.
 //
 // First red run: /workspace/logs/1963/red-wp3-v1.log.
+// Round-2 red run: /workspace/logs/1963/test-author-r2-red-wp3-wp4.log.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within, waitFor } from '@testing-library/react'
+import { render, screen, within, waitFor, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ComponentType } from 'react'
@@ -178,40 +192,142 @@ async function openCatalogReview() {
   return user
 }
 
+// --- Round 2: the fresh-read control and the strengthened oracle ---
+
+/** One recorded GET /security/permissions in the helper's `seen` log. */
+function isPermissionsGet(entry: { method: string; path: string }): boolean {
+  return entry.method === 'GET' && entry.path === '/api/v1/security/permissions'
+}
+
+/**
+ * Round 2 (checker F1) — the fresh-read control, test-local on the SAME fetch
+ * edge the shared helper owns (no helper edit, no product edit): after
+ * `hold()` every NEW GET /security/permissions is counted at request time and
+ * held UNANSWERED — the successful response is deferred, not failed — until
+ * `release()` lets the helper answer it. The helper keeps recording every
+ * request and answer in `seen`.
+ */
+function freshReadControl() {
+  let holding = false
+  let requested = 0
+  const held: Array<() => void> = []
+  const fetchFn: typeof globalThis.fetch = async (input, init) => {
+    const rawURL = input instanceof Request ? input.url : String(input)
+    const path = new URL(rawURL, 'http://localhost').pathname
+    const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
+    if (holding && method === 'GET' && path === '/api/v1/security/permissions') {
+      requested += 1
+      await new Promise<void>((resolve) => held.push(resolve))
+    }
+    return permissions().fetch(input, init)
+  }
+  return {
+    fetch: fetchFn,
+    hold: () => { holding = true },
+    requestedCount: () => requested,
+    release: async () => {
+      const resolvers = held.splice(0)
+      await act(async () => {
+        resolvers.forEach((resolve) => resolve())
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    },
+  }
+}
+type FreshReadControl = ReturnType<typeof freshReadControl>
+
+/**
+ * Settles one real macrotask inside act: a client-only repaint (if a wrong
+ * fix makes one) has its chance to show before the held-response check.
+ */
+async function settle(): Promise<void> {
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 200)) })
+}
+
+/** #2166: a NEW read of the permissions edge must be requested after the installed outcome. */
+async function waitForFreshReadRequested(control: FreshReadControl): Promise<void> {
+  await waitFor(() => {
+    expect(
+      control.requestedCount(),
+      '#2166: after the installed outcome a NEW GET /security/permissions must be requested — a fix that only repaints the row from client-side state never requests one',
+    ).toBeGreaterThanOrEqual(1)
+  }, { timeout: 4000 })
+}
+
+/**
+ * Drives the catalog install to the new row with the fresh-read control
+ * armed. The skills list gains the row only after the install completed. The
+ * moment the install status answers installed, the server's permission state
+ * gains the new skill at `policy` AND every later permissions GET is held —
+ * a successful response the test has not delivered yet; the mount-time read
+ * before the install answered without the new skill. Returns the row, the
+ * control and the permissions-GET boundary recorded before any post-install
+ * read (the mount-time read).
+ */
+async function installPomoAndFindRow(policy: 'ask' | 'deny'): Promise<{
+  row: HTMLElement
+  control: FreshReadControl
+  boundaryGets: number
+}> {
+  const control = freshReadControl()
+  vi.stubGlobal('fetch', control.fetch)
+  let installed = false
+  let boundaryGets = -1
+  vi.mocked(api.fetchSkills).mockImplementation(async () => (installed ? [INSTALLED_POMO] : []))
+  vi.mocked(api.fetchSkillInstallStatus).mockImplementation(async () => {
+    if (!installed) {
+      installed = true
+      const net = permissions()
+      net.stored = { ...net.stored, skill_policies: { pomoclaw: policy } }
+      control.hold()
+      boundaryGets = permissions().seen.filter(isPermissionsGet).length
+    }
+    return {
+      review_id: 'rvw-pomoclaw-1', state: 'installed' as const,
+      revision: REVIEW_REVISION, installed_revision: REVIEW_REVISION, replaced_revision: null,
+    }
+  })
+
+  renderPage()
+  const user = await openCatalogReview()
+  const review = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
+  await user.click(within(review).getByRole('button', { name: 'Install skill' }))
+
+  // The new row appears without any reload (the ['skills'] refetch the
+  // install already does today). It sits in its category group, which is
+  // collapsed until opened — opening the group is the step a person takes
+  // to look at the new row (no reload, same mounted page).
+  await user.click(await screen.findByRole('button', { name: /^tools/i }))
+  const row = await screen.findByTestId('skill-row-pomoclaw', {}, { timeout: 4000 })
+  return { row, control, boundaryGets }
+}
+
 describe('#2166 — right after an install the new row shows Ask pressed without a reload', () => {
   it('presses Ask on the new row from a fresh GET /security/permissions after the install completes', async () => {
-    // The skills list gains the row only after the install completed.
-    let installed = false
-    vi.mocked(api.fetchSkills).mockImplementation(async () => (installed ? [INSTALLED_POMO] : []))
-    // The install completing on the server is the moment the new skill exists
-    // in the server's permission state (default trust Ask). Any permissions
-    // read served AFTER this moment answers with it; the mount-time read
-    // before the install answered without it.
-    vi.mocked(api.fetchSkillInstallStatus).mockImplementation(async () => {
-      if (!installed) {
-        installed = true
-        const net = permissions()
-        net.stored = { ...net.stored, skill_policies: { pomoclaw: 'ask' } }
-      }
-      return {
-        review_id: 'rvw-pomoclaw-1', state: 'installed' as const,
-        revision: REVIEW_REVISION, installed_revision: REVIEW_REVISION, replaced_revision: null,
-      }
-    })
+    const { row, control, boundaryGets } = await installPomoAndFindRow('ask')
 
-    renderPage()
-    const user = await openCatalogReview()
-    const review = await screen.findByLabelText('Review pomoclaw', {}, { timeout: 4000 })
-    await user.click(within(review).getByRole('button', { name: 'Install skill' }))
+    // #2166: a NEW read of the permissions edge must be requested after the
+    // installed outcome — a fix that only repaints the row from client-side
+    // state never requests one and fails here.
+    await waitForFreshReadRequested(control)
 
-    // The new row appears without any reload (the ['skills'] refetch the
-    // install already does today). It sits in its category group, which is
-    // collapsed until opened — opening the group is the step a person takes
-    // to look at the new row (no reload, same mounted page).
-    await user.click(await screen.findByRole('button', { name: /^tools/i }))
-    const row = await screen.findByTestId('skill-row-pomoclaw', {}, { timeout: 4000 })
+    // The fresh read is held: a successful response exists on the edge but
+    // the test has not delivered it. While it is held the row must not claim
+    // the new permission — a fix that paints the row locally, with or without
+    // firing a request whose answer it then ignores, fails here.
+    await settle()
+    expect(
+      within(row).getByRole('button', { name: /^ask$/i }),
+      '#2166: while the fresh GET /security/permissions is held unanswered the row must not claim Ask from client-side state — the pressed state may only come from the delivered fresh response',
+    ).not.toHaveAttribute('aria-pressed', 'true')
+    expect(
+      within(row).getByRole('button', { name: /^deny$/i }),
+      '#2166: while the fresh GET is held unanswered the row must not claim any permission for the new skill',
+    ).not.toHaveAttribute('aria-pressed', 'true')
 
-    // #2166: the row's Ask button is pressed — without a reload.
+    // Deliver the fresh response: the row follows it — Ask pressed, without
+    // a reload.
+    await control.release()
     await waitFor(() => {
       expect(
         within(row).getByRole('button', { name: /^ask$/i }),
@@ -219,14 +335,54 @@ describe('#2166 — right after an install the new row shows Ask pressed without
       ).toHaveAttribute('aria-pressed', 'true')
     }, { timeout: 4000 })
 
-    // And the pressed state came from a FRESH read of the permissions edge,
-    // not from the one mount-time read: the network fixture served more than
-    // one GET /security/permissions in this page's lifetime. A fix that only
-    // repaints the row from client-side knowledge cannot pass this.
-    const gets = permissions().seen.filter(({ method, path }) => method === 'GET' && path === '/api/v1/security/permissions')
+    // The fresh GET was not only requested, it was SERVED: the network
+    // helper answered it after the install. Round-1 oracle, kept: the
+    // mount-time read alone is not enough.
+    const gets = permissions().seen.filter(isPermissionsGet)
+    expect(
+      gets.length,
+      '#2166: the fresh read must be served by the network helper after the install — the mount-time read alone is not enough',
+    ).toBeGreaterThanOrEqual(boundaryGets + 1)
     expect(
       gets.length,
       '#2166: the fresh Ask state must come from a re-read of GET /security/permissions served by the network helper (the mount-time read alone is not enough)',
     ).toBeGreaterThan(1)
+  })
+
+  it('uses the delivered response: when the fresh read says Deny the row selects Deny, not Ask', async () => {
+    const { row, control, boundaryGets } = await installPomoAndFindRow('deny')
+
+    await waitForFreshReadRequested(control)
+    await settle()
+    expect(
+      within(row).getByRole('button', { name: /^ask$/i }),
+      '#2166: while the fresh GET /security/permissions is held unanswered the row must not claim Ask from client-side state',
+    ).not.toHaveAttribute('aria-pressed', 'true')
+    expect(
+      within(row).getByRole('button', { name: /^deny$/i }),
+      '#2166: while the fresh GET is held unanswered the row must not claim any permission for the new skill',
+    ).not.toHaveAttribute('aria-pressed', 'true')
+
+    // Deliver the fresh response, which says Deny for the new skill: the row
+    // must follow the DELIVERED state — Deny selected, Ask NOT selected. A
+    // fix that repaints Ask from client-side knowledge, or fires the read and
+    // ignores its answer, fails here.
+    await control.release()
+    await waitFor(() => {
+      expect(
+        within(row).getByRole('button', { name: /^deny$/i }),
+        '#2166: the row follows the delivered fresh response — Deny selected when the fresh read says Deny',
+      ).toHaveAttribute('aria-pressed', 'true')
+    }, { timeout: 4000 })
+    expect(
+      within(row).getByRole('button', { name: /^ask$/i }),
+      '#2166: Ask is NOT selected when the delivered fresh response says Deny — a client-only repaint of Ask fails here',
+    ).not.toHaveAttribute('aria-pressed', 'true')
+
+    const gets = permissions().seen.filter(isPermissionsGet)
+    expect(
+      gets.length,
+      '#2166: the fresh read must be served by the network helper after the install — the mount-time read alone is not enough',
+    ).toBeGreaterThanOrEqual(boundaryGets + 1)
   })
 })
