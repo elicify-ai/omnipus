@@ -158,9 +158,31 @@ func TestGitGuard_1979_EvidenceRepoRoutes(t *testing.T) {
 	t.Run("D9_2_GIT_DIR_env_route_is_followed", func(t *testing.T) {
 		// The environment route, expressed the way a child shell expresses
 		// it: an assignment inside the script. The followed target is the
-		// evidence repository, so the mutation is refused.
+		// evidence repository, so a mutating verb through it is refused —
+		// pinned for commit and, added beside it, for reset (FR-020, dataset
+		// D9 row 2).
 		script := "GIT_DIR=" + filepath.Join(l.work, ".git") + " git commit --allow-empty -m x"
-		wantRefused1979(t, l, "row 2 (GIT_DIR)",
+		wantRefused1979(t, l, "row 2 (GIT_DIR, commit)",
+			[]string{"sh", "-c", script}, l.outside)
+		scriptReset := "GIT_DIR=" + filepath.Join(l.work, ".git") + " git reset --hard"
+		wantRefused1979(t, l, "row 2 (GIT_DIR, reset)",
+			[]string{"sh", "-c", scriptReset}, l.outside)
+	})
+
+	// D9 row 2 (FR-020): the other in-script spellings of the same route,
+	// each with a mutating verb. The path is embedded literally in the
+	// command text — the form the guard reads. The runtime-built, background
+	// and private-variable spellings wait for a separate decision and are
+	// deliberately absent.
+	t.Run("D9_2a_export_git_dir_route_is_refused", func(t *testing.T) {
+		script := "export GIT_DIR=" + filepath.Join(l.work, ".git") + "; git reset --hard"
+		wantRefused1979(t, l, "row 2 (export GIT_DIR, reset)",
+			[]string{"sh", "-c", script}, l.outside)
+	})
+
+	t.Run("D9_2b_env_command_git_dir_route_is_refused", func(t *testing.T) {
+		script := "env GIT_DIR=" + filepath.Join(l.work, ".git") + " git reset --hard"
+		wantRefused1979(t, l, "row 2 (env GIT_DIR=…, reset)",
 			[]string{"sh", "-c", script}, l.outside)
 	})
 
