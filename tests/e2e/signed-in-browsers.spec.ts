@@ -334,22 +334,18 @@ async function recordWebSockets(context: BrowserContext): Promise<void> {
         })
         this.addEventListener('message', (ev) => {
           if (rec.errorAt !== null) return
-          try {
-            // The contract's frames are JSON with a "type" discriminator
-            // (asyncapi info.description); the sign-in-ended teardown sends
-            // the ErrorFrame before the 1008 close (writeSignInEnded's wire
-            // shape, pinned by asyncapi). Record the FIRST error frame's
-            // arrival time per socket. #1096: the TEXT is recorded too —
-            // a reconnect of the ended sign-in is also refused with an error
-            // frame + 1008, so the held-socket assert checks the text, not
-            // just the arrival of an error frame.
-            const frame = JSON.parse(String((ev as MessageEvent).data)) as { type?: string; message?: string }
-            if (frame.type === 'error') {
-              rec.errorAt = Date.now()
-              rec.errorText = typeof frame.message === 'string' ? frame.message : null
-            }
-          } catch {
-            // non-JSON frame: not an ErrorFrame
+          // The contract's frames are JSON with a "type" discriminator
+          // (asyncapi info.description); the sign-in-ended teardown sends
+          // the ErrorFrame before the 1008 close (writeSignInEnded's wire
+          // shape, pinned by asyncapi). Record the FIRST error frame's
+          // arrival time per socket. #1096: the TEXT is recorded too —
+          // a reconnect of the ended sign-in is also refused with an error
+          // frame + 1008, so the held-socket assert checks the text, not
+          // just the arrival of an error frame.
+          const frame = JSON.parse(String((ev as MessageEvent).data)) as { type?: string; message?: string }
+          if (frame.type === 'error') {
+            rec.errorAt = Date.now()
+            rec.errorText = typeof frame.message === 'string' ? frame.message : null
           }
         })
         this.addEventListener('close', (ev) => {
