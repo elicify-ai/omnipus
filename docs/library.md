@@ -105,6 +105,10 @@ To review grants, open the **+** menu and choose **Manage mounted folders**: eac
 
 The search bar above the file list searches the folder you are in and every folder below it, in the active workspace only. It matches file and folder names and the words inside text files; the contents of PDF and Office files are not searched. Text longer than 1,024 characters is not searched: the bar asks you to shorten it. Inside a [knowledge base](knowledge.md) the bar searches the whole knowledge base instead and shows no filters.
 
+**How words match.** Type several words and only files containing every one of them are listed. The words can sit anywhere in the file, not side by side; in a file's name, each word can appear anywhere in the name. Words are matched exactly as typed, with no wildcards or patterns. Letter case is ignored unless you type a capital letter, which makes the whole search match case exactly.
+
+**What is never searched.** The search never looks at hidden files or inside hidden folders (names starting with a dot, such as `.library`), or at anything a `.gitignore` or `.ignore` file leaves out, even when **Show hidden** is on. When that leaves files out, the line under the results counts them, for both reasons, as "skipped by .gitignore/.ignore".
+
 ### Filters
 
 In an ordinary folder or a mounted folder, four filters sit under the search box:
@@ -128,7 +132,7 @@ In an ordinary folder or a mounted folder, four filters sit under the search box
 | Code | go, py, js, jsx, ts, tsx, mjs, cjs, java, kt, swift, c, h, cpp, hpp, cs, rs, rb, php, sh, bash, zsh, ps1, sql, html, css, scss, json, yaml, yml, toml, xml |
 | Other | any other extension, or none (`README`, `archive.tar.gz`) |
 
-**Dates** count in calendar days on your computer's clock. Today starts at midnight today; Last 7 days starts at midnight six days ago, so it covers today and the six days before; Last 12 months starts on the same date a year ago. **Sizes** use 1 KB = 1,024 bytes, as the file list does. Each size choice includes its lower edge, so a file of exactly 100 KB counts as 100 KB – 1 MB.
+**Dates** count in calendar days on your computer's clock. Today starts at midnight today; Last 7 days starts at midnight six days ago, so it covers today and the six days before; Last 12 months starts on the same date a year ago, or on 28 February when today is 29 February. **Sizes** use 1 KB = 1,024 bytes, as the file list does. Each size choice includes its lower edge, so a file of exactly 100 KB counts as 100 KB – 1 MB.
 
 **Custom range.** Choose **Custom range…** in Modified or Created, pick a start date, an end date or both, and select **Apply**. Both days you pick are included; leave one side empty for an open-ended range. A start date after the end date is refused with a message under the end date. **Cancel**, the close button or Esc leaves the filter as it was.
 
@@ -138,13 +142,14 @@ In an ordinary folder or a mounted folder, four filters sit under the search box
 
 ### What the results tell you
 
-- A line above the results names the folder, your words and every filter in use, and ends "Only files are shown."
+- With filters, a line above the results names the folder, your words and every filter in use, and ends "Only files are shown." With no filter it reads, for example, "Searching file and folder names under “Finance” — not note contents. This folder is not inside a knowledge base."
+- A file can appear twice: once because its name matches, and again, with the matching line shown, because its text matches. The name match comes first.
 - Each file shows its size and when it was last changed. While a Created filter is on, it also shows the day it was created.
 - The line under the results counts files that were searched but left out, for example "3 outside the type filter" and "5 outside the date or size filters".
 - After you change a filter or the words, the earlier results stay on screen with **Showing previous results while searching…** until the new answer arrives; the line above them still describes the earlier search.
 - When nothing matches, the bar says so: "No results for “budget” with these filters.", or with an empty search box, "No files under “Finance” match these filters."
 
-**Creation dates.** Not every disk records when a file was created; some network drives and some Linux disks do not. A file whose creation date is unknown never matches a Created filter, and the bar says how many were left out for that reason, for example "3 files have no creation date and were left out." The count covers every file that passed the other filters, whether or not it contains your words. Creation dates are read only while a Created filter is set.
+**Creation dates.** Not every disk records when a file was created; some network drives and some Linux disks do not. Mac and Windows disks normally record it; on Linux it depends on the system and the disk's format. A file whose creation date is unknown never matches a Created filter, and the bar says how many were left out for that reason, for example "3 files have no creation date and were left out." The count covers every file that passed the other filters, whether or not it contains your words. Creation dates are read only while a Created filter is set.
 
 **Clearing filters.** **Clear filters**, next to the filters, removes all four at once. To remove one, choose **Any time** or **Any size** in its menu, or **Clear filter** at the bottom of the Type menu.
 
