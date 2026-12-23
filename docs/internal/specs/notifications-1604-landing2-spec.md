@@ -10,7 +10,7 @@
 |---|---|
 | Second half = the 8 kinds, calm chat lines, Detail level, pop-up clean-up, outage report | Founder, 4 Dec 2026 04:57Z, #delivery (message 1578274013547864255): "ok that is ok keep the 2 landings as planned"; recorded on issue #1604 |
 | Build everything as designed on 4 Dec | Founder, 22 Dec 2026, Q10 (`omnipus-coordination/founder-answers/2026-12-22-all-open-22-questions.md`); relayed 22:20Z (`decisions/2026-12-16-ca-rulings.md`, entry 22:23Z 22 Dec) |
-| Two steps, content unchanged; missed runs via `schedule_failed`; no 392-entry wording manifest; voice guard and T-47 inventory stay; unknown no-shape keys stay "later"; five Stop classes match release; D48 sentence allowed; U13 browser offline on Fly, U23 on a real laptop; no founder question | Chief Architect, 23 Dec 2026 03:00Z (`decisions/2026-12-16-ca-rulings.md`, entry 03:00Z 23 Dec; comment on issue #1604) |
+| Two steps, content unchanged; missed runs via `schedule_failed` (every missed run, with or without a source chat; Chief Architect on spec `653777c7b9`); step-2 areas one-sided with two frontend developers; no 392-entry wording manifest; voice guard and T-47 inventory stay; unknown no-shape keys stay "later"; five Stop classes match release; D48 sentence allowed; U13 browser offline on Fly, U23 on a real laptop; no founder question | Chief Architect, 23 Dec 2026 03:00Z (`decisions/2026-12-16-ca-rulings.md`, entry 03:00Z 23 Dec; comment on issue #1604) |
 | Earlier landing-2 rulings (wire `SystemLine` trim, Stop sentences, save-failure rule, record-line producer, §14 fits, D73/D74 WARN fields, `bad_model` copy, 13.6/13.7 lines, detail-level readers, L6 readings) | `decisions/2026-12-02-ca-1604-landing2-spec-check.md` (with its addenda of 3 and 4 Dec) |
 
 **Source material, not a base.** The 3–4 Dec branches may be read and ported file by file onto a fresh branch from the release. They are never merged as they are: `backup/notifications-1604-l2-be` 3511ae622 (server, includes the Mac's 24847c2df), `backup/notifications-1604-l2-fe-s` 0928e5e677 (system lines, connection text, outage client), `backup/notifications-1604-l2-fe-d` bb3416d4d (Detail level, L6 tool lines, docs), `backup/notifications-1604-l2-ta` b2b18438a (tests). Chief Architect, 22 Dec 2026 12:39Z.
@@ -63,21 +63,28 @@ Delivered by screen area, one area per train after step 1 (the PM confirms the o
 | Success criteria | SC-003, SC-004, SC-010 (step-2 rows), SC-013 (step-2 pages) |
 | Tests | T-36, T-49 (step-2 surfaces), T-50, the SC-003 grep test, a per-area audit check (every `addToast` call of the area handled per its recommendation) |
 
-**Areas** (each one landing on a train, in this order unless the PM sets another):
+**Areas.** Each area is one landing on a train, in this order unless the PM sets another. **Every step-2 area is one-sided (screens only).** It changes only `src/**` and `docs/**` and needs no server or contract change, so it has no backend developer (Chief Architect, 23 Dec 2026).
 
-| Area | Directories (production files) | D78 homes and §10.2 rows inside | Other |
-|---|---|---|---|
-| S2-a | `src/components/chat`, `src/components/layout`, `src/components/notifications`, `src/store/**`, `src/hooks/**`, `src/lib/**`, `src/routes/**`, `src/components/search` | w3-010 preview-link helper text (`IframePreview`); w4-088 Verbose status line; w3-018, w4-047, w4-048, w4-062, w4-068, w4-085, w4-086, w4-087 | `ToolApprovalModal` and `INLINE_TOOL_APPROVALS_ENABLED` deleted (FR-023) |
-| S2-b | `src/components/workspaces`, `src/components/calendar`, `src/components/screens`, `src/components/panel-shell`, `src/components/rooms` | w2-055 Calendar Undo area; w2-048 team-page Undo area; w4-001/002/003 panel Switch banner; w2-041 assignee warning | — |
-| S2-c | `src/components/agents`, `src/components/settings`, `src/components/skills`, `src/components/library`, `src/components/browser`, `src/components/connectors` | w3-058 tool-limit field error; w4-035 live-browser notice | starts after Team A's #2132 / #1963 settings and skills work lands; the last area deletes `addToast` itself (§10.1 "Host") |
+Each area has two frontend developers, split by directory so that no file has two writers:
+- Each §10.2 row or D78 home belongs to the developer who owns the file holding its pop-up call.
+- A new component for a page result goes in a new file that this developer writes.
+- If a home must change an existing file of the other developer, that is a change request to that developer, never a second writer.
+
+| Area | Frontend developer 1 (files) | Frontend developer 2 (files) | D78 homes and §10.2 rows inside | Other |
+|---|---|---|---|---|
+| S2-a | `src/components/chat`, `src/components/layout`, `src/components/notifications`, `src/components/search`, `src/components/agents/ToolApprovalModal.tsx` (delete), `src/lib/featureSwitches.ts` | `src/store/**`, `src/hooks/**`, `src/lib/**` (except `featureSwitches.ts`), `src/routes/**` | dev 1: w3-010 preview-link helper text (`IframePreview`), w3-018. dev 2: w4-088 Verbose status line, w4-047, w4-048, w4-062, w4-068, w4-085, w4-086, w4-087 | dev 1 deletes `ToolApprovalModal` and `INLINE_TOOL_APPROVALS_ENABLED` (FR-023) |
+| S2-b | `src/components/workspaces/**` (18 files, 62 calls on release) | `src/components/calendar`, `src/components/screens`, `src/components/panel-shell`, `src/components/rooms` (8 files, 25 calls) | dev 1: w2-048 team-page Undo area, w2-041 assignee warning. dev 2: w2-055 Calendar Undo area, w4-001/002/003 panel Switch banner | — |
+| S2-c | `src/components/agents/**`, `src/components/settings/**` (24 files, 81 calls) | `src/components/skills`, `src/components/library`, `src/components/browser`, `src/components/connectors` (15 files, 76 calls), then `src/store/ui.ts` and `src/components/ui/toast-container.tsx` for the final `addToast` deletion (§10.1 "Host") | dev 1: w3-058 tool-limit field error. dev 2: w4-035 live-browser notice | starts after Team A's #2132 / #1963 settings and skills work lands |
+
+The call counts are from `git grep "addToast("` on release `cebd684781`. Each area's re-audit fixes the final list.
 
 **Input needed before step 2 starts:** the 2026-10-22 audit records `toast-audit/result-w1..w4.jsonl`. They exist only on the founder's Mac (`/Users/danielpiatkowski/AI-Agent-Workspace/omnipus/notification-review-20261022/toast-audit/`) and must be copied into the coordination repo (`notifications-1604/toast-audit/`). Each area first re-audits its files against them, because release has 315 production `addToast(` calls in 112 files and the audit counted 328.
 
-### 3.3 Built in step 1: missed routine runs without a source chat (#2197 A7)
+### 3.3 Built in step 1: every missed routine run gets a centre entry (#2197 A7)
 
-#2197 (#2181 item A7) tells a routine's owner about a missed run in the chat that created the routine. A routine with no source chat (for example one created on the Calendar) is today only logged at WARN, with the reason "waits for the #1604 notification centre" (`pkg/agent/task_trigger.go::tellOwnerMissedFires`, on the #2197 branch).
+#2197 (#2181 item A7) tells a routine's owner about a missed run with a line in an external chat that created the routine (for example Telegram), sent through the outbound bus. A routine from the web chat, or one created on the Calendar, gets no line. Today such a run is only logged at WARN, with the reason "waits for the #1604 notification centre" (`pkg/agent/task_trigger.go::tellOwnerMissedFires`, on the #2197 branch).
 
-#1604 closes that gap with the **existing kind `schedule_failed`**. There is no 20th kind and no contract change (Chief Architect 23 Dec 03:00Z). See FR-L2-8, S-L2-06 and U36.
+#1604 gives **every** missed routine run a centre entry of the **existing kind `schedule_failed`**, with or without a source chat. This matches a failed Calendar run today, which always raises `schedule_failed` (`pkg/agent/task_notify.go::publishTaskOutcome` and `AgentLoop.NotifyCalendarDispatchFailure`). The external-chat line of #2197 stays as it is. There is no 20th kind and no contract change (Chief Architect, 23 Dec 2026, 03:00Z and on spec `653777c7b9`). See FR-L2-8, S-L2-06 to S-L2-08 and U36.
 
 ### 3.4 Out of scope
 
@@ -137,15 +144,17 @@ The main spec §21 FRs named in §3 apply word for word (FR-054 as narrowed in �
 | FR-L2-5 | The disk observer MUST never delay `fileutil.WriteFileAtomic`. A full queue drops the event and counts the drop. | Chief Architect 2 Dec §5; T-58 |
 | FR-L2-6 | `verboseChatEnabled` MUST be derived from the detail level only: no stored field, no setter. A browser holding an old stored `verboseChatEnabled: true` MUST read as Normal, and no code reads, moves or deletes the old key. | Chief Architect ca87a27 and 7d8aca2 (4 Dec); §12.1 |
 | FR-L2-7 | A resource incident MUST log WARN "resource incident started" (`kind`, `resource`) and "resource incident ended" (`kind`, `resource`, `duration`). `causes[].provider` MUST be the display name. | Chief Architect 2 Dec 21:40Z; §7.1 and §14.3 dated lines |
-| FR-L2-8 | When the boot sweep newly records missed run times for a Calendar routine that has no source chat, the system MUST raise exactly **one** `schedule_failed` centre entry per routine per boot. It goes through the router to the recipients of the Calendar `schedule_failed` row of §8.1, with: target `task` without `run_id` (as the "Calendar dispatch failure" row); coalesce key `schedule:<task_id>`; the existing §13.6 title; a neutral, masked body naming the missed local days in the routine's time zone. It is resolved by the next successful run of the same routine (§6, existing trigger). A later boot MUST NOT raise it again for run times already recorded. A routine **with** a source chat keeps #2197's chat line and gets no centre entry. The pop-up follows the person's `schedule_failed` switches. The "waits for the #1604 notification centre" WARN is removed. No new kind, no contract change. | Chief Architect 23 Dec 03:00Z; #2197 `tellOwnerMissedFires` |
+| FR-L2-8 | When the boot sweep newly records missed run times for a Calendar routine, the system MUST raise exactly **one** `schedule_failed` centre entry per routine per boot, **with or without a source chat**. It goes through the router to the recipients of the Calendar `schedule_failed` row of §8.1, with: target `task` without `run_id` (as the "Calendar dispatch failure" row); coalesce key `schedule:<task_id>`; the §13.6 title; the frozen §13.6 missed-run body. It is resolved by the next successful run of the same routine (§6, existing trigger). A later boot MUST NOT raise it again for run times already recorded. A routine from an external chat keeps #2197's line in that chat **and** gets the centre entry; a routine from the web chat, or one with no source chat, gets the centre entry and no chat line. The pop-up follows the person's `schedule_failed` switches. The "waits for the #1604 notification centre" WARN is removed. No new kind, no contract change. | Chief Architect 23 Dec 2026 03:00Z and on spec `653777c7b9`; #2197 `tellOwnerMissedFires`; same rule as `pkg/agent/task_notify.go::publishTaskOutcome` |
 
-**FR-L2-8 body text.** The text is written with the `omnipus-voice` skill (outside-chat neutral form) and frozen in §13.6 before RED. Proposed: `Missed runs on {days}: the server was not running at those times.` It has no "Omnipus" as actor. The day format is the #2197 line's.
+**FR-L2-8 body text, frozen in the main spec §13.6** (2026-12-23 dated line; checked with the `omnipus-voice` skill, self-check items 1–10):
+`It did not run on {value} because the server was not running then. Missed runs are not run later; use Run now in the task if it is still needed.`
+`{value}` is the missed local days in the routine's time zone, formatted as described in §13.6. The draft text `Missed runs on {days}: …` is replaced: `{days}` is not in the closed slot vocabulary, and the draft gave no way forward (voice rules 2 and 7).
 
 ## 6. User stories (main spec §4) and acceptance per step
 
 | Story | Step | Acceptance (summary; full criteria in the main spec §4) |
 |---|---|---|
-| US-1 / US-4, rows for the 8 kinds | 1 | the 8 kinds appear in the centre and in Profile → Notifications, System-wide only (global, no workspace override), with the §6 defaults; a missed run of a routine with no source chat shows as one `schedule_failed` entry |
+| US-1 / US-4, rows for the 8 kinds | 1 | the 8 kinds appear in the centre and in Profile → Notifications, System-wide only (global, no workspace override), with the §6 defaults; every missed routine run shows as one `schedule_failed` entry per routine per boot |
 | US-6 One consistent line for system messages | 1 | one renderer, five types, in-progress state, at most one action; saved lines replay identically and show once |
 | US-7 Pick how much detail the chat shows | 1 | Normal / Verbose / Debug per device, default Normal; §12.2 cell by cell; switching keeps details already received |
 | US-8 Messages that say what happened, why, and what to do | 1 | server-built sentences; the provider's own words quoted and masked; never an empty slot; never "the internet is down" |
@@ -196,21 +205,32 @@ Scenario: S-L2-05 No pop-up remains for an own action in a finished area
   And the area contains no addToast call except the two dev-only ones
   # oracle: §16; FR-080; SC-004
 
-Scenario: S-L2-06 A missed run of a routine with no source chat shows once in the centre
-  Given a Calendar routine created on the Calendar (no source chat) is due every minute
+Scenario: S-L2-06 A missed run of a routine from the web chat gives one centre entry and no chat line
+  Given a routine named "Nightly sync", created from a web chat, is due every minute
   And the server is stopped for 3 minutes and started again
   When the boot sweep records the missed run times
-  Then the owner's centre has exactly one schedule_failed entry for that routine, under Tasks & plans, with the §13.6 title and a body naming the missed day
-  And activating it opens the task
+  Then the owner's centre has exactly one schedule_failed entry for that routine, under Tasks & plans
+  And its title is 'Scheduled task "Nightly sync" failed'
+  And its body is the §13.6 missed-run body with today's local day, for example "It did not run on Wednesday 23 December because the server was not running then. Missed runs are not run later; use Run now in the task if it is still needed."
+  And the web chat that created the routine shows no new line
+  And activating the entry opens the task
   And after a second restart with no new missed run there is still exactly one such entry
   And the routine's next successful run marks the entry Handled
-  # oracle: FR-L2-8; §6 schedule_failed row; §8.1 Calendar dispatch-failure row
+  # oracle: FR-L2-8; §13.6 missed-run body (2026-12-23); §6 schedule_failed row; §8.1 Calendar dispatch-failure row
 
-Scenario: S-L2-07 A missed run of a routine with a source chat makes no centre entry
-  Given a routine created from a chat
+Scenario: S-L2-07 A missed run of a routine from an external chat gives its line there and one centre entry
+  Given a routine created from an external chat (for example Telegram)
   When a run is missed while the server was down and the boot sweep records it
-  Then the chat shows #2197's missed-run line and the centre has no new entry
-  # oracle: FR-L2-8 last clause; #2197 A7
+  Then that external chat shows #2197's missed-run line, unchanged
+  And the owner's centre has exactly one schedule_failed entry for that routine with the §13.6 missed-run body
+  # oracle: FR-L2-8; #2197 A7
+
+Scenario: S-L2-08 A missed run of a routine created on the Calendar gives one centre entry
+  Given a routine created on the Calendar (no source chat)
+  When a run is missed while the server was down and the boot sweep records it
+  Then the owner's centre has exactly one schedule_failed entry for that routine with the §13.6 missed-run body
+  And no chat shows a line
+  # oracle: FR-L2-8
 ```
 
 ## 8. Hands-on rows
@@ -229,7 +249,7 @@ Every step runs on Fly (`uat-b-1604`) with the real model OpenRouter `deepseek/d
 | U27, U28, U29 | 1 | regression for #1857 |
 | U30 | 1 | **new**: S-L2-01 in two tabs; centre unchanged; reload shows the line once |
 | U31 | 1 | **new**: the 8 kinds in Profile → Notifications; turn off Notify for "provider unreachable", repeat U5: no entry, the chat line still shows |
-| U36 | 1 | **new**: S-L2-06 on the Fly app (stop the machine for 3 minutes, start it, then restart once more); screenshot of the centre after each start; log excerpt of the boot sweep |
+| U36 | 1 | **new**: S-L2-06 with a routine created from the web chat, on the Fly app (stop the machine for 3 minutes, start it, then restart once more). Screenshots of the centre and of the web chat after each start (exactly one entry with the §13.6 missed-run body, no chat line); log excerpt of the boot sweep |
 | U14, U15, U19, U21 (centre and pop-up parts), U25, U26 | 2 | main spec §24, in the area that holds the screen |
 | U32 | 2 | **new**: page indicators that can be triggered on Fly (new version available, data the page could not read, re-attach keeps failing): a persistent indicator with its action, no pop-up |
 | U33 | 2 | **new**: an approval request shows only the inline card and the needs-you pop-up, never a modal |
@@ -245,7 +265,7 @@ Every step runs on Fly (`uat-b-1604`) with the real model OpenRouter `deepseek/d
 | DOC-02 | system lines; Detail level replacing every "Verbose chat" mention |
 | DOC-03 | Detail level; Notifications rows for the 8 kinds |
 | DOC-04 | no workspace override for the 8 |
-| DOC-05 | a missed run of a routine with no source chat appears in the centre |
+| DOC-05 | every missed routine run appears in the centre as "Scheduled task … failed" with the missed days; a routine from an external chat also keeps its line there |
 | DOC-08 to DOC-12, DOC-13, DOC-14, DOC-15 | as in main spec §25 |
 | any other page | remove every "Verbose chat" mention: at least `docs/settings.md`, `docs/agents.md`, `docs/library.md` and `docs/goals.md`; the writer greps for the rest |
 
@@ -266,7 +286,7 @@ Every step runs on Fly (`uat-b-1604`) with the real model OpenRouter `deepseek/d
 | Area | Step | FR | Scenarios | Tests | Docs | Hands-on |
 |---|---|---|---|---|---|---|
 | The 8 kinds | 1 | FR-002, 011, 012, 013, 065 | S-L2-03, main spec connection-logging scenarios | T-24 (19), T-22/T-42 rows, T-03 system-wide row, T-26, T-46 | DOC-03, 04, 08, 09 | U5, U6, U7, U24, U31 |
-| Missed runs without a source chat | 1 | FR-L2-8 | S-L2-06, S-L2-07 | new row in T-24's `schedule_failed` subtests plus a no-repeat-after-restart row (test author names the file) | DOC-05 | U36 |
+| Missed routine runs | 1 | FR-L2-8 | S-L2-06, S-L2-07, S-L2-08 | new row in T-24's `schedule_failed` subtests plus a no-repeat-after-restart row (test author names the file) | DOC-05 | U36 |
 | Failure class, attempt WARN, incidents log | 1 | FR-060, 061, 063, 064, FR-L2-7 | S-80…S-87 | T-10, T-11, T-29, T-38 | DOC-10 | U5, U13 |
 | Outage report | 1 | FR-062, 073 | S-81…S-83, S-112 | T-27, DS-OUT-CLIENT rows | DOC-10, 14 | U12, U13, U23 |
 | Shapes and sentences | 1 | FR-050…056, 068 | S-50…S-57, S-70…S-78, S-107, S-131, S-132 | T-14, T-15, T-16, T-45, T-47 (inventory), T-48 | DOC-08, 14 | U7, U18 |

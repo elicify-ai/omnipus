@@ -1156,6 +1156,13 @@ A unit test fails if any manifest id has no disposition, if a surviving id has n
 
 **2026-12-03, Chief Architect (07:15Z, confirmed #cross-team 15:50Z):** plan notifications stay title-only: the `task_started` / `task_finished` / `task_failed` entries a plan raises (`pkg/gateway/notifications_producers.go::planStateNotifier`) carry the title and no body. The "failed: {cause sentence, neutral}" body applies only to a task run's `task_failed` (`taskNotifier`).
 
+**2026-12-23, missed routine runs (Chief Architect 23 Dec 2026; `notifications-1604-landing2-spec.md` FR-L2-8; written and checked with the `omnipus-voice` skill; frozen).** A `schedule_failed` entry for runs the boot sweep found missed keeps the title `Scheduled task "{name}" failed`. Its body is exactly:
+`It did not run on {value} because the server was not running then. Missed runs are not run later; use Run now in the task if it is still needed.`
+- `{value}` is the missed local days in the routine's own time zone (UTC when it names none or an unknown one), each written as "Monday 21 December". One day: that day. Two or three days: listed, the last joined with "and" ("Monday 21 December and Tuesday 22 December"). More than three: "{first day} to {last day}".
+- It is neutral (no "I", "we" or "Omnipus" acting). It names what happened, the observed cause (the boot sweep recorded the times as missed while the server was down) and one way forward. It states the rule that a missed Calendar run is never replayed (founder 2026-10-29, Q1 A).
+- It has no "please", "sorry" or exclamation mark, uses sentence case and is two short sentences. The body is not masked, because it carries no provider text.
+- Self-check items 1–10 of the skill: all run.
+
 ### 13.7 Per-code facts and where they come from (round-1 MAJ-008)
 
 Slot values are taken at the emit site and baked into the finished sentence; only the facts in the "Wire" column travel as fields.
