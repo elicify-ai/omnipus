@@ -384,6 +384,10 @@ function expectRowClaimsNoPermission(row: HTMLElement): void {
     within(row).getByRole('button', { name: /^deny$/i }),
     '#2166: while the fresh GET is held unanswered the row must not claim any permission for the new skill',
   ).not.toHaveAttribute('aria-pressed', 'true')
+  expect(
+    within(row).getByRole('button', { name: /^allow$/i }),
+    '#2166: while the fresh GET is held unanswered the row must not claim Allow for the new skill',
+  ).not.toHaveAttribute('aria-pressed', 'true')
 }
 
 /**
