@@ -231,7 +231,9 @@ describe('FR-008 — phone Settings back stays on the list', () => {
     expect(screen.getByTestId('settings-nav-providers'), 'T1: Providers stays the current row').toHaveAttribute('aria-current', 'page')
     await waitFor(() => expect(screen.getByTestId('settings-nav-providers'), 'T1: focus lands on the Providers row').toHaveFocus())
   })
+})
 
+describe('FR-008 — browser history addresses and repeated prefills', () => {
   it('T3: browser Forward after phone Back returns to the list with that section highlighted', async () => {
     const { router } = await openPhone('/settings')
     await screen.findByTestId('provider-row-openrouter')
@@ -318,7 +320,9 @@ describe('FR-008 — phone Settings back stays on the list', () => {
     expect(screen.getByText('1 unsaved change')).toBeInTheDocument()
     expect(transport.writes(), 'T4: neither prefill writes').toEqual([])
   })
+})
 
+describe('FR-008 — God Mode focus, Library, and discarded prefills', () => {
   it('a God Mode focus cleanup after Back stays on the list', async () => {
     const waiting: Array<(value: Response) => void> = []
     let hold = true
@@ -413,7 +417,9 @@ describe('FR-008 — phone Settings back stays on the list', () => {
     expect(contentEl(), 'T8: Back from the overlong-tab prefill shows the list').toHaveClass('hidden')
     expect(screen.getByTestId('settings-nav-limits')).toHaveAttribute('aria-current', 'page')
   })
+})
 
+describe('FR-008 — held loads and Library bookkeeping (T1b, T1c, T6, T7)', () => {
   it('T1b: browser Back before a held section load commits leaves the list with no tab', async () => {
     const gate = { current: undefined as ReturnType<typeof holdState> | undefined }
     const { router } = await openPhone('/settings', (transport) => {
@@ -520,7 +526,9 @@ describe('FR-008 — phone Settings back stays on the list', () => {
     expect(router.state.isLoading).toBe(false)
     expect(contentEl(), 'T7: view=list shows the list').toHaveClass('hidden')
   })
+})
 
+describe('FR-008 — address shapes and leaving Settings (T9–T12)', () => {
   it.each([
     ['/settings?tab=limits&view=list', 'list', 'limits'],
     ['/settings?tab=limits', 'section', 'limits'],
@@ -623,7 +631,9 @@ describe('FR-008 — phone Settings back stays on the list', () => {
     expect(contentEl(), 'T12: the section stays visible while the next page loads').not.toHaveClass('hidden')
     expect(document.getElementById('settings-content'), 'T12: Settings is still mounted').not.toBeNull()
   })
+})
 
+describe('FR-008 — desktop column, history entries, and FR-004 prefill restores', () => {
   it('T13: the list address keeps the desktop content column class', async () => {
     await openPhone('/settings?tab=limits&view=list')
     await screen.findByTestId('settings-nav-limits')
