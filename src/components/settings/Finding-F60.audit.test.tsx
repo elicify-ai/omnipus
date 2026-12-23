@@ -46,22 +46,35 @@ function hasToken(el: Element, token: string) {
  * mutant added an unprefixed `flex-col` to the SettingRow and kept every
  * queried token while stacking the switch under its label, so direction is
  * judged on the owning row, never on any flex ancestor. Vertical direction
- * is rejected unprefixed (applies at every width) and behind a max-width
- * container prefix (applies exactly at the narrow widths); a min-width
- * prefix (sm:…/xl:/@min-*:) never applies at the tested narrow width and is
- * not a vertical direction there. jsdom cannot measure geometry — the
- * shipped-class contract is the proxy, the pixel-level check stays a browser
- * check.
+ * (flex-col / flex-col-reverse) and the REVERSED horizontal direction
+ * (flex-row-reverse — the switch would render on the LEFT edge while the DOM
+ * order still reads label-first) are rejected unprefixed (applies at every
+ * width) and behind a max-width container prefix (applies exactly at the
+ * narrow widths); a min-width prefix (sm:…/xl:/@min-*:) never applies at the
+ * tested narrow width and is not a direction change there. The
+ * flex-row-reverse rejection was added after the committed one-look ChatGPT
+ * diff review (round-3 brief item d) caught the hole. jsdom cannot measure
+ * geometry — the shipped-class contract is the proxy, the pixel-level check
+ * stays a browser check.
  */
 function rightEdgeRowBreach(control: Element): string | null {
   let el: Element | null = control
   while (el) {
     if (hasToken(el, 'flex') && hasToken(el, 'justify-between')) {
-      const vertical = Array.from(el.classList).filter((token) =>
-        /(?:^|@max-[a-z0-9-]+:)(?:flex-col|flex-col-reverse)$/.test(token),
-      )
+      // `while (el)` narrows el, but a closure capturing a `let` loses that
+      // narrowing (tsc TS18047) — bind the narrowed row to a const first.
+      const row: Element = el
+      const scoped = (suffix: string) =>
+        Array.from(row.classList).filter((token) =>
+          new RegExp(`(?:^|@max-[a-z0-9-]+:)${suffix}$`).test(token),
+        )
+      const vertical = scoped('(?:flex-col|flex-col-reverse)')
       if (vertical.length > 0) {
         return `the owning row also carries a vertical direction (${vertical.join(', ')}) — the switch stacks under (or below-reversed from) its label`
+      }
+      const reversedRow = scoped('flex-row-reverse')
+      if (reversedRow.length > 0) {
+        return `the owning row carries a reversed horizontal direction (${reversedRow.join(', ')}) — the switch would render on the LEFT edge of the row, not the right`
       }
       const first = el.firstElementChild
       const last = el.lastElementChild
@@ -259,7 +272,7 @@ describe('F60 — SettingRow puts its switch at the right edge of the row (steer
 })
 
 describe('F60 — the right-edge-row oracle rejects a stacked SettingRow (negative controls, round 3)', () => {
-  it('the horizontal label-left, switch-right row passes; the same row with flex-col or flex-col-reverse fails', () => {
+  it('the horizontal label-left, switch-right row passes; the same row with a vertical or reversed direction fails', () => {
     // Committed negative control for the checker-F4 mutant: the synthetic row
     // mirrors the SettingRow inline shape; adding the vertical direction must
     // flip the oracle even though every queried token is unchanged.
@@ -286,6 +299,12 @@ describe('F60 — the right-edge-row oracle rejects a stacked SettingRow (negati
       'negative control: flex-col-reverse is also a vertical direction and must fail',
     ).not.toBeNull()
     row.classList.remove('flex-col-reverse')
+    row.classList.add('flex-row-reverse')
+    expect(
+      rightEdgeRowBreach(control),
+      'negative control (ChatGPT diff look, round 3): flex-row-reverse keeps the DOM order label-first but renders the switch on the LEFT edge — the reversed direction must fail',
+    ).not.toBeNull()
+    row.classList.remove('flex-row-reverse')
     row.classList.add('@max-md:flex-col')
     expect(
       rightEdgeRowBreach(control),
@@ -294,7 +313,7 @@ describe('F60 — the right-edge-row oracle rejects a stacked SettingRow (negati
     row.classList.remove('@max-md:flex-col')
     expect(
       rightEdgeRowBreach(control),
-      'control: with every vertical direction removed the row passes again',
+      'control: with every direction breach removed the row passes again',
     ).toBeNull()
     document.body.innerHTML = ''
   })
