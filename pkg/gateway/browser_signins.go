@@ -131,18 +131,11 @@ func (a *restAPI) signIns() *browserSignIns {
 }
 
 // userExists reports whether user is an account in config.json (spec C-1
-// Storage, "A removed user"): the live config first, then config.json on
-// disk, so an account the live config has not reloaded yet is not pruned.
+// Storage, "A removed user"). It reads config.json on disk only, never the
+// live config: sign-in calls it inside a config.json update, and the live
+// config lock is taken before the config.json lock elsewhere, so asking for
+// the live config here would invert that order (#1096).
 func (h *browserSignIns) userExists(user string) bool {
-	cfg := h.al.GetConfig()
-	if cfg == nil {
-		return true
-	}
-	for _, u := range cfg.Gateway.Users {
-		if u.Username == user {
-			return true
-		}
-	}
 	return userInConfigFile(filepath.Join(h.home, "config.json"), user)
 }
 
