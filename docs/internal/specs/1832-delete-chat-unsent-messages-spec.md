@@ -1,27 +1,33 @@
 # #1832: deleting a chat removes its unsent messages (inside #1428)
 
-Status: DRAFT 1 for the Chief Architect check, 22 Dec 2026. Author: Team C lead. No test and no code before the check.
+Status: DRAFT 2 after the Chief Architect check ("fits with these changes", 23 Dec 2026 00:01Z). Author: Team C lead. No second CA check needed; red tests start after #1459.
 Founder answer (22 Dec, relayed by the PM): the delete dialog says unsent messages are removed too. This is part of #1428, not a new package.
 
 ## Problem
 
-A message queued for a chat that is deleted afterwards is never sent: the queue only sends a message to its own chat (`src/store/chat/queue-target.ts::queuedItemBelongsHere`, `firstDrainableIndex`). It stays in the queue, counts against the limit of 5 queued messages (`src/store/chat/slices/outbound-lifecycle.ts:505`, `MAX_QUEUE = 5`) and can never be removed except by a person finding it.
+A message queued for a chat that is deleted afterwards is never sent: the queue only sends a message to its own chat (`src/store/chat/queue-target.ts::queuedItemBelongsHere`, `firstDrainableIndex`). It stays in the queue. Only `outboundQueue` counts towards the limit of 5 queued messages (`src/store/chat/slices/outbound-lifecycle.ts`, `MAX_QUEUE = 5`); it is emptied into `pendingDrainQueue` on the next drain, so the slot is not blocked for good, but the message stays in `pendingDrainQueue` and is shown as queued for a chat that no longer exists, until a person finds and discards it.
 
 ## Rules
 
-1. **Where.** After a delete has succeeded, remove every message whose `targetSessionId` is the deleted chat from BOTH `outboundQueue` and `pendingDrainQueue` (`src/store/chat/types.ts:1309`, `:1330`). Place: `src/store/session.ts::pruneSessionDescriptor` (called from `src/components/search/SearchModal.tsx:237`, the delete mutation's `onSuccess`). No new list and no new setting. A helper next to `withoutQueuedMessage` in `queue-target.ts` does the filtering; string items and messages of other chats stay.
-2. **A failed or cancelled delete removes nothing.** The queue is touched only in `onSuccess`, never on click or confirm. If the server refuses, the existing "Delete failed" toast shows and the messages stay.
-3. **The dialog tells the person.** `src/components/sessions/SessionRow.tsx:112-127` shows `Delete "<title>"?`. When at least one message for that chat is waiting, add one sentence: "It has N unsent messages. They will be deleted too." (singular: "It has 1 unsent message. It will be deleted too."). With none waiting the dialog is unchanged. N counts both queues for that chat.
-4. **Unsent text of the same chat (drafts, "Not sent" rows).** FACT from the code (`src/components/chat/composer/UnsentNotice.tsx:110-135`): the "Not sent" list is a different store (`useDrafts().unsent` and `drafts`, keyed by chat), not the two queues. This spec does NOT remove them: they stay visible and the person decides (Copy, Discard, Move). The dialog sentence therefore counts only queued messages, and says so in the wording ("unsent messages" = the queued ones). OPEN for the CA: should the deleted chat's own "Not sent" rows also go, or stay? Recommendation: stay (text the person wrote is not deleted silently).
-5. **Chat deleted in another tab or on another device.** 🔶 Inferred (medium confidence): nothing in this tab hears about it (no delete frame in `src/`), so the queued messages stay, count against the 5, and a send to the dead chat fails at send time. This spec does not change that. Before building anything the lead proves it with a test or a live check and reports to the CA; if the slot is blocked there too, the CA decides whether it joins this work.
+1. **Which messages belong to the chat (CA correction).** The composer's normal way queues a message with `submission` and WITHOUT `targetSessionId` (`src/lib/bound-send.ts`, the `enqueueOutboundMessage` call after the capability checks). So one helper, in `src/store/chat/queue-target.ts`, decides: an item belongs to chat `id` if `submission` is set and `keyOfOrigin(submission.origin) === id` (`src/store/chat/drafts.ts::keyOfOrigin`); otherwise if `targetSessionId === id`. String items and items of other chats do not belong. The same helper is used by the removal (rule 2) and by the count N in the dialog (rule 4). Matching on `targetSessionId` alone is wrong: it would miss exactly the messages people write.
+2. **Where.** After a delete has succeeded, remove every belonging item from BOTH `outboundQueue` and `pendingDrainQueue`. Place: `src/store/session.ts::pruneSessionDescriptor` (called from `src/components/search/SearchModal.tsx`, the delete mutation's `onSuccess`). No new list and no new setting.
+3. **A failed or cancelled delete removes nothing.** The queues are touched only in `onSuccess`. If the server refuses, the existing "Delete failed" toast shows and the messages stay.
+4. **The dialog tells the person.** `src/components/sessions/SessionRow.tsx` shows `Delete "<title>"?` on one truncated line. When at least one belonging message waits, add one sentence on its OWN line that wraps (not inside the truncated title line, or nobody reads it on a phone): "It has N unsent messages. They will be deleted too." (singular: "It has 1 unsent message. It will be deleted too."). With none waiting the dialog is unchanged. N counts both queues with the helper of rule 1. Checked hands-on at phone width.
+5. **Unsent text of the same chat ("Not sent" rows).** FACT: these rows live in a different store (`src/store/chat/draft-state.ts` `unsent`, shown by `src/components/chat/composer/UnsentNotice.tsx`). They stay (text a person wrote is not deleted silently). But such a row would keep an "Open" button to a chat that is gone. After a successful delete, the deleted chat's unsent items get the existing kind `deleted` ("Deleted chat", "This chat no longer exists", actions Copy / Discard / Move text here; `UnsentKind` in `draft-state.ts`). No new kind.
+6. **Chat deleted in another tab or on another device.** Named limit, no proof run and no build (CA ruling): this tab does not hear about it; the messages stay in the queue until a person discards them. The slot is not blocked for good (see Problem). This goes into the landing text as a known limit.
 
 ## Tests (each has one deliberate break)
 
-- (a) After a successful delete of chat A with messages queued for A in both queues and one for chat B: the queues hold only B's message; sending in B still works. Break: drop one of the two queues from the filter, red.
+- (a) After a successful delete of chat A: queues hold only chat B's items. The input has at least one message queued the real way (connection off, send through `sendBound`, so it has `submission` and no `targetSessionId`), one with `targetSessionId`, one for chat B, and items in BOTH queues. Break 1: drop one queue from the filter, red. Break 2: match only on `targetSessionId`, red.
 - (b) A failed delete (mutation error): both queues unchanged, toast shown. Break: filter before the call, red.
-- (c) Dialog: with 2 queued messages for the chat it shows "It has 2 unsent messages. They will be deleted too."; with 1 the singular; with none no extra sentence. Break: count only one queue, red.
+- (c) Dialog: with 2 belonging messages "It has 2 unsent messages. They will be deleted too."; with 1 the singular; with none no extra sentence; the sentence is a separate wrapping element. Break: count only one queue, red.
+- (d) "Not sent" rows of the deleted chat become kind `deleted` after a successful delete, and stay unchanged after a failed one. Break: leave the kind as it is, red.
 - Existing `SearchModal.test.tsx` delete tests stay unchanged and green.
+
+## Documentation
+
+`docs/using-omnipus-ui.md`: one sentence in the chat-delete description that a chat's waiting unsent messages are deleted with it, and that "Not sent" text stays as "Deleted chat". docs-verifier checks it.
 
 ## Not in this work
 
-Server-side delete, "Not sent" rows (rule 4, until decided), other-tab sync (rule 5), any new setting.
+Server-side delete, other-tab sync (rule 6), any new setting.
