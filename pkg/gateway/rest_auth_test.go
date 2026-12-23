@@ -209,6 +209,45 @@ func plantTokenRow2229R2(t *testing.T, tmpDir, username string) string {
 	return raw
 }
 
+// plantReleaseTokenRow2229R2 appends one RELEASE-shape token row to
+// <username>'s tokens in config.json on disk: the entry carries the embedded
+// id a release-era sign-in persists, and its hash is bcrypt over
+// TokenSecret(raw) (SEC-1 — the secret body only, never the full raw).
+// Returns the raw token and its embedded id. Same proof shape as
+// plantTokenRow2229R2, row in the release form.
+func plantReleaseTokenRow2229R2(t *testing.T, tmpDir, username string) (raw, id string) {
+	t.Helper()
+	raw, id, hash := releaseShapeToken2229RR(t)
+	rawCfg, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rawCfg, &m))
+	gwMap, ok := m["gateway"].(map[string]any)
+	require.True(t, ok, "config.gateway must be an object")
+	users, ok := gwMap["users"].([]any)
+	require.True(t, ok, "config.gateway.users must be an array")
+	planted := false
+	for _, u := range users {
+		um, ok := u.(map[string]any)
+		if !ok || um["username"] != username {
+			continue
+		}
+		toks, _ := um["tokens"].([]any)
+		um["tokens"] = append(toks, map[string]any{
+			"id":         id,
+			"hash":       hash,
+			"created_at": "2020-01-01T00:00:00Z",
+		})
+		planted = true
+		break
+	}
+	require.True(t, planted, "user %q must exist in config.json to plant a token row", username)
+	out, err := json.Marshal(m)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.json"), out, 0o600))
+	return raw, id
+}
+
 // plantSessionHash2229R2 writes a live session-cookie credential for
 // <username> into config.json on disk — session_token_hash = bcrypt(raw) —
 // mirroring what a session-cookie sign-in persists. Gives the password
@@ -276,6 +315,41 @@ func tokenSetHashes2229R2(t *testing.T, tmpDir, username string) []string {
 	}
 	sort.Strings(hashes)
 	return hashes
+}
+
+// tokenSetIDs2229R2 returns the sorted list of entry ids in <username>'s
+// tokens[] set from config.json on disk. The id is what a logout presenting
+// an id-tagged token locates its entry by, so the id set is the oracle for
+// WHICH entry survived a revocation.
+func tokenSetIDs2229R2(t *testing.T, tmpDir, username string) []string {
+	t.Helper()
+	rawCfg, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rawCfg, &m))
+	gwMap, ok := m["gateway"].(map[string]any)
+	require.True(t, ok, "config.gateway must be an object")
+	users, ok := gwMap["users"].([]any)
+	require.True(t, ok, "config.gateway.users must be an array")
+	ids := []string{}
+	for _, u := range users {
+		um, ok := u.(map[string]any)
+		if !ok || um["username"] != username {
+			continue
+		}
+		toks, _ := um["tokens"].([]any)
+		for _, e := range toks {
+			entry, ok := e.(map[string]any)
+			if !ok {
+				continue
+			}
+			id, _ := entry["id"].(string)
+			ids = append(ids, id)
+		}
+		break
+	}
+	sort.Strings(ids)
+	return ids
 }
 
 // verifyRawInSet2229R2 reports whether raw still verifies against
@@ -994,11 +1068,19 @@ func TestHandleLogout_Success(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "logoutuser", userMapAfterLogout["username"],
 		"the logoutuser record must still be present after logout")
-	_, tokensKeyPresent := userMapAfterLogout["tokens"]
-	require.True(t, tokensKeyPresent,
-		"the tokens key must still be present on the user record after logout (revocation empties entries; it must not delete the key)")
+	// The tokens key must still be present AS AN ARRAY after logout: logout
+	// empties the token entries, it must not delete the key, and a persisted
+	// "tokens": null is a regression, not an empty set. The []any type is
+	// asserted on the value read HERE, before the emptiness checks below —
+	// the helpers behind those checks discard a failed type assertion, so a
+	// null set would read as empty there and pass vacuously.
+	tokensAfter, tokensAreArray := userMapAfterLogout["tokens"].([]any)
+	require.True(t, tokensAreArray,
+		"the tokens key must still be present (as an array) after logout — a null or missing set is a regression")
 
 	// Verify persistence: the planted token is removed from tokens[] on disk.
+	assert.Empty(t, tokensAfter,
+		"the tokens array must be empty after logout — the planted row must be removed")
 	assert.Empty(t, tokenSetHashes2229R2(t, tmpDir, "logoutuser"),
 		"the planted row must be removed from tokens[] after logout")
 	assert.False(t, verifyRawInSet2229R2(t, tmpDir, "logoutuser", plantedRaw),
@@ -1099,6 +1181,49 @@ func TestHandleLogout_RevokesOnlyPresentedToken(t *testing.T) {
 		"the logged-out token (tok1) must be revoked")
 	assert.True(t, verifyRawInSet2229R2(t, tmpDir, "multiuser", tok2),
 		"the other session's token (tok2) must remain valid")
+}
+
+// TestHandleLogout_RevokesOnlyPresentedIDTaggedToken2229 verifies the same
+// single-session revocation for RELEASE-shape token rows — rows carrying the
+// embedded id a release-era sign-in persists. The legacy-shape sibling above
+// plants only empty-id rows, so revocation of an ID-TAGGED entry (located by
+// id, then confirmed by a bcrypt verify over TokenSecret(raw)) is exercised
+// only here: logout presenting one id-tagged token must remove exactly its
+// own entry and leave the other session's id-tagged entry both on disk and
+// verifying. Fails on a logout that cannot match an id-tagged entry (nothing
+// removed) and on one that removes every entry of the user.
+func TestHandleLogout_RevokesOnlyPresentedIDTaggedToken2229(t *testing.T) {
+	api, tmpDir := newTestRestAPIWithUser(t, "multiiduser", "multi-pass-123")
+
+	tok1Raw, tok1ID := plantReleaseTokenRow2229R2(t, tmpDir, "multiiduser")
+	tok2Raw, tok2ID := plantReleaseTokenRow2229R2(t, tmpDir, "multiiduser")
+	require.NotEqual(t, tok1ID, tok2ID,
+		"fixture: the two planted release-shape rows must carry distinct ids")
+	require.Len(t, tokenSetHashes2229R2(t, tmpDir, "multiiduser"), 2,
+		"precondition: two planted release-shape token rows on disk before logout")
+	require.True(t, verifyRawInSet2229R2(t, tmpDir, "multiiduser", tok1Raw),
+		"precondition: the presented id-tagged token must verify against the on-disk set")
+
+	// Logout presenting tok1.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+	req.Header.Set("Authorization", "Bearer "+tok1Raw)
+	req = injectUser(req, "multiiduser")
+	w := httptest.NewRecorder()
+	api.HandleLogout(w, req)
+	require.Equal(t, http.StatusNoContent, w.Code, "logout must return 204")
+
+	// Exactly ONE row must remain after logging out one of two id-tagged
+	// sessions, and it must be the OTHER session's entry: the id set is the
+	// oracle for which entry survived.
+	remainingIDs := tokenSetIDs2229R2(t, tmpDir, "multiiduser")
+	require.Len(t, remainingIDs, 1,
+		"exactly ONE token row must remain after logging out one of two id-tagged sessions")
+	require.Equal(t, []string{tok2ID}, remainingIDs,
+		"the remaining row must be the other session's id-tagged entry (tok2), not the presented one")
+	assert.False(t, verifyRawInSet2229R2(t, tmpDir, "multiiduser", tok1Raw),
+		"the logged-out id-tagged token (tok1) must be revoked")
+	assert.True(t, verifyRawInSet2229R2(t, tmpDir, "multiiduser", tok2Raw),
+		"the other session's id-tagged token (tok2) must remain valid")
 }
 
 // TestHandleLogout_Unauthenticated verifies that POST /api/v1/auth/logout without

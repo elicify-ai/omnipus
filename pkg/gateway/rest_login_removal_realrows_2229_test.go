@@ -123,6 +123,37 @@ func plantBearerUserWithReleaseRow2229RR(t *testing.T, gw *testutil.TestGateway,
 	writeConfigJSON2229F2(t, gw, m)
 }
 
+// plantPasswordUserRow2229RR appends a PASSWORD-backed user with NO token
+// rows yet — password_hash = bcrypt(password) at test cost, passed in already
+// hashed — the account shape the second-position scoping row needs: unlike
+// plantBearerUserWithReleaseRow2229RR's bearer-only row (an account that
+// never signs in), this account signs in, which is what fires the removal
+// under test on THEIR rows. Release-shape rows are appended afterwards with
+// appendTokenRow2229RR.
+func plantPasswordUserRow2229RR(t *testing.T, gw *testutil.TestGateway, username, passwordHash string) {
+	t.Helper()
+	m := readConfigJSON2229F2(t, gw)
+	gwRaw, haveGateway := m["gateway"]
+	require.True(t, haveGateway, "config.json must carry a gateway section to plant a user row into")
+	gwMap, ok := gwRaw.(map[string]any)
+	require.True(t, ok, "config.json gateway must decode as an object to plant a user row into")
+	users, _ := gwMap["users"].([]any)
+	for _, u := range users {
+		um, ok := u.(map[string]any)
+		if !ok {
+			continue
+		}
+		if name, _ := um["username"].(string); name == username {
+			t.Fatalf("user %q must not exist before the plant", username)
+		}
+	}
+	gwMap["users"] = append(users, map[string]any{
+		"username":      username,
+		"password_hash": passwordHash,
+	})
+	writeConfigJSON2229F2(t, gw, m)
+}
+
 // tokenRowWithIDAndHash2229RR reports whether <username>'s tokens on disk
 // contain an entry with exactly <id> AND exactly <hash> — the positive
 // control for a planted RELEASE-shape row (hash alone would also match a
@@ -252,4 +283,90 @@ func TestLoginRemovesRealShapeTokenRows_2229F2(t *testing.T) {
 	defer after.Body.Close() // lint bodyclose: idempotent; the helper also closes via t.Cleanup
 	require.Equal(t, http.StatusOK, after.StatusCode,
 		"issue #2229: the second user's release-shape token must still authenticate after another user's sign-in")
+}
+
+// TestLoginRemovesOnlySecondPositionSignersReleaseRows_2229RR — the scoping
+// row for the rows real pre-update installs hold: the signing-in account is
+// a real password-backed account in SECOND position of gateway.users holding
+// two release-shape rows (both with ids), while the FIRST account also holds
+// one release-shape row. The second-position account signs in with its
+// password — only ITS rows are removed (gone from disk, both raw tokens 401);
+// the first account's release-shape row stays on disk and still
+// authenticates. Fails on a removal that targets the FIRST account instead
+// of the signing-in one — the row above signs in as the first position, so
+// it cannot see that break.
+func TestLoginRemovesOnlySecondPositionSignersReleaseRows_2229RR(t *testing.T) {
+	gw := start2229F2Gateway(t)
+	onboardAdmin2229(t, gw)
+
+	// FIRST account (admin, position 0): one release-shape row that must
+	// survive the other account's sign-in.
+	firstRaw, firstID, firstHash := releaseShapeToken2229RR(t)
+	appendTokenRow2229RR(t, gw, "admin", firstID, firstHash, "2019-01-01T00:00:00Z")
+	// SECOND position: the password-backed signing-in account with TWO
+	// release-shape rows (both with ids).
+	pwHash, err := bcrypt.GenerateFromPassword([]byte("second-pass-123"), bcrypt.MinCost)
+	require.NoError(t, err)
+	plantPasswordUserRow2229RR(t, gw, "secondsigner", string(pwHash))
+	sRaw1, sID1, sHash1 := releaseShapeToken2229RR(t)
+	appendTokenRow2229RR(t, gw, "secondsigner", sID1, sHash1, "2019-02-01T00:00:00Z")
+	sRaw2, sID2, sHash2 := releaseShapeToken2229RR(t)
+	appendTokenRow2229RR(t, gw, "secondsigner", sID2, sHash2, "2019-04-01T00:00:00Z")
+	reloadAfterPlant2229F2(t, gw)
+
+	// Positive controls: all three rows on disk with their exact id+hash, all
+	// three raws authenticate, the protected route refuses an unauthenticated
+	// request.
+	require.True(t, tokenRowWithIDAndHash2229RR(t, gw, "admin", firstID, firstHash),
+		"positive control: the first account's release-shape row must be on disk before any sign-in")
+	require.True(t, tokenRowWithIDAndHash2229RR(t, gw, "secondsigner", sID1, sHash1),
+		"positive control: the second-position account's first release-shape row must be on disk before any sign-in")
+	require.True(t, tokenRowWithIDAndHash2229RR(t, gw, "secondsigner", sID2, sHash2),
+		"positive control: the second-position account's second release-shape row must be on disk before any sign-in")
+	for _, tc := range []struct{ name, raw string }{
+		{"the first account's release-shape token", firstRaw},
+		{"the second-position account's first release-shape token", sRaw1},
+		{"the second-position account's second release-shape token", sRaw2},
+	} {
+		resp := bearerAgentsGet2229F2(t, gw, tc.raw)
+		defer resp.Body.Close() // lint bodyclose: idempotent; the helper also closes via t.Cleanup
+		require.Equal(t, http.StatusOK, resp.StatusCode,
+			"positive control: %s must authenticate before any sign-in", tc.name)
+	}
+	unauth := unauthenticatedAgentsGet2229(t, gw)
+	defer unauth.Body.Close() // lint bodyclose: idempotent; the helper also closes via t.Cleanup
+	require.Equal(t, http.StatusUnauthorized, unauth.StatusCode,
+		"issue #2229 setup: the protected route must refuse an unauthenticated request (auth enforced)")
+
+	// THE SIGN-IN UNDER TEST: the SECOND-position account signs in.
+	loginUser2229F2(t, gw, "secondsigner", "second-pass-123")
+
+	// ORACLE: the signing-in account's rows are removed...
+	require.Empty(t, tokenRowHashes2229(t, gw, "secondsigner"),
+		"issue #2229: the sign-in must remove the SIGNING-IN account's token rows — "+
+			"both release-shape rows of the second-position account must be gone after its own sign-in; "+
+			"rows still on disk: %v", tokenRowHashes2229(t, gw, "secondsigner"))
+	require.False(t, tokenRowWithIDAndHash2229RR(t, gw, "secondsigner", sID1, sHash1),
+		"issue #2229: the second-position account's first release-shape row must be gone after its own sign-in")
+	require.False(t, tokenRowWithIDAndHash2229RR(t, gw, "secondsigner", sID2, sHash2),
+		"issue #2229: the second-position account's second release-shape row must be gone after its own sign-in")
+	for _, tc := range []struct{ name, raw string }{
+		{"the second-position account's first release-shape token", sRaw1},
+		{"the second-position account's second release-shape token", sRaw2},
+	} {
+		resp := bearerAgentsGet2229F2(t, gw, tc.raw)
+		defer resp.Body.Close() // lint bodyclose: idempotent; the helper also closes via t.Cleanup
+		require.Equal(t, http.StatusUnauthorized, resp.StatusCode,
+			"issue #2229: %s must get 401 once its own sign-in removed its row", tc.name)
+	}
+
+	// SCOPING CONTROL: ...and ONLY the signing-in account's rows — the first
+	// account's release-shape row stays on disk and still works.
+	require.True(t, tokenRowWithIDAndHash2229RR(t, gw, "admin", firstID, firstHash),
+		"issue #2229: a sign-in must remove only the signing-in account's token rows — "+
+			"the first account's release-shape row (with an id) must stay on disk")
+	firstAfter := bearerAgentsGet2229F2(t, gw, firstRaw)
+	defer firstAfter.Body.Close() // lint bodyclose: idempotent; the helper also closes via t.Cleanup
+	require.Equal(t, http.StatusOK, firstAfter.StatusCode,
+		"issue #2229: the first account's release-shape token must still authenticate after another account's sign-in")
 }

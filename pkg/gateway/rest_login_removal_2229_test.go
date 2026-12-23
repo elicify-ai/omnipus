@@ -40,8 +40,10 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
+	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 )
 
 // start2229F2Gateway boots the test gateway the way the removal rows need:
@@ -165,6 +167,70 @@ func plantUserRow2229F2(t *testing.T, gw *testutil.TestGateway, username, hash s
 		}},
 	})
 	writeConfigJSON2229F2(t, gw, m)
+}
+
+// plantPasswordUserRow2229F2 appends a PASSWORD-backed user holding one
+// planted old tokens row — password_hash = bcrypt(password) at test cost —
+// so the account can sign in with its password like a real second account.
+// Unlike plantUserRow2229F2's bearer-only row (an account that never signs
+// in), this is the account shape the scoping row needs: the removal under
+// test fires on THEIR sign-in.
+func plantPasswordUserRow2229F2(t *testing.T, gw *testutil.TestGateway, username, password, hash string) {
+	t.Helper()
+	m := readConfigJSON2229F2(t, gw)
+	gwRaw, haveGateway := m["gateway"]
+	require.True(t, haveGateway, "config.json must carry a gateway section to plant a user row into")
+	gwMap, ok := gwRaw.(map[string]any)
+	require.True(t, ok, "config.json gateway must decode as an object to plant a user row into")
+	users, _ := gwMap["users"].([]any)
+	for _, u := range users {
+		um, ok := u.(map[string]any)
+		if !ok {
+			continue
+		}
+		if name, _ := um["username"].(string); name == username {
+			t.Fatalf("user %q must not exist before the plant", username)
+		}
+	}
+	pwHash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
+	require.NoError(t, err)
+	gwMap["users"] = append(users, map[string]any{
+		"username":      username,
+		"password_hash": string(pwHash),
+		"tokens": []any{map[string]any{
+			"id":         "",
+			"hash":       hash,
+			"created_at": "2020-01-01T00:00:00Z",
+		}},
+	})
+	writeConfigJSON2229F2(t, gw, m)
+}
+
+// loginUser2229F2 POSTs a CORRECT-password sign-in as <username> — the
+// generic form of loginAdmin2229 — and asserts the sign-in succeeded with a
+// session cookie issued.
+func loginUser2229F2(t *testing.T, gw *testutil.TestGateway, username, password string) {
+	t.Helper()
+	body, err := json.Marshal(map[string]string{"username": username, "password": password})
+	require.NoError(t, err)
+	req, err := gw.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(string(body)))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := gw.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode,
+		"issue #2229 precondition: the %q sign-in must succeed (response: %s)", username, string(raw))
+	hasSession := false
+	for _, c := range resp.Cookies() {
+		if c.Name == middleware.SessionCookieName && c.Value != "" {
+			hasSession = true
+		}
+	}
+	require.True(t, hasSession,
+		"issue #2229 guard: a successful sign-in must still issue the session cookie")
 }
 
 // readTokenHash2229F2 returns <username>'s token_hash from config.json on
@@ -359,4 +425,70 @@ func TestLoginKeepsOtherUsersTokenRows_2229F2(t *testing.T) {
 	defer after.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
 	require.Equal(t, http.StatusOK, after.StatusCode,
 		"issue #2229: the second user's token must still authenticate after another user's login")
+}
+
+// TestLoginRemovesOnlySecondPositionSignersRows_2229F2 — GUARD row 4b, the
+// removal is scoped to the SIGNING-IN user, not to a config position: the
+// signing-in account sits in SECOND position of gateway.users (a real
+// password-backed account that signs in), while the FIRST account also holds
+// a planted old row. The second-position account signs in with its password —
+// only ITS row is removed (gone from disk, its raw token 401); the first
+// account's row stays on disk and still authenticates. Fails on a removal
+// that targets the FIRST account instead of the signing-in one — the row
+// TestLoginKeepsOtherUsersTokenRows_2229F2 signs in as the first position,
+// so it cannot see that break.
+func TestLoginRemovesOnlySecondPositionSignersRows_2229F2(t *testing.T) {
+	gw := start2229F2Gateway(t)
+	onboardAdmin2229(t, gw)
+
+	// FIRST account (admin, position 0): a planted old row that must survive
+	// the other account's sign-in.
+	firstRaw, firstHash := legacyRawToken2229(t)
+	appendLegacyRow2229(t, gw, "admin", firstHash)
+	// SECOND position: the password-backed signing-in account, own old row.
+	secondRaw, secondHash := legacyRawToken2229(t)
+	plantPasswordUserRow2229F2(t, gw, "secondsigner", "second-pass-123", secondHash)
+	reloadAfterPlant2229F2(t, gw)
+
+	// Positive controls: both rows on disk, both raws authenticate, the
+	// protected route refuses an unauthenticated request.
+	require.True(t, tokenRowWithHash2229(t, gw, "admin", firstHash),
+		"positive control: the first account's planted row must be on disk before any sign-in")
+	require.True(t, tokenRowWithHash2229(t, gw, "secondsigner", secondHash),
+		"positive control: the second-position account's planted row must be on disk before any sign-in")
+	firstPos := bearerAgentsGet2229F2(t, gw, firstRaw)
+	defer firstPos.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
+	require.Equal(t, http.StatusOK, firstPos.StatusCode,
+		"positive control: the first account's token must authenticate before any sign-in")
+	secondPos := bearerAgentsGet2229F2(t, gw, secondRaw)
+	defer secondPos.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
+	require.Equal(t, http.StatusOK, secondPos.StatusCode,
+		"positive control: the second-position account's token must authenticate before any sign-in")
+	unauth := unauthenticatedAgentsGet2229(t, gw)
+	defer unauth.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
+	require.Equal(t, http.StatusUnauthorized, unauth.StatusCode,
+		"issue #2229 setup: the protected route must refuse an unauthenticated request (auth enforced)")
+
+	// THE SIGN-IN UNDER TEST: the SECOND-position account signs in.
+	loginUser2229F2(t, gw, "secondsigner", "second-pass-123")
+
+	// ORACLE: the signing-in account's rows are removed...
+	require.Empty(t, tokenRowHashes2229(t, gw, "secondsigner"),
+		"issue #2229: the sign-in must remove the SIGNING-IN account's token rows — "+
+			"the second-position account's row must be gone after its own sign-in; rows still on disk: %v",
+		tokenRowHashes2229(t, gw, "secondsigner"))
+	secondAfter := bearerAgentsGet2229F2(t, gw, secondRaw)
+	defer secondAfter.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
+	require.Equal(t, http.StatusUnauthorized, secondAfter.StatusCode,
+		"issue #2229: the signing-in account's old token must get 401 once its own sign-in removed the row")
+
+	// SCOPING CONTROL: ...and ONLY the signing-in account's rows — the first
+	// account's row stays on disk and still works.
+	require.True(t, tokenRowWithHash2229(t, gw, "admin", firstHash),
+		"issue #2229: a sign-in must remove only the signing-in account's token rows — "+
+			"the first account's row must stay on disk")
+	firstAfter := bearerAgentsGet2229F2(t, gw, firstRaw)
+	defer firstAfter.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
+	require.Equal(t, http.StatusOK, firstAfter.StatusCode,
+		"issue #2229: the first account's token must still authenticate after another account's sign-in")
 }
