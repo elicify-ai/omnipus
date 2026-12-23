@@ -572,15 +572,14 @@ re-run in this draft).
   **`--ask-for-approval never`** — the parser accepts it, but it is absent
   from the saved 0.179.0 `codex exec --help`; whether it still sets anything
   is Unknown: left as is (D2 unchanged), recorded OPEN as Q12 (§14).
-- **FR-C4 (G8, out-of-credit wording)**: Codex's real out-of-credit wording
-  (epic-reported example: "You've hit your usage limit") classifies as the
-  out-of-credit **variant** (`CodeExternalCLIUpstreamRefused` +
+- **FR-C4 (G8, out-of-credit wording)**: Codex's out-of-credit wording
+  classifies as the out-of-credit **variant** (`CodeExternalCLIUpstreamRefused` +
   `cliVariantOutOfCredit`); "quota exceeded"-style wording stops landing in
   the rate-limit sentence for CLI failures (today: `isBillingEvidence` knows
   only five provider phrases, `translate_error_provider_messages.go:28-35`;
   "quota exceeded" is in the rate-limit set, `translate_error.go:654`; order
   at `cli_failure_kinds.go:298-302`). The wording enters only from a capture
-  or the CLI's documented messages (FR-A4). Where the phrase list lives is
+  or the CLI's documented messages (FR-A4). **Source for Codex (CA, 23 Dec 2026, 22:06Z; wording from the public source code of Codex 0.179.0, **not seen live**: `openai/codex`, tag `rust-v0.179.0` (commit `def35dcf1e9d26e96d542cbe87d9db15d088cb6b`), `codex-rs/protocol/src/error.rs` lines 253 and 896-1002, https://github.com/openai/codex/blob/rust-v0.179.0/codex-rs/protocol/src/error.rs#L896-L1002).** Four texts mean "limit or credit used up": (1) `You’ve hit your usage limit` (several endings, sometimes with a time); (2) `Your workspace is out of credits.` (two endings); (3) `You hit your spend cap set` (two endings); (4) the whole sentence `Quota exceeded. Check your plan and billing details.` — only as this complete sentence; any other "quota exceeded" stays a rate limit. **Trap:** the apostrophe in (1) is the curly one (U+2019), not `'`; the epic's straight-apostrophe example would never match, so the table entry is the part without it: `hit your usage limit`. The genuine rate-limit control reads `rate limit exceeded: …` (same file, line 163). The wording is *from the source code, not seen live*; the entries live in the CLI-side table, `billingPhrases` is unchanged. Where the phrase list lives is
   decided (Q4 resolved by the CA, 23 Dec 2026, 08:32Z: **the CLI programs get
   their own table** — CLI wording lives in its own CLI-side tables in
   `cli_failure_kinds.go`, not in a shared table with the native agents): the
@@ -1326,7 +1325,7 @@ re-run in this draft).
   does not win, `danger-full-access` blocked (B-C6/B-C7/B-C8) — and the
   HO-4 proof run records the effective configuration (write halves met,
   runs 5–6; the network half OPEN).
-- **B-C4 out of credit**: Given the captured out-of-credit wording, When
+- **B-C4 out of credit**: Given each of the four source-code texts of FR-C4 (the full original sentence including the curly apostrophe; one with a time; marked "from the source code, not seen live"), When
   classified, Then the notice is the out-of-credit **variant**, not the
   generic and not the rate-limit sentence.
 - **B-C5 genuine rate limit stays rate limit**: Given a captured genuine
@@ -1726,7 +1725,7 @@ completed items, K ≥ 3), pinning concrete expected events for each**:
 
 **DS-4 Classifier wording dataset (FR-C4/D3; entries only from captures or
 named doc sources)**: per program — model unavailable (structured type per
-program), sign-in (real wording per program), out of credit (Codex wording +
+program), sign-in (real wording per program), out of credit (the four Codex texts of FR-C4, full original sentences incl. U+2019, one row each plus one with a time, from the source code, not seen live; +
 the five provider phrases stay), genuine rate limit (distinct expected result
 from billing), generic fallback. Each case asserts **both round-3 rules**
 (B-D4): (1) same kind across programs → same code + variant + retryability +
@@ -2124,7 +2123,7 @@ goals remain refused, FR-J1).
 | 19 | Scope-2 baselines (create stores a map; PUT refusal; memory refusal; validator tolerance) | Carried from round 2 (`agent_create_core.go:403-446,467-477`; `seed.go:928+`; `rest_tools.go:163-170`; `validate.go:440-460`; `gateway_sandbox.go:233-283`; `agentmutation/policy.go`; `rest_agents_update.go`) — not re-read line-by-line this round; unchanged file set at the same commit | Verified (round 2, same commit) |
 | 20 | Backup content already present | Carried from round 2 (ancestry exits; blob hashes `29c86f8a…`/`3447ebc1…`) — same commit | Verified (round 2) |
 | 21 | Status-line guard syntax | `scripts/check-spec-status.sh` (anchored whole-line regex over five values) — read rounds 1–2; v4 line 7 is exactly `Status: Draft` | Verified |
-| 22 | Runtime unknowns | The proof run's network half (FR-C3/HO-4 — the write halves met, runs 5–6); `turn.completed` frequency in a genuinely multi-turn conversation; real Codex error wordings (out-of-credit — FR-C4); tool-only-run shape; tagged/task/untagged **and history-first** replay behaviour at runtime; `--ask-for-approval`'s effect in 0.179.0 (Q12); all test outcomes | Unknown (named captures/decisions: HO-10, B-H5/B-H6/B-H9, B-E9 tests; Q1/Q3 answered 23 Dec 2026 — §21; **Q2 closed round 7 — §22**; Q12 OPEN; round 8 — §23: FR-B5's counter/backstop contract decided, the Codex recordings exist at `0a671b525`) |
+| 22 | Runtime unknowns | The proof run's network half (FR-C3/HO-4 — the write halves met, runs 5–6); `turn.completed` frequency in a genuinely multi-turn conversation; real Codex error wordings (out-of-credit — FR-C4: now sourced from the Codex 0.179.0 source code, not seen live; any other wording stays Unknown); tool-only-run shape; tagged/task/untagged **and history-first** replay behaviour at runtime; `--ask-for-approval`'s effect in 0.179.0 (Q12); all test outcomes | Unknown (named captures/decisions: HO-10, B-H5/B-H6/B-H9, B-E9 tests; Q1/Q3 answered 23 Dec 2026 — §21; **Q2 closed round 7 — §22**; Q12 OPEN; round 8 — §23: FR-B5's counter/backstop contract decided, the Codex recordings exist at `0a671b525`) |
 | 23 | Round-6 code reads (the FR-E7 seam and the shown-sentence fact; the Q3 counter) | `driver_opencode.go:248-268` (non-zero exit → exactly one fatal `EventKindError` carrying the stderr tail); `external_run_error.go:42-84` (fatal error → classified catalogue sentence shown/persisted, raw text log-only, ADR-051 B2); `cli_failure_kinds.go:271-312` (the database wording matches no typed table → generic `CodeExternalCLIFailed`); `LLMError.yaml:235-239` (the generic sentence); `driver_claude.go:444-457` (per-assistant-event counter and its cap) — all read this round, **not run** | Verified (reading) |
 | 24 | Round-7 reads and rulings (the Q2 closure; checker findings applied) | The CA ruling of 23 Dec 2026, 14:29Z (`ca-ruling-q2-codex-resume-20261223.md`); wpa-report-v6 runs 5–6 (a bare resume loses workspace-write — the in-workspace write fails while the run exits 0 with no error; `-c 'sandbox_mode="workspace-write"'` restores it, the outside write still refused); `driver_codex.go::buildArgs` re-read this round — the resume branch builds no sandbox (`CodexDriver.buildArgs`, `:300-325`), the fresh run passes `--sandbox workspace-write` (`:330`); the four Check-B findings applied (§22) | Verified (reading + the ruling); the proof run's network half Unknown |
 
