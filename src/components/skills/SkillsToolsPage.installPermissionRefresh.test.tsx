@@ -68,6 +68,27 @@
 // pin the optimistic-claim rejection in BOTH group states (open and
 // collapsed), the genuine-absence allowance, and the ambiguity failure.
 //
+// Round 5 (checker F12/F13/F14, checker-red-tests-report-v4.md): the held
+// check no longer infers the page's state from the skills REQUEST counter.
+// F12: a wrong fix can publish the installed row straight into the skills
+// query cache — no extra fetchSkills call at all — and the round-4 gate
+// "no extra request → return" skipped the collapsed-group inspection for
+// exactly that shape, so an optimistic Ask claim behind a collapsed cached
+// group passed all seven WP-3 cases (the exact v3 tests reject it). F13:
+// the round-4 helper AWAITED the Tools group (4,000 ms) before it allowed
+// the held response to be released whenever a skills request had fired —
+// but a correct fix may request the skills metadata early and publish its
+// rows only AFTER the delivered response, so the group cannot exist while
+// held and the compulsory wait deadlocked a valid implementation (the
+// exact v3 tests accepted it). The group's existence is now judged by the
+// REAL UI only: any mounted row is inspected first; a group that really
+// exists and is collapsed is opened (a real click — an open group is never
+// closed) and any resulting row inspected, with or without a request;
+// genuine UI absence resolves, regardless of request counts. F14: the
+// compulsory pre-release group wait is REMOVED — the only bounded
+// pre-release observation left is the round-3/4 1,500 ms window, and no
+// timeout was enlarged to chase green.
+//
 // First red run: /workspace/logs/1963/red-wp3-v1.log.
 // Round-2 red run: /workspace/logs/1963/test-author-r2-red-wp3-wp4.log.
 // Round-3 red run: /workspace/logs/1963/test-author-r3-red-wp3-wp4.log.
@@ -312,14 +333,12 @@ async function waitForFreshReadRequested(control: FreshReadControl): Promise<voi
 async function installPomoWithFreshReadHeld(policy: 'ask' | 'deny'): Promise<{
   control: FreshReadControl
   boundaryGets: number
-  boundarySkillCalls: number
   user: ReturnType<typeof userEvent.setup>
 }> {
   const control = freshReadControl()
   vi.stubGlobal('fetch', control.fetch)
   let installed = false
   let boundaryGets = -1
-  let boundarySkillCalls = -1
   vi.mocked(api.fetchSkills).mockImplementation(async () => (installed ? [INSTALLED_POMO] : []))
   vi.mocked(api.fetchSkillInstallStatus).mockImplementation(async () => {
     if (!installed) {
@@ -328,12 +347,6 @@ async function installPomoWithFreshReadHeld(policy: 'ask' | 'deny'): Promise<{
       net.stored = { ...net.stored, skill_policies: { pomoclaw: policy } }
       control.hold()
       boundaryGets = permissions().seen.filter(isPermissionsGet).length
-      // Round 4 (checker F9): how often the skills list had been REQUESTED
-      // when the fresh read started being held. The held-row check can only
-      // ever see rows a post-install refetch adds — this boundary is what
-      // makes "no refetch while held" observable without swallowing
-      // anything (see expectNoPermissionClaimedWhileFreshReadHeld).
-      boundarySkillCalls = vi.mocked(api.fetchSkills).mock.calls.length
     }
     return {
       review_id: 'rvw-pomoclaw-1', state: 'installed' as const,
@@ -353,7 +366,7 @@ async function installPomoWithFreshReadHeld(policy: 'ask' | 'deny'): Promise<{
   // row (checker F4 — a read-first fix renders it only after the delivered
   // response below).
   await waitForFreshReadRequested(control)
-  return { control, boundaryGets, boundarySkillCalls, user }
+  return { control, boundaryGets, user }
 }
 
 /**
@@ -374,30 +387,42 @@ function expectRowClaimsNoPermission(row: HTMLElement): void {
 }
 
 /**
- * Round 3 (checker F4), rewritten round 4 (checker F8/F9): while the fresh
- * read is held unanswered, a RENDERED new row must not claim the new
- * permission from client-side state. The row's existence is NOT required —
- * a correct read-first fix publishes it only after the delivered response —
- * so genuine absence is accepted. What round 4 changed:
- *  - F8: nothing is caught any more. Absence is expressed with optional
- *    queries (queryBy* returns null ONLY when nothing matches) and a
- *    bounded, catching-nothing observation window for the skills refetch;
- *    a broken query or an ambiguous "Tools" accessible name still throws.
- *  - F9: the row is inspected BEFORE any group toggle, and the group is
- *    opened only when its real aria-expanded state says collapsed. The
- *    round-3 helper clicked the group whenever it existed, so an
- *    already-open group was CLOSED first — the row unmounted (rows render
- *    only inside an open group) and an optimistic claim escaped both
- *    preclaim assertions.
- * A row can only be rendered once the skills list has been RE-REQUESTED,
- * so the helper first waits, bounded, for a post-install fetchSkills call
- * (`boundarySkillCalls` — captured at the hold by the install helper).
- * Without one there is genuinely no row to look at: the read-first order
- * stays at the mount call for the whole hold and its absence is accepted.
+ * Round 3 (checker F4), rewritten round 4 (checker F8/F9), rewritten
+ * round 5 (checker F12/F13/F14): while the fresh read is held unanswered,
+ * a RENDERED new row must not claim the new permission from client-side
+ * state. The row's existence is NOT required — a correct fix may publish
+ * it only after the delivered response — so genuine absence is accepted.
+ *
+ * What round 5 changed:
+ *  - F12: whether an existing collapsed group gets inspected is judged by
+ *    the REAL UI, never by the fetchSkills request counter. A wrong fix can
+ *    publish the installed row straight into the skills query cache (no
+ *    extra skills request at all); the round-4 gate "no extra request →
+ *    return" skipped the inspection for exactly that shape and let an
+ *    optimistic claim behind a collapsed cached group pass.
+ *  - F13: NO compulsory pre-release wait remains. The round-4 helper
+ *    awaited the Tools group for 4,000 ms before it allowed the response
+ *    to be released whenever a skills request had fired — but a correct
+ *    fix may request the metadata early and publish its rows only AFTER
+ *    the delivered response, so the group cannot exist while held and the
+ *    wait deadlocked the release. Group presence is optional now:
+ *    queryByRole returns null ONLY for true absence, and an ambiguous
+ *    "Tools" accessible name still throws.
+ *  - F14: the compulsory pre-release role wait is gone, not enlarged. The
+ *    only bounded pre-release observation left is the round-3/4 1,500 ms
+ *    window below — the prior bound, unchanged.
+ * Carried from round 4:
+ *  - F8: nothing is caught. Absence is expressed with optional queries
+ *    (queryBy* returns null ONLY when nothing matches); a broken query or
+ *    an ambiguous "Tools" accessible name still throws.
+ *  - F9: a mounted row is inspected BEFORE any group toggle, and the
+ *    group is opened only when its real aria-expanded state says
+ *    collapsed — an already-open group is never closed (closing it
+ *    unmounts the row and would hide exactly the optimistic claim this
+ *    check exists to reject).
  */
 async function expectNoPermissionClaimedWhileFreshReadHeld(
   user: ReturnType<typeof userEvent.setup>,
-  boundarySkillCalls: number,
 ): Promise<void> {
   await settle()
 
@@ -410,31 +435,47 @@ async function expectNoPermissionClaimedWhileFreshReadHeld(
     return
   }
 
-  // Wait, bounded, for a skills refetch fired while the read is held (a
-  // parallel fix fires one). Pure observation — no assertion, no catch:
-  // when the window closes without a refetch, absence is genuine (the
-  // read-first row comes only with the delivered response).
-  const deadline = Date.now() + 1500
-  while (
-    Date.now() < deadline &&
-    vi.mocked(api.fetchSkills).mock.calls.length <= boundarySkillCalls
-  ) {
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+  /**
+   * F12: a Tools group can exist while the response is held even WITHOUT
+   * any skills request — the installed row's metadata may have been
+   * published straight into the skills query cache. If a group REALLY
+   * exists and is collapsed, open it (the step a person takes to look at
+   * the new row; a real click on the real toggle) so the row it holds can
+   * be inspected. Optional by construction: queryByRole returns null ONLY
+   * when nothing matches — genuine absence still resolves — and an
+   * ambiguous "Tools" accessible name still throws (F8). An open group is
+   * never toggled (F9: only `aria-expanded="false"` is clicked).
+   */
+  const openExistingCollapsedGroup = async (): Promise<void> => {
+    const group = screen.queryByRole('button', { name: /^tools/i })
+    if (group && group.getAttribute('aria-expanded') === 'false') {
+      await user.click(group)
+    }
   }
-  if (vi.mocked(api.fetchSkills).mock.calls.length <= boundarySkillCalls) return
 
-  // F8: from here a refetch HAS fired, so the group and possibly the row
-  // render. Every query is either waiting with a real assertion
-  // (findByRole — a broken query or an ambiguous "Tools" name throws) or
-  // optional by construction (queryByTestId → null only for true absence,
-  // which the delivered-response row of a read-first fix still is).
-  const toolsGroup = await screen.findByRole('button', { name: /^tools/i }, { timeout: 4000 })
-  // F9: open the group ONLY if its real expanded state says collapsed —
-  // never toggle an open one.
-  if (toolsGroup.getAttribute('aria-expanded') === 'false') {
-    await user.click(toolsGroup)
+  // Bounded, catching-nothing observation window (F14: the round-3/4
+  // 1,500 ms bound, unchanged): while the response is held, a row can
+  // still mount — a parallel fix refetches the skills list and publishes
+  // it at once, a cached publication renders the group immediately. The
+  // window polls for a MOUNTED row and opens any group that really exists
+  // collapsed along the way; it never derives either from a request count
+  // (F12) and never WAITS for the group itself (F13 — its presence stays
+  // optional: when the window closes with nothing mounted and no group
+  // exists, the read-first and early-request fixes have genuinely nothing
+  // to show before the delivered response).
+  const deadline = Date.now() + 1500
+  let row = screen.queryByTestId('skill-row-pomoclaw')
+  while (!row && Date.now() < deadline) {
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)) })
+    await openExistingCollapsedGroup()
+    row = screen.queryByTestId('skill-row-pomoclaw')
   }
-  const row = screen.queryByTestId('skill-row-pomoclaw')
+  if (!row) {
+    // The group may have appeared inside the last observation tick —
+    // one final optional look before absence is accepted.
+    await openExistingCollapsedGroup()
+    row = screen.queryByTestId('skill-row-pomoclaw')
+  }
   if (!row) return
   expectRowClaimsNoPermission(row)
 }
@@ -456,15 +497,16 @@ async function findInstalledPomoRow(user: ReturnType<typeof userEvent.setup>): P
 
 describe('#2166 — right after an install the new row shows Ask pressed without a reload', () => {
   it('presses Ask on the new row from a fresh GET /security/permissions after the install completes', async () => {
-    const { control, boundaryGets, boundarySkillCalls, user } = await installPomoWithFreshReadHeld('ask')
+    const { control, boundaryGets, user } = await installPomoWithFreshReadHeld('ask')
 
     // The fresh read is held: a successful response exists on the edge but
     // the test has not delivered it. While it is held a RENDERED row must
     // not claim the new permission — a fix that paints the row locally, with
     // or without firing a request whose answer it then ignores, fails here.
-    // (A read-first fix has no row yet: its row may only come with the
-    // delivered response — checker F4.)
-    await expectNoPermissionClaimedWhileFreshReadHeld(user, boundarySkillCalls)
+    // (A read-first or early-request fix may have no row yet: its row may
+    // only come with the delivered response — checker F4; the check looks
+    // at the real UI, never at request counts — checker F12/F13.)
+    await expectNoPermissionClaimedWhileFreshReadHeld(user)
 
     // Deliver the fresh response: the row follows it — Ask pressed, without
     // a reload.
@@ -492,9 +534,9 @@ describe('#2166 — right after an install the new row shows Ask pressed without
   })
 
   it('uses the delivered response: when the fresh read says Deny the row selects Deny, not Ask', async () => {
-    const { control, boundaryGets, boundarySkillCalls, user } = await installPomoWithFreshReadHeld('deny')
+    const { control, boundaryGets, user } = await installPomoWithFreshReadHeld('deny')
 
-    await expectNoPermissionClaimedWhileFreshReadHeld(user, boundarySkillCalls)
+    await expectNoPermissionClaimedWhileFreshReadHeld(user)
 
     // Deliver the fresh response, which says Deny for the new skill: the row
     // must follow the DELIVERED state — Deny selected, Ask NOT selected. A
@@ -600,7 +642,7 @@ describe('#2166 — right after an install the new row shows Ask pressed without
     const { group, toggle } = heldCheckFixture(true)
     try {
       await expect(
-        expectNoPermissionClaimedWhileFreshReadHeld(userEvent.setup(), -1),
+        expectNoPermissionClaimedWhileFreshReadHeld(userEvent.setup()),
         '#2166 F9: an optimistic Ask claim on a row whose group is already open must FAIL the held check — the round-3 helper closed the group first, the row unmounted, and both preclaim assertions were skipped',
       ).rejects.toThrow(/must not claim Ask/)
       // State preservation: the helper looked at the row, it did not toggle.
@@ -617,12 +659,17 @@ describe('#2166 — right after an install the new row shows Ask pressed without
     }
   })
 
-  it('oracle control (checker F9, collapsed group): a claim is rejected after the helper opens the genuinely collapsed group', async () => {
+  it('oracle control (checker F9/F12, collapsed group, no request): a claim is rejected after the helper opens the genuinely collapsed group', async () => {
     const { group, toggle } = heldCheckFixture(false)
     try {
+      // This fixture involves NO skills request at all — under the round-4
+      // helper the request-count gate ("no extra fetchSkills → return") was
+      // the only thing standing between a wrong cached row and the
+      // inspection; round 5 (checker F12) inspects the group that really
+      // exists, request or not.
       await expect(
-        expectNoPermissionClaimedWhileFreshReadHeld(userEvent.setup(), -1),
-        '#2166 F9: with the group genuinely collapsed the helper opens it (the step a person takes to look at the new row) and the optimistic claim must still FAIL the held check',
+        expectNoPermissionClaimedWhileFreshReadHeld(userEvent.setup()),
+        '#2166 F12: a collapsed Tools group that really exists is opened (the step a person takes to look at the new row) even with NO skills request — a cached row behind it must still FAIL the held check if it claims',
       ).rejects.toThrow(/must not claim Ask/)
       expect(
         toggle,
@@ -638,7 +685,7 @@ describe('#2166 — right after an install the new row shows Ask pressed without
     const second = heldCheckFixture(false)
     try {
       await expect(
-        expectNoPermissionClaimedWhileFreshReadHeld(userEvent.setup(), -1),
+        expectNoPermissionClaimedWhileFreshReadHeld(userEvent.setup()),
         '#2166 F8: two buttons answering to /^tools/i make the role query AMBIGUOUS — that error must propagate, not be demoted to "group absent" like the round-3 blanket .catch(() => null) did',
       ).rejects.toThrow(/Found multiple/)
     } finally {
@@ -648,14 +695,33 @@ describe('#2166 — right after an install the new row shows Ask pressed without
   })
 
   it('oracle control (checker F8, read-first): with no refetch and no group the held check accepts genuine absence', async () => {
-    // Nothing rendered and no skills refetch (the boundary equals the
-    // current call count): the observation window closes with nothing to
-    // inspect — exactly the read-first shape, whose row may only come with
-    // the delivered response. The check resolves because there was nothing
-    // to look at, not because any error was caught: there is no catch.
+    // Nothing rendered and no skills refetch: the observation window closes
+    // with nothing to inspect — exactly the read-first shape, whose row may
+    // only come with the delivered response. The check resolves because
+    // there was nothing to look at, not because any error was caught:
+    // there is no catch.
     await expect(
-      expectNoPermissionClaimedWhileFreshReadHeld(userEvent.setup(), 0),
+      expectNoPermissionClaimedWhileFreshReadHeld(userEvent.setup()),
       '#2166 F8: genuine absence (no refetch fired, nothing rendered) must resolve — the read-first order depends on it',
+    ).resolves.toBeUndefined()
+    expect(screen.queryByTestId('skill-row-pomoclaw')).toBeNull()
+  })
+
+  it('oracle control (checker F13): a fired skills request with nothing rendered creates NO compulsory pre-release group wait — absence still resolves', async () => {
+    // The F13 shape: a correct fix may request the skills metadata early
+    // and publish its rows only AFTER the delivered response. While the
+    // response is held the page shows NO group yet, although a skills
+    // request HAS fired (simulated here by one recorded call on the mocked
+    // edge). The round-4 helper awaited the Tools group for 4,000 ms in
+    // exactly this shape — "a request happened, so the group must come" —
+    // and deadlocked the release of a valid implementation. The held check
+    // must resolve on the real UI instead: no mounted row, no existing
+    // group → nothing to inspect.
+    await api.fetchSkills()
+    expect(vi.mocked(api.fetchSkills).mock.calls.length, '#2166 F13 control setup: a skills request HAS been recorded').toBe(1)
+    await expect(
+      expectNoPermissionClaimedWhileFreshReadHeld(userEvent.setup()),
+      '#2166 F13: a fired skills request is NOT authority for a compulsory pre-release Tools-group wait — absence (nothing rendered) must resolve so the held response can be released',
     ).resolves.toBeUndefined()
     expect(screen.queryByTestId('skill-row-pomoclaw')).toBeNull()
   })
