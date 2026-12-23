@@ -18,8 +18,8 @@
  *
  * What this spec asserts — on the real rendered DOM, with the real compiled
  * CSS (getBoundingClientRect and Range line rects, never class names), for
- * BOTH locked types (built-in core agent and System agent) at phone width
- * 390 and desktop width 1280:
+ * BOTH locked types (built-in core agent and System agent) at all four
+ * widths the checker measured — phones 375/390/410 and desktop 1280:
  *   1. the banner box ends within the sheet (right edge, tolerance 0.5px)
  *      and starts within it (left edge);
  *   2. every rendered text line of the banner title and description sits
@@ -83,11 +83,16 @@ const HARNESS_PATH = '/tests/agents/agent-profile-sheet.harness.html'
 // The tolerance the checker's geometry run used for containment comparisons.
 const TOL = 0.5
 
-// Both locked types at a phone width and a desktop width — the four F1
-// scenarios from the checker's finding.
+// Both locked types at all four widths the checker measured — 375, 390,
+// 410 (phones) and 1280 (desktop) — the eight F1 scenarios (CA ruling
+// 2026-12-23 17:11Z extended the two-width brief to all four widths).
 const SCENARIOS: Array<{ kind: LockedKind; width: number }> = [
+  { kind: 'core', width: 375 },
+  { kind: 'system', width: 375 },
   { kind: 'core', width: 390 },
   { kind: 'system', width: 390 },
+  { kind: 'core', width: 410 },
+  { kind: 'system', width: 410 },
   { kind: 'core', width: 1280 },
   { kind: 'system', width: 1280 },
 ]
