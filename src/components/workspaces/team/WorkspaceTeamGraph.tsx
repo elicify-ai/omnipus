@@ -134,6 +134,15 @@ const TeamGraphFadedContext = createContext<ReadonlySet<string>>(new Set())
 const FADED_NODE_DESCRIPTION = 'does not match the filters'
 
 /**
+ * How to work an agent node: its title, and — after the faded notice — its
+ * description while faded, so a faded node keeps its instructions (FR-024,
+ * #2063).
+ */
+function agentNodeInstructions(name: string): string {
+  return `Click to edit ${name} (applies everywhere). Drag the gold dot onto another agent to delegate. Drag the body to reposition.`
+}
+
+/**
  * The fade of one node. A faded node shows at full strength while it holds
  * keyboard focus (on itself or one of its actions) or the pointer is over it,
  * so its text keeps full contrast whenever a person works with it (FR-023,
@@ -207,6 +216,7 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
   const { model } = data
   const { allNodes, editState, workerIds, onDelegate } = useTeamGraphCanvasContext()
   const fade = useNodeFade(model.id)
+  const instructionsId = useId()
   const fadedDescription = fade.faded ? (
     <span id={fade.descriptionId} className="sr-only">{FADED_NODE_DESCRIPTION}</span>
   ) : null
@@ -330,9 +340,10 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
       role={data.onOpenAgent ? 'button' : undefined}
       tabIndex={data.onOpenAgent ? 0 : undefined}
       // FR-024: the node's name, then — only while faded — "does not match
-      // the filters".
+      // the filters" followed by the title's instructions (#2063). Unfaded,
+      // the title alone is the description.
       aria-label={data.onOpenAgent ? model.name : undefined}
-      aria-describedby={fade.faded ? fade.descriptionId : undefined}
+      aria-describedby={fade.faded ? `${fade.descriptionId} ${instructionsId}` : undefined}
       // The wireframe's faded-node opacity (tNode `opacity:.35`; spec band 0.30–0.50).
       style={fade.dimmed ? { opacity: 0.35 } : undefined}
       {...fade.handlers}
@@ -375,7 +386,7 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
         'border-[var(--color-border)] hover:border-[var(--color-accent)]/50',
         isTarget && 'border-[var(--color-accent)] ring-2 ring-[var(--color-accent)]/70',
       )}
-      title={`Click to edit ${model.name} (applies everywhere). Drag the gold dot onto another agent to delegate. Drag the body to reposition.`}
+      title={agentNodeInstructions(model.name)}
     >
       {/* Full-node TARGET handle: drop ANYWHERE on this shape to connect TO it. */}
       <Handle
@@ -452,6 +463,11 @@ function AgentNode({ id, data }: NodeProps<AgentFlowNode>) {
               {model.role}
             </span>
             {fadedDescription}
+            {fade.faded && (
+              <span id={instructionsId} className="sr-only">
+                {agentNodeInstructions(model.name)}
+              </span>
+            )}
             {model.isWorker && (
               <span
                 className="inline-flex items-center gap-[var(--space-0-5)] rounded border border-[var(--color-info)]/40 bg-[var(--color-info)]/10 px-[var(--space-1)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)] font-medium uppercase tracking-wide text-[var(--color-info)]"
