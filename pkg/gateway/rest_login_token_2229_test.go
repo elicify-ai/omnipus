@@ -539,9 +539,8 @@ func TestCookieSignIn2229_WorksAfterSignIn(t *testing.T) {
 }
 
 // TestOldLoginTokenRow2229_StillWorks — GUARD row 6. An OLD existing
-// login-token row keeps working (#2229: "an OLD existing login token still
-// works (no clean-up of old rows)"; issue: "Existing leftover rows are not
-// migrated"). Two subtests:
+// login-token row keeps working until its user's next sign-in with the
+// password, which removes it (issue #2229 follow-up). Two subtests:
 //
 //   - still-authenticates: a legacy-shaped leftover row, seeded into config
 //     and made live through the production-shaped /reload path, still
