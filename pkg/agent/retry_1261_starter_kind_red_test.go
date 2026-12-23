@@ -66,14 +66,6 @@ import (
 // timing out silently: a timeout is a failure with its last observed state.
 const retry1261Timeout = 30 * time.Second
 
-// retry1261RetryWindow is how long the gap-4 fixture waits for the ensuing
-// automatic retry to appear before the oracle judges the state. A retry that
-// starts at all starts within moments of the failed run (the immediate
-// redispatch the run loop performs); the window exists so the oracle's
-// verdict is about absence of the retry, never about a poll racing the
-// dispatch.
-const retry1261RetryWindow = 8 * time.Second
-
 // retry1261FailOnceProvider fails the FIRST turn and answers normally after
 // it, so the run loop's own failure path (failedRunStep → consumeTaskAttempt
 // → the automatic redispatch) executes live while the fixture still settles.
@@ -199,22 +191,6 @@ func retry1261Runs(t *testing.T, al *AgentLoop, taskID string) []task.TaskRun {
 	runs, err := GetTaskStore(al).ListRuns(taskID)
 	require.NoError(t, err)
 	return runs
-}
-
-// retry1261WaitRunRecord waits until a task run record exists for sessionID
-// (the run loop writes it as the run starts) and returns it.
-func retry1261WaitRunRecord(t *testing.T, al *AgentLoop, taskID, sessionID string) task.TaskRun {
-	t.Helper()
-	deadline := time.Now().Add(retry1261Timeout)
-	for {
-		if run, ok := taskRunForSession(GetTaskStore(al), taskID, sessionID); ok {
-			return run
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no task run record appeared for task %q session %q", taskID, sessionID)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
 }
 
 // TestRetry1261_MemberRetryKeepsDelegationBudget pins D7 row 1 (spec test
@@ -404,13 +380,15 @@ func TestRetry1261_SelfTaskRetryKeepsExemption(t *testing.T) {
 	require.Equal(t, 1, first.AttemptCount, "fixture: the failed run consumed its attempt")
 
 	// AUTHORITY ORACLE (D7 row 3): the ensuing automatic retry starts the
-	// SAME failed task with the exemption intact — the second run exists and
-	// completes (the fixture provider answers it), instead of the task being
-	// refused as unable-to-start.
-	runs := retry1261Runs(t, al, m.ID)
-	require.GreaterOrEqual(t, len(runs), 2,
-		"D7 row 3 / FR-034 gap 3: the retry of the failed self-created task must START with the stored exemption intact; only %d run(s) exist", len(runs))
+	// SAME failed task with the exemption intact — it is picked up, runs in a
+	// fresh run session, and completes (the fixture provider answers it),
+	// instead of the task being refused as unable-to-start.
 	final := retry1261WaitSettled(t, al, m.ID)
+	require.Equal(t, task.StatusDone, final.Status,
+		"D7 row 3 / FR-034 gap 3: the retry of the failed self-created task must START with the stored exemption intact and run (the fixture provider answers it); the task settled %q instead: %s",
+		final.Status, final.Result)
+	require.NotEqual(t, firstSession, final.SessionID,
+		"D7 row 3: the retry runs in a fresh run session of the same task")
 	require.NotContains(t, final.Result, "delegation policy",
 		"D7 row 3: the retry must not be refused by the delegation policy")
 
@@ -455,7 +433,13 @@ func TestRetry1261_PersonStartedRetryIsPersonStart(t *testing.T) {
 	}
 	retry1261Task(t, al, m)
 
-	// The person starts it — a person's start needs no edge (control).
+	// The person starts it — a person's start needs no edge (control). The
+	// setup follows the real start callers: both mark the task in_progress
+	// FIRST, then dispatch (pkg/tools/run_task.go::TaskRunTool.Execute —
+	// "Mirror the REST PATCH-to-in_progress path" — and the
+	// pkg/gateway/rest_tasks.go PATCH-to-in_progress launch): StartTaskNow
+	// itself dispatches runTaskFromInProgress without flipping the status.
+	retry1261SetInProgress(t, al, m.ID)
 	startedSession, startErr := al.taskExecutor.StartTaskNow(ctx, m.ID)
 	require.NoError(t, startErr, "fixture: a person's start must not be gated by the delegation graph")
 	require.NotEmpty(t, startedSession)
@@ -465,52 +449,45 @@ func TestRetry1261_PersonStartedRetryIsPersonStart(t *testing.T) {
 	// automatic retry must keep reading as a person start.
 	require.Nil(t, rec1.InitiatedBy, "fixture: a person's start records no agent initiator")
 
-	// The run fails on the provider (the fixture). What the current code does
-	// with the failed-run outcome is not the fixture's business — the oracle
-	// below only asks whether the ensuing AUTOMATIC retry started. Give it a
-	// bounded window; an implementation that starts the retry ends the wait
-	// early, so the verdict is never a poll racing the dispatch. (Today's
-	// release drops the failed-run outcome outright — the task is requeued to
-	// next and the run record is never closed — so the window runs out with
-	// one run.)
-	deadline := time.Now().Add(retry1261RetryWindow)
-	for len(retry1261Runs(t, al, m.ID)) < 2 {
-		tk, getErr := GetTaskStore(al).Get(m.ID)
-		require.NoError(t, getErr)
-		if task.IsTerminal(tk.Status) {
-			break
-		}
-		if time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	// The run fails on the provider (the fixture); the outcome transition
+	// then consumes attempt 1 and hands the task to the ensuing automatic
+	// retry — the same failed-run-to-retry transition every retry takes.
 
 	// AUTHORITY ORACLE (D7 row 4): the ensuing AUTOMATIC retry proceeds on
-	// the carried person authority — a second run starts despite the revoked
-	// creator edge. The retried run completes (the fixture provider answers
-	// it) and records the person start.
-	runs := retry1261Runs(t, al, m.ID)
-	require.GreaterOrEqual(t, len(runs), 2,
-		"D7 row 4 / FR-034 gap 4: the automatic retry of the person-started task must PROCEED on the carried person authority despite the revoked creator edge; only %d run(s) exist within %v", len(runs), retry1261RetryWindow)
-
-	// The retried run settles the task (the fixture provider answers it).
+	// the carried person authority despite the revoked creator edge — it is
+	// picked up, runs in a fresh run session of the same task, and completes
+	// (the fixture provider answers it). The test issued exactly one start,
+	// so a completing second attempt can only be the automatic retry.
 	final := retry1261WaitSettled(t, al, m.ID)
+	require.Equal(t, task.StatusDone, final.Status,
+		"D7 row 4 / FR-034 gap 4: the automatic retry of the person-started task must PROCEED on the carried person authority and run (the fixture provider answers it); the task settled %q instead: %s",
+		final.Status, final.Result)
+	require.NotEqual(t, startedSession, final.SessionID,
+		"D7 row 4: the retry runs in a fresh run session of the same task")
 	require.NotContains(t, final.Result, "delegation policy",
 		"D7 row 4: the automatic retry must not be refused by the delegation policy")
 
-	// D8 A: the retry records the PERSON start — no agent initiator — and
-	// keeps the person run's starter kind (a manual run), because a person's
-	// retry is a person start.
+	// The outcome transition ran on the person-started run's own state
+	// (consumeTaskAttempt's CAS on in_progress): attempt 1 consumed.
+	require.Equal(t, 1, final.AttemptCount,
+		"fixture: the failed run's outcome transition consumed attempt 1")
+
+	// D8 A: the retry records the PERSON start — no agent initiator.
 	retrySession := final.SessionID
-	require.NotEqual(t, startedSession, retrySession, "the retry runs in a fresh run session")
 	rec2, err := al.GetSessionLifecycleStore().Load(retrySession)
 	require.NoError(t, err)
 	require.Nil(t, rec2.InitiatedBy,
 		"D7 row 4: the automatic retry of a person-started task must record a person start (no agent initiator)")
-	run := retry1261WaitRunRecord(t, al, m.ID, retrySession)
-	require.Equal(t, task.RunKindManual, run.Kind,
-		"D8 A / FR-022: the retry keeps the starter kind of the run it retries (a person's retry is a person start)")
+
+	// FR-022: the retry keeps the starter kind of the run it retries. The
+	// task holds exactly the person start's run record — the open run the
+	// retry reopens (run_store.go::OpenRun returns the existing open run) —
+	// and its kind is still the person run's manual kind.
+	runRecs := retry1261Runs(t, al, m.ID)
+	require.Len(t, runRecs, 1,
+		"D7 row 4: the retry continues the same run episode — one run record for the task")
+	require.Equal(t, task.RunKindManual, runRecs[0].Kind,
+		"D8 A / FR-022: the retry keeps the person run's starter kind (a person's retry is a person start)")
 
 	// ATTENDANCE ORACLE (D7 row 4): an approval-needing command asks in the
 	// run's OWN chat; assert the destination.
