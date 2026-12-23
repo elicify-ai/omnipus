@@ -666,12 +666,11 @@ type restAPIHandleCompleteOnboarding struct {
 	keyWarning       string
 	providerModel    string
 	newProviderEntry map[string]any
-	// passwordHash/token/tokenEntry are LOCAL-MODE ONLY (ADR-0010 WP5):
-	// pre-computed by prepareLocalAdminCredentials for the admin account this
-	// route mints in local mode. Unused, and left zero, in platform mode.
+	// passwordHash is LOCAL-MODE ONLY (ADR-0010 WP5): pre-computed by
+	// prepareLocalAdminCredentials for the admin account this route mints in
+	// local mode. Unused, and left zero, in platform mode. Issue #2229: no
+	// bearer token is minted or stored for that account.
 	passwordHash []byte
-	token        string
-	tokenEntry   []any
 }
 
 // HandleCompleteOnboarding handles POST /api/v1/onboarding/complete.
@@ -1073,9 +1072,10 @@ func (ro *restAPIHandleCompleteOnboarding) prepareProviderAndCredentials() bool 
 
 // prepareLocalAdminCredentials is LOCAL-MODE ONLY (ADR-0010 WP5): restored
 // from upstream (merge base 184d7247). It pre-computes the bcrypt password
-// hash and the bootstrap bearer token for the admin account this route
-// mints, OUTSIDE the config lock — three bcrypt operations must not hold
-// configMu for ~300ms.
+// hash for the admin account this route mints, OUTSIDE the config lock —
+// bcrypt must not hold configMu. Issue #2229: no bootstrap bearer token is
+// minted; the session cookie issued below is the sign-in, and tools read
+// <OMNIPUS_HOME>/cli.token.
 func (ro *restAPIHandleCompleteOnboarding) prepareLocalAdminCredentials() bool {
 	var err error
 	ro.passwordHash, err = bcrypt.GenerateFromPassword([]byte(ro.body.Admin.Password), bcrypt.DefaultCost)
@@ -1084,26 +1084,6 @@ func (ro *restAPIHandleCompleteOnboarding) prepareLocalAdminCredentials() bool {
 		jsonErr(ro.w, http.StatusInternalServerError, "onboarding failed")
 		return true
 	}
-	ro.token, err = generateUserToken(ro.body.Admin.Username)
-	if err != nil {
-		slog.Error("onboarding: generate token failed", "error", err)
-		jsonErr(ro.w, http.StatusInternalServerError, "onboarding failed")
-		return true
-	}
-	// SEC-1: bcrypt only the secret body so the ID-tagged token (81 bytes)
-	// stays under bcrypt's 72-byte input ceiling; the issued token is stored in
-	// the bearer-token SET so later logins append rather than evict.
-	tokenHash, err := bcrypt.GenerateFromPassword([]byte(config.TokenSecret(ro.token)), bcrypt.DefaultCost)
-	if err != nil {
-		slog.Error("onboarding: bcrypt token hash failed", "error", err)
-		jsonErr(ro.w, http.StatusInternalServerError, "onboarding failed")
-		return true
-	}
-	ro.tokenEntry = []any{map[string]any{
-		"id":         config.TokenIDFromRaw(ro.token),
-		"hash":       string(tokenHash),
-		"created_at": time.Now().UTC().Format(time.RFC3339),
-	}}
 	return false
 }
 
@@ -1294,7 +1274,6 @@ func (ro *restAPIHandleCompleteOnboarding) writeLocalAdminUser(m map[string]any)
 	newUser := map[string]any{
 		"username":      ro.body.Admin.Username,
 		"password_hash": string(ro.passwordHash),
-		"tokens":        ro.tokenEntry,
 	}
 	if m["gateway"] == nil {
 		m["gateway"] = map[string]any{}
@@ -1388,7 +1367,7 @@ func (ro *restAPIHandleCompleteOnboarding) finishOnboarding() {
 		)
 		// Do NOT return an error to the caller — config is committed.
 		// The provider and the default model (and, in local mode, the
-		// admin account and its token) are live.
+		// admin account) are live.
 	}
 	// Phase-2 complete: config.json is committed. Mark committed so the defer does NOT release the reservation.
 	// Note: state.json may have failed above (logged as non-fatal) — the process-level reservation correctly
@@ -1411,9 +1390,6 @@ func (ro *restAPIHandleCompleteOnboarding) finishOnboarding() {
 	slog.Info("onboarding: completed", "username", actor)
 	resp := gen.OnboardingCompleteResponse{
 		Username: actor,
-	}
-	if config.EditionAuthMode() == config.AuthModeLocal {
-		resp.Token = &ro.token
 	}
 	// The provider-side warnings stay mutually exclusive (each names a
 	// specific, one-time setup outcome); profileWarning is an independent

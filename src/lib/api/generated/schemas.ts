@@ -20,12 +20,6 @@ type ConfigurationMutationFailureState = {
   error_stage: string;
   message: string;
 };
-type LoginResponse = {
-  token: BearerToken;
-  username: string;
-  warning?: string | undefined;
-};
-type BearerToken = string;
 type OnboardingCompleteRequest = {
   provider: OnboardingProviderApiKey | OnboardingProviderSignIn;
   admin?:
@@ -66,11 +60,6 @@ type SignInStartResponseDeviceCode = {
   device_auth_id: string;
   expires_at: string;
   interval_seconds: number;
-};
-type OnboardingCompleteResponse = {
-  username: string;
-  token?: BearerToken | undefined;
-  warning?: string | undefined;
 };
 type ProbeProviderResponse = {
   success: boolean;
@@ -3196,6 +3185,7 @@ type ActivityEvent = {
 type RotateTokenResponse = {
   token: BearerToken;
 };
+type BearerToken = string;
 type WorkspaceInstructionsRequest = {
   content: string;
   revision: ConfigurationRevision;
@@ -4337,11 +4327,7 @@ export const LoginRequest = z.object({
   username: z.string().min(1),
   password: z.string().min(1).max(72),
 });
-export const BearerToken = z.string();
-export const LoginResponse: z.ZodType<LoginResponse> = z.object({
-  token: BearerToken.min(72)
-    .max(81)
-    .regex(/^omnipus_([a-f0-9]{8}_)?[a-f0-9]{64}$/),
+export const LoginResponse = z.object({
   username: z.string(),
   warning: z.string().optional(),
 });
@@ -4498,15 +4484,10 @@ export const OnboardingCompleteRequest =
       .optional(),
     preferences: OnboardingPreferences.optional(),
   }) satisfies z.ZodType<OnboardingCompleteRequest>;
-export const OnboardingCompleteResponse: z.ZodType<OnboardingCompleteResponse> =
-  z.object({
-    username: z.string(),
-    token: BearerToken.min(72)
-      .max(81)
-      .regex(/^omnipus_([a-f0-9]{8}_)?[a-f0-9]{64}$/)
-      .optional(),
-    warning: z.string().optional(),
-  });
+export const OnboardingCompleteResponse = z.object({
+  username: z.string(),
+  warning: z.string().optional(),
+});
 export const ProbeProviderRequest = z.object({
   id: z.string().min(1).max(64),
   auth: z.enum(["api_key", "sign_in"]),
@@ -6466,6 +6447,7 @@ export const ConfigView: z.ZodType<ConfigView> = z
   .object({ gateway: ConfigViewGateway })
   .partial()
   .passthrough();
+export const BearerToken = z.string();
 export const RotateTokenResponse: z.ZodType<RotateTokenResponse> = z.object({
   token: BearerToken.min(72)
     .max(81)
@@ -11220,7 +11202,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "post",
     path: "/auth/login",
     alias: "login",
-    description: `Local-mode sign-in (core edition; ADR-0010 WP2 auth-mode seam). Validates credentials against the bcrypt hashes in config.json. On success, issues a bearer token, an HttpOnly session cookie (omnipus-session), and a __Host-csrf cookie. CSRF-exempt (cookie cannot pre-exist before login). Rate-limited: 5 failures per IP+username per 15 minutes → 429. Not registered at all in platform mode (desktop, hosted) — see /auth/platform/start.
+    description: `Local-mode sign-in (core edition; ADR-0010 WP2 auth-mode seam). Validates credentials against the bcrypt hashes in config.json. On success, issues an HttpOnly session cookie (omnipus-session) and a __Host-csrf cookie; no bearer token is returned or stored (issue #2229). CSRF-exempt (cookie cannot pre-exist before login). Rate-limited: 5 failures per IP+username per 15 minutes → 429. Not registered at all in platform mode (desktop, hosted) — see /auth/platform/start.
 `,
     requestFormat: "json",
     parameters: [

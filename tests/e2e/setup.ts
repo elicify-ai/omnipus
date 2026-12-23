@@ -415,14 +415,17 @@ export async function onboardAdmin(
 }
 
 /**
- * Log in and return the bearer token.
+ * Log in and return the signed-in username plus the Set-Cookie lines the
+ * gateway sent (the omnipus-session and CSRF cookies). The login answer
+ * carries no bearer token (issue #2229); a server-side caller that needs a
+ * bearer reads cli.token from the gateway's OMNIPUS_HOME instead.
  * See pkg/gateway/rest_auth.go HandleLogin.
  */
 export async function loginAPI(
   baseURL: string,
   username: string,
   password: string,
-): Promise<{ token: string; role: string }> {
+): Promise<{ username: string; setCookies: string[] }> {
   const res = await fetch(`${baseURL}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -432,6 +435,10 @@ export async function loginAPI(
     const body = await res.text();
     throw new Error(`loginAPI: login failed ${res.status}: ${body}`);
   }
-  const data = (await res.json()) as { token: string; role: string };
-  return data;
+  const data = (await res.json()) as { username: string };
+  const setCookies = res.headers.getSetCookie();
+  if (!setCookies.some((c) => c.startsWith('omnipus-session='))) {
+    throw new Error('loginAPI: login answered 200 but set no omnipus-session cookie');
+  }
+  return { username: data.username, setCookies };
 }

@@ -1515,7 +1515,7 @@ type ModelConfig struct {
 type TokenEntry struct {
 	ID        string     `json:"id"`                   // short non-secret prefix, also embedded in the raw token
 	Hash      BcryptHash `json:"hash"`                 // bcrypt hash of the full raw bearer token
-	CreatedAt string     `json:"created_at,omitempty"` // RFC3339 issue time (for oldest-first eviction)
+	CreatedAt string     `json:"created_at,omitempty"` // RFC3339 issue time, kept as written on existing rows
 }
 
 // UserConfig holds per-user authentication and authorization settings.
@@ -1527,8 +1527,9 @@ type UserConfig struct {
 	// records (and the migrate-on-read path) still authenticate. Treated as a
 	// one-element set during verification.
 	TokenHash BcryptHash `json:"token_hash,omitempty"`
-	// Tokens is the active bearer-token SET (SEC-1). Login appends; logout
-	// removes a single entry; password reset clears all.
+	// Tokens is the active bearer-token SET (SEC-1). Since issue #2229 sign-in
+	// adds no entry and removes this user's entries; logout removes a single
+	// entry and password reset clears all.
 	Tokens           []TokenEntry `json:"tokens,omitempty"`
 	SessionTokenHash BcryptHash   `json:"session_token_hash,omitempty"` // bcrypt hash of session cookie token
 	// SessionIssuedAt is the RFC 3339 UTC time the current session cookie was
@@ -1539,12 +1540,6 @@ type UserConfig struct {
 	SessionIssuedAt string `json:"session_issued_at,omitempty"`
 	Name            string `json:"name,omitempty"`
 }
-
-// MaxUserTokens caps the number of concurrent bearer tokens kept per user.
-// On login the newest token is appended; when the set exceeds this cap the
-// oldest entries are evicted (logged by the caller). Prevents an unbounded
-// token set from a long-lived account that logs in from many clients.
-const MaxUserTokens = 10
 
 type GatewayConfig struct {
 	Host          string       `json:"host"                      env:"OMNIPUS_GATEWAY_HOST"`

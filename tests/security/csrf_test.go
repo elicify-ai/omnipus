@@ -50,7 +50,7 @@ type csrfTarget struct {
 	// body is sent on each request; empty body means no Content-Type and no payload.
 	body string
 	// expectAuthedOK is the status code (or code range) returned when the
-	// request is sent with a valid bearer token AND a matching CSRF
+	// request is sent with a valid session cookie AND a matching CSRF
 	// cookie+header pair. The handler may still 4xx for semantic reasons
 	// (e.g., agent_id not found), so tests accept a range.
 	expectAuthedOK []int
@@ -103,14 +103,17 @@ func csrfTargets() []csrfTarget {
 }
 
 // TestCSRFProtection hard-asserts the double-submit cookie gate on every
-// state-changing endpoint in csrfTargets. The three sub-tests match the
-// failure modes of pkg/gateway/middleware/csrf.go.
+// state-changing endpoint in csrfTargets. The sub-tests match the failure
+// modes of pkg/gateway/middleware/csrf.go, without a credential and (2a, 2b)
+// with the signed-in admin's valid session.
 //
 // Authorization: Bearer callers are EXEMPT from the CSRF gate — browsers
 // cannot auto-send the Authorization header cross-origin, so Bearer traffic
-// is not a CSRF target. These tests therefore omit the Bearer token from the
-// attack-scenario sub-tests to exercise the cookie-auth code path, which is
-// what the CSRF gate actually guards.
+// is not a CSRF target. Every sub-test therefore sends no Bearer token: the
+// two unauthenticated attack sub-tests send no credential at all, the two
+// signed-in attack sub-tests and the happy path send the session cookie, so
+// all of them exercise the cookie-auth code path, which is what the CSRF gate
+// actually guards.
 func TestCSRFProtection(t *testing.T) {
 	// Deliberately NOT testutil.WithBearerAuth(): this test seeds its admin by
 	// driving the real onboarding wizard below, and POST /onboarding/complete
@@ -126,14 +129,18 @@ func TestCSRFProtection(t *testing.T) {
 	// deployment onboards first and sets OMNIPUS_BEARER_TOKEN afterwards.
 	//
 	// Nothing this test asserts is weakened by the change. Pre-onboarding the
-	// harness sets dev_mode_bypass (no users, no env token), but the instant
-	// onboarding seeds gateway.users, checkBearerAuth requires a token that
-	// matches a user — so auth is genuinely enforced for every sub-test that
-	// depends on it. Verified by mutation: replacing adminToken with a bogus
-	// value makes every happy-path sub-test fail with 401 "invalid Bearer
-	// token". The two attack sub-tests send no Authorization header at all and
-	// are answered by the CSRF middleware, which runs BEFORE auth.
-	gw := testutil.StartTestGateway(t)
+	// harness sets dev_mode_bypass (no users, no env token); onboarding leaves
+	// that flag on, so onboardCSRFAdmin turns it off (endDevModeBypass) and
+	// from then on auth requires a credential that matches a user — so auth
+	// is genuinely enforced for every sub-test that depends on it. The happy path authenticates by the onboarded admin's session cookie
+	// (issue #2229: no sign-in answer carries a token), so its CSRF pair is
+	// really compared, not skipped as it is for a Bearer caller. The two attack
+	// sub-tests send no credential at all and are answered by the CSRF
+	// middleware, which runs BEFORE auth.
+	// WithCLIToken: onboardCSRFAdmin turns the harness's dev_mode_bypass off
+	// with a CLI-bearer POST /reload (endDevModeBypass), so the happy path is
+	// authenticated by the session cookie, not by the bypass.
+	gw := testutil.StartTestGateway(t, testutil.WithCLIToken())
 
 	// Use a fixed CSRF token for the happy-path test. The middleware only
 	// compares cookie to header; any value works so long as both legs match.
@@ -146,12 +153,13 @@ func TestCSRFProtection(t *testing.T) {
 	// added later). The synthetic env-token admin (WithBearerAuth) has no password
 	// hash and so cannot mint a consent token via POST /api/v1/auth/reauth.
 	// Onboarding seeds gateway.users, which disables the legacy env-token bearer
-	// (gw.Token()) — checkBearerAuth then requires a token in the user list — so
-	// the happy path authenticates with this onboarded admin token instead.
+	// (gw.Token()) — so the happy path authenticates as this onboarded admin,
+	// by the session cookie its onboarding answer set (issue #2229: no sign-in
+	// answer carries a token).
 	// The two ATTACK sub-tests below send NO bearer (modeling cross-origin CSRF),
 	// so they are unaffected by the user-list seeding.
 	const adminPassword = "securepass123"
-	adminToken := onboardCSRFAdmin(t, gw, adminPassword)
+	admin := onboardCSRFAdmin(t, gw, adminPassword)
 
 	for _, tgt := range csrfTargets() {
 		name := strings.NewReplacer("/", "_", " ", "_").Replace(tgt.path)
@@ -227,6 +235,23 @@ func TestCSRFProtection(t *testing.T) {
 		})
 
 		// ------------------------------------------------------------
+		// 2a. Valid session + issued CSRF cookie, NO header → 403, and
+		//     nothing changed. A signed-in browser auto-sends both cookies
+		//     cross-origin; only the header proves same-origin intent.
+		// ------------------------------------------------------------
+		t.Run(name+"_signed_in_no_csrf_header_rejected", func(t *testing.T) {
+			csrfRequireSignedInRejection(t, gw, admin, tgt, "", "csrf header missing")
+		})
+
+		// ------------------------------------------------------------
+		// 2b. Valid session + issued CSRF cookie, header NOT matching →
+		//     403, and nothing changed.
+		// ------------------------------------------------------------
+		t.Run(name+"_signed_in_wrong_csrf_header_rejected", func(t *testing.T) {
+			csrfRequireSignedInRejection(t, gw, admin, tgt, "attacker-guess", "csrf token mismatch")
+		})
+
+		// ------------------------------------------------------------
 		// 3. Correct cookie + matching header → request reaches handler.
 		// ------------------------------------------------------------
 		t.Run(name+"_correct_csrf_token_passes", func(t *testing.T) {
@@ -237,9 +262,11 @@ func TestCSRFProtection(t *testing.T) {
 			if tgt.needsJSONBody {
 				req.Header.Set("Content-Type", "application/json")
 			}
-			// Authenticate with the onboarded admin (not gw.Token() — the env
-			// token is dead once gateway.users is seeded by onboarding).
-			req.Header.Set("Authorization", "Bearer "+adminToken)
+			// Authenticate as the onboarded admin by session cookie (not
+			// gw.Token() — the env token is dead once gateway.users is seeded
+			// by onboarding). Only the session cookie is attached: the CSRF
+			// pair under test is the fixed one below.
+			admin.attachSession(req)
 			req.AddCookie(&http.Cookie{Name: "__Host-csrf", Value: csrfToken})
 			req.Header.Set("X-Csrf-Token", csrfToken)
 			// Re-auth gate (Spec-6 FR-12.2): sensitive PUTs (e.g. sandbox-config)
@@ -250,7 +277,7 @@ func TestCSRFProtection(t *testing.T) {
 			// absent. Without the token the handler's re-auth gate would 403 and
 			// mask a genuine CSRF regression.
 			if isReAuthGatedPUT(tgt.method, tgt.path) {
-				rt := mintReAuthToken(t, gw.HTTPClient, gw.URL, gw.URL, adminToken, adminPassword)
+				rt := mintReAuthToken(t, gw.HTTPClient, gw.URL, gw.URL, admin, adminPassword)
 				req.Header.Set(reAuthHeader, rt)
 			}
 			resp, err := gw.HTTPClient.Do(req)
@@ -281,6 +308,63 @@ func TestCSRFProtection(t *testing.T) {
 			}
 		})
 	}
+}
+
+// csrfRequireSignedInRejection sends tgt as a cross-origin request that
+// carries the admin's valid session cookie and issued CSRF cookie, with the
+// X-Csrf-Token header set to header (omitted when empty). It requires 403
+// with the CSRF gate's wantErr message, and that the target's state (a
+// signed-in GET of the same path) is byte-identical before and after.
+func csrfRequireSignedInRejection(t *testing.T, gw *testutil.TestGateway, admin signedInPerson,
+	tgt csrfTarget, header, wantErr string,
+) {
+	t.Helper()
+	before := csrfReadState(t, gw, admin, tgt.path)
+
+	req, err := http.NewRequest(tgt.method, gw.URL+tgt.path, bytes.NewReader([]byte(tgt.body)))
+	require.NoError(t, err)
+	req.Header.Set("Origin", "https://evil.example.com")
+	if tgt.needsJSONBody {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	admin.attachSession(req)
+	req.AddCookie(&http.Cookie{Name: admin.csrf.Name, Value: admin.csrf.Value})
+	if header != "" {
+		req.Header.Set("X-Csrf-Token", header)
+	}
+	resp, err := gw.HTTPClient.Do(req)
+	require.NoError(t, err)
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusForbidden, resp.StatusCode,
+		"CSRF gate must reject signed-in %s %s (header %q) as 403; body: %s",
+		tgt.method, tgt.path, header, truncate(string(raw), 200))
+	var body403 map[string]string
+	require.NoError(t, json.Unmarshal(raw, &body403), "403 body must be JSON — got %q", string(raw))
+	assert.Equal(t, wantErr, body403["error"],
+		"403 body must name the CSRF check that refused the signed-in request")
+
+	after := csrfReadState(t, gw, admin, tgt.path)
+	require.Equal(t, string(before), string(after),
+		"the refused %s %s must change nothing (signed-in GET %s before and after differ)",
+		tgt.method, tgt.path, tgt.path)
+}
+
+// csrfReadState reads path with a signed-in GET (session cookie only; GET
+// is not CSRF-checked) and returns the body, requiring 200.
+func csrfReadState(t *testing.T, gw *testutil.TestGateway, admin signedInPerson, path string) []byte {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, gw.URL+path, nil)
+	require.NoError(t, err)
+	req.Header.Set("Origin", gw.URL)
+	admin.attachSession(req)
+	resp, err := gw.HTTPClient.Do(req)
+	require.NoError(t, err)
+	raw, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode,
+		"state read GET %s must answer 200 for the signed-in admin; body: %s", path, truncate(string(raw), 200))
+	return raw
 }
 
 // TestCSRFCORSReflectionGate verifies the CORS reflection gate, which is

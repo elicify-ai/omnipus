@@ -135,12 +135,17 @@ test.describe('Programs — private real gateway', () => {
     // Next-command no-token is a separate named runtime BLOCKED row (R19).
   });
 
-  test('S81: configured own bearer, no cookie, exact person refusal and unchanged state', async ({ programsS1: f }) => {
+  test('S81: CLI token (no cookie) is refused by the person gate — exact refusal and unchanged state', async ({ programsS1: f }) => {
     const before = await f.gateway.apiFetch('GET', '/api/v1/programs');
     const agentBefore = await f.gateway.apiFetch('GET', `/api/v1/agents/${f.devId}`);
     const starts = f.starts();
-    // Node fetch has no browser cookie jar and keeps the ephemeral bearer out
-    // of Playwright traces (GatewayProcess.reloadBearer's documented contract).
+    // reloadBearer() is the gateway's CLI token — a machine credential, not a
+    // signed-in person. Node fetch has no browser cookie jar and keeps the
+    // token out of Playwright traces (GatewayProcess.reloadBearer's documented
+    // contract). The person gate must REFUSE this token: no cookie, no
+    // session — "a CLI token is not a person" (programs_person_gate_test.go
+    // D8_row2) — with the exact refusal text, while the ordinary agent route
+    // still accepts it as the machine identity.
     const headers = { Authorization: `Bearer ${f.gateway.reloadBearer()}` };
     const ordinary = new Request(`${f.gateway.baseURL}/api/v1/agents/${f.devId}`, { headers });
     expect(ordinary.headers.has('Cookie')).toBe(false);

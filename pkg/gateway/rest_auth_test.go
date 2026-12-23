@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -10,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -86,49 +86,37 @@ func newTestRestAPIWithHomeAuth(t *testing.T) *restAPI {
 
 // --- HandleLogin tests ---
 
-// TestHandleLogin_Success verifies that POST /api/v1/auth/login with valid credentials
-// returns 200 with a non-empty token and the user's role.
+// TestHandleLogin_Success_NoTokenInAnswer verifies that POST /api/v1/auth/login
+// with valid credentials returns 200 with the user's username and NO token
+// field: the session cookie the answer sets is the sign-in credential (#2229),
+// and no bearer-token row is stored (#2229 row 3).
 // BDD: Given a user "testuser" with password "password123" in config.json,
 // When POST /api/v1/auth/login {"username":"testuser","password":"password123"} is called,
-// Then 200 with {"token":"<token>","role":"admin","username":"testuser"}.
-func TestHandleLogin_Success(t *testing.T) {
-	tmpDir := t.TempDir()
-	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcrypt.DefaultCost)
-	require.NoError(t, err)
-	createTestConfigWithUser(t, tmpDir, "testuser", string(hash))
+// Then 200 with {"username":"testuser"} — no "token" key at all,
+// And the omnipus-session cookie is set,
+// And config.json's token set is unchanged.
+// Turned over (was TestHandleLogin_Success, which asserted a
+// non-empty "token" — exactly the field #2229 removes; renamed because the
+// old name is no longer true).
+func TestHandleLogin_Success_NoTokenInAnswer(t *testing.T) {
+	api, tmpDir := newTestRestAPIWithUser(t, "testuser", "password123")
 
-	cfg := &config.Config{
-		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: 8080},
-		Agents: config.AgentsConfig{
-			Defaults: config.AgentDefaults{
-				Home:         tmpDir,
-				DefaultModel: config.DefaultModel{Model: "test-model"},
-				MaxTokens:    4096,
-			},
-		},
-	}
-	msgBus := bus.NewMessageBus()
-	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
-	api := &restAPI{
-		agentLoop:     al,
-		homePath:      tmpDir,
-		allowedOrigin: "http://localhost:3000",
-		onboardingMgr: onboarding.NewManager(tmpDir),
-		taskStore:     task.New(tmpDir + "/tasks"),
-	}
+	before := tokenSetHashes2229R2(t, tmpDir, "testuser")
 
-	body := `{"username":"testuser","password":"password123"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
+	w, session := loginAnswerCookies2229R2(t, api, `{"username":"testuser","password":"password123"}`)
 
-	api.HandleLogin(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, http.StatusOK, w.Code, "login must succeed: %s", w.Body.String())
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.NotEmpty(t, resp["token"], "token must be non-empty")
+	assert.NotContains(t, resp, "token",
+		"#2229: the login answer must not carry a token field at all")
 	assert.Equal(t, "testuser", resp["username"])
+	require.NotNil(t, session,
+		"login must set the omnipus-session cookie — it is the sign-in credential now")
+
+	after := tokenSetHashes2229R2(t, tmpDir, "testuser")
+	assert.Equal(t, before, after,
+		"#2229: a successful sign-in must not append a bearer-token row to config.json")
 }
 
 // assertLoginUnauthorized is a helper that POSTs a login body and asserts
@@ -169,6 +157,272 @@ func newRestAPIWithSingleUser(t *testing.T, username, passwordHash string) *rest
 		onboardingMgr: onboarding.NewManager(tmpDir),
 		taskStore:     task.New(tmpDir + "/tasks"),
 	}
+}
+
+// --- #2229 helpers ---
+//
+// #2229 removes the sign-in token from the login and onboarding answers. The
+// old tests in this file asserted that sign-in ISSUES a bearer token; the
+// requirement turns each of them around or re-proves it from a
+// PLANTED old row: a token row a user already holds keeps working outside
+// sign-in, the user's next sign-in with the password removes the row set
+// (issue #2229 follow-up), and no sign-in may append or issue anything new.
+// These helpers build and inspect that state.
+
+// plantTokenRow2229R2 appends one planted bearer-token row to <username>'s
+// tokens[] set in config.json on disk — the leftover shape of an install
+// that predates #2229: a legacy "omnipus_<64hex>" raw whose set-entry hash
+// is bcrypt over the full raw (for the legacy form TokenSecret(raw) == raw,
+// so the hash also verifies through VerifyTokenAgainst's scan branch).
+// Returns the raw token. Same proof as the sign-in rows, token from
+// a PLANTED old row.
+func plantTokenRow2229R2(t *testing.T, tmpDir, username string) string {
+	t.Helper()
+	raw, hash := legacyRawToken2229(t)
+	rawCfg, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rawCfg, &m))
+	gwMap, ok := m["gateway"].(map[string]any)
+	require.True(t, ok, "config.gateway must be an object")
+	users, ok := gwMap["users"].([]any)
+	require.True(t, ok, "config.gateway.users must be an array")
+	planted := false
+	for _, u := range users {
+		um, ok := u.(map[string]any)
+		if !ok || um["username"] != username {
+			continue
+		}
+		toks, _ := um["tokens"].([]any)
+		um["tokens"] = append(toks, map[string]any{
+			"id":         "",
+			"hash":       hash,
+			"created_at": "2020-01-01T00:00:00Z",
+		})
+		planted = true
+		break
+	}
+	require.True(t, planted, "user %q must exist in config.json to plant a token row", username)
+	out, err := json.Marshal(m)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.json"), out, 0o600))
+	return raw
+}
+
+// plantReleaseTokenRow2229R2 appends one RELEASE-shape token row to
+// <username>'s tokens in config.json on disk: the entry carries the embedded
+// id a release-era sign-in persists, and its hash is bcrypt over
+// TokenSecret(raw) (SEC-1 — the secret body only, never the full raw).
+// Returns the raw token and its embedded id. Same proof shape as
+// plantTokenRow2229R2, row in the release form.
+func plantReleaseTokenRow2229R2(t *testing.T, tmpDir, username string) (raw, id string) {
+	t.Helper()
+	raw, id, hash := releaseShapeToken2229RR(t)
+	rawCfg, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rawCfg, &m))
+	gwMap, ok := m["gateway"].(map[string]any)
+	require.True(t, ok, "config.gateway must be an object")
+	users, ok := gwMap["users"].([]any)
+	require.True(t, ok, "config.gateway.users must be an array")
+	planted := false
+	for _, u := range users {
+		um, ok := u.(map[string]any)
+		if !ok || um["username"] != username {
+			continue
+		}
+		toks, _ := um["tokens"].([]any)
+		um["tokens"] = append(toks, map[string]any{
+			"id":         id,
+			"hash":       hash,
+			"created_at": "2020-01-01T00:00:00Z",
+		})
+		planted = true
+		break
+	}
+	require.True(t, planted, "user %q must exist in config.json to plant a token row", username)
+	out, err := json.Marshal(m)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.json"), out, 0o600))
+	return raw, id
+}
+
+// plantSessionHash2229R2 writes a live session-cookie credential for
+// <username> into config.json on disk — session_token_hash = bcrypt(raw) —
+// mirroring what a session-cookie sign-in persists. Gives the password
+// change's "clear session_token_hash" step a live value to clear, so the
+// empty-after assertion proves revocation rather than "never set".
+func plantSessionHash2229R2(t *testing.T, tmpDir, username, raw string) string {
+	t.Helper()
+	hash, err := bcrypt.GenerateFromPassword([]byte(raw), bcrypt.MinCost)
+	require.NoError(t, err)
+	rawCfg, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rawCfg, &m))
+	gwMap, ok := m["gateway"].(map[string]any)
+	require.True(t, ok, "config.gateway must be an object")
+	users, ok := gwMap["users"].([]any)
+	require.True(t, ok, "config.gateway.users must be an array")
+	planted := false
+	for _, u := range users {
+		um, ok := u.(map[string]any)
+		if !ok || um["username"] != username {
+			continue
+		}
+		um["session_token_hash"] = string(hash)
+		planted = true
+		break
+	}
+	require.True(t, planted, "user %q must exist in config.json to plant a session hash", username)
+	out, err := json.Marshal(m)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.json"), out, 0o600))
+	return string(hash)
+}
+
+// tokenSetHashes2229R2 returns the sorted list of hashes in <username>'s
+// tokens[] set from config.json on disk. Compared as a whole sorted set, not
+// a count: a sign-in that appended a row fails, and so does one that removed
+// or rewrote one.
+func tokenSetHashes2229R2(t *testing.T, tmpDir, username string) []string {
+	t.Helper()
+	rawCfg, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rawCfg, &m))
+	gwMap, ok := m["gateway"].(map[string]any)
+	require.True(t, ok, "config.gateway must be an object")
+	users, ok := gwMap["users"].([]any)
+	require.True(t, ok, "config.gateway.users must be an array")
+	hashes := []string{}
+	for _, u := range users {
+		um, ok := u.(map[string]any)
+		if !ok || um["username"] != username {
+			continue
+		}
+		toks, _ := um["tokens"].([]any)
+		for _, e := range toks {
+			entry, ok := e.(map[string]any)
+			if !ok {
+				continue
+			}
+			h, _ := entry["hash"].(string)
+			hashes = append(hashes, h)
+		}
+		break
+	}
+	sort.Strings(hashes)
+	return hashes
+}
+
+// tokenSetIDs2229R2 returns the sorted list of entry ids in <username>'s
+// tokens[] set from config.json on disk. The id is what a logout presenting
+// an id-tagged token locates its entry by, so the id set is the oracle for
+// WHICH entry survived a revocation.
+func tokenSetIDs2229R2(t *testing.T, tmpDir, username string) []string {
+	t.Helper()
+	rawCfg, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rawCfg, &m))
+	gwMap, ok := m["gateway"].(map[string]any)
+	require.True(t, ok, "config.gateway must be an object")
+	users, ok := gwMap["users"].([]any)
+	require.True(t, ok, "config.gateway.users must be an array")
+	ids := []string{}
+	for _, u := range users {
+		um, ok := u.(map[string]any)
+		if !ok || um["username"] != username {
+			continue
+		}
+		toks, _ := um["tokens"].([]any)
+		for _, e := range toks {
+			entry, ok := e.(map[string]any)
+			if !ok {
+				continue
+			}
+			id, _ := entry["id"].(string)
+			ids = append(ids, id)
+		}
+		break
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+// verifyRawInSet2229R2 reports whether raw still verifies against
+// <username>'s tokens[] set on disk, by the same rule config.VerifyTokenAgainst
+// applies to a legacy raw: bcrypt compare of TokenSecret(raw) against every
+// entry hash (TokenSecret(raw) == raw for the legacy no-id form).
+func verifyRawInSet2229R2(t *testing.T, tmpDir, username, raw string) bool {
+	t.Helper()
+	rawCfg, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(rawCfg, &m))
+	gwMap, ok := m["gateway"].(map[string]any)
+	require.True(t, ok, "config.gateway must be an object")
+	users, ok := gwMap["users"].([]any)
+	require.True(t, ok, "config.gateway.users must be an array")
+	for _, u := range users {
+		um, ok := u.(map[string]any)
+		if !ok || um["username"] != username {
+			continue
+		}
+		toks, _ := um["tokens"].([]any)
+		for _, e := range toks {
+			entry, ok := e.(map[string]any)
+			if !ok {
+				continue
+			}
+			h, _ := entry["hash"].(string)
+			if bcrypt.CompareHashAndPassword([]byte(h), []byte(config.TokenSecret(raw))) == nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// loginAnswerCookies2229R2 POSTs a login body and returns the recorder plus
+// the omnipus-session cookie the answer set (nil when none). After #2229 the
+// session cookie — not a token in the body — is the sign-in credential, and
+// checkBearerAuth's cookie branch (auth.go: ResolveUserFromCookie) is the
+// real browser path it authenticates through.
+func loginAnswerCookies2229R2(t *testing.T, api *restAPI, body string) (*httptest.ResponseRecorder, *http.Cookie) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	api.HandleLogin(w, req)
+	var session *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == middleware.SessionCookieName && c.Value != "" {
+			session = c
+		}
+	}
+	return w, session
+}
+
+// cookieValidateAs2229R2 drives the REAL withAuth middleware with a session
+// cookie and requires it to authenticate as wantUser (checkBearerAuth cookie
+// branch -> HandleValidateToken). This is the proof that the cookie a
+// sign-in issues is a working credential.
+func cookieValidateAs2229R2(t *testing.T, api *restAPI, cookieValue, wantUser string) {
+	t.Helper()
+	validateHandler := api.withAuth(api.HandleValidateToken)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/validate", nil)
+	req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: cookieValue})
+	w := httptest.NewRecorder()
+	validateHandler(w, req)
+	require.Equal(t, http.StatusOK, w.Code,
+		"%s's session cookie must authenticate through withAuth: %s", wantUser, w.Body.String())
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, wantUser, resp["username"],
+		"session cookie must authenticate as its own user, not another")
 }
 
 // TestHandleLogin_WrongPassword verifies that POST /api/v1/auth/login with a valid
@@ -253,12 +507,19 @@ func TestHandleLogin_MethodNotAllowed(t *testing.T) {
 	assert.Equal(t, http.StatusMethodNotAllowed, w.Code)
 }
 
-// TestHandleLogin_DifferentInputProducesDifferentToken verifies that two different
-// successful logins produce two different tokens (not hardcoded).
+// TestHandleLogin_TwoUsers_IndependentSessions verifies that two different
+// users signing in get two different session cookies, each authenticated as
+// its own user through the REAL withAuth cookie path, and that no answer
+// carries a token (#2229).
 // BDD: Given two valid user accounts,
 // When each logs in with their own credentials,
-// Then each receives a different token.
-func TestHandleLogin_DifferentInputProducesDifferentToken(t *testing.T) {
+// Then neither answer carries a token field,
+// And the two omnipus-session cookies differ,
+// And each cookie authenticates its own user through withAuth(validate).
+// Turned over (was TestHandleLogin_DifferentInputProducesDifferentToken,
+// which compared the removed answer tokens; renamed because its old name is
+// no longer true — sign-ins no longer produce tokens at all).
+func TestHandleLogin_TwoUsers_IndependentSessions(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	hash1, err := bcrypt.GenerateFromPassword([]byte("password1"), bcrypt.DefaultCost)
@@ -311,31 +572,30 @@ func TestHandleLogin_DifferentInputProducesDifferentToken(t *testing.T) {
 		taskStore:     task.New(tmpDir + "/tasks"),
 	}
 
-	// Login as user1
-	body1 := `{"username":"user1","password":"password1"}`
-	req1 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body1))
-	req1.Header.Set("Content-Type", "application/json")
-	w1 := httptest.NewRecorder()
-	api.HandleLogin(w1, req1)
-	require.Equal(t, http.StatusOK, w1.Code)
+	// Login as user1 — no token in the answer, session cookie is the credential.
+	w1, session1 := loginAnswerCookies2229R2(t, api, `{"username":"user1","password":"password1"}`)
+	require.Equal(t, http.StatusOK, w1.Code, "user1 login must succeed: %s", w1.Body.String())
 	var resp1 map[string]any
 	require.NoError(t, json.Unmarshal(w1.Body.Bytes(), &resp1))
-	token1, ok1 := resp1["token"].(string)
-	require.True(t, ok1, "login response token must be a string")
+	assert.NotContains(t, resp1, "token", "#2229: user1's login answer carries no token field")
 
-	// Login as user2
-	body2 := `{"username":"user2","password":"password2"}`
-	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body2))
-	req2.Header.Set("Content-Type", "application/json")
-	w2 := httptest.NewRecorder()
-	api.HandleLogin(w2, req2)
-	require.Equal(t, http.StatusOK, w2.Code)
+	// Login as user2.
+	w2, session2 := loginAnswerCookies2229R2(t, api, `{"username":"user2","password":"password2"}`)
+	require.Equal(t, http.StatusOK, w2.Code, "user2 login must succeed: %s", w2.Body.String())
 	var resp2 map[string]any
 	require.NoError(t, json.Unmarshal(w2.Body.Bytes(), &resp2))
-	token2, ok2 := resp2["token"].(string)
-	require.True(t, ok2, "login response token must be a string")
+	assert.NotContains(t, resp2, "token", "#2229: user2's login answer carries no token field")
 
-	assert.NotEqual(t, token1, token2, "two different logins must produce different tokens")
+	require.NotNil(t, session1, "user1's login must set a session cookie")
+	require.NotNil(t, session2, "user2's login must set a session cookie")
+	assert.NotEqual(t, session1.Value, session2.Value,
+		"two different users must receive different session cookies")
+
+	// Each cookie authenticates its OWN user through the real withAuth cookie
+	// path (checkBearerAuth -> ResolveUserFromCookie) — the session cookies
+	// must not cross.
+	cookieValidateAs2229R2(t, api, session1.Value, "user1")
+	cookieValidateAs2229R2(t, api, session2.Value, "user2")
 }
 
 // TestHandleLogin_ConcurrentRequests verifies that concurrent login requests for
@@ -397,18 +657,41 @@ func TestHandleLogin_ConcurrentRequests(t *testing.T) {
 // --- HandleValidateToken tests ---
 
 // TestHandleValidateToken_ValidToken verifies that GET /api/v1/auth/validate
-// with a valid bearer token returns 200 with username and role.
-// BDD: Given a valid bearer token for user "testuser",
-// When GET /api/v1/auth/validate is called with Authorization: Bearer <token>,
-// Then 200 with {"username":"testuser","role":"admin"}.
+// accepts a valid bearer token for user "testuser". The valid token comes
+// from a PLANTED old token-set row: #2229 keeps every existing row working
+// and login no longer issues tokens, so a planted
+// row is the only way to obtain one.
+// BDD: Given user "testuser" whose in-memory account holds one planted
+// legacy bearer-token row,
+// When GET /api/v1/auth/validate is called through the REAL withAuth
+// middleware with Authorization: Bearer <planted raw>,
+// Then 200 with {"username":"testuser"}.
+// Must stay green before and after #2229.
 func TestHandleValidateToken_ValidToken(t *testing.T) {
 	tmpDir := t.TempDir()
 	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcrypt.DefaultCost)
 	require.NoError(t, err)
 	createTestConfigWithUser(t, tmpDir, "testuser", string(hash))
 
+	// Plant the old row in the IN-MEMORY account withAuth consults:
+	// agent.GetConfig returns the same *config.Config passed to
+	// mustAgentLoop, so assigning Gateway.Users here makes the planted row
+	// live for checkBearerAuth (auth.go resolveBearerIdentity -> VerifyToken).
+	plantedRaw, plantedHash := legacyRawToken2229(t)
 	cfg := &config.Config{
-		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: 8080},
+		Gateway: config.GatewayConfig{
+			Host: "127.0.0.1",
+			Port: 8080,
+			Users: []config.UserConfig{{
+				Username:     "testuser",
+				PasswordHash: string(hash),
+				Tokens: []config.TokenEntry{{
+					ID:        "",
+					Hash:      config.BcryptHash(plantedHash),
+					CreatedAt: "2020-01-01T00:00:00Z",
+				}},
+			}},
+		},
 		Agents: config.AgentsConfig{
 			Defaults: config.AgentDefaults{
 				Home:         tmpDir,
@@ -427,60 +710,16 @@ func TestHandleValidateToken_ValidToken(t *testing.T) {
 		taskStore:     task.New(tmpDir + "/tasks"),
 	}
 
-	// Step 1: Login to get a token
-	body := `{"username":"testuser","password":"password123"}`
-	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
-	loginReq.Header.Set("Content-Type", "application/json")
-	loginW := httptest.NewRecorder()
-	api.HandleLogin(loginW, loginReq)
-	require.Equal(t, http.StatusOK, loginW.Code)
-	var loginResp map[string]any
-	require.NoError(t, json.Unmarshal(loginW.Body.Bytes(), &loginResp))
-	token, tokenOk := loginResp["token"].(string)
-	require.True(t, tokenOk, "login response token must be a string")
-
-	// After login, the token hash is written to disk but the in-memory config
-	// doesn't update (no reload support in test). Read the updated config from
-	// disk and inject the user context manually, simulating what withAuth does
-	// in production after a successful reload.
-	diskData, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
-	require.NoError(t, err)
-	var diskCfg map[string]any
-	require.NoError(t, json.Unmarshal(diskData, &diskCfg))
-	gwMap, gwOk := diskCfg["gateway"].(map[string]any)
-	require.True(t, gwOk, "config.gateway must be an object")
-	users, usersOk := gwMap["users"].([]any)
-	require.True(t, usersOk, "config.gateway.users must be an array")
-	require.Len(t, users, 1)
-	userMap, userMapOk := users[0].(map[string]any)
-	require.True(t, userMapOk, "config.gateway.users[0] must be an object")
-	// SEC-1: login writes the token into the bearer-token SET; the entry hash
-	// is bcrypt of the secret BODY (config.TokenSecret), not the full token.
-	tokens, ok := userMap["tokens"].([]any)
-	require.True(t, ok, "tokens set should be present after login")
-	require.Len(t, tokens, 1)
-	entry, entryOk := tokens[0].(map[string]any)
-	require.True(t, entryOk, "tokens[0] must be an object")
-	tokenHash, _ := entry["hash"].(string)
-	require.NotEmpty(t, tokenHash, "token entry hash should be set after login")
-
-	// Verify the token matches the stored hash (sanity check).
-	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(tokenHash), []byte(config.TokenSecret(token))))
-
-	// Step 2: Validate the token by injecting user context (as withAuth would
-	// after a successful config reload).
-	testUser := &config.UserConfig{
-		Username: "testuser",
-	}
+	// Route the planted token through the REAL withAuth middleware —
+	// checkBearerAuth's bearer branch verifies it against the planted set row.
+	validateHandler := api.withAuth(api.HandleValidateToken)
 	validateReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/validate", nil)
-	validateReq.Header.Set("Authorization", "Bearer "+token)
-	ctx := context.WithValue(validateReq.Context(), UserContextKey{}, testUser)
-	validateReq = validateReq.WithContext(ctx)
+	validateReq.Header.Set("Authorization", "Bearer "+plantedRaw)
 	validateW := httptest.NewRecorder()
+	validateHandler(validateW, validateReq)
 
-	api.HandleValidateToken(validateW, validateReq)
-
-	assert.Equal(t, http.StatusOK, validateW.Code)
+	assert.Equal(t, http.StatusOK, validateW.Code,
+		"the planted bearer token must validate through withAuth: %s", validateW.Body.String())
 	var validateResp map[string]any
 	require.NoError(t, json.Unmarshal(validateW.Body.Bytes(), &validateResp))
 	assert.Equal(t, "testuser", validateResp["username"])
@@ -779,67 +1018,31 @@ func injectUser(r *http.Request, username string) *http.Request {
 // TestHandleLogout_Success verifies that POST /api/v1/auth/logout with a valid
 // authenticated session returns 204 No Content and revokes the presented
 // bearer token from the on-disk tokens[] set.
-// BDD: Given a user who logged in for real (a bearer token is live in
-// tokens[] on disk — the precondition proving login actually wrote
-// something),
-// When that user POSTs /auth/logout presenting that same bearer token,
-// Then 204 No Content is returned and tokens[] no longer contains it.
-//
-// qa-lead note: the earlier version of this test never logged in — it
-// injected the user context directly on top of a fixture seeded with
-// token_hash:"" and no "tokens" key at all — then asserted
-// userMap["token_hash"] == "". SEC-1/UAT #399 moved bearer tokens to the
-// tokens[] SET (see the comment on TestHandleLogout_RevokesOnlyPresentedToken
-// below); login never touches the legacy token_hash field, so that assertion
-// was true before HandleLogout ever ran and could not have caught a
-// regression. Fixed by logging in for real and asserting on tokens[], the
-// field the code actually writes — mirrors
-// TestHandleLogout_RevokesOnlyPresentedToken's approach for the single-token
-// case.
+// BDD: Given a user whose tokens[] set on disk holds one PLANTED old row
+// (the leftover shape of an install that predates #2229 — login no longer
+// issues tokens for the test to log out),
+// When that user POSTs /auth/logout presenting the planted token,
+// Then 204 No Content is returned and the planted row is gone from tokens[].
+// Proven from a planted old row (was proven from a login-issued token; same
+// proof, token from a planted old row — green before and after #2229).
 // Traces to: Milestone 1 — HandleLogout implementation (pkg/gateway/rest_auth.go)
 func TestHandleLogout_Success(t *testing.T) {
 	api, tmpDir := newTestRestAPIWithUser(t, "logoutuser", "password123")
 
-	// Log in for real so a bearer token is actually appended to tokens[] on disk.
-	loginBody := `{"username":"logoutuser","password":"password123"}`
-	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(loginBody))
-	loginReq.Header.Set("Content-Type", "application/json")
-	loginW := httptest.NewRecorder()
-	api.HandleLogin(loginW, loginReq)
-	require.Equal(t, http.StatusOK, loginW.Code, "login must succeed: %s", loginW.Body.String())
-	var loginResp map[string]any
-	require.NoError(t, json.Unmarshal(loginW.Body.Bytes(), &loginResp))
-	token, tokenOk := loginResp["token"].(string)
-	require.True(t, tokenOk, "login response token must be a string")
-	require.NotEmpty(t, token, "login must return a non-empty bearer token")
+	// Plant the old row: tokens[] on disk holds exactly this one entry before
+	// logout. Without this precondition, the "planted row gone" assertion
+	// after logout would pass vacuously.
+	plantedRaw := plantTokenRow2229R2(t, tmpDir, "logoutuser")
+	require.Len(t, tokenSetHashes2229R2(t, tmpDir, "logoutuser"), 1,
+		"precondition: exactly one planted token row on disk before logout")
+	require.True(t, verifyRawInSet2229R2(t, tmpDir, "logoutuser", plantedRaw),
+		"precondition: the planted token must verify against the on-disk set")
 
-	// Precondition: tokens[] must be non-empty on disk after login. Without
-	// this check, a login that never wrote the token would still let the
-	// post-logout "tokens[] is empty" assertion pass vacuously.
-	readUsers := func() []any {
-		t.Helper()
-		diskData, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
-		require.NoError(t, err)
-		var diskCfg map[string]any
-		require.NoError(t, json.Unmarshal(diskData, &diskCfg))
-		gwMap, ok := diskCfg["gateway"].(map[string]any)
-		require.True(t, ok, "gateway config must be present on disk")
-		users, ok := gwMap["users"].([]any)
-		require.True(t, ok, "users must be present on disk")
-		require.Len(t, users, 1)
-		return users
-	}
-	userMapBefore, ok := readUsers()[0].(map[string]any)
-	require.True(t, ok)
-	tokensBefore, ok := userMapBefore["tokens"].([]any)
-	require.True(t, ok, "tokens set must be present on disk after login")
-	require.NotEmpty(t, tokensBefore, "precondition: tokens[] must be non-empty on disk after login")
-
-	// POST /auth/logout presenting the real bearer token, with the user
-	// injected into context (simulates withAuth middleware after validating
-	// that same token).
+	// POST /auth/logout presenting the planted token, with the user injected
+	// into context (simulates withAuth middleware after validating that same
+	// token).
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+plantedRaw)
 	req = injectUser(req, "logoutuser")
 	w := httptest.NewRecorder()
 
@@ -847,12 +1050,41 @@ func TestHandleLogout_Success(t *testing.T) {
 
 	require.Equal(t, http.StatusNoContent, w.Code, "logout must return 204 No Content")
 
-	// Verify persistence: the presented token is removed from tokens[] on disk.
-	userMapAfter, ok := readUsers()[0].(map[string]any)
+	// The revocation must not take the user record or the tokens key with it:
+	// logout removes a token entry, it must not delete the user or the key.
+	// Read back in this test — tokenSetHashes2229R2 reports only the token
+	// set, so a deleted user or a deleted key would make its empty result
+	// vacuous.
+	diskAfter, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
+	require.NoError(t, err)
+	var diskMapAfter map[string]any
+	require.NoError(t, json.Unmarshal(diskAfter, &diskMapAfter))
+	gwMapAfter, ok := diskMapAfter["gateway"].(map[string]any)
+	require.True(t, ok, "gateway config must survive logout")
+	usersAfter, ok := gwMapAfter["users"].([]any)
+	require.True(t, ok, "the users array must survive logout — logout revokes a token, it must not delete the user")
+	require.Len(t, usersAfter, 1, "exactly the one user must remain after logout")
+	userMapAfterLogout, ok := usersAfter[0].(map[string]any)
 	require.True(t, ok)
-	tokensAfter, ok := userMapAfter["tokens"].([]any)
-	require.True(t, ok, "tokens key must still be present (as an empty array) after logout")
-	assert.Empty(t, tokensAfter, "the logged-out token must be removed from tokens[] after logout")
+	require.Equal(t, "logoutuser", userMapAfterLogout["username"],
+		"the logoutuser record must still be present after logout")
+	// The tokens key must still be present AS AN ARRAY after logout: logout
+	// empties the token entries, it must not delete the key, and a persisted
+	// "tokens": null is a regression, not an empty set. The []any type is
+	// asserted on the value read HERE, before the emptiness checks below —
+	// the helpers behind those checks discard a failed type assertion, so a
+	// null set would read as empty there and pass vacuously.
+	tokensAfter, tokensAreArray := userMapAfterLogout["tokens"].([]any)
+	require.True(t, tokensAreArray,
+		"the tokens key must still be present (as an array) after logout — a null or missing set is a regression")
+
+	// Verify persistence: the planted token is removed from tokens[] on disk.
+	assert.Empty(t, tokensAfter,
+		"the tokens array must be empty after logout — the planted row must be removed")
+	assert.Empty(t, tokenSetHashes2229R2(t, tmpDir, "logoutuser"),
+		"the planted row must be removed from tokens[] after logout")
+	assert.False(t, verifyRawInSet2229R2(t, tmpDir, "logoutuser", plantedRaw),
+		"the planted token must no longer verify after logout")
 }
 
 // TestHandleLogout_DevBypassUser_ClearsCookiesNo500 proves that a logout by the
@@ -913,34 +1145,24 @@ func TestHandleLogout_TokenNoLongerValid(t *testing.T) {
 		"validate must return 401 when no user is in context (post-logout state)")
 }
 
-// TestHandleLogout_RevokesOnlyPresentedToken proves the SEC-1 / UAT #399 fix:
-// logout removes ONLY the caller's presented bearer token from the set; tokens
-// for other concurrent sessions stay valid.
+// TestHandleLogout_RevokesOnlyPresentedToken proves that logout removes ONLY
+// the caller's presented bearer token from the set; tokens for other
+// concurrent sessions stay valid.
 //
-// BDD: Given a user who logged in twice (two live tokens in the set),
-// When that user POSTs /auth/logout presenting token-1,
+// BDD: Given a user whose tokens[] set on disk holds TWO planted old rows
+// (the leftover shape of an install that predates #2229 — login no longer
+// issues tokens to build the two-session state),
+// When that user POSTs /auth/logout presenting planted token-1,
 // Then token-1 is removed from the on-disk set,
-// And token-2 still verifies.
+// And planted token-2 still verifies.
+// Green before and after #2229.
 func TestHandleLogout_RevokesOnlyPresentedToken(t *testing.T) {
 	api, tmpDir := newTestRestAPIWithUser(t, "multiuser", "multi-pass-123")
 
-	login := func() string {
-		t.Helper()
-		body := `{"username":"multiuser","password":"multi-pass-123"}`
-		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
-		req.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		api.HandleLogin(w, req)
-		require.Equal(t, http.StatusOK, w.Code, "login must succeed: %s", w.Body.String())
-		var resp map[string]any
-		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		tok, ok := resp["token"].(string)
-		require.True(t, ok, "login response token must be a string")
-		return tok
-	}
-
-	tok1 := login()
-	tok2 := login()
+	tok1 := plantTokenRow2229R2(t, tmpDir, "multiuser")
+	tok2 := plantTokenRow2229R2(t, tmpDir, "multiuser")
+	require.Len(t, tokenSetHashes2229R2(t, tmpDir, "multiuser"), 2,
+		"precondition: two planted token rows on disk before logout")
 
 	// Logout presenting tok1.
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
@@ -950,37 +1172,58 @@ func TestHandleLogout_RevokesOnlyPresentedToken(t *testing.T) {
 	api.HandleLogout(w, req)
 	require.Equal(t, http.StatusNoContent, w.Code, "logout must return 204")
 
-	// Read the on-disk token set.
-	raw, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
-	require.NoError(t, err)
-	var diskCfg map[string]any
-	require.NoError(t, json.Unmarshal(raw, &diskCfg))
-	gw, gwOk := diskCfg["gateway"].(map[string]any)
-	require.True(t, gwOk, "config.gateway must be an object")
-	users, usersOk := gw["users"].([]any)
-	require.True(t, usersOk, "config.gateway.users must be an array")
-	require.Len(t, users, 1)
-	userMap, userMapOk := users[0].(map[string]any)
-	require.True(t, userMapOk, "config.gateway.users[0] must be an object")
-	tokens, ok := userMap["tokens"].([]any)
-	require.True(t, ok, "tokens set must still exist after single-token logout")
-	require.Len(t, tokens, 1, "exactly ONE token must remain after logging out one of two sessions")
+	// Exactly ONE row must remain after logging out one of two sessions, and
+	// it must be tok2's.
+	hashes := tokenSetHashes2229R2(t, tmpDir, "multiuser")
+	require.Len(t, hashes, 1,
+		"exactly ONE token must remain after logging out one of two sessions")
+	assert.False(t, verifyRawInSet2229R2(t, tmpDir, "multiuser", tok1),
+		"the logged-out token (tok1) must be revoked")
+	assert.True(t, verifyRawInSet2229R2(t, tmpDir, "multiuser", tok2),
+		"the other session's token (tok2) must remain valid")
+}
 
-	verifyAgainstSet := func(plain string) bool {
-		for _, e := range tokens {
-			entry, entryOk := e.(map[string]any)
-			if !entryOk {
-				continue
-			}
-			h, _ := entry["hash"].(string)
-			if bcrypt.CompareHashAndPassword([]byte(h), []byte(config.TokenSecret(plain))) == nil {
-				return true
-			}
-		}
-		return false
-	}
-	assert.False(t, verifyAgainstSet(tok1), "the logged-out token (tok1) must be revoked")
-	assert.True(t, verifyAgainstSet(tok2), "the other session's token (tok2) must remain valid")
+// TestHandleLogout_RevokesOnlyPresentedIDTaggedToken2229 verifies the same
+// single-session revocation for RELEASE-shape token rows — rows carrying the
+// embedded id a release-era sign-in persists. The legacy-shape sibling above
+// plants only empty-id rows, so revocation of an ID-TAGGED entry (located by
+// id, then confirmed by a bcrypt verify over TokenSecret(raw)) is exercised
+// only here: logout presenting one id-tagged token must remove exactly its
+// own entry and leave the other session's id-tagged entry both on disk and
+// verifying. Fails on a logout that cannot match an id-tagged entry (nothing
+// removed) and on one that removes every entry of the user.
+func TestHandleLogout_RevokesOnlyPresentedIDTaggedToken2229(t *testing.T) {
+	api, tmpDir := newTestRestAPIWithUser(t, "multiiduser", "multi-pass-123")
+
+	tok1Raw, tok1ID := plantReleaseTokenRow2229R2(t, tmpDir, "multiiduser")
+	tok2Raw, tok2ID := plantReleaseTokenRow2229R2(t, tmpDir, "multiiduser")
+	require.NotEqual(t, tok1ID, tok2ID,
+		"fixture: the two planted release-shape rows must carry distinct ids")
+	require.Len(t, tokenSetHashes2229R2(t, tmpDir, "multiiduser"), 2,
+		"precondition: two planted release-shape token rows on disk before logout")
+	require.True(t, verifyRawInSet2229R2(t, tmpDir, "multiiduser", tok1Raw),
+		"precondition: the presented id-tagged token must verify against the on-disk set")
+
+	// Logout presenting tok1.
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
+	req.Header.Set("Authorization", "Bearer "+tok1Raw)
+	req = injectUser(req, "multiiduser")
+	w := httptest.NewRecorder()
+	api.HandleLogout(w, req)
+	require.Equal(t, http.StatusNoContent, w.Code, "logout must return 204")
+
+	// Exactly ONE row must remain after logging out one of two id-tagged
+	// sessions, and it must be the OTHER session's entry: the id set is the
+	// oracle for which entry survived.
+	remainingIDs := tokenSetIDs2229R2(t, tmpDir, "multiiduser")
+	require.Len(t, remainingIDs, 1,
+		"exactly ONE token row must remain after logging out one of two id-tagged sessions")
+	require.Equal(t, []string{tok2ID}, remainingIDs,
+		"the remaining row must be the other session's id-tagged entry (tok2), not the presented one")
+	assert.False(t, verifyRawInSet2229R2(t, tmpDir, "multiiduser", tok1Raw),
+		"the logged-out id-tagged token (tok1) must be revoked")
+	assert.True(t, verifyRawInSet2229R2(t, tmpDir, "multiiduser", tok2Raw),
+		"the other session's id-tagged token (tok2) must remain valid")
 }
 
 // TestHandleLogout_Unauthenticated verifies that POST /api/v1/auth/logout without
@@ -1143,13 +1386,19 @@ func TestHandleChangePassword_Success(t *testing.T) {
 		"old password must not match the new hash — proves the hash was actually changed")
 }
 
-// TestHandleChangePassword_NewPasswordEnablesLogin verifies that after a password change
-// the user can log in with the new password (end-to-end differentiation test).
+// TestHandleChangePassword_NewPasswordEnablesCookieSignIn verifies that after a
+// password change the user can sign in with the new password and the issued
+// session cookie authenticates through the real withAuth cookie path — with
+// no token in the answer (#2229).
 // BDD: Given a user "cpuser2" whose password was changed from "OldPass999" to "NewPass999",
 // When POST /auth/login with the new password is called,
-// Then 200 OK with a token is returned.
+// Then 200 OK with no token field in the answer,
+// And the omnipus-session cookie authenticates as cpuser2 through withAuth.
+// Turned over (was TestHandleChangePassword_NewPasswordEnablesLogin,
+// which asserted a non-empty token — renamed because the old name is no
+// longer true).
 // Traces to: Milestone 1 — HandleChangePassword implementation (pkg/gateway/rest_auth.go)
-func TestHandleChangePassword_NewPasswordEnablesLogin(t *testing.T) {
+func TestHandleChangePassword_NewPasswordEnablesCookieSignIn(t *testing.T) {
 	api, _ := newTestRestAPIWithUser(t, "cpuser2", "OldPass999")
 
 	// Change password.
@@ -1161,16 +1410,17 @@ func TestHandleChangePassword_NewPasswordEnablesLogin(t *testing.T) {
 	api.HandleChangePassword(cpW, cpReq)
 	require.Equal(t, http.StatusOK, cpW.Code, "change-password must succeed")
 
-	// Login with new password — should succeed.
-	loginBody := `{"username":"cpuser2","password":"NewPass999"}`
-	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(loginBody))
-	loginReq.Header.Set("Content-Type", "application/json")
-	loginW := httptest.NewRecorder()
-	api.HandleLogin(loginW, loginReq)
-	require.Equal(t, http.StatusOK, loginW.Code, "login with new password must succeed")
+	// Sign in with the new password — should succeed, with the session cookie
+	// as the credential and no token in the answer.
+	loginW, session := loginAnswerCookies2229R2(t, api, `{"username":"cpuser2","password":"NewPass999"}`)
+	require.Equal(t, http.StatusOK, loginW.Code, "login with new password must succeed: %s", loginW.Body.String())
 	var loginResp map[string]any
 	require.NoError(t, json.Unmarshal(loginW.Body.Bytes(), &loginResp))
-	assert.NotEmpty(t, loginResp["token"], "new login must return a non-empty token")
+	assert.NotContains(t, loginResp, "token",
+		"#2229: the post-change sign-in answer must not carry a token field")
+	require.NotNil(t, session,
+		"the post-change sign-in must set the omnipus-session cookie")
+	cookieValidateAs2229R2(t, api, session.Value, "cpuser2")
 }
 
 // TestHandleChangePassword_OldPasswordRejectedAfterChange verifies that after a
@@ -1335,70 +1585,35 @@ func TestHandleChangePassword_Unauthenticated(t *testing.T) {
 
 // --- Token entropy and hash-storage regression guards ---
 
-// TestGenerateUserToken_EntropyAndFormat verifies the canonical bearer token
-// format (omnipus_<8 hex id>_<64 hex body>) and entropy properties (SEC-1).
-//
-// Four properties are asserted:
-//  1. Format: every token matches ^omnipus_[0-9a-f]{8}_[0-9a-f]{64}$.
-//  2. ID: the embedded non-secret ID prefix is recoverable (8 hex chars).
-//  3. Byte length: the secret body decodes to exactly 32 bytes (256-bit).
-//  4. Uniqueness: 100 invocations produce 100 distinct tokens (no collision
-//     from a broken RNG, hardcoded seed, or constant return value).
-func TestGenerateUserToken_EntropyAndFormat(t *testing.T) {
-	const invocations = 100
-
-	seen := make(map[string]struct{}, invocations)
-	for i := 0; i < invocations; i++ {
-		tok, err := generateUserToken("")
-		require.NoError(t, err, "generateUserToken must not error (invocation %d)", i)
-
-		// SEC-1: token now carries a non-secret ID prefix:
-		// omnipus_<8 hex id>_<64 hex body>.
-		assert.Regexp(t, `^omnipus_[0-9a-f]{8}_[0-9a-f]{64}$`, tok,
-			"token must match omnipus_<id>_<body> format (invocation %d)", i)
-
-		// The embedded ID must be recoverable and 8 hex chars (32-bit).
-		id := config.TokenIDFromRaw(tok)
-		assert.Regexp(t, `^[0-9a-f]{8}$`, id,
-			"config.TokenIDFromRaw must recover the 8-hex-char ID (invocation %d)", i)
-
-		// The secret body must decode to exactly 32 bytes (256-bit entropy).
-		bodyHex := strings.TrimPrefix(tok, "omnipus_"+id+"_")
-		decoded, decErr := hex.DecodeString(bodyHex)
-		require.NoError(t, decErr, "body portion must be valid hex (invocation %d)", i)
-		assert.Len(t, decoded, 32,
-			"body portion must decode to exactly 32 bytes (invocation %d)", i)
-
-		seen[tok] = struct{}{}
-	}
-
-	assert.Len(t, seen, invocations,
-		"all %d token invocations must be distinct — collisions indicate broken entropy", invocations)
-}
-
-// TestHandleLogin_StoresBcryptedTokenHash verifies that HandleLogin writes a
-// bcrypt hash of the plaintext token to disk, and that the plaintext token
-// string never appears in config.json.
-//
+// TestHandleLogin_SessionCookieNotPlaintextInConfig verifies that the sign-in
+// credential HandleLogin now issues — the session cookie — is stored
+// hash-only: config.json holds session_token_hash = bcrypt(cookie value),
+// the cookie VALUE never appears in config.json, no bearer-token row is
+// written, and the answer carries no token field (#2229).
 // BDD: Given a user "hashcheckuser" with a known password,
 // When POST /api/v1/auth/login succeeds,
-// Then config.json contains token_hash = bcrypt(plaintext token),
-// And the plaintext token string is NOT present anywhere in config.json.
-func TestHandleLogin_StoresBcryptedTokenHash(t *testing.T) {
+// Then the answer carries no token field,
+// And config.json holds session_token_hash = bcrypt(session cookie value),
+// And the session cookie value string is NOT present anywhere in config.json,
+// And no bearer-token row was appended.
+// Turned over (was TestHandleLogin_StoresBcryptedTokenHash,
+// which verified the removed answer token's hash; renamed because the old
+// name is no longer true — the credential now guarded is the session cookie).
+func TestHandleLogin_SessionCookieNotPlaintextInConfig(t *testing.T) {
 	api, tmpDir := newTestRestAPIWithUser(t, "hashcheckuser", "hash-check-pw-123")
 
+	before := tokenSetHashes2229R2(t, tmpDir, "hashcheckuser")
+
 	loginBody := `{"username":"hashcheckuser","password":"hash-check-pw-123"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(loginBody))
-	req.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	api.HandleLogin(w, req)
+	w, session := loginAnswerCookies2229R2(t, api, loginBody)
 
 	require.Equal(t, http.StatusOK, w.Code, "login must succeed: %s", w.Body.String())
 
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	plaintextToken, ok := resp["token"].(string)
-	require.True(t, ok && plaintextToken != "", "login response must contain a non-empty token")
+	assert.NotContains(t, resp, "token",
+		"#2229: the login answer must not carry a token field")
+	require.NotNil(t, session, "login must issue the session cookie — the credential under test")
 
 	raw, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
 	require.NoError(t, err)
@@ -1413,38 +1628,46 @@ func TestHandleLogin_StoresBcryptedTokenHash(t *testing.T) {
 	userMap, userMapOk := usersRaw[0].(map[string]any)
 	require.True(t, userMapOk, "config.gateway.users[0] must be an object")
 
-	// SEC-1: login now writes the token into the bearer-token SET ("tokens"),
-	// not the legacy single token_hash field.
-	tokensRaw, ok := userMap["tokens"].([]any)
-	require.True(t, ok, "tokens set must be written to disk after login")
-	require.Len(t, tokensRaw, 1, "first login must create exactly one token entry")
-	entry, entryOk := tokensRaw[0].(map[string]any)
-	require.True(t, entryOk, "tokensRaw[0] must be an object")
-	tokenHash, _ := entry["hash"].(string)
-	require.NotEmpty(t, tokenHash, "token entry hash must be written to disk after login")
-
+	// The session cookie is stored as bcrypt(cookie value) in
+	// session_token_hash — hash-only storage for the new credential too.
+	sessionHash, _ := userMap["session_token_hash"].(string)
+	require.NotEmpty(t, sessionHash,
+		"session_token_hash must be written to disk when the session cookie is issued")
 	require.NoError(t,
-		bcrypt.CompareHashAndPassword([]byte(tokenHash), []byte(config.TokenSecret(plaintextToken))),
-		"stored token hash must be bcrypt of the token's secret body (SEC-1: ID prefix excluded)")
+		bcrypt.CompareHashAndPassword([]byte(sessionHash), []byte(session.Value)),
+		"session_token_hash must be bcrypt of the session cookie value")
 
-	assert.False(t, strings.Contains(string(raw), plaintextToken),
-		"plaintext token must NOT appear anywhere in config.json — hash-only storage required")
+	assert.False(t, strings.Contains(string(raw), session.Value),
+		"the session cookie value must NOT appear anywhere in config.json — hash-only storage required")
+
+	after := tokenSetHashes2229R2(t, tmpDir, "hashcheckuser")
+	assert.Equal(t, before, after,
+		"#2229: sign-in must not append a bearer-token row to config.json")
 }
 
-// TestHandleLogin_AppendsTokenSet_AfterRepeatedLogin verifies the SEC-1 /
-// UAT #399 fix: repeated logins APPEND to the bearer-token set rather than
-// overwriting a single token_hash, so a second login from another tab/device
-// does NOT invalidate the first client's token.
-//
-// BDD: Given a user "rotateuser",
-// When POST /api/v1/auth/login is called twice,
-// Then login-2 returns a distinct token,
-// And the disk token set holds TWO entries,
-// And BOTH issued tokens still verify against the stored set.
-func TestHandleLogin_AppendsTokenSet_AfterRepeatedLogin(t *testing.T) {
+// TestHandleLogin_FirstSignInRemovesPlantedOldRow_2229F2 verifies the #2229
+// follow-up removal: the first browser login after the update removes the
+// user's old tokens rows. The planted old row from a pre-change install is
+// gone from the config after the first sign-in and no longer verifies; a
+// second sign-in still succeeds and leaves the (already empty) set empty —
+// every login performs the removal, so only the first has an effect.
+// BDD: Given a user "rotateuser" whose tokens[] set holds one PLANTED old row,
+// When POST /api/v1/auth/login is called with the correct password,
+// Then the disk token set holds no rows after the first sign-in,
+// And the planted token no longer verifies,
+// And a second sign-in succeeds and leaves the set empty.
+// (Turns TestHandleLogin_RepeatedSignIn_PlantedOldRowStaysAndWorks, which
+// asserted the row stays and keeps working — the behaviour this change
+// removes. Wrong-password behaviour is GUARD row 2 in
+// rest_login_removal_2229_test.go.)
+func TestHandleLogin_FirstSignInRemovesPlantedOldRow_2229F2(t *testing.T) {
 	api, tmpDir := newTestRestAPIWithUser(t, "rotateuser", "rotate-pass-123")
 
-	doLogin := func() (plaintextToken string) {
+	plantedRaw := plantTokenRow2229R2(t, tmpDir, "rotateuser")
+	before := tokenSetHashes2229R2(t, tmpDir, "rotateuser")
+	require.Len(t, before, 1, "precondition: exactly one planted token row on disk")
+
+	doLogin := func() {
 		t.Helper()
 		body := `{"username":"rotateuser","password":"rotate-pass-123"}`
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
@@ -1455,51 +1678,28 @@ func TestHandleLogin_AppendsTokenSet_AfterRepeatedLogin(t *testing.T) {
 
 		var resp map[string]any
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-		tok, _ := resp["token"].(string)
-		require.NotEmpty(t, tok, "login response must include token")
-		return tok
+		assert.NotContains(t, resp, "token",
+			"#2229: the login answer must not carry a token field")
 	}
 
-	tok1 := doLogin()
-	tok2 := doLogin()
+	doLogin()
 
-	assert.NotEqual(t, tok1, tok2,
-		"each login must issue a cryptographically distinct plaintext token")
+	// THE ORACLE: the planted row is removed at the FIRST sign-in — the set
+	// holds no rows any more, and the planted raw no longer verifies.
+	afterFirst := tokenSetHashes2229R2(t, tmpDir, "rotateuser")
+	require.Empty(t, afterFirst,
+		"issue #2229: the first browser login must remove the user's old tokens rows — "+
+			"rows still on disk after the first sign-in: %v", afterFirst)
+	require.False(t, verifyRawInSet2229R2(t, tmpDir, "rotateuser", plantedRaw),
+		"issue #2229: the planted old token must no longer verify once its row is removed")
 
-	// Read the on-disk token set.
-	raw, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
-	require.NoError(t, err)
-	var diskCfg map[string]any
-	require.NoError(t, json.Unmarshal(raw, &diskCfg))
-	gw, gwOk := diskCfg["gateway"].(map[string]any)
-	require.True(t, gwOk, "config.gateway must be an object")
-	usersRaw, usersRawOk := gw["users"].([]any)
-	require.True(t, usersRawOk, "config.gateway.users must be an array")
-	require.Len(t, usersRaw, 1)
-	userMap, userMapOk := usersRaw[0].(map[string]any)
-	require.True(t, userMapOk, "config.gateway.users[0] must be an object")
-	tokens, ok := userMap["tokens"].([]any)
-	require.True(t, ok, "tokens set must exist on disk")
-	require.Len(t, tokens, 2, "second login must APPEND, leaving two live tokens (not overwrite)")
-
-	// BOTH tokens must still verify against the stored set — the core SEC-1
-	// guarantee that the first client is not logged out by the second login.
-	verify := func(plain string) bool {
-		for _, e := range tokens {
-			entry, entryOk := e.(map[string]any)
-			if !entryOk {
-				continue
-			}
-			h, _ := entry["hash"].(string)
-			// SEC-1: entry hashes are over the secret body, not the full token.
-			if bcrypt.CompareHashAndPassword([]byte(h), []byte(config.TokenSecret(plain))) == nil {
-				return true
-			}
-		}
-		return false
-	}
-	assert.True(t, verify(tok1), "first login's token must remain valid after the second login")
-	assert.True(t, verify(tok2), "second login's token must be valid")
+	// Every login performs the removal, so only the first has an effect: the
+	// second sign-in succeeds and leaves the already-empty set empty.
+	doLogin()
+	afterSecond := tokenSetHashes2229R2(t, tmpDir, "rotateuser")
+	require.Empty(t, afterSecond,
+		"issue #2229: the second sign-in must succeed and leave the set empty — "+
+			"rows on disk after the second sign-in: %v", afterSecond)
 }
 
 // --- apiRateLimiter tests ---
@@ -1806,8 +2006,10 @@ func TestConfigFromContext_ReturnsDifferentConfigThanLive(t *testing.T) {
 // AgentLoop.Run() is never called during unit tests.
 // This is not a production bug — it's a test environment limitation.
 // TestLogin_AfterOnboardingWithoutRestart verifies that after onboarding completes
-// (which writes users to disk via safeUpdateConfigJSON), a subsequent login and
-// token validation succeeds without a process restart.
+// (which writes users to disk via safeUpdateConfigJSON), a subsequent login
+// succeeds without a process restart and the session cookie it issues
+// authenticates through the REAL withAuth cookie path — with no token in the
+// answer (#2229).
 //
 // Before the A2 fix, safeUpdateConfigJSON only wrote to disk. The in-memory config
 // (used by withAuth via GetConfig()) still had no users, so checkBearerAuth fell
@@ -1865,41 +2067,54 @@ func TestLogin_AfterOnboardingWithoutRestart(t *testing.T) {
 	api.HandleCompleteOnboarding(onboardW, onboardReq)
 	require.Equal(t, http.StatusOK, onboardW.Code, "onboarding must succeed: %s", onboardW.Body.String())
 
-	// Step 2: Login with the newly created admin credentials.
+	// Step 2: Login with the newly created admin credentials — no token in the
+	// answer; the session cookie is the credential (#2229).
 	loginBody := `{"username":"admin","password":"secret123"}`
-	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(loginBody))
-	loginReq.Header.Set("Content-Type", "application/json")
-	loginW := httptest.NewRecorder()
-	api.HandleLogin(loginW, loginReq)
+	loginW, session := loginAnswerCookies2229R2(t, api, loginBody)
 	require.Equal(t, http.StatusOK, loginW.Code, "login must succeed after onboarding: %s", loginW.Body.String())
 	var loginResp map[string]any
 	require.NoError(t, json.Unmarshal(loginW.Body.Bytes(), &loginResp))
-	token, _ := loginResp["token"].(string)
-	require.NotEmpty(t, token, "login must return a non-empty token")
+	assert.NotContains(t, loginResp, "token",
+		"#2229: the post-onboarding login answer must not carry a token field")
+	require.NotNil(t, session, "login must set the omnipus-session cookie")
 
-	// Step 3: Use the token via withAuth (falls back to GetConfig() since no
+	// Step 3: Authenticate with the session cookie via the REAL withAuth
+	// cookie branch (falls back to GetConfig() since no
 	// configSnapshotMiddleware in unit tests). Before A2 fix this returns 401.
-	validateHandler := api.withAuth(api.HandleValidateToken)
-	validateReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/validate", nil)
-	validateReq.Header.Set("Authorization", "Bearer "+token)
-	validateW := httptest.NewRecorder()
-	validateHandler(validateW, validateReq)
-
-	assert.Equal(t, http.StatusOK, validateW.Code,
-		"validate must return 200 after onboarding without restart: %s", validateW.Body.String())
-	var validateResp map[string]any
-	require.NoError(t, json.Unmarshal(validateW.Body.Bytes(), &validateResp))
-	assert.Equal(t, "admin", validateResp["username"])
+	cookieValidateAs2229R2(t, api, session.Value, "admin")
 }
 
+// TestHandleValidateToken_TriggerReloadNotConfigured keeps its original
+// point — validate works in the unit-test environment where reload is not
+// configured — but the valid bearer now comes from a PLANTED old token-set
+// row (login no longer issues tokens), and the
+// request goes through the REAL withAuth middleware instead of a hand-built
+// context injection.
+// BDD: Given user "testuser" whose in-memory account holds one planted
+// legacy bearer-token row,
+// When GET /api/v1/auth/validate is called through withAuth with that bearer,
+// Then 200 with {"username":"testuser"}.
 func TestHandleValidateToken_TriggerReloadNotConfigured(t *testing.T) {
 	tmpDir := t.TempDir()
 	hash, err := bcrypt.GenerateFromPassword([]byte("password123"), bcrypt.DefaultCost)
 	require.NoError(t, err)
 	createTestConfigWithUser(t, tmpDir, "testuser", string(hash))
 
+	plantedRaw, plantedHash := legacyRawToken2229(t)
 	cfg := &config.Config{
-		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: 8080},
+		Gateway: config.GatewayConfig{
+			Host: "127.0.0.1",
+			Port: 8080,
+			Users: []config.UserConfig{{
+				Username:     "testuser",
+				PasswordHash: string(hash),
+				Tokens: []config.TokenEntry{{
+					ID:        "",
+					Hash:      config.BcryptHash(plantedHash),
+					CreatedAt: "2020-01-01T00:00:00Z",
+				}},
+			}},
+		},
 		Agents: config.AgentsConfig{
 			Defaults: config.AgentDefaults{
 				Home:         tmpDir,
@@ -1918,41 +2133,16 @@ func TestHandleValidateToken_TriggerReloadNotConfigured(t *testing.T) {
 		taskStore:     task.New(tmpDir + "/tasks"),
 	}
 
-	// First login to get a valid token.
-	body := `{"username":"testuser","password":"password123"}`
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
+	// The planted bearer, routed through the REAL withAuth middleware (no
+	// reload configured in this environment — GetConfig serves the request).
+	validateHandler := api.withAuth(api.HandleValidateToken)
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/auth/validate", nil)
+	req.Header.Set("Authorization", "Bearer "+plantedRaw)
 	w := httptest.NewRecorder()
-	api.HandleLogin(w, req)
-	require.Equal(t, http.StatusOK, w.Code)
-	var loginResp map[string]any
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &loginResp))
-	token, tokenOk := loginResp["token"].(string)
-	require.True(t, tokenOk, "login response token must be a string")
+	validateHandler(w, req)
 
-	// After login, the in-memory config has no users. Read the updated config
-	// from disk and inject user context, simulating what withAuth does after reload.
-	diskData, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
-	require.NoError(t, err)
-	var diskCfg map[string]any
-	require.NoError(t, json.Unmarshal(diskData, &diskCfg))
-	gwMap, gwMapOk := diskCfg["gateway"].(map[string]any)
-	require.True(t, gwMapOk, "config.gateway must be an object")
-	users, usersOk := gwMap["users"].([]any)
-	require.True(t, usersOk, "config.gateway.users must be an array")
-	require.Len(t, users, 1)
-
-	testUser := &config.UserConfig{
-		Username: "testuser",
-	}
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/auth/validate", nil)
-	req.Header.Set("Authorization", "Bearer "+token)
-	ctx := context.WithValue(req.Context(), UserContextKey{}, testUser)
-	req = req.WithContext(ctx)
-	w = httptest.NewRecorder()
-	api.HandleValidateToken(w, req)
-
-	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, http.StatusOK, w.Code,
+		"validate must accept the planted bearer through withAuth: %s", w.Body.String())
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, "testuser", resp["username"])
@@ -1961,55 +2151,57 @@ func TestHandleValidateToken_TriggerReloadNotConfigured(t *testing.T) {
 // TestHandleChangePassword_InvalidatesExistingToken verifies that after a
 // successful password change, the existing token is invalidated:
 //  1. token_hash and session_token_hash are cleared in config.json on disk.
-//  2. The old bearer token, when presented to HandleValidateToken without an
-//     active user context (as withAuth behaves when no hash matches), returns 401.
+//  2. The planted old bearer token no longer verifies and, presented to
+//     /auth/validate through the real withAuth, returns 401.
 //
-// BDD: Given a user "tknuser" with password "OldTokenPass1",
-// When POST /auth/login succeeds (token_hash written to config.json)
-// AND POST /auth/change-password with correct current_password succeeds,
+// The existing token comes from a PLANTED old token-set row (login no longer
+// issues tokens; green before and after #2229).
+//
+// BDD: Given a user "tknuser" with password "OldTokenPass1" whose tokens[]
+// set on disk holds one planted old row,
+// When POST /auth/change-password with correct current_password succeeds,
 // Then: (a) token_hash is empty in config.json on disk,
 //
 //	(b) session_token_hash is empty in config.json on disk,
-//	(c) the old bearer token presented to /auth/validate (no context user)
+//	(c) the planted row is gone from the tokens set,
+//	(d) the planted token presented to /auth/validate via withAuth
 //	    returns 401 Unauthorized.
 //
 // This test is designed to FAIL on code where HandleChangePassword did NOT clear
-// token_hash / session_token_hash, and PASS on the fixed code that clears them.
+// token_hash / session_token_hash / the token set, and PASS on the fixed code.
 func TestHandleChangePassword_InvalidatesExistingToken(t *testing.T) {
 	api, tmpDir := newTestRestAPIWithUser(t, "tknuser", "OldTokenPass1")
 
-	// Step 1: Login to obtain a token and write token_hash to config.json.
-	loginBody := `{"username":"tknuser","password":"OldTokenPass1"}`
-	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(loginBody))
-	loginReq.Header.Set("Content-Type", "application/json")
-	loginW := httptest.NewRecorder()
-	api.HandleLogin(loginW, loginReq)
-	require.Equal(t, http.StatusOK, loginW.Code, "login must succeed before password change")
-	var loginResp map[string]any
-	require.NoError(t, json.Unmarshal(loginW.Body.Bytes(), &loginResp))
-	oldToken, oldTokenOk := loginResp["token"].(string)
-	require.True(t, oldTokenOk, "login response token must be a string")
-	require.NotEmpty(t, oldToken, "login must return a non-empty token")
+	// Step 1: Plant the old token row so an existing token is live on disk
+	// before the password change (the precondition the old login step built).
+	plantedRaw := plantTokenRow2229R2(t, tmpDir, "tknuser")
+	require.NotEmpty(t, tokenSetHashes2229R2(t, tmpDir, "tknuser"),
+		"a planted token row must be live on disk before the password change (precondition)")
+	require.True(t, verifyRawInSet2229R2(t, tmpDir, "tknuser", plantedRaw),
+		"precondition: the planted token must verify before the password change")
 
-	// Confirm token_hash is non-empty on disk after login.
+	// Step 1b: plant a live session-cookie hash too — a signed-in browser
+	// session must be revoked by the password change, not only the bearer
+	// set. Required present (and verifying) BEFORE the change; the Step 3a
+	// empty-after assertion proves revocation only because this precondition
+	// holds.
+	sessionRaw := "session-cookie-raw-change-password-2229"
+	plantedSessionHash := plantSessionHash2229R2(t, tmpDir, "tknuser", sessionRaw)
 	diskDataBefore, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
 	require.NoError(t, err)
 	var diskCfgBefore map[string]any
 	require.NoError(t, json.Unmarshal(diskDataBefore, &diskCfgBefore))
-	gwBefore, gwBeforeOk := diskCfgBefore["gateway"].(map[string]any)
-	require.True(t, gwBeforeOk, "config.gateway must be an object")
-	usersBefore, usersBeforeOk := gwBefore["users"].([]any)
-	require.True(t, usersBeforeOk, "config.gateway.users must be an array")
+	gwMapBefore, ok := diskCfgBefore["gateway"].(map[string]any)
+	require.True(t, ok, "gateway key must be present in config.json before the password change")
+	usersBefore, ok := gwMapBefore["users"].([]any)
+	require.True(t, ok, "users array must be present in config.json before the password change")
 	require.Len(t, usersBefore, 1)
-	userMapBefore, userMapBeforeOk := usersBefore[0].(map[string]any)
-	require.True(t, userMapBeforeOk, "config.gateway.users[0] must be an object")
-	// SEC-1 / UAT #399: login appends bearer tokens to the "tokens" SET, not the
-	// legacy single "token_hash" field. The precondition is that the new token is
-	// live on disk, which now means the "tokens" array is non-empty.
-	tokensBefore, ok := userMapBefore["tokens"].([]any)
-	require.True(t, ok, "tokens array must be present in config.json after login")
-	require.NotEmpty(t, tokensBefore,
-		"a bearer token must be written to the tokens set on disk after login (precondition)")
+	userMapBefore, ok := usersBefore[0].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, plantedSessionHash, userMapBefore["session_token_hash"],
+		"precondition: a live session_token_hash must sit on disk before the password change")
+	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(plantedSessionHash), []byte(sessionRaw)),
+		"precondition: the planted session hash must verify against its raw cookie value")
 
 	// Step 2: Change password — must clear token_hash and session_token_hash.
 	cpBody := `{"current_password":"OldTokenPass1","new_password":"NewTokenPass2"}`
@@ -2041,27 +2233,29 @@ func TestHandleChangePassword_InvalidatesExistingToken(t *testing.T) {
 	// SEC-1 / UAT #399: the active bearer-token SET must also be emptied, else the
 	// old token still verifies via UserConfig.VerifyToken and the password change
 	// would not invalidate existing sessions.
-	if tokensAfter, ok := userMapAfter["tokens"].([]any); ok {
-		assert.Empty(t, tokensAfter,
-			"tokens set must be cleared in config.json after password change — "+
-				"old bearer tokens must be invalidated")
-	}
+	assert.Empty(t, tokenSetHashes2229R2(t, tmpDir, "tknuser"),
+		"tokens set must be cleared in config.json after password change — "+
+			"old bearer tokens must be invalidated")
+	assert.False(t, verifyRawInSet2229R2(t, tmpDir, "tknuser", plantedRaw),
+		"the planted token must no longer verify after the password change")
 
-	// Step 3b: The old token, routed through withAuth (which calls checkBearerAuth
-	// and bcrypt-compares against token_hash in the in-memory config), must yield
-	// 401 because HandleChangePassword cleared token_hash above.
+	// Step 3b: The planted token, routed through withAuth (which calls
+	// checkBearerAuth and verifies against the in-memory config), must yield
+	// 401 because HandleChangePassword cleared the token state above.
 	//
 	// safeUpdateConfigJSON calls refreshConfigAndRewireServices after every write,
-	// so GetConfig() already reflects the empty token_hash — no process restart
+	// so GetConfig() already reflects the cleared token state — no process restart
 	// required. This assertion FAILS if HandleChangePassword does NOT clear
-	// token_hash (the hash still matches → withAuth injects the user → 200).
+	// the token state (the planted row still matches → withAuth injects the
+	// user → 200).
 	validateHandler := api.withAuth(api.HandleValidateToken)
 	validateReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/validate", nil)
-	validateReq.Header.Set("Authorization", "Bearer "+oldToken)
+	validateReq.Header.Set("Authorization", "Bearer "+plantedRaw)
 	validateW := httptest.NewRecorder()
 	validateHandler(validateW, validateReq)
 	assert.Equal(t, http.StatusUnauthorized, validateW.Code,
-		"old bearer token must be rejected after password change (token_hash cleared)")
+		"old bearer token must be rejected after password change (token state cleared): %s",
+		validateW.Body.String())
 }
 
 // --- triggerReloadAndWait tests (B5 poll loop) ---

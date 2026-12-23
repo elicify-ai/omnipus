@@ -122,7 +122,10 @@ func TestT_GW_S61_BothModesVariantsAtomicPairAndAccount(t *testing.T) {
 							assert.Equal(t, "effort-admin", effortRequireType[map[string]any](t, users[0])["username"])
 							assert.NotEmpty(t, effortRequireType[map[string]any](t, users[0])["password_hash"])
 							assert.Equal(t, "effort-admin", response["username"])
-							assert.NotEmpty(t, response["token"])
+							// #2229: the local branch answers with the
+							// session cookie only — no token field, exactly like the
+							// platform branch above.
+							assert.NotContains(t, response, "token")
 						}
 						f.api.selfWriteReg.mu.Lock()
 						writes := len(f.api.selfWriteReg.hashes)
