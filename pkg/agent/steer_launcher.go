@@ -251,6 +251,9 @@ func (l *SteerLauncher) Launch(ctx context.Context, req steer.LaunchRequest) (st
 	sessionType := launchSessionType(req.Origin.Kind)
 
 	if req.SteeringSessionID == "" {
+		if req.Isolation != nil {
+			return steer.LaunchResult{}, fmt.Errorf("steer: launch: %w: isolation needs a steering session", steer.ErrInvalidEdge)
+		}
 		return l.launchOrdinaryRoot(sessions, lifecycle, req, title, sessionType, targetIs3P, skillPreload)
 	}
 	// #891: the launching tool's ctx carries AutoDenyAsk when the parent runs
@@ -524,6 +527,22 @@ func (l *SteerLauncher) launchSteered(
 		return steer.LaunchResult{}, fmt.Errorf("steer: launch: %w: mint session id: %w", steer.ErrStoreWrite, idErr)
 	}
 
+	// #1979 FR-004: the isolation checks run before any record exists, with
+	// the branch name this child would use. The workspace is re-checked
+	// under the parent lock below.
+	isolationWorkspaceID := ""
+	if req.Isolation != nil {
+		steererMeta, metaErr := sessions.GetMeta(req.SteeringSessionID)
+		if metaErr != nil {
+			return steer.LaunchResult{}, fmt.Errorf("steer: launch: %w: resolve steering session %q: %w",
+				steer.ErrInvalidEdge, req.SteeringSessionID, metaErr)
+		}
+		isolationWorkspaceID = steererMeta.WorkspaceID
+		if checkErr := l.checkIsolationPreLaunch(req, childID, isolationWorkspaceID, is3P); checkErr != nil {
+			return steer.LaunchResult{}, checkErr
+		}
+	}
+
 	// Resolve the ancestor chain before taking the direct parent's shard
 	// lock. LifecycleStore uses striped, non-reentrant mutexes, so loading an
 	// ancestor from inside PublishChildUnderParentLock can self-deadlock when
@@ -596,6 +615,9 @@ func (l *SteerLauncher) launchSteered(
 				return nil, fmt.Errorf("steer: launch: %w: delegating agent identity is empty", steer.ErrInvalidEdge)
 			}
 			workspaceID := steererMeta.WorkspaceID
+			if req.Isolation != nil && workspaceID != isolationWorkspaceID {
+				return nil, fmt.Errorf("steering session workspace changed while launch was acquiring the parent lock")
+			}
 			reportingChannel, reportingChatID := reportingTargetFor(steererMeta, req.SteeringSessionID)
 
 			if !existed {
@@ -676,6 +698,9 @@ func (l *SteerLauncher) launchSteered(
 				// reads, fixed for this child across reload, queued
 				// admission, Stop/revival and resume.
 				Is3P: is3P,
+				// #1979: the repo is stored at launch; admission re-checks
+				// it at the actual start (FR-009, FR-037).
+				Isolation: launchIsolationCopy(req),
 			}, nil
 		},
 	)
@@ -690,6 +715,15 @@ func (l *SteerLauncher) launchSteered(
 		return steer.LaunchResult{}, pubErr
 	}
 	return steer.LaunchResult{SessionID: childID, Generation: resultGen, Is3P: is3P}, nil
+}
+
+// launchIsolationCopy is the copy request a steered launch records (#1979):
+// only the repo; admission resolves and binds the rest.
+func launchIsolationCopy(req steer.LaunchRequest) *session.IsolationCopy {
+	if req.Isolation == nil {
+		return nil
+	}
+	return &session.IsolationCopy{Repo: req.Isolation.Repo}
 }
 
 // steerReportingSelfChannel is the fallback Channel a steered session's
@@ -1226,6 +1260,25 @@ func (al *AgentLoop) dispatchSteeredSessionWithReservation(_ context.Context, se
 			al.deliverSubagentState(running.SteeringSessionID(), running, string(session.LifecycleRunning), nil)
 		}
 		return steer.DispatchResult{State: steer.DispatchRunning, Generation: gen}, nil
+	}
+
+	// #1979 FR-009: an isolated child's copy is settled at admission, after
+	// the slot is won and before its first turn; never at queue time.
+	if rec.Isolation != nil {
+		outcome, admitErr := al.admitIsolationCopy(context.Background(), rec, claim)
+		if admitErr != nil || outcome.stopped() {
+			al.drainSteerQueue(claim)
+			gate.entryMu.Unlock()
+			entryLocked = false
+			if admitErr != nil {
+				return steer.DispatchResult{}, fmt.Errorf("steer: dispatch: isolated copy: %w", admitErr)
+			}
+			return steer.DispatchResult{}, al.stopForIsolationAdmission(rec, outcome)
+		}
+		if rec, err = lifecycle.Load(sessionID); err != nil {
+			al.drainSteerQueue(claim)
+			return steer.DispatchResult{}, fmt.Errorf("steer: dispatch: %w: %w", steer.ErrStoreWrite, err)
+		}
 	}
 
 	secretInputs := al.queuedSecretWakeItems(claim)

@@ -55,6 +55,13 @@ import (
 // exists to close.
 func (al *AgentLoop) runSteeredTurnBodyInner(ctx context.Context, rec *session.LifecycleRecord, ts *turnState) (turnResult, error) {
 	ctx = withSteeredDelegationDepth(ctx, rec)
+	// #1979 FR-010: a session with its own or an inherited copy roots its
+	// turn there; a copy that cannot serve the turn refuses it visibly.
+	ctx, rootErr := al.withIsolationTurnRoot(ctx, rec)
+	if rootErr != nil {
+		al.finishRefusedSteeredTurnBody(ts)
+		return turnResult{status: TurnEndStatusError, finalContent: rootErr.Error(), turnFailed: true}, rootErr
+	}
 	kind, dispatchErr := runner.ResolveDispatch(executorConfigOf(ts.agent))
 	if dispatchErr != nil {
 		// F3: a resolver failure must still run the turn teardown. The native

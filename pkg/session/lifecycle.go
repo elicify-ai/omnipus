@@ -183,6 +183,65 @@ type FinalHandbackMark struct {
 	Result  string `json:"result"`
 }
 
+// IsolationCopy is a delegated child's isolated copy of one project
+// repository (#1979, spec FR-009, FR-014, FR-036, FR-037): the request, the
+// base commit, and once admission has bound it, the copy itself and the
+// recorded end-of-copy facts. Written in steps: Repo at launch; BaseCommit
+// and SourceRepo at admission, before the copy is created, so a crash
+// before the binding still leaves the original base on the record; Path,
+// Branch and BoundAt when the binding is written; Changed and the removal
+// flags only by a completed disposition. BaseCommit, SourceRepo, Path,
+// Branch and BoundAt are written once and never change (persistLocked
+// refuses a change).
+type IsolationCopy struct { // not-wire-format: server-only isolation bookkeeping on the disk lifecycle record; status and peek map it onto their generated isolation_* fields
+	// Repo is the isolation.repo value of the run request, relative to the
+	// workspace root.
+	Repo string `json:"repo"`
+	// BaseCommit is the full commit id the copy is based on, resolved once
+	// at admission (FR-036).
+	BaseCommit string `json:"base_commit,omitempty"`
+	// SourceRepo is the resolved real top level of the source repository.
+	SourceRepo string `json:"source_repo,omitempty"`
+	// Path is the absolute path of the copy folder.
+	Path string `json:"path,omitempty"`
+	// Branch is the copy's branch (worktree-<child-session-id>).
+	Branch string `json:"branch,omitempty"`
+	// BoundAt is when the binding was written; nil means not bound yet.
+	BoundAt *time.Time `json:"bound_at,omitempty"`
+	// Changed is the recorded result of the end-of-copy check: nil until a
+	// check decided a value, then retained across every continuation until
+	// a new completed disposition writes a new one (FR-014).
+	Changed *bool `json:"changed,omitempty"`
+	// FolderRemoved and BranchRemoved record a partial removal: exactly one
+	// is true on a survivor record. A removal that took both clears the
+	// binding instead (the record then carries IsolationCopyRemoved).
+	FolderRemoved bool `json:"folder_removed,omitempty"`
+	BranchRemoved bool `json:"branch_removed,omitempty"`
+	// AdmissionOutcome is the exact deferred admission text (D-A1..D-A4)
+	// when admission stopped the session; status repeats it. A successful
+	// admission clears it.
+	AdmissionOutcome string `json:"admission_outcome,omitempty"`
+}
+
+// Bound reports whether admission has recorded the copy's binding.
+func (c *IsolationCopy) Bound() bool { return c != nil && c.BoundAt != nil }
+
+// Survivor reports whether only part of the copy is left (folder or branch):
+// a survivor record is not an intact checkout, so it cannot be continued
+// (S-1).
+func (c *IsolationCopy) Survivor() bool { return c != nil && c.FolderRemoved != c.BranchRemoved }
+
+// IsolationCopyRemoved marks a session whose copy was removed at a clean
+// final end (#1979, FR-015, CA ruling C-1..C-3): such a session is final
+// and refuses every revival. It keeps a cleared-binding session apart from
+// a never-isolated one.
+type IsolationCopyRemoved struct { // not-wire-format: server-only copy-removed marker on the disk lifecycle record; no wire field carries it
+	// Outcome is the final end the copy was removed at: completed or failed.
+	Outcome LifecycleState `json:"outcome"`
+	// RemovedAt is when the removal completed.
+	RemovedAt time.Time `json:"removed_at"`
+}
+
 // LifecycleRecord is the durable, per-generation session-lifecycle record
 // (ADR-053 §Contract Surface — SessionLifecycleRecord). Field shapes mirror
 // the generated pkg/api/generated.SessionLifecycleRecord one-for-one (minus
@@ -327,6 +386,21 @@ type LifecycleRecord struct {
 	// LifecycleStore.UpdateFinalDelivery (lifecycle_outbox.go). Internal
 	// storage only — no gateway/SPA bytes.
 	FinalDelivery *FinalDeliveryCommit `json:"final_delivery,omitempty"`
+
+	// Isolation is this session's isolated copy (#1979); nil for a session
+	// that never asked for one, and cleared when a clean final end removed
+	// the whole copy. See IsolationCopy.
+	//
+	// not-wire-format: internal disk field; status and peek report it
+	// through their own generated isolation_* fields, never through the
+	// wire SessionLifecycleRecord.
+	Isolation *IsolationCopy `json:"isolation,omitempty"`
+	// IsolationCopyRemoved is the copy-removed marker (#1979), written by
+	// the run end step with the record it writes when it removed the whole
+	// copy. Never set together with Isolation.
+	//
+	// not-wire-format: internal disk field, no wire key.
+	IsolationCopyRemoved *IsolationCopyRemoved `json:"isolation_copy_removed,omitempty"`
 
 	OwnerScopeKind OwnerScopeKind `json:"owner_scope_kind"`
 	OwnerScopeID   string         `json:"owner_scope_id,omitempty"`
@@ -707,6 +781,11 @@ func (s *LifecycleStore) persistLocked(rec *LifecycleRecord) error {
 	if err != nil {
 		return err
 	}
+	if found {
+		if err := checkIsolationWrittenOnce(prev, rec); err != nil {
+			return err
+		}
+	}
 
 	now := time.Now().UTC()
 	switch {
@@ -887,6 +966,90 @@ func validateLifecycleRecordForPersist(rec *LifecycleRecord) error {
 	}
 	if rec.StopNote != nil && rec.StopNote.By == StopActorRestart && rec.StopNote.BootSeq == 0 {
 		return fmt.Errorf("session: lifecycle: stop_note.by %q requires boot_seq >= 1", rec.StopNote.By)
+	}
+	return validateIsolationFields(rec)
+}
+
+// validateIsolationFields checks the #1979 isolation bookkeeping: a bound
+// copy names its base, source, folder and branch; only a bound copy carries
+// a recorded check result or a partial removal; a removal of both parts
+// clears the binding; and the copy-removed marker stands alone.
+func validateIsolationFields(rec *LifecycleRecord) error {
+	if m := rec.IsolationCopyRemoved; m != nil {
+		if rec.Isolation != nil {
+			return fmt.Errorf("session: lifecycle: isolation_copy_removed cannot be set together with isolation")
+		}
+		if !IsTerminalLifecycleState(m.Outcome) {
+			return fmt.Errorf("session: lifecycle: isolation_copy_removed.outcome must be completed or failed, got %q", m.Outcome)
+		}
+		if m.RemovedAt.IsZero() {
+			return fmt.Errorf("session: lifecycle: isolation_copy_removed requires removed_at")
+		}
+	}
+	c := rec.Isolation
+	if c == nil {
+		return nil
+	}
+	if strings.TrimSpace(c.Repo) == "" {
+		return fmt.Errorf("session: lifecycle: isolation requires repo")
+	}
+	if c.BaseCommit != "" && !isFullCommitID(c.BaseCommit) {
+		return fmt.Errorf("session: lifecycle: isolation.base_commit %q is not a full commit id", c.BaseCommit)
+	}
+	if !c.Bound() {
+		if c.Changed != nil || c.FolderRemoved || c.BranchRemoved {
+			return fmt.Errorf("session: lifecycle: isolation without a binding cannot carry a check result or a removal")
+		}
+		return nil
+	}
+	if c.BaseCommit == "" || c.SourceRepo == "" || c.Branch == "" || !filepath.IsAbs(c.Path) {
+		return fmt.Errorf("session: lifecycle: a bound isolation requires base_commit, source_repo, branch and an absolute path")
+	}
+	if c.FolderRemoved && c.BranchRemoved {
+		return fmt.Errorf("session: lifecycle: isolation with folder and branch removed must be cleared, not kept")
+	}
+	if (c.FolderRemoved || c.BranchRemoved) && (c.Changed == nil || *c.Changed) {
+		return fmt.Errorf("session: lifecycle: a partly removed isolation must record changed=false")
+	}
+	return nil
+}
+
+// isFullCommitID reports whether s is a full lowercase hex commit id
+// (SHA-1 or SHA-256 object format).
+func isFullCommitID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// checkIsolationWrittenOnce refuses a write that changes an isolation value
+// written once (#1979 FR-036, FR-037): the base, the source and, once bound,
+// the folder, branch and bound-at time. Clearing the whole binding is not a
+// change of these values.
+func checkIsolationWrittenOnce(prev, rec *LifecycleRecord) error {
+	if prev == nil || prev.Isolation == nil || rec.Isolation == nil {
+		return nil
+	}
+	p, c := prev.Isolation, rec.Isolation
+	if p.BaseCommit != "" && c.BaseCommit != p.BaseCommit {
+		return fmt.Errorf("session: lifecycle: isolation.base_commit is written once (%q, not %q)", p.BaseCommit, c.BaseCommit)
+	}
+	if p.SourceRepo != "" && c.SourceRepo != p.SourceRepo {
+		return fmt.Errorf("session: lifecycle: isolation.source_repo is written once (%q, not %q)", p.SourceRepo, c.SourceRepo)
+	}
+	if p.Repo != c.Repo {
+		return fmt.Errorf("session: lifecycle: isolation.repo is written once (%q, not %q)", p.Repo, c.Repo)
+	}
+	if p.Bound() {
+		if !c.Bound() || !c.BoundAt.Equal(*p.BoundAt) || c.Path != p.Path || c.Branch != p.Branch {
+			return fmt.Errorf("session: lifecycle: a recorded isolation binding (path, branch, bound_at) is written once")
+		}
 	}
 	return nil
 }
