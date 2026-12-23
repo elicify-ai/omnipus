@@ -767,6 +767,90 @@ async function cleanupUs9(): Promise<void> {
   await cleanup(wsId, agents);
 }
 
+// ── the data oracle: expected slots from the API reading order ───────────────
+
+/**
+ * THE DATA ORACLE — each member's expected slot, from data only (CA 21 Dec
+ * 19:02Z; order rule: CA ruling 22 Dec 2026 00:13Z; layer rule: FR-035,
+ * docs/internal/specs/team-list-2063-spec.md:964, and the Machine-Verifiable
+ * "Layout wrap" at :364 — "every conversation-agent node's top edge is above
+ * every worker node's top edge"). Restated in the test's own lines, for the
+ * cases this fixture actually has:
+ *   - the reading order starts from the team array of the GET /delegation
+ *     response — the same response the screen renders — used as is: never
+ *     re-sorted here, never taken from drawn positions, never a fixed name;
+ *   - within each layer, depth first: delegators come before the agents they
+ *     delegate to (CA ruling 22 Dec 2026 00:13Z). Depth is the hop count over
+ *     the seeded lines, valid HERE because this fixture's line graph is a
+ *     forest — every member has exactly one delegator (checked below) — so a
+ *     hop count has exactly one answer;
+ *   - within a depth, the team array order;
+ *   - columns i % 2 inside each layer, the workers' rows continuing after
+ *     the chats' rows (FR-035's layer order at the widened two-column panel).
+ * The layers come from the seed's own types (ROW1_AGENTS: Main = members you
+ * chat with, Subagent = workers).
+ */
+async function expectedTwoColumnSlots(): Promise<Map<string, { row: number; col: number }>> {
+  const ctx = await newAdminApiContext();
+  try {
+    const res = await ctx.get(`/api/v1/workspaces/${wsId!}/delegation`);
+    expect(res.ok(), `PREREQUISITE: get delegation: HTTP ${res.status()}: ${await res.text()}`).toBe(true);
+    const wire = (await res.json()) as {
+      team?: string[];
+      edges?: { from_agent: string; to_agent: string }[];
+    };
+    const team = wire.team ?? []; // the starting order, used as is
+    expect(
+      team.length,
+      `PREREQUISITE: the delegation response carries the team order (${team.length} ids for ${agents.length} seeded agents)`,
+    ).toBe(agents.length);
+    const delegatorOf = new Map<string, string>();
+    for (const e of wire.edges ?? []) {
+      if (e.from_agent === e.to_agent) continue;
+      expect(
+        delegatorOf.has(e.to_agent),
+        `PREREQUISITE: this fixture's lines form a forest — ${e.to_agent} is under two delegators`,
+      ).toBe(false);
+      delegatorOf.set(e.to_agent, e.from_agent);
+    }
+    // hop-count depth, bounded by the team size; the walk must end at a root
+    // (one delegator per member plus this root check exclude a cycle)
+    const depthOf = new Map<string, number>();
+    for (const id of team) {
+      let depth = 0;
+      let cur: string = id;
+      while (depth < team.length && delegatorOf.has(cur)) {
+        cur = delegatorOf.get(cur)!;
+        depth += 1;
+      }
+      expect(
+        delegatorOf.has(cur),
+        `PREREQUISITE: this fixture's lines form a forest — ${id} sits on a delegation cycle`,
+      ).toBe(false);
+      depthOf.set(id, depth);
+    }
+    // CA ruling 22 Dec 2026 00:13Z: depth first, then the team array order
+    const ordered = team
+      .map((id, index) => ({ id, index, depth: depthOf.get(id)! }))
+      .sort((a, b) => a.depth - b.depth || a.index - b.index)
+      .map(({ id }) => id);
+    // FR-035 (team-list-2063-spec.md:964): conversation agents in rows above workers
+    const isWorkerType = (t: string): boolean => t === 'Subagent' || t === 'subagent_3p';
+    const typeOfId = new Map(agents.map((a) => [a.id, a.type]));
+    const chats = ordered.filter((id) => !isWorkerType(typeOfId.get(id)!));
+    const workers = ordered.filter((id) => isWorkerType(typeOfId.get(id)!));
+    const slotOfId = new Map<string, { row: number; col: number }>();
+    chats.forEach((id, i) => slotOfId.set(id, { row: Math.floor(i / 2), col: i % 2 }));
+    workers.forEach((id, i) =>
+      slotOfId.set(id, { row: Math.ceil(chats.length / 2) + Math.floor(i / 2), col: i % 2 }),
+    );
+    const keyOfId = new Map(agents.map((a) => [a.id, a.key]));
+    return new Map([...slotOfId].map(([id, slot]) => [keyOfId.get(id)!, slot]));
+  } finally {
+    await ctx.dispose();
+  }
+}
+
 // CA 21 Dec 19:02Z: the two-column oracle reads the ACTUAL reading order the
 // graph used, and every node — ada like every other — is checked at its own
 // slot; no agent name may sit in a positional assertion, because the gateway
@@ -779,10 +863,17 @@ async function cleanupUs9(): Promise<void> {
 // rows (column 1 sits at 272 model px — 217.6 on screen at the 80 percent
 // zoom floor, ~299 at 110 percent — so a FIXED boundary cannot work). Each
 // full-row node is
-// then asserted at its own slot (left = 2r, column 0; right = 2r+1, column
-// 1), and the dragged row's remaining node at whichever side of the boundary
-// its measured x puts it.
-function expectReadingOrderTwoColumns(after: Map<string, { dx: number; dy: number }>, draggedKey: string): void {
+// checked inside its row against the two bands (one node per column), and
+// the dragged row's remaining node at whichever side of the boundary its
+// measured x puts it. Those remain SHAPE checks; WHICH agent belongs in
+// which column is the identity oracle at the end of this helper — its
+// expectation comes from expectedTwoColumnSlots() (the API reading order),
+// never from this geometry.
+function expectReadingOrderTwoColumns(
+  after: Map<string, { dx: number; dy: number }>,
+  draggedKey: string,
+  expected: ReadonlyMap<string, { row: number; col: number }>,
+): void {
   const nodes = [...after.entries()]
     .filter(([key]) => key !== draggedKey)
     .map(([key, box]) => ({ key, dx: box.dx, dy: box.dy }));
@@ -846,6 +937,28 @@ function expectReadingOrderTwoColumns(after: Map<string, { dx: number; dy: numbe
         `US-9 resize: ${node.key} sits at row ${r} (the dragged node's row) between the two column bands (dx ${node.dx.toFixed(1)}, boundary ${boundary.toFixed(1)})`,
       ).toBeGreaterThan(20);
     }
+  }
+  // THE IDENTITY ORACLE (checker BLOCK on c6f4848d06; CA 21 Dec 19:02Z):
+  // the shape checks above cannot see two agents trading columns — a swap
+  // leaves every row cluster, band and boundary exactly where it was. Each
+  // non-dragged agent BY KEY must therefore sit at the slot the DATA gives
+  // it. `expected` is derived only from the delegation response the screen
+  // itself renders (team order → depth order → chat/worker layers → index
+  // i % 2); the observed row/column here are the mapping of the geometry
+  // above (dy cluster index, boundary band) — the observation side only.
+  for (const [key, box] of after.entries()) {
+    if (key === draggedKey) continue; // the dragged node keeps the dropped position — asserted by the caller
+    const want = expected.get(key);
+    expect(
+      want,
+      `US-9 resize: ${key} rendered but the API reading order has no slot for it`,
+    ).toBeDefined();
+    const obsRow = rows.findIndex((r) => r.nodes.some((n) => n.key === key));
+    const obsCol = box.dx < boundary ? 0 : 1;
+    expect(
+      [obsRow, obsCol],
+      `US-9 resize: ${key} sits at observed row ${obsRow} column ${obsCol} but the API reading order (GET /delegation, i % 2) puts it at row ${want!.row} column ${want!.col}`,
+    ).toEqual([want!.row, want!.col]);
   }
 }
 
@@ -1681,7 +1794,12 @@ test.describe('#2063 US-9 — opening zoom, view and layout (#2061)', () => {
     // reading order the graph used — ada like every other node, each at its
     // own derived index i % 2 (CA 21 Dec 19:02Z).
     const after = await relativeBoxes(page);
-    expectReadingOrderTwoColumns(after, 'mia');
+    // The identity expectation reads the same delegation response the screen
+    // renders — fetched fresh here (CA 23:22Z: "read that order from the
+    // same API response the page gets, or from the request the test makes to
+    // that endpoint"), never derived from drawn positions.
+    const expectedSlots = await expectedTwoColumnSlots();
+    expectReadingOrderTwoColumns(after, 'mia', expectedSlots);
     const miaNow = after.get('mia')!;
     expect(
       Math.abs(miaNow.dx - miaDropped.dx),
