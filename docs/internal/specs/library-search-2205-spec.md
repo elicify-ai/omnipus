@@ -1,6 +1,6 @@
 # Feature Specification: Library search filters — file type, dates, size (epic #2205)
 
-Status: Draft
+Status: Approved
 
 | Field | Value |
 |---|---|
