@@ -618,7 +618,11 @@ if expect "(as) empty exception reason in TS fails" 1; then
 fi
 fresh_tree
 gen_mjs_func "$TMP/tree/scripts/fixture_as.mjs" "emptyReasonMjs" 3
-sed -i '1i //budget:exception' "$TMP/tree/scripts/fixture_as.mjs"
+# Prepend the marker without sed: GNU's inline "sed -i '1i text'" is a GNU
+# extension BSD sed rejects (the temp path is read as a command, "invalid
+# command code f"). A plain prepend works everywhere.
+{ printf '//budget:exception\n'; cat "$TMP/tree/scripts/fixture_as.mjs"; } > "$TMP/tree/scripts/fixture_as.mjs.new" &&
+  mv "$TMP/tree/scripts/fixture_as.mjs.new" "$TMP/tree/scripts/fixture_as.mjs"
 if expect "(as) empty exception reason in .mjs fails" 1; then
   grep -q 'emptyReasonMjs 3 empty exception reason' "$TMP/out" || { echo "selfcheck FAIL: (as) missing .mjs empty-reason FAIL line" >&2; FAIL=1; }
 fi

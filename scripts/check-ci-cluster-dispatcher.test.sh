@@ -159,7 +159,10 @@ expect_named() {
 }
 
 echo "Test 6: a runner that resets its traps at run time passes case 11 but is caught by case 18 (the actual runner)"
-if want 6 && mutant_tree 6 runci.sh "/^trap '.*' TERM\$/a trap - HUP INT TERM"; then
+# POSIX append form ("a\" with the text on the NEXT line): GNU's one-line
+# "a text" is a GNU extension BSD sed rejects, which left mutant 6 unbuilt on
+# macOS. Both seds build the same mutant from this form.
+if want 6 && mutant_tree 6 runci.sh $'/^trap \'.*\' TERM$/a\\\ntrap - HUP INT TERM'; then
   expect_named 6 mutant6-trap-reset "selfcheck FAIL: (18) the ACTUAL runci.sh wrote no KILLED trailer on SIGHUP" \
     "selfcheck FAIL: (18) the ACTUAL runci.sh wrote no KILLED trailer on SIGINT" \
     "selfcheck FAIL: (18) the ACTUAL runci.sh wrote no KILLED trailer on SIGTERM"
