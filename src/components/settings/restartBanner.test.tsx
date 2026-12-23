@@ -96,11 +96,12 @@ describe('FR-035 — the banner names the waiting changes', () => {
     await renderBanner({ entries: [PORT_ENTRY] })
     await userEvent.click(screen.getByRole('button', { name: /show changes/i }))
     expect(await screen.findByText('Port')).toBeInTheDocument()
-    expect(screen.getByText(/running/i)).toBeInTheDocument()
+    // F55: the row reads in words with the decided markers — one exact line.
+    const row = screen.getByRole('listitem')
+    expect(row).toHaveTextContent('Port — Now: 8080. After the restart: 8081. (needs a restart)')
     expect(screen.getByText('8080')).toBeInTheDocument()
-    expect(screen.getByText(/saved/i)).toBeInTheDocument()
     expect(screen.getByText('8081')).toBeInTheDocument()
-    expect(screen.getByText(/needs a restart/i)).toBeInTheDocument()
+    expect(screen.getByText('(needs a restart)')).toBeInTheDocument()
   })
 
   it('an entry with a null running value shows "unknown" and an apply_failed entry is marked "saved, not applied"', async () => {
@@ -108,8 +109,10 @@ describe('FR-035 — the banner names the waiting changes', () => {
     await userEvent.click(screen.getByRole('button', { name: /show changes/i }))
     expect(await screen.findByText('Defense level')).toBeInTheDocument()
     expect(screen.getByText(/unknown/i)).toBeInTheDocument()
-    expect(screen.getByText('high')).toBeInTheDocument()
-    expect(screen.getByText(/saved, not applied/i)).toBeInTheDocument()
+    // F55: choice values read as words — the choice's name, not the raw value.
+    expect(screen.getByText('High')).toBeInTheDocument()
+    expect(screen.queryByText('high')).not.toBeInTheDocument()
+    expect(screen.getByText('(saved, not applied)')).toBeInTheDocument()
     expect(screen.queryByText(/needs a restart/i)).not.toBeInTheDocument()
   })
 
