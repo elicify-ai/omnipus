@@ -1,7 +1,9 @@
-# Feature Spec — Epic #1969: same user experience for Claude Code, Codex and OpenCode helpers (draft v4)
+# Feature Spec — Epic #1969: same user experience for Claude Code, Codex and OpenCode helpers (draft v5)
 
 **Created**: 2026-12-23, after four independent re-check rounds (the last one
-returned no build-blocking finding).
+returned no build-blocking finding) and the decision round of 23 Dec 2026 (the
+founder's three answers, §15, and the CA's resolved questions Q4/Q6/Q9/Q10,
+§14 — §20 lists every change this round made and what it removed).
 Status: Draft
 Provenance note (lead, after the round-4 re-check WARN R4-W02): "this round"
 below means the round of the receipt it cites. The open-PR sweep ("23 open
@@ -29,7 +31,7 @@ constraints on the decided design (FR-H5).
 
 - Requirements are numbered `FR-<WP><n>` (WP = work-package letter). Each FR
   names the files it touches and the evidence it stands on. §12 gives every
-  one of the 57 FRs a BDD scenario and a test/hands-on/audit row; rows whose
+  one of the 56 FRs a BDD scenario and a test/hands-on/audit row; rows whose
   verification is an audit (documentation, process, evidence receipts) are
   labelled **audit-oracle** and name the concrete audit check — that is the
   accepted verification for those FRs, stated per row, not a silently
@@ -42,8 +44,10 @@ constraints on the decided design (FR-H5).
   corrects v2 (checker findings R2-F01–R2-F09 — every one re-verified against
   the code at `cebd684` and accepted; none rejected); §19 lists where round 4
   corrects v3b (checker findings R3-F01–R3-F07 — every one re-verified against
-  the code at `cebd684` and accepted; none rejected). v1's findings and
-  their round-2 disposition remain recorded in v2's §18, untouched.
+  the code at `cebd684` and accepted; none rejected); §20 lists what the
+  decision round of 23 Dec 2026 changed (the founder's three answers and the
+  CA's resolved questions applied — what was removed and why). v1's findings
+  and their round-2 disposition remain recorded in v2's §18, untouched.
 
 ## 1. Problem statement
 
@@ -69,9 +73,13 @@ things regardless of which program (Claude Code, Codex, OpenCode) runs it:
    today once the in-memory driver is gone), saved refusals that survive a
    reconnect without duplicating or corrupting a streaming answer (G19),
    task-run chats a person can talk to while the CLI runs (G16, H3), and
-   save-failure warnings on every path that can lose history (H1, H2).
+   save-failure handling on every path that can lose history (H2's warning;
+   H1 closed by the founder's §15.2 answer — a stopped helper's parent notice
+   is exactly "This helper was stopped." and nothing about missing messages).
 6. **Two founder scope additions.** Each program's hard-coded permission
-   bypass is revisited (scope 1), and screens show only options a third-party
+   bypass was revisited (scope 1 — decided: Codex unchanged, OpenCode moves to
+   its documented non-interactive mechanism, Claude stays exactly as today,
+   §15.1), and screens show only options a third-party
    helper can actually use (scope 2: Personality/Memory hidden, no stored tool
    policies — including none **created and stored** today, see FR-F3 — and a
    sweep of every other screen).
@@ -103,7 +111,7 @@ word-by-word streaming.
 | D1 | One fixed permission posture per program; **no new Settings choice in this epic** | CA design §2 (16 Dec) |
 | D2 | Codex posture unchanged (`--ask-for-approval never exec --sandbox workspace-write`) | CA design §1–2; `driver_codex.go:328-331` (Verified) |
 | D3 | OpenCode moves to its documented non-interactive mechanism (`--auto`, + generated deny-only config if needed) **after** the real headless run check | CA design §2; the ❓ check is open question Q1 |
-| D4 | Claude posture per founder answer; until answered, **no Claude code change** (full bypass stays) | CA design §2; founder decision pending §15.1 |
+| D4 | Claude posture: **stays exactly as today (asks for nothing) — no Claude permission-flag code change in this epic**; the user docs say plainly what the risk is (Anthropic advises this mode only for isolated machines) and where it is stated (`docs/agents.md`, FR-X1) | Founder §15.1 option A (23 Dec 2026, 09:33Z); CA design §2 |
 | D5 | Omnipus adds no sandbox around the CLIs (ADR-032); env scrub + egress proxy stay; consent stays unconditional auto-approve | Ruling 10 Dec; `external_dispatch.go:615-625`, `:1118-1123` (Verified) |
 | D6 | **G19 wire shape — option A (CA addendum 23 Dec; supersedes the 16 Dec "live path, no schema change" note, which was wrong: `ErrorFrame` has no `entry_id` property, Verified).** Two contract edits, both by the WP-H backend owner in one commit with regenerated trees: (a) `ReplayErrorFrame.yaml` gains an optional `refused_input: boolean`, projected from a persisted refusal marker whose sole writer is `AppendSessionRefusal`; (b) `ErrorFrame.yaml` gains an optional `entry_id` = the saved refusal row's id, set only when the save succeeded, on all three refusal paths (helper tagged, helper untagged, task chat). No new error code, no new kind. The SPA dedups by id via the one shared check (FR-H5) | CA addendum §Q5; epic G19 comment; round-3 verification |
 | D7 | G15 needs no wire change; persist an internal `cli_resume {program, conversation_id}`; keep today's refusal sentence when the record is missing or the CLI refuses the id | CA design §4 |
@@ -296,6 +304,7 @@ re-run in this draft).
 | `steer_launcher.go:1357-1377` | Stop returns before completion/warning work (H1) |
 | `steer_completion.go:626-661` | `finishSteeredGoalTurn`: dead/failed/stopped outcomes route to common completion (`completeSteeredTurnForExecution`, :652); `runErr != nil` returns; otherwise `checkGoalLoopAfterTurn` → follow-ups → goal adjudication — the goal path serves **native** goal-bearing steered helpers (external ones are refused at launch, row above); save-failure warning exists only on the non-goal completion path (`withSaveFailureWarning` at `:122`; neutral copy `:1236-1240`) — round-3 re-read (R2-F05) |
 | `execution_disposition.go:270-283` | typed `transcript_save_failed` code exists |
+| `external_live_view.go:363-382` | `announceExternalSaveFailure`: every external-CLI transcript-save failure is logged server-side at error level with the raw cause (`:368-369`, announced once per turn via the `externalSaveFailureAnnounced` CAS) — the log line the H1 closure stands on (§15.2); announced from the steered drain (`steer_turn_drain.go:348`), the task finalizer (`task_external_live_done.go:46`, `:78`) and `finalizeExternalLiveView` (`:111`, `:128`) |
 | `rest_executor_smoketest.go:128-132`, `:526` | `smokeTestPrompt` is a fixed, deliberately nonconfigurable constant ("What is 1+1? …"), used as the run's `Input` — HO-10 cannot supply its own prompt (round-3 re-read, R2-F06) |
 | `rest_executor_smoketest_test.go:1-7`, `:349+` | the suite's happy-path tests drive the **real driver dispatch path** against a stub-script binary; the denial test protects the nil-handler policy — the D14 endpoint regression reuses the stub-binary technique with the FR-A1 `tool` capture (round-3 re-read) |
 | `conntest.go:221-250` | `testConnectionBinary` probes the binary and its **version handshake first** (`probeVersion`, :223), then checks credentials — "ready" requires binary + version + evidence, never a bare file alone (round-3 R2-F09 relabel) |
@@ -349,7 +358,9 @@ re-run in this draft).
   without that source named. Same for sign-in wording (the CLI's documented
   sign-in flow is an acceptable named source). *(Verification: audit-oracle —
   the evidence receipts are the check, §12.)*
-- **WP-A is the prerequisite for WP-B/C/D verdicts and for open questions Q1–Q4.**
+- **WP-A is the prerequisite for WP-B/C/D verdicts and for open question Q3**
+  (Q4 is resolved — §14; Q1/Q2 are settled by their hands-on receipts
+  HO-1/HO-4).
 
 ### WP-B — Claude connector correctness (G1, G3, G11, G13, G4, G14)
 
@@ -457,7 +468,12 @@ re-run in this draft).
   "quota exceeded" is in the rate-limit set, `translate_error.go:654`; order
   at `cli_failure_kinds.go:298-302`). The wording enters only from a capture
   or the CLI's documented messages (FR-A4). Where the phrase list lives is
-  open question Q4 (recommendation there keeps the provider mirror intact).
+  decided (Q4 resolved by the CA, 23 Dec 2026, 08:32Z: **the CLI programs get
+  their own table** — CLI wording lives in its own CLI-side tables in
+  `cli_failure_kinds.go`, not in a shared table with the native agents): the
+  provider-mirrored `billingPhrases` list keeps exactly its five native-agent
+  phrases and is not extended with CLI wording; classifier order unchanged
+  (billing before rate-limit).
   **Captured billing context and genuine rate limiting keep distinct expected
   results per program** — a CLI "quota exceeded" string is not converted to
   billing merely for coming from a CLI (round-2 F08).
@@ -477,7 +493,8 @@ re-run in this draft).
   with the 1.x name deliberately kept out, `driver_opencode.go:705-710`). 2.x
   typing (`provider.no-route`) must not regress.
 - **FR-D3**: The classifier's structured tables are set from captures, never
-  guessed: `cliModelUnavailableTypes` (`cli_failure_kinds.go:230-232`) gains
+  guessed (these are the CLI-side tables Q4 resolved — §14; the provider
+  mirror is untouched): `cliModelUnavailableTypes` (`cli_failure_kinds.go:230-232`) gains
   each program's captured model-unavailable types; `cliSignInPhrases`
   (`:237-243`) gains each program's real sign-in wording — the epic records
   that "run \`opencode auth login\`" never matches OpenCode 2.x's actual
@@ -513,17 +530,21 @@ re-run in this draft).
   documented non-interactive mechanism (`--auto`, plus a generated deny-only
   config if the capture shows it is needed) **only after** the real headless
   run check (Q1) settles whether the current flag is accepted or silently
-  ignored; Claude: no code change until the founder answers (§15.1) — if the
-  founder chooses the safer mode, the smallest change is
-  `--permission-mode dontAsk --allowedTools <fixed list>` (denial does not
-  hang in `-p`; CA design §2) and it lands in `driver_claude.go` + `argsafety.go`
-  (the conditional files in §11's map).
+  ignored; **Claude: no change (founder §15.1, option A — the helper stays
+  exactly as today and asks for nothing)**. No `driver_claude.go` or
+  `argsafety.go` claude-entry change for a Claude posture in this epic; the
+  user docs say plainly what the risk is — Anthropic advises this mode only
+  for isolated machines — and that it suits isolated machines
+  (`docs/agents.md`, FR-X1).
 - **FR-E2**: `argsafety.go` entries follow the landed posture: the claude
   `--permission-mode` drop + redundant-bypass drop (`:96-125`) and the opencode
   bypass drop (`:199-208`) keep their comments true after the change (a drop
   whose reason no longer exists is removed or rewritten, never left lying) —
-  for the landed programs (OpenCode always; Codex by regression; Claude
-  conditionally per §15.1).
+  for the landed programs: **OpenCode's** bypass-drop entry is rewritten to
+  its new reason or removed with the drop it justified (B-E9); **Codex's**
+  entries are a regression (B-E7 — unchanged and still true); **Claude's
+  entries are not edited** — the Claude posture does not change (§15.1), so
+  their comments stay true without edits.
 - **FR-E3**: `src/components/agents/CommandPreview.tsx` lists the real args —
   its copy/drop listing matches any flag change (frontend, small). Prefer the
   server-computed preview it already renders; no second flag builder
@@ -589,21 +610,23 @@ re-run in this draft).
   `rest.go:958`). Nothing lands in `pkg/tools/` (clash avoidance, map §4).
   Regression: create → read → **restart** → the record still carries no
   policy map, and boot coverage reports no gaps.
-- **FR-F4 (rewritten — round-2 F01/F06; verification fixed round-3 R2-F07)**:
-  Clearing the stored inert Deny entries on **existing** third-party agents
-  (e.g. the Test Lab coder agents) cannot be done by config-value edits alone:
-  setting values changes policies, it does not remove a stored policy map, and
-  R1 forbids deletion. Removing the stored map from live records is a **data
-  change on live instances** (a record rewrite), done only with the founder's
-  yes (§15.3), by the owner. Until that decision, existing records keep their
-  inert entries (ruling §4: never read at run time —
-  `external_dispatch.go:1118-1123` consults no policy). Scope-addition 2's
-  "store no tool policy" outcome is therefore delivered by FR-F3 for **newly
-  created** agents; existing records are a separate founder-gated decision,
-  stated here so no implementer mistakes a value edit for the outcome.
-  **Verification is B-F6 (the founder-gated outcome checks), not B-F3** —
-  B-F3 tests new-agent creation and cannot verify an existing-record rewrite
-  (round-3 R2-F07). Until the founder approves, this FR's row stays OPEN.
+- **FR-F4 (rewritten — founder §15.3, decision round)**: **No migration code
+  and no live-record rewrite by this epic.** The old inert tool settings on
+  **existing** third-party helper agents (e.g. the Test Lab coder agents'
+  stored Deny maps) are cleaned **by hand on the live instance by the Mac
+  team after #1969 lands**, with a copy of the records saved first (founder
+  §15.3). This epic's deliverable for existing records is therefore **a
+  hand-clean-up receipt from the Mac team — not a code change**: no migration
+  code, no record-rewrite code, and no value-edit masquerading as removal
+  (setting values changes policies; it does not remove a stored map). Until
+  the receipt exists, existing records keep their inert entries (ruling §4:
+  never read at run time — `external_dispatch.go:1118-1123` consults no
+  policy). Scope-addition 2's "store no tool policy" outcome is delivered by
+  FR-F3 for **newly created** agents and by the receipt for existing ones.
+  **Verification is B-F6 (the receipt checks), not B-F3** — B-F3 tests
+  new-agent creation and cannot verify a live-record clean-up (round-3
+  R2-F07). This FR's row stays OPEN until the Mac team's receipt is in the
+  epic evidence folder. *(audit-oracle — the receipt is the check.)*
 - **FR-F5**: Sweep every other screen that lists agents with tool or
   permission options — agent pickers, tool/skill assignment, connected apps,
   the chat Auto-approve switch — and hide those options for third-party
@@ -857,8 +880,9 @@ re-run in this draft).
 - **FR-I2 (startup window)**: A message sent while the task run is accepted
   but its CLI run is not yet traced (so `liveExternalTaskRecord` is nil) is
   **refused with the approved queued-helper sentence (WP-L), shown and saved**
-  — never silently dropped, never queued into an unknown consumer
-  (recommendation; open question Q6). This refusal flows through the same
+  — never silently dropped, never queued into an unknown consumer (Q6 resolved
+  by the CA, 23 Dec 2026, 08:32Z: refuse during start-up with the approved
+  sentence). This refusal flows through the same
   classifier/refuseTaskChat machinery (with the startup-window sentence
   replacing the task refusal sentence), so it stays shown-and-saved.
 - **FR-I3 (H3)**: Task runs stream live: the task-run external body enables
@@ -868,7 +892,12 @@ re-run in this draft).
   fallback is `external_live_view.go:38-40`). The dedup-by-id scheme
   (`recordExternalOutput`: live text under the id of its saved row,
   `external_live_view.go:34-45`) applies unchanged, so a reload never shows
-  text twice. Which body sets the flag per open question Q10's recommendation.
+  text twice. **Which body sets the flag — Q10 resolved by the CA, 23 Dec
+  2026, 08:32Z: the task-run body sets it.** The task-run external body
+  (`pkg/agent/task_executor_run.go`, which today constructs the turn without
+  the flag, `:712`) sets `ts.externalLiveOutput` before the run; the steered
+  body (`steer_turn_body.go:203`) and `recordExternalOutput` stay untouched;
+  a fixture test proves live ids == saved row ids.
 - **FR-I4 (G17 — regression only)**: The external-CLI task answer stays saved
   exactly once (`saveRunTurnAnswer` guard `state.externalCLI`,
   `task_run_loop.go:892`, commit `9fc9e8118`; §5.1). Add/keep a test proving
@@ -881,7 +910,7 @@ re-run in this draft).
 - **Dependency**: WP-I is scheduled last in the backend lane; PR #2197 (Team C)
   touches `task_run_loop.go` and lands first (map §4).
 
-### WP-J — Save-failure warnings (H1, H2) — H2 path resolved per CA addendum (round-3)
+### WP-J — Save-failure warnings (H2; H1 closed by the founder's §15.2 answer — decision round)
 
 - **FR-J1 (H2, rewritten per the CA ruling)**: `finishSteeredGoalTurn` gets
   the transcript-save warning the non-goal completion path already has
@@ -903,17 +932,25 @@ re-run in this draft).
   and are warned there — FR-J1 covers the successful goal completion only,
   adds no duplicate warning there, and distinguishes a cancellation reaching
   common completion from an accepted Stop (which exits earlier,
-  `steer_launcher.go:1374-1377`, and belongs to H1/FR-J2).
-- **FR-J2 (H1)**: A Stop exits `disposeSteeredTurnResult` before any
-  completion/warning work (`steer_launcher.go:1374-1377`, Verified), so the
-  parent's stopped notice carries no warning today. **Internal plumbing only
-  until the founder answers**: the typed `transcript_save_failed` code path
-  (it exists — `execution_disposition.go:270-283`) is prepared for the
-  stopped path, but **no parent-facing stopped copy is finalised, shipped or
-  substituted before the founder approves the sentence** (§15.2, round-2
-  F10). When approved, the exact approved sentence and its source are
-  recorded in the epic evidence folder before the row closes. The existing
-  normal stopped/non-failed lifecycle behaviour is unchanged.
+  `steer_launcher.go:1374-1377`; the stopped path ships no warning — H1 is
+  closed by §15.2, FR-J2 removed).
+- **Removed in this decision round — FR-J2 (H1); H1 is closed (founder §15.2
+  + CA 09:34Z)**: the founder fixed the stopped sentence, so a prepared
+  warning path for the stopped case would have no user — the preparation and
+  its scenario B-J2 are gone. **What the parent sees on a stopped helper is
+  exactly `This helper was stopped.` — and nothing else, nothing about
+  missing messages.** The baseline fact stays true and unchanged: a Stop
+  exits `disposeSteeredTurnResult` before any completion/warning work
+  (`steer_launcher.go:1374-1377`), so no warning attaches there today and
+  none is added. A failed history save stays a **server log line** — that log
+  line already exists today and no change is planned:
+  `announceExternalSaveFailure` (`external_live_view.go:363-382`) logs every
+  external-CLI transcript-save failure at error level with the raw cause
+  (`:368-369`, once per turn), called from the steered drain
+  (`steer_turn_drain.go:348`), the task finalizer
+  (`task_external_live_done.go:46`, `:78`) and `finalizeExternalLiveView`
+  (`:111`, `:128`). The existing normal stopped/non-failed lifecycle
+  behaviour is unchanged.
 - **FR-J3 (rewritten — option A)**: No new error code; no new kind (D6). The
   only contract edits in this epic are the two G19 schema changes of FR-H1
   (`ErrorFrame.yaml` + its inbound copy: optional `entry_id`;
@@ -941,7 +978,10 @@ re-run in this draft).
   covers what OpenCode actually honours at run time (today only `auth.json` +
   `OPENAI_API_KEY`/`ANTHROPIC_API_KEY`, `conntest.go:108-117`, `:359-373` — an
   OpenRouter-key setup reads "not authenticated"). The exact evidence list per
-  program is pinned from real-install checks (open question Q9); "supported
+  program is pinned from real-install checks (Q9 resolved by the CA, 23 Dec
+  2026, 08:32Z: **only sign-ins that are really honoured** may count as
+  evidence — a file merely present or a key exported but unused is not
+  evidence); "supported
   evidence" means the credential mechanism the installed CLI documents and
   demonstrably honours (receipt: its docs/config plus a real check); when the
   evidence is absent the test says "not verified" honestly rather than
@@ -949,9 +989,10 @@ re-run in this draft).
   never "ready"** (round-2). Labels narrowed: "ready" today requires binary
   presence + a successful version handshake + the credential evidence
   (`conntest.go:221-250` — the bare-file acceptance is one gate of several,
-  and none of it verifies a working account); any claim about real
-  authentication stays Unknown per Q9. This FR has a scheduled backend
-  implementation step (§11 backend order step 10).
+  and none of it verifies a working account); what a specific installed CLI
+  honours at run time is settled by the real-install receipts, not assumed
+  (the evidence rule itself is decided per Q9 — §14). This FR has a scheduled
+  backend implementation step (§11 backend order step 10).
 - **FR-K3**: `conntest_test.go` updated; SPA label tests colocated.
 
 ### WP-L — Queued-helper refusal sentence (G18)
@@ -972,7 +1013,9 @@ re-run in this draft).
 ### Cross-cutting
 
 - **FR-X1 (docs)**: `docs/agents.md` is updated wherever behaviour changes
-  (FR-B6, FR-C5, FR-I5, WP-E posture sentences, `docs/settings.md` if the
+  (FR-B6, FR-C5, FR-I5, WP-E posture sentences — including §15.1's Claude
+  risk note: the helper asks for nothing and Anthropic advises this mode only
+  for isolated machines; `docs/settings.md` if the
   posture sentence changes); docs-verifier audits the sweep (repo CLAUDE.md
   makes the doc mandatory). *(audit-oracle)*
 - **FR-X2 (rewritten — round-2 F13; scenario link fixed round-3 R2-F07)**:
@@ -1030,8 +1073,11 @@ re-run in this draft).
    after FR-B2, the case returns to the CA (round-2 F05 → round-3 D14).
 10. **No re-import of the `u2_cascade_lock_serialization_test.go` stabilization**
     — its content is already on this line (FR-X2, round-2 F13).
-11. **No parent-facing stopped-copy ships before the founder's answer** (§15.2,
-    round-2 F10) — no substitute or interim sentence in the stopped path.
+11. **Nothing about missing messages ships in the stopped path** (founder
+    §15.2; H1 closed by the decision): the stopped helper's parent notice is
+    exactly `This helper was stopped.` — no save-failure warning, no
+    substitute or interim copy attaches to it (a failed history save stays a
+    server log line, `external_live_view.go:368-369`).
 12. **No goal support for external helpers is added** (round-3 R2-F05): the
     launch refusal (`ErrDelegateGoalUnsupported`) and its protecting test stay;
     B-J1 tests the supported native goal path only.
@@ -1163,11 +1209,6 @@ re-run in this draft).
   WP-E, When a Codex run's argv is inspected and the `argsafety_test.go`
   comment-truth rows run, Then Codex's flags match today exactly and the
   argsafety entries' comments remain true.
-- **B-E8 Claude posture per the founder's answer (new — conditional)**: Given
-  §15.1 answered and the chosen Claude posture landed, When a Claude run's
-  argv, the argsafety comment-truth rows and the command preview are checked,
-  Then they match the chosen option; **OPEN until the founder answers** (no
-  Claude change before it, D4).
 - **B-E9 OpenCode argument-filter truth (new — round-4 R3-F06)**: Given the
   landed OpenCode posture (FR-E1 replaced the driver's unconditional
   `--dangerously-skip-permissions`), When the `argsafety.go` opencode
@@ -1199,14 +1240,17 @@ re-run in this draft).
   a subagent_3p, Then no tool/permission option a 3p helper cannot use is
   shown (one test per screen fails otherwise) and native-agent controls on the
   same screens stay usable.
-- **B-F6 existing-record rewrite (new — round-3 R2-F07; founder-gated)**:
-  Given the founder approved the live-record policy-map removal (§15.3), When
-  the owner executes the record rewrite, Then a before/after read and a
-  post-restart read show the record carrying no per-agent policy map with all
-  unrelated fields preserved (the diff limited to `Tools`), and boot coverage
-  reports no gaps. **OPEN until the founder approves — no test runs and no
-  data changes before that receipt** (FR-F4's verification is this scenario,
-  not B-F3).
+- **B-F6 existing-record hand clean-up (rewritten — founder §15.3, decision
+  round)**: Given #1969 has landed and the Mac team has run the hand
+  clean-up on the live instance (a copy of the records saved first — founder
+  §15.3), When the clean-up receipt is checked, Then it records a
+  before/after read and a post-restart read showing each cleaned record
+  carrying no per-agent policy map with all unrelated fields preserved (the
+  diff limited to `Tools`), and boot coverage reports no gaps. The clean-up
+  is a hand procedure by the Mac team — **no migration code and no
+  record-rewrite code exists in this epic**. **OPEN until the receipt is in
+  the epic evidence folder** (FR-F4's verification is this scenario, not
+  B-F3). *(audit-oracle)*
 - **B-F7 honest hiding copy**: Given the profile's permission wording, When
   read, Then it keeps stating the tool runs with its own settings (no implied
   Omnipus confinement). *(audit-oracle)*
@@ -1331,7 +1375,7 @@ re-run in this draft).
   shows each once.
 - **B-I4 startup window**: Given a message sent while the run is not yet
   traced, When sent, Then the approved queued-refusal sentence is shown and
-  saved (per Q6's decision).
+  saved (Q6 resolved: refuse during start-up with the approved sentence).
 - **B-I5 answer saved once (regression)**: Given an external-CLI task run that
   produced an answer, When the transcript is reloaded, Then the answer appears
   exactly once (guards `task_run_loop.go:892`).
@@ -1355,12 +1399,6 @@ re-run in this draft).
   save that succeeds, When the same path completes, Then no warning is added;
   and dead/failed/stopped goal turns warn once via the existing common
   completion (no duplicate).
-- **B-J2 stopped path prepared**: Given a helper with a partly-unsaved history
-  whose run is Stopped, When the internal plumbing is exercised, Then the
-  typed `transcript_save_failed` warning is attached to the stopped notice
-  per the existing rules — **and no parent-facing sentence is finalised until
-  the founder approves it** (§15.2); normal stopped/non-failed behaviour is
-  unchanged.
 - **B-J3 contract diff is exactly the G19 edits (rewritten — option A)**:
   Given the epic's landing diff over `contracts/`, When audited, Then the only
   schema edits are FR-H1's two (ErrorFrame.yaml + inbound copy: optional
@@ -1533,21 +1571,21 @@ absence, no disabled-switch row).
 task run in flight (gate open for that worker's task session — **exercised
 through the real websocket intake**, not only the later predicate); steered
 helper (gate open as today); new chat to worker (refused); task run not yet
-traced (Q6 behaviour: approved queued-refusal refusal, shown and saved);
+traced (Q6 resolved: refused with the approved sentence, shown and saved);
 task run finished (today's refusal — B-I7); **lifecycle record unreadable**
 (read-failure refusal — B-I6); owner/session/workspace checks still order
 first; external-CLI answer rows after reload (exactly once — FR-I4).
 
 **DS-9 WP-J/WP-L dataset (restored — round-4 R3-F04; goal rows per the CA
 ruling: the launchable goal path is a **native** steered helper, external
-goal launches stay refused — non-behavior 12)**: normal non-goal completion
+goal launches stay refused — non-behavior 12; the stopped-warning row was
+removed in the decision round — H1 closed, §20)**: normal non-goal completion
 with failed save → warning (existing, `withSaveFailureWarning`,
 `steer_completion.go:122`); goal-completion with failed save → warning
 through the real adjudication/continuation composition to the parent result
 on a **native** goal helper (FR-J1/B-J1); dead/failed/stopped goal turn with
 failed save → common-completion warning, no duplicate (existing routing,
-`steer_completion.go:626-661`); Stop with partly-unsaved history → typed
-warning attached internally, parent copy per §15.2 (FR-J2); successful save
+`steer_completion.go:626-661`); successful save
 on every path → **no warning**; two saves failing on one path → warning
 appears **once**; WP-L queued → approved sentence shown + saved; WP-L
 dispatched-but-not-started → same; WP-L save failure → live sentence +
@@ -1577,18 +1615,18 @@ author):**
 
 | # | WP | Files (exclusive) | Test window / files (test author) | Gate |
 |---|---|---|---|---|
-| 1 | WP-A | new `testdata/{claude,codex}-<ver>/` (with qa-lead) | `driver_{claude,codex}_<ver>_fixture_test.go` — **with WP-A, before WP-B/C/D** | unblocks WP-B/C/D verdicts + Q1–Q4 |
+| 1 | WP-A | new `testdata/{claude,codex}-<ver>/` (with qa-lead) | `driver_{claude,codex}_<ver>_fixture_test.go` — **with WP-A, before WP-B/C/D** | unblocks WP-B/C/D verdicts + Q3 (Q4 resolved — §14; Q1/Q2 are HO-1/HO-4 receipts) |
 | 2 | WP-D | `driver_claude.go` (D1), `driver_opencode.go` (D2), `cli_failure_kinds.go` (D3) — serial, one at a time | classifier/driver test files before each driver edit | captures from WP-A |
 | 3 | WP-B | `driver_claude.go` | driver test files; **then** the G11 endpoint regression `pkg/gateway/rest_executor_smoketest_test.go` (new test only — `rest_executor_smoketest.go` is **not** edited; D14) | WP-A |
 | 4 | WP-C | `driver_codex.go` | driver + cap-boundary test files | WP-A |
-| 5 | WP-E | `driver_opencode.go`, `argsafety.go`; **conditional (founder branch only): `pkg/agent/runner/driver_claude.go`** — same serial owner as WP-D/WP-B, never a second writer | `driver_buildargs_test.go`, `argsafety_test.go` rows before the flag change | Q1 receipt; Claude part waits for the founder |
+| 5 | WP-E | `driver_opencode.go`, `argsafety.go` (OpenCode entries only — no Claude posture change, §15.1; `driver_claude.go` is not edited for a posture) — same serial owner as WP-D/WP-B, never a second writer | `driver_buildargs_test.go`, `argsafety_test.go` rows before the flag change | Q1 receipt |
 | 6 | WP-G | `pkg/agent/runner/runner.go` (D13's two interface methods; driver files only if a driver must implement the restore method), `pkg/agent/external_run_session.go`, `pkg/agent/external_dispatch.go`, `pkg/session/lifecycle.go` | `runner`/`external_run_session` test files (DS-5 rows incl. B-G5/B-G5b/B-G9) before the seam lands | biggest structural item; no wire change |
 | 7 | WP-H backend | `pkg/agent/session_refusal.go`, `pkg/agent/events.go`, `pkg/gateway/ws_refused_input.go`, **`pkg/gateway/ws_task_chat_refusal.go` (the G19 carrier: `refuseTaskChat` keeps the saved entry and passes its id — added round-4 R3-F05; WP-I edits this file later, serial window after WP-H's, same backend owner)**, **`pkg/gateway/ws_recipient.go` (`sendRecipientRefusalError` gains the optional saved-row-id parameter — added round-4 R3-F05)**, `pkg/session/daypartition.go`, `pkg/gateway/replay.go`, **`contracts/components/schemas/ErrorFrame.yaml` + `pkg/gateway/inboundschemas/ErrorFrame.yaml` + `contracts/components/schemas/ReplayErrorFrame.yaml` + regen (one commit, D6/D15 — #1343 rebases over this)** | `session_refusal`/`ws_refused_input`/`ws_task_chat_refusal` carrier/replay-projection test files (DS-6, incl. the task-chat saved-row-id rows) before the schema commit | no PR gate on the schema files (D15); #2241 recorded handoff for the generated trees; **H→I serial handoff on `ws_task_chat_refusal.go` recorded in the evidence folder** |
 | 8 | WP-F backend | `pkg/gateway/agent_create_core.go` (policy-free create/storage), `pkg/gateway/rest_tools.go` (regression only), `pkg/agentmutation` (regression tests), `agent_field_rules_test.go`; openapi regen only if per-kind editable fields are listed | create→read→restart persistence test + boot-coverage test + PUT-refusal regression before the create change | — |
 | 9 | WP-L | `pkg/agent/session_refusal.go` (queued path — same file as WP-H; serial after it) | `session_refusal` queued-path tests (DS-9) | approved wording landed (D10) |
-| 10 | **WP-K backend** (added — round-2 F09) | `pkg/agent/runner/conntest.go`, `conntest_test.go` | `conntest_test.go` rows (B-K2–B-K4) before the evidence-set change | Q9 evidence rules |
-| 11 | WP-J | `pkg/agent/steer_completion.go`, `pkg/agent/steer_launcher.go` (typed code exists in `execution_disposition.go` — likely no change there) | `pkg/agent` completion/stop tests (DS-9) before the plumbing | H1 copy per §15.2 |
-| 12 | WP-I | `pkg/gateway/ws_task_chat_refusal.go` (**serial after WP-H's carrier window — H→I handoff, one writer at a time, round-4 R3-F05**; WP-I's changes here are the admission-gate work, never a second G19 carrier change), `pkg/gateway/websocket_chat.go`, **`pkg/agent/steer_route.go` (home of the exported liveness query — added round-3)**, task body per Q10 (`steer_turn_body.go`/task-run body) | `pkg/gateway` websocket-intake tests + `steer_route` tests (DS-8) before the gate change | #2197 landed; security-lead review before code; WP-H carrier window closed |
+| 10 | **WP-K backend** (added — round-2 F09) | `pkg/agent/runner/conntest.go`, `conntest_test.go` | `conntest_test.go` rows (B-K2–B-K4) before the evidence-set change | Q9 resolved (§14): only honoured sign-ins count |
+| 11 | WP-J | `pkg/agent/steer_completion.go` (typed code exists in `execution_disposition.go` — likely no change there; the stopped path needs no work — H1 closed by §15.2, FR-J2 removed) | `pkg/agent` completion tests (DS-9) before the plumbing | H1 closed by §15.2 (no stopped-path work) |
+| 12 | WP-I | `pkg/gateway/ws_task_chat_refusal.go` (**serial after WP-H's carrier window — H→I handoff, one writer at a time, round-4 R3-F05**; WP-I's changes here are the admission-gate work, never a second G19 carrier change), `pkg/gateway/websocket_chat.go`, **`pkg/agent/steer_route.go` (home of the exported liveness query — added round-3)**, `pkg/agent/task_executor_run.go` (the task-run body sets the live-output flag — Q10 resolved, §14; the steered body `steer_turn_body.go` is not touched) | `pkg/gateway` websocket-intake tests + `steer_route` tests (DS-8) before the gate change | #2197 landed; security-lead review before code; WP-H carrier window closed |
 | 13 | Docs sweep + HO-1…HO-10 | docs files (docs writer) | — | cut commit |
 
 Rough size: ~18–22 backend files, est. 1,300–1,900 changed lines incl. tests
@@ -1665,8 +1703,8 @@ yet (no PASS is claimed).
 | FR-D2 | B-D1, B-D3 | `opencode_captured_error_test.go` pattern for 1.x/2.x shapes (unit) |
 | FR-D3 | B-D1, B-D2, B-D4 | DS-4 rows per program (classifier unit tests) |
 | FR-D4 | B-D4 | sanitizer invariant test (typed input → unchanged classification through `sanitizeRunnerErrorTyped`) |
-| FR-E1 | B-E1, **B-E7** (Codex regression — link added round-3), **B-E8** (Claude, conditional) | `driver_buildargs_test.go`, `argsafety_test.go` + HO-5 receipts |
-| FR-E2 | B-E7, B-E8, **B-E9** (OpenCode filter/reason truth — link added round-4 R3-F06) | `argsafety_test.go` comment-truth rows (unit) |
+| FR-E1 | B-E1, **B-E7** (Codex regression — link added round-3) | `driver_buildargs_test.go`, `argsafety_test.go` + HO-5 receipts |
+| FR-E2 | B-E7, **B-E9** (OpenCode filter/reason truth — link added round-4 R3-F06) | `argsafety_test.go` comment-truth rows (unit) |
 | FR-E3 | B-E2 | colocated CommandPreview test |
 | FR-E4 | B-E4 | `external_dispatch` env/proxy/consent unit tests (non-regression) |
 | FR-E5 | B-E5 | capture-gated classifier/driver test — OPEN until capture (D9) |
@@ -1674,7 +1712,7 @@ yet (no PASS is claimed).
 | FR-F1 | B-F1 | `AgentProfile` colocated test (DS-7) — asserts **absence** (no disabled-switch regression; round-3 R2-F07) |
 | FR-F2 | B-F2 | `agent_field_rules_test.go` + `agentmutation` regression rows + `agentDraft` behaviour test (DS-7); UI side covered by FR-F1/B-F1's absence test |
 | FR-F3 | B-F3 | create→read→restart persistence test + boot-coverage-green test + `rest_tools` PUT-refusal regression (DS-7) |
-| FR-F4 | **B-F6** (its own scenario — link fixed round-3), §15.3 gate | founder-yes receipt (**audit-oracle**) before any live-record data change; post-rewrite checks per B-F6 after approval; OPEN until approved |
+| FR-F4 | **B-F6** (its own scenario — link fixed round-3), §15.3 | Mac-team hand-clean-up receipt (**audit-oracle**); no code in this epic; checks per B-F6 after the clean-up; OPEN until the receipt exists |
 | FR-F5 | B-F4 | one colocated test per enumerated audited screen |
 | FR-F6 | B-F4 | the same per-screen tests (they are FR-F6's deliverable) |
 | FR-F7 | B-F7 | docs-verifier audit of profile permission wording (**audit-oracle**) |
@@ -1693,10 +1731,9 @@ yet (no PASS is claimed).
 | FR-I4 | B-I5 | regression test over DS-8 (answer saved once) |
 | FR-I5 | B-DOC, B-I7 (the finished-task refusal the docs must keep stating — link added round-3) | docs-verifier audit receipt (`:342` paragraph) (**audit-oracle**) |
 | FR-J1 | B-J1 | `pkg/agent` completion tests over DS-9 rows — through the real adjudication/continuation path on a **native** goal helper (round-3 R2-F05) |
-| FR-J2 | B-J2 | `pkg/agent` stop-path tests over DS-9 rows; parent copy row OPEN until §15.2 approval |
 | FR-J3 | B-J3 | contract-diff audit (**audit-oracle**: the diff shows exactly FR-H1's two edits) + `make verify-contracts` receipt |
 | FR-K1 | B-K1 | colocated label tests |
-| FR-K2 | B-K2, **B-K3** (link added round-3), B-K4 | `conntest_test.go` rows incl. not-verified semantics (Q9-gated evidence list) |
+| FR-K2 | B-K2, **B-K3** (link added round-3), B-K4 | `conntest_test.go` rows incl. not-verified semantics (evidence rule resolved per Q9 — §14; the per-program list is still pinned from real-install receipts) |
 | FR-K3 | B-K1–B-K4 | `conntest_test.go` + colocated label tests |
 | FR-L1 | B-L1 | `pkg/agent` session_refusal tests over DS-9 (queued; dispatched-unstarted; save failure) |
 | FR-L2 | B-L2 | evidence-folder approval receipt checked by audit before WP-L code (**audit-oracle**) |
@@ -1704,15 +1741,16 @@ yet (no PASS is claimed).
 | FR-X2 | **B-X2** (its own declared scenario — link fixed round-3) | ancestry + blob-hash receipt in the evidence folder (**audit-oracle**; no import; round-2 F13) |
 | FR-X3 | B-J3 (verify), §11 ownership | `make verify-contracts` green + generated-tree diff reviewed by the backend owner (**audit-oracle**) |
 
-Totals: 57 FRs, each with a scenario and a test/hands-on/audit-oracle row;
-72 declared BDD scenarios (B-H9 and B-E9 added round-4). Seven of them
+Totals: 56 FRs, each with a scenario and a test/hands-on/audit-oracle row;
+70 declared BDD scenarios (B-H9 and B-E9 added round-4; B-E8 and B-J2 removed
+in the decision round — §20). Six of them
 (FR-B2's endpoint row if a genuine PermissionRequest remains, FR-B5, FR-C3's
-behavioral half, FR-E5, **B-E8** until the founder answers, **FR-F4 via
-B-F6** until the founder approves — labels corrected round-4 R3-F07,
+behavioral half, FR-E5, **FR-F4 via
+B-F6** until the Mac team's clean-up receipt exists — labels corrected round-4 R3-F07,
 B-H5/B-H6/**B-H9** at runtime) are **explicitly OPEN** pending their named
-capture, decision or execution — stated per row, not silently passed.
+capture, receipt or execution — stated per row, not silently passed.
 Documentation/process FRs
-(A4, B6, C5, F7, I5, L2, X1, X2, J3, X3, F4-pre-approval) are verified by
+(A4, B6, C5, F7, I5, L2, X1, X2, J3, X3, F4) are verified by
 their named audit-oracle rows — the stated exemption, not missing tests.
 
 ## 13. Hands-on rows (set-up + pass-when)
@@ -1733,28 +1771,31 @@ their named audit-oracle rows — the stated exemption, not missing tests.
 ## 14. Open questions for the architect (real ones only)
 
 Q5, Q7 and Q11 are **resolved by the CA addendum** (applied above as D6/D13/D14
-and verified against the code this round); Q8 was resolved in round 2. They
-stay listed so the resolution and its verification are traceable.
+and verified against the code this round); Q8 was resolved in round 2; Q4,
+Q6, Q9 and Q10 were **resolved by the CA at 08:32Z the same day** (applied in
+this decision round — §20). They stay listed so the resolution and its
+verification are traceable. Q1–Q3 stay OPEN until their named captures and
+receipts.
 
 | # | Question | Status | Resolution / why it is real |
 |---|---|---|---|
 | Q1 | Does installed OpenCode 1.19.6 accept `--dangerously-skip-permissions`, or silently ignore it (then an `ask` could hang)? | **OPEN** | CA ❓; `run --help` does not list it; behaviour Unknown. HO-1 settles it before WP-E; spec already pins the target posture (D3) |
 | Q2 | How does a resumed Codex run keep workspace-write when `exec resume` rejects `--sandbox` (recorded check, `driver_codex.go:306-313`)? | **OPEN** | Current-CLI behaviour Unknown; the epic calls the resumed-run sandbox loss a user-visible gap. HO-4 (`--help` + real resume run). If no supported mechanism exists: document honestly, file the Codex-CLI gap, keep the behavioral row OPEN — no undocumented flag |
 | Q3 | What is one Claude "turn" for the Omnipus backstop (assistant event vs message vs API round), and what does the `error_max_turns` result carry? | **OPEN** | G14's "may stop before its configured limit" implies over-counting; the capture decides. Decide from the FR-A1 turn-limit capture; until then per-assistant-event counting stays as backstop and Claude's native cap is primary (FR-B5) |
-| Q4 | Home for CLI billing wording: new CLI-side table in `cli_failure_kinds.go` vs extending the provider-mirrored `billingPhrases` (SC-3 "must agree" rule, comment `translate_error_provider_messages.go:23-27`) | **OPEN** | Adding CLI wording to the mirrored list breaks the mirror rule. Recommendation: new CLI-side table in `cli_failure_kinds.go`; the provider mirror stays exactly five phrases; classifier order unchanged (billing before rate-limit) |
+| Q4 | Home for CLI billing wording: new CLI-side table in `cli_failure_kinds.go` vs extending the provider-mirrored `billingPhrases` (SC-3 "must agree" rule, comment `translate_error_provider_messages.go:23-27`) | **RESOLVED (CA, 23 Dec 2026, 08:32Z)** | **The CLI programs get their own table** — CLI wording lives in its own CLI-side tables in `cli_failure_kinds.go`, not in a shared table with the native agents. The provider-mirrored `billingPhrases` list keeps exactly its five native-agent phrases and is not extended with CLI wording; classifier order unchanged (billing before rate-limit). Applied in FR-C4 and FR-D3 |
 | Q5 | G19 tagged-path replay identity | **RESOLVED (CA addendum, option A)** — applied as D6, verified: `ErrorFrame.yaml`/`ErrorPayload.yaml` carry no refused-input field (closed objects); the SPA live path already reads `entry_id` (`src/lib/llm-error.ts:269`, `frames.ts:1869`) and both notice helpers dedup on a supplied id (**by `errorEntryId` only — the canonical-id half the CA's shared check requires is missing there and is added by FR-H5, round-4 R3-F01**); `refuseTaskChat` already saves first (its saved entry is discarded today — carrier completed round-4 R3-F05); only #1343 among 23 open PRs touches the two schema files. **The checker's reverse-order counterexample was verified in code and became FR-H5's pinned constraint** (the `replayAlreadyApplied` shared-check extension); **round 4 added the canonical-history-first counterexample as a second pinned constraint** (the live helpers' extension) | — |
-| Q6 | What happens to a message sent during the task run's startup window (untraced)? | **OPEN** | Epic G16 open point; `liveExternalTaskRecord` requires a run in flight. Recommendation: refuse with the approved queued-helper sentence (WP-L), shown and saved — consistent with "never queue into a consumer that does not exist" (`steer_route.go:162-166` doc); queue-after-startup rejected as it needs a new holding mechanism |
+| Q6 | What happens to a message sent during the task run's startup window (untraced)? | **RESOLVED (CA, 23 Dec 2026, 08:32Z)** | **Refuse during start-up with the approved sentence** (WP-L): the message is refused with the approved queued-helper sentence, shown and saved — never silently dropped, never queued into a consumer that does not exist (`liveExternalTaskRecord` requires a run in flight, `steer_route.go:162-185`); queue-after-startup was rejected as it needs a new holding mechanism. Applied in FR-I2, B-I4 and DS-8 |
 | Q7 | G15 mechanics | **RESOLVED (CA addendum)** — applied as D13, verified: `resumeNativeID` unexported (`runner.go:228-234`); `NativeConversationReporter` bool-only (`:348-360`); `ResumeWith` instance-bound; three admission points refuse without a holder; the pre-spawn marker is strict (`external_run_session.go:224-244`) | — |
 | Q8 | ~~Which duplicate G17 row to drop~~ — **resolved (round 2)**: neither is written twice today (`task_run_loop.go:892` guard, §5.1) | **RESOLVED** | WP-I carries the regression test only (FR-I4) |
-| Q9 | What evidence may each "Check CLI" auth guess honestly use (Claude: which file; OpenCode: which auth.json/env keys does the installed version actually honour)? | **OPEN** | G10; today's guesses are wrong in both directions. Claude: a credentials file under the config dir (drop the bare `~/.claude.json` fallback); OpenCode: `auth.json` plus the env keys the installed CLI demonstrably honours (from its docs/config), then honest "not verified" otherwise |
-| Q10 | Which body sets `externalLiveOutput` for task runs without disturbing the dedup-by-id scheme? | **OPEN** | H3; the flag is steered-body-only today. Recommendation: the task-run external body sets it before the run; the steered body and `recordExternalOutput` stay untouched; fixture test proves live ids == saved row ids |
+| Q9 | What evidence may each "Check CLI" auth guess honestly use (Claude: which file; OpenCode: which auth.json/env keys does the installed version actually honour)? | **RESOLVED (CA, 23 Dec 2026, 08:32Z)** | **Only sign-ins that are really honoured** count as evidence: the evidence set per program may contain only the credential mechanisms/sign-ins the installed CLI demonstrably honours at run time (receipt: its docs/config plus a real check) — a file merely present or a key exported but unused is not evidence. The per-program evidence list is still pinned from real-install checks. Applied in FR-K2 and §11 row 10 |
+| Q10 | Which body sets `externalLiveOutput` for task runs without disturbing the dedup-by-id scheme? | **RESOLVED (CA, 23 Dec 2026, 08:32Z)** | **The task-run body sets the flag**: the task-run external body (`pkg/agent/task_executor_run.go`, which today constructs the turn without the flag, `:712`) sets `ts.externalLiveOutput` before the run; the steered body (`steer_turn_body.go:203`) and `recordExternalOutput` stay untouched; a fixture test proves live ids == saved row ids. Applied in FR-I3 and §11 row 12 |
 | Q11 | G11 endpoint policy | **RESOLVED (CA addendum)** — applied as D14, verified: the fixed nonconfigurable prompt (`rest_executor_smoketest.go:128-132`, `:526`); the nil-handler denial and its protecting test; `driver_claude.go:482-499` reports every `tool_use` as a PermissionRequest (the fault FR-B2 fixes); the endpoint regression reuses the suite's real-driver stub-binary technique | — |
 
 ## 15. Founder decisions (answered 23 Dec 2026, 09:33Z)
 
 **Answers (founder, 23 Dec 2026, 09:33Z, relayed by the Project Manager):**
 1. §15.1 **Option A: the Claude Code helper stays as today** (asks for nothing); the user docs say plainly what the risk is and that this mode suits isolated machines (FR-X1, `docs/agents.md`). No Claude permission-flag code change.
-2. §15.2 **The sentence for a stopped helper whose history is partly unsaved is exactly: "This helper was stopped."** Nothing about missing messages (founder's words: "do not mention the missing messages"). The internal typed warning may stay attached, but no parent-facing text beyond this sentence ships; the evidence row records the approved sentence and its source.
+2. §15.2 **The sentence the parent sees for a stopped helper is exactly: "This helper was stopped."** — and nothing else, nothing about missing messages (founder's words: "do not mention the missing messages"). CA (09:34Z): the preparation FR-J2 (a warning path for the stopped case) is **removed from the spec** in this decision round — with the sentence decided, it would have no user; **H1 is closed by this decision**. A failed history save stays a server log line: that log line already exists today (`announceExternalSaveFailure`, `external_live_view.go:368-369` — error level, raw cause, once per turn; §6) and no change is planned. The evidence row records the approved sentence and its source.
 3. §15.3 **No migration code and no live-record rewrite by this epic.** The old inert tool settings on existing third-party helper agents are cleaned by hand on the live instance by the Mac team after #1969 lands (copy saved first). New helpers get none (FR-F3). FR-F4 and B-F6 below become: a hand-clean-up receipt from the Mac team, not a code change.
 
 The original question text follows for the record.
@@ -1775,7 +1816,8 @@ The original question text follows for the record.
    decision"). Prometheus drafts the candidates; the founder picks. **Until
    the answer lands, nothing parent-facing ships in the stopped path — no
    interim or substitute copy** (round-2 F10; FR-J2 is internal plumbing
-   only). The options put to the founder are exactly the epic's two framings:
+   only; *(decision round: FR-J2 was removed and H1 is closed — answer 2
+   above*)). The options put to the founder are exactly the epic's two framings:
    reuse the existing neutral `transcript_save_failed` sentence for the
    stopped path too, or a distinct stopped-specific sentence drafted by
    prometheus. The approved sentence and its source are recorded in the
@@ -1784,7 +1826,10 @@ The original question text follows for the record.
    Test Lab coder agents' Deny entries): removing a stored policy map from
    live records is a data change on live instances — founder's yes needed;
    executed by the owner as a record rewrite (value edits alone cannot
-   produce absence, and R1 forbids deletion). The entries are inert meanwhile
+   produce absence, and R1 forbids deletion; *(decision round: no migration
+   code and no live-record rewrite by this epic — answer 3 above; the
+   clean-up is the Mac team's hand procedure after landing, copy saved
+   first*)). The entries are inert meanwhile
    (ruling §4). New creations need no decision — they become policy-free by
    FR-F3. Verification after approval: B-F6.
 4. Nothing else: hide-vs-disable is ruled (hide, D8); G15/G19 are CA-ruled
@@ -1795,7 +1840,9 @@ The original question text follows for the record.
 
 `docs/agents.md`: Claude answer/tool/turn-limit behaviour (FR-B6); Codex tool
 activity, cap semantics (`:393`) and the resume-sandbox fact (FR-C2/C3/C5);
-task-chat behaviour (`:342`, FR-I5); posture sentences (WP-E);
+task-chat behaviour (`:342`, FR-I5); posture sentences (WP-E — for Claude,
+§15.1's risk note: the helper asks for nothing and Anthropic advises this
+mode only for isolated machines);
 `docs/settings.md` only if the posture sentence changes. The
 resume/refusal paragraph (`:341` — "started and is no longer retained ⇒
 refused", Verified; round-2 ledger row 15) changes with WP-G where "no longer
@@ -1832,12 +1879,15 @@ goals remain refused, FR-J1).
 | 21 | Status-line guard syntax | `scripts/check-spec-status.sh` (anchored whole-line regex over five values) — read rounds 1–2; v4 line 7 is exactly `Status: Draft` | Verified |
 | 22 | Runtime unknowns | OpenCode flag acceptance (Q1); Codex resume mechanism (Q2); Claude turn semantics (Q3); `turn.completed` frequency per run; real error wordings; tool-only-run shape; tagged/task/untagged **and history-first** replay behaviour at runtime; all test outcomes | Unknown (named captures/decisions: HO-1..HO-4, HO-10, FR-A1/A2, B-H5/B-H6/B-H9, B-E9 tests) |
 
-**Gaps this draft deliberately leaves open**: open questions Q1–Q4, Q6, Q9,
-Q10 (Q5/Q7/Q8/Q11 resolved — §14); founder decisions §15.1–15.3; the WP-A
-captures; the FR-F5 enumerated screen list and WP-I's task-chat UI files
+**Gaps this draft deliberately leaves open**: open questions Q1–Q3 (Q4–Q11
+resolved — §14); the WP-A captures; the WP-L approved sentence (D10 —
+prometheus/founder approval before WP-L code); the Mac-team hand-clean-up
+receipt for existing records (§15.3 — the founder's decision is made; the
+receipt is owed); the FR-F5 enumerated screen list and WP-I's task-chat UI files
 (produced by their audit passes before the frontend list freezes); the four
 named ownership slots (backend developer, frontend developer, test author, docs writer) (filled by the lead at kickoff, §11); all test
-execution and hands-on receipts. v2's Q5-mechanism and Q7-composition OPEN
+execution and hands-on receipts. The founder's three decisions (§15.1–15.3)
+are answered and applied (§20). v2's Q5-mechanism and Q7-composition OPEN
 items are closed by the CA rulings; no new design OPEN item replaced them.
 
 ## 18. Changes since v2 (checker findings R2-F01–R2-F09)
@@ -1897,3 +1947,30 @@ unchanged.
 
 No finding was rejected. No CA decision re-opened. v3b, v3, v2, v1 and all
 earlier reports are untouched files; this draft is a new file (v4).
+
+## 20. Changes in this decision round (23 Dec 2026)
+
+This round applies decisions and opens no new design question: the founder's
+three answers of 09:33Z (§15) and the CA's four resolved questions of 08:32Z
+(§14) were applied to the operative text. The draft is renamed **v5** for this
+round (the report reviewing it is the v5 round's report). No requirement not
+named below was weakened; Q1–Q3 stay OPEN; FR-J1 (the warning for a
+**finished** helper with a goal) stays — it is a different case from the
+closed H1; the G11 driver fault stays with FR-B2 (D14 — every `tool_use`
+reported as a permission request is fixed by the mapping, not by a posture
+change); FR-E1/E2 stay for OpenCode and Codex. The historical sections §18
+and §19 are left exactly as written.
+
+| Decision | What changed (every place touched) |
+|---|---|
+| **D-F1** (founder §15.1, option A: the Claude Code helper stays exactly as today, asks for nothing) | §1 item 6 (scope 1 decided); §3 D4 rewritten (the answer recorded, no longer pending); FR-E1 rewritten — the "if the founder chooses the safer mode" text and the conditional `driver_claude.go`/`argsafety.go` Claude posture are gone; the docs risk sentence kept (Anthropic advises this mode only for isolated machines — FR-E1, FR-X1, §16); FR-E2 rewritten (Claude's argsafety entries are not edited); §9 scenario **B-E8 deleted** (it existed only for the conditional founder branch); §11 row 5 — the conditional Claude driver file row and the "Claude part waits for the founder" gate removed; §12 rows FR-E1/FR-E2 lose their B-E8 links; §12 totals and OPEN list updated |
+| **D-F2** (founder §15.2: the parent sees exactly "This helper was stopped.", nothing about missing messages; CA 09:34Z) | **FR-J2 removed** (a prepared warning path for the stopped case would have no user) — replaced in §7 by a tombstone note stating that H1 is closed and what the parent sees; **B-J2 deleted**; the DS-9 stopped-warning row removed; §8 non-behavior 11 rewritten from "no copy before the founder answers" to the decided "nothing about missing messages ships"; §11 row 11 — WP-J's files, test window and gate narrowed (no stopped-path work); §12 FR-J2 row removed; FR-J1's cross-reference to FR-J2 fixed; §15 answer 2 updated (the earlier "internal typed warning may stay attached" clause is superseded by the CA's 09:34Z ruling) and the historical question text marked superseded. A failed history save stays a **server log line** — verified to exist today (`announceExternalSaveFailure`, `external_live_view.go:363-382`; new §6 row) — so no new log requirement was added. FR-J1 stays |
+| **D-F3** (founder §15.3: no migration code and no live-record rewrite by this epic; the Mac team hand-cleans the existing records after landing, copy saved first) | FR-F4 rewritten (the deliverable is a hand-clean-up receipt from the Mac team — not a code change); B-F6 rewritten (the receipt is the check; no migration/rewrite code exists in this epic); §12 FR-F4 row rewritten (audit-oracle = the receipt; OPEN until the receipt exists); §12 totals' OPEN list updated; §15's historical question 3 marked superseded. FR-F3 (new helpers get no stored policy) is untouched |
+| **Q4/Q6/Q9/Q10 resolved (CA 08:32Z; §14)** | §14: the four rows moved to RESOLVED with their answers; the preamble updated. Q4 applied in FR-C4 (own CLI-side tables; the provider mirror keeps its five phrases) and FR-D3; Q6 applied in FR-I2, B-I4 and DS-8 (refuse during start-up with the approved sentence); Q9 applied in FR-K2 and §11 row 10 (only sign-ins that are really honoured count as evidence); Q10 applied in FR-I3 and §11 row 12 (the task-run body `pkg/agent/task_executor_run.go` sets the flag; the steered body stays untouched). §7 WP-A's prerequisite line and §11 row 1's gate updated (Q3 stays; Q4 resolved) |
+
+Counts: **56 FRs** (was 57 — FR-J2 removed), **70 declared BDD scenarios**
+(was 72 — B-E8 and B-J2 removed), 56 traceability rows (was 57), and **six**
+explicitly OPEN items in §12's totals (was seven — B-E8's founder-gated item
+is gone; FR-F4's item stays, now gated on the Mac team's receipt). Nothing
+else was renumbered: the FR-J2/B-J2 numbers are retired (not reused), so
+older reports' references stay unambiguous.
