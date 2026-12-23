@@ -218,6 +218,12 @@ type Root struct {
 	// Both zero-valued (the default) means FS already IS the true root.
 	ScopePrefix    string
 	AncestorIgnore []AncestorIgnoreLayer
+	// OpenRegular is the caller's safe-open capability for this root (see
+	// RegularOpener). It is a field rather than an optional method on FS
+	// because fs.Sub, which callers use to scope a root to a folder, does
+	// not pass extra methods through. Nil means the root cannot open files
+	// for metadata reads, so creation times on it are unknown.
+	OpenRegular RegularOpener
 }
 
 // Options is one search request.
