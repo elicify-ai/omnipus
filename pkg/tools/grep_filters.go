@@ -64,7 +64,7 @@ func grepFilterParameters() map[string]any {
 		"modified_after":  dateParam("Only files last modified at or after this instant."),
 		"modified_before": dateParam("Only files last modified strictly before this instant."),
 		"created_after": dateParam("Only files created at or after this instant. A file whose creation date " +
-			"the disk does not report never matches, and is counted."),
+			"the disk does not report never matches, and is counted in the result's no-creation-date count."),
 		"created_before": dateParam("Only files created strictly before this instant (same unknown rule)."),
 		"min_size_bytes": map[string]any{
 			"type":        "integer",
