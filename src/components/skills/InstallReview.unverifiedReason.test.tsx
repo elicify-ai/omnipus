@@ -84,7 +84,7 @@ import * as api from '@/lib/api'
 import type { SkillSearchResult } from '@/lib/api'
 import { useSkillPermissionNetwork } from '../../../tests/helpers/skill-permission-network'
 
-const permissions = useSkillPermissionNetwork(() => ({
+useSkillPermissionNetwork(() => ({
   policies: {},
   skill_policies: {},
   visibility: {},
