@@ -15600,7 +15600,7 @@ export interface components {
                 files: {
                     /**
                      * @description Path of the file inside the bundle.
-                     * @example agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/SOUL.md
+                     * @example omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/SOUL.md
                      */
                     path: string;
                     /**

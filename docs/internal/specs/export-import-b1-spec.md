@@ -530,7 +530,7 @@ Boundary conditions:
 
 - Empty selection → Review unavailable, hint shown (US-2.2).
 - Built-in agent → never listed, no Quick Export button; reached by address → `core_agent_not_exportable` text, nothing ticked (US-3.2, 3.3).
-- Agent deleted between Review and Download → `agent_not_found` text on Download, **Back to choose**.
+- Agent deleted between Review and Download → the download link's tab answers 404 `agent_not_found` and no file is saved; the Download step itself is not told. The way back is **Change choice** on the Download step, which returns to Choose with the choice kept (Update 9 Dec 2026, CA ruling 217: the download is a plain link).
 - Review dropped on the server (restart, eviction) while the Review stays open → the re-read before Download answers 404 → Choose with the expired notice (MIN-002).
 - Reload in the same tab while the record is `apply_sent` → Outcome-unknown screen, no cancel, no apply (MAJ-002). Reload after a known refusal (record `previewed`) → one cancel, read by "What a cancel answer proves". A second tab has no record: its one cancel's answer decides, and 404, 409 or a lost answer → Uncertain screen (R2-MAJ-002).
 - Apply commits but its answer is lost → one request only, Outcome-unknown screen (MAJ-001).
@@ -812,9 +812,11 @@ Stated limit: the review re-read and the export are two requests, and the export
 **Traces to**: User Story 2, Acceptance Scenario 4
 **Category**: Error Path
 - **Given** a current review of "Writer" and Writer is then deleted
-- **When** the person selects "Download"
-- **Then** the step shows "This agent no longer exists." and "Back to review"
-- **And** no file is saved
+- **When** the person selects "Download file"
+- **Then** the download's tab shows the server's plain error text (`agent_not_found`, "agent not found") and no file is saved
+- **And** the Download step keeps **Change choice**, which returns to Choose with the choice kept
+
+> **Update 23 Dec 2026 (#1975):** aligned to the plain-link download recorded below (CA ruling 217, R8). Before this update the scenario read: the step shows "This agent no longer exists." and "Back to review" — that button and that inline text do not exist in the shipped UI; the Download step shows no error here, and the refusal appears in the download's own tab.
 
 #### Scenario: Audit failure stops the download
 **Traces to**: User Story 2, Acceptance Scenario 4
