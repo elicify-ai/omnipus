@@ -37,11 +37,11 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
-// missedRunBody is §13.6's frozen missed-run body (2026-12-23 dated line):
+// wantMissedRunBody is §13.6's frozen missed-run body (2026-12-23 dated line):
 // `It did not run on {value} because the server was not running then.
 // Missed runs are not run later; use Run now in the task if it is still
 // needed.`
-func missedRunBody(value string) string {
+func wantMissedRunBody(value string) string {
 	return fmt.Sprintf("It did not run on %s because the server was not running then. Missed runs are not run later; use Run now in the task if it is still needed.", value)
 }
 
@@ -230,7 +230,7 @@ func TestMissedRoutineRun_WebChatGetsCentreEntryAndNoChatLine(t *testing.T) {
 	// The frozen §13.6 body with {value} = the missed local day, formatted
 	// "Monday 21 December" in the routine's time zone (UTC here).
 	day := f.missedInstants[0].Format("Monday 2 January")
-	wantBody := missedRunBody(day)
+	wantBody := wantMissedRunBody(day)
 	if ev.cause != wantBody {
 		t.Fatalf("FR-L2-8/§13.6: the missed-run body must be the frozen sentence with the missed day:\n want %q\n got  %q", wantBody, ev.cause)
 	}
@@ -261,8 +261,8 @@ func TestMissedRoutineRun_NoSourceChatStillGetsCentreEntry(t *testing.T) {
 		t.Fatalf("FR-L2-8/S-L2-08: a routine with no source chat still gets exactly one schedule_failed centre event (today it gets none — only the waits-for-the-centre WARN); got %d events, all: %+v", len(events), f.collector.items)
 	}
 	day := f.missedInstants[0].Format("Monday 2 January")
-	if events[0].cause != missedRunBody(day) {
-		t.Fatalf("FR-L2-8/§13.6: the missed-run body must be the frozen sentence with the missed day:\n want %q\n got  %q", missedRunBody(day), events[0].cause)
+	if events[0].cause != wantMissedRunBody(day) {
+		t.Fatalf("FR-L2-8/§13.6: the missed-run body must be the frozen sentence with the missed day:\n want %q\n got  %q", wantMissedRunBody(day), events[0].cause)
 	}
 
 	if out := view.outboundTotal(); out != 0 {
@@ -292,8 +292,8 @@ func TestMissedRoutineRun_ExternalChatKeepsItsLineAndGetsTheEntry(t *testing.T) 
 		t.Fatalf("FR-L2-8/S-L2-07: the external-chat routine gets exactly one schedule_failed centre event (today it gets none); got %d events, all: %+v", len(events), f.collector.items)
 	}
 	day := f.missedInstants[0].Format("Monday 2 January")
-	if events[0].cause != missedRunBody(day) {
-		t.Fatalf("FR-L2-8/§13.6: the missed-run body must be the frozen sentence with the missed day:\n want %q\n got  %q", missedRunBody(day), events[0].cause)
+	if events[0].cause != wantMissedRunBody(day) {
+		t.Fatalf("FR-L2-8/§13.6: the missed-run body must be the frozen sentence with the missed day:\n want %q\n got  %q", wantMissedRunBody(day), events[0].cause)
 	}
 
 	// The #2197 line stays, unchanged, in the external chat.
@@ -351,7 +351,7 @@ func TestMissedRoutineRun_TwoMissedDaysJoinWithAnd(t *testing.T) {
 	}
 	wantValue := fmt.Sprintf("%s and %s",
 		f.missedInstants[0].Format("Monday 2 January"), f.missedInstants[1].Format("Monday 2 January"))
-	if events[0].cause != missedRunBody(wantValue) {
-		t.Fatalf("FR-L2-8/§13.6: two missed days join with 'and' in the frozen body:\n want %q\n got  %q", missedRunBody(wantValue), events[0].cause)
+	if events[0].cause != wantMissedRunBody(wantValue) {
+		t.Fatalf("FR-L2-8/§13.6: two missed days join with 'and' in the frozen body:\n want %q\n got  %q", wantMissedRunBody(wantValue), events[0].cause)
 	}
 }

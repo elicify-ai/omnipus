@@ -208,10 +208,14 @@ func newTrackerFixtureIn(t *testing.T, keys []string, storeDir string, storeUnde
 	wc.userID = "tracker-owner"
 	h.sessions[wc.userID] = wc
 	// Boot starts the tracker (gateway boot); the fixture must too, or the
-	// agent's observations never reach the store.
+	// agent's observations never reach the store. The tracker's feeds are
+	// wired onto the loop the way boot wires them, so the turns'
+	// observations flow: SetIncidentFeed is the agent-side seam (see the
+	// s1seams header — its absence is part of this file's red).
 	trackerDone := make(chan struct{})
 	t.Cleanup(func() { close(trackerDone) })
-	startIncidentTracker(store, al, al.GetConfig, home, trackerDone)
+	notifier := startIncidentTracker(store, al, al.GetConfig, home, newIncidentTracker(), trackerDone)
+	al.SetIncidentFeed(notifier.EnqueueActions, notifier.EnqueueMemory)
 	f := &trackerFixture{al: al, h: h, wc: wc, edge: edge, store: store, home: home}
 	f.al.SetEventSyncTap(func(event agent.Event) {
 		f.h.hubSyncTap(event)
