@@ -563,6 +563,9 @@ func (a *restAPI) installSkill(w http.ResponseWriter, r *http.Request) {
 			slug, stageDir, err = skills.StageUploadedSkill(uploadPath, stagingRoot)
 			skills.AuditUploadRefusal(personActor("rest-install"), uploadPath, err)
 		}
+		if err == nil {
+			result, err = skills.UploadInstallResult(stageDir)
+		}
 	}
 	if err != nil {
 		if stageDir != "" {
