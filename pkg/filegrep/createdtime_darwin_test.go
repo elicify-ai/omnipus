@@ -98,6 +98,7 @@ func (i zeroBirthInfo2205) Name() string       { return i.name }
 func (i zeroBirthInfo2205) Size() int64        { return i.size }
 func (i zeroBirthInfo2205) ModTime() time.Time { return i.mod }
 func (i zeroBirthInfo2205) IsDir() bool        { return false }
+func (i zeroBirthInfo2205) Mode() fs.FileMode  { return 0 } // regular file
 func (i zeroBirthInfo2205) Type() fs.FileMode  { return 0 }
 func (i zeroBirthInfo2205) Sys() any {
 	st := &syscall.Stat_t{}

@@ -43,7 +43,8 @@ func TestCreatedTime_Windows(t *testing.T) {
 		t.Fatalf("probe: %v", err)
 	}
 	wfd, ok := fi.Sys().(*syscall.Win32FileAttributeData)
-	supported := ok && !wfd.CreationTime.IsZero()
+	// syscall.Filetime has no IsZero: a zero FILETIME is both halves zero.
+	supported := ok && wfd.CreationTime.HighDateTime == 0 && wfd.CreationTime.LowDateTime == 0
 
 	res, err := Search(t.Context(), tu01Roots(t, dir), Options{
 		Query: "created-today", Case: CaseSmart,
@@ -101,6 +102,7 @@ func (i zeroCreationInfo2205) Name() string       { return i.name }
 func (i zeroCreationInfo2205) Size() int64        { return i.size }
 func (i zeroCreationInfo2205) ModTime() time.Time { return i.mod }
 func (i zeroCreationInfo2205) IsDir() bool        { return false }
+func (i zeroCreationInfo2205) Mode() fs.FileMode  { return 0 } // regular file
 func (i zeroCreationInfo2205) Type() fs.FileMode  { return 0 }
 func (i zeroCreationInfo2205) Sys() any {
 	w := &syscall.Win32FileAttributeData{}

@@ -38,8 +38,12 @@ func TestFilter_CandidatesChargeFilesBudget(t *testing.T) {
 		t.Fatalf("BS-49: want truncated with max_files, got truncated=%v reason=%s",
 			res.Truncated, res.TruncatedReason)
 	}
-	if res.Stats.FilesVisited > 10 {
-		t.Fatalf("D-14: candidates must stop at the Files limit, FilesVisited=%d", res.Stats.FilesVisited)
+	// D-14 charges a candidate to the budget at VISIT time, and the
+	// pre-change engine (bounds_test.go::TestFileGrep_BoundsMatrix "max_files",
+	// kept unchanged by 16.4) pins FilesVisited = limit+1 on truncation —
+	// "visits the file that trips the cap". Allow that same limit+1 here.
+	if res.Stats.FilesVisited > 11 {
+		t.Fatalf("D-14: candidates must stop at the Files limit (+1 for the file that trips the cap), FilesVisited=%d", res.Stats.FilesVisited)
 	}
 	// 8.2: with a Files limit of N, metadata reads are <= N. The counting
 	// wrapper sees every per-file metadata read the engine performs as a

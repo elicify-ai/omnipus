@@ -52,6 +52,18 @@ func (o oneDeadFileFS) Stat(name string) (fs.FileInfo, error) {
 	return fs.Stat(o.inner, name)
 }
 
+// tu12ModifiedBound drives the metadata stage with a MODIFIED bound (15.2:
+// the stage runs "when any date/size bound is set"), so the healthy root's
+// hit passes on its real modification time on EVERY OS — a created bound
+// would exclude an in-memory root's file as unknown-created (15.2) and the
+// leg would have nothing to keep.
+var tu12ModifiedBound = Options{
+	ModifiedBefore:    time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
+	HasModifiedBefore: true,
+}
+
+// tu12CreatedBound is the created bound for the second leg, where the
+// unknown-creation count itself is the assertion.
 var tu12CreatedBound = Options{
 	CreatedBefore:    time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC),
 	HasCreatedBefore: true,
@@ -65,7 +77,7 @@ func TestMetadataStage_RootLossIsFatal(t *testing.T) {
 	res, err := Search(t.Context(), []Root{
 		{Name: "", FS: healthy},
 		{Name: "m", FS: rootLossAfterListingFS{inner: fstest.MapFS{"gone.txt": {Data: []byte("x")}}}},
-	}, tu12CreatedBound)
+	}, tu12ModifiedBound)
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
@@ -104,7 +116,11 @@ func TestMetadataStage_RootLossIsFatal(t *testing.T) {
 	if resOne.Stats.FilesSkippedProblems != 1 {
 		t.Fatalf("D-9: the unreadable file counts in files_skipped_problems, got %d", resOne.Stats.FilesSkippedProblems)
 	}
-	if resOne.Stats.FilesWithoutCreatedDate != 0 {
-		t.Fatalf("D-9: an unreadable file is NOT a 'no creation date' count, got %d", resOne.Stats.FilesWithoutCreatedDate)
+	// 15.2: an in-memory FS has no creation capability, so ok.txt's creation
+	// date is UNKNOWN, and "unknown also FilesWithoutCreatedDate" (15.2 order
+	// per file) — the count is exactly 1, and it is ok.txt, never the
+	// unreadable one: "could not look" is not "has no date" (D-9/BS-15).
+	if resOne.Stats.FilesWithoutCreatedDate != 1 {
+		t.Fatalf("15.2: the in-memory file's unknown creation date counts, the unreadable one must not; got %d", resOne.Stats.FilesWithoutCreatedDate)
 	}
 }
