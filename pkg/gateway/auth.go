@@ -177,7 +177,17 @@ func checkBearerAuth(ctx context.Context, w http.ResponseWriter, r *http.Request
 		warnUnauthOnce.Do(func() {
 			slog.Warn("DEV MODE: API has no authentication. Set gateway.dev_mode_bypass=false for production.")
 		})
-		return AuthResult{Authenticated: true, User: &devBypassUser}
+		// #1096 FR-092: a request that also carries the cookie of a live
+		// browser sign-in keeps that sign-in, so preview minting (keyed by the
+		// sign-in id) works for signed-in browsers under the bypass. The
+		// identity stays devBypassUser and ViaSessionCookie stays false, so
+		// person-only routes keep refusing. No cookie, or one that does not
+		// resolve to a live sign-in, leaves the result exactly as before.
+		result := AuthResult{Authenticated: true, User: &devBypassUser}
+		if user, entry, err := middleware.ResolveBrowserSignIn(r, signInStoreFromContext(ctx), cfg.Gateway.Users); err == nil && user != nil {
+			result.BrowserSignIn = entry
+		}
+		return result
 	}
 
 	if !strings.HasPrefix(auth, prefix) {

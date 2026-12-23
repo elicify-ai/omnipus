@@ -64,6 +64,18 @@ function staleText(failure: Failure): string {
   return `The list could not be refreshed: ${reasonText(failure)}. It may be out of date.`
 }
 
+/** One line of the S6 outcome region. */
+type AnnouncementLine = { text: string; screenReaderOnly: boolean }
+
+function outcomeLine(text: string): AnnouncementLine {
+  return { text, screenReaderOnly: false }
+}
+
+/** The S5a text, announced in the region but drawn only by the warning Callout. */
+function staleLine(failure: Failure): AnnouncementLine {
+  return { text: staleText(failure), screenReaderOnly: true }
+}
+
 /**
  * How a failed request of this section ended (FR-097, CA ruling R2): a 401
  * first runs handleAuthError's fresh validity recheck, which signs out only
@@ -143,7 +155,9 @@ export function SignInSection() {
   const [staleFailure, setStaleFailure] = useState<Failure | null>(null)
   const [checkingList, setCheckingList] = useState(false)
   // `seq` re-keys the lines, so the same text twice in a row is announced again.
-  const [announcement, setAnnouncement] = useState<{ seq: number; lines: string[] }>({ seq: 0, lines: [] })
+  // A `screenReaderOnly` line is the S5a text: the warning Callout already
+  // shows it, so it is announced but not drawn a second time.
+  const [announcement, setAnnouncement] = useState<{ seq: number; lines: AnnouncementLine[] }>({ seq: 0, lines: [] })
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [pending, setPending] = useState(false)
   const pendingRef = useRef(false)
@@ -207,15 +221,21 @@ export function SignInSection() {
   // One announcement: the outcome line, plus the S5a text when the reload
   // failed and no outcome line already says so (CA ruling R4). Each line is
   // its own element inside the one polite status region.
-  const announce = (lines: string[]) => {
+  const announce = (lines: AnnouncementLine[]) => {
     setAnnouncement((prev) => ({ seq: prev.seq + 1, lines }))
   }
 
+  // S6: the text of the last outcome stays until the next action starts.
+  const clearAnnouncement = () => {
+    setAnnouncement((prev) => ({ seq: prev.seq, lines: [] }))
+  }
+
   const retryReload = async () => {
+    clearAnnouncement()
     const refreshed = await reload()
     if (refreshed === 'signed_out' || !mountedRef.current) return
     refreshed.apply()
-    if (refreshed.failure) announce([staleText(refreshed.failure)])
+    if (refreshed.failure) announce([staleLine(refreshed.failure)])
   }
 
   const finishPending = () => {
@@ -227,6 +247,7 @@ export function SignInSection() {
   const runEnd = async (id: string, label: string) => {
     pendingRef.current = true
     setPending(true)
+    clearAnnouncement()
     const index = sessions?.findIndex((s) => s.id === id) ?? -1
     let outcome: 'done' | 'gone' | Failure
     let failedWith: unknown = null
@@ -261,9 +282,11 @@ export function SignInSection() {
 
     if (outcome === 'no_answer') {
       announce([
-        refreshFailure
-          ? `No answer was received for ending ${label}, and the list could not be refreshed. It may be out of date.`
-          : `No answer was received for ending ${label}. The list below has been refreshed.`,
+        outcomeLine(
+          refreshFailure
+            ? `No answer was received for ending ${label}, and the list could not be refreshed. It may be out of date.`
+            : `No answer was received for ending ${label}. The list below has been refreshed.`,
+        ),
       ])
     } else {
       const line =
@@ -272,7 +295,7 @@ export function SignInSection() {
           : outcome === 'gone'
             ? 'That browser was already signed out.'
             : `Ending ${label} answered with an error. The list below shows the current state.`
-      announce(refreshFailure ? [line, staleText(refreshFailure)] : [line])
+      announce(refreshFailure ? [outcomeLine(line), staleLine(refreshFailure)] : [outcomeLine(line)])
     }
 
     if (outcome === 'gone') setFocusTarget({ kind: 'heading' })
@@ -282,6 +305,7 @@ export function SignInSection() {
   const runBulk = async () => {
     pendingRef.current = true
     setPending(true)
+    clearAnnouncement()
     let outcome: { ended: number } | Failure
     try {
       const answer = await withAnswerLimit((signal) => signOutOtherBrowsers(signal))
@@ -307,9 +331,11 @@ export function SignInSection() {
 
     if (outcome === 'no_answer') {
       announce([
-        refreshFailure
-          ? 'No answer was received for signing out other browsers, and the list could not be refreshed. It may be out of date.'
-          : 'No answer was received for signing out other browsers. The list below has been refreshed.',
+        outcomeLine(
+          refreshFailure
+            ? 'No answer was received for signing out other browsers, and the list could not be refreshed. It may be out of date.'
+            : 'No answer was received for signing out other browsers. The list below has been refreshed.',
+        ),
       ])
     } else {
       let line: string
@@ -319,7 +345,7 @@ export function SignInSection() {
       } else {
         line = 'Signing out other browsers answered with an error. The list below shows the current state.'
       }
-      announce(refreshFailure ? [line, staleText(refreshFailure)] : [line])
+      announce(refreshFailure ? [outcomeLine(line), staleLine(refreshFailure)] : [outcomeLine(line)])
     }
     setFocusTarget({ kind: 'heading' })
   }
@@ -369,9 +395,30 @@ export function SignInSection() {
       {/* FR-075: the search row "Signed-in browsers" exists in every state
           (loading, failed, loaded), so a search jump always finds and marks it. */}
       <div {...settingsRow('Signed-in browsers')} className="space-y-[var(--space-3)]">
-        <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">
-          Signed-in browsers
-        </p>
+        <div>
+          <p className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">
+            Signed-in browsers
+          </p>
+          {/* S6: one polite announcement per action, after the reload; no toast.
+              The outcome text is drawn here, above the list it refers to ("The
+              list below …"). The region stays mounted, empty between outcomes,
+              so a screen reader hears the first message too. Each drawn line
+              carries its own top gap, so an empty region adds no space. */}
+          <div role="status" aria-live="polite">
+            {announcement.lines.map((line) => (
+              <p
+                key={`${announcement.seq}-${line.text}`}
+                className={
+                  line.screenReaderOnly
+                    ? 'sr-only'
+                    : 'mt-[var(--space-2)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]'
+                }
+              >
+                {line.text}
+              </p>
+            ))}
+          </div>
+        </div>
 
         {loadingInitial && (
           <div className="space-y-[var(--space-3)]">
@@ -402,7 +449,8 @@ export function SignInSection() {
         {!loadingInitial && sessions && (
           <>
             {/* S5a: role="note" — never an alert; it is announced once through
-                the status region below when no outcome line says it (CA R4). */}
+                the status region above when no outcome line says it (#1096,
+                signed-in-browsers-spec.md outcome table). */}
             {staleFailure && (
               <Callout variant="warning" role="note">
                 <CalloutDescription>{staleText(staleFailure)}</CalloutDescription>
@@ -443,13 +491,6 @@ export function SignInSection() {
             </div>
           </>
         )}
-      </div>
-
-      {/* S6: one polite announcement per action, after the reload; no toast. */}
-      <div role="status" aria-live="polite" className="sr-only">
-        {announcement.lines.map((line) => (
-          <p key={`${announcement.seq}-${line}`}>{line}</p>
-        ))}
       </div>
 
       <ConfirmDialog

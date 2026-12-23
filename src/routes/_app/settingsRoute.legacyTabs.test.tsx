@@ -18,7 +18,8 @@
  * renders from the resolved tab, not from section data.
  *
  * RED today: the current route opens the OLD sections — ?tab=models shows
- * Models, ?tab=chat shows Chat, ?tab=devices shows Devices — so every
+ * Models, ?tab=chat shows Chat, ?tab=devices shows Devices (since #1096
+ * FR-103 the amended D-3 row 9 opens Sign-in) — so every
  * D-3 legacy mapping fails its "opens <new section>" assertion.
  */
 

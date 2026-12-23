@@ -6,10 +6,11 @@
  * FR-055, FR-058, FR-060, FR-061, S-Q3/S-Q12, FR-108 rider).
  *
  * Oracles (spec, never code):
- *   - FR-001: 12 sections in three groups — AI & agents (Providers, Memory &
+ *   - FR-001: 13 sections in three groups — AI & agents (Providers, Memory &
  *     recaps, System agents, Third-party agents, Limits); Security
- *     (Protection, Sandbox & network, Keys & secrets, Programs); System (Gateway, Data
- *     & retention, About).
+ *     (Protection, Sandbox & network, Keys & secrets, Programs, Sign-in);
+ *     System (Gateway, Data & retention, About). Sign-in added by #1096
+ *     FR-103, right after Programs in Security.
  *   - D-9 rows 1-2 / FR-058 / S-Q12 A: Limits holds the three groups
  *     "Context and tool results", "Model overrides" (collapsed),
  *     "Agents and goals".

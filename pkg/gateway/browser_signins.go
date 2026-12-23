@@ -156,7 +156,7 @@ func userInConfigFile(path, user string) bool {
 			"path", path, "error", err)
 		return true
 	}
-	var doc struct {
+	var doc struct { // not-wire-format: decode-only view of the local config.json account list, never sent over any wire
 		Gateway struct {
 			Users []struct {
 				Username string `json:"username"`

@@ -728,3 +728,156 @@ describe('CA R4 — the S5a stale warning announcements', () => {
     expect(stale2[0].closest('[role="note"]'), 'the S5a warning is role="note"').not.toBeNull()
   })
 })
+
+// ── G-23 — the outcome texts are visible, in the ONE status region, above the
+// list (spec line 408 "Inline text" + the outcome table 410–418; #1096). The
+// existing D-17 rows assert region MEMBERSHIP only — a text inside role="status"
+// can still be invisible (sr-only). These rows pin the full target shape: the
+// exact spec text inside the role="status" region, sr-only on NEITHER the
+// element NOR any ancestor, the region BEFORE the list in document order,
+// exactly ONE status region, and for "no answer, refresh failed" the warning
+// text visible exactly once (any status copy of it may exist only as sr-only).
+// Oracles from the spec lines, never from the code.
+//
+// RED on the pre-change tree: if any row is green here that is a finding to
+// report, never a pass to celebrate.
+
+/** True when el or any ancestor carries the sr-only class (invisible by CSS). */
+function hasSrOnlyAncestor(el: Element): boolean {
+  let node: Element | null = el
+  while (node) {
+    if (node.classList.contains('sr-only')) return true
+    node = node.parentElement
+  }
+  return false
+}
+
+/**
+ * The G-23 shape for one outcome text: the exact spec text sits inside the
+ * role="status" region, visible (no sr-only on it or any ancestor), the
+ * section carries exactly ONE status region at the settled moment, and that
+ * region precedes the list in document order ("The list below …").
+ */
+async function expectG23OutcomeShape(text: string) {
+  const node = await screen.findByText(text)
+  const region = node.closest('[role="status"]')
+  expect(region, `${text} must sit inside the role="status" region (spec line 408)`).not.toBeNull()
+  expect(
+    hasSrOnlyAncestor(node),
+    `${text} must not carry sr-only on itself or any ancestor (G-23: the outcome text is visible inline)`,
+  ).toBe(false)
+  // Scoped to the Sign-in section's row container (data-settings-row, FR-075):
+  // other components may render their own status regions elsewhere on the
+  // document; the CA's "ONE visible status region" is this section's.
+  const row = document.querySelector('[data-settings-row="signed-in-browsers"]')
+  expect(row, 'the Sign-in section row container must be rendered').not.toBeNull()
+  const regions = row!.querySelectorAll('[role="status"]')
+  expect(regions.length, `exactly one role="status" region inside the Sign-in section (G-23); found ${regions.length}`).toBe(1)
+  const list = screen.getByRole('list', { name: 'Signed-in browsers' })
+  expect(
+    region!.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+    'the status region must come before the list in document order (G-23: above the list)',
+  ).toBeTruthy()
+}
+
+describe('G-23 — outcome texts are visible, in the one status region, above the list', () => {
+  it('the status region is permanently mounted and empty before any action, above the list', async () => {
+    await openLoadedSection()
+    // Scoped to the Sign-in section's row container (data-settings-row, FR-075):
+    // other components may render their own status regions elsewhere.
+    const row = document.querySelector('[data-settings-row="signed-in-browsers"]')
+    expect(row, 'the Sign-in section row container must be rendered').not.toBeNull()
+    const regions = row!.querySelectorAll('[role="status"]')
+    expect(
+      regions.length,
+      `exactly one role="status" region inside the Sign-in section before any action (G-23); found ${regions.length}`,
+    ).toBe(1)
+    const list = screen.getByRole('list', { name: 'Signed-in browsers' })
+    expect(
+      regions[0].compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the status region must come before the list in document order (G-23: above the list)',
+    ).toBeTruthy()
+  })
+
+  it('End 204: "Safari on iPadOS is signed out." is a visible line in the one status region, above the list', async () => {
+    await openLoadedSection()
+    routes = [
+      listRoute(),
+      endRoute('bbbbbbbbbbbbbbbb', () => {
+        currentList = currentList.filter((s) => s.id !== 'bbbbbbbbbbbbbbbb')
+        return { status: 204 }
+      }),
+    ]
+    fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
+    await expectG23OutcomeShape('Safari on iPadOS is signed out.')
+  })
+
+  it('End 404: "That browser was already signed out." is a visible line in the one status region, above the list', async () => {
+    await openLoadedSection()
+    routes = [
+      listRoute(),
+      endRoute('bbbbbbbbbbbbbbbb', () => {
+        currentList = currentList.filter((s) => s.id !== 'bbbbbbbbbbbbbbbb')
+        return { status: 404, body: { error: 'no signed-in browser with this id', code: 'browser_session_not_found' } }
+      }),
+    ]
+    fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
+    await expectG23OutcomeShape('That browser was already signed out.')
+  })
+
+  it('End 500: "Ending Safari on iPadOS answered with an error. The list below shows the current state." is a visible line in the one status region', async () => {
+    await openLoadedSection()
+    routes = [
+      listRoute(),
+      endRoute('bbbbbbbbbbbbbbbb', () => ({ status: 500, body: { error: 'boom' } })),
+    ]
+    fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
+    await expectG23OutcomeShape('Ending Safari on iPadOS answered with an error. The list below shows the current state.')
+  })
+
+  it('bulk n>1: "2 other browsers are signed out." is a visible line in the one status region, above the list', async () => {
+    await openLoadedSection()
+    routes = [
+      listRoute(),
+      bulkRoute(() => {
+        currentList = currentList.filter((s) => s.current)
+        return { status: 200, body: { ended: 2 } }
+      }),
+    ]
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out other browsers…' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out other browsers' }))
+    await expectG23OutcomeShape('2 other browsers are signed out.')
+  })
+
+  it('End: no answer, refresh failed — the warning text is visible exactly once; any status copy is sr-only only', async () => {
+    await openLoadedSection()
+    // The End and the reload both fail (row 5b scenario): network failure
+    // counts as "no answer" (FR-106), the refresh failure keeps the rows and
+    // shows the S5a warning.
+    routes = [
+      { method: 'GET', path: '/api/v1/auth/browser-sessions', reply: () => ({ fail: 'network' }) },
+      endRoute('bbbbbbbbbbbbbbbb', () => ({ fail: 'network' })),
+    ]
+    fireEvent.click(screen.getByRole('button', { name: 'End Safari on iPadOS' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'End sign-in' }))
+    await screen.findByText(
+      'No answer was received for ending Safari on iPadOS, and the list could not be refreshed. It may be out of date.',
+    )
+    const warning = 'The list could not be refreshed: no answer was received from the server. It may be out of date.'
+    const matches = screen.getAllByText(warning)
+    const visible = matches.filter((el) => !hasSrOnlyAncestor(el))
+    expect(
+      visible.length,
+      `the warning text must be visible exactly once (G-23); found ${visible.length} visible of ${matches.length} in the DOM`,
+    ).toBe(1)
+    for (const hidden of matches.filter((el) => hasSrOnlyAncestor(el))) {
+      expect(
+        hidden.closest('[role="status"]'),
+        'a non-visible copy of the warning text may exist only as the status region sr-only copy (G-23)',
+      ).not.toBeNull()
+    }
+  })
+})

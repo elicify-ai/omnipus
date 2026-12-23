@@ -517,7 +517,7 @@ Each row shows the browser and system (for example "Chrome on macOS"), when it s
 | **End** on a row | Asks "End this browser's sign-in?" ("<browser> will be signed out. You stay signed in here."). **End sign-in** ends it at once. |
 | **Sign out other browsers…** | Shown when another browser is signed in. Asks "Sign out other browsers?" ("Every browser except this one will be signed out. You stay signed in here."). Confirming ends every other browser at once. With only this browser signed in, the section says **No other browsers are signed in** instead. |
 
-While an action waits for the server, the confirmation shows **Ending…** or **Signing out…** and cannot be cancelled; it waits at most 15 seconds. After every action the list reloads, and one line under the section says what happened:
+While an action waits for the server, the confirmation shows **Ending…** or **Signing out…** and cannot be cancelled; it waits at most 15 seconds. After every action the list reloads, and one line under the **Signed-in browsers** heading, above the list, says what happened; it stays until your next action:
 
 | Result | What the section says |
 |---|---|

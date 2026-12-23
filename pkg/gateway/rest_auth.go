@@ -1534,7 +1534,7 @@ func checkStoredPassword(path, username, password string) error {
 	if err != nil {
 		return fmt.Errorf("read config: %w", err)
 	}
-	var doc struct {
+	var doc struct { // not-wire-format: decode-only view of the local config.json account list, never sent over any wire
 		Gateway struct {
 			Users []struct {
 				Username     string `json:"username"`

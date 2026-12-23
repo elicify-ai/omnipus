@@ -174,6 +174,12 @@ func (a *restAPI) handleEndBrowserSession(w http.ResponseWriter, r *http.Request
 		saveErr error
 	)
 	_ = store.Do("end", "end-browser-session", func(tx *browsersession.Tx) error {
+		// FR-095: the caller's own sign-in is checked again under the
+		// registry lock; one that ended meanwhile ends nothing.
+		if current != nil && tx.Lookup(user.Username, current.ID) == nil {
+			status = http.StatusUnauthorized
+			return nil
+		}
 		if current != nil && current.ID == id {
 			status = http.StatusConflict
 			return nil
@@ -187,6 +193,8 @@ func (a *restAPI) handleEndBrowserSession(w http.ResponseWriter, r *http.Request
 		return nil
 	})
 	switch {
+	case status == http.StatusUnauthorized:
+		jsonErr(w, http.StatusUnauthorized, "not authenticated")
 	case status == http.StatusConflict:
 		jsonErrCode(w, http.StatusConflict, errBrowserSessionIsCurrent, "browser_session_is_current")
 	case status == http.StatusNotFound:
@@ -217,11 +225,22 @@ func (a *restAPI) handleSignOutOthers(w http.ResponseWriter, r *http.Request) {
 	var (
 		ended   []browsersession.Ended
 		saveErr error
+		stale   bool
 	)
 	_ = store.Do("sign-out-others", "sign-out-others", func(tx *browsersession.Tx) error {
+		// FR-095: the caller's own sign-in is checked again under the
+		// registry lock; one that ended meanwhile ends nothing.
+		if tx.Lookup(user.Username, current.ID) == nil {
+			stale = true
+			return nil
+		}
 		ended, saveErr = tx.EndAllExcept(user.Username, current.ID, browsersession.CauseSignOutOthers)
 		return nil
 	})
+	if stale {
+		jsonErr(w, http.StatusUnauthorized, "not authenticated")
+		return
+	}
 	if saveErr != nil {
 		jsonErr(w, http.StatusInternalServerError, errSignInRemovalNotSaved)
 		return

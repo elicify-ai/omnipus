@@ -6,7 +6,8 @@
  * Targeted file only (spec, Test Implementation Order row 29).
  *
  * Rows covered here (spec "Hands-on UAT rows"):
- *   - G-01 (US-1 AS1, AS2): 12 sections in 3 groups, no Sign-in; the open
+ *   - G-01 (US-1 AS1, AS2; amended by #1096 FR-103): 13 sections in 3
+ *     groups, Sign-in after Programs in Security; the open
  *     section survives a reload.
  *   - G-02 (US-1 AS3–AS7, spot-check incl. devices): D-3 links land per D-3.
  *   - G-03 (US-1 AS8–AS10): "web search" → Providers; Tool permissions /
@@ -72,7 +73,7 @@ async function openSettings(page: Page, search = '') {
 }
 
 test.describe('G-01 — structure and reload (US-1 AS1, AS2)', () => {
-  test('12 sections in three groups, no Sign-in; the open section survives a reload', async ({ page }) => {
+  test('13 sections in three groups, Sign-in after Programs; the open section survives a reload', async ({ page }) => {
     await openSettings(page)
     await expect(page.getByText('AI & agents')).toBeVisible()
     await expect(page.getByText('Security')).toBeVisible()
@@ -87,20 +88,21 @@ test.describe('G-01 — structure and reload (US-1 AS1, AS2)', () => {
       'Sandbox & network',
       'Keys & secrets',
       'Programs',
+      'Sign-in',
       'Gateway',
       'Data & retention',
       'About',
     ]
     const nav = page.getByRole('navigation', { name: 'Settings sections' })
-    await expect(nav.getByRole('link')).toHaveCount(12)
+    await expect(nav.getByRole('link')).toHaveCount(13)
     await expect(nav.getByRole('link')).toHaveText(sections)
     await expect(nav.getByRole('group', { name: 'Security', exact: true }).getByRole('link'))
-      .toHaveText(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'])
+      .toHaveText(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in'])
     for (const section of sections) {
       await expect(page.getByRole('link', { name: section }),
         `BLOCKED RED (G-01/FR-001): section ${section} must be in the grouped list`).toBeVisible()
     }
-    await expect(page.getByRole('link', { name: 'Sign-in' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Sign-in' })).toBeVisible()
 
     // AS2: open Sandbox & network, reload — it stays open.
     await page.getByRole('link', { name: 'Sandbox & network' }).click()
@@ -117,7 +119,7 @@ test.describe('G-02 — old links land in the right place (US-1 AS3–AS7)', () 
     ['?tab=performance', 'Limits'],
     ['?tab=models', 'Limits'],
     ['?tab=security', 'Protection'],
-    ['?tab=devices', 'Providers'], // hidden target opens Providers without an error (D-3 row 9)
+    ['?tab=devices', 'Sign-in'], // hidden target opens Sign-in (D-3 row 9 as amended by FR-103)
   ]
   for (const [search, section] of cases) {
     test(`${search} opens ${section}`, async ({ page }) => {
