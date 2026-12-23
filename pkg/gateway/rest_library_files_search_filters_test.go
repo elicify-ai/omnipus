@@ -31,6 +31,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/filegrep"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
+	"gopkg.in/yaml.v3"
 )
 
 func jsonUnmarshal2205(body string, into any) error {
@@ -288,34 +289,42 @@ func TestLibraryFilesSearch_NoFilterResponseUnchanged(t *testing.T) {
 	assert.Equal(t, goldenTI06.Stats, rawStats.Stats, "T-I-06: the stats object must be unchanged")
 }
 
-// TestLibraryFilesSearch_TypeEnumMatchesEngine is architect finding A-2: the
-// contract's `file_types` enum and the engine's FileTypeIDs() must stay the
-// SAME set. A later feature that adds a type contract-first but forgets
-// pkg/filegrep's set (or the reverse) would otherwise ship silently: the
-// engine matches "an unknown id matches nothing" by design, so the screen's
-// new choice would always answer "No files … match these filters" with no
-// error, and the agent tool would not list the type at all. Oracle: 15.1's
-// file_types enum (the contract) and 15.2's FileTypeIDs (the engine) name the
-// same seven ids.
+// TestLibraryFilesSearch_TypeEnumMatchesEngine is architect finding A-2, as
+// strengthened by review R4-N3: the contract's `file_types` enum and the
+// engine's FileTypeIDs() must stay the SAME set, and the contract side is
+// read from the AUTHORITATIVE contract file at run time — never from a list
+// copied into the test, which could never see a contract-only addition (the
+// new generated constant would be enumerated nowhere). A later feature that
+// adds a type contract-first but forgets pkg/filegrep's set (or the reverse)
+// fails here loudly, naming the missing side: the engine matches "an unknown
+// id matches nothing" by design, so the screen's new choice would always
+// answer "No files … match these filters" with no error, and the agent tool
+// would not list the type at all. Oracle: 15.1's file_types enum (the
+// contract file) and 15.2's FileTypeIDs (the engine).
 func TestLibraryFilesSearch_TypeEnumMatchesEngine(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "contracts", "components", "schemas", "FileSearchRequest.yaml"))
+	require.NoError(t, err, "the contract file must be readable from the package directory")
+	var doc struct {
+		Properties struct {
+			FileTypes struct {
+				Items struct {
+					Enum []string `yaml:"enum"`
+				} `yaml:"items"`
+			} `yaml:"file_types"`
+		} `yaml:"properties"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &doc), "the contract file must parse")
+	contractEnum := doc.Properties.FileTypes.Items.Enum
+	require.NotEmpty(t, contractEnum, "the contract's file_types.items.enum must be present — the parse found nothing")
+
 	contract := map[string]bool{}
-	for _, id := range []gen.FileSearchRequestFileTypes{
-		gen.FileSearchRequestFileTypesCode,
-		gen.FileSearchRequestFileTypesDocuments,
-		gen.FileSearchRequestFileTypesImages,
-		gen.FileSearchRequestFileTypesOther,
-		gen.FileSearchRequestFileTypesPdfs,
-		gen.FileSearchRequestFileTypesSlides,
-		gen.FileSearchRequestFileTypesSpreadsheets,
-	} {
-		contract[string(id)] = true
+	for _, id := range contractEnum {
+		require.False(t, contract[id], "the contract enum repeats %q — the schema declares uniqueItems: true", id)
+		contract[id] = true
 	}
 	engine := map[string]bool{}
 	for _, id := range filegrep.FileTypeIDs() {
 		engine[id] = true
-	}
-	if len(contract) != 7 {
-		t.Fatalf("the contract enum grew — extend this test's literal list (A-2 guards exactly this drift): %v", contract)
 	}
 	for id := range contract {
 		if !engine[id] {
@@ -326,6 +335,23 @@ func TestLibraryFilesSearch_TypeEnumMatchesEngine(t *testing.T) {
 		if !contract[id] {
 			t.Fatalf("A-2: engine type %q is missing from the contract enum — the endpoint would refuse a type the agent tool accepts", id)
 		}
+	}
+	// The generated wire constants stay pinned to the live contract enum too
+	// (subset direction only: the committed generated file must not lag the
+	// YAML — if regeneration was skipped, this names the stale constant).
+	// The FULL-set guard above is the contract file's job, never this
+	// literal's.
+	for _, id := range []gen.FileSearchRequestFileTypes{
+		gen.FileSearchRequestFileTypesCode,
+		gen.FileSearchRequestFileTypesDocuments,
+		gen.FileSearchRequestFileTypesImages,
+		gen.FileSearchRequestFileTypesOther,
+		gen.FileSearchRequestFileTypesPdfs,
+		gen.FileSearchRequestFileTypesSlides,
+		gen.FileSearchRequestFileTypesSpreadsheets,
+	} {
+		require.Contains(t, contract, string(id),
+			"A-2: generated constant %q is absent from the contract file's enum — regenerate the wire types", string(id))
 	}
 }
 
@@ -461,11 +487,8 @@ func TestLibraryFilesSearch_ToolAndEndpointParity(t *testing.T) {
 		return paths
 	}
 	assertSameMultiset := func(label string, tool, endpoint []string) {
-		a := append([]string(nil), tool...)
-		b := append([]string(nil), endpoint...)
-		sort.Strings(a)
-		sort.Strings(b)
-		require.Equal(t, a, b, "BS-33: %s — the agent tool and the endpoint must return the same paths", label)
+		require.Equal(t, sortedCopy2205(tool), sortedCopy2205(endpoint),
+			"BS-33: %s — the agent tool and the endpoint must return the same paths", label)
 	}
 
 	d30Start := func() time.Time {
@@ -523,6 +546,29 @@ func TestLibraryFilesSearch_ToolAndEndpointParity(t *testing.T) {
 			differ: true, noDifferQuery: "invoice",
 		},
 		{
+			// F3 presence: the zero bound must ARRIVE as a set filter. This
+			// request carries no words, so it only runs because the size
+			// bound counts as a set filter (the endpoint's hasFilter and the
+			// tool's hasMetaBound both honour a present zero) — a caller that
+			// drops the zero-valued bound leaves neither words nor filter:
+			// the endpoint refuses with 400 and the tool refuses the call,
+			// so lost presence fails this row loudly on that side. Want: the
+			// whole fixture tree, all 21 regular files (US-6: every file
+			// passing the filters is one hit, match_kind name, no content
+			// scan).
+			name: "min size zero lists every file (filters-only presence)",
+			tool: map[string]any{"min_size_bytes": int64(0)},
+			body: `{"query":"","min_size_bytes":0}`,
+			want: []string{
+				"Content/c-a.json", "Content/c-a.txt", "Content/c-big.txt",
+				"Content/c-new.txt", "Content/c-old.txt", "Content/c-small.txt",
+				"k-B.PDF", "k-README", "k-a.pdf", "k-archive.tar.gz",
+				"k-clip.mp4", "k-conf.YAML", "k-deck.Pptx", "k-letter.docx",
+				"k-main.go", "k-photo.JPG", "k-pdfs.pdf/inner.txt",
+				"k-report-q3.xlsx", "k-report.csv", "k-report.md", "k-shot.png",
+			},
+		},
+		{
 			name:   "max size boundary",
 			tool:   map[string]any{"pattern": "invoice", "max_size_bytes": int64(102399)},
 			body:   `{"query":"invoice","max_size_bytes":102399}`,
@@ -574,20 +620,21 @@ func TestLibraryFilesSearch_ToolAndEndpointParity(t *testing.T) {
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			got := toolSearch(r.tool)
-			assertSameMultiset(r.name, got, endpointSearch(r.body))
-			require.Equal(t, len(r.want), len(got), "BS-33: %s — exact expected multiset, tool side", r.name)
-			if len(r.want) > 0 {
-				require.True(t, len(got) > 0, "BS-33: the row's set must be non-empty")
-			}
+			endpoint := endpointSearch(r.body)
+			assertSameMultiset(r.name, got, endpoint)
+			// The independent oracle, per caller (F3a): each result equals the
+			// row's own spec-derived multiset — never merely its length (two
+			// callers returning the same wrong paths with the right count
+			// would satisfy a length check).
+			require.Equal(t, sortedCopy2205(r.want), sortedCopy2205(got),
+				"BS-33: %s — exact expected multiset, tool side", r.name)
+			require.Equal(t, sortedCopy2205(r.want), sortedCopy2205(endpoint),
+				"BS-33: %s — exact expected multiset, endpoint side", r.name)
 			if r.differ {
 				unfiltered := toolSearch(map[string]any{"pattern": r.noDifferQuery})
 				same := false
 				if len(unfiltered) == len(got) {
-					a := append([]string(nil), got...)
-					b := append([]string(nil), unfiltered...)
-					sort.Strings(a)
-					sort.Strings(b)
-					same = equalStrings(a, b)
+					same = equalStrings(sortedCopy2205(got), sortedCopy2205(unfiltered))
 				}
 				require.False(t, same, "BS-33: %s — the filtered set must differ from the unfiltered set", r.name)
 			}
@@ -601,19 +648,42 @@ func TestLibraryFilesSearch_ToolAndEndpointParity(t *testing.T) {
 		split := time.Now()
 		time.Sleep(50 * time.Millisecond)
 		require.NoError(t, os.WriteFile(filepath.Join(work, "Content", "late.txt"), []byte("the invoice amount\n"), 0o600))
+		// F3: the fixture births must actually straddle the split — verified
+		// from the OS's own report, loudly, before the searches run. The old
+		// whole-second wire rounding would also have hidden a violated
+		// premise: a cutoff floored to :00.000 puts BOTH batches after it,
+		// contradicting the late-only expectation. The bounds ride RFC3339Nano
+		// so the measured cutoff keeps its sub-second precision on the wire
+		// (the contract takes any valid RFC 3339 instant).
+		preBirth, ok := birthTimeOf(filepath.Join(work, "Content", "c-a.txt"))
+		require.True(t, ok, "the probe said this disk keeps birth times; read the pre-split file's own")
+		lateBirth, okLate := birthTimeOf(filepath.Join(work, "Content", "late.txt"))
+		require.True(t, okLate, "the probe said this disk keeps birth times; read the late file's own")
+		require.True(t, preBirth.Before(split),
+			"the pre-split batch must be born before the split (c-a.txt born %v, split %v)", preBirth, split)
+		require.True(t, split.Before(lateBirth),
+			"the late file must be born after the split (born %v, split %v)", lateBirth, split)
 		t.Run("created after", func(t *testing.T) {
-			got := toolSearch(map[string]any{"pattern": "invoice", "created_after": split.Format(time.RFC3339)})
+			got := toolSearch(map[string]any{"pattern": "invoice", "created_after": split.Format(time.RFC3339Nano)})
 			assertSameMultiset("created after", got, endpointSearch(
-				`{"query":"invoice","created_after":"`+split.Format(time.RFC3339)+`"}`))
+				`{"query":"invoice","created_after":"`+split.Format(time.RFC3339Nano)+`"}`))
 			require.Equal(t, []string{"Content/late.txt"}, got)
 		})
 		t.Run("created before", func(t *testing.T) {
-			got := toolSearch(map[string]any{"pattern": "invoice", "created_before": split.Format(time.RFC3339)})
+			got := toolSearch(map[string]any{"pattern": "invoice", "created_before": split.Format(time.RFC3339Nano)})
 			assertSameMultiset("created before", got, endpointSearch(
-				`{"query":"invoice","created_before":"`+split.Format(time.RFC3339)+`"}`))
+				`{"query":"invoice","created_before":"`+split.Format(time.RFC3339Nano)+`"}`))
 			require.Len(t, got, 6, "the six corpus files born before the split, the late file out")
 		})
 	}
+}
+
+// sortedCopy2205 copies and sorts a path slice: BS-33 compares multisets,
+// and the walk's listing order is not part of the spec.
+func sortedCopy2205(in []string) []string {
+	out := append([]string(nil), in...)
+	sort.Strings(out)
+	return out
 }
 
 func equalStrings(a, b []string) bool {

@@ -149,20 +149,29 @@ func TestFilter_CreatedAtMostOneOpenPerCandidate(t *testing.T) {
 	// List mode (no words), every bound class in play, with the SEC-1
 	// capability wired so the creation read goes through the root's own
 	// OpenRegular (recorded in the safeopen slot, invisible to the generic
-	// op buckets). 8.2: "at most one additional open per candidate that
-	// passed type, size and modified" — so a type reject is never read at
-	// all, a size or modified reject gets its one authorised metadata read
-	// but NEVER the creation open, and each passing candidate costs at most
-	// one metadata read plus exactly the one creation open — observed here,
-	// not just bounded.
+	// op buckets). Since SEC-6 the same capability also carries the walk's
+	// ignore-file probes — both names, even when absent, in this flat tree —
+	// so they are classified by exact basename like oneCountingRoot2205 and
+	// safeopen keeps meaning exactly the opens charged to candidates (F6).
 	roots := []Root{{
 		Name: "",
 		FS:   counting,
 		OpenRegular: func(name string) (fs.File, error) {
-			counting.recordSafeOpen(name)
+			if base := filepath.Base(name); base == ".gitignore" || base == ".ignore" {
+				counting.record("ignoreopen", name)
+			} else {
+				counting.recordSafeOpen(name)
+			}
 			return OpenRegularIn(bound, name)
 		},
 	}}
+	// The per-disk decision (R4-N2, chief ruling: no "either is fine"):
+	// known births admit exactly the two passing candidates; unknown births
+	// admit NOTHING under the created bound and count both candidates as
+	// unknown. The capability-call accounting below is the same in both
+	// cases — the creation open is attempted for every candidate that
+	// passed the cheap bounds, whether the disk then reports a date.
+	supported := tu14DiskReportsBirthTime(t, dir)
 	res, err := Search(t.Context(), roots, Options{
 		Query: "", Case: CaseSmart,
 		FileTypes:        []string{"pdfs"},
@@ -176,8 +185,20 @@ func TestFilter_CreatedAtMostOneOpenPerCandidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
-	if len(res.Hits) != 2 {
-		t.Fatalf("fixture broken: exactly the two passing candidates must be listed, got %v", hitPaths2205(res.Hits))
+	if supported {
+		if len(res.Hits) != 2 {
+			t.Fatalf("fixture broken: exactly the two passing candidates must be listed, got %v", hitPaths2205(res.Hits))
+		}
+		if res.Stats.FilesWithoutCreatedDate != 0 {
+			t.Fatalf("BS-14: every creation date known -> count 0, got %d", res.Stats.FilesWithoutCreatedDate)
+		}
+	} else {
+		if len(res.Hits) != 0 {
+			t.Fatalf("15.2: a disk without birth time must admit nothing under a created bound, got %v", hitPaths2205(res.Hits))
+		}
+		if res.Stats.FilesWithoutCreatedDate != 2 {
+			t.Fatalf("BS-43: both candidates must count as having no creation date, got %d", res.Stats.FilesWithoutCreatedDate)
+		}
 	}
 	type bucket struct{ generic, safe int }
 	ops := map[string]bucket{}
@@ -220,7 +241,12 @@ func TestFilter_CreatedAtMostOneOpenPerCandidate(t *testing.T) {
 		}
 	}
 	if got := counting.safeOpenCount2205(); got != 2 {
-		t.Fatalf("8.2: exactly the two admitted candidates may pay the creation open, got %d safe opens", got)
+		t.Fatalf("8.2: exactly the two candidates that passed the cheap bounds may pay the creation open, got %d safe opens", got)
+	}
+	// The classification is load-bearing (F6): the flat tree's two ignore
+	// probes must appear separately, at their exact count.
+	if got := countKind2205(counting.snapshot(), "ignoreopen"); got != 2 {
+		t.Fatalf("SEC-6: the flat tree's two ignore probes must be classified separately and appear exactly, got %d", got)
 	}
 }
 
@@ -293,17 +319,34 @@ func TestCreatedTime_ReadFailureUnderHealthyRoot(t *testing.T) {
 		t.Fatalf("BS-15/D-9: the count must hold fine.txt alone (1 when the disk has no birth time, 0 when it does), got %d",
 			res.Stats.FilesWithoutCreatedDate)
 	}
-	foundFine := false
-	for _, h := range res.Hits {
-		if h.Path == "broken.txt" {
-			t.Fatal("BS-15: the unreadable file must not be listed")
+	// CR-06: the root carries Name "root", so the engine reports paths
+	// prefixed with it (filegrep.go::reportedPath) — the assertions below use
+	// the EXACT reported paths, never the bare file names.
+	const (
+		reportedBroken = "root/broken.txt"
+		reportedFine   = "root/fine.txt"
+	)
+	// R4-N2: the per-disk decision picks the exact hit expectation — known
+	// births list exactly the healthy file under its reported path; unknown
+	// births admit nothing (fine.txt's own unknown count is asserted above).
+	// Never "either is fine".
+	if tu14DiskReportsBirthTime(t, dir) {
+		foundFine := 0
+		for _, h := range res.Hits {
+			if h.Path == reportedBroken {
+				t.Fatal("BS-15: the unreadable file must not be listed")
+			}
+			if h.Path == reportedFine {
+				foundFine++
+			}
 		}
-		if h.Path == "fine.txt" {
-			foundFine = true
+		if len(res.Hits) != 1 || foundFine != 1 {
+			t.Fatalf("BS-15: exactly the healthy file must be listed under its reported path %q, got %v", reportedFine, hitPaths2205(res.Hits))
 		}
-	}
-	if !foundFine {
-		t.Fatalf("BS-15: the healthy file must still be listed, got %v", hitPaths2205(res.Hits))
+	} else {
+		if len(res.Hits) != 0 {
+			t.Fatalf("15.2: a disk without birth time admits nothing under a created bound, got %v", hitPaths2205(res.Hits))
+		}
 	}
 }
 

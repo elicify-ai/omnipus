@@ -183,8 +183,11 @@ test('T-E-02: size preset and a past modified range (BS-8, BS-16)', async ({ pag
     // Section 12: the kit FilterMenu renders single-choice items as menuitem.
     await page.getByRole('menuitem', { name: 'Under 100 KB' }).click();
     // The summary line describes the DISPLAYED response's request (D-18),
-    // so it proves the rows below come from the size-filtered search.
-    await expect(page.getByTestId('library-search-mode')).toHaveText(/Under 100 KB/);
+    // so it proves the rows below come from the size-filtered search. The
+    // SUMMARY phrase is the lowercase wording SIZE_PHRASES supplies
+    // (fileSearchFilters.ts); the MENU label above is title-case — both
+    // spellings are asserted for what they are.
+    await expect(page.getByTestId('library-search-mode')).toHaveText(/under 100 KB/);
     const under100k = await listedHitNames(page);
     expect(under100k).not.toContain('big.bin');
     expect(under100k).toContain('k-a.pdf');

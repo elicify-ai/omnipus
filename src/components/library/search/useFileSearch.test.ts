@@ -246,7 +246,7 @@ describe('useFileSearch — the deadline follows the filters (spec 15.5)', () =>
     expect(deadlines).toEqual([10000, 10000])
   })
 
-  it('a filter click (or a new word) cancels the running request AT ONCE via AbortSignal', async () => {
+  it('a filter click (or a new word) cancels the running request when the replacement is sent (AbortSignal fired)', async () => {
     const searchFn = vi.fn().mockImplementation(() => new Promise(() => {})) // never resolves
     const { rerender } = renderHook(
       ({ filters, q }: { filters: FileSearchFilters; q: string }) =>
@@ -257,9 +257,10 @@ describe('useFileSearch — the deadline follows the filters (spec 15.5)', () =>
     const running = searchFn.mock.calls[0]?.[2] as AbortSignal
     expect(running.aborted).toBe(false)
 
-    // A filter CLICK while the (now full-limit) search runs: the new request
-    // starts and the old one is aborted at once — a long filtered search
-    // must never keep holding the shared walk slot (MV-11).
+    // A filter CLICK while the (now full-limit) search runs: the abort
+    // lands when the replacement request is SENT — after the typing pause
+    // settles — so a long filtered search never keeps holding the shared
+    // walk slot (MV-11).
     rerender({ filters: { types: ['pdfs'], size: 'under100kb' }, q: 'report' })
     await waitFor(() => expect(searchFn).toHaveBeenCalledTimes(2))
     expect(running.aborted).toBe(true)

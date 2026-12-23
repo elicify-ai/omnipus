@@ -16,6 +16,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"testing/fstest"
 )
@@ -87,11 +88,19 @@ func TestFilter_BudgetObserveCreationOpens(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = bound.Close() })
 
+	// Since SEC-6 the same capability also carries the walk's ignore-file
+	// probes (both names, even when absent, in this flat tree), so they are
+	// classified by exact basename like oneCountingRoot2205 (F6) and the
+	// budget below counts CANDIDATE opens only.
 	res, err := Search(t.Context(), []Root{{
 		Name: "",
 		FS:   counting,
 		OpenRegular: func(name string) (fs.File, error) {
-			counting.recordSafeOpen(name)
+			if base := filepath.Base(name); base == ".gitignore" || base == ".ignore" {
+				counting.record("ignoreopen", name)
+			} else {
+				counting.recordSafeOpen(name)
+			}
 			return OpenRegularIn(bound, name)
 		},
 	}}, Options{
@@ -120,15 +129,33 @@ func TestFilter_BudgetObserveCreationOpens(t *testing.T) {
 	if metadataReads > 10 {
 		t.Fatalf("BS-49: %d metadata reads for a Files limit of 10 — rejected candidates must consume the budget (D-14), not bypass it", metadataReads)
 	}
-	// The creation opens are observed through the wired capability and are
-	// themselves bounded by the same budget (8.2: "at most one additional
-	// open per candidate that passed type, size and modified"); at least one
-	// must have run, or the capability wiring broke and the bound is vacuous.
-	safeOpens := counting.safeOpenCount2205()
-	if safeOpens == 0 {
-		t.Fatal("SEC-1: the wired capability never ran — the creation-open bound below would measure nothing")
+	// The creation opens are observed through the wired capability. The
+	// classification above is load-bearing: candidate opens and the two
+	// ignore probes are counted separately, each at its own oracle.
+	candidateOpens := counting.safeOpenCount2205()
+	if ignoreOpens := countKind2205(counting.snapshot(), "ignoreopen"); ignoreOpens != 2 {
+		t.Fatalf("SEC-6: the flat tree's two ignore probes must appear separately at exactly 2, got %d", ignoreOpens)
 	}
-	if safeOpens > 10 {
-		t.Fatalf("8.2: %d creation opens for a Files limit of 10 — candidates rejected by the created bound must not pay beyond the budget", safeOpens)
+	if runtime.GOOS == "linux" {
+		// 16.5's Linux scope: the creation read IS the wired capability, so
+		// candidates pay their opens here. The positive control keeps the
+		// bound honest (a wiring break would otherwise make it vacuous), and
+		// 8.2 caps them at the Files limit: "at most one additional open per
+		// candidate that passed type, size and modified".
+		if candidateOpens == 0 {
+			t.Fatal("SEC-1: the wired capability never ran for a candidate — the creation-open bound below would measure nothing")
+		}
+		if candidateOpens > 10 {
+			t.Fatalf("8.2: %d creation opens for a Files limit of 10 — candidates rejected by the created bound must not pay beyond the budget", candidateOpens)
+		}
+	} else {
+		// Darwin/Windows: creation dates ride the stat record the walk
+		// already holds, so the capability must not run for candidates at
+		// all — exact zero, not a looser bound. (Windows never enters the
+		// walk's capability path any more than darwin does; the same oracle
+		// applies.)
+		if candidateOpens != 0 {
+			t.Fatalf("8.2: %d candidate capability opens on %s — creation dates ride the stat record here and no candidate may pay an open", candidateOpens, runtime.GOOS)
+		}
 	}
 }

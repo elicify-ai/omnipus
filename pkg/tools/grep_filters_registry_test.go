@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -191,11 +192,17 @@ func allDigits2205(s string) bool {
 
 func assertFilteredPaths2205(t *testing.T, label string, got, want []string) {
 	t.Helper()
-	if len(got) != len(want) {
+	// BS-33 compares MULTISETS: the walk's listing order is not part of the
+	// spec, so both sides are sorted copies before the exact comparison.
+	gotS := append([]string(nil), got...)
+	wantS := append([]string(nil), want...)
+	sort.Strings(gotS)
+	sort.Strings(wantS)
+	if len(gotS) != len(wantS) {
 		t.Fatalf("%s: got paths %v, want exactly %v", label, got, want)
 	}
-	for i := range want {
-		if got[i] != want[i] {
+	for i := range wantS {
+		if gotS[i] != wantS[i] {
 			t.Fatalf("%s: got paths %v, want exactly %v", label, got, want)
 		}
 	}
@@ -287,6 +294,26 @@ func TestGrep_FiltersMatchLibraryEndpoint(t *testing.T) {
 			noDiffer: true,
 		},
 		row{
+			// F3 presence: the zero bound must ARRIVE as a set filter. This
+			// row sends NO pattern, so list mode runs only because the size
+			// bound counts as a set filter (grepHasFilter -> hasMetaBound
+			// honours a present zero) — a caller that drops the zero-valued
+			// bound leaves neither words nor filter: the tool refuses the
+			// call and this row fails loudly on that side. Want: the whole
+			// DS-1 tree, all 21 regular files (US-6: every file passing the
+			// filters is one hit).
+			name: "min_size_bytes zero lists every file without a pattern (presence)",
+			args: map[string]any{"min_size_bytes": int64(0)},
+			want: []string{
+				"Content/c-a.json", "Content/c-a.txt", "Content/c-big.txt",
+				"Content/c-new.txt", "Content/c-old.txt", "Content/c-small.txt",
+				"k-B.PDF", "k-README", "k-a.pdf", "k-archive.tar.gz",
+				"k-clip.mp4", "k-conf.YAML", "k-deck.Pptx", "k-letter.docx",
+				"k-main.go", "k-photo.JPG", "k-pdfs.pdf/inner.txt",
+				"k-report-q3.xlsx", "k-report.csv", "k-report.md", "k-shot.png",
+			},
+		},
+		row{
 			// Size arithmetic: only the two big twins clear a 1000-byte
 			// minimum — c-small is 2,000 bytes, c-big is 2,000,000; the four
 			// 18/19-byte files stay out.
@@ -317,21 +344,27 @@ func TestGrep_FiltersMatchLibraryEndpoint(t *testing.T) {
 			got := pathsInResult2205(out)
 			assertFilteredPaths2205(t, r.name, got, r.want)
 
-			// BS-33: the unfiltered set differs from the filtered one.
-			unfilteredArgs := map[string]any{"pattern": r.query}
-			for k := range r.args {
-				delete(unfilteredArgs, k)
-			}
-			outU, isErrU := call(unfilteredArgs)
-			require.False(t, isErrU, "the unfiltered control search must run: %s", outU)
-			gotU := pathsInResult2205(outU)
-			// BS-33's Then: the filtered set "differ[s] from the unfiltered
-			// set" — equal sets are a failure. (The old condition was dead:
-			// after the exact assertion above, len(got) == len(r.want), so
-			// the second conjunct could never hold.) Rows whose filter cannot
-			// narrow by construction carry noDiffer and say why.
-			if !r.noDiffer && sameStringSet2205(got, gotU) {
-				t.Fatalf("%s: the filtered result must differ from the unfiltered set %v", r.name, gotU)
+			// BS-33: the unfiltered set differs from the filtered one. A
+			// filters-only row (no words) has no unfiltered control to run:
+			// the same call without its bound would have neither words nor
+			// filter, which is a refused call, not a result set — that row's
+			// oracle is the presence claim itself, not a differ.
+			if r.query != "" {
+				unfilteredArgs := map[string]any{"pattern": r.query}
+				for k := range r.args {
+					delete(unfilteredArgs, k)
+				}
+				outU, isErrU := call(unfilteredArgs)
+				require.False(t, isErrU, "the unfiltered control search must run: %s", outU)
+				gotU := pathsInResult2205(outU)
+				// BS-33's Then: the filtered set "differ[s] from the unfiltered
+				// set" — equal sets are a failure. (The old condition was dead:
+				// after the exact assertion above, len(got) == len(r.want), so
+				// the second conjunct could never hold.) Rows whose filter cannot
+				// narrow by construction carry noDiffer and say why.
+				if !r.noDiffer && sameStringSet2205(got, gotU) {
+					t.Fatalf("%s: the filtered result must differ from the unfiltered set %v", r.name, gotU)
+				}
 			}
 		})
 	}
@@ -348,14 +381,30 @@ func TestGrep_FiltersMatchLibraryEndpoint(t *testing.T) {
 			time.Sleep(50 * time.Millisecond) // the late file's birth lands strictly after split
 			late := filepath.Join(work, "Content", "late.txt")
 			require.NoError(t, os.WriteFile(late, []byte("the invoice amount\n"), 0o600))
+			// F3: the fixture births must actually straddle the split —
+			// verified from the OS's own report, loudly, before the calls run.
+			// The old whole-second wire rounding would also have hidden a
+			// violated premise: a cutoff floored to :00.000 puts BOTH batches
+			// after it, contradicting the late-only expectation. The bounds
+			// ride RFC3339Nano so the measured cutoff keeps its sub-second
+			// precision on the wire (the contract takes any valid RFC 3339
+			// instant).
+			preBirth, ok := birthTimeOfGrep(filepath.Join(work, "Content", "c-a.txt"))
+			require.True(t, ok, "the probe said this disk keeps birth times; read the pre-split file's own")
+			lateBirth, okLate := birthTimeOfGrep(late)
+			require.True(t, okLate, "the probe said this disk keeps birth times; read the late file's own")
+			require.True(t, preBirth.Before(split),
+				"the pre-split batch must be born before the split (c-a.txt born %v, split %v)", preBirth, split)
+			require.True(t, split.Before(lateBirth),
+				"the late file must be born after the split (born %v, split %v)", lateBirth, split)
 			t.Run("created_after only admits the later-born file", func(t *testing.T) {
-				out, isErr := call(map[string]any{"pattern": "invoice", "created_after": split.Format(time.RFC3339)})
+				out, isErr := call(map[string]any{"pattern": "invoice", "created_after": split.Format(time.RFC3339Nano)})
 				require.False(t, isErr, out)
 				got := pathsInResult2205(out)
 				assertFilteredPaths2205(t, "created_after", got, []string{"Content/late.txt"})
 			})
 			t.Run("created_before only admits the earlier batch", func(t *testing.T) {
-				out, isErr := call(map[string]any{"pattern": "invoice", "created_before": split.Format(time.RFC3339)})
+				out, isErr := call(map[string]any{"pattern": "invoice", "created_before": split.Format(time.RFC3339Nano)})
 				require.False(t, isErr, out)
 				got := pathsInResult2205(out)
 				// All six corpus files with "invoice" were born before the
