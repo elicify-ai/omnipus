@@ -316,7 +316,7 @@ func (te *TaskExecutor) finishRunTurn(
 			}
 			logger.InfoCF("task_executor", "task run: the worker's turn was stopped — ending the task, no attempt used, no restart",
 				map[string]any{"task_id": t.ID, "agent_id": t.AgentID})
-			te.endTaskWithoutAttempt(t, taskSessionID, reason, run)
+			te.endTaskStoppedTurn(t, taskSessionID, reason, run)
 			return runStepEnded, "", ""
 		}
 
@@ -371,18 +371,7 @@ func (te *TaskExecutor) finishRunTurn(
 
 	// Another writer (a Stop) already ended the task; its outcome stands.
 	if task.IsTerminal(current.Status) {
-		if taskSessionID != "" && sessStore != nil {
-			archived := session.StatusArchived
-			if setErr := sessStore.SetMeta(taskSessionID, session.MetaPatch{Status: &archived}); setErr != nil {
-				logger.WarnCF("task_executor", "Meta update failed",
-					map[string]any{"task_id": t.ID, "error": setErr.Error()})
-			}
-		}
-		te.deliverTaskCompletionUpward(context.Background(), current, run)
-		te.finalizeTaskLifecycle(taskSessionID, current.Status)
-		te.closeRun(t.ID, run, current.Status, current.Result)
-		te.notifySourceChannel(current)
-		te.publishOtherWriterOutcome(current) // T-37, U1L-02
+		te.settleRunEndedByAnotherWriter(current, taskSessionID, run)
 		return runStepEnded, "", ""
 	}
 
@@ -431,6 +420,17 @@ func (te *TaskExecutor) finishRunTurn(
 		return runStepEnded, "", ""
 
 	case tools.GoalClaimStatusMet:
+		// #2181 F-O1D-1 (CA Q2): a met claim made while an approval card in
+		// the run's helper tree waits is held, and judged once the card
+		// settles (approved, denied, expired or stopped): no Judge call and
+		// no try while it waits.
+		if te.holdWhileTreeApprovalWaits(ctx, current, taskSessionID) {
+			held, ok := te.afterApprovalHold(ctx, current, taskSessionID, run)
+			if !ok {
+				return runStepEnded, "", ""
+			}
+			current = held
+		}
 		return te.adjudicateRunClaim(ctx, current, taskSessionID, claim.evidence, run, state)
 
 	case claimBareMarker:
@@ -452,6 +452,25 @@ func (te *TaskExecutor) finishRunTurn(
 
 	steer := noClaimSteeringPrompt(te.dispatchesExternalCLI(current.AgentID))
 	return te.continueAfterInnerTry(ctx, current, taskSessionID, "a turn that ended without a completion claim", steer, sessStore, run, state)
+}
+
+// settleRunEndedByAnotherWriter closes a run whose task another writer (a
+// Stop) already ended: that outcome stands. It also publishes the outcome that
+// writer wrote, once (T-37, U1L-02); a Stop publishes nothing. Both callers
+// (the run loop and the approval wait) close through here.
+func (te *TaskExecutor) settleRunEndedByAnotherWriter(current *task.Task, taskSessionID string, run *activeRun) {
+	if sessStore := te.agentLoop.GetSessionStore(); taskSessionID != "" && sessStore != nil {
+		archived := session.StatusArchived
+		if setErr := sessStore.SetMeta(taskSessionID, session.MetaPatch{Status: &archived}); setErr != nil {
+			logger.WarnCF("task_executor", "Meta update failed",
+				map[string]any{"task_id": current.ID, "error": setErr.Error()})
+		}
+	}
+	te.deliverTaskCompletionUpward(context.Background(), current, run)
+	te.finalizeTaskLifecycle(taskSessionID, current.Status)
+	te.closeRun(current.ID, run, current.Status, current.Result)
+	te.notifySourceChannel(current)
+	te.publishOtherWriterOutcome(current) // T-37, U1L-02
 }
 
 // reasoningOnlyFailureReason is the plain reason a run fails with after two
@@ -931,6 +950,57 @@ func (te *TaskExecutor) endTaskWithoutAttempt(t *task.Task, taskSessionID, reaso
 	logger.InfoCF("task_executor", "goal: task ended Failed with no attempt used",
 		map[string]any{"task_id": t.ID, "reason": reason})
 	te.completeTaskWithResult(t, taskSessionID, task.StatusInProgress, false, reason, run)
+}
+
+// endTaskStoppedTurn ends a task whose worker turn was stopped, with reason
+// from stoppedTurnReason. A person's Stop also records CancelReason
+// stopped_by_user in the same write, so the task reads as cancelled by the
+// person, not as a failure (#2181 F1, CA ruling 21 Dec 2026 16:51Z; founder
+// 21 Dec 2026 16:16Z). The Result text stays reason, unchanged. A person's
+// Stop is told apart the way the existing person-vs-gateway check does
+// (onceRunInterruptedByGatewayStop): not the gateway-stop result, and a
+// person's Stop recorded on the run's lifecycle record (runStopRecorded). A
+// turn cancelled with no recorded Stop, or stopped by an agent, ends as
+// before, with no cancel reason (CA ruling 21 Dec 2026 21:05Z).
+func (te *TaskExecutor) endTaskStoppedTurn(t *task.Task, taskSessionID, reason string, run *activeRun) {
+	if reason == InterruptedTaskResult || !te.runStopRecorded(taskSessionID) {
+		te.endTaskWithoutAttempt(t, taskSessionID, reason, run)
+		return
+	}
+	logger.InfoCF("task_executor", "goal: task ended by a person's Stop with no attempt used",
+		map[string]any{"task_id": t.ID, "reason": reason})
+	te.completeTaskWithResult(t, taskSessionID, task.StatusInProgress, false, reason, run, task.CancelReasonStoppedByUser)
+}
+
+// runStopRecorded reports whether the run session's lifecycle record carries
+// a person's Stop for its current run: the in-flight Stop fence (StopSession
+// writes it before it cancels the turn) whose principal is a person, or a
+// landed Stop whose note's cause is a Stop or a Stop-all cascade and whose
+// actor is a person. Both are read with the one person test,
+// personStopActorID ("human:<id>", or the bare "human" of an install without
+// login), so a Stop by an agent never counts. A restart note, a redirect
+// pause, an agent's Stop, an empty actor, an unreadable record or no record
+// is not a person's recorded Stop (fail closed): the task then ends as any
+// other stopped turn.
+func (te *TaskExecutor) runStopRecorded(taskSessionID string) bool {
+	ls := te.getLifecycleStore()
+	if ls == nil || taskSessionID == "" {
+		return false
+	}
+	rec, err := ls.Load(taskSessionID)
+	if err != nil || rec == nil {
+		return false
+	}
+	if lifecycleInFlightStopFence(rec) {
+		_, person := personStopActorID(session.StopActorFromPrincipal(rec.Stop.By))
+		return person
+	}
+	if rec.State != session.LifecycleStopped || rec.StopNote == nil ||
+		(rec.StopNote.Cause != session.StopCauseStop && rec.StopNote.Cause != session.StopCauseCascade) {
+		return false
+	}
+	_, person := personStopActorID(rec.StopNote.By)
+	return person
 }
 
 // holdsRun reports whether the executor currently holds taskID's run.

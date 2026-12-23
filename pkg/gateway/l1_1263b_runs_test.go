@@ -21,50 +21,134 @@ import (
 // The 2026-09-15 attended-task decision in task_run_ask_approval_test.go is
 // superseded by founder 2026-10-13, L1-AMENDMENTS §1.2 R1/R4/R5. These tests
 // deliberately do NOT pre-stamp WithAutoDenyAsk or manufacture task sessions.
-func TestL11263B_TaskStartNeverPrompts(t *testing.T) {
+// RE-AIMED to B4 (a) (CA 13:58Z; founder B4 answer A 10 Dec 2026; spec
+// L189/L453: T2 = manual run, no agent initiator — a person's Run now): the
+// person's Board Start Task raises exactly ONE approval for the probe's
+// write_file call, in the run's OWN chat (the H-3a rule), with no refusal;
+// the person's approve lets the real write execute and the run settles.
+func TestL11263B_TaskStart_PersonRun_AsksOnce_InRunChat(t *testing.T) {
 	worker := l11263Script(l11263Write(), l11263Claim())
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
+	// The gateway's REAL main resolver — the card-target oracle must be
+	// exercised with the live parent chain present, not a parentless run
+	// session that lands the card on the run chat trivially.
+	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
 	created := h.createTask(t, "")
 	h.startBoard(t, created)
-	final := h.awaitTask(t, created.Id)
+	runSession := h.awaitTaskRunSession(t, created.Id)
+	entry := h.awaitPersonApproval(t, runSession)
+	h.requireApprovalFrameTargets(t, entry, runSession, "the person's Board Run now")
+	// The pre-answer read asserts the ERROR only (file absent → read fails);
+	// its bytes are meaningless on the error path, so the value is discarded
+	// (golangci-lint ineffassign fix, lead 22:51Z) — no assertion changed.
+	_, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+	require.Error(t, err, "the probe must not execute before the person answers")
+	h.answerApproval(t, entry, ApprovalActionApprove)
+	final := h.awaitTaskAnswered(t, created.Id)
 	h.requireTaskOrigin(t, final.SessionID)
-	h.requireRefusal(t, final.SessionID, worker)
-	require.Equal(t, "failed", string(final.Status), "a blocked claim ends the task Failed, not pending approval")
-	require.Equal(t, "Blocked: write_file approval probe finished", final.Result)
+	data, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+	require.NoError(t, err, "the person's approve lets the real write_file execute")
+	require.Equal(t, l11263Content, string(data))
+	result, ok := worker.result("approval-write")
+	require.True(t, ok)
+	require.Equal(t, "File written: "+l11263File+"\nlink: omnipus://file/"+testHarnessWorkspaceMembershipID+"/"+l11263File, result)
+	h.requireOneApprovalEntryTotal(t)
 }
 
-func TestL11263B_CalendarRunNowNeverPrompts(t *testing.T) {
+// RE-AIMED to B4 (a) (CA 13:58Z; spec L453 names calendar Run now in T2): a
+// person's Calendar Run now raises exactly ONE approval for the probe's
+// write_file call, in the run's OWN chat, with no refusal.
+func TestL11263B_CalendarRunNow_PersonRun_AsksOnce_InRunChat(t *testing.T) {
 	worker := l11263Script(l11263Write(), l11263Claim())
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
+	// The gateway's REAL main resolver — the card-target oracle must be
+	// exercised with the live parent chain present, not a parentless run
+	// session that lands the card on the run chat trivially.
+	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
 	created := h.createTask(t, "")
 	h.startCalendar(t, created.Id)
-	final := h.awaitTask(t, created.Id)
+	runSession := h.awaitTaskRunSession(t, created.Id)
+	entry := h.awaitPersonApproval(t, runSession)
+	h.requireApprovalFrameTargets(t, entry, runSession, "the person's Calendar Run now")
+	// Grok re-aim check (CHECK-2181-reaim13-grok.md, row 2): the probe file
+	// must still be ABSENT before the person answers — the ask must hold the
+	// call, not merely have raised a card.
+	require.NoFileExists(t, filepath.Join(h.workDir, l11263File),
+		"the probe must not execute before the person answers")
+	h.answerApproval(t, entry, ApprovalActionApprove)
+	final := h.awaitTaskAnswered(t, created.Id)
 	h.requireTaskOrigin(t, final.SessionID)
-	h.requireRefusal(t, final.SessionID, worker)
+	data, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+	require.NoError(t, err, "the person's approve lets the real write_file execute")
+	require.Equal(t, l11263Content, string(data))
+	h.requireOneApprovalEntryTotal(t)
 }
 
 func toolsContextL11263(ws string) context.Context {
 	return tools.WithWorkspaceID(tools.WithAgentID(context.Background(), "mia"), ws)
 }
 
-func TestL11263B_ChatRunTaskNeverPrompts(t *testing.T) {
+// RE-AIMED to B4 (b) (CA 13:58Z; founder B4 answer A 10 Dec 2026; spec
+// L27/L40/L199: a run started from a chat asks in THAT chat; run_task loses
+// its forced-unattended stamp for a chat-started run): mia's webchat chat
+// turn executes run_task — it must really dispatch — and the run's write_file
+// ask surfaces as exactly ONE approval in the chat origin (the person's
+// chat), never a refusal; the person's approve lets the real write execute
+// and the run settles.
+func TestL11263B_ChatRunTask_AsksOnce_InChatOrigin(t *testing.T) {
 	worker := l11263Script(l11263Write(), l11263Claim())
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
+	// The gateway's REAL main resolver — the (b) card-target oracle must be
+	// exercised with the live parent chain present, not a parentless run
+	// session that would land the card trivially.
+	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
 	created := h.createTask(t, "")
 	caller := l11263Script(l11263Call("start-task", "run_task", map[string]any{"task_id": created.Id}))
 	inst, ok := h.api.agentLoop.GetRegistry().GetAgent("mia")
 	require.True(t, ok)
 	inst.Provider = caller
-	_, err := h.api.agentLoop.ProcessDirectAs(context.Background(), "mia", "Run the task", "l11263-chat-run-task")
+	h.startPump(t)
+	// A real person's chat: a webchat session of mia with a chat origin, a
+	// human owner scope, and the workspace stamped on the session meta (the
+	// production chat fixture shape — the chat intake resolves the turn's
+	// workspace from the session meta, run A evidence: without the stamp the
+	// message never reached mia's turn at all).
+	chatMeta, err := h.api.agentLoop.GetSessionStore().NewSession(session.SessionTypeChat, "webchat", "mia")
 	require.NoError(t, err)
-	result, gotResult := caller.result("start-task")
-	require.True(t, gotResult, "interactive caller must really execute run_task")
+	wsID := testHarnessWorkspaceMembershipID
+	require.NoError(t, h.api.agentLoop.GetSessionStore().SetMeta(chatMeta.ID, session.MetaPatch{WorkspaceID: &wsID}))
+	require.NoError(t, h.api.agentLoop.GetSessionLifecycleStore().Persist(&session.LifecycleRecord{
+		SessionID: chatMeta.ID, Generation: 1, State: session.LifecycleRunning,
+		Origin: &session.Origin{Kind: session.OriginKindChat}, AgentID: "mia",
+		WorkspaceID: testHarnessWorkspaceMembershipID, OwnerScopeKind: session.OwnerScopeHuman,
+	}))
+	h.ws.handleChatMessage(context.Background(), chatMeta.ID, chatMeta.ID, "Run the task", "mia",
+		nil, "", testHarnessWorkspaceMembershipID, h.tab)
+	// The WS intake publishes to the message bus — the caller's turn is
+	// consumed by the pump asynchronously (websocket_chat.go PublishInbound),
+	// so the receipt is awaited, never read at return.
+	var result string
+	var gotResult bool
+	require.Eventually(t, func() bool {
+		result, gotResult = caller.result("start-task")
+		return gotResult
+	}, 15*time.Second, 10*time.Millisecond, "interactive caller must really execute run_task")
 	var receipt map[string]any
 	require.NoError(t, json.Unmarshal([]byte(result), &receipt), "%s", result)
 	require.NotEmpty(t, receipt["session_id"], "run_task must dispatch, not merely return a policy refusal")
-	final := h.awaitTask(t, created.Id)
+	runSession, _ := receipt["session_id"].(string)
+	entry := h.awaitOneAskApproval(t)
+	h.requireApprovalFrameTargets(t, entry, chatMeta.ID,
+		"B4 rule (b): the approval is answerable in the chat that started the run")
+	h.awaitApprovalWaits(t, entry)
+	h.answerApproval(t, entry, ApprovalActionApprove)
+	final := h.awaitTaskAnswered(t, created.Id)
 	h.requireTaskOrigin(t, final.SessionID)
-	h.requireRefusal(t, final.SessionID, worker)
+	data, err := os.ReadFile(filepath.Join(h.workDir, l11263File))
+	require.NoError(t, err, "the person's approve lets the real write_file execute")
+	require.Equal(t, l11263Content, string(data))
+	require.Equal(t, runSession, final.SessionID, "the run that asked is the run that finishes")
+	h.requireOneApprovalEntryTotal(t)
 }
 
 func TestL11263B_PlanRunNeverPrompts(t *testing.T) {
@@ -73,7 +157,8 @@ func TestL11263B_PlanRunNeverPrompts(t *testing.T) {
 	member := h.startPlan(t)
 	final := h.awaitTask(t, member.Id)
 	h.requireTaskOrigin(t, final.SessionID)
-	h.requireRefusal(t, final.SessionID, worker)
+	h.requireRefusal(t, final.SessionID, worker, l11263UnattendedRefusalMessage("write_file",
+		map[string]any{"path": l11263File, "content": l11263Content}))
 }
 
 // R4: Auto is evaluated before unattended refusal. Real write_file must write
@@ -125,15 +210,26 @@ func (h *l11263Harness) startRoute(t *testing.T, route string) string {
 	return created.Id
 }
 
-func (h *l11263Harness) requireRefusal(t *testing.T, actingSession string, worker *l11263Provider) {
+// requireRefusal keeps every original check word for word; the expected
+// message is now a parameter (CA 13:58Z): the re-aimed (c) forms pass the
+// option-B exact text (old sentence whole + the rule-(c) naming line built
+// from the fixture's literal tool name and args, l11263UnattendedRefusalMessage).
+// A caller that passes no message keeps the amendment's original exact
+// sentence — the TestTrain3Fix1_* audit pair shares this helper and its own
+// family's re-aim is not in this brief, so its oracle is untouched.
+func (h *l11263Harness) requireRefusal(t *testing.T, actingSession string, worker *l11263Provider, wantMessage ...string) {
 	t.Helper()
+	want := l11263Model
+	if len(wantMessage) > 0 {
+		want = wantMessage[0]
+	}
 	result, ok := worker.result("approval-write")
 	require.True(t, ok, "worker must receive an immediate tool result, never remain parked on Ask")
 	var denial map[string]any
 	require.NoError(t, json.Unmarshal([]byte(result), &denial), "refusal must be a structured tool result: %s", result)
 	assert.Equal(t, map[string]any{
 		"error": "permission_denied", "tool": "write_file", "reason": l11263Reason,
-		"permanent": true, "message": l11263Model,
+		"permanent": true, "message": want,
 	}, denial, "R4 model-facing refusal is exact and permanently denied")
 	cls, known := agent.ClassifyDenial(l11263Reason)
 	assert.True(t, known, "R4 requires a dedicated denial-table row, not unknown-reason fallback")
@@ -162,7 +258,8 @@ func TestL11263B_RefusalIsVisibleAndAudited(t *testing.T) {
 	h := newL11263Harness(t, false, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
 	created := h.startPlan(t)
 	final := h.awaitTask(t, created.Id)
-	h.requireRefusal(t, final.SessionID, worker)
+	h.requireRefusal(t, final.SessionID, worker, l11263UnattendedRefusalMessage("write_file",
+		map[string]any{"path": l11263File, "content": l11263Content}))
 	f, err := os.Open(filepath.Join(h.api.homePath, "system", "audit.jsonl"))
 	require.NoError(t, err)
 	defer func() { require.NoError(t, f.Close()) }()

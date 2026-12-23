@@ -79,9 +79,17 @@ func (al *AgentLoop) closeStoppedQueuedTaskLaunch(sessionID string) error {
 	return nil
 }
 
-// personStopActorID returns the person's id from a stop note actor written by
-// session.StopActorFromPrincipal for a human principal ("human:<id>").
+// personStopActorID is the one test of whether a stop note actor names a
+// person, and returns the person's id. The actor is written by
+// session.StopActorFromPrincipal for a human principal: "human:<id>", or the
+// bare "human" when the caller had no user id (an install without login).
+// The bare "human" is a person with an empty id (CA ruling 21 Dec 2026
+// 21:21Z). "human:" with a blank id, "agent", "agent:<id>", "system",
+// "restart" and an empty actor are not a person.
 func personStopActorID(by string) (string, bool) {
+	if by == string(session.PrincipalKindHuman) {
+		return "", true
+	}
 	id, ok := strings.CutPrefix(by, string(session.PrincipalKindHuman)+":")
 	if !ok || strings.TrimSpace(id) == "" {
 		return "", false

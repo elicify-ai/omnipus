@@ -25,10 +25,42 @@
 package agent
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
+
+// unattendedAskCallMaxChars bounds the call text quoted in an unattended
+// Ask refusal, so a long script or payload cannot flood the model's result.
+const unattendedAskCallMaxChars = 400
+
+// unattendedAskCallDetail is the FR-019 addition to an unattended Ask
+// refusal (#2181 B4 case (c)): it names the tool, the exact command (a
+// shell call's "command" argument; any other tool's arguments as JSON) and
+// the rule that refused it, so the routine's owner can allow that one call
+// deliberately. Appended to the table row's ModelMessage; the row and its
+// classification are unchanged.
+func unattendedAskCallDetail(tool string, args map[string]any) string {
+	call := ""
+	if cmd, ok := args["command"].(string); ok && strings.TrimSpace(cmd) != "" {
+		call = strings.TrimSpace(cmd)
+	} else if len(args) > 0 {
+		if b, err := json.Marshal(args); err == nil {
+			call = string(b)
+		}
+	}
+	if r := []rune(call); len(r) > unattendedAskCallMaxChars {
+		call = string(r[:unattendedAskCallMaxChars]) + "…"
+	}
+	if call == "" {
+		return fmt.Sprintf(" Refused call: tool %q. Rule: the tool's policy is ask, and nobody can answer an "+
+			"approval in this run.", tool)
+	}
+	return fmt.Sprintf(" Refused call: tool %q, command %q. Rule: the tool's policy is ask, and nobody can "+
+		"answer an approval in this run; to let it run unattended, allow this command for the tool.", tool, call)
+}
 
 // turnDenialBudget is the aggregate, per-turn ceiling on tool-call denial
 // responses a turn may accumulate — real or served from the quarantine
@@ -64,12 +96,12 @@ const autoDenyHeadlessReason = "auto-denied: ask-policy tool not allowed in a he
 
 // autoDenyTaskPlanReason is the fixed refusal reason for an Ask-policy call
 // in a task or plan chain that Auto, an operator rule or a standing grant did
-// not settle (#1263 R4, L1-AMENDMENTS-20261013 §1.2): task and plan runs —
-// whatever started them — never ask a person, so the call is refused at once.
+// not settle (#1263 R4, L1-AMENDMENTS-20261013 §1.2): the call is refused
+// when nobody can be asked (B4 case (c)).
 // Chains whose root cannot be read take the same reason (R1, fail toward the
 // visible refusal). Scheduled, heartbeat and Judge runs keep
 // autoDenyHeadlessReason.
-const autoDenyTaskPlanReason = "auto-denied: ask-policy tool not allowed in a task or plan run"
+const autoDenyTaskPlanReason = "auto-denied: approval needed and nobody can be asked in this run"
 
 // DenialClass is the single classification of one tool-call denial reason:
 // whether it is Permanent (never worth retrying within this turn) and the
@@ -259,9 +291,9 @@ var denialTable = map[string]DenialClass{
 	autoDenyTaskPlanReason: {
 		Reason:    autoDenyTaskPlanReason,
 		Permanent: true,
-		ModelMessage: "Task and plan runs never ask a person for approval. This call needed approval " +
+		ModelMessage: "Nobody can be asked for approval in this run. This call needed approval " +
 			"and was refused. Do not retry; finish what you can and report what was blocked.",
-		TranscriptText: "Not run: needs approval, and task and plan runs never ask.",
+		TranscriptText: "Not run: needs approval, and nobody can be asked in this run.",
 	},
 	// "" is the empty-reason row askDenialText already handles today. Its
 	// TranscriptText is preserved verbatim (spec N1); reachability of this
