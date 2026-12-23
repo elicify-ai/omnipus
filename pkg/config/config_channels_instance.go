@@ -106,15 +106,15 @@ func KnownChannelTypes() []string {
 	return names
 }
 
-// applyDiscordFlatMentionOnly is the one legacy Discord conversion, shared by
-// the loader (migrateChannelConfigs) and by CanonicalChannelInstance. A flat
-// mention_only true on an instance whose type is already "discord" means
-// group_trigger.mention_only true. The flat key stays; removing it is recorded
-// debt. The predicate matches the typed-singleton rule exactly, including that
-// an empty type filled later from the map key is not converted. Idempotent.
-// It never writes a file. Reports whether inst changed.
-func applyDiscordFlatMentionOnly(inst *ChannelInstanceConfig) bool {
-	if inst == nil || inst.Type != "discord" || !inst.MentionOnly || inst.GroupTrigger.MentionOnly {
+// applyDiscordFlatMentionOnly is the one Discord flat mention_only conversion,
+// shared by the loader (migrateChannelConfigs) and by CanonicalChannelInstance.
+// effectiveType is the instance type, or the type taken from the map key when
+// the instance omits it. When that type is discord and the flat flag is true,
+// group_trigger.mention_only becomes true. A key-derived discord entry is
+// converted the same way as one that already states its type. The flat key
+// stays. Idempotent. It never writes a file. Reports whether inst changed.
+func applyDiscordFlatMentionOnly(inst *ChannelInstanceConfig, effectiveType string) bool {
+	if inst == nil || effectiveType != "discord" || !inst.MentionOnly || inst.GroupTrigger.MentionOnly {
 		return false
 	}
 	inst.GroupTrigger.MentionOnly = true
@@ -135,12 +135,12 @@ func CanonicalChannelInstance(key string, inst ChannelInstanceConfig) (ChannelIn
 	if _, known := knownChannelTypes[effectiveType]; !known {
 		return inst, false
 	}
-	// Before Type is filled from the key, so the conversion sees the same
-	// explicit type the loader's migrateChannelConfigs sees.
-	applyDiscordFlatMentionOnly(&inst)
 	if inst.Type == "" {
 		inst.Type = effectiveType
 	}
+	// After the type is filled from the key, so a key-derived discord entry
+	// is converted the same way as one that already states its type.
+	applyDiscordFlatMentionOnly(&inst, effectiveType)
 	// U7: an Allow From saved as one string on an instance without a "type"
 	// key is split with the effective type's separators (WhatsApp: commas).
 	resolvePendingAllowFrom(&inst, effectiveType)
