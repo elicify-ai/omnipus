@@ -22772,7 +22772,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The source file changed since the preview: ErrorResponse.code is exactly "preview_source_changed" (current digest differs from source_version). */
+            /** @description The source file changed since the preview: ErrorResponse.code is exactly "preview_source_changed" (current digest differs from source_version). Or the requested tool_call_id is carried by more than one record in the chat (#1610): ErrorResponse.code is exactly "preview_call_id_not_unique" — the retry cannot resolve one occurrence, and it is refused before any source is read. */
             409: {
                 headers: {
                     [name: string]: unknown;

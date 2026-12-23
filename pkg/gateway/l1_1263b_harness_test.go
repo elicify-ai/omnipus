@@ -146,6 +146,9 @@ type l11263Harness struct {
 
 func newL11263Harness(t *testing.T, auto bool, policy config.ToolPolicy, scripts map[string]*l11263Provider, configure ...func(*config.Config)) *l11263Harness {
 	t.Helper()
+	// Memory reading fixed to "enough memory" so the helper limit stays at
+	// MaxParallelAgents on a loaded machine.
+	t.Cleanup(config.SetMemoryProviderForTest(func() (bool, bool) { return false, true }, func() (uint64, bool) { return 8 << 30, true }))
 	home := t.TempDir()
 	t.Setenv(config.EnvHome, home)
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")

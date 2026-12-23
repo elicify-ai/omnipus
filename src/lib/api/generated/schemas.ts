@@ -18110,7 +18110,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
       },
       {
         status: 409,
-        description: `The source file changed since the preview: ErrorResponse.code is exactly &quot;preview_source_changed&quot; (current digest differs from source_version).
+        description: `The source file changed since the preview: ErrorResponse.code is exactly &quot;preview_source_changed&quot; (current digest differs from source_version). Or the requested tool_call_id is carried by more than one record in the chat (#1610): ErrorResponse.code is exactly &quot;preview_call_id_not_unique&quot; — the retry cannot resolve one occurrence, and it is refused before any source is read.
 `,
         schema: ErrorResponse,
       },

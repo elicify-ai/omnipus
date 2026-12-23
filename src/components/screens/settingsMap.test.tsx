@@ -46,6 +46,7 @@ import { rotateGatewayToken } from '@/lib/api'
 import { rememberIdentityMode } from '@/lib/api/identityMode'
 import userEvent from '@testing-library/user-event'
 import { appG1, jsonG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
+import { openTeamListGroupForAgent, teamListKindOf } from '../../../tests/e2e/fixtures/skills-tools-native'
 import { useUiStore } from '@/store/ui'
 import { makeAgent } from '@/test/factories'
 import type { ProgramList, Workspace } from '@/lib/api/generated/openapi-types'
@@ -446,6 +447,14 @@ it('PTA-03 FR-109 — following the real worker Runtime link removes the shared 
       expect(useUiStore.getState().activePanel, `PTA-03 instrument: the Team link must open its panel; reads ${JSON.stringify(t.calls.map(({ method, path }) => ({ method, path })))}`).toMatchObject({ id: 'team', context: { workspaceId: workspace.id } })
     })
     const teamPanel = await screen.findByTestId('side-panel')
+    // #2063 (FR-001: the List groups are collapsed when the view opens — the
+    // one shared R2 step): G1 overlay worker is a worker — open its list
+    // group; a collapsed group does not render its cards. Step added only;
+    // the assertion below is unchanged.
+    await openTeamListGroupForAgent(
+      async (groupName) => within(teamPanel).findByRole('button', { name: groupName }, { timeout: 5000 }),
+      teamListKindOf(worker.type),
+    )
     await userEvent.click(await within(teamPanel).findByRole('button', { name: `Actions for ${worker.name}` }))
     await userEvent.click(await screen.findByRole('button', { name: `Edit ${worker.name}` }))
     await userEvent.click(await screen.findByRole('tab', { name: 'Runtime' }))
