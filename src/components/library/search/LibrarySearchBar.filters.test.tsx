@@ -28,7 +28,7 @@
 // duplicated here.
 
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within, cleanup } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
@@ -512,6 +512,136 @@ describe('useFileSearch: snapshot and previous results (T-I-15, BS-45, D-18)', (
     void searchFilesFn
   })
 
+  it('NEW: changing the FILTER while a request runs keeps the old results described by their own request until the new one lands (D-18, BS-45)', async () => {
+    const user = userEvent.setup()
+    const pending = deferred<FileSearchResponse>()
+    const bodies: FileSearchRequest[] = []
+    const searchFilesFn = vi.fn((_ws: string, body: FileSearchRequest) => {
+      bodies.push(body)
+      // Call 1: the filters-only request (US-6). Call 2: the typed search.
+      // Call 3 — the size change to "100 MB and up" — is HELD. The size menu
+      // is single-choice: one pick fires exactly one new request, so there is
+      // no intermediate request between the displayed one and the held one.
+      // (The seam is a promise-returning function — every branch returns one.)
+      if (bodies.length >= 3) {
+        return pending.promise
+      }
+      if (bodies.length === 1) {
+        return Promise.resolve(filesResponse({ hits: [] }))
+      }
+      return Promise.resolve(
+        filesResponse({
+          hits: [{ path: 'small-report.txt', match_kind: 'name' }],
+          stats: { files_visited: 1, bytes_scanned: 10, files_skipped_problems: 0, files_pruned_ignored: 0, files_skipped_per_file_cap: 0, hits_capped_per_file: 0 },
+        }),
+      )
+    }) as unknown as FileSearchFn
+    renderBar({ info: plainFolderInfo(), filesRes: searchFilesFn })
+
+    await setFilters(user, { size: 'Under 100 KB' })
+    type('report')
+    const row = await screen.findByTestId('file-search-name-hit', undefined, WAIT)
+    expect(row).toHaveTextContent('small-report.txt')
+    // The summary rendered WITH these results is the display's own description
+    // of their request; the assertion below holds that text EXACTLY.
+    const heldSummary = screen.getByTestId('library-search-mode').textContent
+
+    // Change the size preset while the new request is held. (The trigger's
+    // accessible phrase is lowercase; the menu item's label is title-case.)
+    await user.click(await screen.findByRole('button', { name: 'Size filter: under 100 KB' }, WAIT))
+    await user.click(screen.getByRole('menuitem', { name: '100 MB and up' }))
+    await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(3), WAIT)
+
+    // Until the replacement lands, the display still shows the old results
+    // and the summary still describes THEIR request — not the pending one.
+    expect(screen.getByTestId('file-search-name-hit')).toHaveTextContent('small-report.txt')
+    expect(screen.getByTestId('library-search-mode').textContent).toBe(heldSummary)
+
+    pending.resolve(
+      filesResponse({
+        hits: [{ path: 'big-report.bin', match_kind: 'name' }],
+        stats: { files_visited: 1, bytes_scanned: 10, files_skipped_problems: 0, files_pruned_ignored: 0, files_skipped_per_file_cap: 0, hits_capped_per_file: 0 },
+      }),
+    )
+    await waitFor(() => expect(screen.getByTestId('file-search-name-hit')).toHaveTextContent('big-report.bin'), WAIT)
+    expect(screen.getByTestId('library-search-mode').textContent).not.toBe(heldSummary)
+  })
+
+  it('NEW: a 429 retry across midnight reuses the resolved date bounds — it does not recompute them (BS-45, D-4)', async () => {
+    const user = userEvent.setup()
+    const searchFilesFn = vi.fn()
+      .mockResolvedValueOnce(filesResponse({ hits: [] })) // call 1: filters-only Today
+      .mockRejectedValueOnce(new ApiError(429, 'Too many requests')) // call 2: typed, 429
+      .mockResolvedValueOnce(
+        filesResponse({
+          hits: [{ path: 'today.txt', match_kind: 'name' }],
+          stats: { files_visited: 1, bytes_scanned: 10, files_skipped_problems: 0, files_pruned_ignored: 0, files_skipped_per_file_cap: 0, hits_capped_per_file: 0 },
+        }),
+      ) // call 3: the retry
+    renderBar({ info: plainFolderInfo(), filesRes: searchFilesFn })
+
+    // Freeze the clock late on day D (Date only — timers stay real, so the
+    // 500 ms retry still runs on the clock).
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const dayD = new Date()
+      dayD.setHours(23, 59, 0, 0)
+      vi.setSystemTime(dayD)
+      const y = dayD.getFullYear()
+      const m = dayD.getMonth()
+      const d = dayD.getDate()
+
+      await setFilters(user, { modified: 'Today' })
+      await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(1), WAIT)
+      const calls = searchFilesFn.mock.calls as unknown as [string, FileSearchRequest][]
+      // Independently expected from D-4: the Today preset resolves its START
+      // instant (00:00 day D) and is open-ended — it carries no upper bound.
+      expect(calls[0][1].modified_after).toBe(new Date(y, m, d, 0, 0, 0, 0).toISOString())
+      expect(calls[0][1].modified_before).toBeUndefined()
+
+      type('today')
+      await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(2), WAIT)
+
+      // Cross midnight while the 500 ms retry waits, then read the retry.
+      vi.setSystemTime(new Date(y, m, d + 1, 0, 0, 5, 0))
+      await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(3), WAIT)
+      expect(calls[2][1]).toEqual(calls[1][1])
+      // Both bodies carry day D's resolved instant — not the day they were
+      // SENT. A re-resolution after midnight would shift the bound to day D+1.
+      expect(calls[2][1].modified_after).toBe(new Date(y, m, d, 0, 0, 0, 0).toISOString())
+      expect(calls[2][1].modified_before).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('NEW: invalid text entered while a 429 retry is PENDING cancels the retry — no request fires, no stale results, filters kept (BS-51, D-20)', async () => {
+    const user = userEvent.setup()
+    const signals: (AbortSignal | undefined)[] = []
+    const searchFilesFn = vi.fn((_ws: string, _body: FileSearchRequest, signal?: AbortSignal) => {
+      signals.push(signal)
+      if (signals.length === 2) {
+        return Promise.reject(new ApiError(429, 'Too many requests'))
+      }
+      return Promise.resolve(filesResponse({ hits: [] }))
+    }) as unknown as FileSearchFn
+    renderBar({ info: plainFolderInfo(), filesRes: searchFilesFn })
+
+    await setFilters(user, { types: ['PDFs'] })
+    await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(1), WAIT)
+    type('report')
+    await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(2), WAIT)
+
+    // The 429 scheduled a retry; entering invalid text must cancel it.
+    type(`${'x'.repeat(1025)}`)
+    expect(screen.getByTestId('library-search-query-too-long')).toHaveTextContent('Shorten it to search.')
+    await new Promise((r) => setTimeout(r, 700)) // well past the 500 ms retry delay
+    expect(searchFilesFn).toHaveBeenCalledTimes(2)
+    expect(screen.queryByTestId('file-search-name-hit')).toBeNull()
+    // The filter survives the invalid text (D-20 keeps the filters).
+    expect(screen.getByRole('button', { name: 'Type filter: PDFs' })).toBeInTheDocument()
+  })
+
   it('NEW: the 429 retry re-runs the SAME request — same words and same filters (BS-45, D-4 snapshot reuse)', async () => {
     const user = userEvent.setup()
     // US-6: a filter alone already lists files, so the filters-only request
@@ -809,6 +939,121 @@ describe('keyboard-only journey (T-I-21, section 11)', () => {
     expect(document.activeElement).toBe(trigger)
   })
 
+  it('NEW: Escape inside the open calendar closes only the calendar — the dialog survives; a second Escape closes the dialog and refocuses the trigger (section 11, D-17)', async () => {
+    const user = userEvent.setup()
+    // Run the nested contract twice: once over an INVALID draft (calendar
+    // opened with nothing picked) and once over a VALID one (both days
+    // picked, Apply enabled) — the layering must not depend on draft state.
+    // (The kit calendar popover is itself role="dialog" — "…options" — so the
+    // two layers are queried apart: popover by accessible name, the range
+    // dialog by its test id.)
+    for (const withDraft of [false, true]) {
+      renderBar({ info: plainFolderInfo(), filesRes: filesResponse({ hits: [] }) })
+      const trigger = await screen.findByRole('button', { name: 'Modified filter: any time' }, WAIT)
+      await user.click(trigger)
+      await user.click(screen.getByRole('menuitem', { name: /Custom range/ }))
+      await waitFor(() => expect(screen.getByTestId('library-search-range-dialog')).toBeInTheDocument(), WAIT)
+
+      if (withDraft) {
+        await pickDay(user, 'Modified from', '2027-03-05')
+        await pickDay(user, 'Modified to', '2027-03-09')
+        expect(within(screen.getByTestId('library-search-range-dialog')).getByRole('button', { name: 'Apply' })).toBeEnabled()
+        // Drain: a just-closed calendar popover dismisses asynchronously and
+        // its close refocuses its own trigger — pressing Enter before the
+        // layer is gone would land on the WRONG trigger. Wait until no
+        // calendar popover is in the DOM, then drive the keyboard step.
+        await waitFor(() => expect(document.querySelector('[aria-label$=" options"]')).toBeNull(), WAIT)
+      }
+
+      // Open the "Modified from" calendar by keyboard (section 11: the
+      // focused field trigger opens its calendar).
+      screen.getByLabelText('Modified from').focus()
+      expect(document.activeElement).toHaveAttribute('aria-label', 'Modified from')
+      await user.keyboard('{Enter}')
+      expect(screen.getByRole('dialog', { name: 'Modified from options' })).toBeInTheDocument()
+
+      await user.keyboard('{Escape}')
+      // The calendar closed; the range dialog stays open (D-17: one Escape
+      // closes one layer).
+      expect(screen.queryByRole('dialog', { name: 'Modified from options' })).toBeNull()
+      expect(screen.getByTestId('library-search-range-dialog')).toBeInTheDocument()
+      if (withDraft) {
+        expect(within(screen.getByTestId('library-search-range-dialog')).getByRole('button', { name: 'Apply' })).toBeEnabled()
+      }
+
+      await user.keyboard('{Escape}')
+      await waitFor(() => expect(screen.queryByTestId('library-search-range-dialog')).toBeNull(), WAIT)
+      // Focus returned to the Modified filter trigger itself (queried fresh —
+      // the trigger node may have been replaced by the close re-render).
+      const modifiedTrigger = within(screen.getByTestId('library-search-filter-modified')).getByRole('button')
+      expect(document.activeElement).toBe(modifiedTrigger)
+      cleanup()
+    }
+  })
+
+  it('NEW: with a valid draft the Tab loop includes the ENABLED Apply — from → to → Cancel → Apply → Close → from (section 11, D-17)', async () => {
+    const user = userEvent.setup()
+    renderBar({ info: plainFolderInfo(), filesRes: filesResponse({ hits: [] }) })
+    await user.click(await screen.findByRole('button', { name: 'Modified filter: any time' }, WAIT))
+    await user.click(screen.getByRole('menuitem', { name: /Custom range/ }))
+    await waitFor(() => expect(screen.getByTestId('library-search-range-dialog')).toBeInTheDocument(), WAIT)
+
+    await pickDay(user, 'Modified from', '2027-03-05')
+    await pickDay(user, 'Modified to', '2027-03-09')
+    // Drain the just-closed calendar popover before the focus walk — a
+    // dismissing popover layer steals focus back to its own trigger.
+    await waitFor(() => expect(document.querySelector('[aria-label$=" options"]')).toBeNull(), WAIT)
+    const dialog = screen.getByTestId('library-search-range-dialog')
+    expect(within(dialog).getByRole('button', { name: 'Apply' })).toBeEnabled()
+
+    // Focus assertions are semantic (the focused element's own attribute or
+    // text): picking days re-renders the dialog and replaces trigger nodes,
+    // so a node-identity comparison would compare a stale node.
+    screen.getByLabelText('Modified from').focus()
+    expect(document.activeElement).toHaveAttribute('aria-label', 'Modified from')
+    await user.tab()
+    expect(document.activeElement).toHaveAttribute('aria-label', 'Modified to')
+    await user.tab()
+    expect(document.activeElement).toHaveTextContent('Cancel')
+    await user.tab()
+    expect(document.activeElement).toHaveTextContent('Apply')
+    expect(document.activeElement).toBeEnabled()
+    await user.tab()
+    expect(document.activeElement).toHaveTextContent('Close')
+    await user.tab()
+    expect(document.activeElement).toHaveAttribute('aria-label', 'Modified from')
+  })
+
+  it('NEW: Apply, Cancel and Close each return focus to the invoking trigger (section 11, D-17)', async () => {
+    const user = userEvent.setup()
+    const exits: { button: string; validDraft: boolean }[] = [
+      { button: 'Apply', validDraft: true },
+      { button: 'Cancel', validDraft: false },
+      { button: 'Close', validDraft: false },
+    ]
+    for (const exit of exits) {
+      renderBar({ info: plainFolderInfo(), filesRes: filesResponse({ hits: [] }) })
+      const trigger = await screen.findByRole('button', { name: 'Modified filter: any time' }, WAIT)
+      await user.click(trigger)
+      await user.click(screen.getByRole('menuitem', { name: /Custom range/ }))
+      await waitFor(() => expect(screen.getByTestId('library-search-range-dialog')).toBeInTheDocument(), WAIT)
+
+      if (exit.validDraft) {
+        await pickDay(user, 'Modified from', '2027-06-01')
+        await pickDay(user, 'Modified to', '2027-06-30')
+      }
+      await user.click(within(screen.getByTestId('library-search-range-dialog')).getByRole('button', { name: exit.button }))
+      await waitFor(() => expect(screen.queryByTestId('library-search-range-dialog')).toBeNull(), WAIT)
+      // Focus returned to the Modified filter trigger itself. Asserted on the
+      // stable filter wrapper — Apply legitimately renames the trigger
+      // ("…: custom range"), so the volatile accessible label is not the
+      // anchor here.
+      const modifiedTrigger = within(screen.getByTestId('library-search-filter-modified')).getByRole('button')
+      expect(document.activeElement).toBe(modifiedTrigger)
+      cleanup()
+    }
+  })
+
   it('NEW: an inverted draft marks the To field through the kit Field contract (aria-invalid + described-by alert) (section 11)', async () => {
     const user = userEvent.setup()
     renderBar({ info: plainFolderInfo(), filesRes: filesResponse({ hits: [] }) })
@@ -844,8 +1089,11 @@ describe('keyboard-only journey (T-I-21, section 11)', () => {
     type('report')
 
     await waitFor(() => {
-      const status = screen.getAllByRole('status').find((el) => /2 results/.test(el.textContent ?? ''))
-      expect(status).toBeDefined()
+      const statuses = screen.getAllByRole('status').filter((el) => /2 results/.test(el.textContent ?? ''))
+      // Announced ONCE — a duplicate status element would double-speak (section 11).
+      expect(statuses).toHaveLength(1)
+      // role="status" is the implicitly polite live region.
+      expect(statuses[0]).toHaveAttribute('role', 'status')
     }, WAIT)
   })
 })

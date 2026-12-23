@@ -13,6 +13,9 @@ package filegrep
 
 import (
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/fstest"
 )
@@ -59,5 +62,73 @@ func TestFilter_CandidatesChargeFilesBudget(t *testing.T) {
 	}
 	if metadataReads > 10 {
 		t.Fatalf("BS-49: %d metadata reads for a Files limit of 10 — rejected candidates must consume the budget (D-14), not bypass it", metadataReads)
+	}
+}
+
+// TestFilter_BudgetObserveCreationOpens is T-U-08's second leg (8.2 bounds;
+// SEC-1): the same 500-candidate / limit-10 budget shape over a REAL tree
+// with the SEC-1 capability actually wired, so the counted work includes the
+// creation opens themselves — the in-memory leg above cannot observe them
+// (an in-memory root has no capability and its candidates are unknown-created
+// by 15.2). Every candidate fails the created bound, so each pays at most its
+// one authorised metadata read plus the one creation open before rejection,
+// and neither class may exceed the Files limit.
+func TestFilter_BudgetObserveCreationOpens(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 500; i++ {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("bulk%03d.txt", i)), []byte("body"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counting := newCountingFS2205(os.DirFS(dir))
+	bound, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatalf("open root: %v", err)
+	}
+	t.Cleanup(func() { _ = bound.Close() })
+
+	res, err := Search(t.Context(), []Root{{
+		Name: "",
+		FS:   counting,
+		OpenRegular: func(name string) (fs.File, error) {
+			counting.recordSafeOpen(name)
+			return OpenRegularIn(bound, name)
+		},
+	}}, Options{
+		Query: "", Case: CaseSmart,
+		CreatedAfter: tu02Now, HasCreatedAfter: true,
+		Limits: Limits{Files: 10},
+	})
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if !res.Truncated || res.TruncatedReason != ReasonMaxFiles {
+		t.Fatalf("BS-49: want truncated with max_files, got truncated=%v reason=%s",
+			res.Truncated, res.TruncatedReason)
+	}
+	if res.Stats.FilesVisited > 11 {
+		t.Fatalf("D-14: candidates must stop at the Files limit (+1 for the file that trips the cap), FilesVisited=%d", res.Stats.FilesVisited)
+	}
+	metadataReads := 0
+	for _, op := range counting.snapshot() {
+		isMetadata := (op.kind == "stat" || op.kind == "open") &&
+			len(op.path) > 4 && op.path[len(op.path)-4:] == ".txt"
+		if isMetadata {
+			metadataReads++
+		}
+	}
+	if metadataReads > 10 {
+		t.Fatalf("BS-49: %d metadata reads for a Files limit of 10 — rejected candidates must consume the budget (D-14), not bypass it", metadataReads)
+	}
+	// The creation opens are observed through the wired capability and are
+	// themselves bounded by the same budget (8.2: "at most one additional
+	// open per candidate that passed type, size and modified"); at least one
+	// must have run, or the capability wiring broke and the bound is vacuous.
+	safeOpens := counting.safeOpenCount2205()
+	if safeOpens == 0 {
+		t.Fatal("SEC-1: the wired capability never ran — the creation-open bound below would measure nothing")
+	}
+	if safeOpens > 10 {
+		t.Fatalf("8.2: %d creation opens for a Files limit of 10 — candidates rejected by the created bound must not pay beyond the budget", safeOpens)
 	}
 }

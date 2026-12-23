@@ -5,25 +5,32 @@
 // Expected values come from the spec and the contract only: the exact 400
 // messages from 8.2 (guaranteed with validation OFF — D-16), the check ORDER
 // from 8.2, the null/absent rules from D-16/D-19, the field-presence rules
-// from 15.1, and the baseline from T-I-06's captured golden. The architecture
-// direction for the repeat-type sentence: it is asserted through this REAL
-// route with inbound schema checking OFF (buildLibraryTestAPI's default), so
-// the server-side check is what refuses it — never the browser schema.
+// from 15.1, and the baseline from T-I-06's captured golden. The repeat-type
+// sentence is asserted through this REAL route with inbound schema checking
+// OFF (buildLibraryTestAPI's default), so the server-side check is what
+// refuses it — never the browser schema.
 
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/filegrep"
+	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
 func jsonUnmarshal2205(body string, into any) error {
@@ -168,15 +175,30 @@ func TestLibraryFilesSearch_HitAndStatsFields(t *testing.T) {
 	assert.NotContains(t, raw, `"files_without_created_date"`,
 		"15.1: the count key exists exactly when the request has a created bound")
 
-	// With a created bound: files_without_created_date present (possibly 0).
-	w = libPostJSON(t, api, "/api/v1/library/"+ws+"/files/search",
-		`{"query":"hit","created_after":"2020-01-01T00:00:00Z"}`)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	raw = w.Body.String()
-	assert.Contains(t, raw, `"files_without_created_date":`,
-		"15.1: present (possibly 0) exactly with a created bound")
-	assert.Contains(t, raw, `"created_at":`,
-		"D-6: with a created bound every listed file hit carries created_at")
+	// With a created bound: files_without_created_date present (possibly 0),
+	// and created_at on the listed hit — but only where this disk reports
+	// birth times at all (F9: the old unconditional created_at assertion
+	// assumed every test disk does). The branch is selected by the same
+	// INDEPENDENT probe T-I-04 uses, never through the product.
+	if probeBirthTime(dir) {
+		w = libPostJSON(t, api, "/api/v1/library/"+ws+"/files/search",
+			`{"query":"hit","created_after":"2020-01-01T00:00:00Z"}`)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		raw = w.Body.String()
+		assert.Contains(t, raw, `"files_without_created_date":`,
+			"15.1: present (possibly 0) exactly with a created bound")
+		assert.Contains(t, raw, `"created_at":`,
+			"D-6: with a created bound every listed file hit carries created_at")
+	} else {
+		w = libPostJSON(t, api, "/api/v1/library/"+ws+"/files/search",
+			`{"query":"hit","created_after":"2020-01-01T00:00:00Z"}`)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		raw = w.Body.String()
+		assert.Contains(t, raw, `"files_without_created_date":1`,
+			"BS-12: a disk without birth times leaves the one candidate out, counted")
+		assert.NotContains(t, raw, `"created_at"`,
+			"BS-12: nothing is listed, so no hit carries a creation date")
+	}
 
 	// Directory hit: neither size nor modified (query matches the folder).
 	api2, ws2 := buildLibraryTestAPI(t)
@@ -264,4 +286,341 @@ func TestLibraryFilesSearch_NoFilterResponseUnchanged(t *testing.T) {
 	assert.Equal(t, goldenTI06.Hits, gotHits, "T-I-06: hit paths and match kinds must be unchanged")
 	assert.Equal(t, goldenTI06.Truncated, resp.Truncated, "T-I-06: truncation must be unchanged")
 	assert.Equal(t, goldenTI06.Stats, rawStats.Stats, "T-I-06: the stats object must be unchanged")
+}
+
+// TestLibraryFilesSearch_TypeEnumMatchesEngine is architect finding A-2: the
+// contract's `file_types` enum and the engine's FileTypeIDs() must stay the
+// SAME set. A later feature that adds a type contract-first but forgets
+// pkg/filegrep's set (or the reverse) would otherwise ship silently: the
+// engine matches "an unknown id matches nothing" by design, so the screen's
+// new choice would always answer "No files … match these filters" with no
+// error, and the agent tool would not list the type at all. Oracle: 15.1's
+// file_types enum (the contract) and 15.2's FileTypeIDs (the engine) name the
+// same seven ids.
+func TestLibraryFilesSearch_TypeEnumMatchesEngine(t *testing.T) {
+	contract := map[string]bool{}
+	for _, id := range []gen.FileSearchRequestFileTypes{
+		gen.FileSearchRequestFileTypesCode,
+		gen.FileSearchRequestFileTypesDocuments,
+		gen.FileSearchRequestFileTypesImages,
+		gen.FileSearchRequestFileTypesOther,
+		gen.FileSearchRequestFileTypesPdfs,
+		gen.FileSearchRequestFileTypesSlides,
+		gen.FileSearchRequestFileTypesSpreadsheets,
+	} {
+		contract[string(id)] = true
+	}
+	engine := map[string]bool{}
+	for _, id := range filegrep.FileTypeIDs() {
+		engine[id] = true
+	}
+	if len(contract) != 7 {
+		t.Fatalf("the contract enum grew — extend this test's literal list (A-2 guards exactly this drift): %v", contract)
+	}
+	for id := range contract {
+		if !engine[id] {
+			t.Fatalf("A-2: contract type %q is missing from the engine's FileTypeIDs() — the endpoint would accept it and the engine would match nothing", id)
+		}
+	}
+	for id := range engine {
+		if !contract[id] {
+			t.Fatalf("A-2: engine type %q is missing from the contract enum — the endpoint would refuse a type the agent tool accepts", id)
+		}
+	}
+}
+
+// parityToolPaths2205 reads the hit paths out of the grep tool's rendered
+// result (the same render contract the pkg/tools-side parser uses: a name
+// hit is "<path>  (name match)", a content hit "<path>:<line>:  <excerpt>",
+// "(no hits)" ends the parse, header/stats/match-count lines are skipped).
+// It lives here because the pkg/tools test helper is not importable across
+// packages.
+func parityToolPaths2205(out string) []string {
+	var paths []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "(no hits)" {
+			break
+		}
+		if line == "" || strings.HasPrefix(line, "grep ") || strings.HasPrefix(line, "stats:") ||
+			strings.HasPrefix(line, "(") || strings.HasPrefix(line, "match") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && allDigitsParity(fields[0]) && fields[1] == "match(es)" {
+			continue
+		}
+		p := fields[0]
+		if strings.Contains(p, ":") {
+			p = p[:strings.Index(p, ":")]
+		} else if strings.HasSuffix(p, "-") {
+			p = p[:strings.LastIndex(p, "-")]
+		}
+		if p == "" || p == "--" {
+			continue
+		}
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+func allDigitsParity(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// TestLibraryFilesSearch_ToolAndEndpointParity is BS-33's THEN through both
+// public callers on one fixture: "the two path sets are equal and non-empty,
+// and differ from the unfiltered set". The pkg/tools rows prove the tool
+// alone; without this test a row could stay green while the endpoint dropped
+// a field the tool sends, or the reverse. Every BS-33 filter class is here —
+// type, size, modified, include_globs and (probe-gated) created — plus the
+// BS-52 zero-instant presence rows, all as FULL parity rows (multiset equal
+// on both callers).
+func TestLibraryFilesSearch_ToolAndEndpointParity(t *testing.T) {
+	api, _ := buildLibraryTestAPI(t)
+	home := api.homePath
+	t.Setenv(config.EnvHome, home)
+	const wsID, agentID = "ws-parity", "agent-parity"
+	now := time.Now().UTC().Format(time.RFC3339)
+	require.NoError(t, workspace.SaveRecord(home, workspace.Workspace{
+		ID: wsID, Name: "parity", Status: "active", CreatedAt: now, UpdatedAt: now,
+		CoreTeam: []string{agentID},
+	}))
+	work, err := workspace.EnsureWorkDir(home, wsID)
+	require.NoError(t, err)
+
+	// The DS-1 corpus (16.3, bodies per the tool-side tree) + the DS-7 twins.
+	// k-a.pdf's body carries "report" so the pdfs TYPE filter has a real
+	// bite (a word that also hits non-pdfs) for its BS-33 differ control.
+	corpus := map[string]string{
+		"k-a.pdf": "%PDF report", "k-B.PDF": "%PDF", "k-photo.JPG": "jpg", "k-shot.png": "png",
+		"k-report-q3.xlsx": "spreadsheet words report", "k-report.csv": "spreadsheet words report",
+		"k-deck.Pptx": "slides", "k-report.md": "document report", "k-letter.docx": "document",
+		"k-main.go": "code", "k-conf.YAML": "code", "k-clip.mp4": "video",
+		"k-archive.tar.gz": "archive", "k-README": "readme words report",
+		"k-pdfs.pdf/inner.txt": "document",
+		"Content/c-a.txt":      "the invoice total\n", "Content/c-a.json": "the invoice total\n",
+	}
+	for name, body := range corpus {
+		p := filepath.Join(work, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
+	}
+	small := []byte("the invoice amount\n" + strings.Repeat("x", 2_000-19))
+	big := []byte("the invoice amount\n" + strings.Repeat("x", 2_000_000-19))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "Content", "c-small.txt"), small, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(work, "Content", "c-big.txt"), big, 0o600))
+	for _, tc := range []struct {
+		name string
+		age  time.Duration
+	}{{"c-new.txt", time.Hour}, {"c-old.txt", 400 * 24 * time.Hour}} {
+		p := filepath.Join(work, "Content", tc.name)
+		require.NoError(t, os.WriteFile(p, []byte("the invoice amount\n"), 0o600))
+		mt := time.Now().Add(-tc.age)
+		require.NoError(t, os.Chtimes(p, mt, mt))
+	}
+	// inner.txt gets a 400-day-old mtime so the modified_after row's date
+	// filter has a real bite: it matches "document" but must be excluded by
+	// the date bound (BS-33's differ control), while the other two "document"
+	// files keep their fresh write times.
+	inner := filepath.Join(work, "k-pdfs.pdf", "inner.txt")
+	innerMt := time.Now().Add(-400 * 24 * time.Hour)
+	require.NoError(t, os.Chtimes(inner, innerMt, innerMt))
+
+	// The tool caller: a real registry with the advertised parameters.
+	reg := tools.NewToolRegistry()
+	reg.Register(tools.NewGrepTool(work, true))
+	ctx := tools.WithTurnWorkspaceDir(tools.WithAgentID(context.Background(), agentID), work)
+	toolSearch := func(args map[string]any) []string {
+		res := reg.ExecuteWithContext(ctx, "grep", args, "", "", nil)
+		require.NotNil(t, res, "the registry returned no result")
+		require.False(t, res.IsError, "parity tool call must run, got: %s", res.ForLLM)
+		return parityToolPaths2205(res.ForLLM)
+	}
+	endpointSearch := func(body string) []string {
+		w := libPostJSON(t, api, "/api/v1/library/"+wsID+"/files/search", body)
+		require.Equal(t, http.StatusOK, w.Code, "parity endpoint call must run: %s", w.Body.String())
+		var er struct {
+			Hits []struct {
+				Path string `json:"path"`
+			} `json:"hits"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &er), w.Body.String())
+		paths := make([]string, 0, len(er.Hits))
+		for _, h := range er.Hits {
+			paths = append(paths, h.Path)
+		}
+		return paths
+	}
+	assertSameMultiset := func(label string, tool, endpoint []string) {
+		a := append([]string(nil), tool...)
+		b := append([]string(nil), endpoint...)
+		sort.Strings(a)
+		sort.Strings(b)
+		require.Equal(t, a, b, "BS-33: %s — the agent tool and the endpoint must return the same paths", label)
+	}
+
+	d30Start := func() time.Time {
+		s := time.Now().AddDate(0, 0, -29)
+		y, m, d := s.Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, s.Location())
+	}()
+
+	type prow struct {
+		name          string
+		tool          map[string]any
+		body          string
+		want          []string // the exact expected multiset, both callers
+		differ        bool     // BS-33's "differ from the unfiltered set"
+		noDifferQuery string   // the unfiltered control's query, when differ
+	}
+	rows := []prow{
+		{
+			// MV-14 arithmetic over the corpus: both spreadsheet files match
+			// "report" by name AND by body (2 hits each); k-README also has
+			// the word but carries no extension, so the type filter excludes
+			// it; k-report.md has the word but is not a spreadsheet.
+			name:   "type spreadsheets",
+			tool:   map[string]any{"pattern": "report", "file_types": []any{"spreadsheets"}},
+			body:   `{"query":"report","file_types":["spreadsheets"]}`,
+			want:   []string{"k-report-q3.xlsx", "k-report-q3.xlsx", "k-report.csv", "k-report.csv"},
+			differ: true, noDifferQuery: "report",
+		},
+		{
+			// Smart case: an all-caps pattern is case-sensitive, so only the
+			// B.PDF NAME and the literal "%PDF" bodies match. Every matching
+			// file is a pdf, so the type filter excludes nothing here and
+			// BS-33's differ control cannot fire for this query — its bite
+			// lives in the next row, on a query that also hits non-pdfs.
+			name: "type pdfs (smart case)",
+			tool: map[string]any{"pattern": "PDF", "file_types": []any{"pdfs"}},
+			body: `{"query":"PDF","file_types":["pdfs"]}`,
+			want: []string{"k-B.PDF", "k-B.PDF", "k-a.pdf"},
+		},
+		{
+			// BS-33 differ control for the pdfs type: "report" also matches
+			// non-pdf files (md/xlsx/csv/README bodies), and the type filter
+			// must exclude all of them while keeping the pdf that has it.
+			name:   "type pdfs (differ control)",
+			tool:   map[string]any{"pattern": "report", "file_types": []any{"pdfs"}},
+			body:   `{"query":"report","file_types":["pdfs"]}`,
+			want:   []string{"k-a.pdf"},
+			differ: true, noDifferQuery: "report",
+		},
+		{
+			name:   "min size",
+			tool:   map[string]any{"pattern": "invoice", "min_size_bytes": int64(1000)},
+			body:   `{"query":"invoice","min_size_bytes":1000}`,
+			want:   []string{"Content/c-big.txt", "Content/c-small.txt"},
+			differ: true, noDifferQuery: "invoice",
+		},
+		{
+			name:   "max size boundary",
+			tool:   map[string]any{"pattern": "invoice", "max_size_bytes": int64(102399)},
+			body:   `{"query":"invoice","max_size_bytes":102399}`,
+			want:   []string{"Content/c-a.json", "Content/c-a.txt", "Content/c-new.txt", "Content/c-old.txt", "Content/c-small.txt"},
+			differ: true, noDifferQuery: "invoice",
+		},
+		{
+			// "document" hits docx, md and inner.txt; the date bound excludes
+			// only inner.txt (400-day mtime, see the fixture above) — the
+			// filter must narrow the unfiltered set, not reproduce it.
+			name:   "modified after",
+			tool:   map[string]any{"pattern": "document", "modified_after": d30Start.Format(time.RFC3339)},
+			body:   `{"query":"document","modified_after":"` + d30Start.Format(time.RFC3339) + `"}`,
+			want:   []string{"k-letter.docx", "k-report.md"},
+			differ: true, noDifferQuery: "document",
+		},
+		{
+			name:   "modified before",
+			tool:   map[string]any{"pattern": "invoice", "modified_before": time.Now().Add(-365 * 24 * time.Hour).Format(time.RFC3339)},
+			body:   `{"query":"invoice","modified_before":"` + time.Now().Add(-365*24*time.Hour).Format(time.RFC3339) + `"}`,
+			want:   []string{"Content/c-old.txt"},
+			differ: true, noDifferQuery: "invoice",
+		},
+		{
+			name:   "include globs",
+			tool:   map[string]any{"pattern": "document", "include_globs": []any{"**/inner.txt"}},
+			body:   `{"query":"document","include_globs":["**/inner.txt"]}`,
+			want:   []string{"k-pdfs.pdf/inner.txt"},
+			differ: true, noDifferQuery: "document",
+		},
+		{
+			// BS-52 presence rows: equal on both callers, no differ clause.
+			name: "zero-instant before excludes everything",
+			tool: map[string]any{"pattern": "invoice", "modified_before": "0001-01-01T00:00:00Z"},
+			body: `{"query":"invoice","modified_before":"0001-01-01T00:00:00Z"}`,
+			want: []string{},
+		},
+		{
+			name: "zero-instant after admits all",
+			tool: map[string]any{"pattern": "invoice", "modified_after": "0001-01-01T00:00:00Z"},
+			body: `{"query":"invoice","modified_after":"0001-01-01T00:00:00Z"}`,
+			want: []string{
+				"Content/c-a.json", "Content/c-a.txt", "Content/c-big.txt",
+				"Content/c-new.txt", "Content/c-old.txt", "Content/c-small.txt",
+			},
+		},
+	}
+
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			got := toolSearch(r.tool)
+			assertSameMultiset(r.name, got, endpointSearch(r.body))
+			require.Equal(t, len(r.want), len(got), "BS-33: %s — exact expected multiset, tool side", r.name)
+			if len(r.want) > 0 {
+				require.True(t, len(got) > 0, "BS-33: the row's set must be non-empty")
+			}
+			if r.differ {
+				unfiltered := toolSearch(map[string]any{"pattern": r.noDifferQuery})
+				same := false
+				if len(unfiltered) == len(got) {
+					a := append([]string(nil), got...)
+					b := append([]string(nil), unfiltered...)
+					sort.Strings(a)
+					sort.Strings(b)
+					same = equalStrings(a, b)
+				}
+				require.False(t, same, "BS-33: %s — the filtered set must differ from the unfiltered set", r.name)
+			}
+		})
+	}
+
+	// Created parity, only on a disk that keeps birth times, with bounds that
+	// DISCRIMINATE (the late file is born strictly after the split).
+	if probeBirthTime(work) {
+		time.Sleep(100 * time.Millisecond)
+		split := time.Now()
+		time.Sleep(50 * time.Millisecond)
+		require.NoError(t, os.WriteFile(filepath.Join(work, "Content", "late.txt"), []byte("the invoice amount\n"), 0o600))
+		t.Run("created after", func(t *testing.T) {
+			got := toolSearch(map[string]any{"pattern": "invoice", "created_after": split.Format(time.RFC3339)})
+			assertSameMultiset("created after", got, endpointSearch(
+				`{"query":"invoice","created_after":"`+split.Format(time.RFC3339)+`"}`))
+			require.Equal(t, []string{"Content/late.txt"}, got)
+		})
+		t.Run("created before", func(t *testing.T) {
+			got := toolSearch(map[string]any{"pattern": "invoice", "created_before": split.Format(time.RFC3339)})
+			assertSameMultiset("created before", got, endpointSearch(
+				`{"query":"invoice","created_before":"`+split.Format(time.RFC3339)+`"}`))
+			require.Len(t, got, 6, "the six corpus files born before the split, the late file out")
+		})
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }

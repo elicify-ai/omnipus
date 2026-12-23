@@ -16,21 +16,44 @@ import (
 	"time"
 )
 
-// rootLossAfterListingFS lists its entries normally, then fails: every Stat
-// of the root itself (".") and of any file fails, which is exactly a root
-// that died after its listing was read. The metadata stage must probe the
-// root, see it gone, and report root_lost.
-type rootLossAfterListingFS struct{ inner fs.FS }
-
-func (r rootLossAfterListingFS) Open(name string) (fs.File, error) { return r.inner.Open(name) }
-
-func (r rootLossAfterListingFS) ReadDir(name string) ([]fs.DirEntry, error) {
-	return fs.ReadDir(r.inner, name)
+// rootLossAfterListingFS stays healthy until its listing has been read, and
+// dies only once the metadata stage begins: from the first candidate Stat
+// on, EVERY Stat fails — the candidate's and the engine's root re-probe
+// (perFileFailure). The old shape failed every Stat including ".", so
+// walkRoot's initial root check failed before any listing and the test
+// passed at the wrong stage. The counters let the test prove the advertised
+// stage was actually reached (listing read, candidate read attempted).
+type rootLossAfterListingFS struct {
+	inner         fs.FS
+	listingReads  int
+	candidateHits int // candidate Stats attempted after the listing
 }
 
-func (r rootLossAfterListingFS) Stat(name string) (fs.FileInfo, error) {
+func (r *rootLossAfterListingFS) Open(name string) (fs.File, error) { return r.inner.Open(name) }
+
+func (r *rootLossAfterListingFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	d, err := fs.ReadDir(r.inner, name)
+	if err == nil {
+		r.listingReads++
+	}
+	return d, err
+}
+
+func (r *rootLossAfterListingFS) Stat(name string) (fs.FileInfo, error) {
+	if !r.listed() {
+		// Before the listing: the initial root check (".") must succeed, or
+		// the fixture fails at the wrong stage again.
+		return fs.Stat(r.inner, name)
+	}
+	if name != "." {
+		r.candidateHits++
+	}
+	// After the listing: the root is gone — candidates and the root probe
+	// alike see exactly BS-48's "root then fails".
 	return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrClosed}
 }
+
+func (r *rootLossAfterListingFS) listed() bool { return r.listingReads > 0 }
 
 // oneDeadFileFS is a healthy root where exactly one named file fails its
 // metadata read; everything else works. Stat(".") succeeds (root healthy).
@@ -74,12 +97,22 @@ func TestMetadataStage_RootLossIsFatal(t *testing.T) {
 	// to a healthy work tree. The healthy root's hits still appear, and the
 	// answer is truncated with root_lost naming the dead root.
 	healthy := fstest.MapFS{"alive.txt": {Data: []byte("alive body")}}
+	dead := &rootLossAfterListingFS{inner: fstest.MapFS{"gone.txt": {Data: []byte("x")}}}
 	res, err := Search(t.Context(), []Root{
 		{Name: "", FS: healthy},
-		{Name: "m", FS: rootLossAfterListingFS{inner: fstest.MapFS{"gone.txt": {Data: []byte("x")}}}},
+		{Name: "m", FS: dead},
 	}, tu12ModifiedBound)
 	if err != nil {
 		t.Fatalf("search: %v", err)
+	}
+	// The fixture must have reached its ADVERTISED stage: the listing was
+	// read and the failing candidate read actually happened. A root that
+	// dies before either would make this test green for the wrong reason.
+	if dead.listingReads == 0 {
+		t.Fatal("BS-48: the fixture's listing was never read — the root failed too early")
+	}
+	if dead.candidateHits == 0 {
+		t.Fatal("BS-48: the failing candidate metadata read never happened — the root failed before the metadata stage")
 	}
 	if !res.Truncated || res.TruncatedReason != ReasonRootLost {
 		t.Fatalf("BS-48/D-9: want truncated root_lost, got truncated=%v reason=%s",

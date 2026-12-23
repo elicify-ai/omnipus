@@ -98,11 +98,29 @@ async function login(page: Page, gw: GatewayProcess, wsId: string) {
   await expect(page.locator('#login-username')).toBeHidden();
 }
 
-/** The DS-1 hit basenames currently listed, in rendered order. */
+/** The DS-1 hit basenames currently listed, in rendered order. The path is
+ *  read from the row's TITLE span only — the first child span of the row
+ *  button (icon renders no text, path follows it). The row also carries a
+ *  metadata block (size/dates) below that span; whole-row text would glue
+ *  metadata onto every name and the exact seeded-path checks below would
+ *  reject correct results. */
 async function listedHitNames(page: Page): Promise<string[]> {
   const rows = page.locator('[data-testid="library-search-results"] [data-testid="file-search-name-hit"]');
-  const texts = await rows.allTextContents();
-  return texts.map((t) => t.trim().split(/\s{2,}|:/)[0]);
+  const titles = await rows.locator('> span:first-child').allTextContents();
+  return titles.map((t) => t.trim());
+}
+
+/** Drives the kit DatePicker the way a person does (the labelled element is
+ *  a button that opens the calendar; section 12): step the calendar to the
+ *  date's month, click the day cell. */
+async function pickDay(page: Page, label: string, isoDate: string) {
+  await page.getByLabel(label).click();
+  const [y, m] = isoDate.split('-').map(Number);
+  const now = new Date();
+  const diff = (y - now.getFullYear()) * 12 + (m - 1 - now.getMonth());
+  const nav = diff >= 0 ? /go to the next month/i : /go to the previous month/i;
+  for (let i = 0; i < Math.abs(diff); i++) await page.getByRole('button', { name: nav }).click();
+  await page.locator(`[data-day="${isoDate}"] button`).click();
 }
 
 test('T-E-01: type filter with words and per-type sets, letter case ignored (BS-1, BS-2)', async ({ page }) => {
@@ -118,15 +136,16 @@ test('T-E-01: type filter with words and per-type sets, letter case ignored (BS-
     await page.getByRole('button', { name: 'Type filter: any type' }).click();
     await page.getByRole('menuitemcheckbox', { name: 'Spreadsheets' }).click();
     await page.keyboard.press('Escape');
+    // The summary names the types and describes the DISPLAYED response's
+    // request (BS-5's composition, D-18) — asserting it before sampling the
+    // names proves the rows come from THIS search, not a stale one.
+    await expect(page.getByTestId('library-search-mode')).toHaveText(
+      /Searching “report” under .*— Spreadsheets\. Only files are shown\./,
+    );
     const rows = page.locator('[data-testid="library-search-results"] [data-testid="file-search-name-hit"]');
     await expect(rows).toHaveCount(2);
     const withWords = await listedHitNames(page);
     expect(new Set(withWords)).toEqual(new Set(['k-report-q3.xlsx', 'k-report.csv']));
-    // The summary line names the types (BS-5's composition; folder rendered
-    // for the root is the bar's own wording, so matched loosely).
-    await expect(page.getByTestId('library-search-mode')).toHaveText(
-      /Searching “report” under .*— Spreadsheets\. Only files are shown\./,
-    );
 
     // BS-2 (PDFs): empty box + PDFs → B.PDF, a.pdf — letter case ignored.
     await page.getByTestId('library-search-input').fill('');
@@ -134,6 +153,7 @@ test('T-E-01: type filter with words and per-type sets, letter case ignored (BS-
     await page.getByRole('menuitemcheckbox', { name: 'Spreadsheets' }).click();
     await page.getByRole('menuitemcheckbox', { name: 'PDFs' }).click();
     await page.keyboard.press('Escape');
+    await expect(page.getByTestId('library-search-mode')).toHaveText(/PDFs/);
     await expect(rows).toHaveCount(2);
     const pdfsOnly = await listedHitNames(page);
     expect(new Set(pdfsOnly)).toEqual(new Set(['k-B.PDF', 'k-a.pdf']));
@@ -152,26 +172,34 @@ test('T-E-02: size preset and a past modified range (BS-8, BS-16)', async ({ pag
     // (binary units: 100 KB = 102,400 bytes; this file is 200 KB).
     fs.writeFileSync(path.join(work, 'big.bin'), Buffer.alloc(200 * 1024, 0));
     // Modified: exactly one file modified in 2020; everything else now.
+    // (December 2020 keeps the whole custom range inside one calendar month,
+    // so both DatePicker picks step the same month.)
     const oldFile = path.join(work, 'k-report.csv');
-    fs.utimesSync(oldFile, new Date('2020-03-01T12:00:00'), new Date('2020-03-01T12:00:00'));
+    fs.utimesSync(oldFile, new Date('2020-12-15T12:00:00'), new Date('2020-12-15T12:00:00'));
     await login(page, gw, ws.id);
 
     // BS-16: "under 100 KB" keeps every DS-1 file and excludes big.bin.
     await page.getByRole('button', { name: 'Size filter: any size' }).click();
-    await page.getByRole('menuitemradio', { name: 'Under 100 KB' }).click();
+    // Section 12: the kit FilterMenu renders single-choice items as menuitem.
+    await page.getByRole('menuitem', { name: 'Under 100 KB' }).click();
+    // The summary line describes the DISPLAYED response's request (D-18),
+    // so it proves the rows below come from the size-filtered search.
+    await expect(page.getByTestId('library-search-mode')).toHaveText(/Under 100 KB/);
     const under100k = await listedHitNames(page);
     expect(under100k).not.toContain('big.bin');
     expect(under100k).toContain('k-a.pdf');
 
-    // BS-8: a past modified range (custom) lists exactly the 2020 file.
+    // BS-8: a past modified range (custom) lists exactly the one 2020 file.
     await page.getByRole('button', { name: /Modified filter:/ }).click();
-    await page.getByRole('menuitemradio', { name: /Custom range/ }).click();
-    await page.getByLabel('Modified from').fill('2020-01-01');
-    await page.getByLabel('Modified to').fill('2020-12-31');
+    await page.getByRole('menuitem', { name: /Custom range/ }).click();
+    // The labelled elements are kit DatePicker trigger buttons; the range is
+    // driven through the calendar the way a person does.
+    await pickDay(page, 'Modified from', '2020-12-01');
+    await pickDay(page, 'Modified to', '2020-12-31');
     await page.getByRole('button', { name: 'Apply' }).click();
-    const pastOnly = await listedHitNames(page);
-    expect(new Set(pastOnly)).toEqual(new Set(['report.csv']));
     await expect(page.getByTestId('library-search-mode')).toHaveText(/modified from .*2020/);
+    const pastOnly = await listedHitNames(page);
+    expect(new Set(pastOnly)).toEqual(new Set(['k-report.csv']));
   } finally {
     await gw?.stop();
   }
@@ -198,23 +226,39 @@ test('T-E-03: Created Today with an independent birth-time receipt selecting the
     const probeFile = path.join(work, 'new-1.txt');
     const statFlag = process.platform === 'darwin' ? '-f' : '-c';
     const birthFormat = process.platform === 'darwin' ? '%B' : '%W';
+    // A probe FAILURE or malformed output is an INCONCLUSIVE harness result,
+    // never "this disk keeps no birth times": if the product also reported
+    // every creation date unknown, the unsupported branch would swallow both
+    // the broken probe and a product regression. Fail the harness loudly.
     let receipt: string;
     try {
       receipt = execFileSync('stat', [statFlag, birthFormat, probeFile]).toString().trim();
-    } catch {
-      receipt = 'unavailable';
+    } catch (err) {
+      throw new Error(
+        `birth-time probe failed on this runner; the expected branch cannot be selected: ${String(err)}`,
+      );
     }
-    const diskKeepsBirthTimes = /^\d+$/.test(receipt) && receipt !== '0';
+    if (!/^\d+$/.test(receipt)) {
+      throw new Error(`birth-time probe returned malformed output (${JSON.stringify(receipt)})`);
+    }
+    const diskKeepsBirthTimes = receipt !== '0';
 
     await login(page, gw, ws.id);
     await page.getByRole('button', { name: 'Created filter: any time' }).click();
-    await page.getByRole('menuitemradio', { name: 'Today' }).click();
+    await page.getByRole('menuitem', { name: 'Today' }).click();
 
     if (diskKeepsBirthTimes) {
-      // BS-11: the three files are listed, each with today's creation date.
+      // BS-11: the three files are listed, each WITH its creation date —
+      // the "Created <day>" text on the row is part of the contract, not
+      // optional decoration. en-US keeps the expected day string stable.
       const rows = page.locator('[data-testid="library-search-results"] [data-testid="file-search-name-hit"]');
+      const createdDay = new Date().toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
       await expect(rows).toHaveCount(3);
       await expect(page.getByTestId('library-search-files-no-created-date')).toHaveCount(0);
+      for (const name of ['new-1.txt', 'new-2.txt', 'new-3.md']) {
+        const row = rows.filter({ hasText: name });
+        await expect(row).toHaveText(new RegExp(`Created ${createdDay.replace(' ', '\\s')}`));
+      }
     } else {
       // BS-12: this disk keeps no creation dates — nothing is listed and
       // the exact left-out line names every candidate (D-15: 3 candidates).
@@ -241,6 +285,7 @@ test('T-E-04: filters alone list PDFs in path order; empty state and Clear filte
     await page.getByRole('button', { name: 'Type filter: any type' }).click();
     await page.getByRole('menuitemcheckbox', { name: 'PDFs' }).click();
     await page.keyboard.press('Escape');
+    await expect(page.getByTestId('library-search-mode')).toHaveText(/PDFs/);
     const rows = page.locator('[data-testid="library-search-results"] [data-testid="file-search-name-hit"]');
     await expect(rows).toHaveCount(2);
     expect(await listedHitNames(page)).toEqual(['k-B.PDF', 'k-a.pdf']);
@@ -248,7 +293,7 @@ test('T-E-04: filters alone list PDFs in path order; empty state and Clear filte
     // BS-47: adding a filter with no matches shows the exact sentence and
     // Clear filters; clearing restores the folder listing.
     await page.getByRole('button', { name: 'Size filter: any size' }).click();
-    await page.getByRole('menuitemradio', { name: '100 MB and up' }).click();
+    await page.getByRole('menuitem', { name: '100 MB and up' }).click();
     await expect(page.getByText('No files under “the workspace root” match these filters.')).toBeVisible();
     await page.getByRole('button', { name: 'Clear filters' }).click();
     await expect(page.getByTestId('library-search-input')).toHaveValue('');

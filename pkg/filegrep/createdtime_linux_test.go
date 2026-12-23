@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,15 +116,28 @@ func TestCreatedTime_Linux(t *testing.T) {
 
 func TestFilter_CreatedAtMostOneOpenPerCandidate(t *testing.T) {
 	dir := t.TempDir()
-	for _, name := range []string{"pass1.pdf", "pass2.pdf"} {
+	for _, name := range []string{"pass-a.pdf", "pass-b.pdf"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("%PDF"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"reject1.png", "reject2.png"} {
+	for _, name := range []string{"rejT-c.png", "rejT-d.png"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("png"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Size-rejected: over the test's own 1,000-byte max.
+	if err := os.WriteFile(filepath.Join(dir, "rejS-e.pdf"), []byte(strings.Repeat("x", 2_001)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Modified-rejected: last modified 400 days ago, bound is last 7 days.
+	oldPDF := filepath.Join(dir, "rejM-f.pdf")
+	if err := os.WriteFile(oldPDF, []byte("%PDF"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-400 * 24 * time.Hour)
+	if err := os.Chtimes(oldPDF, old, old); err != nil {
+		t.Fatal(err)
 	}
 	counting := newCountingFS2205(os.DirFS(dir))
 	bound, err := os.OpenRoot(dir)
@@ -132,14 +146,15 @@ func TestFilter_CreatedAtMostOneOpenPerCandidate(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = bound.Close() })
 
-	// List mode (no words) + type filter + created bound, with the SEC-1
+	// List mode (no words), every bound class in play, with the SEC-1
 	// capability wired so the creation read goes through the root's own
 	// OpenRegular (recorded in the safeopen slot, invisible to the generic
-	// op buckets): the two .png files fail the type check and must NEVER be
-	// touched by any read; each passing candidate costs at most the one
-	// authorised metadata read plus at most one additional open per 8.2 —
-	// "at most one additional open per candidate that passed type, size and
-	// modified" — which is the creation read through the capability.
+	// op buckets). 8.2: "at most one additional open per candidate that
+	// passed type, size and modified" — so a type reject is never read at
+	// all, a size or modified reject gets its one authorised metadata read
+	// but NEVER the creation open, and each passing candidate costs at most
+	// one metadata read plus exactly the one creation open — observed here,
+	// not just bounded.
 	roots := []Root{{
 		Name: "",
 		FS:   counting,
@@ -148,72 +163,74 @@ func TestFilter_CreatedAtMostOneOpenPerCandidate(t *testing.T) {
 			return OpenRegularIn(bound, name)
 		},
 	}}
-	_, err = Search(t.Context(), roots, Options{
+	res, err := Search(t.Context(), roots, Options{
 		Query: "", Case: CaseSmart,
 		FileTypes:        []string{"pdfs"},
+		MaxSizeBytes:     1000,
+		HasMaxSizeBytes:  true,
+		ModifiedAfter:    time.Now().Add(-7 * 24 * time.Hour),
+		HasModifiedAfter: true,
 		CreatedBefore:    time.Now().Add(time.Hour),
 		HasCreatedBefore: true,
 	})
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
-	passOps, rejectOps, passSafeOpens := map[string]int{}, map[string]int{}, map[string]int{}
+	if len(res.Hits) != 2 {
+		t.Fatalf("fixture broken: exactly the two passing candidates must be listed, got %v", hitPaths2205(res.Hits))
+	}
+	type bucket struct{ generic, safe int }
+	ops := map[string]bucket{}
 	for _, op := range counting.snapshot() {
 		base := filepath.Base(op.path)
-		if strings.HasPrefix(base, "reject") {
-			rejectOps[base]++
+		if !strings.HasPrefix(base, "pass") && !strings.HasPrefix(base, "rejT") &&
+			!strings.HasPrefix(base, "rejS") && !strings.HasPrefix(base, "rejM") {
 			continue
 		}
-		if strings.HasPrefix(base, "pass") {
-			if op.kind == "safeopen" {
-				passSafeOpens[base]++
-			} else {
-				passOps[base]++
+		b := ops[base]
+		if op.kind == "safeopen" {
+			b.safe++
+		} else {
+			b.generic++
+		}
+		ops[base] = b
+	}
+	for name, b := range ops {
+		switch {
+		case strings.HasPrefix(name, "rejT"):
+			// The type check needs only the name: never any read.
+			if b.generic != 0 || b.safe != 0 {
+				t.Fatalf("8.2: %s failed the type check and must never be read, got %d generic + %d safe opens", name, b.generic, b.safe)
+			}
+		case strings.HasPrefix(name, "rejS"), strings.HasPrefix(name, "rejM"):
+			// One authorised metadata read at most; NEVER the creation open.
+			if b.generic > 1 {
+				t.Fatalf("8.2: %s got more than the one authorised metadata read (%d)", name, b.generic)
+			}
+			if b.safe != 0 {
+				t.Fatalf("8.2: %s failed size/modified and must never be opened for its creation date, got %d safe opens", name, b.safe)
+			}
+		default: // pass-*
+			if b.generic > 1 {
+				t.Fatalf("8.2: more than one generic read per passing candidate (the authorised metadata read), %s got %d", name, b.generic)
+			}
+			if b.safe != 1 {
+				t.Fatalf("8.2: %s passed every cheap bound and must show its ONE creation open, got %d", name, b.safe)
 			}
 		}
 	}
-	for name, n := range rejectOps {
-		if n != 0 {
-			t.Fatalf("8.2: %s failed the type check and must never be opened for metadata, got %d ops", name, n)
-		}
-	}
-	for name, n := range passOps {
-		if n > 1 {
-			t.Fatalf("8.2: more than one generic read per passing candidate (the authorised metadata read), %s got %d", name, n)
-		}
-	}
-	for name, n := range passSafeOpens {
-		if n > 1 {
-			t.Fatalf("8.2: at most one additional open per passing candidate (the creation read through SEC-1), %s got %d", name, n)
-		}
+	if got := counting.safeOpenCount2205(); got != 2 {
+		t.Fatalf("8.2: exactly the two admitted candidates may pay the creation open, got %d safe opens", got)
 	}
 }
 
-// oneFailingOpenFS fails Open (and Stat) for exactly one name; the root
-// itself stays healthy.
-type oneFailingOpenFS struct {
-	inner fs.FS
-	fails string
-}
-
-func (f oneFailingOpenFS) Open(name string) (fs.File, error) {
-	if name == f.fails {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
-	}
-	return f.inner.Open(name)
-}
-
-func (f oneFailingOpenFS) ReadDir(name string) ([]fs.DirEntry, error) {
-	return fs.ReadDir(f.inner, name)
-}
-
-func (f oneFailingOpenFS) Stat(name string) (fs.FileInfo, error) {
-	if name == f.fails {
-		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrPermission}
-	}
-	return fs.Stat(f.inner, name)
-}
-
+// TestCreatedTime_ReadFailureUnderHealthyRoot is T-U-17 (BS-15): one file
+// whose creation OPEN fails while the root stays healthy is counted
+// unreadable (files_skipped_problems), never "no creation date", never
+// listed, never root_lost. The failure lives in the SEC-1 CAPABILITY, not in
+// a Stat: the metadata stat stays healthy for every file, because a failing
+// Stat makes readMeta skip the file before the creation read is ever
+// attempted and the test would pass at the wrong stage.
 func TestCreatedTime_ReadFailureUnderHealthyRoot(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "broken.txt"), []byte("x"), 0o600); err != nil {
@@ -223,29 +240,47 @@ func TestCreatedTime_ReadFailureUnderHealthyRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// SEC-1: the root supplies the safe-open capability so fine.txt's
-	// creation read goes through the real path (15.2: a root without the
-	// capability reports UNKNOWN — the count below branches on the disk).
 	bound, berr := os.OpenRoot(dir)
 	if berr != nil {
 		t.Fatalf("open root: %v", berr)
 	}
 	t.Cleanup(func() { _ = bound.Close() })
+	var capCalls, capBroken atomic.Int64
 	res, err := Search(t.Context(), []Root{{
-		Name:        "",
-		FS:          oneFailingOpenFS{inner: os.DirFS(dir), fails: "broken.txt"},
-		OpenRegular: func(name string) (fs.File, error) { return OpenRegularIn(bound, name) },
+		Name: "root",
+		FS:   os.DirFS(dir),
+		OpenRegular: func(name string) (fs.File, error) {
+			capCalls.Add(1)
+			if name == "broken.txt" {
+				capBroken.Add(1)
+				return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
+			}
+			return OpenRegularIn(bound, name)
+		},
 	}}, Options{
-		Query: "", Case: CaseSmart,
+		Query:           "",
+		Case:            CaseSmart,
 		CreatedAfter:    time.Now().Add(-time.Hour),
 		HasCreatedAfter: true,
 	})
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
-	if res.Truncated {
-		t.Fatalf("BS-15: a healthy root with one failing file is not root_lost: reason=%s", res.TruncatedReason)
+	// The advertised stage: the failing capability was ATTEMPTED for the
+	// broken file, and the healthy file's read went through the same
+	// capability (15.2 SEC-1: the creation read is the capability).
+	if capBroken.Load() == 0 {
+		t.Fatal("BS-15: the failing capability was never reached for broken.txt — the fixture failed at the wrong stage")
 	}
+	if capCalls.Load() < 2 {
+		t.Fatal("BS-15: fine.txt's creation read must go through the same capability")
+	}
+	if res.Truncated {
+		t.Fatalf("BS-15: a healthy root with one failing open is not root_lost: reason=%s", res.TruncatedReason)
+	}
+	// 15.2: "open failure → error (then root probe)" — the root probe finds a
+	// healthy root, so the failure is a per-file problem (D-9/BS-15), never
+	// root_lost and never the unknown-date count.
 	if res.Stats.FilesSkippedProblems != 1 {
 		t.Fatalf("BS-15/D-9: the unreadable file counts as a per-file problem, got %d", res.Stats.FilesSkippedProblems)
 	}
@@ -258,10 +293,17 @@ func TestCreatedTime_ReadFailureUnderHealthyRoot(t *testing.T) {
 		t.Fatalf("BS-15/D-9: the count must hold fine.txt alone (1 when the disk has no birth time, 0 when it does), got %d",
 			res.Stats.FilesWithoutCreatedDate)
 	}
+	foundFine := false
 	for _, h := range res.Hits {
 		if h.Path == "broken.txt" {
 			t.Fatal("BS-15: the unreadable file must not be listed")
 		}
+		if h.Path == "fine.txt" {
+			foundFine = true
+		}
+	}
+	if !foundFine {
+		t.Fatalf("BS-15: the healthy file must still be listed, got %v", hitPaths2205(res.Hits))
 	}
 }
 

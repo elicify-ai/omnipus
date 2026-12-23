@@ -144,6 +144,12 @@ func countsByKind2205(ops []fsOpRecord) map[string]int {
 // the filter work can never add a single open to a no-filter search.
 // Classified per operation kind, not just in total, so a creation read (or
 // any other new metadata open) that swapped one kind for another still fails.
+//
+// SEC-6 relabel (a9168f9c7): the 6 ignore probes no longer appear in the
+// readfile bucket — they run through the root safe-open capability and are
+// bucketed as "ignoreopen" (oneCountingRoot2205). baselineReadFiles2205 now
+// anchors the ignoreopen expectation and the total-read-work invariant; the
+// plain readfile bucket must be empty for a no-filter search.
 const (
 	baselineOpens2205     = 5
 	baselineReadFiles2205 = 6
@@ -178,26 +184,22 @@ func TestFilter_NoFilterNoExtraOpens(t *testing.T) {
 	}
 
 	ops := counting.snapshot()
-	var opens, readFiles, readDirs, stats int
-	for _, op := range ops {
-		switch op.kind {
-		case "open":
-			opens++
-		case "readfile":
-			readFiles++
-		case "readdir":
-			readDirs++
-		case "stat":
-			stats++
-		}
-	}
+	opens := countKind2205(ops, "open")
+	readFiles := countKind2205(ops, "readfile")
+	readDirs := countKind2205(ops, "readdir")
+	stats := countKind2205(ops, "stat")
+	ignoreOpens := countKind2205(ops, "ignoreopen")
 
 	if opens != baselineOpens2205 {
 		t.Fatalf("open count changed for a no-filter search: got %d, baseline captured on the pre-change engine is %d (ops: %v)",
 			opens, baselineOpens2205, ops)
 	}
-	if readFiles != baselineReadFiles2205 {
-		t.Fatalf("readfile count changed for a no-filter search: got %d, baseline is %d", readFiles, baselineReadFiles2205)
+	// SEC-6 (a9168f9c7): the six ignore-file probes moved OUT of the plain
+	// readfile bucket (fs.ReadFile) INTO the root safe-open path — same work,
+	// new label. The bucket must now be empty: a no-filter search must not
+	// read any CONTENT through the plain read route.
+	if readFiles != 0 {
+		t.Fatalf("readfile count changed for a no-filter search: got %d, want 0 (the six ignore probes are SEC-6 safe opens now)", readFiles)
 	}
 	if readDirs != baselineReadDirs2205 {
 		t.Fatalf("readdir count changed for a no-filter search: got %d, baseline is %d", readDirs, baselineReadDirs2205)
@@ -205,13 +207,26 @@ func TestFilter_NoFilterNoExtraOpens(t *testing.T) {
 	if stats != baselineStats2205 {
 		t.Fatalf("stat count changed for a no-filter search: got %d, baseline is %d", stats, baselineStats2205)
 	}
+	// The six probes are exactly where SEC-6 says: through the root safe-open
+	// capability, in their own bucket. Same count as the old readfile
+	// baseline — the work did not grow, only the label moved.
+	if ignoreOpens != baselineReadFiles2205 {
+		t.Fatalf("ignore-file opens: got %d, want %d (3 listing dirs x .gitignore/.ignore, all through the SEC-6 safe-open path)", ignoreOpens, baselineReadFiles2205)
+	}
+	// Total work must not have grown with the relabel: ALL opens together —
+	// walk opens + plain reads + ignore opens + charged safe opens + stats —
+	// stays at exactly the pre-fix total (5 opens + 6 reads + 1 stat).
+	totalWork := opens + readFiles + ignoreOpens + counting.safeOpenCount2205() + stats
+	if totalWork != baselineOpens2205+baselineReadFiles2205+baselineStats2205 {
+		t.Fatalf("total open/read work grew for a no-filter search: %d (open %d + readfile %d + ignoreopen %d + safeopen %d + stat %d), pre-fix total is %d",
+			totalWork, opens, readFiles, ignoreOpens, counting.safeOpenCount2205(), stats, baselineOpens2205+baselineReadFiles2205+baselineStats2205)
+	}
 
-	// BS-13: with no created bound, no creation date may be read. Today the
-	// engine has no creation-date read at all; after the filters land, a
-	// creation read would surface in the dedicated safe-open slot below (the
-	// creation read runs only while a created bound is set — c1e7d51ba).
-	// Assert the guard explicitly so the intent survives: no regular file may
-	// be opened more than once, and the safe-open path must not run at all.
+	// BS-13: with no created bound, no creation date may be read. The
+	// safe-open slot counts ONLY opens charged to candidates (the ignore
+	// probes are bucketed separately above), so this zero is a measurement,
+	// not a vacuous pass over a nil field: no regular file may be opened more
+	// than once, and the creation-read path must not run at all.
 	if got := counting.safeOpenCount2205(); got != 0 {
 		t.Fatalf("safe-open path ran for a NO-FILTER, NO-BOUND search: %d opens (BS-13/NB-5: no created bound, no creation read)", got)
 	}
@@ -238,15 +253,38 @@ func oneRootFS2205(fsys fs.FS) []Root {
 // safeopen per engine call and serves the handle from the same wrapped tree
 // WITHOUT a plain-open record, so the safe path and the walk's open bucket
 // stay disjoint.
+//
+// Since the SEC-6 fix (a9168f9c7) the engine ALSO reads a root's ignore
+// files (.gitignore/.ignore) through this same capability. Those opens are
+// not work charged to hits — they are the fixed ignore-layer probes — so the
+// closure buckets them as "ignoreopen", keeping the "safeopen" slot meaning
+// exactly what SEC-1 means by it: an open made for a candidate's metadata
+// (today, its creation-time read).
 func oneCountingRoot2205(counting *countingFS2205) []Root {
 	return []Root{{
 		Name: "",
 		FS:   counting,
 		OpenRegular: func(name string) (fs.File, error) {
-			counting.recordSafeOpen(name)
+			if name == ".gitignore" || name == ".ignore" ||
+				strings.HasSuffix(name, "/.gitignore") || strings.HasSuffix(name, "/.ignore") {
+				counting.record("ignoreopen", name)
+			} else {
+				counting.recordSafeOpen(name)
+			}
 			return counting.inner.Open(name)
 		},
 	}}
+}
+
+// countKind2205 counts the recorded ops of one kind.
+func countKind2205(ops []fsOpRecord, kind string) int {
+	n := 0
+	for _, op := range ops {
+		if op.kind == kind {
+			n++
+		}
+	}
+	return n
 }
 
 // filterHitTree2205 is the second case's tree: exactly ONE name hit and ONE
@@ -280,6 +318,9 @@ const (
 	// .ignore are probed in each of the two listed directories), 2
 	// directory reads; every regular file is opened once for its content
 	// scan (the ignored one is pruned, never opened): 3 opens.
+	// SEC-6 relabel (a9168f9c7): the 4 ignore probes moved from the readfile
+	// bucket to the root safe-open path ("ignoreopen"); the constant now
+	// anchors the ignoreopen expectation and the total-work invariant.
 	baselineHitOpens2205     = 3
 	baselineHitReadFiles2205 = 4
 	baselineHitReadDirs2205  = 2
@@ -329,14 +370,35 @@ func TestFilter_NoFilterHitSearchWorkProfile2205(t *testing.T) {
 	}
 	// At most ONE extra record read per hit (D-6 metadata), on top of the
 	// pre-change read budget; reads and stats are the record kinds the
-	// metadata read can use.
+	// metadata read can use. The SEC-6 ignore opens are bucketed separately
+	// (ignoreopen) and excluded here on purpose: they are the fixed ignore
+	// probes, not per-hit record work.
 	recordReads := counts["readfile"] + counts["stat"]
 	baselineRecordReads := baselineHitReadFiles2205 + baselineHitStats2205
 	if recordReads > baselineRecordReads+len(res.Hits) {
 		t.Fatalf("record reads grew beyond one per hit: got %d (readfile %d + stat %d), baseline is %d and %d hits allow at most %d",
 			recordReads, counts["readfile"], counts["stat"], baselineRecordReads, len(res.Hits), baselineRecordReads+len(res.Hits))
 	}
-	if got := counting.safeOpenCount2205(); got > len(res.Hits) {
-		t.Fatalf("safe-open path ran more than once per hit: %d opens for %d hits", got, len(res.Hits))
+	// SEC-6: the ignore layer probes both names in both listed directories
+	// (root + docs/) through the root safe-open capability — same four probes
+	// the pre-change engine made as plain reads, now in their own bucket.
+	if got := countKind2205(ops, "ignoreopen"); got != baselineHitReadFiles2205 {
+		t.Fatalf("ignore-file opens: got %d, want %d (2 listing dirs x .gitignore/.ignore through the SEC-6 safe-open path)", got, baselineHitReadFiles2205)
+	}
+	// 8.2: "No filter: zero additional file opens and ZERO creation-date
+	// reads." No created bound is set, so the SEC-1 capability must never run
+	// for a candidate — and the capability IS wired (oneCountingRoot2205), so
+	// this zero is a measurement, not a vacuous pass over a nil field. The
+	// ignore probes are in the ignoreopen bucket, not here (SEC-6).
+	if got := counting.safeOpenCount2205(); got != 0 {
+		t.Fatalf("8.2: a search with no created bound must run zero creation reads (safe opens), got %d", got)
+	}
+	// The total read work must not have grown with the relabel either: plain
+	// record reads + ignore opens + charged safe opens stays at the pre-fix
+	// budget plus at most one record read per hit.
+	totalReads := recordReads + countKind2205(ops, "ignoreopen") + counting.safeOpenCount2205()
+	if totalReads > baselineRecordReads+len(res.Hits) {
+		t.Fatalf("total read work grew beyond the budget: %d (record %d + ignoreopen %d + safeopen %d), baseline %d + %d hits",
+			totalReads, recordReads, countKind2205(ops, "ignoreopen"), counting.safeOpenCount2205(), baselineRecordReads, len(res.Hits))
 	}
 }

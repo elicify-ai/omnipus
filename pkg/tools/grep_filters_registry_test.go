@@ -209,11 +209,15 @@ func TestGrep_FiltersMatchLibraryEndpoint(t *testing.T) {
 	seedFilterTreeWork(t, work)
 
 	// The rows share one shape: query + filter -> exact expected paths.
+	// noDiffer marks a row whose filter CANNOT narrow its unfiltered set (so
+	// BS-33's differ control would fail by construction, not by defect) — the
+	// control's bite is proven on the rows that can narrow.
 	type row struct {
-		name  string
-		args  map[string]any
-		query string
-		want  []string
+		name     string
+		args     map[string]any
+		query    string
+		want     []string
+		noDiffer bool
 	}
 	baseRows := []row{
 		{
@@ -221,7 +225,7 @@ func TestGrep_FiltersMatchLibraryEndpoint(t *testing.T) {
 			// hit AND a content hit — MV-14 emits the name hit and still
 			// dispatches the content scan, and the spec keeps no-filter
 			// behaviour unchanged (15.2), so the doubled paths are the
-			// engine's contract, ruled by the architecture lead (r3).
+			// engine's contract.
 			name:  "file_types other+spreadsheets",
 			args:  map[string]any{"file_types": []any{"other", "spreadsheets"}},
 			query: "report",
@@ -230,11 +234,15 @@ func TestGrep_FiltersMatchLibraryEndpoint(t *testing.T) {
 		{
 			// Smart case: "PDF" is uppercase, so matching is case-sensitive —
 			// k-B.PDF matches by name and text (two hits), k-a.pdf only by
-			// text (its name has no uppercase PDF).
-			name:  "file_types pdfs",
-			args:  map[string]any{"file_types": []any{"pdfs"}},
-			query: "PDF",
-			want:  []string{"k-B.PDF", "k-B.PDF", "k-a.pdf"},
+			// text (its name has no uppercase PDF). Every file that matches
+			// "PDF" is a pdf, so the type filter cannot narrow the unfiltered
+			// set here — noDiffer; the type filter's bite is proven by the
+			// other+spreadsheets row above.
+			name:     "file_types pdfs",
+			args:     map[string]any{"file_types": []any{"pdfs"}},
+			query:    "PDF",
+			want:     []string{"k-B.PDF", "k-B.PDF", "k-a.pdf"},
+			noDiffer: true,
 		},
 	}
 
@@ -250,22 +258,33 @@ func TestGrep_FiltersMatchLibraryEndpoint(t *testing.T) {
 	rows = append(rows, baseRows...)
 	rows = append(rows,
 		row{
+			// DS-7's fixed mtimes make this row discriminating: "invoice"
+			// hits all six Content twins, and the date bound must exclude
+			// exactly c-old (400 days old) while keeping the five fresh ones
+			// — the unfiltered set (six) differs from the filtered one
+			// (five), both non-empty (BS-33).
 			name:  "modified_after only",
 			args:  map[string]any{"modified_after": d30Start.Format(time.RFC3339)},
-			query: "document",
-			want:  []string{"k-letter.docx", "k-pdfs.pdf/inner.txt", "k-report.md"},
+			query: "invoice",
+			want:  []string{"Content/c-a.json", "Content/c-a.txt", "Content/c-big.txt", "Content/c-new.txt", "Content/c-small.txt"},
 		},
 		row{
+			// DS-7's fixed mtimes make this row discriminating and NON-empty
+			// (BS-33's Then requires a non-empty set): only c-old was last
+			// modified 400 days ago; c-new (1 h) and every DS-1 file stay out.
 			name:  "modified_before only",
 			args:  map[string]any{"modified_before": time.Now().Add(-365 * 24 * time.Hour).Format(time.RFC3339)},
-			query: "code",
-			want:  []string{},
+			query: "invoice",
+			want:  []string{"Content/c-old.txt"},
 		},
 		row{
-			name:  "min_size_bytes zero",
-			args:  map[string]any{"min_size_bytes": int64(0)},
-			query: "slides",
-			want:  []string{"k-deck.Pptx"},
+			// Boundary: min_size_bytes 0 admits every file by construction,
+			// so the filter cannot narrow the unfiltered set — noDiffer.
+			name:     "min_size_bytes zero",
+			args:     map[string]any{"min_size_bytes": int64(0)},
+			query:    "slides",
+			want:     []string{"k-deck.Pptx"},
+			noDiffer: true,
 		},
 		row{
 			// Size arithmetic: only the two big twins clear a 1000-byte
@@ -306,29 +325,68 @@ func TestGrep_FiltersMatchLibraryEndpoint(t *testing.T) {
 			outU, isErrU := call(unfilteredArgs)
 			require.False(t, isErrU, "the unfiltered control search must run: %s", outU)
 			gotU := pathsInResult2205(outU)
-			if sameStringSet2205(got, gotU) && len(r.want) != len(gotU) {
-				t.Fatalf("%s: filtered result must differ from the unfiltered set", r.name)
+			// BS-33's Then: the filtered set "differ[s] from the unfiltered
+			// set" — equal sets are a failure. (The old condition was dead:
+			// after the exact assertion above, len(got) == len(r.want), so
+			// the second conjunct could never hold.) Rows whose filter cannot
+			// narrow by construction carry noDiffer and say why.
+			if !r.noDiffer && sameStringSet2205(got, gotU) {
+				t.Fatalf("%s: the filtered result must differ from the unfiltered set %v", r.name, gotU)
 			}
 		})
 	}
 
-	// BS-33's created rows run only where the disk keeps birth times.
+	// BS-33's created rows run only where the disk keeps birth times. The
+	// bounds DISCRIMINATE: the corpus is seeded first, then a late file is
+	// created strictly after the split instant, so created_after admits only
+	// the late file and created_before admits only the six earlier ones.
 	if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
 		supported := probeBirthTimeGrep(work)
 		if supported {
-			now := time.Now()
-			t.Run("created_after only", func(t *testing.T) {
-				out, isErr := call(map[string]any{"pattern": "invoice", "created_after": now.Add(-24 * time.Hour).Format(time.RFC3339)})
+			time.Sleep(100 * time.Millisecond) // keep the batch births clear of the split
+			split := time.Now()
+			time.Sleep(50 * time.Millisecond) // the late file's birth lands strictly after split
+			late := filepath.Join(work, "Content", "late.txt")
+			require.NoError(t, os.WriteFile(late, []byte("the invoice amount\n"), 0o600))
+			t.Run("created_after only admits the later-born file", func(t *testing.T) {
+				out, isErr := call(map[string]any{"pattern": "invoice", "created_after": split.Format(time.RFC3339)})
 				require.False(t, isErr, out)
 				got := pathsInResult2205(out)
-				assert.NotEmpty(t, got, "created rows admit recent files on a supported disk")
-				assert.Contains(t, got, "Content/c-new.txt")
+				assertFilteredPaths2205(t, "created_after", got, []string{"Content/late.txt"})
 			})
-			t.Run("created_before only", func(t *testing.T) {
-				out, isErr := call(map[string]any{"pattern": "invoice", "created_before": now.Add(-24 * time.Hour).Format(time.RFC3339)})
+			t.Run("created_before only admits the earlier batch", func(t *testing.T) {
+				out, isErr := call(map[string]any{"pattern": "invoice", "created_before": split.Format(time.RFC3339)})
 				require.False(t, isErr, out)
 				got := pathsInResult2205(out)
-				assert.NotContains(t, got, "Content/c-new.txt", "created_before excludes the recent twin")
+				// All six corpus files with "invoice" were born before the
+				// split; the late file stays out.
+				assertFilteredPaths2205(t, "created_before", got, []string{
+					"Content/c-a.json", "Content/c-a.txt", "Content/c-big.txt",
+					"Content/c-new.txt", "Content/c-old.txt", "Content/c-small.txt",
+				})
+			})
+			// BS-52 (endpoint AND tool): the zero instant is a real bound —
+			// as an end it excludes every file (D-19 presence), as a start it
+			// admits all six.
+			t.Run("zero-instant before bound excludes every file", func(t *testing.T) {
+				out, isErr := call(map[string]any{"pattern": "invoice", "modified_before": "0001-01-01T00:00:00Z"})
+				require.False(t, isErr, out)
+				assert.Contains(t, out, "(no hits)", "BS-52: the zero end bound excludes every file")
+				assert.Contains(t, out, "22 outside the date or size filters",
+					"BS-52: all 22 tree files counted as metadata-rejected (15 DS-1 + 6 Content + the late file)")
+			})
+			t.Run("zero-instant after bound admits every invoice file", func(t *testing.T) {
+				out, isErr := call(map[string]any{"pattern": "invoice", "modified_after": "0001-01-01T00:00:00Z"})
+				require.False(t, isErr, out)
+				got := pathsInResult2205(out)
+				// The zero START bound admits everything: the six corpus
+				// twins AND the late file (this block wrote it — its modified
+				// time is also after the zero instant).
+				assertFilteredPaths2205(t, "zero-instant after", got, []string{
+					"Content/c-a.json", "Content/c-a.txt", "Content/c-big.txt",
+					"Content/c-new.txt", "Content/c-old.txt", "Content/c-small.txt",
+					"Content/late.txt",
+				})
 			})
 		}
 	}
@@ -472,18 +530,44 @@ func TestGrep_CountsInResult(t *testing.T) {
 	call, work := filterToolHarness(t)
 	seedFilterTreeWork(t, work)
 
-	// 3 candidates fail the type filter (images/slides against pdfs), and a
-	// created bound makes every candidate's unknown creation date count.
+	// Exact counts, derived from the fixture arithmetic (never from a run):
+	// query "document" over pdfs with a 1000-byte floor. BS-25's counters
+	// partition every VISITED file by the stage that rejected it — not just
+	// the word-matching ones. 21 files are visited (15 DS-1 + 6 Content);
+	// the pdfs type admits exactly two of them (k-a.pdf, k-B.PDF), so 19 are
+	// "outside the type filter"; both admitted PDFs (5 bytes each) then fail
+	// the 1000-byte floor, giving 2 "outside the date or size filters".
+	// 19 + 2 = 21 — the counters partition the visited set. The two counts
+	// are distinguishable, so a renderer that swapped them, or printed either
+	// as zero, fails here.
 	out, isErr := call(map[string]any{
-		"pattern":       "document",
-		"file_types":    []any{"pdfs"},
-		"created_after": time.Now().Add(-time.Hour).Format(time.RFC3339),
+		"pattern":        "document",
+		"file_types":     []any{"pdfs"},
+		"min_size_bytes": int64(1000),
 	})
 	require.False(t, isErr, "the search must run, got: %s", out)
-	assert.Contains(t, out, "outside the type filter", "BS-25: the type-rejection sentence")
-	assert.Contains(t, out, "outside the date or size filters", "BS-25: the date/size-rejection sentence")
-	assert.Contains(t, out, "files have no creation date and were left out",
-		"BS-34: the left-out sentence")
+	assert.Contains(t, out, "19 outside the type filter", "BS-25: the exact type-rejection count (every visited non-pdf)")
+	assert.Contains(t, out, "2 outside the date or size filters", "BS-25: the exact date/size-rejection count (the two small PDFs)")
+	assert.Contains(t, out, "(no hits)", "every candidate was rejected")
+
+	// BS-34: the left-out sentence WITH its count. The branch is selected by
+	// the independent probe; a probe whose target cannot even be stat'd is
+	// inconclusive and fails instead of selecting "unsupported" silently.
+	if _, err := os.Stat(work); err != nil {
+		t.Fatalf("the probe target must be readable for the branch selection: %v", err)
+	}
+	probeOut, isErr := call(map[string]any{
+		"pattern":       "invoice",
+		"created_after": time.Now().Add(-time.Hour).Format(time.RFC3339),
+	})
+	require.False(t, isErr, probeOut)
+	if probeBirthTimeGrep(work) {
+		assert.Contains(t, probeOut, "0 files have no creation date and were left out",
+			"BS-34: the sentence names the count even when it is zero")
+	} else {
+		assert.Contains(t, probeOut, "21 files have no creation date and were left out",
+			"BS-34: the exact left-out count (15 DS-1 + 6 Content)")
+	}
 }
 
 // TestGrep_FiltersWithoutPattern is T-I-10 (BS-36): filters alone list files;
@@ -509,6 +593,17 @@ func TestGrep_FiltersWithoutPattern(t *testing.T) {
 		out, isErr := call(map[string]any{})
 		require.True(t, isErr, out)
 		assert.Contains(t, out, "grep: pattern is required unless a filter is set")
+	})
+	// Chief-architect ruling 2026-12-23 14:56Z (spec 3.2 sentence): grep and
+	// the Library search box treat a whitespace-only pattern differently ON
+	// PURPOSE — grep does NOT trim; it searches for the spaces literally.
+	// "%PDF" contains no space, so the literal search finds nothing; list
+	// mode (what a trimmed pattern would do) would list both PDFs by name.
+	t.Run("a whitespace-only pattern is a literal search, not list mode", func(t *testing.T) {
+		out, isErr := call(map[string]any{"pattern": " ", "file_types": []any{"pdfs"}})
+		require.False(t, isErr, "the literal search must run, got error: %s", out)
+		assert.Contains(t, out, "(no hits)", "no PDF body contains a space")
+		assert.NotContains(t, out, "(name match)", "list mode would have named both PDFs")
 	})
 }
 

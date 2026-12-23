@@ -161,8 +161,9 @@ func TestLibraryFilesSearch_CreatedRealFiles(t *testing.T) {
 	}
 	// Six hits, not three: "new" matches each file's NAME and its TEXT
 	// ("body new1.txt"), and the engine emits a name hit and still runs the
-	// content scan — one file may appear twice (MV-14; the architecture lead
-	// ruled this in round 3; 15.2 keeps no-filter behaviour unchanged).
+	// content scan — one file may appear twice (MV-14: a hit is one matching
+	// line and a name match is a hit of its own; 15.2 keeps no-filter
+	// behaviour unchanged).
 	require.Len(t, resp.Hits, 6, "BS-11: all three created-today files, name hit + content hit each")
 	for _, h := range resp.Hits {
 		require.NotNil(t, h.CreatedAt, "BS-11: each hit shows its creation date")
@@ -374,7 +375,7 @@ func TestLibraryFilesSearch_NonRegularIgnoreFileSkippedNotBlocking(t *testing.T)
 	api, ws := buildLibraryTestAPI(t)
 	dir := workDir(api, ws)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "plain.txt"), []byte("plain body\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plain.txt"), []byte("ordinary body\n"), 0o600))
 	// The two non-regular ignore files, in the searched folder itself.
 	require.NoError(t, syscall.Mkfifo(filepath.Join(dir, ".gitignore"), 0o600))
 	require.NoError(t, syscall.Mkfifo(filepath.Join(dir, ".ignore"), 0o600))
@@ -402,7 +403,11 @@ func TestLibraryFilesSearch_NonRegularIgnoreFileSkippedNotBlocking(t *testing.T)
 	go func() {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest(http.MethodPost, "/api/v1/library/"+ws+"/files/search",
-			bytes.NewBufferString(`{"query":"plain"}`))
+			// The query word is content-only on purpose (MV-14: a file whose
+			// name AND content match comes back as two hits — one name hit,
+			// one content hit). "body" is in the file's text but absent from
+			// the name "plain.txt", so the oracle stays at exactly one hit.
+			bytes.NewBufferString(`{"query":"body"}`))
 		r.Header.Set("Content-Type", "application/json")
 		api.HandleLibrary(w, r)
 		resultCh <- resultT{code: w.Code, body: w.Body.Bytes()}
