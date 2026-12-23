@@ -1208,8 +1208,8 @@ func presentDiscordMentionOnly(channelID string, entry map[string]any) {
 // A request that does not carry group_trigger leaves the stored key alone.
 // When that flat value is true and the request's group_trigger does not name
 // mention_only, the nested value is set true first so the setting stays on.
-// A group_trigger that sets mention_only to a boolean, in any letter case,
-// keeps that value. A JSON null is not a choice.
+// A present mention_only value, in any letter case, is left as sent. A JSON
+// null is not a choice.
 func dropDiscordFlatMentionOnly(channelID string, entry, updates map[string]any) {
 	if _, carried := updates["group_trigger"]; !carried {
 		return
@@ -1224,8 +1224,8 @@ func dropDiscordFlatMentionOnly(channelID string, entry, updates map[string]any)
 }
 
 // groupTriggerNamesMentionOnly reports whether the request's group_trigger
-// object sets mention_only to a boolean. The name match ignores letter case
-// the same way the loader does. A JSON null, or any other non-boolean, is
+// object has a mention_only member whose value is not JSON null. The name
+// match ignores letter case the same way the loader does. A JSON null is
 // not a choice.
 func groupTriggerNamesMentionOnly(updates map[string]any) bool {
 	nested, ok := updates["group_trigger"].(map[string]any)
@@ -1233,7 +1233,7 @@ func groupTriggerNamesMentionOnly(updates map[string]any) bool {
 		return false
 	}
 	for _, key := range foldedKeys(nested, "mention_only") {
-		if _, isBool := nested[key].(bool); isBool {
+		if nested[key] != nil {
 			return true
 		}
 	}

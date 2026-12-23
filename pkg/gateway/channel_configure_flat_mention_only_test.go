@@ -775,3 +775,25 @@ func TestConfigureChannel_FlatLegacyMentionOnly_InvalidGroupTriggerIsRefused(t *
 	require.NoError(t, err)
 	require.Equal(t, string(before), string(after), "a refused save does not change the stored file")
 }
+
+// A mention_only value that is a string is not a boolean and not JSON null.
+// The save is refused the same way a typed decode failure is refused, and the
+// stored file is left unchanged.
+func TestConfigureChannel_FlatLegacyMentionOnly_StringMentionOnlyIsRefused(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	before, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+
+	rec := t14Request(t, f, http.MethodPut, "/api/v1/channels/discord/configure", `{"group_trigger":{"mention_only":"false"}}`, true)
+	require.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	var body map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	requireWireCode(t, body, "could_not_save", "a string mention_only")
+
+	after, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after), "a refused save does not change the stored file")
+}
