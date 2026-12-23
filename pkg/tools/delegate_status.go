@@ -126,7 +126,7 @@ func (t *DelegateTool) executeDurableStatus(ctx context.Context, sessionID strin
 	// delegateStatusExtra's own doc comment. Computed once and appended to
 	// whichever of the return points below fires; "" for every non-running
 	// state, so it is a no-op append there.
-	extra := t.delegateStatusExtra(rec, sessionID) + t.notDeliveredClause(rec)
+	extra := t.delegateStatusExtra(rec, sessionID) + t.notDeliveredClause(rec) + isolationStatusClause(rec)
 	if t.inbox == nil {
 		return NewToolResult(fmt.Sprintf("%s, no message yet, started %s ago", state, formatDelegateStatusAge(t.now().Sub(rec.CreatedAt))) + extra)
 	}
@@ -662,6 +662,7 @@ func (t *DelegateTool) executePeek(ctx context.Context, args map[string]any) *To
 		resp.LatestProgressText = &text
 		resp.LatestProgressPct = snap.LatestProgressPct
 	}
+	resp.IsolationPath, resp.IsolationBranch, resp.IsolationChanged = isolationReportFields(rec)
 	payload, merr := json.Marshal(resp)
 	if merr != nil {
 		return NewToolResult(fmt.Sprintf("session %s: state=%s", sessionID, state))
@@ -691,4 +692,49 @@ func (t *DelegateTool) notDeliveredClause(rec *session.LifecycleRecord) string {
 	nd := rec.NotDelivered
 	return fmt.Sprintf("; %d report(s) not delivered (last: %s, %s ago)",
 		nd.Count, nd.LastReason, formatDelegateStatusAge(t.now().Sub(nd.LastAt)))
+}
+
+// isolationReportFields returns the recorded copy facts both status and peek
+// report (#1979 FR-014, FR-031): path and branch while a binding is
+// recorded, the end-of-copy check result once a disposition decided one.
+// They are read from the record only, never from the disk, so a lifecycle
+// transition or a later manual change does not alter them. A session that
+// never had a copy, or whose copy was fully removed, gets none of the three.
+func isolationReportFields(rec *session.LifecycleRecord) (path, branch *string, changed *bool) {
+	if rec == nil || !rec.Isolation.Bound() {
+		return nil, nil, nil
+	}
+	p, b := rec.Isolation.Path, rec.Isolation.Branch
+	if rec.Isolation.Changed != nil {
+		c := *rec.Isolation.Changed
+		changed = &c
+	}
+	return &p, &b, changed
+}
+
+// isolationStatusClause is the status-text form of isolationReportFields
+// (#1979 FR-014): the same recorded facts, worded as recorded rather than
+// checked, and naming the surviving artifact after a partial removal. Empty
+// for a session without a recorded binding, so the prose of a non-isolated
+// child is unchanged.
+func isolationStatusClause(rec *session.LifecycleRecord) string {
+	if rec == nil || !rec.Isolation.Bound() {
+		return ""
+	}
+	c := rec.Isolation
+	if c.Survivor() {
+		if c.FolderRemoved {
+			return fmt.Sprintf("; isolated copy partly removed: the folder %s was removed, the branch %s remains", c.Path, c.Branch)
+		}
+		return fmt.Sprintf("; isolated copy partly removed: the branch %s was removed, the folder %s remains", c.Branch, c.Path)
+	}
+	text := fmt.Sprintf("; isolated copy recorded: folder %s, branch %s", c.Path, c.Branch)
+	switch {
+	case c.Changed == nil:
+		return text
+	case *c.Changed:
+		return text + ", changes kept, not merged"
+	default:
+		return text + ", found clean, not removed"
+	}
 }
