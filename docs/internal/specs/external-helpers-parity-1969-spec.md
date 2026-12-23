@@ -520,8 +520,11 @@ re-run in this draft).
   bare-start case (a run with zero items never trips the cap). Correct the
   doc claim at `docs/agents.md:393` to state what counts as a turn per
   program.
-- **FR-C3 (G6)**: out of #1969 (founder decision, 23 Dec 2026). Not built
-  here. *(Its round-7 WP-C notes that outlive it: the badmodel test row
+- **FR-C3 (G6)**: out of #1969 (founder decision, 23 Dec 2026), **except one
+  item that stays (PM and CA, 23 Dec 2026, 22:15Z): a resumed Codex run gets the
+  same work-folder setting as its first run** (the first run is unchanged; the
+  setting is placed before any extra arguments, so those act as they do today).
+  Nothing else of FR-C3 is built here. *(Its round-7 WP-C notes that outlive it: the badmodel test row
   **B-C9** stays — linked from FR-C1's §12 row; the `turn.completed`
   usage-counting observation stays with FR-A2's receipts, as FR-A2 already
   records. Q12 stays OPEN in §14.)*
@@ -1271,7 +1274,7 @@ re-run in this draft).
 - **B-C2 cap fires**: Given a multi-tool capture and configured cap `N`, When
   driven, Then the run terminates with the typed turn-limit notice when the
   observed unique completed-item count reaches `N` (DS-3 boundary sequences).
-- **B-C3**: removed, see FR-C3 (founder decision, 23 Dec 2026).
+- **B-C3 resume keeps the work-folder setting**: Given a Codex run is resumed, When the driver builds the resume command, Then it carries the same work-folder setting as the first run, and the first run's command is unchanged. *(Test: one resume row and the first-run control; hands-on: one real run, resume, write a file, the file is there — on pod A.)*
 - **B-C4 out of credit**: Given each of the four source-code texts of FR-C4 (the full original sentence including the curly apostrophe; one with a time; marked "from the source code, not seen live"), When
   classified, Then the notice is the out-of-credit **variant**, not the
   generic and not the rate-limit sentence.
@@ -1833,7 +1836,7 @@ yet (no PASS is claimed).
 | FR-B6 | B-DOC | docs-verifier audit receipt (**audit-oracle**) |
 | FR-C1 | B-C1, **B-C9** (the badmodel warning-item row — re-homed from FR-C3, founder decision 23 Dec 2026) | DS-3 rows (fixture + `driver_codex_toolname_test.go` extension); the badmodel capture row (the recordings exist at `0a671b525` — round 8) |
 | FR-C2 | B-C2 | DS-3 cap boundary sequences (unit) |
-| FR-C3 | out of #1969 (founder decision, 23 Dec 2026). Not built here. | — |
+| FR-C3 | B-C3 only (resume keeps the work-folder setting; the rest is out of #1969 — founder decision, 23 Dec 2026) | one resume test row + first-run control; one real run on pod A |
 | FR-C4 | B-C4, B-C5 (the distinct rate-limit control — link added round-3) | DS-4 rows (classifier unit tests, `pkg/agent`) |
 | FR-C5 | B-DOC | docs-verifier audit receipt (**audit-oracle**) |
 | FR-D1 | B-D1, B-D4 | DS-4 + DS-1 row 7/9 (unit/fixture) |
