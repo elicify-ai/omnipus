@@ -936,12 +936,46 @@ test.describe('order 32 — S-4.4 planted-cookie recovery in a real browser', ()
     await toast.getByRole('button', { name: /retry/i }).click()
     expect((await retryResponse).status(), `S-4.4: the Retry of ${retried} succeeds`).toBe(200)
 
-    await expect
-      .poll(async () => (await page.context().cookies(`${BASE_URL}/api/`)).filter((c) => c.name === 'omnipus-session').length, {
-        message: 'exactly one omnipus-session must remain for /api/ after the clear (the plant is gone, the genuine one stays)',
-        timeout: 15_000,
-      })
-      .toBe(1)
+    // Diagnostic (sightings 1-3 of a Firefox-only failure here): when the poll
+    // fails, print the SHAPE of each listed entry (path, domain flag, expiry
+    // past/session/future, empty value yes/no, never the value) so the next
+    // failure shows whether the extra entries are expired empty leftovers.
+    // The assertion itself is unchanged; the error is re-thrown.
+    try {
+      await expect
+        .poll(async () => (await page.context().cookies(`${BASE_URL}/api/`)).filter((c) => c.name === 'omnipus-session').length, {
+          message: 'exactly one omnipus-session must remain for /api/ after the clear (the plant is gone, the genuine one stays)',
+          timeout: 15_000,
+        })
+        .toBe(1)
+    } catch (err) {
+      // Best effort and bounded (5 s): a failed or stalled read must never replace
+      // the original assertion error, which is re-thrown on every path below.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      try {
+        const read = page
+          .context()
+          .cookies(`${BASE_URL}/api/`)
+          .then((all) => all.filter((c) => c.name === 'omnipus-session'))
+        const limit = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('diagnostic read timed out')), 5_000)
+        })
+        const listed = await Promise.race([read, limit])
+        const shape = listed.map((c) => ({
+          path: c.path,
+          domainFlag: c.domain.startsWith('.'),
+          expires: c.expires === -1 ? 'session' : c.expires * 1000 < Date.now() ? 'past' : 'future',
+          valueEmpty: c.value === '',
+          httpOnly: c.httpOnly,
+        }))
+        console.log(`S-4.4 diagnostic: ${listed.length} omnipus-session entries for /api/: ${JSON.stringify(shape)}`)
+      } catch {
+        console.log('S-4.4 diagnostic: the cookie entries could not be read (read failed or timed out)')
+      } finally {
+        clearTimeout(timer)
+      }
+      throw err
+    }
 
     // No forced logout: still on the app, the sign-in hint survives, no logout reason recorded.
     await expect(page.getByRole('banner'), 'S-4.4: the app stays up after recovery').toBeVisible({ timeout: 15_000 })

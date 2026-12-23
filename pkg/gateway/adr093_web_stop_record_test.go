@@ -194,6 +194,9 @@ type u2ScopeFixture struct {
 
 func newU2ScopeFixture(t *testing.T) *u2ScopeFixture {
 	t.Helper()
+	// Memory reading fixed to "enough memory" so the helper limit stays at
+	// MaxParallelAgents on a loaded machine.
+	t.Cleanup(config.SetMemoryProviderForTest(func() (bool, bool) { return false, true }, func() (uint64, bool) { return 8 << 30, true }))
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
 	cfg := &config.Config{
