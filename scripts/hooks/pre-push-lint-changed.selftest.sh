@@ -4,8 +4,10 @@
 # Lead clarification Q1 A: allow = exactly 0; block = any non-zero, NOT only 1.
 # Run: bash scripts/hooks/pre-push-lint-changed.selftest.sh
 # Real git repos/history and hook processes; fake heavy/golangci-lint/make only.
-# NO-DELETE: every scratch repo, fixture and receipt is retained, including on failure.
-# Set TMPDIR to an evidence directory to retain all per-case logs there.
+# NO-DELETE on failure: every scratch repo, fixture and receipt is retained on
+# any non-zero exit and the folder's path is printed, so a failure can be examined.
+# A run that exits 0 removes the one temporary folder it created itself.
+# Set TMPDIR to place the temporary folder (and retained failure evidence) elsewhere.
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -19,7 +21,18 @@ ZERO=0000000000000000000000000000000000000000
 PASS_COUNT=0
 FAIL_COUNT=0
 HARNESS_ERRORS=0
-trap 'printf "[selftest] artifacts retained: %s\n" "$TMP"' EXIT
+# #2252: a passing run removes the temporary folder this
+# run created itself; any other exit keeps it and prints its path (NO-DELETE
+# above), so a failure can still be examined.
+cleanup_selftest_tmp() {
+  status=$?
+  if [[ "$status" -eq 0 ]]; then
+    rm -rf -- "$TMP"
+  else
+    printf '[selftest] artifacts retained: %s\n' "$TMP"
+  fi
+}
+trap cleanup_selftest_tmp EXIT
 
 # Isolate scratch repos from the caller's git environment and global hook config.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
