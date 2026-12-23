@@ -112,8 +112,14 @@ func wrongPasswordLogin2229F2(t *testing.T, gw *testutil.TestGateway, body strin
 func plantTokenHash2229F2(t *testing.T, gw *testutil.TestGateway, username, hash string) {
 	t.Helper()
 	m := readConfigJSON2229F2(t, gw)
-	gwMap := m["gateway"].(map[string]any)
-	users := gwMap["users"].([]any)
+	gwRaw, haveGateway := m["gateway"]
+	require.True(t, haveGateway, "config.json must carry a gateway section to plant a token_hash into")
+	gwMap, ok := gwRaw.(map[string]any)
+	require.True(t, ok, "config.json gateway must decode as an object to plant a token_hash into")
+	usersRaw, haveUsers := gwMap["users"]
+	require.True(t, haveUsers, "config.json gateway.users must exist to plant a token_hash into")
+	users, ok := usersRaw.([]any)
+	require.True(t, ok, "config.json gateway.users must decode as an array to plant a token_hash into")
 	planted := false
 	for _, u := range users {
 		um, ok := u.(map[string]any)
@@ -136,7 +142,10 @@ func plantTokenHash2229F2(t *testing.T, gw *testutil.TestGateway, username, hash
 func plantUserRow2229F2(t *testing.T, gw *testutil.TestGateway, username, hash string) {
 	t.Helper()
 	m := readConfigJSON2229F2(t, gw)
-	gwMap := m["gateway"].(map[string]any)
+	gwRaw, haveGateway := m["gateway"]
+	require.True(t, haveGateway, "config.json must carry a gateway section to plant a user row into")
+	gwMap, ok := gwRaw.(map[string]any)
+	require.True(t, ok, "config.json gateway must decode as an object to plant a user row into")
 	users, _ := gwMap["users"].([]any)
 	for _, u := range users {
 		um, ok := u.(map[string]any)
@@ -219,10 +228,12 @@ func TestLoginRemovesOldTokenRows_2229F2(t *testing.T) {
 		"positive control: the planted old row must be on disk before login")
 
 	pos := bearerAgentsGet2229F2(t, gw, raw)
+	defer pos.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
 	require.Equal(t, http.StatusOK, pos.StatusCode,
 		"positive control: the planted old token must authenticate before any login")
 
 	unauth := unauthenticatedAgentsGet2229(t, gw)
+	defer unauth.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
 	require.Equal(t, http.StatusUnauthorized, unauth.StatusCode,
 		"issue #2229 setup: the protected route must refuse an unauthenticated request (auth enforced)")
 
@@ -237,6 +248,7 @@ func TestLoginRemovesOldTokenRows_2229F2(t *testing.T) {
 	// The removal is real, not cosmetic: the old token no longer
 	// authenticates on a protected route.
 	old := bearerAgentsGet2229F2(t, gw, raw)
+	defer old.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
 	require.Equal(t, http.StatusUnauthorized, old.StatusCode,
 		"issue #2229: the old token must get 401 on a protected route once the login removed its row")
 }
@@ -270,6 +282,7 @@ func TestWrongPasswordKeepsOldTokenRows_2229F2(t *testing.T) {
 
 	// ...and the old token still works.
 	old := bearerAgentsGet2229F2(t, gw, raw)
+	defer old.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
 	require.Equal(t, http.StatusOK, old.StatusCode,
 		"issue #2229: the old token must still authenticate after a wrong-password login")
 }
@@ -292,9 +305,11 @@ func TestLoginKeepsTokenHashAndCLIToken_2229F2(t *testing.T) {
 		"issue #2229 setup: the harness must seed the machine-only CLI bearer")
 
 	legacyPos := bearerAgentsGet2229F2(t, gw, legacyRaw)
+	defer legacyPos.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
 	require.Equal(t, http.StatusOK, legacyPos.StatusCode,
 		"positive control: the token_hash bearer must authenticate before any login")
 	cliPos := bearerAgentsGet2229F2(t, gw, cliRaw)
+	defer cliPos.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
 	require.Equal(t, http.StatusOK, cliPos.StatusCode,
 		"positive control: the CLI bearer must authenticate before any login")
 
@@ -306,9 +321,11 @@ func TestLoginKeepsTokenHashAndCLIToken_2229F2(t *testing.T) {
 
 	// And both still WORK after the browser login.
 	legacyAfter := bearerAgentsGet2229F2(t, gw, legacyRaw)
+	defer legacyAfter.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
 	require.Equal(t, http.StatusOK, legacyAfter.StatusCode,
 		"issue #2229: the token_hash bearer must still authenticate after a browser login")
 	cliAfter := bearerAgentsGet2229F2(t, gw, cliRaw)
+	defer cliAfter.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
 	require.Equal(t, http.StatusOK, cliAfter.StatusCode,
 		"issue #2229: the CLI bearer must still authenticate after a browser login")
 }
@@ -325,6 +342,7 @@ func TestLoginKeepsOtherUsersTokenRows_2229F2(t *testing.T) {
 	reloadAfterPlant2229F2(t, gw)
 
 	pos := bearerAgentsGet2229F2(t, gw, secondRaw)
+	defer pos.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
 	require.Equal(t, http.StatusOK, pos.StatusCode,
 		"positive control: the second user's planted token must authenticate before any login")
 
@@ -338,6 +356,7 @@ func TestLoginKeepsOtherUsersTokenRows_2229F2(t *testing.T) {
 
 	// ...and still work.
 	after := bearerAgentsGet2229F2(t, gw, secondRaw)
+	defer after.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
 	require.Equal(t, http.StatusOK, after.StatusCode,
 		"issue #2229: the second user's token must still authenticate after another user's login")
 }
