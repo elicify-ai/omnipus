@@ -604,3 +604,75 @@ func TestGroupTriggerPrefixesSurviveGetAndConfigureAnswers(t *testing.T) {
 	live = f.al.GetConfig().Channels["discord"]
 	require.Equal(t, []string{"/ask"}, live.GroupTrigger.Prefixes, "the prefix restriction survives a reload")
 }
+
+// requireSavedMentionOnlyOn checks the saved Discord entry after a
+// group_trigger save that did not name mention_only: the old flat key is
+// gone and mention-only is on, including after a reload.
+func requireSavedMentionOnlyOn(t *testing.T, f *wu6Fixture) map[string]any {
+	t.Helper()
+	inst := tLegacyDiskEntry(t, f, "discord")
+	_, hasFlat := inst["mention_only"]
+	require.False(t, hasFlat, "the save drops the old flat key")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "the saved entry carries group_trigger")
+	require.Equal(t, true, nested["mention_only"], "mention-only stays on in the saved entry")
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.True(t, live.GroupTrigger.MentionOnly, "mention-only stays on after a reload")
+	return nested
+}
+
+// A prefixes-only group_trigger must not turn mention-only off when the
+// stored flat key is what makes the setting on.
+func TestConfigureChannel_FlatLegacyMentionOnly_PrefixesRequestKeepsMentionOnlyOn(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	tLegacyConfigure(t, f, "discord", `{"group_trigger":{"prefixes":["!"]}}`)
+	nested := requireSavedMentionOnlyOn(t, f)
+	require.Equal(t, []any{"!"}, nested["prefixes"], "the saved entry keeps the prefixes from the request")
+}
+
+// An empty group_trigger object must not turn mention-only off either.
+func TestConfigureChannel_FlatLegacyMentionOnly_EmptyGroupTriggerKeepsMentionOnlyOn(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	tLegacyConfigure(t, f, "discord", `{"group_trigger":{}}`)
+	requireSavedMentionOnlyOn(t, f)
+}
+
+// A null group_trigger must not turn mention-only off. The saved entry
+// carries an object with mention-only on.
+func TestConfigureChannel_FlatLegacyMentionOnly_NullGroupTriggerKeepsMentionOnlyOn(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	tLegacyConfigure(t, f, "discord", `{"group_trigger":null}`)
+	requireSavedMentionOnlyOn(t, f)
+}
+
+// Guard: an explicit group_trigger.mention_only false still turns the
+// setting off and drops the old flat key.
+func TestConfigureChannel_FlatLegacyMentionOnly_ExplicitOffStillTurnsMentionOnlyOff(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	resp := tLegacyConfigure(t, f, "discord", `{"group_trigger":{"mention_only":false}}`)
+	requireEffectiveMentionOnlyAnswer(t, resp.AdditionalProperties, false, "the Configure answer")
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	_, hasFlat := inst["mention_only"]
+	require.False(t, hasFlat, "the save drops the old flat key")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "the saved entry carries group_trigger")
+	require.Equal(t, false, nested["mention_only"], "an explicit false turns mention-only off")
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.False(t, live.GroupTrigger.MentionOnly, "mention-only stays off after a reload")
+}

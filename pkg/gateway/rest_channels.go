@@ -1206,6 +1206,10 @@ func presentDiscordMentionOnly(channelID string, entry map[string]any) {
 // to follow the merge: a request can send the flat key and group_trigger
 // together, and deleting first would let the merge write the flat key back.
 // A request that does not carry group_trigger leaves the stored key alone.
+// When that flat value is true and the request's group_trigger does not name
+// mention_only, the nested value is set true first so the setting stays on.
+// A group_trigger that does name mention_only, in any letter case, keeps the
+// value the request sent.
 func dropDiscordFlatMentionOnly(channelID string, entry, updates map[string]any) {
 	if _, carried := updates["group_trigger"]; !carried {
 		return
@@ -1213,7 +1217,32 @@ func dropDiscordFlatMentionOnly(channelID string, entry, updates map[string]any)
 	if channelEffectiveType(channelID, entry) != "discord" {
 		return
 	}
+	if flatOn, _ := entry["mention_only"].(bool); flatOn && !groupTriggerNamesMentionOnly(updates) {
+		keepFlatMentionOnlyOn(entry)
+	}
 	delete(entry, "mention_only")
+}
+
+// groupTriggerNamesMentionOnly reports whether the request's group_trigger
+// object has a mention_only member. The match ignores letter case the same
+// way the loader does.
+func groupTriggerNamesMentionOnly(updates map[string]any) bool {
+	nested, ok := updates["group_trigger"].(map[string]any)
+	if !ok || nested == nil {
+		return false
+	}
+	return len(foldedKeys(nested, "mention_only")) > 0
+}
+
+// keepFlatMentionOnlyOn sets group_trigger.mention_only true on the saved
+// entry. A null or non-object group_trigger is replaced with that object.
+func keepFlatMentionOnlyOn(entry map[string]any) {
+	nested, ok := entry["group_trigger"].(map[string]any)
+	if !ok || nested == nil {
+		nested = map[string]any{}
+		entry["group_trigger"] = nested
+	}
+	nested["mention_only"] = true
 }
 
 // getChannelConfig handles GET /api/v1/channels/{id}.
