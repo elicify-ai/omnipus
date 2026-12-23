@@ -214,8 +214,8 @@ func TestPreviewRetry_EmptyCallIDRefused(t *testing.T) {
 	require.NotEqual(t, http.StatusConflict, w.Code, "%s", w.Body.String())
 }
 
-// TestPreviewRetry_UnknownCallStillNotFound pins the genuine not-found case
-// (steering 07:43Z): the approved duplicate-id sentence must not touch the
+// TestPreviewRetry_UnknownCallStillNotFound pins the genuine not-found case:
+// the approved duplicate-id sentence must not touch the
 // plain 404 "preview not found" a request gets when no record carries the
 // requested id at all.
 func TestPreviewRetry_UnknownCallStillNotFound(t *testing.T) {
