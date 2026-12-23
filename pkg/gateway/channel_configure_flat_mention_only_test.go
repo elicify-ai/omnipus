@@ -1,0 +1,284 @@
+package gateway
+
+// RED for #2183 round 3 — the settings screen versus the legacy flat
+// mention_only key. The screen now reads and writes only
+// group_trigger.mention_only, so a Discord connection whose config.json
+// carries the old flat "mention_only": true is shown as OFF while the bot
+// behaves ON, and saving it OFF cannot turn the setting off (the loader
+// converts the surviving flat key back to ON).
+//
+// The ruled server-side fix (architecture lead, 09:16Z; server only):
+//   1. getChannelConfig answers, for a discord entry, the EFFECTIVE value
+//      under group_trigger.mention_only and leaves the old flat key out of
+//      the answer; the same for the answer of Configure.
+//   2. configureChannel removes the old key from the saved entry when the
+//      request carries group_trigger; a request without group_trigger leaves
+//      it alone.
+//   3. The loader and the saved-vs-running compare stay as they are; nothing
+//      rewrites files at start.
+//
+// Oracles (none read off the implementation):
+//   - The ruling above (relayed verbatim in the round-3 brief).
+//   - docs/connectors.md, "Mention only": the bot answers a group only when
+//     mentioned. The effective state of the setting is what the bot does.
+//   - pkg/channels/base.go::BaseChannel.ShouldRespondInGroup is the runtime
+//     reader: it reads group_trigger.mention_only only. The flat key has no
+//     runtime reader, so the loader's conversion is the only path by which a
+//     legacy file's setting takes effect — "effective" therefore means the
+//     loader-converted value (decisions/2026-12-10-ca-2183-discord-save-fix.md,
+//     item 1: one shared conversion for load and compare).
+//   - Issue #2183: users must be able to see and change the setting the bot
+//     actually follows.
+//
+// Every case runs twice, typed and omitted-type: the entry with no "type"
+// key under the map key "discord" is the same connection by the ADR-029 key
+// grammar (CHECK #2183 F1), and the ruling does not distinguish them.
+//
+// RED on 61dc52bd2: each test fails at its first ruled-fix assertion —
+// the answers still carry the flat key and no effective nested value (fix 1),
+// and a group_trigger-carrying save still leaves the flat key on disk so the
+// reload turns the setting back ON (fix 2). The no-group_trigger request's
+// disk halves pass today and must keep passing after the fix (the "leaves it
+// alone" half of rule 2); its answer halves fail (fix 1 is not implemented).
+
+import (
+	"encoding/json"
+	"net/http"
+	"os"
+	"testing"
+
+	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/stretchr/testify/require"
+)
+
+// tLegacyConfigGet issues GET /api/v1/channels/{id} through the production
+// route table (bearer auth; the fixture runs with dev-mode bypass off) and
+// decodes the answer, which the handler writes as the channel config object.
+func tLegacyConfigGet(t *testing.T, f *wu6Fixture, id string) map[string]any {
+	t.Helper()
+	rec := t14Request(t, f, http.MethodGet, "/api/v1/channels/"+id, "", true)
+	require.Equal(t, http.StatusOK, rec.Code, "instrument: the config GET answers: %s", rec.Body.String())
+	var answer map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &answer), "instrument: the config GET answers a JSON object")
+	return answer
+}
+
+// tLegacyConfigure issues PUT /api/v1/channels/{id}/configure with a raw JSON
+// body and decodes the response. The config keys travel in the response's
+// additional properties (gen.ChannelConfigureResponse).
+func tLegacyConfigure(t *testing.T, f *wu6Fixture, id, body string) gen.ChannelConfigureResponse {
+	t.Helper()
+	rec := t14Request(t, f, http.MethodPut, "/api/v1/channels/"+id+"/configure", body, true)
+	require.Equal(t, http.StatusOK, rec.Code, "instrument: the configure save applies: %s", rec.Body.String())
+	var out gen.ChannelConfigureResponse
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out), "instrument: the configure answer decodes")
+	return out
+}
+
+// requireEffectiveMentionOnlyAnswer asserts the ruled answer shape on one
+// config map (the GET answer directly, or the Configure response's
+// additional properties): the effective value sits under
+// group_trigger.mention_only and the old flat key is out of the answer.
+func requireEffectiveMentionOnlyAnswer(t *testing.T, answer map[string]any, want bool, where string) {
+	t.Helper()
+	nested, ok := answer["group_trigger"].(map[string]any)
+	require.True(t, ok, "%s: the answer carries a group_trigger object", where)
+	require.Equal(t, want, nested["mention_only"],
+		"%s: the answer shows the effective setting under group_trigger.mention_only", where)
+	_, hasFlat := answer["mention_only"]
+	require.False(t, hasFlat,
+		"%s: the old flat mention_only key is out of the answer", where)
+}
+
+// tLegacyDiskEntry returns one channel's entry as it is persisted in
+// config.json right now (the raw disk shape, not a loaded view).
+func tLegacyDiskEntry(t *testing.T, f *wu6Fixture, id string) map[string]any {
+	t.Helper()
+	doc := readOutboundConfigChannelsFile(t, f)
+	inst, ok := doc[id].(map[string]any)
+	require.True(t, ok, "instrument: the persisted config carries the %s instance", id)
+	return inst
+}
+
+// Case 1 (typed): a file with the old flat mention_only true — the GET that
+// hydrates the settings screen shows the effective ON under
+// group_trigger.mention_only, the flat key is out of the answer, and the GET
+// does not rewrite the file (ruling item 3: no rewrite at start).
+func TestGetChannelConfig_FlatLegacyMentionOnly_AnswersEffectiveSetting(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	before, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+
+	answer := tLegacyConfigGet(t, f, "discord")
+	requireEffectiveMentionOnlyAnswer(t, answer, true, "GET answers the effective setting")
+
+	after, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after),
+		"a config read must not rewrite the file (ruling item 3: no rewrite at start)")
+}
+
+// Case 1 (omitted type): the same GET for the entry that carries no "type"
+// key — under the ADR-029 key grammar the same Discord connection, the same
+// answer shape.
+func TestGetChannelConfig_OmittedTypeLegacyMentionOnly_AnswersEffectiveSetting(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawOmittedTypeLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	before, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+
+	answer := tLegacyConfigGet(t, f, "discord")
+	requireEffectiveMentionOnlyAnswer(t, answer, true, "GET answers the effective setting")
+
+	after, err := os.ReadFile(f.f1277.configPath)
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after),
+		"a config read must not rewrite the file (ruling item 3: no rewrite at start)")
+}
+
+// Case 2 (typed): saving the switch OFF through the Configure route (the
+// request the fixed screen sends: group_trigger.mention_only false) drops the
+// old flat key from the saved entry, and the setting stays off across a
+// reload — today the surviving flat key turns it back ON, so the setting can
+// no longer be turned off in the app.
+func TestConfigureChannel_FlatLegacyMentionOnly_SaveOffDropsOldKeyAndStaysOff(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	resp := tLegacyConfigure(t, f, "discord", `{"group_trigger":{"mention_only":false}}`)
+	requireEffectiveMentionOnlyAnswer(t, resp.AdditionalProperties, false, "the Configure answer")
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	_, hasFlat := inst["mention_only"]
+	require.False(t, hasFlat, "the save drops the old flat key from the saved entry")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the saved entry carries group_trigger")
+	require.Equal(t, false, nested["mention_only"], "the saved entry stores the off value nested")
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.False(t, live.GroupTrigger.MentionOnly,
+		"the setting stays off after a reload — the saved file must not carry the flat key any more")
+}
+
+// Case 2 (omitted type): the same save-off on the entry without a type key.
+func TestConfigureChannel_OmittedTypeLegacyMentionOnly_SaveOffDropsOldKeyAndStaysOff(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawOmittedTypeLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	resp := tLegacyConfigure(t, f, "discord", `{"group_trigger":{"mention_only":false}}`)
+	requireEffectiveMentionOnlyAnswer(t, resp.AdditionalProperties, false, "the Configure answer")
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	_, hasFlat := inst["mention_only"]
+	require.False(t, hasFlat, "the save drops the old flat key from the saved entry")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the saved entry carries group_trigger")
+	require.Equal(t, false, nested["mention_only"], "the saved entry stores the off value nested")
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.False(t, live.GroupTrigger.MentionOnly,
+		"the setting stays off after a reload — the saved file must not carry the flat key any more")
+}
+
+// Case 3 (typed): an untouched save — the screen hydrates the effective ON
+// and sends group_trigger.mention_only true back. The save drops the old flat
+// key (ruling item 2 keys off the group_trigger carrier, not the value) and
+// the setting stays on.
+func TestConfigureChannel_FlatLegacyMentionOnly_UntouchedOnSaveDropsOldKey(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	resp := tLegacyConfigure(t, f, "discord", `{"group_trigger":{"mention_only":true}}`)
+	requireEffectiveMentionOnlyAnswer(t, resp.AdditionalProperties, true, "the Configure answer")
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	_, hasFlat := inst["mention_only"]
+	require.False(t, hasFlat, "a group_trigger-carrying save drops the old flat key")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the saved entry carries group_trigger")
+	require.Equal(t, true, nested["mention_only"], "the saved entry stores the on value nested")
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.True(t, live.GroupTrigger.MentionOnly, "the setting stays on after the save and a reload")
+}
+
+// Case 3 (omitted type): the same untouched save on the entry without a type key.
+func TestConfigureChannel_OmittedTypeLegacyMentionOnly_UntouchedOnSaveDropsOldKey(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawOmittedTypeLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	resp := tLegacyConfigure(t, f, "discord", `{"group_trigger":{"mention_only":true}}`)
+	requireEffectiveMentionOnlyAnswer(t, resp.AdditionalProperties, true, "the Configure answer")
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	_, hasFlat := inst["mention_only"]
+	require.False(t, hasFlat, "a group_trigger-carrying save drops the old flat key")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the saved entry carries group_trigger")
+	require.Equal(t, true, nested["mention_only"], "the saved entry stores the on value nested")
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.True(t, live.GroupTrigger.MentionOnly, "the setting stays on after the save and a reload")
+}
+
+// Case 4 (typed): a Configure request that carries NO group_trigger (ruling
+// item 2's leave-alone half) must not touch the old key — and its answer
+// still shows the effective setting (ruling item 1, same for the answer of
+// Configure). The disk halves hold today and must keep holding after the fix;
+// the answer halves fail until fix 1 lands.
+func TestConfigureChannel_FlatLegacyMentionOnly_NoGroupTriggerRequestLeavesOldKey(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	resp := tLegacyConfigure(t, f, "discord", `{"allow_from":["discord:98"]}`)
+	requireEffectiveMentionOnlyAnswer(t, resp.AdditionalProperties, true, "the Configure answer")
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	require.Equal(t, true, inst["mention_only"],
+		"a request without group_trigger leaves the old key exactly as the file had it")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the saved entry carries group_trigger")
+	require.Empty(t, nested, "a request without group_trigger leaves group_trigger untouched")
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.True(t, live.GroupTrigger.MentionOnly,
+		"the effective setting stays on: the untouched flat key still converts on load")
+}
+
+// Case 4 (omitted type): the same no-group_trigger request on the entry
+// without a type key.
+func TestConfigureChannel_OmittedTypeLegacyMentionOnly_NoGroupTriggerRequestLeavesOldKey(t *testing.T) {
+	f, _ := t32Fixture(t, "discord", nil)
+	writeRawOmittedTypeLegacyMentionOnlyFile(t, f, "discord")
+	reloadThroughRealLoader(t, f)
+
+	resp := tLegacyConfigure(t, f, "discord", `{"allow_from":["discord:98"]}`)
+	requireEffectiveMentionOnlyAnswer(t, resp.AdditionalProperties, true, "the Configure answer")
+
+	inst := tLegacyDiskEntry(t, f, "discord")
+	require.Equal(t, true, inst["mention_only"],
+		"a request without group_trigger leaves the old key exactly as the file had it")
+	nested, ok := inst["group_trigger"].(map[string]any)
+	require.True(t, ok, "instrument: the saved entry carries group_trigger")
+	require.Empty(t, nested, "a request without group_trigger leaves group_trigger untouched")
+
+	reloadThroughRealLoader(t, f)
+	live := f.al.GetConfig().Channels["discord"]
+	require.True(t, live.GroupTrigger.MentionOnly,
+		"the effective setting stays on: the untouched flat key still converts on load")
+}
