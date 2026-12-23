@@ -53,7 +53,7 @@ When an agent loads a skill, it gets the whole skill in one answer: a short head
 
 - the skill's folder on disk and its file list (at most 200 names; more are summarised);
 - its version and a revision code that changes whenever any file changes;
-- its metadata, such as name, version, author and `allowed-tools`;
+- its metadata, such as name, version (only the lower-case field `version` counts; without it Omnipus shows 0.0.0), author and `allowed-tools`;
 - the programs it needs (`metadata.omnipus-requires`), and whether each one is found on the machine (an entry that is not a plain program name is listed as "declared, not checked"; see below);
 - who last changed it and when;
 - what this agent may do: read every file, run scripts with its normal `bash` permission, and whether it may edit.
