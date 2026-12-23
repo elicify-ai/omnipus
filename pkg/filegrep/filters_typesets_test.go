@@ -101,15 +101,29 @@ func TestFileTypes_SetsUnionOtherCase(t *testing.T) {
 
 	// D-11's other side: a name whose only dot is the first character has no
 	// extension -> Other; E-2's notes.md.bak -> Other (last part only).
-	res, err := Search(t.Context(), oneRootFS2205(fstest.MapFS{
+	eTree := fstest.MapFS{
 		".env":         {Data: []byte("K=V")},
 		"notes.md.bak": {Data: []byte("backup")},
 		"real.md":      {Data: []byte("doc")},
-	}), Options{Query: "", FileTypes: []string{"other"}})
-	if err != nil {
-		t.Fatalf("E-2/E-3 search: %v", err)
 	}
-	assertPaths2205(t, "E-2/E-3 Other", hitPaths2205(res.Hits), tu11Want(".env", "notes.md.bak"))
+	// Default options: 15.2's order per file is "hidden -> ignore -> globs ->
+	// candidate -> type", and E-3's own words: "hidden files stay excluded as
+	// today". .env is pruned BEFORE the type check, so only notes.md.bak is
+	// listed.
+	res, err := Search(t.Context(), oneRootFS2205(eTree), Options{Query: "", FileTypes: []string{"other"}})
+	if err != nil {
+		t.Fatalf("E-2/E-3 search (hidden excluded): %v", err)
+	}
+	assertPaths2205(t, "E-2/E-3 Other (hidden excluded)", hitPaths2205(res.Hits), tu11Want("notes.md.bak"))
+
+	// With IncludeHidden the hidden gate is off, so the leading-only-dot name
+	// reaches the type check and classifies Other (D-11: "no extension or a
+	// leading-only dot means Other").
+	resHidden, err := Search(t.Context(), oneRootFS2205(eTree), Options{Query: "", FileTypes: []string{"other"}, IncludeHidden: true})
+	if err != nil {
+		t.Fatalf("E-2/E-3 search (IncludeHidden): %v", err)
+	}
+	assertPaths2205(t, "E-2/E-3 Other (IncludeHidden)", hitPaths2205(resHidden.Hits), tu11Want(".env", "notes.md.bak"))
 }
 
 func hitPaths2205(hits []Hit) []string {

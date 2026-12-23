@@ -11,7 +11,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"net/http"
 	"os"
 	"strings"
@@ -89,16 +88,24 @@ func (a *restAPI) handleLibraryFilesSearch(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	raw, ok := readFileSearchBody(w, r)
+	if !ok {
+		return
+	}
 	var req gen.FileSearchRequest
-	if !decodeAndValidate(w, r, "FileSearchRequest", &req, a.agentLoop.GetConfig().Gateway.ValidateInbound) {
+	// #2205 D-8: an unknown member (a misspelt filter) is refused in both
+	// validation modes, never silently dropped into an unfiltered search.
+	if !decodeAndValidateStrict(w, r, "FileSearchRequest", &req, a.agentLoop.GetConfig().Gateway.ValidateInbound) {
+		return
+	}
+	// #2205 D-16: an omitted or null query is refused under both validation
+	// settings; the generated type alone cannot tell it from "".
+	if !fileSearchQueryPresent(raw) {
+		jsonErr(w, http.StatusBadRequest, fileSearchQueryMissingMsg)
 		return
 	}
 
 	query := strings.TrimSpace(req.Query)
-	if query == "" {
-		jsonErr(w, http.StatusBadRequest, "query is required")
-		return
-	}
 	// F4 (2026-09-08 code review): the contract's query maxLength:1024
 	// (contracts/components/schemas/FileSearchRequest.yaml) is enforced HERE,
 	// unconditionally — decodeAndValidate's schema pass above only runs when
@@ -137,6 +144,15 @@ func (a *restAPI) handleLibraryFilesSearch(w http.ResponseWriter, r *http.Reques
 	if req.Path != nil && len(*req.Path) > fileSearchMaxPathLength {
 		jsonErr(w, http.StatusBadRequest,
 			fmt.Sprintf("path must not exceed %d characters", fileSearchMaxPathLength))
+		return
+	}
+
+	if err := validateFileSearchFilters(req); err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if query == "" && !fileSearchHasFilter(req) {
+		jsonErr(w, http.StatusBadRequest, fileSearchEmptyWordsMsg)
 		return
 	}
 
@@ -241,6 +257,7 @@ func (a *restAPI) handleLibraryFilesSearch(w http.ResponseWriter, r *http.Reques
 	}
 
 	resp := fileSearchResponseFromResult(result)
+	applyFileSearchFilterStats(&resp, opts, result.Stats)
 	// F2/F3 (2026-09-08 code review): a mount that could not even be OPENED —
 	// its store was unreadable/malformed, or its target volume detached — was
 	// silently dropped from roots above; the search then ran to completion
@@ -355,6 +372,7 @@ func fileSearchOptionsFromRequest(req gen.FileSearchRequest) filegrep.Options {
 	if req.ContextLines != nil {
 		opts.ContextLines = *req.ContextLines
 	}
+	applyFileSearchFilters(req, &opts)
 	if l := req.Limits; l != nil {
 		if l.Files != nil {
 			opts.Limits.Files = *l.Files
@@ -496,6 +514,19 @@ func fileSearchHitFromEngine(h filegrep.Hit) fileSearchHitWire {
 	if h.MatchCount > 0 {
 		matchCount := h.MatchCount
 		out.MatchCount = &matchCount
+	}
+	// #2205 D-6: a file hit carries its size and modified time; the engine
+	// sets Created only while the request has a created bound. A directory
+	// hit carries none of them. Times are sent in UTC.
+	if !h.IsDir && !h.ModTime.IsZero() {
+		size := h.Size
+		out.SizeBytes = &size
+		modified := h.ModTime.UTC()
+		out.ModifiedAt = &modified
+		if !h.Created.IsZero() {
+			created := h.Created.UTC()
+			out.CreatedAt = &created
+		}
 	}
 	return out
 }
@@ -641,6 +672,7 @@ func buildFileSearchRoots(homePath, workspaceID string, libRoot *library.Root, r
 		// .gitignore reads LoadAncestorIgnore performs go through it too.
 		mfs := tools.GuardCarveOuts(target, mr.FS(), policy)
 		_, rest, _ := strings.Cut(rel, "/")
+		opener := fileSearchOpener(target, mfs, mr, rest)
 		var ancestor []filegrep.AncestorIgnoreLayer
 		if rest != "" {
 			// The unreadable-ancestor-ignore-file count (finding F-E) is
@@ -651,7 +683,7 @@ func buildFileSearchRoots(homePath, workspaceID string, libRoot *library.Root, r
 			// counting (Stats.IgnoreFilesUnreadable) already covers the
 			// common case for THIS request's own scope.
 			ancestor, _ = filegrep.LoadAncestorIgnore(mfs, rest)
-			sub, subErr := fs.Sub(mfs, rest)
+			sub, subErr := newFileSearchScopedFS(mfs, rest)
 			if subErr != nil {
 				closeAll()
 				return nil, func() {}, false, fmt.Errorf("scope mount to %q: %w", rest, subErr)
@@ -661,6 +693,7 @@ func buildFileSearchRoots(homePath, workspaceID string, libRoot *library.Root, r
 		return []filegrep.Root{{
 			Name: rel, FS: mfs,
 			ScopePrefix: rest, AncestorIgnore: ancestor,
+			OpenRegular: opener,
 		}}, closeAll, false, nil
 	}
 
@@ -670,11 +703,12 @@ func buildFileSearchRoots(homePath, workspaceID string, libRoot *library.Root, r
 	}
 	opened = append(opened, wr)
 	wfs := tools.GuardCarveOuts(workDirPath, wr.FS(), policy)
+	wOpener := fileSearchOpener(workDirPath, wfs, wr, rel)
 	name := rel
 	var wsAncestor []filegrep.AncestorIgnoreLayer
 	if rel != "" {
 		wsAncestor, _ = filegrep.LoadAncestorIgnore(wfs, rel)
-		sub, subErr := fs.Sub(wfs, rel)
+		sub, subErr := newFileSearchScopedFS(wfs, rel)
 		if subErr != nil {
 			closeAll()
 			return nil, func() {}, false, fmt.Errorf("scope work tree to %q: %w", rel, subErr)
@@ -684,6 +718,7 @@ func buildFileSearchRoots(homePath, workspaceID string, libRoot *library.Root, r
 	roots := []filegrep.Root{{
 		Name: name, FS: wfs,
 		ScopePrefix: rel, AncestorIgnore: wsAncestor,
+		OpenRegular: wOpener,
 	}}
 
 	rootLost := false
@@ -741,9 +776,11 @@ func buildFileSearchRoots(homePath, workspaceID string, libRoot *library.Root, r
 				continue
 			}
 			opened = append(opened, mr)
+			guarded := tools.GuardCarveOuts(m.HostPath, mr.FS(), policy)
 			roots = append(roots, filegrep.Root{
-				Name: m.Name,
-				FS:   tools.GuardCarveOuts(m.HostPath, mr.FS(), policy),
+				Name:        m.Name,
+				FS:          guarded,
+				OpenRegular: fileSearchOpener(m.HostPath, guarded, mr, ""),
 			})
 		}
 	}

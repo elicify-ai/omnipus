@@ -22,15 +22,18 @@ func TestFilter_HitCarriesSizeAndModTime(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, after := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
-	if err := os.Chtimes(filepath.Join(dir, "inv.txt"), before, after); err != nil {
+	mod := before.Add(30 * time.Second) // strictly inside the (before..after) window
+	// os.Chtimes(name, atime, mtime): the SECOND time is the modification.
+	if err := os.Chtimes(filepath.Join(dir, "inv.txt"), before, mod); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(filepath.Join(dir, "inv-folder"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 
-	// Name hit: the file name carries the query.
-	resName, err := Search(t.Context(), tu01Roots(t, dir), Options{Query: "inv.txt", Case: CaseSmart})
+	// Name hit: the query "inv" matches the file's name AND the folder's
+	// name (BS-24: "a directory hit (no filter, words match a folder)").
+	resName, err := Search(t.Context(), tu01Roots(t, dir), Options{Query: "inv", Case: CaseSmart})
 	if err != nil {
 		t.Fatalf("name search: %v", err)
 	}
@@ -44,7 +47,7 @@ func TestFilter_HitCarriesSizeAndModTime(t *testing.T) {
 		}
 	}
 	if nameHit == nil || dirHit == nil {
-		t.Fatalf("want one file hit and one directory hit for query %q, got %v", "inv.txt", hitNames2205(resName.Hits))
+		t.Fatalf("want one file hit and one directory hit for query %q, got %v", "inv", hitNames2205(resName.Hits))
 	}
 	if nameHit.Size != int64(len(body)) {
 		t.Fatalf("BS-17: name hit size = %d, want %d (the file's exact byte count)", nameHit.Size, len(body))

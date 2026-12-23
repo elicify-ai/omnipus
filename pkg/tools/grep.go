@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -106,7 +107,14 @@ func (t *GrepTool) Description() string {
 			"`max_matches`/`max_matches_per_file` may only LOWER those caps, never raise them. The "+
 			"rendered result is capped at %d characters with an explicit marker if cut. If a search is "+
 			"truncated for any reason, the response says why and how to narrow it — a narrower `path`, "+
-			"globs and lower caps all make the next call more likely to finish uncapped. Searches from "+
+			"globs and lower caps all make the next call more likely to finish uncapped. "+
+			"Filters narrow a search to files: `file_types` (documents, spreadsheets, slides, pdfs, images, "+
+			"code, other — other is an extension in none of those sets, or none), `modified_after`/"+
+			"`modified_before` and `created_after`/`created_before` (RFC 3339; the start is inclusive, the end "+
+			"exclusive) and `min_size_bytes`/`max_size_bytes` (inclusive). While a type, date or size filter is "+
+			"set only files are listed, never folders; with a filter and no `pattern`, every file passing the "+
+			"filters is listed by name. A file whose creation date the disk does not report never matches a "+
+			"created bound, and the result states how many were left out for that reason. Searches from "+
 			"this tool and the Library search bar share a small number of slots; when all are in use, a "+
 			"call waits briefly and then reports busy with a retry hint.",
 		filegrep.PerFileContentCap>>20, filegrep.DefaultMaxMatches, filegrep.DefaultMatchesPerFile,
@@ -118,72 +126,76 @@ func (t *GrepTool) Scope() ToolScope       { return ScopeGeneral }
 func (t *GrepTool) Category() ToolCategory { return CategoryFilesystem }
 
 func (t *GrepTool) Parameters() map[string]any {
-	return map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"pattern": map[string]any{
-				"type":        "string",
-				"description": "Text to search for. Literal by default; set `regex: true` to use RE2 syntax instead.",
-			},
-			"regex": map[string]any{
-				"type":        "boolean",
-				"description": "Treat `pattern` as a full RE2 regular expression instead of a literal string.",
-				"default":     false,
-			},
-			"case": map[string]any{
-				"type": "string",
-				"enum": []string{
-					string(filegrep.CaseSmart), string(filegrep.CaseSensitive), string(filegrep.CaseInsensitive),
-				},
-				"description": "Case sensitivity. \"smart\" (default) is case-sensitive only when `pattern` " +
-					"contains an uppercase letter; \"sensitive\" and \"insensitive\" force one mode always.",
-				"default": string(filegrep.CaseSmart),
-			},
-			"path": map[string]any{
-				"type": "string",
-				"description": "Where to search: a workspace-relative folder or file (e.g. \"src\" or " +
-					"\"src/main.go\"), a mount name optionally followed by a sub-path (e.g. \"my-mount/src\" or " +
-					"\"my-mount/notes.txt\"), or an absolute path to any folder or file read_file can read. " +
-					"Naming a single FILE searches just that file. Omit to search your whole workspace plus " +
-					"every mount.",
-			},
-			"include_globs": map[string]any{
-				"type":  "array",
-				"items": map[string]any{"type": "string"},
-				"description": "Only report files whose path matches at least one of these doublestar globs (e.g. \"**/*.go\"). " +
-					"A pattern matches the WHOLE path relative to the search root, not just the filename: a bare " +
-					"\"name.ext\" only matches a file sitting AT the root, never one in a subdirectory — write " +
-					"\"**/name.ext\" to match that file at any depth. A glob that matches nothing is never a silent " +
-					"no-op — the result states how many files it filtered out.",
-			},
-			"exclude_globs": map[string]any{
-				"type":  "array",
-				"items": map[string]any{"type": "string"},
-				"description": "Never report files whose path matches any of these doublestar globs. Same anchoring " +
-					"rule as include_globs: a pattern matches the whole relative path, so a bare \"name.ext\" only " +
-					"excludes a root-level file — use \"**/name.ext\" to exclude it at any depth.",
-			},
-			"context_lines": map[string]any{
-				"type":        "integer",
-				"description": "Lines of context before and after each content match (0-5). Out-of-range values are clamped into range.",
-				"default":     0,
-			},
-			"max_matches": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf(
-					"Cap on total hits returned. May only LOWER the server default (%d) — a higher value is silently clamped back down.",
-					filegrep.DefaultMaxMatches,
-				),
-			},
-			"max_matches_per_file": map[string]any{
-				"type": "integer",
-				"description": fmt.Sprintf(
-					"Cap on hits contributed by a single file. May only LOWER the server default (%d) — a higher value is silently clamped back down.",
-					filegrep.DefaultMatchesPerFile,
-				),
-			},
+	props := map[string]any{
+		"pattern": map[string]any{
+			"type": "string",
+			"description": "Text to search for. Literal by default; set `regex: true` to use RE2 syntax instead. " +
+				"May be omitted or empty when a filter (file_types, a date or size bound, or include_globs) " +
+				"is set: then every file passing the filters is listed by name, without a content search.",
 		},
-		"required": []string{"pattern"},
+		"regex": map[string]any{
+			"type":        "boolean",
+			"description": "Treat `pattern` as a full RE2 regular expression instead of a literal string.",
+			"default":     false,
+		},
+		"case": map[string]any{
+			"type": "string",
+			"enum": []string{
+				string(filegrep.CaseSmart), string(filegrep.CaseSensitive), string(filegrep.CaseInsensitive),
+			},
+			"description": "Case sensitivity. \"smart\" (default) is case-sensitive only when `pattern` " +
+				"contains an uppercase letter; \"sensitive\" and \"insensitive\" force one mode always.",
+			"default": string(filegrep.CaseSmart),
+		},
+		"path": map[string]any{
+			"type": "string",
+			"description": "Where to search: a workspace-relative folder or file (e.g. \"src\" or " +
+				"\"src/main.go\"), a mount name optionally followed by a sub-path (e.g. \"my-mount/src\" or " +
+				"\"my-mount/notes.txt\"), or an absolute path to any folder or file read_file can read. " +
+				"Naming a single FILE searches just that file. Omit to search your whole workspace plus " +
+				"every mount.",
+		},
+		"include_globs": map[string]any{
+			"type":  "array",
+			"items": map[string]any{"type": "string"},
+			"description": "Only report files whose path matches at least one of these doublestar globs (e.g. \"**/*.go\"). " +
+				"A pattern matches the WHOLE path relative to the search root, not just the filename: a bare " +
+				"\"name.ext\" only matches a file sitting AT the root, never one in a subdirectory — write " +
+				"\"**/name.ext\" to match that file at any depth. A glob that matches nothing is never a silent " +
+				"no-op — the result states how many files it filtered out.",
+		},
+		"exclude_globs": map[string]any{
+			"type":  "array",
+			"items": map[string]any{"type": "string"},
+			"description": "Never report files whose path matches any of these doublestar globs. Same anchoring " +
+				"rule as include_globs: a pattern matches the whole relative path, so a bare \"name.ext\" only " +
+				"excludes a root-level file — use \"**/name.ext\" to exclude it at any depth.",
+		},
+		"context_lines": map[string]any{
+			"type":        "integer",
+			"description": "Lines of context before and after each content match (0-5). Out-of-range values are clamped into range.",
+			"default":     0,
+		},
+		"max_matches": map[string]any{
+			"type": "integer",
+			"description": fmt.Sprintf(
+				"Cap on total hits returned. May only LOWER the server default (%d) — a higher value is silently clamped back down.",
+				filegrep.DefaultMaxMatches,
+			),
+		},
+		"max_matches_per_file": map[string]any{
+			"type": "integer",
+			"description": fmt.Sprintf(
+				"Cap on hits contributed by a single file. May only LOWER the server default (%d) — a higher value is silently clamped back down.",
+				filegrep.DefaultMatchesPerFile,
+			),
+		},
+	}
+	maps.Copy(props, grepFilterParameters())
+	return map[string]any{
+		"type":       "object",
+		"properties": props,
+		"required":   []string{},
 	}
 }
 
@@ -191,16 +203,13 @@ func (t *GrepTool) Parameters() map[string]any {
 // roots, runs filegrep.Search under the shared walk semaphore, and renders
 // a compact, capped text result for the model.
 func (t *GrepTool) Execute(ctx context.Context, args map[string]any) *ToolResult {
-	patternRaw, ok := args["pattern"]
-	if !ok || patternRaw == nil {
-		return ErrorResult("grep: `pattern` is required")
-	}
-	pattern, ok := patternRaw.(string)
-	if !ok {
-		return ErrorResult("grep: `pattern` must be a string")
-	}
-	if pattern == "" {
-		return ErrorResult("grep: `pattern` must not be empty")
+	pattern := ""
+	if patternRaw, ok := args["pattern"]; ok && patternRaw != nil {
+		s, isStr := patternRaw.(string)
+		if !isStr {
+			return ErrorResult("grep: `pattern` must be a string")
+		}
+		pattern = s
 	}
 
 	regexFlag := getBoolArg(args, "regex")
@@ -237,6 +246,25 @@ func (t *GrepTool) Execute(ctx context.Context, args map[string]any) *ToolResult
 		return ErrorResult("grep: " + err.Error())
 	}
 
+	opts := filegrep.Options{
+		Query:        pattern,
+		Regex:        regexFlag,
+		Case:         caseMode,
+		IncludeGlobs: includeGlobs,
+		ExcludeGlobs: excludeGlobs,
+		ContextLines: int(contextLines),
+		Limits: filegrep.Limits{
+			Matches:        int(maxMatches),
+			MatchesPerFile: int(maxMatchesPerFile),
+		},
+	}
+	if filterErr := applyGrepFilterArgs(args, &opts); filterErr != nil {
+		return ErrorResult(filterErr.Error())
+	}
+	if pattern == "" && !grepHasFilter(opts) {
+		return ErrorResult("grep: pattern is required unless a filter is set")
+	}
+
 	if t.agentHome == "" {
 		// Only reachable for the metadata-catalog instance (constructed with
 		// an empty home, mirroring list_mounts/read_file's own guard) — never
@@ -270,18 +298,7 @@ func (t *GrepTool) Execute(ctx context.Context, args map[string]any) *ToolResult
 	}
 	defer filegrep.Release()
 
-	result, searchErr := filegrep.Search(ctx, set.roots, filegrep.Options{
-		Query:        pattern,
-		Regex:        regexFlag,
-		Case:         caseMode,
-		IncludeGlobs: includeGlobs,
-		ExcludeGlobs: excludeGlobs,
-		ContextLines: int(contextLines),
-		Limits: filegrep.Limits{
-			Matches:        int(maxMatches),
-			MatchesPerFile: int(maxMatchesPerFile),
-		},
-	})
+	result, searchErr := filegrep.Search(ctx, set.roots, opts)
 	if searchErr != nil {
 		// filegrep.Search's error return covers two distinct causes through
 		// one return: a bad regex (regexp.Compile) or a malformed
@@ -310,7 +327,7 @@ func (t *GrepTool) Execute(ctx context.Context, args map[string]any) *ToolResult
 	result.Stats.IgnoreFilesUnreadable += set.ancestorUnreadable
 	fixGrepRootSlash(&result)
 
-	rendered := renderGrepResult(pattern, regexFlag, caseMode, result)
+	rendered := renderGrepResultFiltered(pattern, regexFlag, caseMode, opts, result)
 	rendered = grepCapOutput(rendered, result.Truncated)
 	return NewToolResult(rendered)
 }
@@ -1110,6 +1127,12 @@ func grepStringSliceArg(args map[string]any, key string) ([]string, error) {
 // ContextAfter nearest-first immediately following it) — filegrep itself
 // does not stamp a line number on each context entry.
 func renderGrepResult(pattern string, regexFlag bool, caseMode filegrep.CaseMode, res filegrep.Result) string {
+	return renderGrepResultFiltered(pattern, regexFlag, caseMode, filegrep.Options{}, res)
+}
+
+// renderGrepResultFiltered is renderGrepResult with the search's filters, so
+// the stats line can state each filter's count (#2205).
+func renderGrepResultFiltered(pattern string, regexFlag bool, caseMode filegrep.CaseMode, opts filegrep.Options, res filegrep.Result) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "grep %q", pattern)
 	if regexFlag {
@@ -1152,6 +1175,7 @@ func renderGrepResult(pattern string, regexFlag bool, caseMode filegrep.CaseMode
 	// here instead of at the bottom, so it is under the same guarantee as
 	// the truncation verdict it sits beside.
 	b.WriteString(grepStatsLine(res.Stats))
+	grepFilterStats(&b, opts, res.Stats)
 	b.WriteString("\n\n")
 
 	if len(res.Hits) == 0 {

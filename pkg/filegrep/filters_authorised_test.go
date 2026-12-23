@@ -45,13 +45,17 @@ func (g guardRefusesOneFS) Stat(name string) (fs.FileInfo, error) {
 }
 
 func TestMetadata_AuthorisedReadOnly(t *testing.T) {
-	bigMod := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC) // unlike every other file
-	alsobig := make([]byte, 520)                          // 520 bytes: also passes the size bound
+	// BS-39: the protected file must have "a size and date unlike every other
+	// file", so a leak is detectable; alsobig.txt keeps a DIFFERENT old date
+	// (2020-01-01) and its own size (520), both inside the bounds.
+	secretMod := time.Date(2019, 6, 1, 0, 0, 0, 0, time.UTC)
+	alsobigMod := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	alsobig := make([]byte, 520) // 520 bytes: also passes the size bound
 	with := fstest.MapFS{
 		"normal1.txt": {Data: []byte("aaa")},
 		"normal2.txt": {Data: []byte("bbb")},
 		"alsobig.txt": {Data: alsobig},
-		"secret.txt":  {Data: []byte(protectedBody2205)}, // big body, old mtime
+		"secret.txt":  {Data: []byte(protectedBody2205)}, // 1,024 bytes: its size is unique
 	}
 	without := fstest.MapFS{
 		"normal1.txt": {Data: []byte("aaa")},
@@ -68,15 +72,17 @@ func TestMetadata_AuthorisedReadOnly(t *testing.T) {
 			t.Fatalf("write %s: %v", name, err)
 		}
 	}
-	for _, name := range []string{"secret.txt", "alsobig.txt"} {
-		p := filepath.Join(dir, name)
-		if err := os.Chtimes(p, bigMod, bigMod); err != nil {
+	chtimes := func(name string, mod time.Time) {
+		t.Helper()
+		if err := os.Chtimes(filepath.Join(dir, name), mod, mod); err != nil {
 			t.Fatal(err)
 		}
 	}
+	chtimes("secret.txt", secretMod)
+	chtimes("alsobig.txt", alsobigMod)
 
 	// A size/modified filter ONLY the protected file would pass
-	// (>= 500 bytes AND modified in 2020).
+	// (>= 500 bytes AND modified before 2021).
 	boundOpts := Options{
 		MinSizeBytes: 500, HasMinSizeBytes: true,
 		ModifiedBefore: time.Date(2021, 1, 1, 0, 0, 0, 0, time.UTC), HasModifiedBefore: true,
@@ -91,13 +97,21 @@ func TestMetadata_AuthorisedReadOnly(t *testing.T) {
 		t.Fatalf("without-search: %v", err)
 	}
 
-	// The protected file is never a hit, under any name or shape.
+	// The protected file is never a hit, under any name or shape, and its own
+	// size and dates (unlike every other file's, BS-39) appear nowhere: no hit
+	// may carry the secret's exact size (1,024) or its exact modification
+	// instant. The legitimate alsobig.txt (520 bytes, 2020-01-01) must and
+	// does pass, so these guards stay meaningful.
+	secretSize := int64(len(protectedBody2205))
 	for _, h := range resGuarded.Hits {
 		if filepath.Base(h.Path) == "secret.txt" {
 			t.Fatalf("SEC-2/BS-39: the refused file must never be a hit, got %q", h.Path)
 		}
-		if h.Size != 0 && h.Size >= 500 {
-			t.Fatalf("SEC-2: a hit carries metadata only after authorisation; %q has size %d", h.Path, h.Size)
+		if h.Size == secretSize {
+			t.Fatalf("SEC-2/BS-39: the protected file's size (%d) appears on hit %q", secretSize, h.Path)
+		}
+		if !h.ModTime.IsZero() && h.ModTime.Equal(secretMod) {
+			t.Fatalf("SEC-2/BS-39: the protected file's modification instant appears on hit %q", h.Path)
 		}
 	}
 	// The filtered result is IDENTICAL to the same search without the file:

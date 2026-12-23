@@ -46,6 +46,26 @@ func tu14DiskReportsBirthTime(t *testing.T, dir string) bool {
 	return stx.Mask&unix.STATX_BTIME != 0 && stx.Btime.Sec > 0
 }
 
+// tu01Sec1Roots2205 builds the same root WITH the SEC-1 safe-open capability
+// wired (Root.OpenRegular, c1e7d51ba's field): 15.2 (Linux creation read)
+// reports the creation date UNKNOWN for "a root without the capability", and
+// SEC-1 requires every root a caller passes to supply it. Tests that assert a
+// REAL creation date (or its honest absence per disk) on Linux use this one.
+// The bound is closed with the test.
+func tu01Sec1Roots2205(t *testing.T, dir string) []Root {
+	t.Helper()
+	bound, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatalf("open root: %v", err)
+	}
+	t.Cleanup(func() { _ = bound.Close() })
+	return []Root{{
+		Name:        "",
+		FS:          os.DirFS(dir),
+		OpenRegular: func(name string) (fs.File, error) { return OpenRegularIn(bound, name) },
+	}}
+}
+
 func TestCreatedTime_Linux(t *testing.T) {
 	dir := t.TempDir()
 	before := time.Now().Add(-time.Minute)
@@ -57,7 +77,7 @@ func TestCreatedTime_Linux(t *testing.T) {
 	}
 	supported := tu14DiskReportsBirthTime(t, dir)
 
-	res, err := Search(t.Context(), tu01Roots(t, dir), Options{
+	res, err := Search(t.Context(), tu01Sec1Roots2205(t, dir), Options{
 		Query: "created-today", Case: CaseSmart,
 		CreatedAfter:    before,
 		HasCreatedAfter: true,
@@ -106,11 +126,29 @@ func TestFilter_CreatedAtMostOneOpenPerCandidate(t *testing.T) {
 		}
 	}
 	counting := newCountingFS2205(os.DirFS(dir))
+	bound, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatalf("open root: %v", err)
+	}
+	t.Cleanup(func() { _ = bound.Close() })
 
-	// List mode (no words) + type filter + created bound: the two .png files
-	// fail the type check and must NEVER be opened for the creation read;
-	// the two passing candidates cost at most one additional open each.
-	_, err := Search(t.Context(), oneRootFS2205(counting), Options{
+	// List mode (no words) + type filter + created bound, with the SEC-1
+	// capability wired so the creation read goes through the root's own
+	// OpenRegular (recorded in the safeopen slot, invisible to the generic
+	// op buckets): the two .png files fail the type check and must NEVER be
+	// touched by any read; each passing candidate costs at most the one
+	// authorised metadata read plus at most one additional open per 8.2 —
+	// "at most one additional open per candidate that passed type, size and
+	// modified" — which is the creation read through the capability.
+	roots := []Root{{
+		Name: "",
+		FS:   counting,
+		OpenRegular: func(name string) (fs.File, error) {
+			counting.recordSafeOpen(name)
+			return OpenRegularIn(bound, name)
+		},
+	}}
+	_, err = Search(t.Context(), roots, Options{
 		Query: "", Case: CaseSmart,
 		FileTypes:        []string{"pdfs"},
 		CreatedBefore:    time.Now().Add(time.Hour),
@@ -119,24 +157,34 @@ func TestFilter_CreatedAtMostOneOpenPerCandidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("search: %v", err)
 	}
-	passOpens, rejectOpens := map[string]int{}, map[string]int{}
+	passOps, rejectOps, passSafeOpens := map[string]int{}, map[string]int{}, map[string]int{}
 	for _, op := range counting.snapshot() {
 		base := filepath.Base(op.path)
-		switch {
-		case strings.HasPrefix(base, "pass"):
-			passOpens[base]++
-		case strings.HasPrefix(base, "reject"):
-			rejectOpens[base]++
+		if strings.HasPrefix(base, "reject") {
+			rejectOps[base]++
+			continue
+		}
+		if strings.HasPrefix(base, "pass") {
+			if op.kind == "safeopen" {
+				passSafeOpens[base]++
+			} else {
+				passOps[base]++
+			}
 		}
 	}
-	for name, n := range rejectOpens {
+	for name, n := range rejectOps {
 		if n != 0 {
-			t.Fatalf("8.2: %s failed the type check and must never be opened for metadata, got %d opens", name, n)
+			t.Fatalf("8.2: %s failed the type check and must never be opened for metadata, got %d ops", name, n)
 		}
 	}
-	for name, n := range passOpens {
+	for name, n := range passOps {
 		if n > 1 {
-			t.Fatalf("8.2: at most one additional open per passing candidate (the creation read), %s got %d", name, n)
+			t.Fatalf("8.2: more than one generic read per passing candidate (the authorised metadata read), %s got %d", name, n)
+		}
+	}
+	for name, n := range passSafeOpens {
+		if n > 1 {
+			t.Fatalf("8.2: at most one additional open per passing candidate (the creation read through SEC-1), %s got %d", name, n)
 		}
 	}
 }
@@ -150,7 +198,7 @@ type oneFailingOpenFS struct {
 
 func (f oneFailingOpenFS) Open(name string) (fs.File, error) {
 	if name == f.fails {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPerm}
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrPermission}
 	}
 	return f.inner.Open(name)
 }
@@ -161,7 +209,7 @@ func (f oneFailingOpenFS) ReadDir(name string) ([]fs.DirEntry, error) {
 
 func (f oneFailingOpenFS) Stat(name string) (fs.FileInfo, error) {
 	if name == f.fails {
-		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrPerm}
+		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrPermission}
 	}
 	return fs.Stat(f.inner, name)
 }
@@ -175,7 +223,19 @@ func TestCreatedTime_ReadFailureUnderHealthyRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := Search(t.Context(), []Root{{Name: "", FS: oneFailingOpenFS{inner: os.DirFS(dir), fails: "broken.txt"}}}, Options{
+	// SEC-1: the root supplies the safe-open capability so fine.txt's
+	// creation read goes through the real path (15.2: a root without the
+	// capability reports UNKNOWN — the count below branches on the disk).
+	bound, berr := os.OpenRoot(dir)
+	if berr != nil {
+		t.Fatalf("open root: %v", berr)
+	}
+	t.Cleanup(func() { _ = bound.Close() })
+	res, err := Search(t.Context(), []Root{{
+		Name:        "",
+		FS:          oneFailingOpenFS{inner: os.DirFS(dir), fails: "broken.txt"},
+		OpenRegular: func(name string) (fs.File, error) { return OpenRegularIn(bound, name) },
+	}}, Options{
 		Query: "", Case: CaseSmart,
 		CreatedAfter:    time.Now().Add(-time.Hour),
 		HasCreatedAfter: true,
@@ -189,12 +249,25 @@ func TestCreatedTime_ReadFailureUnderHealthyRoot(t *testing.T) {
 	if res.Stats.FilesSkippedProblems != 1 {
 		t.Fatalf("BS-15/D-9: the unreadable file counts as a per-file problem, got %d", res.Stats.FilesSkippedProblems)
 	}
-	if res.Stats.FilesWithoutCreatedDate != 0 {
-		t.Fatalf("BS-15/D-9: 'could not look' is NOT 'has no date', got %d", res.Stats.FilesWithoutCreatedDate)
+	// "Could not look" is NOT "has no date" (D-9/BS-15): broken.txt must not
+	// be in the count. The count therefore holds only fine.txt, and only when
+	// this disk reports birth times at all (15.2: the capability's statx read
+	// is unknown on a disk without birth time) — the test's own probe decides,
+	// exactly as T-U-14.
+	if res.Stats.FilesWithoutCreatedDate != boolToInt2205(!tu14DiskReportsBirthTime(t, dir)) {
+		t.Fatalf("BS-15/D-9: the count must hold fine.txt alone (1 when the disk has no birth time, 0 when it does), got %d",
+			res.Stats.FilesWithoutCreatedDate)
 	}
 	for _, h := range res.Hits {
 		if h.Path == "broken.txt" {
 			t.Fatal("BS-15: the unreadable file must not be listed")
 		}
 	}
+}
+
+func boolToInt2205(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
