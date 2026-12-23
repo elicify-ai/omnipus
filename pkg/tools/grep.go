@@ -258,10 +258,10 @@ func (t *GrepTool) Execute(ctx context.Context, args map[string]any) *ToolResult
 		Case:         caseMode,
 		IncludeGlobs: includeGlobs,
 		ExcludeGlobs: excludeGlobs,
-		ContextLines: int(contextLines),
+		ContextLines: grepContextLinesArg(contextLines),
 		Limits: filegrep.Limits{
-			Matches:        int(maxMatches),
-			MatchesPerFile: int(maxMatchesPerFile),
+			Matches:        grepMaxMatchesArg(maxMatches),
+			MatchesPerFile: grepMaxMatchesPerFileArg(maxMatchesPerFile),
 		},
 	}
 	if filterErr := applyGrepFilterArgs(args, &opts); filterErr != nil {
@@ -336,6 +336,51 @@ func (t *GrepTool) Execute(ctx context.Context, args map[string]any) *ToolResult
 	rendered := renderGrepResultFiltered(pattern, regexFlag, caseMode, opts, result)
 	rendered = grepCapOutput(rendered, result.Truncated)
 	return NewToolResult(rendered)
+}
+
+// The three helpers below narrow an agent's int64 argument to the int field
+// of filegrep.Options. Each bounds the value while it is still int64, so the
+// conversion can never truncate where int is 32 bits, and each uses the
+// engine's own bounds, so the result after the engine's own clamping is
+// exactly what it was before: an out-of-range value is still clamped
+// silently, never refused.
+
+// grepContextLinesArg bounds context_lines to [0, filegrep.MaxContextLines],
+// the same range the matcher clamps it to.
+func grepContextLinesArg(v int64) int {
+	if v < 0 {
+		return 0
+	}
+	if v > filegrep.MaxContextLines {
+		return filegrep.MaxContextLines
+	}
+	return int(v)
+}
+
+// grepMaxMatchesArg bounds max_matches to [0, filegrep.DefaultMaxMatches].
+// filegrep.Limits.Normalize reads 0 as "use the default" and caps anything
+// larger at the default, so a negative value still means the default and an
+// over-ask still gets the maximum.
+func grepMaxMatchesArg(v int64) int {
+	if v < 0 {
+		return 0
+	}
+	if v > filegrep.DefaultMaxMatches {
+		return filegrep.DefaultMaxMatches
+	}
+	return int(v)
+}
+
+// grepMaxMatchesPerFileArg bounds max_matches_per_file to
+// [0, filegrep.DefaultMatchesPerFile], on the same terms as grepMaxMatchesArg.
+func grepMaxMatchesPerFileArg(v int64) int {
+	if v < 0 {
+		return 0
+	}
+	if v > filegrep.DefaultMatchesPerFile {
+		return filegrep.DefaultMatchesPerFile
+	}
+	return int(v)
 }
 
 // closeGrepRoots closes every os.Root one call opened (FR-032: resolveGrepRoots'

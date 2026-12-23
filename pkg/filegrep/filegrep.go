@@ -143,6 +143,9 @@ const (
 	DefaultMaxDepth             = 32
 	DefaultDeadline             = 10 * time.Second
 	DefaultOutputBytes          = 1 << 20
+	// MaxContextLines is the most context lines one hit carries on each
+	// side; a larger request is clamped to it and a negative one to 0.
+	MaxContextLines = 5
 	// PerFileContentCap is the per-file scan cap (4 MiB). Exceeding it is a
 	// per-file remainder skip counted in Stats, NOT a request truncation.
 	PerFileContentCap int64 = 4 << 20
@@ -236,7 +239,7 @@ type Options struct {
 	IncludeHidden bool
 	IncludeGlobs  []string
 	ExcludeGlobs  []string
-	ContextLines  int // 0..5
+	ContextLines  int // 0..MaxContextLines
 	Limits        Limits
 	// MatchAllWords activates KB-7b's document-level AND: Query is split on
 	// whitespace into words and a FILE is a hit when every word is present
