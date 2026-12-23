@@ -474,12 +474,9 @@ func TestRetry1261_PersonStartedRetryIsPersonStart(t *testing.T) {
 	// next and the run record is never closed — so the window runs out with
 	// one run.)
 	deadline := time.Now().Add(retry1261RetryWindow)
-	for {
-		if len(retry1261Runs(t, al, m.ID)) >= 2 {
-			break
-		}
-		tk, err := GetTaskStore(al).Get(m.ID)
-		require.NoError(t, err)
+	for len(retry1261Runs(t, al, m.ID)) < 2 {
+		tk, getErr := GetTaskStore(al).Get(m.ID)
+		require.NoError(t, getErr)
 		if task.IsTerminal(tk.Status) {
 			break
 		}
