@@ -4,16 +4,16 @@ package gateway
 // the GET /skills reconcile must complete when they race, and the server must
 // keep answering afterwards.
 //
-// The two paths take the same two locks in opposite orders:
+// If the sign-in path asked for the running config, the two paths would take
+// the same two locks in opposite orders:
 //
 //   - POST /api/v1/auth/login holds the config.json write lock for the whole
 //     config update (rest_auth.go::loginConfigUpdate runs inside
 //     safeUpdateConfigJSON, i.e. inside config.UpdateConfigFile's per-path
 //     mutex) and then, still inside it, prepares the sign-in:
 //     PrepareSignIn -> store write -> the UserExists hook ->
-//     browserSignIns.userExists, which asks the live config
-//     (AgentLoop.GetConfig, the running-config lock) about each stored
-//     account.
+//     browserSignIns.userExists, which must read config.json on disk only and
+//     never the running config (#1096).
 //   - GET /api/v1/skills holds the running-config lock for its whole
 //     mutation (rest_skills_reconcile.go::reconcileSkillKeys runs inside
 //     AgentLoop.MutateConfig, which holds al.mu for the entire call) and
@@ -21,10 +21,10 @@ package gateway
 //     (skillperm.HealConfigFile -> config.UpdateConfigFile), which needs the
 //     config.json write lock.
 //
-// Held in opposite orders, a sign-in that reaches its prepare step while a
-// GET /skills holds the running-config lock waits forever for that lock,
-// and GET /skills waits forever for the config.json write lock the sign-in
-// holds: every request behind them waits too, at zero load.
+// Held in opposite orders, a sign-in that reached its prepare step while a
+// GET /skills held the running-config lock would wait forever for that lock,
+// and GET /skills would wait forever for the config.json write lock the
+// sign-in held: every request behind them would wait too, at zero load.
 //
 // The event order is controlled, never slept:
 //   1. SetRegistryLockBarrierForTest("sign-in", ...) halts the sign-in at the
@@ -42,16 +42,12 @@ package gateway
 //      within 10 s each, and the health endpoint must still answer 200.
 //
 // On a hang every expectation fails with its own message inside its own
-// 10 s bound - the test never hangs the whole run (the go test -timeout is
-// only the backstop). A deadlocked product goroutine may stay blocked after
-// the test ends; a leaked blocked goroutine does not keep the test process
-// alive.
+// 10 s bound (the go test -timeout is the backstop). A deadlocked product
+// goroutine may stay blocked after the test ends; a leaked blocked
+// goroutine does not keep the test process alive.
 //
-// The store's per-account cap (browsersession.MaxPerUser, the spec's ten
-// sign-ins per account, oldest evicted) is exercised by the second test: the
-// racing sign-in is the account's eleventh, so its prepare step also evicts
-// one live sign-in (store.go::PrepareSignIn), on top of the same prune that
-// asks about every stored account.
+// #1096: the store's per-account cap and its eviction are not exercised in
+// this file; browser_sessions_eviction_test.go covers them.
 
 import (
 	"bytes"
@@ -329,8 +325,3 @@ func TestSignInAndSkillsReconcileLockOrderCompletes(t *testing.T) {
 	require.Equal(t, http.StatusOK, healthRes.StatusCode,
 		"GET /health did not answer 200 after the racing sign-in and GET /skills completed")
 }
-
-// TestEleventhSignInEvictionRacingSkillsReconcileCompletes was withdrawn
-// while in RED (it drives the same lock path as the first test; the eviction
-// case stays with the hands-on evidence) - the function was removed from this
-// file, and the name is recorded here so the withdrawal stays visible.

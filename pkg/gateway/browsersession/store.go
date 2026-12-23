@@ -56,6 +56,11 @@ const (
 	CauseExpiry         = "expiry"
 )
 
+// causeRemovedAccount marks the end of a live entry pruned because its
+// account no longer exists (C-1 "A removed user"). It is passed to OnEnded
+// only and is not one of the audited causes above.
+const causeRemovedAccount = "removed_account"
+
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{16}$`)
 
 // ValidID reports whether id has the sign-in id shape (FR-077).
@@ -103,9 +108,10 @@ type Ended struct {
 
 // Hooks connect the store to the gateway. OnEnded runs under the registry
 // lock (or, for expiry, without it) right after the ids stop being accepted
-// and before any file write; it must not block or write to a socket (FR-084,
-// FR-095). OnSaved runs after the write with its outcome; OnCreated after a
-// sign-in is saved and published. UserExists prunes entries of removed
+// and before any file write; for the entries of a removed account it runs
+// after the write that pruned them, once the lock is released. It must not
+// block or write to a socket (FR-084, FR-095). OnSaved runs after the
+// write with its outcome; OnCreated after a sign-in is saved and published. UserExists prunes entries of removed
 // accounts at the next write; nil keeps every account. OnPublished runs
 // after the file load and after every operation, never under the registry
 // lock, so the gateway can time the next expiry end (FR-088, FR-092).
@@ -399,6 +405,13 @@ func (s *Store) Do(op, site string, fn func(tx *Tx) error) error {
 	for _, e := range tx.expiredDropped {
 		s.HandleExpired(e)
 	}
+	// Live entries of removed accounts that the prune dropped end here too,
+	// outside the registry lock: their grants are revoked and their sockets
+	// closed like any other ended sign-in (FR-092, FR-084, C-1 "A removed
+	// user").
+	if len(tx.pruned) > 0 && s.hooks.OnEnded != nil {
+		s.hooks.OnEnded(tx.pruned)
+	}
 	if s.hooks.OnPublished != nil {
 		s.hooks.OnPublished()
 	}
@@ -419,6 +432,10 @@ type Tx struct {
 	// and that a committed sign-in left out of the set; Do ends them after
 	// the lock is released (FR-088, FR-092).
 	expiredDropped []*Entry
+	// pruned holds the live entries of removed accounts that a write
+	// dropped from the set; Do ends them after the lock is released
+	// (C-1 "A removed user").
+	pruned []Ended
 }
 
 // Barrier is the test-only registry-lock barrier point of this operation
@@ -521,7 +538,7 @@ func (p *Pending) Commit() {
 		}
 	}
 	s.set[p.user] = p.list
-	s.pruneUnknownLocked()
+	p.tx.pruneUnknownLocked()
 	s.publishLocked()
 	if len(p.evicted) > 0 {
 		if s.hooks.OnEnded != nil {
@@ -590,7 +607,7 @@ func (tx *Tx) End(user string, ids []string, cause string) (ended []Ended, saveE
 		slog.Error("browser sign-ins: ended sign-ins stay refused, but their removal could not be saved",
 			"account", user, "ids", ids, "cause", cause, "error_kind", errorKind(saveErr))
 	} else {
-		s.pruneUnknownLocked()
+		tx.pruneUnknownLocked()
 	}
 	if len(ended) > 0 && s.hooks.OnSaved != nil {
 		s.hooks.OnSaved(ended, saveErr == nil)
@@ -671,16 +688,36 @@ func evictionOrder(entries []*Entry) []*Entry {
 	return out
 }
 
-func (s *Store) pruneUnknownLocked() {
+// pruneUnknownLocked drops the entries of accounts that no longer exist
+// (C-1 "A removed user") and publishes the set without them. Each dropped
+// entry is queued on tx to end once, after the registry lock is released:
+// an expired one through HandleExpired, a live one through OnEnded, so its
+// grants are revoked and its sockets closed (FR-092, FR-084). Caller holds
+// s.mu.
+func (tx *Tx) pruneUnknownLocked() {
+	s := tx.s
 	if s.hooks.UserExists == nil {
 		return
 	}
+	now := s.now()
 	changed := false
-	for u := range s.set {
-		if !s.hooks.UserExists(u) {
-			delete(s.set, u)
-			changed = true
+	for u, list := range s.set {
+		if s.hooks.UserExists(u) {
+			continue
 		}
+		for _, e := range list {
+			if e.ExpiredAt(now) {
+				if !e.endHandled.Load() {
+					tx.expiredDropped = append(tx.expiredDropped, e)
+				}
+				continue
+			}
+			if e.endHandled.CompareAndSwap(false, true) {
+				tx.pruned = append(tx.pruned, Ended{User: u, ID: e.ID, Cause: causeRemovedAccount})
+			}
+		}
+		delete(s.set, u)
+		changed = true
 	}
 	if changed {
 		s.publishLocked()

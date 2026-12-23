@@ -91,17 +91,51 @@ function clearHere(client: QueryClient): void {
   client.clear()
 }
 
-/** The sign-out before a sign-in: the server must have ended the session. */
+/** The request layer refused the logout itself, with nothing sent: no CSRF cookie. */
+function isCsrfMissingRefusal(err: unknown): boolean {
+  return isApiError(err) && err.code === 'csrf_missing'
+}
+
+/**
+ * The sign-out before a sign-in: the server must have ended the session.
+ *
+ * A password change clears the CSRF cookie, so the logout can be refused here
+ * without reaching the server. The missing cookie proves nothing about who is
+ * signed in, so the server is asked once (validateToken): a 401 means nobody
+ * is signed in; a success means someone is, and that answer set a new CSRF
+ * cookie, so the logout is sent once more and must succeed. Any other answer
+ * keeps the sign-out failure. There is no further retry.
+ */
 async function signOutBeforeSignIn(): Promise<void> {
   try {
     await logout()
   } catch (err) {
-    if (!isSignedOutAnswer(err)) {
-      logError({ event: 'logoutBeforeSignInFailed', error: String(err) })
+    const failure = isCsrfMissingRefusal(err) ? await signOutWithoutCsrfCookie() : err
+    if (failure !== null && !isSignedOutAnswer(failure)) {
+      logError({ event: 'logoutBeforeSignInFailed', error: String(failure) })
       throw new SignOutFailedError()
     }
   }
   clearHere(queryClient)
+}
+
+/**
+ * Asks the server once who is signed in, then logs out once more if someone
+ * is. Returns null when the session is ended, otherwise the error that
+ * decides: the validate error, or the second logout's error.
+ */
+async function signOutWithoutCsrfCookie(): Promise<unknown> {
+  try {
+    await validateToken()
+  } catch (err) {
+    return isSignedOutAnswer(err) ? null : err
+  }
+  try {
+    await logout()
+    return null
+  } catch (err) {
+    return err
+  }
 }
 
 /**
