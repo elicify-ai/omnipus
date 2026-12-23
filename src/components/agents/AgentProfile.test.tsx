@@ -1472,6 +1472,14 @@ describe('AgentProfile — locked banner (spec §6 BDD #13)', () => {
     expect(banner).toHaveAttribute('role', 'status')
     expect(banner).toHaveTextContent(/built-in core agent/i)
     expect(banner).toHaveTextContent(/identity and base instructions are protected/i)
+    // F61 round 3 (checker F2): the same visible-banner requirement as the
+    // audit file — the pin must not pass for a banner or note a person
+    // cannot see.
+    expect(banner, 'F61 (round 3): the locked banner must be visible').toBeVisible()
+    expect(
+      banner.querySelector('[data-slot="callout-description"]'),
+      'F61 (round 3): the banner’s explanatory note must be visible',
+    ).toBeVisible()
   })
 
   it('does NOT render the locked-banner for a non-locked agent', async () => {

@@ -100,6 +100,23 @@ describe('F61 — the locked notes are informational, not alarm-styled', () => {
   ])('the $kind locked note announces as status (not alert), keeps its text, and wears no alarm colour', async ({ agent, note, kind }) => {
     renderProfile(agent)
     const banner = await screen.findByTestId('locked-banner', {}, { timeout: 10_000 })
+    // Round 3 (checker F2): finding an element by test id and reading its
+    // text also sees a HIDDEN element, so visibility is asserted FIRST — a
+    // person must actually see the locked banner and its explanatory note
+    // before the role, text and colour oracles mean anything.
+    expect(
+      banner,
+      `F61 (round 3): the ${kind}'s locked banner must be visible — locating it by test id says nothing about whether a person can see it`,
+    ).toBeVisible()
+    const noteEl = banner.querySelector('[data-slot="callout-description"]')
+    expect(
+      noteEl,
+      `instrument: the ${kind} locked banner carries its explanatory note as the CalloutDescription`,
+    ).not.toBeNull()
+    expect(
+      noteEl!,
+      `F61 (round 3): the ${kind}'s explanatory note must be visible, not merely present in the DOM`,
+    ).toBeVisible()
     // expect.soft so the colour scan below always runs and reports on its own
     // (at the parent tree the role was "alert" AND the title/icon wore the
     // alarm colour — both facts belong in the red log, not only the first).
@@ -124,5 +141,20 @@ describe('F61 — the locked notes are informational, not alarm-styled', () => {
       alarmNodes,
       `F61 (audit): the ${kind}'s note showed in alarm red; an informational note must not use the alarm (error) colour — on the banner or on ANY element inside it (a red title or icon is still the alarm style); severity tokens are for errors, not for facts`,
     ).toEqual([])
+    // Negative control (checker F2, round 3): hide the informational Callout
+    // exactly the way the saved wrong implementation did and require the
+    // visibility oracle to notice. This control fails for each agent type if
+    // the toBeVisible assertions above could not detect hiding; the unchanged
+    // visible Callout passes. It runs on the already-asserted DOM — no
+    // product code is touched.
+    banner.setAttribute('hidden', 'hidden')
+    expect(
+      banner,
+      `F61 (round 3, negative control): hiding the ${kind}'s callout must flip the visibility oracle — otherwise the visibility assertions above prove nothing`,
+    ).not.toBeVisible()
+    expect(
+      noteEl!,
+      `F61 (round 3, negative control): the hidden ${kind} note is not visible either`,
+    ).not.toBeVisible()
   })
 })
