@@ -12,8 +12,11 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -355,6 +358,80 @@ func kindChangeHookForSearch(t *testing.T, victim string) (restore func()) {
 			t.Errorf("BS-40: the pre-open hook never fired for %s — the creation read did not go through the safe-open path", victim)
 		}
 	}
+}
+
+// TestLibraryFilesSearch_NonRegularIgnoreFileSkippedNotBlocking is the
+// founder's Q4 RED test (security review F1; spec row SEC-6, dated
+// 2026-12-23): every .gitignore/.ignore the Library search reads is opened
+// as in SEC-1 — a non-blocking open, the kind checked on the opened handle.
+// One that is not a regular file is skipped, counted in
+// `ignore_files_unreadable` when it lies in the searched folder, and the
+// search continues. Before the fix the search opened the pipe with a
+// blocking open and waited for a writer forever — the engine deadline and a
+// client disconnect cannot interrupt it — so this test bounds itself with a
+// deadline: a hang FAILS the test loudly instead of blocking the run.
+func TestLibraryFilesSearch_NonRegularIgnoreFileSkippedNotBlocking(t *testing.T) {
+	api, ws := buildLibraryTestAPI(t)
+	dir := workDir(api, ws)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "plain.txt"), []byte("plain body\n"), 0o600))
+	// The two non-regular ignore files, in the searched folder itself.
+	require.NoError(t, syscall.Mkfifo(filepath.Join(dir, ".gitignore"), 0o600))
+	require.NoError(t, syscall.Mkfifo(filepath.Join(dir, ".ignore"), 0o600))
+	// After a RED failure the search goroutine is still parked on a blocking
+	// open of one of the pipes, holding its walk slot — which would poison
+	// every later test in this binary with "busy". Opening each pipe
+	// O_RDWR|O_NONBLOCK always succeeds and satisfies a pending reader open,
+	// so the abandoned search finishes and releases its slot.
+	t.Cleanup(func() {
+		for _, name := range []string{".gitignore", ".ignore"} {
+			if f, err := os.OpenFile(filepath.Join(dir, name), os.O_RDWR|syscall.O_NONBLOCK, 0); err == nil {
+				f.Close()
+			}
+		}
+	})
+
+	// The response is decoded into a local shape on purpose: the counter
+	// arrives with the fix's contract regeneration, and a local shape keeps
+	// this test compiling both before and after it.
+	type resultT struct {
+		code int
+		body []byte
+	}
+	resultCh := make(chan resultT, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/library/"+ws+"/files/search",
+			bytes.NewBufferString(`{"query":"plain"}`))
+		r.Header.Set("Content-Type", "application/json")
+		api.HandleLibrary(w, r)
+		resultCh <- resultT{code: w.Code, body: w.Body.Bytes()}
+	}()
+
+	var res resultT
+	select {
+	case res = <-resultCh:
+	case <-time.After(15 * time.Second):
+		t.Fatal("SEC-6: the search hung on a non-regular ignore file (a named pipe named " +
+			".gitignore/.ignore) — an ignore file that is not a regular file must be skipped and the search must finish")
+	}
+	require.Equal(t, http.StatusOK, res.code, string(res.body))
+
+	var resp struct {
+		Hits []struct {
+			Path string `json:"path"`
+		} `json:"hits"`
+		Stats struct {
+			IgnoreFilesUnreadable *int `json:"ignore_files_unreadable"`
+		} `json:"stats"`
+	}
+	require.NoError(t, json.Unmarshal(res.body, &resp), string(res.body))
+	require.Len(t, resp.Hits, 1, "SEC-6: the search continues — the ordinary file is still found")
+	assert.Equal(t, "plain.txt", resp.Hits[0].Path)
+	require.NotNil(t, resp.Stats.IgnoreFilesUnreadable,
+		"SEC-6: the skipped ignore files are counted in ignore_files_unreadable")
+	assert.Equal(t, 2, *resp.Stats.IgnoreFilesUnreadable,
+		"SEC-6: both non-regular ignore files in the searched folder are counted")
 }
 
 // walkSlotHandle2205 holds one shared walk slot (MV-11) for T-I-13.
