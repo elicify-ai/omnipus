@@ -1,6 +1,7 @@
 # #1832: deleting a chat removes its unsent messages (inside #1428)
 
-Status: DRAFT 2 after the Chief Architect check ("fits with these changes", 23 Dec 2026 00:01Z). Author: Team C lead. No second CA check needed; red tests start after #1459.
+Status: Draft
+Revision note: draft 2 after the Chief Architect check ("fits with these changes", 23 Dec 2026 00:01Z). Author: Team C lead. No second CA check needed; red tests start after #1459.
 Founder answer (22 Dec, relayed by the PM): the delete dialog says unsent messages are removed too. This is part of #1428, not a new package.
 
 ## Problem
