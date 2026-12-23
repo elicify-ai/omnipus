@@ -2,15 +2,15 @@
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
 
-// rest_login_token_2229_test.go — issue #2229 (the founder decision):
+// rest_login_token_2229_test.go — issue #2229:
 // "each sign-in response (login and onboarding complete) carries a
 // long-lived access token that the web app never stores or uses. Stop
-// creating it." Bound by the #2229 read-only map: no sign-in answer contains
-// a token; the tool token is
-// the file <OMNIPUS_HOME>/cli.token written at every gateway start; token
+// creating it." Bound by the issue #2229 requirement: no sign-in answer
+// contains a token; the tool token is
+// the file <OMNIPUS_HOME>/cli.token created at gateway start if missing; token
 // leaves BOTH LoginResponse AND OnboardingCompleteResponse; NOTHING REPLACES
-// IT; neither route stores a token row any more; existing leftover rows keep
-// working and are not migrated.
+// IT; neither route stores a token row any more; a leftover row is removed
+// at the user's next sign-in with the password (issue #2229 follow-up).
 //
 // RED rows (fail on the pre-change code, for the right reason — the routes
 // still mint, return and store tokens today):
@@ -335,9 +335,9 @@ func legacyRawToken2229(t *testing.T) (raw string, hash string) {
 }
 
 // appendLegacyRow2229 appends a legacy token row (no id, whole-token hash) to
-// <username>'s tokens in config.json on disk — simulating a leftover row from
-// an install that predates the #2229 change, which the requirement says is kept
-// working and never migrated.
+// <username>'s tokens in config.json on disk — a leftover row from an install
+// that predates issue #2229. Such a row keeps working until the user's next
+// sign-in with the password, which removes it (issue #2229 follow-up).
 func appendLegacyRow2229(t *testing.T, gw *testutil.TestGateway, username, hash string) {
 	t.Helper()
 	raw, err := os.ReadFile(gw.ConfigPath())

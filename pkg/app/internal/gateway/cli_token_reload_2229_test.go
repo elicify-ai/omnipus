@@ -4,9 +4,9 @@
 
 // cli_token_reload_2229_test.go — issue #2229 GUARD row: with sign-in answers
 // no longer carrying a token (issue #2229), the
-// tool token is the file <OMNIPUS_HOME>/cli.token, written at every gateway
-// start (pkg/app/internal/gateway/command.go → clitoken.EnsureCLIToken), and
-// /reload with that bearer keeps working.
+// tool token is the file <OMNIPUS_HOME>/cli.token, created at gateway start
+// if missing (pkg/app/internal/gateway/command.go → clitoken.EnsureCLIToken),
+// and /reload with that bearer keeps working.
 //
 // This test lives in pkg/app/internal/gateway because pkg/gateway cannot
 // import pkg/app/internal/clitoken (Go's internal-package rule), and the
@@ -61,7 +61,7 @@ func TestCLITokenFile2229_ReloadAuthenticates(t *testing.T) {
 		"issue #2229 guard setup: reload with the account bearer must succeed")
 	time.Sleep(500 * time.Millisecond) // same grace the retention test waits
 
-	// The guard itself (the checker's most important row): the production
+	// The guard itself: the production
 	// /reload authorizer has SEPARATE user-token and CLI-token paths
 	// (pkg/channels/manager.go: user loop, then cfg.Gateway.VerifyCLIToken) —
 	// so the cli.token value must fire a POST /reload ALL BY ITSELF. A

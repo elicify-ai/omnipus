@@ -4,9 +4,9 @@
 
 // login_response_2229_test.go — issue #2229 at the contract layer: the
 // generated wire types for the two sign-in answers must marshal without a
-// "token" field. Issue #2229 (the founder decision): the web app never
-// stores or uses the token; the requirement: token
-// leaves LoginResponse AND OnboardingCompleteResponse; nothing replaces it.
+// "token" field. Issue #2229: the web app never stores or uses the token;
+// the requirement: token leaves LoginResponse AND
+// OnboardingCompleteResponse; nothing replaces it.
 //
 // LoginResponse.Token has json tag "token" without omitempty on the
 // pre-change code, so a zero-value marshal emits "token":"" and the login

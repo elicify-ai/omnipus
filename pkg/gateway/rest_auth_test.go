@@ -164,9 +164,10 @@ func newRestAPIWithSingleUser(t *testing.T, username, passwordHash string) *rest
 // #2229 removes the sign-in token from the login and onboarding answers. The
 // old tests in this file asserted that sign-in ISSUES a bearer token; the
 // requirement turns each of them around or re-proves it from a
-// PLANTED old row: every token row a user already holds must keep working,
-// and no sign-in may append or issue anything new. These helpers build and
-// inspect that state.
+// PLANTED old row: a token row a user already holds keeps working outside
+// sign-in, the user's next sign-in with the password removes the row set
+// (issue #2229 follow-up), and no sign-in may append or issue anything new.
+// These helpers build and inspect that state.
 
 // plantTokenRow2229R2 appends one planted bearer-token row to <username>'s
 // tokens[] set in config.json on disk — the leftover shape of an install
