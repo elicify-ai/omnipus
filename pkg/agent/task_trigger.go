@@ -586,9 +586,12 @@ func (s *TaskTriggerScheduler) recordMissed(taskID string, occurrenceMs *int64, 
 	return recorded
 }
 
-// tellOwnerMissedFires tells the routine's owner, in the chat that created the
-// routine (its SourceChannel/SourceChatID), that it did not run (#2181 A7,
-// CA ruling): one line per missed local day,
+// tellOwnerMissedFires tells the routine's owner that it did not run, in two
+// places. Every routine gets one schedule_failed centre entry for the
+// instants this boot newly recorded (FR-L2-8, AgentLoop.NotifyMissedRuns),
+// with or without a source chat. A routine created from an external chat
+// also gets, in that chat (its SourceChannel/SourceChatID), the #2181 A7
+// line: one line per missed local day,
 // `"<routine>" did not run on <Weekday D Month>: Omnipus was not running at that time.`
 // The day is the missed instant's date in the routine's own time zone. The
 // exact line goes straight out on the outbound message bus, with nothing added
@@ -599,23 +602,26 @@ func (s *TaskTriggerScheduler) recordMissed(taskID string, occurrenceMs *int64, 
 // missed (recordMissed's durable, once-per-instant record), so a later boot
 // never repeats it.
 //
-// A routine with no source chat is NOT notified here: the CA ruled that the
-// "system" channel and the task chat are not places the owner sees, and that
-// notice waits for the #1604 notification centre (OPEN on #2181). That case is
-// logged at Warn so it is not silent. The send never blocks the boot: when the
-// outbound queue is full or closed the line is dropped and logged at Warn, and
-// the boot continues; the missed record itself is already saved.
+// A routine from the web chat, or one with no source chat, gets the centre
+// entry only: the "system" channel and the task chat are not places the
+// owner sees. Neither step blocks the boot: when the outbound queue is full
+// or closed the line is dropped and logged at Warn, and the boot continues;
+// the missed record itself is already saved.
 func (s *TaskTriggerScheduler) tellOwnerMissedFires(t *task.Task, instants []int64) {
 	if t == nil || len(instants) == 0 {
 		return
 	}
-	if t.SourceChannel == "" || t.SourceChatID == "" {
-		slog.Warn("task_trigger: missed fire not told to the owner: the routine has no source chat (waits for the #1604 notification centre)",
+	if s.executor == nil || s.executor.agentLoop == nil {
+		slog.Warn("task_trigger: missed fire not told to the owner: no agent loop is wired",
 			"task_id", t.ID, "missed", len(instants))
 		return
 	}
-	if s.executor == nil || s.executor.agentLoop == nil || s.executor.agentLoop.bus == nil {
-		slog.Warn("task_trigger: missed fire not told to the owner: no message bus is wired",
+	s.executor.agentLoop.NotifyMissedRuns(t, instants)
+	if t.SourceChannel == "" || t.SourceChatID == "" {
+		return
+	}
+	if s.executor.agentLoop.bus == nil {
+		slog.Warn("task_trigger: missed fire not told in the routine's chat: no message bus is wired",
 			"task_id", t.ID, "missed", len(instants))
 		return
 	}
@@ -636,6 +642,20 @@ func (s *TaskTriggerScheduler) tellOwnerMissedFires(t *task.Task, instants []int
 // names none or an unknown one; the unknown zone is logged). The routine is
 // named by its title, with a leading "Routine: " dropped as in the A4 line.
 func missedFireLines(t *task.Task, instants []int64) []string {
+	name := strings.TrimPrefix(strings.TrimSpace(t.Title), "Routine: ")
+	days := missedLocalDays(t, instants)
+	lines := make([]string, 0, len(days))
+	for _, day := range days {
+		lines = append(lines, fmt.Sprintf("%q did not run on %s: Omnipus was not running at that time.", name, day))
+	}
+	return lines
+}
+
+// missedLocalDays returns the distinct local days of instants, in the order
+// they first appear (instants are ascending), each written "Monday 21
+// December", in the routine's own time zone: UTC when the trigger names none
+// or an unknown one (the unknown zone is logged).
+func missedLocalDays(t *task.Task, instants []int64) []string {
 	loc := time.UTC
 	if t.Trigger != nil && t.Trigger.Config.Tz != nil && *t.Trigger.Config.Tz != "" {
 		if l, err := time.LoadLocation(*t.Trigger.Config.Tz); err == nil {
@@ -645,8 +665,7 @@ func missedFireLines(t *task.Task, instants []int64) []string {
 				"task_id", t.ID, "tz", *t.Trigger.Config.Tz, "error", err)
 		}
 	}
-	name := strings.TrimPrefix(strings.TrimSpace(t.Title), "Routine: ")
-	var lines []string
+	var days []string
 	seen := make(map[string]bool, len(instants))
 	for _, ms := range instants {
 		day := time.UnixMilli(ms).In(loc).Format("Monday 2 January")
@@ -654,9 +673,9 @@ func missedFireLines(t *task.Task, instants []int64) []string {
 			continue
 		}
 		seen[day] = true
-		lines = append(lines, fmt.Sprintf("%q did not run on %s: Omnipus was not running at that time.", name, day))
+		days = append(days, day)
 	}
-	return lines
+	return days
 }
 
 // maxMissedInstantsPerBoot is the documented bound on missed records per
