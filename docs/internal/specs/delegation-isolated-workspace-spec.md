@@ -1,0 +1,1743 @@
+Status: Approved
+
+`ADR: none, decisions recorded in the CA rulings listed below` (Binding inputs 1–3: `decisions/2026-12-18-ca-1979-map-answers.md`; the settled list S1–S10 in `PARALLEL-MAP-draft.md` section (a); `decisions/2026-12-10-ca-2181-brief-and-1979-combine.md`; `delegation-2181/1979-DESIGN-QUESTION-2026-12-10.md`. Plus the CA pre-ruling of 18 Dec 2026, 14:53Z (#cross-team), applied throughout: **a Stop never removes a copy; a copy is removed only when the child run reaches a final end (done or failed) and has no changes; the run end step owns removal.** Plus the CA rulings of 18 Dec 2026, 15:27Z (#cross-team 1583504597568458865), applied in round 3: **Q1 — resume after a clean final end is refused with a fixed text; a clean final end is final, continuing means a new child, no re-creation. Q2 — only the engine's own record repository is refused, decided by resolved real paths (repository top level and git common dir, symlinks followed), never by a name or prefix; separate project repositories under `work/` are allowed. Q3, narrowly — the admission step removes only the commit-free copy of its own admission; anything else stays a reported kept copy (CA-9 B).** Plus the CA ruling of 18 Dec 2026, 15:57Z (#cross-team 1583513676898500619), applied in round 4: **the clean-final refusal lives at the one shared point, `ReviveStoppedSession` — a cleanly-finished isolated child whose copy was removed refuses every revival (`delegate resume`, `delegate steer`, a person direct message), each surface with a visible text; the run end step writes the copy-removed marker with the record it already writes; no new wire field; non-isolated revival is unchanged.** Plus the Chief Architect's final parallel map of 23 Dec 2026 (omnipus-coordination: `decisions/2026-12-23-ca-1979-parallel-map.md`, section 4), applied on 23 Dec: **the clean-final check sits one level deeper, in `pkg/agent/steering.go::reviveStoppedSessionWith`, the one body every revival path reaches; `delegate respond` and the waiting redirect refuse through it, and `delegate redirect` on a cleanly-finished helper returns the C-1 text with its own prefix; an accepted late message keeps the copy and starts the next round, so the copy is removed only after that decision; the copy's place needs no git-guard change, and the guard narrows only as founder Q4 (FR-020) says.**)
+
+# Feature Specification: Delegation — isolated workspace per child (worktree)
+
+**Created**: 2026-12-18
+**Input**: GitHub issue #1979 with all comments; the CA rulings listed in the ADR line above. No interview-me output exists for this lane; the founder's answers of 10 Dec 2026 (FQ-1979-1 B, FQ-1979-2/3 "like worktrees in Claude Code", isolation optional per call) and the Chief Architect's answers of 18 Dec 2026 (CA-1 to CA-10) are the settled decisions this spec writes down. Code facts were verified on release `845209d6597fa7f2dbc2bcf6aa3e1dcafe65f180` (branch `teamb/1979-spec`).
+**Epic**: #1979 (Stage: Building; Horizon: Now). Children in scope: #872 (worktree per child), #1050 (environment_setup isolation), #1261 (retry and plan gaps, lane B3 only).
+**Riders**: none beyond the epic's own children. The #2181 delegation-control package (B3, B9, B4, B2, B7, #1214, #875) touches the same files but lands first by founder order (10 Dec 2026, 17:20:13Z); it is an overlap, not a rider — see "Parallel map input".
+**Agent tool field table** (property by property; agent-tool parity per root `CLAUDE.md`):
+
+| Object | Property | User can set | Agent can set | Read surface | Mutability / refusal |
+|---|---|---|---|---|---|
+| `delegate` call, `action: run` | `isolation` (object) | Indirectly, by asking its agent in chat | Yes — on the run call only | Tool result; refused otherwise | Present or absent; rejected as schema-invalid on any other action (FR-023) |
+| `delegate` call, `action: run` | `isolation.repo` (string, minLength 1) | Indirectly, by asking its agent in chat | Yes | Tool result (refusal text names it) | Validated before the child starts (FR-004); never stored as given if it fails |
+| Child session record (server-only, never on the wire) | Copy path (`children/<child-session>`) | No | No — written by Omnipus at admission | `status`/`peek` via `isolation_path` | Written once at admission; no tool sets or changes it |
+| Child session record (server-only) | Branch (`worktree-<child-session-id>`) | No | No — written at admission | `status`/`peek` via `isolation_branch` | Written once; immutable |
+| Child session record (server-only) | Base commit | No | No — written at admission | Hand-back text; the disposition compares against it | Written once; immutable (FR-030, FR-036) |
+| Child session record (server-only) | Source repository (resolved) | No | No — written at admission | Refusal and hand-back texts name it | Written once; immutable |
+| Child session record (server-only) | Bound-at time | No | No — written at admission | Operator diagnostics | Written once; immutable |
+
+Server-only fields follow the established not-wire-format pattern of `pkg/session/lifecycle.go::LifecycleRecord` (`ExecutionID`, `Unattended`, …). No agent-managed object changes shape; parity is proven by the named test `TestDelegateIsolationToolParity` (FR-031), which drives the real `delegate` tool execution, not only the generated schemas.
+
+---
+
+## Overview
+
+Today, every helper an agent delegates to works in the same folder. Two helpers asked to change the same project can overwrite each other's files, and third-party helpers (Claude Code, Codex, OpenCode) queue up one at a time because they share one folder.
+
+This feature gives a helper its own **copy** of one git repository when the parent asks for it on the `delegate` call. The copy is a git "worktree": a real folder with its own branch that shares the repository's history. The helper reads, edits and commits inside its copy. When it finishes, Omnipus checks the copy: if the helper changed nothing, the copy and its branch are removed; if it changed anything, the copy is kept and its folder path and branch name are given back to the parent. Nothing is ever merged automatically — the parent agent or a person merges the kept branch with ordinary git commands in the project repository (no merge step, no approval card — founder Q4, 21 Dec 2026).
+
+The default does not change. A `delegate` call without the new `isolation` field behaves exactly as today, for native and third-party helpers alike. The work is owned by Team B, and the #2181 delegation-control fixes land before it starts (founder order, 10 Dec 2026).
+
+## Existing Codebase Context
+
+> GitNexus is not connected in this session (no GitNexus MCP tools available). Per the repo rule, the fallback is a direct Read/Grep sweep; every impact row below is therefore labelled **Inferred**, from a caller sweep on `845209d6597f`, never from a graph run.
+
+### Symbols Involved
+
+| Symbol | Role | Context |
+|---|---|---|
+| `contracts/components/schemas/DelegateRunAction.yaml` | Extends | The `delegate` `action: run` wire shape. `additionalProperties: false`, so a new field is a contract change (the CA's own correction, 18 Dec). Referenced from `contracts/openapi.yaml` inside the `DelegateActionRequest` one-of/discriminator on `action`. Validated by `pkg/api/generated/adr091_contract_test.go::TestContract_ADR091_DelegateRunActionRejectsWait` |
+| `contracts/components/schemas/DelegateStatusResponse.yaml`, `DelegatePeekResponse.yaml` | Extends | The `delegate` `status`/`peek` answers. Both `additionalProperties: false`; the kept-copy fields ride here (CA-6) |
+| `pkg/tools/delegate.go::(*DelegateTool).Parameters` | Extends | The tool's own schema mirror of the run fields (task, label, agent_id, action, session_id, criteria, dod, snapshot, requested_skill, critical, …). Gains `isolation` |
+| `pkg/tools/delegate_run.go::executeRun` / `::validateRequest` / `::authorizeDelegation` | Modifies | Where a run request is validated and refused today, before any child starts |
+| `pkg/agent/steer_launcher.go::SteerLauncher.Launch` / `::SteerLauncher.Dispatch` | Modifies | Launch writes the child's lifecycle record; Dispatch decides admission (`running` / `queued`). The copy is created at admission (D4 table) |
+| `pkg/agent/workspace_reroot.go::resolveTurnWorkDirAndWorkspaceOrRefuse` | Modifies | The single shared work-folder gate for native and external-CLI turns; today it returns the workspace's `work/` folder (or a plan-resume override via `WithResumeWorkDirOverride`) |
+| `pkg/agent/loop_run_turn.go::resolveWorkspaceAndModel` | Unchanged caller | Sets the turn root: calls the resolver, then `tools.WithTurnWorkspaceDir(turnCtx, wsDir)` |
+| `pkg/tools/shell.go::executeRun` / `::turnKernelPolicy` | Unchanged reader, seam for the grant | The shell reads `TurnWorkspaceDir(ctx)` for its base folder; `turnKernelPolicy` derives the per-turn Landlock rules the child runs under — the seam the one `.git` grant rides (S6) |
+| `pkg/tools/environment_setup.go::resolveTarget` | Unchanged reader | Installs target the turn's work folder (`TurnWorkspaceDir(ctx)`); with CA-4 A an isolated child's installs land inside its copy (#1050) |
+| `pkg/agent/external_dispatch.go::runExternalCLISubTurn` / `::acquireRunSlot` / `::acquireWorkspaceRunLockCtx` | Modifies | Third-party runs resolve the same work folder and take the per-path run lock keyed by `filepath.Clean(workDir)` — with CA-4 A the lock key becomes the copy |
+| `pkg/gitevidence/isolation.go` | Extends (new functions) | The existing isolation ladder (`OpenIsolatedCheckout`, `OpenIsolatedCheckoutAtCommit`, `RemoveIsolatedCheckout`). Only production caller: `pkg/agent/plan_engine_commit_resolver.go` (the plan-engine resume path). Its cleanup runs `git worktree remove --force` and its ladder *degrades* to a shared subfolder — both wrong for this feature, so new functions are added, the two existing symbols stay untouched |
+| `pkg/sandbox/gitguard.go::decideGit` / `::enclosingProtectedWorkdir` / `::GitGuard.Protect` | Modifies (founder Q4, 21 Dec 2026) | The guard narrows to protect **only** the evidence repository (`<workspace>/work/.git`), decided after following `-C`, `--git-dir`, `GIT_DIR`, `.git` files (gitdir pointers, worktrees) and symlinks; an independent project repository under `work/` follows the normal tool policy; fail-closed: an undeterminable target is treated as the evidence repository; the evidence repository's rules do not change (read verbs only). The protected folder is registered by the `Protect` call site in `pkg/gitevidence/repo.go` (`sandbox.ProtectRepoWorkdir`). This is a security-control narrowing: the R9 Sonnet review is required for landing 1, findings to the founder |
+| `pkg/session/lifecycle.go::LifecycleRecord` | Extends (server-only field) | Carries the established "not-wire-format" pattern (`ExecutionID`, `Unattended`, …) the new session field follows (CA-5 A) |
+| `pkg/agent/stop_session.go::StopDelegatedTree` / `::StopSession` | Modifies | Stop never removes a copy — changed or clean; resume reuses it; only the run end step disposes (CA pre-ruling 14:53Z) |
+| `pkg/tools/delegate_followup.go::executeResume` | Modifies | Resume already accepts done/failed sessions (a next round on the same conversation); after a clean final end removed the copy, resume is refused with the exact C-1 text (CA 15:27Z Q1) instead of starting that next round |
+| `pkg/agent/steering.go::reviveStoppedSessionWith` | Modifies (the one shared point) | The one body every revival path reaches: `::ReviveStoppedSession` and `::ReviveStoppedSessionAsRedirect` (both through `::reviveStoppedSession`), `::reviveStoppedSession`'s direct callers (`pkg/agent/steer_redirect.go::awaitStoppedAndRevive`, `pkg/agent/command_controls.go::RedirectSessionTurn`), and the direct callers `steering.go::reviveInactiveInbound` and `pkg/agent/task_run_end_input.go::handOnRunEndMessages`. The clean-final refusal (C-1/C-2/C-3) and the survivor refusal (S-1) are enforced once here, after the record is read (and re-read after waiting for an old turn) and before the instruction is stored (final parallel map item 2; CA ruling 15:57Z). `ReviveStoppedSession` alone is not that point: the redirect paths do not go through it. Non-isolated revival unchanged |
+| `pkg/agent/steering.go::ReviveStoppedSession` / `::reviveStoppedSession` | Verified, unchanged wrappers | Thin entry points into `::reviveStoppedSessionWith`; they carry no check of their own |
+| `pkg/tools/delegate_followup.go::executeSteer` / `::steerReviveStopped` | Verified, unchanged seam | Steer of a terminal native record routes through steerReviveStopped into `ReviveStoppedSession` → `reviveStoppedSessionWith` — the second revival path the clean-final refusal must cover |
+| `pkg/agent/steering.go::reviveInactiveInbound` | Verified, unchanged seam | A person's eligible direct message to an inactive non-ordinary-root conversation revives it through `reviveStoppedSessionWith` — the third revival path |
+| `pkg/tools/delegate_respond.go::deliverNative` | Verified, unchanged seam | Both revive branches (a terminal or landed-stopped record, and a stop that landed in the race) call `ReviveStoppedSession` and map a curated refusal through `pkg/tools/delegate_followup.go::reviveFailure`, which prefixes `delegate: respond:` — the fourth revival path (final parallel map item 3) |
+| `pkg/agent/steer_redirect.go::awaitStoppedAndRevive` / `::reportUndeliveredRedirect` | Modifies (closing advice only) | The waiting redirect revives a stopped or terminal record through `::reviveStoppedSession`; a refusal reaches the parent through the existing "redirect not delivered" report (final parallel map item 3); for the final-end refusal the report drops its closing "Re-issue delegate redirect, or use delegate resume." advice |
+| `pkg/tools/delegate_redirect.go::executeRedirect` | Modifies | A terminal record returns before any revival, today with "Use action=\"resume\" to start its next round."; for a cleanly-finished isolated helper (copy-removed marker) that advice is wrong, so this branch returns the C-1 text with the `delegate: redirect:` prefix instead (final parallel map item 3). A stopped helper revives through `ReviveStoppedSessionAsRedirect` |
+| `pkg/agent/command_controls.go::RedirectSessionTurn`; `pkg/agent/task_run_end_input.go::handOnRunEndMessages` | Verified, unchanged | `/redirect` in the chat refuses a finished helper before any revival (`commands.ErrNothingToRedirect`); task-run end input revives task-run sessions, which never have a copy. One "unchanged" row each in `TestRevivalRegressionNonIsolatedUnchanged` (final parallel map item 3) |
+| `pkg/agent/steer_completion.go::processFinishingItems` | Verified, unchanged behavior; ordering point | After a successful terminal commit it starts the next round at once for accepted post-finish messages (`ReviveStoppedSession`) and schedules waiting results of the helper's own helpers (`pkg/agent/steer_completion_wake.go::schedulePostFinishWakes`). The run end step decides removal only after this decision (FR-038, final parallel map item 4) |
+| `pkg/gitevidence/repo.go::Open` | Reference (identity seam) | The engine's own work-folder record repository and its ownership marker; the Q2 identity check resolves the named repository's real top level and git common dir against this store — never a name or prefix match |
+| `pkg/agent/steer_completion.go::hasRunningOrQueuedDescendant` | Reference (not the release check) | The completion frontier excludes stopped descendants and cuts traversal beyond them, so it is eligibility evidence only — the copy-release check is defined separately over borrowers and their surviving processes (FR-025) |
+| `pkg/agent/steer_completion.go::completeSteeredTurnDurably` | Modifies | The completion disposition: clean → remove, changed → keep and name |
+| `docker/Dockerfile.goreleaser` | Modifies | The release image installs `ca-certificates tzdata fontconfig` — no git today (S4) |
+| `pkg/tools/delegate_run.go::launchAndDispatch` | Verified, unchanged caller | Returns the queued session to the parent before admission runs — why deferred admission failures cannot be synchronous refusals (MAJ-002) |
+| `pkg/agent/steer_launcher.go::dispatchSteeredSessionWithReservation` | Verified, unchanged seam | Loads the existing record and can queue before any turn runs; the admission point the deferred outcomes attach to (MAJ-002) |
+| `pkg/agent/stop_session.go::stopSessionAccepted` | Verified, unchanged behavior | Plain Stop deliberately leaves the session's background processes alive (`stop_session_background_q13_unix_test.go::TestQ13StopSession_PlainStopEndsTurnLeavesRealBackgroundAlive`); disposal must respect this (CRIT-001) |
+| `pkg/agent/steer_completion_commit.go::commitSteeredCompletion` | Verified, unchanged seam | Can refuse a completion for a stale execution or pending steering — the decision the disposal waits for (CRIT-001) |
+| `pkg/tools/delegate_status.go::executeDurableStatus` / `::executePeek` | Extends | Status renders prose; peek marshals the generated `DelegatePeekResponse`. Both gain the copy facts; non-isolated output unchanged (MAJ-003) |
+| `pkg/agent/verifier_adjudication.go::resolveVerifierDiffText` / `::resolveGoalScopedDiffEmpty` | Verified, extends scope | Goal/verifier evidence opens the workspace work folder directly today; an isolated child's evidence must resolve the copy instead (MAJ-004) |
+| `pkg/agent/judge.go::runMachineCheck` | Verified, extends scope | Machine criteria re-resolve the work folder independently of the worker's turn root (MAJ-004) |
+| `pkg/agent/runner/driver_claude.go::buildArgs` / `driver_codex.go::buildArgs` / `driver_opencode.go::buildArgs` | Verified, unchanged readers | The three external programs; Claude Code and OpenCode pass permission bypass, Codex passes its own workspace-write mode — the copy is separation, not a boundary (MAJ-005) |
+| `pkg/agent/boot_helper_resume.go::resumeRestartHelper` | Verified, unchanged behavior | After a gateway restart only an eligible *native* helper is resumed; external workers are left stopped — restart rows must not assume one stopped-worker rule (MAJ-007) |
+| `pkg/tools/task.go::applyReassignment` | Reference (B3 fixture seam) | Reassignment writes the calling agent as the run's initiator — the reassigner A whose A→B edge the pickup check uses (MAJ-006 gap 2) |
+| `pkg/agent/loop_delegation_initiated.go::authorizeInitiatedRunFor` | Reference (B3 fixture seam) | Checks the initiator→assignee edge **before** authorizing a task run — where the revoked-edge reassignment must refuse the dispatch, so the assignee never starts (MAJ-006 gap 2) |
+| `pkg/agent/plan_engine_play.go::dispatchReadyMembers` / `pkg/agent/task_executor.go::automaticInitiator` | Reference (B3 fixture seams) | Member dispatch reads `Plan.InitiatedBy` (nil = the person-approved path); automatic initiators read plan authority and exclude `Direct` from the ordinary stored-self exemption (MAJ-006 gaps 1/3) |
+| `pkg/agent/task_run_loop.go::retryAuthority` / `::consumeTaskAttempt` | Reference (B3 fixture seams) | The actual failed-run-to-retry transition (`retryAuthority` sets `Direct: true`); the self-task oracle must drive this pickup of the **same** failed task, not a new subtask (MAJ-006 gap 3) |
+
+### Impact Assessment
+
+| Symbol Modified | Risk Level | d=1 Dependents | d=2 Dependents |
+|---|---|---|---|
+| `pkg/agent/workspace_reroot.go::resolveTurnWorkDirAndWorkspaceOrRefuse` | **HIGH** | `pkg/agent/loop_run_turn.go::resolveWorkspaceAndModel` (every native turn), `pkg/agent/external_dispatch.go::runExternalCLISubTurn` (every third-party run) | Every tool that reads `TurnWorkspaceDir`: `pkg/tools/shell.go`, `pkg/tools/filesystem.go`, `pkg/tools/grep.go`, `pkg/tools/send_file.go`, `pkg/tools/web_serve.go`, `pkg/tools/shell_child_path.go`, `pkg/tools/shell_blind_preflight.go`, `pkg/tools/resolvepath.go`, `pkg/tools/environment_setup.go` |
+
+**HIGH risk flagged:** the work-folder resolver roots *every* turn of *every* agent. A wrong change re-roots the whole product. This is why CA-4 A is scoped narrowly: an isolated child's turn root becomes its copy through a session-carried override in that one resolver, exactly like the existing plan-resume override (`WithResumeWorkDirOverride`); turns without isolation keep the current branch untouched. Sign-off on this row is part of the CA's spec check, before GREEN starts — and FR-035 plus its named test (`TestTurnRoot_NoIsolation_PreservesExistingResolution`) prove the no-isolation behaviour for every turn type the resolver serves.
+
+| Symbol Modified | Risk Level | d=1 Dependents | d=2 Dependents |
+|---|---|---|---|
+| `pkg/agent/verifier_adjudication.go::resolveVerifierDiffText` / `::resolveGoalScopedDiffEmpty`; `pkg/agent/judge.go::runMachineCheck` | MEDIUM | Goal adjudication and machine criteria for every goal-bearing session | Judge verdicts on delegated work (isolated and not) |
+
+All other rows are MEDIUM or LOW: the delegate tool and launcher changes are reachable only through `delegate`, and the gitevidence additions are new functions with no existing callers.
+
+---
+
+## Contract Changes (contract-first — Hard Constraint #8)
+
+The B1 owner (see "Parallel map input") writes these changes in one atomic commit — schema edit plus regenerated `pkg/api/generated/` and `src/lib/api/generated/` — before any Go code. `contracts/openapi.yaml` and `contracts/asyncapi.yaml` need no new references: every file below is already referenced from `openapi.yaml`.
+
+This feature extends `DelegateRunAction`, `DelegateStatusResponse` and `DelegatePeekResponse`. It must not collide with `SessionMessageHandback` (unchanged under the default — the hand-back stays text), with `SessionLifecycleRecord` (the isolation bookkeeping stays server-only, CA-5 A), or with the other nine `Delegate*Action` schemas (the `isolation` field belongs to `run` only).
+
+### 1. `DelegateRunAction` — new optional field `isolation`
+
+Add to `contracts/components/schemas/DelegateRunAction.yaml` (which keeps `additionalProperties: false`):
+
+```yaml
+  isolation:
+    type: object
+    additionalProperties: false
+    required:
+      - repo
+    description: >
+      Optional (action="run" only). When present, the child works in its own
+      linked git worktree copy of the named repository instead of the shared
+      workspace folder. When absent, today's behaviour applies unchanged
+      (ADR-032): the child works in the shared workspace folder — or in the
+      parent's isolated copy when the parent has one and the child inherits
+      it (S8); native helper concurrency is unchanged, and the per-path run
+      lock applies to third-party program dispatches only. There is no "off"
+      value and no mode enum — absence is the off switch (CA-3).
+    properties:
+      repo:
+        type: string
+        minLength: 1
+        description: >
+          A path relative to the workspace root naming a git repository
+          inside that workspace, for example "work/my-project". Absolute
+          paths, ".." segments, paths that resolve outside the workspace,
+          and paths inside the isolated-copies folder are refused before
+          the child starts.
+        example: "work/my-project"
+```
+
+### 2. `DelegateStatusResponse` and `DelegatePeekResponse` — kept-copy fields
+
+Add the same three optional fields to both `contracts/components/schemas/DelegateStatusResponse.yaml` and `contracts/components/schemas/DelegatePeekResponse.yaml` (both keep `additionalProperties: false`; plain-optional fields, no `nullable` — the convention `DelegateStatusResponse.last_checkpoint` already documents):
+
+```yaml
+  isolation_path:
+    type: string
+    description: >
+      Absolute path of this child's isolated copy. Present while the
+      session carries a recorded isolation binding — from admission until
+      the disposition completes — and absent otherwise (no isolation, or a
+      fully removed copy, which clears the binding). These are recorded
+      facts, written at admission and updated only by the disposition;
+      they are not a live disk probe and are never re-derived per read.
+  isolation_branch:
+    type: string
+    description: >
+      The branch created for this child's copy. Present under the same
+      recorded-binding conditions as isolation_path, including a partial
+      removal where only the branch (or only the folder) survived — the
+      hand-back and prose name the survivor.
+  isolation_changed:
+    type: boolean
+    description: >
+      Result of the end-of-copy check, as recorded at the disposition.
+      Absent until that check has run (the child is still working, stopped
+      or queued — a Stop never runs the disposition). true: the check found
+      changes and the copy is kept. false: the check found the copy clean
+      but a binding survives — removal was deferred, failed, or only partly
+      succeeded (for example the folder is gone and the branch remains).
+      A clean copy whose folder and branch were both removed clears the
+      binding, so all three fields are absent.
+```
+
+### Refusal texts (tool error, child not started)
+
+Refusals are **pre-launch**: they fire before any child session record exists. The check order is **R1 → R2 → R3 → R9 → R4 → R5 → R6 → R7**; the first match fires, the call fails, and no child session and no copy folder exist afterwards. R9 sits after R2/R3 because its identity comparison can only run once the named folder has resolved as a repository (CA 15:27Z Q2). **Copy creation is not a check in this table**: the session record exists before admission runs in every path (`pkg/tools/delegate_run.go::launchAndDispatch` launches before dispatching), so a creation failure is the deferred outcome D-A2 on the existing session — never a pre-launch refusal, and the returned session id is never withdrawn (MAJ-002). Failures that happen **later, at admission** — immediately or after the request leaves the concurrency queue — are deferred outcomes with their own texts, see "Deferred admission outcomes" below. `<helper>` resolves to the delegated agent's display name for a native child, and to its CLI program name (`claude-code`, `codex`, `opencode`) for a third-party worker. `<given>`, `<repo>`, `<path>`, `<branch>`, `<reason>` are the actual values.
+
+| # | Trigger | Exact text |
+|---|---|---|
+| R1 | `repo` is absolute, contains a `..` segment, or resolves (symlinks followed) outside the workspace | `delegate: refused — isolation.repo must be a path relative to the workspace root and name a folder inside it. "<given>" does not.` |
+| R2 | The resolved `repo` is not a git repository (missing folder included); the named folder itself must be the repository — Omnipus does not search parent folders for one | `delegate: refused — "<repo>" is not a git repository, so there are no commits to base a copy on. Initialise or clone the project there first, or delegate without isolation.` |
+| R3 | The repository has no commits yet | `delegate: refused — "<repo>" has no commits yet, so a copy has nothing to base on. Make a first commit, or delegate without isolation.` |
+| R9 | The repository Omnipus resolves at the named path **is** the engine's own record-keeping repository — decided by real paths, symlinks followed: the resolved repository top level or its resolved git common directory is the record repository's own (CA 15:27Z Q2). A name or path-prefix match alone never refuses; a separate project repository that sits under `work/` (or inside another repository's working tree) with its own metadata is a valid source | `delegate: refused — "<repo>" is Omnipus's own record-keeping area, not a project repository. Name a project folder you keep yourself.` |
+| R4 | git is not installed (**S5, verbatim from the CA ruling — not negotiable**) | `<helper> was not started: an isolated copy needs git, which is not installed here.` |
+| R5 | The calling session is itself an isolated child (S8: re-isolation refused) | `delegate: refused — this session already works in its own isolated copy (<path>). Its helpers share that copy; ask for isolation only from a session that has none.` |
+| R6 | The branch name this copy would use already exists in the repository and is **not** this session's own unbound recovery candidate (FR-037). The collision rule applies only where a new branch is actually being created: an existing binding continues without creating a branch, and a verified same-session recovery candidate — folder and branch named with this session's own id, the folder checked out on that branch — is adopted, not refused | `delegate: refused — <repo> already has a branch named <branch>, so a new copy cannot use it. Rename or remove that branch first.` |
+| R7 | The resolved `repo` is inside the isolated-copies folder (`children/`) | `delegate: refused — "<repo>" is inside the folder Omnipus keeps isolated copies in. Name a repository you keep yourself.` |
+
+### Continuation and revival refusals (C-1…C-3, S-1)
+
+A session whose copy was removed at a clean final end is **final**: continuing means a new child, on every revival path (CA 15:27Z Q1; CA ruling 15:57Z). The rule lives in the one body every revival path reaches, `pkg/agent/steering.go::reviveStoppedSessionWith` — after the record is read (and re-read after waiting for an old turn) and before the instruction is stored — so it cannot be bypassed by entering through a different control (`ReviveStoppedSession` alone is not that point: the redirect paths reach `reviveStoppedSessionWith` without it; final parallel map item 2): `delegate action="resume"` (`pkg/tools/delegate_followup.go::executeResume`), `delegate action="steer"` on the terminal record (`::executeSteer` → `::steerReviveStopped`), `delegate action="respond"` (`pkg/tools/delegate_respond.go::deliverNative`, both revive branches), the waiting redirect (`pkg/agent/steer_redirect.go::awaitStoppedAndRevive`), and a person's eligible direct message to the inactive child conversation (`pkg/agent/steering.go::reviveInactiveInbound`) all refuse, each with its own visible text. `delegate action="redirect"` on a finished helper returns before any revival (`pkg/tools/delegate_redirect.go::executeRedirect`), so it gives its own text in that branch. The marker that identifies such a session is server-only bookkeeping the run end step already writes with its record — the same step that removes the copy writes the marker; no new wire field, and a cleared-binding session stays distinguishable from a never-isolated one. Non-isolated revival is unchanged.
+
+`<outcome>` is `done` or `failed`; `<session-id>` is the actual id. The tool texts follow each action's established error shape (`delegate: resume:`, `delegate: steer:`, `delegate: respond:`, `delegate: redirect:`); the person line speaks in the chat voice:
+
+- **C-1 — `delegate resume`** (ruled 15:27Z, kept exact): `delegate: resume: session <session-id> finished <outcome> with no changes, so its isolated copy was removed at that final end. A final end is final — delegate the work again (with isolation, if you want a new copy).`
+- **C-2 — `delegate steer`**: `delegate: steer: session <session-id> finished <outcome> with no changes, so its isolated copy was removed at that final end. A final end is final — steer a working helper instead, or delegate new work (with isolation, if you want a new copy).`
+- **C-3 — a person's direct message** (chat system line; no execution starts): `I can't wake this helper: it finished <outcome> with no changes, so its isolated copy was removed at that final end. A final end is final — delegate new work instead (with isolation, if you want a new copy).`
+- **C-2 on `delegate respond`** (final parallel map item 3; the same text as C-2 with the prefix `delegate: respond:`, added by the existing `pkg/tools/delegate_followup.go::reviveFailure` mapping): `delegate: respond: session <session-id> finished <outcome> with no changes, so its isolated copy was removed at that final end. A final end is final — steer a working helper instead, or delegate new work (with isolation, if you want a new copy).`
+- **C-1 on `delegate redirect`** (final parallel map item 3; replaces today's `Use action="resume" to start its next round.` advice for a cleanly-finished isolated helper only — a finished helper without that marker keeps today's text): `delegate: redirect: session <session-id> finished <outcome> with no changes, so its isolated copy was removed at that final end. A final end is final — delegate the work again (with isolation, if you want a new copy).`
+- **The waiting redirect** (final parallel map item 3; a redirect whose stop is still landing when the helper reaches a clean final end): no new text. The refusal from `reviveStoppedSessionWith` reaches the parent as the cause in the existing "redirect not delivered" report (`pkg/agent/steer_redirect.go::reportUndeliveredRedirect`); no execution starts. When the cause is the final-end refusal (a C text or S-1), the report ends after that reason, without the closing advice "Re-issue delegate redirect, or use delegate resume."; every other cause keeps the report as it is today (`pkg/agent/steer_redirect.go`, lane B3).
+- **Unchanged** (final parallel map item 3): `/redirect` in the chat (`pkg/agent/command_controls.go::RedirectSessionTurn`) already refuses a finished helper before any revival, and task-run end input (`pkg/agent/task_run_end_input.go::handOnRunEndMessages`) never revives a session that has a copy; neither gains a text.
+
+Revival of a session whose copy still exists and is intact is unchanged on every surface: it reuses the same copy, queuing behind the concurrency limit like any start.
+
+**S-1 — a partial survivor without its checkout is not continuable.** A survivor record (for example the branch remains, the folder was removed) is not an intact resumable checkout: there is no folder to continue in, and the lost-copy rule forbids silent re-creation. Every revival path refuses truthfully — the tool actions with their prefix shapes, the person message in the chat voice:
+
+- **S-1 tool text** (`delegate: resume:` / `delegate: steer:` shape; `<what survives>` the actual artifact, e.g. "its branch"): `delegate: resume: session <session-id> keeps only part of its isolated copy (<what survives>); the checkout is gone, so there is nothing to continue in. Merge or remove what survives; a new delegation starts a fresh copy.`
+- **S-1 person line** (chat system line): `I can't wake this helper: only part of its isolated copy is left (<what survives>) and the checkout is gone, so there is nothing to continue in. Merge or remove what survives; a new delegation starts a fresh copy.`
+
+### Deferred admission outcomes (session exists — never a synchronous refusal)
+
+The session record exists **before** admission runs in every path: `pkg/tools/delegate_run.go::launchAndDispatch` launches first, then dispatches, and `pkg/agent/steer_launcher.go::dispatchSteeredSessionWithReservation` can queue before any turn. Admission therefore runs either **immediately** (the caller is still inside the `delegate` call and learns the outcome in the same tool result) or **after the request leaves the concurrency queue** (the parent learns it through the stopped session, its notice and `status`). In both cases the outcome is a visible, durable state on the existing session — never a retroactive "no session", and the already-returned session id is never withdrawn (MAJ-002).
+
+At admission the request is validated against the then-current state, and the base commit is resolved **once, at admission**, and saved on the session record (it never re-resolves later; the disposition compares against this saved base, FR-036). Admission distinguishes **three cases** (MAJ-007), because the checks differ in what can actually collide:
+
+| Admission case | What repeats | What does not |
+|---|---|---|
+| **First creation** — the session has no binding and no leftover of its own | All pre-launch checks (R1–R7, R9), including the branch-collision rule R6 (a new branch is about to be created) | — |
+| **Continuation of an existing binding** — the session's copy already exists and is bound | The path/source/authority checks that guard the request, against the recorded binding | No copy is created and no branch is checked: R6 does not apply (the branch already belongs to this session's copy) |
+| **Recovery of an unbound same-session creation** — folder and branch exist from this session's own interrupted admission, no binding recorded (FR-037) | The path/source/authority checks; the recovery-candidate verification: the folder is this session's own (`children/<child-session-id>`), the branch is `worktree-<child-session-id>`, and the folder is checked out on that branch; and the session record holds the original base written at creation (missing or unreadable → D-A4, no adoption) | The branch-collision rule R6 does not fire — the branch it would refuse is the very artifact being adopted; a candidate that fails verification (for example a same-named branch without this session's folder) falls back to the first-creation checks and refuses with R6 |
+
+The **recovered base** of an adoption is the base commit **recorded on the session record at creation time** — the original admission's base (C0) — never the leftover checkout's current tip and never a fresh resolution of the repository's default branch. The checkout tip is mutable state (a commit made in the leftover checkout while it sits unbound advances its branch without changing folder or branch names), so it is never used as evidence of the original base. The creation step makes the record independent of the checkout by ordering: it resolves the base once, writes it as a server-only field of the **session record the step already writes** — no new file, no new git ref (CA addition 16:25Z, #cross-team 1583520707365834774) — and only then creates the folder and branch at that commit, before any child work and before the vulnerable interval opens. A gateway death between copy creation and the binding write therefore leaves the record already holding C0, and recovery reads the base from that record: a source default that moved C0 → C1, or a leftover branch that advanced C0 → C2 while unbound, changes neither the recovered base nor any later comparison (FR-036). If the recorded base is missing or unreadable when a candidate otherwise verifies — a state external interference can produce, but this engine's own admission cannot, because it writes the record before creating any copy — the session **refuses to adopt** (deferred outcome D-A4): the leftover stays a reported kept copy attributable by its session id (CA-9 B), nothing is certified clean from the current tip alone, and no guessed base is ever recorded. Adoption writes the recorded base as the session's saved base, and FR-036's saved-base rule governs every later comparison from that moment.
+
+**The narrow admission-disposal rule (CA 15:27Z Q3, narrowly).** The admission step removes only the copy it made in this same admission, with no commits on it — its HEAD still equals the base commit of the attempt and its worktree is clean. Anything else stays a reported kept copy (CA-9 B): if that cleanup itself fails, the leftover stays on disk, the notice names it honestly, and it is a debt-list item — no retry, no sweep. A copy whose binding was already recorded belongs to the normal rules: a Stop keeps it, and only the run end step disposes of it.
+
+| # | Trigger at admission | Exact outcome and text |
+|---|---|---|
+| D-A1 | The request no longer passes validation (repository moved, removed, is no longer a project repository, or the branch name is now taken) | No copy was created by this admission. The session ends stopped with: `The helper could not start: <repo> no longer meets the isolation rules (<reason>). Nothing was delegated; delegate again.` |
+| D-A2 | Copy creation fails (`git worktree add` errors) | The session ends stopped with: `The isolated copy of <repo> could not be created: "<git's own output, quoted>". The helper stopped before starting; nothing was delegated.` Any partial artifact this attempt created is removed under the narrow admission rule; if that cleanup fails, the notice adds: `Some partial files remain at <path>; remove them by hand when you no longer need them.` |
+| D-A3 | The copy is created but the session-record write fails | The just-created copy is commit-free and owned by this admission, so the narrow admission rule applies: it is removed, and the session ends stopped with: `The helper's isolated copy could not be recorded, so it was removed and the helper stopped; delegate again.` If the removal itself fails, the copy stays, reported: `The helper's isolated copy could not be recorded; it stays at <path>. Remove it by hand when you no longer need it.` |
+| D-A4 | A recovery candidate passes verification but the session record holds no readable original base (external interference with the server record; the engine cannot produce this state — it writes the base before creating any copy) | No adoption: the leftover is not taken over and not touched — it stays a reported kept copy attributable by its session id (CA-9 B), a debt-list item if never re-admitted. The session ends stopped with: `The helper could not start: its earlier isolated copy has no recorded starting point, so it cannot be taken over safely. The copy stays at <path>; merge or remove it by hand.` Nothing is certified clean from the current tip alone (MAJ-007, round 5) |
+
+In every case (D-A1…D-A4) the concurrency slot is released. Artifacts are settled by the narrow admission rule above — where the rule reaches (this admission's own, commit-free copy) they are removed; where it does not (a failed cleanup, or a copy that already carries commits) they stay, and every notice says truthfully what remains; nothing claims a clean state it did not achieve. A Stop that lands **while the copy is being created** stops the attempt: what exists at that moment is this admission's own, commit-free copy, so the same narrow rule settles it, and the stop notice reports exactly what happened (a copy was created and removed, or a partial leftover remains, named). A Stop that lands **after the binding was recorded** keeps the copy like any Stop (CA pre-ruling 14:53Z).
+
+### Kept-copy state and field presence
+
+`isolation_path`, `isolation_branch` and `isolation_changed` report the session's **recorded binding and its recorded disposition** — facts written at admission and updated only by a completed disposition (the run end step's, or the narrow admission rule of a failed admission). They follow **neither** the session's lifecycle state **nor** a live disk probe: presence never depends on whether the session is running, stopped or queued; the fields are never re-derived per read (a person deleting the folder later does not change them); and a recorded `isolation_changed` value is **retained across continuation** — queued, running, stopped, resumed — until a new completed disposition writes a new value, or the full clean removal clears the binding and all three fields. "Absent" for `isolation_changed` means exactly one thing: **no completed end-of-copy check has decided a value yet** — a first pass that has not reached a final end, or a check that could not decide (that outcome is itself the recorded fact, stated in prose). The binding is **cleared only when the disposition completes fully** — folder and branch both gone (or the narrow admission rule removed this admission's own copy). What the parent reads in each state:
+
+| State | `isolation_path` / `isolation_branch` | `isolation_changed` |
+|---|---|---|
+| Queued — first start, not yet admitted | absent (no binding recorded — FR-009) | absent (no check can have run) |
+| Running / Stopped / Resumed — first pass, no final end yet | present | absent (check not yet run) |
+| Queued — continuation of a bound session that has **no decided check yet** | present (unchanged values) | absent (still no decided value) |
+| Queued / Running / Stopped / Resumed — continuation **after a recorded disposition** (for example changed-kept, then resumed) | present (unchanged values) | **the last recorded value** (for example `true`), retained — the lifecycle transition never resets it |
+| Final end, check found changes | present | `true` (recorded) |
+| Final end, check found clean, folder **and** branch removed — disposition complete | absent — the binding is cleared (nothing left to describe) | absent |
+| Final end, check found clean but removal was deferred or failed | present | `false` (recorded) |
+| Final end, partial removal (folder removed, branch remained — or the reverse) | present — a **survivor record**, not an intact checkout; the hand-back and prose name the surviving artifact exactly | `false` (recorded) |
+| End-of-copy check could not decide | present (whatever the record holds) | absent — the recorded fact is "no decided value"; the hand-back reports the check as failed |
+| Person removes a kept copy folder (or branch) by hand after the fact | present — the recorded facts do not track later external changes | unchanged |
+| Revival of a survivor record whose checkout is gone (any path) | present (recorded facts unchanged) | unchanged — the revival is refused with S-1; there is no checkout to continue in |
+
+Both output surfaces carry exactly these recorded facts: `status` (its prose form, `pkg/tools/delegate_status.go::executeDurableStatus`) and `peek` (`::executePeek`) — including the retained values across continuation, on both surfaces. The prose never claims a live existence check it did not perform; it repeats the recorded facts and, at a disposition, names survivors explicitly. The prose of a non-isolated child is unchanged.
+
+### Hand-back and stop-notice texts
+
+Appended to the child's final hand-back and to stop notices, assembled by Omnipus, neutral voice. A Stop always keeps a bound copy (CA pre-ruling 14:53Z), so a stop notice states the copy's outcome — kept and named, or, when the Stop landed during creation, settled by the narrow admission rule; only a final end (done or failed) can remove a bound copy:
+
+| Situation | Exact text |
+|---|---|
+| Copy kept (final end, changes found) | `<helper> finished in its own copy of <repo>. Its changes are kept, not merged: folder <path>, branch <branch>, based on <repo> at commit <base>. Your own uncommitted edits in <repo> were not part of the copy. Merge the branch when you are ready, or remove the copy afterwards.` |
+| Copy removed (final end, clean) | `<helper> left <repo> unchanged, so its isolated copy and branch were removed.` |
+| Removal deferred or failed (visible, copy stays) | `Its isolated copy was not removed (<reason>). It stays at folder <path>.` |
+| Partial removal (visible, remains named) | `Its isolated copy was only partly removed (<what remains>). Nothing else was deleted.` |
+| Stop notice (every stop; copy kept) | `Its isolated copy is kept for when it resumes: folder <path>, branch <branch>. Nothing was merged.` |
+
+## API and Data
+
+No new endpoint and no new event. The change rides three existing contract shapes (section above). Two data changes at the behavioural level:
+
+- **The child session remembers its copy.** A server-only field on the session's lifecycle record (CA-5 A) stores the copy path, branch, base commit and repository path from admission onward, so redirect, revive, resume and status all resolve the same copy. It never crosses the gateway — the same not-wire-format pattern as `LifecycleRecord.ExecutionID`.
+- **The web app shows no new state** under the default (F1 A). The kept copy reaches a person the way everything about a helper does today: the helper's line in chat and the hand-back message.
+
+### Execution matrix — where a helper works, per kind and binding
+
+The full behaviour in one table (MAJ-005). "Per-path run lock" is the existing external-dispatch lock (`pkg/agent/external_dispatch.go::acquireRunSlot` with the workspace run lock keyed on `acquireWorkspaceRunLockCtx`); it exists on the third-party dispatch path only — native helpers never take it, today or with this feature.
+
+| Helper kind | No isolation, none inherited | `isolation` requested | Inherits a copy (S8: parent is isolated, call omits the field) |
+|---|---|---|---|
+| Native child | shared workspace folder; concurrency unchanged — no run lock involved | turn root = its own copy (FR-010); native concurrency unchanged | turn root = the parent's copy |
+| Third-party program (claude-code / codex / opencode) | shared folder as its program working folder; the per-path run lock serialises same-folder program runs, exactly today | program working folder = its own copy; the per-path run lock keys on the copy, so isolated siblings of one repository run in parallel | program working folder = the parent's copy; the per-path run lock keys on that copy |
+
+Codex keeps its own sandbox where its effective person preset has not disabled it (ADR-032 posture, unchanged); for Claude Code and OpenCode the copy is working-folder separation, not an added enforcement boundary. A third-party helper commits inside its copy is proven per program by test (test row 18; Codex's outcome proven live, never assumed).
+
+---
+
+## User Stories & Acceptance Criteria
+
+### User Story 1 — Delegate a helper into its own copy of a project (Priority: P0)
+
+A parent agent coding in a workspace wants two helpers to change the same project without overwriting each other. Today they share one folder and queue or collide. With `isolation: { repo: "work/my-project" }` on the `delegate` call, each helper gets its own linked copy of that repository on its own branch, created when the helper actually starts.
+
+**Why this priority**: this is the epic's core (#872). Everything else exists to make this safe.
+
+**Independent Test**: delegate two helpers with isolation on the same repository; observe two copy folders, two branches, both helpers running at the same time, and no shared-folder writes.
+
+**Acceptance Scenarios**:
+
+1. **Given** a workspace whose `work/my-project` is a git repository with commits, **When** the parent calls `delegate` with `action: run` and `isolation.repo = "work/my-project"`, **Then** the child is admitted with its own copy folder under `workspaces/<workspace>/children/<child-session>/`, on a new branch `worktree-<child-session-id>` based on the repository's cached `origin/HEAD` commit (or its current HEAD when no cached default exists), and the child's file tools, shell and installs operate inside that copy.
+2. **Given** a child working in its copy, **When** the child runs `git commit` inside the copy, **Then** the commit lands on the copy's own branch.
+3. **Given** two helpers delegated with isolation on the same repository, **When** both are admitted, **Then** both run at the same time in two different copy folders — native helpers need no lock; for third-party programs the per-path lock keys on each copy, not on the shared folder.
+4. **Given** a third-party worker (Claude Code, Codex or OpenCode) delegated with isolation, **When** its program starts, **Then** Omnipus has created the copy and started the program with the copy folder as its working folder — one path for all three programs.
+
+### User Story 2 — A clean helper leaves nothing behind (Priority: P0)
+
+A parent asks for isolation for safety, not to collect folders. A helper that changed nothing must not leave a copy or a branch behind when its run reaches a final end (done or failed). A Stop is not a final end — it is resumable, so a Stop never removes the copy (CA pre-ruling 14:53Z).
+
+**Why this priority**: without clean removal, every lookup-style delegation litters the disk and the repository with branches.
+
+**Independent Test**: delegate a read-only task with isolation and let it finish; observe the copy folder and the branch gone. Stop another read-only child; observe the copy kept and the stop notice naming it.
+
+**Acceptance Scenarios**:
+
+1. **Given** a child working in its copy, **When** the child's run reaches a final end having changed no tracked file, added no untracked file and made no new commit, **Then** the copy folder and its branch are removed, and the hand-back says the copy was removed.
+2. **Given** a child stopped before its first edit, **When** the stop lands, **Then** the copy folder and its branch still exist, the stop notice names them, and a later resume reuses that same copy.
+
+### User Story 3 — A helper's changes are kept and named, never merged (Priority: P0)
+
+A helper that changed something must never lose its work, and nothing may merge automatically (go-git cannot merge; a wrong merge can overwrite a sibling). The copy is kept, and its folder path, branch and base commit are given back so the parent agent or a person can merge it with ordinary git (founder Q4, 21 Dec 2026).
+
+**Why this priority**: this is the "clean-up destroys changed work" trap in the current ladder (`git worktree remove --force`), turned into the feature's central promise.
+
+**Independent Test**: delegate a task that edits a file; after completion observe the copy still present, the hand-back text naming folder, branch and base commit, and `status` reporting the three kept-copy fields.
+
+**Acceptance Scenarios**:
+
+1. **Given** a child finishing with a tracked edit, an untracked file or a new commit, **When** the end-of-copy check runs, **Then** the copy is kept, the hand-back names the folder, branch and base commit and states that nothing was merged and that the parent's own uncommitted edits were not part of the copy, and no timer ever removes it.
+2. **Given** a completed child with a kept copy, **When** the parent reads `status` or `peek`, **Then** the response carries `isolation_path`, `isolation_branch` and `isolation_changed: true`; a completed child whose copy was removed carries none of the three.
+3. **Given** a kept branch for a project repository that lives under the workspace's `work/` folder, **When** the parent agent (or a person) merges it with ordinary git commands in that project repository, **Then** the merge runs under the normal tool policy — the git-evidence guard protects only Omnipus's own evidence repository, so it does not refuse; a conflict is handled with git as usual (for example `git merge --abort`); there is no merge step and no approval card, and nothing merges automatically (founder Q4, 21 Dec 2026).
+
+### User Story 4 — Refusals are exact and honest (Priority: P0)
+
+A parent that asks for something impossible must get a clear refusal naming what to do — never a silently shared folder (the ladder's degrade-to-subfolder behaviour) and never a half-started child.
+
+**Why this priority**: the CA's answer to "what if git is missing" rules out any silent fallback; the refusal texts are the feature's contract with the parent agent.
+
+**Independent Test**: for each pre-launch trigger (R1–R7, R9), make the `delegate` call and observe the exact text and that no child session exists afterwards; for the deferred admission outcomes (D-A1…D-A3, immediate and queued), observe the existing session ending stopped with its exact text and the slot released.
+
+**Acceptance Scenarios**:
+
+1. **Given** `isolation.repo` that is absolute, carries `..`, resolves outside the workspace, or sits inside the copies folder, **When** the parent calls `delegate`, **Then** the call fails with text R1 (or R7 for the copies folder), no child session is created, and no copy folder exists.
+2. **Given** `isolation.repo` naming a folder that is not a git repository (or does not exist), or a repository without commits, **When** the parent calls `delegate`, **Then** the call fails with text R2 or R3 and no child session is created.
+3. **Given** a machine without git in its PATH, **When** the parent calls `delegate` with isolation, **Then** the call fails with the S5 text, word for word, with `<helper>` replaced by the target's name — and no child session is created.
+4. **Given** a parent that is itself an isolated child, **When** it calls `delegate` with isolation for its own helper, **Then** the call fails with text R5; its helper may still be delegated *without* isolation and inherits the parent's copy.
+5. **Given** a repository that already has a branch with the copy's name, **When** the parent calls `delegate`, **Then** the call fails with text R6 and no child session is created — the branch check is pre-launch. **And** a repository where `git worktree add` fails is different: the session already exists, so the outcome is D-A2 on that session (git's own output quoted) — the call never pretends no session was created.
+6. **Given** a valid isolated request admitted immediately or returned as queued, **When** admission runs and the request no longer passes (the repository changed, creation fails, or the record write fails), **Then** the existing session ends stopped with the exact deferred outcome text D-A1, D-A2 or D-A3, the concurrency slot is released, artifacts are settled by the narrow admission rule, the notices say truthfully what remains, and the parent receives the failure — it is never a retroactive "no session" answer.
+
+### User Story 5 — Without isolation, nothing changes (Priority: P0)
+
+Every existing user and agent keeps today's behaviour byte for byte: shared folder, the ADR-032 per-path lock (external program dispatches only), the same refusal paths. Isolation is opt-in per call, decided by the parent agent (founder, 10 Dec 2026, 19:30:16Z).
+
+**Why this priority**: the epic must not regress the default delegation path used by every agent today.
+
+**Independent Test**: run the existing delegation regression suite plus one new scenario; observe no copy folder is ever created without the field, native helper concurrency is unchanged (no run lock on the native path), and the external per-path lock still serialises same-folder third-party programs.
+
+**Acceptance Scenarios**:
+
+1. **Given** a `delegate` call with no `isolation` field, **When** the child runs, **Then** no copy folder is created, the child works in the shared workspace folder as today (or in the parent's copy when it inherits one, S8), and two native helpers on the same folder run concurrently exactly as today — the per-path run lock applies to third-party program dispatches only.
+2. **Given** any `delegate` action other than `run`, **When** its arguments carry an `isolation` field, **Then** the call is rejected as schema-invalid (the field exists on the run shape only) and nothing starts.
+
+### User Story 6 — Isolation obeys the delegation controls (Priority: P1)
+
+Stop, redirect, resume, queue and retry must behave on an isolated child exactly as #2181 rules for any child — the copy follows the session, never the turn, and never loses work.
+
+**Why this priority**: the founder's 10 Dec order makes #1979 agree with the #2181 package; a copy that broke stop or resume would fork the control plane.
+
+**Independent Test**: steer, stop, resume, redirect and retry an isolated child through the delegate actions; observe one copy per session throughout.
+
+**Acceptance Scenarios**:
+
+1. **Given** a running isolated child, **When** it is redirected, revived or resumed while its copy exists, **Then** the same copy folder and branch are reused — never a second copy, and the session's server-only record still names the one copy.
+2. **Given** `delegate action="stop_all"` over a tree of isolated children, **When** the stops land, **Then** every child's copy is kept — a Stop never removes a copy — and each child's stop notice names its copy folder and branch; a later resume of any child in the tree reuses its own copy.
+3. **Given** more delegated children queued than the concurrency limit allows, **When** an isolated child waits in the queue, **Then** no copy folder exists for it until it is admitted.
+4. **Given** a completed isolated child with a kept copy, **When** the parent delegates the same task again (a retry), **Then** the retry is a new session with a fresh copy from the current base, and the old kept copy is untouched and still reported by the old session's `status`.
+5. **Given** an isolated child whose run reached a clean final end (done or failed, no changes), so its copy was removed, **When** any revival path targets that session — the parent resumes it, the parent steers it, or a person sends it a direct message — **Then** the revival is refused at the shared point `reviveStoppedSessionWith` with the exact text for that surface (C-1 on resume, C-2 on steer, C-2 with the `delegate: respond:` prefix on respond, the existing "redirect not delivered" report for a waiting redirect, C-3 on the person's chat line) — and `delegate redirect` returns the C-1 text with its own prefix — and no copy is re-created, no execution starts — a clean final end is final; continuing means a new child (CA 15:27Z Q1; CA ruling 15:57Z; final parallel map items 2–3).
+6. **Given** an isolated child that finishes clean while a message to it is already accepted, **When** its run ends, **Then** its next round starts at once in the same copy and the message is answered there; the copy is not removed and no copy-removed marker is written, because removal is decided only after that decision (FR-038; final parallel map item 4).
+
+### User Story 7 — An isolated child installs into its own folder (#1050) (Priority: P2)
+
+Workspace-scope environment installs share one folder today. An isolated child's turn root is its copy, so its installs land inside the copy and cannot clobber a sibling's.
+
+**Why this priority**: expected to fall out of CA-4 A with no product code (D7 A); the reproduction test decides — reproduce first, close with the test if it already passes.
+
+**Independent Test**: the RED reproduction test installs in two isolated siblings and asserts two separate install folders; plus one hands-on row.
+
+**Acceptance Scenarios**:
+
+1. **Given** two isolated sibling children, **When** each runs `environment_setup` for the same tool, **Then** each install lands under its own copy folder and neither sees the other's install.
+
+### User Story 8 — git ships in the release image (Priority: P2)
+
+The standard Docker image has no git, so isolation would be refused there forever. The founder chose to add git to the image (FQ-1979-1 B), owned by Team B inside this epic.
+
+**Why this priority**: without it the feature does not exist in the install most cloud users get; the change is one package plus a security read of it.
+
+**Independent Test**: build the image; `git --version` works inside it; an isolation request succeeds in a Docker install.
+
+**Acceptance Scenarios**:
+
+1. **Given** the release image built from this change, **When** a container runs `git --version`, **Then** it prints a version, and a `delegate` call with isolation is not refused with the missing-git text.
+
+---
+
+## UI Screens and States
+
+Removed: no UI surface under the default (F1 A — "no screen"; the kept copy is named in the hand-back message the chat already shows). A frontend lane opens only if the founder answers F1 with B or C; see the F1 section for what would change.
+
+## User Journey
+
+A person watches a helper work in their workspace, as today. The only visible differences, all in chat: the delegation may answer with a refusal sentence when isolation is impossible; the hand-back of a changed helper names a folder, a branch and a base commit instead of only a summary; a helper's stop notice may name a kept copy. The parent agent or a person merges the named branch with ordinary git commands, and Omnipus builds no merge step and never deletes a changed copy on a timer.
+
+## Accessibility and Keyboard
+
+Removed: no UI surface (same reason as UI Screens and States).
+
+## Design-System Components
+
+Removed: no UI surface (same reason as UI Screens and States). If F1 opens a frontend lane, the design-system check runs there before any component is chosen.
+
+## Security and User Promises
+
+This feature touches `pkg/sandbox`, `pkg/gitevidence` and the shell's per-turn rules — security-lead focus areas (`pkg/sandbox`, `pkg/security`, `pkg/audit`). Three reviews are named by the rulings and are part of this epic's gate, not extras:
+
+1. **S6 — the one `.git` grant.** An isolated child may run git and commit. The sandbox grants read-write to the *one* named repository's `.git` directory, nothing wider. This rides the existing per-turn policy seam (`pkg/tools/shell.go::turnKernelPolicy` → the filesystem policy and allow-roots the per-turn Landlock rules are derived from). It is a sandbox rule change: the security review (HARD-RULES R9) runs before build, and the result goes to the founder as a security note. Known consequence, accepted in the CA ruling and the same as Claude Code's documented behaviour: the copy shares the repository's `.git`, so a child can change that repository's other branches and refs.
+2. **The git package in the release image (S4).** Adding git to `docker/Dockerfile.goreleaser` gets a security read of the added package, and the image-size change is reported on the epic.
+3. **Merge-back and the git guard (settled by founder Q4, 21 Dec 2026 — #delivery 16:09Z, https://discord.com/channels/1562043866010959883/1573596177264541766/1584603654399336459).** The earlier open item — "a kept branch is merged by a person, outside Omnipus's agent sandbox, no guard change proposed" — is superseded by this ruling. The CA's exact text: "Merge-back (founder Q4, 21 Dec 2026): Omnipus builds no merge step and no approval card. A kept helper branch is merged with ordinary git commands in the project repository, by the parent agent or a person, as in Claude Code; conflicts are handled with git as usual (for example git merge --abort). For this, the git-evidence guard protects only Omnipus's own evidence repository: a git command is guarded when the repository it would act on, after following -C, --git-dir, GIT_DIR, .git files (gitdir: pointers, worktrees) and symlinks, is <workspace>/work/.git. A command acting on an independent project repository under work/ follows the normal tool policy, like any other folder. The rules for the evidence repository do not change (read verbs only), and the guard fails closed: if the target repository cannot be determined, it is treated as the evidence repository." (CA text, 21 Dec 2026, 16:20Z, decisions/2026-12-16-ca-rulings.md; one missing apostrophe restored). This **narrows a security control in `pkg/sandbox`** (the git guard — `pkg/sandbox/gitguard.go::enclosingProtectedWorkdir`, whose protected folder is registered by the `Protect` call site in `pkg/gitevidence/repo.go`, `sandbox.ProtectRepoWorkdir`), so the **R9 security review (on Sonnet) is required for landing 1, with its findings to the founder**, and the change goes **inside #1979 landing 1** (it is not built yet). Automatic merging stays forbidden on every engine surface (go-git cannot merge; a wrong merge can overwrite a sibling's work — settled S2/S3): what changes is the shell guard's scope only, so the parent agent's or a person's own `git merge` in a project repository is ordinary tool policy. A BDD scenario, the guard-routes outline, dataset D9 and test rows 8 and 31 pin this.
+4. **Sources are project repositories only (defensive requirement).** The isolation source and the one `.git` grant are valid only for a project repository. The one refusal rule (CA 15:27Z Q2): Omnipus refuses only **its own record-keeping repository** — decided by resolved real paths, symlinks followed: the named repository's resolved top level and its resolved git common directory are compared against the engine's own record repository (the workspace evidence repository, `pkg/gitevidence/repo.go::Open`); a name or path-prefix match alone never refuses. A separate project repository cloned under `work/` — the feature's principal use case — carries its own top level and its own git common dir, so it is a valid source; that holds whether it sits directly under `work/` or inside another repository's working tree. A symlink alias whose resolved target is the record repository is refused (named test, row 13). Before any refusal or admission, the named folder must itself be the repository (no upward search, R2), and the granted access covers only that resolved repository's metadata — never a plain folder, never a different store than the one resolved. The build security review (Sonnet, HARD-RULES R9) covers this rule before build; this source rule needs no guard change (the guard is narrowed only as FR-020 states, item 3 above); this is source and grant validation at admission, not a new shell rule.
+5. **Engine git runs without repository-supplied callbacks (defensive requirement).** Every engine git operation on a copy — create, inspect, check, remove — runs with repository-supplied callbacks (hooks, configured helpers) disabled, because those operations carry engine authority and must never hand that authority to code a repository can choose (FR-029). Failures are still reported honestly with git's own output. This boundary is part of the pre-build security review's scope, with a real-git negative test (test order row 14).
+
+Against `docs/security.md` and `docs/tools.md`: the feature widens what a delegated child may write (the one `.git` grant) and adds git to the image; both pages get matching updates (DOC-002, DOC-003). No approval flow changes: who is asked for an approval during an isolated child follows the #2181 B4 rule unchanged.
+
+Also documented, not prevented (same minimalism as CA-8): a child that runs `git stash` in its copy touches the stash ref shared by all worktrees of that repository, and a child could create or move refs in the shared `.git`. These are known consequences of S6, recorded here and in the docs update; no new shell rule is added by this feature.
+
+---
+
+## Behavioral Contract
+
+Primary flows:
+
+- When a `delegate run` call carries `isolation.repo` and every check passes, the system creates the copy at admission and roots the child's turn in it.
+- When a child is stopped — by its parent, by `stop_all`, by a redirect's stop half — the system keeps the copy and names it in the stop notice; a Stop never removes a copy (CA pre-ruling 14:53Z), and a resume, redirect or revival reuses that same copy while it exists.
+- When an isolated child's run reaches a final end (done or failed) and the end-of-copy check finds it clean and nothing still uses the copy, the run end step removes the copy and its branch and says so in the hand-back.
+- When the check finds changes, the copy is kept, reported in the hand-back and in `status`/`peek`, and never removed on a timer.
+- When anything still uses a clean copy at its final end — a background writer of the owning run, or a borrower's processes (a borrower that received a Stop leaves them running), or live descendants beyond a stopped borrower — the run end step keeps the copy, reports the deferral, and nothing retries removal automatically.
+- When a session whose copy was removed at a clean final end is revived by any path — `delegate resume`, `delegate steer`, `delegate respond`, a waiting redirect, or a person's direct message — the revival is refused at the shared point (`reviveStoppedSessionWith`) with that surface's text (C-1, C-2, C-2 with the respond prefix, the existing "redirect not delivered" report, C-3); `delegate redirect` on such a session returns the C-1 text with its own prefix instead of advising a resume; a clean final end is final (CA 15:27Z Q1; CA ruling 15:57Z; final parallel map items 2–3).
+- When an isolated helper finishes while a message to it is already accepted (or a result of its own helper is waiting), the next round starts at once and uses the same copy; the run end step decides removal only after that decision, so no accepted message is lost and the copy stays (FR-038; final parallel map item 4).
+- When a recorded disposition value exists, every later continuation — queued, running, stopped, resumed — keeps reporting it until a new completed disposition writes a new value (FR-014).
+- When a session carries only a survivor record (the checkout is gone, an artifact remains), every revival path refuses truthfully with S-1 — nothing re-creates the copy and nothing falls back to the shared folder.
+- When a third-party helper runs with isolation, the system starts its program with the copy as its working folder — working-folder separation, one path for Claude Code, Codex and OpenCode; for Claude Code and OpenCode this is not an added enforcement boundary (ADR-032), and Codex keeps its own sandbox where its effective preset has not disabled it.
+- When a `delegate run` call has neither a requested nor an inherited isolation binding, the system behaves exactly as today.
+
+Error flows:
+
+- When any pre-launch refusal trigger fires (R1–R7, R9, in the fixed order), the system refuses the call, starts no child, and creates no copy folder.
+- When admission fails — immediately or after the queue — the system ends the existing session stopped with the exact deferred outcome text (D-A1…D-A3), releases the slot, settles artifacts by the narrow admission rule, and its notices say truthfully what remains.
+- When `git worktree add` fails, the system reports git's own output quoted on the existing session (D-A2) — never a claim that no session existed.
+- When the end-of-copy check cannot decide (for example the copy folder vanished), the system reports the check as failed visibly in the hand-back and keeps whatever exists — it never guesses "clean".
+- When removal is deferred or fails, the copy stays, and the hand-back and `status` say so; nothing retries removal automatically.
+
+Boundary conditions:
+
+- When the repository has a cached remote default branch, the copy is based on that commit — even when the local HEAD is detached elsewhere; when it has no cached default, on the repository's current HEAD commit; the hand-back names the base commit either way (CA-7 A — no fetch, ever).
+- When the caller is itself an isolated child, isolation for its helpers is refused (R5); a helper call without isolation inherits the parent's copy.
+- When a queued isolated child is admitted, the copy is created then — never at queue time; the same admission settles it whether it ran immediately or after the queue.
+- When the gateway dies between copy creation and the binding write, the leftover is attributable by the child session id in its folder and branch names, and the next admission of that same session adopts it (FR-037) — the recovery case repeats the path/source/authority checks but not the branch-collision rule, and the recovered base is the base commit the creation step recorded on the session record **before** creating the copy (the original admission's base) — never the leftover checkout's current tip and never a re-resolved default; a leftover branch that advanced while unbound does not change it, and a missing recorded base refuses adoption (D-A4). Nothing sweeps it.
+
+## Edge Cases
+
+- What happens when two isolated helpers are delegated at the same moment? Expected: two copies, two branches, both admitted — the branch names are derived from unique session ids, and each copy gets its own run-lock key.
+- What happens when the named repository is inside another child's copy folder? Expected: refusal R7.
+- What happens when the repository path is a symlink pointing outside the workspace? Expected: refusal R1 (the resolved location must stay inside the workspace).
+- What happens when the repository is a git repository with an unborn HEAD (no commits)? Expected: refusal R3.
+- What happens when only gitignored files changed in the copy? Expected: the copy counts as clean and is removed (gitignored files do not keep a copy — same rule as Claude Code's documented sweep behaviour).
+- What happens when the base commit named in a kept hand-back no longer exists (the person reset the repository)? Expected: `status` still reports the kept fields; the copy stays; nothing re-checks the base.
+- What happens when the gateway dies **between copy creation and the binding write** (the crash boundary, FR-037)? Expected: folder and branch exist, no binding is recorded. The names carry the child session id, so the leftover stays attributable without any startup reaper. The creation step already wrote the original base (C0) as a server-only field of the session record **before** it created the copy, so the record survives the death with the base in it. On the session's next admission (an eligible native helper re-admitted by the boot pass, or a queued promotion) the admission **adopts** that same-session leftover — it reuses the folder and branch, completes the binding with the **recovered base read from that record** (C0 — never the leftover checkout's current tip, even if the branch advanced while unbound; never a re-resolved default, even if the source's cached default moved on), and proceeds; it never creates a second copy beside them, and R6 does not fire on its own branch. A candidate that fails the recovery verification (a same-named branch without this session's folder) refuses with R6 like any first-creation collision; a candidate that verifies but finds no recorded base refuses adoption outright (D-A4 — the leftover stays a reported kept copy, nothing is certified clean from the tip). A third-party worker stays stopped by the existing boot rule with the leftover kept and attributable; a session never re-admitted leaves the leftover as a debt-list item (CA-9 B). Adoption is scoped to the same child session id only — never another session's folder.
+- What happens when someone revives a session that carries only a survivor record (a partial removal kept the branch but the folder is gone)? Expected: the revival is refused truthfully with S-1 on every surface — there is no checkout to continue in, nothing is re-created, and nothing falls back to the shared folder; the recorded facts stay unchanged.
+- What happens when a gateway restart cuts an isolated child off? Expected: the copy stays on disk either way (a restart is not a run end). A third-party worker is left stopped by the existing boot rule (`pkg/agent/boot_helper_resume.go::resumeRestartHelper` resumes eligible *native* helpers only), and an eligible native helper is resumed into the same copy; `status` still reports the binding. No sweep touches any copy (CA-9 B — crash leftovers are a debt-list item, not new deletion code).
+- What happens when a person deletes a kept copy folder (or its branch) by hand? Expected: nothing reacts — no sweep, no re-creation. The recorded fields do not track later external changes: `status` keeps reporting the recorded binding, and the prose does not claim a live existence check it did not perform. The recorded facts change only when a disposition completes.
+- What happens when a person deletes the owning session outright (a web or REST delete)? Expected: a delete is not a run end, so the copy is not removed — only the run end step removes, and only a clean final end (CA pre-ruling). The copy becomes an unowned leftover on the disk-use debt list, findable under `children/`; nothing sweeps it.
+- What happens when an isolated child is delegated a task with a goal? Expected: goals, criteria and judging work unchanged; isolation changes only where the files are.
+
+## Explicit Non-Behaviors & Safeguards
+
+### Qualitative Prohibitions
+
+- The system must not silently fall back to a shared folder when isolation cannot be delivered, because the CA ruled an explicit request is refused with a clear message, never silently shared (the existing ladder's degrade-to-subfolder rung must be unreachable for isolation requests).
+- The system must not merge anything automatically, because go-git cannot merge and a wrong merge can silently overwrite a sibling's work (settled S2/S3). This forbids engine-driven merging only: the parent agent's or a person's own `git merge` in a project repository under `work/` is ordinary tool policy — no merge step, no approval card (founder Q4, 21 Dec 2026).
+- The system must not remove any copy — changed or clean — on a Stop, because a Stop is resumable and the copy is what a resume continues in (CA pre-ruling 14:53Z). The one removal not owned by the run end step is the narrow admission rule: the admission step may remove the commit-free copy of its own failed or interrupted admission (CA 15:27Z Q3) — never a bound copy, never on a Stop that lands after the binding.
+- The system must not remove a kept copy on any timer or sweep, because kept work is removed only by the parent agent's or the person's explicit action (settled S3, CA-9 B).
+- The system must not accept a source repository that Omnipus itself owns for its own record-keeping, because the isolation grant must never widen to Omnipus's own stores; sources are project repositories only (FR-028; the formal security review covers this boundary).
+- The system must not let engine git operations execute programs a repository supplies (hooks, configured helpers), because engine git runs with engine authority, outside the child's confinement (FR-029; covered by the pre-build security review).
+- The system must not fetch from any remote, because a network step would add an egress question the rulings did not take (CA-7 A).
+- The system must not add a worktree lock, a `.worktreeinclude` mechanism or git-redirection checks, and must not change the git guard for the copy's place or beyond the narrowing FR-020 states (founder Q4, 21 Dec 2026), because CA-8 and CA-2 A ruled the minimal set and the copy's place outside `work/` needs no guard change; the FR-020 narrowing needs the Sonnet security review, with its findings to the founder.
+- The system must not reuse or modify the existing `OpenIsolatedCheckoutAtCommit`/`RemoveIsolatedCheckout` symbols for this feature, because the plan-engine resume path depends on their exact degrade-and-force semantics; the feature adds new functions beside them (S9 and the map's risk note).
+- The system must not build a fourth worktree implementation, a merge engine, a shared build cache or a new settings key; `pkg/agent/runner/worktree.go` stays on the structural-debt list (CA brief, S9).
+- The system must not offer `isolation` on any `delegate` action other than `run` (contract shape: one optional object on the run action only).
+
+### Machine-Verifiable Constraints
+
+**Error codes / messages**: each pre-launch refusal trigger (R1–R7, R9) produces exactly its listed text, with the listed substitutions, and no child session record and no copy folder are created — R6 applies only where a new branch is actually being created (a verified same-session recovery candidate is adopted, not refused). The S5 text is binding verbatim. Deferred admission failures (D-A1…D-A3) produce exactly their listed text on the existing session — immediate or queued — including the truthful leftover lines when a cleanup fails; a session is never retroactively answered with "no session". The revival refusals produce exactly their surface texts (C-1 on resume, C-2 on steer, C-3 on a person direct message) for a cleanly-finished isolated child, and S-1 on every revival path for a survivor record without its checkout (CA 15:27Z Q1; CA ruling 15:57Z); non-isolated revival is unchanged.
+
+**Contract shape**: `DelegateRunAction` gains exactly one optional property `isolation` (object, `additionalProperties: false`, one required property `repo`, string, `minLength: 1`). `DelegateStatusResponse` and `DelegatePeekResponse` each gain exactly the three optional fields `isolation_path`, `isolation_branch`, `isolation_changed`, whose presence and retained values follow the recorded binding-and-disposition rules above — a recorded `isolation_changed` survives every continuation state. No other contract file changes under the default: the clean-final marker and the recovered base are server-only bookkeeping, not wire fields. The generated types are regenerated; `pkg/api/generated/adr091_contract_test.go::TestContract_ADR091_DelegateRunActionRejectsWait` stays green.
+
+**Copy location**: every copy folder is created at `workspaces/<workspace-id>/children/<child-session-id>/` — never under `work/` (CA-2 A), never inside a repository.
+
+**Branch and base**: the branch is `worktree-<child-session-id>`, created from the repository's cached `origin/HEAD` commit when one exists, else from its current HEAD commit — the cached default wins even when the local HEAD is detached elsewhere (CA-7 A). The hand-back names the base commit, and every later clean/changed comparison runs against the base saved at admission, never against a re-resolved ref.
+
+**Disposal**: only the run end step removes a bound copy; only after a final end (done or failed); only when the check finds the copy clean; only when **nothing still uses the copy** — no process of the owning run, no process of any borrower (a borrower that received a Stop leaves its background processes alive, and they count), and no live descendant beyond a stopped borrower in the delegation tree; and only when no steering or replacement decision on the outcome is pending (FR-025…FR-027). A Stop removes nothing that is bound. The one exception is the narrow admission rule (CA 15:27Z Q3): the admission step removes only the commit-free copy of its own failed or interrupted admission. A deferred removal is final for that run: the copy stays kept and reported, and nothing retries removal automatically.
+
+**Ordering**: a queued child creates no copy; the copy exists before the child's first turn runs; the end-of-copy check runs before the completion disposition publishes; no disposal happens while the outcome decision is pending.
+
+**Scope boundaries**: the system MUST NOT accept an absolute path, a `..` segment, an out-of-workspace resolution, an engine-owned record-keeping repository, or a `children/`-inside path as `isolation.repo`, and MUST NOT start a child for a refused call.
+
+## Integration Boundaries
+
+### git (system binary)
+
+- **Data in / out**: engine-internal git calls (`git worktree add`, `git worktree remove`, ref and status reads) run from Omnipus's own code with a scrubbed environment — the same pattern the existing ladder uses; the child's *own* git commands run inside its copy through its normal shell. Engine git operations never execute anything a repository supplies — no hooks, no configured helpers (FR-029): a scrubbed environment alone is not a substitute for that rule.
+- **Contract**: none (system binary, not a wire surface). Availability is probed before admission (R4).
+- **On failure**: a deferred admission outcome on the existing session (create — the pre-launch refusal table has no creation row), or a visible hand-back line (check); never a silent degrade.
+- **Development**: real git in tests (the ladder's tests already do); no git mock.
+
+### The child's runtime (native and third-party)
+
+- **Data in / out**: the turn root (native) or working folder (third-party) is the copy; everything downstream — file tools, shell, Landlock rules, installs — reads it through the existing `TurnWorkspaceDir` seam.
+- **Contract**: `DelegateRunAction.yaml` (request), `DelegateStatusResponse.yaml` / `DelegatePeekResponse.yaml` (kept copy), `SessionMessageHandback.yaml` unchanged (hand-back text).
+- **On failure**: pre-launch refusals (R1–R7, R9) and deferred admission outcomes (D-A1…D-A3); a lost copy folder is reported, never re-created silently — after a clean final end removed it, every revival path refuses at the shared boundary with its surface text (C-1/C-2/C-3; CA ruling 15:57Z), and a survivor without its checkout refuses with S-1.
+- **Development**: real CLIs for third-party rows; the existing runner drivers are the integration seam (lane B2).
+
+---
+
+## Ambiguity Warnings
+
+None. Every point this spec needs is settled by the binding inputs, and the two open founder questions (F1, F3) have their own sections with defaults that keep the spec complete without them. Two proposals made here by the spec author are marked for the CA's spec check, not ambiguities: the exact field names `isolation_path` / `isolation_branch` / `isolation_changed` (CA-6 fixed the *count and meaning*, not the names), and the branch name `worktree-<child-session-id>` (the CA withdrew `omnipus/<child-id>` in favour of the Claude Code `worktree-<name>` shape; the child session id is the only caller-independent name this product has).
+
+---
+
+## BDD Scenarios
+
+### Feature: Delegation — isolated workspace per child (worktree)
+
+#### Scenario: Isolated helper works in its own copy on its own branch
+
+**Traces to**: User Story 1, Acceptance Scenario 1
+**Category**: Happy Path
+
+- **Given** a workspace whose `work/my-project` is a git repository with commits and a cached `origin/HEAD`
+- **And** the calling agent may delegate to the target
+- **When** the agent calls `delegate` with `action: run`, a task, and `isolation.repo` set to `work/my-project`
+- **Then** the child is admitted and runs with its copy at `workspaces/<workspace>/children/<child-session>/`
+- **And** the copy is on a new branch `worktree-<child-session-id>` based on the repository's cached default-branch commit
+- **And** a file the child writes lands inside the copy folder, not in the shared `work/` tree
+
+#### Scenario: Child commits inside its copy
+
+**Traces to**: User Story 1, Acceptance Scenario 2
+**Category**: Happy Path
+
+- **Given** a child admitted with an isolated copy of `work/my-project`
+- **When** the child's shell runs `git add -A` and `git commit -m "fix"` inside the copy folder
+- **Then** the commit succeeds and lands on branch `worktree-<child-session-id>`
+
+#### Scenario: Two isolated helpers on one repository run in parallel
+
+**Traces to**: User Story 1, Acceptance Scenario 3
+**Category**: Alternate Path
+
+- **Given** a repository with commits and two helper sessions delegated with isolation on it
+- **When** both helpers are admitted
+- **Then** two distinct copy folders and two distinct branches exist
+- **And** both helpers run at the same time instead of queueing on a shared folder
+
+#### Scenario: Third-party helper starts in the copy (Claude Code, Codex, OpenCode)
+
+**Traces to**: User Story 1, Acceptance Scenario 4
+**Category**: Alternate Path
+
+- **Given** a `subagent_3p` worker whose program is one of claude-code, codex or opencode
+- **When** the parent delegates to it with isolation on a repository
+- **Then** the copy is created before the program starts
+- **And** the program's working folder is the copy, for each of the three programs alike
+
+#### Scenario: Clean helper's copy and branch are removed
+
+**Traces to**: User Story 2, Acceptance Scenario 1
+**Category**: Happy Path
+
+- **Given** a child finishing its isolated run with no tracked change, no untracked file and no new commit
+- **When** the run reaches its final end and the run end step applies the check
+- **Then** the copy folder is gone and the branch is gone
+- **And** the hand-back contains the exact clean line `…left <repo> unchanged, so its isolated copy and branch were removed.`
+
+#### Scenario: Stop never removes a child's copy
+
+**Traces to**: User Story 2, Acceptance Scenario 2
+**Category**: Alternate Path
+
+- **Given** a running isolated child whose copy has no changes
+- **When** its parent stops it
+- **Then** the copy folder and branch still exist on disk
+- **And** the stop notice contains the exact line `Its isolated copy is kept for when it resumes: folder <path>, branch <branch>. Nothing was merged.` with the real values
+- **But** no branch or folder was deleted by the stop
+
+#### Scenario: Changed helper's copy is kept and named in the hand-back
+
+**Traces to**: User Story 3, Acceptance Scenario 1
+**Category**: Happy Path
+
+- **Given** a child that edited a tracked file in its copy
+- **When** the child finishes
+- **Then** the copy folder still exists and the branch still exists
+- **And** the hand-back names the folder, the branch and the base commit, and contains the sentences `Its changes are kept, not merged` and `Your own uncommitted edits in <repo> were not part of the copy.`
+- **But** no timer or sweep removes the copy afterwards
+
+#### Scenario: Status and peek report a kept copy
+
+**Traces to**: User Story 3, Acceptance Scenario 2
+**Category**: Alternate Path
+
+- **Given** a completed child with a kept copy
+- **When** the parent reads `delegate action="status"` and `delegate action="peek"` for it
+- **Then** both responses carry `isolation_path`, `isolation_branch` and `isolation_changed: true`
+- **And** for a completed child whose copy was removed, both responses carry none of the three fields
+
+#### Scenario: Parent merges its helper branch in a project repository under work/
+
+**Traces to**: User Story 3, Acceptance Scenario 3
+**Category**: Positive Path
+
+- **Given** a kept copy whose project repository lives at `work/my-project` inside the workspace
+- **When** the parent agent (or a person) runs `git merge worktree-<child-session-id>` with ordinary git commands in that project repository
+- **Then** the merge runs under the normal tool policy — the git-evidence guard does not refuse it, because the target repository is the project's own, not Omnipus's evidence repository
+- **And** a conflict is handled with git as usual (for example `git merge --abort`), with no merge step and no approval card built by Omnipus
+- **But** Omnipus still merges nothing itself, on any surface — no automatic merge (founder Q4, 21 Dec 2026)
+
+#### Scenario Outline: The evidence-repository guard follows every route to its target
+
+**Traces to**: User Story 3, Acceptance Scenario 3
+**Category**: Error Path
+
+- **Given** a git command whose `<route>` names or reaches a repository
+- **When** the guard determines which repository the command would act on by following the route (`-C`, `--git-dir`, `GIT_DIR`, `.git` files — gitdir pointers and worktrees — and symlinks)
+- **Then** `<outcome>`
+
+**Examples**:
+
+| route | outcome |
+|---|---|
+| a `.git` **file** (gitdir pointer or worktree link) pointing at `<workspace>/work/.git` | refused — the followed target is the evidence repository |
+| `GIT_DIR` set to `<workspace>/work/.git` | refused — the environment route reaches the evidence repository |
+| `--git-dir <workspace>/work/.git` | refused — the flag route reaches the evidence repository |
+| `git -C <workspace>/work …`, or `-C <workspace>/work/<sub>` where `<sub>` has no `.git` of its own (both resolve to the evidence repository `<workspace>/work/.git`) | refused — the resolved target is the evidence repository (a nested repository with its own `.git`, reached by `-C`, is allowed — the positive row) |
+| a symlinked folder whose resolution lands in the evidence repository | refused — the symlink is followed before the decision |
+| a command whose target repository cannot be determined | refused fail-closed — treated as the evidence repository |
+| an independent project repository under `work/` (own `.git`, own top level and common dir) | allowed — it follows the normal tool policy, like any other folder |
+
+And the evidence repository's own rules do not change: its read verbs (`log`, `blame`, `show`, `diff`) stay allowed and its mutations stay refused (founder Q4, 21 Dec 2026; CA text 21 Dec 16:20Z).
+
+#### Scenario: Absolute repo path refused
+
+**Traces to**: User Story 4, Acceptance Scenario 1
+**Category**: Error Path
+
+- **Given** a parent calling `delegate` with `isolation.repo` set to an absolute path
+- **When** the call is validated
+- **Then** the call fails with refusal text R1 exactly
+- **And** no child session record exists and no folder exists under `children/`
+
+#### Scenario: Repo path that escapes the workspace refused
+
+**Traces to**: User Story 4, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** a symlink inside the workspace pointing to a folder outside it, named as `isolation.repo`
+- **When** the call is validated
+- **Then** the call fails with refusal text R1 exactly
+
+#### Scenario: Path inside the copies folder refused
+
+**Traces to**: User Story 4, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** an earlier child's copy under `children/`
+- **When** a parent calls `delegate` with `isolation.repo` naming a path under `children/`
+- **Then** the call fails with refusal text R7 exactly
+
+#### Scenario: Not-a-repository refused
+
+**Traces to**: User Story 4, Acceptance Scenario 2
+**Category**: Error Path
+
+- **Given** a workspace folder `work/notes` that exists but is not a git repository
+- **When** a parent delegates with `isolation.repo` set to `work/notes`
+- **Then** the call fails with refusal text R2 exactly
+
+#### Scenario: Repository without commits refused
+
+**Traces to**: User Story 4, Acceptance Scenario 2
+**Category**: Edge Case
+
+- **Given** a freshly initialised repository at `work/empty` with no commits
+- **When** a parent delegates with `isolation.repo` set to `work/empty`
+- **Then** the call fails with refusal text R3 exactly
+
+#### Scenario: Missing git refused with the S5 text word for word
+
+**Traces to**: User Story 4, Acceptance Scenario 3
+**Category**: Error Path
+
+- **Given** a machine where no `git` binary is on the PATH
+- **When** a parent delegates with isolation to a helper named Ray
+- **Then** the call fails with exactly `Ray was not started: an isolated copy needs git, which is not installed here.`
+- **And** no child session record exists
+
+#### Scenario: Re-isolation from an isolated child refused
+
+**Traces to**: User Story 4, Acceptance Scenario 4
+**Category**: Error Path
+
+- **Given** a child that itself works in an isolated copy
+- **When** it delegates to its own helper with isolation
+- **Then** the call fails with refusal text R5 exactly, naming the caller's copy path
+- **And** the same call without the `isolation` field is admitted, with the helper working in the caller's copy
+
+#### Scenario: Existing branch name refused
+
+**Traces to**: User Story 4, Acceptance Scenario 5
+**Category**: Edge Case
+
+- **Given** a repository that already contains a branch named `worktree-<some-id>`
+- **When** a delegation would derive that same branch name
+- **Then** the call fails with refusal text R6 exactly
+- **And** the existing branch is untouched
+
+#### Scenario: Copy creation failure settles the session at admission
+
+**Traces to**: User Story 4, Acceptance Scenario 5
+**Category**: Error Path
+
+- **Given** a repository where `git worktree add` fails, and a valid isolated request admitted immediately (the caller still inside the call)
+- **When** creation fails at admission
+- **Then** the existing session ends stopped with the exact text D-A2, quoting git's own output, and the tool result reports that outcome
+- **And** any partial artifact of this admission is settled by the narrow admission rule, and the session id is never withdrawn or answered retroactively with "no session"
+
+#### Scenario: Default path unchanged without the field
+
+**Traces to**: User Story 5, Acceptance Scenario 1
+**Category**: Happy Path
+
+- **Given** two native helpers delegated to the same folder without an `isolation` field
+- **When** both run
+- **Then** no folder exists under `children/` for either
+- **And** both run concurrently on the shared folder exactly as today — no run lock serialises them, because the per-path lock exists on the third-party dispatch path only
+
+#### Scenario: isolation on a non-run action is schema-rejected
+
+**Traces to**: User Story 5, Acceptance Scenario 2
+**Category**: Error Path
+
+- **Given** the contract set with `isolation` on `DelegateRunAction` only
+- **When** a `delegate status` call carries an `isolation` field
+- **Then** the call is rejected as schema-invalid before any action runs
+
+#### Scenario: Redirect and resume reuse the same copy
+
+**Traces to**: User Story 6, Acceptance Scenario 1
+**Category**: Alternate Path
+
+- **Given** a running isolated child with a copy and changes
+- **When** its parent redirects it, then stops and resumes it
+- **Then** the same copy folder and branch serve all three phases
+- **And** no second copy folder or branch is ever created for the session
+
+#### Scenario: stop_all keeps every isolated child's copy, named per child
+
+**Traces to**: User Story 6, Acceptance Scenario 2
+**Category**: Alternate Path
+
+- **Given** a parent with two isolated helpers, one with changes and one clean
+- **When** the parent calls `delegate action="stop_all"`
+- **Then** both helpers are stopped and both copies still exist on disk
+- **And** each stop notice names that helper's own copy folder and branch
+
+#### Scenario: A queued isolated child creates no copy
+
+**Traces to**: User Story 6, Acceptance Scenario 3
+**Category**: Edge Case
+
+- **Given** the concurrency limit is fully used
+- **When** an isolated delegation is queued
+- **Then** no copy folder exists while the child waits
+- **And** the copy exists before the child's first turn runs after admission
+
+#### Scenario: Retry of an isolated child starts fresh
+
+**Traces to**: User Story 6, Acceptance Scenario 4
+**Category**: Alternate Path
+
+- **Given** a completed isolated child with a kept copy
+- **When** the parent delegates the same task again with isolation
+- **Then** a new session, a new copy folder and a new branch are created from the current base
+- **And** the old copy is untouched and still reported by the old session's `status`
+
+#### Scenario: Isolated sibling installs are separate (#1050)
+
+**Traces to**: User Story 7, Acceptance Scenario 1
+**Category**: Alternate Path
+
+- **Given** two isolated sibling children
+- **When** each runs an `environment_setup` install for the same tool
+- **Then** each install lands under its own copy folder
+- **And** neither sibling's install folder contains the other's files
+
+#### Scenario: Release image contains git
+
+**Traces to**: User Story 8, Acceptance Scenario 1
+**Category**: Alternate Path
+
+- **Given** the release image built with this change
+- **When** a container runs `git --version`
+- **Then** it prints a git version
+- **And** an isolation request inside that install is not refused with the missing-git text
+
+#### Scenario: Base is the cached remote default when one exists, else local HEAD
+
+**Traces to**: User Story 1, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** two repositories, one with a cached `origin/HEAD` and one with no remote tracking refs
+- **When** a copy is created in each
+- **Then** the first copy is based on the commit `origin/HEAD` points to
+- **And** the second is based on the repository's current HEAD commit
+- **And** both hand-backs name their base commit
+
+#### Scenario Outline: A third-party helper commits inside its copy
+
+**Traces to**: User Story 1, Acceptance Scenario 4
+**Category**: Alternate Path
+
+- **Given** a `<program>` worker delegated with isolation on a repository
+- **When** the worker's run makes a change and commits it inside the copy
+- **Then** the commit lands on the copy's own branch inside the copy
+- **And** the shared workspace tree shows no such change
+
+**Examples**:
+
+| program | note |
+|---|---|
+| claude-code | runs with its own permission checks off; the copy is working-folder separation, not an added boundary |
+| opencode | same posture as claude-code |
+| codex | keeps its own `workspace-write` sandbox; that its commit access works inside a linked copy is proven by this test, not assumed |
+
+#### Scenario: Final end with a live background writer keeps the copy
+
+**Traces to**: User Story 3, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** an isolated child whose run reaches a final end that the check finds clean
+- **And** a background process this run started in the copy is still writing there
+- **When** the run end step decides the disposition
+- **Then** the copy is kept and named, not removed
+- **And** the hand-back reports that removal was deferred with the exact deferred line
+- **But** the background process is not killed by the disposition
+
+#### Scenario: A running inheriting helper defers the parent's clean removal
+
+**Traces to**: User Story 3, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** an isolated parent at a clean final end whose copy is still in use by one of its own inheriting helpers
+- **When** the run end step decides the disposition
+- **Then** the removal is deferred: the copy stays on disk and the deferral is visible in the hand-back and in `status`
+- **But** nothing re-checks or removes the copy later on its own — the deferred copy stays a kept, reported copy (FR-027), and a person or the parent decides what happens to it
+
+#### Scenario: A stopped borrower's background writer keeps the copy
+
+**Traces to**: User Story 3, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** an isolated parent, and one of its inheriting helpers that received a plain Stop and left a background process still writing in the copy (a Stop leaves its background processes alive)
+- **When** the owning run reaches a clean final end and the run end step decides the disposition
+- **Then** the copy is kept and reported, not removed — release is decided by whether anything still uses the copy, not by which sessions are running
+- **And** no background process is killed to simplify the disposal
+
+#### Scenario: A live descendant behind a stopped borrower keeps the copy
+
+**Traces to**: User Story 3, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** an inheriting helper that received a Stop but has a live grandchild helper still running in the copy (live descendants can hide behind a stopped node in the delegation tree)
+- **When** the owning run reaches a clean final end and the run end step decides the disposition
+- **Then** the copy is kept and reported — the release check accounts for borrowers' surviving processes and descendants beyond stopped nodes, and does not rely on the completion frontier (`pkg/agent/steer_completion.go::hasRunningOrQueuedDescendant` excludes stopped descendants)
+- **And** the deferral is visible, and nothing retries the removal automatically
+
+#### Scenario: Steering before the completion decision defers disposal
+
+**Traces to**: User Story 3, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** an isolated child finishing clean while a steering instruction is still pending for it
+- **When** its completion decision has not been accepted yet
+- **Then** no removal happens while that decision is pending
+- **And** the disposal runs only after the outcome decision is final, following the one removal rule
+
+#### Scenario: A replaced execution cannot dispose the copy
+
+**Traces to**: User Story 3, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** an isolated child whose execution was replaced by a newer one while an older completion attempt was in flight
+- **When** the stale attempt reaches its disposal step
+- **Then** the stale attempt removes nothing
+- **And** the copy's disposition is decided only by the currently accepted execution outcome
+
+#### Scenario: Queued isolated child fails visibly at admission
+
+**Traces to**: User Story 4, Acceptance Scenario 6
+**Category**: Error Path
+
+- **Given** an isolated request returned as queued with its session id
+- **When** admission runs and the request no longer passes validation
+- **Then** the existing session ends stopped with the exact text D-A1
+- **And** the concurrency slot is released, this admission created no copy, and the session id is never withdrawn
+
+#### Scenario: Repository changed while queued fails at admission
+
+**Traces to**: User Story 4, Acceptance Scenario 6
+**Category**: Edge Case
+
+- **Given** a queued isolated request whose repository is moved while it waits
+- **When** the queued session is promoted
+- **Then** the session ends stopped with the exact text D-A1 and the reason names what no longer holds
+- **But** the already-returned session id is never retroactively withdrawn
+
+#### Scenario: Stop during copy creation settles the attempt
+
+**Traces to**: User Story 4, Acceptance Scenario 6
+**Category**: Edge Case
+
+- **Given** an isolated child whose copy is being created at admission, the binding not yet recorded
+- **When** a Stop lands during that creation
+- **Then** the creation attempt is stopped, and the copy this admission made — commit-free, unbound — is settled by the narrow admission rule (CA 15:27Z Q3)
+- **And** the stop notice reports truthfully what happened: a copy was created and removed, or a partial leftover remains, named — never a claim that nothing exists
+
+#### Scenario: A Stop after the binding keeps the copy
+
+**Traces to**: User Story 6, Acceptance Scenario 2
+**Category**: Edge Case
+
+- **Given** an isolated child whose copy was created and its binding recorded at admission
+- **When** a Stop lands at any later moment
+- **Then** the copy is kept like any Stop (CA pre-ruling 14:53Z) and named in the stop notice
+- **But** the admission step does not remove it — it is a bound copy now, and only the run end step ever disposes of it
+
+#### Scenario: Admission failing after creation removes only its own commit-free copy
+
+**Traces to**: User Story 4, Acceptance Scenario 6
+**Category**: Error Path
+
+- **Given** an admission where the copy was created and the session-record write failed
+- **When** the admission settles the failure
+- **Then** the just-created copy — commit-free, owned by this admission — is removed under the narrow rule, and the session ends stopped with the exact D-A3 text
+- **And** if the removal itself fails, the copy stays, and the notice names it truthfully; nothing sweeps it
+
+#### Scenario: Omnipus's own record area refused as source
+
+**Traces to**: User Story 4, Acceptance Scenario 1
+**Category**: Error Path
+
+- **Given** a workspace whose record-keeping repository (the engine's own evidence repository) is named as `isolation.repo`, by its own path or through a name that resolves onto it
+- **When** the admission checks resolve the named repository's real top level and git common directory (symlinks followed) and compare them with the engine's record repository
+- **Then** the call is refused with text R9 exactly — the resolved identity matches
+- **And** no copy is created and no git-metadata access is granted for it
+
+#### Scenario: An independent project cloned under work/ is a valid source
+
+**Traces to**: User Story 1, Acceptance Scenario 1
+**Category**: Happy Path
+
+- **Given** a workspace whose `work/` folder is Omnipus's own record-keeping repository, and a project the person independently cloned at `work/my-project` with its own git metadata
+- **When** a parent delegates with `isolation.repo = "work/my-project"`
+- **Then** the request is admitted — the resolved top level and git common dir are the project's own, not the record repository's
+- **And** the copy is created from the project repository as in the happy path (CA 15:27Z Q2)
+
+#### Scenario: A symlink alias onto the record repository is refused
+
+**Traces to**: User Story 4, Acceptance Scenario 1
+**Category**: Error Path
+
+- **Given** a symlink inside `work/` whose target resolves onto Omnipus's record repository (its top level or its git common dir)
+- **When** a parent names the symlink's path as `isolation.repo`
+- **Then** the resolution follows symlinks to the real paths, the identity matches the record repository, and the call is refused with text R9
+- **And** the refusal is decided by the resolved real paths — a different name alone never admitted it (CA 15:27Z Q2, named test row 13)
+
+#### Scenario: Engine git operations run without repository-supplied callbacks
+
+**Traces to**: User Story 3, Acceptance Scenario 1
+**Category**: Alternate Path
+
+- **Given** a project repository that carries its own hook scripts and helper configuration
+- **When** Omnipus creates, inspects, checks or removes a copy in it
+- **Then** the engine operations complete without running any of those scripts or helpers
+- **And** any engine-operation failure is still reported with git's own output quoted
+
+#### Scenario: Turns without isolation keep today's resolution
+
+**Traces to**: User Story 5, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** every turn type the work-folder resolver serves, none of them carrying a requested or inherited isolation binding — native top-level and delegated-child turns, external-CLI dispatches initial and resumed, verifier turns rooted at their agent home, Omnipus's own turns, plan-resumed members, and the resolver's refusal and failure branches
+- **When** each turn resolves its work folder
+- **Then** every answer is exactly today's: the same folder, the same workspace id, the same refusal, the same override precedence
+- **And** a turn that follows an isolated turn does not inherit its copy as a root
+
+#### Scenario: Goal evidence reads the isolated copy
+
+**Traces to**: User Story 7, Acceptance Scenario 1
+**Category**: Alternate Path
+
+- **Given** a goal-bearing isolated child that wrote its artifact only inside its copy, while the shared folder holds a different file at the same relative path
+- **When** the acceptance criteria are checked and the goal is adjudicated
+- **Then** the evidence, the machine checks and the verifier read the copy at the saved base — not the shared folder's file
+- **And** an equivalent non-isolated goal is judged against the shared folder exactly as today
+
+#### Scenario: A gateway restart keeps the binding and the copy
+
+**Traces to**: User Story 6, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** an isolated child with a copy when the gateway restarts
+- **When** the boot pass runs
+- **Then** the copy folder and branch still exist and `status` still reports the same three values
+- **And** an eligible native helper is resumed into the same copy, while a third-party worker is left stopped with its copy kept
+
+#### Scenario Outline: Resume after a clean final end is refused
+
+**Traces to**: User Story 6, Acceptance Scenario 5
+**Category**: Error Path
+
+- **Given** an isolated child whose run reached a final end with `<outcome>` and no changes, so its copy and branch were removed and the binding cleared
+- **When** the parent calls `delegate action="resume"` on that session
+- **Then** the resume is refused with the exact continuation text C-1, naming `<session-id>` and `<outcome>`
+- **And** no copy is re-created, no second copy appears, and the session's recorded facts stay cleared (CA 15:27Z Q1)
+
+**Examples**:
+
+| outcome |
+|---|
+| done |
+| failed |
+
+#### Scenario Outline: A cleanly-finished child refuses every revival
+
+**Traces to**: User Story 6, Acceptance Scenario 5
+**Category**: Error Path
+
+- **Given** an isolated child whose run reached a clean final end — copy and branch removed, binding cleared, the server-only copy-removed marker written by the run end step with its record
+- **When** `<revival path>` targets that session
+- **Then** the revival is refused at the shared point (`pkg/agent/steering.go::reviveStoppedSessionWith`) with `<expected result>`
+- **And** no execution starts, no copy is re-created, and no shared-folder fallback happens (CA ruling 15:57Z)
+
+**Examples**:
+
+| revival path | expected result |
+|---|---|
+| `delegate action="resume"` | the exact C-1 tool text (`pkg/tools/delegate_followup.go::executeResume`) |
+| `delegate action="steer"` on the terminal record | the exact C-2 tool text (`::executeSteer` → `::steerReviveStopped`) |
+| a person's eligible direct message to the inactive conversation | the exact C-3 chat line, and no execution starts (`pkg/agent/steering.go::reviveInactiveInbound`) |
+| `delegate action="respond"` on the terminal record | the exact C-2 text with the prefix `delegate: respond:` (`pkg/tools/delegate_respond.go::deliverNative`, both revive branches) |
+| a redirect whose stop is still landing when the helper finishes clean (the waiting redirect) | the parent receives the existing "redirect not delivered" report carrying the refusal (`pkg/agent/steer_redirect.go::awaitStoppedAndRevive` → `::reportUndeliveredRedirect`) |
+
+#### Scenario: Redirect of a cleanly-finished child returns the final-end text
+
+**Traces to**: User Story 6, Acceptance Scenario 5
+**Category**: Error Path
+
+- **Given** an isolated child whose run reached a clean final end — copy and branch removed, the copy-removed marker written
+- **When** the parent calls `delegate action="redirect"` on that session
+- **Then** the result is the C-1 text with the prefix `delegate: redirect:`, not the advice `Use action="resume" to start its next round.` (`pkg/tools/delegate_redirect.go::executeRedirect`)
+- **And** nothing is replaced, no execution starts and no copy is re-created; a finished helper without the marker keeps today's text (final parallel map item 3)
+
+#### Scenario: Chat redirect and task-run end input are unchanged
+
+**Traces to**: User Story 5, Acceptance Scenario 1
+**Category**: Happy Path
+
+- **Given** a finished helper, and separately a task run that receives a message while it ends
+- **When** a person sends `/redirect` to the finished helper, and the task run's end input is handed on
+- **Then** `/redirect` refuses as today (`commands.ErrNothingToRedirect`, `pkg/agent/command_controls.go::RedirectSessionTurn`), and the task run starts its next turn as today (`pkg/agent/task_run_end_input.go::handOnRunEndMessages`)
+- **And** neither path gains a text or a check (final parallel map item 3)
+
+#### Scenario: Accepted late message keeps the copy and starts the next round
+
+**Traces to**: User Story 6, Acceptance Scenario 6
+**Category**: Edge Case
+
+- **Given** an isolated child whose copy is clean, and one message to it accepted while its run is finishing
+- **When** the run reaches its final end and the completion step decides on the accepted message (`pkg/agent/steer_completion.go::processFinishingItems`)
+- **Then** the next round starts at once in the same copy and the message is answered there
+- **And** the copy and branch are not removed, no copy-removed marker is written, and the clean-final refusal does not fire; the run end step decides removal only after that decision, at the end of the round that answers the message (FR-038; final parallel map item 4)
+
+#### Scenario: Non-isolated revival is unchanged
+
+**Traces to**: User Story 5, Acceptance Scenario 1
+**Category**: Happy Path
+
+- **Given** a non-isolated child that finished, stopped, or went inactive
+- **When** each revival path runs — resume, steer, a person's direct message
+- **Then** every path behaves exactly as today: a next round, a steer, a revival — no refusal, no new message
+- **And** the clean-final refusal and S-1 never fire for a session that never had a copy
+
+#### Scenario: Resume of a stopped child queues and reuses its copy
+
+**Traces to**: User Story 6, Acceptance Scenario 1
+**Category**: Alternate Path
+
+- **Given** a stopped isolated child with a kept copy, and the concurrency limit fully used
+- **When** the parent resumes it and the session queues behind the limit
+- **Then** `status` and `peek` still carry the recorded `isolation_path` / `isolation_branch` while it waits — the binding is durable and does not depend on the lifecycle state
+- **And** when a slot frees, the session is admitted into the same copy — never a second one
+
+#### Scenario: A partial removal keeps the surviving artifact named
+
+**Traces to**: User Story 3, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** a clean final end where the folder was removed but the branch deletion failed (or the reverse)
+- **When** the disposition settles
+- **Then** the binding survives: `status` and `peek` keep carrying `isolation_path` and `isolation_branch`, and `isolation_changed` is `false`
+- **And** the hand-back names the surviving artifact with the exact partial-removal line, and nothing retries the removal automatically
+
+#### Scenario: A partial survivor without its checkout is refused truthfully
+
+**Traces to**: User Story 3, Acceptance Scenario 1
+**Category**: Error Path
+
+- **Given** a session whose disposition removed the copy folder but kept the branch — a survivor record, no intact checkout
+- **When** a revival path targets that session: `delegate resume` (or steer, or a person's direct message)
+- **Then** the revival is refused with the truthful S-1 text for that surface, naming what survives
+- **And** nothing re-creates the copy and nothing falls back to the shared folder; the recorded facts stay unchanged
+
+#### Scenario: Recorded disposition values survive continuation
+
+**Traces to**: User Story 3, Acceptance Scenario 2
+**Category**: Edge Case
+
+- **Given** a changed copy that recorded `isolation_changed: true` at its final end
+- **When** the parent resumes it, it queues behind the concurrency limit, runs, and is stopped again before any new final end
+- **Then** every read in every one of those states — queued, running, stopped — still reports the recorded `true` on both output surfaces
+- **And** no lifecycle transition resets the recorded value; only a new completed disposition writes a new one (FR-014)
+
+#### Scenario: Status reports recorded facts, not a live disk probe
+
+**Traces to**: User Story 3, Acceptance Scenario 2
+**Category**: Edge Case
+
+- **Given** a stopped isolated child with a kept copy whose folder a person deletes by hand
+- **When** the parent reads `status` or `peek`
+- **Then** the recorded fields are unchanged — the fields never re-derive per read and do not track later external changes
+- **And** the prose does not claim a live existence check it did not perform
+
+#### Scenario Outline: A crash between copy creation and the binding write
+
+**Traces to**: User Story 6, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** a `<helper kind>` isolated child whose copy folder and branch were created, then the gateway died before the binding write landed — no binding is recorded, the artifacts exist, and their names carry the child session id
+- **When** the session's next admission happens: `<next admission>`
+- **Then** `<expected outcome>`
+
+**Examples**:
+
+| helper kind | next admission | expected outcome |
+|---|---|---|
+| native (eligible for boot resume) | the boot pass re-admits the session | the admission verifies the recovery candidate and the recorded original base, and adopts the same-session leftover — it reuses the folder and branch (the branch-collision rule R6 does not fire — no new branch is created), completes the binding with the **recovered base** (the base the creation step recorded on the session record before creating the copy — the original admission's base, never the leftover checkout's current tip), and starts the helper in it; never a second copy (FR-037) |
+| third-party | the existing boot rule leaves the worker stopped | the worker stays stopped; the leftover stays kept and attributable by its session id; a later manual re-adoption follows the same same-session rule |
+| either | the session is never re-admitted | the leftover remains a debt-list item (CA-9 B) — no startup reaper, no sweep |
+
+#### Scenario: A crash recovery keeps the original base
+
+**Traces to**: User Story 6, Acceptance Scenario 1
+**Category**: Edge Case
+
+- **Given** an admission that created the copy at commit C0 and wrote C0 to the session record **before** creating it, then the gateway died before the binding write, and while the copy sat unbound the repository's cached default moved on to C1 **and** a commit landed in the leftover checkout, advancing its branch to C2 (folder and branch names unchanged, still checked out on the branch)
+- **When** the session's next admission verifies the recovery candidate and adopts the leftover
+- **Then** the recovered base is exactly C0 — read from the session record, not from the checkout — and the recovered binding and the hand-back both name C0, not the moved source default C1 and not the advanced branch tip C2
+- **And** a later disposition compares against C0 (FR-036), so the C0→C2 committed work shows as changes and the copy cannot be certified clean from the tip alone; no fetch or re-resolution happens
+
+#### Scenario: A recovery candidate without a recorded base is not adopted
+
+**Traces to**: User Story 6, Acceptance Scenario 1
+**Category**: Error Path
+
+- **Given** a same-session recovery candidate that passes every name and checkout check, but the session record holds no readable original base (the record was lost or damaged outside the engine — the engine always writes it before creating the copy)
+- **When** the session's next admission runs
+- **Then** the adoption is refused with deferred outcome D-A4 — the session ends stopped with its exact text, the leftover stays untouched and reported (CA-9 B), and nothing is certified clean from the current tip
+
+#### Scenario: A foreign branch with the recovery name is refused
+
+**Traces to**: User Story 4, Acceptance Scenario 5
+**Category**: Error Path
+
+- **Given** a branch named `worktree-<child-session-id>` that exists **without** this session's own unbound copy folder (a foreign or person-created branch)
+- **When** the session's next admission runs
+- **Then** the recovery-candidate verification fails and the first-creation checks apply: the call is refused with R6, quoting the branch name
+- **And** a session with an existing bound copy never reaches a first-creation collision check at all — continuation creates no branch
+
+#### Scenario Outline: A retry keeps the starter kind of the run it retries
+
+**Traces to**: User Story 6, Acceptance Scenario 4
+**Category**: Alternate Path
+
+- **Given** `<run kind>` with the fixture: `<fixture>`
+- **When** the retry's authority and approval attendance are decided
+- **Then** the authority outcome is: `<authority outcome>`
+- **And** the attendance outcome is: `<attendance outcome>` — the binding B4 rule is "ask only when a person can be reached": an ask goes to the carried root person chat; with no reachable person, an approval-needing command is refused at once, naming the command and rule, reported via the A7 route
+
+**Examples**:
+
+| run kind | fixture (starter · initiator · saved allowance · permission edge · reachable person) | authority outcome | attendance outcome | gap |
+|---|---|---|---|---|
+| plan member retried after a failure | starter agent (plan engine) · initiator the retried member · saved allowance the **failed run's own, strictly tighter** than the plan's current allowance (for example depth 1 remaining against the plan's 3) · the member's own edge present · the plan's carried root person chat exists (CA-B4-1 carry-forward) | driving the **actual member-retry pickup**, the retry proceeds on the failed run's tighter allowance — assert the counter did not reset **and cannot recover the plan's larger allowance** (the tightness is the discriminating fixture, not a label) | a command needing approval asks in the plan's carried root person chat | #1261 gap 1 |
+| plan step reassigned after a person approved the plan | distinct **reassigner A** calls the reassignment (`pkg/tools/task.go::applyReassignment` records A as the run's initiator) · assignee **B** · the A→B edge exists for the reassignment and is **revoked before pickup** · the plan's root person chat exists | when the plan picks the step up, **B's dispatch is refused at the initiator→assignee check** (`pkg/agent/loop_delegation_initiated.go::authorizeInitiatedRunFor`) — **B never starts**; assert the refusal at dispatch, not a later tool-command refusal after a start | no ask is raised (authority refuses first); assert no approval card exists anywhere | #1261 gap 2 |
+| automatic self-created task retried after an ordinary failure | a self-created task started automatically with **no self-delegation edge**, under its stored exemption · that run **fails** · the retry drives the **same failed task** through the failed-run-to-retry transition (`pkg/agent/task_run_loop.go::consumeTaskAttempt`; `::retryAuthority` sets `Direct: true`) · **no reachable person** | **the retry of the failed task starts** with the exemption intact — assert the same task id is picked up and starts (not marked unable-to-start as `Direct`, and not a new subtask standing in for the retry) | asserted as its own case: an approval-needing command under that retry is **refused at once** — no queued ask, naming the command and rule, reported via the A7 route (B4 rule (c)) | #1261 gap 3 |
+| task a person started, retried | a **person** starts an agent-created task · that run **fails** · the ensuing **automatic retry** runs (not a manual re-run) · the original creating agent's edge **revoked** since the start · the run's own chat exists | the automatic retry records the **person start** (D8 A) and proceeds on the carried person authority — independent of the revoked agent edge; assert it is the automatic retry of the same task | an approval-needing command asks in the run's own chat (approval card + the #1604 needs-you notice); assert the destination | #1261 gap 4 |
+
+### Test Hierarchy
+
+| Level | Scope | Purpose |
+|---|---|---|
+| Unit | Refusal order and texts; path resolution; branch/base selection; clean-vs-changed decision; session record write/read | The contract's exact texts and the decision rules, in isolation |
+| Integration | Launch → admission → copy creation → turn root → completion disposition; external-CLI run folder and lock key; stop/resume/redirect over a copy; disposal ownership (background writer, borrower running **or stopped**, descendant behind a stopped borrower, pending steering, replaced execution); deferred admission outcomes immediate and queued; creation-time Stop and admission-failure rollback (narrow rule); protected-source identity (incl. symlink alias, independent nested project); engine git callback policy; goal evidence; restart binding; crash between creation and binding; resume after a clean final end | The seams: launcher, resolver, completion, external dispatch, verifier/judge evidence |
+| Contract | `DelegateRunAction`, `DelegateStatusResponse`, `DelegatePeekResponse` against the schemas; regeneration diff; tool-schema and description parity | Hard Constraint #8 |
+| E2E | Delegation with isolation on a real repository, native and one third-party CLI | The user-visible behaviour, including the merge-back in a project repository under the narrowed guard (FR-020) and the evidence-repository refusal |
+
+Integration assertions must observe the real outcomes — the folder on disk, the branch in the repository, the session binding, the parent notice text and the released slot — never only a function's return value. Race rows (background writer, borrower, steering-in-flight) use deterministic barriers, not timing windows.
+
+### Hands-on UAT rows (written at spec time)
+
+| Row | Acceptance criterion | Steps | Expected result | Affected area | Validator critical path | Automation candidate |
+|---|---|---|---|---|---|---|
+| H1 | US-1 AS1 | In a workspace with a real project under `work/`, ask an agent to delegate a coding helper with isolation | Helper works in its own copy; the shared tree is untouched; chat shows the delegation line | `delegate` run path (native) | Re-drive the delegation on its own instance; check the copy folder and branch exist while running | Yes — stable after RED |
+| H2 | US-2 AS1 | Delegate a read-only helper with isolation, let it finish | Copy and branch gone; hand-back carries the clean line | Completion disposition | Re-drive and inspect the folder list and the hand-back text | Yes |
+| H3 | US-3 AS1+AS2 | Delegate a helper that edits a file; read `status` after completion | Copy kept; hand-back names folder, branch, base; `status` shows the three fields | Completion + status/peek | Re-drive; compare the three fields against the folder and branch on disk | Yes |
+| H4 | US-1 AS4 | Delegate the same task to a third-party worker with isolation | Program runs with the copy as its working folder; its changes land in the copy | External dispatch (B2) | Re-drive with the same CLI on its own account | Partially — needs a real CLI key |
+| H5 | US-4 AS1/AS2 | Ask an agent to delegate with isolation to a folder that is not a repository | Refusal text R2 appears in chat; no helper starts | Refusal surface | Re-drive the same bad call | Yes |
+| H6 | US-6 AS1 | Stop a working isolated helper mid-task, then resume it | Same copy folder before and after; work continues where it stopped | Stop/resume over a copy | Re-drive stop and resume; compare folder and branch ids | No — timing-sensitive |
+| H7 | US-3 AS3 (merge-back) | After H3, ask the parent agent to merge the kept branch with ordinary git commands in the project repository under `work/`; then re-drive one evidence-repository mutation attempt | The parent agent's merge succeeds under the normal tool policy (no merge step, no approval card); a conflict, if driven, is handled with git as usual (`git merge --abort`) and merges nothing; the evidence-repository attempt is still refused | Agent merge + guard scope | Re-drive the agent merge; the validator independently re-drives the merge and the evidence-repository refusal | Yes |
+| H8 | US-5 AS1 | Delegate without isolation; run the pre-change regression set | Behaviour identical to today; no `children/` folder | Default path | Re-drive a plain delegation | Yes — permanent regression row |
+| H9 | US-8 AS1 | In a real Docker install of the release image, ask an agent to delegate with isolation | The image's git works; the copy is created; no missing-git refusal | Release image (FR-019) | Validator re-drives on its own Docker install | Partially — needs the built image |
+| H10 | US-7 AS1 | In two isolated sibling sessions, run an `environment_setup` install of the same tool | Two separate install folders, one per copy; neither sees the other's | `environment_setup` under a copy | Re-drive one sibling's install and inspect both folders | Yes |
+
+### Test Implementation Order
+
+| Order | Test Name | Level | Traces to BDD Scenario | Description |
+|---|---|---|---|---|
+| 1 | delegate_run_isolation_refusals | Unit | All pre-launch refusal scenarios (R1–R7, R9) | Exact texts, fixed order, no session record, no folder; creation failure is not in this pack (it is D-A2, row 15) |
+| 2 | delegate_run_isolation_contract | Contract | isolation on a non-run action is schema-rejected | Schema validation incl. `additionalProperties: false` |
+| 3 | isolation_branch_and_base | Unit | Base is the cached remote default… | Branch name derivation; base selection both ways; hand-back names the base |
+| 4 | isolation_clean_vs_changed | Unit | Clean helper's copy…; Changed helper's copy… | The decision table incl. gitignored-only and check-failure cases |
+| 5 | isolation_turn_root | Integration | Isolated helper works in its own copy… | Resolver override roots the child turn in the copy; default turns untouched |
+| 6 | isolation_lifecycle | Integration | Redirect and resume…; stop_all…; queued…; retry… | One copy per session across controls; queue creates nothing |
+| 7 | external_isolation_lock | Integration | Third-party helper starts in the copy…; Two isolated helpers… | Copy as work folder; lock key per copy |
+| 8 | gitguard_merge_policy | Integration | Parent merges its helper branch in a project repository under work/; The evidence-repository guard follows every route to its target | Parent-agent merge in a project repository under `work/` allowed (normal tool policy; conflict → `git merge --abort`); evidence-repository mutations refused with read verbs allowed; bypass routes, fail-closed and the independent-repo positive per dataset D9 |
+| 9 | environment_setup_isolated_repro | Integration | Isolated sibling installs are separate… | The #1050 reproduction test (D7 A: close with it if green) |
+| 10 | isolation_e2e_native_and_3p | E2E | H1/H3 rows | Real repository, real delegation |
+| 11 | TestIsolationDisposalOwnership | Integration | Final end with a live background writer…; A running inheriting helper…; A stopped borrower's background writer…; A live descendant behind a stopped borrower…; Steering before the completion decision…; A replaced execution cannot dispose… | The run end step owns removal; release decided by real users of the copy (incl. a stopped borrower's surviving writer and a descendant behind a stopped node); deferral visible; **no automatic re-check** — the deferred copy stays kept; no stale disposal |
+| 12 | TestIsolationStopKeepsCopy | Integration | Stop never removes a child's copy; stop_all keeps every…; A Stop after the binding keeps the copy | Stop keeps and names every bound copy, changed or clean |
+| 13 | TestIsolationProtectedSourceRefused | Integration | Omnipus's own record area refused as source; A symlink alias onto the record repository is refused; An independent project cloned under work/ is a valid source | R9 decided by resolved identity (real top level and git common dir, symlinks followed); record repo and its symlink alias refused; independent project under `work/` admitted — the CA 15:27Z Q2 cases |
+| 14 | TestEngineGit_NoRepositoryCallbacks | Integration | Engine git operations run without repository-supplied callbacks | Real git: engine operations succeed with callbacks disabled; failures honest |
+| 15 | TestIsolationDeferredAdmission | Integration | Queued isolated child fails visibly at admission; Repository changed while queued…; Copy creation failure settles the session at admission | Deferred outcomes D-A1…D-A3 on the existing session, immediate **and** queued; slot release; truthful notices; no retroactive "no session" |
+| 16 | TestDelegateIsolationToolParity | Contract + Integration | Status and peek report a kept copy; isolation on a non-run action is schema-rejected; Resume of a stopped child queues and reuses its copy; A partial removal keeps the surviving artifact named; A partial survivor without its checkout is refused truthfully; Recorded disposition values survive continuation; Status reports recorded facts, not a live disk probe | Real `delegate` execution on **both output surfaces**: schema, description text, recorded-facts presence, the retention transitions changed-kept → queued → running → stopped (`true` retained) and survivor → revival refused (S-1), queued continuation, partial survivors, full removal, manual deletion; input shapes (null/scalar/empty/wrong-type/unknown field/multi-trigger); non-isolated output unchanged |
+| 17 | TestGoalEvidenceReadsIsolatedCopy | Integration | Goal evidence reads the isolated copy | Criteria, machine check and verifier resolve the copy at the saved base; conflicting shared-folder artifact cannot pass |
+| 18 | TestExternalCommitInCopy | Integration (live CLIs) | A third-party helper commits inside its copy | Per-program commit proof; Codex's live outcome proven here, never assumed |
+| 19 | TestRetry1261_MemberRetryKeepsDelegationBudget | Unit | A retry keeps the starter kind… (gap 1) | Actual member-retry pickup under a saved allowance **strictly tighter than the plan's**: the tighter values govern and cannot be recovered (D7 row 1 oracles); the carried root chat receives the ask; failing-first |
+| 20 | TestRetry1261_ReassignmentAuthorityAndAttendance; TestRetry1261_SelfTaskRetryKeepsExemption; TestRetry1261_PersonStartedRetryIsPersonStart | Unit | A retry keeps the starter kind… (gaps 2–4) | Gap 2: A assigns to B, the A→B edge revoked before pickup — **B's dispatch refused, B never starts**; gap 3: the **same failed self-created task** picked up by its retry with the exemption intact (not a new subtask), plus the no-reachable-person refusal as its own case; gap 4: the **automatic** retry of a person-started task despite the creator's revoked edge (not a manual re-run); independent authority and attendance oracles per D7 rows 2–4; failing-first before RED |
+| 21 | TestIsolationRestartBinding | Integration | A gateway restart keeps the binding and the copy | Binding and copy survive; native resume reuses, external stays stopped |
+| 22 | TestTurnRoot_NoIsolation_PreservesExistingResolution | Integration | Turns without isolation keep today's resolution | Every resolver-served turn type keeps today's answer; no root leak between turns |
+| 23 | TestIsolationStopDuringCreation | Integration | Stop during copy creation settles the attempt | CA 15:27Z Q3 named test: a Stop mid-creation settles this admission's own commit-free copy by the narrow rule; truthful notice; a Stop after the binding keeps (row 12) |
+| 24 | TestIsolationAdmissionFailureRollback | Integration | Admission failing after creation removes only its own commit-free copy | CA 15:27Z Q3 named test: D-A3 rollback removes only this admission's commit-free copy; failed cleanup stays, reported; no commits ever lost |
+| 25 | TestIsolationCrashBeforeBinding | Integration | A crash between copy creation and the binding write; A crash recovery keeps the original base; A recovery candidate without a recorded base is not adopted; A foreign branch with the recovery name is refused | Deterministic interruption (injected, not a timing window): crash after `git worktree add`, before the binding write; recovery does not fail on R6; the source default moves C0 → C1 **and the leftover child branch advances C0 → C2 while unbound** — the recovered base is still **exactly C0** (read from the session record written before the copy existed; asserted in the binding, hand-back and disposition), and the C0→C2 committed change shows, so the copy cannot be disposed as clean; the missing-record case refuses adoption (D-A4, leftover kept and reported); the foreign-branch negative refuses with R6; external stays stopped; no sweep |
+| 26 | TestIsolationResumeAfterCleanRemoval | Integration | Resume after a clean final end is refused | CA 15:27Z Q1 named test: resume of a clean done/failed session returns the exact C-1 text; no re-creation; kept-copy resumes still work |
+| 27 | TestIsolationCleanFinalRefusesSteer | Integration | A cleanly-finished child refuses every revival (steer) | CA ruling 15:57Z named test: steer of a clean-final session (`executeSteer` → `steerReviveStopped` → `ReviveStoppedSession` → `reviveStoppedSessionWith`) returns the exact C-2 text; no execution starts |
+| 28 | TestIsolationCleanFinalRefusesInboundRevival | Integration | A cleanly-finished child refuses every revival (person message) | CA ruling 15:57Z named test: a person's direct message to the inactive clean-final conversation (`reviveInactiveInbound` → `reviveStoppedSessionWith`) produces the exact C-3 chat line; no execution starts |
+| 29 | TestRevivalRegressionNonIsolatedUnchanged | Integration | Non-isolated revival is unchanged; Chat redirect and task-run end input are unchanged | All revival paths on non-isolated sessions behave exactly as today — no refusal, no new message; kept-copy and intact-copy revivals still work; one "unchanged" row for `/redirect` in the chat (refuses a finished helper as today) and one for task-run end input (next turn starts as today) (final parallel map item 3) |
+| 30 | TestIsolationTurnRootOverrideRanking | Unit | FR-010 (override ranking) | With the copy override set, `resolveTurnWorkDirAndWorkspaceOrRefuse` roots the turn in the copy: an agent-home branch (`WithSystemAgentAgentHomeOverride` System-Agent request, or the `IDOmnipus` unconditional rooting) still wins over it; without an agent-home branch the copy beats workspace resolution; with the plan-resume override also set (a state session kinds cannot produce), the resume tree wins, matching today's code order (CA spec check 16:31Z) |
+| 31 | gitguard_evidence_repo_routes | Integration | The evidence-repository guard follows every route to its target | Every route refused when it reaches `<workspace>/work/.git` after resolution: `.git` file (gitdir pointer / worktree), `GIT_DIR`, `--git-dir`, `-C` into `work/`, symlinked folder; fail-closed: undeterminable target treated as the evidence repository; positive: an independent project repository under `work/` follows the normal tool policy (dataset D9; founder Q4, CA text 21 Dec 16:20Z) |
+| 32 | TestIsolationCleanFinalRefusesRespond | Integration | A cleanly-finished child refuses every revival (respond) | Final parallel map item 3: `delegate respond` to a clean-final session, through both revive branches of `deliverNative`, returns the exact C-2 text with the prefix `delegate: respond:`; no execution starts |
+| 33 | TestIsolationCleanFinalRefusesWaitingRedirect | Integration | A cleanly-finished child refuses every revival (waiting redirect) | Final parallel map item 3: a redirect whose stop is landing while the helper finishes clean; the parent receives the existing "redirect not delivered" report carrying the refusal and ending after the reason, without "Re-issue delegate redirect, or use delegate resume."; a report with any other cause keeps that advice (control); no execution starts, no copy re-created |
+| 34 | TestIsolationCleanFinalRedirectText | Integration | Redirect of a cleanly-finished child returns the final-end text | Final parallel map item 3: `delegate redirect` on a clean-final session returns the C-1 text with the prefix `delegate: redirect:`, not "Use action=\"resume\""; a finished helper without the marker keeps today's text |
+| 35 | TestIsolationAcceptedLateMessageKeepsCopy | Integration | Accepted late message keeps the copy and starts the next round | Final parallel map item 4: finish clean with one accepted late message; the message is answered in the same copy; no removal and no copy-removed marker before that decision (deterministic barrier, not a timing window) |
+
+### Test Datasets
+
+#### Dataset D1: isolation.repo validation
+
+| # | Input | Boundary Type | Expected Output | Traces to | Notes |
+|---|---|---|---|---|---|
+| 1 | `work/my-project` (existing git repo) | Valid representative | Child admitted; copy created | BDD Scenario: Isolated helper works in its own copy… | Happy path |
+| 2 | Field absent | Null / nil | Today's behaviour exactly | BDD Scenario: Default path unchanged… | The off switch is absence (CA-3) |
+| 3 | `/etc` (absolute) | Out of range | Refusal R1, no session | BDD Scenario: Absolute repo path refused | |
+| 4 | `work/../secrets` | Traversal | Refusal R1, no session | BDD Scenario: Absolute repo path refused | |
+| 5 | Symlink inside the workspace → outside | Special name | Refusal R1, no session | BDD Scenario: Repo path that escapes… | Resolution rule: symlinks followed |
+| 6 | `children/<other-session>` | Scope boundary | Refusal R7, no session | BDD Scenario: Path inside the copies folder refused | |
+| 7 | `work/notes` (plain folder) | Wrong type | Refusal R2, no session | BDD Scenario: Not-a-repository refused | The named folder itself must be the repository; no upward search |
+| 8 | `work/ghost` (does not exist) | Missing file | Refusal R2, no session | BDD Scenario: Not-a-repository refused | Same text, honestly ("is not a git repository") |
+| 9 | `work/empty` (repo, unborn HEAD) | Zero state | Refusal R3, no session | BDD Scenario: Repository without commits refused | |
+| 10 | `""` (empty string) | Empty | Schema-level rejection (`minLength: 1`) | BDD Scenario: isolation on a non-run action… | Contract, not a runtime text |
+| 11 | git not on PATH | Dependency failure | Refusal R4 verbatim, no session | BDD Scenario: Missing git refused… | S5 binding text |
+| 12 | `worktree-<id>` branch already in repo | Duplicate | Refusal R6, branch untouched | BDD Scenario: Existing branch name refused | |
+| 13 | Symlink inside `work/` resolving onto the record repository (its top level or its git common dir) | Alias | Refusal R9, no session, no access granted — decided by resolved real paths, symlinks followed | BDD Scenario: A symlink alias onto the record repository is refused | CA 15:27Z Q2 named case (test row 13) |
+| 14 | Caller is an isolated child | State | Refusal R5; same call without the field admitted | BDD Scenario: Re-isolation from an isolated child refused | |
+| 15 | `work` itself (the engine's own record-keeping repository, named directly) | Identity match | Refusal R9, no session, no access granted | BDD Scenario: Omnipus's own record area refused as source | CRIT-002; resolved top level and common dir both match |
+| 16 | A plain folder inside the record-keeping repository (no `.git` of its own) | Wrong type | Refusal R2 ("not a git repository") — the named folder itself must be the repository; no upward search | BDD Scenario: Not-a-repository refused | Identity-based R9 cannot fire without a repository to resolve |
+| 17 | `isolation: null` | Wrong type | Schema-level rejection | BDD Scenario: isolation on a non-run action… | Field is absent-or-object |
+| 18 | `isolation: "work/my-project"` (scalar) | Wrong type | Schema-level rejection | BDD Scenario: isolation on a non-run action… | |
+| 19 | `isolation: { repo: 5 }` (wrong type) | Wrong type | Schema-level rejection | BDD Scenario: isolation on a non-run action… | |
+| 20 | `isolation: { repo: "work/my-project", mode: "worktree" }` (unknown nested field) | Additional property | Schema-level rejection (`additionalProperties: false`) | BDD Scenario: isolation on a non-run action… | No mode enum exists (CA-3) |
+| 21 | Absolute path on a machine without git (two triggers) | Multiple triggers | R1 fires first — the fixed order decides | BDD Scenario: Absolute repo path refused | One deterministic outcome |
+| 22 | An independent project repository cloned under `work/` (own `.git`, own top level and common dir) | Valid source (identity differs) | Admitted — the principal use case (US-1 AS1) | BDD Scenario: An independent project cloned under work/ is a valid source | CA 15:27Z Q2 positive fixture beside the negative rows |
+| 23 | An independent repository nested inside the record repository's working tree (own metadata, not the record repo's) | Valid source (identity differs) | Admitted — identity decides, not tree containment | BDD Scenario: An independent project cloned under work/ is a valid source | CA 15:27Z Q2: a name or prefix match alone never refuses |
+
+#### Dataset D2: base and branch selection
+
+| # | Input | Boundary Type | Expected Output | Traces to | Notes |
+|---|---|---|---|---|---|
+| 1 | Repo with cached `origin/HEAD` | Min (one remote default) | Base = that commit; hand-back names it | BDD Scenario: Base is the cached remote default… | CA-7 A |
+| 2 | Repo with remotes but no cached `origin/HEAD` | Missing ref | Base = current HEAD commit | BDD Scenario: Base is the cached remote default… | |
+| 3 | Repo with no remote at all | Zero state | Base = current HEAD commit | BDD Scenario: Base is the cached remote default… | |
+| 4 | Cached `origin/HEAD` **and** a detached local HEAD elsewhere | Precedence | Base = the cached default commit — the cached default wins (FR-008); assert the exact commit id | BDD Scenario: Base is the cached remote default… | MIN-001 fix |
+| 5 | Detached local HEAD with no cached default | Unusual state | Base = the detached HEAD commit; assert the exact commit id | BDD Scenario: Base is the cached remote default… | No fetch ever (CA-7 A) |
+| 6 | Two delegations at once | Concurrency | Two distinct branch names, no collision | BDD Scenario: Two isolated helpers… | Session ids are unique |
+
+#### Dataset D3: end-of-copy disposition
+
+| # | Input (state found in the copy) | Boundary Type | Expected Output | Traces to | Notes |
+|---|---|---|---|---|---|
+| 1 | Nothing changed | Min | Copy + branch removed; clean hand-back line | BDD Scenario: Clean helper's copy… | Compared against the base saved at admission (FR-036), never a re-resolved ref |
+| 2 | Tracked file modified | One change | Kept; hand-back names folder/branch/base | BDD Scenario: Changed helper's copy… | |
+| 3 | Untracked file added only | One change | Kept | BDD Scenario: Changed helper's copy… | Untracked counts as changed |
+| 4 | New commit only, tree clean | One change | Kept | BDD Scenario: Changed helper's copy… | |
+| 5 | Only gitignored files differ | Near-clean | Removed (clean) | BDD Scenario: Clean helper's copy… | Gitignored does not keep a copy |
+| 6 | Copy folder vanished before the check | Missing file | Check reported as failed in the hand-back; nothing re-created | BDD Scenario: Changed helper's copy… (never guesses "clean") | Behavioral Contract, error flows |
+| 7 | Change staged only (index staged, working tree matches it) | One change | Kept | Dataset D3, compared against the saved base | Staged work is changed work |
+| 8 | Tracked file deleted | One change | Kept | BDD Scenario: Changed helper's copy… | |
+| 9 | Tracked file renamed | One change | Kept | BDD Scenario: Changed helper's copy… | |
+| 10 | Clean copy, but removal fails partway (branch delete fails after the folder is gone, or the reverse) | Partial failure | Binding survives: fields stay present (`isolation_changed: false`, **retained across any later continuation**); exact partial-removal line names the survivor; **no automatic retry**; the survivor record is not an intact checkout — revival refuses with S-1 | BDD Scenario: A partial removal keeps the surviving artifact named; A partial survivor without its checkout is refused truthfully | Presence and retention per the recorded binding (MAJ-003), not the disk state |
+| 11 | Gateway restart between the check and the removal | Interrupted boundary | Binding survives; the run end step re-decides the disposition; nothing is swept | BDD Scenario: A gateway restart keeps the binding and the copy | |
+| 12 | Source ref moved after admission (`origin/HEAD` advanced) | Stale comparison | Disposition still compares against the saved admission base | BDD Scenario: Changed helper's copy… | FR-036 |
+| 13 | Borrower received a plain Stop, its background process still writing in the copy; owning run at a clean final end | Stopped borrower | Copy kept and reported; release decided by real users of the copy; the writer is not killed | BDD Scenario: A stopped borrower's background writer keeps the copy | Stop behaviour unchanged (`stop_session.go::stopSessionAccepted`) |
+| 14 | Borrower stopped, a live grandchild helper still running in the copy; owning run at a clean final end | Descendant behind a stopped node | Copy kept and reported; the release check does not rely on the completion frontier | BDD Scenario: A live descendant behind a stopped borrower keeps the copy | `steer_completion.go::hasRunningOrQueuedDescendant` excludes stopped descendants |
+
+#### Dataset D4 (regression): the default delegation path
+
+| # | Input | Previous Behaviour | Must Still Produce | Traces to |
+|---|---|---|---|---|
+| 1 | `delegate run` without `isolation` | Shared folder, existing refusal paths; native helpers keep their concurrency; the external per-path lock serialises same-folder external runs | Identical, and no `children/` folder | Regression: delegation default |
+| 2 | `delegate status` / `peek` on a non-isolated child | Current fields and prose only | No `isolation_*` fields present; prose unchanged | Regression: status/peek shape |
+| 3 | Plan-engine resume (`OpenIsolatedCheckoutAtCommit` path) | Existing degrade-and-force semantics | Unchanged — new functions added beside, old symbols untouched | Regression: plan-engine resume |
+| 4 | Contract test `TestContract_ADR091_DelegateRunActionRejectsWait` | `wait`/`allow_blocking_question` rejected | Still rejected after the field is added | Regression: contract shape |
+| 5 | Any turn with no requested or inherited isolation binding — every resolver-served turn type | Today's folder, workspace id, refusals, override precedence | Identical for each type; no root leak from a preceding isolated turn | Regression: turn-root resolution (FR-035, test order row 22) |
+
+#### Dataset D5: engine git callback policy (CRIT-003)
+
+| # | Input | Boundary Type | Expected Output | Traces to | Notes |
+|---|---|---|---|---|---|
+| 1 | Project repository carrying its own hook scripts and helper configuration | Repository-supplied callbacks present | Engine create, inspect, check and remove succeed; none of the callbacks run with engine authority | BDD Scenario: Engine git operations run without repository-supplied callbacks | Real git; negative proof, per FR-029 |
+| 2 | Same repository, and an engine operation fails for an unrelated reason | Failure honesty | The failure is reported with git's own output quoted | BDD Scenario: Engine git operations… | No silent degrade |
+
+#### Dataset D6: deferred admission outcomes and interruption boundaries (MAJ-002, MAJ-007, CA 15:27Z Q3)
+
+| # | Input | Boundary Type | Expected Output | Traces to | Notes |
+|---|---|---|---|---|---|
+| 1 | Repository moved or removed while queued | State change at admission | Session ends stopped with D-A1; slot released; this admission created no copy | BDD Scenario: Repository changed while queued fails at admission | |
+| 2 | Repository no longer a project repository at admission | State change at admission | D-A1 with the reason named | BDD Scenario: Queued isolated child fails visibly at admission | The R1–R7 + R9 checks repeat at admission |
+| 3 | `git worktree add` fails at admission — **immediate** and **queued** variants | Dependency failure | D-A2 with git's output quoted on the existing session; slot released; attempt artifacts settled by the narrow rule; truthful leftover line if cleanup fails | BDD Scenario: Copy creation failure settles the session at admission | Never a pre-launch "no session" answer |
+| 4 | Session-record write fails after the copy exists | Persistence failure | D-A3: this admission's own commit-free copy removed under the narrow rule; failed cleanup → copy stays, reported with the truthful D-A3 line | BDD Scenario: Admission failing after creation removes only its own commit-free copy | CA 15:27Z Q3 named test row 24 |
+| 5 | Stop lands during copy creation (before the binding write) | Concurrent control | Attempt stopped; this admission's commit-free copy settled by the narrow rule; stop notice truthful (removed, or leftover named) | BDD Scenario: Stop during copy creation settles the attempt | CA 15:27Z Q3 named test row 23 |
+| 6 | Stop lands after the binding write | Concurrent control | Copy kept like any Stop and named in the notice — the narrow rule no longer applies | BDD Scenario: A Stop after the binding keeps the copy | CA pre-ruling 14:53Z |
+| 7 | Crash after `git worktree add`, before the binding write (gateway death, deterministic injection), then before recovery the source's cached default moves C0 → C1 **and** a commit lands in the leftover checkout, advancing its branch to C2 (names and checkout unchanged) | Crash boundary + mutable leftover | Native re-admission verifies the recovery candidate **and the recorded original base** (written before the copy was created), adopts the same-session leftover (R6 does not fire — no new branch), and records the **recovered base = the session record's C0** — not the moved C1, not the advanced tip C2; later comparison runs against C0, so the C0→C2 committed work shows as changes and clean disposal from the tip is impossible; external stays stopped with the leftover kept; never-adopted leftovers are a debt-list item | BDD Scenario Outline: A crash between copy creation and the binding write; A crash recovery keeps the original base | FR-037 + FR-036; no reaper, no sweep, no fetch |
+| 8 | A branch named `worktree-<child-session-id>` exists without this session's unbound copy folder (foreign or person-created) | Foreign collision | The recovery verification fails; first-creation checks apply; refusal R6 naming the branch | BDD Scenario: A foreign branch with the recovery name is refused | MAJ-007 negative case; a bound session never reaches a first-creation collision check |
+| 9 | A verified recovery candidate whose session record holds no readable original base (record lost or damaged by external interference) | Missing recorded base | D-A4: no adoption, session ends stopped with its exact text; the leftover stays untouched and reported (CA-9 B); nothing certified clean from the tip | BDD Scenario: A recovery candidate without a recorded base is not adopted | MAJ-007 round 5; the engine never produces this state (record-first ordering) |
+
+#### Dataset D8: continuation, revival and recorded facts (CA 15:27Z Q1; CA ruling 15:57Z; MAJ-003)
+
+| # | Input | Boundary Type | Expected Output | Traces to | Notes |
+|---|---|---|---|---|---|
+| 1 | Clean done session, copy removed at its final end; parent resumes | Terminal continuation | Resume refused with the exact C-1 text; no re-creation | BDD Scenario Outline: Resume after a clean final end is refused | CA 15:27Z Q1 |
+| 2 | Clean failed session, copy removed at its final end; parent resumes | Terminal continuation | Same C-1 text, `<outcome>` = failed; no re-creation | same outline | |
+| 3 | Clean-final session; parent sends `delegate steer` | Revival path 2 | Refused with the exact C-2 tool text; no execution starts | BDD Scenario Outline: A cleanly-finished child refuses every revival | CA ruling 15:57Z |
+| 4 | Clean-final session; person sends a direct message | Revival path 3 | Refused with the exact C-3 chat line; no execution starts | same outline | |
+| 5 | Non-isolated finished / stopped / inactive child; each revival path | Revival regression | Today's behaviour exactly on all three paths — no refusal, no new message | BDD Scenario: Non-isolated revival is unchanged | CA ruling 15:57Z |
+| 6 | Stopped session with an intact kept copy; parent resumes behind a full concurrency limit | Queued continuation | Fields stay present while queued (recorded binding); admission reuses the same copy | BDD Scenario: Resume of a stopped child queues and reuses its copy | MAJ-003 |
+| 7 | Changed-kept copy (`isolation_changed: true` recorded); resume → queued → running → stopped | Recorded-fact retention | The recorded `true` is reported in **every** state, on both output surfaces; no transition resets it | BDD Scenario: Recorded disposition values survive continuation | MAJ-003 |
+| 8 | Survivor record (folder gone, branch kept); resume — or steer, or a person message | Survivor refusal | Refused with the truthful S-1 text naming the survivor; nothing re-created, no shared-folder fallback | BDD Scenario: A partial survivor without its checkout is refused truthfully | MAJ-003 |
+| 9 | Intact kept copy; `delegate steer` or a person's direct message | Usable continuation | Both paths revive into the same copy as today-with-copy — kept-copy continuation stays usable on every surface | Contract: kept-copy presence table; C-1…C-3 block | Preserved by the clean-final refusals being scoped to removed-copy sessions |
+| 10 | Clean-final session; parent sends `delegate respond` (terminal record, and the stop-landed-in-race branch) | Revival path 4 | Refused with the exact C-2 text, prefix `delegate: respond:`; no execution starts | BDD Scenario Outline: A cleanly-finished child refuses every revival | Final parallel map item 3 |
+| 11 | Redirect waiting for its stop to land; the helper meanwhile finishes clean | Revival path 5 | The parent gets the existing "redirect not delivered" report carrying the refusal, ending after the reason (no "Re-issue delegate redirect, or use delegate resume."); no execution starts | same outline | Final parallel map item 3 |
+| 12 | Clean-final session; parent sends `delegate redirect` | Pre-revival branch | The C-1 text with prefix `delegate: redirect:`, not "Use action=resume"; a finished helper without the marker keeps today's text | BDD Scenario: Redirect of a cleanly-finished child returns the final-end text | Final parallel map item 3 |
+| 13 | Clean isolated child with one message accepted while it finishes | Accepted late message | Next round starts at once in the same copy; the message is answered; no removal, no marker | BDD Scenario: Accepted late message keeps the copy and starts the next round | Final parallel map item 4 |
+
+#### Dataset D7: retry starter kind, authority and attendance oracles (#1261, MAJ-006)
+
+Each row fixes the concrete fixture values and asserts the two outcomes **independently**: (a) the authority result — which action is permitted or refused; (b) the attendance result — whether an approval is asked, and where, or that it is refused at once. B4 binding rule: ask only when a person can be reached; the ask goes to the carried root person chat (CA-B4-1); no reachable person → refuse at once, naming the command and rule, reported via the A7 route.
+
+| # | Fixture (starter · initiator · saved allowance · permission edge · reachable person) | Authority oracle (assert the exact result) | Attendance oracle (assert the exact result) | Traces to | Notes |
+|---|---|---|---|---|---|
+| 1 | starter agent (plan engine) · initiator the retried member · saved allowance the **failed run's own, strictly tighter than the plan's current allowance** (e.g. depth 1 remaining vs the plan's 3) · member's own edge present · plan's carried root person chat exists | driving the **actual member-retry pickup**, the retry proceeds on the failed run's tighter allowance; assert the counter did not reset **and cannot recover the plan's larger allowance** | the approval-needing command **asks in the plan's carried root person chat**; assert the ask's destination | outline example 1 (gap 1) | failing-first test row 19 |
+| 2 | distinct **reassigner A** calls the reassignment (`pkg/tools/task.go::applyReassignment` records A as initiator) · assignee **B** · the A→B edge exists for the reassignment, **revoked before pickup** · plan's root person chat exists | at pickup, **B's dispatch is refused at the initiator→assignee check** (`pkg/agent/loop_delegation_initiated.go::authorizeInitiatedRunFor`) — **B never starts**; assert refusal at dispatch, not a later command refusal after a start | **no ask is raised** (authority refuses first); assert no approval card exists anywhere | outline example 2 (gap 2) | failing-first test row 20 |
+| 3 | self-created task started automatically with **no self-delegation edge**, under its stored exemption · that run **fails** · the retry drives the **same failed task** (`pkg/agent/task_run_loop.go::consumeTaskAttempt`; `::retryAuthority` sets `Direct: true`) · **no reachable person** | **the retry of the failed task starts** with the exemption intact; assert the same task id is picked up and starts — not marked unable-to-start as `Direct`, and **not a new subtask standing in for the retry** | its own case: an approval-needing command under that retry is **refused at once**, naming command + rule, reported via the A7 route (B4 rule (c)) | outline example 3 (gap 3) | failing-first test row 20 |
+| 4 | a **person** starts an agent-created task · that run **fails** · the ensuing **automatic retry** runs (not a manual re-run) · the original creating agent's edge **revoked** since the start · the run's own chat exists | the automatic retry records the **person start** (D8 A) and proceeds on the carried person authority, independent of the revoked edge; assert it is the automatic retry of the same task | an approval-needing command **asks in the run's own chat** (approval card + the #1604 needs-you notice); assert the destination | outline example 4 (gap 4) | failing-first test row 20; CA-B4-3 |
+
+The fresh-copy rule of isolation retries (FR-016) stays separate from these oracles: these rows fix authority and attendance only.
+
+#### Dataset D9: git-guard evidence-repository routes (founder Q4, CA text 21 Dec 16:20Z)
+
+Deciding fact: which `.git` the target resolves to, not whether the path starts with `work/`. Today's guard treats everything under `work/` as evidence; this narrows it (CA, 22 Dec 2026, 00:42Z).
+
+| # | Input (route the command uses) | Boundary Type | Expected Output | Traces to | Notes |
+|---|---|---|---|---|---|
+| 1 | A `.git` **file** (gitdir pointer or worktree link) whose target is `<workspace>/work/.git` | `.git` file route | Refused — the followed target is the evidence repository | Outline: The evidence-repository guard follows every route to its target | gitdir pointers and worktrees both resolve through the `.git` file |
+| 2 | `GIT_DIR=<workspace>/work/.git` | Environment route | Refused — the environment route reaches the evidence repository | same outline | |
+| 3 | `git --git-dir <workspace>/work/.git …` | Flag route | Refused — the flag route reaches the evidence repository | same outline | |
+| 4a | `git -C <workspace>/work …` — `work/` itself (no repository of its own above it) | Working-folder route | Refused — resolves to the evidence repository `<workspace>/work/.git` | same outline | An independent repository under `work/` reached by `-C` is row 7, allowed |
+| 4b | `git -C <workspace>/work/<sub> …` where `<sub>` has no `.git` of its own, so it resolves up to `work/.git` | Working-folder route | Refused — resolves to the evidence repository `<workspace>/work/.git` | same outline | Same deciding fact as 4a; the resolution walks up only while no repository of its own is found |
+| 5 | A symlinked folder whose resolution lands in the evidence repository | Symlink route | Refused — symlinks are followed before the decision | same outline | Same resolution rule as refusal R9 |
+| 6 | A command whose target repository cannot be determined | Fail-closed | Refused — treated as the evidence repository | same outline | CA text: "the guard fails closed" |
+| 7 | `git -C <workspace>/work/<proj> …` where `<proj>` is a nested repository with its own `.git` (own top level and git common dir) | Positive | Allowed — an independent repository, it follows the normal tool policy, like any other folder | same outline; Scenario: Parent merges its helper branch in a project repository under work/ | The merge-back rule itself (parent agent or a person, ordinary git) |
+| 8 | Any mutating command targeting the evidence repository directly (existing rule) | Regression | Still refused; read verbs (`log`, `blame`, `show`, `diff`) still allowed | same outline | The evidence repository's rules do not change |
+
+### Regression Test Requirements
+
+| Existing Behaviour | Existing Test | New Regression Test Needed | Notes |
+|---|---|---|---|
+| `DelegateRunAction` shape | `pkg/api/generated/adr091_contract_test.go::TestContract_ADR091_DelegateRunActionRejectsWait` (+ `…RejectsAllowBlockingQuestion`) | No — existing tests re-run | Must stay green across regeneration |
+| Turn-root resolution | Existing resolver tests in `pkg/agent` | Yes — default-path guard asserting no copy is read without isolation | The HIGH-risk row's guard |
+| Plan-engine resume checkout | Existing `pkg/gitevidence/isolation_test.go` cases | No — old symbols untouched; suite re-runs | Map risk note |
+| Third-party per-path lock | Existing `pkg/agent` external-dispatch tests | Yes — lock key equals the copy when isolated, the work folder otherwise | CA-10 A |
+| Resume of a stopped or finished child (`delegate_followup.go::executeResume`) | Existing followup tests | Yes — a resume of a session whose copy still exists reuses it unchanged; a resume after a clean final end is refused with C-1 (no next round) | CA 15:27Z Q1 |
+
+---
+
+## Functional Requirements
+
+- **FR-001**: The system MUST add the optional `isolation` object (one required property `repo`) to `DelegateRunAction` in `contracts/components/schemas/DelegateRunAction.yaml`, regenerated in the same atomic commit, before any Go code (CA-1, CA-3).
+- **FR-002**: The system MUST add `isolation_path`, `isolation_branch` and `isolation_changed` to both `DelegateStatusResponse` and `DelegatePeekResponse`, written by the same owner in the same contract commit (CA-6).
+- **FR-003**: A `delegate run` call without `isolation` MUST behave exactly as today — shared folder, existing refusal paths, and unchanged concurrency — for native and third-party helpers alike; "without isolation" means neither a requested nor an inherited binding (S1). The external per-path run lock's unchanged behaviour is stated in FR-017.
+- **FR-004**: The system MUST validate `isolation.repo` in the fixed pre-launch order (path shape R1, repository R2, unborn repository R3, record-keeping identity R9, git present R4, caller isolation R5, branch R6, copies-folder R7) and refuse with exactly the listed text, starting no child; copy creation is not a pre-launch check — its failure is the deferred outcome D-A2 (FR-030, MAJ-002).
+- **FR-005**: The system MUST refuse an isolation request with the S5 text verbatim when git is not installed: `<helper> was not started: an isolated copy needs git, which is not installed here.` (S5).
+- **FR-006**: The system MUST refuse re-isolation from a session that already works in an isolated copy (R5); its non-isolated helpers inherit the copy (S8).
+- **FR-007**: The system MUST create every copy at `workspaces/<workspace-id>/children/<child-session-id>/`, outside `work/`; the copy's place needs no change to `pkg/sandbox/gitguard.go` (CA-2 A). The guard is narrowed only as FR-020 states (founder Q4, 21 Dec 2026).
+- **FR-008**: The system MUST create the copy as a linked git worktree on a new branch `worktree-<child-session-id>`, based on the repository's cached `origin/HEAD` commit when one exists — which takes precedence over any local HEAD state, including a detached HEAD — else on its current HEAD commit, with no network fetch (CA-7 A).
+- **FR-009**: The system MUST create the copy at admission — never at queue time — whether admission runs immediately after launch or after the request leaves the concurrency queue, and record it on the child session in a server-only field; admission MUST distinguish three cases (MAJ-007): first creation repeats all pre-launch checks (R1–R7 + R9, including the branch-collision rule); continuation of an existing binding creates no copy and checks no collision; recovery of an unbound same-session creation repeats the path/source/authority checks, verifies the recovery candidate, and does **not** apply the collision rule — and resolves and saves the base commit once, at admission — before creating the copy, on the session record (a recovery adopts the base that record already holds; FR-037) (D4 table, D6, the admission-cases table, CA-5 A, FR-030, FR-037).
+- **FR-010**: The system MUST root an isolated child's turn in its copy through the shared work-folder resolver, so file tools, shell, sandbox rules and installs follow the copy (CA-4 A). The copy override rides the resolver's existing dir-override slot — the same precedence point as the plan-resume tree (`pkg/agent/workspace_reroot.go::resumeWorkDirOverrideFromContext`, set by `::WithResumeWorkDirOverride`): it roots the turn after the two agent-home branch points (the System-Agent `::WithSystemAgentAgentHomeOverride` request and `coreagent.IDOmnipus`'s unconditional agent-home rooting, both inside `pkg/agent/workspace_reroot.go::resolveTurnWorkDirAndWorkspaceOrRefuse`) and before workspace resolution (`workspace.FindForAgentPreferring`); the two dir overrides are mutually exclusive by session kind — a delegated isolated helper is never a Play-resumed plan member — and the defensive tiebreak if both were ever set is today's code order, the resume tree first (CA spec check 16:31Z, FR-010 ranking).
+- **FR-011**: The system MUST grant an isolated child read-write access to exactly the one named repository's `.git` directory — nothing wider — so the child can commit; this sandbox rule change gets the security review (HARD-RULES R9) before build and the result goes to the founder as a security note (S6).
+- **FR-012**: The system MUST, when an isolated child's run reaches a final end (done or failed), run the end-of-copy check and remove copy and branch when clean (no tracked change, staged change, untracked file, rename, deletion or new commit; gitignored files alone do not count), comparing against the base saved at admission (S2, D6, CA pre-ruling 14:53Z).
+- **FR-013**: The system MUST keep a changed copy forever — no timer, no sweep, no reaper — and name its folder, branch and base commit in the hand-back (S2, S3, CA-9 B).
+- **FR-014**: The system MUST report a session's copy through `isolation_path`, `isolation_branch` and `isolation_changed` in `status` and `peek` as recorded binding-and-disposition facts — present per the kept-copy presence table, independent of lifecycle state, never re-derived per read, retained across every continuation state until a new completed disposition writes a new value, and cleared only when the disposition completes fully; `isolation_changed` is absent exactly when no completed check has decided a value (CA-6, FR-031, MAJ-003).
+- **FR-015**: The system MUST keep every bound copy on a Stop — a Stop never removes a bound copy, changed or clean, including `stop_all` over the whole tree — and MUST name the copy in each stop notice; while a session's copy exists and is intact, a redirect, revive or resume MUST reuse it and never create a second one. After a clean final end removed the copy, the session MUST refuse **every** revival path — `delegate resume` with the exact C-1 text, `delegate steer` with the exact C-2 text, `delegate respond` with the exact C-2 text under the prefix `delegate: respond:`, a waiting redirect through the existing "redirect not delivered" report, a person's direct message with the exact C-3 chat line — enforced once in `pkg/agent/steering.go::reviveStoppedSessionWith`, the one body every revival path reaches, after the record is read and before the instruction is stored; `delegate redirect` on such a session MUST return the C-1 text with the prefix `delegate: redirect:` instead of advising a resume (`pkg/tools/delegate_redirect.go::executeRedirect`); `/redirect` in the chat and task-run end input stay unchanged (final parallel map items 2–3) — with the run end step writing the server-only copy-removed marker alongside the record it already writes (no new wire field); non-isolated revival is unchanged. A survivor record without its checkout MUST be refused truthfully on every revival path with S-1 — no reuse of a missing checkout, no re-creation, no shared-folder fallback (CA pre-ruling 14:53Z; CA 15:27Z Q1; CA ruling 15:57Z).
+- **FR-016**: The system MUST start a retry of an isolated child as a fresh session with a fresh copy, leaving the old kept copy untouched and still reported (D8 A).
+- **FR-017**: The system MUST give a third-party helper with isolation the copy as its program's working folder, one path for Claude Code, Codex and OpenCode, and MUST key the per-path run lock on the copy so isolated third-party siblings run in parallel (S7, CA-10 A). ADR-032 decision 1 gets a dated correction with the #1979 decision record (CA owns it; B2 drafts the text).
+- **FR-018**: The system MUST deliver isolation by dedicated new functions beside the existing ladder — never by degrading to a shared subfolder and never by modifying `OpenIsolatedCheckoutAtCommit` / `RemoveIsolatedCheckout` (S9, CA brief trap, map risk note).
+- **FR-019**: The system MUST add git to the release image (`docker/Dockerfile.goreleaser`), owned by Team B inside this epic, with the package security read and the image-size change reported on the epic (S4).
+- **FR-020**: The system MUST NOT merge automatically on any surface — no merge step, no approval card; a kept branch under `work/` is merged with ordinary git commands in the project repository, by the parent agent or a person, with conflicts handled by git as usual (for example `git merge --abort`) (founder Q4, 21 Dec 2026; CA text 21 Dec 16:20Z). The git-evidence guard narrows accordingly: it protects **only Omnipus's own evidence repository** (`<workspace>/work/.git`), decided after following `-C`, `--git-dir`, `GIT_DIR`, `.git` files (gitdir pointers, worktrees) and symlinks; an independent project repository under `work/` follows the normal tool policy; the evidence repository's rules do not change (read verbs only); and the guard **fails closed** — if the target repository cannot be determined, the command is treated as acting on the evidence repository and refused (S2/S3; R9 Sonnet review required for landing 1).
+- **FR-021**: The system MUST reproduce the #1050 behaviour with a failing-first test before writing any product code for it, and close it with that test if re-rooting alone already fixes it (D7 A).
+- **FR-022**: The system MUST implement the #1261 retry and plan gaps (lane B3) under the rule "a retry keeps the starter kind of the run it retries; a person's retry is a person start", with failing-first tests asserting, per gap, both the concrete authority result and the concrete B4 attendance result (dataset D7 oracles), and the security-lead re-check covering **all four gaps** before landing (D8 A; issue #1261's completion condition).
+- **FR-023**: The system MUST NOT offer `isolation` on any `delegate` action other than `run`, and MUST NOT add a mode enum, a `none` value, a worktree lock, a `.worktreeinclude` mechanism or git-redirection checks (CA-3, CA-8).
+- **FR-024**: The system MUST fail the end-of-copy check visibly (in the hand-back) when it cannot decide, keeping whatever exists, and MUST report crash-leftover copies as a debt-list item instead of sweeping them (CA-9 B, Behavioral Contract).
+- **FR-025**: The system MUST make the run end step the only remover of a bound copy, and MUST decide release by whether anything still **uses** the copy, never by which sessions are still running: the session bound at admission owns the copy, its inheriting helpers are borrowers of the same copy, and removal happens only when the owning run has reached a final end (done or failed), the end-of-copy check finds the copy clean, no process of the owning run still uses the copy, no process of **any borrower** still uses the copy — including a borrower that received a plain Stop, whose background processes stay alive by design — and no live descendant of any borrower beyond a stopped node in the delegation tree still uses it; the release check MUST NOT rely on the completion frontier (`pkg/agent/steer_completion.go::hasRunningOrQueuedDescendant`), which excludes stopped descendants, and MUST NOT kill any process to simplify disposal (CA pre-ruling 14:53Z; CRIT-001).
+- **FR-026**: The system MUST defer any disposal while the owning run's outcome decision is pending — steering not yet decided, or the execution replaced by a newer one — and only the currently accepted execution outcome may dispose; a stale execution MUST NOT remove anything (CRIT-001).
+- **FR-027**: The system MUST report deferred or failed removal visibly: the copy stays, the hand-back and `status` carry the exact deferred or partial-removal line, and nothing retries removal automatically; a clean final end where any borrower's processes — running or left behind by a Stop — or any descendant beyond a stopped borrower still use the copy ends as a kept, reported copy (CRIT-001, FR-025).
+- **FR-028**: The system MUST refuse as an isolation source exactly one thing: the repository Omnipus itself keeps for its own record-keeping — decided by resolved real paths, symlinks followed, comparing the named repository's resolved top level **and** its resolved git common directory against the engine's own record repository (`pkg/gitevidence/repo.go::Open`); a name or path-prefix match alone MUST NOT refuse, and a separate project repository cloned under `work/` (or inside another repository's working tree) with its own metadata is a valid source; the named folder itself MUST be the repository (no upward search), the check runs before any copy is created or any access granted, and the granted access MUST cover only that resolved repository's metadata (CRIT-002; CA 15:27Z Q2).
+- **FR-029**: The system MUST run every engine git operation on a copy — create, inspect, check, remove — with repository-supplied callbacks (hooks, configured helpers) disabled, and MUST still report engine-operation failures honestly with git's own output (CRIT-003).
+- **FR-030**: The system MUST separate pre-launch refusals (R1–R7, R9: no session record, no copy) from deferred admission failures (D-A1…D-A3 on the existing session — immediate and queued alike, since the session record exists before admission in every path), MUST release the concurrency slot on any deferred failure, MUST settle artifacts by the narrow admission rule (CA 15:27Z Q3: the admission step removes only the copy it made in this same admission, with no commits on it — anything else stays a reported kept copy, CA-9 B), and MUST make every notice truthful about what remains, including a failed cleanup; a session is never retroactively answered with "no session" (MAJ-002, R2-MAJ-002).
+- **FR-031**: The system MUST implement the kept-copy fields as recorded binding-and-disposition facts per the presence table in the Contract section — lifecycle-independent, never re-derived per read, retained values surviving continuation — in the tool's own schema **and** its action description text as well as the generated contracts, and MUST prove parity on the real tool execution with the named test `TestDelegateIsolationToolParity` across the state transitions changed-kept → queued → running → stopped (recorded `true` retained) and survivor → revival refused (S-1), plus the queued-continuation, partial-removal and manual-deletion states, checking both output surfaces — non-isolated output unchanged (MAJ-003).
+- **FR-032**: For a goal-bearing isolated child, the system MUST resolve the goal's evidence, machine acceptance criteria and verifier adjudication against the child's copy at the saved base — never the shared folder — while preserving secret scanning, caller authority and the verifier's read confinement; a non-isolated goal is judged exactly as today (MAJ-004).
+- **FR-033**: The system MUST give both native and third-party helpers the copy as their work location when isolated, and the parent's copy when inheriting, per the execution matrix (API and Data); for Claude Code and OpenCode this is working-folder separation, not an added enforcement boundary (ADR-032), Codex keeps its own sandbox where its effective person preset has not disabled it, and commit-inside-the-copy MUST be proven for each of the three programs by test — the per-path run lock applies to the external dispatch path only, keyed on the copy (MAJ-005).
+- **FR-034**: The system MUST close the four #1261 gaps (delegation budget retained on a member retry; plan approval is not standing authority for a later-reassigned step; the self-task exemption survives a retry; a person-started retry records the person) with the starter-kind rule of D8 A, each gap proven by a failing-first test driving the **actual** failure path — the member-retry pickup under a strictly tighter saved allowance; the reassigned member's **dispatch** refused (the assignee never starts) after the reassigner's edge is revoked; the **same failed self-created task** picked up by its retry with the exemption intact; the ensuing **automatic** retry of a person-started task despite the creator's revoked edge — asserting the concrete authority result **and** the concrete B4 attendance result from dataset D7, and the security-lead re-check covering **all four gaps** before landing (MAJ-006, D8 A).
+- **FR-035**: The system MUST keep every turn with no requested or inherited isolation binding on today's exact resolution — the same folder, workspace id, refusal and override precedence — for every turn type the work-folder resolver serves: native top-level and delegated-child turns (`pkg/agent/loop_run_turn.go::resolveWorkspaceAndModel`), external-CLI dispatches initial and resumed (`pkg/agent/external_dispatch.go::runExternalCLISubTurn`), verifier turns rooted at their agent home (`WithSystemAgentAgentHomeOverride`, produced by `pkg/agent/verifier_adjudication.go::runVerifierAdjudication`), Omnipus's own turns, plan-resumed members (`WithResumeWorkDirOverride`), and the resolver's membership-refusal and work-dir-failure branches — proven by the named test `TestTurnRoot_NoIsolation_PreservesExistingResolution`, with no copy root leaking into a later non-isolated turn (MAJ-009).
+- **FR-036**: The system MUST pin every clean/changed comparison to the base commit saved at admission — or, for an adopted crash leftover, to the **recovered base**: the base commit the creation step recorded on the session record before creating the copy (the original admission's base, independent of the leftover checkout's mutable tip), never a fresh resolution of the repository's default branch — MUST keep the binding and the copy across a gateway restart (native eligible helpers resume into the same copy; third-party workers stay stopped with the copy kept, per the existing boot rule), and MUST define the durable outcome of every partial side effect (folder removed but branch kept, branch removed but folder kept, a check interrupted by a restart) as a visible, kept-and-named recorded state (MAJ-007, FR-027).
+- **FR-037**: The system MUST define the crash boundary between copy creation and the binding write deterministically (MAJ-007). The creation step MUST record the original base **before** it creates any copy and before any child work — a server-only field of the session record that step already writes, durably persisted; no new file and no new git ref carries it (CA addition 16:25Z). After a gateway death in that window, the leftover folder and branch stay attributable by the child session id carried in their names; the next admission of the **same** child session MUST verify the recovery candidate (this session's folder, this session's branch name, the folder checked out on that branch) **and** the presence of the recorded original base, then adopt the leftover — reuse the folder and branch, complete the binding with the **recovered base read from that record** (the original admission's base C0 — never the leftover checkout's current tip, which a commit made while unbound can advance, and never a re-resolved default), never create a second copy, and never refuse through the branch-collision rule R6, because no new branch is being created; a candidate that fails verification is treated as a first-creation collision and refused with R6; a candidate that verifies but finds **no recorded base** refuses adoption outright (D-A4 — the leftover stays a reported kept copy, CA-9 B, nothing certified clean from the tip); any other session's leftovers are never adopted; a third-party worker stays stopped with its leftover kept and attributable (existing boot rule), a session never re-admitted leaves the leftover as a debt-list item (CA-9 B), and no startup reaper or sweep is added and no new wire field is introduced. Adoption — including source default movement while unbound (C0 → C1) **and** child-branch advance while unbound (C0 → C2: the adopted base stays C0 and the committed change shows, so the copy cannot be disposed as clean) and the foreign-collision negative and the missing-record outcome — is proven by the deterministic interruption test `TestIsolationCrashBeforeBinding`.
+- **FR-038**: The system MUST NOT lose an accepted message to an isolated helper that reaches a final end. When the helper finishes while a message to it is already accepted, or while a result of its own helper is waiting, the completion step starts its next round at once (`pkg/agent/steer_completion.go::processFinishingItems`, today's behaviour), and the run end step MUST decide removal only **after** that decision: with an accepted late message or a waiting helper result, the copy stays, no copy-removed marker is written, and the next round uses the same copy, so the clean-final refusal never fires on this path. Removal ownership stays with the run end step (FR-025); proven by the named test `TestIsolationAcceptedLateMessageKeepsCopy` (final parallel map item 4).
+
+## Success Criteria
+
+- **SC-001**: Every pre-launch refusal trigger (R1–R7, R9) produces its exact text with no child session and no copy folder; every deferred admission outcome (D-A1…D-A3, immediate and queued) settles the existing session with its exact text, a released slot and truthful notices — dataset D1's refusal rows and dataset D6 green.
+- **SC-002**: Two isolated native helpers on one repository run concurrently, each rooted in its own copy; a third-party pair runs concurrently the same way — working-folder separation, with commit-inside-the-copy proven for each of the three programs (Codex proven live, not assumed); native helpers without isolation run concurrently with no run lock, per the execution matrix.
+- **SC-003**: A changed helper's copy survives completion, stop, redirect, resume, retry and a gateway restart, and is reported identically by `status` and `peek` as recorded facts — including across a queued continuation and a partial removal, with recorded values retained across every continuation state (changed-kept survives queue → running → stop → resume until a new completed disposition writes a new value).
+- **SC-004**: A clean helper whose run reaches a final end with nothing still using the copy leaves zero trace: no folder under `children/`, no branch in the repository, binding cleared. A clean child that is stopped, or whose disposal was deferred (a borrower's surviving processes, a descendant behind a stopped node) or partly failed, keeps its copy — named and reported, per the one removal rule (final end, clean, unused).
+- **SC-005**: Without the `isolation` field, the regression dataset (D4, 5 rows) is byte-identical to the pre-change behaviour.
+
+---
+
+## Reachability
+
+- **Tool registration**: none — no new tool. The feature is a new optional parameter on the existing `delegate` tool, which is already registered and policy-covered for every agent that may delegate: the global ceiling entry `"delegate": "allow"` in `pkg/config/defaults.go`, the per-agent seeds in `pkg/coreagent/seed.go`, and the ADR-090 role grants in `pkg/coreagent/role_policies_adr090.go`. Tool policies are per tool, not per field, so no policy file changes and the ceiling reconcile (`config.ReconcileToolPolicyCoverage`) is untouched. An agent that may call `delegate` today can ask for isolation once this lands; an agent whose policy denies `delegate` is unchanged.
+- **Screen**: none under the default (F1 A). The feature is reachable end to end from chat: an agent's `delegate` call, the refusal or hand-back text in the conversation, and `delegate status`/`peek` on request. A backend-only change with no screen is correct here because the invoking surface is the existing tool; it is not a library-only change.
+- **Test plan execution**: RED fails first on **rows 1–35** of the Test Implementation Order — the full revised pack, including the round-3 rows 11–26 and the round-4 rows 27–29 (disposal ownership with stopped borrowers, stop/admission narrow-rule cases, protected-source identity, deferred admission, tool parity with the retention transitions, goal evidence, external commits, the four #1261 oracle rows, restart binding, no-isolation regression, crash recovery with the original-base and foreign-collision cases, and the clean-final refusal on all three revival paths plus the non-isolated revival regression), plus the FR-010 ranking row 30 and the merge-back rows (row 8's flipped merge policy and row 31's guard routes, fail-closed and independent-repo positive, dataset D9), plus the final-map rows 32–35 (respond, waiting redirect, redirect text, accepted late message) — and on the hands-on rows **H1–H10** (the QA author owns the pack; this spec never edits its assertions); GREEN implements; CHECK audits; the hands-on rows H1–H10 run on the cut commit of the landing branch under the hands-on pipeline, tester and independent validator on separate instances (H9's Docker install and H10's independent installs included — the image and install acceptance is part of the pack, not an extra).
+
+## User-facing documentation
+
+| TODO | UI / behaviour change | User-facing page | Matching update |
+|---|---|---|---|
+| DOC-001 | `delegate` gains the optional `isolation` parameter; hand-backs and stop notices can name a kept copy folder and branch | `docs/reference/built-in-tools.md` (the `delegate` row) | Document the parameter, when a parent agent should use it, the refusal sentences, and that nothing is ever merged automatically |
+| DOC-002 | An isolated child may write exactly one repository's `.git`; git-guard behaviour after founder Q4 (the guard protects only the evidence repository; a kept branch is merged with ordinary git by the parent agent or a person; no merge step, no approval card) | `docs/security.md` | Document the one-grant rule, the known shared-`.git` consequence, and the merge-back rule for copies of projects under `work/` (including the guard's route-following and fail-closed behaviour) |
+| DOC-003 | The release image now ships git | `docs/docker.md` | One line: the image includes git and why (isolated helper copies) |
+
+No other user-visible behaviour changes; `docs/tasks.md` and the delegation pages need no update under the default (F1 A). If F1 answers B or C, DOC-001 grows the screen description and a frontend lane opens (see the F1 section).
+
+## Traceability Matrix
+
+| Requirement | User Story | BDD Scenario(s) | Test Name(s) | Documentation TODO(s) |
+|---|---|---|---|---|
+| FR-001 | US-5 | isolation on a non-run action is schema-rejected | delegate_run_isolation_contract | DOC-001 |
+| FR-002 | US-3 | Status and peek report a kept copy | delegate_run_isolation_contract; isolation_lifecycle | DOC-001 |
+| FR-003 | US-5 | Default path unchanged…; Turns without isolation keep today's resolution | external default-path row of isolation_e2e_native_and_3p; TestTurnRoot_NoIsolation_PreservesExistingResolution; dataset D4 | DOC-001 |
+| FR-004 | US-4 | Absolute repo path…; Repo path that escapes…; Path inside the copies folder…; Not-a-repository…; Repository without commits refused; Existing branch name refused; Omnipus's own record area refused as source; A symlink alias onto the record repository is refused; An independent project cloned under work/ is a valid source | delegate_run_isolation_refusals; TestIsolationProtectedSourceRefused | DOC-001 |
+| FR-005 | US-4 | Missing git refused with the S5 text… | delegate_run_isolation_refusals | DOC-001 |
+| FR-006 | US-4 | Re-isolation from an isolated child refused | delegate_run_isolation_refusals | DOC-001 |
+| FR-007 | US-1 | Isolated helper works in its own copy… | isolation_turn_root | DOC-002 |
+| FR-008 | US-1 | Base is the cached remote default…; Child commits inside its copy | isolation_branch_and_base; isolation_turn_root | DOC-001 |
+| FR-009 | US-6 | A queued isolated child creates no copy; Copy creation failure settles the session at admission; A crash recovery keeps the original base; A foreign branch with the recovery name is refused (three admission cases: first creation, continuation, recovery) | isolation_lifecycle; TestIsolationDeferredAdmission; TestIsolationCrashBeforeBinding | none — server bookkeeping, no user-facing effect |
+| FR-010 | US-1 | Isolated helper works in its own copy…; Child commits inside its copy | isolation_turn_root; TestIsolationTurnRootOverrideRanking (override ranking) | DOC-001 |
+| FR-011 | US-1 | Child commits inside its copy | isolation_turn_root; security review receipt | DOC-002 |
+| FR-012 | US-2 | Clean helper's copy… | isolation_clean_vs_changed | DOC-001 |
+| FR-013 | US-3 | Changed helper's copy is kept and named… | isolation_clean_vs_changed | DOC-001 |
+| FR-014 | US-3 | Status and peek report a kept copy; Resume of a stopped child queues and reuses its copy; A partial removal keeps the surviving artifact named; Status reports recorded facts, not a live disk probe; Recorded disposition values survive continuation; A partial survivor without its checkout is refused truthfully | isolation_lifecycle; TestDelegateIsolationToolParity (retention transitions + survivor) | DOC-001 |
+| FR-015 | US-6 | Stop never removes a child's copy; stop_all keeps every…; Redirect and resume reuse the same copy; A Stop after the binding keeps the copy; Resume of a stopped child queues and reuses its copy; Resume after a clean final end is refused (outline: done, failed); A cleanly-finished child refuses every revival (outline: resume → C-1, steer → C-2, person message → C-3, respond → C-2 with respond prefix, waiting redirect → undelivered report); Redirect of a cleanly-finished child returns the final-end text; Chat redirect and task-run end input are unchanged; Non-isolated revival is unchanged; A partial survivor without its checkout is refused truthfully | TestIsolationStopKeepsCopy; TestIsolationResumeAfterCleanRemoval; TestIsolationCleanFinalRefusesSteer; TestIsolationCleanFinalRefusesInboundRevival; TestIsolationCleanFinalRefusesRespond; TestIsolationCleanFinalRefusesWaitingRedirect; TestIsolationCleanFinalRedirectText; TestRevivalRegressionNonIsolatedUnchanged; isolation_lifecycle | DOC-001 (all revival refusal texts, incl. respond and redirect, + S-1) |
+| FR-016 | US-6 | Retry of an isolated child starts fresh | isolation_lifecycle | DOC-001 |
+| FR-017 | US-1 | Third-party helper starts in the copy…; Two isolated helpers…; A third-party helper commits inside its copy | external_isolation_lock; TestExternalCommitInCopy | DOC-001 |
+| FR-018 | US-4 | Copy creation failure settles the session at admission (no shared-folder degrade on any failure) | TestIsolationDeferredAdmission; isolation_turn_root | none — internal design rule, no user-facing effect |
+| FR-019 | US-8 | Release image contains git | image build check (CI); H9 | DOC-003 |
+| FR-020 | US-3 | Parent merges its helper branch in a project repository under work/; The evidence-repository guard follows every route to its target; datasets D9 rows 1–8 | gitguard_merge_policy; gitguard_evidence_repo_routes; H7 | DOC-002 |
+| FR-021 | US-7 | Isolated sibling installs are separate… | environment_setup_isolated_repro; H10 | none — defect-fix verification, no doc change |
+| FR-022 | US-6 | Retry of an isolated child starts fresh (fresh-copy rule); A retry keeps the starter kind of the run it retries | isolation_lifecycle; TestRetry1261_MemberRetryKeepsDelegationBudget; TestRetry1261_ReassignmentAuthorityAndAttendance; TestRetry1261_SelfTaskRetryKeepsExemption; TestRetry1261_PersonStartedRetryIsPersonStart | none — #1261 gap fix, no doc change |
+| FR-023 | US-5 | isolation on a non-run action is schema-rejected | delegate_run_isolation_contract | none — refusal of an unsupported shape, covered by DOC-001's parameter row |
+| FR-024 | US-3 | Changed helper's copy… (check cannot decide) | isolation_clean_vs_changed | none — rare-failure reporting, covered by DOC-001's hand-back row |
+| FR-025 | US-3 | Final end with a live background writer…; A running inheriting helper…; A stopped borrower's background writer keeps the copy; A live descendant behind a stopped borrower keeps the copy; Clean helper's copy… | TestIsolationDisposalOwnership (incl. the stopped-borrower and stopped-intermediate cases) | DOC-001 (kept/removed/deferred lines) |
+| FR-026 | US-3 | Steering before the completion decision…; A replaced execution cannot dispose… | TestIsolationDisposalOwnership | none — internal disposal ordering, covered by DOC-001's hand-back row |
+| FR-027 | US-3 | Final end with a live background writer… (deferred line); A partial removal keeps the surviving artifact named; A stopped borrower's background writer keeps the copy; datasets D3 rows 10, 13–14 | TestIsolationDisposalOwnership | DOC-001 |
+| FR-028 | US-4 | Omnipus's own record area refused as source; A symlink alias onto the record repository is refused; An independent project cloned under work/ is a valid source | TestIsolationProtectedSourceRefused | DOC-002 |
+| FR-029 | US-3 | Engine git operations run without repository-supplied callbacks | TestEngineGit_NoRepositoryCallbacks | DOC-002 |
+| FR-030 | US-4 | Queued isolated child fails visibly at admission; Repository changed while queued…; Copy creation failure settles the session at admission; Stop during copy creation settles the attempt; A Stop after the binding keeps the copy; Admission failing after creation removes only its own commit-free copy | TestIsolationDeferredAdmission; TestIsolationStopDuringCreation; TestIsolationAdmissionFailureRollback; TestIsolationStopKeepsCopy | DOC-001 (deferred-failure lines) |
+| FR-031 | US-3 | Status and peek report a kept copy; isolation on a non-run action is schema-rejected; Resume of a stopped child queues and reuses its copy; A partial removal keeps the surviving artifact named; Status reports recorded facts, not a live disk probe; Recorded disposition values survive continuation; A partial survivor without its checkout is refused truthfully | TestDelegateIsolationToolParity (both surfaces, full transition set) | DOC-001 |
+| FR-032 | US-7 | Goal evidence reads the isolated copy | TestGoalEvidenceReadsIsolatedCopy | DOC-001 |
+| FR-033 | US-1 | Third-party helper starts in the copy…; A third-party helper commits inside its copy; Two isolated helpers…; Default path unchanged without the field (execution matrix) | TestExternalCommitInCopy; external_isolation_lock | DOC-002 (separation-not-boundary wording) |
+| FR-034 | US-6 | A retry keeps the starter kind of the run it retries (four examples with concrete oracles, dataset D7 — fixtures drive the real pickup seams: `applyReassignment`, `authorizeInitiatedRunFor`, `dispatchReadyMembers`/`automaticInitiator`, `retryAuthority`/`consumeTaskAttempt`) | TestRetry1261_MemberRetryKeepsDelegationBudget; TestRetry1261_ReassignmentAuthorityAndAttendance; TestRetry1261_SelfTaskRetryKeepsExemption; TestRetry1261_PersonStartedRetryIsPersonStart (all-four security recheck) | none — authority fix, no user-visible surface beyond retry messages already documented |
+| FR-035 | US-5 | Turns without isolation keep today's resolution | TestTurnRoot_NoIsolation_PreservesExistingResolution | none — invisible-by-design regression guarantee |
+| FR-036 | US-6 | A gateway restart keeps the binding and the copy; A partial removal keeps the surviving artifact named; A crash recovery keeps the original base; datasets D3 rows 10–12, D6 row 7 | TestIsolationRestartBinding; TestIsolationDisposalOwnership; TestIsolationCrashBeforeBinding (recovered base from the creation record) | DOC-001 |
+| FR-038 | US-6 | Accepted late message keeps the copy and starts the next round | TestIsolationAcceptedLateMessageKeepsCopy | none — no new user-visible text; the next round answers the message as today |
+| FR-037 | US-6 | A crash between copy creation and the binding write (outline, native row); A crash recovery keeps the original base; A recovery candidate without a recorded base is not adopted; A foreign branch with the recovery name is refused; datasets D6 rows 7–9 | TestIsolationCrashBeforeBinding | DOC-001 (crash-leftover wording) |
+
+**Completeness check**: every FR-001…FR-038 appears; every BDD scenario and every scenario-outline example set appears at least once; every behaviour change traces to DOC-001/002/003 or carries an explicit reason why no documentation update applies. (Grill round 1's MAJ-007 gaps — the unborn-repository and branch-collision matrix references, the Docker and install hands-on rows, and the restart row — are closed in FR-004, FR-019, FR-021 and FR-036 above; grill round 2's findings are closed in round 3 — see the Changes in round 3 table; grill round 3's findings are closed in round 4 — see the Changes in round 4 table, notably FR-009, FR-014, FR-015, FR-031, FR-034, FR-036 and FR-037 above.)
+
+---
+
+## Parallel map input
+
+Map: omnipus-coordination: `decisions/2026-12-23-ca-1979-parallel-map.md`
+
+The Chief Architect's final parallel map of 23 Dec 2026 replaces this section: it sets the lanes and file owners (B1 core and contract owner, B2 access and external programs, B3 continuing and #1261, T tests), the order and the overlap rules, and it governs every lane's start.
+
+---
+
+## Founder question F1 — show a kept copy on screen?
+
+**Context**: when a helper finishes with changes, its copy lives on disk and is named in the hand-back message in chat. The founder decides whether the web app should also *show* the kept copy. This spec is complete with the default (A); a B or C answer opens a frontend lane and extends the sections named below.
+
+| Option | What it means | Trade-off | Spec sections that change |
+|---|---|---|---|
+| **A — no screen (default, and this spec as written)** | The hand-back message in chat names the folder and branch; `status`/`peek` carry the three fields; the web app renders nothing new | Smallest; no frontend lane; the information reaches the person through the agent, which is how helper state is shown today | None |
+| **B — show it read-only on the helper's line** | The helper's row in the chat side panel shows "kept copy: folder, branch" with a way to see the path | A person finds the copy without reading the hand-back; costs a contract field on the wire for the side panel, a frontend lane (backend + frontend Opus per standing rule 3), and one more thing that can drift from disk state | Contract Changes (a field on the side-panel payload, shape decided by the CA); UI Screens and States (re-opened); Reachability (screen named); DOC-001; hands-on row for the panel; Traceability Matrix |
+| **C — B plus a "Remove copy" button** | Like B, plus a control that deletes a kept copy (never a changed-branch history — folder and branch) | One-click clean-up; but deletion becomes a UI action with a confirmation path, and the product starts deleting kept work from a screen | Everything in B, plus a new confirmed-action flow in UI Screens and States, a non-behavior rewrite (removal is no longer "parent agent or person only" on that one path), DOC-001, one more hands-on row |
+
+## Founder question F3 — sweep of pushed copies?
+
+**Context**: kept copies are never removed on a timer (settled S3), so copies a person never merges will pile up. The CA put the disk use of kept copies on the debt list (CA-9 B). The founder decides whether Omnipus should later sweep copies whose commits were already pushed. This spec is complete with the default (A).
+
+| Option | What it means | Trade-off | Spec sections that change |
+|---|---|---|---|
+| **A — keep as ruled (default, and this spec as written)** | No sweep; disk use of kept copies is a debt-list item the PM tracks | No deletion code for a rare case; a person who ignores kept copies pays disk until they clean up | None |
+| **B — sweep copies whose commits were pushed** | After N days, remove copies whose branch commits are reachable from the repository's remote (nothing unpushed is ever deleted) — closest to Claude Code's `cleanupPeriodDays` | Reclaims disk automatically; but Omnipus starts deleting kept work on a timer, which S3 forbids today, and "pushed" needs a fetch or a remote check — an egress question CA-7 A avoided | Explicit Non-Behaviors (the no-timer rule gets a dated exception); Behavioral Contract; FR-013; one new BDD scenario + dataset rows; DOC-002; hands-on row |
+
+Both questions go to the founder on one page through the PM.
+
+---
+
+## Open questions after grill round 1
+
+Grill round 1 returned 13 findings. None of them is left open as a question to the Chief Architect after this fix round:
+
+| Finding | Review's concern | Resolution |
+|---|---|---|
+| MAJ-001 | The review flagged this as probably fixable only by changing a ruling (clean Stop versus same-copy resume) | **Answered by the CA pre-ruling of 18 Dec 2026, 14:53Z** (#cross-team 1583496020480889211), applied throughout: a Stop is resumable, so a Stop never removes a copy; resume reuses it; a copy is removed only at a final end (done or failed) with no changes; with changes it stays as a kept copy (CA-6/CA-8) — "one removal rule: final end, clean" (FR-012, FR-015, FR-016) |
+| CRIT-001 | Who owns removal was undefined | **Ownership delegated by the same pre-ruling**: the run end step — the only step that knows nothing uses the copy any more — owns removal; written as FR-025…FR-027 with the borrower scenarios the ruling named (background process, inheriting grandchild, steering or replacement still using it) |
+| All others | Fixable within the rulings | Fixed in this round (see **Changes in round 2**) |
+
+The round also checked the one case the "final end, clean" rule does not decide by itself — a clean final end whose removal had to be deferred because a borrower was still using the copy. It stays inside the ruled framework: the copy remains as a kept, reported copy with no automatic retry, exactly like any other kept copy (no timer, debt list, CA-9 B) — FR-027. No further question is raised. (Round 3 extended this per the round-2 review: the borrower check covers a borrower that received a Stop and its descendants — FR-025.)
+
+Two defensive additions round 2 made beyond the CA's original ruled lists: the source-eligibility refusal (R9 / FR-028) and the engine-callback requirement (FR-029, alongside the S6 grant). The source rule was **ruled by the CA on 18 Dec 2026, 15:27Z (Q2)** and is applied as ruled; FR-029 stands for the CA's confirmation at the spec check.
+
+Standing CA confirmations at the spec check (unchanged): field names `isolation_path` / `isolation_branch` / `isolation_changed`; branch name `worktree-<child-session-id>`.
+
+## CA rulings of 15:27Z on the grill round 2 questions
+
+Grill round 2 left three points that only the CA could settle. All three were ruled on 18 Dec 2026, 15:27Z (#cross-team 1583504597568458865) and are applied in round 3 — no open question remains:
+
+| Question | Ruling (CA 15:27Z) | Applied at |
+|---|---|---|
+| Q1 — resume after a FINAL clean removal | **Option A.** Resume of a child whose copy was removed at a clean final end is refused with a fixed text; a clean final end is final; continuing means a new child; no re-creation. The exact text is C-1 (Contract Changes) | FR-015; US-6 AS5; scenarios "Resume after a clean final end is refused" (outline done/failed); dataset D8 rows 1–2; test row 26 |
+| Q2 — the protected-source rule vs project repos under `work/` | **Option A.** Refuse only the engine's own record (evidence) repository; separate project repositories under `work/` are allowed. Compare after resolving the real path: the repository top level **and** its git common dir, symlinks followed. A name or prefix match is not enough. A symlink inside `work/` pointing at the record repository must be refused (named test). The build security review (Sonnet, R9) covers it later | FR-028; refusal R9 (rewritten; order R1→R2→R3→R9→R4→R5→R6→R7); Security item 4; scenarios (three, incl. the symlink alias); dataset D1 rows 13/15/16/22/23; test row 13 |
+| Q3 — who removes a half-made copy when admission fails or a Stop lands during creation | **Option A, narrowly.** The admission step removes only the copy it made in this same admission, with no commits on it. Anything else stays a reported kept copy (CA-9 B). One test each: a Stop during creation, and admission failing after creation | The narrow admission-disposal rule (Deferred admission outcomes); FR-030; Qualitative Prohibitions; scenarios "Stop during copy creation settles the attempt", "A Stop after the binding keeps the copy", "Admission failing after creation removes only its own commit-free copy"; dataset D6 rows 4–6; test rows 23–24 (the CA's two named cases) |
+
+## Assumptions
+
+- The baseline for all code work is the release head **after #2181 lands** (founder order, 10 Dec); this spec's code facts were verified on `845209d6597f`, and where #2181 changed a named file, B1 rebases on the landed version. The refusal texts and field shapes do not depend on which #2181 commit is the base.
+- The lane start order is binding: #2181 lands first and no lane starts early — there is no early-start exception for B2 or any other lane (grill round 1, MAJ-008); the Chief Architect's final map governs.
+- The CA pre-ruling of 18 Dec 2026, 14:53Z (Stop keeps the copy; removal only at a clean final end; the run end step owns removal), the CA rulings of 18 Dec 2026, 15:27Z (Q1 continuation refusal, Q2 identity-based source refusal, Q3 narrow admission disposal — see "CA rulings of 15:27Z on the grill round 2 questions"), the CA ruling of 18 Dec 2026, 15:57Z (R3-MAJ-001: the clean-final refusal at the shared boundary covers every revival path — see "Clarifications", grill round 3; the boundary is `reviveStoppedSessionWith` since the final parallel map of 23 Dec 2026), and the CA addition of 18 Dec 2026, 16:25Z (the original-base record lives in the existing session record the creation step already writes — no new file, no new git ref — see "Clarifications", fix round 4) are treated as binding for this spec, like the CA-1…CA-10 answers.
+- The branch name `worktree-<child-session-id>` and the field names `isolation_path` / `isolation_branch` / `isolation_changed` are this spec's proposals; the CA confirms or renames them at the spec check (declared in Ambiguity Warnings, not left open).
+- "Cached `origin/HEAD`" means the repository's existing remote-tracking state on disk, read without any network call (CA-7 A).
+- Sections removed with reasons: UI Screens and States, Accessibility and Keyboard, Design-System Components — no UI surface under the default F1 A. Ambiguity Warnings is kept and answers "none" with its reason.
+- GitNexus was unavailable in this session; the Existing Codebase Context impact rows are Inferred from a Grep caller sweep on `845209d6597f` (declared where the rules require it).
+
+## Clarifications
+
+### 2026-12-10 (binding, from the CA rulings and the founder's answers)
+
+- Q: Where does the copy live? → A: Outside `work/`, at `workspaces/<ws>/children/<child-session>/`; the copy's place needs no git-guard change (CA-2 A). The guard is narrowed only by founder Q4 (21 Dec 2026), as FR-020 states.
+- Q: What exactly moves over the wire? → A: `isolation: { repo }` on the run action; three kept-copy fields on status/peek; nothing on the session wire record (CA-1/CA-3/CA-5/CA-6).
+- Q: Fetch for the base? → A: No. Cached `origin/HEAD`, else local HEAD; the hand-back names the base commit (CA-7 A).
+- Q: Claude Code extras (lock, `.worktreeinclude`, redirection checks)? → A: None of them (CA-8).
+- Q: Start-up reaper? → A: None; leftovers go on the debt list (CA-9 B).
+- Q: Third-party lock key? → A: The resolved work folder, which becomes the copy (CA-10 A).
+- Q: git in the image? → A: Yes (founder FQ-1979-1 B); Team B owns it inside this epic (S4).
+- Q: Third-party helpers? → A: They get the copy too — "like worktrees in Claude Code" (founder FQ-1979-2/3); ADR-032 decision 1 gets a dated correction (S7).
+- Q: Isolation mandatory? → A: Optional per call, parent decides, default unchanged (founder, 19:30:16Z; S1).
+- Q: Who merges a kept branch? → **Settled by founder Q4 (21 Dec 2026), superseding the 10 Dec answer below:** Omnipus builds no merge step and no approval card; a kept helper branch is merged with ordinary git commands in the project repository, by the parent agent or a person, as in Claude Code; the git-evidence guard protects only Omnipus's own evidence repository (merge-back, Security and User Promises item 3, FR-020). *(Earlier answer, 10 Dec: a person, outside Omnipus's agent sandbox; an agent cannot merge a repository under `work/` with the guard as it is; no guard change is proposed.)*
+
+### 2026-12-18 (this spec)
+
+- Q: Exact refusal texts beyond the S5 binding one? → A: Written in the Contract Changes table from the CA's refusal list, in omnipus-voice register, in the established `delegate: refused — …` shape of `pkg/tools/delegate_run.go`.
+- Q: Names for the status/peek fields and the branch? → A: Proposed here (`isolation_path` / `isolation_branch` / `isolation_changed`; `worktree-<child-session-id>`); CA confirms at the spec check.
+- Q: F1 / F3? → A: Unanswered founder questions, each with its own section; the spec is complete under both defaults (no screen, no sweep).
+- Q: Clean Stop versus same-copy resume; who removes a copy? → A: CA pre-ruling, 14:53Z — a Stop never removes a copy, resume reuses it, removal happens only at a final end with no changes, and the run end step owns removal (FR-012, FR-015, FR-025…FR-027; section "Open questions after grill round 1").
+- Q: Grill round 1's 13 findings? → A: All addressed in that round — fixed in the spec or answered by the pre-ruling (section "Open questions after grill round 1").
+
+### 2026-12-18 (grill round 2 — CA rulings, 15:27Z, #cross-team 1583504597568458865)
+
+- Q: Can a session whose copy was removed at a clean final end be resumed? → A: Ruled (Q1, option A): refused with the exact C-1 text; a clean final end is final; continuing means a new child; no re-creation (FR-015, US-6 AS5, dataset D8).
+- Q: Does the protected-source rule refuse ordinary project repositories under `work/`? → A: Ruled (Q2, option A): only the engine's own record repository is refused, decided by resolved real paths — repository top level and git common dir, symlinks followed; a name or prefix match is not enough; the `work/` symlink alias onto it is refused (named test); separate project repositories under `work/` stay valid sources (FR-028, refusal R9, dataset D1 rows 22–23).
+- Q: Who removes a half-made copy when admission fails or a Stop lands during creation? → A: Ruled (Q3, option A, narrowly): the admission step removes only the copy it made in this same admission, with no commits on it; anything else stays a reported kept copy (CA-9 B); one named test for each case (rows 23–24).
+- Q: Grill round 2's 9 surviving findings? → A: All addressed in round 3 — six fixed in the spec, three settled by the 15:27Z rulings and applied; none remains an open question (Changes in round 3; "CA rulings of 15:27Z on the grill round 2 questions").
+
+### 2026-12-18 (grill round 3 — CA ruling, 15:57Z, #cross-team 1583513676898500619)
+
+- Q: Does the clean-final refusal cover only `delegate resume`? → A: Ruled (R3-MAJ-001, option A): the rule lives at the one shared continuation boundary, `pkg/agent/steering.go::ReviveStoppedSession` — a cleanly-finished isolated child whose copy was removed refuses **every** revival: `delegate resume` keeps the exact C-1 text, `delegate steer` returns the exact C-2 text, a person's direct message gets the exact C-3 chat line; non-isolated revival is unchanged. The run end step writes the server-side copy-removed marker with the record it already writes (no new wire field). One test per path plus the non-isolated revival regression (rows 27–29); the affected paths join B1's map input (FR-015, Contract Changes, dataset D8). *(The point moved one level deeper to `reviveStoppedSessionWith` on 23 Dec 2026 — see below.)*
+
+### 2026-12-23 (final parallel map, Chief Architect — omnipus-coordination: `decisions/2026-12-23-ca-1979-parallel-map.md`, section 4)
+
+- Q: Does FR-007 still say the guard is untouched? → A: No. The copy's place needs no guard change; the guard is narrowed only as founder Q4 / FR-020 says (FR-007, Qualitative Prohibitions, Security item 4, the 2026-12-10 answer, Test Hierarchy E2E row).
+- Q: Where exactly does the clean-final check sit? → A: In `pkg/agent/steering.go::reviveStoppedSessionWith`, after the record is read and before the instruction is stored; the redirect paths do not go through `ReviveStoppedSession`.
+- Q: Which other paths continue a finished helper? → A: `delegate respond` (C-2 text, prefix `delegate: respond:`), the waiting redirect (existing "redirect not delivered" report), `delegate redirect` (C-1 text, prefix `delegate: redirect:`, instead of "Use action=resume"); `/redirect` in the chat and task-run end input are unchanged (one row each).
+- Q: What if a message is accepted while the helper finishes? → A: Its next round starts at once in the same copy; the copy is removed only after that decision (FR-038).
+
+### 2026-12-18 (fix round 4 — CA addition, 16:25Z, #cross-team 1583520707365834774)
+
+- Q: Where does the original-base record live? → A: Ruled: in the **record the run already writes** — the existing session record the creation step already writes, as a server-only field written **before** the copy is created and before any child work; **not a new file and not a new git ref**, unless a real reason exists. No real reason was found and none is proposed: the session record already survives the gateway death (it is the same persistence the binding relies on), and the child has no write path to it (FR-037, deferred admission outcomes, dataset D6 row 7).
+
+---
+
+## Appendix: review history
+
+### Changes in round 2
+
+Applied from grill-spec round 1 (ChatGPT gpt-6-astra, verdict FAIL, 13 findings: 3 critical, 9 major, 1 minor) and the CA pre-ruling of 14:53Z. The review file is not part of this change.
+
+| Finding | What changed | Where |
+|---|---|---|
+| CRIT-001 | Disposal ownership written as requirements per the CA pre-ruling: the run end step owns removal; borrower and safe-disposal rules; deferred or failed removal is visible | FR-025…FR-027; Behavioral Contract; new scenarios "Final end with a live background writer keeps the copy", "A running inheriting helper defers the parent's clean removal", "Steering before the completion decision defers disposal", "A replaced execution cannot dispose the copy"; dataset D3 rows 7–12; test order rows 11–12 |
+| CRIT-002 | Source restricted to project repositories; Omnipus's own record-keeping repositories refused before any copy or grant is made (neutral wording; the formal Sonnet security review stays a separate step) | FR-028; refusal R9 and the refusal order; new scenario "Omnipus's own record area refused as source"; dataset D1 rows 15–16; test order row 13; Security section |
+| CRIT-003 | Engine git operations never execute repository-supplied callbacks (hooks, configured helpers) (neutral wording; formal review separate) | FR-029; Integration Boundaries (git); new scenario "Engine git operations run without repository-supplied callbacks"; dataset D5; test order row 14; Security section |
+| MAJ-001 | Resolved by the CA pre-ruling (not a CA question anymore): Stop keeps the copy, always; resume reuses it; removal only at a clean final end | US-2 AS2, US-6 AS2, FR-012, FR-015; scenarios "Stop never removes a child's copy" and "stop_all keeps every isolated child's copy, named per child"; hand-back/stop-notice text table |
+| MAJ-002 | Pre-launch refusals (no session) separated from deferred admission failures (session exists, visible failure); admission repeats validation, resolves and saves the base once; exact deferred texts | FR-030; new "Deferred admission outcomes" table; US-4 AS6; scenarios "Queued isolated child fails visibly at admission", "Repository changed while queued fails at admission", "Stop during copy creation leaves no partial artifacts"; dataset D6; test order row 15 |
+| MAJ-003 | Presence rules per session state (table); the `isolation_changed` description contradiction removed; property-by-property field table; tool schema **and description** updates required; parity test named | FR-031; Contract Changes (field-state table, YAML description fix); Agent tool field table; test order row 16; dataset D1 rows 17–21 |
+| MAJ-004 | Goal evidence, machine criteria and verifier turns resolve the isolated copy at the saved base; scanning, authority and read confinement preserved | FR-032; new scenario "Goal evidence reads the isolated copy"; test order row 17; Parallel map input (lane note for the CA) |
+| MAJ-005 | Native/external × ordinary/isolated/inherited execution matrix; the per-path lock statement scoped to the external path; "requested or inherited" wording; the copy stated as working-folder separation, not an added boundary, for Claude Code and OpenCode; per-program commit proof, Codex marked to be proven live | FR-033; Execution matrix (API and Data); FR-003 wording; SC-002; scenario outline "A third-party helper commits inside its copy"; test order row 18 |
+| MAJ-006 | The four #1261 gaps enumerated with the authority and attendance outcomes each must prove, per D8 A | FR-034; scenario outline "A retry keeps the starter kind of the run it retries"; dataset D7; test order rows 19–20 |
+| MAJ-007 | Matrix completed (the two missing scenario references); Docker and independent-install hands-on rows added (H9, H10); restart scenario added; disposition dataset extended (partial removal, tracked changes of every kind, saved-base comparison); outcome assertion note | FR-036; FR-004 matrix row; hands-on rows H6/H9/H10; scenario "A gateway restart keeps the binding and the copy"; datasets D3, D4; test order row 21 |
+| MAJ-008 | The "B2 can start alone if #2181 slips" exception removed — the binding order and the CA's final map govern | Parallel map input (overlap); Assumptions |
+| MAJ-009 | Requirement, scenario and named test proving every turn without a requested **or inherited** isolation binding keeps today's resolution, with the resolver's served turn types listed from code | FR-035; new scenario "Turns without isolation keep today's resolution"; test order row 22; dataset D4 row 5 |
+| MIN-001 | Detached-HEAD fixture split: cached remote default wins over a detached local HEAD; detached HEAD only without a cached default | FR-008 (precedence explicit); dataset D2 rows 4–5 |
+
+### Changes in round 3
+
+Applied from grill-spec round 2 (ChatGPT gpt-6-astra, verdict FAIL / BLOCK, 9 surviving findings: 1 critical, 8 major) and the CA rulings of 15:27Z. The round-2 review is a private artifact and is not quoted, linked from the repository, or committed; its correction themes are applied as neutral requirements below. Round 3 makes no product change.
+
+| Finding | What changed | Where |
+|---|---|---|
+| CRIT-001 | Copy release is now defined by whether anything still *uses* the copy, not by which sessions are still running: a borrower that received a Stop leaves its background processes alive (that is the existing Stop behaviour, kept unchanged), and live descendants can hide behind a stopped borrower in the delegation tree — both keep the copy. The borrower scenario's "one later check" line is removed; the deferred outcome is a kept, reported copy with no automatic retry (FR-027 holds) | FR-025 (release predicate), FR-027; Machine-Verifiable Constraints → Disposal; scenarios "A running inheriting helper defers the parent's clean removal" (rewritten ending), "A stopped borrower's background writer keeps the copy" (new), "A live descendant behind a stopped borrower keeps the copy" (new); dataset D3 rows 13–14; test row 11 (extended) |
+| MAJ-001 | Answered by **CA ruling Q1 (15:27Z, option A)**: resume of a session whose copy was removed at a clean final end is refused with the exact continuation-refusal text C-1; no re-creation, no silent second copy. The reuse promise in FR-015 is narrowed to states where the copy still exists | FR-015 (narrowed) + new C-1 text (Contract Changes); US-6 AS5 (new); Behavioral Contract; scenarios "Resume after a clean final end is refused" (new outline, done/failed) and "Resume of a stopped child queues and reuses its copy" (new); dataset D8 (new); test row 26 (new) |
+| MAJ-002 | Copy creation is no longer a pre-launch refusal: the session record exists before admission in both the immediate and the queued path (`pkg/tools/delegate_run.go::launchAndDispatch` launches before dispatching), so a creation failure is always deferred outcome D-A2 on the existing session — immediate caller learns it in the same tool result, the parent of a queued request through the stopped session and `status`; the returned session id is never withdrawn. R8 removed from the refusal table; FR-004, US-4 AS5, the creation-failure BDD, test row 1 and SC-001 reconciled | Refusal table (R8 removed, order R1→R2→R3→R9→R4→R5→R6→R7); Deferred admission outcomes (immediate + queued); FR-004, FR-009, FR-030; US-4 AS5/AS6; scenario "Copy creation failure settles the session at admission" (replaces "Worktree creation failure refuses the whole call"); dataset D6 row 3; test rows 1, 15; SC-001 |
+| MAJ-003 | Field presence now follows the durable binding and its recorded disposition — never lifecycle state or a live disk probe: a queued continuation keeps the fields; a partial removal keeps them and names the survivor; a full clean removal clears all three; later external changes (a person deleting the folder) do not change the recorded fields | Contract Changes (YAML descriptions and presence rule rewritten); FR-014, FR-031, FR-036; scenarios "A partial removal keeps the surviving artifact named" and "Status reports recorded facts, not a live disk probe" (new), "Resume of a stopped child queues and reuses its copy" (new); dataset D3 row 10 (aligned), D8; test row 16 (extended) |
+| MAJ-005 | The promised execution matrix is actually added (native/external × no-isolation/isolated/inherited); US-5 AS1, its BDD and the Independent Test no longer claim a native per-path lock; the `isolation` YAML description states the inherited-binding qualification and scopes the lock to third-party dispatch; Codex's caveat kept (own sandbox where its effective preset has not disabled it) | API and Data (execution matrix, new); US-5 AS1 + Independent Test; scenario "Default path unchanged without the field" (rewritten); Contract Changes (YAML description); FR-003/FR-033 (already correct, now cross-referenced); dataset D4 row 1 (already correct) |
+| MAJ-006 | The retry outline's four examples carry concrete fixtures (starter, initiator, saved allowance, permission edge, reachable person) and two independent oracles each — which action is permitted or refused, and where an approval is asked or that it is refused at once — per the binding B4 rule ("ask only when a person can be reached"); the security recheck now names all four gaps, matching the issue's completion condition | FR-022, FR-034 (all-four recheck); scenario outline "A retry keeps the starter kind of the run it retries" (examples rewritten); dataset D7 (rewritten with per-gap oracles); test rows 19–20 (extended) |
+| MAJ-007 | The crash boundary between copy creation and the binding write is defined with deterministic outcomes: a native re-admission adopts the same-session leftover copy and branch (attributable by session id — no sweep, no reaper); a third-party worker stays stopped with the leftover kept and attributable; never-adopted leftovers are a debt-list item. Test-plan execution ranges updated to the full pack (rows 1–26, H1–H10); SC-001/SC-004/SC-005 updated to the revised pack and to the qualified clean-removal rule | FR-036 (extended), FR-037 (new); Edge Cases (crash boundary); Deferred admission outcomes; scenario "A crash between copy creation and the binding write" (new outline); dataset D6 rows 6–7 (new); test rows 25 (new), 21; Reachability; SC-001/004/005 |
+| R2-MAJ-001 | Answered by **CA ruling Q2 (15:27Z, option A)**: only the engine's own record repository is refused, decided by resolved real paths — the repository top level **and** its git common directory, symlinks followed; a name or path-prefix match alone never refuses; a separate project repository cloned under `work/` is a valid source (the principal use case, restored); the symlink-alias case is refused and named as a test; the build security review (Sonnet, R9) covers the rule later | FR-028 (rewritten); refusal R9 (rewritten; order fixed so identity is compared after the repository resolves); Security and User Promises item 4; scenarios "Omnipus's own record area refused as source" (rewritten), "An independent project cloned under work/ is a valid source" and "A symlink alias onto the record repository is refused" (new); dataset D1 rows 13/15/16 (reworded) + rows 22–23 (new); test row 13 (extended) |
+| R2-MAJ-002 | Answered by **CA ruling Q3 (15:27Z, option A narrowly)**: the admission step removes only the copy it made in this same admission, with no commits on it; anything else stays a reported kept copy (CA-9 B). D-A2/D-A3 and the Stop-during-creation case rewritten to that rule with truthful notices for a failed cleanup; the sole final-end remover is otherwise untouched | Deferred admission outcomes (D-A2, D-A3 rewritten; narrow rule stated with the ruling source); FR-030 (rewritten); Qualitative Prohibitions (Stop line qualified); Behavioral Contract; scenarios "Stop during copy creation" (rewritten) and "Queued isolated child fails visibly at admission" (And line); dataset D6 rows 4–5 (rewritten); test rows 23–24 (new, one per CA-named case) |
+
+### Changes in round 4
+
+Applied from grill-spec round 3 (ChatGPT gpt-6-astra, verdict FAIL / REVISE, 4 surviving findings: 4 major, 0 critical) and the CA ruling of 15:57Z. The round-3 review is a private artifact and is not quoted, linked from the repository, or committed; its corrections are applied as neutral requirements below. Round 4 makes no product change. The three rulings of 15:27Z and their six closures are untouched.
+
+| Finding | What changed | Where |
+|---|---|---|
+| R3-MAJ-001 | Answered by **CA ruling (15:57Z, option A)**: the clean-final refusal lives at the one shared continuation boundary, `pkg/agent/steering.go::ReviveStoppedSession` — a cleanly-finished isolated child whose copy was removed refuses **every** revival: `delegate resume` keeps the exact C-1 text; `delegate steer` returns the exact C-2 text; a person's direct message gets the exact C-3 chat line; no new execution starts, no copy is re-created, no shared-folder fallback. The run end step writes the server-only copy-removed marker with the record it already writes (no new wire field), so a cleared-binding session stays distinguishable from a never-isolated one. Non-isolated revival is unchanged. One test per path plus the non-isolated revival regression; the affected paths join B1's map input | Contract Changes (C-1 kept; C-2 and C-3 written); FR-015 (extended); Behavioral Contract; symbols table (revival paths); scenario outline "A cleanly-finished child refuses every revival" and scenario "Non-isolated revival is unchanged" (new); dataset D8 rows 6–9 (new); test rows 26–29; Parallel map input (B1) |
+| MAJ-003 | Recorded-facts policy made self-consistent: `isolation_changed` records the outcome of the most recent completed end-of-copy check and is **retained across queued/running/stopped/resumed continuation** — it is written only by a new completed disposition and reset only by the full clean removal that clears the binding; "absent" now means "no decided check yet" (first pass, or a check that could not decide), not a lifecycle state. A **survivor record** is distinguished from an **intact resumable checkout**: a partial survivor without its folder is refused truthfully on revival (exact text S-1) — no reuse of a missing checkout, no silent re-creation | Contract Changes (presence rule + table rewritten; S-1 text); FR-014, FR-031; C-1 block's kept-copy paragraph (rewritten); Behavioral Contract; scenarios "Recorded disposition values survive continuation" and "A partial survivor without its checkout is refused truthfully" (new); dataset D3 row 10 (note), D8 rows 3–5 (rewritten); test row 16 (transition cases on both output surfaces) |
+| MAJ-006 | The four #1261 fixtures rewritten around the real failure paths (source seams named): gap 1 — the failed run's allowance strictly tighter than the plan's, proven at actual member-retry pickup; gap 2 — distinct reassigner A and assignee B, the A→B edge revoked before pickup, the oracle is **B never starts** (dispatch refusal at the initiator→assignee check, `pkg/agent/loop_delegation_initiated.go::authorizeInitiatedRunFor`), not a later command refusal; gap 3 — the failed self-created task is **retried, that same task** (`pkg/agent/task_run_loop.go::consumeTaskAttempt`), and the retry starts with the exemption intact; the no-reachable-person refusal is asserted separately under B4; gap 4 — the ensuing **automatic retry** of a person-started task (not a manual re-run) despite the creator's revoked edge, with carried person authority and the approval destination asserted independently | Scenario outline examples (rewritten); dataset D7 (rewritten around the four source seams); FR-022, FR-034 (fixture wording); test rows 19–20 (descriptions refined); symbols table (authority seams) |
+| MAJ-007 | The admission contract split into three cases — **first creation** (all checks, incl. the branch-collision rule), **continuation of an existing binding** (no copy creation, no collision check), and **recovery of an unbound same-session creation** (path/source/authority checks repeat; the collision rule does not, because no new branch is being created): a verified same-session recovery candidate — folder and branch named with this session's own id, folder checked out on that branch — is adopted, never refused by R6; any other pre-existing branch still refuses with R6. The **recovered base** is defined (superseded in round 5 — see that table): the adopted copy's checked-out commit at adoption (the original admission's C0), never a re-resolution of the repository's default branch; recorded at adoption and governing every later comparison (FR-036) | Refusal R6 (carve-out); Deferred admission outcomes (three-case split); FR-009, FR-036, FR-037; Behavioral Contract (boundary conditions); Edge Cases; scenarios "A crash recovery keeps the original base" and "A foreign branch with the recovery name is refused" (new); crash outline (native row extended); dataset D6 row 7 (extended); test row 25 (C0→C1 movement + foreign-collision negative) |
+
+### Changes in round 5
+
+Applied from the narrow re-check round 4 (2026-12-18): MAJ-003, MAJ-006 and R3-MAJ-001 confirmed closed; MAJ-007 stayed open on one point — the original creation base — fixed below. Plus the CA addition of 18 Dec 2026, 16:25Z (#cross-team 1583520707365834774) on where the base record lives. Everything the re-check closed stays unchanged; the first-creation/continuation/recovery split, the foreign-collision negative, the no-fetch rule, no reaper/sweep and no new wire field are kept as ruled.
+
+| Finding | What changed | Where |
+|---|---|---|
+| MAJ-007 (remaining original-base point) | The recovered base is no longer read off the checkout at adoption — the checkout tip is mutable (a commit made in the leftover while unbound advances its branch without changing names), so it is never evidence of the original base. The creation step now **records the base before creating any copy and before any child work**: a server-only field of the session record that step already writes, durably persisted — **no new file, no new git ref** (CA addition 16:25Z; no real reason for either was found: the session record already survives the gateway death — it is the same persistence the binding itself relies on — and the child has no write path to it). Recovery reads the base from that record; a candidate that verifies but finds no recorded base **refuses to adopt** (new deferred outcome D-A4): the leftover stays a reported kept copy (CA-9 B), nothing is certified clean from the current tip alone. Test extended: the leftover child branch advances C0 → C2 while unbound, alongside the source-default C0 → C1 move — the recovered base must still be exactly C0, asserted in the binding and hand-back, and the C0→C2 committed work must show as changes so the copy cannot be disposed as clean | Deferred admission outcomes (recovered-base paragraph rewritten; recovery row gains the recorded-base check; new D-A4 row; "in every case"); FR-036, FR-037 (rewritten); Behavioral Contract (recovery boundary); Edge Cases (creation-before-binding death); crash outline (native row); scenarios "A crash recovery keeps the original base" (extended: source C0→C1 **and** child branch C0→C2) and "A recovery candidate without a recorded base is not adopted" (new); dataset D6 rows 7 (extended), 9 (new); test row 25 (extended); Traceability FR-036/FR-037 |
+
+22 Dec 2026: merge-back per founder Q4 (CA text 21 Dec 16:20Z).
+
+### Changes on 23 Dec 2026 (final parallel map)
+
+Applied from the Chief Architect's final parallel map, section 4 (omnipus-coordination: `decisions/2026-12-23-ca-1979-parallel-map.md`). Code facts re-checked on release `cebd684781`. Status set to Approved.
+
+| Map item | What changed | Where |
+|---|---|---|
+| 1 | The guard sentences agree with founder Q4: the copy's place needs no guard change; the guard is narrowed only as FR-020 says | FR-007; Qualitative Prohibitions (guard line); Security and User Promises item 4; Test Hierarchy E2E row; Clarifications 2026-12-10 (copy place) |
+| 2 | The clean-final check moved from `ReviveStoppedSession` to `reviveStoppedSessionWith`, the one body every revival path reaches, after the record is read and before the instruction is stored | ADR line; symbols table; Contract Changes (continuation refusals); US-6 AS5; Behavioral Contract; scenario outline "A cleanly-finished child refuses every revival"; FR-015; test rows 27–28; Assumptions; Clarifications |
+| 3 | Missing continuation paths added: `delegate respond` (C-2 text, prefix `delegate: respond:`), the waiting redirect (existing "redirect not delivered" report), `delegate redirect` on a cleanly-finished helper (C-1 text, prefix `delegate: redirect:`, instead of "Use action=resume"); `/redirect` in the chat and task-run end input unchanged | Symbols table; Contract Changes; US-6 AS5; Behavioral Contract; outline examples; scenarios "Redirect of a cleanly-finished child returns the final-end text" and "Chat redirect and task-run end input are unchanged"; dataset D8 rows 10–12; FR-015; test rows 29 (extended), 32–34; Traceability FR-015 |
+| 4 | No accepted message is lost: an accepted late message (or a waiting result of the helper's own helper) starts the next round at once in the same copy; the run end step decides removal only after that decision | New FR-038; US-6 AS6; Behavioral Contract; scenario "Accepted late message keeps the copy and starts the next round"; dataset D8 row 13; test row 35; Traceability FR-038 |
+| 5 | The "Parallel map input" body replaced by a link to the final map | Parallel map input |
+
+23 Dec 2026: final parallel map corrections (items 1–5), status Approved; architect, Claude Opus 5.5.
+
+23 Dec 2026: the "redirect not delivered" report drops its closing resume advice when the cause is the final-end refusal (Chief Architect, spec check of the corrections); status line written bare.
