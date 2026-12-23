@@ -70,9 +70,19 @@ export type FileSearchHit = components['schemas']['FileSearchHit']
 /** Same figure as the vault/knowledge bars — a typed word is one request. */
 export const FILE_SEARCH_DEBOUNCE_MS = 250
 
-/** MV-11: the human bar's interactive deadline (the engine's own default is
- *  10s; a person waiting on a keystroke gets the tighter bound). */
+/** MV-11: the human bar's interactive deadline for a search with NO filter
+ *  set — a person waiting on a keystroke gets the tighter bound. As soon as
+ *  any filter (type, size, modified or created date) is set, the request asks
+ *  for FILE_SEARCH_FILTERED_DEADLINE_MS instead (#2205,
+ *  library-search-2205-spec.md 15.5, 2026-12-23). The 429 retry re-sends its
+ *  request's body, so it carries the same value. A new word or filter click
+ *  still aborts the running request when its replacement is sent, so the
+ *  longer limit never keeps a superseded walk running. */
 export const FILE_SEARCH_DEADLINE_MS = 3000
+
+/** The server's full time limit (`filegrep.DefaultDeadline`, 10s, also its
+ *  cap), asked for as soon as any filter is set (#2205). */
+export const FILE_SEARCH_FILTERED_DEADLINE_MS = 10000
 
 /** MV-11: wait this long after a 429 before the one permitted retry. */
 export const FILE_SEARCH_RETRY_DELAY_MS = 500
@@ -147,7 +157,8 @@ export interface UseFileSearchResult {
 }
 
 /** The request the human bar sends for one snapshot: its words, folder and
- *  resolved filter fields, plus the bar's fixed search options. */
+ *  resolved filter fields, plus the bar's fixed search options and a deadline
+ *  that depends only on whether the snapshot has a filter. */
 function fileSearchRequestBody(snapshot: FileSearchSnapshot): FileSearchRequest {
   return {
     query: snapshot.words,
@@ -170,7 +181,9 @@ function fileSearchRequestBody(snapshot: FileSearchSnapshot): FileSearchRequest 
     // context at 0. The engine already fills context_before/after;
     // asking for 1 needs no backend or contract change beyond this.
     context_lines: 1,
-    limits: { deadline_ms: FILE_SEARCH_DEADLINE_MS },
+    limits: {
+      deadline_ms: hasAnyFilter(snapshot.filters) ? FILE_SEARCH_FILTERED_DEADLINE_MS : FILE_SEARCH_DEADLINE_MS,
+    },
     ...snapshot.fields,
   }
 }

@@ -109,6 +109,8 @@ The search bar above the file list searches the folder you are in and every fold
 
 **What is never searched.** The search never looks at hidden files or inside hidden folders (names starting with a dot, such as `.library`), or at anything a `.gitignore` or `.ignore` file leaves out, even when **Show hidden** is on. When that leaves files out, the line under the results counts them, for both reasons, as "skipped by .gitignore/.ignore".
 
+In a folder with many thousands of files, a search can stop early; the result then says so. Search in a smaller folder to see everything.
+
 ### Filters
 
 In an ordinary folder or a mounted folder, four filters sit under the search box:
