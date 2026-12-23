@@ -62,6 +62,30 @@ function renderBanner(entries: RestartBannerEntry[]) {
   )
 }
 
+/**
+ * F55 narrow full-basis oracle (round 3, checker F3). Returns null when the
+ * class list takes the full width UNCONDITIONALLY at the phone-narrow Settings
+ * column; otherwise a reason naming every rejected token.
+ *   accepted: `basis-full` (unprefixed), `@max-<name>:basis-full` — a
+ *   max-width container query applies at every width up to its bound, which
+ *   includes the narrow side (the shipped break is `@max-xl:basis-full`).
+ *   rejected: every other prefixed `basis-full` — hover:/focus:/active:/dark:
+ *   only apply while their condition holds, and @min-*:/sm:/md:/lg:/xl: only
+ *   apply on WIDE screens; none of them breaks the actions row at 375 px, so
+ *   accepting them on their suffix alone is the checker-F3 hole (the saved
+ *   wrong implementation ships `hover:basis-full`).
+ */
+function narrowFullBasisBreach(tokens: Iterable<string>): string | null {
+  const list = Array.from(tokens).filter((token) => /(?:^|:)basis-full$/.test(token))
+  if (list.length === 0) return 'no basis-full token at all: the actions row never takes the full width'
+  const rejected = list.filter(
+    (token) => token !== 'basis-full' && !/^@max-[a-z0-9-]+:basis-full$/.test(token),
+  )
+  return rejected.length === 0
+    ? null
+    : `the full-basis break sits only behind a conditional/wide-only prefix: ${rejected.join(', ')}`
+}
+
 async function openList() {
   await userEvent.click(screen.getByRole('button', { name: /show changes/i }))
   await waitFor(() => expect(document.getElementById('settings-pending-list')).not.toBeNull())
@@ -131,16 +155,49 @@ describe('F55 — the banner stacks on a phone (buttons not beside the notice)',
       Array.from(banner.classList).some((token) => token === 'flex-wrap'),
       'F55: audit — the notice was squeezed into a ~90 px column beside the buttons; the banner must let its rows wrap (an unprefixed flex-wrap) so the buttons fall under the text when the column is narrow',
     ).toBe(true)
-    const basisTokens = Array.from(actions!.classList).filter((token) => /(?:^|:)basis-full$/.test(token))
+    // Round 3 (checker F3): the break must be unconditional at the narrow
+    // width — the suffix test alone accepted `hover:basis-full` (the saved
+    // wrong implementation), which never applies without a pointer hovering.
     expect(
-      basisTokens.length,
-      'F55: audit — the buttons sat beside the notice; at the narrow breakpoint the actions row must take the full width (basis-full) so it wraps onto its own line under the text',
-    ).toBeGreaterThan(0)
-    const wideOnlyBasis = basisTokens.filter((token) => /^(?:@min-|sm:|md:|lg:|xl:)/.test(token))
+      narrowFullBasisBreach(actions!.classList),
+      'F55 (round 3): the actions row must take the full width unconditionally at the narrow breakpoint (an unprefixed basis-full, or a max-width container prefix such as @max-xl:) — hover:/focus:/active:/dark: and min-width prefixes never apply (or apply only on wide screens) at 375 px, so they do not fix the squeeze',
+    ).toBeNull()
+  })
+})
+
+describe('F55 — the narrow full-basis oracle rejects conditional breaks (negative controls, round 3)', () => {
+  it('hover:basis-full, a wide-only break, a dark-only break and a missing break all fail the oracle while the narrow forms pass it', () => {
+    // Committed negative controls for the checker-F3 hole: each rejected form
+    // is a layout a developer could ship that keeps the `basis-full` suffix
+    // but never breaks the actions row at 375 px.
     expect(
-      wideOnlyBasis,
-      'F55 (W3): basis-full behind a MIN-WIDTH prefix (@min-xl:, sm:, md:, lg:, xl:) takes the full width only on WIDE screens — the opposite of the fix; the break belongs at the narrow side (unprefixed or a max-width container prefix such as @max-xl:)',
-    ).toEqual([])
+      narrowFullBasisBreach(['@max-xl:ml-0', '@max-xl:basis-full']),
+      'control: the shipped @max-xl: container break is unconditional at the narrow side and passes',
+    ).toBeNull()
+    expect(
+      narrowFullBasisBreach(['ml-auto', 'basis-full']),
+      'control: an unprefixed break passes at every width',
+    ).toBeNull()
+    expect(
+      narrowFullBasisBreach(['@max-xl:ml-0', 'hover:basis-full']),
+      'negative control (the saved checker-F3 mutant): a HOVER-ONLY break never applies at 375 px without a pointer hovering — it must not satisfy the narrow-break contract',
+    ).not.toBeNull()
+    expect(
+      narrowFullBasisBreach(['sm:basis-full']),
+      'negative control: an sm: (min-width) break takes the full width only on WIDE screens — the opposite of the fix',
+    ).not.toBeNull()
+    expect(
+      narrowFullBasisBreach(['@min-xl:basis-full']),
+      'negative control: a @min-xl: container break is wide-only, exactly the W3 hole',
+    ).not.toBeNull()
+    expect(
+      narrowFullBasisBreach(['dark:basis-full']),
+      'negative control: a dark:-only break never applies in the light narrow column',
+    ).not.toBeNull()
+    expect(
+      narrowFullBasisBreach(['@max-xl:ml-0']),
+      'negative control: no full-basis break at all is the original ~90 px squeeze',
+    ).not.toBeNull()
   })
 })
 
@@ -182,5 +239,27 @@ describe('F55 — values read as the decided words (steer-2 F55 decision)', () =
     const text = list!.textContent ?? ''
     expect(text, 'F55 decision: a cleared text prints "not set", never an empty slot').toContain('After the restart: not set.')
     expect(text, 'F55 decision: a set text renders verbatim').toContain('Now: https://gw.example.com.')
+  })
+
+  it('a duration prints its unit for two distinct values (F55 units table), so a numbers-only formatter fails', async () => {
+    // Round 3 (checker F5): the carried numeric fixture is a port, which
+    // rightly has no unit, so a formatter that drops every unit passed all
+    // carried cases (the saved wrong implementation returns String(v) for
+    // every number). F55 carries units for unit-bearing numbers (map
+    // stream-2132: "values shown in words (On/Off, units, choice names,
+    // \"not set\", unknown only for null)"); the decided unit for the warm-up
+    // time limit is seconds. Two distinct values keep a formatter that echoes
+    // only the number, or only one value, from passing by accident. The
+    // oracle is the F55 units wording, not the implementation's table.
+    const WARMUP_ENTRY: RestartBannerEntry = {
+      key: 'tools.run_in_workspace.warmup_timeout_seconds', label: 'Warm-up time limit',
+      appliedValue: 30, persistedValue: 60, reason: 'restart_required',
+    }
+    renderBanner([WARMUP_ENTRY])
+    await openList()
+    const list = document.getElementById('settings-pending-list')
+    const text = list!.textContent ?? ''
+    expect(text, 'F55 units: the running 30-second limit reads with its unit in words').toContain('Now: 30 seconds.')
+    expect(text, 'F55 units: the saved 60-second limit reads with its unit in words').toContain('After the restart: 60 seconds.')
   })
 })
