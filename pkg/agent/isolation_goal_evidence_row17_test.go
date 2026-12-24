@@ -107,6 +107,12 @@ type geRow17Fixture struct {
 // work/proj whose HEAD is the saved base.
 func geRow17Loop(t *testing.T) *geRow17Fixture {
 	t.Helper()
+	return geRow17LoopWith(t)
+}
+
+// geRow17LoopWith is geRow17Loop with further configured agents.
+func geRow17LoopWith(t *testing.T, more ...config.AgentConfig) *geRow17Fixture {
+	t.Helper()
 	home := seedWorkspaceGraph(t, geRow17WSID, true, []graphEdge{
 		edge(testDefaultAgentID, testDefaultAgentID, nil, nil),
 	})
@@ -120,7 +126,7 @@ func geRow17Loop(t *testing.T) *geRow17Fixture {
 				MaxTokens:         4096,
 				MaxToolIterations: 10,
 			},
-			List: []config.AgentConfig{{ID: testDefaultAgentID, Home: home}},
+			List: append([]config.AgentConfig{{ID: testDefaultAgentID, Home: home}}, more...),
 		},
 	}
 	prov := &geRow17Provider{}
