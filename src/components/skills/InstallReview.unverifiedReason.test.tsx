@@ -408,6 +408,67 @@ describe('#2170 — the install review card explains an upload\'s "Unverified"',
     ).not.toBeInTheDocument()
   })
 
+  it('shows no upload reason line for a CATALOG skill with the same no_registry_hash (addendum ruling)', async () => {
+    // A catalog skill without a published checksum also gets
+    // no_registry_hash; "files you upload can't be checked" would be false
+    // there. Lead ruling: the catalog path stays as it is.
+    const review = await openCatalogReview(reviewFixture({
+      review_id: 'rvw-catalog-1',
+      name: 'pomoclaw',
+      version: '2.1.0',
+    }))
+    // Pinned existing status text of this path: the plain Unverified chip,
+    // no Verified chip, no unavailable line — and no reason line of ANY
+    // upload-check wording (round 3 restores the round-1 guard, checker F3)
+    // and no approved line.
+    expect(within(review).getByText('Unverified')).toBeInTheDocument()
+    expect(within(review).queryByText('Verified')).not.toBeInTheDocument()
+    expect(within(review).queryByText('Not verified: the catalog did not answer.')).not.toBeInTheDocument()
+    expect(
+      unverifiedUploadReasonLines(review),
+      'addendum ruling (round 3, checker F3): the upload reason line is shown for uploads only — a catalog review with no_registry_hash keeps the plain Unverified chip and NO line naming the upload and the check it cannot get, in any wording ("Uploaded files cannot be checked against the catalog." fails here)',
+    ).toHaveLength(0)
+    expect(
+      approvedUploadReasonLines(review),
+      'addendum ruling: the approved reason line is shown for uploads only — a catalog review with no_registry_hash keeps the plain Unverified chip and no approved line',
+    ).toHaveLength(0)
+    expect(
+      within(review).queryByText(CONTRADICTORY_UPLOAD_REASON_LINE),
+      'the catalog card must not gain the opposite-meaning sentence either',
+    ).not.toBeInTheDocument()
+  })
+
+  it('leaves the matched catalog path unchanged: Verified, no Unverified, no reason line', async () => {
+    const review = await openCatalogReview(reviewFixture({
+      review_id: 'rvw-catalog-matched-1',
+      name: 'pomoclaw',
+      version: '2.1.0',
+      verification: 'matched',
+      verified: true,
+    }))
+    // Pinned existing status text of this path: the Verified chip, no
+    // Unverified chip, no unavailable line — and no reason line of ANY
+    // upload-check wording (round 3 restores the round-1 guard, checker F3)
+    // and no approved line.
+    expect(within(review).getByText('Verified')).toBeInTheDocument()
+    expect(within(review).queryByText('Unverified')).not.toBeInTheDocument()
+    expect(within(review).queryByText('Not verified: the catalog did not answer.')).not.toBeInTheDocument()
+    expect(
+      unverifiedUploadReasonLines(review),
+      'round 3 (checker F3): the matched catalog review gains no line naming the upload and the check it cannot get, in any wording ("Uploaded files cannot be checked against the catalog." fails here)',
+    ).toHaveLength(0)
+    expect(
+      approvedUploadReasonLines(review),
+      'the matched catalog review gains no approved reason line',
+    ).toHaveLength(0)
+    expect(
+      within(review).queryByText(CONTRADICTORY_UPLOAD_REASON_LINE),
+      'the matched catalog card must not gain the opposite-meaning sentence either',
+    ).not.toBeInTheDocument()
+  })
+})
+
+describe('#2170 — oracle controls for the upload reason line', () => {
   // --- Round 3: named oracle controls (checker F3/F5/F6) ---
 
   /** A minimal card with the status chip, attached to the document (jsdom computes styles only in the document). */
@@ -660,64 +721,5 @@ describe('#2170 — the install review card explains an upload\'s "Unverified"',
         card.remove()
       }
     }
-  })
-
-  it('shows no upload reason line for a CATALOG skill with the same no_registry_hash (addendum ruling)', async () => {
-    // A catalog skill without a published checksum also gets
-    // no_registry_hash; "files you upload can't be checked" would be false
-    // there. Lead ruling: the catalog path stays as it is.
-    const review = await openCatalogReview(reviewFixture({
-      review_id: 'rvw-catalog-1',
-      name: 'pomoclaw',
-      version: '2.1.0',
-    }))
-    // Pinned existing status text of this path: the plain Unverified chip,
-    // no Verified chip, no unavailable line — and no reason line of ANY
-    // upload-check wording (round 3 restores the round-1 guard, checker F3)
-    // and no approved line.
-    expect(within(review).getByText('Unverified')).toBeInTheDocument()
-    expect(within(review).queryByText('Verified')).not.toBeInTheDocument()
-    expect(within(review).queryByText('Not verified: the catalog did not answer.')).not.toBeInTheDocument()
-    expect(
-      unverifiedUploadReasonLines(review),
-      'addendum ruling (round 3, checker F3): the upload reason line is shown for uploads only — a catalog review with no_registry_hash keeps the plain Unverified chip and NO line naming the upload and the check it cannot get, in any wording ("Uploaded files cannot be checked against the catalog." fails here)',
-    ).toHaveLength(0)
-    expect(
-      approvedUploadReasonLines(review),
-      'addendum ruling: the approved reason line is shown for uploads only — a catalog review with no_registry_hash keeps the plain Unverified chip and no approved line',
-    ).toHaveLength(0)
-    expect(
-      within(review).queryByText(CONTRADICTORY_UPLOAD_REASON_LINE),
-      'the catalog card must not gain the opposite-meaning sentence either',
-    ).not.toBeInTheDocument()
-  })
-
-  it('leaves the matched catalog path unchanged: Verified, no Unverified, no reason line', async () => {
-    const review = await openCatalogReview(reviewFixture({
-      review_id: 'rvw-catalog-matched-1',
-      name: 'pomoclaw',
-      version: '2.1.0',
-      verification: 'matched',
-      verified: true,
-    }))
-    // Pinned existing status text of this path: the Verified chip, no
-    // Unverified chip, no unavailable line — and no reason line of ANY
-    // upload-check wording (round 3 restores the round-1 guard, checker F3)
-    // and no approved line.
-    expect(within(review).getByText('Verified')).toBeInTheDocument()
-    expect(within(review).queryByText('Unverified')).not.toBeInTheDocument()
-    expect(within(review).queryByText('Not verified: the catalog did not answer.')).not.toBeInTheDocument()
-    expect(
-      unverifiedUploadReasonLines(review),
-      'round 3 (checker F3): the matched catalog review gains no line naming the upload and the check it cannot get, in any wording ("Uploaded files cannot be checked against the catalog." fails here)',
-    ).toHaveLength(0)
-    expect(
-      approvedUploadReasonLines(review),
-      'the matched catalog review gains no approved reason line',
-    ).toHaveLength(0)
-    expect(
-      within(review).queryByText(CONTRADICTORY_UPLOAD_REASON_LINE),
-      'the matched catalog card must not gain the opposite-meaning sentence either',
-    ).not.toBeInTheDocument()
   })
 })
