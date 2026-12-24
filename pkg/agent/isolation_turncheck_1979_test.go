@@ -96,7 +96,7 @@ func TestIsolationTurnCheck1979_FirstRunRefusedForEveryHelperKind(t *testing.T) 
 			if loadErr != nil {
 				t.Fatal(loadErr)
 			}
-			if c := after.Isolation; c == nil || !c.Bound() || c.Path != copyDir || c.Changed != nil || c.FolderRemoved {
+			if c := after.Isolation; c == nil || !c.Bound() || c.Path != copyDir || c.Changed != nil || c.PartlyRemoved {
 				t.Fatalf("isolation after the refusal = %+v, want the binding unchanged", c)
 			}
 		})

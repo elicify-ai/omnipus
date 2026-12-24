@@ -17,6 +17,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -33,21 +34,29 @@ const (
 
 func isoStatusBool(v bool) *bool { return &v }
 
-func isoStatusBound(changed *bool, folderRemoved, branchRemoved bool) *session.IsolationCopy {
+func isoStatusBound(changed *bool, partlyRemoved bool) *session.IsolationCopy {
 	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	return &session.IsolationCopy{
 		Repo: "work/my-project", BaseCommit: isoStatusBase, SourceRepo: isoStatusSource,
 		Path: isoStatusPath, Branch: isoStatusBranch, BoundAt: &at, Changed: changed,
-		FolderRemoved: folderRemoved, BranchRemoved: branchRemoved,
+		PartlyRemoved: partlyRemoved,
 	}
 }
 
 // isoStatusFetched is isoStatusBound after a successful end-of-run fetch.
-func isoStatusFetched(changed *bool, folderRemoved, branchRemoved bool) *session.IsolationCopy {
-	c := isoStatusBound(changed, folderRemoved, branchRemoved)
+func isoStatusFetched(changed *bool, partlyRemoved bool) *session.IsolationCopy {
+	c := isoStatusBound(changed, partlyRemoved)
 	c.BranchFetched = true
 	return c
 }
+
+// isoStatusPartlyRemovedLine is the spec sentence for a removal that failed
+// partway (hand-back and stop-notice table, "Removal failed partway"):
+// `Its isolated copy was only partly removed (<what remains>). Nothing else
+// was deleted.` What remains is the copy folder; the spec does not fix the
+// article before it.
+var isoStatusPartlyRemovedLine = regexp.MustCompile(
+	`Its isolated copy was only partly removed \((the )?folder ` + regexp.QuoteMeta(isoStatusPath) + `\)\. Nothing else was deleted\.`)
 
 const isoStatusFetchFailure = "the copy's git folder is not a plain folder of its own"
 
@@ -59,7 +68,8 @@ type isoStatusRow struct {
 	wantBinding bool
 	wantBranch  bool // isolation_branch present and the branch named in the prose
 	wantChanged *bool
-	wantProse   string // substring of the status text; "" means no copy clause at all
+	wantProse   string         // substring of the status text; "" means no copy clause at all
+	wantMatch   *regexp.Regexp // the status text must match it (instead of wantProse)
 }
 
 func isoStatusRows() []isoStatusRow {
@@ -70,30 +80,32 @@ func isoStatusRows() []isoStatusRow {
 		{name: "queued first start, not yet bound", state: session.LifecycleQueued,
 			iso: &session.IsolationCopy{Repo: "work/my-project"}},
 		{name: "first pass, before the end fetch: folder only", state: session.LifecycleRunning,
-			iso: isoStatusBound(nil, false, false), wantBinding: true,
+			iso: isoStatusBound(nil, false), wantBinding: true,
 			wantProse: "; isolated copy recorded: folder " + isoStatusPath},
 		{name: "stopped first pass, before the end fetch: folder only", state: session.LifecycleStopped,
-			iso: isoStatusBound(nil, false, false), wantBinding: true,
+			iso: isoStatusBound(nil, false), wantBinding: true,
 			wantProse: "; isolated copy recorded: folder " + isoStatusPath},
 		{name: "branch fetched, no decided check: folder and branch", state: session.LifecycleCompleted,
-			iso: isoStatusFetched(nil, false, false), wantBinding: true, wantBranch: true,
+			iso: isoStatusFetched(nil, false), wantBinding: true, wantBranch: true,
 			wantProse: "; isolated copy recorded: folder " + isoStatusPath + ", branch " + isoStatusBranch + " in the project"},
 		{name: "fetch failed: folder and reason", state: session.LifecycleCompleted,
 			iso: func() *session.IsolationCopy {
-				c := isoStatusBound(nil, false, false)
+				c := isoStatusBound(nil, false)
 				c.FetchFailure = isoStatusFetchFailure
 				return c
 			}(), wantBinding: true,
 			wantProse: "; isolated copy recorded: folder " + isoStatusPath + "; its work could not be brought into the project (" + isoStatusFetchFailure + ")"},
 		{name: "clean, removal deferred or failed", state: session.LifecycleCompleted,
-			iso: isoStatusFetched(isoStatusBool(false), false, false), wantBinding: true, wantBranch: true, wantChanged: isoStatusBool(false),
+			iso: isoStatusFetched(isoStatusBool(false), false), wantBinding: true, wantBranch: true, wantChanged: isoStatusBool(false),
 			wantProse: ", branch " + isoStatusBranch + " in the project, found clean, not removed"},
-		{name: "partial removal, branch survives", state: session.LifecycleCompleted,
-			iso: isoStatusFetched(isoStatusBool(false), true, false), wantBinding: true, wantBranch: true, wantChanged: isoStatusBool(false),
-			wantProse: "; isolated copy partly removed: the folder " + isoStatusPath + " was removed, the branch " + isoStatusBranch + " remains in the project"},
-		{name: "partial removal, folder survives", state: session.LifecycleFailed,
-			iso: isoStatusFetched(isoStatusBool(false), false, true), wantBinding: true, wantBranch: true, wantChanged: isoStatusBool(false),
-			wantProse: "; isolated copy partly removed: the branch " + isoStatusBranch + " was removed, the folder " + isoStatusPath + " remains"},
+		// A removal that failed partway is one recorded state. The clean
+		// path never hands a branch over, so no branch is named or reported.
+		{name: "partly removed, completed: the folder remains", state: session.LifecycleCompleted,
+			iso: isoStatusBound(isoStatusBool(false), true), wantBinding: true, wantChanged: isoStatusBool(false),
+			wantMatch: isoStatusPartlyRemovedLine},
+		{name: "partly removed, failed: the folder remains", state: session.LifecycleFailed,
+			iso: isoStatusBound(isoStatusBool(false), true), wantBinding: true, wantChanged: isoStatusBool(false),
+			wantMatch: isoStatusPartlyRemovedLine},
 		{name: "clean copy fully removed", state: session.LifecycleCompleted,
 			removed: &session.IsolationCopyRemoved{Outcome: session.LifecycleCompleted, RemovedAt: removedAt}},
 	}...)
@@ -102,7 +114,7 @@ func isoStatusRows() []isoStatusRow {
 		session.LifecycleCompleted, session.LifecycleQueued, session.LifecycleRunning, session.LifecycleStopped,
 	} {
 		rows = append(rows, isoStatusRow{name: "changed kept, " + string(st), state: st,
-			iso: isoStatusFetched(isoStatusBool(true), false, false), wantBinding: true, wantBranch: true, wantChanged: isoStatusBool(true),
+			iso: isoStatusFetched(isoStatusBool(true), false), wantBinding: true, wantBranch: true, wantChanged: isoStatusBool(true),
 			wantProse: "; isolated copy recorded: folder " + isoStatusPath + ", branch " + isoStatusBranch + " in the project, changes kept, not merged"})
 	}
 	return rows
@@ -135,11 +147,16 @@ func TestDelegateStatusPeek1979_RecordedCopyFacts(t *testing.T) {
 			if status.IsError {
 				t.Fatalf("status error: %s", status.ForLLM)
 			}
-			if row.wantProse == "" {
+			switch {
+			case row.wantMatch != nil:
+				if !row.wantMatch.MatchString(status.ForLLM) {
+					t.Fatalf("status %q, want it to match %q", status.ForLLM, row.wantMatch)
+				}
+			case row.wantProse == "":
 				if strings.Contains(status.ForLLM, "isolated copy") {
 					t.Fatalf("status %q carries a copy clause, want none", status.ForLLM)
 				}
-			} else if !strings.Contains(status.ForLLM, row.wantProse) {
+			case !strings.Contains(status.ForLLM, row.wantProse):
 				t.Fatalf("status %q, want it to contain %q", status.ForLLM, row.wantProse)
 			}
 			if !row.wantBranch && strings.Contains(status.ForLLM, isoStatusBranch) {

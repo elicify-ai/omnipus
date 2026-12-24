@@ -215,19 +215,14 @@ func TestLifecycleIsolation1979_ValidationRefusesInconsistentFacts(t *testing.T)
 			c.Path = "children/sess-iso"
 			r.Isolation = c
 		},
-		"folder and branch removed but kept": func(t *testing.T, r *LifecycleRecord) {
-			c := isoBound(t)
-			c.Changed, c.FolderRemoved, c.BranchRemoved = isoBool(false), true, true
-			r.Isolation = c
-		},
 		"partial removal recorded as changed": func(t *testing.T, r *LifecycleRecord) {
 			c := isoBound(t)
-			c.Changed, c.FolderRemoved = isoBool(true), true
+			c.Changed, c.PartlyRemoved = isoBool(true), true
 			r.Isolation = c
 		},
 		"partial removal without a recorded result": func(t *testing.T, r *LifecycleRecord) {
 			c := isoBound(t)
-			c.BranchRemoved = true
+			c.PartlyRemoved = true
 			r.Isolation = c
 		},
 		"marker together with a binding": func(t *testing.T, r *LifecycleRecord) {
@@ -263,7 +258,7 @@ func TestLifecycleIsolation1979_PartialSurvivorIsRecorded(t *testing.T) {
 	rec := isoTestRecord("sess-iso")
 	rec.State = LifecycleCompleted
 	rec.Isolation = isoBound(t)
-	rec.Isolation.Changed, rec.Isolation.FolderRemoved = isoBool(false), true
+	rec.Isolation.Changed, rec.Isolation.PartlyRemoved = isoBool(false), true
 	if err := s.Persist(rec); err != nil {
 		t.Fatalf("persist survivor: %v", err)
 	}

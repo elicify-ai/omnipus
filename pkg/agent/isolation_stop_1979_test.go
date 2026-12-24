@@ -150,11 +150,19 @@ func TestIsolationStopNoticeLine1979_OnlyForAnIntactBinding(t *testing.T) {
 		{"not bound", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p"}}, ""},
 		{"bound, before the end fetch: folder only", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p", Path: "/c/x", Branch: "worktree-x", BoundAt: &at}},
 			" Its isolated copy is kept for when it resumes: folder /c/x. Nothing was merged."},
+		// Spec hand-back and stop-notice table, "Stop notice (after an earlier
+		// successful hand-over)": the branch and the project are named, with no
+		// "work is on the branch" claim, no merge request and no comparison
+		// sentence: that result belongs to the earlier round.
 		{"bound, branch fetched: folder and branch", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p", Path: "/c/x", Branch: "worktree-x", BoundAt: &at, BranchFetched: true}},
-			" Its isolated copy is kept for when it resumes: folder /c/x; its work is on the branch worktree-x in the project. Nothing was merged. Please merge the branch in the project; don't run git in the helper's folder."},
+			" Its isolated copy is kept for when it resumes: folder /c/x, branch worktree-x in work/p. Nothing was merged."},
+		{"bound, branch fetched, work outside the branch: no comparison sentence", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p", Path: "/c/x", Branch: "worktree-x", BoundAt: &at, BranchFetched: true, WorkOutsideBranch: true}},
+			" Its isolated copy is kept for when it resumes: folder /c/x, branch worktree-x in work/p. Nothing was merged."},
+		{"bound, branch fetched, comparison not checked: no comparison sentence", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p", Path: "/c/x", Branch: "worktree-x", BoundAt: &at, BranchFetched: true, WorkOutsideUnchecked: true}},
+			" Its isolated copy is kept for when it resumes: folder /c/x, branch worktree-x in work/p. Nothing was merged."},
 		{"bound, fetch failed: folder and reason", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p", Path: "/c/x", Branch: "worktree-x", BoundAt: &at, FetchFailure: "the copy's git folder is not a plain folder of its own"}},
 			" Its isolated copy is kept for when it resumes: folder /c/x. Its work could not be brought into the project: the copy's git folder is not a plain folder of its own. Nothing was merged."},
-		{"survivor", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p", Path: "/c/x", Branch: "worktree-x", BoundAt: &at, Changed: &f, FolderRemoved: true}}, ""},
+		{"survivor", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p", Path: "/c/x", Branch: "worktree-x", BoundAt: &at, Changed: &f, PartlyRemoved: true}}, ""},
 	}
 	for _, row := range rows {
 		if got := isolationStopNoticeLine(row.rec); got != row.want {
