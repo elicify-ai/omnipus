@@ -23,7 +23,7 @@ Each session has a folder at `$OMNIPUS_HOME/sessions/<session-id>/` (`~/.omnipus
 | `turn_canceled` | A turn that was cancelled mid-stream, with cancel method + descendants |
 | `provider_fallback` | The note that a fallback model answered, with the models involved, written once per session and model pair |
 | `judge_verdict` | The Judge agent's verdict on a task's completion claim |
-| `context_window_notice` | A context-window diagnostic shown only in Verbose chat; never part of the model's history |
+| `context_window_notice` | A context-window diagnostic shown only at the Verbose and Debug chat detail levels; never part of the model's history |
 | `saved_input` | A private, deferred continuation input. Retained for model delivery and recovery, but excluded from REST chat history and WebSocket snapshot replay. |
 | `model_ref`, `tool_call_effect` | Internal records that point at, or correct, an earlier entry. They are written into the same files and are not shown in chat |
 

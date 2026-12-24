@@ -137,7 +137,7 @@ Finish onboarding to fix it. Open `http://localhost:5000` — on a fresh install
 
 ## A chat turn stops before a finished answer
 
-If a turn fails after text starts streaming, chat shows a failure message in place of the unfinished reply, even with **Verbose chat** off. Enable **Profile → Chat display → Verbose chat** before retrying to inspect tool activity and any available technical details. A turn you stop yourself still keeps its partial reply.
+If a turn fails after text starts streaming, chat shows a failure message in place of the unfinished reply, at every detail level. Set the detail level to **Verbose** or **Debug** (**Profile → Chat display → Detail level**) before retrying to see each tool call's result and any available technical details. A turn you stop yourself still keeps its partial reply.
 
 When you stop a turn, the stopped-turn notice appears after the partial reply, and a reopened or reloaded conversation shows the same order, with the reply and its tool cards together in one bubble. Conversations saved before this was fixed (#1775) keep their old saved order: the notice sits before the partial reply and the reply can show split in two. That is cosmetic. Nothing is lost, and new stops are saved in the corrected order. If the reload happens in the moment before the notice is saved (a slow disk or a stalled provider can delay it by about 2 seconds), the notice is shown once: the saved copy is matched to the one already on screen. If you press Stop before the assistant has written anything, you now see the stopped-turn notice straight away, the same as after a reload, instead of an empty "(interrupted)" bubble with no notice.
 
@@ -154,7 +154,7 @@ A provider can also report an error after it has already started streaming a rep
 | Moderation or content policy: a documented refusal code or type, or a message stating that the request was blocked, flagged or refused under a policy — on any code except 402, 429 and server errors, which keep the rows above (a 403 guardrail block is a refusal) | The content-policy message | No |
 | A code Omnipus does not recognise | The generic unknown-failure message | No |
 
-A billing or key error is never retried, because every attempt would be billed and fail the same way. The provider's own error text appears only with **Verbose chat** on.
+A billing or key error is never retried, because every attempt would be billed and fail the same way. When the provider gave a reason, the failure line quotes the provider's own words (secrets masked); the full technical details appear only at the **Verbose** or **Debug** detail level (**Profile → Chat display → Detail level**).
 
 If the agent reaches its tool-call limit before a final answer, chat keeps the narration and adds a separate limit notice that remains when you reopen the conversation. Closing the originating browser connection does not cancel the turn or redirect that notice to another conversation: terminal delivery retains the conversation's session ID. Conflicting tool names stop the turn with a notice that two tools have the same name, rather than silence; when one of them comes from a connected MCP server, the notice asks you to check the agent's tools and MCP servers.
 
@@ -249,18 +249,18 @@ Before the reply starts, the waiting notice shows an end time for **this attempt
 
 ## The model ended its answer without sending anything
 
-On a connection that uses the OpenAI-compatible streaming format, the provider can close a streamed answer without sending any text, any tool call or any signal that the answer is finished. Omnipus does not treat that as a valid empty reply. It follows the same rule as a call that never answered: when the agent has a fallback model, the fallback is tried; otherwise the call is tried again, 3 attempts in total, with a retry line in between that names the model, for example "model-a sent an empty reply. Retrying automatically in 0:02 (attempt 2 of 3)." If every attempt ends empty, the turn ends with the error `provider_empty_reply`: "The model provider ended its answer without sending anything." Retry. If it keeps happening, turn on **Profile → Chat display → Verbose chat** before retrying again, then inspect any **Technical details** shown with the new failure. Turning it on after a failure or reopening the chat does not recover details that were not kept.
+On a connection that uses the OpenAI-compatible streaming format, the provider can close a streamed answer without sending any text, any tool call or any signal that the answer is finished. Omnipus does not treat that as a valid empty reply. It follows the same rule as a call that never answered: when the agent has a fallback model, the fallback is tried; otherwise the call is tried again, 3 attempts in total, with a retry line in between that names the model, for example "model-a sent an empty reply. Retrying automatically in 0:02 (attempt 2 of 3)." If every attempt ends empty, the turn ends with the error `provider_empty_reply`: "The model provider ended its answer without sending anything." Retry. If it keeps happening, set the detail level to **Verbose** or **Debug** (**Profile → Chat display → Detail level**) before retrying again, then inspect any **Technical details** shown with the new failure. Raising the level after a failure or reopening the chat does not recover details that were not kept.
 
 ## The provider rejects your model requests
 
-A `model_route_unavailable` notice means Omnipus could not set up the named provider/model connection from its saved settings. No request was sent to that pair, and a global-default connection was not substituted. Check the provider's API key or sign-in and endpoint settings before trying again. The notice names the pair; scrubbed setup details are available only live under **Verbose chat**.
+A `model_route_unavailable` notice means Omnipus could not set up the named provider/model connection from its saved settings. No request was sent to that pair, and a global-default connection was not substituted. Check the provider's API key or sign-in and endpoint settings before trying again. The notice names the pair; scrubbed setup details are available only live, at the **Verbose** or **Debug** detail level (**Profile → Chat display → Detail level**).
 
 For an HTTP 400 rejection, the failure notice distinguishes a wrong model from an otherwise unclassified bad request:
 
 | Notice | Meaning and next step |
 |---|---|
 | `bad_model`, naming the provider and model | The provider specifically reported that the model was not found or is not offered. When the agent has a backup model configured, Omnipus answers from it and a fallback notice names both models; if no backup exists, or every model in the chain is rejected this way, the failure stops the chat turn or task. Choose a model offered by that provider in the agent's settings. |
-| `HTTP 400: Bad Request; format`, naming the provider and model | The provider rejected the request, but did not identify a more specific cause. This does **not** prove the model is unavailable. When the agent has a Fallback model, Omnipus asks it instead and a fallback notice names both models; you see this notice only when no Fallback model is configured or every one rejected the request too. Enable **Verbose chat** before reproducing it to inspect the available technical detail. |
+| `HTTP 400: Bad Request; format`, naming the provider and model | The provider rejected the request, but did not identify a more specific cause. This does **not** prove the model is unavailable. When the agent has a Fallback model, Omnipus asks it instead and a fallback notice names both models; you see this notice only when no Fallback model is configured or every one rejected the request too. Set the detail level to **Verbose** or **Debug** before reproducing it to inspect the available technical detail. |
 
 A confirmed wrong-model error stops all attachment recovery too: removing an image or converting a PDF cannot make a missing model exist. For availability prose, Omnipus reads the clause's **subject** — what is unavailable — rather than searching for the word “model”.
 
@@ -279,7 +279,7 @@ This is a limited diagnostic grammar, not a general English interpretation. Unsu
 
 A structured `model_not_found` code is authoritative even if its text also mentions attachments, authentication or rate limits.
 
-The same safe explanation is saved in the conversation and remains after reopening it, including when an empty-response retry fails. Helper failure handbacks use translated explanations even for unfamiliar streaming error codes. Raw provider response text is not saved as that explanation. Technical detail is live-only and scrubbed for credentials; turning **Verbose chat** on after delivery or reopening history does not recover discarded detail. Existing attachment recovery, context-length handling, and authentication, billing and rate-limit classifications still take their own paths.
+The same safe explanation is saved in the conversation and remains after reopening it, including when an empty-response retry fails. Helper failure handbacks use translated explanations even for unfamiliar streaming error codes. Raw provider response text is not saved as that explanation. Technical detail is live-only and scrubbed for credentials; raising the detail level after delivery or reopening history does not recover discarded detail. Existing attachment recovery, context-length handling, and authentication, billing and rate-limit classifications still take their own paths.
 
 **"Context window exceeded. Compressing history and retrying..."** means the model provider rejected a request as too long. Omnipus first removes injected recall, then removes the oldest eligible whole piece — a complete old step (assistant calls plus all their matching results), or an older assistant reply that made no tool calls, whichever comes first in the conversation; if nothing can leave, it shortens retained tool-result text. It does this even when its own estimate says the request fits. Each retry must contain less retained content: the context retry counter is not reset, and there are at most two such retries after the initial request.
 
@@ -287,11 +287,11 @@ This is an internal retry notice, not a data-loss event: relief changes the mode
 
 A storage or projection error is different. If Omnipus cannot save the window change, it stops with that genuine error instead of sending a request that disagrees with the saved state. See [memory](memory.md#how-long-conversations-stay-in-view) for what can leave the live window and what an aborted turn rolls back.
 
-If the final streamed reply cannot be saved, the live chat shows **"Sorry, I couldn't save your message — please try again later."** and reports a failed turn rather than a successful answer. This failure is visible in normal chat; **Verbose chat** is for technical details. Other conversation-storage failures also stop the affected operation, but their wording depends on the failing path.
+If the final streamed reply cannot be saved, the live chat shows **"Sorry, I couldn't save your message — please try again later."** and reports a failed turn rather than a successful answer. This failure is visible at every detail level; **Verbose** and **Debug** add technical details. Other conversation-storage failures also stop the affected operation, but their wording depends on the failing path.
 
 A failed write does not prove that the reply or its error notice was saved. The current connection's retained event history can carry the notice, and active-turn handling attempts to record it, but failing storage can prevent that record too. After a reload or restart, inspect the saved history and gateway log rather than assuming the notice must return. Fix disk space, permissions or the path problem before retrying. Work already done outside the conversation is not undone.
 
-The **context-window compression/retry notice** described above — not a failed-save notice — is shown or hidden by **Profile → Chat display → Verbose chat**. Live chat, reopened history and conversation replay use that same display setting.
+The **context-window compression/retry notice** described above — not a failed-save notice — is shown at the **Verbose** or **Debug** detail level (**Profile → Chat display → Detail level**) and hidden at **Normal**. Live chat, reopened history and conversation replay use that same display setting.
 
 ### "This endpoint did not report a context length for this model"
 
@@ -485,7 +485,7 @@ If the provider still rejects an image for its size, the reply says so — never
 
 | Notice | Meaning and next step |
 |---|---|
-| "An image in this conversation is too large for this model's size limit…" | The provider rejected the image for its size, even after automatic resizing. Send a smaller image — for example capture a viewport screenshot instead of a full-page capture of a very long page — or switch to a model with a larger image limit. Technical detail is available live under **Verbose chat**. |
+| "An image in this conversation is too large for this model's size limit…" | The provider rejected the image for its size, even after automatic resizing. Send a smaller image — for example capture a viewport screenshot instead of a full-page capture of a very long page — or switch to a model with a larger image limit. Technical detail is available live, at the **Verbose** or **Debug** detail level (**Profile → Chat display → Detail level**). |
 
 Things to watch:
 
