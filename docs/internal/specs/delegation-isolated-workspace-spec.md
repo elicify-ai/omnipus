@@ -276,7 +276,7 @@ In every case (D-A1…D-A5) the concurrency slot is released. Artifacts are sett
 
 ### Unsafe-copy check at admission and before every turn
 
-At admission, after a new copy exists and before the helper starts, Omnipus checks the copy's recorded folder and its git metadata against FR-029. It repeats that check **before every turn** rooted in a requested or inherited copy — including a next round, a resumed or revived turn, and each third-party initial or resumed dispatch (2026-12-24). A successful admission check is not reused as proof for later turns. The folder must still be the recorded engine-owned folder reached directly, its `.git` must be a plain directory, `objects/info/alternates` must be absent, and no link may sit inside `objects/`. These are filesystem checks; no engine git call reads the copy's config. An unsafe shape or an inability to finish the check refuses the admission or turn, keeps the copy and names the actual folder. No fallback to the shared folder, repair, removal or hand-over follows that refusal.
+At admission, after a new copy exists and before the helper starts, Omnipus checks the copy's recorded folder and its git metadata against FR-029. It repeats that check **before every turn** rooted in a requested or inherited copy — including a next round, a resumed or revived turn, and each third-party initial or resumed dispatch (2026-12-24). A successful admission check is not reused as proof for later turns. The recorded copy folder itself must be a real folder, not a link, its `.git` must be a plain directory, `objects/info/alternates` must be absent, and no link may sit inside `objects/`. These are filesystem checks; no engine git call reads the copy's config. An unsafe shape or an inability to finish the check refuses the admission or turn, keeps the copy and names the actual folder. No fallback to the shared folder, repair, removal or hand-over follows that refusal.
 
 - **Admission text (D-A5)**: `The helper could not start: its isolated copy at <path> could not be checked safely (<reason>). The copy stays at <path>. Delegate new work instead.`
 - **Turn text (no helper work starts)**: `The helper's turn was refused: its isolated copy at <path> could not be checked safely (<reason>). The copy stays at <path>. Delegate new work instead.`
@@ -1882,7 +1882,7 @@ Each unsafe shape is exercised at every entry in the unsafe-copy scenario outlin
 
 | # | Shape or check result | Expected output |
 |---|---|---|
-| 1 | The recorded copy folder is a link or no longer resolves directly to that engine-owned folder | Refuse, keep what exists, name the recorded folder; do not follow the link to start work or delete anything |
+| 1 | The recorded copy folder is itself a link, or is not a folder | Refuse, keep what exists, name the recorded folder; do not follow the link to start work or delete anything |
 | 2 | The copy's `.git` is a file, link or other non-directory | Refuse, keep the copy; never read it as git config or follow it to a different repository |
 | 3 | `objects/info/alternates` exists | Refuse, keep the copy; no hand-over |
 | 4 | A link sits inside `objects/` | Refuse, keep the copy; no hand-over |
