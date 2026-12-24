@@ -2561,14 +2561,4 @@ func TestHandleChangePassword_ReloadTimeout_LogsDistinctWarning(t *testing.T) {
 	assert.Contains(t, string(logged), "cpuser-reload-timeout")
 }
 
-// TestSessionUsableWithoutRestart is REMOVED in this merge (lane C's test-pack
-// reconciliation, "removed test #25"): it drove
-// middleware.IssueSessionCookie, the retired single-slot cookie issuer —
-// sign-ins no longer write a session_token_hash (FR-100 stores sign-ins in
-// browser_sessions.json; the field is removed from UserConfig, spec line
-// 289). Its property — a credential issued against the account is usable AT
-// ONCE through the real chain, with no restart — lives on as
-// auth_session_edges_test.go::TestLogin_UsableImmediatelyWithoutRestart,
-// which drives the real sign-in flow (POST /api/v1/auth/login → the browser
-// sign-in store) and reads the login-minted cookie immediately. This comment
-// stays as the tombstone of the removed test.
+// TestSessionUsableWithoutRestart was removed: its cookie issuer no longer exists. TestLogin_UsableImmediatelyWithoutRestart covers immediate use.
