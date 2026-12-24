@@ -1017,7 +1017,17 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 //
 // Anything else falls through to the substring classifier, preserving the
 // previous behaviour for every other error shape.
+//
+// Notifications spec §13.7: the line is then filled from the facts err
+// carries (applyErrorFacts), for the codes whose line names them.
 func TranslateTurnError(err error) LLMError {
+	llm := translateTurnErrorCode(err)
+	applyErrorFacts(&llm, err)
+	return llm
+}
+
+// translateTurnErrorCode is TranslateTurnError before the fact lines.
+func translateTurnErrorCode(err error) LLMError {
 	if err == nil {
 		return TranslateLLMError(nil, "")
 	}
@@ -1409,8 +1419,9 @@ func withDeadlineCause(ctx context.Context, err error) error {
 	if ctx == nil || err == nil || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrJudgeTimeLimit) {
 		return err
 	}
-	if errors.Is(context.Cause(ctx), ErrJudgeTimeLimit) {
-		return fmt.Errorf("%w: %w", ErrJudgeTimeLimit, err)
+	if cause := context.Cause(ctx); errors.Is(cause, ErrJudgeTimeLimit) {
+		// The cause itself, so the limit in effect travels with it.
+		return fmt.Errorf("%w: %w", cause, err)
 	}
 	return err
 }
@@ -1444,12 +1455,15 @@ func typedExitError(code LLMErrorCode, cause error) LLMError {
 	if cause != nil {
 		detail = cause.Error()
 	}
-	return LLMError{
+	llm := LLMError{
 		Code:      code,
 		Message:   defaultUserMessage(code),
 		Retryable: isRetryable(code),
 		Detail:    buildDetail(nil, detail),
 	}
+	// §13.7: the Judge's limit or the provider that did not answer.
+	applyErrorFacts(&llm, cause)
+	return llm
 }
 
 // isRetryable reports whether code's user-facing condition is one the

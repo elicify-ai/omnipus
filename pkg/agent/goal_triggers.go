@@ -895,7 +895,7 @@ func (al *AgentLoop) runGoalAdjudicationOutcome(
 
 	// Issue #1306 R2-4: the outer round clock is the Judge's own check time
 	// limit, so its expiry is never reported as a provider timeout.
-	judgeCtx, cancel := context.WithTimeoutCause(ctx, goalJudgeRoundTimeout, ErrJudgeTimeLimit)
+	judgeCtx, cancel := context.WithTimeoutCause(ctx, goalJudgeRoundTimeout, newJudgeTimeLimitCause(int(goalJudgeRoundTimeout/time.Second)))
 	defer cancel()
 
 	jr := aa.ag.al.JudgeCriteria(judgeCtx, JudgeCriteriaInput{

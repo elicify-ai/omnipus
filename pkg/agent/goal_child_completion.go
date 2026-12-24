@@ -115,7 +115,7 @@ func (al *AgentLoop) redriveGoalAdjudication(work *goalDeferredAdjudicationWork)
 		// limit too — a later attempt inheriting this earlier deadline must be
 		// reported as ErrJudgeTimeLimit, never as a provider timeout.
 		ctx, cancel := context.WithTimeoutCause(withGoalAnswer(withGoalProducer(context.Background(), work.producer), work.answer),
-			goalJudgeRoundTimeout, ErrJudgeTimeLimit)
+			goalJudgeRoundTimeout, newJudgeTimeLimitCause(int(goalJudgeRoundTimeout/time.Second)))
 		lastOutcome = al.runGoalAdjudicationOutcome(ctx, work.agentInst, work.workspaceID, work.sessionID, store, rec, work.claimText,
 			al.idleSteerDeliverer(work.sessionID, rec.GoalID, goalClaimDeferredSourceKind))
 		cancel()
