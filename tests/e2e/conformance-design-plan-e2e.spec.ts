@@ -812,8 +812,8 @@ async function observeT3bAndAssertNoWedge(
       `t3b: a committed correction's target id is missing or empty (${missing}). ` +
         `A missing or empty id does not count as found. ${diagnostic}`,
     ).toBe(true)
-    const supersededId = call.parameters.superseded_member_id as string | undefined
-    const retriedId = call.parameters.retried_member_id as string | undefined
+    const supersededId = presentMemberId(call.parameters.superseded_member_id)
+    const retriedId = presentMemberId(call.parameters.retried_member_id)
     const targetId = supersededId ?? retriedId
     if (targetId === undefined) continue // append/abandon name no existing member
     expect(
@@ -893,6 +893,9 @@ async function observeT3bAndAssertNoWedge(
   // The loop can exit on the clock with the last verdict still in_round;
   // re-evaluate so a round that overran its bound is reported as a wedge.
   if (verdict.kind === 'in_round') verdict = planWindowEndVerdict(samples, Date.now())
+  // Last await is behind us: a feed read error recorded at any point, including during the
+  // transcript reads above, fails the test here. Nothing can arrive between this call and the return.
+  throwIfPermissionFeedUnreadable(permissionFeed.failures)
   const lastSample = samples[samples.length - 1]
   expect(
     verdict.kind === 'terminus' || verdict.kind === 'held',
