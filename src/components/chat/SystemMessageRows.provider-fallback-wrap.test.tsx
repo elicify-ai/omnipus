@@ -8,7 +8,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { cleanup, render, screen, within } from '@testing-library/react'
+import { Info } from '@phosphor-icons/react'
 import type { ChatMessage } from '@/store/chat/types'
+import { expectTypedLine } from '@/test/errorLine'
 
 const NOTE_ID = 'fallback-note-f6'
 // The exact long not-found wording from the F6 evidence (bad-model wording f601b2fb6).
@@ -74,6 +76,7 @@ describe('F6 — the provider-fallback note wraps instead of truncating', () => 
     const { container } = render(<VirtualSystemMessageRow message={note(hint)} />)
     expectFullyReadable(container, LONG_NOTE)
     expectPickAction(hint)
+    expectTypedLine(screen.getByTestId('provider-fallback-note'), 'info', Info, 'Info:')
   })
 
   it.each([false, true])('live row keeps the full reason readable (model-retired hint %s)', async (hint) => {
@@ -83,5 +86,6 @@ describe('F6 — the provider-fallback note wraps instead of truncating', () => 
     const { container } = render(<SystemMessage />)
     expectFullyReadable(container, LONG_NOTE)
     expectPickAction(hint)
+    expectTypedLine(screen.getByTestId('provider-fallback-note'), 'info', Info, 'Info:')
   })
 })
