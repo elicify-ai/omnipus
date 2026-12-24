@@ -188,7 +188,7 @@ export function BashOutputBlock({
   // compact line naming the call ("bash", "bash poll (bg)", …), without the
   // command or its output. Verbose and Debug keep the expandable row below.
   if (rendersCompactToolLine(toolName, detailLevel)) {
-    return <ToolCallCompactLine toolName={toolName} label={label} status={statusConfig} />
+    return <ToolCallCompactLine toolName={toolName} label={label} />
   }
 
   return (

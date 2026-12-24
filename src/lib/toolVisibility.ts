@@ -52,11 +52,12 @@ import type { DetailLevel } from '@/lib/detail-level'
  *     tool call shows as a compact line, including calls hidden at Normal
  *     before). The legacy `load_tool` name (ToolSearch before ADR-071 D1)
  *     follows the same rule.
- *   - `delegate`: hidden for every action when verbose chat is off. The
- *     event line carries the story (a `status`/`peek`/`inbox` call produces
- *     no line either — that is the event derivation's job). `isError` is
- *     never consulted. Verbose chat still shows every call (the short-
- *     circuit above).
+ *   - `delegate`: hidden at Normal for every action but `status`. The
+ *     event line carries the delegation story (row L7; a `peek`/`inbox`
+ *     call produces no line either — that is the event derivation's job). A
+ *     `status` poll is row L6 and shows as a compact name-only line (S-65).
+ *     `isError` is never consulted. Verbose and Debug still show every call
+ *     (the short-circuit above).
  *   - `bash`: every call is visible at every detail level — foreground,
  *     background dispatch (`run_in_background`), `poll`, `read` and `kill`
  *     (notifications spec §12.2 row L6, D75 a; Chief Architect addendum
@@ -75,7 +76,7 @@ import type { DetailLevel } from '@/lib/detail-level'
  */
 export function shouldRenderToolCall(
   tool: string,
-  _params: Record<string, unknown> | undefined,
+  params: Record<string, unknown> | undefined,
   verboseChatEnabled: boolean,
   isError: boolean = false,
 ): boolean {
@@ -119,13 +120,13 @@ export function shouldRenderToolCall(
       return false
 
     case 'delegate': {
-      // Delegation chat surface (spec D2): with verbose chat off, the grey
-      // event line is the thread surface, so every delegate call — `run`
-      // included — stays off the badge row. Verbose chat already returned
-      // true above (AC-9), so this branch is the non-verbose path only.
-      // `isError` is not consulted: a refusal is a line, not a badge, unless
-      // the reader has opted into verbose chat.
-      return false
+      // Delegation chat surface (spec D2): at Normal the grey event line is
+      // the delegation summary (notifications spec §12.2 row L7), so every
+      // delegate call — `run` included — stays off the badge row. The one
+      // exception is a status poll: it is row L6 and shows as a compact
+      // name-only line (S-65). Verbose already returned true above (AC-9).
+      // `isError` is not consulted: a refusal is a line, not a badge.
+      return isDelegateStatusPoll(tool, params)
     }
 
     // --- Always visible: deliberate, standalone-meaningful actions ---
@@ -198,12 +199,24 @@ const NOT_ROW_L6_TOOLS: ReadonlySet<string> = new Set([
  * compact line that names the tool, no result and no raw details (D75 a;
  * Chief Architect addendum 4 Dec 11:10Z). True only at the Normal level and
  * only for an L6 tool — browser tools (L5, images) and the tools listed in
- * NOT_ROW_L6_TOOLS keep their cards; Verbose and Debug keep every card.
+ * NOT_ROW_L6_TOOLS keep their cards; Verbose and Debug keep every card. A
+ * delegate status poll is L6 although `delegate` is otherwise L7 (S-65).
  */
-export function rendersCompactToolLine(tool: string, level: DetailLevel): boolean {
+export function rendersCompactToolLine(
+  tool: string,
+  level: DetailLevel,
+  params?: Record<string, unknown>,
+): boolean {
   if (level !== 'normal') return false
   if (/^browser[._]/.test(tool)) return false
+  // S-65: a delegate status poll is row L6, not part of the L7 summary.
+  if (isDelegateStatusPoll(tool, params)) return true
   return !NOT_ROW_L6_TOOLS.has(tool)
+}
+
+/** A `delegate` call whose action is `status` (a poll of a running helper). */
+function isDelegateStatusPoll(tool: string, params: Record<string, unknown> | undefined): boolean {
+  return tool === 'delegate' && params?.action === 'status'
 }
 
 /**
