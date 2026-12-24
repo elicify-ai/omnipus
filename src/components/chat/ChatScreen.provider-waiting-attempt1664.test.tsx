@@ -205,6 +205,9 @@ describe('ChatScreen — the waiting notice shows the frame attempt through the 
       attempt: 2,
       max_attempts: 3,
       error_code: errorCode,
+      // The server's finished cause sentence, without the retry clause
+      // (notifications spec §7.4); it names the model, as the clause here does.
+      text: `model-a ${clause}.`,
       seq: 1,
     }
     expect(frame.provider).not.toBe(frame.model)

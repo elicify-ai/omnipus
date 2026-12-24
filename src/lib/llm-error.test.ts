@@ -411,9 +411,10 @@ describe('llm-error — sanitizeLegacyErrorMessage (D5)', () => {
 // Traces: RG-2, RG-3; C-14, MAJ-104, MIN-007; MAJ-001 iii; C-17.
 //
 // Oracles from the SPEC ONLY:
-//   - C-14: the SPA renders le.message ONLY when the entry carries the
-//     provider_message subtype flag — never keyed on error code alone.
-//     Own-limiter rate_limited rows never carry the flag, so their replay
+//   - C-14: the SPA renders le.message ONLY when the entry carries the trust
+//     flag — never keyed on error code alone. The flag is `message_assembled`
+//     (notifications spec §11.4 item 4; it replaced `provider_message`, with no
+//     alias). Own-limiter rate_limited rows never carry it, so their replay
 //     string stays byte-identical catalogue copy (RG-2/MIN-007 oracle).
 //   - Row 12 (RG-3), extended by issue #1340 and #1968: the templated codes
 //     (provider_auth_failed, rate_limited, quota_billing, model_retired,
@@ -443,7 +444,7 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
         code,
         message: assembled,
         retryable: false,
-        provider_message: true,
+        message_assembled: true,
       }
       const display = getLLMErrorDisplay(le, false)
       expect(display.message).toBe(assembled) // RED: catalogue copy renders today
@@ -491,7 +492,7 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
     expect(display.message).not.toBe(le.message)
   })
 
-  it('MAJ-104/C-17: the live frame reader propagates the provider_message flag', () => {
+  it('MAJ-104/C-17: the live frame reader propagates the message_assembled flag', () => {
     const frame = {
       type: 'error',
       payload: {
@@ -499,16 +500,16 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
           code: 'quota_billing',
           message: 'PROBE-ASSEMBLED-SENTENCE',
           retryable: false,
-          provider_message: true,
+          message_assembled: true,
         },
       },
     }
     const le = readLLMErrorFromFrame(frame)
     expect(le).toBeDefined()
-    expect(le?.provider_message).toBe(true) // RED: reader drops the flag today
+    expect(le?.message_assembled).toBe(true)
   })
 
-  it('MAJ-104/C-17: the replay frame reader propagates the provider_message flag', () => {
+  it('MAJ-104/C-17: the replay frame reader propagates the message_assembled flag', () => {
     const replay = {
       type: 'replay_error',
       payload: {
@@ -516,13 +517,13 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
           code: 'quota_billing',
           message: 'PROBE-ASSEMBLED-SENTENCE',
           retryable: false,
-          provider_message: true,
+          message_assembled: true,
         },
       },
     }
     const le = readLLMErrorFromReplayFrame(replay)
     expect(le).toBeDefined()
-    expect(le?.provider_message).toBe(true) // RED: reader drops the flag today
+    expect(le?.message_assembled).toBe(true)
   })
 })
 

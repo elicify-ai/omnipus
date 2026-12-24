@@ -11,14 +11,19 @@ import { useUiStore } from '@/store/ui'
 import { inFlightReattachSids, gapReattachRetryTimers, gapReattachRetryAttempts } from '@/store/chat/runtime-state'
 
 const at = '2026-11-15T12:00:00.000Z'
-const retry = { type: 'provider_retry', session_id: 'top', turn_id: 'turn', provider: 'openrouter', model: 'model-a', sent_at: at,
+// The own retry frame as a browser from before the notifications work knows it.
+const retryBeforeText = { type: 'provider_retry', session_id: 'top', turn_id: 'turn', provider: 'openrouter', model: 'model-a', sent_at: at,
   retry_at: '2026-11-15T12:00:10.000Z', retry_after_seconds: 10, attempt: 2, max_attempts: 6, error_code: 'rate_limited', seq: 6 }
+// Today's contract adds the required cause sentence (notifications spec §7.4).
+const retry = { ...retryBeforeText, text: 'openrouter is limiting requests right now.' }
 const waiting = { type: 'provider_status', session_id: 'top', turn_id: 'turn', state: 'waiting', sent_at: at, silent_since: at, seq: 6 }
 const identity = { child_session_id: 'helper-chat', agent_id: 'researcher' }
 const cases = [
-  { name: 'retry', schema: ProviderRetryFrame, old: oldRetry, frame: retry },
-  ...['waiting', 'responding', 'recovered'].map(state => ({ name: state, schema: ProviderStatusFrame, old: oldStatus,
-    frame: { ...waiting, state, ...(state === 'recovered' ? { retries: 1 } : {}) } })),
+  { name: 'retry', schema: ProviderRetryFrame, old: oldRetry, frame: retry, oldFrame: retryBeforeText },
+  ...['waiting', 'responding', 'recovered'].map(state => {
+    const frame = { ...waiting, state, ...(state === 'recovered' ? { retries: 1 } : {}) }
+    return { name: state, schema: ProviderStatusFrame, old: oldStatus, frame, oldFrame: frame }
+  }),
 ]
 
 beforeEach(() => {
@@ -37,10 +42,19 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it.each(cases)('own $name remains accepted, byte-shape unchanged (regression control)', ({ schema, old, frame }) => {
+it.each(cases)('own $name remains accepted; the old browser takes the shape it knows (regression control)', ({ schema, old, frame, oldFrame }) => {
   expect(schema.safeParse(frame)).toMatchObject({ success: true, data: frame })
-  expect(old.safeParse(frame)).toMatchObject({ success: true, data: frame })
+  expect(old.safeParse(oldFrame)).toMatchObject({ success: true, data: oldFrame })
   expect(parseFrameSafe(frame)).toEqual(frame)
+})
+
+// The only difference the old browser sees on an own retry is the new text key.
+it('the required retry text is the one key an old browser refuses on an own retry', () => {
+  const result = oldRetry.safeParse(retry)
+  expect(result.success).toBe(false)
+  if (!result.success) expect(result.error.issues).toEqual([
+    expect.objectContaining({ code: 'unrecognized_keys', keys: ['text'] }),
+  ])
 })
 
 it.each(cases)('named $name copy validates without stripping either identity field', ({ schema, frame }) => {
@@ -89,23 +103,25 @@ it.each(cases)('$name remains strict about unknown keys', ({ schema, frame }) =>
   ]))
 })
 
-it.each(cases)('frozen old $name schema drops the named copy, then the real gap gate attaches only once', ({ old, frame }) => {
+it.each(cases)('frozen old $name schema drops the named copy, then the real gap gate attaches only once', ({ old, oldFrame }) => {
   const sent: unknown[] = []
-  const own = { ...retry, seq: 5 }
+  const own = { ...retryBeforeText, seq: 5 }
   // Use the frozen old validator, not a mock of the current generated parser.
+  // The old tab's store receives the shape it knows, without today's text.
+  type StoreFrame = Parameters<ReturnType<typeof useChatStore.getState>['handleFrame']>[0]
   const first = oldRetry.safeParse(own)
   expect(first.success, 'instrument: the old tab accepts a normal own retry').toBe(true)
-  if (first.success) useChatStore.getState().handleFrame(first.data)
+  if (first.success) useChatStore.getState().handleFrame(first.data as StoreFrame)
   const before = structuredClone(useChatStore.getState().sessionsById.top.providerRetryEvent)
   useConnectionStore.setState({ connection: { send: (value: unknown) => { sent.push(value); return true } } as never })
-  const named = old.safeParse({ ...frame, ...identity })
+  const named = old.safeParse({ ...oldFrame, ...identity })
   expect(named.success).toBe(false)
   // seq 6 was dropped. A subsequent otherwise-valid live frame reveals that
   // gap; the existing guarded recovery is the old-tab BDD compatibility path.
   for (const seq of [7, 8]) {
-    const next = oldRetry.safeParse({ ...retry, seq })
+    const next = oldRetry.safeParse({ ...retryBeforeText, seq })
     expect(next.success).toBe(true)
-    if (next.success) useChatStore.getState().handleFrame(next.data)
+    if (next.success) useChatStore.getState().handleFrame(next.data as StoreFrame)
   }
   expect(sent).toEqual([{ type: 'attach_session', session_id: 'top', since_seq: 5, boot_id: '' }])
   expect(useChatStore.getState().sessionsById.top.providerRetryEvent).toEqual(before)

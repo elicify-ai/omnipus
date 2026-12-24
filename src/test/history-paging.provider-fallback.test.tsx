@@ -97,7 +97,9 @@ async function load(sources: Source[]) {
 }
 
 function deliver(...frames: ServerFrame[]) {
-  for (const frame of frames) {
+  for (const sent of frames) {
+    // The server writes a live note's text from the frame's own facts (spec §7.4).
+    const frame = sent.type === 'provider_fallback' ? { ...sent, text: noteText(sent) } : sent
     const parsed = parseFrameSafe(frame)
     expect(parsed, 'fixture: genuine generated-valid live/replay carrier').not.toBeNull()
     if (!parsed) throw new Error('Fixture instrument: generated frame validation failed')
@@ -108,8 +110,15 @@ function deliver(...frames: ServerFrame[]) {
   }
 }
 
+// The live note sentence the server sends (notifications spec §7.4: byte-identical
+// to the persisted note), for the same section 6 wording as BASE and RETIRED.
+function noteText(facts: Facts): string {
+  const base = `Answered by the Fallback model (${facts.answered_model}) because ${facts.unavailable_model} was unavailable.`
+  return facts.unavailable_code === 'model_retired' ? `${base} ${HINT}` : base
+}
+
 function live(facts = KNOWN): ProviderFallbackFrame {
-  return { type: 'provider_fallback', session_id: sid, turn_id: 'later-live-turn', ...facts }
+  return { type: 'provider_fallback', session_id: sid, turn_id: 'later-live-turn', ...facts, text: noteText(facts) }
 }
 
 function HistoricalRows() {
@@ -277,7 +286,8 @@ it('seeds the existing per-chat pair guard from REST without suppressing a chang
     'Q4: accepted REST ingestion seeds the existing guard, not a second guard').toStrictEqual(new Set([PAIR]))
   // C-8: this announces call2 of3, after a60s honored retry (not a timing oracle).
   deliver({ type: 'provider_retry', session_id: sid, turn_id: 'later-live-turn', provider: 'openrouter', model: PRIMARY,
-    retry_at: '2026-10-21T10:01:00Z', retry_after_seconds: 60, sent_at: STAMP, attempt: 2, max_attempts: 3, error_code: 'rate_limited' })
+    retry_at: '2026-10-21T10:01:00Z', retry_after_seconds: 60, sent_at: STAMP, attempt: 2, max_attempts: 3, error_code: 'rate_limited',
+    text: 'openrouter is limiting requests right now.' })
   expect(useChatStore.getState().sessionsById[sid].providerRetryEvent?.turnId).toBe('later-live-turn')
   deliver(live())
   expect.soft(useChatStore.getState().sessionsById[sid].providerRetryEvent, 'pair suppression still clears the live retry slot').toBeNull()
