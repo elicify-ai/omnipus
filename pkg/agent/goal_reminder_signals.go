@@ -296,39 +296,72 @@ func (al *AgentLoop) reminderScopedDiff(sessionID, workspaceID string) (bool, er
 // from (#1979 FR-032). applies false means no copy applies and the caller
 // keeps today's shared-folder evidence. With applies true, an error means
 // the copy cannot be read: the caller never falls back to the shared folder.
+// It carries the patches, so it is the verifier's read; the reminder and the
+// zero-output check need only the marker (goalCopyLook).
 func (al *AgentLoop) goalCopyDiff(sessionID string) (diff gitevidence.CopyDiff, applies bool, err error) {
+	applies, err = al.readGoalCopy(sessionID, func(ctx context.Context, c *session.IsolationCopy) error {
+		var derr error
+		diff, derr = gitevidence.DiffCopySinceBase(ctx, c.SourceRepo, c.Path, c.BaseCommit, al.copyDiffSecretCheck())
+		return derr
+	})
+	if err != nil {
+		return gitevidence.CopyDiff{}, applies, err
+	}
+	return diff, applies, nil
+}
+
+// goalCopyMarker is the marker of goalCopyDiff without the patches: no file
+// content is read for a patch and no secret check runs, so the look stays
+// cheap when a helper changed many files (#1979 FR-032).
+func (al *AgentLoop) goalCopyMarker(sessionID string) (marker string, applies bool, err error) {
+	applies, err = al.readGoalCopy(sessionID, func(ctx context.Context, c *session.IsolationCopy) error {
+		var merr error
+		marker, merr = gitevidence.CopyDiffMarker(ctx, c.SourceRepo, c.Path, c.BaseCommit)
+		return merr
+	})
+	if err != nil {
+		return "", applies, err
+	}
+	return marker, applies, nil
+}
+
+// readGoalCopy finds the isolated copy a goal's session works in and runs
+// read on it within goalCopyLookTimeout. applies false means no copy
+// applies; with applies true, an error means the copy could not be read.
+func (al *AgentLoop) readGoalCopy(sessionID string, read func(context.Context, *session.IsolationCopy) error) (bool, error) {
 	rec, found, err := al.nearestIsolationRecord(sessionID)
 	if err != nil {
-		return gitevidence.CopyDiff{}, true, err
+		return true, err
 	}
 	if !found {
-		return gitevidence.CopyDiff{}, false, nil
+		return false, nil
 	}
 	c := rec.Isolation
 	switch {
 	case c == nil:
-		return gitevidence.CopyDiff{}, true, fmt.Errorf("%w: the isolated copy of session %s was removed at its final end", errIsolationCopyUnusable, rec.SessionID)
+		return true, fmt.Errorf("%w: the isolated copy of session %s was removed at its final end", errIsolationCopyUnusable, rec.SessionID)
 	case !c.Bound() || c.BaseCommit == "" || c.SourceRepo == "":
-		return gitevidence.CopyDiff{}, true, fmt.Errorf("%w: the isolated copy of session %s has not been created", errIsolationCopyUnusable, rec.SessionID)
+		return true, fmt.Errorf("%w: the isolated copy of session %s has not been created", errIsolationCopyUnusable, rec.SessionID)
 	case c.Survivor():
-		return gitevidence.CopyDiff{}, true, fmt.Errorf("%w: only part of the isolated copy of session %s is left", errIsolationCopyUnusable, rec.SessionID)
+		return true, fmt.Errorf("%w: only part of the isolated copy of session %s is left", errIsolationCopyUnusable, rec.SessionID)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), goalCopyLookTimeout)
 	defer cancel()
-	diff, err = gitevidence.DiffCopySinceBase(ctx, c.SourceRepo, c.Path, c.BaseCommit, al.copyDiffSecretCheck())
-	if err != nil {
+	if err = read(ctx, c); err != nil {
 		if ctx.Err() != nil {
-			return gitevidence.CopyDiff{}, true, fmt.Errorf("read the isolated copy of session %s: git did not finish within %s and was stopped", rec.SessionID, goalCopyLookTimeout)
+			return true, fmt.Errorf("read the isolated copy of session %s: git did not finish within %s and was stopped", rec.SessionID, goalCopyLookTimeout)
 		}
-		return gitevidence.CopyDiff{}, true, fmt.Errorf("read the isolated copy of session %s: %w", rec.SessionID, err)
+		return true, fmt.Errorf("read the isolated copy of session %s: %w", rec.SessionID, err)
 	}
-	return diff, true, nil
+	return true, nil
 }
 
 // goalCopyLookTimeout is the longest one read of a goal's isolated copy may
 // take; then git is stopped and the copy counts as not read, never as
 // unchanged (#1979 FR-032). One look takes about 1 s on a project of 16,500
-// files. A variable so a test can shorten it.
+// files; on a project of 5,000 files the marker look takes under 0.4 s and
+// the verifier diff about 1.1 s even with all 5,000 changed. A variable so
+// a test can shorten it.
 var goalCopyLookTimeout = 10 * time.Second //nolint:gochecknoglobals // test seam for the time limit above
 
 // goalCopyUnreadWarned holds the goal sessions whose copy read failure is
@@ -365,13 +398,14 @@ const goalCopyMarkerPrefix = "copy:"
 // (#1979 FR-032), shared by the reminder (reminderScopedDiff) and the
 // zero-output triple (resolveGoalScopedDiffEmpty). A helper in a copy does
 // not have to commit, so the look compares the marker of the copy's full
-// diff against its saved base, kept in memory only; nothing is written into
+// diff against its saved base (only the marker is read, no patch), kept in
+// memory only; nothing is written into
 // the project's git data. The first look sets the boundary and reports no
 // change, as the shared-folder look does. A failed read, a stopped one
 // included, keeps the last boundary, is logged once per goal, and is never
 // reported as no change.
 func (al *AgentLoop) goalCopyLook(sessionID string) (changed, applies bool, err error) {
-	diff, applies, err := al.goalCopyDiff(sessionID)
+	copyMarker, applies, err := al.goalCopyMarker(sessionID)
 	if !applies {
 		return false, false, nil
 	}
@@ -379,7 +413,7 @@ func (al *AgentLoop) goalCopyLook(sessionID string) (changed, applies bool, err 
 	if err != nil {
 		return false, true, err
 	}
-	marker := goalCopyMarkerPrefix + diff.Marker
+	marker := goalCopyMarkerPrefix + copyMarker
 	s := goalTriggers()
 	s.mu.Lock()
 	boundary, known := s.diffBoundaryHash[sessionID]
