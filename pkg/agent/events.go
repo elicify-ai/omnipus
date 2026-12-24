@@ -500,6 +500,27 @@ type ToolExecEndPayload struct {
 type ToolExecSkippedPayload struct {
 	Tool   string
 	Reason string
+	// DeniedAsk is set only when an asked (ask-policy) call was denied
+	// through denyAskedCall: a person's Deny, an expired or a cancelled
+	// approval. The gateway forwards it to the live chat as the call's one
+	// tool_call_result frame (#2084, CA ruling 2026-12-05 option 1). Nil for
+	// every other skip.
+	DeniedAsk *DeniedAskResult
+}
+
+// DeniedAskResult identifies a denied asked call and carries the text the
+// transcript saved for it (its Result["text"]), so the live frame and a
+// later replay show the same sentence from one source.
+type DeniedAskResult struct {
+	ToolCallID session.ToolCallID
+	ChatID     string
+	// SessionID is the tool-producing session's transcript identity, the
+	// same value ToolExecEndPayload.SessionID carries.
+	SessionID         string
+	AgentID           string
+	ParentSpawnCallID session.ToolCallID
+	// Text is the value settleAskToolCallTranscript saved as Result["text"].
+	Text string
 }
 
 // SteeringInjectedPayload describes steering messages appended before the next LLM call.

@@ -275,6 +275,51 @@ vi.mock('@/lib/api', async (importOriginal) => {
   }
 })
 
+// #1096 lane C: the Sign-in section reads its list through
+// @/lib/api/browserSessions, a module this file did not mock — the real
+// request failed, the section stayed in its S3 error state, and the rows and
+// the "Sign out other browsers…" button the witness check looks for never
+// rendered. The mock answers US-8 scenario 1's three sign-ins (this browser
+// first, then two others), so the section loads and the witness-eligible
+// controls are on screen.
+//
+// The fixture rows are INLINED here, mirroring
+// tests/helpers/settings-gate-g1.tsx::browserSessionsG1 byte for byte (same
+// spec source: US-8 scenario 1). A vi.mock factory must not import a helper
+// whose module graph reaches this very module: the factory awaits
+// settings-gate-g1 → routeTree.gen → SettingsSectionBody → SignInSection →
+// @/lib/api/browserSessions, whose factory is still executing — the import
+// graph waits on itself, no test ever starts and no timeout can fire (the
+// diagnostic run r5-dx-rowjump.log: killed by `timeout 1500` at exit=124
+// after "RUN v4.1.11" with zero test output). A factory-time import is only
+// safe from a data-only module.
+// The per-test override for the Sign-in list answer, hoisted so the mock
+// factory below can read it without a temporal-dead-zone error (vi.mock
+// factories run during the file's own import phase, before any module-scope
+// const). Null: answer the US-8 scenario 1 fixture. Set by the #1096
+// every-state rows (CA ruling 21 Dec 07:28Z) to hold the load pending (S1)
+// or fail it (S3) without a new helper; those rows restore null after
+// themselves.
+const listAnswerOverride = vi.hoisted(() => ({ reply: null as null | (() => Promise<unknown>) }))
+
+vi.mock('@/lib/api/browserSessions', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api/browserSessions')>()
+  const browserSessionsG1 = {
+    sessions: [
+      { id: 'Zml4dHVyZS1jaHJvbWUtY3VycmVudA', label: 'Chrome on macOS', device_kind: 'desktop' as const, signed_in_at: '2026-01-01T08:00:00Z', last_used_at: '2026-01-01T09:00:00Z', expires_at: '2026-01-02T08:00:00Z', current: true },
+      { id: 'Zml4dHVyZS1zYWZhcmktaXBhZG9z', label: 'Safari on iPadOS', device_kind: 'tablet' as const, signed_in_at: '2026-01-01T07:00:00Z', last_used_at: '2026-01-01T07:00:00Z', expires_at: '2026-01-02T07:00:00Z', current: false },
+      { id: 'Zml4dHVyZS1maXJlZm94LWxpbnV4', label: 'Firefox on Linux', device_kind: 'desktop' as const, signed_in_at: '2026-01-01T04:00:00Z', last_used_at: '2026-01-01T04:00:00Z', expires_at: '2026-01-02T04:00:00Z', current: false },
+    ],
+    max_sessions: 10,
+  }
+  return {
+    ...actual,
+    listBrowserSessions: vi.fn(
+      () => listAnswerOverride.reply?.() ?? Promise.resolve(browserSessionsG1),
+    ),
+  }
+})
+
 /** Stubbed into `window.matchMedia` for the test at hand. */
 function stubMatchMedia(reduce: boolean): void {
   Object.defineProperty(window, 'matchMedia', {
@@ -426,6 +471,14 @@ const WITNESS_PHRASES: Record<string, string[]> = {
   'keep-memory-for': ['Keep memory for'],
   'clear-all-chat-history': ['Clear all chat history'],
   'backup-and-restore': ['Back up everything', 'Restore from a backup'], // #1094 B7S-01: the group's two buttons
+  // #1096 lane C: the Sign-in section's two spec-named rows. "Signed-in
+  // browsers" is the search entry's own name (spec line 466's S('signin',
+  // 'Signed-in browsers', …)); "Sign out other browsers…" is the bulk
+  // control's exact spec-named name, ellipsis included (spec S2: "'Sign out
+  // other browsers…' when at least one other row exists"; US-8 scenario 3:
+  // 'the person chooses "Sign out other browsers…"').
+  'signed-in-browsers': ['Signed-in browsers'],
+  'sign-out-other-browsers': ['Sign out other browsers…'],
   version: ['Version'],
 }
 
@@ -509,6 +562,12 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'keep-memory-for': 'control', // row 73: number field
   'clear-all-chat-history': 'control', // row 64 + badge corrections: the button
   'backup-and-restore': 'control', // #1094 B7S-01: Back up everything, Restore from a backup
+  // #1096 lane C: the Sign-in section's two spec-named rows (spec line 466's
+  // search entries; FR-075's reach). The bulk sign-out is a control (spec
+  // S2 names the "Sign out other browsers…" control); the section's own row
+  // witnesses by its spec-named name line.
+  'sign-out-other-browsers': 'control', // spec S2 / US-8 scenario 3: the "Sign out other browsers…" bulk control
+  'signed-in-browsers': 'name-line', // spec line 466: the search entry's own name as the row's name line
   // heading rows — the map/ruling names the row by its heading
   'model-providers': 'heading', // ruling B, FR-001: the row's own "Providers" heading
   'connected-programs': 'heading', // S1: Connected programs
@@ -1937,4 +1996,165 @@ describe.each([
       { entryRowId: entry.row, queryClient },
     )
   }, 20_000)
+})
+
+// ── #1096: the sign-out-others search opens Sign-in in every state ──────────
+//
+// CA ruling 21 Dec 07:28Z: spec line 466 has BOTH search entries open Sign-in
+// IN EVERY STATE — no dead jump, no "no match". The 07:42Z heading-fallback
+// landing shape was WITHDRAWN by CA ruling 21 Dec 07:56Z (Option D: no
+// product change); these rows now GUARD the existing behaviour, asserting
+// exactly: Sign-in opens (spec line 466); no error text and no "no match"
+// text appears; the "Sign out other browsers…" button is absent (spec lines
+// 401–404; FR-090, spec line 1333); and no OTHER row is marked — at most the
+// sign-out-other-browsers row itself. CA 21 Dec 07:57Z pins the one-browser
+// landing: the marked sign-out-other-browsers wrapper holding the visible
+// line "No other browsers are signed in" (spec lines 402–403) and no button.
+describe('FR-075 / #1096 — the sign-out-others search opens Sign-in with no button while loading, failed or alone (CA rulings 21 Dec 07:28Z/07:56Z/07:57Z)', () => {
+  afterEach(() => { listAnswerOverride.reply = null })
+
+  /**
+   * CA 07:56Z guard leg: no OTHER row is marked — every element carrying the
+   * mark must be, at most, the sign-out-other-browsers row itself. Zero
+   * marked elements passes (the "at most").
+   */
+  function expectNoOtherRowMarked(stateCitation: string): void {
+    for (const el of document.querySelectorAll('[data-settings-row-target]')) {
+      expect(
+        el.getAttribute('data-settings-row'),
+        `CA ruling 21 Dec 07:56Z: no row other than the sign-out-other-browsers row is marked (${stateCitation})`,
+      ).toBe('sign-out-other-browsers')
+    }
+  }
+
+  it('searching "Signed-in browsers" while the list load failed opens Sign-in and lands on the row (S3, spec line 404)', async () => {
+    // Harness control for the red-first proof: this entry's row renders in
+    // every state only since the product's every-state fix — on the pre-fix
+    // product this same search is a dead jump, so a red here isolates the
+    // other entries' reds to the product, not to this harness.
+    listAnswerOverride.reply = async () => { throw new Error('connection refused') }
+    await openSettings()
+    await jumpViaEntry('Signed-in browsers')
+    expect(
+      await screen.findByRole('heading', { name: 'Sign-in', level: 2 }),
+      'the search result opens Sign-in (spec line 466)',
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Signed-in browsers could not be loaded/),
+      'premise: the S3 failed-load state (spec line 404)',
+    ).toBeInTheDocument()
+    await expectExactlyThisRowMarked(
+      await rowFor(
+        'signed-in-browsers',
+        'RED (FR-075 / CA ruling 21 Dec 07:28Z, spec line 466): the "Signed-in browsers" search must land on its row while the list load failed (S3, spec line 404)',
+      ),
+      { entryRowId: 'signed-in-browsers' },
+    )
+  })
+
+  it('searching "Sign out other browsers" while the list load failed opens Sign-in with no button and no other row marked (S3, spec line 404)', async () => {
+    listAnswerOverride.reply = async () => { throw new Error('connection refused') }
+    await openSettings()
+    await jumpViaEntry('Sign out other browsers')
+    // 1. Sign-in opens (spec line 466), in the S3 failed-load state (spec
+    //    line 404) — whose Callout is the state's own spec'd content.
+    expect(
+      await screen.findByRole('heading', { name: 'Sign-in', level: 2 }),
+      'the search result opens Sign-in (spec line 466)',
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Signed-in browsers could not be loaded/),
+      'premise: the S3 failed-load state (spec line 404)',
+    ).toBeInTheDocument()
+    // 2. No error text beyond the spec'd S3 line, and no "no match" text
+    //    (CA ruling 21 Dec 07:56Z) — the jump itself is silent.
+    expect(
+      screen.getAllByText(/could not be loaded/i),
+      'CA ruling 21 Dec 07:56Z: no error text beyond the spec failed-load line',
+    ).toHaveLength(1)
+    expect(
+      screen.queryByText(/no match/i),
+      'CA ruling 21 Dec 07:56Z: no "no match" text appears',
+    ).not.toBeInTheDocument()
+    // 3. The button is absent in this state (S3, spec line 404; FR-090, spec
+    //    line 1333).
+    expect(
+      screen.queryByRole('button', { name: 'Sign out other browsers…' }),
+      'the "Sign out other browsers…" button is absent after a failed load (spec line 404; FR-090, spec line 1333)',
+    ).not.toBeInTheDocument()
+    // 4. No other row is marked (CA ruling 21 Dec 07:56Z).
+    expectNoOtherRowMarked('S3, spec line 404')
+  })
+
+  it('searching "Sign out other browsers" while the list is still loading opens Sign-in with no button and no other row marked (S1, spec line 401)', async () => {
+    listAnswerOverride.reply = () => new Promise(() => {})
+    await openSettings()
+    await jumpViaEntry('Sign out other browsers')
+    expect(
+      await screen.findByRole('heading', { name: 'Sign-in', level: 2 }),
+      'the search result opens Sign-in (spec line 466)',
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('status', { name: 'Loading Sign-in…' }),
+      'premise: the S1 loading state (spec line 401)',
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/could not be loaded/i),
+      'CA ruling 21 Dec 07:56Z: no error text appears while the list is loading',
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/no match/i),
+      'CA ruling 21 Dec 07:56Z: no "no match" text appears',
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Sign out other browsers…' }),
+      'the "Sign out other browsers…" button is absent while the list is loading (spec line 401; FR-090, spec line 1333)',
+    ).not.toBeInTheDocument()
+    expectNoOtherRowMarked('S1, spec line 401')
+  })
+
+  it('searching "Sign out other browsers" with only this browser signed in opens Sign-in; the marked wrapper holds the alone line and no button (spec lines 402–403, FR-090 line 1333; CA 21 Dec 07:57Z)', async () => {
+    // S2 with only this browser: the US-8 scenario 1 fixture filtered to its
+    // current sign-in, supplied inline through the existing holder (no new
+    // helper — the fixture data stays byte-identical to its source row).
+    listAnswerOverride.reply = async () => ({
+      sessions: [
+        { id: 'Zml4dHVyZS1jaHJvbWUtY3VycmVudA', label: 'Chrome on macOS', device_kind: 'desktop' as const, signed_in_at: '2026-01-01T08:00:00Z', last_used_at: '2026-01-01T09:00:00Z', expires_at: '2026-01-02T08:00:00Z', current: true },
+      ],
+      max_sessions: 10,
+    })
+    await openSettings()
+    await jumpViaEntry('Sign out other browsers')
+    expect(
+      await screen.findByRole('heading', { name: 'Sign-in', level: 2 }),
+      'the search result opens Sign-in (spec line 466)',
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByText('No other browsers are signed in'),
+      'premise: the one-browser state (spec lines 402–403; FR-090, spec line 1333)',
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText(/could not be loaded/i),
+      'CA ruling 21 Dec 07:56Z: no error text appears in the loaded one-browser state',
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText(/no match/i),
+      'CA ruling 21 Dec 07:56Z: no "no match" text appears',
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Sign out other browsers…' }),
+      'the "Sign out other browsers…" button is absent when only this browser is signed in (spec lines 402–403; FR-090, spec line 1333)',
+    ).not.toBeInTheDocument()
+    expectNoOtherRowMarked('one browser only, spec lines 402–403')
+    // CA 21 Dec 07:57Z pins this landing: what HEAD actually marks here is
+    // the sign-out-other-browsers wrapper holding the spec's visible line
+    // (spec lines 402–403) and no button.
+    const marked = document.querySelector('[data-settings-row-target]')
+    expect(
+      marked,
+      'CA 21 Dec 07:57Z: the one-browser landing is the marked sign-out-other-browsers wrapper',
+    ).not.toBeNull()
+    expect(marked).toHaveAttribute('data-settings-row', 'sign-out-other-browsers')
+    expect(marked).toHaveTextContent('No other browsers are signed in')
+  })
 })

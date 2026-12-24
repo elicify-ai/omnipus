@@ -6,7 +6,8 @@
  * Targeted file only (spec, Test Implementation Order row 29).
  *
  * Rows covered here (spec "Hands-on UAT rows"):
- *   - G-01 (US-1 AS1, AS2): 12 sections in 3 groups, no Sign-in; the open
+ *   - G-01 (US-1 AS1, AS2; amended by #1096 FR-103): 13 sections in 3
+ *     groups, Sign-in after Programs in Security; the open
  *     section survives a reload.
  *   - G-02 (US-1 AS3–AS7, spot-check incl. devices): D-3 links land per D-3.
  *   - G-03 (US-1 AS8–AS10): "web search" → Providers; Tool permissions /
@@ -58,6 +59,7 @@ import { expect, type Page, type Route } from '@playwright/test'
 import type { AgentCreateRequestSubagent3p, PendingRestartEntry, SandboxConfig, WorkspaceCreateRequest } from '../../src/lib/api/generated/openapi-types'
 import { Agent as AgentSchema, ErrorResponse as ErrorResponseSchema, Provider as ProviderSchema, Workspace as WorkspaceSchema } from '../../src/lib/api/generated/schemas'
 import { test } from './fixtures/settings-person-session'
+import { openTeamListGroupForAgent, teamListKindOf } from './fixtures/skills-tools-native'
 import { E2E_PRIMARY } from './fixtures/e2e-model'
 
 const SETTINGS = '/#/settings'
@@ -72,7 +74,7 @@ async function openSettings(page: Page, search = '') {
 }
 
 test.describe('G-01 — structure and reload (US-1 AS1, AS2)', () => {
-  test('12 sections in three groups, no Sign-in; the open section survives a reload', async ({ page }) => {
+  test('13 sections in three groups, Sign-in after Programs; the open section survives a reload', async ({ page }) => {
     await openSettings(page)
     await expect(page.getByText('AI & agents')).toBeVisible()
     await expect(page.getByText('Security')).toBeVisible()
@@ -87,20 +89,21 @@ test.describe('G-01 — structure and reload (US-1 AS1, AS2)', () => {
       'Sandbox & network',
       'Keys & secrets',
       'Programs',
+      'Sign-in',
       'Gateway',
       'Data & retention',
       'About',
     ]
     const nav = page.getByRole('navigation', { name: 'Settings sections' })
-    await expect(nav.getByRole('link')).toHaveCount(12)
+    await expect(nav.getByRole('link')).toHaveCount(13)
     await expect(nav.getByRole('link')).toHaveText(sections)
     await expect(nav.getByRole('group', { name: 'Security', exact: true }).getByRole('link'))
-      .toHaveText(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'])
+      .toHaveText(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in'])
     for (const section of sections) {
       await expect(page.getByRole('link', { name: section }),
         `BLOCKED RED (G-01/FR-001): section ${section} must be in the grouped list`).toBeVisible()
     }
-    await expect(page.getByRole('link', { name: 'Sign-in' })).toHaveCount(0)
+    await expect(page.getByRole('link', { name: 'Sign-in' })).toBeVisible()
 
     // AS2: open Sandbox & network, reload — it stays open.
     await page.getByRole('link', { name: 'Sandbox & network' }).click()
@@ -117,7 +120,7 @@ test.describe('G-02 — old links land in the right place (US-1 AS3–AS7)', () 
     ['?tab=performance', 'Limits'],
     ['?tab=models', 'Limits'],
     ['?tab=security', 'Protection'],
-    ['?tab=devices', 'Providers'], // hidden target opens Providers without an error (D-3 row 9)
+    ['?tab=devices', 'Sign-in'], // hidden target opens Sign-in (D-3 row 9 as amended by FR-103)
   ]
   for (const [search, section] of cases) {
     test(`${search} opens ${section}`, async ({ page }) => {
@@ -449,6 +452,105 @@ test.describe('G-04 — phone layout (US-1 AS9, US-9 AS5; FR-008, FR-070)', () =
 
     expect(chromeTooSmall,
       'RED (G-04/FR-070): controls under 44 px in the chrome (nav, search, global controls)').toEqual([])
+  })
+
+  // The router's committed match, not the address bar. TanStack publishes the
+  // latest location before the match commits, so the URL is not this signal.
+  // The router is not on window; it is the React context value on the live tree.
+  function readCommittedSettings(): { found: boolean; isLoading: boolean; view?: 'list'; tab?: string } | null {
+    const root = document.getElementById('root')
+    if (!root) return null
+    const containerKey = Object.keys(root).find((key) => key.startsWith('__reactContainer$'))
+    const start = containerKey ? Reflect.get(root, containerKey) : undefined
+    const stack: unknown[] = [start]
+    const seen = new Set<unknown>()
+    while (stack.length > 0) {
+      const fiber = stack.pop()
+      if (!fiber || typeof fiber !== 'object' || seen.has(fiber)) continue
+      seen.add(fiber)
+      const props = Reflect.get(fiber, 'memoizedProps')
+      const value = props && typeof props === 'object' ? Reflect.get(props, 'value') : undefined
+      const state = value && typeof value === 'object' ? Reflect.get(value, 'state') : undefined
+      const navigate = value && typeof value === 'object' ? Reflect.get(value, 'navigate') : undefined
+      const matches = state && typeof state === 'object' ? Reflect.get(state, 'matches') : undefined
+      const isLoading = state && typeof state === 'object' ? Reflect.get(state, 'isLoading') : undefined
+      if (Array.isArray(matches) && typeof isLoading === 'boolean' && typeof navigate === 'function') {
+        const match = matches.find((item) => (
+          !!item && typeof item === 'object' && Reflect.get(item, 'routeId') === '/_app/settings'
+        ))
+        const search = match && typeof match === 'object' ? Reflect.get(match, 'search') : undefined
+        const view = search && typeof search === 'object' ? Reflect.get(search, 'view') : undefined
+        const tab = search && typeof search === 'object' ? Reflect.get(search, 'tab') : undefined
+        return {
+          found: match !== undefined,
+          isLoading,
+          view: view === 'list' ? 'list' : undefined,
+          tab: typeof tab === 'string' ? tab : undefined,
+        }
+      }
+      const child = Reflect.get(fiber, 'child')
+      const sibling = Reflect.get(fiber, 'sibling')
+      if (child) stack.push(child)
+      if (sibling) stack.push(sibling)
+    }
+    return null
+  }
+
+  test('E2E-2: Settings pressed as soon as it shows stays on the list while app state is slow', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    // The opening address is the plain visit: no section and no view=list.
+    // It must commit, with loading finished, before a section is opened.
+    await openSettings(page)
+    await expect.poll(() => page.evaluate(readCommittedSettings), {
+      message: 'the plain Settings visit must commit before a section is opened',
+    }).toEqual({ found: true, isLoading: false, view: undefined, tab: undefined })
+    await expect(page.getByRole('heading', { name: 'Providers', level: 2 })).not.toBeVisible()
+    await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible()
+
+    await page.getByRole('link', { name: 'Providers' }).click()
+    await expect.poll(() => page.evaluate(readCommittedSettings), {
+      message: 'Providers must commit before Settings is pressed',
+    }).toEqual({ found: true, isLoading: false, view: undefined, tab: 'providers' })
+    const back = page.getByRole('button', { name: 'Settings', exact: true })
+    await expect(back).toBeVisible()
+
+    // Hold only the Back navigation's state read. The list may appear from the
+    // address being loaded before that read's body finishes and the route commits.
+    let held = false
+    let releaseHold = () => {}
+    const released = new Promise<void>((resolve) => { releaseHold = resolve })
+    await page.route('**/api/v1/state', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.continue()
+        return
+      }
+      held = true
+      await released
+      await route.continue()
+    })
+    const stateResponse = page.waitForResponse((response) => (
+      response.url().includes('/api/v1/state') && response.request().method() === 'GET' && response.ok()
+    ))
+    await back.click()
+    await expect.poll(() => held, { message: 'Back must request app state before the list is checked' }).toBe(true)
+    await expect.poll(() => page.evaluate(readCommittedSettings), {
+      message: 'while Back is held, the committed visit is still Providers',
+    }).toEqual({ found: true, isLoading: true, view: undefined, tab: 'providers' })
+    await expect(page.getByRole('heading', { name: 'Providers', level: 2 })).not.toBeVisible()
+    await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible()
+    await expect(page).toHaveURL(/view=list/)
+
+    releaseHold()
+    const response = await stateResponse
+    expect(await response.finished(), 'the held app-state body must finish without error').toBeNull()
+    await expect.poll(() => page.evaluate(readCommittedSettings), {
+      message: 'Back must commit view=list with loading finished',
+    }).toEqual({ found: true, isLoading: false, view: 'list', tab: 'providers' })
+    await expect(page.getByRole('heading', { name: 'Providers', level: 2 })).not.toBeVisible()
+    await expect(page.getByRole('link', { name: 'Providers' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Providers' })).toHaveAttribute('aria-current', 'page')
+    await expect(page).toHaveURL(/tab=providers/)
+    await expect(page).toHaveURL(/view=list/)
   })
 })
 
@@ -857,6 +959,10 @@ test.describe('US-9 — restart and cross-links (FR-063, FR-109)', () => {
         // Side-panel-shell spec URL contract: Team is a panel on Chat. Its
         // real card Actions → Edit still drives the one shared agent editor.
         await page.goto(`/#/workspaces/${workspace.id}/chat?panel=team`)
+        // #2063 (the one shared R2 step): the external worker is a
+        // subagent_3p — open the Workers group; a collapsed group renders no
+        // cards.
+        await openTeamListGroupForAgent((groupName) => page.getByRole('button', { name: groupName }), teamListKindOf(worker.type))
         const card = page.getByTestId(`team-card-${worker.id}`)
         await expect(card,
           'BLOCKED RED (FR-109): the external worker\'s card must render on the Team tab').toBeVisible()

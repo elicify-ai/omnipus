@@ -20,6 +20,7 @@ import { Card } from '@/components/ui/card'
 import { useUiStore } from '@/store/ui'
 import { useActiveWorkspace } from '../WorkspaceTabContainer'
 import { WorkspaceTeamGraph } from './WorkspaceTeamGraph'
+import type { TeamMemberFilter } from './TeamListView'
 import { AddAgentPicker } from './AddAgentPicker'
 import {
   addEdge,
@@ -60,8 +61,11 @@ export function TeamGraphView({
   renderSaveStatus,
   onCreateWithOmnipus,
   workspaces,
+  filter,
 }: {
   renderSaveStatus: (state: GraphSaveStatus) => React.ReactNode
+  /** #2063 US-7: the Team panel's shared search and Kind, faded on the canvas. */
+  filter?: TeamMemberFilter
   /** FR-103: the Create-with-Omnipus choice offered from the graph's picker. */
   onCreateWithOmnipus?: () => void
   /** Every workspace, for the picker's "Not in any workspace" mark. */
@@ -581,6 +585,7 @@ export function TeamGraphView({
           </div>
         ) : (
           <WorkspaceTeamGraph
+            filter={filter}
             nodes={graph.nodes}
             edges={graph.edges}
             workerIds={workerIds}

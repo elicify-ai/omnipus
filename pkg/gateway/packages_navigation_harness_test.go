@@ -32,12 +32,25 @@ func newPackageNavigationFixture(t *testing.T) *packageNavigationFixture {
 	// plan store, filesystem, audit and session authentication remain active.
 	t.Cleanup(omnpkg.SetFreeBytesForTest(func(string) (int64, error) { return 1 << 40, nil }))
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
-	owner, a := bindingSession(t, "navigation-owner")
-	other, b := bindingSession(t, "navigation-other")
-	require.NotEqual(t, a.Username, b.Username, "other session belongs to a different person, not a second cookie of the owner")
+	// FR-100 seeding (spec line 287, P3-B ruling 1): each sign-in lives in
+	// browser_sessions.json under the api's home; each cookie is
+	// "<id>.<secret>" (FR-077).
+	owner := bindingSession(t, api, "navigation-owner")
+	other := bindingSession(t, api, "navigation-other")
+	require.NotEqual(t, owner, other, "other session belongs to a different person, not a second cookie of the owner")
+	// Checker F9: the distinct-person premise is OBSERVED — each cookie is
+	// resolved to the account it authenticates as (the store's own
+	// Authenticate, FR-092) and the accounts must differ; the different-cookie
+	// guard stays.
+	ownerUser := laneCCookieAccount(t, api, owner)
+	otherUser := laneCCookieAccount(t, api, other)
+	require.Equal(t, "navigation-owner", ownerUser, "fixture: the owner cookie authenticates as navigation-owner")
+	require.Equal(t, "navigation-other", otherUser, "fixture: the other cookie authenticates as navigation-other")
+	require.NotEqual(t, ownerUser, otherUser,
+		"fixture: two different people — a seeding error that gave both cookies to one account must fail here")
 	cfg := api.agentLoop.GetConfig()
 	cfg.Gateway.DevModeBypass = false
-	cfg.Gateway.Users = []config.UserConfig{a, b}
+	cfg.Gateway.Users = []config.UserConfig{{Username: "navigation-owner"}, {Username: "navigation-other"}}
 
 	f := &packageNavigationFixture{owner: owner, other: other}
 	mux := packageRouteMux(t, api) // registerAdditionalEndpoints -> registerPackageRoutes

@@ -51,6 +51,9 @@ import { cn } from '@/lib/utils'
 
 interface CalendarScreenProps {
   workspaceId: string
+  /** #2084: the instant to show on open (a task card's "Open calendar"
+   * link, carried in the panel context). Absent: the current week. */
+  focus?: { atMs: number }
 }
 
 /** Short human label for a reschedule toast ("Jun 23"). */
@@ -66,10 +69,21 @@ function withDefaultHour(d: Date, hour: number): Date {
   return nd
 }
 
-export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
+export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   const queryClient = useQueryClient()
   const addToast = useUiStore((s) => s.addToast)
   const calendarRef = useRef<FullCalendar | null>(null)
+
+  // #2084: open on the focused instant. The first mount starts there
+  // (FullCalendarView's initialDate, so the current week is never fetched
+  // first); a later focus — the panel already open, the link clicked again —
+  // moves the mounted calendar. Each open carries a new focus object, so the
+  // same link clicked twice still moves the calendar back.
+  const [initialFocusMs] = useState(focus?.atMs)
+  useEffect(() => {
+    if (focus === undefined) return
+    calendarRef.current?.getApi().gotoDate(new Date(focus.atMs))
+  }, [focus])
 
   // The DOM node that triggered the last create/open gesture — for focus restore (C-4).
   const triggerElRef = useRef<HTMLElement | null>(null)
@@ -531,6 +545,7 @@ export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
                 events={filteredEvents}
                 calendarRef={calendarRef}
                 initialView="timeGridWeek"
+                initialDate={initialFocusMs}
                 isLoading={isLoading}
                 isEmpty={isEmpty}
                 onEventDrop={handleEventDrop}

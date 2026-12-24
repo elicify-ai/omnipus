@@ -770,3 +770,201 @@ describe('layoutTeamGraphRows (#2061)', () => {
     expect(y('jim')).toBeLessThan(y('coder'))
   })
 })
+
+// ── The #2063 layout rows, re-aimed to the Mac layout (founder Q6 A, 21 Dec
+// 2026, 13:56Z; CA authorised the re-aim #cross-team 21 Dec 14:21Z; R2: each
+// row asserts the real Mac-layout behaviour from the spec, never a looser
+// version) ────────────────────────────────────────────────────────────────────
+//
+// The replaced tree layout (`layoutTeamGraph`) is gone from the product, so
+// the old wrap rows had no requirement left to assert. These rows now hold
+// the Mac layout (release commits de0347e69f25, 115eb894ab) to the spec text:
+//   • Machine-Verifiable "Layout" (spec line 364): for a canvas W px wide, N
+//     is the largest N ≥ 1 with N × 220 + (N − 1) × 32 ≤ W (1 column below
+//     472 px, 2 from 472 px, 3 from 724 px, 4 at 1200 px); no row holds more
+//     than N nodes; nodes in one row do not overlap; the top edge of every
+//     conversation-agent node and of the Verifier is above every worker top;
+//     inside each group an agent that delegates comes before the agents it
+//     delegates to, unless they delegate to each other in a loop; the set of
+//     lines (from, to) is unchanged; this holds for every team, whether or
+//     not it would fit in one row; when W changes so that N changes, the
+//     nodes are placed again for the new N (dragged positions are kept —
+//     canvas-level, covered by the browser spec).
+//   • Dataset E row 7 (spec line 905): the column-rule oracle on the 10-agent
+//     team with six lines, plus the Verifier.
+//   • Edge case (spec line 342): at the narrowest 320 px panel, one node per
+//     row; the picture fits the width and grows downwards.
+//   • US-9 AS-9 (spec line 233): every team, small or wide, is arranged this
+//     way.
+//   • FR-035 (spec line 963): rows for every team; arranged again when a
+//     resize changes the column count; dragged positions kept.
+// The column-count STEPS themselves (472/724/1200 boundaries) are release's
+// own rows (`teamGraphColumnsForWidth` it.each above) and are not duplicated
+// here; the rows below only USE the column rule as the oracle for the rows.
+describe('layoutTeamGraphRows — the #2063 Mac-layout rows (founder Q6 A)', () => {
+  const NODE_WIDTH = 220 // Machine-Verifiable "Layout": the 220 px node width
+  const COLUMN_GAP = 32 // Machine-Verifiable "Layout": the 32 px column gap
+  // Dataset E row 7's team: 10 members (6 you chat with, 4 workers) with
+  // seven lines, plus the Verifier (implicit System node). Agent types
+  // decide the two groups (Main = you chat with, Subagent = worker), as on
+  // release. zed is listed BEFORE rex on purpose: rex delegates to zed
+  // (the seventh line), so the worker group's reading order must put the
+  // delegator first even though the input lists his target first — the
+  // reversed-input premise the delegators-first rule has to survive.
+  const TEAM_AGENTS: Agent[] = [
+    agent('mia'), agent('jim'), agent('ada'), agent('noah'), agent('liv'), agent('sam'),
+    agent('ops', { type: 'Subagent' }), agent('zed', { type: 'Subagent' }),
+    agent('scout', { type: 'Subagent' }), agent('rex', { type: 'Subagent' }),
+    agent('judge', { name: 'Verifier', type: 'system' }),
+  ]
+  const LINES: Array<{ from: string; to: string }> = [
+    { from: 'mia', to: 'jim' },
+    { from: 'mia', to: 'ops' },
+    { from: 'jim', to: 'scout' },
+    { from: 'ada', to: 'rex' },
+    { from: 'noah', to: 'zed' },
+    { from: 'liv', to: 'sam' },
+    { from: 'rex', to: 'zed' },
+  ]
+  const TEAM_STATE: TeamEditState = {
+    members: ['mia', 'jim', 'ada', 'noah', 'liv', 'sam', 'ops', 'zed', 'scout', 'rex'],
+    edges: LINES.map((line) => ({ from: line.from, to: line.to, modes: ['direct' as const], depth: 2 })),
+    defaultDepth: 3,
+  }
+
+  // The real pipeline: the model orders nodes (delegators first), the rows
+  // layout places them for the column count — exactly what the canvas does.
+  function modelRowsFor(columns: number): Record<string, { x: number; y: number }> {
+    return layoutTeamGraphRows(buildTeamGraphModel(TEAM_STATE, TEAM_AGENTS).nodes, columns)
+  }
+
+  function pictureWidth(positions: Record<string, { x: number; y: number }>): number {
+    const xs = Object.values(positions).map((p) => p.x)
+    return Math.max(...xs) + NODE_WIDTH - Math.min(...xs)
+  }
+
+  function readingOrderOf(positions: Record<string, { x: number; y: number }>, id: string): number {
+    return positions[id]!.y * 10000 + positions[id]!.x // reading order is by row, then by column
+  }
+
+  it('arranges Dataset E row 7 team so the rows fit the canvas width: no row holds more than N columns, N the largest N with N*220+(N-1)*32 <= W (spec line 364 "Layout", line 905 row 7)', () => {
+    // A 724 px canvas holds three columns (the step release's own
+    // teamGraphColumnsForWidth rows pin); the arranged picture must fit that
+    // budget — the width side the old wrap row asserted, re-aimed to rows.
+    expect(teamGraphColumnsForWidth(724)).toBe(3)
+    const positions = modelRowsFor(3)
+    expect(Object.keys(positions).sort()).toEqual(TEAM_AGENTS.map((a) => a.id).sort())
+    const byRow = new Map<number, number[]>()
+    for (const p of Object.values(positions)) byRow.set(p.y, [...(byRow.get(p.y) ?? []), p.x])
+    for (const [y, xs] of byRow) {
+      expect(xs.length, `a row at y ${y} holds more nodes than the 724 px canvas budget fits`).toBeLessThanOrEqual(3)
+    }
+    expect(pictureWidth(positions), 'the arranged picture is wider than the 724 px budget (3 x 220 + 2 x 32)').toBeLessThanOrEqual(3 * NODE_WIDTH + 2 * COLUMN_GAP)
+  })
+
+  it('in each group an agent that delegates comes before the agents it delegates to; a delegation loop is left in place, not reordered (spec line 43, line 233 AS-9, line 364 "Layout")', () => {
+    // Dataset E row 7 has one within-group line: mia delegates to jim (both
+    // are agents you chat with). Reading order is by row, then by column.
+    const positions = modelRowsFor(3)
+    expect(
+      readingOrderOf(positions, 'mia'),
+      'mia must come before jim in reading order, because mia delegates to jim',
+    ).toBeLessThan(readingOrderOf(positions, 'jim'))
+    // The loop exemption: two agents delegating to each other stay placed;
+    // the delegator rule must not reorder them against each other or drop
+    // either from the layout.
+    const loopState: TeamEditState = {
+      members: ['a', 'b'],
+      edges: [
+        { from: 'a', to: 'b', modes: ['direct'], depth: 2 },
+        { from: 'b', to: 'a', modes: ['direct'], depth: 2 },
+      ],
+      defaultDepth: 3,
+    }
+    const loopAgents: Agent[] = [agent('a'), agent('b')]
+    const loopPositions = layoutTeamGraphRows(buildTeamGraphModel(loopState, loopAgents).nodes, 2)
+    expect(loopPositions.a, 'loop member a lost its position').toBeDefined()
+    expect(loopPositions.b, 'loop member b lost its position').toBeDefined()
+  })
+
+  it('in the workers group too, an agent that delegates comes first even when the input lists the agent he delegates to first (spec line 43, line 233 AS-9, line 364 "Layout")', () => {
+    // Reversed-input worker-to-worker delegation (checker c8371047a5,
+    // finding 1): rex delegates to zed and zed is listed BEFORE rex in
+    // TEAM_AGENTS, so only rex's own delegation depth can put him first in
+    // the workers group. Reading order is by row, then by column.
+    const positions = modelRowsFor(3)
+    expect(
+      readingOrderOf(positions, 'rex'),
+      'rex must come before zed in the workers group reading order, because rex delegates to zed although zed is listed first in the input',
+    ).toBeLessThan(readingOrderOf(positions, 'zed'))
+  })
+
+  it('keeps every delegation line between the same two agents (the edge set is carried unchanged; spec line 364 "Layout")', () => {
+    // The edge set is owned by buildTeamGraphModel (the layout only
+    // positions nodes), so the returned (from,to) ENDPOINT PAIRS are
+    // asserted exactly — as tuples, not edge ids — so a model that remaps
+    // either endpoint (swapped direction, redirected target) fails here;
+    // and every node must still receive a position for the placed rows.
+    const { edges } = buildTeamGraphModel(TEAM_STATE, TEAM_AGENTS)
+    const carriedPairs = edges
+      .map((edge) => ({ from: edge.from, to: edge.to }))
+      .sort((a, b) => `${a.from}->${a.to}`.localeCompare(`${b.from}->${b.to}`))
+    const seededPairs = LINES.map((line) => ({ from: line.from, to: line.to }))
+      .sort((a, b) => `${a.from}->${a.to}`.localeCompare(`${b.from}->${b.to}`))
+    expect(
+      carriedPairs,
+      'the team must carry exactly the seven seeded lines between the same endpoint pairs',
+    ).toEqual(seededPairs)
+    const positions = modelRowsFor(3)
+    for (const nodeAgent of TEAM_AGENTS) {
+      expect(positions[nodeAgent.id], `node ${nodeAgent.id} lost its position`).toBeDefined()
+    }
+  })
+
+  it('at the narrowest panel (320 px) one node per row: every node on its own row, the picture inside the width (spec line 342 edge case)', () => {
+    expect(teamGraphColumnsForWidth(320)).toBe(1)
+    const positions = modelRowsFor(1)
+    const ys = TEAM_AGENTS.map((a) => positions[a.id]!.y)
+    expect(new Set(ys).size, 'two nodes share a row although one 220 px node is all a 320 px panel holds').toBe(TEAM_AGENTS.length)
+    expect(pictureWidth(positions), 'the single-column picture is wider than the 320 px panel').toBeLessThanOrEqual(320)
+  })
+
+  it('when the column count changes the nodes are arranged again for the new number; a resize that keeps the count moves nothing (spec line 334 edge case, line 364 "Layout", Ambiguity 15 resolved)', () => {
+    // Unit-level proxy: the rows layout is a pure function of the nodes and
+    // the column count — a changed count produces a different arrangement,
+    // the same count produces exactly the same positions (nothing moves).
+    const two = modelRowsFor(2)
+    const three = modelRowsFor(3)
+    const rowCountOf = (positions: Record<string, { x: number; y: number }>): number =>
+      new Set(Object.values(positions).map((p) => p.y)).size
+    expect(rowCountOf(three), 'a different column count must arrange the rows again (row count stayed the same)').not.toBe(rowCountOf(two))
+    expect(three.jim!.y, 'jim must sit in a different row at two columns than at three').not.toBe(two.jim!.y)
+    expect(modelRowsFor(3), 'a resize that keeps the column count must move nothing (pure function of nodes and columns)').toEqual(three)
+  })
+
+  it('every team, small or wide, is arranged this way: a team that would fit one row still keeps the workers below the chat agents and the Verifier (spec line 233 AS-9, line 364 "Layout", FR-035 line 963)', () => {
+    // Three members plus the Verifier would all fit one 4-column row on a
+    // 1200 px canvas; the worker must still sit in its own row below — the
+    // groups never share a row, at any width (old tree layout mixed jim and
+    // ops into one rank, which is exactly what this row now rejects).
+    expect(teamGraphColumnsForWidth(1200)).toBe(4)
+    const smallState: TeamEditState = {
+      members: ['mia', 'jim', 'ops'],
+      edges: [
+        { from: 'mia', to: 'jim', modes: ['direct'], depth: 2 },
+        { from: 'mia', to: 'ops', modes: ['direct'], depth: 2 },
+      ],
+      defaultDepth: 3,
+    }
+    const smallAgents: Agent[] = [
+      agent('mia'), agent('jim'), agent('ops', { type: 'Subagent' }),
+      agent('judge', { name: 'Verifier', type: 'system' }),
+    ]
+    const positions = layoutTeamGraphRows(buildTeamGraphModel(smallState, smallAgents).nodes, teamGraphColumnsForWidth(1200))
+    const chatAndVerifierTop = Math.max(positions.mia!.y, positions.jim!.y, positions.judge!.y)
+    expect(
+      chatAndVerifierTop,
+      'a worker shares the last chat-agent row although the spec keeps every worker top below every chat and Verifier top',
+    ).toBeLessThan(positions.ops!.y)
+  })
+})

@@ -6,10 +6,11 @@
  * FR-055, FR-058, FR-060, FR-061, S-Q3/S-Q12, FR-108 rider).
  *
  * Oracles (spec, never code):
- *   - FR-001: 12 sections in three groups — AI & agents (Providers, Memory &
+ *   - FR-001: 13 sections in three groups — AI & agents (Providers, Memory &
  *     recaps, System agents, Third-party agents, Limits); Security
- *     (Protection, Sandbox & network, Keys & secrets, Programs); System (Gateway, Data
- *     & retention, About).
+ *     (Protection, Sandbox & network, Keys & secrets, Programs, Sign-in);
+ *     System (Gateway, Data & retention, About). Sign-in added by #1096
+ *     FR-103, right after Programs in Security.
  *   - D-9 rows 1-2 / FR-058 / S-Q12 A: Limits holds the three groups
  *     "Context and tool results", "Model overrides" (collapsed),
  *     "Agents and goals".
@@ -46,6 +47,7 @@ import { rotateGatewayToken } from '@/lib/api'
 import { rememberIdentityMode } from '@/lib/api/identityMode'
 import userEvent from '@testing-library/user-event'
 import { appG1, jsonG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
+import { openTeamListGroupForAgent, teamListKindOf } from '../../../tests/e2e/fixtures/skills-tools-native'
 import { useUiStore } from '@/store/ui'
 import { makeAgent } from '@/test/factories'
 import type { ProgramList, Workspace } from '@/lib/api/generated/openapi-types'
@@ -211,8 +213,8 @@ beforeEach(() => {
   })
 })
 
-describe('FR-001 / D-9 — the map: 12 sections in three groups', () => {
-  it('the section list holds the three groups with their 12 sections and no Chat/Devices/Models tabs', async () => {
+describe('FR-001 / D-9 as amended by signed-in-browsers FR-103 — the map: 13 sections in three groups', () => {
+  it('the section list holds the three groups with their 13 sections and no Chat/Devices/Models tabs', async () => {
     await openSettings('')
     expect(await screen.findByText('AI & agents')).toBeInTheDocument()
     expect(screen.getByText('Security')).toBeInTheDocument()
@@ -227,16 +229,19 @@ describe('FR-001 / D-9 — the map: 12 sections in three groups', () => {
       'Sandbox & network',
       'Keys & secrets',
       'Programs',
+      // signed-in-browsers-spec.md, "Changes to the Settings package" /
+      // FR-103: the Security group gains Sign-in after Programs (13 sections).
+      'Sign-in',
       'Gateway',
       'Data & retention',
       'About',
     ]
     const nav = within(screen.getByRole('navigation', { name: 'Settings sections' }))
     const links = nav.getAllByRole('link')
-    expect(links).toHaveLength(12)
+    expect(links).toHaveLength(13)
     expect(links.map((link) => link.textContent)).toEqual(sections)
     expect(within(nav.getByRole('group', { name: /^Security$/ })).getAllByRole('link')
-      .map((link) => link.textContent)).toEqual(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'])
+      .map((link) => link.textContent)).toEqual(['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in'])
     for (const section of sections) {
       expect(screen.getByRole('link', { name: section }),
         `BLOCKED RED (FR-001/D-9): section ${section} must be in the grouped list`).toBeInTheDocument()
@@ -446,6 +451,14 @@ it('PTA-03 FR-109 — following the real worker Runtime link removes the shared 
       expect(useUiStore.getState().activePanel, `PTA-03 instrument: the Team link must open its panel; reads ${JSON.stringify(t.calls.map(({ method, path }) => ({ method, path })))}`).toMatchObject({ id: 'team', context: { workspaceId: workspace.id } })
     })
     const teamPanel = await screen.findByTestId('side-panel')
+    // #2063 (FR-001: the List groups are collapsed when the view opens — the
+    // one shared R2 step): G1 overlay worker is a worker — open its list
+    // group; a collapsed group does not render its cards. Step added only;
+    // the assertion below is unchanged.
+    await openTeamListGroupForAgent(
+      async (groupName) => within(teamPanel).findByRole('button', { name: groupName }, { timeout: 5000 }),
+      teamListKindOf(worker.type),
+    )
     await userEvent.click(await within(teamPanel).findByRole('button', { name: `Actions for ${worker.name}` }))
     await userEvent.click(await screen.findByRole('button', { name: `Edit ${worker.name}` }))
     await userEvent.click(await screen.findByRole('tab', { name: 'Runtime' }))
