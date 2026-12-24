@@ -3,7 +3,8 @@
  * AC-8: [open] on a line in the thread navigates to the child session.
  * AC-9: verbose chat still renders a delegate call as a badge.
  * AC-10 render half: refusal reason, no [open].
- * AC-5 render half: non-verbose, a status call renders no badge and no line.
+ * AC-5 render half: non-verbose, a status call renders a name-only line, no badge
+ * and no event line (S-65).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, within, act, cleanup } from '@testing-library/react'
@@ -253,7 +254,7 @@ describe('ChatScreen delegation event lines', () => {
     expect(document.querySelector('[data-testid="tool-call-badge"][data-tool="delegate"]')).not.toBeNull()
   })
 
-  it('AC-5 render half: non-verbose, a status call renders no badge and no line', async () => {
+  it('AC-5 render half: non-verbose, a status call renders a name-only line, no badge and no event line', async () => {
     const statusCall = {
       id: 'tc-status',
       tool: 'delegate',
@@ -286,6 +287,7 @@ describe('ChatScreen delegation event lines', () => {
     seed([message('m-status', 'Just a poll.', [statusCall])])
     await renderScreen()
     expect(document.querySelector('[data-testid="tool-call-badge"][data-tool="delegate"]')).toBeNull()
+    expect(document.querySelector('[data-testid="tool-call-compact-line"][data-tool="delegate"]')).not.toBeNull()
     expect(screen.queryByTestId('delegation-event-line')).toBeNull()
   })
 

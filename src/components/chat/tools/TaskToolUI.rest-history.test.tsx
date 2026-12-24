@@ -135,6 +135,7 @@ function expectKnownReasonFailure(verb: string, reason: string): void {
   expect(screen.queryByText(NO_REASON_RE)).toBeNull()
   // Never the generic chip, never a success heading.
   expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+  expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   expect(screen.queryByText(SUCCESS_HEADING_RE)).toBeNull()
 }
 
@@ -169,6 +170,7 @@ describe('R2-1 — a saved failed task call loaded through the REST adapter keep
     const card = screen.getByTestId('task-tool-card')
     expect((within(card).getByTestId('task-tool-verb').textContent ?? '').trim()).toBe('I updated the task')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   // The reason text is the server's, so each row uses a different, realistic
@@ -286,6 +288,7 @@ describe('RE-AIMED — a saved call whose result names no workspace draws no lin
       expectNoTaskLinks()
       expect(screen.getByRole('alert').textContent ?? '').toContain(reason)
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     },
   )
 
@@ -296,6 +299,7 @@ describe('RE-AIMED — a saved call whose result names no workspace draws no lin
       await renderSaved(tc)
       expect((screen.getByRole('alert').textContent ?? '').trim()).toBe(noReason)
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
       expectNoTaskLinks()
     },
   )
@@ -338,6 +342,7 @@ describe('RE-AIMED — a saved failed call whose result carries no workspace off
     expect(screen.queryByTestId('task-tool-link-calendar'), 'a failed call has no calendar link').toBeNull()
     expect(screen.queryByText(/open calendar/i), 'a failed call says nothing about opening the calendar').toBeNull()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     // RE-AIMED-36 fix (lead 06:20Z): the removed `actions toEqual(['Open tasks'])`
     // was the only pin of the card's whole action list — restore it for the
     // workspace-less failure card. Oracle (never the implementation): the ruling

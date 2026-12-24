@@ -280,6 +280,7 @@ describe('SetGoalToolUI — live path', () => {
       'Ship a playable browser tetris game.',
     )
     expect(container.querySelector('[data-testid="tool-call-badge"]')).toBeNull()
+    expect(container.querySelector('[data-testid="tool-call-compact-line"]')).toBeNull()
   })
 
   it('a still-running call (no result yet) renders nothing', () => {
@@ -330,6 +331,7 @@ describe('SetGoalToolUI — failed call (review S4)', () => {
     )
     // The raw chip stays hidden — the trace is the dedicated UI's own.
     expect(container.querySelector('[data-testid="tool-call-badge"]')).toBeNull()
+    expect(container.querySelector('[data-testid="tool-call-compact-line"]')).toBeNull()
   })
 
   it('verbose ON: a failed call falls through to GenericToolCall (the raw call), not the quiet trace', () => {
@@ -423,6 +425,7 @@ describe('SetGoalToolUI — failed call (review S4)', () => {
         'set_goal rejected: criteria is required, at least one',
       )
       expect(container.querySelector('[data-testid="tool-call-badge"]')).toBeNull()
+      expect(container.querySelector('[data-testid="tool-call-compact-line"]')).toBeNull()
     }
   })
 

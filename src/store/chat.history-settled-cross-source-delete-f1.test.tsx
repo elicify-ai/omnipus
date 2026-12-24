@@ -116,6 +116,7 @@ it('T5b CA ruling: a saved error survives running then pending reads on differen
     expect.soft(screen.queryAllByTestId('task-tool-card'), `CA ruling T5b: ${status} must not turn a saved error into success`).toHaveLength(0)
     expect.soft(screen.queryAllByTestId('task-tool-link-open'), `CA ruling T5b: ${status} must not invent a workspace link`).toHaveLength(0)
     expect.soft(screen.queryAllByTestId('tool-call-badge'), `CA ruling T5b: ${status} must not replace the error with a generic row`).toHaveLength(0)
+    expect.soft(screen.queryAllByTestId('tool-call-compact-line'), 'no name-only generic line either').toHaveLength(0)
     expect.soft(screen.queryByText('Done', { exact: true }), `CA ruling T5b: ${status} must not claim generic Done`).toBeNull()
     view.unmount()
   }
@@ -150,6 +151,7 @@ it('T6 CA ruling: a settled live-map call in an open turn survives a newer runni
   expect.soft(screen.queryAllByTestId('task-tool-verb').map(node => node.textContent), 'CA ruling T6: keep the successful delete heading').toStrictEqual(['I deleted the task'])
   expect.soft(screen.queryAllByTestId('task-tool-link-open').map(node => node.getAttribute('href')), 'CA ruling T6: keep the exact live result-workspace link').toStrictEqual(['/workspaces/f1-open-turn-result-workspace/chat?panel=tasks'])
   expect.soft(screen.queryAllByTestId('tool-call-badge'), 'CA ruling T6: no generic running row replaces the settled card').toHaveLength(0)
+  expect.soft(screen.queryAllByTestId('tool-call-compact-line'), 'no name-only generic line either').toHaveLength(0)
   expect.soft(screen.queryByText('Running', { exact: true }), 'CA ruling T6: an open turn does not restart this settled call').toBeNull()
   view.unmount()
 })

@@ -120,6 +120,7 @@ it('T2: live delete success survives an older approval-wait history page and sta
   expect.soft(screen.queryAllByTestId('task-tool-card'), 'T2: the settled delete must still render its task card').toHaveLength(1)
   expect.soft(screen.queryByText('Done', { exact: true }), 'T2: a stale page must not turn settled delete into generic Done').toBeNull()
   expect.soft(screen.queryAllByTestId('tool-call-badge'), 'T2: keep the task card, never generic Delete task').toHaveLength(0)
+  expect.soft(screen.queryAllByTestId('tool-call-compact-line'), 'no name-only generic line either').toHaveLength(0)
   expect.soft(screen.queryAllByTestId('task-tool-verb').map(node => node.textContent), 'T2: retain the settled delete heading').toStrictEqual(['I deleted the task'])
   expect.soft(screen.queryByTestId('task-tool-link-open'), 'T2: preserve the link from the settled result workspace').toHaveAttribute('href', '/workspaces/f1-result-workspace/chat?panel=tasks')
   expect.soft(within(document.body).queryByText('Running', { exact: true }), 'T2: the settled call must not claim it is running').toBeNull()

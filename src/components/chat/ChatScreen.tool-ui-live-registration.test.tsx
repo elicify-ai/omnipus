@@ -188,6 +188,7 @@ describe('Live tool-UI registration — ctui-gate fix 3a (sev-8)', () => {
     expect(toggle.textContent).toContain('Quarterly update')
     expect(draftLinkModuleLoaded).toHaveBeenCalledTimes(1)
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('a live search_web part resolves to WebSearchBlock (web-search-toggle), not the generic badge', async () => {
@@ -202,6 +203,7 @@ describe('Live tool-UI registration — ctui-gate fix 3a (sev-8)', () => {
     expect(toggle.textContent).toContain('go embed spa')
     expect(toggle.textContent).toContain('1 results')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('a live list_directory part resolves to FileTreeBlock (file-tree-toggle), not the generic badge', async () => {
@@ -214,6 +216,7 @@ describe('Live tool-UI registration — ctui-gate fix 3a (sev-8)', () => {
     expect(toggle.textContent).toContain('/ws/pkg')
     expect(toggle.textContent).toContain('2 entries')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('negative control: an unregistered tool falls through to the generic badge (the instrument works)', async () => {
