@@ -8,13 +8,14 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { Provider } from '@/lib/api'
 import type { LLMError, ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { pendingRedirectSids } from '@/store/chat/runtime-state'
 import { useSessionStore } from '@/store/session'
 import { compactText, LIVE_REGIONS } from '@/test/errorLine'
-import { MAIN_ID } from '../../../tests/l1-room-ui/harness'
+import { json, MAIN_ID } from '../../../tests/l1-room-ui/harness'
 import {
   emitFromGateway, mountStage1App, resetStage1App, settledMainChat, Stage1Network, stopStage1App,
 } from '../../../tests/l1-room-ui/stage1-harness'
@@ -26,6 +27,10 @@ const SENTENCE = llmErrorUserMessages.workspace_unavailable
 const ANNOUNCED = `Error: ${SENTENCE}`
 // §11.2 (2026-12-24): the one sentence a stopped turn shows.
 const STOPPED = 'This turn was stopped before it finished.'
+const PROVIDERS: Provider[] = [{
+  id: 'openrouter', name: 'openrouter', display_name: 'OpenRouter', status: 'connected', auth_method: 'api_key',
+  dependents: [], backs_default: true, models: ['z-ai/glm-5.2'],
+}]
 
 let layout: ReturnType<typeof installHistoryLayout> | undefined
 let network: Stage1Network | undefined
@@ -48,6 +53,9 @@ async function openMainChat(reload?: ServerFrame[]) {
   layout = installHistoryLayout({ virtual: true })
   resetStage1App()
   network = new Stage1Network()
+  // The harness serves no provider, which would leave the composer's model button
+  // a disabled placeholder.
+  network.respond('GET', '/api/v1/providers', () => json(PROVIDERS))
   // A reload is answered over the socket; the competing history read stays open.
   if (reload) network.respond('GET', `/api/v1/sessions/${MAIN_ID}/messages`, () => new Promise<Response>(() => {}))
   const options = reload ? { initialAttachResponse: 'caller' as const } : {}
@@ -242,7 +250,9 @@ describe('the action on a failed reply', () => {
   it('CONTROL: the composer\'s own model button opens the picker here', async () => {
     await openMainChat()
     expect(picker()).toBeNull()
-    await userEvent.setup().click(await screen.findByTestId('composer-model-selector'))
+    // Until the providers load, the test id belongs to a disabled placeholder.
+    await waitFor(() => expect(screen.getByTestId('composer-model-selector').getAttribute('role')).toBe('combobox'))
+    await userEvent.setup().click(screen.getByTestId('composer-model-selector'))
     expect(await screen.findByLabelText('Select model')).toBeVisible()
   })
 
