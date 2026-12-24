@@ -3232,6 +3232,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/client-events/connection-outage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a browser-to-server connection outage
+         * @description A tab reports one lost connection after it reconnects (notifications spec §7.3, §14.4). The server writes one WARN "client connection outage" per report_id and stores nothing. A repeated report_id returns 204 and writes nothing new while it is among the last 1,000 ids of this process (kept 24 h). The body is at most 4 KiB. At most 10 reports per minute per user.
+         */
+        post: operations["reportConnectionOutage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/notification-preferences": {
         parameters: {
             query?: never;
@@ -5744,15 +5764,23 @@ export interface components {
              * @enum {string}
              */
             readonly unavailable_code?: "rate_limited" | "model_retired";
+            /** @description On a provider_fallback note: the first model's own error message, extracted and masked (notifications spec §7.4); omitted when unknown. */
+            readonly provider_says?: string;
+            /**
+             * @description On a provider_fallback note: the network-vs-API class of the first model's failure (notifications spec §7.4); omitted when unknown.
+             * @enum {string}
+             */
+            readonly failure_class?: "network" | "api";
             verdict?: components["schemas"]["JudgeVerdict"];
             context_window_notice?: components["schemas"]["ContextWindowNotice"];
             /**
-             * @description BROWSER-FR-043a (C-83) — a second, orthogonal axis on a `type: system` entry, discriminating WHICH kind of system entry this is without prefix-matching `content` (the `"Handoff:"` prefix match this pattern deliberately avoids repeating). Do NOT add a value here to the `type` enum above — the entry's `type` stays `system`; this field only narrows it further. OPTIONAL and ADDITIVE: absent on every system entry that predates this delivery and on every system entry that is not one of the subtypes below. A closed enum so a future subtype is a deliberate contract edit rather than a free-text field silently widening. `pkg/gateway/replay.go` discriminates on this stamped field (never on `content`) to emit the same frame type on replay as was emitted live: `browser_handover_notice` → `BrowserHandoverNoticeFrame` (BROWSER-FR-043a); `goal_outcome` → `GoalOutcomeFrame` (the goal outcome line, founder decision 2026-09-14 — the entry also carries `goal_outcome`); `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` → the matching `SubagentStartFrame` / `SubagentStateFrame` / `SubagentMessageFrame` / `SubagentEndFrame` (ADR-091 D7/I-4 — steer_frames.go's persisted sub-agent lifecycle frames, carried on this `Message` by the dedicated `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` fields below, the same stamped-field convention `goal_outcome` already established). Hard Constraint #8: this closes the gap where the gateway served these four subtypes without the generated validator ever having learned them, failing every fetch of a session that delegated (the tester's own run only exercised three of the four — subagent_message persists through the identical path, steer_frames.go's persistSubagentEntry, so this fix covers it too rather than leaving the same defect for the next delegation that happens to emit one).
+             * @description BROWSER-FR-043a (C-83) — a second, orthogonal axis on a `type: system` entry, discriminating WHICH kind of system entry this is without prefix-matching `content` (the `"Handoff:"` prefix match this pattern deliberately avoids repeating). Do NOT add a value here to the `type` enum above — the entry's `type` stays `system`; this field only narrows it further. OPTIONAL and ADDITIVE: absent on every system entry that predates this delivery and on every system entry that is not one of the subtypes below. A closed enum so a future subtype is a deliberate contract edit rather than a free-text field silently widening. `pkg/gateway/replay.go` discriminates on this stamped field (never on `content`) to emit the same frame type on replay as was emitted live: `browser_handover_notice` → `BrowserHandoverNoticeFrame` (BROWSER-FR-043a); `goal_outcome` → `GoalOutcomeFrame` (the goal outcome line, founder decision 2026-09-14 — the entry also carries `goal_outcome`); `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` → the matching `SubagentStartFrame` / `SubagentStateFrame` / `SubagentMessageFrame` / `SubagentEndFrame` (ADR-091 D7/I-4 — steer_frames.go's persisted sub-agent lifecycle frames, carried on this `Message` by the dedicated `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` fields below, the same stamped-field convention `goal_outcome` already established). Hard Constraint #8: this closes the gap where the gateway served these four subtypes without the generated validator ever having learned them, failing every fetch of a session that delegated (the tester's own run only exercised three of the four — subagent_message persists through the identical path, steer_frames.go's persistSubagentEntry, so this fix covers it too rather than leaving the same defect for the next delegation that happens to emit one). `system_line` → `SystemLineFrame` (notifications spec §7.5 history item 1; the entry also carries `system_line`).
              * @example browser_handover_notice
              * @enum {string}
              */
-            system_subtype?: "browser_handover_notice" | "expiry_notice" | "goal_outcome" | "helper_event" | "subagent_start" | "subagent_state" | "subagent_message" | "subagent_end";
+            system_subtype?: "browser_handover_notice" | "expiry_notice" | "goal_outcome" | "helper_event" | "subagent_start" | "subagent_state" | "subagent_message" | "subagent_end" | "system_line";
             goal_outcome?: components["schemas"]["GoalOutcome"];
+            system_line?: components["schemas"]["SystemLine"];
             helper_event?: components["schemas"]["HelperEvent"];
             subagent_start?: components["schemas"]["SubagentStartFrame"];
             subagent_state?: components["schemas"]["SubagentStateFrame"];
@@ -17878,9 +17906,9 @@ export interface components {
         NotificationKind: "approval_requested" | "question_asked" | "goal_paused" | "task_started" | "task_finished" | "task_failed" | "schedule_finished" | "schedule_failed" | "goal_reached" | "goal_given_up" | "provider_unreachable" | "provider_error" | "provider_quota_exhausted" | "provider_rate_limited" | "provider_connections_failing" | "connection_restored" | "resources_low" | "concurrency_reduced" | "knowledge_drift" | "stop_notice";
         /**
          * FailureReason
-         * @description Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`.
+         * @description Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`, and by ProviderRetryFrame.reason.
          *
-         *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason — keep both copies in sync by hand.
+         *     Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason and components.schemas.ProviderRetryFrame.reason — keep all copies in sync by hand.
          * @enum {string}
          */
         FailureReason: "dns_failure" | "connection_refused" | "network_unreachable" | "tls_failure" | "timed_out" | "connection_dropped" | "http_status" | "invalid_response" | "unknown";
@@ -17970,6 +17998,41 @@ export interface components {
             /** @enum {string} */
             code: "preferences_changed" | "preferences_unreadable";
             current?: components["schemas"]["NotificationPreferences"];
+        };
+        /**
+         * ConnectionOutageReport
+         * @description One browser tab's record of a lost connection to the server, sent after the tab reconnects (notifications spec §7.3, §14.4, R-LOG-3). The server logs it once per report_id (idempotent within its bounds) and stores nothing else. Size limits: the request body is at most 4 KiB (4,096 bytes; spec §5.3, §15.4, DS-OUT row 7), enforced by the server before validation; every field below is bounded so a valid report stays far under it. There is no free-text field, so nothing user-typed reaches the log.
+         */
+        ConnectionOutageReport: {
+            /**
+             * Format: uuid
+             * @description Tab-generated UUID; a repeated id is accepted and not logged again.
+             */
+            report_id: string;
+            /**
+             * @description offline when the browser reported no network at the first unexpected close, else server_unreachable.
+             * @enum {string}
+             */
+            kind: "offline" | "server_unreachable";
+            /**
+             * Format: date-time
+             * @description The first unexpected close the tab observed.
+             */
+            started_at: string;
+            /**
+             * Format: date-time
+             * @description The last moment the connection was confirmed alive (a frame or pong); not after started_at.
+             */
+            last_confirmed_at: string;
+            /**
+             * Format: date-time
+             * @description The next successful authentication; not before started_at.
+             */
+            ended_at: string;
+            /** @description Reconnect attempts the tab made during the outage. */
+            reconnect_attempts: number;
+            /** @description True when the page was reloaded during the outage. */
+            page_reloaded: boolean;
         };
         /** @description A Level 1 workspace record. Workspaces are lightweight metadata — no filesystem directories or room topology. task_count is computed at read time and never stored. core_team is a default agent roster, not an access gate. */
         Workspace: {
@@ -21234,6 +21297,33 @@ export interface components {
             agent?: components["schemas"]["AgentAddress"];
         };
         /**
+         * SystemLine
+         * @description A server-authored, persisted chat line for a message that has no structured carrier (notifications spec §7.5, D79). The persisted content, shared by the live SystemLineFrame and by history (Message.system_line). Exactly the five fields of FR-L2-1 (Chief Architect landing-2 spec check, 2026-12-02): `details`, `in_progress`, `replaces_line_id`, `action` and `provider_says` are added only together with their first producer.
+         *
+         *     Hand-kept inline copy: contracts/asyncapi.yaml carries this schema at components.schemas.SystemLine (the generating copy for the Go and WS types) — keep both copies in sync by hand.
+         */
+        SystemLine: {
+            /** @description Stable id of the line. The client de-duplicates the live and history copies of one line by this id. */
+            line_id: string;
+            /**
+             * @description Visual type of the line (notifications spec §7.5, R-SL-3).
+             * @enum {string}
+             */
+            line_type: "info" | "warning" | "error" | "resolved" | "needs_you";
+            /** @description Final wording, server-authored and written with the voice skill (notifications spec §7.5, §13.2). The browser never composes it. */
+            text: string;
+            /**
+             * @description The lowest detail level that shows the line (notifications spec §7.5, §12.2, R-SL-5): `normal` shows at Normal, Verbose and Debug; `verbose` shows at Verbose and Debug only (record lines are `verbose`). Debug shows everything Verbose shows, so it has no value of its own here.
+             * @enum {string}
+             */
+            min_level: "normal" | "verbose";
+            /**
+             * Format: date-time
+             * @description RFC 3339 time the line was created.
+             */
+            created_at: string;
+        };
+        /**
          * HistoryEntryOrigin
          * @description Local ownership of an entry-derived historical replay frame (chat history paging D2/D4). Required by the producer for every frame derived from a selected persisted entry; optional on general frame schemas because live, unsequenced non-history and session-only rehydration copies can have no persisted source. Not a transport cursor, authorization grant or reversible archive address. No frame ordinals or manifest.
          */
@@ -21705,6 +21795,7 @@ export interface components {
             affected_chat_count?: number;
             /** @description Only for `provider_connections_failing`: the observed causes (D64), ordered by when each provider's incident opened (earliest first, then provider id). At most 10; the rest are counted in `causes_omitted`, never silently truncated. */
             causes?: {
+                /** @description The failing provider's display name, like the entry's top-level provider (FR-L2-7). */
                 provider: string;
                 reason: components["schemas"]["FailureReason"];
             }[];
@@ -29608,6 +29699,39 @@ export interface operations {
             };
         };
     };
+    reportConnectionOutage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectionOutageReport"];
+            };
+        };
+        responses: {
+            /** @description Accepted (also for a repeated report_id). No response body. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `invalid_outage_report` — the body is over 4 KiB, does not match ConnectionOutageReport, or its times are out of order: `ended_at` before `started_at`, `last_confirmed_at` after `started_at`, a duration over 7 days, or `ended_at` more than 5 minutes after the server's clock (notifications spec §5.3). Nothing is logged about an outage. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            429: components["responses"]["429TooManyRequests"];
+        };
+    };
     getNotificationPreferences: {
         parameters: {
             query?: never;
@@ -33550,6 +33674,7 @@ export type FailureReason = components["schemas"]["FailureReason"];
 export type NotificationPreferences = components["schemas"]["NotificationPreferences"];
 export type NotificationPreferencesUpdate = components["schemas"]["NotificationPreferencesUpdate"];
 export type NotificationPreferencesConflict = components["schemas"]["NotificationPreferencesConflict"];
+export type ConnectionOutageReport = components["schemas"]["ConnectionOutageReport"];
 export type Workspace = components["schemas"]["Workspace"];
 export type WorkspaceMemberConfig = components["schemas"]["WorkspaceMemberConfig"];
 export type WorkspaceMemberHeartbeat = components["schemas"]["WorkspaceMemberHeartbeat"];

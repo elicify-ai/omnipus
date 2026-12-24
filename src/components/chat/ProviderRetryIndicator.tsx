@@ -17,9 +17,23 @@
  * region announces the full line ONCE per attempt start, with the mm:ss
  * frozen at that moment. The per-second ticking mm:ss sits OUTSIDE the live
  * region so a 1-second tick never re-announces.
+ *
+ * Notifications spec §7.4 (R2-MAJ-006): when the frame carries the server's
+ * finished cause sentence (`text`), the line is that sentence followed by the
+ * ONE fixed retry clause `Retrying in {countdown} (attempt {attempt} of
+ * {max})…`; the browser fills numbers only. Frames without `text` (the
+ * contract makes it required together with its producer) keep the cause
+ * wording below. The provider's own words are quoted after the sentence when
+ * it does not already carry them (§11.1), and the technical facts (failure
+ * class, reason, HTTP status) sit in a "Technical details" row at Verbose
+ * (collapsed) and Debug (open), never at Normal (§12.2 L8/L9).
  */
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { DisclosureRow } from '@/components/ui/disclosure-row'
+import { providerSaysForMainLine } from '@/lib/llm-error'
+import { retryTechnicalDetails } from '@/lib/system-line-adapter'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 
 export interface ProviderRetryIndicatorProps {
   /** The candidate the chain is currently waiting on (e.g. "OpenRouter"). */
@@ -42,6 +56,18 @@ export interface ProviderRetryIndicatorProps {
    * backend, an older frame) gets the generic clause.
    */
   errorCode?: string
+  /**
+   * §7.4: the frame's `text`, the server's finished cause sentence without a
+   * retry clause (e.g. "I can't reach OpenRouter: connection refused.").
+   * When present it replaces the cause wording above.
+   */
+  text?: string
+  /** §7.4: the observed failure reason (technical details only). */
+  reason?: string
+  /** §7.4: the provider's HTTP status (technical details only, never the main line). */
+  httpStatus?: number
+  /** §7.4: the provider's own words, masked by the server (API class only). */
+  providerSays?: string
   /** The chain's previous candidate — present only on a within-provider move (MIN-104). */
   previousProvider?: string
   previousModel?: string
@@ -149,9 +175,25 @@ export function remainingRetrySeconds(
  */
 const MODEL_SUBJECT_CAUSES: ReadonlySet<string> = new Set(['no_response', 'empty_reply'])
 
+/** §7.4: the server's sentence, when the frame carries a non-blank one. */
+function serverSentence(props: ProviderRetryIndicatorProps): string | undefined {
+  return typeof props.text === 'string' && props.text.trim().length > 0 ? props.text.trim() : undefined
+}
+
+/** §11.1: the server's sentence plus the provider's quoted words when the sentence lacks them. */
+function serverCause(text: string, providerSays: string | undefined): string {
+  const quote = providerSaysForMainLine(providerSays, text)
+  return quote !== undefined ? `${text} "${quote}"` : text
+}
+
 function buildWaitingLine(props: ProviderRetryIndicatorProps, remainingSecondsValue: number): string {
   const { provider, model, previousProvider, previousModel, attempt, maxAttempts, errorCode } = props
   const countdown = formatRetryCountdown(remainingSecondsValue)
+  const text = serverSentence(props)
+  if (text !== undefined) {
+    // §7.4: the one fixed retry clause, numbers filled from the typed facts.
+    return `${serverCause(text, props.providerSays)} Retrying in ${countdown} (attempt ${attempt} of ${maxAttempts})…`
+  }
   if (errorCode !== undefined && MODEL_SUBJECT_CAUSES.has(errorCode)) {
     return `${model} ${retryProblemClause(errorCode)}. Retrying automatically in ${countdown} (attempt ${attempt} of ${maxAttempts}).`
   }
@@ -183,16 +225,27 @@ export function providerRetryLineAt(props: ProviderRetryIndicatorProps, nowMs: n
 // now(). Shared by the initial state and the attempt-change effect so the
 // two never drift.
 function computeAnnouncement(props: ProviderRetryIndicatorProps): { key: string; text: string } {
-  const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, errorCode } = props
+  const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, errorCode, text } = props
   return {
-    key: `${provider}|${model}|${retryAt}|${attempt}|${maxAttempts}|${errorCode ?? ''}`,
+    key: `${provider}|${model}|${retryAt}|${attempt}|${maxAttempts}|${errorCode ?? ''}|${text ?? ''}`,
     text: buildWaitingLine(props, remainingRetrySeconds(retryAt, sentAt, receivedAt, Date.now())),
   }
 }
 
 export function ProviderRetryIndicator(props: ProviderRetryIndicatorProps) {
-  const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, label, liveRegion = true, testId = 'provider-retry-indicator' } = props
+  const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, text, label, liveRegion = true, testId = 'provider-retry-indicator' } = props
   const [nowMs, setNowMs] = useState(() => Date.now())
+  const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
+  const details = retryTechnicalDetails({
+    error_code: errorCode ?? '',
+    ...(isFailureReason(props.reason) ? { reason: props.reason } : {}),
+    ...(typeof props.httpStatus === 'number' ? { http_status: props.httpStatus } : {}),
+  })
+  const showDetails = details !== undefined && detailLevel !== 'normal'
+  const [detailsOpen, setDetailsOpen] = useState(detailLevel === 'debug')
+  useEffect(() => {
+    setDetailsOpen(detailLevel === 'debug')
+  }, [detailLevel])
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -234,12 +287,12 @@ export function ProviderRetryIndicator(props: ProviderRetryIndicatorProps) {
     const next = computeAnnouncement(props)
     if (announcement.key === next.key) return
     setAnnouncement(next)
-  }, [provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, announcement.key, props])
+  }, [provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, text, announcement.key, props])
 
   const announcementText = waiting ? announcement.text : 'Retrying now…'
   const visibleText = waiting ? buildWaitingLine(props, remaining) : 'Retrying now…'
 
-  return (
+  const line = (
     <div
       data-testid={testId}
       data-state={waiting ? 'waiting' : 'retrying-now'}
@@ -262,4 +315,31 @@ export function ProviderRetryIndicator(props: ProviderRetryIndicatorProps) {
       </span>
     </div>
   )
+  if (!showDetails) return line
+  return (
+    <div className="min-w-0">
+      {line}
+      <div className="px-[var(--space-3)]" data-testid={`${testId}-details`}>
+        <DisclosureRow expanded={detailsOpen} onExpandedChange={setDetailsOpen} expandable>
+          <span>Technical details</span>
+        </DisclosureRow>
+        {detailsOpen && (
+          <pre className="whitespace-pre-wrap break-words font-mono text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+            {details}
+          </pre>
+        )}
+      </div>
+    </div>
+  )
+}
+
+type FailureReason = NonNullable<Parameters<typeof retryTechnicalDetails>[0]['reason']>
+
+const FAILURE_REASONS: ReadonlySet<string> = new Set<FailureReason>([
+  'dns_failure', 'connection_refused', 'network_unreachable', 'tls_failure', 'timed_out',
+  'connection_dropped', 'http_status', 'invalid_response', 'unknown',
+])
+
+function isFailureReason(value: unknown): value is FailureReason {
+  return typeof value === 'string' && FAILURE_REASONS.has(value)
 }

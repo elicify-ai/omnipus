@@ -2119,6 +2119,8 @@ components:
       $ref: ./components/schemas/NotificationPreferencesUpdate.yaml
     NotificationPreferencesConflict:
       $ref: ./components/schemas/NotificationPreferencesConflict.yaml
+    ConnectionOutageReport:
+      $ref: ./components/schemas/ConnectionOutageReport.yaml
     Workspace:
       $ref: ./components/schemas/Workspace.yaml
     WorkspaceMemberConfig:
@@ -11169,6 +11171,45 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+  /client-events/connection-outage:
+    post:
+      operationId: reportConnectionOutage
+      summary: Report a browser-to-server connection outage
+      description: >
+        A tab reports one lost connection after it reconnects (notifications spec
+        §7.3, §14.4). The server writes one WARN "client connection outage" per
+        report_id and stores nothing. A repeated report_id returns 204 and writes
+        nothing new while it is among the last 1,000 ids of this process (kept
+        24 h). The body is at most 4 KiB. At most 10 reports per minute per user.
+      tags:
+      - notifications
+      security:
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectionOutageReport'
+      responses:
+        '204':
+          description: Accepted (also for a repeated report_id). No response body.
+        '400':
+          description: >
+            `invalid_outage_report` — the body is over 4 KiB, does not match
+            ConnectionOutageReport, or its times are out of order: `ended_at`
+            before `started_at`, `last_confirmed_at` after `started_at`, a
+            duration over 7 days, or `ended_at` more than 5 minutes after the
+            server's clock (notifications spec §5.3). Nothing is logged about
+            an outage.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '429':
+          $ref: '#/components/responses/429TooManyRequests'
   /notification-preferences:
     get:
       operationId: getNotificationPreferences
