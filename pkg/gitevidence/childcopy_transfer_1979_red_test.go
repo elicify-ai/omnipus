@@ -153,7 +153,7 @@ func (x xfer1979Fixture) handBack() xfer1979HandBack {
 	res.changed, res.checkErr = CheckChildCopy(ctx, x.source, x.copyDir, x.branch, x.base)
 	res.fetchErr = FetchChildCopy(ctx, x.source, x.copyDir, x.branch)
 	if res.fetchErr == nil {
-		res.outside, res.outsideErr = WorkOutsideBranch(ctx, x.source, x.copyDir, x.branch)
+		res.outside, res.outsideErr = WorkOutsideBranchSince(ctx, x.source, x.copyDir, x.branch, x.base)
 	}
 	return res
 }

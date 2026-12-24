@@ -452,8 +452,10 @@ func TestChildCopy1979_Check_ComparesAgainstSavedBaseNotMovedDefault(t *testing.
 	}
 }
 
-// D3 row 6 / FR-024: a vanished folder, one whose .git is gone, or a
-// branch the source never received is a failed check, never "clean".
+// D3 row 6 / FR-024: a vanished folder, one whose .git is gone, or one whose
+// branch cannot be read is a failed check, never "clean" (#1979 spec: "a
+// branch/tag/stash/HEAD read errors ... it never guesses clean"). The check
+// runs before any hand-over, so the source need not have the branch.
 func TestChildCopy1979_Check_UndecidableIsAnError(t *testing.T) {
 	dir, c0 := ccRepo(t)
 	copyDir, branch := ccCopy(t, dir, c0, "s-gone")
@@ -476,16 +478,17 @@ func TestChildCopy1979_Check_UndecidableIsAnError(t *testing.T) {
 		t.Fatalf("CheckChildCopy(no .git) = %v, %v; want ErrCopyNotAWorktree", changed, err)
 	}
 
-	copy3, branch3 := ccCopy(t, dir, c0, "s-unfetched")
+	copy3, branch3 := ccCopy(t, dir, c0, "s-unreadable")
+	writeFile(t, copy3, filepath.Join(".git", "refs", "heads", branch3), "not a commit id\n")
 	changed, err = CheckChildCopy(context.Background(), dir, copy3, branch3, c0)
-	var ge *GitError
-	if !errors.As(err, &ge) || changed {
-		t.Fatalf("CheckChildCopy(branch never fetched) = %v, %v; want a git error", changed, err)
+	if err == nil || changed {
+		t.Fatalf("CheckChildCopy(unreadable branch) = %v, %v; want a failed check", changed, err)
 	}
 }
 
-// The end fetch never forces a branch the source already has: git refuses,
-// the error quotes git's own output, and the source branch is unchanged.
+// #1979 spec refusal R6 and edge row 12 ("branch already in repo: refused,
+// branch untouched"): the hand-over never forces a branch the source already
+// has. It fails, names that branch, and the source branch is unchanged.
 func TestChildCopy1979_Fetch_NeverForcesAnExistingSourceBranch(t *testing.T) {
 	dir, c0 := ccRepo(t)
 	copyDir, branch := ccCopy(t, dir, c0, "s-taken")
@@ -493,9 +496,8 @@ func TestChildCopy1979_Fetch_NeverForcesAnExistingSourceBranch(t *testing.T) {
 	other := ccCommit(t, dir, "other.txt", "other\n")
 	ccGit(t, dir, "branch", branch, other)
 	err := FetchChildCopy(context.Background(), dir, copyDir, branch)
-	var ge *GitError
-	if !errors.As(err, &ge) || ge.Op != "fetch" || ge.Output == "" {
-		t.Fatalf("FetchChildCopy(existing diverged branch) error = %v, want a fetch *GitError with git's output", err)
+	if err == nil || !strings.Contains(err.Error(), branch) {
+		t.Fatalf("FetchChildCopy(existing diverged branch) error = %v, want a refusal naming %s", err, branch)
 	}
 	if got := ccGit(t, dir, "rev-parse", "refs/heads/"+branch); got != other {
 		t.Fatalf("source branch moved to %s, want it kept at %s", got, other)
