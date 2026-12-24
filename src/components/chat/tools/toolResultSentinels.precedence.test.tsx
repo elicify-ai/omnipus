@@ -85,7 +85,7 @@ describe('ToolCallBadge — sentinel detection beats every ordinary status, incl
   // assertion. (Before spec D2 a delegate badge rendered unconditionally, which
   // is why these tests originally needed no preference at all.)
   beforeEach(() => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
   })
 
   it('status:"running" with a delegation-denied result still renders the sentinel label, not "Running..."', () => {

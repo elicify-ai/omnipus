@@ -21,7 +21,7 @@ beforeEach(() => {
   act(() => {
     useSessionStore.setState({ activeSessionId: SID, activeAgentId: null, activeAgentType: null })
     useConnectionStore.setState({ connection: null, isConnected: false, connectionError: null })
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
     useChatStore.setState({
       sessionsById: {
         [SID]: {

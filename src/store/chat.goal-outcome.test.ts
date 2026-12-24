@@ -85,7 +85,7 @@ beforeEach(() => {
       goalPills: {},
     })
     useSessionStore.setState({ activeSessionId: SID, activeAgentId: null, activeAgentType: null })
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 })
 

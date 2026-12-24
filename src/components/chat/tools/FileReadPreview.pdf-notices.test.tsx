@@ -129,7 +129,7 @@ const COMPLETE: MessagePartStatus = { type: 'complete' }
 
 beforeEach(() => {
   // Default user view: verbose chat off.
-  useChatPreferencesStore.setState({ verboseChatEnabled: false })
+  useChatPreferencesStore.setState({ detailLevel: 'normal' })
 })
 
 function savedCall(tool: string, path: string, result: string): ToolCall {

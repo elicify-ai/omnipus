@@ -459,7 +459,7 @@ describe('ChatScreen replay parity — ctui-gate fix 3c: failed read_file', () =
   })
 
   it('a reloaded FAILED read_file keeps its dedicated toggle while a goal is active with an empty record — never GoalSetupFailureLine', async () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
     seedReadFileFailureWithActiveGoal()
     await renderScreen()
 

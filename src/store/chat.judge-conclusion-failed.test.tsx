@@ -79,7 +79,7 @@ beforeEach(() => {
       connection: { send } as unknown as ReturnType<typeof useConnectionStore.getState>['connection'],
       isConnected: true, connectionError: null, liteMode: true,
     })
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 })
 

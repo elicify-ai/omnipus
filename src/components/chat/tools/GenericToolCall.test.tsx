@@ -139,13 +139,13 @@ describe('GenericToolCall — delegation-denied result sentinel', () => {
   // itself is pinned by the test at the end of this block.
   beforeEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
   })
 
   afterEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
   })
 
@@ -265,7 +265,7 @@ describe('GenericToolCall — delegation-denied result sentinel', () => {
     // Issue #617: producible pairing (result + status:complete + error) —
     // see the first test in this describe block for the full rationale.
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
     const hidden = render(
       <GenericToolCall
@@ -279,7 +279,7 @@ describe('GenericToolCall — delegation-denied result sentinel', () => {
     hidden.unmount()
 
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(
       <GenericToolCall
@@ -412,13 +412,13 @@ describe('GenericToolCall — flat text-line status dot', () => {
   describe('delegation-denied variant (verbose forced on)', () => {
     beforeEach(() => {
       act(() => {
-        useChatPreferencesStore.setState({ verboseChatEnabled: true })
+        useChatPreferencesStore.setState({ detailLevel: 'verbose' })
       })
     })
 
     afterEach(() => {
       act(() => {
-        useChatPreferencesStore.setState({ verboseChatEnabled: false })
+        useChatPreferencesStore.setState({ detailLevel: 'normal' })
       })
     })
 
@@ -565,7 +565,7 @@ describe('GenericToolCall — caret lives inside the toggle button (clickable ex
 describe('GenericToolCall — verbose chat gate', () => {
   beforeEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
   })
 
@@ -582,7 +582,7 @@ describe('GenericToolCall — verbose chat gate', () => {
 
   it('a ToolSearch call renders normally when verboseChatEnabled is true', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(
       <GenericToolCall
@@ -650,7 +650,7 @@ describe('GenericToolCall — verbose chat gate', () => {
 
   it('a delegate run renders a badge once verbose chat is on (AC-9)', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(
       <GenericToolCall
@@ -677,7 +677,7 @@ describe('GenericToolCall — verbose chat gate', () => {
 
   it('a delegate status poll renders once verbose chat is enabled', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(
       <GenericToolCall
@@ -745,7 +745,7 @@ describe('GenericToolCall — verbose chat gate', () => {
 
   it('both the hidden delegate-status-poll and background-bash _marshal_error cases above become visible once verbose chat is enabled', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     const { unmount } = render(
       <GenericToolCall

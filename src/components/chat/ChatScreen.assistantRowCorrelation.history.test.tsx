@@ -215,7 +215,7 @@ async function withVirtualizerMetrics(fn: () => Promise<void>) {
 
 beforeEach(() => {
   useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
-  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+  useChatPreferencesStore.getState().setDetailLevel('normal')
 })
 
 afterEach(() => {
