@@ -797,6 +797,7 @@ Correction 2026-11-15 (chief, Q1 A, 20:28Z): dataset row 3 used to expect `Retry
 - **FR-009**: The main chat MUST show at most three named rows, ordered by each helper turn's first notice, plus one summary row counting the rest without calling them waiting; a cleared row is replaced by the next one.
 - **FR-010**: The named-row area MUST have exactly one polite live region, whose text starts with the helper's name, changes only on a state change, and never on countdown ticks.
 - **FR-011**: System MUST NOT save retry, silence or recovered notices to any transcript, MUST NOT copy the fallback note to the main chat, and MUST NOT change channel retry messages.
+  - **24 Dec 2026:** "recovered" is replaced by §11.3 of the notifications spec (`docs/internal/specs/notifications-spec.md`, FR-L2-4): the turn that waited saves one record line, visible from Verbose. Retry and silence notices are still never saved.
 - **FR-012**: When a helper turn that left a main-chat copy ends, the top chat MUST receive exactly one `provider_status` `ended` for that turn.
 
 ## Success Criteria
