@@ -220,7 +220,7 @@ func TestLoginRemovesRealShapeTokenRows_2229F2(t *testing.T) {
 	// Control user: one id-shaped release row.
 	rawS, idS, hashS := releaseShapeToken2229RR(t)
 	plantBearerUserWithReleaseRow2229RR(t, gw, "seconduser", idS, hashS)
-	reloadAfterPlant2229F2(t, gw)
+	reloadAfterPlant2229F2(t, gw, rawA, rawB, rawC, rawS)
 
 	// Positive controls, BEFORE any sign-in: each planted row is on disk with
 	// its exact id+hash...
@@ -312,7 +312,7 @@ func TestLoginRemovesOnlySecondPositionSignersReleaseRows_2229RR(t *testing.T) {
 	appendTokenRow2229RR(t, gw, "secondsigner", sID1, sHash1, "2019-02-01T00:00:00Z")
 	sRaw2, sID2, sHash2 := releaseShapeToken2229RR(t)
 	appendTokenRow2229RR(t, gw, "secondsigner", sID2, sHash2, "2019-04-01T00:00:00Z")
-	reloadAfterPlant2229F2(t, gw)
+	reloadAfterPlant2229F2(t, gw, firstRaw, sRaw1, sRaw2)
 
 	// Positive controls: all three rows on disk with their exact id+hash, all
 	// three raws authenticate, the protected route refuses an unauthenticated
