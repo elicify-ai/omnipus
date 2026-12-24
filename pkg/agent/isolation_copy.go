@@ -22,6 +22,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/gitevidence"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
+	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -312,6 +313,24 @@ func (al *AgentLoop) withIsolationTurnRoot(ctx context.Context, rec *session.Lif
 		return ctx, &isolationTurnRefusalError{text: isolationUnsafeCopyText(isolationTurnRefusedOpening, root, verr), cause: verr}
 	}
 	return WithIsolationCopyWorkDirOverride(ctx, root), nil
+}
+
+// goalCopyContext puts the isolated copy a goal is judged in onto ctx
+// (#1979 FR-032): for a goal-scope adjudication, the copy of the goal's
+// session, its own or the nearest ancestor's, with the same checks a turn
+// gets (withIsolationTurnRoot). A goal without a copy keeps ctx as it is.
+// An error means the copy applies but cannot be used: the goal's evidence
+// is in it, so nothing may be judged elsewhere.
+func (al *AgentLoop) goalCopyContext(ctx context.Context, in JudgeCriteriaInput) (context.Context, error) {
+	sessionID := strings.TrimSpace(in.GoalSessionID)
+	if in.Scope != task.VerdictScopeGoal || sessionID == "" {
+		return ctx, nil
+	}
+	copyCtx, err := al.withIsolationTurnRoot(ctx, &session.LifecycleRecord{SessionID: sessionID})
+	if err != nil {
+		return ctx, fmt.Errorf("the helper's isolated copy could not be used to check the goal: %w", err)
+	}
+	return copyCtx, nil
 }
 
 // The two openings of the unsafe-copy refusal (spec FR-029, D-A5): at
