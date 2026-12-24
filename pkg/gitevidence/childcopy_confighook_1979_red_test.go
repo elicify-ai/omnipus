@@ -14,6 +14,7 @@ package gitevidence
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,6 +29,63 @@ func TestChildCopyConfigHooks1979(t *testing.T) {
 
 	t.Run("in_the_project", func(t *testing.T) { confighook1979Row(t, version, "project") })
 	t.Run("in_the_copy", func(t *testing.T) { confighook1979Row(t, version, "copy") })
+	t.Run("during_a_clean_removal", func(t *testing.T) { confighook1979RemovalRow(t, version) })
+}
+
+// confighook1979RemovalRow: removing an unchanged copy, with its branch in the
+// project, runs no hook set in the project's or the copy's git config.
+func confighook1979RemovalRow(t *testing.T, version string) {
+	x := xfer1979New(t)
+	x.create(t)
+	ctx := context.Background()
+	if err := FetchChildCopy(ctx, x.source, x.copyDir, x.branch); err != nil {
+		t.Fatalf("setup: hand over the unchanged copy: %v", err)
+	}
+	if got := x.sourceBranch(t); got != x.base {
+		t.Fatalf("setup: project branch %s = %q, want the base %s", x.branch, got, x.base)
+	}
+	markers := map[string]string{}
+	for side, repo := range map[string]string{"project": x.source, "copy": x.copyDir} {
+		marker := filepath.Join(x.ws, "removal-hook-"+side)
+		prog := filepath.Join(x.ws, "removal-hook-"+side+".sh")
+		script := "#!/bin/sh\necho \"$*\" >> '" + marker + "'\nexit 0\n"
+		if err := os.WriteFile(prog, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		x.run(t, repo, "config", "hook.probe.command", prog)
+		for _, event := range []string{"reference-transaction", "post-index-change", "post-checkout", "pre-auto-gc"} {
+			x.run(t, repo, "config", "--add", "hook.probe.event", event)
+		}
+		// Positive control: this git runs the hook when that repository is used
+		// on purpose.
+		x.run(t, repo, "update-ref", "refs/probe/control", "HEAD")
+		x.run(t, repo, "update-ref", "-d", "refs/probe/control")
+		if !xfer1979Ran(t, marker) {
+			t.Fatalf("setup: the hook set in the %s's git config did not run with %s", side, version)
+		}
+		xfer1979Reset(t, marker)
+		markers[side] = marker
+	}
+	head := x.run(t, x.source, "rev-parse", "HEAD")
+
+	res, err := RemoveChildCopy(ctx, x.source, x.copyDir, x.branch, x.base)
+	if err != nil || !res.FolderRemoved || !res.BranchRemoved {
+		t.Errorf("removal = %+v, %v; want the folder and its branch removed", res, err)
+	}
+	for side, marker := range markers {
+		if xfer1979Ran(t, marker) {
+			t.Errorf("the %s's hook ran during the removal", side)
+		}
+	}
+	if _, statErr := os.Lstat(x.copyDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("the copy folder is still there (%v)", statErr)
+	}
+	if got := x.sourceBranch(t); got != "" {
+		t.Errorf("project branch %s = %s, want it removed", x.branch, got)
+	}
+	if got := x.run(t, x.source, "rev-parse", "HEAD"); got != head {
+		t.Errorf("project HEAD moved from %s to %s", head, got)
+	}
 }
 
 // confighook1979UseGit puts the git named by OMNIPUS_TEST_NEWER_GIT first on

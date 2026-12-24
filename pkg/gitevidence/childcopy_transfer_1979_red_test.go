@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -47,6 +48,102 @@ func TestChildCopyTransfer1979(t *testing.T) {
 	t.Run("copy_settings_run_nothing", xfer1979CopyRows)
 	t.Run("address_rewrite_brings_nothing_from_another_project", xfer1979RewriteRow)
 	t.Run("no_transfer_command_between_project_and_copy", xfer1979NoTransferCommandRow)
+	t.Run("unreadable_copy_settings", xfer1979UnreadableSettingsRows)
+}
+
+// Rows e: no engine git call reads the copy's settings (FR-029). The copy's
+// .git/config is made unreadable for git, so any read of it fails by itself;
+// the hand-back and the removal still work.
+func xfer1979UnreadableSettingsRows(t *testing.T) {
+	t.Run("changed_copy_is_handed_back", func(t *testing.T) {
+		x := xfer1979New(t)
+		x.create(t)
+		tip := x.helperCommit(t, "helper.txt")
+		x.breakCopyConfig(t)
+
+		xfer1979Delivered(t, x, x.handBack(), tip)
+	})
+	t.Run("unchanged_copy_is_checked_and_removed", func(t *testing.T) {
+		x := xfer1979New(t)
+		x.create(t)
+		ctx := context.Background()
+		// The unchanged copy's branch is in the project, so removal deletes it.
+		if err := FetchChildCopy(ctx, x.source, x.copyDir, x.branch); err != nil {
+			t.Fatalf("setup: hand over the unchanged copy: %v", err)
+		}
+		if got := x.sourceBranch(t); got != x.base {
+			t.Fatalf("setup: project branch %s = %q, want the base %s", x.branch, got, x.base)
+		}
+		head := x.run(t, x.source, "rev-parse", "HEAD")
+		x.breakCopyConfig(t)
+
+		if changed, err := CheckChildCopy(ctx, x.source, x.copyDir, x.branch, x.base); err != nil || changed {
+			t.Errorf("check of the unchanged copy = changed %t, error %v; want unchanged", changed, err)
+		}
+		res, err := RemoveChildCopy(ctx, x.source, x.copyDir, x.branch, x.base)
+		if err != nil || !res.FolderRemoved || !res.BranchRemoved {
+			t.Errorf("removal = %+v, %v; want the folder and its branch removed", res, err)
+		}
+		if _, statErr := os.Lstat(x.copyDir); !errors.Is(statErr, os.ErrNotExist) {
+			t.Errorf("the copy folder is still there (%v)", statErr)
+		}
+		if got := x.sourceBranch(t); got != "" {
+			t.Errorf("project branch %s = %s, want it removed", x.branch, got)
+		}
+		if got := x.run(t, x.source, "rev-parse", "HEAD"); got != head {
+			t.Errorf("project HEAD moved from %s to %s", head, got)
+		}
+	})
+}
+
+// breakCopyConfig leaves the copy's settings unreadable for git, and shows
+// that plain git in the copy can no longer run.
+func (x xfer1979Fixture) breakCopyConfig(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(x.copyDir, ".git", "config"), []byte("[core\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := x.runErr(x.copyDir, "rev-parse", "HEAD"); err == nil {
+		t.Fatalf("setup: plain git read the broken settings: %s", out)
+	}
+}
+
+// xfer1979Delivered requires a successful hand-back of the helper's commit tip.
+func xfer1979Delivered(t *testing.T, x xfer1979Fixture, res xfer1979HandBack, tip string) {
+	t.Helper()
+	if res.checkErr != nil || res.fetchErr != nil || res.outsideErr != nil || !res.changed || res.outside {
+		t.Errorf("hand-back = %+v, want changed, handed over, nothing outside the branch", res)
+	}
+	if got := x.sourceBranch(t); got != tip {
+		t.Errorf("project branch %s = %q, want the helper's commit %s", x.branch, got, tip)
+	}
+}
+
+// xfer1979Snapshot is every file and link under dir, by relative path.
+func xfer1979Snapshot(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() {
+			return walkErr
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			target, err := os.Readlink(p)
+			files[rel] = "link to " + target
+			return err
+		}
+		data, err := os.ReadFile(p)
+		files[rel] = string(data)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("read %s: %v", dir, err)
+	}
+	return files
 }
 
 func xfer1979New(t *testing.T) xfer1979Fixture {
@@ -287,15 +384,24 @@ func xfer1979ProjectRows(t *testing.T) {
 			prog, marker := xfer1979Program(t)
 			row.plant(t, x, prog, marker)
 
+			before := x.run(t, x.source, "for-each-ref") + " " + x.run(t, x.source, "rev-parse", "HEAD")
 			createErr := CreateChildCopy(context.Background(), x.source, x.copyDir, x.branch, x.base)
 			if xfer1979Ran(t, marker) {
 				t.Errorf("a command from the project's git settings ran while the copy was created (create error: %v)", createErr)
 			}
-			if createErr != nil {
-				if !row.createMayFail {
-					t.Fatalf("create the copy: %v", createErr)
+			if row.createMayFail {
+				// The project cannot give a complete copy, so creating one is
+				// refused and the project stays as it was.
+				if createErr == nil {
+					t.Error("a copy was created from a project that cannot give a complete one")
+				}
+				if got := x.run(t, x.source, "for-each-ref") + " " + x.run(t, x.source, "rev-parse", "HEAD"); got != before {
+					t.Errorf("project refs = %q, want them unchanged: %q", got, before)
 				}
 				return
+			}
+			if createErr != nil {
+				t.Fatalf("create the copy: %v", createErr)
 			}
 			tip := x.helperCommit(t, "helper.txt")
 			xfer1979Reset(t, marker)
@@ -304,20 +410,21 @@ func xfer1979ProjectRows(t *testing.T) {
 			if xfer1979Ran(t, marker) {
 				t.Errorf("a command from the project's git settings ran while the work was taken back (hand-back: %+v)", res)
 			}
-			if got := x.sourceBranch(t); got != "" && got != tip {
-				t.Errorf("project branch %s = %s, want no branch or the helper's commit %s", x.branch, got, tip)
-			}
+			xfer1979Delivered(t, x, res, tip)
 		})
 	}
 }
 
 // Rows b: a command named by the copy's git settings (written after the
 // helper has worked) does not run when the work is taken back. Each row
-// first shows that plain git in the copy does run it.
+// first shows that plain git in the copy does run it. The work still arrives,
+// except from the damaged copy, which is refused and left as it was.
 func xfer1979CopyRows(t *testing.T) {
 	rows := []struct {
 		name  string
 		plant func(t *testing.T, x xfer1979Fixture, prog, marker string)
+		// damaged: the planted copy misses an object of the helper's commit.
+		damaged bool
 	}{
 		{name: "hooks_folder", plant: func(t *testing.T, x xfer1979Fixture, prog, marker string) {
 			xfer1979WriteHooks(t, filepath.Join(x.copyDir, ".git", "hooks"), prog, "reference-transaction", "post-index-change")
@@ -334,7 +441,7 @@ func xfer1979CopyRows(t *testing.T) {
 			_, _ = x.runErr(x.copyDir, "status", "--porcelain")
 			xfer1979MustHaveRun(t, marker)
 		}},
-		{name: "missing_object_with_a_promisor_remote", plant: func(t *testing.T, x xfer1979Fixture, prog, marker string) {
+		{name: "missing_object_with_a_promisor_remote", damaged: true, plant: func(t *testing.T, x xfer1979Fixture, prog, marker string) {
 			blob := x.run(t, x.copyDir, "rev-parse", "HEAD:helper.txt")
 			xfer1979RemoveLooseObject(t, x.copyDir, blob)
 			xfer1979AddPromisor(t, x, x.copyDir, prog)
@@ -347,13 +454,27 @@ func xfer1979CopyRows(t *testing.T) {
 			x := xfer1979New(t)
 			prog, marker := xfer1979Program(t)
 			x.create(t)
-			x.helperCommit(t, "helper.txt")
+			tip := x.helperCommit(t, "helper.txt")
 			row.plant(t, x, prog, marker)
 			xfer1979Reset(t, marker)
+			copyBefore := xfer1979Snapshot(t, x.copyDir)
 
 			res := x.handBack()
 			if xfer1979Ran(t, marker) {
 				t.Errorf("a command from the copy's git settings ran while the work was taken back (hand-back: %+v)", res)
+			}
+			if !row.damaged {
+				xfer1979Delivered(t, x, res, tip)
+				return
+			}
+			if res.fetchErr == nil {
+				t.Errorf("a damaged copy was handed over: %+v", res)
+			}
+			if got := x.sourceBranch(t); got != "" {
+				t.Errorf("project branch %s = %s, want no branch from a damaged copy", x.branch, got)
+			}
+			if got := xfer1979Snapshot(t, x.copyDir); !maps.Equal(got, copyBefore) {
+				t.Errorf("the damaged copy was changed: %d files, was %d", len(got), len(copyBefore))
 			}
 		})
 	}
@@ -398,9 +519,7 @@ func xfer1979RewriteRow(t *testing.T) {
 			t.Errorf("commit %s of another project arrived in this project (hand-back: %+v)", sha, res)
 		}
 	}
-	if got := x.sourceBranch(t); got != "" && got != tip {
-		t.Errorf("project branch %s = %s, want no branch or the helper's commit %s", x.branch, got, tip)
-	}
+	xfer1979Delivered(t, x, res, tip)
 }
 
 // #1979: no git transfer command runs between project and copy, neither when
