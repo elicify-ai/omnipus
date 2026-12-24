@@ -116,17 +116,13 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 	case len(users) > 0:
 		res = isolationEndResult{deferred: true, inUse: true}
 	default:
-		var marked, reviving bool
+		var marked bool
 		var reloadErr error
 		mayRemove := func() bool {
 			if al.steering == nil {
 				return true
 			}
-			switch al.steering.markCopyRemoval(rec.SessionID, isolationOutcomeWord(cur.State)) {
-			case copyRemovalAccepted:
-				return false
-			case copyRemovalReviving:
-				reviving = true
+			if al.steering.markCopyRemoval(rec.SessionID, isolationOutcomeWord(cur.State)) != copyRemovalMarked {
 				return false
 			}
 			marked = true
@@ -149,12 +145,6 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 		res = settleIsolationCopyGuarded(context.WithoutCancel(ctx), c, workspace.WorkspaceDir(omnipusHome(), cur.WorkspaceID), mayRemove)
 		if reloadErr != nil {
 			return fmt.Errorf("steer: complete: isolated copy at %s kept: re-read %q before the removal: %w", c.Path, rec.SessionID, reloadErr)
-		}
-		if reviving && res.withheld {
-			// A revival is under way: the copy is kept and this round's end
-			// is recorded and told like any kept copy.
-			no := false
-			res = isolationEndResult{changed: &no, notRemoved: isolationRevivalUnderWay}
 		}
 	}
 	if res.withheld {
@@ -370,10 +360,6 @@ func handOverIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir s
 	res.outside = outside
 	return res
 }
-
-// isolationRevivalUnderWay is the reason a clean copy was not removed
-// because the helper was being continued at that moment.
-const isolationRevivalUnderWay = "the helper was being continued when it was to be removed"
 
 // removeIsolationCopy removes a clean copy. A removal that fails leaves the
 // copy recorded as clean and kept, or, when the folder is no longer an

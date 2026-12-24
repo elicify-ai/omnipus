@@ -408,8 +408,8 @@ const (
 	// copyRemovalAccepted: input waits in the finishing window; its round
 	// starts in this copy, so nothing is removed or recorded yet.
 	copyRemovalAccepted
-	// copyRemovalReviving: a revival is under way; the copy is kept and the
-	// end is recorded like any kept copy.
+	// copyRemovalReviving: a revival is under way; nothing is removed, and
+	// the run end step takes its withheld path as for copyRemovalAccepted.
 	copyRemovalReviving
 )
 
