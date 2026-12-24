@@ -463,9 +463,11 @@ export const LLMError = z
       provider: z.string().max(256).optional(),
       model: z.string().max(256).optional(),
       request_id: z.string().max(256).optional(),
+      http_status: z.number().int().optional(),
+      host: z.string().min(1).max(253).optional(),
     })
     .strict().optional(),
-    provider_message: z.boolean().optional(),
+    message_assembled: z.boolean().optional(),
   })
   .strict();
 
@@ -474,7 +476,12 @@ export const LLMErrorReplay = z
     code: z.enum(["media_unsupported", "media_too_large", "provider_rejected", "request_too_large", "provider_auth_failed", "rate_limited", "quota_billing", "network", "provider_stalled", "provider_empty_reply", "content_policy", "context_too_long", "tool_args", "tool_call_truncated", "schema", "agent_not_configured", "workspace_unavailable", "model_unavailable", "model_retired", "needs_provider", "model_unassigned", "turn_canceled", "turn_timed_out", "judge_time_limit", "judge_conclusion_failed", "delegated_task_limit", "context_window_unknown", "bad_model", "provider_request_rejected", "model_route_unavailable", "external_cli_invalid_args", "external_cli_model_unavailable", "external_cli_needs_signin", "external_cli_failed", "external_cli_turn_limit", "external_cli_upstream_refused", "provider_error", "agent_request_limit", "tool_assembly_duplicate", "transcript_save_failed", "goal_state_unavailable", "external_cli_not_found", "external_cli_invalid_config", "model_list_unavailable", "delegation_not_resumable", "unknown"]),
     message: z.string().min(1).max(4096),
     retryable: z.boolean(),
-    provider_message: z.boolean().optional(),
+    message_assembled: z.boolean().optional(),
+    facts: z
+    .object({
+      host: z.string().min(1).max(253).optional(),
+    })
+    .strict().optional(),
     provider_says: z.string().min(1).max(2000).optional(),
     failure_class: z.enum(["network", "api"]).optional(),
   })
@@ -824,6 +831,7 @@ export const ProviderRetryFrameBase = z
     error_code: z.string().max(64),
     reason: z.enum(["dns_failure", "connection_refused", "network_unreachable", "tls_failure", "timed_out", "connection_dropped", "http_status", "invalid_response", "unknown"]).optional(),
     http_status: z.number().int().optional(),
+    text: z.string().min(1).max(4096),
     provider_says: z.string().min(1).max(2000).optional(),
     seq: z.number().int().min(1).optional(),
   })
@@ -884,6 +892,7 @@ export const ProviderFallbackFrame = z
     answered_model: z.string().min(1).max(256),
     unavailable_model: z.string().min(1).max(256),
     unavailable_code: z.enum(["rate_limited", "model_retired", "model_not_found"]),
+    text: z.string().min(1).max(4096),
     provider_says: z.string().min(1).max(2000).optional(),
     failure_class: z.enum(["network", "api"]).optional(),
     seq: z.number().int().min(1).optional(),

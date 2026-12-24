@@ -729,11 +729,37 @@ const PROVIDER_MESSAGE_SLOTS = new Set([
 
 /**
  * The CLOSED slot vocabulary for `message` and `variants` sentences (#1857,
- * notifications spec §13.8): facts the server fills at the emit site.
- * Mirrored in scripts/gen-asyncapi-go/usermessages.go (messageSlots) — keep
- * the two sets identical.
+ * notifications spec §13.8; the §13.2 vocabulary of the omnipus-voice skill
+ * plus {host}): facts the server fills at the emit site. Any other slot fails
+ * generation, {fix} included (§13.2). Mirrored in
+ * scripts/gen-asyncapi-go/usermessages.go (messageSlots) — keep the two sets
+ * identical.
  */
-const MESSAGE_SLOTS = new Set(["{cli}", "{model}", "{n}", "{minutes}"])
+const MESSAGE_SLOTS = new Set([
+  "{cli}",
+  "{provider}",
+  "{model}",
+  "{provider_says}",
+  "{reason}",
+  "{status}",
+  "{n}",
+  "{seconds}",
+  "{minutes}",
+  "{tool}",
+  "{agent}",
+  "{path}",
+  "{model_requested}",
+  "{model_used}",
+  "{limit_name}",
+  "{value}",
+  "{task}",
+  "{attempt}",
+  "{max}",
+  "{countdown}",
+  "{answered_model}",
+  "{unavailable_model}",
+  "{host}",
+])
 
 /** Throw unless `text` has balanced braces and only MESSAGE_SLOTS slots. */
 function validateMessageSlots(where, text) {
@@ -970,7 +996,7 @@ const messageLines = [
   " * Catalogue variants (#1857, notifications spec §13.8): variant key → sentence",
   " * for the codes whose instance classes need different sentences. A code absent",
   " * from this map has only its catalogue message. Sentences may carry the closed",
-  " * message slots ({cli} {model} {n} {minutes}). The Go half is",
+  " * message slots (MESSAGE_SLOTS in scripts/_gen-asyncapi-types.mjs). The Go half is",
   " * LLMErrorMessageVariants in llm_error_messages.gen.go.",
   " */",
   "export const llmErrorMessageVariants: Partial<Record<LLMErrorCode, Record<string, string>>> = {",

@@ -118,7 +118,7 @@ func providerMessageFor(code LLMErrorCode, providerID, modelID string) string {
 //     request_id, as an anonymous literal matching the generated shape
 //     (field-for-field — the compiler verifies type identity). Absent
 //     identity → facts absent. NO retry keys under facts (OBS-103).
-//  4. provider_message: set when the final code has a §6 provider-message
+//  4. message_assembled (formerly provider_message): set when the final code has a §6 provider-message
 //     template AND identity is present — the marker that the message on
 //     the wire is the assembled sentence (MAJ-103/C-14 write-side) — OR
 //     when the code's catalogue sentence carries message slots and
@@ -157,13 +157,15 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 	}
 	if assembled || providerMessageFor(code, providerID, modelID) != "" {
 		flag := true
-		out.ProviderMessage = &flag
+		out.MessageAssembled = &flag
 	}
 	if providerID != "" || modelID != "" || requestID != "" {
 		out.Facts = &struct {
-			Model     *string `json:"model,omitempty"`
-			Provider  *string `json:"provider,omitempty"`
-			RequestId *string `json:"request_id,omitempty"`
+			Host       *string `json:"host,omitempty"`
+			HttpStatus *int    `json:"http_status,omitempty"`
+			Model      *string `json:"model,omitempty"`
+			Provider   *string `json:"provider,omitempty"`
+			RequestId  *string `json:"request_id,omitempty"`
 		}{
 			Model:     stringPtr(modelID),
 			Provider:  stringPtr(providerID),
