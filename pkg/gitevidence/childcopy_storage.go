@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -20,8 +21,10 @@ const repoConfigLimit = 1 << 20
 // objectformat, partialclone, worktreeconfig, relativeworktrees, refstorage,
 // preciousobjects, or one git does not know) that isolated copies do not
 // support, or "" when there is none (#1979 R11). The name is the one git
-// records, in lower case; a clone made with --filter, which git records as
-// a promisor remote, is named partialclone. The default values objectformat=sha1 and
+// records, in lower case. Two more signals get a name Omnipus gives: a
+// remote marked as a promisor (a clone made with --filter) is
+// partialclone, and a shallow file in the common git folder (a clone made
+// with --depth) is shallow. The default values objectformat=sha1 and
 // refstorage=files are no option. The settings file is read as a plain file
 // within a size limit; a missing file means no option.
 func UnsupportedStorageOption(id RepoIdentity) (string, error) {
@@ -52,13 +55,26 @@ func UnsupportedStorageOption(id RepoIdentity) (string, error) {
 	if promisorRemote(cfg) {
 		return "partialclone", nil
 	}
-	return "", nil
+	return shallowRepository(id)
 }
 
-// promisorRemote reports whether a remote of the repository promises
-// objects the repository does not hold: a partial clone. git records a
-// clone made with --filter as remote.<name>.promisor and
-// remote.<name>.partialclonefilter, without the partialclone extension.
+// shallowRepository is "shallow" when the repository's common git folder
+// holds a shallow file (a clone made with --depth): its history is cut
+// off, so a copy cannot be given the full ancestry.
+func shallowRepository(id RepoIdentity) (string, error) {
+	_, err := os.Lstat(filepath.Join(id.CommonDir, "shallow"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("gitevidence: look for a shallow history: %w", err)
+	}
+	return "shallow", nil
+}
+
+// promisorRemote reports whether a remote of the repository is marked
+// remote.<name>.promisor=true: a partial clone. git records a clone made
+// with --filter that way, without the partialclone extension.
 func promisorRemote(cfg *formatcfg.Config) bool {
 	for _, s := range cfg.Sections {
 		if !strings.EqualFold(s.Name, "remote") {
@@ -66,16 +82,13 @@ func promisorRemote(cfg *formatcfg.Config) bool {
 		}
 		for _, sub := range s.Subsections {
 			for _, opt := range sub.Options {
-				value := strings.ToLower(strings.TrimSpace(opt.Value))
-				switch strings.ToLower(opt.Key) {
-				case "promisor":
-					if value == "" || value == "true" || value == "yes" || value == "on" || value == "1" {
-						return true
-					}
-				case "partialclonefilter":
-					if value != "" {
-						return true
-					}
+				if !strings.EqualFold(opt.Key, "promisor") {
+					continue
+				}
+				// git's spellings of true; a key without a value is true too.
+				switch strings.ToLower(strings.TrimSpace(opt.Value)) {
+				case "", "true", "yes", "on", "1":
+					return true
 				}
 			}
 		}
