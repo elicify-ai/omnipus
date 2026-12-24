@@ -280,11 +280,12 @@ describe('other live notices', () => {
     expect(line.in_progress ?? false).toBe(false)
   })
 
-  // §11.2 says "info or warning by event" without naming which event is which.
+  // §11.2: the line type follows the helper event kind.
   it.each([
-    'verdict_unmet', 'not_verified', 'stopped', 'restarted', 'resume_refused', 'timed_out', 'finished', 'question',
-    'blocker', 'failed',
-  ])('shows a helper %s event as an information or warning line', (kind) => {
+    ['verdict_unmet', 'warning'], ['not_verified', 'warning'], ['resume_refused', 'warning'],
+    ['timed_out', 'warning'], ['blocker', 'warning'], ['failed', 'warning'],
+    ['stopped', 'info'], ['restarted', 'info'], ['finished', 'info'], ['question', 'info'],
+  ])('shows a helper %s event with line type %s', (kind, lineType) => {
     const line = mapped({
       type: 'helper_event',
       session_id: 's-1',
@@ -292,7 +293,7 @@ describe('other live notices', () => {
       helper_event: { helper_session_id: 's-2', kind, text: `The helper reported ${kind}.`, created_at: '2026-01-05T09:00:04Z' },
     })
 
-    expect(['info', 'warning']).toContain(line.line_type)
+    expect(line.line_type).toBe(lineType)
     expect(line.min_level).toBe('normal')
     expect(line.text).toContain(`The helper reported ${kind}.`)
   })
