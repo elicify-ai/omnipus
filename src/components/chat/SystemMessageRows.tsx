@@ -1,6 +1,8 @@
 import { MessagePrimitive, useMessage } from '@assistant-ui/react'
 import { useChatStore } from '@/store/chat'
+import { useSessionStore } from '@/store/session'
 import type { ChatMessage } from '@/store/chat/types'
+import { runningTurnId } from '@/lib/running-turn-id'
 import { isClearContextMarker } from '@/lib/clearMarker'
 import { ClearContextDivider } from './ClearContextDivider'
 import { ProviderFallbackNoteLine } from './ProviderFallbackNoteLine'
@@ -22,12 +24,29 @@ export function OutcomeMessageContent({ message }: { message: ChatMessage }) {
   return null
 }
 
+/**
+ * §12.2 L8 (D75 b): a backup-model note shows at Normal only while its OWN
+ * reply runs. A later reply running in the same chat does not bring an
+ * earlier note back. A note whose turn is not known, or a running turn that
+ * is not known, keeps the chat-wide streaming rule.
+ */
+function useFallbackNoteReplyRunning(note: ChatMessage | undefined): boolean {
+  const activeSessionId = useSessionStore((s) => s.activeSessionId)
+  return useChatStore((s) => {
+    if (!note || !s.isStreaming) return false
+    if (!note.turnId) return true
+    const sessionId = note.session_id ?? activeSessionId
+    const running = runningTurnId(sessionId ? s.sessionsById[sessionId] : undefined)
+    return running === null || running === note.turnId
+  })
+}
+
 /** Live AssistantUI path; structured payloads remain in the session store. */
 export function SystemMessage() {
   const message = useMessage()
   const storeMsg = useChatStore((s) => s.messagesById[message.id])
-  // §12.2 L8: the fallback note hides at Normal once the reply has ended.
-  const replyRunning = useChatStore((s) => s.isStreaming)
+  // §12.2 L8: the fallback note hides at Normal once its reply has ended.
+  const replyRunning = useFallbackNoteReplyRunning(storeMsg?.providerFallbackNote ? storeMsg : undefined)
   if (storeMsg?.goalOutcome) {
     return (
       <MessagePrimitive.Root className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
@@ -95,7 +114,7 @@ export function SystemMessage() {
 
 /** Historical/virtualized path, also used when ResizeObserver is unavailable. */
 export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
-  const replyRunning = useChatStore((s) => s.isStreaming)
+  const replyRunning = useFallbackNoteReplyRunning(message.providerFallbackNote ? message : undefined)
   if (message.goalOutcome) {
     return (
       <div data-message-role="system" data-message-id={message.id} className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">

@@ -102,6 +102,8 @@ export function buildFallbackNoteMessage(params: {
   message: string
   pickNewModelHint?: boolean
   providerSays?: string
+  /** The reply the note belongs to (§12.2 L8: shown at Normal only while it runs). */
+  turnId?: string
 }): ChatMessage {
   return {
     id: params.id,
@@ -110,6 +112,7 @@ export function buildFallbackNoteMessage(params: {
     timestamp: params.timestamp,
     status: 'done',
     isStreaming: false,
+    ...(params.turnId ? { turnId: params.turnId } : {}),
     providerFallbackNote: {
       message: params.message,
       ...(params.pickNewModelHint ? { pickNewModelHint: true } : {}),
@@ -276,6 +279,7 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
         message,
         ...(pickNewModelHint ? { pickNewModelHint } : {}),
         ...(fallbackFrame.provider_says ? { providerSays: fallbackFrame.provider_says } : {}),
+        ...(fallbackFrame.turn_id ? { turnId: fallbackFrame.turn_id } : {}),
       })
       const pairKey = fallbackPairKey(fallbackFrame.unavailable_model, fallbackFrame.answered_model)
       withBucket(targetSid, (b) => {
