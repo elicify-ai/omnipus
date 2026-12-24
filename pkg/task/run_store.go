@@ -545,6 +545,23 @@ func (s *Store) OpenRunForSession(taskID, sessionID string) (*TaskRun, error) {
 	return found, nil
 }
 
+// errRebindOpenRunNotBuilt is returned by the RebindOpenRun stub until the
+// rebinding is implemented (#1261, FR-022).
+var errRebindOpenRunNotBuilt = errors.New("task: rebind run: not implemented yet")
+
+// RebindOpenRun moves the open run of taskID bound to fromSession onto
+// toSession and returns the run as rebound (#1261, FR-022: the automatic
+// retry of a run continues that same run in the retry's session). Only
+// SessionID changes: run id, start time, kind, occurrence and recipients are
+// carried forward. It runs under the per-task lock. A run bound to
+// fromSession that is already closed is refused with ErrRunAlreadyClosed; no
+// run bound to fromSession at all is ErrRunNotFound.
+//
+// Contract stub: the implementation follows once its tests exist.
+func (s *Store) RebindOpenRun(taskID, fromSession, toSession string) (*TaskRun, error) {
+	return nil, errRebindOpenRunNotBuilt
+}
+
 // CloseRun appends the terminal record for runID: the SAME RunID with status
 // (must be StatusDone or StatusFailed — IsTerminal and IsValidRunStatus,
 // H4), result, and EndedAt stamped to now. The close record is a full copy

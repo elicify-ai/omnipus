@@ -452,8 +452,10 @@ func TestChildCopy1979_Check_ComparesAgainstSavedBaseNotMovedDefault(t *testing.
 	}
 }
 
-// D3 row 6 / FR-024: a vanished folder, one whose .git is gone, or a
-// branch the source never received is a failed check, never "clean".
+// D3 row 6 / FR-024: a vanished folder, one whose .git is gone, or one whose
+// branch cannot be read is a failed check, never "clean" (#1979 spec: "a
+// branch/tag/stash/HEAD read errors ... it never guesses clean"). The check
+// runs before any hand-over, so the source need not have the branch.
 func TestChildCopy1979_Check_UndecidableIsAnError(t *testing.T) {
 	dir, c0 := ccRepo(t)
 	copyDir, branch := ccCopy(t, dir, c0, "s-gone")
@@ -476,16 +478,42 @@ func TestChildCopy1979_Check_UndecidableIsAnError(t *testing.T) {
 		t.Fatalf("CheckChildCopy(no .git) = %v, %v; want ErrCopyNotAWorktree", changed, err)
 	}
 
-	copy3, branch3 := ccCopy(t, dir, c0, "s-unfetched")
+	copy3, branch3 := ccCopy(t, dir, c0, "s-unreadable")
+	writeFile(t, copy3, filepath.Join(".git", "refs", "heads", branch3), "not a commit id\n")
 	changed, err = CheckChildCopy(context.Background(), dir, copy3, branch3, c0)
-	var ge *GitError
-	if !errors.As(err, &ge) || changed {
-		t.Fatalf("CheckChildCopy(branch never fetched) = %v, %v; want a git error", changed, err)
+	if err == nil || changed {
+		t.Fatalf("CheckChildCopy(unreadable branch) = %v, %v; want a failed check", changed, err)
 	}
 }
 
-// The end fetch never forces a branch the source already has: git refuses,
-// the error quotes git's own output, and the source branch is unchanged.
+// FR-024 / D3 row 6: the check does not need the branch in the project. A
+// clean copy the project has never received is unchanged; a changed one is
+// changed.
+func TestChildCopy1979_Check_BeforeAnyHandOver(t *testing.T) {
+	dir, c0 := ccRepo(t)
+	for _, row := range []struct {
+		session string
+		file    string
+		changed bool
+	}{{"s-unsent-clean", "", false}, {"s-unsent-changed", "new.txt", true}} {
+		copyDir, branch := ccCopy(t, dir, c0, row.session)
+		if row.file != "" {
+			writeFile(t, copyDir, row.file, "new\n")
+		}
+		if got := ccGit(t, dir, "for-each-ref", "refs/heads/"+branch); got != "" {
+			t.Fatalf("setup: the project already has %s: %s", branch, got)
+		}
+		changed, err := CheckChildCopy(context.Background(), dir, copyDir, branch, c0)
+		if err != nil || changed != row.changed {
+			t.Fatalf("CheckChildCopy(%s) = %v, %v; want changed=%v", row.session, changed, err, row.changed)
+		}
+	}
+}
+
+// #1979 spec refusal R6 and edge row 12 ("branch already in repo: refused,
+// branch untouched"): the hand-over never forces a branch the source already
+// has. It fails for that reason, names the branch, and the source branch still
+// has exactly its old commit.
 func TestChildCopy1979_Fetch_NeverForcesAnExistingSourceBranch(t *testing.T) {
 	dir, c0 := ccRepo(t)
 	copyDir, branch := ccCopy(t, dir, c0, "s-taken")
@@ -493,9 +521,13 @@ func TestChildCopy1979_Fetch_NeverForcesAnExistingSourceBranch(t *testing.T) {
 	other := ccCommit(t, dir, "other.txt", "other\n")
 	ccGit(t, dir, "branch", branch, other)
 	err := FetchChildCopy(context.Background(), dir, copyDir, branch)
-	var ge *GitError
-	if !errors.As(err, &ge) || ge.Op != "fetch" || ge.Output == "" {
-		t.Fatalf("FetchChildCopy(existing diverged branch) error = %v, want a fetch *GitError with git's output", err)
+	if err == nil {
+		t.Fatal("FetchChildCopy(existing diverged branch) succeeded, want a refusal")
+	}
+	for _, part := range []string{branch, "does not contain", "not replaced"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Fatalf("FetchChildCopy(existing diverged branch) error = %q, want it to contain %q", err, part)
+		}
 	}
 	if got := ccGit(t, dir, "rev-parse", "refs/heads/"+branch); got != other {
 		t.Fatalf("source branch moved to %s, want it kept at %s", got, other)
@@ -605,15 +637,17 @@ func TestChildCopy1979_SettleAdmissionCopy(t *testing.T) {
 	}
 }
 
-// ccScript writes a shell script that appends name to marker.
+// ccScript writes a shell script that appends name to marker. Both paths use
+// forward slashes: git and the shell read a Windows backslash as an escape
+// (#1979).
 func ccScript(t *testing.T, marker, name string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), name+".sh")
-	body := "#!/bin/sh\necho " + name + " >> \"" + marker + "\"\ncat 2>/dev/null\nexit 0\n"
+	body := "#!/bin/sh\necho " + name + " >> \"" + filepath.ToSlash(marker) + "\"\ncat 2>/dev/null\nexit 0\n"
 	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return p
+	return filepath.ToSlash(p)
 }
 
 // D5 row 1 / FR-029: hooks, the file-system monitor and filter drivers set
@@ -640,7 +674,7 @@ func TestChildCopy1979_EngineGitRunsNoSourceCallbacks(t *testing.T) {
 	if err := os.WriteFile(included, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ccGit(t, dir, "config", "include.path", included)
+	ccGit(t, dir, "config", "include.path", filepath.ToSlash(included))
 
 	ctx := context.Background()
 	copyDir, branch := filepath.Join(filepath.Dir(dir), "children", "s-cb"), ChildCopyBranch("s-cb")
@@ -706,7 +740,7 @@ func TestChildCopy1979_EngineGitNeverRunsTheCopysConfiguredPrograms(t *testing.T
 		}
 	}
 	ccGit(t, copyDir, "config", "core.fsmonitor", ccScript(t, marker, "fsmonitor"))
-	ccGit(t, copyDir, "config", "core.hooksPath", hooks)
+	ccGit(t, copyDir, "config", "core.hooksPath", filepath.ToSlash(hooks))
 	ccGit(t, copyDir, "config", "filter.mark.clean", ccScript(t, marker, "clean"))
 	ccGit(t, copyDir, "config", "filter.mark.smudge", ccScript(t, marker, "smudge"))
 	ccGit(t, copyDir, "config", "core.pager", ccScript(t, marker, "pager"))

@@ -53,8 +53,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/goal"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -66,12 +68,16 @@ import (
 // timing out silently: a timeout is a failure with its last observed state.
 const retry1261Timeout = 30 * time.Second
 
-// retry1261FailOnceProvider fails the FIRST turn and answers normally after
-// it, so the run loop's own failure path (failedRunStep → consumeTaskAttempt
+// retry1261FailOnceProvider fails the FIRST turn and, after it, claims the
+// goal met as a real run does and then answers, so the run loop's own failure path (failedRunStep → consumeTaskAttempt
 // → the automatic redispatch) executes live while the fixture still settles.
 type retry1261FailOnceProvider struct {
 	mu     sync.Mutex
 	failed bool
+	// Optional hooks: onFirst runs inside the failing turn; beforeRetry runs
+	// once, before the first answer after it.
+	onFirst     func()
+	beforeRetry func()
 }
 
 func (p *retry1261FailOnceProvider) Chat(
@@ -82,12 +88,37 @@ func (p *retry1261FailOnceProvider) Chat(
 	opts map[string]any,
 ) (*providers.LLMResponse, error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if !p.failed {
 		p.failed = true
+		hook := p.onFirst
+		p.mu.Unlock()
+		if hook != nil {
+			hook()
+		}
 		return nil, errors.New("fixture: the provider fails the first turn")
 	}
-	return &providers.LLMResponse{Content: "fixture work done", ToolCalls: []providers.ToolCall{}}, nil
+	hook := p.beforeRetry
+	p.beforeRetry = nil
+	p.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	answer := &providers.LLMResponse{Content: "fixture work done", ToolCalls: []providers.ToolCall{}}
+	if len(messages) > 0 && messages[len(messages)-1].Role == "tool" {
+		return answer, nil
+	}
+	for _, def := range toolDefs {
+		if def.Function.Name == "goal_claim" {
+			const raw = `{"status":"met","evidence":"fixture work done"}`
+			answer.ToolCalls = []providers.ToolCall{{
+				ID: "retry1261-claim", Type: "function", Name: "goal_claim",
+				Arguments: map[string]any{"status": "met", "evidence": "fixture work done"},
+				Function:  &providers.FunctionCall{Name: "goal_claim", Arguments: raw},
+			}}
+			break
+		}
+	}
+	return answer, nil
 }
 
 func (p *retry1261FailOnceProvider) GetDefaultModel() string { return "fixture-model" }
@@ -118,7 +149,8 @@ func retry1261LoopAt(
 			},
 		},
 	}
-	cfg.Sandbox.ToolPolicies = map[string]string{"goal_claim": "allow"}
+	// bash: the paired goal's checks run through it, unattended.
+	cfg.Sandbox.ToolPolicies = map[string]string{"goal_claim": "allow", "bash": "allow"}
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), provider)
 	t.Cleanup(func() { al.Close() })
 	lifecycle := session.NewLifecycleStore(filepath.Join(home, "session_lifecycle"))
@@ -141,6 +173,33 @@ func retry1261Task(t *testing.T, al *AgentLoop, tk *task.Task) {
 		tk.Status = task.StatusNext
 	}
 	require.NoError(t, GetTaskStore(al).Create(tk))
+}
+
+// retry1261GoalTask creates a runnable task together with its paired goal
+// record, as production task creation does; without the record a run has no
+// goal loop and a goal_claim is refused. The criteria are checks, so no Judge
+// turn is involved.
+func retry1261GoalTask(t *testing.T, al *AgentLoop, tk *task.Task) {
+	t.Helper()
+	tk.Prompt = "do the fixture work"
+	tk.Action = task.ActionLLM
+	tk.WorkspaceID = testWS
+	if tk.Status == "" {
+		tk.Status = task.StatusNext
+	}
+	check := func(id string) task.AcceptanceCriterion {
+		return task.AcceptanceCriterion{
+			ID: id, Kind: task.KindCheck, Judgment: task.JudgmentBoolean, Text: "the fixture check passes",
+			Check:  &task.CriterionCheck{Command: "exit 0"},
+			Author: task.CriterionAuthor{Kind: task.AuthorKindUser, ID: "tester"},
+		}
+	}
+	tk.Criteria = []task.AcceptanceCriterion{check("c1")}
+	require.NoError(t, GetTaskStore(al).Create(tk))
+	g, err := goal.New(generated.GoalOwnerKindTask, tk.ID, generated.GoalSourceTaskExplicit, tk.Prompt, "",
+		tk.Criteria, []task.AcceptanceCriterion{check("dod1")}, config.DefaultGoalMaxRounds, time.Now().UTC())
+	require.NoError(t, err)
+	require.NoError(t, goal.NewStore(config.OmnipusHomeDir()).Create(g))
 }
 
 // retry1261WaitSettled waits until taskID reaches a terminal status and
@@ -205,6 +264,8 @@ func TestRetry1261_MemberRetryKeepsDelegationBudget(t *testing.T) {
 	al, _ := newRunTaskPolicyLoop(t, []graphEdge{edge(rtCaller, rtAssignee, nil, nil)})
 	al.GetConfig().Performance.MaxDelegationDepth = 3 // the plan's current allowance: 3
 	ps := plan.New(filepath.Join(t.TempDir(), "plans"))
+	// Both holders of the plan store are set, as gateway boot does.
+	al.SetPlanStore(ps)
 	al.taskExecutor.SetPlanStore(ps)
 
 	chat := retry1261PersonChat(t, al)
@@ -223,10 +284,6 @@ func TestRetry1261_MemberRetryKeepsDelegationBudget(t *testing.T) {
 	}
 	retry1261Task(t, al, m)
 
-	// The failed run's record, minted by the real producer with the D7 row-1
-	// fixture's saved allowance: strictly tighter than the plan's current
-	// allowance (1 remaining against the plan's 3). The tightness is the
-	// discriminating fixture, not a label.
 	// The failed run's record, minted by the real producer with the D7 row-1
 	// fixture's saved allowance: strictly tighter than the plan's current
 	// allowance (1 remaining against the plan's 3). The tightness is the
@@ -356,28 +413,43 @@ func TestRetry1261_SelfTaskRetryKeepsExemption(t *testing.T) {
 	// No edges at all: there is no self-edge to fall back on. The stored
 	// exemption is the only authority, at the first automatic start AND at
 	// the retry.
-	al, _ := retry1261Loop(t, nil, &retry1261FailOnceProvider{})
+	provider := &retry1261FailOnceProvider{}
+	al, _ := retry1261Loop(t, nil, provider)
 
 	m := &task.Task{
 		Title: "self-created task retried after failure", AgentID: rtAssignee,
 		Initiator: &task.Initiator{AgentID: rtAssignee, Depth: 0}, // self-created, stored initiator = self
 	}
-	retry1261Task(t, al, m)
+	retry1261GoalTask(t, al, m)
+
+	// The first run's session is read while its turn is failing: with a
+	// paired goal record a failed try does not settle the task, so the first
+	// settled record is already the retry's.
+	firstRun := make(chan string, 1)
+	provider.onFirst = func() {
+		cur, err := GetTaskStore(al).Get(m.ID)
+		if err != nil {
+			t.Errorf("read the task during the first turn: %v", err)
+			firstRun <- ""
+			return
+		}
+		firstRun <- cur.SessionID
+	}
 
 	// First start: the automatic path applies the stored exemption (today's
 	// behaviour, and the control that shows the exemption exists at all).
 	require.NoError(t, al.taskExecutor.ExecuteTask(ctx, m.ID, nil),
 		"fixture: the stored self exemption must carry the first automatic start")
-	first := retry1261WaitSettled(t, al, m.ID)
-	firstSession := first.SessionID
+	var firstSession string
+	select {
+	case firstSession = <-firstRun:
+	case <-time.After(retry1261Timeout):
+		t.Fatal("fixture: the first turn never reached its model")
+	}
 	require.NotEmpty(t, firstSession, "fixture: the first run must leave its session on the task")
 	rec1, err := al.GetSessionLifecycleStore().Load(firstSession)
 	require.NoError(t, err)
 	require.NotNil(t, rec1.InitiatedBy, "fixture: the exempted automatic start records its initiator")
-
-	// The first run failed on the provider (the fixture); the run loop's own
-	// transition consumed attempt 1 and carried the run's authority forward.
-	require.Equal(t, 1, first.AttemptCount, "fixture: the failed run consumed its attempt")
 
 	// AUTHORITY ORACLE (D7 row 3): the ensuing automatic retry starts the
 	// SAME failed task with the exemption intact — it is picked up, runs in a
@@ -389,6 +461,9 @@ func TestRetry1261_SelfTaskRetryKeepsExemption(t *testing.T) {
 		final.Status, final.Result)
 	require.NotEqual(t, firstSession, final.SessionID,
 		"D7 row 3: the retry runs in a fresh run session of the same task")
+	// The first run failed on the provider (the fixture); the run loop's own
+	// transition consumed attempt 1 and carried the run's authority forward.
+	require.Equal(t, 1, final.AttemptCount, "fixture: the failed run consumed its attempt")
 	require.NotContains(t, final.Result, "delegation policy",
 		"D7 row 3: the retry must not be refused by the delegation policy")
 
@@ -431,7 +506,7 @@ func TestRetry1261_PersonStartedRetryIsPersonStart(t *testing.T) {
 		Title: "person-started task retried automatically", AgentID: rtAssignee,
 		Initiator: &task.Initiator{AgentID: rtCaller, Depth: 0},
 	}
-	retry1261Task(t, al, m)
+	retry1261GoalTask(t, al, m)
 
 	// The person starts it — a person's start needs no edge (control). The
 	// setup follows the real start callers: both mark the task in_progress
@@ -495,4 +570,84 @@ func TestRetry1261_PersonStartedRetryIsPersonStart(t *testing.T) {
 	require.False(t, att.Unattended, "D7 row 4: the retried person-started run must be attended")
 	require.Equal(t, retrySession, att.ApprovalSessionID,
 		"D7 row 4: the ask's destination is the run's own chat")
+}
+
+// TestRetry1261_PersonRetryMovesTheOpenRun (#1979, spec FR-022, D7 row 4): the
+// automatic retry continues the SAME open run in the retry's session. While
+// the retry runs, the run is found under the new session and no longer under
+// the old one, and approval is asked in the retry's own chat. Run id, start
+// time, kind, occurrence and recipients are unchanged, and closing the run
+// keeps the new session.
+func TestRetry1261_PersonRetryMovesTheOpenRun(t *testing.T) {
+	ctx := context.Background()
+	home := seedWorkspaceGraph(t, testWS, true, nil)
+	provider := &retry1261FailOnceProvider{}
+	al, _ := retry1261LoopAt(t, home, provider)
+
+	m := &task.Task{
+		Title: "person-started run that moves to its retry", AgentID: rtAssignee,
+		Initiator: &task.Initiator{AgentID: rtCaller, Depth: 0},
+	}
+	retry1261GoalTask(t, al, m)
+
+	first := make(chan []task.TaskRun, 1)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var once sync.Once
+	open := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(open)
+	provider.onFirst = func() {
+		runs, err := GetTaskStore(al).ListRuns(m.ID)
+		if err != nil {
+			t.Errorf("ListRuns during the first turn: %v", err)
+		}
+		first <- runs
+	}
+	provider.beforeRetry = func() {
+		close(entered)
+		<-release
+	}
+
+	retry1261SetInProgress(t, al, m.ID)
+	startedSession, err := al.taskExecutor.StartTaskNow(ctx, m.ID)
+	require.NoError(t, err, "fixture: a person's start")
+
+	select {
+	case <-entered:
+	case <-time.After(retry1261Timeout):
+		t.Fatal("the automatic retry never reached its model")
+	}
+	before := <-first
+	require.Len(t, before, 1, "fixture: the first turn runs in one open run")
+	current, err := GetTaskStore(al).Get(m.ID)
+	require.NoError(t, err)
+	retrySession := current.SessionID
+	require.NotEqual(t, startedSession, retrySession, "fixture: the retry runs in a fresh session")
+
+	moved, err := GetTaskStore(al).OpenRunForSession(m.ID, retrySession)
+	require.NoError(t, err, "the open run is found under the retry's session")
+	old, oldErr := GetTaskStore(al).OpenRunForSession(m.ID, startedSession)
+	require.ErrorIs(t, oldErr, task.ErrRunNotFound, "no open run stays under the failed session, found %+v", old)
+	require.Equal(t, before[0].RunID, moved.RunID, "the retry continues the same run")
+	require.Equal(t, before[0].StartedAt, moved.StartedAt)
+	require.Equal(t, before[0].Kind, moved.Kind)
+	require.Equal(t, before[0].OccurrenceMs, moved.OccurrenceMs)
+	require.Equal(t, before[0].RecipientSessionIDs, moved.RecipientSessionIDs)
+
+	rec, err := al.GetSessionLifecycleStore().Load(retrySession)
+	require.NoError(t, err)
+	att := al.taskRootAttendance(retrySession, m.ID, rec)
+	require.False(t, att.Unattended, "a person's retry has a person to ask")
+	require.Equal(t, retrySession, att.ApprovalSessionID, "approval is asked in the retry's own chat")
+
+	open()
+	retry1261WaitSettled(t, al, m.ID)
+	require.Eventually(t, func() bool {
+		runs := retry1261Runs(t, al, m.ID)
+		return len(runs) > 0 && !runs[0].IsOpen()
+	}, retry1261Timeout, 50*time.Millisecond, "the run closes")
+	runs := retry1261Runs(t, al, m.ID)
+	require.Len(t, runs, 1, "one run covers the failed attempt and its retry")
+	require.Equal(t, before[0].RunID, runs[0].RunID)
+	require.Equal(t, retrySession, runs[0].SessionID, "closing keeps the new session")
 }
