@@ -54,8 +54,11 @@ async function openMainChat(reload?: ServerFrame[]) {
   const app = await mountStage1App(undefined, options)
   await settledMainChat(app.socket, options)
   for (const frame of reload ?? []) await emitFromGateway(app.socket, frame)
+  // An empty chat shows the welcome screen instead of the message list, so a live
+  // test starts with one message of the person's.
+  if (!reload) await emitFromGateway(app.socket, { type: 'user_message', session_id: MAIN_ID, id: 'opening', content: 'Opening message', timestamp: STAMP })
   await settle()
-  return { ...app, history: screen.getByRole('region', { name: 'Conversation history' }) }
+  return { ...app, history: await screen.findByRole('region', { name: 'Conversation history' }) }
 }
 
 async function settle() {
