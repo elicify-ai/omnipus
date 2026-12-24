@@ -756,8 +756,15 @@ func (al *AgentLoop) enqueueSteeringFromMessage(msg bus.InboundMessage) error {
 		correlationID = roomSteerCorrelation(msg.TranscriptEntryID)
 	}
 	_, _, err = al.enqueueSteeringMessageEntry(route.SessionKey, ag.ID, pmsg, correlationID, msg.TranscriptEntryID, origin)
-	// #1979 C-3: a message that arrives while the helper's clean copy is
-	// being removed gets the chat line, as written; nothing is queued.
+	return personSteeringRefusal(err)
+}
+
+// personSteeringRefusal is the error a person's message gets when it is
+// refused because the helper's isolated copy is being removed: the chat
+// line, as written (#1979 C-3, or S-1 for a partly removed copy); nothing
+// was queued. Any other error is returned as it is. Every entry point that
+// queues a person's message for a helper passes its error through here.
+func personSteeringRefusal(err error) error {
 	var removing *isolationCopyRemovingError
 	if errors.As(err, &removing) {
 		return &curatedTurnError{text: removing.PersonLine()}
