@@ -385,26 +385,25 @@ func (cd *copyDiffer) oldSizes(entries []copyDiffEntry) (map[string]int64, error
 // old content to read (new, too large, or not shown) costs nothing.
 func copyDiffPortions(entries []copyDiffEntry, sizes map[string]int64) [][]copyDiffEntry {
 	var portions [][]copyDiffEntry
-	var cur []copyDiffEntry
+	start := 0
 	var used int64
 	inCur := make(map[string]bool)
-	for _, e := range entries {
+	for i, e := range entries {
 		cost := int64(0)
 		if size := sizes[e.oldID]; e.oldID != "" && e.reason == "" && size <= copyDiffFileLimit && !inCur[e.oldID] {
 			cost = size
 		}
-		if cost > 0 && used+cost > copyDiffPortionLimit && len(cur) > 0 {
-			portions = append(portions, cur)
-			cur, used, inCur = nil, 0, make(map[string]bool)
+		if cost > 0 && used+cost > copyDiffPortionLimit && i > start {
+			portions = append(portions, entries[start:i])
+			start, used, inCur = i, 0, make(map[string]bool)
 		}
 		if cost > 0 {
 			inCur[e.oldID] = true
 			used += cost
 		}
-		cur = append(cur, e)
 	}
-	if len(cur) > 0 {
-		portions = append(portions, cur)
+	if start < len(entries) {
+		portions = append(portions, entries[start:])
 	}
 	return portions
 }
