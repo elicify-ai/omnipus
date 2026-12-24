@@ -86,7 +86,7 @@ The full read-back includes:
 
 A property that does not apply to the agent, such as `soul` on an external worker, is named in `absent_fields`. The agent's folder on disk is not part of the answer; an error message can name it.
 
-**How to read the model chain.** Each `model_chain` entry shows the model and the provider a turn would use (for a model saved as `provider/model` without a pinned provider, that can be the name after the first `/`; the `model` property keeps the saved text), whether that provider is configured and offers the model, and whether the model accepts images. A value that is not known is `null`. The chain is worked out from the saved agent and the current settings; no model is called. An entry that needs attention has a `warning`:
+**How to read the model chain.** Each `model_chain` entry shows the model and the provider a turn would use (for a model saved as `provider/model` without a pinned provider, that can be the name after the first `/`; the `model` property keeps the saved text), whether that provider is configured and offers the model, and whether the model accepts images. A value that is not known is `null`. Only `provider_configured` is never null: it is false when that provider is not set up. The chain is worked out from the saved agent and the current settings; no model is called. An entry that needs attention has a `warning`:
 
 | Warning | What it means |
 |---|---|
@@ -98,7 +98,7 @@ A property that does not apply to the agent, such as `soul` on an external worke
 | `is a duplicate of …` | The same provider and model come earlier in the chain, so a turn skips this entry. Names that differ only in letter case count as the same |
 | `names no provider and … providers offer it` | Several providers offer the model and the agent pins none, so the provider named in the warning is used |
 
-**What is never returned.** `get_agent`, `create_agent`, `update_agent` and `list_agents` never return an environment value, a provider key or the name it is stored under, a connected server's environment, headers or web address, or a program's sign-in. **Text that people write is different:** the name, description, instructions, voice, model names, effort values and permission entries come back exactly as stored, because Omnipus cannot tell a password in ordinary text from any other word. Any agent that may call `get_agent` can read them, so never put a password or key there.
+**What is never returned.** `get_agent`, `create_agent`, `update_agent` and `list_agents` never return an environment value, a provider key or the name it is stored under, a connected server's environment, headers or web address, or a program's sign-in. **Text that people write is different:** the name, description, instructions, voice, model names, effort values and permission entries come back exactly as stored, because Omnipus cannot tell a password in ordinary text from any other word. In a chat, secrets that Omnipus itself stores are normally masked, but it cannot recognise any other password. Any agent that may call `get_agent` can read them, so never put a password or key there.
 
 **A long answer.** A text longer than 8,000 characters is cut in a large answer, and the cut properties are listed in `truncated_fields`. If the answer is still over 48,000 characters it is refused, and the agent must ask for fewer properties. So `["all"]` can need more than one call for a very large agent.
 
