@@ -64,6 +64,9 @@ type isolationEndResult struct {
 	// partlyRemoved: a removal that stopped partway (the folder remains,
 	// not intact).
 	partlyRemoved bool
+	// withheld: a message was accepted before the removal (FR-038); the
+	// copy stays for the next round and nothing is recorded.
+	withheld bool
 }
 
 // stampIsolationEndMark puts the round's end mark on the final record cur
@@ -113,7 +116,15 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 	case len(users) > 0:
 		res = isolationEndResult{deferred: true, inUse: true}
 	default:
-		res = settleIsolationCopy(context.WithoutCancel(ctx), c, workspace.WorkspaceDir(omnipusHome(), cur.WorkspaceID))
+		mayRemove := func() bool {
+			return al.steering == nil || al.steering.markCopyRemoval(rec.SessionID, isolationOutcomeWord(cur.State))
+		}
+		res = settleIsolationCopyGuarded(context.WithoutCancel(ctx), c, workspace.WorkspaceDir(omnipusHome(), cur.WorkspaceID), mayRemove)
+	}
+	if res.withheld {
+		// FR-038: a message accepted during the check starts the next round
+		// in this same copy, exactly as one accepted before it.
+		return nil
 	}
 	helper := al.isolationHelperName(cur.AgentID, cur.Is3P)
 	settled := settledIsolationCopy(c, res, helper)
@@ -270,6 +281,12 @@ func (al *AgentLoop) isolationCopyUsers(owner *session.LifecycleRecord) ([]strin
 // the project is named in: the project's git data must still lie inside it
 // (#1979), checked before the check and again right before the hand-over.
 func settleIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir string) isolationEndResult {
+	return settleIsolationCopyGuarded(ctx, c, wsDir, nil)
+}
+
+// settleIsolationCopyGuarded is settleIsolationCopy whose removal asks
+// mayRemove after the check and directly before the deletion (FR-038).
+func settleIsolationCopyGuarded(ctx context.Context, c session.IsolationCopy, wsDir string, mayRemove func() bool) isolationEndResult {
 	if err := projectGitDataWithin(c.SourceRepo, wsDir); err != nil {
 		return isolationEndResult{checkFailure: isolationCheckReason(err)}
 	}
@@ -280,7 +297,7 @@ func settleIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir str
 	if changed {
 		return handOverIsolationCopy(ctx, c, wsDir)
 	}
-	return removeIsolationCopy(ctx, c)
+	return removeIsolationCopy(ctx, c, mayRemove)
 }
 
 // projectGitDataWithin is nil when the project at top is still a
@@ -321,11 +338,14 @@ func handOverIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir s
 // removeIsolationCopy removes a clean copy. A removal that fails leaves the
 // copy recorded as clean and kept, or, when the folder is no longer an
 // intact copy, as a survivor naming what remains.
-func removeIsolationCopy(ctx context.Context, c session.IsolationCopy) isolationEndResult {
+func removeIsolationCopy(ctx context.Context, c session.IsolationCopy, mayRemove func() bool) isolationEndResult {
 	no := false
-	removal, err := gitevidence.RemoveChildCopy(ctx, c.SourceRepo, c.Path, c.Branch, c.BaseCommit)
+	removal, err := gitevidence.RemoveChildCopyGuarded(ctx, c.SourceRepo, c.Path, c.Branch, c.BaseCommit, mayRemove)
 	if err == nil {
 		return isolationEndResult{removed: true, changed: &no}
+	}
+	if errors.Is(err, gitevidence.ErrCopyRemovalWithheld) {
+		return isolationEndResult{withheld: true}
 	}
 	return isolationEndResult{changed: &no, notRemoved: isolationCheckReason(err), partlyRemoved: removal.PartlyRemoved}
 }

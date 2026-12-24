@@ -1426,10 +1426,14 @@ func ignoredByNewRule(run func(stdin string, args ...string) (string, error), ba
 
 // RemovalResult says how far a failed removal got.
 type RemovalResult struct {
-	// PartlyRemoved: the folder's deletion stopped partway; the folder
-	// remains but is no longer an intact copy.
+	// PartlyRemoved: the folder's deletion started and failed with the
+	// folder still there, so it is no longer taken for an intact copy.
 	PartlyRemoved bool
 }
+
+// ErrCopyRemovalWithheld is RemoveChildCopyGuarded's answer when its
+// mayRemove said no after the check: nothing was removed.
+var ErrCopyRemovalWithheld = errors.New("gitevidence: the copy removal was withheld after the check")
 
 // RemoveChildCopy removes a clean copy at the end (FR-027): it checks the
 // copy with CheckChildCopy first and removes nothing unless the check
@@ -1437,10 +1441,17 @@ type RemovalResult struct {
 // link in its place, or a linked parent folder, is never followed). That
 // deletion is the whole removal (FR-012): the copy's branch lives inside
 // its folder, and nothing in the source project is read or deleted. A
-// deletion that fails with the folder gone still removed the copy; one
-// that leaves the folder no longer an intact copy is returned as partly
-// removed, so the survivor is named (D3 row 10). Nothing is retried.
+// deletion that fails with the folder gone still removed the copy; any
+// other failed deletion is returned as partly removed, whatever is left,
+// so the survivor is named (D3 row 10). Nothing is retried.
 func RemoveChildCopy(ctx context.Context, repoDir, copyDir, branch, base string) (RemovalResult, error) {
+	return RemoveChildCopyGuarded(ctx, repoDir, copyDir, branch, base, nil)
+}
+
+// RemoveChildCopyGuarded is RemoveChildCopy with mayRemove asked once,
+// after the check and directly before the deletion; false removes nothing
+// and returns ErrCopyRemovalWithheld. A nil mayRemove always removes.
+func RemoveChildCopyGuarded(ctx context.Context, repoDir, copyDir, branch, base string, mayRemove func() bool) (RemovalResult, error) {
 	var res RemovalResult
 	if !isFullHexHash(base) {
 		return res, fmt.Errorf("gitevidence: base %q is not a full commit id", base)
@@ -1452,6 +1463,9 @@ func RemoveChildCopy(ctx context.Context, repoDir, copyDir, branch, base string)
 	if changed {
 		return res, fmt.Errorf("gitevidence: %s has changes against its base, so it is kept", copyDir)
 	}
+	if mayRemove != nil && !mayRemove() {
+		return res, ErrCopyRemovalWithheld
+	}
 	err = removeCopyFolder(copyDir)
 	var partway *copyFolderRemovalError
 	if !errors.As(err, &partway) {
@@ -1460,7 +1474,7 @@ func RemoveChildCopy(ctx context.Context, repoDir, copyDir, branch, base string)
 	if _, statErr := os.Lstat(copyDir); errors.Is(statErr, os.ErrNotExist) {
 		return res, nil
 	}
-	res.PartlyRemoved = VerifyCopyGitDir(copyDir) != nil
+	res.PartlyRemoved = true
 	return res, err
 }
 

@@ -54,6 +54,10 @@ type steeringTerminalTransition struct {
 	// same-generation continuation on delivery failure); the buffer is
 	// never GC'd silently.
 	finishingItems []steeringQueueItem
+	// removingCopy is set by markCopyRemoval when the run end step is about
+	// to remove the helper's isolated copy (#1979 FR-038); from then on an
+	// item is refused instead of accepted. It goes away with the window.
+	removingCopy *isolationCopyRemovingError
 }
 
 type steeringQueueItem struct {
@@ -182,6 +186,10 @@ func (sq *steeringQueue) pushItemScopeChecked(scope string, item steeringQueueIt
 	scope = normalizeSteeringScope(scope)
 	sq.mu.Lock()
 	if transition := sq.terminalizing[scope]; transition != nil {
+		if transition.removingCopy != nil {
+			sq.mu.Unlock()
+			return false, transition.removingCopy
+		}
 		// Round-3 finishing window: accept the item into the transition's
 		// own buffer rather than the main queue. The closing hand-off
 		// (runTerminalTransition / completeSteeredTurn) reads this buffer
@@ -382,6 +390,52 @@ func (sq *steeringQueue) finishingPending(scope string) bool {
 	defer sq.mu.Unlock()
 	transition := sq.terminalizing[normalizeSteeringScope(scope)]
 	return transition != nil && len(transition.finishingItems) > 0
+}
+
+// markCopyRemoval decides, under the queue's lock, whether the run end step
+// may remove scope's isolated copy now (#1979 FR-038): false when input was
+// accepted into the open finishing window (the copy stays for the next
+// round); otherwise it marks the window so every later item is refused with
+// the removed-copy sentence, and returns true. Without an open window
+// nothing can be accepted into it, so the removal goes ahead.
+func (sq *steeringQueue) markCopyRemoval(scope, outcome string) bool {
+	sq.mu.Lock()
+	defer sq.mu.Unlock()
+	scope = normalizeSteeringScope(scope)
+	transition := sq.terminalizing[scope]
+	if transition == nil {
+		return true
+	}
+	if len(transition.finishingItems) > 0 {
+		return false
+	}
+	transition.removingCopy = &isolationCopyRemovingError{sessionID: scope, outcome: outcome}
+	return true
+}
+
+// isolationCopyRemovingError refuses an item that arrives after the run end
+// step marked the helper's clean copy for removal: the sender is told the
+// copy was removed at that final end (spec C-2). It is also a closed scope,
+// so wake paths treat it like any finished helper.
+type isolationCopyRemovingError struct {
+	sessionID string
+	outcome   string
+}
+
+func (e *isolationCopyRemovingError) Error() string {
+	return fmt.Sprintf("session %s finished %s with no changes, so its isolated copy was removed at that final end. A final end is final — steer a working helper instead, or delegate new work (with isolation, if you want a new copy).",
+		e.sessionID, e.outcome)
+}
+
+func (e *isolationCopyRemovingError) Unwrap() error { return errSteeringScopeClosed }
+
+// isolationOutcomeWord is a final end as the refusal texts name it: done or
+// failed.
+func isolationOutcomeWord(state session.LifecycleState) string {
+	if state == session.LifecycleCompleted {
+		return "done"
+	}
+	return string(state)
 }
 
 func (sq *steeringQueue) finishTerminalTransition(scope string, transition *steeringTerminalTransition) {
