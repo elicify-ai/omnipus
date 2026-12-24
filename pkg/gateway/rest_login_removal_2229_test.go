@@ -61,9 +61,11 @@ func start2229F2Gateway(t *testing.T) *testutil.TestGateway {
 
 // reloadAfterPlant2229F2 makes an on-disk plant live the production way:
 // POST /reload with the CLI bearer (the authorizer accepts Gateway.Users or
-// Gateway.CLIToken bearers only), plus the same grace the retention row
-// waits.
-func reloadAfterPlant2229F2(t *testing.T, gw *testutil.TestGateway) {
+// Gateway.CLIToken bearers only). POST /reload only queues the reload and
+// answers 200 at once, so the helper then asks the protected route with each
+// planted raw token until every one is accepted (see waitBearerLive2229F2);
+// a fixed sleep was too short on a slow race machine.
+func reloadAfterPlant2229F2(t *testing.T, gw *testutil.TestGateway, plantedRaws ...string) {
 	t.Helper()
 	req, err := gw.NewRequest(http.MethodPost, "/reload", nil)
 	require.NoError(t, err)
@@ -74,7 +76,36 @@ func reloadAfterPlant2229F2(t *testing.T, gw *testutil.TestGateway) {
 	body, _ := io.ReadAll(resp.Body)
 	require.Equal(t, http.StatusOK, resp.StatusCode,
 		"issue #2229 setup: the /reload that makes the planted credential live must succeed (response: %s)", string(body))
-	time.Sleep(500 * time.Millisecond) // same grace the retention test waits
+	waitBearerLive2229F2(t, gw, plantedRaws...)
+}
+
+// waitBearerLive2229F2 waits, for up to 15 s, until GET /api/v1/agents answers
+// 200 for every given raw bearer, i.e. until the queued reload has made the
+// planted rows live. It fails with the last status when one is still refused
+// after 15 s; the assertions that follow the call are unchanged.
+func waitBearerLive2229F2(t *testing.T, gw *testutil.TestGateway, raws ...string) {
+	t.Helper()
+	for _, raw := range raws {
+		deadline := time.Now().Add(15 * time.Second)
+		var status int
+		for {
+			req, err := gw.NewRequest(http.MethodGet, "/api/v1/agents", nil)
+			require.NoError(t, err)
+			req.Header.Set("Authorization", "Bearer "+raw)
+			req.Header.Del("Cookie")
+			resp, err := gw.Do(req)
+			require.NoError(t, err)
+			status = resp.StatusCode
+			resp.Body.Close()
+			if status == http.StatusOK {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("issue #2229 setup: the planted bearer was still refused (last status %d) 15 s after /reload", status)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
 }
 
 // bearerAgentsGet2229F2 issues GET /api/v1/agents with exactly the given
@@ -288,7 +319,7 @@ func TestLoginRemovesOldTokenRows_2229F2(t *testing.T) {
 
 	raw, hash := legacyRawToken2229(t)
 	appendLegacyRow2229(t, gw, "admin", hash)
-	reloadAfterPlant2229F2(t, gw)
+	reloadAfterPlant2229F2(t, gw, raw)
 
 	require.True(t, tokenRowWithHash2229(t, gw, "admin", hash),
 		"positive control: the planted old row must be on disk before login")
@@ -328,7 +359,7 @@ func TestWrongPasswordKeepsOldTokenRows_2229F2(t *testing.T) {
 
 	raw, hash := legacyRawToken2229(t)
 	appendLegacyRow2229(t, gw, "admin", hash)
-	reloadAfterPlant2229F2(t, gw)
+	reloadAfterPlant2229F2(t, gw, raw)
 
 	beforeHashes := tokenRowHashes2229(t, gw, "admin")
 	require.Contains(t, beforeHashes, hash,
@@ -364,7 +395,7 @@ func TestLoginKeepsTokenHashAndCLIToken_2229F2(t *testing.T) {
 
 	legacyRaw, legacyHash := legacyRawToken2229(t)
 	plantTokenHash2229F2(t, gw, "admin", legacyHash)
-	reloadAfterPlant2229F2(t, gw)
+	reloadAfterPlant2229F2(t, gw, legacyRaw)
 
 	cliRaw := gw.CLIToken()
 	require.NotEmpty(t, cliRaw,
@@ -405,7 +436,7 @@ func TestLoginKeepsOtherUsersTokenRows_2229F2(t *testing.T) {
 
 	secondRaw, secondHash := legacyRawToken2229(t)
 	plantUserRow2229F2(t, gw, "seconduser", secondHash)
-	reloadAfterPlant2229F2(t, gw)
+	reloadAfterPlant2229F2(t, gw, secondRaw)
 
 	pos := bearerAgentsGet2229F2(t, gw, secondRaw)
 	defer pos.Body.Close() // bodyclose: Response.Body.Close is idempotent; the helper also closes via t.Cleanup
@@ -448,7 +479,7 @@ func TestLoginRemovesOnlySecondPositionSignersRows_2229F2(t *testing.T) {
 	// SECOND position: the password-backed signing-in account, own old row.
 	secondRaw, secondHash := legacyRawToken2229(t)
 	plantPasswordUserRow2229F2(t, gw, "secondsigner", "second-pass-123", secondHash)
-	reloadAfterPlant2229F2(t, gw)
+	reloadAfterPlant2229F2(t, gw, firstRaw, secondRaw)
 
 	// Positive controls: both rows on disk, both raws authenticate, the
 	// protected route refuses an unauthenticated request.

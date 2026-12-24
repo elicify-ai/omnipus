@@ -152,10 +152,26 @@ func TestGetAgent_ExternalMaskAndNoSoul(t *testing.T) {
 	assert.NotContains(t, r.ForLLM, "s3cr3t-value-123456")
 	var out map[string]any
 	require.NoError(t, json.Unmarshal([]byte(r.ForLLM), &out))
-	// Scenario 19.2: every one of the independently enumerated 32 names (T8 29, effort's reasoning_effort, programs per FR-007, and
-	// Skills & Tools C-9 / FR-055's skill_permissions, which AgentDetail now carries) is present OR explicitly
+	// Scenario 19.2: every one of the independently enumerated names is present OR explicitly
 	// absent, never silently lost and never both.
-	valid := []string{"name", "description", "type", "locked", "figure", "role", "color", "voice", "model", "provider", "reasoning_effort", "fallback_models", "model_chain", "model_params", "max_tool_iterations", "context_window_override", "memory_enabled", "soul", "agent_md", "skills", "stale_skill_grants", "tool_permissions", "skill_permissions", "stored_overrides", "connectors", "executor", "runnable", "program_warning", "activation_status", "editable_fields", "has_main_chat", "programs"}
+	//
+	// Exact old/new split of this oracle's enumeration:
+	// OLD assertion (base commit): the 32 names below — the full AgentDetail
+	//   selectable list before #1459 — must each be present or in
+	//   absent_fields, and nothing else may appear.
+	// NEW assertion (this edit): the same 32 names, PLUS the six
+	//   #1459 stored-definition names appended in contract order
+	//   (contracts/components/schemas/AgentDetail.yaml): legacy_fallbacks,
+	//   skill_grants, stored_skill_overrides, subagents, created_at,
+	//   updated_at.
+	// WHY: FR-001/#1459 makes get_agent all return the full stored
+	//   definition, so this independent oracle must require the six new
+	//   fields too (present or explicitly absent — never silently lost).
+	//   The list is written here, never read from production or
+	//   AgentFieldNames.
+	old := []string{"name", "description", "type", "locked", "figure", "role", "color", "voice", "model", "provider", "reasoning_effort", "fallback_models", "model_chain", "model_params", "max_tool_iterations", "context_window_override", "memory_enabled", "soul", "agent_md", "skills", "stale_skill_grants", "tool_permissions", "skill_permissions", "stored_overrides", "connectors", "executor", "runnable", "program_warning", "activation_status", "editable_fields", "has_main_chat", "programs"}
+	addedBy1459 := []string{"legacy_fallbacks", "skill_grants", "stored_skill_overrides", "subagents", "created_at", "updated_at"}
+	valid := append(append([]string{}, old...), addedBy1459...)
 	var partition []string
 	for key := range out {
 		if key != "id" && key != "revision" && key != "absent_fields" && key != "truncated_fields" {
@@ -170,7 +186,7 @@ func TestGetAgent_ExternalMaskAndNoSoul(t *testing.T) {
 			partition = append(partition, key)
 		}
 	}
-	assert.ElementsMatch(t, valid, partition, "all 31 fields accounted for, exactly once, no extra properties")
+	assert.ElementsMatch(t, valid, partition, "all 38 fields accounted for, exactly once, no extra properties (32 old + 6 added by #1459, O-11 A)")
 	assert.Equal(t, "r1", out["id"])
 	executor, ok := out["executor"].(map[string]any)
 	require.True(t, ok, "selected executor must be returned")

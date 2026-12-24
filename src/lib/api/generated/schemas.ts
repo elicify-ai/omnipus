@@ -1875,6 +1875,23 @@ type AgentDetail = {
   truncated_fields?: Array<string> | undefined;
   absent_fields?: Array<string> | undefined;
   model_chain?: Array<AgentModelChainEntry> | undefined;
+  legacy_fallbacks?: Array<string> | undefined;
+  skill_grants?: {} | undefined;
+  stored_skill_overrides?: {} | undefined;
+  subagents?:
+    | {
+        allow_agents: Array<string>;
+        model?:
+          | {
+              primary: string;
+              provider: string;
+              fallbacks: Array<string>;
+            }
+          | undefined;
+      }
+    | undefined;
+  created_at?: (string | null) | undefined;
+  updated_at?: (string | null) | undefined;
 };
 type AgentToolPermission = {
   tool: string;
@@ -9657,6 +9674,23 @@ export const AgentDetail: z.ZodType<AgentDetail> = z.object({
   truncated_fields: z.array(z.string()).optional(),
   absent_fields: z.array(z.string()).optional(),
   model_chain: z.array(AgentModelChainEntry).optional(),
+  legacy_fallbacks: z.array(z.string()).optional(),
+  skill_grants: z.record(z.string()).optional(),
+  stored_skill_overrides: z.record(z.enum(["allow", "ask", "deny"])).optional(),
+  subagents: z
+    .object({
+      allow_agents: z.array(z.string()),
+      model: z
+        .object({
+          primary: z.string(),
+          provider: z.string(),
+          fallbacks: z.array(z.string()),
+        })
+        .optional(),
+    })
+    .optional(),
+  created_at: z.string().datetime({ offset: true }).nullish(),
+  updated_at: z.string().datetime({ offset: true }).nullish(),
 });
 export const AgentPreview: z.ZodType<AgentPreview> = z.object({
   preview_of: z.enum(["Main", "Subagent", "subagent_3p"]),
