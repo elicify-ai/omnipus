@@ -96,8 +96,9 @@ type copyDiffEntry struct {
 func (cd *copyDiffer) run(stdin string, args ...string) (string, error) {
 	c := cd.call
 	c.stdin = stdin
-	pre := []string{"-c", "core.splitIndex=false", "-c", "core.untrackedCache=false", "-c", "core.excludesFile=" + os.DevNull}
-	return cd.g.run(cd.ctx, c, append(pre, args...)...)
+	full := make([]string, 0, 6+len(args))
+	full = append(full, "-c", "core.splitIndex=false", "-c", "core.untrackedCache=false", "-c", "core.excludesFile="+os.DevNull)
+	return cd.g.run(cd.ctx, c, append(full, args...)...)
 }
 
 func (cd *copyDiffer) diff(base string) (CopyDiff, error) {
