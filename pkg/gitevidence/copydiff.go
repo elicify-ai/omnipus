@@ -46,32 +46,65 @@ type CopyDiff struct {
 // git folder of Omnipus with a private index, the same way the end-of-copy
 // check does (filesDiffer). New files count unless the ignore rules skip
 // them. secrets is mandatory: every content read is checked before any patch
-// is made from it.
+// is made from it. All old contents are read with one git call.
 func DiffCopySinceBase(ctx context.Context, repoDir, copyDir, base string, secrets SecretCheck) (CopyDiff, error) {
 	if secrets == nil {
 		return CopyDiff{}, errors.New("gitevidence: copy diff refused: no secret check configured (MIN-5 fail-closed)")
 	}
+	cd, done, err := openCopyDiffer(ctx, repoDir, copyDir, base)
+	if err != nil {
+		return CopyDiff{}, err
+	}
+	defer done()
+	cd.secrets = secrets
+	return cd.diff(base)
+}
+
+// CopyDiffMarker is the Marker of DiffCopySinceBase without the patches: it
+// lists the changed paths and their content ids only, reads no file content
+// beyond what git needs for the ids, and so needs no secret check. It is the
+// cheap form for "has anything changed since the last look" (#1979 FR-032).
+func CopyDiffMarker(ctx context.Context, repoDir, copyDir, base string) (string, error) {
+	cd, done, err := openCopyDiffer(ctx, repoDir, copyDir, base)
+	if err != nil {
+		return "", err
+	}
+	defer done()
+	entries, err := cd.entries(base)
+	if err != nil {
+		return "", err
+	}
+	return copyDiffMarker(entries), nil
+}
+
+// openCopyDiffer checks the inputs and prepares the empty git folder a copy
+// diff runs in; done removes that folder.
+func openCopyDiffer(ctx context.Context, repoDir, copyDir, base string) (*copyDiffer, func(), error) {
 	if !isFullCommitID(base) {
-		return CopyDiff{}, fmt.Errorf("gitevidence: copy diff: %q is not a full commit id", base)
+		return nil, nil, fmt.Errorf("gitevidence: copy diff: %q is not a full commit id", base)
 	}
 	if err := VerifyCopyGitDir(copyDir); err != nil {
-		return CopyDiff{}, err
+		return nil, nil, err
 	}
 	src, err := InspectRepository(repoDir)
 	if err != nil {
-		return CopyDiff{}, err
+		return nil, nil, err
+	}
+	root, err := filepath.EvalSymlinks(copyDir)
+	if err != nil {
+		return nil, nil, fmt.Errorf("gitevidence: copy diff: resolve copy: %w", err)
 	}
 	g, err := newEngineGitDir(ctx)
 	if err != nil {
-		return CopyDiff{}, err
+		return nil, nil, err
 	}
-	defer g.close()
 	if err = g.writeExcludes(ctx, src); err != nil {
-		return CopyDiff{}, err
+		g.close()
+		return nil, nil, err
 	}
-	cd := copyDiffer{ctx: ctx, g: g, copyDir: copyDir, secrets: secrets,
+	cd := &copyDiffer{ctx: ctx, g: g, copyDir: copyDir, root: root,
 		call: engineCall{objects: src.objectsDir(), workTree: copyDir, index: filepath.Join(g.dir, "omnipus-diff-index")}}
-	return cd.diff(base)
+	return cd, g.close, nil
 }
 
 type copyDiffer struct {
@@ -79,6 +112,7 @@ type copyDiffer struct {
 	g       *engineGitDir
 	call    engineCall
 	copyDir string
+	root    string // copyDir with links resolved
 	secrets SecretCheck
 }
 
@@ -102,31 +136,43 @@ func (cd *copyDiffer) run(stdin string, args ...string) (string, error) {
 }
 
 func (cd *copyDiffer) diff(base string) (CopyDiff, error) {
-	entries, err := cd.changedPaths(base)
+	entries, err := cd.entries(base)
 	if err != nil {
 		return CopyDiff{}, err
-	}
-	if entries, err = cd.contentIDs(base, entries); err != nil {
-		return CopyDiff{}, err
-	}
-	marker := sha256.New()
-	for _, e := range entries {
-		fmt.Fprintf(marker, "%s\x00%s\x00%s\x00%s\x00", e.kind, e.path, e.oldID, e.newID)
 	}
 	ev := &DiffEvidence{FromHash: base, ToHash: "(isolated copy, includes uncommitted changes)", Total: len(entries)}
-	oldSizes, err := cd.blobSizes(entries)
+	old, err := cd.oldContents(entries)
 	if err != nil {
 		return CopyDiff{}, err
 	}
 	for _, e := range entries {
-		patch, perr := cd.patch(e, oldSizes[e.oldID])
+		patch, perr := cd.patch(e, old[e.oldID])
 		if perr != nil {
 			return CopyDiff{}, perr
 		}
 		ev.Files = append(ev.Files, FileDiff{Path: e.path, Kind: e.kind, Patch: patch})
 	}
 	ev.Matched = len(ev.Files)
-	return CopyDiff{Evidence: ev, Marker: hex.EncodeToString(marker.Sum(nil))}, nil
+	return CopyDiff{Evidence: ev, Marker: copyDiffMarker(entries)}, nil
+}
+
+// entries lists the changed paths with their content ids.
+func (cd *copyDiffer) entries(base string) ([]copyDiffEntry, error) {
+	entries, err := cd.changedPaths(base)
+	if err != nil {
+		return nil, err
+	}
+	return cd.contentIDs(base, entries)
+}
+
+// copyDiffMarker is the sha256 of every changed path with its kind and its
+// old and new content ids.
+func copyDiffMarker(entries []copyDiffEntry) string {
+	marker := sha256.New()
+	for _, e := range entries {
+		fmt.Fprintf(marker, "%s\x00%s\x00%s\x00%s\x00", e.kind, e.path, e.oldID, e.newID)
+	}
+	return hex.EncodeToString(marker.Sum(nil))
 }
 
 // changedPaths lists the copy's tracked changes against base and its new
@@ -169,14 +215,16 @@ func (cd *copyDiffer) changedPaths(base string) ([]copyDiffEntry, error) {
 // the new content id of every path still in the copy: the blob id git would
 // give the file, computed without writing it, or the link text of a link.
 func (cd *copyDiffer) contentIDs(base string, entries []copyDiffEntry) ([]copyDiffEntry, error) {
-	var tracked []string
+	tracked := make(map[string]bool)
 	for _, e := range entries {
 		if e.kind != "insert" {
-			tracked = append(tracked, e.path)
+			tracked[e.path] = true
 		}
 	}
 	if len(tracked) > 0 {
-		out, err := cd.run("", append([]string{"ls-tree", "-z", "--full-tree", base, "--"}, literalPaths(tracked)...)...)
+		// One listing of the whole base tree, filtered here: passing every
+		// changed path as an argument breaks with very many files.
+		out, err := cd.run("", "ls-tree", "-r", "-z", "--full-tree", base)
 		if err != nil {
 			return nil, err
 		}
@@ -187,7 +235,9 @@ func (cd *copyDiffer) contentIDs(base string, entries []copyDiffEntry) ([]copyDi
 			if !ok || len(parts) != 3 {
 				return nil, fmt.Errorf("gitevidence: copy diff: unexpected ls-tree output")
 			}
-			ids[path] = parts[2]
+			if tracked[path] {
+				ids[path] = parts[2]
+			}
 		}
 		for i := range entries {
 			if entries[i].kind != "insert" {
@@ -263,10 +313,6 @@ func (cd *copyDiffer) contentIDs(base string, entries []copyDiffEntry) ([]copyDi
 // ".." or a linked folder, is refused.
 func (cd *copyDiffer) inCopy(path string) (string, error) {
 	full := filepath.Join(cd.copyDir, filepath.FromSlash(path))
-	root, err := filepath.EvalSymlinks(cd.copyDir)
-	if err != nil {
-		return "", fmt.Errorf("gitevidence: copy diff: resolve copy: %w", err)
-	}
 	parent, err := filepath.EvalSymlinks(filepath.Dir(full))
 	if errors.Is(err, os.ErrNotExist) {
 		return full, nil
@@ -274,28 +320,40 @@ func (cd *copyDiffer) inCopy(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("gitevidence: copy diff: resolve %s: %w", path, err)
 	}
-	if !insideDir(root, parent) {
+	if !insideDir(cd.root, parent) {
 		return "", fmt.Errorf("gitevidence: copy diff: %s leads outside the copy", path)
 	}
 	return full, nil
 }
 
-// blobSizes returns the size of every old blob the entries name.
-func (cd *copyDiffer) blobSizes(entries []copyDiffEntry) (map[string]int64, error) {
+// oldBlob is an old file content: its size, and its bytes when it is
+// within copyDiffFileLimit.
+type oldBlob struct {
+	size int64
+	data []byte
+}
+
+// oldContents reads every old blob the entries name with two git calls: one
+// for the sizes, one for the contents within copyDiffFileLimit.
+func (cd *copyDiffer) oldContents(entries []copyDiffEntry) (map[string]oldBlob, error) {
+	blobs := make(map[string]oldBlob)
 	var ids []string
 	for _, e := range entries {
 		if e.oldID != "" {
-			ids = append(ids, e.oldID)
+			if _, seen := blobs[e.oldID]; !seen {
+				blobs[e.oldID] = oldBlob{}
+				ids = append(ids, e.oldID)
+			}
 		}
 	}
-	sizes := make(map[string]int64, len(ids))
 	if len(ids) == 0 {
-		return sizes, nil
+		return blobs, nil
 	}
 	out, err := cd.run(strings.Join(ids, "\n")+"\n", "cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)")
 	if err != nil {
 		return nil, err
 	}
+	var small []string
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		parts := strings.Fields(line)
 		if len(parts) != 3 {
@@ -305,28 +363,46 @@ func (cd *copyDiffer) blobSizes(entries []copyDiffEntry) (map[string]int64, erro
 		if perr != nil {
 			return nil, fmt.Errorf("gitevidence: copy diff: unexpected cat-file size %q", line)
 		}
-		sizes[parts[0]] = n
+		blobs[parts[0]] = oldBlob{size: n}
+		if n <= copyDiffFileLimit {
+			small = append(small, parts[0])
+		}
 	}
-	return sizes, nil
+	if len(small) == 0 {
+		return blobs, nil
+	}
+	out, err = cd.run(strings.Join(small, "\n")+"\n", "cat-file", "--batch")
+	if err != nil {
+		return nil, err
+	}
+	rest := out
+	for range small {
+		header, body, ok := strings.Cut(rest, "\n")
+		parts := strings.Fields(header)
+		if !ok || len(parts) != 3 {
+			return nil, fmt.Errorf("gitevidence: copy diff: unexpected cat-file output %q", header)
+		}
+		n, perr := strconv.Atoi(parts[2])
+		if perr != nil || n < 0 || len(body) < n+1 || body[n] != '\n' {
+			return nil, fmt.Errorf("gitevidence: copy diff: unexpected cat-file output for %s", parts[0])
+		}
+		blobs[parts[0]] = oldBlob{size: int64(n), data: []byte(body[:n])}
+		rest = body[n+1:]
+	}
+	return blobs, nil
 }
 
 // patch renders one entry: the content of both sides is checked for
 // sensitive values before any patch is made from it.
-func (cd *copyDiffer) patch(e copyDiffEntry, oldSize int64) (string, error) {
+func (cd *copyDiffer) patch(e copyDiffEntry, old oldBlob) (string, error) {
 	if e.reason != "" {
 		return e.reason, nil
 	}
-	if oldSize > copyDiffFileLimit {
+	if old.size > copyDiffFileLimit {
 		return copyDiffTooLargePatch, nil
 	}
-	var oldC, newC []byte
-	if e.oldID != "" {
-		out, err := cd.run("", "cat-file", "blob", e.oldID)
-		if err != nil {
-			return "", err
-		}
-		oldC = []byte(out)
-	}
+	oldC := old.data
+	var newC []byte
 	switch {
 	case e.kind == "delete":
 	case e.link:
@@ -369,14 +445,4 @@ func splitNUL(s string) []string {
 		return nil
 	}
 	return strings.Split(strings.TrimSuffix(s, "\x00"), "\x00")
-}
-
-// literalPaths makes each path a literal pathspec, so no character in a
-// file name acts as a pattern.
-func literalPaths(paths []string) []string {
-	out := make([]string, len(paths))
-	for i, p := range paths {
-		out[i] = ":(literal)" + p
-	}
-	return out
 }
