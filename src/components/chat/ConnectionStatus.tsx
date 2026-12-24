@@ -18,6 +18,8 @@ import { useChatStore } from '@/store/chat'
 import type { FirstSendStatus } from '@/store/chat/types'
 import { useSessionStore } from '@/store/session'
 import { cn } from '@/lib/utils'
+import { isForceLoggingOut } from '@/lib/authLogout'
+import { useCheckingSignIn } from '@/lib/signInCheck'
 import type { UserDeliveryState } from '@/lib/userDeliveryState'
 import { dismissRestartNotice, useRestartInterrupted, useRestartNoticeDismissal } from './useRestartInterrupted'
 
@@ -505,7 +507,12 @@ export function AppConnectionBanner() {
     state.reconnectPhase,
     typeof navigator === 'undefined' ? true : navigator.onLine !== false,
   ))
-  if (loss === null) return null
+  // Signed-in browsers FR-097: while the sign-in is being checked after a 401,
+  // or a forced sign-out is under way, the socket may drop because the sign-in
+  // ended. "Can't reach the server" would then contradict the sign-in notice,
+  // so the banner stays hidden; the sign-in screen explains what happened.
+  const checkingSignIn = useCheckingSignIn()
+  if (loss === null || checkingSignIn || isForceLoggingOut()) return null
   return (
     <div
       data-testid="connection-loss-banner"

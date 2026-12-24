@@ -9,7 +9,7 @@
 // tab, survives a reload and is gone when the tab closes.
 //
 // 1. First unexpected close (not a page unload, not a sign-out 1008, not the
-//    server's catch-up 4008): record the outage as the ACTIVE record. `kind`
+//    server's catch-up 4008, not during a sign-in check or forced sign-out): record the outage as the ACTIVE record. `kind`
 //    is `offline` when the browser says it has no network, else
 //    `server_unreachable`.
 // 2. Each reconnect attempt counts; a reload during the outage sets
@@ -32,6 +32,8 @@ import { request } from '@/lib/api/http'
 import { isApiError } from '@/lib/api-error'
 import { subscribeConnectionEvents, type ConnectionEvent } from '@/lib/ws'
 import { useConnectionStore } from '@/store/connection'
+import { isForceLoggingOut } from '@/lib/authLogout'
+import { isCheckingSignIn } from '@/lib/signInCheck'
 
 export const OUTAGE_STORAGE_KEY = 'omnipus_connection_outage_reports'
 export const OUTAGE_REPORT_PATH = '/client-events/connection-outage'
@@ -226,6 +228,10 @@ function onUnexpectedClose(event: ConnectionEvent, unloading: boolean): void {
   if (unloading) return
   const code = closeCode(event)
   if (code !== undefined && NOT_AN_OUTAGE_CLOSE_CODES.has(code)) return
+  // Not an outage either: a close while the sign-in is being checked (the
+  // check starts on a 401, so the server was just reachable) or while a forced
+  // sign-out runs (signed-in browsers FR-097). The sign-in notice explains it.
+  if (isCheckingSignIn() || isForceLoggingOut()) return
   const state = readState()
   if (state.active !== null) return // a later close of the same outage
   const now = Date.now()
