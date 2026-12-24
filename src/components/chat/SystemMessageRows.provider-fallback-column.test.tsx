@@ -7,8 +7,9 @@
 // (SystemMessage) and the history/reload row (VirtualSystemMessageRow).
 // jsdom has no layout, so the oracle is the class contract the browser lays
 // out from (ChatColumn is the one place that width rule lives).
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { act, cleanup, render, screen } from '@testing-library/react'
 import type { ChatMessage } from '@/store/chat/types'
 
 const NOTE_ID = 'fallback-note-column'
@@ -46,6 +47,13 @@ afterEach(() => {
   cleanup()
 })
 
+// Notifications spec §12.2 row L8 (D75 b): once the reply
+// has ended the backup-model note hides at Normal, so these checks of the
+// note itself run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+})
+
 describe('#2059 — the provider-fallback note sits in the composer column', () => {
   it('history/reload row', async () => {
     const { VirtualSystemMessageRow } = await import('./SystemMessageRows')
@@ -59,5 +67,61 @@ describe('#2059 — the provider-fallback note sits in the composer column', () 
     const { SystemMessage } = await import('./SystemMessageRows')
     render(<SystemMessage />)
     expectInComposerColumn(screen.getByTestId('provider-fallback-note'))
+  })
+})
+
+// Notifications spec §12.2 row L8 (D75 b; S-66): the backup-model
+// note shows at Normal only while its own reply runs. After that it is hidden
+// at Normal but stays saved, so raising the level shows it again.
+describe('the backup-model note by detail level (notifications spec §12.2 row L8)', () => {
+  const SID = 'fallback-note-session'
+  const TURN = 'fallback-note-turn'
+
+  async function seedSavedNote() {
+    const { useChatStore } = await import('@/store/chat')
+    const { useSessionStore } = await import('@/store/session')
+    useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'mia' })
+    const saved = { ...note(), session_id: SID, status: 'done', turnId: TURN } as ChatMessage
+    useChatStore.getState().setMessages([saved])
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
+    return { useChatStore, saved }
+  }
+
+  const started = (turnId: string) => ({
+    type: 'turn_started' as const, session_id: SID,
+    active_turn: { turn_id: turnId, agent_id: 'mia', started_at: '2026-12-03T05:00:00Z' },
+  })
+
+  it('visible at Normal while its reply runs, gone at Normal when it ends, back at Verbose', async () => {
+    const { useChatStore } = await seedSavedNote()
+    useChatStore.getState().handleFrame(started(TURN))
+    const { SystemMessage } = await import('./SystemMessageRows')
+    render(<SystemMessage />)
+    expect(screen.getByTestId('provider-fallback-note')).toHaveTextContent(NOTE)
+
+    act(() => useChatStore.getState().handleFrame({ type: 'done', session_id: SID, turn_id: TURN }))
+    expect(screen.queryByTestId('provider-fallback-note')).toBeNull()
+
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
+    expect(screen.getByTestId('provider-fallback-note')).toHaveTextContent(NOTE)
+  })
+
+  it('after a reload (saved row, no reply running): hidden at Normal, shown at Verbose', async () => {
+    const { saved } = await seedSavedNote()
+    const { VirtualSystemMessageRow } = await import('./SystemMessageRows')
+    render(<VirtualSystemMessageRow message={saved} />)
+    expect(screen.queryByTestId('provider-fallback-note')).toBeNull()
+
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
+    expect(screen.getByTestId('provider-fallback-note')).toHaveTextContent(NOTE)
+  })
+
+  it('an earlier reply’s note stays hidden at Normal while a later reply runs', async () => {
+    const { useChatStore, saved } = await seedSavedNote()
+    useChatStore.getState().handleFrame(started('fallback-note-later-turn'))
+    expect(useChatStore.getState().isStreaming, 'instrument: a later reply is running').toBe(true)
+    const { VirtualSystemMessageRow } = await import('./SystemMessageRows')
+    render(<VirtualSystemMessageRow message={saved} />)
+    expect(screen.queryByTestId('provider-fallback-note')).toBeNull()
   })
 })
