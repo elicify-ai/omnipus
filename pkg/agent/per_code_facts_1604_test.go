@@ -122,14 +122,14 @@ func TestPerCodeFactsAndVariants(t *testing.T) {
 
 	t.Run("text the assembly did not write is never marked (S-132)", func(t *testing.T) {
 		limiter := WireLLMError(ErrorPayload{Code: "rate_limited", Message: "rate limit: llm_calls_per_minute (retry after 3s)"})
-		assert.NotEqual(t, true, wireJSON(t, limiter)["message_assembled"])
+		assert.NotEqual(t, true, wireJSON(t, limiter)["message_assembled"], "code %q, sent %q", limiter.Code, limiter.Message)
 
 		raw := WireLLMError(ErrorPayload{
 			ProviderError: &ProviderError{Status: 418, Body: "teapot says no"},
 			Message:       "teapot says no",
 		})
 		assert.NotEqual(t, "teapot says no", raw.Message)
-		assert.NotEqual(t, true, wireJSON(t, raw)["message_assembled"])
+		assert.NotEqual(t, true, wireJSON(t, raw)["message_assembled"], "code %q, sent %q", raw.Code, raw.Message)
 	})
 
 	t.Run("a stalled provider with a known name uses the N2 line without a host", func(t *testing.T) {
