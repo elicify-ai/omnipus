@@ -7207,6 +7207,10 @@
       "lane": 5
     },
     {
+      "source": "src/components/chat/SystemLine.tsx",
+      "lane": 3
+    },
+    {
       "source": "src/components/chat/SystemMessageRows.tsx",
       "lane": 3
     },
