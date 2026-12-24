@@ -276,8 +276,10 @@ describe('ChatScreen — synchronous delegate GenericToolCall row thread visibil
 // ── Fix 3 (2026-07-16): ghost bubble — a turn with nothing to copy must not
 // render "avatar + empty body + Copy" (the D-fix UAT defect). These two tests
 // use a delegate status poll: it produces no event line, and at Normal it is
-// only a name-only line (§12.2 row L6, S-65) with nothing to copy. Both tests
-// render via the PlainMessageList
+// only a name-only line (§12.2 row L6, S-65) with nothing to copy. The tool's
+// name is a label, not message text, so no level adds a Copy button unless the
+// message has text (§12.2 placement notes); the last test is the control with
+// text. The first two render via the PlainMessageList
 // fallback (ResizeObserver forced undefined, per this file's header) so
 // VirtualAssistantMessageRow handles a still-in-progress (isStreaming:true)
 // message, exactly the D-fix scenario this fix wave's finding cites.
@@ -325,6 +327,13 @@ describe('ChatScreen — Fix 3: ghost bubble when the only content is a hidden d
     expect(container.textContent).toMatch(THINKING_TEXT_RE)
     // No bare Copy action bar for a message with nothing visible to copy.
     expect(container.querySelector('[aria-label="Copy message"]')).toBeNull()
+
+    // Verbose draws the full row, and there is still no text to copy.
+    act(() => {
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+    })
+    expect(container.querySelector('[data-testid="tool-call-badge"][data-tool="delegate"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Copy message"]')).toBeNull()
   })
 
   it('a delegate status poll that is STILL RUNNING, on an otherwise-empty streaming message rendered via the PlainMessageList fallback, shows the thinking placeholder', async () => {
@@ -350,5 +359,49 @@ describe('ChatScreen — Fix 3: ghost bubble when the only content is a hidden d
     expect(container.querySelector('[data-testid="tool-call-compact-line"][data-tool="delegate"]')).not.toBeNull()
     expect(container.textContent).toMatch(THINKING_TEXT_RE)
     expect(container.querySelector('[aria-label="Copy message"]')).toBeNull()
+
+    act(() => {
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+    })
+    expect(container.querySelector('[data-testid="tool-call-badge"][data-tool="delegate"]')).not.toBeNull()
+    expect(container.querySelector('[aria-label="Copy message"]')).toBeNull()
+  })
+
+  it('a message that has text keeps its Copy button at Normal and at Verbose', async () => {
+    act(() => {
+      useChatStore.getState().handleFrame({ type: 'token', content: 'Here is what the helper said. ', session_id: SID })
+    })
+    act(() => {
+      useChatStore.getState().handleFrame({
+        type: 'tool_call_start',
+        call_id: 'tc_with_text',
+        tool: 'delegate',
+        params: { action: 'status', call_id: 'tc_prior_dispatch' },
+        session_id: SID,
+      })
+    })
+    act(() => {
+      useChatStore.getState().handleFrame({
+        type: 'tool_call_result',
+        call_id: 'tc_with_text',
+        tool: 'delegate',
+        result: { ok: true },
+        status: 'success',
+        session_id: SID,
+      })
+    })
+    act(() => { useChatStore.getState().handleFrame({ type: 'done', session_id: SID }) })
+
+    let container!: HTMLElement
+    await act(async () => {
+      const result = render(<ChatScreen />)
+      container = result.container
+    })
+
+    expect(container.querySelector('[aria-label="Copy message"]')).not.toBeNull()
+    act(() => {
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+    })
+    expect(container.querySelector('[aria-label="Copy message"]')).not.toBeNull()
   })
 })
