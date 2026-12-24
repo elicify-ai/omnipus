@@ -9,7 +9,6 @@ import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { queryClient } from '@/lib/queryClient'
 import { invalidateAfterAgentCreate, tasksQueryKeys } from '@/lib/api'
-import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { logDiagnostic } from '@/lib/telemetry'
 import { normalizeTruncationReason } from '@/lib/truncation'
 import { isClearCommandText } from '@/lib/clearMarker'
@@ -30,6 +29,7 @@ import type { ChatMessage, ChatStore, RateLimitEventData, SessionChatState, Sess
 import { handleReplayAndStatusFrame } from './replay-and-status-frames'
 import { handleCatchUpFrame } from './catchup-frames'
 import { handleProviderFrame } from './provider-frames'
+import { handleSystemLineFrame } from '../system-lines'
 import { handleMailPanelObserverFrame } from './mail-panel-observer-frames'
 import { handleBoundSendFrame } from './bound-send-frames'
 import { handleCancelIdleFrame } from './cancel-idle-frames'
@@ -1177,7 +1177,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
       }
 
       // Mail panel presence, #1428 frames consumed before the reducer, the secret card (K1/K3/K4) and open_in_library (chat links): own handlers, main switch is grandfathered.
-      if (handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleCancelIdleFrame(frame, withBucket, maybeDrainNext) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
+      // Notifications spec §7.5: system_line frames go to the system-lines store first.
+      if (handleSystemLineFrame(frame, targetSid) || handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleCancelIdleFrame(frame, withBucket, maybeDrainNext) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
         syncForeground()
         return
       }
@@ -1867,7 +1868,6 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // render) see the same values.
             const llmError = readLLMErrorFromFrame(frame)
             const errorEntryId = readEntryIdFromFrame(frame)
-            const verboseChatEnabled = useChatPreferencesStore.getState().verboseChatEnabled
             // D5 fix (UAT Site 3): a legacy/synthesized ErrorFrame (no typed
             // llm_error payload) falls back to the raw wire `message` for
             // display in several branches below (translatedMessage here, the
@@ -1888,7 +1888,9 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
             // presence to decide whether to mount the "Technical details"
             // disclosure.
             const { message: translatedMessage, detail: errorDetail } = llmError
-              ? getLLMErrorDisplay(llmError, verboseChatEnabled)
+              // FR-040 (§11.1/§12.1): keep the detail at every level; the
+              // Technical details row decides at render time whether to show it.
+              ? getLLMErrorDisplay(llmError, true)
               : { message: safeMessage, detail: undefined }
             // ADR-051 — live→replay dedup. If an error bubble carrying the
             // same `errorEntryId` is already in the foreground bucket (or any
