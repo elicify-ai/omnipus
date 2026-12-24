@@ -910,6 +910,15 @@ jobs:
     needs: [changes, setup]
     if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'
     timeout-minutes: 45
+    container:
+      # #1426: ready-made Playwright image (browsers and system packages inside), so
+      # this job no longer runs `playwright install --with-deps` (apt on a slow mirror).
+      # The tag must equal @playwright/test in package-lock.json: the first step after
+      # unpacking node_modules fails if not.
+      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      options: --user 1001
+    env:
+      PLAYWRIGHT_IMAGE_VERSION: "1.61.1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -919,11 +928,14 @@ jobs:
         with:
           name: node-modules-${{ github.run_id }}
       - run: tar -xf node_modules.tar
-      # #1786: timeout-minutes only. Do NOT add a `name:` here: .github/ci-quarantine.json
-      # matches the auto-generated step name "Run npx playwright install --with-deps ...".
-      # 6 min: slowest install seen on a green run took 115 s; a hang held four PRs 75+ min on 11 Nov.
-      - run: npx playwright install --with-deps chromium firefox webkit
-        timeout-minutes: 6
+      # #1426: replaces the former `playwright install --with-deps` step.
+      - name: Check Playwright image matches the lockfile
+        run: |
+          have=$(node -p "require('./node_modules/@playwright/test/package.json').version")
+          if [ "$have" != "$PLAYWRIGHT_IMAGE_VERSION" ]; then
+            echo "::error::@playwright/test is $have but this job's image is $PLAYWRIGHT_IMAGE_VERSION; update the image tag and PLAYWRIGHT_IMAGE_VERSION together"
+            exit 1
+          fi
       - run: npm run tokens:check
       - run: npm run test:design-system:unit
       # Stage B lock fixture suite (design-system/enforcement/contract.json):
@@ -997,6 +1009,15 @@ jobs:
       fail-fast: false
       matrix:
         project: [chromium, firefox, webkit, chromium-coarse-pointer]
+    container:
+      # #1426: ready-made Playwright image (browsers and system packages inside), so
+      # this job no longer runs `playwright install --with-deps` (apt on a slow mirror).
+      # The tag must equal @playwright/test in package-lock.json: the first step after
+      # unpacking node_modules fails if not.
+      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      options: --user 1001
+    env:
+      PLAYWRIGHT_IMAGE_VERSION: "1.61.1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -1006,11 +1027,14 @@ jobs:
         with:
           name: node-modules-${{ github.run_id }}
       - run: tar -xf node_modules.tar
-      # #1786: timeout-minutes only. Do NOT add a `name:` here: .github/ci-quarantine.json
-      # matches the auto-generated step name "Run npx playwright install --with-deps ...".
-      # 6 min: slowest install seen on a green run took 115 s; a hang held four PRs 75+ min on 11 Nov.
-      - run: npx playwright install --with-deps ${{ matrix.project == 'chromium-coarse-pointer' && 'chromium' || matrix.project }}
-        timeout-minutes: 6
+      # #1426: replaces the former `playwright install --with-deps` step.
+      - name: Check Playwright image matches the lockfile
+        run: |
+          have=$(node -p "require('./node_modules/@playwright/test/package.json').version")
+          if [ "$have" != "$PLAYWRIGHT_IMAGE_VERSION" ]; then
+            echo "::error::@playwright/test is $have but this job's image is $PLAYWRIGHT_IMAGE_VERSION; update the image tag and PLAYWRIGHT_IMAGE_VERSION together"
+            exit 1
+          fi
       - run: npm run build:storybook
       - name: Run browser checks for ${{ matrix.project }}
         run: npx playwright test --config=playwright.design-system.config.ts tests/design-system/browser.spec.ts --project=${{ matrix.project }}
@@ -1038,6 +1062,15 @@ jobs:
     needs: [changes, setup, design-system]
     if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'
     timeout-minutes: 30
+    container:
+      # #1426: ready-made Playwright image (browsers and system packages inside), so
+      # this job no longer runs `playwright install --with-deps` (apt on a slow mirror).
+      # The tag must equal @playwright/test in package-lock.json: the first step after
+      # unpacking node_modules fails if not.
+      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      options: --user 1001
+    env:
+      PLAYWRIGHT_IMAGE_VERSION: "1.61.1"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -1047,11 +1080,14 @@ jobs:
         with:
           name: node-modules-${{ github.run_id }}
       - run: tar -xf node_modules.tar
-      # #1786: timeout-minutes only. Do NOT add a `name:` here: .github/ci-quarantine.json
-      # matches the auto-generated step name "Run npx playwright install --with-deps ...".
-      # 6 min: slowest install seen on a green run took 115 s; a hang held four PRs 75+ min on 11 Nov.
-      - run: npx playwright install --with-deps chromium
-        timeout-minutes: 6
+      # #1426: replaces the former `playwright install --with-deps` step.
+      - name: Check Playwright image matches the lockfile
+        run: |
+          have=$(node -p "require('./node_modules/@playwright/test/package.json').version")
+          if [ "$have" != "$PLAYWRIGHT_IMAGE_VERSION" ]; then
+            echo "::error::@playwright/test is $have but this job's image is $PLAYWRIGHT_IMAGE_VERSION; update the image tag and PLAYWRIGHT_IMAGE_VERSION together"
+            exit 1
+          fi
       - run: npm run build:storybook
       - name: Run appearance gate (screenshot comparisons)
         run: npm run test:design-system:screenshot
