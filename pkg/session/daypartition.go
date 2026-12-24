@@ -620,6 +620,9 @@ type TranscriptEntry struct {
 	// re-sent on replay as the goal_outcome WS frame with this entry's ID as
 	// its message id. nil, and omitted from JSON, on every other entry.
 	GoalOutcome *generated.GoalOutcome `json:"goal_outcome,omitempty"`
+	// SystemLine is the line of a SystemSubtype "system_line" entry
+	// (notifications spec §7.5): the five fields the live frame carried.
+	SystemLine *generated.SystemLine `json:"system_line,omitempty"`
 	// HelperEvent is an immutable event row, not a goal ending or model input.
 	HelperEvent *generated.HelperEvent `json:"helper_event,omitempty"`
 
