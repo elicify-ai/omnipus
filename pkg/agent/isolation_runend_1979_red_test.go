@@ -47,6 +47,16 @@ func runEnd1979Child(t *testing.T) (gitdir1979Child, string, string, string) {
 	return c, project, rec.Isolation.Path, rec.Isolation.Branch
 }
 
+// runEnd1979KeptResult checks the parent got the kept-copy result with the
+// all-work-on-branch question answered, so that a missing folder-only-work
+// sentence means all work is on the branch.
+func runEnd1979KeptResult(t *testing.T, all string) {
+	t.Helper()
+	if !strings.Contains(all, "Its changes are kept, not merged") || strings.Contains(all, "could not be checked whether") {
+		t.Fatalf("setup: the parent got no checked result about the kept copy:\n%s", all)
+	}
+}
+
 // runEnd1979ParentTexts is the text of every message the helper sent its
 // parent: notices and the hand-back.
 func runEnd1979ParentTexts(t *testing.T, c gitdir1979Child) []string {
@@ -113,9 +123,7 @@ func runEnd1979SentenceRows(t *testing.T) {
 				t.Fatalf("record after the run end = %+v, error = %v; want the branch taken into the project", rec, err)
 			}
 			all := strings.Join(runEnd1979ParentTexts(t, c), "\n")
-			if !strings.Contains(all, "finished in its own copy of") {
-				t.Fatalf("setup: the parent received no result about the copy:\n%s", all)
-			}
+			runEnd1979KeptResult(t, all)
 			if got := strings.Count(all, runEnd1979OutsideSentence); got != row.want {
 				t.Errorf("the sentence appears %d times in the parent's messages, want %d:\n%s", got, row.want, all)
 			}
