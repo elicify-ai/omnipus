@@ -21,7 +21,7 @@
 // another test wrote, in this file or in any sibling — which is precisely what
 // makes splitting the suite across shards sound.
 
-import { expect, type Page } from '@playwright/test'
+import { expect, type Page, type WebSocket } from '@playwright/test'
 import { test } from './fixtures/plan-cleanup'
 import {
   apiFetch,
@@ -500,11 +500,163 @@ async function setupT3bPlanAndApprove(
   return { planId, memberIds };
 }
 
+// An open permission question seen on the gateway websocket. The real list is
+// the tool_approval_required frame and session_state.pending_approvals
+// (pkg/gateway/ws_tool_approval.go); the real answer is
+// POST /api/v1/tool-approvals/{id} with action "deny"
+// (pkg/gateway/rest_tool_registry.go::HandleToolApprovals). There is no list route.
+type OpenPermission = { approvalId: string; sessionId: string; command: string }
+
+function commandText(toolName: unknown, args: unknown): string {
+  if (args !== null && typeof args === 'object' && !Array.isArray(args)) {
+    const command = (args as { command?: unknown }).command
+    if (typeof command === 'string' && command !== '') return command
+  }
+  return typeof toolName === 'string' && toolName !== '' ? toolName : '(no command text)'
+}
+
+function permissionFromRecord(record: unknown): OpenPermission | null {
+  if (record === null || typeof record !== 'object') return null
+  const row = record as { approval_id?: unknown; session_id?: unknown; tool_name?: unknown; args?: unknown }
+  if (typeof row.approval_id !== 'string' || row.approval_id === '') return null
+  if (typeof row.session_id !== 'string' || row.session_id === '') return null
+  return { approvalId: row.approval_id, sessionId: row.session_id, command: commandText(row.tool_name, row.args) }
+}
+
+function recordPermissionFrame(open: Map<string, OpenPermission>, frame: unknown): void {
+  if (frame === null || typeof frame !== 'object') return
+  const row = frame as { type?: unknown; approval_id?: unknown; pending_approvals?: unknown }
+  if (row.type === 'tool_approval_required') {
+    const question = permissionFromRecord(frame)
+    if (question) open.set(question.approvalId, question)
+    return
+  }
+  if (row.type === 'tool_approval_resolved' && typeof row.approval_id === 'string') {
+    open.delete(row.approval_id)
+    return
+  }
+  if (row.type === 'session_state' && Array.isArray(row.pending_approvals)) {
+    for (const entry of row.pending_approvals) {
+      const question = permissionFromRecord(entry)
+      if (question) open.set(question.approvalId, question)
+    }
+  }
+}
+
+function attachOwnRunPermissionFeed(page: Page): { open: () => OpenPermission[] } {
+  const open = new Map<string, OpenPermission>()
+  const onSocket = (socket: WebSocket): void => {
+    let path = ''
+    try {
+      path = new URL(socket.url()).pathname
+    } catch {
+      return
+    }
+    if (!path.startsWith('/api/')) return
+    socket.on('framereceived', (event) => {
+      let frame: unknown
+      try {
+        frame = JSON.parse(event.payload.toString())
+      } catch {
+        return
+      }
+      recordPermissionFrame(open, frame)
+    })
+  }
+  page.on('websocket', onSocket)
+  return { open: () => [...open.values()] }
+}
+
+// "" is not a found id. `??` would keep it, because an empty string is not null or undefined.
+function presentMemberId(id: unknown): string | undefined {
+  return typeof id === 'string' && id !== '' ? id : undefined
+}
+
+// null means the verb is not retry/replace, or its own id is present and non-empty.
+// A filled other field does not cover a missing id on this verb.
+function missingRetryOrReplaceId(verb: unknown, parameters: Record<string, unknown>): string | null {
+  const field = verb === 'targeted_retry' ? 'retried_member_id' : verb === 'supersede' ? 'superseded_member_id' : ''
+  if (field === '') return null
+  if (presentMemberId(parameters[field]) !== undefined) return null
+  return `verb="${String(verb)}" ${field}=${JSON.stringify(parameters[field] ?? null)}`
+}
+
+async function planOwnSessionIds(
+  page: Page,
+  planId: string,
+  workspaceId: string,
+  seenSessionIds: ReadonlySet<string>,
+  ownerSessionId: string,
+): Promise<Set<string>> {
+  const own = new Set<string>(seenSessionIds)
+  if (ownerSessionId !== '') own.add(ownerSessionId)
+  const listed = await apiFetch<Array<{ id?: string; plan_id?: string; session_id?: string }>>(
+    page,
+    'GET',
+    `/api/v1/tasks?workspace_id=${workspaceId}&limit=1000`,
+  )
+  if (!listed.ok) throw new Error(`t3b: GET /tasks for own-run sessions failed ${listed.status}: ${listed.raw}`)
+  const taskIds: string[] = []
+  for (const task of listed.body) {
+    if (task.plan_id !== planId) continue
+    if (typeof task.id === 'string' && task.id !== '') taskIds.push(task.id)
+    const sessionId = presentMemberId(task.session_id)
+    if (sessionId) own.add(sessionId)
+  }
+  for (const taskId of taskIds) {
+    const runs = await apiFetch<Array<{ session_id?: string }>>(page, 'GET', `/api/v1/tasks/${taskId}/runs`)
+    if (!runs.ok) throw new Error(`t3b: GET /tasks/${taskId}/runs for own-run sessions failed ${runs.status}: ${runs.raw}`)
+    for (const run of runs.body) {
+      const sessionId = presentMemberId(run.session_id)
+      if (sessionId) own.add(sessionId)
+    }
+  }
+  return own
+}
+
+async function denyOwnRunPermissions(
+  page: Page,
+  open: readonly OpenPermission[],
+  ownSessionIds: ReadonlySet<string>,
+  alreadyDenied: Set<string>,
+): Promise<void> {
+  for (const question of open) {
+    if (alreadyDenied.has(question.approvalId)) continue
+    if (!ownSessionIds.has(question.sessionId)) continue
+    const at = new Date().toISOString()
+    const res = await apiFetch(page, 'POST', `/api/v1/tool-approvals/${question.approvalId}`, { action: 'deny' })
+    if (res.status === 404 || res.status === 410) {
+      alreadyDenied.add(question.approvalId)
+      continue
+    }
+    if (!res.ok) {
+      throw new Error(`t3b: POST /tool-approvals/${question.approvalId} deny failed ${res.status}: ${res.raw}`)
+    }
+    alreadyDenied.add(question.approvalId)
+    console.warn(`t3b: denied own-run permission at ${at} session=${question.sessionId} command=${question.command}`)
+  }
+}
+
+async function denyOpenOwnRunQuestions(
+  page: Page,
+  planId: string,
+  workspaceId: string,
+  seenSessionIds: ReadonlySet<string>,
+  ownerSessionId: string,
+  feed: { open: () => OpenPermission[] },
+  alreadyDenied: Set<string>,
+): Promise<void> {
+  if (workspaceId === '') return
+  const own = await planOwnSessionIds(page, planId, workspaceId, seenSessionIds, ownerSessionId)
+  await denyOwnRunPermissions(page, feed.open(), own, alreadyDenied)
+}
+
 async function observeT3bAndAssertNoWedge(
   page: Page,
   planId: string,
   memberIds: Record<string, string>,
   HOLD_PHASE: string,
+  permissionFeed: { open: () => OpenPermission[] },
 ): Promise<void> {
   // --- Observe the plan from approval, over its full round budget ---------
   // ONE window, starting at approval, covers what used to be two steps with
@@ -536,12 +688,22 @@ async function observeT3bAndAssertNoWedge(
   // is seen.
   const observeWindowMs = 540_000
   const seenSessionIds = new Set<string>()
+  const deniedPermissionIds = new Set<string>()
+  let workspaceId = ''
+  let ownerSessionId = ''
   let reachedHoldOnce = false
   let finalPlanState = ''
   let finalPlanPhase = ''
   // Every poll, kept for the no-wedge verdict at the end.
   const samples: PlanPollSample[] = []
-  type PlanPoll = { state: string; plan_phase?: string; judge_rounds?: number; supervision?: { session_id?: string } }
+  type PlanPoll = {
+    state: string
+    plan_phase?: string
+    judge_rounds?: number
+    workspace_id?: string
+    owner_session_id?: string
+    supervision?: { session_id?: string }
+  }
   const recordPoll = (body: PlanPoll) => {
     samples.push({
       atMs: Date.now(),
@@ -549,6 +711,12 @@ async function observeT3bAndAssertNoWedge(
       phase: body.plan_phase ?? '',
       judgeRounds: body.judge_rounds ?? 0,
     })
+  }
+  const notePlanSessions = (body: PlanPoll): void => {
+    if (typeof body.workspace_id === 'string') workspaceId = body.workspace_id
+    if (typeof body.owner_session_id === 'string') ownerSessionId = body.owner_session_id
+    const sid = body.supervision?.session_id
+    if (sid) seenSessionIds.add(sid)
   }
   const observeDeadline = Date.now() + observeWindowMs
   while (Date.now() < observeDeadline) {
@@ -558,8 +726,10 @@ async function observeT3bAndAssertNoWedge(
     finalPlanState = poll.body.state
     finalPlanPhase = poll.body.plan_phase ?? ''
     if (finalPlanPhase === HOLD_PHASE) reachedHoldOnce = true
-    const sid = poll.body.supervision?.session_id
-    if (sid) seenSessionIds.add(sid)
+    notePlanSessions(poll.body)
+    await denyOpenOwnRunQuestions(
+      page, planId, workspaceId, seenSessionIds, ownerSessionId, permissionFeed, deniedPermissionIds,
+    )
     if (finalPlanState === 'done' || finalPlanState === 'failed') break
     await page.waitForTimeout(reachedHoldOnce ? 4_000 : 1_500)
   }
@@ -605,18 +775,25 @@ async function observeT3bAndAssertNoWedge(
   const realMemberIds = new Set(Object.values(memberIds))
   const labelStrings = new Set(Object.keys(memberIds))
   for (const call of committed) {
+    const missing = missingRetryOrReplaceId(call.parameters.verb, call.parameters)
+    expect(
+      missing === null,
+      `t3b: a committed correction's target id is missing or empty (${missing}). ` +
+        `A missing or empty id does not count as found. ${diagnostic}`,
+    ).toBe(true)
     const supersededId = call.parameters.superseded_member_id as string | undefined
     const retriedId = call.parameters.retried_member_id as string | undefined
     const targetId = supersededId ?? retriedId
     if (targetId === undefined) continue // append/abandon name no existing member
     expect(
       labelStrings.has(targetId),
-      `t3b: a committed correction named a LABEL STRING ("${targetId}") instead of a real task id. ${diagnostic}`,
+      `t3b: a committed correction named a LABEL STRING ("${targetId}") instead of a real task id. ` +
+        `A missing or empty id does not count as found. ${diagnostic}`,
     ).toBe(false)
     expect(
       realMemberIds.has(targetId),
       `t3b: a committed correction's target id ("${targetId}") does not match any real member task id ` +
-        `(${[...realMemberIds].join(', ')}). ${diagnostic}`,
+        `(${[...realMemberIds].join(', ')}). A missing or empty id does not count as found. ${diagnostic}`,
     ).toBe(true)
   }
 
@@ -632,7 +809,8 @@ async function observeT3bAndAssertNoWedge(
   expect(
     verbsSeen.has('targeted_retry'),
     `t3b: no committed correction used verb="targeted_retry" against m2 (the sole failed-transient target). ` +
-      `Verbs actually observed: ${[...verbsSeen].join(', ') || '(none)'}. ${diagnostic}`,
+      `Verbs actually observed: ${[...verbsSeen].join(', ') || '(none)'}. ` +
+      `A missing or empty id does not count as found. ${diagnostic}`,
   ).toBe(true)
 
   // Cross-check the SPECIFIC member: at least one targeted_retry named m2's
@@ -643,7 +821,8 @@ async function observeT3bAndAssertNoWedge(
   )
   expect(
     retriedM2,
-    `t3b: no committed targeted_retry named m2's real id (${memberIds.m2}) as retried_member_id. ${diagnostic}`,
+    `t3b: no committed targeted_retry named m2's real id (${memberIds.m2}) as retried_member_id. ` +
+      `A missing or empty id does not count as found. ${diagnostic}`,
   ).toBe(true)
 
   // No-wedge check: the plan must reach a documented terminus (done/failed)
@@ -667,10 +846,17 @@ async function observeT3bAndAssertNoWedge(
   // still in one phase past that bound is a wedge and fails here.
   let verdict = planWindowEndVerdict(samples, Date.now())
   while (verdict.kind === 'in_round' && Date.now() <= verdict.deadlineMs) {
+    await denyOpenOwnRunQuestions(
+      page, planId, workspaceId, seenSessionIds, ownerSessionId, permissionFeed, deniedPermissionIds,
+    )
     await page.waitForTimeout(4_000)
     const poll = await apiFetch<PlanPoll>(page, 'GET', `/api/v1/plans/${planId}`)
     if (!poll.ok) throw new Error(`t3b: GET /plans/{id} poll (round end) failed ${poll.status}: ${poll.raw}`)
     recordPoll(poll.body)
+    notePlanSessions(poll.body)
+    await denyOpenOwnRunQuestions(
+      page, planId, workspaceId, seenSessionIds, ownerSessionId, permissionFeed, deniedPermissionIds,
+    )
     verdict = planWindowEndVerdict(samples, Date.now())
   }
   // The loop can exit on the clock with the last verdict still in_round;
@@ -768,11 +954,13 @@ test("Conformance_t3b_TargetedRetryOnlyE2E: re-plan applies TARGETED-RETRY as th
   // flight when it closes (see the no-wedge check at the end) + setup and
   // transcript reads.
   test.setTimeout(1_320_000)
+  // Arm before the chat socket opens. page.on('websocket') does not see a socket that already exists.
+  const permissionFeed = attachOwnRunPermissionFeed(page)
   await startFreshChatWithJim(page)
 
   const { planId, memberIds } = await setupT3bPlanAndApprove(page, createdPlanIds)
 
   const HOLD_PHASE = 'awaiting_supervision'
 
-  await observeT3bAndAssertNoWedge(page, planId, memberIds, HOLD_PHASE)
+  await observeT3bAndAssertNoWedge(page, planId, memberIds, HOLD_PHASE, permissionFeed)
 })
