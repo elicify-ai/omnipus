@@ -1545,6 +1545,14 @@ func (stg *setupAndStartServicesState) buildRESTAPI() {
 	stg.agentLoop.SetGoalResumedHook(goalResumedNotifier(stg.runningServices.notifStore, stg.agentLoop))
 	stg.agentLoop.SetTaskNotificationHook(taskNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))
 	startNotificationRetention(stg.runningServices.notifStore, stg.agentLoop, stg.ctx.Done())
+	// The §14.3 incident tracker: one per gateway, seeded from the store's
+	// open incident entries, fed by every provider attempt, the memory state
+	// and the disk observer (§14.2); the feeds come off the loop at shutdown.
+	if incidents := startIncidentTracker(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig,
+		stg.homePath, newIncidentTracker(), stg.ctx.Done(),
+		func() { stg.agentLoop.SetIncidentFeed(nil, nil) }); incidents != nil {
+		stg.agentLoop.SetIncidentFeed(incidents.EnqueueProviderAttempt, incidents.EnqueueMemory)
+	}
 
 	startKnowledgeLifecycle(stg.homePath, stg.wsHandler, 0,
 		knowledgeDriftNotifier(stg.runningServices.notifStore, stg.agentLoop, stg.agentLoop.GetConfig))

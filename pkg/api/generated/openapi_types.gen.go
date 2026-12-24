@@ -2738,6 +2738,24 @@ func (e ConfigurationPersistenceStatus) Valid() bool {
 	}
 }
 
+// Defines values for ConnectionOutageReportKind.
+const (
+	ConnectionOutageReportKindOffline           ConnectionOutageReportKind = "offline"
+	ConnectionOutageReportKindServerUnreachable ConnectionOutageReportKind = "server_unreachable"
+)
+
+// Valid indicates whether the value is a known member of the ConnectionOutageReportKind enum.
+func (e ConnectionOutageReportKind) Valid() bool {
+	switch e {
+	case ConnectionOutageReportKindOffline:
+		return true
+	case ConnectionOutageReportKindServerUnreachable:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ContextWindowNoticeKind.
 const (
 	ContextWindowNoticeKindMidTurn       ContextWindowNoticeKind = "mid_turn"
@@ -6800,6 +6818,24 @@ func (e MessageEffortReason) Valid() bool {
 	}
 }
 
+// Defines values for MessageFailureClass.
+const (
+	MessageFailureClassApi     MessageFailureClass = "api"
+	MessageFailureClassNetwork MessageFailureClass = "network"
+)
+
+// Valid indicates whether the value is a known member of the MessageFailureClass enum.
+func (e MessageFailureClass) Valid() bool {
+	switch e {
+	case MessageFailureClassApi:
+		return true
+	case MessageFailureClassNetwork:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for MessageGoalOutcomeEnding.
 const (
 	MessageGoalOutcomeEndingMet             MessageGoalOutcomeEnding = "met"
@@ -7248,6 +7284,7 @@ const (
 	MessageSystemSubtypeSubagentMessage       MessageSystemSubtype = "subagent_message"
 	MessageSystemSubtypeSubagentStart         MessageSystemSubtype = "subagent_start"
 	MessageSystemSubtypeSubagentState         MessageSystemSubtype = "subagent_state"
+	MessageSystemSubtypeSystemLine            MessageSystemSubtype = "system_line"
 )
 
 // Valid indicates whether the value is a known member of the MessageSystemSubtype enum.
@@ -7268,6 +7305,8 @@ func (e MessageSystemSubtype) Valid() bool {
 	case MessageSystemSubtypeSubagentStart:
 		return true
 	case MessageSystemSubtypeSubagentState:
+		return true
+	case MessageSystemSubtypeSystemLine:
 		return true
 	default:
 		return false
@@ -18336,6 +18375,33 @@ type ConfigurationPersistenceStatus string
 // ConfigurationRevision Opaque SHA-256 revision of the relevant resource state. Required as a write precondition for an existing resource; stale state is rejected without writes.
 type ConfigurationRevision = string
 
+// ConnectionOutageReport One browser tab's record of a lost connection to the server, sent after the tab reconnects (notifications spec §7.3, §14.4, R-LOG-3). The server logs it once per report_id (idempotent within its bounds) and stores nothing else. Size limits: the request body is at most 4 KiB (4,096 bytes; spec §5.3, §15.4, DS-OUT row 7), enforced by the server before validation; every field below is bounded so a valid report stays far under it. There is no free-text field, so nothing user-typed reaches the log.
+type ConnectionOutageReport struct {
+	// EndedAt The next successful authentication; not before started_at.
+	EndedAt time.Time `json:"ended_at"`
+
+	// Kind offline when the browser reported no network at the first unexpected close, else server_unreachable.
+	Kind ConnectionOutageReportKind `json:"kind"`
+
+	// LastConfirmedAt The last moment the connection was confirmed alive (a frame or pong); not after started_at.
+	LastConfirmedAt time.Time `json:"last_confirmed_at"`
+
+	// PageReloaded True when the page was reloaded during the outage.
+	PageReloaded bool `json:"page_reloaded"`
+
+	// ReconnectAttempts Reconnect attempts the tab made during the outage.
+	ReconnectAttempts int `json:"reconnect_attempts"`
+
+	// ReportId Tab-generated UUID; a repeated id is accepted and not logged again.
+	ReportId openapi_types.UUID `json:"report_id"`
+
+	// StartedAt The first unexpected close the tab observed.
+	StartedAt time.Time `json:"started_at"`
+}
+
+// ConnectionOutageReportKind offline when the browser reported no network at the first unexpected close, else server_unreachable.
+type ConnectionOutageReportKind string
+
 // ContextModelOverride One per-(provider, model) operator override of the context window (ADR-066 D2 rung 2). Keyed on the exact catalog pair; the override can only lower the effective window (min(override, capability)), never raise it. Rows whose provider no longer exists are ignored by the resolver and pruned on the next settings write; DELETE /providers/{id} removes the provider's rows (ADR-068 FR-010 step 2b).
 type ContextModelOverride struct {
 	// ContextWindow Context window in tokens. 400 when below 1.
@@ -19940,9 +20006,9 @@ type ExecutorSmokeTestResponse struct {
 // ExternalCliTool The three external CLI executors Omnipus can drive for a subagent_3p worker (kind="external-cli"): "claude-code" (pkg/agent/runner/driver_claude.go), "codex" (driver_codex.go), and "opencode" (driver_opencode.go). Shared by ExecutorConfig.cli (the agent's configured executor), ExecutorDefaults.cli (GET /api/v1/agents/executor-defaults' per-CLI reference row), and CliValidateRequest.cli (POST /api/v1/system/cli-validate) so the three stay a single generated type instead of three independently-declared enums that can drift apart (see the earlier oapi-codegen collision this schema resolves: before extraction, the symbol clash across the three inline enums forced generated constant names like "ExecutorConfigCliClaudeCode" instead of a clean shared "ExternalCliToolClaudeCode"). Titled "ExternalCliTool" rather than the shorter "ExternalCli" because ExecutorConfig.kind's "external-cli" enum VALUE (a completely different field, the execution- runtime selector) already generates an unprefixed Go constant literally named `ExternalCli` (of type ExecutorConfigKind) — reusing that identifier here would collide at compile time.
 type ExternalCliTool string
 
-// FailureReason Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`.
+// FailureReason Why a provider request failed, as classified by the network-vs-API split (notifications spec §7.3, §14.1). Used by Notification.causes for `provider_connections_failing`, and by ProviderRetryFrame.reason.
 //
-// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason — keep both copies in sync by hand.
+// Hand-kept inline copies: contracts/asyncapi.yaml carries this enum inline in components.schemas.Notification.causes[].reason and components.schemas.ProviderRetryFrame.reason — keep all copies in sync by hand.
 type FailureReason string
 
 // FallbackModel One entry in an agent's fallback model chain. Carries its own provider so the fallback can route through a different provider than the primary (FR-007 / Phase 1B).
@@ -23298,6 +23364,9 @@ type Message struct {
 		Sent *string `json:"sent,omitempty"`
 	} `json:"effort,omitempty"`
 
+	// FailureClass On a provider_fallback note: the network-vs-API class of the first model's failure (notifications spec §7.4); omitted when unknown.
+	FailureClass *MessageFailureClass `json:"failure_class,omitempty"`
+
 	// GoalId session-core FR-039 / C-GOAL. The goal the entry's producing turn was dispatched under (from session.TranscriptEntry.GoalID). REST history, live delivery and replay retain the SAME association so the SPA joins each message to its own exact keyed goal criteria. Absent means UNKNOWN association; a later goal's frame must never rebind an earlier message.
 	GoalId *string `json:"goal_id,omitempty"`
 
@@ -23382,6 +23451,9 @@ type Message struct {
 		// Source Present iff kind=human; absent when kind=agent. "web" for the web UI, otherwise the connector's platform (telegram, slack, google-chat, ...). Never an instance id.
 		Source *string `json:"source,omitempty"`
 	} `json:"participant,omitempty"`
+
+	// ProviderSays On a provider_fallback note: the first model's own error message, extracted and masked (notifications spec §7.4); omitted when unknown.
+	ProviderSays *string `json:"provider_says,omitempty"`
 
 	// ReplyToMessageId Present only on a guest reply (session-core FR-027): the message_id of the admitted request this entry answers. The guest author is the existing agent_id. Same value live and on replay.
 	ReplyToMessageId *string `json:"reply_to_message_id,omitempty"`
@@ -23601,7 +23673,12 @@ type Message struct {
 	// Summary Compaction summary text (present only on type=compaction entries).
 	Summary *string `json:"summary,omitempty"`
 
-	// SystemSubtype BROWSER-FR-043a (C-83) — a second, orthogonal axis on a `type: system` entry, discriminating WHICH kind of system entry this is without prefix-matching `content` (the `"Handoff:"` prefix match this pattern deliberately avoids repeating). Do NOT add a value here to the `type` enum above — the entry's `type` stays `system`; this field only narrows it further. OPTIONAL and ADDITIVE: absent on every system entry that predates this delivery and on every system entry that is not one of the subtypes below. A closed enum so a future subtype is a deliberate contract edit rather than a free-text field silently widening. `pkg/gateway/replay.go` discriminates on this stamped field (never on `content`) to emit the same frame type on replay as was emitted live: `browser_handover_notice` → `BrowserHandoverNoticeFrame` (BROWSER-FR-043a); `goal_outcome` → `GoalOutcomeFrame` (the goal outcome line, founder decision 2026-09-14 — the entry also carries `goal_outcome`); `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` → the matching `SubagentStartFrame` / `SubagentStateFrame` / `SubagentMessageFrame` / `SubagentEndFrame` (ADR-091 D7/I-4 — steer_frames.go's persisted sub-agent lifecycle frames, carried on this `Message` by the dedicated `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` fields below, the same stamped-field convention `goal_outcome` already established). Hard Constraint #8: this closes the gap where the gateway served these four subtypes without the generated validator ever having learned them, failing every fetch of a session that delegated (the tester's own run only exercised three of the four — subagent_message persists through the identical path, steer_frames.go's persistSubagentEntry, so this fix covers it too rather than leaving the same defect for the next delegation that happens to emit one).
+	// SystemLine A server-authored, persisted chat line for a message that has no structured carrier (notifications spec §7.5, D79). The persisted content, shared by the live SystemLineFrame and by history (Message.system_line). Exactly the five fields of FR-L2-1 (Chief Architect landing-2 spec check, 2026-12-02): `details`, `in_progress`, `replaces_line_id`, `action` and `provider_says` are added only together with their first producer.
+	//
+	// Hand-kept inline copy: contracts/asyncapi.yaml carries this schema at components.schemas.SystemLine (the generating copy for the Go and WS types) — keep both copies in sync by hand.
+	SystemLine *SystemLine `json:"system_line,omitempty"`
+
+	// SystemSubtype BROWSER-FR-043a (C-83) — a second, orthogonal axis on a `type: system` entry, discriminating WHICH kind of system entry this is without prefix-matching `content` (the `"Handoff:"` prefix match this pattern deliberately avoids repeating). Do NOT add a value here to the `type` enum above — the entry's `type` stays `system`; this field only narrows it further. OPTIONAL and ADDITIVE: absent on every system entry that predates this delivery and on every system entry that is not one of the subtypes below. A closed enum so a future subtype is a deliberate contract edit rather than a free-text field silently widening. `pkg/gateway/replay.go` discriminates on this stamped field (never on `content`) to emit the same frame type on replay as was emitted live: `browser_handover_notice` → `BrowserHandoverNoticeFrame` (BROWSER-FR-043a); `goal_outcome` → `GoalOutcomeFrame` (the goal outcome line, founder decision 2026-09-14 — the entry also carries `goal_outcome`); `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` → the matching `SubagentStartFrame` / `SubagentStateFrame` / `SubagentMessageFrame` / `SubagentEndFrame` (ADR-091 D7/I-4 — steer_frames.go's persisted sub-agent lifecycle frames, carried on this `Message` by the dedicated `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` fields below, the same stamped-field convention `goal_outcome` already established). Hard Constraint #8: this closes the gap where the gateway served these four subtypes without the generated validator ever having learned them, failing every fetch of a session that delegated (the tester's own run only exercised three of the four — subagent_message persists through the identical path, steer_frames.go's persistSubagentEntry, so this fix covers it too rather than leaving the same defect for the next delegation that happens to emit one). `system_line` → `SystemLineFrame` (notifications spec §7.5 history item 1; the entry also carries `system_line`).
 	SystemSubtype *MessageSystemSubtype `json:"system_subtype,omitempty"`
 
 	// TerminalOutcome Present and true only on an assistant entry that is a turn's distinct terminal outcome sentence, separate from its preceding narration. Same value as ReplayMessageFrame.terminal_outcome; historical hydration must not merge this entry into the preceding same-turn assistant message. Absent on other entries, including older entries without this recorded field.
@@ -23751,6 +23828,9 @@ type MessageContextWindowNoticeKind string
 // MessageEffortReason Why `sent` differs from `chosen`. Absent when the chosen value was sent as chosen.
 type MessageEffortReason string
 
+// MessageFailureClass On a provider_fallback note: the network-vs-API class of the first model's failure (notifications spec §7.4); omitted when unknown.
+type MessageFailureClass string
+
 // MessageGoalOutcomeEnding WHY the goal ended. `met` — the Judge confirmed every criterion (Goal.state `met`). `rounds_exhausted` — the round limit was reached with no met verdict, including the bare-claim round-bound path (Goal.state `exhausted`, terminal note "round bound reached …"). `stopped_by_user` — an EXPLICIT user ending only: the owning session's `/goal clear` (aliases `stop|off|reset|cancel|none`) or an authorized parent's `delegate(action="clear_goal")` (Goal.state `cleared`, terminal note "cleared by user"). NEVER written for a session lifecycle transition — a Stop, timeout, plan stop, restart or failure keeps the goal record active; only natural met / round-exhaustion adjudication and these explicit clears end a goal. `other` — every remaining ending (today: the idle-expiry sweep, or the working agent being deleted; any future terminal brake lands here too). Deliberately NOT subdivided: the goal outcome line for these is a neutral "not met" with the tries count only (founder decision 2026-09-14 — exactly three named variants: met, not met after N tries, stopped by you).
 type MessageGoalOutcomeEnding string
 
@@ -23808,7 +23888,7 @@ type MessageSubagentStateState string
 // MessageSubagentStateType defines model for Message.SubagentState.Type.
 type MessageSubagentStateType string
 
-// MessageSystemSubtype BROWSER-FR-043a (C-83) — a second, orthogonal axis on a `type: system` entry, discriminating WHICH kind of system entry this is without prefix-matching `content` (the `"Handoff:"` prefix match this pattern deliberately avoids repeating). Do NOT add a value here to the `type` enum above — the entry's `type` stays `system`; this field only narrows it further. OPTIONAL and ADDITIVE: absent on every system entry that predates this delivery and on every system entry that is not one of the subtypes below. A closed enum so a future subtype is a deliberate contract edit rather than a free-text field silently widening. `pkg/gateway/replay.go` discriminates on this stamped field (never on `content`) to emit the same frame type on replay as was emitted live: `browser_handover_notice` → `BrowserHandoverNoticeFrame` (BROWSER-FR-043a); `goal_outcome` → `GoalOutcomeFrame` (the goal outcome line, founder decision 2026-09-14 — the entry also carries `goal_outcome`); `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` → the matching `SubagentStartFrame` / `SubagentStateFrame` / `SubagentMessageFrame` / `SubagentEndFrame` (ADR-091 D7/I-4 — steer_frames.go's persisted sub-agent lifecycle frames, carried on this `Message` by the dedicated `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` fields below, the same stamped-field convention `goal_outcome` already established). Hard Constraint #8: this closes the gap where the gateway served these four subtypes without the generated validator ever having learned them, failing every fetch of a session that delegated (the tester's own run only exercised three of the four — subagent_message persists through the identical path, steer_frames.go's persistSubagentEntry, so this fix covers it too rather than leaving the same defect for the next delegation that happens to emit one).
+// MessageSystemSubtype BROWSER-FR-043a (C-83) — a second, orthogonal axis on a `type: system` entry, discriminating WHICH kind of system entry this is without prefix-matching `content` (the `"Handoff:"` prefix match this pattern deliberately avoids repeating). Do NOT add a value here to the `type` enum above — the entry's `type` stays `system`; this field only narrows it further. OPTIONAL and ADDITIVE: absent on every system entry that predates this delivery and on every system entry that is not one of the subtypes below. A closed enum so a future subtype is a deliberate contract edit rather than a free-text field silently widening. `pkg/gateway/replay.go` discriminates on this stamped field (never on `content`) to emit the same frame type on replay as was emitted live: `browser_handover_notice` → `BrowserHandoverNoticeFrame` (BROWSER-FR-043a); `goal_outcome` → `GoalOutcomeFrame` (the goal outcome line, founder decision 2026-09-14 — the entry also carries `goal_outcome`); `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` → the matching `SubagentStartFrame` / `SubagentStateFrame` / `SubagentMessageFrame` / `SubagentEndFrame` (ADR-091 D7/I-4 — steer_frames.go's persisted sub-agent lifecycle frames, carried on this `Message` by the dedicated `subagent_start` / `subagent_state` / `subagent_message` / `subagent_end` fields below, the same stamped-field convention `goal_outcome` already established). Hard Constraint #8: this closes the gap where the gateway served these four subtypes without the generated validator ever having learned them, failing every fetch of a session that delegated (the tester's own run only exercised three of the four — subagent_message persists through the identical path, steer_frames.go's persistSubagentEntry, so this fix covers it too rather than leaving the same defect for the next delegation that happens to emit one). `system_line` → `SystemLineFrame` (notifications spec §7.5 history item 1; the entry also carries `system_line`).
 type MessageSystemSubtype string
 
 // MessageToolCallsContentState ADR-066 D4/D5 projection state of this call's result in the model's window, as persisted in window meta and returned on transcript read. "full" = the result entered unmodified; "capped" = it entered head-and-tail truncated with a mark (the archive line holds the full content); "emptied" = it was later emptied in place, leaving a recall mark. The transcript `result` is the PROJECTED content the model saw; the full content stays in the gateway tool_results/ store for Verbose chat. Absent = full.
@@ -33458,6 +33538,9 @@ type SetChannelProgramsJSONRequestBody = ChannelProgramsSetting
 
 // SetChannelRoutingJSONRequestBody defines body for SetChannelRouting for application/json ContentType.
 type SetChannelRoutingJSONRequestBody = ChannelRoutingUpdateRequest
+
+// ReportConnectionOutageJSONRequestBody defines body for ReportConnectionOutage for application/json ContentType.
+type ReportConnectionOutageJSONRequestBody = ConnectionOutageReport
 
 // UpdateConfigJSONRequestBody defines body for UpdateConfig for application/json ContentType.
 type UpdateConfigJSONRequestBody UpdateConfigJSONBody

@@ -1690,7 +1690,19 @@ func buildReplayErrorFrame(sessionID string, entry session.TranscriptEntry) gene
 			// MAJ-104/C-14: round-trip the persisted assembled-sentence
 			// marker so the SPA renders the reloaded error exactly like
 			// the live frame did.
-			ProviderMessage: llmErrorReplayFlag(entry.ProviderMessage),
+			MessageAssembled: llmErrorReplayFlag(entry.ProviderMessage),
+		}
+		if entry.ErrorFailureClass != "" {
+			class := entry.ErrorFailureClass
+			replay.FailureClass = &class
+		}
+		if entry.ErrorHost != "" {
+			// Notifications spec §11.4 item 5: the host is persisted and
+			// replayed; status and request id stay live-only.
+			host := entry.ErrorHost
+			replay.Facts = &struct {
+				Host *string `json:"host,omitempty"`
+			}{Host: &host}
 		}
 		frame.Payload = &generated.ReplayErrorPayload{
 			LlmError: replay,

@@ -409,6 +409,14 @@ type TranscriptEntry struct {
 	// buildReplayErrorFrame) so the SPA renders the persisted entry
 	// exactly like the live frame.
 	ProviderMessage bool `json:"provider_message,omitempty"`
+	// ErrorHost is the host name of the failing attempt's endpoint on an
+	// error entry (notifications spec §7.4 facts.host, §11.4 item 5): no
+	// port, user name or password. Persisted and replayed as facts.host.
+	ErrorHost string `json:"error_host,omitempty"`
+	// ErrorFailureClass is the error entry's failure class, "network" or
+	// "api" (notifications spec §7.4, §11.4 item 5); replayed as
+	// failure_class.
+	ErrorFailureClass string `json:"error_failure_class,omitempty"`
 	// CacheReadTokens and CacheWriteTokens carry the provider cache split for
 	// this assistant turn. Both are 0 for non-assistant entries and for legacy
 	// entries written before Wave 1 token tracking. Used to accumulate
@@ -616,6 +624,9 @@ type TranscriptEntry struct {
 	// re-sent on replay as the goal_outcome WS frame with this entry's ID as
 	// its message id. nil, and omitted from JSON, on every other entry.
 	GoalOutcome *generated.GoalOutcome `json:"goal_outcome,omitempty"`
+	// SystemLine is the line of a SystemSubtype "system_line" entry
+	// (notifications spec §7.5): the five fields the live frame carried.
+	SystemLine *generated.SystemLine `json:"system_line,omitempty"`
 	// HelperEvent is an immutable event row, not a goal ending or model input.
 	HelperEvent *generated.HelperEvent `json:"helper_event,omitempty"`
 

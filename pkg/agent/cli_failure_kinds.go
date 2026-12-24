@@ -121,7 +121,7 @@ func fillMessageSlots(text string, facts messageSlotFacts) string {
 		replacements = append(replacements, "{cli}", facts.cli)
 	}
 	if facts.model != "" {
-		replacements = append(replacements, "{model}", scrubDetailText(facts.model))
+		replacements = append(replacements, "{model}", scrubSlotLabel(facts.model))
 	}
 	if facts.n > 0 {
 		replacements = append(replacements, "{n}", fmt.Sprint(facts.n))
@@ -638,7 +638,9 @@ func catalogueSentences(code LLMErrorCode) []string {
 	for _, variant := range variants {
 		candidates = append(candidates, variant)
 	}
-	return candidates
+	// Notifications spec §13.2: the no-quote and no-host forms of the N2
+	// lines are catalogue sentences too.
+	return append(candidates, n2DerivedForms(code)...)
 }
 
 // catalogueCodeHasSlots reports whether any of a code's chat sentences
@@ -646,6 +648,17 @@ func catalogueSentences(code LLMErrorCode) []string {
 func catalogueCodeHasSlots(code LLMErrorCode) bool {
 	for _, sentence := range catalogueSentences(code) {
 		if messageHasSlots(sentence) {
+			return true
+		}
+	}
+	return false
+}
+
+// isSlotFreeCatalogueSentence reports whether message is, byte for byte, one
+// of the code's chat sentences that has no slot.
+func isSlotFreeCatalogueSentence(code LLMErrorCode, message string) bool {
+	for _, candidate := range catalogueSentences(code) {
+		if candidate == message && !messageHasSlots(candidate) {
 			return true
 		}
 	}
@@ -677,7 +690,9 @@ func matchesCatalogueSentence(code LLMErrorCode, message string) bool {
 //     safe to show as sent — and one warning naming the code and the slot
 //     names that had no fact, never their values (F7). Never a raw slot.
 func assembledCatalogueSentence(code LLMErrorCode, message string) (string, bool) {
-	if !catalogueCodeHasSlots(code) {
+	if !catalogueCodeHasSlots(code) || isSlotFreeCatalogueSentence(code, message) {
+		// Nothing was filled in: the plain sentence is shown as written and
+		// is not marked assembled (notifications spec §11.4 item 4).
 		return message, false
 	}
 	if matchesCatalogueSentence(code, message) {

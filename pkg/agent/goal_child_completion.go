@@ -115,7 +115,7 @@ func (al *AgentLoop) redriveGoalAdjudication(work *goalDeferredAdjudicationWork)
 		// limit too — a later attempt inheriting this earlier deadline must be
 		// reported as ErrJudgeTimeLimit, never as a provider timeout.
 		ctx, cancel := context.WithTimeoutCause(withGoalAnswer(withGoalProducer(context.Background(), work.producer), work.answer),
-			goalJudgeRoundTimeout, ErrJudgeTimeLimit)
+			goalJudgeRoundTimeout, newJudgeTimeLimitCause(int(goalJudgeRoundTimeout/time.Second)))
 		lastOutcome = al.runGoalAdjudicationOutcome(ctx, work.agentInst, work.workspaceID, work.sessionID, store, rec, work.claimText,
 			al.idleSteerDeliverer(work.sessionID, rec.GoalID, goalClaimDeferredSourceKind))
 		cancel()
@@ -223,18 +223,59 @@ func (al *AgentLoop) reportUndeliverableGoalConclusion(store *session.UnifiedSto
 			map[string]any{"session_id": work.sessionID, "error": werr.Error()})
 		detail += "; saving the undeliverable note also failed: " + werr.Error()
 	}
-	al.emitJudgeConclusionFailed(work.sessionID, detail)
+	al.emitJudgeConclusionFailed(work.sessionID, detail, audErr)
 }
 
 // emitJudgeConclusionFailed raises the judge_conclusion_failed notice for
-// sessionID (issue #1306, SFH R2-3). The message is the curated catalogue
-// sentence; the raw cause (paths, store errors) goes only to the scrubbed,
-// Verbose-only detail. The notice ends no turn.
-func (al *AgentLoop) emitJudgeConclusionFailed(sessionID, detail string) {
+// sessionID (issue #1306, SFH R2-3). The message is the catalogue sentence
+// with the save or delivery error as its reason (notifications spec §13.7,
+// S-132), or the plain catalogue sentence when cause gives none; the full
+// cause stays in the scrubbed, Verbose-only detail. The notice ends no turn.
+func (al *AgentLoop) emitJudgeConclusionFailed(sessionID, detail string, cause error) {
 	al.emitEvent(EventKindError, EventMeta{Source: "goal_loop", SessionKey: sessionID}, ErrorPayload{
 		Stage: "goal_conclusion", Code: string(CodeJudgeConclusionFailed), SessionID: sessionID,
-		Message: UserMessageForCode(CodeJudgeConclusionFailed), Detail: detail,
+		Message: judgeConclusionFailedMessage(cause), Detail: detail,
 	})
+}
+
+// judgeConclusionFailedReasonMax bounds the reason quoted in the line.
+const judgeConclusionFailedReasonMax = 200
+
+// judgeConclusionFailedMessage is the judge_conclusion_failed line for
+// cause: the catalogue "reason" variant filled with the innermost error's
+// text (the operating-system or store error, without the wrapping that
+// names files), masked (§15.1), on one line and bounded. With no usable
+// reason it is the plain catalogue sentence.
+func judgeConclusionFailedMessage(cause error) string {
+	plain := UserMessageForCode(CodeJudgeConclusionFailed)
+	if cause == nil {
+		return plain
+	}
+	template := generated.LLMErrorMessageVariants[string(CodeJudgeConclusionFailed)]["reason"]
+	if template == "" {
+		return plain
+	}
+	inner := cause
+	for {
+		next := errors.Unwrap(inner)
+		if next == nil {
+			break
+		}
+		inner = next
+	}
+	reason := strings.Join(strings.Fields(inner.Error()), " ")
+	masked, ok := logger.MaskSecretText(reason)
+	if !ok {
+		return plain
+	}
+	reason = strings.TrimRight(strings.TrimSpace(masked), ".")
+	if reason == "" || strings.ContainsAny(reason, "{}") {
+		return plain
+	}
+	if r := []rune(reason); len(r) > judgeConclusionFailedReasonMax {
+		reason = string(r[:judgeConclusionFailedReasonMax]) + "…"
+	}
+	return strings.Replace(template, "{reason}", reason, 1)
 }
 
 // appendGoalConclusionFn writes a Judge conclusion to the session transcript
@@ -283,7 +324,7 @@ func (al *AgentLoop) concludeInteractiveGoalNotVerified(store *session.UnifiedSt
 	if saveErr != nil {
 		logger.ErrorCF("agent", "goal: the Judge conclusion could not be saved durably",
 			map[string]any{"session_id": work.sessionID, "error": saveErr.Error()})
-		al.emitJudgeConclusionFailed(work.sessionID, "The Judge's conclusion could not be saved to this chat: "+saveErr.Error())
+		al.emitJudgeConclusionFailed(work.sessionID, "The Judge's conclusion could not be saved to this chat: "+saveErr.Error(), saveErr)
 	}
 	al.deliverGoalConclusionToRoute(work.sessionID, conclusion)
 	if concluded != nil {
@@ -368,7 +409,7 @@ func (al *AgentLoop) deliverGoalConclusionToRoute(sessionID, conclusion string) 
 	if err != nil {
 		logger.ErrorCF("agent", "goal: the Judge conclusion could not be delivered to the goal's chat",
 			map[string]any{"session_id": sessionID, "error": err.Error()})
-		al.emitJudgeConclusionFailed(sessionID, "The Judge's conclusion could not be delivered to this chat's channel: "+err.Error())
+		al.emitJudgeConclusionFailed(sessionID, "The Judge's conclusion could not be delivered to this chat's channel: "+err.Error(), err)
 	}
 }
 

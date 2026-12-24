@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"strings"
 	"sync"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -192,6 +193,50 @@ func (al *AgentLoop) NotifyCalendarDispatchFailure(t *task.Task, err error) {
 		WorkspaceID: t.WorkspaceID, PlanID: t.PlanID, AgentID: t.AgentID,
 		Cause: NotificationCauseSentence(err),
 	})
+}
+
+// missedRunBody is the frozen §13.6 missed-run body (FR-L2-8); {value} is
+// the missed local days (missedDaysValue).
+const missedRunBody = "It did not run on {value} because the server was not running then. Missed runs are not run later; use Run now in the task if it is still needed."
+
+// NotifyMissedRuns publishes one schedule_failed centre entry for a Calendar
+// routine whose run times the boot sweep newly recorded as missed (FR-L2-8):
+// target the task without a run id, coalesce key schedule:<task_id> (both
+// set by the receiver from the task id, as for a Calendar dispatch failure),
+// the §13.6 title and the frozen §13.6 missed-run body. The caller calls it
+// once per routine per boot, only with instants this boot newly recorded, so
+// a later boot never raises it again for the same run times. The next
+// successful run of the routine resolves it (schedule:<task_id>).
+func (al *AgentLoop) NotifyMissedRuns(t *task.Task, instants []int64) {
+	if al == nil || t == nil || len(instants) == 0 {
+		return
+	}
+	days := missedLocalDays(t, instants)
+	if len(days) == 0 {
+		return
+	}
+	al.notifyTask(TaskNotificationEvent{
+		Kind: generated.NotificationKindScheduleFailed, TaskID: t.ID, TaskTitle: t.Title,
+		WorkspaceID: t.WorkspaceID, PlanID: t.PlanID, AgentID: t.AgentID,
+		Cause: strings.Replace(missedRunBody, "{value}", missedDaysValue(days), 1),
+	})
+}
+
+// missedDaysValue writes the §13.6 {value} of the missed-run body from the
+// distinct missed local days, in order: one day alone; two or three listed,
+// the last joined with "and"; more than three as "{first day} to {last
+// day}".
+func missedDaysValue(days []string) string {
+	switch n := len(days); {
+	case n == 0:
+		return ""
+	case n == 1:
+		return days[0]
+	case n <= 3:
+		return strings.Join(days[:n-1], ", ") + " and " + days[n-1]
+	default:
+		return days[0] + " to " + days[n-1]
+	}
 }
 
 func logTaskNotifyNoOrigin(taskID string) {

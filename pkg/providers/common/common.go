@@ -1002,7 +1002,11 @@ type ProviderError struct {
 	// x-request-id, request-id, x-amzn-requestid, cf-ray (OBS-003). Empty
 	// when none of the candidates is present.
 	RequestID string
-	Err       error
+	// Host is the host name of the endpoint that answered with this error
+	// (notifications spec §7.4, §13.7): never a port, user name or password.
+	// Empty when the endpoint is not known at the capture site.
+	Host string
+	Err  error
 }
 
 func (e *ProviderError) Error() string {
@@ -1058,6 +1062,7 @@ func HandleErrorResponse(resp *http.Response, apiBase string) error {
 	// headers still in hand.
 	retryAfterSeconds := parseRetryAfterSeconds(resp.Header)
 	requestID := parseRequestID(resp.Header)
+	host := responseHost(resp, apiBase)
 	truncated := false
 	if readErr != nil {
 		// Preserve partial bytes on read failure: keep what was read so the
@@ -1074,6 +1079,7 @@ func HandleErrorResponse(resp *http.Response, apiBase string) error {
 		}
 		pe.RetryAfterSeconds = retryAfterSeconds
 		pe.RequestID = requestID
+		pe.Host = host
 		return pe
 	}
 	// Detect a body that hit the cap exactly — that means the read was
@@ -1095,7 +1101,19 @@ func HandleErrorResponse(resp *http.Response, apiBase string) error {
 			resp.StatusCode, ResponsePreview(body, 512)),
 		RetryAfterSeconds: retryAfterSeconds,
 		RequestID:         requestID,
+		Host:              host,
 	}
+}
+
+// responseHost is the host name of the endpoint that sent resp: the request
+// URL when the response carries it, the configured apiBase otherwise.
+func responseHost(resp *http.Response, apiBase string) string {
+	if resp != nil && resp.Request != nil && resp.Request.URL != nil {
+		if h := resp.Request.URL.Hostname(); h != "" {
+			return h
+		}
+	}
+	return EndpointHost(apiBase)
 }
 
 // ReadAndParseResponse peeks at the response body to detect HTML errors,
@@ -1143,6 +1161,7 @@ func WrapHTMLResponseError(statusCode int, body []byte, contentType, apiBase str
 		BodyTruncated: truncated,
 		BodyPreview:   respPreview,
 		ContentType:   contentType,
+		Host:          EndpointHost(apiBase),
 		Err: fmt.Errorf(
 			"API request failed: %s returned HTML instead of JSON (content-type: %s); check api_base or proxy configuration.\n  Status: %d\n  Body:   %s",
 			apiBase,

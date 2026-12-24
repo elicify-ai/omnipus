@@ -1,0 +1,55 @@
+title: ConnectionOutageReport
+description: >
+  One browser tab's record of a lost connection to the server, sent after the
+  tab reconnects (notifications spec §7.3, §14.4, R-LOG-3). The server logs it
+  once per report_id (idempotent within its bounds) and stores nothing else.
+  Size limits: the request body is at most 4 KiB (4,096 bytes; spec §5.3,
+  §15.4, DS-OUT row 7), enforced by the server before validation; every field
+  below is bounded so a valid report stays far under it. There is no
+  free-text field, so nothing user-typed reaches the log.
+type: object
+additionalProperties: false
+required:
+  - report_id
+  - kind
+  - started_at
+  - last_confirmed_at
+  - ended_at
+  - reconnect_attempts
+  - page_reloaded
+properties:
+  report_id:
+    type: string
+    format: uuid
+    minLength: 36
+    maxLength: 36
+    description: Tab-generated UUID; a repeated id is accepted and not logged again.
+  kind:
+    type: string
+    enum:
+      - offline
+      - server_unreachable
+    description: offline when the browser reported no network at the first unexpected close, else server_unreachable.
+  started_at:
+    type: string
+    format: date-time
+    maxLength: 64
+    description: The first unexpected close the tab observed.
+  last_confirmed_at:
+    type: string
+    format: date-time
+    maxLength: 64
+    description: The last moment the connection was confirmed alive (a frame or pong); not after started_at.
+  ended_at:
+    type: string
+    format: date-time
+    maxLength: 64
+    description: The next successful authentication; not before started_at.
+  reconnect_attempts:
+    type: integer
+    minimum: 0
+    maximum: 2147483647
+    description: Reconnect attempts the tab made during the outage.
+  page_reloaded:
+    type: boolean
+    description: True when the page was reloaded during the outage.
