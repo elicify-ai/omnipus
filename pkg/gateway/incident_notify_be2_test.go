@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
 )
 
@@ -109,4 +111,67 @@ func TestBE2IncidentNotifier_SeedFromStoreResolvesOnSuccess(t *testing.T) {
 	assert.NotZero(t, byType[notifications.TypeProviderUnreachable].ResolvedAtMs)
 	require.Contains(t, byType, notifications.TypeConnectionRestored)
 	assert.Equal(t, "openrouter", byType[notifications.TypeConnectionRestored].ProviderID)
+}
+
+func TestBE2IncidentNotifier_ProviderAttemptsOpenAndEnd(t *testing.T) {
+	data := t.TempDir()
+	store := notifications.NewStore(filepath.Join(data, "notifications"))
+	n := newIncidentNotifier(store, &be2Emitter{}, be2Cfg, data, newIncidentTracker())
+
+	n.handleAttempt(notifications.ProviderAttempt{ProviderID: "openrouter", Class: "network",
+		Reason: "connection_refused", Code: "network", ChatID: "s1"})
+	n.handleAttempt(notifications.ProviderAttempt{ProviderID: "openrouter", Class: "api",
+		Code: "provider_rejected", Status: 400, ChatID: "s2"})
+	items, err := store.ListForUser("dana")
+	require.NoError(t, err)
+	require.Len(t, items, 1, "§14.1: an ordinary rejection opens no incident")
+	assert.Equal(t, notifications.TypeProviderUnreachable, items[0].Type)
+
+	n.handleAttempt(notifications.ProviderAttempt{ProviderID: "openrouter", OK: true})
+	items, err = store.ListForUser("dana")
+	require.NoError(t, err)
+	byType := map[string]notifications.Notification{}
+	for _, it := range items {
+		byType[it.Type] = it
+	}
+	assert.NotZero(t, byType[notifications.TypeProviderUnreachable].ResolvedAtMs, "§14.3: a success ends the incident")
+	assert.Contains(t, byType, notifications.TypeConnectionRestored)
+}
+
+func TestBE2IncidentNotifier_AttemptQueueFullDropsAndCounts(t *testing.T) {
+	data := t.TempDir()
+	store := notifications.NewStore(filepath.Join(data, "notifications"))
+	n := newIncidentNotifier(store, &be2Emitter{}, be2Cfg, data, newIncidentTracker())
+	done := make(chan struct{})
+	go func() {
+		for i := 0; i < incidentFeedQueueSize+3; i++ {
+			n.EnqueueProviderAttempt(notifications.ProviderAttempt{ProviderID: "p", OK: true})
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("§14.2: the attempt feed blocked the caller")
+	}
+	assert.Equal(t, uint64(3), n.dropped.Load(), "a full queue drops and counts")
+}
+
+func TestBE2CapProviderSays(t *testing.T) {
+	short := "insufficient balance"
+	assert.Equal(t, short, capProviderSays(short))
+	long := strings.Repeat("a", 400)
+	got := capProviderSays(long)
+	assert.Equal(t, providerSaysDisplayMax+1, len([]rune(got)))
+	assert.True(t, strings.HasSuffix(got, "…"))
+
+	// A marker straddling the cap is not split: the cut moves to its start.
+	straddle := strings.Repeat("b", providerSaysDisplayMax-4) + logger.MaskReplacement + strings.Repeat("c", 50)
+	got = capProviderSays(straddle)
+	assert.Equal(t, strings.Repeat("b", providerSaysDisplayMax-4)+"…", got)
+	assert.NotContains(t, got, "[red")
+
+	// A marker that ends exactly at the cap stays whole.
+	exact := strings.Repeat("d", providerSaysDisplayMax-len(logger.MaskReplacement)) + logger.MaskReplacement + "tail"
+	assert.Equal(t, strings.Repeat("d", providerSaysDisplayMax-len(logger.MaskReplacement))+logger.MaskReplacement+"…", capProviderSays(exact))
 }

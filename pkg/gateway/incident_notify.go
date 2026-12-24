@@ -1,8 +1,8 @@
 // incident_notify.go — the gateway half of the §14.3 incident tracker. One
 // tracker per gateway process (notifications.IncidentTracker). This file
 // seeds it at start-up from the unresolved incident entries in the store,
-// takes three feeds — the actions the agent's per-attempt observations
-// produce (§14.2), the measured memory state (D74) and the disk observer on
+// takes three feeds — the agent's finished provider attempts (§14.2,
+// EnqueueProviderAttempt), the measured memory state (D74) and the disk observer on
 // fileutil.WriteFileAtomic (D73) — and applies every action through the
 // centre router with the §13.6 neutral titles. One goroutine applies
 // everything, so no producer waits on the router's file I/O and each feed's
@@ -38,10 +38,15 @@ type incidentNotifier struct {
 	dataDir  string
 	notifDir string
 
-	actions chan []notifications.IncidentAction
-	memory  chan notifications.MemoryState
-	dropped atomic.Uint64
+	attempts chan notifications.ProviderAttempt
+	actions  chan []notifications.IncidentAction
+	memory   chan notifications.MemoryState
+	dropped  atomic.Uint64
 }
+
+// providerSaysDisplayMax is the display cap on the provider's words in an
+// incident entry (§13.3: at most 300 code points, then "…").
+const providerSaysDisplayMax = 300
 
 // newIncidentTracker is the process's tracker: provider names are the
 // catalog display names (§7.1, FR-L2-7).
@@ -59,8 +64,9 @@ func newIncidentNotifier(store *notifications.Store, emitter notificationEmitter
 	n := &incidentNotifier{
 		tracker: tracker,
 		store:   store, emitter: emitter, getCfg: getCfg,
-		actions: make(chan []notifications.IncidentAction, incidentFeedQueueSize),
-		memory:  make(chan notifications.MemoryState, incidentFeedQueueSize),
+		attempts: make(chan notifications.ProviderAttempt, incidentFeedQueueSize),
+		actions:  make(chan []notifications.IncidentAction, incidentFeedQueueSize),
+		memory:   make(chan notifications.MemoryState, incidentFeedQueueSize),
 	}
 	if dataDir != "" {
 		n.dataDir = filepath.Clean(dataDir)
@@ -105,8 +111,61 @@ func startIncidentTracker(store *notifications.Store, emitter notificationEmitte
 	return n
 }
 
-// EnqueueActions is the feed for the actions the agent's provider
-// observations produce. It never blocks a turn.
+// EnqueueProviderAttempt is the agent's per-attempt feed (§14.2), installed
+// with AgentLoop.SetIncidentFeed. It never blocks a turn: when the queue is
+// full the attempt is dropped and counted.
+func (n *incidentNotifier) EnqueueProviderAttempt(a notifications.ProviderAttempt) {
+	if n == nil {
+		return
+	}
+	select {
+	case n.attempts <- a:
+	default:
+		n.countDrop("provider attempt")
+	}
+}
+
+// handleAttempt turns one observed attempt into tracker actions. The kind
+// comes only from notifications.IncidentKindFor.
+func (n *incidentNotifier) handleAttempt(a notifications.ProviderAttempt) {
+	if a.ProviderID == "" {
+		return
+	}
+	if a.OK {
+		n.apply(n.tracker.ProviderSucceeded(a.ProviderID))
+		return
+	}
+	kind := notifications.IncidentKindFor(a)
+	if kind == "" {
+		return
+	}
+	n.apply(n.tracker.ProviderFailed(notifications.ProviderFailure{
+		Kind: kind, ProviderID: a.ProviderID, Reason: a.Reason, ChatID: a.ChatID,
+		Says: capProviderSays(a.ProviderSays),
+	}))
+}
+
+// capProviderSays cuts the provider's (already masked) words to the §13.3
+// display cap and adds "…". A cut never splits a mask marker: when the cap
+// falls inside one, the cut moves to the marker's start.
+func capProviderSays(s string) string {
+	r := []rune(s)
+	if len(r) <= providerSaysDisplayMax {
+		return s
+	}
+	cut := providerSaysDisplayMax
+	marker := []rune(logger.MaskReplacement)
+	for i := 0; i < cut && i+len(marker) <= len(r); i++ {
+		if i+len(marker) > cut && string(r[i:i+len(marker)]) == logger.MaskReplacement {
+			cut = i
+			break
+		}
+	}
+	return string(r[:cut]) + "…"
+}
+
+// EnqueueActions feeds ready tracker actions to the notifier. It never
+// blocks.
 func (n *incidentNotifier) EnqueueActions(actions []notifications.IncidentAction) {
 	if n == nil || len(actions) == 0 {
 		return
@@ -143,6 +202,8 @@ func (n *incidentNotifier) run(disk <-chan fileutil.WriteOutcome, done <-chan st
 		select {
 		case <-done:
 			return
+		case a := <-n.attempts:
+			n.handleAttempt(a)
 		case actions := <-n.actions:
 			n.apply(actions)
 		case s := <-n.memory:
