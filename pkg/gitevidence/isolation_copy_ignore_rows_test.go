@@ -114,7 +114,7 @@ func TestIsolationCopyIgnoreRules_CountOnlyBaseRules(t *testing.T) {
 				"is clean")
 		}
 		res, err := RemoveChildCopy(context.Background(), rig.src, rig.copy, rig.branch, rig.base)
-		if err != nil || !res.FolderRemoved {
+		if err != nil || res.PartlyRemoved {
 			t.Fatalf("removal of the clean copy = %+v, %v; want the folder removed", res, err)
 		}
 		if _, statErr := os.Lstat(rig.copy); !os.IsNotExist(statErr) {
@@ -182,7 +182,7 @@ func TestIsolationCopyIgnoreRules_CountOnlyBaseRules(t *testing.T) {
 				t.Fatalf("the check reports CLEAN although git %s failed; an undecided ignore check keeps the copy", step)
 			}
 			res, rerr := RemoveChildCopy(context.Background(), rig.src, rig.copy, rig.branch, rig.base)
-			if rerr == nil || res.FolderRemoved {
+			if rerr == nil || res.PartlyRemoved {
 				t.Fatalf("removal = %+v, %v; want a refusal that keeps the folder", res, rerr)
 			}
 			if _, statErr := os.Stat(filepath.Join(rig.copy, "node_modules", "index.js")); statErr != nil {

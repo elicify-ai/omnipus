@@ -246,7 +246,7 @@ func TestIsolationCopyEndOfRun_FetchCheckRemoveRunNothingFromRiggedCopy(t *testi
 		t.Fatalf("CheckChildCopy = changed %v, err %v; want changed", changed, err)
 	}
 	res, err := RemoveChildCopy(context.Background(), rig.src, rig.copy, rig.branch, rig.head)
-	if err == nil || res.FolderRemoved || res.BranchRemoved {
+	if err == nil || res.PartlyRemoved {
 		t.Fatalf("removal of a changed copy = %+v, %v; want a refusal that removes nothing", res, err)
 	}
 	if _, statErr := os.Stat(filepath.Join(rig.copy, "canary.txt")); statErr != nil {
@@ -301,7 +301,7 @@ func rigCPRefusedShape(t *testing.T, rig func(t *testing.T, r ignRowShape)) {
 		t.Fatalf("CheckChildCopy decided (changed=%v) on an unsafe copy, want an error", changed)
 	}
 	res, err := RemoveChildCopy(context.Background(), r.src, r.copy, r.branch, r.base)
-	if err == nil || res.FolderRemoved || res.BranchRemoved {
+	if err == nil || res.PartlyRemoved {
 		t.Fatalf("removal of an unsafe copy = %+v, %v; want a refusal that removes nothing", res, err)
 	}
 	if body, readErr := os.ReadFile(filepath.Join(r.copy, "work.txt")); readErr != nil || string(body) != "helper work" {

@@ -118,7 +118,7 @@ func TestIsolationTurnCheck1979_NewMessageToRunningHelperIsRefusedWhenCopyUnsafe
 	if _, err := os.Stat(alternates); err != nil {
 		t.Errorf("the copy must stay as it is: %v", err)
 	}
-	if rec := r.record(t); rec.Isolation == nil || !rec.Isolation.Bound() || rec.Isolation.Path != r.copyDir || rec.Isolation.FolderRemoved {
+	if rec := r.record(t); rec.Isolation == nil || !rec.Isolation.Bound() || rec.Isolation.Path != r.copyDir || rec.Isolation.PartlyRemoved {
 		t.Errorf("isolation after the refusal = %+v, want the binding unchanged", rec.Isolation)
 	}
 	if efSourceHasBranch(t, f.proj, r.branch()) {

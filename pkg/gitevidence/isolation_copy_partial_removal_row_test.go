@@ -50,8 +50,8 @@ func pmRowAssertSurvivor(t *testing.T, rig ignRowShape, inner string) {
 	if !strings.Contains(err.Error(), "stuck-pm1979") {
 		t.Errorf("the error does not name what remains: %v", err)
 	}
-	if res.FolderRemoved || res.BranchRemoved {
-		t.Errorf("result = %+v, want nothing reported as removed", res)
+	if !res.PartlyRemoved {
+		t.Errorf("result = %+v, want the copy reported as partly removed (FR-015)", res)
 	}
 	if _, statErr := os.Lstat(inner); statErr != nil {
 		t.Errorf("the file that could not be deleted is gone: %v", statErr)
