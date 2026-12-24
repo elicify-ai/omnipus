@@ -10,6 +10,10 @@ package agent
 // drives the real `codex exec` against the fake model server of row 18.
 //
 // Live-gated like row 18: OMNIPUS_1979_LIVE_EXTERNAL=1 with codex and python3.
+//
+// Skipped in CI. Run once on the final landing head (log with the Codex
+// version into the evidence file) and again on every change of the Codex
+// version or its start options.
 
 import (
 	"context"
