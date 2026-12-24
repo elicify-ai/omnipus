@@ -35,18 +35,18 @@ const (
 // factReasonMax bounds a {reason} or {path} value in a line.
 const factReasonMax = 200
 
-// errorFacts carries emit-site facts on an error so the one assembly in
+// factsError carries emit-site facts on an error so the one assembly in
 // TranslateTurnError can name them. It changes neither the message nor the
 // identity of the error it wraps.
-type errorFacts struct {
+type factsError struct {
 	err      error
 	agent    string
 	provider string
 	model    string
 }
 
-func (e *errorFacts) Error() string { return e.err.Error() }
-func (e *errorFacts) Unwrap() error { return e.err }
+func (e *factsError) Error() string { return e.err.Error() }
+func (e *factsError) Unwrap() error { return e.err }
 
 // withErrorFacts attaches the agent's display name and the provider and
 // model in effect to err; empty values stay unknown.
@@ -54,7 +54,7 @@ func withErrorFacts(err error, agent, provider, model string) error {
 	if err == nil {
 		return nil
 	}
-	return &errorFacts{err: err, agent: agent, provider: provider, model: model}
+	return &factsError{err: err, agent: agent, provider: provider, model: model}
 }
 
 // withAgentNameFact attaches the agent's display name to a refusal that
@@ -63,7 +63,7 @@ func withAgentNameFact(err error, agent string) error {
 	if err == nil || agent == "" || !errors.Is(err, ErrAgentNotWorkspaceMember) {
 		return err
 	}
-	var f *errorFacts
+	var f *factsError
 	if errors.As(err, &f) && f != nil && f.agent != "" {
 		return err
 	}
@@ -145,8 +145,8 @@ func applyErrorFacts(llm *LLMError, err error) {
 	if llm == nil || err == nil {
 		return
 	}
-	var facts errorFacts
-	var fp *errorFacts
+	var facts factsError
+	var fp *factsError
 	if errors.As(err, &fp) && fp != nil {
 		facts = *fp
 	}
