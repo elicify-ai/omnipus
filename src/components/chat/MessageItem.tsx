@@ -124,6 +124,8 @@ export function MessageItem({ message }: MessageItemProps) {
   // disclosure is mounted ONLY when verbose is on AND the message carries
   // typed error fields — see the errorDisclosure block below the footer.
   const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L9'))
+  // §12.2 L3/L9 (FR-041): Technical details are collapsed at Verbose and open at Debug.
+  const technicalDetailsOpen = useChatPreferencesStore((s) => s.detailLevel === 'debug')
   const isUser = message.role === 'user'
   const isSystem = message.role === 'system'
 
@@ -304,7 +306,7 @@ export function MessageItem({ message }: MessageItemProps) {
           && message.errorCode
           && verboseChatEnabled
           && ((message.errorDetail && message.errorDetail.trim().length > 0) || hasErrorFacts) && (
-          <details className="px-[var(--space-1)] mt-[var(--space-1)] group/error-detail" data-testid="error-detail-disclosure">
+          <details open={technicalDetailsOpen} className="px-[var(--space-1)] mt-[var(--space-1)] group/error-detail" data-testid="error-detail-disclosure">
             <summary
               tabIndex={0}
               className={cn(

@@ -19,15 +19,17 @@ import { formatErrorDetail } from '@/lib/llm-error'
 // error payload is verbose.
 const ERROR_DETAIL_MAX_CHARS = 512
 
-export function ErrorDetailDisclosure({ message, verboseChatEnabled }: {
+export function ErrorDetailDisclosure({ message, verboseChatEnabled, openByDefault = false }: {
   message: { status?: string; errorCode?: string; errorDetail?: string }
   verboseChatEnabled: boolean
+  /** §12.2 L3/L9 (FR-041): true at Debug, where the details start open. */
+  openByDefault?: boolean
 }) {
   if (!(message.status === 'error' && message.errorCode && verboseChatEnabled && message.errorDetail && message.errorDetail.length > 0)) {
     return null
   }
   return (
-    <details className="px-[var(--space-1)] mt-[var(--space-1)]" data-testid="error-detail-disclosure">
+    <details open={openByDefault} className="px-[var(--space-1)] mt-[var(--space-1)]" data-testid="error-detail-disclosure">
       <summary
         tabIndex={0}
         className={cn(
