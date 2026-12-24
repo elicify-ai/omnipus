@@ -434,7 +434,9 @@ func (sq *steeringQueue) markCopyRemoval(scope, outcome string) copyRemovalDecis
 	if sq.copyRemoval == nil {
 		sq.copyRemoval = make(map[string]*isolationCopyRemovingError)
 	}
-	sq.copyRemoval[scope] = &isolationCopyRemovingError{sessionID: scope, outcome: outcome}
+	sq.copyRemoval[scope] = &isolationCopyRemovingError{
+		refusal: &session.FinalEndRefusal{SessionID: scope, Outcome: outcome},
+	}
 	return copyRemovalMarked
 }
 
@@ -484,34 +486,53 @@ func (sq *steeringQueue) copyRemovalRefusal(scope string) error {
 	return nil
 }
 
-// isolationCopyRemovingError is the typed refusal of an item or a revival
-// that arrives while the run end step removes the helper's clean copy: it
-// names the session and its final outcome, so each entry point can say it
-// in its own words. Its own text is the spec C-2 sentence. It is also a
-// closed scope, so wake paths treat it like any finished helper.
+// isolationCopyRemovingError is the typed refusal of an item that arrives
+// while the run end step removes the helper's clean copy. It carries the
+// same session.FinalEndRefusal the record gives once the removal is
+// recorded, so every entry point says what it says after the removal:
+// Error() is the steer/respond text (C-2, the queue's callers), PersonLine
+// the chat line (C-3), RefusalTextFor each delegate action's text. A
+// revival is refused with revivalRefusal (C-1 for resume and redirect). It
+// is also a closed scope, so wake paths treat it like any finished helper.
 type isolationCopyRemovingError struct {
-	sessionID string
-	outcome   string
+	refusal *session.FinalEndRefusal
 }
 
-func (e *isolationCopyRemovingError) Error() string {
-	return fmt.Sprintf("session %s finished %s with no changes, so its isolated copy was removed at that final end. A final end is final — steer a working helper instead, or delegate new work (with isolation, if you want a new copy).",
-		e.sessionID, e.outcome)
-}
+func (e *isolationCopyRemovingError) Error() string { return e.refusal.ToolText("steer") }
 
 func (e *isolationCopyRemovingError) Unwrap() error { return errSteeringScopeClosed }
+
+// Is makes the refusal match errHelperFinalEnd, so no report adds retry
+// advice to it (steer_redirect.go::undeliveredRedirectText).
+func (e *isolationCopyRemovingError) Is(target error) bool { return target == errHelperFinalEnd }
 
 // RefusalText is the sentence as written, publishable without the generic
 // retry advice (pkg/tools.refusalTexter): a retry can never succeed here.
 func (e *isolationCopyRemovingError) RefusalText() string { return e.Error() }
 
-// isolationOutcomeWord is a final end as the refusal texts name it: done or
-// failed.
+// RefusalTextFor is the text for one delegate action, without its
+// "delegate: <action>: " prefix (pkg/tools.reviveFailure).
+func (e *isolationCopyRemovingError) RefusalTextFor(action string) string {
+	return e.refusal.ToolText(action)
+}
+
+// PersonLine is the chat line for a person's direct message (C-3).
+func (e *isolationCopyRemovingError) PersonLine() string { return e.refusal.PersonLine() }
+
+// revivalRefusal is the refusal the shared revival point returns, the same
+// one it returns once the removal is recorded (revive_final_end.go).
+func (e *isolationCopyRemovingError) revivalRefusal() error {
+	return &finalEndRefusalError{refusal: e.refusal}
+}
+
+// isolationOutcomeWord is a final end as the refusal texts name it, by the
+// rule session.FinalEndRefusalFor applies to a recorded removal: done for a
+// completed round, failed otherwise.
 func isolationOutcomeWord(state session.LifecycleState) string {
 	if state == session.LifecycleCompleted {
 		return "done"
 	}
-	return string(state)
+	return "failed"
 }
 
 func (sq *steeringQueue) finishTerminalTransition(scope string, transition *steeringTerminalTransition) {
@@ -701,6 +722,12 @@ func (al *AgentLoop) enqueueSteeringFromMessage(msg bus.InboundMessage) error {
 		correlationID = roomSteerCorrelation(msg.TranscriptEntryID)
 	}
 	_, _, err = al.enqueueSteeringMessageEntry(route.SessionKey, ag.ID, pmsg, correlationID, msg.TranscriptEntryID, origin)
+	// #1979 C-3: a message that arrives while the helper's clean copy is
+	// being removed gets the chat line, as written; nothing is queued.
+	var removing *isolationCopyRemovingError
+	if errors.As(err, &removing) {
+		return &curatedTurnError{text: removing.PersonLine()}
+	}
 	return err
 }
 
@@ -990,6 +1017,10 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 	if al.steering != nil {
 		release, refused := al.steering.registerRevival(sessionID)
 		defer release()
+		var removing *isolationCopyRemovingError
+		if errors.As(refused, &removing) {
+			return false, removing.revivalRefusal()
+		}
 		if refused != nil {
 			return false, refused
 		}
@@ -1025,7 +1056,7 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 		})
 	var removing *isolationCopyRemovingError
 	if errors.As(rerr, &removing) {
-		return false, removing
+		return false, removing.revivalRefusal()
 	}
 	if rerr != nil {
 		// Gate SFH#6: record the failed revive so the D2 launch backstop
