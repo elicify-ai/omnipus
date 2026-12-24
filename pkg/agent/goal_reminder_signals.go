@@ -243,7 +243,7 @@ func noteGoalReminderUnavailableHelper(work *goalReminderWork, goalID, id string
 func (al *AgentLoop) reminderScopedDiff(sessionID, workspaceID string) (bool, error) {
 	if changed, applies, err := al.goalCopyLook(sessionID); applies {
 		if err != nil {
-			return false, fmt.Errorf("goal reminder: %w", err)
+			return false, fmt.Errorf("goal reminder: %w: %w", errGoalCopyUnread, err)
 		}
 		return changed, nil
 	}
@@ -349,6 +349,12 @@ func noteGoalCopyRead(sessionID string, err error) {
 	logger.WarnCF("agent", "goal: the isolated copy could not be read; it does not count as unchanged",
 		map[string]any{"session_id": sessionID, "error": err.Error()})
 }
+
+// errGoalCopyUnread marks a reminder assessment that stopped because the
+// goal's isolated copy could not be read. goalCopyLook has already logged it
+// once for the goal; the assessment is retried on the next sweep and is not
+// reported again (#1979 FR-032).
+var errGoalCopyUnread = errors.New("the goal's isolated copy could not be read")
 
 // goalCopyMarkerPrefix marks a copy-diff marker in the per-session look
 // boundary, so it is never compared with a commit id.
