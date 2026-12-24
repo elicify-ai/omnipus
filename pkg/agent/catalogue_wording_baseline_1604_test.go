@@ -4,7 +4,7 @@ package agent
 // D64) and VS-2 (no status code on a main line). The sentences below are
 // copied from the approved wording file
 // docs/internal/specs/notifications-and-chat-system-messages-wording-2026-10-22.md
-// (section 1) with the later changes in §13.2 and VS-1: the N2 table replaces
+// (section 1) with the later changes in §13.2, §13.7 and VS-1: the N2 table replaces
 // the network split and the stalled sentence, `schema` ends with the one
 // allowed "please" sentence, `bad_model` says "Pick a new model", and the fix
 // sentences are fixed text (there is no {fix} slot). The Judge time limit has
@@ -75,15 +75,14 @@ var wordingBaseline = map[string][]string{
 	"needs_provider":    {`Your sign-in to {provider} expired. Sign in again under Settings → Providers.`},
 	"model_unassigned":  {`{agent} has no model. Pick one in the agent's settings.`},
 	"turn_canceled":     {`You stopped this reply.`, `This reply stopped because I was shut down.`},
-	"turn_timed_out":    {`{provider} didn't answer within {seconds} s, so I ended the call. Retry; if it repeats, try another model.`},
+	"turn_timed_out":    {`{provider} didn't answer in time, so I ended the call. Retry; if it repeats, try another model.`},
 	"judge_conclusion_failed": {
 		`I couldn't save the Judge's conclusion: {reason}. Reload the chat; if it repeats, check disk space.`,
 	},
-	"delegated_task_limit":      {`The delegated task "{task}" stopped at its {limit_name} limit ({value}). Open the task to raise the limit or continue.`},
-	"context_window_unknown":    {`{provider} didn't report how much context {model} can hold. Set it under Settings → Models → Context length.`},
+	"context_window_unknown":    {`{provider} didn't report how much context {model} can hold. Set it under Settings → Limits → Model overrides → Context length.`},
 	"bad_model":                 {`{provider} doesn't offer the model {model}: "{provider_says}". Pick a new model in the agent's settings.`},
 	"provider_request_rejected": {`{provider} rejected the request for {model}: "{provider_says}". Retry; if it repeats, please report it to the Omnipus.ai team.`},
-	"model_route_unavailable":   {`I couldn't connect to {provider} with its saved settings, so nothing was sent: {reason}. Check the API key and address in Settings → Providers.`},
+	"model_route_unavailable":   {`I couldn't connect to {provider} with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.`},
 	"unknown":                   {`This reply failed with an error. {provider} said: "{provider_says}". Retry, or switch model if it repeats.`},
 }
 
@@ -99,6 +98,9 @@ var outsideChatBaseline = map[string][]string{
 	},
 	"schema": {
 		`The request to {provider} could not be processed — a bug in the app, not your input. {provider} said: "{provider_says}". Retry; if it repeats, please report it to the Omnipus.ai team.`,
+	},
+	"turn_timed_out": {
+		`{provider} didn't answer in time, so the call was ended. Retry; if it repeats, try another model.`,
 	},
 }
 
@@ -291,9 +293,26 @@ func TestCatalogueMatchesWordingBaseline(t *testing.T) {
 	})
 
 	t.Run("the Judge time limit sentence names the config key, not a settings screen (§11.2)", func(t *testing.T) {
-		message := catalogueText(catalogueEntries(t)["judge_time_limit"], "message")
-		assert.Contains(t, message, `The Judge ran out of time ({seconds} s) before it finished checking this work.`)
-		assert.Contains(t, message, "judge.timeout_sec")
-		assert.NotContains(t, message, "Settings")
+		assert.Equal(t,
+			`The Judge ran out of time ({seconds} s) before it finished checking this work. Raise judge.timeout_sec in config.json, then check again.`,
+			catalogueText(catalogueEntries(t)["judge_time_limit"], "message"))
+	})
+
+	t.Run("a refused provider and model pair has its own not_sent form (§13.7)", func(t *testing.T) {
+		entry := catalogueEntries(t)["model_unavailable"]
+		assert.Equal(t,
+			`{model} from {provider} isn't available, so I didn't answer. Pick another model and send your message again.`,
+			catalogueText(entry, "variants", "not_sent"))
+		assert.Equal(t,
+			`{model} from {provider} isn't available, so there is no reply. Pick another model and send the message again.`,
+			catalogueText(entry, "neutral_variants", "not_sent"))
+	})
+
+	t.Run("a time-out with no known provider never prints an empty provider slot (§13.7)", func(t *testing.T) {
+		entry := catalogueEntries(t)["turn_timed_out"]
+		plain := catalogueText(entry, "message")
+		require.NotEmpty(t, plain, "instrument: the turn_timed_out entry was read")
+		assert.NotContains(t, plain, "{provider}", "the plain sentence is used when the provider is unknown")
+		assert.NotContains(t, catalogueText(entry, "neutral"), "{provider}", "the plain outside-chat sentence")
 	})
 }
