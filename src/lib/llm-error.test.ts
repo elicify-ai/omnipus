@@ -566,12 +566,13 @@ describe('provider-messages — row 6 TS half: provider_message catalogue biject
     expect(keys.length).toBe(8) // #1340 seven plus #1968 model_list_unavailable: exactly eight provider-message variants
   })
 
-  it('#1968 C1: the model_list_unavailable provider-message variant is the spec notice with a {model} slot', () => {
-    // Oracle: docs/specs/read-file-native-pdf.md section 5.6 C1, with the
-    // contract's {model} slot in place of the spec's <model>.
+  it('#1968 C1: the model_list_unavailable provider-message variant is the contract notice with a {model} slot', () => {
+    // Oracle: the catalogue in contracts/asyncapi.yaml (LLMError,
+    // model_list_unavailable), the #1968 C1 notice in the contract's current
+    // wording (#1604).
     const variants: Record<string, string | undefined> = llmErrorProviderMessages
     const c1 =
-      'PDF not sent: the model list is not loaded, so Omnipus cannot check whether {model} reads PDFs. Restart Omnipus; if this persists, check the "catalog" error in the log.'
+      'PDF not sent: the model list is not loaded, so there is no way to check whether {model} reads PDFs. Restart the server; if this persists, check the "catalog" error in the log.'
     expect(variants['model_list_unavailable']).toBe(c1)
   })
 
@@ -588,18 +589,19 @@ describe('provider-messages — row 6 TS half: provider_message catalogue biject
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Issue #1968 T27 (FR-3, S8): a turn that holds a PDF while no model list is
-// loaded ends with code `model_list_unavailable` and notice C1. Oracle: spec
-// docs/specs/read-file-native-pdf.md §5.6 C1 ("PDF not sent: the model list is
-// not loaded, so Omnipus cannot check whether <model> reads PDFs. Restart
-// Omnipus; if this persists, check the "catalog" error in the log.") — the
-// fixed content, checked by its fragments, never read off the catalogue.
+// loaded ends with code `model_list_unavailable` and notice C1. Oracle: the
+// #1968 C1 notice in the contract's current wording (#1604,
+// contracts/asyncapi.yaml): "PDF not sent: the model list is not loaded, so
+// there is no way to check whether <model> reads PDFs. Restart the server; if
+// this persists, check the "catalog" error in the log." Checked by its
+// fragments, never read off the generated catalogue.
 // ═══════════════════════════════════════════════════════════════════════════
 describe('issue #1968 T27 — model_list_unavailable renders notice C1', () => {
   const C1_FRAGMENTS = [
     'PDF not sent: the model list is not loaded',
-    'cannot check whether',
+    'no way to check whether',
     'reads PDFs',
-    'Restart Omnipus',
+    'Restart the server',
     'check the "catalog" error in the log',
   ]
 
