@@ -23,6 +23,9 @@ name: Cross-Platform
 #     fails unless all eight subtests report PASS
 #     (read-boundary-consistency-spec.md FR-031, founder decision D12). The
 #     rest of pkg/tools does not run on Windows.
+#   * This workflow's `windows-filegrep-created-tests` job runs ONLY the
+#     #2205 creation-date test in pkg/filegrep (TestCreatedTime_Windows) on a
+#     windows-latest runner and fails unless it reports PASS.
 #   * Makefile → `make vet-windows` can type-check the full module and its test
 #     files for windows/amd64, but no workflow calls it today.
 #
@@ -393,3 +396,41 @@ jobs:
             exit 1
           fi
           echo "all #1094 Windows bundle tests passed"
+
+  windows-filegrep-created-tests:
+    name: Windows file creation-date test (#2205)
+    # library-search-2205-spec.md 16.5: the Windows creation-date branch of
+    # the Library search filters runs on a real Windows file system. The job
+    # fails unless TestCreatedTime_Windows reports PASS (a SKIP, FAIL or a
+    # test that did not run counts as missing: no zero-test green).
+    runs-on: windows-latest
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run the #2205 Windows creation-date test
+        shell: bash
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/filegrep-created-windows.log"
+          if go test -tags goolm,stdjson -count=1 -p 1 -v -run '^TestCreatedTime_Windows$' ./pkg/filegrep/ > "$log" 2>&1; then
+            status=0
+          else
+            status=$?
+          fi
+          cat "$log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::go test exited $status" >&2
+            exit 1
+          fi
+          if ! grep -q -- "--- PASS: TestCreatedTime_Windows " "$log"; then
+            echo "::error::missing '--- PASS: TestCreatedTime_Windows' (a SKIP, FAIL or no run counts as missing)" >&2
+            exit 1
+          fi
+          echo "TestCreatedTime_Windows passed on Windows"

@@ -21,7 +21,7 @@ required:
 properties:
   query:
     type: string
-    minLength: 1
+    minLength: 0
     maxLength: 1024
     description: >
       The search text. With regex:false (default) it is matched literally
@@ -29,6 +29,14 @@ properties:
       content. With regex:true it is an RE2 pattern (linear-time; no
       backreferences/lookaround — which is what makes agent-supplied patterns
       safe).
+
+      #2205: required and never null — omitted or null is refused with 400
+      ("query is required; send an empty string to list files by filters
+      alone"). May be empty only when at least one filter is set
+      (`file_types`, `include_globs`, or any date or size bound); then every
+      file passing the filters is one hit with match_kind `name` and no
+      content scan. Empty with no filter → 400 ("query is required unless a
+      filter is set"). Empty or whitespace-only words count as empty.
     example: "quarterly report"
   path:
     type: string
@@ -89,6 +97,80 @@ properties:
       maxLength: 512
     maxItems: 32
     description: doublestar patterns removed from consideration.
+  file_types:
+    type: array
+    nullable: true
+    uniqueItems: true
+    maxItems: 7
+    items:
+      type: string
+      enum: [documents, spreadsheets, slides, pdfs, images, code, other]
+    description: >
+      #2205. Only files whose extension (text after the last dot, letter case
+      ignored) is in one of the named sets match; "other" = in none of the six
+      named sets, or no extension. Multiple values are a union, ANDed with the
+      globs. While any filter is set, only files are hits. Sets are defined
+      once, in pkg/filegrep. Duplicates, unknown values and more than 7 entries
+      are refused (400), checked in that order: more than 7 entries ("file_types
+      must have at most 7 entries"), then an unknown value ("unknown file type:
+      <name>"), then a repeat ("file_types must not repeat a type: <name>").
+      Null means the same as omitted.
+  modified_after:
+    type: string
+    format: date-time
+    nullable: true
+    description: >
+      #2205. Modification time on or after this instant (inclusive). Must be
+      earlier than modified_before, else 400 ("modified_after must be earlier
+      than modified_before"). Any valid RFC 3339 instant is a real bound,
+      including 0001-01-01T00:00:00Z. Null means the same as omitted.
+  modified_before:
+    type: string
+    format: date-time
+    nullable: true
+    description: >
+      #2205. Modification time strictly before this instant. Any valid RFC
+      3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means
+      the same as omitted.
+  created_after:
+    type: string
+    format: date-time
+    nullable: true
+    description: >
+      #2205. Creation time on or after this instant (inclusive). A file whose
+      creation time is not reported never matches a created bound and is
+      counted in stats.files_without_created_date. Creation times are read
+      only when a created bound is set. Must be earlier than created_before,
+      else 400 ("created_after must be earlier than created_before"). Any
+      valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z.
+      Null means the same as omitted.
+  created_before:
+    type: string
+    format: date-time
+    nullable: true
+    description: >
+      #2205. Creation time strictly before this instant (same unknown rule as
+      created_after). Any valid RFC 3339 instant is a real bound, including
+      0001-01-01T00:00:00Z. Null means the same as omitted.
+  min_size_bytes:
+    type: integer
+    format: int64
+    minimum: 0
+    nullable: true
+    description: >
+      #2205. At least this many bytes (inclusive). Negative → 400
+      ("min_size_bytes must not be negative"). Greater than max_size_bytes →
+      400 ("min_size_bytes must not be greater than max_size_bytes"). Null
+      means the same as omitted.
+  max_size_bytes:
+    type: integer
+    format: int64
+    minimum: 0
+    nullable: true
+    description: >
+      #2205. At most this many bytes (inclusive); must be >= min_size_bytes.
+      Negative → 400 ("max_size_bytes must not be negative"). Null means the
+      same as omitted.
   context_lines:
     type: integer
     minimum: 0
