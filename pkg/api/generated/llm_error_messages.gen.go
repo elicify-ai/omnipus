@@ -217,6 +217,24 @@ var LLMErrorProviderMessages = map[string]string{
 // the closed message slots (messageSlots in scripts/gen-asyncapi-go); the TypeScript
 // half is llmErrorMessageVariants in src/lib/api/generated/llm-error-messages.ts.
 var LLMErrorMessageVariants = map[string]map[string]string{
+	"media_unsupported": {
+		"provider_message_quoted": "{model} can't read this attachment. {provider} said: \"{provider_says}\". Send the file in another format, or switch to a model that reads it.",
+	},
+	"provider_rejected": {
+		"provider_message_quoted": "{model} declined to answer: \"{provider_says}\". Rephrase the request, or switch model.",
+	},
+	"request_too_large": {
+		"provider_message_quoted": "The request was too large for {model}. {provider} said: \"{provider_says}\". Shorten the message or attachments, or switch to a model with a larger limit.",
+	},
+	"provider_auth_failed": {
+		"provider_message_quoted": "{provider} rejected the API key: \"{provider_says}\". Update the key in Settings → Providers.",
+	},
+	"rate_limited": {
+		"provider_message_quoted": "{provider} is limiting requests: \"{provider_says}\". Retry in a moment, or switch model.",
+	},
+	"quota_billing": {
+		"provider_message_quoted": "{provider} says your account is out of credit: \"{provider_says}\". Top up your {provider} account, or switch to another provider.",
+	},
 	"network": {
 		"final":                "I couldn't reach {provider} ({host}): {reason}. Fix: check your network or proxy.",
 		"final_dns":            "I couldn't reach {provider} ({host}): {reason}. Fix: check your network or the provider's address in Settings → Providers.",
@@ -227,6 +245,27 @@ var LLMErrorMessageVariants = map[string]map[string]string{
 	},
 	"provider_stalled": {
 		"final": "{provider} ({host}) stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model.",
+	},
+	"content_policy": {
+		"provider_message_quoted": "{provider} blocked this request under its content policy: \"{provider_says}\". Rephrase the request.",
+	},
+	"context_too_long": {
+		"provider_message_quoted": "This conversation is too long for {model}, even after I trimmed older turns. {provider} said: \"{provider_says}\". Start a new chat, or switch to a model that can hold more text.",
+	},
+	"schema": {
+		"provider_message_quoted": "I sent {provider} a request it could not process — a bug on my side, not your input. {provider} said: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team.",
+	},
+	"model_retired": {
+		"provider_message_quoted": "{provider} no longer offers {model}: \"{provider_says}\". Pick a new model in the agent's settings.",
+	},
+	"judge_conclusion_failed": {
+		"reason": "I couldn't save the Judge's conclusion: {reason}. Reload the chat; if it repeats, check disk space.",
+	},
+	"bad_model": {
+		"provider_message_quoted": "{provider} doesn't offer the model {model}: \"{provider_says}\". Pick a new model in the agent's settings.",
+	},
+	"provider_request_rejected": {
+		"provider_message_quoted": "{provider} rejected the request for {model}: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team.",
 	},
 	"external_cli_failed": {
 		"start":       "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings.",
@@ -247,6 +286,9 @@ var LLMErrorMessageVariants = map[string]map[string]string{
 	},
 	"delegation_not_resumable": {
 		"no_cli": "I couldn't continue this delegation: its previous conversation can't be resumed. Start a new delegation.",
+	},
+	"unknown": {
+		"provider_message_quoted": "This reply failed with an error. {provider} said: \"{provider_says}\". Retry, or switch model if it repeats.",
 	},
 }
 
@@ -285,6 +327,15 @@ var LLMErrorNeutralVariants = map[string]map[string]string{
 	},
 	"provider_stalled": {
 		"final": "{provider} can't be reached: it did not answer in time",
+	},
+	"context_too_long": {
+		"provider_message_quoted": "This conversation is too long for {model}, even after older turns were trimmed. {provider} said: \"{provider_says}\". Start a new chat, or switch to a model that can hold more text.",
+	},
+	"schema": {
+		"provider_message_quoted": "The request to {provider} could not be processed — a bug in the app, not your input. {provider} said: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team.",
+	},
+	"judge_conclusion_failed": {
+		"reason": "The Judge's conclusion couldn't be saved: {reason}. Reload the chat; if it repeats, check disk space.",
 	},
 	"external_cli_failed": {
 		"start":       "{cli} could not be launched. Check the CLI worker's program path in Settings.",

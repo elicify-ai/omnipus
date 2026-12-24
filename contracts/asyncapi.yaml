@@ -4003,6 +4003,9 @@ components:
         media_unsupported:
           message: "This model can’t use that kind of attachment. Try a different file format, or switch to a model that supports it."
           attribution: model
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{model} can't read this attachment. {provider} said: \"{provider_says}\". Send the file in another format, or switch to a model that reads it."
         media_too_large:
           # Issue #1435/#1483: a provider "image too large / requires N patches" rejection is
           # its own cause, never relabelled media_unsupported. `model` attribution: the
@@ -4012,15 +4015,24 @@ components:
         provider_rejected:
           message: "The model declined to respond to this request. Try rephrasing it, or switch models."
           attribution: model
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{model} declined to answer: \"{provider_says}\". Rephrase the request, or switch model."
         request_too_large:
           message: "The request was too large for this model to accept. Shorten the message or attachments, or switch to a model with a larger limit."
           attribution: product
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "The request was too large for {model}. {provider} said: \"{provider_says}\". Shorten the message or attachments, or switch to a model with a larger limit."
         provider_auth_failed:
           message: "The model provider rejected the API key. Update the key in Settings → Providers."
           attribution: config
           # provider-messages spec §6: templated variant names the failing attempt's
           # provider (C-16); the plain message above is the facts-absent fallback.
           provider_message: "{provider} rejected the API key. Check the key in Settings → Providers."
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} rejected the API key: \"{provider_says}\". Update the key in Settings → Providers."
         rate_limited:
           message: "The model provider is temporarily overloaded. Wait a moment, then retry."
           attribution: provider
@@ -4029,6 +4041,9 @@ components:
           # client-side from the provider_retry frame and is deliberately NOT a server
           # template (§6 mechanics, C-15).
           provider_message: "{provider} is busy right now. You can retry the turn."
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} is limiting requests: \"{provider_says}\". Retry in a moment, or switch model."
         quota_billing:
           # provider-messages spec §7.1/D15: attribution config is FINAL (no placeholder).
           # Facts-absent sentence follows the house "The model provider…" pattern; the
@@ -4037,6 +4052,9 @@ components:
           message: "The model provider says your account is out of credit."
           attribution: config
           provider_message: "{provider} says your account is out of credit."
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} says your account is out of credit: \"{provider_says}\". Top up your {provider} account, or switch to another provider."
         network:
           message: "I couldn't reach the model provider. Check your network or proxy, then retry."
           attribution: ambiguous
@@ -4078,9 +4096,17 @@ components:
         content_policy:
           message: "The model provider blocked this request under its content policy. Try rephrasing to remove the flagged content."
           attribution: provider
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} blocked this request under its content policy: \"{provider_says}\". Rephrase the request."
         context_too_long:
           message: "This turn needed more context than the model can hold, even after trimming older turns automatically. Try a model with a larger context window, or shorten this message."
           attribution: product
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "This conversation is too long for {model}, even after I trimmed older turns. {provider} said: \"{provider_says}\". Start a new chat, or switch to a model that can hold more text."
+          neutral_variants:
+            provider_message_quoted: "This conversation is too long for {model}, even after older turns were trimmed. {provider} said: \"{provider_says}\". Start a new chat, or switch to a model that can hold more text."
         tool_args:
           message: "The model filled in a tool’s arguments incorrectly. Retry, or set Detail level to Verbose in chat settings for details."
           attribution: model
@@ -4090,6 +4116,11 @@ components:
         schema:
           message: "The model provider could not process the request it was sent: a bug in the app, not your input. Retry; if it repeats, please report it to the Omnipus.ai team."
           attribution: product
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "I sent {provider} a request it could not process — a bug on my side, not your input. {provider} said: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team."
+          neutral_variants:
+            provider_message_quoted: "The request to {provider} could not be processed — a bug in the app, not your input. {provider} said: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team."
         agent_not_configured:
           message: "This agent isn’t on any workspace yet, so it has nowhere to work. Add it to a workspace team to get started."
           attribution: config
@@ -4108,6 +4139,9 @@ components:
           message: "This model is no longer offered by its provider. Pick a new model in the agent's settings."
           attribution: config
           provider_message: "This model is no longer offered by {provider}. Pick a new model in the agent's settings."
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} no longer offers {model}: \"{provider_says}\". Pick a new model in the agent's settings."
         needs_provider:
           # ADR-068 FR-046 (2026-08-23 §8b, T068-32) — kept in lockstep with
           # contracts/components/schemas/LLMError.yaml; see that file's comment.
@@ -4128,9 +4162,14 @@ components:
         judge_conclusion_failed:
           # Issue #1306 (SFH R2-3): an operational notice, not a turn exit — the
           # Judge's conclusion could not be fully saved or delivered. It ends no
-          # turn. Not retryable; never a trusted provider message.
+          # turn. Not retryable.
           message: "The Judge's conclusion could not be fully saved or delivered. Check disk space, file permissions and the chat's channel connection, then reload the chat. Set Detail level to Verbose in chat settings for details."
           attribution: ambiguous
+          # Notifications spec §13.2, §13.7 and S-132: the line with the save or delivery error; without one the plain message.
+          variants:
+            reason: "I couldn't save the Judge's conclusion: {reason}. Reload the chat; if it repeats, check disk space."
+          neutral_variants:
+            reason: "The Judge's conclusion couldn't be saved: {reason}. Reload the chat; if it repeats, check disk space."
         delegated_task_limit:
           message: "A delegated task reached its configured limit before finishing. Open its task or session, then adjust the named limit if more work is needed."
           attribution: config
@@ -4141,10 +4180,16 @@ components:
           message: "The model configured for this agent is not offered by its provider (bad_model). Pick a new model in the agent's settings."
           attribution: config
           provider_message: "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings."
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} doesn't offer the model {model}: \"{provider_says}\". Pick a new model in the agent's settings."
         provider_request_rejected:
           message: "The model provider rejected the request as badly formed. Retry; if it repeats, please report it to the Omnipus.ai team."
           attribution: product
           provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} rejected the request for {model}: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team."
         model_route_unavailable:
           message: "The provider for this model could not be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
           attribution: config
@@ -4254,6 +4299,9 @@ components:
         unknown:
           message: "This reply failed with an error. Retry, or switch model if it repeats."
           attribution: unknown
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "This reply failed with an error. {provider} said: \"{provider_says}\". Retry, or switch model if it repeats."
       properties:
         code:
           type: string
@@ -4453,6 +4501,9 @@ components:
         media_unsupported:
           message: "This model can’t use that kind of attachment. Try a different file format, or switch to a model that supports it."
           attribution: model
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{model} can't read this attachment. {provider} said: \"{provider_says}\". Send the file in another format, or switch to a model that reads it."
         media_too_large:
           # Issue #1435/#1483: a provider "image too large / requires N patches" rejection is
           # its own cause, never relabelled media_unsupported. `model` attribution: the
@@ -4462,15 +4513,24 @@ components:
         provider_rejected:
           message: "The model declined to respond to this request. Try rephrasing it, or switch models."
           attribution: model
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{model} declined to answer: \"{provider_says}\". Rephrase the request, or switch model."
         request_too_large:
           message: "The request was too large for this model to accept. Shorten the message or attachments, or switch to a model with a larger limit."
           attribution: product
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "The request was too large for {model}. {provider} said: \"{provider_says}\". Shorten the message or attachments, or switch to a model with a larger limit."
         provider_auth_failed:
           message: "The model provider rejected the API key. Update the key in Settings → Providers."
           attribution: config
           # provider-messages spec §6: templated variant names the failing attempt's
           # provider (C-16); the plain message above is the facts-absent fallback.
           provider_message: "{provider} rejected the API key. Check the key in Settings → Providers."
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} rejected the API key: \"{provider_says}\". Update the key in Settings → Providers."
         rate_limited:
           message: "The model provider is temporarily overloaded. Wait a moment, then retry."
           attribution: provider
@@ -4479,6 +4539,9 @@ components:
           # client-side from the provider_retry frame and is deliberately NOT a server
           # template (§6 mechanics, C-15).
           provider_message: "{provider} is busy right now. You can retry the turn."
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} is limiting requests: \"{provider_says}\". Retry in a moment, or switch model."
         quota_billing:
           # provider-messages spec §7.1/D15: attribution config is FINAL (no placeholder).
           # Facts-absent sentence follows the house "The model provider…" pattern; the
@@ -4487,6 +4550,9 @@ components:
           message: "The model provider says your account is out of credit."
           attribution: config
           provider_message: "{provider} says your account is out of credit."
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} says your account is out of credit: \"{provider_says}\". Top up your {provider} account, or switch to another provider."
         network:
           message: "I couldn't reach the model provider. Check your network or proxy, then retry."
           attribution: ambiguous
@@ -4528,9 +4594,17 @@ components:
         content_policy:
           message: "The model provider blocked this request under its content policy. Try rephrasing to remove the flagged content."
           attribution: provider
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} blocked this request under its content policy: \"{provider_says}\". Rephrase the request."
         context_too_long:
           message: "This turn needed more context than the model can hold, even after trimming older turns automatically. Try a model with a larger context window, or shorten this message."
           attribution: product
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "This conversation is too long for {model}, even after I trimmed older turns. {provider} said: \"{provider_says}\". Start a new chat, or switch to a model that can hold more text."
+          neutral_variants:
+            provider_message_quoted: "This conversation is too long for {model}, even after older turns were trimmed. {provider} said: \"{provider_says}\". Start a new chat, or switch to a model that can hold more text."
         tool_args:
           message: "The model filled in a tool’s arguments incorrectly. Retry, or set Detail level to Verbose in chat settings for details."
           attribution: model
@@ -4540,6 +4614,11 @@ components:
         schema:
           message: "The model provider could not process the request it was sent: a bug in the app, not your input. Retry; if it repeats, please report it to the Omnipus.ai team."
           attribution: product
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "I sent {provider} a request it could not process — a bug on my side, not your input. {provider} said: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team."
+          neutral_variants:
+            provider_message_quoted: "The request to {provider} could not be processed — a bug in the app, not your input. {provider} said: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team."
         agent_not_configured:
           message: "This agent isn’t on any workspace yet, so it has nowhere to work. Add it to a workspace team to get started."
           attribution: config
@@ -4558,6 +4637,9 @@ components:
           message: "This model is no longer offered by its provider. Pick a new model in the agent's settings."
           attribution: config
           provider_message: "This model is no longer offered by {provider}. Pick a new model in the agent's settings."
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} no longer offers {model}: \"{provider_says}\". Pick a new model in the agent's settings."
         needs_provider:
           # ADR-068 FR-046 (2026-08-23 §8b, T068-32) — kept in lockstep with
           # contracts/components/schemas/LLMError.yaml; see that file's comment.
@@ -4578,9 +4660,14 @@ components:
         judge_conclusion_failed:
           # Issue #1306 (SFH R2-3): an operational notice, not a turn exit — the
           # Judge's conclusion could not be fully saved or delivered. It ends no
-          # turn. Not retryable; never a trusted provider message.
+          # turn. Not retryable.
           message: "The Judge's conclusion could not be fully saved or delivered. Check disk space, file permissions and the chat's channel connection, then reload the chat. Set Detail level to Verbose in chat settings for details."
           attribution: ambiguous
+          # Notifications spec §13.2, §13.7 and S-132: the line with the save or delivery error; without one the plain message.
+          variants:
+            reason: "I couldn't save the Judge's conclusion: {reason}. Reload the chat; if it repeats, check disk space."
+          neutral_variants:
+            reason: "The Judge's conclusion couldn't be saved: {reason}. Reload the chat; if it repeats, check disk space."
         delegated_task_limit:
           message: "A delegated task reached its configured limit before finishing. Open its task or session, then adjust the named limit if more work is needed."
           attribution: config
@@ -4591,10 +4678,16 @@ components:
           message: "The model configured for this agent is not offered by its provider (bad_model). Pick a new model in the agent's settings."
           attribution: config
           provider_message: "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings."
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} doesn't offer the model {model}: \"{provider_says}\". Pick a new model in the agent's settings."
         provider_request_rejected:
           message: "The model provider rejected the request as badly formed. Retry; if it repeats, please report it to the Omnipus.ai team."
           attribution: product
           provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "{provider} rejected the request for {model}: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team."
         model_route_unavailable:
           message: "The provider for this model could not be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
           attribution: config
@@ -4704,6 +4797,9 @@ components:
         unknown:
           message: "This reply failed with an error. Retry, or switch model if it repeats."
           attribution: unknown
+          # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
+          variants:
+            provider_message_quoted: "This reply failed with an error. {provider} said: \"{provider_says}\". Retry, or switch model if it repeats."
       properties:
         code:
           type: string
