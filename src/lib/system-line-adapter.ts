@@ -183,7 +183,8 @@ function fromErrorCarrier(frame: ErrorFrame | ReplayErrorFrame): SystemLineConte
     return { line_id: lineId, line_type: 'error', text: frame.message, min_level: 'normal', ...createdAt }
   }
   if (le.code === 'turn_canceled') {
-    return { line_id: lineId, line_type: 'info', text: 'You stopped this reply.', min_level: 'normal', ...createdAt }
+    // A stopped turn is an info line with the catalogue sentence, not an error.
+    return { line_id: lineId, line_type: 'info', text: getLLMErrorDisplay(le, false).message, min_level: 'normal', ...createdAt }
   }
   // Details are always carried; the renderer decides by level (L9, FR-040).
   const display = getLLMErrorDisplay(le, false)
@@ -217,7 +218,8 @@ export function failedReplyToSystemLine(
 ): SystemLineContent {
   const lineId = `error:${message.id}`
   if (message.errorCode === 'turn_canceled') {
-    return { line_id: lineId, line_type: 'info', text: 'You stopped this reply.', min_level: 'normal' }
+    // The stored sentence is the catalogue's "This turn was stopped before it finished."
+    return { line_id: lineId, line_type: 'info', text: message.content ?? '', min_level: 'normal' }
   }
   const action = message.errorCode !== undefined ? errorAction(message.errorCode, sessionId) : undefined
   return {
