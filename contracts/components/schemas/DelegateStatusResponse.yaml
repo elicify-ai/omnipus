@@ -68,10 +68,7 @@ properties:
   isolation_branch:
     type: string
     description: >
-      The branch created for this child's copy. Present under the same
-      recorded-binding conditions as isolation_path, including a partial
-      removal where only the branch (or only the folder) survived — the
-      hand-back and prose name the survivor.
+      Present only after the branch is in the project.
   isolation_changed:
     type: boolean
     description: >
