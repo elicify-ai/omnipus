@@ -46,6 +46,11 @@ type steeringQueue struct {
 	// lifecycle record change, which must never wait for mu.
 	copyRemovalMu sync.Mutex
 	copyRemoval   map[string]*isolationCopyRemovingError
+	// reviving counts, per helper session, the revivals between their
+	// registration (directly before the instruction is saved) and their end;
+	// while one is counted the mark is not set and the copy stays. Memory
+	// only, under copyRemovalMu, like the mark.
+	reviving map[string]int
 }
 
 type steeringTerminalTransition struct {
@@ -394,26 +399,70 @@ func (sq *steeringQueue) finishingPending(scope string) bool {
 	return transition != nil && len(transition.finishingItems) > 0
 }
 
+// copyRemovalDecision is markCopyRemoval's answer.
+type copyRemovalDecision int
+
+const (
+	// copyRemovalMarked: the mark is set; the removal may go ahead.
+	copyRemovalMarked copyRemovalDecision = iota
+	// copyRemovalAccepted: input waits in the finishing window; its round
+	// starts in this copy, so nothing is removed or recorded yet.
+	copyRemovalAccepted
+	// copyRemovalReviving: a revival is under way; the copy is kept and the
+	// end is recorded like any kept copy.
+	copyRemovalReviving
+)
+
 // markCopyRemoval decides, under the queue's lock, whether the run end step
-// may remove scope's isolated copy now (#1979 FR-038): false when input was
-// accepted into the open finishing window (the copy stays for the next
-// round). Otherwise it sets the helper's removal mark and returns true; from
-// then on an item is refused (pushItemScopeChecked), and so is a revival
+// may remove scope's isolated copy now (#1979 FR-038). Input accepted into
+// the open finishing window, or a registered revival, keeps the copy.
+// Otherwise it sets the helper's removal mark; from then on an item is
+// refused (pushItemScopeChecked), and so is a revival
 // (reviveStoppedSessionWith), until clearCopyRemoval.
-func (sq *steeringQueue) markCopyRemoval(scope, outcome string) bool {
+func (sq *steeringQueue) markCopyRemoval(scope, outcome string) copyRemovalDecision {
 	sq.mu.Lock()
 	defer sq.mu.Unlock()
 	scope = normalizeSteeringScope(scope)
 	if transition := sq.terminalizing[scope]; transition != nil && len(transition.finishingItems) > 0 {
-		return false
+		return copyRemovalAccepted
 	}
 	sq.copyRemovalMu.Lock()
 	defer sq.copyRemovalMu.Unlock()
+	if sq.reviving[scope] > 0 {
+		return copyRemovalReviving
+	}
 	if sq.copyRemoval == nil {
 		sq.copyRemoval = make(map[string]*isolationCopyRemovingError)
 	}
 	sq.copyRemoval[scope] = &isolationCopyRemovingError{sessionID: scope, outcome: outcome}
-	return true
+	return copyRemovalMarked
+}
+
+// registerRevival counts a revival of scope that is about to save its
+// instruction, unless the removal mark is already set: then it returns the
+// mark's refusal and counts nothing. The returned release ends the count
+// once; the caller defers it on every exit.
+func (sq *steeringQueue) registerRevival(scope string) (release func(), refused error) {
+	scope = normalizeSteeringScope(scope)
+	sq.copyRemovalMu.Lock()
+	defer sq.copyRemovalMu.Unlock()
+	if removing := sq.copyRemoval[scope]; removing != nil {
+		return func() {}, removing
+	}
+	if sq.reviving == nil {
+		sq.reviving = make(map[string]int)
+	}
+	sq.reviving[scope]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			sq.copyRemovalMu.Lock()
+			defer sq.copyRemovalMu.Unlock()
+			if sq.reviving[scope]--; sq.reviving[scope] <= 0 {
+				delete(sq.reviving, scope)
+			}
+		})
+	}, nil
 }
 
 // clearCopyRemoval drops scope's removal mark once the removal result is
@@ -451,6 +500,10 @@ func (e *isolationCopyRemovingError) Error() string {
 }
 
 func (e *isolationCopyRemovingError) Unwrap() error { return errSteeringScopeClosed }
+
+// RefusalText is the sentence as written, publishable without the generic
+// retry advice (pkg/tools.refusalTexter): a retry can never succeed here.
+func (e *isolationCopyRemovingError) RefusalText() string { return e.Error() }
 
 // isolationOutcomeWord is a final end as the refusal texts name it: done or
 // failed.
@@ -916,6 +969,16 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 	}()
 	if reviveAfterAvailabilityTestHook != nil {
 		reviveAfterAvailabilityTestHook(sessionID)
+	}
+	// #1979 FR-038: counted directly before anything is saved, and released
+	// on every exit after the generation change. While counted, the run end
+	// step keeps the copy; once its removal mark is set, nothing is saved.
+	if al.steering != nil {
+		release, refused := al.steering.registerRevival(sessionID)
+		defer release()
+		if refused != nil {
+			return false, refused
+		}
 	}
 	// [Defect 4, ADR-091 fix lane RX-DELIVERY, HIGH] The instruction lands
 	// BEFORE the generation is minted, and a failure refuses the revive
