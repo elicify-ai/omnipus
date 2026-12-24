@@ -24,13 +24,12 @@
 // The observer seam (notifications spec §14.3, D73): StartDiskObserver
 // installs the bounded in-memory queue and returns its receive side;
 // DiskObserverQueueSize is its capacity (256 events); DiskObserverDropped
-// counts drops. On the pre-step-1 tree this file does not compile — the
-// missing symbols are the red, loudly.
+// counts drops. Missing symbols block execution; a compiler error is not
+// behavioural assertion evidence.
 //
-// s1seams gate: StartDiskObserver, WriteOutcome, DiskObserverQueueSize and
-// DiskObserverDropped are the second half's seams — the s1seams build's
-// compile error naming them is the red; the default build of the package
-// stays clean for its own tests.
+// The s1seams tag selects these API tests during integration.
+// TestDiskObserverImplementationRequired fails explicitly in the default
+// selection until its blocker is reconciled with the real implementation.
 //go:build s1seams
 
 package fileutil

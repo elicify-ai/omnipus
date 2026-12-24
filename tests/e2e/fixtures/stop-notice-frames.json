@@ -3,86 +3,59 @@
   "cases": {
     "approved": [
       {
-        "notification": {
-          "body": "Stop did not withdraw 1 already-approved tool request(s). Those actions may already have run.",
-          "category": "system_wide",
-          "created_at_ms": 1792645200000,
-          "id": "approved-a",
-          "read": false,
-          "revision": 1,
-          "severity": "warning",
-          "target": {
-            "screen": "chat",
-            "session_id": "stop-notice-owner"
-          },
-          "title": "Some requests were already approved",
-          "type": "stop_notice"
+        "line": {
+          "created_at": "2026-10-22T08:00:00Z",
+          "line_id": "approved-a",
+          "line_type": "warning",
+          "min_level": "normal",
+          "text": "Stop couldn't withdraw tool requests you had already approved: 1 of them may already have run. Check their results in this chat."
         },
-        "popup": false,
-        "type": "notification_created"
+        "seq": 1,
+        "session_id": "stop-notice-owner",
+        "type": "system_line"
       }
     ],
     "approved_zero": [],
     "latch_expired": [
       {
-        "notification": {
-          "body": "Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again.",
-          "category": "system_wide",
-          "created_at_ms": 1792645200000,
-          "id": "latch_expired-a",
-          "read": false,
-          "revision": 1,
-          "severity": "warning",
-          "target": {
-            "screen": "chat",
-            "session_id": "stop-notice-owner"
-          },
-          "title": "Stop did not take effect",
-          "type": "stop_notice"
+        "line": {
+          "created_at": "2026-10-22T08:00:00Z",
+          "line_id": "latch_expired-a",
+          "line_type": "warning",
+          "min_level": "normal",
+          "text": "I found nothing running to stop before the Stop request ran out of time. If this reply is still working, press Stop again."
         },
-        "popup": false,
-        "type": "notification_created"
+        "seq": 1,
+        "session_id": "stop-notice-owner",
+        "type": "system_line"
       }
     ],
+    "latch_no_session": [],
     "no_recipient": [],
     "partial_and_failure": [
       {
-        "notification": {
-          "body": "stopped 1 of 2; 1 unreachable",
-          "category": "system_wide",
-          "created_at_ms": 1792645200000,
-          "id": "partial_and_failure-a",
-          "read": false,
-          "revision": 1,
-          "severity": "warning",
-          "target": {
-            "screen": "chat",
-            "session_id": "stop-notice-owner"
-          },
-          "title": "Stop was incomplete",
-          "type": "stop_notice"
+        "line": {
+          "created_at": "2026-10-22T08:00:00Z",
+          "line_id": "partial_and_failure-a",
+          "line_type": "warning",
+          "min_level": "normal",
+          "text": "I couldn't stop all of this reply's work: some of it could not be reached and may still be running. Press Stop again."
         },
-        "popup": false,
-        "type": "notification_created"
+        "seq": 1,
+        "session_id": "stop-notice-owner",
+        "type": "system_line"
       },
       {
-        "notification": {
-          "body": "cancel failed: the Stop request could not be completed. Details are in the server log.",
-          "category": "system_wide",
-          "created_at_ms": 1792645200000,
-          "id": "partial_and_failure-b",
-          "read": false,
-          "revision": 1,
-          "severity": "error",
-          "target": {
-            "screen": "chat",
-            "session_id": "stop-notice-owner"
-          },
-          "title": "Stop could not be completed",
-          "type": "stop_notice"
+        "line": {
+          "created_at": "2026-10-22T08:00:00Z",
+          "line_id": "partial_and_failure-b",
+          "line_type": "warning",
+          "min_level": "normal",
+          "text": "I couldn't complete the Stop request. Press Stop again; if it repeats, please report it to the Omnipus.ai team."
         },
-        "popup": false,
-        "type": "notification_created"
+        "seq": 2,
+        "session_id": "stop-notice-owner",
+        "type": "system_line"
       }
     ],
     "real_turn_error_control": [
@@ -94,23 +67,16 @@
     ],
     "settlement_failure": [
       {
-        "notification": {
-          "body": "Stop could not finish; required storage or notice publication failed. Retry after storage is repaired.",
-          "category": "system_wide",
-          "created_at_ms": 1792645200000,
-          "id": "settlement_failure-a",
-          "read": false,
-          "revision": 1,
-          "severity": "error",
-          "target": {
-            "screen": "chat",
-            "session_id": "stop-notice-owner"
-          },
-          "title": "Stop could not finish",
-          "type": "stop_notice"
+        "line": {
+          "created_at": "2026-10-22T08:00:00Z",
+          "line_id": "settlement_failure-a",
+          "line_type": "warning",
+          "min_level": "normal",
+          "text": "I couldn't finish stopping this reply because its state could not be saved. Press Stop again; if this repeats, check the server's storage."
         },
-        "popup": false,
-        "type": "notification_created"
+        "seq": 1,
+        "session_id": "stop-notice-owner",
+        "type": "system_line"
       }
     ]
   }

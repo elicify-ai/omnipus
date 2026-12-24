@@ -1,21 +1,19 @@
-// stop_notice_log_injection_test.go — CodeQL go/log-injection on
-// pkg/gateway/stop_notice.go (#1604, CA scope addition 2026-12-10).
-//
-// publishStopNotice logs the session id of a Stop. On the web path that id is
-// the session_id of the client's cancel frame (websocket_cancel.go::
-// handleCancelShown checks only that it is not empty), so a request value
-// reaches these log lines. Like every other gateway log line that carries a
-// request value (#2051), it must reach the log handler with its line breaks
-// escaped, so it cannot forge a second log record.
+// Stop-line save errors retain the #2051/#1604 log-injection guard when
+// stop_notice leaves the centre (§6/D68). FR-L2-2 requires the session id
+// in the ERROR; client-supplied line breaks must be escaped before they
+// reach the log handler, not merely quoted by that handler.
 
 package gateway
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
 // rawAttrRecorder is a slog.Handler that keeps every attribute value exactly
@@ -67,20 +65,23 @@ func assertNoRawLineBreaks(t *testing.T, rec *rawAttrRecorder) {
 	}
 }
 
-// No authenticated recipient: the Warn line carries the client's session id.
-func TestStopNotice_NoRecipientLogEscapesSessionID(t *testing.T) {
+// The missing transcript forces the FR-L2-2 error path of the settled class.
+func TestStopLine_SettledSaveFailureLogEscapesSessionID(t *testing.T) {
+	f := newStopHelperApprovalFixture(t)
+	f.h.notifStore = nil
 	rec := recordRawSlogAttrs(t)
-	h := &WSHandler{}
-	h.publishStopNotice(nil, forgedStopSessionID, "failed", "Stop could not be completed",
-		"cancel failed", "error")
+	f.h.buildCancelHooks(f.wc).OnStopSettled(forgedStopSessionID, errors.New("injected settlement failure"))
 	assertNoRawLineBreaks(t, rec)
 }
 
-// Store unavailable: the Error line carries the client's session id.
-func TestStopNotice_StoreUnavailableLogEscapesSessionID(t *testing.T) {
+// A second producer exercises the partial class with the same unsafe id.
+func TestStopLine_PartialSaveFailureLogEscapesSessionID(t *testing.T) {
+	f := newStopHelperApprovalFixture(t)
+	f.h.notifStore = nil
 	rec := recordRawSlogAttrs(t)
-	h := &WSHandler{}
-	h.publishStopNotice(&wsConn{userID: "stop-owner"}, forgedStopSessionID, "failed",
-		"Stop could not be completed", "cancel failed", "error")
+	f.h.sendCancelPartialNotice(f.wc, forgedStopSessionID, steer.CancelReport{
+		Reached:     []string{forgedStopSessionID},
+		Unreachable: []steer.UnreachableSession{{ID: "unreachable-helper", Reason: "saved data is unreadable"}},
+	})
 	assertNoRawLineBreaks(t, rec)
 }

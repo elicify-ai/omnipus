@@ -31,7 +31,9 @@ import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { useConnectionStore } from '@/store/connection'
 import { ApiError } from '@/lib/api-error'
-import type { WsConnection } from '@/lib/ws'
+import { parseFrameSafe, type ServerFrame, type WsConnection } from '@/lib/ws'
+import * as chat from '@/store/chat'
+import stopInputs from '../../../../tests/e2e/fixtures/stop-notice-frames.json'
 import {
   makeChangedFrame,
   makeClearedFrame,
@@ -321,28 +323,41 @@ describe('§10.1 removal, actions, D70 suppression, announcements', () => {
     expectShown('Loud one', '§10.1: the control pop-up is unaffected by the quiet frames')
   })
 
-  it('a stop_notice outcome never pops up (D68 12:05Z / D31)', () => {
+  it('a Stop system line reaches its chat without a centre entry or popup (FR-L2-3/D68)', () => {
+    act(() => {
+      useChatStore.setState(useChatStore.getInitialState(), true)
+      useSessionStore.getState().setActiveSession(stopInputs.owner_session_id, 'mia')
+    })
     render(<ToastContainer />)
     // Control first: the assertions can see a pop-up showing at all.
     act(() => {
       useChatStore.getState().handleFrame(popup('p-control', { type: 'task_failed', severity: 'error', title: 'Control one' }))
     })
     expectShown('Control one', 'BLOCKED: §10.1 pop-up host not implemented')
+    const before = structuredClone(useNotificationsStore.getState().byId)
+    const beforeOrder = [...useNotificationsStore.getState().order]
+    const beforeUnread = useNotificationsStore.getState().unreadCount
 
-    // The producer sends every Stop outcome with popup false (D68: never a
-    // pop-up); the host renders none for it — and the control stays, so the
-    // empty result is not vacuous.
-    act(() => {
-      useChatStore.getState().handleFrame(
-        makeCreatedFrame(
-          makeNotification({ id: 'p-stop', type: 'stop_notice', category: 'system_wide', severity: 'warning', title: 'Stop could not finish', target: { screen: 'chat', session_id: 'sess-stop' } }),
-          false,
-        ),
-      )
-    })
-    expect(popupsShowing('Stop could not finish').length, 'D68: a Stop outcome never pops up').toBe(0)
-    expect(useNotificationsStore.getState().byId['p-stop'], 'the entry still lands in the centre').toBeDefined()
-    expectShown('Control one', 'D68: the control pop-up is unaffected')
+    const raw = stopInputs.cases.latch_expired[0]
+    const frame = parseFrameSafe(raw)
+    if (!frame) throw new Error('BLOCKED: system_line carrier not implemented — required by §7.5/FR-L2-3')
+    expect(frame.type, '§7.5: the Stop producer uses the chat carrier').toBe('system_line')
+    act(() => useChatStore.getState().handleFrame(frame as ServerFrame))
+    const getter: unknown = Reflect.get(chat, 'getSystemLines')
+    if (typeof getter !== 'function') {
+      throw new Error('BLOCKED: getSystemLines observation seam not implemented — required to test FR-L2-3')
+    }
+    const lines: unknown = getter(stopInputs.owner_session_id)
+    expect(lines, 'instrument: the Stop line was consumed, not silently dropped').toHaveLength(1)
+    expect(lines).toEqual([expect.objectContaining({
+      line_id: 'latch_expired-a', line_type: 'warning', min_level: 'normal', created_at: '2026-10-22T08:00:00Z',
+      text: 'I found nothing running to stop before the Stop request ran out of time. If this reply is still working, press Stop again.',
+    })])
+    expect(popupsShowing(raw.line.text), 'FR-L2-3: no popup for the Stop line').toHaveLength(0)
+    expect(useNotificationsStore.getState().byId, 'FR-L2-3: no centre item').toStrictEqual(before)
+    expect(useNotificationsStore.getState().order).toStrictEqual(beforeOrder)
+    expect(useNotificationsStore.getState().unreadCount).toBe(beforeUnread)
+    expectShown('Control one', 'FR-L2-3: the control popup is unaffected')
   })
 
   it('one main action from target plus Dismiss; the action navigates and never approves in place (§10.1, D39)', async () => {    render(<ToastContainer />)

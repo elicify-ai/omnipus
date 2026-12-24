@@ -12,20 +12,17 @@
 // WIRING: every DS-NET row drives the REAL ClassifyFailure with a real error
 // value (the spec's "Input (attempt outcome)" column turned into the error
 // the adapter would actually produce), and the expected class/reason derive
-// from the DS-NET table verbatim. On the pre-step-1 tree this file does not
-// compile — the missing symbols (ClassifyFailure, FailureClass and its
-// values) are the red, loudly; from the step-1 tree it compiles and runs
-// every row.
+// from the DS-NET table verbatim. Missing symbols block execution; they do
+// not prove any behavioural assertion failed.
 //
 // Rows 19–24 of DS-NET are "not observed": those outcomes never produce a
 // dispatched-attempt error, so there is no input the classifier could
 // receive — they are pinned as comments here (19, 21–24) plus the
 // machine-checkable half of row 20 (cancellation classifies to ok=false).
 //
-// s1seams gate: this file drives pkg/providers::ClassifyFailure, the §14.1
-// classifier the second half adds — it does not exist on the pre-change
-// tree, so the s1seams build's compile error naming ClassifyFailure is the
-// red; the default build of the package stays clean for its own tests.
+// The s1seams tag selects the dataset while its new API is integrated.
+// TestFailureClassifierImplementationRequired makes missing implementation
+// loud in the default selection too. Neither replaces behavioural evidence.
 //go:build s1seams
 
 package providers

@@ -23,9 +23,8 @@ package gateway
 // The kind/resource VALUES are not individually pinned by the spec (only the
 // field names and the incident identity `resources:disk` are), so the line
 // asserts pin the message, the field names, the resource name and the
-// absence of provider fields — the tightest spec-derivable oracle. RED: the
-// s1seams compile gate (see incident_state_machine_test.go's header).
-package gateway
+// absence of provider fields — the tightest spec-derivable oracle. Missing
+// tracker support is an explicit blocker, not behavioural failure evidence.
 
 import (
 	"os"

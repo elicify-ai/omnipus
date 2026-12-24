@@ -13,17 +13,15 @@
 // untouched; together, the whole value is replaced.
 //
 // WIRING: the DS-EXTRACT rows drive the real extractor
-// pkg/agent::extractProviderSays (§13.3). On the pre-step-1 tree this file
-// does not compile — the missing symbol is the red, loudly; from the
-// step-1 tree it compiles and runs every row. Expected values derive from
-// the spec's DS-EXTRACT row text (rows 9/10/12 are contracts — cap, control
+// pkg/agent::extractProviderSays (§13.3). A missing symbol blocks execution;
+// it does not prove a behavioural assertion failed. Expected values derive
+// from the spec's DS-EXTRACT row text (rows 9/10/12 are contracts — cap, control
 // chars, rune-safe cut — not literal strings; the derivations sit on each
 // row).
 //
-// s1seams gate: this file drives pkg/agent::extractProviderSays, the §13.3/D81
-// extraction the second half adds — it does not exist on the pre-change
-// tree, so the s1seams build's compile error naming extractProviderSays is
-// the red; the default build of the package stays clean for its own tests.
+// The s1seams tag selects the dataset while its new API is integrated.
+// TestProviderSaysExtractorImplementationRequired also fails explicitly in
+// the default selection. Neither replaces executed behavioural assertions.
 //go:build s1seams
 
 package agent

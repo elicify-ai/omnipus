@@ -10,8 +10,8 @@ package gateway
 // tracker's entry seams directly — startIncidentTracker (gateway boot side),
 // AgentLoop.SetTurnWaitBudget (the D14 wait-budget seam) and
 // notifications.Store.OpenIncidents (restart seeding) — which do not exist on
-// the pre-change tree. RED is the compile error naming those symbols; once
-// they land, every test below runs behaviourally against the real stack —
+// the pre-change tree. Their absence blocks execution, not a behavioural
+// assertion. Once implemented, these tests drive the real stack —
 // real failing and succeeding turns over scripted provider edges at the
 // network boundary, the real notification store, and the real forwarder
 // frames on the fixture connection. A stub cannot turn them green: the
