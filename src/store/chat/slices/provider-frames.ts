@@ -190,9 +190,9 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
         }))
         return true
       }
-      // The store manages the notice slot only; the recovered note and the
-      // stale retry-line clear are handled here so the reducer stays the one
-      // place that owns these slots' invariants.
+      // The store manages the notice slots only; the stale retry-line clear
+      // is handled here so the reducer stays the one place that owns these
+      // slots' invariants.
       if (statusFrame.state === 'waiting') {
         // C-11 — the receipt anchor, captured at reducer entry (same rule as
         // the provider_retry case above).
@@ -223,31 +223,11 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
       }
       if (statusFrame.state === 'recovered') {
         // The call succeeded after automatic retries (#1280). The notice
-        // goes, a stale "Retrying now…" line cannot survive a success, and
-        // the chat gets the short recovered note (docs/troubleshooting.md:
-        // "the chat notes that the connection came back and after how many
-        // retries").
-        const retries = statusFrame.retries
-        if (typeof retries !== 'number' || !Number.isFinite(retries) || retries < 1) {
-          // Contract violation (retries is what the note exists to say).
-          // Render nothing rather than invented copy.
-          logDiagnostic('chatProviderStatusSkipped', { sessionId: targetSid, frameState: statusFrame.state })
-          withBucket(targetSid, () => ({ providerStatusEvent: null, providerRetryEvent: null }))
-          return true
-        }
-        const note: ChatMessage = {
-          id: generateId(),
-          role: 'system',
-          content: `Connection came back — the model answered after ${retries} ${retries === 1 ? 'retry' : 'retries'}.`,
-          timestamp: new Date().toISOString(),
-          status: 'done',
-          isStreaming: false,
-        }
-        withBucket(targetSid, (b) => ({
-          providerStatusEvent: null,
-          providerRetryEvent: null,
-          ...applyMessageArray([...getMessages(b), note], b),
-        }))
+        // goes and a stale "Retrying now..." line cannot survive a success.
+        // No browser note: the server saves the one recovered record line
+        // (shown from the Verbose detail level), so a note here would
+        // repeat it.
+        withBucket(targetSid, () => ({ providerStatusEvent: null, providerRetryEvent: null }))
         return true
       }
       // Unknown state (forward compat: a newer backend, or a corrupted
