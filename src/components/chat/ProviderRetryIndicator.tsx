@@ -1,12 +1,9 @@
 /**
- * ProviderRetryIndicator — provider-messages spec §8 (TDD row 17/25/34),
- * flat per D10: no card, no border, no box — a muted mono line with one
- * kind-colored dot, in the grey event-line grammar the delegation lines use
- * (`DelegationEventLine.tsx`). It reuses `RateLimitIndicator`'s per-second
- * interval + `role="status"` pattern but deliberately does NOT copy its
- * success-colour-at-zero or its dismiss button — this indicator has NO
- * dismiss control and never shows success colour (the retrying-now state is
- * warning-toned, not success-toned).
+ * ProviderRetryIndicator — provider-messages spec §8 (TDD row 17/25/34):
+ * the countdown and announcement logic of the retry line. The line itself is
+ * drawn by `SystemLine`, the one renderer (notifications spec §11.1, §11.2):
+ * a warning line, in progress while it waits, with no dismiss control and
+ * never a success colour.
  *
  * Countdown (C-11/C-15): the mm:ss is derived from `retry_at − serverNow`,
  * where `serverNow = sent_at + (clientNow − receivedAt)` and receivedAt is
@@ -25,15 +22,15 @@
  * contract makes it required together with its producer) keep the cause
  * wording below. The provider's own words are quoted after the sentence when
  * it does not already carry them (§11.1), and the technical facts (failure
- * class, reason, HTTP status) sit in a "Technical details" row at Verbose
- * (collapsed) and Debug (open), never at Normal (§12.2 L8/L9).
+ * class, reason, HTTP status) are the line's technical details, which
+ * `SystemLine` shows at Verbose (collapsed) and Debug (open), never at Normal
+ * (§12.2 L8/L9).
  */
 import { useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { providerSaysForMainLine } from '@/lib/llm-error'
-import { retryTechnicalDetails } from '@/lib/system-line-adapter'
-import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { retryTechnicalDetails, type SystemLineContent } from '@/lib/system-line-adapter'
+import { SystemLine } from './SystemLine'
 
 export interface ProviderRetryIndicatorProps {
   /** The candidate the chain is currently waiting on (e.g. "OpenRouter"). */
@@ -235,18 +232,11 @@ function computeAnnouncement(props: ProviderRetryIndicatorProps): { key: string;
 export function ProviderRetryIndicator(props: ProviderRetryIndicatorProps) {
   const { provider, model, retryAt, sentAt, receivedAt, attempt, maxAttempts, previousProvider, previousModel, errorCode, text, label, liveRegion = true, testId = 'provider-retry-indicator' } = props
   const [nowMs, setNowMs] = useState(() => Date.now())
-  const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const details = retryTechnicalDetails({
     error_code: errorCode ?? '',
     ...(isFailureReason(props.reason) ? { reason: props.reason } : {}),
     ...(typeof props.httpStatus === 'number' ? { http_status: props.httpStatus } : {}),
   })
-  const showDetails = details !== undefined && detailLevel !== 'normal'
-  const [detailsOpen, setDetailsOpen] = useState(detailLevel === 'debug')
-  useEffect(() => {
-    setDetailsOpen(detailLevel === 'debug')
-  }, [detailLevel])
-
   useEffect(() => {
     const interval = setInterval(() => {
       // The per-second mm:ss is delivered in the tick it is computed: a
@@ -292,44 +282,29 @@ export function ProviderRetryIndicator(props: ProviderRetryIndicatorProps) {
   const announcementText = waiting ? announcement.text : 'Retrying now…'
   const visibleText = waiting ? buildWaitingLine(props, remaining) : 'Retrying now…'
 
-  const line = (
-    <div
-      data-testid={testId}
-      data-state={waiting ? 'waiting' : 'retrying-now'}
-      className="flex min-w-0 items-center gap-[var(--space-1)] px-[var(--space-3)] py-[var(--space-0-5)]"
-    >
-      <span aria-hidden className="size-2 shrink-0 rounded-full bg-[var(--color-warning)]" />
-      {/* MAJ-016 — the frozen full line is announced once per attempt; the
-          ticking mm:ss span below sits OUTSIDE this live region. #1537: a
-          named helper row leaves announcing to the named-row area. */}
-      {liveRegion && (
-        <div role="status" aria-live="polite" className="sr-only">
-          {announcementText}
-        </div>
-      )}
-      {/* 6b U3b — wraps, never truncates: at the narrow width the Team panel
-          leaves, the cause, countdown and "(attempt N of M)" stay readable. */}
-      <span className="min-w-0 break-words font-mono text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
-        {label !== undefined && `${label}: `}
-        {visibleText}
-      </span>
-    </div>
-  )
-  if (!showDetails) return line
+  // §11.1 / §11.2: the retry line is a warning line drawn by the one
+  // renderer, in progress while it waits. The animated ellipsis is the
+  // renderer's, so the sentence's own closing "…" is handed over as the
+  // in-progress mark instead of being drawn twice.
+  const shown = `${label !== undefined ? `${label}: ` : ''}${visibleText}`
+  const inProgress = shown.endsWith('…')
+  const content: SystemLineContent = {
+    line_id: `provider-retry:${provider}:${model}:${attempt}`,
+    line_type: 'warning',
+    in_progress: inProgress,
+    text: inProgress ? shown.slice(0, -1) : shown,
+    min_level: 'normal',
+    ...(details !== undefined ? { details } : {}),
+  }
   return (
-    <div className="min-w-0">
-      {line}
-      <div className="px-[var(--space-3)]" data-testid={`${testId}-details`}>
-        <DisclosureRow expanded={detailsOpen} onExpandedChange={setDetailsOpen} expandable>
-          <span>Technical details</span>
-        </DisclosureRow>
-        {detailsOpen && (
-          <pre className="whitespace-pre-wrap break-words font-mono text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
-            {details}
-          </pre>
-        )}
-      </div>
-    </div>
+    <SystemLine
+      line={content}
+      provenance="live"
+      announcement={announcementText}
+      liveRegion={liveRegion}
+      testId={testId}
+      state={waiting ? 'waiting' : 'retrying-now'}
+    />
   )
 }
 

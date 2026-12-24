@@ -34,6 +34,21 @@ export interface SystemLineProps {
    * through the existing regenerate path, and never reaches this callback.
    */
   onAction?: (action: SystemLineAction) => void
+  /**
+   * The text of the live region, when the caller decides when a line counts
+   * as new (the retry line announces once per attempt, §11.1). Without it the
+   * line's own text is announced once, frozen at first render.
+   */
+  announcement?: string
+  /**
+   * False when a surrounding area owns the one live region (the named helper
+   * rows, #1537 FR-010). Defaults to true.
+   */
+  liveRegion?: boolean
+  /** Test id of the line element; defaults to "system-line". */
+  testId?: string
+  /** `data-state` of the line element, for lines with a lifecycle (the retry line). */
+  state?: string
 }
 
 interface LineTypeStyle {
@@ -90,7 +105,7 @@ function retryableUserMessageId(sessionId: string, turnId: string): string | nul
   return null
 }
 
-export function SystemLine({ line, provenance, onAction }: SystemLineProps) {
+export function SystemLine({ line, provenance, onAction, announcement: announcementOverride, liveRegion = true, testId = 'system-line', state }: SystemLineProps) {
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const reducedMotion = usePrefersReducedMotion()
   const style = LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info
@@ -117,7 +132,8 @@ export function SystemLine({ line, provenance, onAction }: SystemLineProps) {
 
   // §11.1: a live line is announced once when it appears; the text is frozen
   // at first render so a re-render never re-announces. History never announces.
-  const announcement = useRef(`${style.prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`)
+  const ownAnnouncement = useRef(`${style.prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`)
+  const announcement = announcementOverride ?? ownAnnouncement.current
 
   const action = line.action
   const handleAction = () => {
@@ -137,7 +153,8 @@ export function SystemLine({ line, provenance, onAction }: SystemLineProps) {
   return (
     <div className="min-w-0" data-testid="system-line-root">
       <div
-        data-testid="system-line"
+        data-testid={testId}
+        data-state={state}
         data-line-type={line.line_type}
         data-line-id={line.line_id}
         data-in-progress={inProgress ? 'true' : undefined}
@@ -149,13 +166,15 @@ export function SystemLine({ line, provenance, onAction }: SystemLineProps) {
           aria-hidden="true"
           className={cn('shrink-0', style.colorClass, animate && 'animate-pulse')}
         />
-        {provenance === 'live' && (
-          <span role="status" aria-live="polite" className="sr-only">
-            {announcement.current}
-          </span>
+        {provenance === 'live' && liveRegion && (
+          <div role="status" aria-live="polite" className="sr-only">
+            {announcement}
+          </div>
         )}
+        {/* The hidden prefix sits beside the text, not inside it, so the
+            text element holds exactly what a sighted person reads. */}
+        <div className="sr-only">{style.prefix} </div>
         <span className={cn('min-w-0 break-words', style.weightClass)}>
-          <span className="sr-only">{style.prefix} </span>
           {line.text}
           {providerSays !== null && (
             <>
