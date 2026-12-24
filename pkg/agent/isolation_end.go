@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -62,9 +61,9 @@ type isolationEndResult struct {
 	outsideUnchecked bool
 	checkFailure     string
 	notRemoved       string
-	// survivorFolder / survivorBranch: a removal that stopped partway.
-	survivorFolder bool
-	survivorBranch bool
+	// partlyRemoved: a removal that stopped partway (the folder remains,
+	// not intact).
+	partlyRemoved bool
 }
 
 // stampIsolationEndMark puts the round's end mark on the final record cur
@@ -149,8 +148,7 @@ func settledIsolationCopy(c session.IsolationCopy, res isolationEndResult, helpe
 	c.WorkOutsideUnchecked = res.outsideUnchecked
 	c.CheckFailure = res.checkFailure
 	c.NotRemoved = res.notRemoved
-	c.FolderRemoved = res.survivorFolder
-	c.BranchRemoved = res.survivorBranch
+	c.PartlyRemoved = res.partlyRemoved
 	now := time.Now().UTC()
 	mark := *c.EndMark
 	mark.SettledAt = &now
@@ -329,21 +327,7 @@ func removeIsolationCopy(ctx context.Context, c session.IsolationCopy) isolation
 	if err == nil {
 		return isolationEndResult{removed: true, changed: &no}
 	}
-	res := isolationEndResult{changed: &no, notRemoved: isolationCheckReason(err)}
-	switch {
-	case removal.FolderRemoved:
-		// The folder is gone; the project's branch of that name stayed.
-		res.survivorFolder = true
-	case !isolationCopyFolderGone(c.Path) && gitevidence.VerifyCopyGitDir(c.Path) != nil:
-		// The folder was partly removed: its branch went with its .git.
-		res.survivorBranch = true
-	}
-	return res
-}
-
-func isolationCopyFolderGone(path string) bool {
-	_, err := os.Lstat(path)
-	return errors.Is(err, os.ErrNotExist)
+	return isolationEndResult{changed: &no, notRemoved: isolationCheckReason(err), partlyRemoved: removal.PartlyRemoved}
 }
 
 // isolationCheckReason is the plain reason a check or removal failed.
@@ -362,10 +346,8 @@ func isolationEndLine(helper string, c session.IsolationCopy, res isolationEndRe
 	switch {
 	case res.removed:
 		return fmt.Sprintf("%s left %s unchanged, so its isolated copy was removed.", helper, c.Repo)
-	case res.survivorFolder:
-		return fmt.Sprintf("Its isolated copy was only partly removed (its branch %s in %s). Nothing else was deleted.", c.Branch, c.Repo)
-	case res.survivorBranch:
-		return fmt.Sprintf("Its isolated copy was only partly removed (the folder %s). Nothing else was deleted.", c.Path)
+	case res.partlyRemoved:
+		return tools.IsolationPartlyRemovedSentence(c.Path)
 	case res.inUse:
 		return tools.IsolationInUseSentence(helper, c.Repo, c.Path)
 	case res.fetched:

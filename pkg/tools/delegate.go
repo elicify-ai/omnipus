@@ -780,7 +780,7 @@ func (t *DelegateTool) Parameters() map[string]any {
 							"folder with checked-out files and at least one commit.",
 					},
 				},
-				"description": "Optional (action=\"run\" only): the helper works in its own linked git copy " +
+				"description": "Optional (action=\"run\" only): the helper works in its own complete git copy " +
 					"of this repository, on a new branch, instead of the shared folder. Absent means the " +
 					"shared folder (or your own copy, if you work in one); there is no off value.",
 			},
