@@ -9,12 +9,14 @@ package agent
 // filled from the inputs below; the trust flag and the provider's words are
 // read from the JSON the wire carries, so the field names are the contract's.
 //
-// Not covered here: the final network and provider-error forms name the host,
-// which no field carries into the assembly yet; the replay accessor after a
-// reload is a gateway matter.
+// Not covered here: the final network and provider-error forms that name the
+// host, which no field carries into the assembly yet (a network failure with no
+// known host is covered); the replay accessor after a reload is a gateway
+// matter.
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"testing"
@@ -141,6 +143,27 @@ func TestPerCodeFactsAndVariants(t *testing.T) {
 		assert.Equal(t,
 			fmt.Sprintf("%s stopped sending data for 5 min, so I ended the call. Fix: retry; if it happens again, switch model.", name),
 			wordingQuotes.Replace(llm.Message))
+	})
+
+	t.Run("a network failure with no known host uses the no-facts sentence in chat and outside it", func(t *testing.T) {
+		refused := errors.New("dial tcp: connect: connection refused")
+		failures := map[string]error{
+			"no provider identity":        refused,
+			"provider known, host is not": &ProviderError{Provider: providerID, Model: model, Err: refused},
+		}
+		for situation, failure := range failures {
+			t.Run(situation, func(t *testing.T) {
+				llm := TranslateTurnError(failure)
+
+				require.Equal(t, CodeNetwork, llm.Code)
+				assert.Equal(t,
+					"I couldn't reach the model provider. Check your network or proxy, then retry.",
+					wordingQuotes.Replace(llm.Message))
+				assert.Equal(t,
+					"The model provider can't be reached. Check your network or proxy, then retry.",
+					wordingQuotes.Replace(turnErrorUserText(failure)))
+			})
+		}
 	})
 
 	t.Run("a stalled provider without a name leaves no empty slot", func(t *testing.T) {

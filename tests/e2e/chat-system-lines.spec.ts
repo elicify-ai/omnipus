@@ -6,6 +6,8 @@
 // DOM text does not contain, so the quote marks are optional in the patterns.
 
 import { expect, type Page, type WebSocketRoute } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Agent, NotificationList, Session, Workspace } from '../../src/lib/api/generated/schemas';
 import type {
   AgentCreateRequestMain, SessionCreateRequest, WorkspaceCreateRequest,
@@ -25,6 +27,11 @@ const KEY = 'sk-or-v1-0123456789abcdef';
 const ANSWER = 'The scripted model answered.';
 const OFFLINE = /Can.t reach the server right now\. This page reconnects on its own when it.s back\./;
 const AGENTS_AT_WORK = /agents? (are|is|keep)s? (still )?working/i;
+// §13.2: the final line names the host only, never the port or a login.
+const FINAL_REFUSED = /I couldn.t reach OpenRouter \(127\.0\.0\.1\): connection refused\. Fix: check your network or proxy\./;
+// Made up, like every credential these specs use.
+const LOGIN_USER = 'probe-user';
+const LOGIN_PASSWORD = 'made-up-password';
 
 async function isolated(
   models: string[],
@@ -114,9 +121,41 @@ test('S-58: when the retries run out the line names the host and one fix, never 
     await openChat(page);
     await model.refuse();
     await send(page, 'Say hello.');
-    const final = /I couldn.t reach OpenRouter \(127\.0\.0\.1(:\d+)?\): connection refused\. Fix: check your network or proxy\./;
-    await expect(page.getByText(final)).toBeVisible({ timeout: 240_000 });
+    await expect(page.getByText(FINAL_REFUSED)).toBeVisible({ timeout: 240_000 });
     await expect(page.locator('body')).not.toContainText(/internet/i);
+  });
+});
+
+test('S-58: an address with a port and a login shows the host alone', async ({ page }) => {
+  await isolated([MODEL], () => ({ answer: ANSWER }), async (gateway, model) => {
+    const { host, port } = new URL(model.url);
+    // Setup refuses a login in the address, so it is added to the stored one
+    // while the gateway is down.
+    await gateway.kill9();
+    gateway.assertStoppedForFixture();
+    const configPath = path.join(gateway.homeDir, 'config.json');
+    let rewritten = 0;
+    const config: unknown = JSON.parse(fs.readFileSync(configPath, 'utf8'), (key, value: unknown) => {
+      if (key !== 'api_base' || typeof value !== 'string' || !value.includes(`//${host}`)) return value;
+      rewritten += 1;
+      return value.replace(`//${host}`, `//${LOGIN_USER}:${LOGIN_PASSWORD}@${host}`);
+    });
+    expect(rewritten, 'a stored provider address now carries the login').toBeGreaterThan(0);
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
+    await gateway.restart();
+
+    await openSignedIn(page, gateway);
+    await openChat(page);
+    // The address with the login still reaches the scripted model.
+    await send(page, 'Say hello.');
+    await expect(page.getByText(ANSWER)).toBeVisible({ timeout: 60_000 });
+    await model.refuse();
+    await send(page, 'Say hello again.');
+    await expect(page.getByText(FINAL_REFUSED)).toBeVisible({ timeout: 240_000 });
+    const body = page.locator('body');
+    await expect(body).not.toContainText(`:${port}`);
+    await expect(body).not.toContainText(LOGIN_USER);
+    await expect(body).not.toContainText(LOGIN_PASSWORD);
   });
 });
 

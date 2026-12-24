@@ -1,8 +1,9 @@
 package main
 
 // Notifications spec §13.2: catalogue templates use a closed slot vocabulary
-// that now includes {host} and {fix}; a template naming a slot outside it
-// fails generation. Test plan T-14, the generation half.
+// that now includes {host}; a template naming a slot outside it fails
+// generation. The fix sentences are fixed text, so {fix} is not a slot. Test
+// plan T-14, the generation half.
 //
 // The fixtures are small synthetic catalogues, built with the helpers of
 // neutral_1857_test.go. Only the Go generator is covered:
@@ -19,7 +20,7 @@ import (
 var notificationSlots = []string{
 	"{provider}", "{model}", "{provider_says}", "{reason}", "{status}", "{n}", "{seconds}", "{minutes}",
 	"{tool}", "{agent}", "{path}", "{model_requested}", "{model_used}", "{limit_name}", "{value}", "{task}",
-	"{attempt}", "{max}", "{countdown}", "{answered_model}", "{unavailable_model}", "{host}", "{fix}",
+	"{attempt}", "{max}", "{countdown}", "{answered_model}", "{unavailable_model}", "{host}",
 }
 
 func TestUserMessageSlots_NotificationsVocabulary(t *testing.T) {
@@ -42,5 +43,11 @@ func TestUserMessageSlots_NotificationsVocabulary(t *testing.T) {
 		_, err := extractUserMessageCatalogue(variantWith("{oops}"), "LLMError")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "{oops}")
+	})
+
+	t.Run("{fix} is outside the vocabulary and fails generation", func(t *testing.T) {
+		_, err := extractUserMessageCatalogue(variantWith("{fix}"), "LLMError")
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "{fix}")
 	})
 }

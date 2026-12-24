@@ -6,11 +6,14 @@ package agent
 // docs/internal/specs/notifications-and-chat-system-messages-wording-2026-10-22.md
 // (section 1) with the later changes in §13.2 and VS-1: the N2 table replaces
 // the network split and the stalled sentence, `schema` ends with the one
-// allowed "please" sentence, `bad_model` says "Pick a new model". Test plan
+// allowed "please" sentence, `bad_model` says "Pick a new model", and the fix
+// sentences are fixed text (there is no {fix} slot). The Judge time limit has
+// no settings screen, so its sentence names the config key (§11.2). Test plan
 // T-14.
 //
 // Each sentence must be one of the code's catalogue sentences, whichever
-// variant key holds it. The wording of the no-facts forms is not fixed by the
+// variant key holds it. The network entry is read by key where §13.2 names the
+// key or the voice. The wording of the other no-facts forms is not fixed by the
 // baseline and is not asserted here.
 
 import (
@@ -36,18 +39,18 @@ var wordingBaseline = map[string][]string{
 	"network": {
 		`I can't reach {provider}: {reason}.`,
 		`I can't get a reply from {provider} yet.`,
-		`I couldn't reach {provider} ({host}): {reason}. Fix: {fix}`,
+		`I can't get a reply from the model provider yet.`,
 	},
 	"provider_error": {
 		`{provider} answered with an error: "{provider_says}".`,
 		`{provider} answered with an error.`,
 		`I can't get a reply from {provider} yet.`,
-		`{provider} ({host}) answered with an error: "{provider_says}". Fix: {fix}`,
-		`{provider} ({host}) answered with an error. Fix: {fix}`,
+		`{provider} ({host}) answered with an error: "{provider_says}". Fix: retry in a moment; if it repeats, switch model.`,
+		`{provider} ({host}) answered with an error. Fix: retry in a moment; if it repeats, switch model.`,
 	},
 	"provider_stalled": {
-		`{provider} ({host}) stopped sending data for {minutes} min, so I ended the call. Fix: {fix}`,
-		`{provider} stopped sending data for {minutes} min, so I ended the call. Fix: {fix}`,
+		`{provider} ({host}) stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model.`,
+		`{provider} stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model.`,
 	},
 	"content_policy":      {`{provider} blocked this request under its content policy: "{provider_says}". Rephrase the request.`},
 	"context_too_long":    {`This conversation is too long for {model}, even after I trimmed older turns. {provider} said: "{provider_says}". Start a new chat, shorten the message, or switch to a model with a larger context.`},
@@ -67,7 +70,6 @@ var wordingBaseline = map[string][]string{
 	"model_unassigned":  {`{agent} has no model. Pick one in the agent's settings.`},
 	"turn_canceled":     {`You stopped this reply.`, `This reply stopped because I was shut down.`},
 	"turn_timed_out":    {`{provider} didn't answer within {seconds} s, so I ended the call. Retry; if it repeats, try another model.`},
-	"judge_time_limit":  {`The Judge ran out of time ({seconds} s) before it finished checking this work. Raise the Judge time limit in Settings, then check again.`},
 	"judge_conclusion_failed": {
 		`I couldn't save the Judge's conclusion: {reason}. Reload the chat; if it repeats, check disk space.`,
 	},
@@ -79,7 +81,7 @@ var wordingBaseline = map[string][]string{
 	"unknown":                   {`This reply failed with an error. {provider} said: "{provider_says}". Retry, or switch model if it repeats.`},
 }
 
-// wordingFixes is the closed list of {fix} values (§13.2).
+// wordingFixes is the closed list of fix sentences (§13.2).
 var wordingFixes = []string{
 	"check your network or the provider's address in Settings → Providers.",
 	"check your proxy or certificate settings.",
@@ -90,10 +92,9 @@ var wordingFixes = []string{
 
 var wordingQuotes = strings.NewReplacer("’", "'", "‘", "'", "“", `"`, "”", `"`)
 
-// catalogueSentencesByCode reads every sentence of the generator's input
-// (contracts/asyncapi.yaml, components.schemas.LLMError.x-user-messages),
-// whatever key holds it. Typographic quotes are read as plain ones.
-func catalogueSentencesByCode(t *testing.T) map[string][]string {
+// catalogueEntries reads the entries of the generator's input
+// (contracts/asyncapi.yaml, components.schemas.LLMError.x-user-messages).
+func catalogueEntries(t *testing.T) map[string]map[string]any {
 	t.Helper()
 	raw, err := os.ReadFile("../../contracts/asyncapi.yaml")
 	require.NoError(t, err)
@@ -105,9 +106,30 @@ func catalogueSentencesByCode(t *testing.T) map[string][]string {
 		} `yaml:"components"`
 	}
 	require.NoError(t, yaml.Unmarshal(raw, &doc))
+	return doc.Components.Schemas["LLMError"].Messages
+}
 
+// catalogueText is the sentence an entry holds under path, with typographic
+// quotes read as plain ones; "" when the entry holds no text there.
+func catalogueText(entry map[string]any, path ...string) string {
+	var value any = entry
+	for _, key := range path {
+		node, ok := value.(map[string]any)
+		if !ok {
+			return ""
+		}
+		value = node[key]
+	}
+	text, _ := value.(string)
+	return wordingQuotes.Replace(text)
+}
+
+// catalogueSentencesByCode reads every sentence of every entry, whatever key
+// holds it. Typographic quotes are read as plain ones.
+func catalogueSentencesByCode(t *testing.T) map[string][]string {
+	t.Helper()
 	out := map[string][]string{}
-	for code, entry := range doc.Components.Schemas["LLMError"].Messages {
+	for code, entry := range catalogueEntries(t) {
 		var walk func(key string, value any)
 		walk = func(key string, value any) {
 			switch typed := value.(type) {
@@ -149,15 +171,57 @@ func TestCatalogueMatchesWordingBaseline(t *testing.T) {
 		}
 	})
 
-	t.Run("a written Fix is the slot or one of the listed sentences", func(t *testing.T) {
+	t.Run("a written Fix is one of the listed sentences and nothing names a {fix} slot", func(t *testing.T) {
+		written := 0
 		for code, held := range sentences {
 			for _, sentence := range held {
+				assert.NotContains(t, sentence, "{fix}", "%s: {fix} is not a slot", code)
 				_, fix, found := strings.Cut(sentence, "Fix: ")
 				if !found {
 					continue
 				}
-				assert.True(t, fix == "{fix}" || slices.Contains(wordingFixes, fix), "%s has an unlisted fix: %q", code, fix)
+				written++
+				assert.True(t, slices.Contains(wordingFixes, fix), "%s has an unlisted fix: %q", code, fix)
 			}
 		}
+		assert.Positive(t, written, "instrument: the catalogue writes at least one Fix")
+	})
+
+	t.Run("the network entry holds the no-facts sentence in both voices and one final variant per cause", func(t *testing.T) {
+		network := catalogueEntries(t)["network"]
+		assert.Equal(t, `I couldn't reach the model provider. Check your network or proxy, then retry.`,
+			catalogueText(network, "message"))
+		assert.Equal(t, `The model provider can't be reached. Check your network or proxy, then retry.`,
+			catalogueText(network, "neutral"))
+		for key, fix := range map[string]string{
+			"final_dns": "check your network or the provider's address in Settings → Providers.",
+			"final_tls": "check your proxy or certificate settings.",
+			"final":     "check your network or proxy.",
+		} {
+			assert.Equal(t, `I couldn't reach {provider} ({host}): {reason}. Fix: `+fix,
+				catalogueText(network, "variants", key), "variant %s", key)
+			assert.Equal(t, `{provider} can't be reached: {reason}`,
+				catalogueText(network, "neutral_variants", key), "outside-chat variant %s", key)
+		}
+	})
+
+	t.Run("a retry line with no known provider has its own sentence in both voices", func(t *testing.T) {
+		network := catalogueEntries(t)["network"]
+		variants, _ := network["variants"].(map[string]any)
+		var keys []string
+		for key := range variants {
+			if catalogueText(network, "variants", key) == `I can't get a reply from the model provider yet.` {
+				keys = append(keys, key)
+			}
+		}
+		require.Len(t, keys, 1, "one variant holds the sentence for an unknown provider")
+		assert.Equal(t, `The model provider isn't answering`, catalogueText(network, "neutral_variants", keys[0]))
+	})
+
+	t.Run("the Judge time limit sentence names the config key, not a settings screen (§11.2)", func(t *testing.T) {
+		message := catalogueText(catalogueEntries(t)["judge_time_limit"], "message")
+		assert.Contains(t, message, `The Judge ran out of time ({seconds} s) before it finished checking this work.`)
+		assert.Contains(t, message, "judge.timeout_sec")
+		assert.NotContains(t, message, "Settings")
 	})
 }

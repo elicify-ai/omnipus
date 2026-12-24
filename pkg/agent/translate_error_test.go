@@ -451,8 +451,12 @@ func TestUserMessages_SplitCodesAttributedToRealOwners(t *testing.T) {
 		"a credentials failure must say where the operator fixes it")
 	assert.Contains(t, strings.ToLower(UserMessageForCode(CodeAgentNotConfigured)), "workspace",
 		"an unconfigured agent must say what it is missing")
-	assert.Contains(t, strings.ToLower(UserMessageForCode(CodeNetwork)), "internet connection",
+	// Notifications spec §13.2 (#1604): name the network or the proxy, never
+	// claim the internet connection is down.
+	assert.Contains(t, strings.ToLower(UserMessageForCode(CodeNetwork)), "network or proxy",
 		"an ambiguous failure must name where to look instead of assigning blame")
+	assert.NotContains(t, strings.ToLower(UserMessageForCode(CodeNetwork)), "internet connection",
+		"a failed provider request is no proof the internet is down")
 }
 
 // TestTranslateTurnError_AgentNotWorkspaceMember is the Deliverable-4
