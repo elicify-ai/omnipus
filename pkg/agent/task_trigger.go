@@ -617,7 +617,10 @@ func (s *TaskTriggerScheduler) tellOwnerMissedFires(t *task.Task, instants []int
 		return
 	}
 	s.executor.agentLoop.NotifyMissedRuns(t, instants)
-	if t.SourceChannel == "" || t.SourceChatID == "" {
+	// FR-L2-8: only a routine from an external chat also gets the #2197 line
+	// in that chat; a routine from the web chat, or one with no source chat,
+	// gets the centre entry alone.
+	if !isConnectorChannel(t.SourceChannel) || t.SourceChatID == "" {
 		return
 	}
 	if s.executor.agentLoop.bus == nil {
