@@ -89,6 +89,32 @@ export function ToolCallCompactLine({
   )
 }
 
+/**
+ * Notifications spec §12.2 row L6 at Debug: "line + result + raw". The raw
+ * form is the call record as the chat received it — tool id, status, timing,
+ * parameters, result and error, plus the call id where the caller has one
+ * (an internal id, row L11) — as JSON. Not rendered below Debug; open by
+ * default like every Debug detail (L9.open). It shows nothing that the
+ * Verbose card does not already show apart from those ids.
+ */
+export function ToolCallRawDetails({ record }: { record: Record<string, unknown> }) {
+  const showRaw = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.raw'))
+  const [open, setOpen] = useState(true)
+  if (!showRaw) return null
+  return (
+    <div data-testid="tool-call-raw" className="mt-[var(--space-1)]">
+      <DisclosureRow expanded={open} onExpandedChange={setOpen} expandable>
+        <span className="text-[var(--color-muted)]">Raw call</span>
+      </DisclosureRow>
+      {open && (
+        <pre className="ml-[var(--space-1)] max-h-48 overflow-auto whitespace-pre-wrap break-all border-l-2 border-[var(--color-border)] pl-[var(--space-2-5)] text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+          {safeJson(record)}
+        </pre>
+      )}
+    </div>
+  )
+}
+
 // F1 (second review wave on branch fix/615-617-618-hardening): the
 // isDelegationFailure / isFileExistsRefusal / isPermissionDenied detectors
 // and policyAxisLabel used to be defined here, byte-identical to a second
@@ -382,6 +408,9 @@ export function GenericToolCall({
           ))}
         </div>
       )}
+      <ToolCallRawDetails
+        record={{ tool: toolName, status: isRunning ? 'running' : isCancelled ? 'cancelled' : isError ? 'error' : 'success', duration_ms: durationMs, params: args, result, error }}
+      />
     </div>
   )
 }

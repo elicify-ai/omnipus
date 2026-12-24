@@ -30,7 +30,7 @@ import {
   isSentinelResolution,
   resolveToolResult,
 } from './toolResultDisplay'
-import { ToolCallCompactLine } from './GenericToolCall'
+import { ToolCallCompactLine, ToolCallRawDetails } from './GenericToolCall'
 
 // ── Args shape ────────────────────────────────────────────────────────────────
 //
@@ -266,6 +266,9 @@ export function BashOutputBlock({
           )}
         </div>
       )}
+      <ToolCallRawDetails
+        record={{ tool: toolName, status: isRunning ? 'running' : isCancelled ? 'cancelled' : isError ? 'error' : 'success', params: args, result, error }}
+      />
     </div>
   )
 }

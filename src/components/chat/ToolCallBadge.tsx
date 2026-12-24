@@ -12,7 +12,7 @@ import { getToolBadgeStatusConfig, type ToolBadgeStatusConfig } from '@/lib/tool
 import { detectToolResultSentinels } from './tools/toolResultSentinels'
 import { SetGoalCardBlock, partStatusFromToolCallStatus } from './tools/SetGoalToolUI'
 import { isTaskToolName, TaskToolCardBlock } from './tools/TaskToolUI'
-import { ToolCallCompactLine } from './tools/GenericToolCall'
+import { ToolCallCompactLine, ToolCallRawDetails } from './tools/GenericToolCall'
 
 interface ToolCallBadgeProps {
   toolCall: ToolCall & { call_id: string }
@@ -198,6 +198,7 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
           )}
         </div>
       )}
+      <ToolCallRawDetails record={{ ...toolCall }} />
     </div>
   )
 }
