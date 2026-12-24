@@ -64,16 +64,25 @@ interface LineTypeStyle {
   iconName: string
   colorClass: string
   weightClass: string
-  prefix: string
 }
 
-// §11.1 type table: icon, colour token, text weight, visually hidden prefix.
+// §11.1 type table, accessible prefix column (visually hidden). Kept apart
+// from the style table so the announcement reads it without the styles.
+const LINE_PREFIX: Record<SystemLineType, string> = {
+  info: 'Info:',
+  warning: 'Warning:',
+  error: 'Error:',
+  resolved: 'Resolved:',
+  needs_you: 'Needs you:',
+}
+
+// §11.1 type table: icon, colour token, text weight.
 const LINE_TYPE_STYLE: Record<SystemLineType, LineTypeStyle> = {
-  info: { icon: Info, iconName: 'Info', colorClass: 'text-[var(--color-info)]', weightClass: 'font-[var(--font-weight-regular)]', prefix: 'Info:' },
-  warning: { icon: Warning, iconName: 'Warning', colorClass: 'text-[var(--color-warning)]', weightClass: 'font-[var(--font-weight-medium)]', prefix: 'Warning:' },
-  error: { icon: XCircle, iconName: 'XCircle', colorClass: 'text-[var(--color-error)]', weightClass: 'font-[var(--font-weight-semibold)]', prefix: 'Error:' },
-  resolved: { icon: CheckCircle, iconName: 'CheckCircle', colorClass: 'text-[var(--color-success)]', weightClass: 'font-[var(--font-weight-regular)]', prefix: 'Resolved:' },
-  needs_you: { icon: HandPalm, iconName: 'HandPalm', colorClass: 'text-[var(--color-accent)]', weightClass: 'font-[var(--font-weight-semibold)]', prefix: 'Needs you:' },
+  info: { icon: Info, iconName: 'Info', colorClass: 'text-[var(--color-info)]', weightClass: 'font-[var(--font-weight-regular)]' },
+  warning: { icon: Warning, iconName: 'Warning', colorClass: 'text-[var(--color-warning)]', weightClass: 'font-[var(--font-weight-medium)]' },
+  error: { icon: XCircle, iconName: 'XCircle', colorClass: 'text-[var(--color-error)]', weightClass: 'font-[var(--font-weight-semibold)]' },
+  resolved: { icon: CheckCircle, iconName: 'CheckCircle', colorClass: 'text-[var(--color-success)]', weightClass: 'font-[var(--font-weight-regular)]' },
+  needs_you: { icon: HandPalm, iconName: 'HandPalm', colorClass: 'text-[var(--color-accent)]', weightClass: 'font-[var(--font-weight-semibold)]' },
 }
 
 /** §7.6 retry_reply: shown instead of acting when the turn is no longer the latest. */
@@ -101,7 +110,7 @@ function usePrefersReducedMotion(): boolean {
 
 /** What a live line says once when it appears: its hidden prefix, its text and the provider's quoted words (§11.1). */
 export function systemLineAnnouncement(line: SystemLineContent): string {
-  const prefix = (LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info).prefix
+  const prefix = LINE_PREFIX[line.line_type] ?? LINE_PREFIX.info
   const providerSays = typeof line.provider_says === 'string' && line.provider_says.trim().length > 0
     ? cutProviderSays(line.provider_says)
     : null
@@ -190,7 +199,7 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
         )}
         {/* The hidden prefix sits beside the text, not inside it, so the
             text element holds exactly what a sighted person reads. */}
-        <div className="sr-only">{style.prefix} </div>
+        <div className="sr-only">{LINE_PREFIX[line.line_type] ?? LINE_PREFIX.info} </div>
         <span
           className={cn(
             'min-w-0 break-words',
