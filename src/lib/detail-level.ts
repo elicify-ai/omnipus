@@ -31,7 +31,7 @@ export type DetailRowKind =
   | 'L6.result' | 'L6.raw' | 'L7.steps' | 'L9.open' | 'L2.verdict' | 'L9.notice'
 
 /** Context for the level-dynamic rows L8 (retries, backup-model switch, connection problems) and `L9.notice`. */
-export interface DetailRowContext {
+export interface DetailRowContext { // not-wire-format: in-browser render input for showsDetailRow, never sent or stored
   /** True while the row is still happening (the reply or turn it belongs to has not ended). */
   inProgress?: boolean
 }

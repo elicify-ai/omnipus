@@ -66,7 +66,7 @@ export interface SystemLineContent { // not-wire-format: component props (§7.5 
 }
 
 /** Facts the carrier alone does not hold. */
-export interface SystemLineAdapterContext {
+export interface SystemLineAdapterContext { // not-wire-format: in-browser render facts passed to the adapter, never sent or stored
   /** True while the reply the carrier belongs to is still running. Default true. */
   turnRunning?: boolean
 }
