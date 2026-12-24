@@ -252,7 +252,8 @@ export function failureClassDetail(failureClass: unknown): string | undefined {
 export function llmErrorTechnicalDetails(le: {
   failure_class?: 'network' | 'api'
   detail?: string
-  facts?: { request_id?: string; http_status?: number }
+  // `host` is accepted and not listed: the server sentence already names it.
+  facts?: { request_id?: string; http_status?: number; host?: string }
 }): string | undefined {
   const lines: string[] = []
   const failureClass = failureClassDetail(le.failure_class)

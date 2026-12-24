@@ -59,11 +59,6 @@ export interface SystemLineProps {
   textLayout?: 'fold' | 'wrap'
 }
 
-const TEXT_LAYOUT_CLASS = {
-  fold: 'flex-1 truncate group-open:whitespace-pre-wrap group-open:break-words',
-  wrap: 'wrap-break-word',
-} as const
-
 interface LineTypeStyle {
   icon: Icon
   iconName: string
@@ -106,11 +101,11 @@ function usePrefersReducedMotion(): boolean {
 
 /** What a live line says once when it appears: its hidden prefix, its text and the provider's quoted words (§11.1). */
 export function systemLineAnnouncement(line: SystemLineContent): string {
-  const style = LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info
+  const prefix = (LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info).prefix
   const providerSays = typeof line.provider_says === 'string' && line.provider_says.trim().length > 0
     ? cutProviderSays(line.provider_says)
     : null
-  return `${style.prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`
+  return `${prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`
 }
 
 /**
@@ -196,7 +191,14 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
         {/* The hidden prefix sits beside the text, not inside it, so the
             text element holds exactly what a sighted person reads. */}
         <div className="sr-only">{style.prefix} </div>
-        <span className={cn('min-w-0 break-words', style.weightClass, textLayout && TEXT_LAYOUT_CLASS[textLayout])}>
+        <span
+          className={cn(
+            'min-w-0 break-words',
+            style.weightClass,
+            textLayout === 'fold' && 'flex-1 truncate group-open:whitespace-pre-wrap group-open:break-words',
+            textLayout === 'wrap' && 'wrap-break-word',
+          )}
+        >
           {line.text}
           {providerSays !== null && (
             <>
