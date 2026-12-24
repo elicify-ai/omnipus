@@ -2,14 +2,14 @@
 
 package agent
 
-// Spec delegation-isolated-workspace-spec.md FR-038 and the end-of-run line
-// "Its isolated copy was not removed (<reason>). It stays at folder <path>."
-// (#1979): a revival is counted directly before it saves its instruction, and
-// while it is counted the run end step does not remove the helper's clean copy.
-// A counted revival that then fails before the next round begins leaves the
-// copy there, named as kept, with the finished round's outcome recorded and its
-// result told to the parent once. Of two revivals under way, the first one
-// ending does not release the second.
+// Spec delegation-isolated-workspace-spec.md FR-038 (#1979): a revival is
+// counted directly before it saves its instruction, and while it is counted the
+// run end step does not remove the helper's clean copy; it takes the same path
+// as when accepted input keeps the copy. A counted revival that then fails
+// before the next round begins leaves the copy there, recorded for the helper
+// and named to the parent, with the finished round's outcome recorded and its
+// final answer delivered once. Of two revivals under way, the first one ending
+// does not release the second.
 //
 // Each revival is held through the revivalRegisteredTestHook seam, called after
 // the revival is counted and before it saves the instruction. The run end step
@@ -115,33 +115,33 @@ func (h *isoReg1979Held) copyThere(t *testing.T, when string) bool {
 	return false
 }
 
-// kept checks the finished round: its outcome is recorded, the parent is told
-// once that the copy is kept, and the final answer reached the parent once.
+// kept checks the finished round: its outcome is recorded, the copy stays
+// recorded for the helper and named in the parent's status, nothing claims a
+// removal, and the final answer reached the parent once.
 func (h *isoReg1979Held) kept(t *testing.T) {
 	t.Helper()
 	rec := h.record(t)
-	if rec.State != session.LifecycleCompleted || rec.Generation != 1 || rec.Isolation == nil || rec.Isolation.EndUnsettled() {
-		t.Errorf("the finished round is %s at generation %d with copy %+v; want completed at generation 1 with its end recorded",
-			rec.State, rec.Generation, rec.Isolation)
+	c := rec.Isolation
+	if rec.State != session.LifecycleCompleted || rec.Generation != 1 || c == nil || !c.Bound() || c.Survivor() || c.Path != h.copyDir {
+		t.Errorf("the finished round is %s at generation %d with copy %+v; want completed at generation 1 with the copy at %s recorded",
+			rec.State, rec.Generation, c, h.copyDir)
+	}
+	status := isoEarly1979Tool(t, h.al, h.parentID, map[string]any{"action": "status", "session_id": h.childID})()
+	if status.refused || !strings.Contains(status.text, h.copyDir) {
+		t.Errorf("the parent's status does not name the kept folder %s: %q", h.copyDir, status.text)
 	}
 	results, all := h.told(t)
-	isoReg1979Once(t, "the final answer", results, "first answer")
-	isoReg1979Once(t, "the kept-copy line", all, "). It stays at folder "+h.copyDir+".")
-	joined := strings.Join(all, "\n")
-	if !strings.Contains(joined, "Its isolated copy was not removed (") ||
-		strings.Contains(joined, "copy was removed") || strings.Contains(joined, "were removed") {
-		t.Errorf("the parent is not told that the copy is kept:\n%s", joined)
+	answers := 0
+	for _, s := range results {
+		answers += strings.Count(s, "first answer")
 	}
-}
-
-func isoReg1979Once(t *testing.T, what string, texts []string, part string) {
-	t.Helper()
-	n := 0
-	for _, s := range texts {
-		n += strings.Count(s, part)
+	if answers != 1 {
+		t.Errorf("the final answer reached the parent %d times, want once:\n%s", answers, strings.Join(results, "\n"))
 	}
-	if n != 1 {
-		t.Errorf("%s reached the parent %d times, want once:\n%s", what, n, strings.Join(texts, "\n"))
+	for _, s := range append(all, status.text) {
+		if strings.Contains(s, "copy was removed") || strings.Contains(s, "were removed") {
+			t.Errorf("the copy is kept, but the parent is told it was removed: %q", s)
+		}
 	}
 }
 
