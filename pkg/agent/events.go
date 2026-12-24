@@ -413,6 +413,11 @@ type LLMRetryPayload struct {
 	// and to SessionID as the named copy. Empty for a chat's own turn.
 	ChildSessionID string
 
+	// Text is the retry line's cause sentence without the retry clause
+	// (notifications spec §7.4 ProviderRetryFrame.text), assembled by the
+	// emitter from the failure it observed; read through FrameText.
+	Text string
+
 	// ContextWindowNotice is the already-persisted context diagnostic. The hub
 	// publishes this generated frame once; no ordinary chat message is produced.
 	ContextWindowNotice *generated.ContextWindowNoticeFrame
@@ -1096,6 +1101,9 @@ type ProviderFallbackPayload struct {
 	AnsweredModel    string
 	UnavailableModel string
 	UnavailableCode  string
+	// Text is the note sentence, byte-identical to the note saved for the
+	// turn (notifications spec §11.4 item 3); the frame's `text`.
+	Text string
 }
 
 // SubagentStatePayload is EventKindSubagentState's payload: one lifecycle

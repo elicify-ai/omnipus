@@ -90,6 +90,25 @@ func n2DropClauses(template string, f n2Facts) string {
 	return template
 }
 
+// n2RetryText is the server `text` of a provider_retry frame (§7.4): the
+// cause sentence without the retry clause, in the chat voice. A retry
+// without a known provider uses retrying_no_provider whatever the cause; a
+// provider answer (API class) quotes the provider when its words are known;
+// a network failure names its reason; anything else is retrying_no_cause.
+func n2RetryText(f n2Facts, class providers.FailureClass) string {
+	if f.Provider == "" {
+		return n2Variant(CodeNetwork, n2RetryingNoProvider, false)
+	}
+	switch {
+	case class == providers.FailureClassAPI:
+		return n2Fill(n2DropClauses(n2Variant(CodeProviderError, n2Retrying, false), f), f)
+	case class == providers.FailureClassNetwork && providers.FailureReasonWords(f.Reason) != "":
+		return n2Fill(n2Variant(CodeNetwork, n2Retrying, false), f)
+	default:
+		return n2Fill(n2Variant(CodeNetwork, n2RetryingNoCause, false), f)
+	}
+}
+
 // n2FinalMessage returns the final chat line of code for the facts, and
 // false when code has no N2 final line for them (the caller keeps its
 // message, which for these codes is the no-facts sentence).
@@ -206,4 +225,56 @@ func attemptIdentity(err error) (provider, model, host string) {
 		host = common.FailureHost(err)
 	}
 	return provider, model, host
+}
+
+// providerRetryText is the server `text` of the retry frame for a failed
+// attempt of provider (notifications spec §7.4, §13.2): the observed class
+// and reason of err pick the line; a provider answer quotes the provider's
+// words when it carried them. An empty stream names no cause.
+func providerRetryText(provider string, err error) string {
+	f := n2Facts{Provider: provider}
+	class, reason, ok := providers.ClassifyFailure(err)
+	if !ok || errors.Is(err, common.ErrEmptyStream) {
+		class = ""
+	}
+	switch class {
+	case providers.FailureClassNetwork:
+		f.Reason = reason
+	case providers.FailureClassAPI:
+		f.Says = attemptProviderSays(err)
+	}
+	return n2RetryText(f, class)
+}
+
+// FrameText is the retry frame's `text`: the cause sentence the emitter
+// assembled, or, for an emitter that observed no cause, the no-cause line
+// for its provider (retrying_no_provider when the provider is not known).
+func (p LLMRetryPayload) FrameText() string {
+	if p.Text != "" {
+		return p.Text
+	}
+	return n2RetryText(n2Facts{Provider: p.Provider}, "")
+}
+
+// attemptProviderSays is the provider's own words in a failed attempt's
+// answer (notifications spec §13.3), masked; "" when the attempt carried
+// none (a skipped candidate, a network failure, an empty body).
+func attemptProviderSays(attemptErr error) string {
+	if attemptErr == nil {
+		return ""
+	}
+	var pe *common.ProviderError
+	var spe *common.StreamProviderError
+	text := ""
+	switch {
+	case errors.As(attemptErr, &pe) && pe != nil:
+		text = pe.Body
+	case errors.As(attemptErr, &spe) && spe != nil:
+		text = spe.Message
+	}
+	says, ok := extractProviderSays(text)
+	if !ok {
+		return ""
+	}
+	return says
 }

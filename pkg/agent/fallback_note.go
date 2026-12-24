@@ -173,6 +173,8 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 		return
 	}
 	code := fallbackUnavailableCode(attemptErr)
+	// §11.4 item 3: the frame's text is byte-identical to the saved note.
+	noteText := fallbackNoteText(answeredModel, unavailableModel, code, attemptErr)
 	ts.al.emitEvent(
 		EventKindProviderFallback,
 		ts.eventMeta("runTurn", "turn.llm.fallback"),
@@ -184,6 +186,7 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 			AnsweredModel:    answeredModel,
 			UnavailableModel: unavailableModel,
 			UnavailableCode:  code,
+			Text:             noteText,
 		},
 	)
 
@@ -215,7 +218,7 @@ func (ts *turnState) queueProviderFallbackNote(answeredModel string, attempts []
 		ID:               uuid.New().String(),
 		Type:             session.EntryTypeProviderFallback,
 		Role:             "system",
-		Content:          fallbackNoteText(answeredModel, unavailableModel, code, attemptErr),
+		Content:          noteText,
 		Timestamp:        time.Now().UTC(),
 		AgentID:          ts.resolveActiveAgentID(),
 		TurnID:           ts.turnID,

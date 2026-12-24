@@ -1044,6 +1044,7 @@ func (cr *agentLoopRunTurnResponseCallLLMWithRetries) timeoutRetryPayload(retry 
 		MaxAttempts:    cr.maxRetries + 1,
 		SessionID:      sessionID,
 		ChildSessionID: child,
+		Text:           providerRetryText(provider, cr.rr.rq.ri.rf.err),
 	}
 }
 
