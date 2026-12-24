@@ -97,10 +97,10 @@ describe('a turn that ended in a failure (ErrorFrame, ReplayErrorFrame)', () => 
     expect(line.action).toBeUndefined()
   })
 
-  it('reads a stop by the person as a plain note', () => {
-    const line = mapped(failed('turn_canceled'))
+  it('reads a stopped turn as a plain note (§11.2, 2026-12-24)', () => {
+    const line = mapped(failed('turn_canceled', { message: 'This turn was stopped before it finished.', message_assembled: true }))
 
-    expect(line).toMatchObject({ line_type: 'info', min_level: 'normal', text: 'You stopped this reply.' })
+    expect(line).toMatchObject({ line_type: 'info', min_level: 'normal', text: 'This turn was stopped before it finished.' })
     expect(line.action).toBeUndefined()
   })
 
