@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/gitevidence"
+	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
 const (
@@ -39,7 +40,11 @@ func manyFiles1979Path(root string, i int) string {
 	return filepath.Join(root, fmt.Sprintf("packages/module-%03d/source/file_%05d.txt", i%100, i))
 }
 
-func TestIsolationCopyManyFiles1979_ReadsStayInsideTheLimit(t *testing.T) {
+// manyFiles1979Copy admits a helper whose copy holds a project of
+// manyFiles1979Count small files, none of them changed yet. It returns the
+// fixture, the helper's session and where its copy is.
+func manyFiles1979Copy(t *testing.T) (*geRow17Fixture, string, *session.IsolationCopy) {
+	t.Helper()
 	f := geRow17Loop(t)
 	for i := range manyFiles1979Count {
 		p := manyFiles1979Path(f.proj, i)
@@ -60,17 +65,27 @@ func TestIsolationCopyManyFiles1979_ReadsStayInsideTheLimit(t *testing.T) {
 	if err != nil || !found || rec.Isolation == nil || !rec.Isolation.Bound() {
 		t.Fatalf("PRECONDITION: the helper has no isolated copy (found %v, err %v)", found, err)
 	}
-	iso := rec.Isolation
-	for i := range manyFiles1979Count {
+	return f, childID, rec.Isolation
+}
+
+// manyFiles1979Change rewrites the first n project files of the copy.
+func manyFiles1979Change(t *testing.T, copyDir string, n int) {
+	t.Helper()
+	for i := range n {
 		// The file must already be in the copy, so each write is a change.
-		p := manyFiles1979Path(iso.Path, i)
-		if _, serr := os.Stat(p); serr != nil {
-			t.Fatalf("PRECONDITION: the copy lacks a project file: %v", serr)
+		p := manyFiles1979Path(copyDir, i)
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("PRECONDITION: the copy lacks a project file: %v", err)
 		}
-		if werr := os.WriteFile(p, []byte(fmt.Sprintf("changed %d\n", i)), 0o644); werr != nil {
-			t.Fatal(werr)
+		if err := os.WriteFile(p, []byte(fmt.Sprintf("changed %d\n", i)), 0o644); err != nil {
+			t.Fatal(err)
 		}
 	}
+}
+
+func TestIsolationCopyManyFiles1979_ReadsStayInsideTheLimit(t *testing.T) {
+	f, childID, iso := manyFiles1979Copy(t)
+	manyFiles1979Change(t, iso.Path, manyFiles1979Count)
 
 	t.Run("goal_look_gives_a_marker", func(t *testing.T) {
 		resetGoalTriggerStateForTest()
