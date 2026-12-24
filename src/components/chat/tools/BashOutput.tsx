@@ -21,6 +21,7 @@ import { makeAssistantToolUI } from '@/lib/assistant-tool-status'
 import { ArrowsClockwise } from '@phosphor-icons/react'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { useSessionStore } from '@/store/session'
 import { rendersCompactToolLine, shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus } from '@/lib/toolStatusConfig'
@@ -146,7 +147,7 @@ export function BashOutputBlock({
   // to the literal canonical `bash` tool name — the five legacy aliases
   // render old, already-persisted transcripts as they were stored. Must sit
   // after every hook above and before the JSX return (Rules of Hooks).
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   if (
     toolName === 'bash' &&

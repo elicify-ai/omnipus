@@ -10,6 +10,7 @@ import type { MessagePartStatus } from '@assistant-ui/react'
 import { isClientTruncatedResult, isToolResultRef } from '@/store/chat'
 import { humanizeToolName } from '@/lib/humanizeToolName'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { rendersCompactToolLine, shouldRenderToolCall } from '@/lib/toolVisibility'
 import {
   getToolBadgeStatusConfig,
@@ -117,7 +118,7 @@ export function GenericToolCall({
   sessionId = '',
 }: GenericToolCallProps) {
   const [expanded, setExpanded] = useState(false)
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
 
   const isRunning = status.type === 'running'

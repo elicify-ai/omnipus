@@ -8,6 +8,7 @@ import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { leaveGateThen } from '@/components/panel-shell/leaveGate'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
 import { stripUntrustedContentWrapper } from '@/lib/untrustedToolContent'
@@ -89,7 +90,7 @@ export function BrowserNavigateBlock({
   // shouldRenderToolCall says so for the given tool name/args, unless the
   // user has opted into verbose chat. Must sit after every hook above and
   // before the JSX return (Rules of Hooks) — mirrors BashOutput.tsx's gate.
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   if (
     !shouldRenderToolCall(toolName, args as unknown as Record<string, unknown>, verboseChatEnabled, !!isError)
   ) {

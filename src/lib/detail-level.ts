@@ -13,8 +13,21 @@
 /** A chat detail level, lowest to highest. Default: `normal` (§12.1). */
 export type DetailLevel = 'normal' | 'verbose' | 'debug'
 
-/** The row kinds of the §12.2 normative table, by the spec's own ids. */
-export type DetailRowKind = 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7' | 'L8' | 'L9' | 'L10' | 'L11'
+/**
+ * The row kinds of the §12.2 normative table, by the spec's own ids, plus the
+ * parts of a row whose FORM changes with the level:
+ * - `L6.result`: an "other" tool call's result and card (Verbose and Debug);
+ * - `L6.raw`: its raw form (Debug only);
+ * - `L7.steps`: every delegation step, not only the summary (Verbose and Debug);
+ * - `L9.open`: technical details open by default (Debug only).
+ * And two rows the table does not name, kept at the level they had before the
+ * detail level replaced the Verbose switch:
+ * - `L2.verdict`: the Judge's verdict card under a goal result (Verbose and Debug);
+ * - `L9.notice`: the context-window diagnostic line (Verbose and Debug).
+ */
+export type DetailRowKind =
+  | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7' | 'L8' | 'L9' | 'L10' | 'L11'
+  | 'L6.result' | 'L6.raw' | 'L7.steps' | 'L9.open' | 'L2.verdict' | 'L9.notice'
 
 /** Context for the level-dynamic row L8 (retries, backup-model switch, connection problems). */
 export interface DetailRowContext {
@@ -47,6 +60,12 @@ const ROW_MIN_LEVEL: Record<DetailRowKind, DetailLevel> = {
   L9: 'verbose', // technical details on a system line (collapsed Verbose, open Debug)
   L10: 'verbose', // timings, token counts, cost per reply
   L11: 'debug', // internal IDs and full failure details
+  'L6.result': 'verbose', // "line + result"
+  'L6.raw': 'debug', // "line + result + raw"
+  'L7.steps': 'verbose', // "every step"
+  'L9.open': 'debug', // "open by default"
+  'L2.verdict': 'verbose', // not in the table; level kept (read for the architect)
+  'L9.notice': 'verbose', // not in the table; level kept (read for the architect)
 }
 
 /** True when `value` is one of the three detail levels. */
@@ -74,6 +93,3 @@ export function showsDetailRow(level: DetailLevel, kind: DetailRowKind, ctx?: De
   if (kind === 'L8' && ctx?.inProgress === true) return true
   return lineMeetsLevel(ROW_MIN_LEVEL[kind], level)
 }
-
-/** FR-L2-6: the legacy `verboseChatEnabled` value is derived from the level, never stored. */
-export const verboseChatEnabledFor = (level: DetailLevel): boolean => level !== 'normal'

@@ -4,6 +4,7 @@ import { useRouter } from '@tanstack/react-router'
 import type { ChatMessage } from '@/store/chat'
 import { emptyHistoryState } from '@/store/chat'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { HISTORY_OPENING_SCREENS, HistoryRowMeasurements, historyPageSizing, historyPixelTrigger } from '@/lib/chat-history-sizing'
 import { shouldRenderJudgeVerdictInThread, shouldRenderToolCall } from '@/lib/toolVisibility'
 import { logDiagnostic } from '@/lib/telemetry'
@@ -459,7 +460,7 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   const sid = source.key
   const history = source.history
   const catchingUp = source.catchingUp
-  const verbose = useChatPreferencesStore(s => s.verboseChatEnabled)
+  const verbose = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   const samples = useRef(new HistoryRowMeasurements())
   const heights = useRef(new Map<string, number>())
   const drawn = useRef(new DrawnRowHeights())

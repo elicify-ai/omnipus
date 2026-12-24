@@ -82,6 +82,7 @@ import type { MessagePartStatus, ToolCallMessagePartStatus } from '@assistant-ui
 import { Target, Warning } from '@phosphor-icons/react'
 import { useChatStore } from '@/store/chat'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import type { GoalStatusFrame } from '@/lib/api/generated/asyncapi-types'
 import { GoalEchoCard } from '../GoalEchoCard'
@@ -388,7 +389,7 @@ export function SetGoalCardBlock({
   durationMs,
   sessionId = '',
 }: SetGoalCardBlockProps) {
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   const partStatus = toMessagePartStatus(status as ToolCallMessagePartStatus)
   const isRunning = isRunningProp ?? partStatus.type === 'running'
   const isError =

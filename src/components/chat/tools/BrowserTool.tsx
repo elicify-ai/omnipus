@@ -16,6 +16,7 @@ import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { leaveGateThen } from '@/components/panel-shell/leaveGate'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
 import { stripUntrustedContentWrapper } from '@/lib/untrustedToolContent'
@@ -128,7 +129,7 @@ export function BrowserToolBlock({
   // before the JSX return (Rules of Hooks) — mirrors BashOutput.tsx's gate.
   // Covers both the live path (createBrowserToolUI below) and the replay
   // path (BrowserToolReplayBlock), since both funnel through this component.
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   if (!shouldRenderToolCall(toolName, args, verboseChatEnabled, !!isError)) {
     return null
   }

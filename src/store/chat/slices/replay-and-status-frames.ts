@@ -45,7 +45,6 @@ import {
   readEntryIdFromFrame,
   readLLMErrorFromReplayFrame,
 } from '@/lib/llm-error'
-import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { noteServerAttentionFrame } from '@/store/session/foregroundAck'
 import { mergeRecordedSessionTokens } from '../session-usage'
 import { buildBrowserHandoverInsertion, buildGoalAckInsertion, evictGoalPillsOverCap, mergeGoalPillFrame } from '../goals'
@@ -1056,9 +1055,9 @@ export function handleReplayAndStatusFrame({ frame, targetSid, get, withBucket, 
           if (!targetSid) break
           const replayEntryId = readEntryIdFromFrame(frame)
           const replayLlmError = readLLMErrorFromReplayFrame(frame)
-          const replayVerbose = useChatPreferencesStore.getState().verboseChatEnabled
+          // Only the message is used here; the detail level never changes it.
           const replayDisplay = replayLlmError
-            ? getLLMErrorDisplay(replayLlmError, replayVerbose).message
+            ? getLLMErrorDisplay(replayLlmError, true).message
             : (frame.message ?? '')
           withBucket(targetSid, (b) => {
             // Dedup: if a bubble carrying this entry_id is already in the

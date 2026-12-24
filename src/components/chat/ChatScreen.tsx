@@ -55,6 +55,7 @@ import { useSessionStore } from '@/store/session'
 import { workspaceEntryBlocksSend } from '@/lib/nav/workspaceEntry'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { shouldRenderToolCall, shouldRenderContextWindowNoticeInThread } from '@/lib/toolVisibility'
 import {
   liveSnapshotIds,
@@ -472,7 +473,7 @@ function InlineThinkingIndicator({ agentId }: { agentId: string | null }) {
   const turnId = useChatStore((state) => state.messagesById[message.id]?.turnId ?? null)
   const isRunning = message.status?.type === 'running'
   const storeToolCalls = useChatStore((s) => s.toolCalls)
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   // Operator-reported UX fix, 2026-09-08: goal-aware override, checked
   // BEFORE the hidden-tool label — see deriveGoalAwareThinkingLabel's doc
   // comment. FR-039 (DEL-F39–40): the override joins the PRODUCING message's
@@ -577,7 +578,7 @@ function FallbackToolUI(props: {
 }) {
   const storeToolCalls = useChatStore((s) => s.toolCalls)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   // Operator-reported UX fix, 2026-09-08: see GoalSetupFailureLine.tsx's
   // file doc comment. FR-039: the failure line is gated on the PRODUCING
   // message's own goal_id (the AssistantUI message this tool part belongs
@@ -972,7 +973,9 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   // called unconditionally at the top with every other hook (Rules of
   // Hooks) — reading getState() instead would silently freeze this row's
   // gating at whatever the preference was on its last actual re-render.
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
+  // §12.2 row L9: the error's Technical details (Verbose and Debug).
+  const showTechnicalDetails = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L9'))
   // Operator-reported UX fix, 2026-09-08: goal-aware thinking-indicator
   // label + goal-setup failure line (replay/historical path) — see
   // deriveGoalAwareThinkingLabel's and GoalSetupFailureLine's doc comments.
@@ -1236,7 +1239,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
         {/* ADR-051 — verbose-only "Technical details" disclosure (replay
             path). Extracted verbatim to ErrorDetailDisclosure.tsx; same mount
             gate, same DOM. */}
-        <ErrorDetailDisclosure message={message} verboseChatEnabled={verboseChatEnabled} />
+        <ErrorDetailDisclosure message={message} verboseChatEnabled={showTechnicalDetails} />
 
         {/* Per-turn model record (FR-014). Mirrors MessageItem.tsx so
             replay sessions show the same model footer as the live
@@ -1398,7 +1401,7 @@ export function AssistantMessage() {
   const storeMsg = useChatStore((s) => s.messagesById[message.id] ?? s.messages.find((m) => m.id === message.id))
   // Fix 3 (2026-07-16): needed to judge tool-call/span emptiness on VISIBLE
   // content only — see the showEmptyPlaceholder computation below.
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
 
   // Prefer the per-message agentId (set during transcript replay) over the
   // session-level activeAgentId. This makes multi-agent transcripts show the
@@ -1632,7 +1635,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
         deliveryStatus: item.abandoned ? 'unsaved' : 'queued',
       }))
   }, [activeSessionId, messages, outboundQueue, pendingDrainQueue])
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L9.notice'))
   // One presentation gate for live, REST and replay, before either list renders.
   // Hidden diagnostics remain in the bucket, with no empty virtualized row.
   const displayMessages = useMemo(

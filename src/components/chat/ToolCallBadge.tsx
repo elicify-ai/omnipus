@@ -6,6 +6,7 @@ import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { humanizeToolName } from '@/lib/humanizeToolName'
 import { savedResultText } from '@/lib/savedToolResult'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { rendersCompactToolLine, shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
 import { detectToolResultSentinels } from './tools/toolResultSentinels'
@@ -48,7 +49,7 @@ export function ToolCallBadge({ toolCall }: ToolCallBadgeProps) {
   // consulted, and the grey event line is the surface. Verbose chat shows
   // every delegate badge. Must sit after every hook above and before the
   // JSX return (Rules of Hooks).
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const marshalErr = isMarshalErrorResult(toolCall.result)
   // F1: the three structured-failure sentinels (delegation-denied,

@@ -8,6 +8,7 @@ import { AgentMark } from '@/components/agents/AgentMark'
 import type { ChatMessage, PositionedToolCall } from '@/store/chat'
 import { useChatStore } from '@/store/chat'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { cn } from '@/lib/utils'
 import { splitMessageParts } from '@/lib/messageParts'
 import { formatErrorDetail } from '@/lib/llm-error'
@@ -122,7 +123,7 @@ export function MessageItem({ message }: MessageItemProps) {
   // component takes no other conditionally-skipped hooks below). The
   // disclosure is mounted ONLY when verbose is on AND the message carries
   // typed error fields — see the errorDisclosure block below the footer.
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L9'))
   const isUser = message.role === 'user'
   const isSystem = message.role === 'system'
 

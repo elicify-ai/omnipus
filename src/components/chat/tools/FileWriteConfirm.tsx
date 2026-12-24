@@ -3,6 +3,7 @@ import { getToolBadgeStatusConfig, isCancelledStatus } from '@/lib/toolStatusCon
 import { isFileExistsRefusal } from './toolResultSentinels'
 import { useChatStore } from '@/store/chat'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { cn } from '@/lib/utils'
 import { parseChatLink, type ChatLinkTarget } from '@/lib/chatLinks'
@@ -220,7 +221,7 @@ function FileOpRow({
   // hides this row when shouldRenderToolCall says so, unless verbose chat is
   // on. Must sit after every hook above (including useChatStore) and before
   // the JSX return (Rules of Hooks).
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   if (!shouldRenderToolCall(label, params, verboseChatEnabled, isError)) {
     return null
   }
