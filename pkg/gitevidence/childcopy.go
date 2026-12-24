@@ -677,19 +677,20 @@ func FetchChildCopy(ctx context.Context, repoDir, copyDir, branch string) error 
 }
 
 // CheckChildCopy reports whether the copy at copyDir changed against base,
-// the commit saved at admission (FR-012, FR-036). It runs after
-// FetchChildCopy and reads only the source's git data: changed means the
-// fetched branch tip in the source is not base, HEAD or any branch, tag,
-// stash or other ref of the copy names a commit other than base (read from
-// the copy's files, see copyRefs), a nested repository (a .git anywhere
-// below the copy's top), or a file in the copy that differs from
-// base (modified, deleted, renamed, or untracked; an ignored file counts
-// only when the rule hiding it comes from a .gitignore base did not have,
-// see ignoredByNewRule). The files are compared with the source's git folder and a
+// the commit saved at admission (FR-012, FR-036). It needs no fetch: a clean
+// copy is removed without its branch ever reaching the project, and only a
+// changed copy is fetched. Changed means: the copy has no branch named
+// branch, or HEAD or any branch (its own included), tag, stash or other ref
+// of the copy names a commit other than base (read from the copy's files,
+// see copyRefs); a nested repository (a .git anywhere below the copy's top);
+// or a file in the copy that differs from base (modified, deleted, renamed,
+// or untracked; an ignored file counts only when the rule hiding it comes
+// from a .gitignore base did not have, see ignoredByNewRule). The files are
+// compared with the source's git folder, which already has base, and a
 // private index, submodules ignored, so no configuration of the copy is
 // read. A missing folder, a copy whose .git is not a plain folder of its
-// own, or a branch the source does not have is an error: the check could
-// not decide (FR-024).
+// own, or refs that cannot be read is an error: the check could not decide
+// (FR-024).
 func CheckChildCopy(ctx context.Context, repoDir, copyDir, branch, base string) (changed bool, err error) {
 	if verr := VerifyCopyGitDir(copyDir); verr != nil {
 		if errors.Is(verr, ErrCopyUnsafe) {
@@ -697,18 +698,20 @@ func CheckChildCopy(ctx context.Context, repoDir, copyDir, branch, base string) 
 		}
 		return false, verr
 	}
-	tip, err := gitInRepo(ctx, repoDir, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}")
+	refs, err := copyRefs(copyDir)
 	if err != nil {
 		return false, err
 	}
-	if strings.TrimSpace(tip) != base {
-		return true, nil
+	if _, ok := refs["refs/heads/"+branch]; !ok {
+		return true, nil // its own branch is gone: keep the copy as it is
 	}
-	// Work committed elsewhere in the copy (another branch, a tag, a stash,
-	// a detached HEAD) is lost if the copy is removed: it counts as changed.
-	away, err := refsAwayFromBase(copyDir, base)
-	if err != nil || away {
-		return away, err
+	// Work committed anywhere in the copy (its branch, another branch, a
+	// tag, a stash, a detached HEAD) is lost if the copy is removed: any ref
+	// away from base counts as changed.
+	for _, sha := range refs {
+		if sha != base {
+			return true, nil
+		}
 	}
 	nested, err := hasNestedRepository(copyDir)
 	if err != nil || nested {
@@ -850,21 +853,6 @@ func isFullCommitID(s string) bool {
 		}
 	}
 	return true
-}
-
-// refsAwayFromBase is true when HEAD or any branch, tag, stash or other ref
-// in the copy names a commit other than base (or names none).
-func refsAwayFromBase(copyDir, base string) (bool, error) {
-	refs, err := copyRefs(copyDir)
-	if err != nil {
-		return false, err
-	}
-	for _, sha := range refs {
-		if sha != base {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 // WorkOutsideBranch reports whether some of the helper's work is only in
