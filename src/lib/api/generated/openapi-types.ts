@@ -20551,8 +20551,6 @@ export interface components {
             isolation_branch?: string;
             /** @description Result of the end-of-copy check, as recorded at the disposition. Absent until that check has run (the child is still working, stopped or queued — a Stop never runs the disposition). true: the check found changes and the copy is kept. false: the check found the copy clean but a binding survives — removal was deferred, failed, or only partly succeeded (for example the folder is gone and the branch remains). A clean copy whose folder and branch were both removed clears the binding, so all three fields are absent. */
             isolation_changed?: boolean;
-            /** @description Present only after the branch is in the project. true: some of the helper's work stayed only in its folder and is not on the branch (uncommitted files, or commits that another branch, a tag, a stash or HEAD holds and the branch does not contain). false: all of its work is on the branch. Absent while the branch is not in the project, and when this could not be checked. */
-            isolation_work_outside_branch?: boolean;
         };
         /** @description Response to `delegate` `action: inbox` (ADR-053 §5.1). Drains the child->parent typed inbox. `messages` reuses the SAME `SessionMessage` discriminated union used everywhere else a SessionMessage crosses a boundary (DoD-11 — never a second, narrower message shape here). */
         DelegateInboxResponse: {
@@ -20644,8 +20642,6 @@ export interface components {
             isolation_branch?: string;
             /** @description Result of the end-of-copy check, as recorded at the disposition. Absent until that check has run (the child is still working, stopped or queued — a Stop never runs the disposition). true: the check found changes and the copy is kept. false: the check found the copy clean but a binding survives — removal was deferred, failed, or only partly succeeded (for example the folder is gone and the branch remains). A clean copy whose folder and branch were both removed clears the binding, so all three fields are absent. */
             isolation_changed?: boolean;
-            /** @description Present only after the branch is in the project. true: some of the helper's work stayed only in its folder and is not on the branch (uncommitted files, or commits that another branch, a tag, a stash or HEAD holds and the branch does not contain). false: all of its work is on the branch. Absent while the branch is not in the project, and when this could not be checked. */
-            isolation_work_outside_branch?: boolean;
         };
         /** @description The first-class child-side `message_parent` tool's argument shape, discriminated by `kind` (ADR-053 §5.1). A child uses this exactly ONE tool to push a typed message into its parent's inbox — `progress | checkpoint | artifact | blocker | question | handback`. `error`/`revision_entry`/`goal_status`/`steer`/ `respond` are SessionMessage kinds the child tool does NOT expose (they are engine/parent-only or session-internal). */
         MessageParentRequest: components["schemas"]["MessageParentProgress"] | components["schemas"]["MessageParentCheckpoint"] | components["schemas"]["MessageParentArtifact"] | components["schemas"]["MessageParentBlocker"] | components["schemas"]["MessageParentQuestion"] | components["schemas"]["MessageParentHandback"];

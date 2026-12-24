@@ -4109,7 +4109,6 @@ type DelegateStatusResponse = {
   isolation_path?: string | undefined;
   isolation_branch?: string | undefined;
   isolation_changed?: boolean | undefined;
-  isolation_work_outside_branch?: boolean | undefined;
 };
 type SessionLifecycleRecord = {
   session_id: string;
@@ -10310,7 +10309,6 @@ export const DelegateStatusResponse: z.ZodType<DelegateStatusResponse> =
     isolation_path: z.string().optional(),
     isolation_branch: z.string().optional(),
     isolation_changed: z.boolean().optional(),
-    isolation_work_outside_branch: z.boolean().optional(),
   });
 export const DelegateNotDeliveredSummary: z.ZodType<DelegateNotDeliveredSummary> =
   z.object({
@@ -10350,7 +10348,6 @@ export const DelegatePeekResponse = z.object({
   isolation_path: z.string().optional(),
   isolation_branch: z.string().optional(),
   isolation_changed: z.boolean().optional(),
-  isolation_work_outside_branch: z.boolean().optional(),
 });
 export const MessageParentProgress = z.object(
   {
