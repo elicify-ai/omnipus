@@ -1,3 +1,5 @@
+//go:build goolm && stdjson
+
 package agent
 
 // Notifications spec §13.7 (2026-12-24) and §13.8 row B17a. One test per place
