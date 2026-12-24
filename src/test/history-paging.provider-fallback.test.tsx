@@ -6,7 +6,7 @@
 // RED root cause, not an isolated schema-valid mapper claim. GREEN/mutation
 // and proof-of-failability are deferred to a fresh CHECK instance.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react'
 import type { Message as WireMessage } from '@/lib/api/generated/openapi-types'
 import type { ProviderFallbackFrame, ProviderFallbackNote, ServerFrame, SessionSnapshotFrame } from '@/lib/api/generated/asyncapi-types'
@@ -210,23 +210,26 @@ describe.each(VIEWS)('PF=A real paged history -> %s system renderer', view => {
     expect.soft(screen.queryByText(HINT, { exact: true }), 'rate_limited does not invent a retired-model hint').not.toBeInTheDocument()
   })
 
-  it('keeps saved retired text verbatim and shows the settings hint exactly once', async () => {
+  // Notifications spec §11.2 fallback row: a retired model's note offers "Pick
+  // a new model" as its one action, and the hint sentence is not also shown.
+  function expectOneNewModelStep(why: string) {
+    const note = screen.getByTestId('provider-fallback-note')
+    expect.soft(within(note).queryAllByRole('button', { name: 'Pick a new model' }), why).toHaveLength(1)
+    expect.soft(note.textContent, 'the reason stays').toContain(BASE)
+    expect.soft(note.textContent, why).not.toContain(HINT)
+  }
+
+  it('keeps saved retired text verbatim and offers the new-model step exactly once', async () => {
     const source = fallback(1, { ...KNOWN, unavailable_code: 'model_retired' }, RETIRED)
     await load([source]); show(view)
     expectNote(source, true)
-    const noteText = screen.getByTestId('provider-fallback-note').textContent
-    expect(noteText, 'the rendered fallback note has text before counting its hint').not.toBeNull()
-    if (noteText === null) throw new TypeError('Rendered fallback note text is missing')
-    expect.soft(noteText.split(HINT).length - 1,
-      'D12/Q4: saved text already has the single hint; do not append a duplicate').toBe(1)
+    expectOneNewModelStep('D12/Q4: saved text already has the single hint; do not repeat it beside the action')
   })
 
-  it('CONTROL: existing live retired composition is the intended single-hint oracle', async () => {
+  it('CONTROL: existing live retired composition offers the same one step', async () => {
     await load([])
     deliver({ ...live(), unavailable_code: 'model_retired' }); show(view)
-    const note = screen.getByTestId('provider-fallback-note')
-    expect(note.textContent).toContain(BASE)
-    expect(note.textContent?.split(HINT)).toHaveLength(2)
+    expectOneNewModelStep('a live retired note offers the step once')
     expect(getApiSchemaErrorCount()).toBe(0)
   })
 
@@ -235,8 +238,7 @@ describe.each(VIEWS)('PF=A real paged history -> %s system renderer', view => {
     const source = fallback(1, { ...KNOWN, unavailable_code: 'model_retired' }, RETIRED)
     deliver(source.carrier); show(view)
     expect(useChatStore.getState().sessionsById[sid].messagesById[source.id].content).toBe(RETIRED)
-    expect(screen.getByTestId('provider-fallback-note').textContent?.split(HINT),
-      'live parity: a saved retired replay must not display two settings hints').toHaveLength(2)
+    expectOneNewModelStep('live parity: a saved retired replay must not display two settings hints')
   })
 })
 

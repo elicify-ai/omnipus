@@ -7,7 +7,7 @@
 // contract: no element of the note may clip or forbid wrapping.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import type { ChatMessage } from '@/store/chat/types'
 
 const NOTE_ID = 'fallback-note-f6'
@@ -50,11 +50,22 @@ afterEach(() => {
   cleanup()
 })
 
+// Notifications spec §11.2 fallback row: for a retired model the note offers
+// one action, "Pick a new model", which replaces the separate hint sentence.
+function expectPickAction(offered: boolean) {
+  const buttons = within(screen.getByTestId('provider-fallback-note')).queryAllByRole('button')
+  expect(buttons.map((button) => button.textContent), 'the note offers this action').toEqual(offered ? ['Pick a new model'] : [])
+  for (const button of buttons) expect(button).toBeVisible()
+  expect(screen.queryByText("Pick a new model in the agent's settings."), 'no second hint beside the action').toBeNull()
+}
+
 // Notifications spec §12.2 row L8 (D75 b): once the reply
 // has ended the backup-model note hides at Normal, so these checks of the
-// note itself run at Verbose.
-beforeEach(() => {
+// note itself run at Verbose. A chat is open, which the action acts in.
+beforeEach(async () => {
   useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+  const { useSessionStore } = await import('@/store/session')
+  useSessionStore.setState({ activeSessionId: 'fallback-note-chat' })
 })
 
 describe('F6 — the provider-fallback note wraps instead of truncating', () => {
@@ -62,7 +73,7 @@ describe('F6 — the provider-fallback note wraps instead of truncating', () => 
     const { VirtualSystemMessageRow } = await import('./SystemMessageRows')
     const { container } = render(<VirtualSystemMessageRow message={note(hint)} />)
     expectFullyReadable(container, LONG_NOTE)
-    if (hint) expectFullyReadable(container, "Pick a new model in the agent's settings.")
+    expectPickAction(hint)
   })
 
   it.each([false, true])('live row keeps the full reason readable (model-retired hint %s)', async (hint) => {
@@ -71,6 +82,6 @@ describe('F6 — the provider-fallback note wraps instead of truncating', () => 
     const { SystemMessage } = await import('./SystemMessageRows')
     const { container } = render(<SystemMessage />)
     expectFullyReadable(container, LONG_NOTE)
-    if (hint) expectFullyReadable(container, "Pick a new model in the agent's settings.")
+    expectPickAction(hint)
   })
 })
