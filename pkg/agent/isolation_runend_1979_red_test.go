@@ -16,15 +16,20 @@ package agent
 //     cannot decide keeps the copy).
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 )
 
-const runEnd1979OutsideSentence = "Some of its work is only in that folder, not on the branch: uncommitted files or commits on another branch."
+const (
+	runEnd1979OutsideSentence   = "Some of its work is only in that folder, not on the branch: uncommitted files or commits on another branch."
+	runEnd1979UncheckedSentence = "It could not be checked whether all its work is on the branch, so please look in that folder too."
+)
 
 func TestIsolationRunEndCopyState1979(t *testing.T) {
 	t.Run("folder_only_work_sentence", runEnd1979SentenceRows)
@@ -135,25 +140,29 @@ func runEnd1979PipeRows(t *testing.T) {
 	rows := []struct {
 		name   string
 		commit bool
+		// carried: the branch still reaches the project and only the
+		// all-work-on-branch comparison cannot be decided. Otherwise the
+		// end-of-copy check itself cannot be decided.
+		carried bool
 		// place puts the named pipe into the copy and returns its path.
 		place func(t *testing.T, copyDir string) string
 	}{
-		{"in_place_of_packed_refs", true, func(t *testing.T, copyDir string) string {
+		{"in_place_of_packed_refs", true, false, func(t *testing.T, copyDir string) string {
 			p := filepath.Join(copyDir, ".git", "packed-refs")
 			if err := os.Rename(p, p+".moved"); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
 			return runEnd1979Pipe(t, p)
 		}},
-		{"as_an_ignore_file_in_a_new_folder", true, func(t *testing.T, copyDir string) string {
+		{"as_an_ignore_file_in_a_new_folder", true, true, func(t *testing.T, copyDir string) string {
 			gitdir1979Write(t, filepath.Join(copyDir, "new/result.txt"), "not committed\n")
 			return runEnd1979Pipe(t, filepath.Join(copyDir, "new", ".gitignore"))
 		}},
-		{"as_an_ignore_file_with_nothing_committed", false, func(t *testing.T, copyDir string) string {
+		{"as_an_ignore_file_with_nothing_committed", false, false, func(t *testing.T, copyDir string) string {
 			gitdir1979Write(t, filepath.Join(copyDir, "new/result.txt"), "not committed\n")
 			return runEnd1979Pipe(t, filepath.Join(copyDir, "new", ".gitignore"))
 		}},
-		{"as_an_attributes_file", true, func(t *testing.T, copyDir string) string {
+		{"as_an_attributes_file", true, true, func(t *testing.T, copyDir string) string {
 			return runEnd1979Pipe(t, filepath.Join(copyDir, ".gitattributes"))
 		}},
 	}
@@ -169,22 +178,129 @@ func runEnd1979PipeRows(t *testing.T) {
 			// stuck reader is let go before the loop is closed.
 			t.Cleanup(func() { runEnd1979Unblock(t, pipe) })
 
+			before := runEnd1979Files(t, copyDir)
+			if ref := before[filepath.Join(".git", "refs", "heads", branch)]; ref == "" || (row.commit && strings.TrimSpace(ref) != tip) {
+				t.Fatalf("setup: the copy's loose ref of %s = %q", branch, ref)
+			}
+			if row.commit && before["done.txt"] != "committed work" {
+				t.Fatalf("setup: done.txt = %q in the copy before the end", before["done.txt"])
+			}
+
 			c.release()
 			gitdir1979AwaitHandBack(t, c) // fails after 30 s: the run end is stuck
 
-			if row.commit {
-				got, err := iso1979GitErr(project, "rev-parse", "-q", "--verify", "refs/heads/"+branch)
-				inProject := err == nil && strings.TrimSpace(got) == tip
-				_, statErr := os.Stat(filepath.Join(copyDir, "done.txt"))
-				if !inProject && statErr != nil {
-					t.Errorf("the helper's commit %s is neither on the project's branch (%q) nor in the copy (%v)", tip, got, statErr)
+			// The copy, every file in it and its refs stay as they were.
+			runEnd1979CopyUnchanged(t, before, runEnd1979Files(t, copyDir))
+			rec, err := c.al.GetSessionLifecycleStore().Load(c.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.Isolation == nil || rec.IsolationCopyRemoved != nil {
+				t.Fatalf("record after the run end = %+v; want the copy still bound and never recorded removed", rec)
+			}
+			all := strings.Join(runEnd1979ParentTexts(t, c), "\n")
+			if strings.Contains(all, "isolated copy was removed") {
+				t.Errorf("a removal is claimed:\n%s", all)
+			}
+			got, gitErr := iso1979GitErr(project, "rev-parse", "-q", "--verify", "refs/heads/"+branch)
+			if !row.carried {
+				runEnd1979CheckFailed(t, all, copyDir)
+				if rec.Isolation.Changed != nil || rec.Isolation.BranchFetched {
+					t.Errorf("record = %+v; want no decided result and nothing taken into the project", rec.Isolation)
+				}
+				if gitErr == nil {
+					t.Errorf("the project has %s at %q although the check could not decide", branch, got)
 				}
 				return
 			}
-			if _, statErr := os.Stat(filepath.Join(copyDir, "new", "result.txt")); statErr != nil {
-				t.Errorf("the helper's uncommitted file is gone: %v", statErr)
+			if gitErr != nil || strings.TrimSpace(got) != tip {
+				t.Errorf("project branch %s = %q (%v), want the helper's commit %s", branch, got, gitErr, tip)
+			}
+			if !rec.Isolation.BranchFetched || !rec.Isolation.WorkOutsideUnchecked {
+				t.Errorf("record = %+v; want the branch taken in and the comparison recorded as not checked", rec.Isolation)
+			}
+			if !strings.Contains(all, "Its changes are kept, not merged: folder "+copyDir+", branch "+branch+" in ") {
+				t.Errorf("the parent is not told the copy is kept:\n%s", all)
+			}
+			if n := strings.Count(all, runEnd1979UncheckedSentence); n != 1 {
+				t.Errorf("the not-checked sentence appears %d times, want 1:\n%s", n, all)
+			}
+			if strings.Contains(all, runEnd1979OutsideSentence) {
+				t.Errorf("work outside the branch is claimed although it could not be checked:\n%s", all)
 			}
 		})
+	}
+}
+
+// runEnd1979CheckFailed checks that the parent is told the check could not
+// decide, that the copy was not removed and where it stays.
+func runEnd1979CheckFailed(t *testing.T, all, copyDir string) {
+	t.Helper()
+	head := "Its isolated copy was not removed ("
+	tail := "). It stays at folder " + copyDir + "."
+	i := strings.Index(all, head)
+	j := strings.Index(all, tail)
+	if i < 0 || j < i+len(head) || !strings.Contains(all[i+len(head):j], "could not") {
+		t.Errorf("the parent is not told that the check could not decide and the copy stays at %s:\n%s", copyDir, all)
+	}
+}
+
+// runEnd1979Files maps every path below dir to what it holds: a plain file's
+// bytes, or else its kind. Only plain files are opened, so a named pipe is
+// never read. A missing dir gives an empty map.
+func runEnd1979Files(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, walkErr error) error {
+		if p == dir && errors.Is(walkErr, os.ErrNotExist) {
+			return nil
+		}
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		if !d.Type().IsRegular() {
+			files[rel] = "kind " + d.Type().String()
+			return nil
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		files[rel] = string(data)
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("read the copy %s: %v", dir, err)
+	}
+	return files
+}
+
+// runEnd1979CopyUnchanged reports every path that is missing, added or holds
+// something else after the run end.
+func runEnd1979CopyUnchanged(t *testing.T, before, after map[string]string) {
+	t.Helper()
+	var diffs []string
+	for p, was := range before {
+		now, ok := after[p]
+		switch {
+		case !ok:
+			diffs = append(diffs, "missing "+p)
+		case now != was:
+			diffs = append(diffs, "changed "+p)
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			diffs = append(diffs, "added "+p)
+		}
+	}
+	if len(diffs) > 0 {
+		slices.Sort(diffs)
+		t.Errorf("the copy did not stay as it was (%d paths): %s", len(diffs), strings.Join(diffs[:min(len(diffs), 12)], ", "))
 	}
 }
 
