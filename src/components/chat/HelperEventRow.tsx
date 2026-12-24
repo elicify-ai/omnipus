@@ -57,7 +57,7 @@ export function HelperEventRow({ event, messageId, sessionId, announce = false, 
             provenance={live ? 'live' : 'history'}
             announcement={announcement}
             testId="helper-event-system-line"
-            textClassName="flex-1 truncate group-open:whitespace-pre-wrap group-open:break-words"
+            textLayout="fold"
           />
         </OutcomeDisclosure>
       </div>

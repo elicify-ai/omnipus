@@ -55,8 +55,9 @@ export function ProviderFallbackNoteLine({
   // A saved note is history; it is never announced (§11.1).
   return (
     <ChatColumn inset={false}>
-      <div data-testid="provider-fallback-note" className="min-w-0 py-[var(--space-0-5)]">
-        <SystemLine line={line} provenance="history" onAction={navigate} testId="provider-fallback-system-line" textClassName="wrap-break-word" />
+      <div className="min-w-0 py-[var(--space-0-5)]">
+        {/* The line element carries the test id and the one 16 px text inset. */}
+        <SystemLine line={line} provenance="history" onAction={navigate} testId="provider-fallback-note" textLayout="wrap" />
       </div>
     </ChatColumn>
   )

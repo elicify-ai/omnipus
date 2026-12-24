@@ -52,11 +52,17 @@ export interface SystemLineProps {
   /** `data-state` of the line element, for lines with a lifecycle (the retry line). */
   state?: string
   /**
-   * Extra classes for the text element, for a wrapper that folds long text
-   * (the helper row keeps one line while folded). Layout only.
+   * How the text lays out: `fold` keeps one line until the surrounding
+   * disclosure opens (helper and goal rows); `wrap` breaks long unbroken
+   * words so nothing is cut off (the backup-model note). Default: wraps.
    */
-  textClassName?: string
+  textLayout?: 'fold' | 'wrap'
 }
+
+const TEXT_LAYOUT_CLASS = {
+  fold: 'flex-1 truncate group-open:whitespace-pre-wrap group-open:break-words',
+  wrap: 'wrap-break-word',
+} as const
 
 interface LineTypeStyle {
   icon: Icon
@@ -121,7 +127,7 @@ function retryableUserMessageId(sessionId: string, turnId: string): string | nul
   return null
 }
 
-export function SystemLine({ line, provenance, onAction, announcement: announcementOverride, liveRegion = true, testId = 'system-line', state, textClassName }: SystemLineProps) {
+export function SystemLine({ line, provenance, onAction, announcement: announcementOverride, liveRegion = true, testId = 'system-line', state, textLayout }: SystemLineProps) {
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const reducedMotion = usePrefersReducedMotion()
   const style = LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info
@@ -190,7 +196,7 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
         {/* The hidden prefix sits beside the text, not inside it, so the
             text element holds exactly what a sighted person reads. */}
         <div className="sr-only">{style.prefix} </div>
-        <span className={cn('min-w-0 break-words', style.weightClass, textClassName)}>
+        <span className={cn('min-w-0 break-words', style.weightClass, textLayout && TEXT_LAYOUT_CLASS[textLayout])}>
           {line.text}
           {providerSays !== null && (
             <>

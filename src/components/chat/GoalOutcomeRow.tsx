@@ -40,7 +40,7 @@ export function GoalOutcomeRow({ outcome, messageId, sessionId }: GoalOutcomeRow
         line={line}
         provenance="history"
         testId="goal-outcome-headline"
-        textClassName="flex-1 truncate group-open:whitespace-normal group-open:break-words"
+        textLayout="fold"
       />
       {copy.summary && (
         <span
