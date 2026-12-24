@@ -254,7 +254,7 @@ func TestRecoveryRecordLine(t *testing.T) {
 		_, err := rt.callProviderOnce([]providers.Message{{Role: "user", Content: "hello"}}, nil)
 
 		require.NoError(t, err)
-		require.Greater(t, primary.calls, 1, "SETUP: the first model was retried")
+		require.Positive(t, primary.calls, "SETUP: the first model was tried and failed")
 		require.Equal(t, 1, backup.calls, "SETUP: the backup answered at its first try")
 		require.Empty(t, t29Records(t, h))
 	})

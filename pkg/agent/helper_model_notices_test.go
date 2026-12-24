@@ -3,12 +3,17 @@ package agent
 // #1537 agent half of orders 1/1a/2/1e/1f/3a/7a. Oracle: approved
 // helper-model-notices-spec.md FR-001/002/006/011/013. Real producers,
 // response stage, transcript store and audience resolver; only provider edge fake.
+// The recovery line rows follow the notification spec, section 11.3 (#1604).
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -112,38 +117,102 @@ func TestHelperSilenceClearPrecedesRetryProducer(t *testing.T) {
 	}
 }
 
+// hmWarnLines returns the captured log lines at WARN level.
+func hmWarnLines(t *testing.T, log string) []map[string]any {
+	t.Helper()
+	var warns []map[string]any
+	for _, raw := range strings.Split(log, "\n") {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		var line map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &line), "log line is JSON: %q", raw)
+		if line["level"] == "warn" {
+			warns = append(warns, line)
+		}
+	}
+	return warns
+}
+
 func TestHelperNoticesAreNotPersisted(t *testing.T) {
-	h, rt := hmAgentTurn(t)
-	require.NoError(t, h.store.AppendTranscript(h.sid, session.TranscriptEntry{ID: "hm-normal-saved", Role: "assistant", Content: "Normal saved helper answer.", Timestamp: time.Now().UTC()}))
-	original, err := h.store.ReadTranscript(h.sid)
-	require.NoError(t, err)
-	rt.emitProviderStatus(ProviderStatusPayload{State: "waiting", SilentSince: time.Now().Add(-31 * time.Second)})
-	rt.providerRetryObserver()(providers.RetryInfo{Reason: "rate_limit", Attempt: 2, MaxAttempts: 6, SentAt: time.Now(), RetryAt: time.Now().Add(10 * time.Second)})
-	rt.noteProviderRecovered(1)
-	after, err := h.store.ReadTranscript(h.sid)
-	require.NoError(t, err)
-	require.Equal(t, original, after, "FR-011: no retry, silence or recovery transcript entry")
-	// Real fallback queue/write is the persistence positive control, not an empty store assertion.
-	chainResult, _ := runFallbackChain(t, []providers.FallbackCandidate{{Provider: "p", Model: fbNotePrimary}, {Provider: "p", Model: fbNoteFinal}})
-	h.ts.queueProviderFallbackNote(chainResult.Model, chainResult.Attempts)
-	h.ts.writePendingFallbackNotes()
-	entries, err := h.store.ReadTranscript(h.sid)
-	require.NoError(t, err)
-	var notes []session.TranscriptEntry
-	for _, e := range entries {
-		if e.Type == session.EntryTypeProviderFallback {
-			notes = append(notes, e)
+	t.Run("retry and silence notices alone leave the transcript unchanged", func(t *testing.T) {
+		h, rt := hmAgentTurn(t)
+		require.NoError(t, h.store.AppendTranscript(h.sid, session.TranscriptEntry{ID: "hm-normal-saved", Role: "assistant", Content: "Normal saved helper answer.", Timestamp: time.Now().UTC()}))
+		original, err := h.store.ReadTranscript(h.sid)
+		require.NoError(t, err)
+		rt.emitProviderStatus(ProviderStatusPayload{State: "waiting", SilentSince: time.Now().Add(-31 * time.Second)})
+		rt.providerRetryObserver()(providers.RetryInfo{Reason: "rate_limit", Attempt: 2, MaxAttempts: 6, SentAt: time.Now(), RetryAt: time.Now().Add(10 * time.Second)})
+		after, err := h.store.ReadTranscript(h.sid)
+		require.NoError(t, err)
+		require.Equal(t, original, after, "FR-011: no retry or silence transcript entry")
+		// Real fallback queue/write is the persistence positive control, not an empty store assertion.
+		chainResult, _ := runFallbackChain(t, []providers.FallbackCandidate{{Provider: "p", Model: fbNotePrimary}, {Provider: "p", Model: fbNoteFinal}})
+		h.ts.queueProviderFallbackNote(chainResult.Model, chainResult.Attempts)
+		h.ts.writePendingFallbackNotes()
+		entries, err := h.store.ReadTranscript(h.sid)
+		require.NoError(t, err)
+		var notes []session.TranscriptEntry
+		for _, e := range entries {
+			if e.Type == session.EntryTypeProviderFallback {
+				notes = append(notes, e)
+			}
 		}
-	}
-	require.Len(t, notes, 1, "positive control: helper fallback note is saved")
-	require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`, notes[0].Content)
-	var normal []string
-	for _, entry := range entries {
-		if entry.ID == "hm-normal-saved" {
-			normal = append(normal, entry.Content)
+		require.Len(t, notes, 1, "positive control: helper fallback note is saved")
+		require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`, notes[0].Content)
+		var normal []string
+		for _, entry := range entries {
+			if entry.ID == "hm-normal-saved" {
+				normal = append(normal, entry.Content)
+			}
 		}
-	}
-	require.Equal(t, []string{"Normal saved helper answer."}, normal, "FR-011: a real ordinary saved message survives beside the persisted fallback note")
+		require.Equal(t, []string{"Normal saved helper answer."}, normal, "FR-011: a real ordinary saved message survives beside the persisted fallback note")
+	})
+
+	t.Run("a real failed attempt then an answer is one line in the helper's own chat", func(t *testing.T) {
+		h, rt := t29Turn(t, t29Failing(1), nil)
+		mainChat, err := h.store.NewSession(session.SessionTypeChat, "webchat", h.agent.ID)
+		require.NoError(t, err)
+		require.NotEqual(t, h.sid, mainChat.ID, "SETUP: the helper's chat is not the main chat")
+		h.ts.routingSessionID = session.RoutingSessionID(mainChat.ID)
+
+		_, err = rt.callProviderOnce([]providers.Message{{Role: "user", Content: "hello"}}, nil)
+
+		require.NoError(t, err)
+		records := t29Records(t, h)
+		require.Len(t, records, 1, "exactly one recovery line in the helper's own chat")
+		require.Equal(t, "resolved", records[0]["line_type"])
+		require.Equal(t, "verbose", records[0]["min_level"])
+		require.Regexp(t, regexp.MustCompile(`^Connection to \S.* restored after 1 retry \(\d+ s\)\.$`), records[0]["text"])
+		require.Empty(t, t29RecordsIn(t, h, mainChat.ID), "the main chat gets no copy of the line")
+	})
+
+	t.Run("a reported recovery with no observed failed attempt writes no line and warns once", func(t *testing.T) {
+		h, rt := hmAgentTurn(t)
+		// Bare slog records land in the same log as production (the bridge).
+		previous := slog.Default()
+		slog.SetDefault(slog.New(logger.NewSlogHandler()))
+		t.Cleanup(func() { slog.SetDefault(previous) })
+		readLog := captureLogFile(t, logger.WARN)
+		slog.Warn("control: the capture sees a warning")
+		require.Len(t, hmWarnLines(t, readLog()), 1, "SETUP: the capture sees warnings")
+		before, err := h.store.ReadTranscript(h.sid)
+		require.NoError(t, err)
+
+		rt.noteProviderRecovered(1)
+
+		after, err := h.store.ReadTranscript(h.sid)
+		require.NoError(t, err)
+		require.Equal(t, before, after, "no line is saved")
+		h.mu.Lock()
+		events := append([]Event(nil), h.events...)
+		h.mu.Unlock()
+		for _, event := range events {
+			raw, err := json.Marshal(event.Payload)
+			require.NoError(t, err)
+			require.NotContains(t, string(raw), "restored after", "no line is sent")
+		}
+		require.Len(t, hmWarnLines(t, readLog()), 2, "exactly one WARN for a recovery without a failed attempt")
+	})
 }
 
 func TestHelperChannelRetryContainmentWithRootPositiveControl(t *testing.T) {
