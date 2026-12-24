@@ -92,6 +92,12 @@ func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationChec
 	if err != nil {
 		return isolationSource{}, isolationR2(repo)
 	}
+	// R1 also holds for the repository's git data: its git folder and its
+	// common folder must lie inside this same workspace (#1979), checked
+	// before anything reads them.
+	if boundErr := id.GitDataWithin(workspace.WorkspaceDir(in.home, in.workspaceID)); boundErr != nil {
+		return isolationSource{}, isolationR1(in.given)
+	}
 	base, err := gitevidence.ResolveCopyBase(id.TopLevel)
 	if errors.Is(err, gitevidence.ErrNoCommits) {
 		return isolationSource{}, &isolationCheckFailure{
@@ -151,6 +157,15 @@ func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationChec
 	return isolationSource{topLevel: id.TopLevel, base: base}, nil
 }
 
+// isolationR1 is the R1 refusal: the given path, or the repository's git
+// data, is not inside the workspace.
+func isolationR1(given string) *isolationCheckFailure {
+	return &isolationCheckFailure{
+		refusal: fmt.Sprintf("delegate: refused — isolation.repo must be a path relative to the workspace root and name a folder inside it. %q does not.", given),
+		reason:  "the path does not name a folder inside the workspace",
+	}
+}
+
 func isolationR2(repo string) *isolationCheckFailure {
 	return &isolationCheckFailure{
 		refusal: fmt.Sprintf("delegate: refused — %q is not a git repository, so there are no commits to base a copy on. Initialise or clone the project there first, or delegate without isolation.", repo),
@@ -162,10 +177,7 @@ func isolationR2(repo string) *isolationCheckFailure {
 // ".." segment, and resolve (symlinks followed) inside the workspace. A
 // missing folder resolves lexically and is left to R2.
 func resolveIsolationPath(home, workspaceID, given string) (string, *isolationCheckFailure) {
-	r1 := &isolationCheckFailure{
-		refusal: fmt.Sprintf("delegate: refused — isolation.repo must be a path relative to the workspace root and name a folder inside it. %q does not.", given),
-		reason:  "the path does not name a folder inside the workspace",
-	}
+	r1 := isolationR1(given)
 	if filepath.IsAbs(given) || strings.HasPrefix(given, "/") || strings.HasPrefix(given, `\`) {
 		return "", r1
 	}
@@ -297,15 +309,31 @@ func (al *AgentLoop) withIsolationTurnRoot(ctx context.Context, rec *session.Lif
 	// is refused: the copy, its branch and its record stay as they are. The
 	// end-of-copy check before the source fetches runs in addition.
 	if verr := gitevidence.VerifyCopyGitDir(root); verr != nil {
-		return ctx, &isolationTurnRefusalError{text: fmt.Sprintf(
-			"The helper could not start: its isolated copy at %s is no longer a plain copy of its own (%s). The copy was left as it is; check it, or remove it and start the helper again.",
-			root, gitevidence.PlainCopyProblem(verr)), cause: verr}
+		return ctx, &isolationTurnRefusalError{text: isolationUnsafeCopyText(isolationTurnRefusedOpening, root, verr), cause: verr}
 	}
 	return WithIsolationCopyWorkDirOverride(ctx, root), nil
 }
 
+// The two openings of the unsafe-copy refusal (spec FR-029, D-A5): at
+// admission, and before any later turn (an outside program's first or
+// resumed start included).
+const (
+	isolationAdmissionRefusedOpening = "The helper could not start"
+	isolationTurnRefusedOpening      = "The helper's turn was refused"
+)
+
+// isolationUnsafeCopyText is the exact unsafe-copy refusal (spec FR-029,
+// D-A5): the copy at path failed the check, or the check could not decide;
+// the reason is only the observed cause.
+func isolationUnsafeCopyText(opening, path string, verr error) string {
+	return fmt.Sprintf("%s: its isolated copy at %s could not be checked safely (%s). The copy stays at %s. Delegate new work instead.",
+		opening, path, gitevidence.PlainCopyProblem(verr), path)
+}
+
 // isolationTurnRefusalError is a refused turn whose text is the exact sentence the
-// person sees; it is an errIsolationCopyUnusable.
+// person sees; it is an errIsolationCopyUnusable. Its text is Omnipus-authored,
+// so it also unwraps to a curatedTurnError: the parent's hand-back shows the
+// sentence as written instead of the generic turn-failure text.
 type isolationTurnRefusalError struct {
 	text  string
 	cause error
@@ -315,7 +343,13 @@ func (e *isolationTurnRefusalError) Error() string { return e.text }
 
 func (e *isolationTurnRefusalError) Is(target error) bool { return target == errIsolationCopyUnusable }
 
-func (e *isolationTurnRefusalError) Unwrap() error { return e.cause }
+func (e *isolationTurnRefusalError) Unwrap() []error {
+	curated := &curatedTurnError{text: e.text}
+	if e.cause == nil {
+		return []error{curated}
+	}
+	return []error{e.cause, curated}
+}
 
 // callerIsolationCopy is the copy the delegating session works in, for R5:
 // its own or an inherited one. A recorded but unusable copy still counts.
@@ -437,6 +471,11 @@ func (al *AgentLoop) admitIsolationCopy(ctx context.Context, rec *session.Lifecy
 		return admissionRetryOutcome(repo, "its earlier isolated copy at "+copyDir+" could not be checked").withCause(statErr), nil
 	}
 	if statErr == nil {
+		// A copy of its own at this session's copy place that fails the
+		// unsafe-copy check is kept untouched (D-A5), never taken over.
+		if unsafe, refused := isolationUnsafeRecovery(rec, copyDir); refused {
+			return unsafe, nil
+		}
 		ok, verifyErr := gitevidence.VerifyRecoveryCandidate(copyDir, branch)
 		if verifyErr != nil {
 			return admissionRetryOutcome(repo, "its earlier isolated copy at "+copyDir+" could not be checked").withCause(verifyErr), nil
@@ -469,13 +508,47 @@ func (al *AgentLoop) continueIsolationBinding(rec *session.LifecycleRecord, in i
 	}
 	// The copy must still be a folder with a plain .git of its own; it is
 	// read from the file system only, never with git.
-	if verifyErr := gitevidence.VerifyCopyGitDir(c.Path); verifyErr != nil {
-		if errors.Is(verifyErr, gitevidence.ErrCopyMissing) || errors.Is(verifyErr, gitevidence.ErrCopyUnsafe) {
-			return admissionRulesOutcome(repo, "its isolated copy at "+c.Path+" is missing or no longer a plain copy of its own").withCause(verifyErr), nil
-		}
-		return admissionRetryOutcome(repo, "its isolated copy at "+c.Path+" could not be checked").withCause(verifyErr), nil
+	if unsafe, ok := isolationUnsafeAtAdmission(rec, c.Path); !ok {
+		return unsafe, nil
 	}
 	return isolationAdmissionOutcome{}, al.mutateIsolationAdmission(rec, claim, "continue", func(cur *session.IsolationCopy) { cur.AdmissionOutcome = "" })
+}
+
+// isolationUnsafeRecovery applies D-A5 to a recovery copy: a real folder
+// at the session's own copy place, with a .git entry of its own, whose
+// .git the unsafe-copy check finds unsafe. Anything else is left to the
+// recovery-candidate rules: a folder that is no copy (no .git, or a link in
+// its place) cannot be taken over, and a check that could not run says so.
+func isolationUnsafeRecovery(rec *session.LifecycleRecord, copyDir string) (isolationAdmissionOutcome, bool) {
+	info, err := os.Lstat(copyDir)
+	if err != nil || !info.IsDir() {
+		return isolationAdmissionOutcome{}, false
+	}
+	if _, err = os.Lstat(filepath.Join(copyDir, ".git")); err != nil {
+		return isolationAdmissionOutcome{}, false
+	}
+	unsafe, ok := isolationUnsafeAtAdmission(rec, copyDir)
+	if ok || !errors.Is(unsafe.cause, gitevidence.ErrCopyUnsafe) {
+		return isolationAdmissionOutcome{}, false
+	}
+	return unsafe, true
+}
+
+// isolationUnsafeAtAdmission is the unsafe-copy check of an admission
+// (FR-029): ok when copyDir is a folder with a plain .git of its own, read
+// from the file system only, never with git. Otherwise the outcome refuses
+// with the copy kept untouched: D-A5 for a native helper, and the turn
+// text for an outside program, whose first or resumed start is its turn.
+func isolationUnsafeAtAdmission(rec *session.LifecycleRecord, copyDir string) (isolationAdmissionOutcome, bool) {
+	verifyErr := gitevidence.VerifyCopyGitDir(copyDir)
+	if verifyErr == nil {
+		return isolationAdmissionOutcome{}, true
+	}
+	opening := isolationAdmissionRefusedOpening
+	if rec.Is3P {
+		opening = isolationTurnRefusedOpening
+	}
+	return isolationAdmissionOutcome{text: isolationUnsafeCopyText(opening, copyDir, verifyErr), cause: verifyErr}, false
 }
 func (al *AgentLoop) adoptIsolationLeftover(rec *session.LifecycleRecord, src isolationSource, copyDir, branch string, claim executionClaim) (isolationAdmissionOutcome, error) {
 	if !isFullCommitIDString(rec.Isolation.BaseCommit) {
@@ -527,6 +600,11 @@ func (al *AgentLoop) createIsolationCopy(ctx context.Context, rec *session.Lifec
 	}
 	bindErr := al.bindIsolationCopy(rec, src, copyDir, branch, claim)
 	if bindErr == nil {
+		// The new copy is checked before the helper starts; an unsafe one
+		// stays recorded and untouched (D-A5).
+		if unsafe, ok := isolationUnsafeAtAdmission(rec, copyDir); !ok {
+			return unsafe, nil
+		}
 		return isolationAdmissionOutcome{}, nil
 	}
 	left, settleErr := isolationSettleCopy(copyDir)
@@ -691,15 +769,30 @@ func isolationStopNoticeLine(rec *session.LifecycleRecord) string {
 	}
 	c := rec.Isolation
 	switch {
+	case c.EndUnsettled():
+		// A run end marked the copy and no result followed: only the folder.
+		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s. Nothing was merged.", c.Path)
 	case c.BranchFetched:
-		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s; its work is on the branch %s in the project. Nothing was merged. Please merge the branch in the project; don't run git in the helper's folder.",
-			c.Path, c.Branch)
+		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s; its work is on the branch %s in the project.%s Nothing was merged. Please merge the branch in the project; don't run git in the helper's folder.",
+			c.Path, c.Branch, isolationOutsideBranchSentence(c))
 	case c.FetchFailure != "":
 		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s. Its work could not be brought into the project: %s. Nothing was merged.",
 			c.Path, c.FetchFailure)
 	default:
 		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s. Nothing was merged.", c.Path)
 	}
+}
+
+// isolationOutsideBranchSentence is the sentence a notice adds, after the
+// branch, when some of the helper's work stayed in the copy only (the fetch
+// takes only that branch's commits), or, when that could not be checked,
+// the fixed not-checked sentence in the same place; "" otherwise. The texts
+// are shared with status.
+func isolationOutsideBranchSentence(c *session.IsolationCopy) string {
+	if sentence := tools.IsolationWorkOnBranchSentence(c); sentence != "" {
+		return " " + sentence
+	}
+	return ""
 }
 
 // isolationCopyContext is the context the copy step runs under: a claimed

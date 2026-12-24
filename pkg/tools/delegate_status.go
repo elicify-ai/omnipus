@@ -707,6 +707,11 @@ func isolationReportFields(rec *session.LifecycleRecord) (path, branch *string, 
 		return nil, nil, nil
 	}
 	p := rec.Isolation.Path
+	if rec.Isolation.EndUnsettled() {
+		// The run end marked the copy and no result followed (a restart
+		// in between): nothing is claimed about the branch or changes.
+		return &p, nil, nil
+	}
 	if rec.Isolation.BranchFetched || rec.Isolation.Survivor() {
 		b := rec.Isolation.Branch
 		branch = &b
@@ -718,12 +723,47 @@ func isolationReportFields(rec *session.LifecycleRecord) (path, branch *string, 
 	return &p, branch, changed
 }
 
+// IsolationOutsideBranchSentence is added wherever a text says the
+// helper's work is on its branch in the project, when some of that work
+// stayed in the copy only: the end-of-run fetch takes only the commits of
+// that one branch.
+const IsolationOutsideBranchSentence = "Some of its work is only in that folder, not on the branch: uncommitted files or commits on another branch."
+
+// IsolationOutsideUncheckedSentence stands in the same place as
+// IsolationOutsideBranchSentence when it could not be checked whether all
+// of the helper's work is on the branch.
+const IsolationOutsideUncheckedSentence = "It could not be checked whether all its work is on the branch, so please look in that folder too."
+
+// IsolationWorkOnBranchSentence is the recorded all-work-on-branch result
+// as the hand-back and status both say it: IsolationOutsideBranchSentence
+// for "no", IsolationOutsideUncheckedSentence for "not checked", and ""
+// for "yes" or when no branch was handed over.
+func IsolationWorkOnBranchSentence(c *session.IsolationCopy) string {
+	switch {
+	case c == nil || !c.BranchFetched || c.EndUnsettled():
+		return ""
+	case c.WorkOutsideBranch:
+		return IsolationOutsideBranchSentence
+	case c.WorkOutsideUnchecked:
+		return IsolationOutsideUncheckedSentence
+	}
+	return ""
+}
+
+// IsolationInUseSentence is the hand-back and status sentence for a copy
+// that something still ran in at the helper's final end.
+func IsolationInUseSentence(helper, repo, path string) string {
+	return fmt.Sprintf("%s finished, but something is still running in its own copy of %s. The copy was not checked and nothing was handed over, so its work may be only there: folder %s.",
+		helper, repo, path)
+}
+
 // isolationStatusClause is the status-text form of isolationReportFields
 // (#1979 FR-014): the same recorded facts, worded as recorded rather than
 // checked. Before the end-of-run fetch only the folder is named; after a
-// successful fetch the folder and the branch; after a failed fetch the
-// folder and the reason. A partial removal names the surviving artifact.
-// Empty for a session without a recorded binding, so the prose of a
+// successful fetch the folder and the branch (plus
+// IsolationOutsideBranchSentence when some work stayed in the copy only);
+// after a failed fetch the folder and the reason. A partial removal names
+// the surviving artifact. Empty for a session without a recorded binding, so the prose of a
 // non-isolated child is unchanged.
 func isolationStatusClause(rec *session.LifecycleRecord) string {
 	if rec == nil || rec.Isolation == nil {
@@ -743,6 +783,12 @@ func isolationStatusClause(rec *session.LifecycleRecord) string {
 		}
 		return fmt.Sprintf("; isolated copy partly removed: the branch %s was removed, the folder %s remains", c.Branch, c.Path)
 	}
+	if c.EndUnsettled() {
+		return fmt.Sprintf("; isolated copy recorded: folder %s; no isolation result was recorded for this round", c.Path)
+	}
+	if c.InUse {
+		return "; " + IsolationInUseSentence(c.Helper, c.Repo, c.Path)
+	}
 	var text string
 	switch {
 	case c.BranchFetched:
@@ -754,10 +800,19 @@ func isolationStatusClause(rec *session.LifecycleRecord) string {
 	}
 	switch {
 	case c.Changed == nil:
-		return text
 	case *c.Changed:
-		return text + ", changes kept, not merged"
+		text += ", changes kept, not merged"
 	default:
-		return text + ", found clean, not removed"
+		text += ", found clean, not removed"
 	}
+	switch {
+	case c.CheckFailure != "":
+		text += "; the end-of-copy check could not decide (" + c.CheckFailure + ")"
+	case c.NotRemoved != "":
+		text += "; not removed (" + c.NotRemoved + ")"
+	}
+	if sentence := IsolationWorkOnBranchSentence(c); sentence != "" {
+		text += ". " + sentence
+	}
+	return text
 }

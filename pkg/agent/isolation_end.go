@@ -1,0 +1,386 @@
+// Omnipus - Ultra-lightweight personal AI agent
+// License: MIT
+// Copyright (c) 2026 Omnipus contributors
+
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/gitevidence"
+	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/steer"
+	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/pkg/workspace"
+)
+
+// The run end step of an isolated helper's own copy (#1979 FR-012, FR-013,
+// FR-025, FR-027, FR-038), in this order:
+//
+//  1. The round's end mark rides its final record (stampIsolationEndMark,
+//     inside the terminal commit), before any check. The final record never
+//     changes afterwards.
+//  2. publishCommittedFinal, the one place every terminal commit of every
+//     helper kind publishes through, runs runIsolationEnd before the
+//     hand-back: a message already accepted for the helper keeps the copy
+//     for its next round; something still using the copy (a running
+//     background command of the helper, or a live helper, or a background
+//     command of a helper, below it in the same copy, stopped or not) keeps
+//     it, with nothing checked, removed or handed over; otherwise the
+//     end-of-copy check (gitevidence.CheckChildCopy), then removal of a
+//     clean copy (gitevidence.RemoveChildCopy) or the hand-over of a changed
+//     one only through gitevidence.FetchChildCopy, followed by
+//     gitevidence.WorkOutsideBranch (yes, no or not checked).
+//  3. The result goes in a separate later isolation update line of the same
+//     generation (session.LifecycleStore.AppendIsolationUpdate), and one
+//     notice tells the parent, before the hand-back.
+//
+// A restart between 1 and 3 leaves the copy and its binding: the boot pass
+// (recoverIsolationEnd) tells the parent the folder and that no result was
+// recorded, and runs no check, removal or hand-over. A restart after 3 sends
+// the recorded notice again under the same id unless the parent's receipt
+// shows it handled. A clean end that removed
+// the copy is final; a later round of that helper is refused.
+
+// isolationEndResult is what one run end settled.
+type isolationEndResult struct {
+	// removed: the whole copy is gone; the binding is cleared.
+	removed bool
+	// deferred: nothing was checked (inUse: something still ran in it).
+	deferred bool
+	inUse    bool
+	changed  *bool
+	fetched  bool
+	// fetchFailure is git's own output from a failed hand-over.
+	fetchFailure     string
+	outside          bool
+	outsideUnchecked bool
+	checkFailure     string
+	notRemoved       string
+	// survivorFolder / survivorBranch: a removal that stopped partway.
+	survivorFolder bool
+	survivorBranch bool
+}
+
+// stampIsolationEndMark puts the round's end mark on the final record cur
+// when cur has an intact copy of its own. runID is the committing run.
+func stampIsolationEndMark(cur *session.LifecycleRecord, runID string) {
+	if cur == nil || !cur.Isolation.Bound() || cur.Isolation.Survivor() {
+		return
+	}
+	marked := *cur.Isolation
+	marked.EndMark = &session.IsolationEndMark{RunID: runID, At: time.Now().UTC()}
+	cur.Isolation = &marked
+}
+
+// isolationNoticeID is the deterministic id of a round's isolation notice,
+// so a repeated delivery is deduplicated by the parent's inbox.
+func isolationNoticeID(sessionID string, generation int) string {
+	return fmt.Sprintf("%s:%d:isolation", sessionID, generation)
+}
+
+// runIsolationEnd settles the copy whose end mark the committed final
+// carries, records the result and tells the parent. It does nothing when
+// the round has no unsettled end mark of this commit (no copy of its own,
+// or already settled), so a repeated publication never checks twice.
+func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.LifecycleRecord, commit *session.FinalDeliveryCommit) error {
+	lifecycle := al.GetSessionLifecycleStore()
+	if lifecycle == nil || rec == nil || commit == nil {
+		return nil
+	}
+	cur, err := lifecycle.Load(rec.SessionID)
+	if err != nil {
+		return fmt.Errorf("steer: complete: isolated copy: read %q: %w", rec.SessionID, err)
+	}
+	if cur.Generation != commit.Generation || !cur.Isolation.EndUnsettled() || cur.Isolation.EndMark.RunID != commit.CommitID {
+		return nil
+	}
+	// FR-038: a message accepted for this helper starts its next round in
+	// this same copy; nothing is checked, removed or handed over.
+	if al.steering != nil && al.steering.finishingPending(rec.SessionID) {
+		return nil
+	}
+	c := *cur.Isolation
+	var res isolationEndResult
+	users, usersErr := al.isolationCopyUsers(cur)
+	switch {
+	case usersErr != nil:
+		res = isolationEndResult{deferred: true, notRemoved: "it could not be checked whether anything still uses it: " + usersErr.Error()}
+	case len(users) > 0:
+		res = isolationEndResult{deferred: true, inUse: true}
+	default:
+		res = settleIsolationCopy(context.WithoutCancel(ctx), c, workspace.WorkspaceDir(omnipusHome(), cur.WorkspaceID))
+	}
+	helper := al.isolationHelperName(cur.AgentID, cur.Is3P)
+	settled := settledIsolationCopy(c, res, helper)
+	line := isolationEndLine(helper, *settled, res)
+	var recordErr error
+	if res.removed {
+		recordErr = lifecycle.AppendIsolationUpdate(rec.SessionID, commit.Generation, commit.CommitID, nil,
+			&session.IsolationCopyRemoved{Outcome: cur.State, RemovedAt: time.Now().UTC(), EndNotice: line})
+	} else {
+		settled.EndNotice = line
+		recordErr = lifecycle.AppendIsolationUpdate(rec.SessionID, commit.Generation, commit.CommitID, settled, nil)
+	}
+	if recordErr != nil {
+		recordErr = fmt.Errorf("steer: complete: isolated copy at %s: the result could not be recorded: %w", c.Path, recordErr)
+	}
+	return errors.Join(recordErr, deliverIsolationNotice(ctx, al.getUpwardDeliverer(), cur, line))
+}
+
+// settledIsolationCopy is c with res recorded and its end mark settled. An
+// unchecked end records no check result, never an earlier round's.
+func settledIsolationCopy(c session.IsolationCopy, res isolationEndResult, helper string) *session.IsolationCopy {
+	c.Changed = res.changed
+	c.InUse = res.inUse
+	c.Helper = ""
+	if res.inUse {
+		c.Helper = helper
+	}
+	c.EndNotice = ""
+	c.BranchFetched = res.fetched
+	c.FetchFailure = res.fetchFailure
+	c.WorkOutsideBranch = res.outside
+	c.WorkOutsideUnchecked = res.outsideUnchecked
+	c.CheckFailure = res.checkFailure
+	c.NotRemoved = res.notRemoved
+	c.FolderRemoved = res.survivorFolder
+	c.BranchRemoved = res.survivorBranch
+	now := time.Now().UTC()
+	mark := *c.EndMark
+	mark.SettledAt = &now
+	c.EndMark = &mark
+	return &c
+}
+
+// deliverIsolationNotice tells rec's parent line as a non-final notice of
+// the round, without waking it: the hand-back that follows wakes it.
+func deliverIsolationNotice(ctx context.Context, deliverer steer.UpwardDeliverer, rec *session.LifecycleRecord, line string) error {
+	if deliverer == nil {
+		return errSteerUpwardDelivererNotWired
+	}
+	message, err := isolationNoticeMessage(rec, line)
+	if err != nil {
+		return err
+	}
+	if _, err := deliverer.Deliver(ctx, steer.UpwardEvent{
+		ChildSessionID: rec.SessionID,
+		Generation:     rec.Generation,
+		Outcome:        steer.OutcomeLifecycleNotice,
+		Message:        message,
+		SuppressWake:   true,
+	}); err != nil {
+		return fmt.Errorf("steer: complete: deliver the isolated copy notice for %q: %w", rec.SessionID, err)
+	}
+	return nil
+}
+
+// isolationNoticeMessage is the round's isolation notice: a non-final
+// notice with the round's fixed id.
+func isolationNoticeMessage(rec *session.LifecycleRecord, line string) (generated.SessionMessage, error) {
+	var message generated.SessionMessage
+	if err := message.FromSessionMessageError(generated.SessionMessageError{
+		MessageId:      isolationNoticeID(rec.SessionID, rec.Generation),
+		SessionId:      rec.SessionID,
+		CreatedAt:      time.Now().UTC(),
+		Depth:          1,
+		SenderIdentity: rec.AgentID,
+		Direction:      generated.SessionMessageErrorDirectionChildToParent,
+		Fatal:          false,
+		Text:           line,
+	}); err != nil {
+		return message, fmt.Errorf("steer: complete: isolated copy notice for %q: %w", rec.SessionID, err)
+	}
+	return message, nil
+}
+
+// recoverIsolationEnd is the boot half (FR-036), for a final record of a
+// round with an end mark. With its isolation update recorded, the notice
+// that update names is sent again under the same id unless the parent's
+// receipt shows it handled. With no update, the gateway stopped inside the
+// run end step: the copy stays and the parent is told its folder and that
+// no result was recorded, under the round's fixed id. No check, removal or
+// hand-over runs at a restart, and no update is written.
+func (r *SteerBootRecovery) recoverIsolationEnd(ctx context.Context, id string, notice func(string, string)) {
+	rec, err := r.Lifecycle.Load(id)
+	if err != nil || rec == nil || !rec.Terminal() || rec.SteeredBy == nil {
+		return
+	}
+	var line string
+	switch {
+	case rec.Isolation.EndUnsettled():
+		line = fmt.Sprintf("Its isolated copy stays at folder %s. No isolation result was recorded for this round.", rec.Isolation.Path)
+	case rec.Isolation != nil && rec.Isolation.EndMark != nil && rec.Isolation.EndNotice != "":
+		line = rec.Isolation.EndNotice
+	case rec.Isolation == nil && rec.IsolationCopyRemoved != nil && rec.IsolationCopyRemoved.EndNotice != "":
+		line = rec.IsolationCopyRemoved.EndNotice
+	default:
+		return
+	}
+	message, err := isolationNoticeMessage(rec, line)
+	if err != nil {
+		notice("isolation-end:"+id, fmt.Sprintf("session %s: the isolated copy notice could not be built: %v", id, err))
+		return
+	}
+	r.deliver(ctx, rec, steer.OutcomeLifecycleNotice, message, notice)
+}
+
+// isolationCopyUsers names what still uses owner's copy (FR-025): its own
+// running background commands, and every helper below it that works in the
+// same copy (no copy of its own on the way down) and is still live, or has
+// running background commands, stopped or not.
+func (al *AgentLoop) isolationCopyUsers(owner *session.LifecycleRecord) ([]string, error) {
+	sm := tools.GetSharedSessionManager()
+	var users []string
+	if n := sm.CountRunningBackgroundCommands(owner.SessionID); n > 0 {
+		users = append(users, fmt.Sprintf("%d background command(s) of this helper", n))
+	}
+	lifecycle := al.GetSessionLifecycleStore()
+	ids, err := CollectDescendantSessionIDs(lifecycle, owner.SessionID)
+	if err != nil {
+		return users, err
+	}
+	for _, id := range ids {
+		near, found, nerr := al.nearestIsolationRecord(id)
+		if nerr != nil {
+			return users, nerr
+		}
+		if !found || near.SessionID != owner.SessionID {
+			continue
+		}
+		d, lerr := lifecycle.Load(id)
+		if lerr != nil {
+			return users, fmt.Errorf("read helper %s: %w", id, lerr)
+		}
+		if !d.Terminal() && d.State != session.LifecycleStopped {
+			users = append(users, fmt.Sprintf("helper %s is %s", id, d.State))
+		}
+		if n := sm.CountRunningBackgroundCommands(id); n > 0 {
+			users = append(users, fmt.Sprintf("%d background command(s) of helper %s", n, id))
+		}
+	}
+	return users, nil
+}
+
+// settleIsolationCopy runs the check and then the removal or the
+// hand-over, once nothing uses the copy any more. wsDir is the workspace
+// the project is named in: the project's git data must still lie inside it
+// (#1979), checked before the check and again right before the hand-over.
+func settleIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir string) isolationEndResult {
+	if err := projectGitDataWithin(c.SourceRepo, wsDir); err != nil {
+		return isolationEndResult{checkFailure: isolationCheckReason(err)}
+	}
+	changed, err := gitevidence.CheckChildCopy(ctx, c.SourceRepo, c.Path, c.Branch, c.BaseCommit)
+	if err != nil {
+		return isolationEndResult{checkFailure: isolationCheckReason(err)}
+	}
+	if changed {
+		return handOverIsolationCopy(ctx, c, wsDir)
+	}
+	return removeIsolationCopy(ctx, c)
+}
+
+// projectGitDataWithin is nil when the project at top is still a
+// repository whose git folder and common folder lie inside wsDir.
+func projectGitDataWithin(top, wsDir string) error {
+	id, err := gitevidence.InspectRepository(top)
+	if err != nil {
+		return err
+	}
+	return id.GitDataWithin(wsDir)
+}
+
+// handOverIsolationCopy fetches the changed copy's branch into the project
+// (the one hand-over, gitevidence.FetchChildCopy) and then asks whether
+// work stayed outside that branch. When that cannot be decided, the third
+// state "not checked" is recorded; "outside" is never guessed.
+func handOverIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir string) isolationEndResult {
+	yes := true
+	res := isolationEndResult{changed: &yes}
+	if err := projectGitDataWithin(c.SourceRepo, wsDir); err != nil {
+		res.fetchFailure = isolationCheckReason(err)
+		return res
+	}
+	if err := gitevidence.FetchChildCopy(ctx, c.SourceRepo, c.Path, c.Branch); err != nil {
+		res.fetchFailure = gitOutput(err)
+		return res
+	}
+	res.fetched = true
+	outside, err := gitevidence.WorkOutsideBranchSince(ctx, c.SourceRepo, c.Path, c.Branch, c.BaseCommit)
+	if err != nil {
+		res.outsideUnchecked = true
+		return res
+	}
+	res.outside = outside
+	return res
+}
+
+// removeIsolationCopy removes a clean copy. A removal that fails leaves the
+// copy recorded as clean and kept, or, when the folder is no longer an
+// intact copy, as a survivor naming what remains.
+func removeIsolationCopy(ctx context.Context, c session.IsolationCopy) isolationEndResult {
+	no := false
+	removal, err := gitevidence.RemoveChildCopy(ctx, c.SourceRepo, c.Path, c.Branch, c.BaseCommit)
+	if err == nil {
+		return isolationEndResult{removed: true, changed: &no}
+	}
+	res := isolationEndResult{changed: &no, notRemoved: isolationCheckReason(err)}
+	switch {
+	case removal.FolderRemoved:
+		// The folder is gone; the project's branch of that name stayed.
+		res.survivorFolder = true
+	case !isolationCopyFolderGone(c.Path) && gitevidence.VerifyCopyGitDir(c.Path) != nil:
+		// The folder was partly removed: its branch went with its .git.
+		res.survivorBranch = true
+	}
+	return res
+}
+
+func isolationCopyFolderGone(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// isolationCheckReason is the plain reason a check or removal failed.
+func isolationCheckReason(err error) string {
+	var problem *gitevidence.CopyProblemError
+	if errors.As(err, &problem) {
+		return gitevidence.PlainCopyProblem(err)
+	}
+	return gitOutput(err)
+}
+
+// isolationEndLine is the notice sentence for one run end (spec "Hand-back
+// and stop-notice texts"); c is the settled copy, so the all-work-on-branch
+// sentence comes from the same function status uses.
+func isolationEndLine(helper string, c session.IsolationCopy, res isolationEndResult) string {
+	switch {
+	case res.removed:
+		return fmt.Sprintf("%s left %s unchanged, so its isolated copy was removed.", helper, c.Repo)
+	case res.survivorFolder:
+		return fmt.Sprintf("Its isolated copy was only partly removed (its branch %s in %s). Nothing else was deleted.", c.Branch, c.Repo)
+	case res.survivorBranch:
+		return fmt.Sprintf("Its isolated copy was only partly removed (the folder %s). Nothing else was deleted.", c.Path)
+	case res.inUse:
+		return tools.IsolationInUseSentence(helper, c.Repo, c.Path)
+	case res.fetched:
+		extra := ""
+		if sentence := tools.IsolationWorkOnBranchSentence(&c); sentence != "" {
+			extra = " " + sentence
+		}
+		return fmt.Sprintf("%s finished in its own copy of %s. Its changes are kept, not merged: folder %s, branch %s in %s, based on %s at commit %s. Your own uncommitted edits in %s were not part of the copy.%s Please merge the branch in the project; don't run git in the helper's folder.",
+			helper, c.Repo, c.Path, c.Branch, c.Repo, c.Repo, c.BaseCommit, c.Repo, extra)
+	case res.fetchFailure != "":
+		return fmt.Sprintf("%s finished in its own copy of %s, but its branch could not be carried into %s (%q). The copy stays at folder %s. Nothing was merged.",
+			helper, c.Repo, c.Repo, res.fetchFailure, c.Path)
+	case res.checkFailure != "":
+		return fmt.Sprintf("Its isolated copy was not removed (the end-of-copy check could not decide: %s). It stays at folder %s.", res.checkFailure, c.Path)
+	default:
+		return fmt.Sprintf("Its isolated copy was not removed (%s). It stays at folder %s.", res.notRemoved, c.Path)
+	}
+}
