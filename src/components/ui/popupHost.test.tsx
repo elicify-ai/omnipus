@@ -32,7 +32,6 @@ import { useUiStore } from '@/store/ui'
 import { useConnectionStore } from '@/store/connection'
 import { ApiError } from '@/lib/api-error'
 import { parseFrameSafe, type ServerFrame, type WsConnection } from '@/lib/ws'
-import * as chat from '@/store/chat'
 import stopInputs from '../../../tests/e2e/fixtures/stop-notice-frames.json'
 import {
   makeChangedFrame,
@@ -41,6 +40,16 @@ import {
   makeDeletedFrame,
   makeNotification,
 } from '@/test/notifications-harness'
+
+// The system-lines store (§7.5). import.meta.glob matches only files that
+// exist, so a tree without the module fails the row by name instead of the
+// whole file failing to load.
+const systemLines = Object.values(
+  import.meta.glob<{
+    getSystemLines?: (sessionId: string) => unknown
+    useSystemLinesStore?: { setState(state: { bySession: Record<string, never> }): void }
+  }>('/src/store/chat/system-lines.ts', { eager: true }),
+)[0]
 
 const mockNavigate = vi.fn()
 vi.mock('@tanstack/react-router', async (importOriginal) => {
@@ -88,6 +97,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   apiMocks.fetchSessionDetail.mockResolvedValue({})
   useNotificationsStore.setState({ byId: {}, order: [], unreadCount: 0 })
+  systemLines?.useSystemLinesStore?.setState({ bySession: {} })
   useUiStore.setState({ notificationPanelOpen: false })
   act(() => {
     useSessionStore.setState(useSessionStore.getInitialState(), true)
@@ -343,7 +353,7 @@ describe('§10.1 removal, actions, D70 suppression, announcements', () => {
     if (!frame) throw new Error('BLOCKED: system_line carrier not implemented — required by §7.5/FR-L2-3')
     expect(frame.type, '§7.5: the Stop producer uses the chat carrier').toBe('system_line')
     act(() => useChatStore.getState().handleFrame(frame as ServerFrame))
-    const getter: unknown = Reflect.get(chat, 'getSystemLines')
+    const getter: unknown = systemLines?.getSystemLines
     if (typeof getter !== 'function') {
       throw new Error('BLOCKED: getSystemLines observation seam not implemented — required to test FR-L2-3')
     }

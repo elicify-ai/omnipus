@@ -6,7 +6,6 @@ import { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ClientFrameTypes, parseFrameSafe, type ServerFrame, type WsConnection, type WsFrame } from '@/lib/ws'
 import { NotificationList } from '@/lib/api/generated/schemas'
-import * as chat from '@/store/chat'
 import { useChatStore, getMessages } from '@/store/chat'
 import { __resetFinishedTurnIdsForTests } from '@/store/chat/frames'
 import { isTurnFinished } from '@/store/chat/routing'
@@ -20,6 +19,15 @@ const OWNER = inputs.owner_session_id
 const OTHER = 'stop-notice-other-live-chat'
 const PARTIAL = 'A newer reply is still running.'
 const CONTINUATION = ' It continued after the notice.'
+// The system-lines store (§7.5). import.meta.glob matches only files that
+// exist, so a tree without the module fails the rows by name instead of the
+// whole file failing to load.
+const systemLines = Object.values(
+  import.meta.glob<{
+    getSystemLines?: (sessionId: string) => unknown
+    useSystemLinesStore?: { setState(state: { bySession: Record<string, never> }): void }
+  }>('/src/store/chat/system-lines.ts', { eager: true }),
+)[0]
 const socket = { send: vi.fn<WsConnection['send']>() }
 const STAMP = '2026-10-22T08:00:00Z'
 const LATCH = 'I found nothing running to stop before the Stop request ran out of time. If this reply is still working, press Stop again.'
@@ -46,6 +54,7 @@ function reset() {
     useSessionStore.setState(useSessionStore.getInitialState(), true)
     useConnectionStore.setState(useConnectionStore.getInitialState(), true)
     useNotificationsStore.setState({ byId: {}, wire: {}, order: [], unreadCount: 0, floorRevision: 0, floorList: null })
+    systemLines?.useSystemLinesStore?.setState({ bySession: {} })
     useWorkspacesStore.setState({ activeWorkspaceId: 'stop-notice-workspace' })
     localStorage.clear()
     sessionStorage.clear()
@@ -78,7 +87,7 @@ function deliver(raw: unknown) {
 // Test observation seam, not a second store or wire type. Missing support is
 // an explicit failure, never an empty-list fallback or skipped test.
 function linesFor(sid: string): Record<string, unknown>[] {
-  const getter: unknown = Reflect.get(chat, 'getSystemLines')
+  const getter: unknown = systemLines?.getSystemLines
   if (typeof getter !== 'function') {
     throw new Error('BLOCKED: getSystemLines observation seam not implemented — required to test §7.5/FR-L2-3')
   }
