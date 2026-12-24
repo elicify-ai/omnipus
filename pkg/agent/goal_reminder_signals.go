@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -239,6 +241,12 @@ func noteGoalReminderUnavailableHelper(work *goalReminderWork, goalID, id string
 // reminderScopedDiff reuses the existing guarded HEAD-range boundary. Unlike
 // the legacy Boolean helper, failed reads preserve the last usable boundary.
 func (al *AgentLoop) reminderScopedDiff(sessionID, workspaceID string) (bool, error) {
+	if changed, applies, err := al.goalCopyLook(sessionID); applies {
+		if err != nil {
+			return false, fmt.Errorf("goal reminder: %w: %w", errGoalCopyUnread, err)
+		}
+		return changed, nil
+	}
 	if strings.TrimSpace(workspaceID) == "" {
 		return false, nil
 	}
@@ -281,4 +289,117 @@ func (al *AgentLoop) reminderScopedDiff(sessionID, workspaceID string) (bool, er
 	s.diffBoundaryHash[sessionID] = head
 	s.mu.Unlock()
 	return changed, nil
+}
+
+// goalCopyDiff is the diff of the isolated copy a goal's session works in,
+// its own or the nearest ancestor's, against the commit the copy was made
+// from (#1979 FR-032). applies false means no copy applies and the caller
+// keeps today's shared-folder evidence. With applies true, an error means
+// the copy cannot be read: the caller never falls back to the shared folder.
+func (al *AgentLoop) goalCopyDiff(sessionID string) (diff gitevidence.CopyDiff, applies bool, err error) {
+	rec, found, err := al.nearestIsolationRecord(sessionID)
+	if err != nil {
+		return gitevidence.CopyDiff{}, true, err
+	}
+	if !found {
+		return gitevidence.CopyDiff{}, false, nil
+	}
+	c := rec.Isolation
+	switch {
+	case c == nil:
+		return gitevidence.CopyDiff{}, true, fmt.Errorf("%w: the isolated copy of session %s was removed at its final end", errIsolationCopyUnusable, rec.SessionID)
+	case !c.Bound() || c.BaseCommit == "" || c.SourceRepo == "":
+		return gitevidence.CopyDiff{}, true, fmt.Errorf("%w: the isolated copy of session %s has not been created", errIsolationCopyUnusable, rec.SessionID)
+	case c.Survivor():
+		return gitevidence.CopyDiff{}, true, fmt.Errorf("%w: only part of the isolated copy of session %s is left", errIsolationCopyUnusable, rec.SessionID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), goalCopyLookTimeout)
+	defer cancel()
+	diff, err = gitevidence.DiffCopySinceBase(ctx, c.SourceRepo, c.Path, c.BaseCommit, al.copyDiffSecretCheck())
+	if err != nil {
+		if ctx.Err() != nil {
+			return gitevidence.CopyDiff{}, true, fmt.Errorf("read the isolated copy of session %s: git did not finish within %s and was stopped", rec.SessionID, goalCopyLookTimeout)
+		}
+		return gitevidence.CopyDiff{}, true, fmt.Errorf("read the isolated copy of session %s: %w", rec.SessionID, err)
+	}
+	return diff, true, nil
+}
+
+// goalCopyLookTimeout is the longest one read of a goal's isolated copy may
+// take; then git is stopped and the copy counts as not read, never as
+// unchanged (#1979 FR-032). One look takes about 1 s on a project of 16,500
+// files. A variable so a test can shorten it.
+var goalCopyLookTimeout = 10 * time.Second //nolint:gochecknoglobals // test seam for the time limit above
+
+// goalCopyUnreadWarned holds the goal sessions whose copy read failure is
+// already logged: one line per goal, not one per sweep. A good read clears
+// the entry, so a later failure is logged again.
+var goalCopyUnreadWarned sync.Map //nolint:gochecknoglobals // process-wide log dedup, see above
+
+// noteGoalCopyRead logs a failed read of a goal's isolated copy once per goal
+// session and clears the mark after a good read.
+func noteGoalCopyRead(sessionID string, err error) {
+	if err == nil {
+		goalCopyUnreadWarned.Delete(sessionID)
+		return
+	}
+	if _, already := goalCopyUnreadWarned.LoadOrStore(sessionID, true); already {
+		return
+	}
+	logger.WarnCF("agent", "goal: the isolated copy could not be read; it does not count as unchanged",
+		map[string]any{"session_id": sessionID, "error": err.Error()})
+}
+
+// errGoalCopyUnread marks a reminder assessment that stopped because the
+// goal's isolated copy could not be read. goalCopyLook has already logged it
+// once for the goal; the assessment is retried on the next sweep and is not
+// reported again (#1979 FR-032).
+var errGoalCopyUnread = errors.New("the goal's isolated copy could not be read")
+
+// goalCopyMarkerPrefix marks a copy-diff marker in the per-session look
+// boundary, so it is never compared with a commit id.
+const goalCopyMarkerPrefix = "copy:"
+
+// goalCopyLook is the one "has this goal's work changed anything since the
+// last look" check for a goal whose session works in an isolated copy
+// (#1979 FR-032), shared by the reminder (reminderScopedDiff) and the
+// zero-output triple (resolveGoalScopedDiffEmpty). A helper in a copy does
+// not have to commit, so the look compares the marker of the copy's full
+// diff against its saved base, kept in memory only; nothing is written into
+// the project's git data. The first look sets the boundary and reports no
+// change, as the shared-folder look does. A failed read, a stopped one
+// included, keeps the last boundary, is logged once per goal, and is never
+// reported as no change.
+func (al *AgentLoop) goalCopyLook(sessionID string) (changed, applies bool, err error) {
+	diff, applies, err := al.goalCopyDiff(sessionID)
+	if !applies {
+		return false, false, nil
+	}
+	noteGoalCopyRead(sessionID, err)
+	if err != nil {
+		return false, true, err
+	}
+	marker := goalCopyMarkerPrefix + diff.Marker
+	s := goalTriggers()
+	s.mu.Lock()
+	boundary, known := s.diffBoundaryHash[sessionID]
+	s.diffBoundaryHash[sessionID] = marker
+	s.mu.Unlock()
+	return known && boundary != marker, true, nil
+}
+
+// copyDiffSecretCheck is the mandatory secret check of a copy diff, built
+// from the verifier's evidence scanner. nil when that scanner cannot be
+// built: the copy diff then refuses instead of running unguarded.
+func (al *AgentLoop) copyDiffSecretCheck() gitevidence.SecretCheck {
+	scanner := al.verifierEvidenceScanner()
+	if scanner == nil {
+		return nil
+	}
+	return func(path string, data []byte) (bool, string) {
+		if findings := scanner.ScanBytes(path, data); len(findings) > 0 {
+			return true, findings[0].Detail
+		}
+		return false, ""
+	}
 }

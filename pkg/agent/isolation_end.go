@@ -307,7 +307,7 @@ func handOverIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir s
 		return res
 	}
 	if err := gitevidence.FetchChildCopy(ctx, c.SourceRepo, c.Path, c.Branch); err != nil {
-		res.fetchFailure = gitOutput(err)
+		res.fetchFailure = isolationCheckReason(err)
 		return res
 	}
 	res.fetched = true
