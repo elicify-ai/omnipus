@@ -40,6 +40,17 @@ type steeringQueue struct {
 	// UTF-8 body bytes the ordinary items waiting for ONE scope may add up to.
 	// Guarded by mu; set at boot and on every reload by SetAggregateCap.
 	aggregateCap int
+	// copyRemoval holds, per helper session, the mark the run end step sets
+	// while it removes that helper's isolated copy (#1979 FR-038). It has
+	// its own leaf lock: it is set while mu is held, and read inside a
+	// lifecycle record change, which must never wait for mu.
+	copyRemovalMu sync.Mutex
+	copyRemoval   map[string]*isolationCopyRemovingError
+	// reviving counts, per helper session, the revivals between their
+	// registration (directly before the instruction is saved) and their end;
+	// while one is counted the mark is not set and the copy stays. Memory
+	// only, under copyRemovalMu, like the mark.
+	reviving map[string]int
 }
 
 type steeringTerminalTransition struct {
@@ -54,6 +65,10 @@ type steeringTerminalTransition struct {
 	// same-generation continuation on delivery failure); the buffer is
 	// never GC'd silently.
 	finishingItems []steeringQueueItem
+	// holdCopyRemoval: the helper's isolated copy is gone (fully or partly)
+	// while this window is still open, so its removal mark stays until
+	// finishTerminalTransition closes the window (#1979 FR-038).
+	holdCopyRemoval bool
 }
 
 type steeringQueueItem struct {
@@ -181,6 +196,10 @@ func (sq *steeringQueue) pushItemScope(scope string, item steeringQueueItem) err
 func (sq *steeringQueue) pushItemScopeChecked(scope string, item steeringQueueItem, checkOpen func() error) (finishing bool, err error) {
 	scope = normalizeSteeringScope(scope)
 	sq.mu.Lock()
+	if removing := sq.copyRemovalRefusal(scope); removing != nil {
+		sq.mu.Unlock()
+		return false, removing
+	}
 	if transition := sq.terminalizing[scope]; transition != nil {
 		// Round-3 finishing window: accept the item into the transition's
 		// own buffer rather than the main queue. The closing hand-off
@@ -384,8 +403,174 @@ func (sq *steeringQueue) finishingPending(scope string) bool {
 	return transition != nil && len(transition.finishingItems) > 0
 }
 
+// copyRemovalDecision is markCopyRemoval's answer.
+type copyRemovalDecision int
+
+const (
+	// copyRemovalMarked: the mark is set; the removal may go ahead.
+	copyRemovalMarked copyRemovalDecision = iota
+	// copyRemovalAccepted: input waits in the finishing window; its round
+	// starts in this copy, so nothing is removed or recorded yet.
+	copyRemovalAccepted
+	// copyRemovalReviving: a revival is under way; nothing is removed, and
+	// the run end step takes its withheld path as for copyRemovalAccepted.
+	copyRemovalReviving
+)
+
+// markCopyRemoval decides, under the queue's lock, whether the run end step
+// may remove scope's isolated copy now (#1979 FR-038). Input accepted into
+// the open finishing window, or a registered revival, keeps the copy.
+// Otherwise it sets the helper's removal mark; from then on an item is
+// refused (pushItemScopeChecked), and so is a revival
+// (reviveStoppedSessionWith), until clearCopyRemoval.
+func (sq *steeringQueue) markCopyRemoval(scope, outcome string) copyRemovalDecision {
+	sq.mu.Lock()
+	defer sq.mu.Unlock()
+	scope = normalizeSteeringScope(scope)
+	if transition := sq.terminalizing[scope]; transition != nil && len(transition.finishingItems) > 0 {
+		return copyRemovalAccepted
+	}
+	sq.copyRemovalMu.Lock()
+	defer sq.copyRemovalMu.Unlock()
+	if sq.reviving[scope] > 0 {
+		return copyRemovalReviving
+	}
+	if sq.copyRemoval == nil {
+		sq.copyRemoval = make(map[string]*isolationCopyRemovingError)
+	}
+	sq.copyRemoval[scope] = &isolationCopyRemovingError{
+		refusal: &session.FinalEndRefusal{SessionID: scope, Outcome: outcome},
+	}
+	return copyRemovalMarked
+}
+
+// registerRevival counts a revival of scope that is about to save its
+// instruction, unless the removal mark is already set: then it returns the
+// mark's refusal and counts nothing. The returned release ends the count
+// once; the caller defers it on every exit.
+func (sq *steeringQueue) registerRevival(scope string) (release func(), refused error) {
+	scope = normalizeSteeringScope(scope)
+	sq.copyRemovalMu.Lock()
+	defer sq.copyRemovalMu.Unlock()
+	if removing := sq.copyRemoval[scope]; removing != nil {
+		return func() {}, removing
+	}
+	if sq.reviving == nil {
+		sq.reviving = make(map[string]int)
+	}
+	sq.reviving[scope]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			sq.copyRemovalMu.Lock()
+			defer sq.copyRemovalMu.Unlock()
+			if sq.reviving[scope]--; sq.reviving[scope] <= 0 {
+				delete(sq.reviving, scope)
+			}
+		})
+	}, nil
+}
+
+// clearCopyRemoval drops scope's removal mark once the removal result is
+// recorded, or once the copy is kept after all.
+func (sq *steeringQueue) clearCopyRemoval(scope string) {
+	sq.copyRemovalMu.Lock()
+	defer sq.copyRemovalMu.Unlock()
+	delete(sq.copyRemoval, normalizeSteeringScope(scope))
+}
+
+// releaseCopyRemoval drops scope's removal mark once the removal result is
+// recorded. held is the refusal the record now gives, nil when the copy was
+// kept. When the copy is gone (fully or partly) and the finishing window is
+// still open, the mark stays, now saying exactly what the record says (S-1
+// for a partly removed copy), until finishTerminalTransition closes that
+// window: input arriving before the hand-back is delivered is refused, never
+// accepted into a round that could not start (#1979 FR-038). A kept copy, or
+// no open window, clears the mark at once.
+func (sq *steeringQueue) releaseCopyRemoval(scope string, held *session.FinalEndRefusal) {
+	sq.mu.Lock()
+	defer sq.mu.Unlock()
+	scope = normalizeSteeringScope(scope)
+	if transition := sq.terminalizing[scope]; held != nil && transition != nil {
+		transition.holdCopyRemoval = true
+		sq.copyRemovalMu.Lock()
+		if sq.copyRemoval == nil {
+			sq.copyRemoval = make(map[string]*isolationCopyRemovingError)
+		}
+		sq.copyRemoval[scope] = &isolationCopyRemovingError{refusal: held}
+		sq.copyRemovalMu.Unlock()
+		return
+	}
+	sq.clearCopyRemoval(scope)
+}
+
+// copyRemovalRefusal is scope's removal mark as the refusal, nil without
+// one. It takes only the leaf lock, so it is safe inside a record change.
+func (sq *steeringQueue) copyRemovalRefusal(scope string) error {
+	sq.copyRemovalMu.Lock()
+	defer sq.copyRemovalMu.Unlock()
+	if removing := sq.copyRemoval[normalizeSteeringScope(scope)]; removing != nil {
+		return removing
+	}
+	return nil
+}
+
+// isolationCopyRemovingError is the typed refusal of an item that arrives
+// while the run end step removes the helper's clean copy. It carries the
+// same session.FinalEndRefusal the record gives once the removal is
+// recorded, so every entry point says what it says after the removal:
+// Error() is the steer/respond text (C-2, the queue's callers), PersonLine
+// the chat line (C-3), RefusalTextFor each delegate action's text. A
+// revival is refused with revivalRefusal (C-1 for resume and redirect). It
+// is also a closed scope, so wake paths treat it like any finished helper.
+type isolationCopyRemovingError struct {
+	refusal *session.FinalEndRefusal
+}
+
+func (e *isolationCopyRemovingError) Error() string { return e.refusal.ToolText("steer") }
+
+func (e *isolationCopyRemovingError) Unwrap() error { return errSteeringScopeClosed }
+
+// Is makes the refusal match errHelperFinalEnd, so no report adds retry
+// advice to it (steer_redirect.go::undeliveredRedirectText).
+func (e *isolationCopyRemovingError) Is(target error) bool { return target == errHelperFinalEnd }
+
+// RefusalText is the sentence as written, publishable without the generic
+// retry advice (pkg/tools.refusalTexter): a retry can never succeed here.
+func (e *isolationCopyRemovingError) RefusalText() string { return e.Error() }
+
+// RefusalTextFor is the text for one delegate action, without its
+// "delegate: <action>: " prefix (pkg/tools.reviveFailure).
+func (e *isolationCopyRemovingError) RefusalTextFor(action string) string {
+	return e.refusal.ToolText(action)
+}
+
+// PersonLine is the chat line for a person's direct message (C-3).
+func (e *isolationCopyRemovingError) PersonLine() string { return e.refusal.PersonLine() }
+
+// revivalRefusal is the refusal the shared revival point returns, the same
+// one it returns once the removal is recorded (revive_final_end.go).
+func (e *isolationCopyRemovingError) revivalRefusal() error {
+	return &finalEndRefusalError{refusal: e.refusal}
+}
+
+// isolationOutcomeWord is a final end as the refusal texts name it, by the
+// rule session.FinalEndRefusalFor applies to a recorded removal: done for a
+// completed round, failed otherwise.
+func isolationOutcomeWord(state session.LifecycleState) string {
+	if state == session.LifecycleCompleted {
+		return "done"
+	}
+	return "failed"
+}
+
 func (sq *steeringQueue) finishTerminalTransition(scope string, transition *steeringTerminalTransition) {
 	sq.mu.Lock()
+	if transition.holdCopyRemoval {
+		// The window that held the mark closes: from here the recorded
+		// removal refuses (releaseCopyRemoval).
+		sq.clearCopyRemoval(scope)
+	}
 	delete(sq.terminalizing, scope)
 	delete(sq.closedGenerations, scope)
 	close(transition.done)
@@ -571,6 +756,12 @@ func (al *AgentLoop) enqueueSteeringFromMessage(msg bus.InboundMessage) error {
 		correlationID = roomSteerCorrelation(msg.TranscriptEntryID)
 	}
 	_, _, err = al.enqueueSteeringMessageEntry(route.SessionKey, ag.ID, pmsg, correlationID, msg.TranscriptEntryID, origin)
+	// #1979 C-3: a message that arrives while the helper's clean copy is
+	// being removed gets the chat line, as written; nothing is queued.
+	var removing *isolationCopyRemovingError
+	if errors.As(err, &removing) {
+		return &curatedTurnError{text: removing.PersonLine()}
+	}
 	return err
 }
 
@@ -668,6 +859,12 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 	// the text a second time.
 	revived, rerr := al.reviveStoppedSessionWith(context.Background(), sessionID, by, msg.Content, false, strings.TrimSpace(msg.TranscriptEntryID), "")
 	if rerr != nil {
+		// #1979 C-3 / S-1: the person sees the chat line, as written; no
+		// execution starts.
+		var finalEnd *finalEndRefusalError
+		if errors.As(rerr, &finalEnd) {
+			return false, &curatedTurnError{text: finalEnd.PersonLine()}
+		}
 		return false, fmt.Errorf("enqueueSteeringFromMessage: revive stopped session %q: %w", sessionID, rerr)
 	}
 	return revived, nil
@@ -801,6 +998,14 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 			return false, nil
 		}
 	}
+	// #1979 C-1..C-3, S-1: a helper whose isolated copy was removed at a clean
+	// final end, or of which only part is left, is final. Every revival path
+	// reaches this point, so the refusal is decided once here, on the record
+	// as last read and before anything is reserved, stored or minted. A
+	// session that never had a copy, or whose copy is intact, is unaffected.
+	if refusal := finalEndRevivalRefusal(rec); refusal != nil {
+		return false, refusal
+	}
 	// N7 / FR-043: an external-CLI helper that already ran can only continue its
 	// retained native CLI conversation. When that conversation is gone (driver
 	// released at the end of its episode, or the gateway restarted) the revive
@@ -840,6 +1045,30 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 	if reviveAfterAvailabilityTestHook != nil {
 		reviveAfterAvailabilityTestHook(sessionID)
 	}
+	// #1979 FR-038: counted directly before anything is saved, and released
+	// on every exit after the generation change. While counted, the run end
+	// step keeps the copy; once its removal mark is set, nothing is saved.
+	if al.steering != nil {
+		release, refused := al.steering.registerRevival(sessionID)
+		defer release()
+		var removing *isolationCopyRemovingError
+		if errors.As(refused, &removing) {
+			return false, removing.revivalRefusal()
+		}
+		if refused != nil {
+			return false, refused
+		}
+	}
+	// #1979 FR-038: the removal may have finished completely while this
+	// revival waited above, its mark already gone. The record as it is now
+	// decides, before anything is saved.
+	current, cerr := lifecycle.Load(sessionID)
+	if cerr != nil {
+		return false, fmt.Errorf("steer: revive %q: re-read the record: %w", sessionID, cerr)
+	}
+	if refusal := finalEndRevivalRefusal(current); refusal != nil {
+		return false, refusal
+	}
 	// [Defect 4, ADR-091 fix lane RX-DELIVERY, HIGH] The instruction lands
 	// BEFORE the generation is minted, and a failure refuses the revive
 	// outright. Both halves matter:
@@ -859,7 +1088,20 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 			return false, fmt.Errorf("steer: revive %q: %w", sessionID, aerr)
 		}
 	}
-	newGeneration, rerr := al.steerCanceller().Revive(ctx, sessionID, by)
+	// #1979 FR-038: the removal mark is read inside the record change that
+	// starts the next round, so either this revival comes first and the run
+	// end step keeps the copy, or the mark comes first and this is refused.
+	newGeneration, rerr := al.steerCanceller().reviveWithExecution(ctx, sessionID, by, nil, nil,
+		func(*session.LifecycleRecord) error {
+			if al.steering == nil {
+				return nil
+			}
+			return al.steering.copyRemovalRefusal(sessionID)
+		})
+	var removing *isolationCopyRemovingError
+	if errors.As(rerr, &removing) {
+		return false, removing.revivalRefusal()
+	}
 	if rerr != nil {
 		// Gate SFH#6: record the failed revive so the D2 launch backstop
 		// refuses truthfully instead of send-a-new-message — the user's

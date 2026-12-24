@@ -91,6 +91,8 @@ func confighook1979RemovalRow(t *testing.T, version string) {
 
 // confighook1979UseGit puts the git named by OMNIPUS_TEST_NEWER_GIT first on
 // PATH, when set, and returns the version line of the git the rows run with.
+// With an older git the rows are skipped, except where OMNIPUS_CUT_CHECK=1,
+// which fails them so that they cannot go unrun there (#1979 FR-029).
 func confighook1979UseGit(t *testing.T) string {
 	t.Helper()
 	if prog := os.Getenv("OMNIPUS_TEST_NEWER_GIT"); prog != "" {
@@ -114,6 +116,9 @@ func confighook1979UseGit(t *testing.T) string {
 	major, _ := strconv.Atoi(m[1])
 	minor, _ := strconv.Atoi(m[2])
 	if major < 2 || (major == 2 && minor < 54) {
+		if os.Getenv("OMNIPUS_CUT_CHECK") == "1" {
+			t.Fatalf("found %s, need git 2.54 or newer: hooks set in git config need it, and OMNIPUS_CUT_CHECK=1 requires this row to run (#1979 FR-029)", version)
+		}
 		t.Skipf("SKIPPED, not passed: with %s this row proves nothing; hooks set in git config need git 2.54 or newer (#1979 FR-029)", version)
 	}
 	return version

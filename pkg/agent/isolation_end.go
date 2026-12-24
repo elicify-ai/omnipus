@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -62,9 +61,12 @@ type isolationEndResult struct {
 	outsideUnchecked bool
 	checkFailure     string
 	notRemoved       string
-	// survivorFolder / survivorBranch: a removal that stopped partway.
-	survivorFolder bool
-	survivorBranch bool
+	// partlyRemoved: a removal that stopped partway (the folder remains,
+	// not intact).
+	partlyRemoved bool
+	// withheld: a message was accepted before the removal (FR-038); the
+	// copy stays for the next round and nothing is recorded.
+	withheld bool
 }
 
 // stampIsolationEndMark puts the round's end mark on the final record cur
@@ -107,6 +109,9 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 	}
 	c := *cur.Isolation
 	var res isolationEndResult
+	// held is the refusal the record gives once the result below is
+	// recorded; nil while the copy is kept.
+	var held *session.FinalEndRefusal
 	users, usersErr := al.isolationCopyUsers(cur)
 	switch {
 	case usersErr != nil:
@@ -114,17 +119,55 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 	case len(users) > 0:
 		res = isolationEndResult{deferred: true, inUse: true}
 	default:
-		res = settleIsolationCopy(context.WithoutCancel(ctx), c, workspace.WorkspaceDir(omnipusHome(), cur.WorkspaceID))
+		var marked bool
+		var reloadErr error
+		mayRemove := func() bool {
+			if al.steering == nil {
+				return true
+			}
+			if al.steering.markCopyRemoval(rec.SessionID, isolationOutcomeWord(cur.State)) != copyRemovalMarked {
+				return false
+			}
+			marked = true
+			// A revival that started a new round before the mark keeps the
+			// copy; one after it is refused by the mark.
+			again, loadErr := lifecycle.Load(rec.SessionID)
+			if loadErr != nil {
+				reloadErr = loadErr
+				return false
+			}
+			return again.Generation == commit.Generation
+		}
+		// The mark goes only after the result below is recorded, on every
+		// path; the recorded marker refuses from then on. A copy that is
+		// gone keeps it, saying what the record says, until the finishing
+		// window closes.
+		defer func() {
+			if marked {
+				al.steering.releaseCopyRemoval(rec.SessionID, held)
+			}
+		}()
+		res = settleIsolationCopyGuarded(context.WithoutCancel(ctx), c, workspace.WorkspaceDir(omnipusHome(), cur.WorkspaceID), mayRemove)
+		if reloadErr != nil {
+			return fmt.Errorf("steer: complete: isolated copy at %s kept: re-read %q before the removal: %w", c.Path, rec.SessionID, reloadErr)
+		}
+	}
+	if res.withheld {
+		// FR-038: a message accepted during the check, or a new round begun
+		// before the removal, keeps this same copy for that round.
+		return nil
 	}
 	helper := al.isolationHelperName(cur.AgentID, cur.Is3P)
 	settled := settledIsolationCopy(c, res, helper)
 	line := isolationEndLine(helper, *settled, res)
 	var recordErr error
 	if res.removed {
-		recordErr = lifecycle.AppendIsolationUpdate(rec.SessionID, commit.Generation, commit.CommitID, nil,
-			&session.IsolationCopyRemoved{Outcome: cur.State, RemovedAt: time.Now().UTC(), EndNotice: line})
+		removed := &session.IsolationCopyRemoved{Outcome: cur.State, RemovedAt: time.Now().UTC(), EndNotice: line}
+		held = session.FinalEndRefusalFor(&session.LifecycleRecord{SessionID: rec.SessionID, IsolationCopyRemoved: removed})
+		recordErr = lifecycle.AppendIsolationUpdate(rec.SessionID, commit.Generation, commit.CommitID, nil, removed)
 	} else {
 		settled.EndNotice = line
+		held = session.FinalEndRefusalFor(&session.LifecycleRecord{SessionID: rec.SessionID, Isolation: settled})
 		recordErr = lifecycle.AppendIsolationUpdate(rec.SessionID, commit.Generation, commit.CommitID, settled, nil)
 	}
 	if recordErr != nil {
@@ -149,8 +192,7 @@ func settledIsolationCopy(c session.IsolationCopy, res isolationEndResult, helpe
 	c.WorkOutsideUnchecked = res.outsideUnchecked
 	c.CheckFailure = res.checkFailure
 	c.NotRemoved = res.notRemoved
-	c.FolderRemoved = res.survivorFolder
-	c.BranchRemoved = res.survivorBranch
+	c.PartlyRemoved = res.partlyRemoved
 	now := time.Now().UTC()
 	mark := *c.EndMark
 	mark.SettledAt = &now
@@ -272,6 +314,12 @@ func (al *AgentLoop) isolationCopyUsers(owner *session.LifecycleRecord) ([]strin
 // the project is named in: the project's git data must still lie inside it
 // (#1979), checked before the check and again right before the hand-over.
 func settleIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir string) isolationEndResult {
+	return settleIsolationCopyGuarded(ctx, c, wsDir, nil)
+}
+
+// settleIsolationCopyGuarded is settleIsolationCopy whose removal asks
+// mayRemove after the check and directly before the deletion (FR-038).
+func settleIsolationCopyGuarded(ctx context.Context, c session.IsolationCopy, wsDir string, mayRemove func() bool) isolationEndResult {
 	if err := projectGitDataWithin(c.SourceRepo, wsDir); err != nil {
 		return isolationEndResult{checkFailure: isolationCheckReason(err)}
 	}
@@ -282,7 +330,7 @@ func settleIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir str
 	if changed {
 		return handOverIsolationCopy(ctx, c, wsDir)
 	}
-	return removeIsolationCopy(ctx, c)
+	return removeIsolationCopy(ctx, c, mayRemove)
 }
 
 // projectGitDataWithin is nil when the project at top is still a
@@ -323,27 +371,16 @@ func handOverIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir s
 // removeIsolationCopy removes a clean copy. A removal that fails leaves the
 // copy recorded as clean and kept, or, when the folder is no longer an
 // intact copy, as a survivor naming what remains.
-func removeIsolationCopy(ctx context.Context, c session.IsolationCopy) isolationEndResult {
+func removeIsolationCopy(ctx context.Context, c session.IsolationCopy, mayRemove func() bool) isolationEndResult {
 	no := false
-	removal, err := gitevidence.RemoveChildCopy(ctx, c.SourceRepo, c.Path, c.Branch, c.BaseCommit)
+	removal, err := gitevidence.RemoveChildCopyGuarded(ctx, c.SourceRepo, c.Path, c.Branch, c.BaseCommit, mayRemove)
 	if err == nil {
 		return isolationEndResult{removed: true, changed: &no}
 	}
-	res := isolationEndResult{changed: &no, notRemoved: isolationCheckReason(err)}
-	switch {
-	case removal.FolderRemoved:
-		// The folder is gone; the project's branch of that name stayed.
-		res.survivorFolder = true
-	case !isolationCopyFolderGone(c.Path) && gitevidence.VerifyCopyGitDir(c.Path) != nil:
-		// The folder was partly removed: its branch went with its .git.
-		res.survivorBranch = true
+	if errors.Is(err, gitevidence.ErrCopyRemovalWithheld) {
+		return isolationEndResult{withheld: true}
 	}
-	return res
-}
-
-func isolationCopyFolderGone(path string) bool {
-	_, err := os.Lstat(path)
-	return errors.Is(err, os.ErrNotExist)
+	return isolationEndResult{changed: &no, notRemoved: isolationCheckReason(err), partlyRemoved: removal.PartlyRemoved}
 }
 
 // isolationCheckReason is the plain reason a check or removal failed.
@@ -362,10 +399,8 @@ func isolationEndLine(helper string, c session.IsolationCopy, res isolationEndRe
 	switch {
 	case res.removed:
 		return fmt.Sprintf("%s left %s unchanged, so its isolated copy was removed.", helper, c.Repo)
-	case res.survivorFolder:
-		return fmt.Sprintf("Its isolated copy was only partly removed (its branch %s in %s). Nothing else was deleted.", c.Branch, c.Repo)
-	case res.survivorBranch:
-		return fmt.Sprintf("Its isolated copy was only partly removed (the folder %s). Nothing else was deleted.", c.Path)
+	case res.partlyRemoved:
+		return tools.IsolationPartlyRemovedSentence(c.Path)
 	case res.inUse:
 		return tools.IsolationInUseSentence(helper, c.Repo, c.Path)
 	case res.fetched:

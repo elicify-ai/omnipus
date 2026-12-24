@@ -328,6 +328,9 @@ func (al *AgentLoop) withIsolationTurnRoot(ctx context.Context, rec *session.Lif
 	// folder of its own, nor in one that could not be checked. Only the turn
 	// is refused: the copy, its branch and its record stay as they are. The
 	// end-of-copy check before the source fetches runs in addition.
+	if _, statErr := os.Lstat(root); errors.Is(statErr, os.ErrNotExist) {
+		return ctx, &isolationTurnRefusalError{text: fmt.Sprintf("%s: its isolated copy at %s is missing. Delegate new work instead.", isolationTurnRefusedOpening, root), cause: statErr}
+	}
 	if verr := gitevidence.VerifyCopyGitDir(root); verr != nil {
 		return ctx, &isolationTurnRefusalError{text: isolationUnsafeCopyText(isolationTurnRefusedOpening, root, verr), cause: verr}
 	}
@@ -444,21 +447,23 @@ func (o isolationAdmissionOutcome) withCause(err error) isolationAdmissionOutcom
 	return o
 }
 
-// Endings of a D-A1 outcome: a reason that does not go away by itself asks
-// for a fix (or a delegation without isolation); only a check that could
-// not run, where a retry can help, says "delegate again".
+// Endings of a D-A1 outcome (spec D-A1 reason list): a reason that does
+// not go away by itself asks for a fix (or a delegation without isolation);
+// every other reason, where a retry can help, says "delegate again".
 const (
 	isolationEndingFix   = "Nothing was delegated. Fix this first, or delegate without isolation."
 	isolationEndingRetry = "Nothing was delegated; delegate again."
 )
 
-// admissionRulesOutcome is the D-A1 outcome for a lasting reason.
+// admissionRulesOutcome is the D-A1 outcome for a reason that asks for a
+// fix first.
 func admissionRulesOutcome(repo, reason string) isolationAdmissionOutcome {
 	return isolationAdmissionOutcome{text: fmt.Sprintf(
 		"The helper could not start: %s no longer meets the isolation rules (%s). %s", repo, reason, isolationEndingFix)}
 }
 
-// admissionRetryOutcome is the D-A1 outcome for a check that could not run.
+// admissionRetryOutcome is the D-A1 outcome for a reason where delegating
+// again can help.
 func admissionRetryOutcome(repo, reason string) isolationAdmissionOutcome {
 	return isolationAdmissionOutcome{text: fmt.Sprintf(
 		"The helper could not start: %s no longer meets the isolation rules (%s). %s", repo, reason, isolationEndingRetry)}
@@ -502,7 +507,7 @@ func (al *AgentLoop) admitIsolationCopy(ctx context.Context, rec *session.Lifecy
 		return admissionCheckOutcome(repo, fail), nil
 	}
 	if c.SourceRepo != "" && resolvedOrLexical(c.SourceRepo) != resolvedOrLexical(src.topLevel) {
-		return admissionRulesOutcome(repo, "it is no longer the repository recorded for this helper"), nil
+		return admissionRetryOutcome(repo, "it is no longer the repository recorded for this helper"), nil
 	}
 	_, statErr := os.Lstat(copyDir)
 	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
@@ -535,14 +540,19 @@ func (al *AgentLoop) admitIsolationCopy(ctx context.Context, rec *session.Lifecy
 func (al *AgentLoop) continueIsolationBinding(rec *session.LifecycleRecord, in isolationCheckInput, repo string, claim executionClaim) (isolationAdmissionOutcome, error) {
 	c := rec.Isolation
 	if c.Survivor() {
-		return admissionRulesOutcome(repo, "only part of its isolated copy is left"), nil
+		return admissionRetryOutcome(repo, "only part of its isolated copy is left"), nil
 	}
 	src, fail := runIsolationChecks(in)
 	if fail != nil {
 		return admissionCheckOutcome(repo, fail), nil
 	}
 	if resolvedOrLexical(c.SourceRepo) != resolvedOrLexical(src.topLevel) {
-		return admissionRulesOutcome(repo, "it is no longer the repository this helper's copy was made from"), nil
+		return admissionRetryOutcome(repo, "it is no longer the repository this helper's copy was made from"), nil
+	}
+	// A copy folder that is gone is D-A1, not the unsafe-copy refusal: no
+	// copy stays to name.
+	if _, statErr := os.Lstat(c.Path); errors.Is(statErr, os.ErrNotExist) {
+		return admissionRetryOutcome(repo, "its isolated copy at "+c.Path+" is missing or no longer a checkout of it").withCause(statErr), nil
 	}
 	// The copy must still be a folder with a plain .git of its own; it is
 	// read from the file system only, never with git.
@@ -795,9 +805,10 @@ func isFullCommitIDString(s string) bool {
 // isolationStopNoticeLine is the stop notice sentence naming a kept copy
 // (FR-015): every Stop keeps a bound copy, so every stop notice of a session
 // with an intact binding names it. Before the end-of-run fetch the branch
-// exists only in the copy, so only the folder is named; after a successful
-// fetch the folder and the branch; after a failed fetch the folder and the
-// reason. "" for a session without an intact binding.
+// exists only in the copy, so only the folder is named; after an earlier
+// successful fetch the folder and the branch, and nothing about that
+// earlier round's work (the hand-back said it); after a failed fetch the
+// folder and the reason. "" for a session without an intact binding.
 func isolationStopNoticeLine(rec *session.LifecycleRecord) string {
 	if rec == nil || !rec.Isolation.Bound() || rec.Isolation.Survivor() {
 		return ""
@@ -808,26 +819,14 @@ func isolationStopNoticeLine(rec *session.LifecycleRecord) string {
 		// A run end marked the copy and no result followed: only the folder.
 		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s. Nothing was merged.", c.Path)
 	case c.BranchFetched:
-		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s; its work is on the branch %s in the project.%s Nothing was merged. Please merge the branch in the project; don't run git in the helper's folder.",
-			c.Path, c.Branch, isolationOutsideBranchSentence(c))
+		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s, branch %s in %s. Nothing was merged.",
+			c.Path, c.Branch, c.Repo)
 	case c.FetchFailure != "":
 		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s. Its work could not be brought into the project: %s. Nothing was merged.",
 			c.Path, c.FetchFailure)
 	default:
 		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s. Nothing was merged.", c.Path)
 	}
-}
-
-// isolationOutsideBranchSentence is the sentence a notice adds, after the
-// branch, when some of the helper's work stayed in the copy only (the fetch
-// takes only that branch's commits), or, when that could not be checked,
-// the fixed not-checked sentence in the same place; "" otherwise. The texts
-// are shared with status.
-func isolationOutsideBranchSentence(c *session.IsolationCopy) string {
-	if sentence := tools.IsolationWorkOnBranchSentence(c); sentence != "" {
-		return " " + sentence
-	}
-	return ""
 }
 
 // isolationCopyContext is the context the copy step runs under: a claimed

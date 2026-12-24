@@ -1424,20 +1424,34 @@ func ignoredByNewRule(run func(stdin string, args ...string) (string, error), ba
 	return false, nil
 }
 
-// RemovalResult says which parts of a copy a removal took away.
+// RemovalResult says how far a failed removal got.
 type RemovalResult struct {
-	FolderRemoved bool
-	BranchRemoved bool
+	// PartlyRemoved: the folder's deletion started and failed with the
+	// folder still there, so it is no longer taken for an intact copy.
+	PartlyRemoved bool
 }
+
+// ErrCopyRemovalWithheld is RemoveChildCopyGuarded's answer when its
+// mayRemove said no after the check: nothing was removed.
+var ErrCopyRemovalWithheld = errors.New("gitevidence: the copy removal was withheld after the check")
 
 // RemoveChildCopy removes a clean copy at the end (FR-027): it checks the
 // copy with CheckChildCopy first and removes nothing unless the check
 // decided "clean". It then deletes the copy folder without any git call (a
-// link in its place, or a linked parent folder, is never followed), and
-// last deletes the source's branch, only while it still points at base. A
-// failure stops there and is returned with what was removed so far, so a
-// partial removal names its survivor (D3 row 10). Nothing is retried.
+// link in its place, or a linked parent folder, is never followed). That
+// deletion is the whole removal (FR-012): the copy's branch lives inside
+// its folder, and nothing in the source project is read or deleted. A
+// deletion that fails with the folder gone still removed the copy; any
+// other failed deletion is returned as partly removed, whatever is left,
+// so the survivor is named (D3 row 10). Nothing is retried.
 func RemoveChildCopy(ctx context.Context, repoDir, copyDir, branch, base string) (RemovalResult, error) {
+	return RemoveChildCopyGuarded(ctx, repoDir, copyDir, branch, base, nil)
+}
+
+// RemoveChildCopyGuarded is RemoveChildCopy with mayRemove asked once,
+// after the check and directly before the deletion; false removes nothing
+// and returns ErrCopyRemovalWithheld. A nil mayRemove always removes.
+func RemoveChildCopyGuarded(ctx context.Context, repoDir, copyDir, branch, base string, mayRemove func() bool) (RemovalResult, error) {
 	var res RemovalResult
 	if !isFullHexHash(base) {
 		return res, fmt.Errorf("gitevidence: base %q is not a full commit id", base)
@@ -1449,50 +1463,33 @@ func RemoveChildCopy(ctx context.Context, repoDir, copyDir, branch, base string)
 	if changed {
 		return res, fmt.Errorf("gitevidence: %s has changes against its base, so it is kept", copyDir)
 	}
-	if err = removeCopyFolder(copyDir); err != nil {
+	if mayRemove != nil && !mayRemove() {
+		return res, ErrCopyRemovalWithheld
+	}
+	err = removeCopyFolder(copyDir)
+	var partway *copyFolderRemovalError
+	if !errors.As(err, &partway) {
 		return res, err
 	}
-	res.FolderRemoved = true
-	exists, err := BranchExists(repoDir, branch)
-	if err != nil {
-		return res, err
+	if _, statErr := os.Lstat(copyDir); errors.Is(statErr, os.ErrNotExist) {
+		return res, nil
 	}
-	if exists {
-		if err = deleteSourceBranch(repoDir, branch, base); err != nil {
-			return res, err
-		}
-	}
-	res.BranchRemoved = true
-	return res, nil
+	res.PartlyRemoved = true
+	return res, err
 }
 
-// deleteSourceBranch deletes the source's branch with go-git, only while it
-// still names base; the branch lives in the common git folder.
-func deleteSourceBranch(repoDir, branch, base string) error {
-	src, err := InspectRepository(repoDir)
-	if err != nil {
-		return err
-	}
-	st, err := refStorage(src.TopLevel, src.CommonDir)
-	if err != nil {
-		return err
-	}
-	name := plumbing.NewBranchReferenceName(branch)
-	ref, err := st.Reference(name)
-	if errors.Is(err, plumbing.ErrReferenceNotFound) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("gitevidence: read branch %s of %s: %w", branch, src.TopLevel, err)
-	}
-	if ref.Type() != plumbing.HashReference || ref.Hash().String() != base {
-		return fmt.Errorf("gitevidence: branch %s of %s no longer names %s, so it is not removed", branch, src.TopLevel, base)
-	}
-	if err = st.RemoveReference(name); err != nil {
-		return fmt.Errorf("gitevidence: remove branch %s of %s: %w", branch, src.TopLevel, err)
-	}
-	return nil
+// copyFolderRemovalError is a copy folder deletion that failed after it
+// started, so part of the folder may be gone.
+type copyFolderRemovalError struct {
+	path string
+	err  error
 }
+
+func (e *copyFolderRemovalError) Error() string {
+	return fmt.Sprintf("gitevidence: remove copy folder %s: %v", e.path, e.err)
+}
+
+func (e *copyFolderRemovalError) Unwrap() error { return e.err }
 
 // removeCopyFolder deletes copyDir and everything in it without running
 // git. A missing folder is nothing to do. copyDir and its parent folder
@@ -1518,7 +1515,7 @@ func removeCopyFolder(copyDir string) error {
 		return fmt.Errorf("gitevidence: %s is not a plain folder, so %s is not removed", parent, copyDir)
 	}
 	if err = os.RemoveAll(copyDir); err != nil {
-		return fmt.Errorf("gitevidence: remove copy folder %s: %w", copyDir, err)
+		return &copyFolderRemovalError{path: copyDir, err: err}
 	}
 	return nil
 }

@@ -212,11 +212,11 @@ type IsolationCopy struct { // not-wire-format: server-only isolation bookkeepin
 	// check decided a value, then retained across every continuation until
 	// a new completed disposition writes a new one (FR-014).
 	Changed *bool `json:"changed,omitempty"`
-	// FolderRemoved and BranchRemoved record a partial removal: exactly one
-	// is true on a survivor record. A removal that took both clears the
-	// binding instead (the record then carries IsolationCopyRemoved).
-	FolderRemoved bool `json:"folder_removed,omitempty"`
-	BranchRemoved bool `json:"branch_removed,omitempty"`
+	// PartlyRemoved records a removal that stopped partway: the folder
+	// remains but is no longer an intact copy (a survivor record). A removal
+	// that took the folder clears the binding instead (the record then
+	// carries IsolationCopyRemoved).
+	PartlyRemoved bool `json:"partly_removed,omitempty"`
 	// BranchFetched records that the end-of-run fetch took the copy's branch
 	// into the source repository. Before that the branch exists only in the
 	// copy, so no notice or status names it.
@@ -353,10 +353,10 @@ func (c *IsolationCopy) EndUnsettled() bool {
 // Bound reports whether admission has recorded the copy's binding.
 func (c *IsolationCopy) Bound() bool { return c != nil && c.BoundAt != nil }
 
-// Survivor reports whether only part of the copy is left (folder or branch):
-// a survivor record is not an intact checkout, so it cannot be continued
+// Survivor reports whether only part of the copy's folder is left: a
+// survivor record is not an intact checkout, so it cannot be continued
 // (S-1).
-func (c *IsolationCopy) Survivor() bool { return c != nil && c.FolderRemoved != c.BranchRemoved }
+func (c *IsolationCopy) Survivor() bool { return c != nil && c.PartlyRemoved }
 
 // IsolationCopyRemoved marks a session whose copy was removed at a clean
 // final end (#1979, FR-015, CA ruling C-1..C-3): such a session is final
@@ -1136,7 +1136,7 @@ func validateIsolationFields(rec *LifecycleRecord) error {
 		return fmt.Errorf("session: lifecycle: isolation.base_commit %q is not a full commit id", c.BaseCommit)
 	}
 	if !c.Bound() {
-		if c.Changed != nil || c.FolderRemoved || c.BranchRemoved || c.BranchFetched || c.FetchFailure != "" || c.WorkOutsideBranch ||
+		if c.Changed != nil || c.PartlyRemoved || c.BranchFetched || c.FetchFailure != "" || c.WorkOutsideBranch ||
 			c.WorkOutsideUnchecked || c.EndMark != nil || c.CheckFailure != "" || c.NotRemoved != "" || c.InUse || c.Helper != "" || c.EndNotice != "" {
 			return fmt.Errorf("session: lifecycle: isolation without a binding cannot carry an end mark, a fetch, a check result or a removal")
 		}
@@ -1163,10 +1163,7 @@ func validateIsolationFields(rec *LifecycleRecord) error {
 	if c.BaseCommit == "" || c.SourceRepo == "" || c.Branch == "" || !filepath.IsAbs(c.Path) {
 		return fmt.Errorf("session: lifecycle: a bound isolation requires base_commit, source_repo, branch and an absolute path")
 	}
-	if c.FolderRemoved && c.BranchRemoved {
-		return fmt.Errorf("session: lifecycle: isolation with folder and branch removed must be cleared, not kept")
-	}
-	if (c.FolderRemoved || c.BranchRemoved) && (c.Changed == nil || *c.Changed) {
+	if c.PartlyRemoved && (c.Changed == nil || *c.Changed) {
 		return fmt.Errorf("session: lifecycle: a partly removed isolation must record changed=false")
 	}
 	return nil

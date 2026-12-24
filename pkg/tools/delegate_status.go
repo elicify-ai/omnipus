@@ -712,7 +712,7 @@ func isolationReportFields(rec *session.LifecycleRecord) (path, branch *string, 
 		// in between): nothing is claimed about the branch or changes.
 		return &p, nil, nil
 	}
-	if rec.Isolation.BranchFetched || rec.Isolation.Survivor() {
+	if rec.Isolation.BranchFetched {
 		b := rec.Isolation.Branch
 		branch = &b
 	}
@@ -721,6 +721,12 @@ func isolationReportFields(rec *session.LifecycleRecord) (path, branch *string, 
 		changed = &c
 	}
 	return &p, branch, changed
+}
+
+// IsolationPartlyRemovedSentence is the hand-back and status sentence of a
+// removal that stopped partway: what remains is the folder at path.
+func IsolationPartlyRemovedSentence(path string) string {
+	return fmt.Sprintf("Its isolated copy was only partly removed (the folder %s). Nothing else was deleted.", path)
 }
 
 // IsolationOutsideBranchSentence is added wherever a text says the
@@ -778,10 +784,7 @@ func isolationStatusClause(rec *session.LifecycleRecord) string {
 	}
 	c := rec.Isolation
 	if c.Survivor() {
-		if c.FolderRemoved {
-			return fmt.Sprintf("; isolated copy partly removed: the folder %s was removed, the branch %s remains in the project", c.Path, c.Branch)
-		}
-		return fmt.Sprintf("; isolated copy partly removed: the branch %s was removed, the folder %s remains", c.Branch, c.Path)
+		return "; " + IsolationPartlyRemovedSentence(c.Path)
 	}
 	if c.EndUnsettled() {
 		return fmt.Sprintf("; isolated copy recorded: folder %s; no isolation result was recorded for this round", c.Path)

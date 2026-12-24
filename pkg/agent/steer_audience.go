@@ -383,6 +383,9 @@ func deliverySummary(msg generated.SessionMessage) string {
 		}
 	case "error":
 		if v, err := msg.AsSessionMessageError(); err == nil {
+			if !v.Fatal {
+				return fmt.Sprintf("A delegated session sent a notice: %s", v.Text)
+			}
 			return fmt.Sprintf("A delegated session reported an error: %s", v.Text)
 		}
 	case "goal_status":

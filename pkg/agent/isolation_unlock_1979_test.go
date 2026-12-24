@@ -143,10 +143,15 @@ func TestIsolationAdmission1979_RecoveryCheckThatCannotRunSaysSo(t *testing.T) {
 		t.Fatal(wErr)
 	}
 	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-	want := "The helper could not start: work/proj no longer meets the isolation rules (its earlier isolated copy at " + copyDir + " could not be checked). Nothing was delegated; delegate again."
+	// #1979 spec D-A5: "a newly created, continuing or recovery copy fails the
+	// unsafe-copy check (FR-029), or that check cannot decide". D-A1's "could
+	// not be checked" is only for not knowing whether a folder is there, or
+	// whether it is this helper's own leftover.
+	head := "The helper could not start: its isolated copy at " + copyDir + " could not be checked safely ("
+	tail := "). The copy stays at " + copyDir + ". Delegate new work instead."
 	var stopped *tools.DelegateAdmissionStoppedError
-	if !errors.As(err, &stopped) || stopped.Text != want {
-		t.Fatalf("Dispatch error = %v\nwant outcome %q", err, want)
+	if !errors.As(err, &stopped) || !strings.HasPrefix(stopped.Text, head) || !strings.HasSuffix(stopped.Text, tail) {
+		t.Fatalf("Dispatch error = %v\nwant outcome %q...%q", err, head, tail)
 	}
 	if strings.Contains(stopped.Text, "Rename or remove that branch") {
 		t.Fatal("an unchecked leftover must never be met with advice to remove a branch")
