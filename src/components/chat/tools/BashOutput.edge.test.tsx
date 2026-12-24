@@ -21,7 +21,7 @@
  * avoiding the temporal dead zone issue with const declarations.
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, fireEvent } from '@testing-library/react'
 import { act } from 'react'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
@@ -707,5 +707,42 @@ describe('bash — verbose chat gate', () => {
     })
     const { container } = render(element as React.ReactElement)
     expect(container).not.toBeEmptyDOMElement()
+  })
+})
+
+// Notifications spec §12.2 row L6: the name only at Normal, line + result at
+// Verbose, line + result + raw at Debug.
+describe('what the bash renderer shows at each detail level (notifications spec §12.2 row L6)', () => {
+  const element = () => {
+    if (!captured.bashRender) throw new Error('the bash renderer was not registered')
+    return captured.bashRender({
+      args: { command: 'raw-command-marker' },
+      result: 'result-marker',
+      status: { type: 'complete' },
+    }) as React.ReactElement
+  }
+
+  afterEach(() => act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' })))
+
+  it('at Normal the row names the call only: no icon, control, command, result or raw form', () => {
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' }))
+    const { container } = render(element())
+    expect(container.textContent?.trim()).toBe('bash')
+    expect(container.querySelectorAll('button, pre, svg, [role="img"], .animate-spin, [class*="rounded-full"]')).toHaveLength(0)
+    expect(container.querySelector('[data-testid="tool-call-raw"]')).toBeNull()
+  })
+
+  it('the raw form is missing at Verbose and present at Debug', () => {
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
+    const { container } = render(element())
+    expect(container.querySelector('[data-testid="tool-call-raw"]')).toBeNull()
+
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'debug' }))
+    const raw = container.querySelector<HTMLElement>('[data-testid="tool-call-raw"]')
+    expect(raw).not.toBeNull()
+    const closed = raw!.querySelector('button[aria-expanded="false"]')
+    if (closed) fireEvent.click(closed)
+    expect(raw!.textContent).toContain('bash')
+    expect(raw!.textContent).toContain('raw-command-marker')
   })
 })

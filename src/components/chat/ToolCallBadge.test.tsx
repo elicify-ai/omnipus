@@ -3,6 +3,7 @@ import { render, screen, fireEvent, within } from '@testing-library/react'
 import { act } from 'react'
 import { ToolCallBadge } from './ToolCallBadge'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { humanizeToolName } from '@/lib/humanizeToolName'
 import type { ToolCall } from '@/lib/api'
 
 // test_tool_call_badge_states (test #6)
@@ -760,5 +761,44 @@ describe('ToolCallBadge — set_goal routes to the dedicated goal UI (S11)', () 
     expect(screen.queryByTestId('set-goal-failed')).toBeNull()
     fireEvent.click(within(raw).getByTestId('tool-call-toggle'))
     expect(within(raw).getByText('refused')).toBeInTheDocument()
+  })
+})
+
+// Notifications spec §12.2 row L6: the name only at Normal, line + result at
+// Verbose, line + result + raw at Debug.
+describe('what a tool badge shows at each detail level (notifications spec §12.2 row L6)', () => {
+  const badge = () => (
+    <ToolCallBadge
+      toolCall={makeToolCall({
+        tool: 'mcp_github_create_issue',
+        status: 'success',
+        duration_ms: 5,
+        params: { title: 'raw-param-marker' },
+        result: { note: 'result-marker' },
+      })}
+    />
+  )
+
+  afterEach(() => act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' })))
+
+  it('at Normal the row names the tool only: no icon, control, result, parameters or raw form', () => {
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' }))
+    const { container } = render(badge())
+    expect(container.textContent?.trim()).toBe(humanizeToolName('mcp_github_create_issue'))
+    expect(container.querySelectorAll('button, pre, svg, [role="img"], .animate-spin, [class*="rounded-full"]')).toHaveLength(0)
+    expect(screen.queryByTestId('tool-call-raw')).toBeNull()
+  })
+
+  it('the raw form is missing at Verbose and present at Debug', () => {
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
+    render(badge())
+    expect(screen.queryByTestId('tool-call-raw')).toBeNull()
+
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'debug' }))
+    const raw = screen.getByTestId('tool-call-raw')
+    const closed = within(raw).queryByRole('button', { expanded: false })
+    if (closed) fireEvent.click(closed)
+    expect(raw).toHaveTextContent('mcp_github_create_issue')
+    expect(raw).toHaveTextContent('raw-param-marker')
   })
 })

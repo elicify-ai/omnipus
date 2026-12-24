@@ -2,10 +2,11 @@
 // Traces to: temporal-puzzling-melody.md §Wave 1 W1-4 (TS half)
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { act } from 'react'
 import { GenericToolCall } from './GenericToolCall'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { humanizeToolName } from '@/lib/humanizeToolName'
 import type { MessagePartStatus } from '@assistant-ui/react'
 
 const COMPLETE_STATUS: MessagePartStatus = { type: 'complete' }
@@ -849,5 +850,41 @@ describe('GenericToolCall — file-exists refusal sentinel (ADR-059 W5)', () => 
       />
     )
     expect(screen.queryByTestId('result-file-exists')).not.toBeInTheDocument()
+  })
+})
+
+// Notifications spec §12.2 row L6: the name only at Normal, line + result at
+// Verbose, line + result + raw at Debug.
+describe('what a generic tool row shows at each detail level (notifications spec §12.2 row L6)', () => {
+  const row = () => (
+    <GenericToolCall
+      toolName="mcp_github_create_issue"
+      args={{ title: 'raw-param-marker' }}
+      result={{ note: 'result-marker' }}
+      status={COMPLETE_STATUS}
+    />
+  )
+
+  afterEach(() => act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' })))
+
+  it('at Normal the row names the tool only: no icon, control, result, parameters or raw form', () => {
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' }))
+    const { container } = render(row())
+    expect(container.textContent?.trim()).toBe(humanizeToolName('mcp_github_create_issue'))
+    expect(container.querySelectorAll('button, pre, svg, [role="img"], .animate-spin, [class*="rounded-full"]')).toHaveLength(0)
+    expect(screen.queryByTestId('tool-call-raw')).toBeNull()
+  })
+
+  it('the raw form is missing at Verbose and present at Debug', () => {
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
+    render(row())
+    expect(screen.queryByTestId('tool-call-raw')).toBeNull()
+
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'debug' }))
+    const raw = screen.getByTestId('tool-call-raw')
+    const closed = within(raw).queryByRole('button', { expanded: false })
+    if (closed) fireEvent.click(closed)
+    expect(raw).toHaveTextContent('mcp_github_create_issue')
+    expect(raw).toHaveTextContent('raw-param-marker')
   })
 })

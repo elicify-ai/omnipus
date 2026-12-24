@@ -8,9 +8,9 @@
  * which captures the makeAssistantToolUI render fns through a mock).
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import { BashOutputBlock, headerCommandSummary } from './BashOutput'
 
 // Registrations at module scope call makeAssistantToolUI — stub it so the
@@ -182,5 +182,34 @@ describe('headerCommandSummary — unit cases', () => {
   it('does not cap a command of exactly 60 chars', () => {
     expect(headerCommandSummary('y'.repeat(60))).toHaveLength(60)
     expect(headerCommandSummary('y'.repeat(60)).endsWith('…')).toBe(false)
+  })
+})
+
+// Notifications spec §12.2 row L6: the name only at Normal, line + result at
+// Verbose, line + result + raw at Debug.
+describe('what a bash block shows at each detail level (notifications spec §12.2 row L6)', () => {
+  const block = () => renderBlock({ args: { command: 'raw-command-marker' }, result: 'result-marker' })
+
+  afterEach(() => act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' })))
+
+  it('at Normal the row names the call only: no icon, control, command, result or raw form', () => {
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' }))
+    const { container } = block()
+    expect(container.textContent?.trim()).toBe('bash')
+    expect(container.querySelectorAll('button, pre, svg, [role="img"], .animate-spin, [class*="rounded-full"]')).toHaveLength(0)
+    expect(screen.queryByTestId('tool-call-raw')).toBeNull()
+  })
+
+  it('the raw form is missing at Verbose and present at Debug', () => {
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
+    block()
+    expect(screen.queryByTestId('tool-call-raw')).toBeNull()
+
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'debug' }))
+    const raw = screen.getByTestId('tool-call-raw')
+    const closed = within(raw).queryByRole('button', { expanded: false })
+    if (closed) fireEvent.click(closed)
+    expect(raw).toHaveTextContent('bash')
+    expect(raw).toHaveTextContent('raw-command-marker')
   })
 })

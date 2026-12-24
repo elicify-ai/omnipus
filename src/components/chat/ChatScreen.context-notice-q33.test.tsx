@@ -17,6 +17,9 @@ import { useChatStore } from '@/store/chat'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
+import type {
+  ContextWindowNoticeFrame, DoneFrame, ServerFrame, TurnStartedFrame,
+} from '@/lib/api/generated/asyncapi-types'
 import { ChatScreen } from './ChatScreen'
 
 import { emptyHistoryPage, type HistoryReadPort } from '../../../tests/chat-history-paging/legacy-fixtures'
@@ -171,5 +174,72 @@ describe('Q33: classified context notices in the real chat thread', () => {
     await act(async () => useChatPreferencesStore.getState().setDetailLevel('normal'))
     expect(screen.queryAllByText(message, { exact: true })).toHaveLength(1)
     expect(screen.getByText(NORMAL_ANSWER)).toBeVisible()
+  })
+})
+
+// Context-window notice (notifications spec §11.2, §12.2): at
+// Normal the notice shows while its own turn runs and is gone once that turn
+// ends; at Verbose and Debug it stays. "Not there after a reload at Normal" is
+// covered by ChatScreen.context-notice-rest-replay-q33.test.tsx.
+describe('the context-window notice by detail level (notifications spec §11.2)', () => {
+  const started = (turnId: string): TurnStartedFrame => ({
+    type: 'turn_started', session_id: SID,
+    active_turn: { turn_id: turnId, agent_id: 'mia', started_at: TIMESTAMP },
+  })
+  const liveNotice = (turnId: string, message: string): ContextWindowNoticeFrame => ({
+    type: 'context_window_notice', session_id: SID, turn_id: turnId, agent_id: 'mia',
+    entry_id: `q33-${turnId}-notice`, timestamp: TIMESTAMP, notice: { kind: 'provider_retry', message },
+  })
+  const ended = (turnId: string): DoneFrame => ({ type: 'done', session_id: SID, turn_id: turnId })
+  const deliver = async (...frames: ServerFrame[]) => {
+    await act(async () => { for (const frame of frames) useChatStore.getState().handleFrame(frame) })
+  }
+  const shown = (message: string) => screen.queryAllByText(message, { exact: true })
+  // The client remembers a finished turn even after the store is reset and
+  // ignores a second announcement of it, so every turn here has its own id.
+  let turns = 0
+  const newTurn = () => `notice-turn-${(turns += 1)}`
+  const runningTurn = () => useChatStore.getState().sessionsById[SID]?.activeTurnId
+
+  it.each([NOTICE, OTHER_COPY])('at Normal it shows while its turn runs and goes when the turn ends: %s', async (message) => {
+    const turn = newTurn()
+    seedThread(message, false)
+    await renderThread()
+    expect(shown(message), 'only the ordinary message before the turn').toHaveLength(1)
+
+    await deliver(started(turn), liveNotice(turn, message))
+    expect(runningTurn(), 'instrument: the announced turn is running').toBe(turn)
+    expect(shown(message), 'the notice of the running turn is visible').toHaveLength(2)
+
+    await deliver(ended(turn))
+    expect(shown(message), 'gone once its turn has ended').toHaveLength(1)
+    expect(useChatStore.getState().messages.map((entry) => entry.id), 'kept, only hidden').toContain(`q33-${turn}-notice`)
+  })
+
+  it('a later running turn does not bring back an earlier turn’s notice at Normal', async () => {
+    const earlier = newTurn()
+    const later = newTurn()
+    seedThread(NOTICE, false)
+    await renderThread()
+    await deliver(started(earlier), liveNotice(earlier, NOTICE))
+    expect(shown(NOTICE), 'instrument: visible while the earlier turn runs').toHaveLength(2)
+    await deliver(ended(earlier))
+    await deliver(started(later))
+    expect(runningTurn(), 'instrument: the later turn is running').toBe(later)
+    expect(shown(NOTICE)).toHaveLength(1)
+  })
+
+  it.each(['verbose', 'debug'] as const)('at %s it shows while the turn runs and after it ends', async (level) => {
+    const turn = newTurn()
+    useChatPreferencesStore.getState().setDetailLevel(level)
+    seedThread(NOTICE, false)
+    await renderThread()
+
+    await deliver(started(turn), liveNotice(turn, NOTICE))
+    expect(runningTurn(), 'instrument: the announced turn is running').toBe(turn)
+    expect(shown(NOTICE)).toHaveLength(2)
+
+    await deliver(ended(turn))
+    expect(shown(NOTICE)).toHaveLength(2)
   })
 })
