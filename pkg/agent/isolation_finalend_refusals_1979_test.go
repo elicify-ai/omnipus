@@ -12,6 +12,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -201,6 +202,71 @@ func fe1979Survivor(t *testing.T) *efRun {
 		return c != nil && !c.EndUnsettled() && c.Survivor()
 	})
 	return r
+}
+
+// fe1979FailingHelper fails every model call of the helper's run.
+type fe1979FailingHelper struct{ providers.LLMProvider }
+
+func (p fe1979FailingHelper) Chat(
+	ctx context.Context, msgs []providers.Message, defs []providers.ToolDefinition, model string, opts map[string]any,
+) (*providers.LLMResponse, error) {
+	for _, msg := range msgs {
+		if strings.Contains(msg.Content, efRunTask) {
+			return nil, errors.New("fixture: the helper's model fails")
+		}
+	}
+	return p.LLMProvider.Chat(ctx, msgs, defs, model, opts)
+}
+
+// fe1979RemovedAfterFailure returns a helper that ended "failed" and whose
+// unchanged copy was removed at that end.
+func fe1979RemovedAfterFailure(t *testing.T) *efRun {
+	t.Helper()
+	f := geRow17Loop(t)
+	wireSteerCompletionDeps(t, f.al)
+	inst, ok := f.al.GetRegistry().GetAgent(testDefaultAgentID)
+	if !ok {
+		t.Fatal("PRECONDITION: the test agent is not registered")
+	}
+	inst.Provider = fe1979FailingHelper{inst.Provider}
+	res, err := f.l.Launch(context.Background(), steer.LaunchRequest{
+		SteeringSessionID: f.steerer, TargetAgentID: testDefaultAgentID, Task: efRunTask,
+		Origin:    steer.Origin{Kind: steer.OriginKindDelegate, CallID: "call-finalend1979-failed"},
+		Isolation: &steer.IsolationRequest{Repo: "work/proj"},
+	})
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if _, err := f.l.Dispatch(context.Background(), res.SessionID, res.Generation); err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	r := &efRun{f: f, al: f.al, childID: res.SessionID}
+	efWait(t, "PRECONDITION: the removal marker of the failed helper", 40*time.Second, func() bool {
+		return r.record(t).IsolationCopyRemoved != nil
+	})
+	if rec := r.record(t); rec.State != session.LifecycleFailed {
+		t.Fatalf("PRECONDITION: the helper ended %s, want failed", rec.State)
+	}
+	r.copyDir = isolationCopyDir(f.home, geRow17WSID, r.childID)
+	if _, err := os.Lstat(r.copyDir); !os.IsNotExist(err) {
+		t.Fatalf("PRECONDITION: the copy folder is still there (%v)", err)
+	}
+	return r
+}
+
+func TestIsolationFinalEnd1979_FailedEndResumeIsRefused(t *testing.T) {
+	r := fe1979RemovedAfterFailure(t)
+	before := r.record(t)
+	res := fe1979Tool(t, r, fe1979Args(t, r, "resume"))
+	want := "delegate: resume: " +
+		strings.Replace(fmt.Sprintf(fe1979Reason, r.childID), "finished done ", "finished failed ", 1) + fe1979AgainTail
+	if res.ForLLM != want {
+		t.Errorf("delegate resume of a failed, cleanly removed helper answered\n%q\nwant\n%q", res.ForLLM, want)
+	}
+	if !res.IsError {
+		t.Error("delegate resume of a failed, cleanly removed helper is not an error result")
+	}
+	fe1979NothingStarted(t, r, before)
 }
 
 // fe1979NothingStarted checks that a refused revival changed nothing and that
