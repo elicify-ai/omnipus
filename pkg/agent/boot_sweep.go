@@ -163,6 +163,7 @@ func (r *SteerBootRecovery) Run(ctx context.Context) error {
 				refusals = append(refusals, err)
 			}
 		case steer.ClassSteered:
+			r.recoverIsolationEnd(ctx, id, notice) // #1979: a run end the restart cut short
 			if err := r.recoverSteered(ctx, id, notice); err != nil {
 				refusals = append(refusals, err)
 			}

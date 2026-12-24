@@ -228,10 +228,126 @@ type IsolationCopy struct { // not-wire-format: server-only isolation bookkeepin
 	// helper's work stayed in the copy and is not on the fetched branch
 	// (uncommitted files, or commits on another branch, a tag or a stash).
 	WorkOutsideBranch bool `json:"work_outside_branch,omitempty"`
+	// WorkOutsideUnchecked records, with BranchFetched, that it could not be
+	// checked whether all of the helper's work is on the fetched branch (the
+	// third state beside WorkOutsideBranch true and false). Never set
+	// together with WorkOutsideBranch.
+	WorkOutsideUnchecked bool `json:"work_outside_unchecked,omitempty"`
+	// EndMark is written by the run end step before it checks the copy, in
+	// its own record line. Until the result line settles it, nothing is
+	// claimed about the branch or about changes: a restart in between keeps
+	// the copy and names only its folder.
+	EndMark *IsolationEndMark `json:"end_mark,omitempty"`
+	// CheckFailure is why the end-of-copy check could not decide; the copy
+	// is kept and Changed holds no value.
+	CheckFailure string `json:"check_failure,omitempty"`
+	// InUse records that something was still running in the copy at the run
+	// end, so it was not checked and nothing was handed over: no check
+	// result and no branch go with it.
+	InUse bool `json:"in_use,omitempty"`
+	// Helper is the helper's name as the run end's texts used it, so status
+	// repeats the same sentence.
+	Helper string `json:"helper,omitempty"`
+	// EndNotice is the exact notice the run end sent the parent for this
+	// round, so a restart can send it again under the same id.
+	EndNotice string `json:"end_notice,omitempty"`
+	// NotRemoved is why the run end step left the copy in place without a
+	// check result that keeps it: something still used it, or its removal
+	// failed. The copy stays and is named.
+	NotRemoved string `json:"not_removed,omitempty"`
 	// AdmissionOutcome is the exact deferred admission text (D-A1..D-A4)
 	// when admission stopped the session; status repeats it. A successful
 	// admission clears it.
 	AdmissionOutcome string `json:"admission_outcome,omitempty"`
+}
+
+// IsolationEndMark is the run end step's mark (#1979 FR-012, FR-025): RunID
+// and At name the run whose end is being settled; SettledAt is set by the
+// later line that records the result.
+type IsolationEndMark struct { // not-wire-format: server-only run end mark on the disk lifecycle record
+	RunID     string     `json:"run_id"`
+	At        time.Time  `json:"at"`
+	SettledAt *time.Time `json:"settled_at,omitempty"`
+}
+
+// JournalKindIsolationUpdate is the `kind` of the run end's later isolation
+// update line (#1979 FR-012, FR-038): written after the round's final
+// record, which never changes, it records the copy's settled facts, or the
+// copy-removed marker, for that same generation.
+const JournalKindIsolationUpdate = "isolation_update"
+
+// isolationUpdateEnvelope is one isolation update line. Exactly one of
+// Isolation and CopyRemoved is set.
+type isolationUpdateEnvelope struct { // not-wire-format: server-only journal line of the disk lifecycle record
+	Kind        string                `json:"kind"`
+	SessionID   string                `json:"session_id"`
+	Generation  int                   `json:"generation"`
+	RunID       string                `json:"run_id"`
+	Isolation   *IsolationCopy        `json:"isolation,omitempty"`
+	CopyRemoved *IsolationCopyRemoved `json:"copy_removed,omitempty"`
+}
+
+func applyIsolationUpdate(rec *LifecycleRecord, env *isolationUpdateEnvelope) {
+	if env.CopyRemoved != nil {
+		removed := *env.CopyRemoved
+		rec.Isolation = nil
+		rec.IsolationCopyRemoved = &removed
+		return
+	}
+	if env.Isolation != nil {
+		settled := *env.Isolation
+		rec.Isolation = &settled
+	}
+}
+
+// ErrIsolationUpdateRefused refuses an isolation update that does not
+// settle the current round's unsettled end mark.
+var ErrIsolationUpdateRefused = errors.New("session: lifecycle: isolation update refused")
+
+// AppendIsolationUpdate writes the run end's later isolation update for
+// sessionID's round generation/runID: settled (the copy's facts, end mark
+// settled) or, with removed set, the copy-removed marker that clears the
+// binding. The round's final record stays as written. It is refused unless
+// the current record is that generation, carries an unsettled end mark of
+// runID, and the result passes the isolation rules.
+func (s *LifecycleStore) AppendIsolationUpdate(sessionID string, generation int, runID string, settled *IsolationCopy, removed *IsolationCopyRemoved) error {
+	if err := validateLifecycleSessionID(sessionID); err != nil {
+		return err
+	}
+	if (settled == nil) == (removed == nil) {
+		return fmt.Errorf("%w: exactly one of the settled copy and the removal marker is required", ErrIsolationUpdateRefused)
+	}
+	mu := s.Lock(sessionID)
+	mu.Lock()
+	defer mu.Unlock()
+	cur, found, err := s.tail(sessionID)
+	if err != nil {
+		return err
+	}
+	if !found || cur.Generation != generation || !cur.Isolation.EndUnsettled() || cur.Isolation.EndMark.RunID != runID {
+		return fmt.Errorf("%w: session %q generation %d has no unsettled end mark of run %q", ErrIsolationUpdateRefused, sessionID, generation, runID)
+	}
+	env := &isolationUpdateEnvelope{Kind: JournalKindIsolationUpdate, SessionID: sessionID, Generation: generation, RunID: runID,
+		Isolation: settled, CopyRemoved: removed}
+	next := *cur
+	applyIsolationUpdate(&next, env)
+	if settled != nil && next.Isolation.EndUnsettled() {
+		return fmt.Errorf("%w: the settled copy must settle its end mark", ErrIsolationUpdateRefused)
+	}
+	if err := checkIsolationWrittenOnce(cur, &next); err != nil {
+		return err
+	}
+	if err := validateIsolationFields(&next); err != nil {
+		return err
+	}
+	return fileutil.AppendJSONL(s.path(sessionID), env)
+}
+
+// EndUnsettled reports whether the run end step marked the copy and no
+// result line followed: the branch and the check result are then not
+// claimed.
+func (c *IsolationCopy) EndUnsettled() bool {
+	return c != nil && c.EndMark != nil && c.EndMark.SettledAt == nil
 }
 
 // Bound reports whether admission has recorded the copy's binding.
@@ -251,6 +367,8 @@ type IsolationCopyRemoved struct { // not-wire-format: server-only copy-removed 
 	Outcome LifecycleState `json:"outcome"`
 	// RemovedAt is when the removal completed.
 	RemovedAt time.Time `json:"removed_at"`
+	// EndNotice is the exact notice the run end sent the parent.
+	EndNotice string `json:"end_notice,omitempty"`
 }
 
 // LifecycleRecord is the durable, per-generation session-lifecycle record
@@ -642,6 +760,16 @@ func (s *LifecycleStore) tail(sessionID string) (rec *LifecycleRecord, found boo
 		if probe.Kind == JournalKindFinalDeliveryUpdate || probe.Kind == JournalKindHelperEventRepair {
 			continue
 		}
+		if probe.Kind == JournalKindIsolationUpdate {
+			// #1979: the run end's later isolation update applies to the
+			// record of its own generation that precedes it; it never
+			// becomes a session state of its own.
+			var env isolationUpdateEnvelope
+			if err := json.Unmarshal([]byte(line), &env); err == nil && last != nil && env.Generation == last.Generation {
+				applyIsolationUpdate(last, &env)
+			}
+			continue
+		}
 		var r LifecycleRecord
 		if err := json.Unmarshal([]byte(line), &r); err != nil {
 			// Skip a torn/corrupt line; keep the last good record. This is
@@ -1008,16 +1136,29 @@ func validateIsolationFields(rec *LifecycleRecord) error {
 		return fmt.Errorf("session: lifecycle: isolation.base_commit %q is not a full commit id", c.BaseCommit)
 	}
 	if !c.Bound() {
-		if c.Changed != nil || c.FolderRemoved || c.BranchRemoved || c.BranchFetched || c.FetchFailure != "" || c.WorkOutsideBranch {
-			return fmt.Errorf("session: lifecycle: isolation without a binding cannot carry a fetch, a check result or a removal")
+		if c.Changed != nil || c.FolderRemoved || c.BranchRemoved || c.BranchFetched || c.FetchFailure != "" || c.WorkOutsideBranch ||
+			c.WorkOutsideUnchecked || c.EndMark != nil || c.CheckFailure != "" || c.NotRemoved != "" || c.InUse || c.Helper != "" || c.EndNotice != "" {
+			return fmt.Errorf("session: lifecycle: isolation without a binding cannot carry an end mark, a fetch, a check result or a removal")
 		}
 		return nil
 	}
 	if c.BranchFetched && c.FetchFailure != "" {
 		return fmt.Errorf("session: lifecycle: isolation cannot record both a fetched branch and a fetch failure")
 	}
-	if c.WorkOutsideBranch && !c.BranchFetched {
+	if (c.WorkOutsideBranch || c.WorkOutsideUnchecked) && !c.BranchFetched {
 		return fmt.Errorf("session: lifecycle: isolation can record work outside the branch only with a fetched branch")
+	}
+	if c.WorkOutsideBranch && c.WorkOutsideUnchecked {
+		return fmt.Errorf("session: lifecycle: isolation cannot record work outside the branch as both found and not checked")
+	}
+	if c.InUse && (c.Changed != nil || c.BranchFetched) {
+		return fmt.Errorf("session: lifecycle: an isolation still in use at its end carries no check result and no fetched branch")
+	}
+	if c.CheckFailure != "" && c.Changed != nil {
+		return fmt.Errorf("session: lifecycle: isolation cannot record both a check failure and a check result")
+	}
+	if m := c.EndMark; m != nil && (m.RunID == "" || m.At.IsZero()) {
+		return fmt.Errorf("session: lifecycle: isolation.end_mark requires run_id and at")
 	}
 	if c.BaseCommit == "" || c.SourceRepo == "" || c.Branch == "" || !filepath.IsAbs(c.Path) {
 		return fmt.Errorf("session: lifecycle: a bound isolation requires base_commit, source_repo, branch and an absolute path")

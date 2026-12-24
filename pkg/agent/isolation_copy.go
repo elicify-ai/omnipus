@@ -691,6 +691,9 @@ func isolationStopNoticeLine(rec *session.LifecycleRecord) string {
 	}
 	c := rec.Isolation
 	switch {
+	case c.EndUnsettled():
+		// A run end marked the copy and no result followed: only the folder.
+		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s. Nothing was merged.", c.Path)
 	case c.BranchFetched:
 		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s; its work is on the branch %s in the project.%s Nothing was merged. Please merge the branch in the project; don't run git in the helper's folder.",
 			c.Path, c.Branch, isolationOutsideBranchSentence(c))
@@ -704,13 +707,14 @@ func isolationStopNoticeLine(rec *session.LifecycleRecord) string {
 
 // isolationOutsideBranchSentence is the sentence a notice adds, after the
 // branch, when some of the helper's work stayed in the copy only (the fetch
-// takes only that branch's commits); "" otherwise. The text is
-// tools.IsolationOutsideBranchSentence, shared with status.
+// takes only that branch's commits), or, when that could not be checked,
+// the fixed not-checked sentence in the same place; "" otherwise. The texts
+// are shared with status.
 func isolationOutsideBranchSentence(c *session.IsolationCopy) string {
-	if c == nil || !c.BranchFetched || !c.WorkOutsideBranch {
-		return ""
+	if sentence := tools.IsolationWorkOnBranchSentence(c); sentence != "" {
+		return " " + sentence
 	}
-	return " " + tools.IsolationOutsideBranchSentence
+	return ""
 }
 
 // isolationCopyContext is the context the copy step runs under: a claimed
