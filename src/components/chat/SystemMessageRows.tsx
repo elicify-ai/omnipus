@@ -26,6 +26,8 @@ export function OutcomeMessageContent({ message }: { message: ChatMessage }) {
 export function SystemMessage() {
   const message = useMessage()
   const storeMsg = useChatStore((s) => s.messagesById[message.id])
+  // §12.2 L8: the fallback note hides at Normal once the reply has ended.
+  const replyRunning = useChatStore((s) => s.isStreaming)
   if (storeMsg?.goalOutcome) {
     return (
       <MessagePrimitive.Root className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
@@ -47,6 +49,8 @@ export function SystemMessage() {
         <ProviderFallbackNoteLine
           message={storeMsg.providerFallbackNote.message}
           pickNewModelHint={storeMsg.providerFallbackNote.pickNewModelHint}
+          providerSays={storeMsg.providerFallbackNote.providerSays}
+          replyRunning={replyRunning}
         />
       </MessagePrimitive.Root>
     )
@@ -91,6 +95,7 @@ export function SystemMessage() {
 
 /** Historical/virtualized path, also used when ResizeObserver is unavailable. */
 export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
+  const replyRunning = useChatStore((s) => s.isStreaming)
   if (message.goalOutcome) {
     return (
       <div data-message-role="system" data-message-id={message.id} className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
@@ -112,6 +117,8 @@ export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
         <ProviderFallbackNoteLine
           message={message.providerFallbackNote.message}
           pickNewModelHint={message.providerFallbackNote.pickNewModelHint}
+          providerSays={message.providerFallbackNote.providerSays}
+          replyRunning={replyRunning}
         />
       </div>
     )
