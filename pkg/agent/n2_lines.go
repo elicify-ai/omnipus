@@ -199,6 +199,21 @@ func applyN2Final(llm *LLMError, pe *ProviderError, err error) {
 	}
 }
 
+// providerFailureClass is the §7.4/§14.1 class of a provider failure:
+// "api" when the provider answered with an error status, else the class
+// the shared classifier reads off err ("network" or "api"); "" for the
+// unknown class or no error.
+func providerFailureClass(pe *ProviderError, err error) string {
+	if pe != nil && pe.Status >= 400 {
+		return string(providers.FailureClassAPI)
+	}
+	class, _, ok := providers.ClassifyFailure(err)
+	if !ok || class == providers.FailureClassUnknown {
+		return ""
+	}
+	return string(class)
+}
+
 // stallMinutes is the silence of a stall error in whole minutes, rounded
 // up; 0 when err carries none.
 func stallMinutes(err error) int {

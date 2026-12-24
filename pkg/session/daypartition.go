@@ -413,6 +413,10 @@ type TranscriptEntry struct {
 	// error entry (notifications spec §7.4 facts.host, §11.4 item 5): no
 	// port, user name or password. Persisted and replayed as facts.host.
 	ErrorHost string `json:"error_host,omitempty"`
+	// ErrorFailureClass is the error entry's failure class, "network" or
+	// "api" (notifications spec §7.4, §11.4 item 5); replayed as
+	// failure_class.
+	ErrorFailureClass string `json:"error_failure_class,omitempty"`
 	// CacheReadTokens and CacheWriteTokens carry the provider cache split for
 	// this assistant turn. Both are 0 for non-assistant entries and for legacy
 	// entries written before Wave 1 token tracking. Used to accumulate

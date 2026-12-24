@@ -1692,6 +1692,10 @@ func buildReplayErrorFrame(sessionID string, entry session.TranscriptEntry) gene
 			// the live frame did.
 			MessageAssembled: llmErrorReplayFlag(entry.ProviderMessage),
 		}
+		if entry.ErrorFailureClass != "" {
+			class := entry.ErrorFailureClass
+			replay.FailureClass = &class
+		}
 		if entry.ErrorHost != "" {
 			// Notifications spec §11.4 item 5: the host is persisted and
 			// replayed; status and request id stay live-only.

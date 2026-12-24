@@ -647,8 +647,9 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 		// MEANS "this message is the assembled provider sentence", never
 		// "the write happened to use the provider stage". The replay path
 		// round-trips it.
-		ProviderMessage: providerMessage,
-		ErrorHost:       llm.Host,
+		ProviderMessage:   providerMessage,
+		ErrorHost:         llm.Host,
+		ErrorFailureClass: llm.FailureClass,
 		// Status="error" lets the replay path distinguish error entries from
 		// informational system entries (e.g. compaction summaries) without
 		// parsing the free-text Content.

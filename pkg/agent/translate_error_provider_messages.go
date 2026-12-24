@@ -169,6 +169,10 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 	if says != "" {
 		out.ProviderSays = &says
 	}
+	if p.ProviderError != nil && translated.FailureClass != "" {
+		class := translated.FailureClass
+		out.FailureClass = &class
+	}
 	if providerID != "" || modelID != "" || requestID != "" || host != "" || status > 0 {
 		out.Facts = &struct {
 			Host       *string `json:"host,omitempty"`

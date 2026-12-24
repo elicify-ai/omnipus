@@ -174,7 +174,9 @@ const (
 	// settings.
 	CodeModelRetired LLMErrorCode = "model_retired"
 
-	// CodeNetwork: 408 / 5xx / timeout / connection drop. Retryable.
+	// CodeNetwork: no answer from the provider — a timeout, a refused or
+	// dropped connection, DNS or TLS. Retryable. (408 and 5xx answers are
+	// CodeProviderError since notifications spec §7.4.)
 	CodeNetwork LLMErrorCode = "network"
 
 	// CodeProviderStalled (founder decision 2026-09-14, UAT E-15c): a
@@ -404,6 +406,10 @@ type LLMError struct {
 	Host         string
 	HTTPStatus   int
 	ProviderSays string
+	// FailureClass is the §7.4/§14.1 class of the provider failure,
+	// "network" or "api"; "" for a failure that did not come from a
+	// provider call and for the unknown class. Persisted.
+	FailureClass string
 
 	// NeutralMessage is Message in the neutral voice (#1857 design note
 	// D-B B1), Go-only and never on the wire: set by a known-cause producer
@@ -728,7 +734,10 @@ func isSchemaMessage(body string) bool {
 //     CodeMediaUnsupported, regardless of the 4xx status code (the xAI
 //     incident: 400 with "valid JPG, PNG, WebP, or ICO image" body).
 //
-// 408 / 5xx / timeout / transient → CodeNetwork.
+// 408 / 5xx (529 included) → CodeProviderError: the provider answered, so
+// it is an API failure, not a network one (notifications spec §7.4; network
+// keeps only failures with no answer — a timeout, a refused or dropped
+// connection, DNS or TLS).
 // 429 / quota → CodeRateLimited.
 // 413 → CodeRequestTooLarge (NOT context_too_long — the model never got as
 // far as the conversation; the request payload itself is oversized, and we
@@ -765,10 +774,8 @@ func classifyByHTTPStatus(pe *ProviderError) LLMErrorCode {
 		// C-5: status-first — an explicit 402 is billing whatever the body
 		// says (dataset D2: "402 any body").
 		return CodeQuotaBilling
-	case status == 408:
-		return CodeNetwork
-	case status >= 500 && status <= 599:
-		return CodeNetwork
+	case status == 408, status >= 500 && status <= 599:
+		return CodeProviderError
 	case status == 413:
 		// Issue #1435: a 413 whose body names an image is an image-size
 		// rejection, not a generic oversized request — the honest cause is
@@ -937,6 +944,13 @@ func classifyByProviderError(pe *ProviderError, message string) LLMErrorCode {
 	return classifyByMessage(message)
 }
 
+// transientProviderAnswer reports a provider answer that is worth retrying
+// as it is: 408 or 5xx. Before the §7.4 split these were network failures
+// and retryable; as provider_error they stay retryable.
+func transientProviderAnswer(pe *ProviderError) bool {
+	return pe != nil && (pe.Status == 408 || pe.Status >= 500 && pe.Status <= 599)
+}
+
 // TranslateLLMError classifies a provider/LLM error into an LLMError.
 // Called at both choke points (appendErrorTranscript write + WS-forwarder
 // EventKindError live). Input is the *ProviderError threaded via ErrorPayload
@@ -951,7 +965,7 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 	llm := LLMError{
 		Code:      code,
 		Message:   defaultUserMessage(code),
-		Retryable: isRetryable(code),
+		Retryable: isRetryable(code) || transientProviderAnswer(pe),
 		Detail:    buildDetail(pe, message),
 	}
 	// provider-messages spec §7.3 (MAJ-001/C-16): assemble the §6 sentence
@@ -970,6 +984,7 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 		// Notifications spec §13.2 N2: the final network and API lines are
 		// picked and filled from the attempt's facts.
 		applyN2Final(&llm, pe, pe.Err)
+		llm.FailureClass = providerFailureClass(pe, pe.Err)
 	}
 	return llm
 }
@@ -1051,6 +1066,8 @@ func TranslateTurnError(err error) LLMError {
 			// Notifications spec §13.2 N2 stalled final, when the provider
 			// of the stalled attempt is known.
 			llm.Provider, llm.Model, llm.Host = attemptIdentity(err)
+			// §14.1: a stalled provider is the network class.
+			llm.FailureClass = string(providers.FailureClassNetwork)
 			if sentence, ok := n2FinalMessage(code, n2Facts{
 				Provider: llm.Provider, Host: llm.Host, Minutes: stallMinutes(err),
 			}); ok {
@@ -1272,6 +1289,9 @@ func TranslateTurnError(err error) LLMError {
 	// for the presented code, with err's own reason (the text classifier
 	// above saw only its message).
 	applyN2Final(&llm, pe, err)
+	if llm.FailureClass == "" {
+		llm.FailureClass = providerFailureClass(pe, err)
+	}
 	return llm
 }
 
