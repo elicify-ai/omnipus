@@ -524,7 +524,7 @@ func TestIsolationTurnRoot1979_OwnInheritedAndUnusable(t *testing.T) {
 	seed("unbound", "root", &session.IsolationCopy{Repo: "work/p"}, nil, session.LifecycleRunning)
 	survivor := bound("/copies/survivor")
 	f := false
-	survivor.Changed, survivor.FolderRemoved = &f, true
+	survivor.Changed, survivor.PartlyRemoved = &f, true
 	seed("survivor", "root", survivor, nil, session.LifecycleRunning)
 	seed("removed", "root", nil, &session.IsolationCopyRemoved{Outcome: session.LifecycleCompleted, RemovedAt: at}, session.LifecycleCompleted)
 

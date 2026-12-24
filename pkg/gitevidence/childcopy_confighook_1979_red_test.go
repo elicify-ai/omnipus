@@ -69,8 +69,8 @@ func confighook1979RemovalRow(t *testing.T, version string) {
 	head := x.run(t, x.source, "rev-parse", "HEAD")
 
 	res, err := RemoveChildCopy(ctx, x.source, x.copyDir, x.branch, x.base)
-	if err != nil || !res.FolderRemoved || !res.BranchRemoved {
-		t.Errorf("removal = %+v, %v; want the folder and its branch removed", res, err)
+	if err != nil || res.PartlyRemoved {
+		t.Errorf("removal = %+v, %v; want the folder removed", res, err)
 	}
 	for side, marker := range markers {
 		if xfer1979Ran(t, marker) {
@@ -80,8 +80,9 @@ func confighook1979RemovalRow(t *testing.T, version string) {
 	if _, statErr := os.Lstat(x.copyDir); !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("the copy folder is still there (%v)", statErr)
 	}
-	if got := x.sourceBranch(t); got != "" {
-		t.Errorf("project branch %s = %s, want it removed", x.branch, got)
+	// A clean end is a folder deletion only: the project's branch stays.
+	if got := x.sourceBranch(t); got != x.base {
+		t.Errorf("project branch %s = %q, want it left at %s", x.branch, got, x.base)
 	}
 	if got := x.run(t, x.source, "rev-parse", "HEAD"); got != head {
 		t.Errorf("project HEAD moved from %s to %s", head, got)

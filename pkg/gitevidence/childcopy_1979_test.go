@@ -526,14 +526,16 @@ func TestChildCopy1979_Remove_CleanCopyFolderAndBranch(t *testing.T) {
 	writeFile(t, copyDir, filepath.Join("node_modules", "pkg", "index.js"), "module\n")
 	ccFetch(t, dir, copyDir, branch)
 	res, err := RemoveChildCopy(context.Background(), dir, copyDir, branch, c0)
-	if err != nil || !res.FolderRemoved || !res.BranchRemoved {
-		t.Fatalf("RemoveChildCopy(clean) = %+v, %v; want both removed", res, err)
+	if err != nil || res.PartlyRemoved {
+		t.Fatalf("RemoveChildCopy(clean) = %+v, %v; want the folder removed", res, err)
 	}
 	if _, statErr := os.Lstat(copyDir); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("copy folder still present (stat err %v)", statErr)
 	}
-	if exists, berr := BranchExists(dir, branch); berr != nil || exists {
-		t.Fatalf("branch %s still present (%v, %v)", branch, exists, berr)
+	// A clean end is a folder deletion only: the project's branch of that
+	// name is neither read nor deleted (FR-012).
+	if exists, berr := BranchExists(dir, branch); berr != nil || !exists {
+		t.Fatalf("project branch %s = %v, %v; want it left in place", branch, exists, berr)
 	}
 }
 
@@ -560,7 +562,7 @@ func TestChildCopy1979_Remove_ChangedCopyIsKeptWhole(t *testing.T) {
 			row.mutate(t, copyDir, row.work)
 			ccFetch(t, dir, copyDir, branch)
 			res, err := RemoveChildCopy(context.Background(), dir, copyDir, branch, c0)
-			if err == nil || res.FolderRemoved || res.BranchRemoved {
+			if err == nil || res.PartlyRemoved {
 				t.Fatalf("RemoveChildCopy(changed) = %+v, %v; want a refusal and nothing removed", res, err)
 			}
 			if _, statErr := os.Stat(filepath.Join(copyDir, row.work)); statErr != nil {
@@ -651,8 +653,11 @@ func TestChildCopy1979_EngineGitRunsNoSourceCallbacks(t *testing.T) {
 	if changed, err := CheckChildCopy(ctx, dir, copyDir, branch, base); err != nil || changed {
 		t.Fatalf("CheckChildCopy = %v, %v; want clean", changed, err)
 	}
-	if res, err := RemoveChildCopy(ctx, dir, copyDir, branch, base); err != nil || !res.FolderRemoved || !res.BranchRemoved {
+	if res, err := RemoveChildCopy(ctx, dir, copyDir, branch, base); err != nil || res.PartlyRemoved {
 		t.Fatalf("RemoveChildCopy = %+v, %v", res, err)
+	}
+	if _, statErr := os.Lstat(copyDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("copy folder still present (stat err %v)", statErr)
 	}
 	if got, err := os.ReadFile(marker); err == nil {
 		t.Fatalf("source repository callbacks ran during engine operations:\n%s", got)
@@ -714,8 +719,11 @@ func TestChildCopy1979_EngineGitNeverRunsTheCopysConfiguredPrograms(t *testing.T
 	if changed, err := CheckChildCopy(ctx, dir, copyDir, branch, base); err != nil || changed {
 		t.Fatalf("CheckChildCopy = %v, %v; want clean", changed, err)
 	}
-	if res, err := RemoveChildCopy(ctx, dir, copyDir, branch, base); err != nil || !res.FolderRemoved {
+	if res, err := RemoveChildCopy(ctx, dir, copyDir, branch, base); err != nil || res.PartlyRemoved {
 		t.Fatalf("RemoveChildCopy = %+v, %v", res, err)
+	}
+	if _, statErr := os.Lstat(copyDir); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("copy folder still present (stat err %v)", statErr)
 	}
 	if got, err := os.ReadFile(marker); err == nil {
 		t.Fatalf("programs named by the copy's configuration ran during engine operations:\n%s", got)

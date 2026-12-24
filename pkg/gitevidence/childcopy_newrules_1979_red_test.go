@@ -97,7 +97,7 @@ func newRules1979ObjectFilesRow(t *testing.T) {
 		t.Fatalf("check: changed = %t, error = %v; want a clean copy", changed, err)
 	}
 	res, err := RemoveChildCopy(context.Background(), x.source, x.copyDir, x.branch, x.base)
-	if err != nil || !res.FolderRemoved {
+	if err != nil || res.PartlyRemoved {
 		t.Fatalf("removal = %+v, error = %v; want the copy folder removed", res, err)
 	}
 	if _, statErr := os.Stat(x.copyDir); !os.IsNotExist(statErr) {

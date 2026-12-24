@@ -67,7 +67,7 @@ func xfer1979UnreadableSettingsRows(t *testing.T) {
 		x := xfer1979New(t)
 		x.create(t)
 		ctx := context.Background()
-		// The unchanged copy's branch is in the project, so removal deletes it.
+		// The unchanged copy's branch is in the project; removal leaves it.
 		if err := FetchChildCopy(ctx, x.source, x.copyDir, x.branch); err != nil {
 			t.Fatalf("setup: hand over the unchanged copy: %v", err)
 		}
@@ -81,14 +81,15 @@ func xfer1979UnreadableSettingsRows(t *testing.T) {
 			t.Errorf("check of the unchanged copy = changed %t, error %v; want unchanged", changed, err)
 		}
 		res, err := RemoveChildCopy(ctx, x.source, x.copyDir, x.branch, x.base)
-		if err != nil || !res.FolderRemoved || !res.BranchRemoved {
-			t.Errorf("removal = %+v, %v; want the folder and its branch removed", res, err)
+		if err != nil || res.PartlyRemoved {
+			t.Errorf("removal = %+v, %v; want the folder removed", res, err)
 		}
 		if _, statErr := os.Lstat(x.copyDir); !errors.Is(statErr, os.ErrNotExist) {
 			t.Errorf("the copy folder is still there (%v)", statErr)
 		}
-		if got := x.sourceBranch(t); got != "" {
-			t.Errorf("project branch %s = %s, want it removed", x.branch, got)
+		// A clean end is a folder deletion only: the project's branch stays.
+		if got := x.sourceBranch(t); got != x.base {
+			t.Errorf("project branch %s = %q, want it left at %s", x.branch, got, x.base)
 		}
 		if got := x.run(t, x.source, "rev-parse", "HEAD"); got != head {
 			t.Errorf("project HEAD moved from %s to %s", head, got)

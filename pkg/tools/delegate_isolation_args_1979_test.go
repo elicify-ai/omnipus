@@ -91,4 +91,10 @@ func TestDelegateIsolationArgs1979_SchemaAndDescription(t *testing.T) {
 	if strings.Contains(d, "linked git copy") {
 		t.Errorf("description still promises a linked copy: %q", d)
 	}
+	// The isolation parameter's own description says the same: a model reads
+	// it beside the tool description.
+	param, _ := iso["description"].(string)
+	if !strings.Contains(param, "its own complete git copy") || strings.Contains(param, "linked") {
+		t.Errorf("isolation parameter description = %q, want its own complete git copy", param)
+	}
 }

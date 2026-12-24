@@ -331,7 +331,7 @@ func refusal1979CheckKept(t *testing.T, al *AgentLoop, owner, copyDir, proj stri
 		c.Path != w.Path || c.Branch != w.Branch || !sameBound {
 		t.Errorf("binding = %+v, want it unchanged: %+v", c, w)
 	}
-	if c.Changed != nil || c.BranchFetched || c.FolderRemoved || c.BranchRemoved || rec.IsolationCopyRemoved != nil {
+	if c.Changed != nil || c.BranchFetched || c.PartlyRemoved || rec.IsolationCopyRemoved != nil {
 		t.Errorf("isolation = %+v, removed = %+v; want no check result, hand-over or removal", c, rec.IsolationCopyRemoved)
 	}
 	if got := iso1979Git(t, proj, "for-each-ref", "--format=%(refname) %(objectname)"); got != was.refs {
