@@ -12,11 +12,47 @@ package agent
 //     stored self exemption its failed run started under (gap 3).
 //   - continuesPersonStartedRun: an automatic start that continues a run a
 //     person started is a person start (gap 4).
+//   - continueRetriedRun: the automatic retry continues the failed attempt's
+//     open run in the retry's own session (gap 4, CA ruling Q1 A).
 
 import (
+	"errors"
+
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
+
+// continueRetriedRun moves the failed attempt's open run onto the retry's
+// session, so the run is found by the session that is running now (the
+// attendance router, the redirect stop and the screens all look a run up by
+// its session). It applies only to the automatic retry of the same run: the
+// task has consumed an attempt and its open run is still bound to the failed
+// attempt's session, failedSession. Only the run's session changes.
+//
+// No open run bound to failedSession (none was opened, or it was closed) is
+// not a retry of an open run: the start opens its own run as before. A run
+// store failure is logged as an error and the start goes on, as openRun
+// treats run history (task_executor_run.go::openRun); the run then stays on
+// the failed session, so the retry's attendance falls back to unattended
+// (approval-needing commands refused), never to a wrong chat.
+func (te *TaskExecutor) continueRetriedRun(t *task.Task, failedSession, retrySession string) {
+	if te == nil || te.store == nil || t == nil || t.AttemptCount == 0 ||
+		failedSession == "" || retrySession == "" || failedSession == retrySession {
+		return
+	}
+	run, err := te.store.RebindOpenRun(t.ID, failedSession, retrySession)
+	switch {
+	case err == nil:
+		logger.InfoCF("task_executor", "retry continues the failed attempt's run in its own session",
+			map[string]any{"task_id": t.ID, "run_id": run.RunID, "from_session": failedSession, "to_session": retrySession})
+	case errors.Is(err, task.ErrRunNotFound), errors.Is(err, task.ErrRunAlreadyClosed):
+		logger.InfoCF("task_executor", "retry has no open run of the failed attempt to continue; it opens its own",
+			map[string]any{"task_id": t.ID, "from_session": failedSession, "reason": err.Error()})
+	default:
+		logger.ErrorCF("task_executor", "could not move the failed attempt's run to the retry's session; the retry runs unattended",
+			map[string]any{"task_id": t.ID, "from_session": failedSession, "to_session": retrySession, "error": err.Error()})
+	}
+}
 
 // planMemberInitiator is the authority a plan member's start runs under: the
 // member's own Direct initiator when it carries one, otherwise the plan's

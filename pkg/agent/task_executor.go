@@ -838,6 +838,9 @@ func (te *TaskExecutor) executeTask(
 		}
 		return failErr
 	}
+	// The automatic retry continues the failed attempt's open run in this
+	// session (#1261, FR-022); runTask's openRun then picks that run up.
+	te.continueRetriedRun(t, t.SessionID, taskSessionID)
 	t.SessionID = taskSessionID
 
 	te.emitStatusChanged(t, task.StatusInProgress)
@@ -2308,7 +2311,7 @@ func (te *TaskExecutor) executeMainTask(ctx context.Context, t *task.Task, occur
 			initiatedBy = ib
 		}
 	}
-	if _, err := te.launchMainTaskRun(ctx, claimed, occurrenceMs, kind, initiatedBy); err != nil {
+	if _, err := te.launchMainTaskRunFrom(ctx, claimed, occurrenceMs, kind, initiatedBy, claimed.SessionID); err != nil {
 		return te.failTaskBeforeDispatch(t.ID, err)
 	}
 	return nil

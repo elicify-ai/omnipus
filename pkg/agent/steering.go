@@ -798,6 +798,12 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 	// the text a second time.
 	revived, rerr := al.reviveStoppedSessionWith(context.Background(), sessionID, by, msg.Content, false, strings.TrimSpace(msg.TranscriptEntryID), "")
 	if rerr != nil {
+		// #1979 C-3 / S-1: the person sees the chat line, as written; no
+		// execution starts.
+		var finalEnd *finalEndRefusalError
+		if errors.As(rerr, &finalEnd) {
+			return false, &curatedTurnError{text: finalEnd.PersonLine()}
+		}
 		return false, fmt.Errorf("enqueueSteeringFromMessage: revive stopped session %q: %w", sessionID, rerr)
 	}
 	return revived, nil
@@ -930,6 +936,14 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 			// delivers this instruction once.
 			return false, nil
 		}
+	}
+	// #1979 C-1..C-3, S-1: a helper whose isolated copy was removed at a clean
+	// final end, or of which only part is left, is final. Every revival path
+	// reaches this point, so the refusal is decided once here, on the record
+	// as last read and before anything is reserved, stored or minted. A
+	// session that never had a copy, or whose copy is intact, is unaffected.
+	if refusal := finalEndRevivalRefusal(rec); refusal != nil {
+		return false, refusal
 	}
 	// N7 / FR-043: an external-CLI helper that already ran can only continue its
 	// retained native CLI conversation. When that conversation is gone (driver
