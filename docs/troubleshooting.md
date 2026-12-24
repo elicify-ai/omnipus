@@ -119,15 +119,17 @@ An agent's started message is reported as `accepted for sending … (delivery no
 
 ## Every request returns 401 Unauthorized
 
-The web app signs you in once, then rides a session cookie. Scripts must present a Bearer token belonging to a configured account or the gateway's CLI token, or match `OMNIPUS_BEARER_TOKEN`.
+The web app signs you in once, then uses a session cookie; signing in does not give you a token. Scripts must send a Bearer token: the one in the file `cli.token` in the Omnipus home folder, or the one `omnipus onboard` showed for your account. `OMNIPUS_BEARER_TOKEN` works only while there is no account and no command-line token.
 
 | Message you see | Why it happens | What to do |
 |---|---|---|
 | `unauthorized: no users configured, complete onboarding first` | Fresh install: no account, no `OMNIPUS_BEARER_TOKEN` | Complete onboarding — next section |
 | `unauthorized: missing Bearer token` | A script sent no token, or your browser session expired | Sign in again, or send a Bearer token |
-| `unauthorized: invalid Bearer token` | The token matches no account and no CLI token | Re-issue the token, or fix `OMNIPUS_BEARER_TOKEN` |
+| `unauthorized: invalid Bearer token` | The token matches no account and no command-line token. Tokens that earlier versions created at browser sign-in usually stop working the next time that person signs in. To end all tokens of an account for certain, change its password. | Use the token in `cli.token`. |
 
 For local development only, `"dev_mode_bypass": true` under `gateway` lets requests through with no token; the gateway warns at boot and answers 503 on admin routes while it is on. Never enable it on a machine others can reach.
+
+In development mode the **Settings > Sign-in** list of signed-in browsers is refused on purpose (403) and shows "Signed-in browsers could not be loaded". It works again once `dev_mode_bypass` is off and you sign in.
 
 ## Chat replies with a limited-mode message
 

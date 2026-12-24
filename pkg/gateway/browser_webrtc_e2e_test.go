@@ -178,6 +178,9 @@ type e2eFakeEncoder struct {
 	pc    *pion.PeerConnection
 	video *pion.TrackLocalStaticSample
 	audio *pion.TrackLocalStaticSample
+
+	// Startup history is complete before startE2EFakeEncoder returns and never changes afterwards.
+	commands []string
 }
 
 // startE2EFakeEncoder dials ingestWSURL, performs
@@ -192,19 +195,13 @@ func startE2EFakeEncoder(ingestWSURL, tokenHex string) (enc *e2eFakeEncoder, err
 		resp.Body.Close()
 	}
 	if dialErr != nil {
-		return nil, fmt.Errorf("dial capture-ingest WS %q: %w", ingestWSURL, dialErr)
+		return nil, fmt.Errorf("dial capture-ingest WS %q: %w; commands=[]", ingestWSURL, dialErr)
 	}
-	// From here on, any early return must close conn/pc — a small local
-	// cleanup list keeps that from being repeated at every return site.
-	var cleanups []func()
 	defer func() {
 		if err != nil {
-			for i := len(cleanups) - 1; i >= 0; i-- {
-				cleanups[i]()
-			}
+			_ = conn.Close()
 		}
 	}()
-	cleanups = append(cleanups, func() { conn.Close() })
 
 	hello := generated.BrowserCaptureHelloFrame{
 		Type:       string(generated.WsFrameTypeBrowserCaptureHello),
@@ -213,105 +210,16 @@ func startE2EFakeEncoder(ingestWSURL, tokenHex string) (enc *e2eFakeEncoder, err
 	}
 	helloData, jsonErr := json.Marshal(hello)
 	if jsonErr != nil {
-		return nil, fmt.Errorf("marshal hello: %w", jsonErr)
+		return nil, fmt.Errorf("marshal hello: %w; commands=[]", jsonErr)
 	}
 	if writeErr := conn.WriteMessage(websocket.TextMessage, helloData); writeErr != nil {
-		return nil, fmt.Errorf("write hello: %w", writeErr)
+		return nil, fmt.Errorf("write hello: %w; commands=[]", writeErr)
 	}
 
-	conn.SetReadDeadline(time.Now().Add(e2eWait))
-	_, commandData, readErr := conn.ReadMessage()
-	if readErr != nil {
-		return nil, fmt.Errorf("read initial capture command: %w", readErr)
+	enc = &e2eFakeEncoder{conn: conn}
+	if startErr := enc.negotiateCapture(time.Now().Add(e2eWait)); startErr != nil {
+		return nil, startErr
 	}
-	var command generated.BrowserCaptureControlFrame
-	if err := json.Unmarshal(commandData, &command); err != nil {
-		return nil, fmt.Errorf("unmarshal initial capture command: %w", err)
-	}
-	if command.Type != string(generated.WsFrameTypeBrowserCaptureControl) || command.Action != "recapture" ||
-		command.CaptureGeneration == nil || *command.CaptureGeneration <= 0 || *command.CaptureGeneration > 9007199254740991 ||
-		command.TargetId == nil || *command.TargetId == "" || command.ExpectedWidth == nil || *command.ExpectedWidth <= 0 ||
-		command.ExpectedHeight == nil || *command.ExpectedHeight <= 0 || command.CaptureScale == nil || *command.CaptureScale <= 0 {
-		return nil, fmt.Errorf("initial capture command lacks confirmed identity or geometry: %+v", command)
-	}
-
-	pc, pcErr := pion.NewPeerConnection(pion.Configuration{})
-	if pcErr != nil {
-		return nil, fmt.Errorf("new peer connection: %w", pcErr)
-	}
-	cleanups = append(cleanups, func() { pc.Close() })
-
-	video, videoErr := pion.NewTrackLocalStaticSample(
-		pion.RTPCodecCapability{MimeType: pion.MimeTypeVP8},
-		"video",
-		"w2c-e2e-encoder",
-	)
-	if videoErr != nil {
-		return nil, fmt.Errorf("new video track: %w", videoErr)
-	}
-	if _, addErr := pc.AddTrack(video); addErr != nil {
-		return nil, fmt.Errorf("add video track: %w", addErr)
-	}
-
-	audio, audioErr := pion.NewTrackLocalStaticSample(
-		pion.RTPCodecCapability{MimeType: pion.MimeTypeOpus},
-		"audio",
-		"w2c-e2e-encoder",
-	)
-	if audioErr != nil {
-		return nil, fmt.Errorf("new audio track: %w", audioErr)
-	}
-	if _, addErr := pc.AddTrack(audio); addErr != nil {
-		return nil, fmt.Errorf("add audio track: %w", addErr)
-	}
-
-	offerSDP, offerErr := e2eNonTrickleOfferPlain(pc, e2eWait)
-	if offerErr != nil {
-		return nil, fmt.Errorf("encoder-side offer: %w", offerErr)
-	}
-
-	offerID := 1
-	offerFrame := generated.BrowserCaptureOfferFrame{
-		Type:              string(generated.WsFrameTypeBrowserCaptureOffer),
-		Sdp:               offerSDP,
-		CaptureGeneration: command.CaptureGeneration,
-		TargetId:          command.TargetId,
-		OfferId:           &offerID,
-	}
-	offerData, jsonErr := json.Marshal(offerFrame)
-	if jsonErr != nil {
-		return nil, fmt.Errorf("marshal browser_capture_offer: %w", jsonErr)
-	}
-	if writeErr := conn.WriteMessage(websocket.TextMessage, offerData); writeErr != nil {
-		return nil, fmt.Errorf("write browser_capture_offer: %w", writeErr)
-	}
-
-	conn.SetReadDeadline(time.Now().Add(e2eWait))
-	_, answerData, readErr := conn.ReadMessage()
-	if readErr != nil {
-		return nil, fmt.Errorf("read browser_capture_answer: %w", readErr)
-	}
-	var answerFrame generated.BrowserCaptureAnswerFrame
-	if jsonErr := json.Unmarshal(answerData, &answerFrame); jsonErr != nil {
-		return nil, fmt.Errorf("unmarshal browser_capture_answer: %w", jsonErr)
-	}
-	if answerFrame.Type != string(generated.WsFrameTypeBrowserCaptureAnswer) || answerFrame.Sdp == "" {
-		return nil, fmt.Errorf("unexpected capture-ingest reply: %+v", answerFrame)
-	}
-
-	if answerFrame.CaptureGeneration == nil || *answerFrame.CaptureGeneration != *command.CaptureGeneration ||
-		answerFrame.TargetId == nil || *answerFrame.TargetId != *command.TargetId ||
-		answerFrame.OfferId == nil || *answerFrame.OfferId != offerID {
-		return nil, fmt.Errorf("capture answer does not match the offered identity: %+v", answerFrame)
-	}
-
-	if setErr := pc.SetRemoteDescription(
-		pion.SessionDescription{Type: pion.SDPTypeAnswer, SDP: answerFrame.Sdp},
-	); setErr != nil {
-		return nil, fmt.Errorf("set remote description (capture answer): %w", setErr)
-	}
-
-	enc = &e2eFakeEncoder{conn: conn, pc: pc, video: video, audio: audio}
 
 	// Drain any further server->client frames (e.g. a browser_capture_control
 	// {shutdown} pushed on teardown) so the connection never blocks a write;
@@ -326,6 +234,180 @@ func startE2EFakeEncoder(ingestWSURL, tokenHex string) (enc *e2eFakeEncoder, err
 	}()
 
 	return enc, nil
+}
+
+// negotiateCapture shares one deadline across all controls, offers and reads.
+// The recapture ceiling bounds runaway loops; errors list every control seen.
+func (e *e2eFakeEncoder) negotiateCapture(deadline time.Time) (err error) {
+	var recaptures, benignControls int
+	// Twelve benign controls is a safety net, not a product rule.
+	const benignControlLimit = 12
+	var rejectedAnswer string
+	defer func() {
+		history := strings.Join(e.commands, "; ")
+		if err != nil {
+			if e.pc != nil {
+				_ = e.pc.Close()
+			}
+			if rejectedAnswer != "" {
+				err = fmt.Errorf("%w; %s", err, rejectedAnswer)
+			}
+			err = fmt.Errorf("%w; commands=[%s]", err, history)
+			return
+		}
+		e2eSafeLogf("capture-ingest")("accepted capture answer; commands=[%s]", history)
+	}()
+	if err := e.conn.SetReadDeadline(deadline); err != nil {
+		return fmt.Errorf("set capture-ingest read deadline: %w", err)
+	}
+	if err := e.conn.SetWriteDeadline(deadline); err != nil {
+		return fmt.Errorf("set capture-ingest write deadline: %w", err)
+	}
+
+	var current generated.BrowserCaptureControlFrame
+	offerID := 0
+	for {
+		if time.Until(deadline) <= 0 {
+			return fmt.Errorf("no accepted capture answer: startup deadline exceeded")
+		}
+		_, data, readErr := e.conn.ReadMessage()
+		if readErr != nil {
+			return fmt.Errorf("no accepted capture answer: read capture-ingest frame: %w", readErr)
+		}
+		var frame generated.BrowserCaptureControlFrame
+		decodeErr := json.Unmarshal(data, &frame)
+		if frame.Type == string(generated.WsFrameTypeBrowserCaptureControl) {
+			e.commands = append(e.commands, e2eCaptureCommandSummary(frame))
+		}
+		if decodeErr != nil {
+			return fmt.Errorf("unmarshal capture-ingest frame: %w", decodeErr)
+		}
+		switch frame.Type {
+		case string(generated.WsFrameTypeBrowserCaptureControl):
+			switch frame.Action {
+			case "set_bitrate", "adapt_reset":
+				benignControls++
+				if benignControls > benignControlLimit {
+					return fmt.Errorf("benign control limit exceeded (%d > %d)", benignControls, benignControlLimit)
+				}
+				continue
+			case "shutdown":
+				return fmt.Errorf("capture shutdown during startup")
+			case "recapture":
+				recaptures++
+				if recaptures > 3 {
+					return fmt.Errorf("capture command limit exceeded (%d > 3)", recaptures)
+				}
+				if frame.CaptureGeneration == nil || *frame.CaptureGeneration <= 0 || *frame.CaptureGeneration > 9007199254740991 ||
+					frame.TargetId == nil || *frame.TargetId == "" || frame.ExpectedWidth == nil || *frame.ExpectedWidth <= 0 ||
+					frame.ExpectedHeight == nil || *frame.ExpectedHeight <= 0 || frame.CaptureScale == nil || *frame.CaptureScale <= 0 {
+					return fmt.Errorf("capture command lacks confirmed identity or geometry")
+				}
+				if e.pc != nil && *frame.CaptureGeneration == *current.CaptureGeneration && *frame.TargetId == *current.TargetId {
+					continue
+				}
+				if e.pc != nil {
+					if err := e.pc.Close(); err != nil {
+						return fmt.Errorf("close superseded capture peer: %w", err)
+					}
+				}
+				current = frame
+				offerID++
+				if err := e.offerCapture(current, offerID, deadline); err != nil {
+					return err
+				}
+			default:
+				return fmt.Errorf("unexpected capture control action %q", frame.Action)
+			}
+		case string(generated.WsFrameTypeBrowserCaptureAnswer):
+			var answer generated.BrowserCaptureAnswerFrame
+			if err := json.Unmarshal(data, &answer); err != nil {
+				return fmt.Errorf("unmarshal browser_capture_answer: %w", err)
+			}
+			if e.pc == nil || answer.CaptureGeneration == nil || *answer.CaptureGeneration != *current.CaptureGeneration ||
+				answer.TargetId == nil || *answer.TargetId != *current.TargetId || answer.OfferId == nil || *answer.OfferId != offerID {
+				answerID := "<missing>"
+				if answer.OfferId != nil {
+					answerID = fmt.Sprint(*answer.OfferId)
+				}
+				rejectedAnswer = fmt.Sprintf("ignored mismatched capture answer: offer_id=%s %s", answerID,
+					e2eCaptureIdentitySummary(answer.CaptureGeneration, answer.TargetId))
+				continue
+			}
+			if answer.Sdp == "" {
+				return fmt.Errorf("capture answer has empty SDP")
+			}
+			if err := e.pc.SetRemoteDescription(pion.SessionDescription{Type: pion.SDPTypeAnswer, SDP: answer.Sdp}); err != nil {
+				return fmt.Errorf("set remote description (capture answer): %w", err)
+			}
+			return nil
+		case string(generated.WsFrameTypeError):
+			var frame generated.ErrorFrame
+			if err := json.Unmarshal(data, &frame); err != nil {
+				return fmt.Errorf("unmarshal capture-ingest error: %w", err)
+			}
+			return fmt.Errorf("capture-ingest error: %s", frame.Message)
+		default:
+			return fmt.Errorf("unexpected capture-ingest frame type %q", frame.Type)
+		}
+	}
+}
+
+func e2eCaptureCommandSummary(command generated.BrowserCaptureControlFrame) string {
+	return fmt.Sprintf("action=%s %s", command.Action, e2eCaptureIdentitySummary(command.CaptureGeneration, command.TargetId))
+}
+
+func e2eCaptureIdentitySummary(generation *int, target *string) string {
+	generationText, targetText := "<missing>", "<missing>"
+	if generation != nil {
+		generationText = fmt.Sprint(*generation)
+	}
+	if target != nil {
+		targetText = *target
+	}
+	return fmt.Sprintf("generation=%s target=%q", generationText, targetText)
+}
+
+func (e *e2eFakeEncoder) offerCapture(command generated.BrowserCaptureControlFrame, offerID int, deadline time.Time) error {
+	pc, err := pion.NewPeerConnection(pion.Configuration{})
+	if err != nil {
+		return fmt.Errorf("new peer connection: %w", err)
+	}
+	e.pc = pc
+	video, err := pion.NewTrackLocalStaticSample(
+		pion.RTPCodecCapability{MimeType: pion.MimeTypeVP8}, "video", "w2c-e2e-encoder",
+	)
+	if err != nil {
+		return fmt.Errorf("new video track: %w", err)
+	}
+	if _, addErr := pc.AddTrack(video); addErr != nil {
+		return fmt.Errorf("add video track: %w", addErr)
+	}
+	audio, err := pion.NewTrackLocalStaticSample(
+		pion.RTPCodecCapability{MimeType: pion.MimeTypeOpus}, "audio", "w2c-e2e-encoder",
+	)
+	if err != nil {
+		return fmt.Errorf("new audio track: %w", err)
+	}
+	if _, addErr := pc.AddTrack(audio); addErr != nil {
+		return fmt.Errorf("add audio track: %w", addErr)
+	}
+	e.video, e.audio = video, audio
+	offerSDP, err := e2eNonTrickleOfferPlain(pc, time.Until(deadline))
+	if err != nil {
+		return fmt.Errorf("encoder-side offer: %w", err)
+	}
+	offerData, err := json.Marshal(generated.BrowserCaptureOfferFrame{
+		Type: string(generated.WsFrameTypeBrowserCaptureOffer), Sdp: offerSDP,
+		CaptureGeneration: command.CaptureGeneration, TargetId: command.TargetId, OfferId: &offerID,
+	})
+	if err != nil {
+		return fmt.Errorf("marshal browser_capture_offer: %w", err)
+	}
+	if err := e.conn.WriteMessage(websocket.TextMessage, offerData); err != nil {
+		return fmt.Errorf("write browser_capture_offer: %w", err)
+	}
+	return nil
 }
 
 func (e *e2eFakeEncoder) startPumping(stop <-chan struct{}) {

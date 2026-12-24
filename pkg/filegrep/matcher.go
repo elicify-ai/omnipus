@@ -92,8 +92,8 @@ func clampContext(n int) int {
 	if n < 0 {
 		return 0
 	}
-	if n > 5 {
-		return 5
+	if n > MaxContextLines {
+		return MaxContextLines
 	}
 	return n
 }

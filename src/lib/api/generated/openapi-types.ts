@@ -75,7 +75,7 @@ export interface paths {
         put?: never;
         /**
          * Authenticate with username and password (local mode)
-         * @description Local-mode sign-in (core edition; ADR-0010 WP2 auth-mode seam). Validates credentials against the bcrypt hashes in config.json. On success, issues a bearer token, an HttpOnly session cookie (omnipus-session), and a __Host-csrf cookie. CSRF-exempt (cookie cannot pre-exist before login). Rate-limited: 5 failures per IP+username per 15 minutes → 429. Not registered at all in platform mode (desktop, hosted) — see /auth/platform/start.
+         * @description Local-mode sign-in (core edition; ADR-0010 WP2 auth-mode seam). Validates credentials against the bcrypt hashes in config.json. On success, issues an HttpOnly session cookie (omnipus-session) and a __Host-csrf cookie; no bearer token is returned or stored (issue #2229). CSRF-exempt (cookie cannot pre-exist before login). Rate-limited: 5 failures per IP+username per 15 minutes → 429. Not registered at all in platform mode (desktop, hosted) — see /auth/platform/start.
          */
         post: operations["login"];
         delete?: never;
@@ -114,11 +114,71 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Revoke the authenticated user's session
-         * @description Clears the user's token_hash and session_token_hash in config.json, then revokes the omnipus-session and __Host-csrf browser cookies. Requires authentication.
+         * Sign this browser out
+         * @description Ends only this browser's sign-in (#1096, founder Q2 A): its requests, live connections and the preview links it opened stop working, and the omnipus-session and CSRF cookies are cleared. Other browsers stay signed in. A presented bearer token is revoked as before. Requires authentication. When this browser's removal could not be saved, the answer is an uncoded 500 with body exactly {"error":"Signed out, but the change could not be saved"}; the cookies are still cleared and the sign-in is still refused.
          */
         post: operations["logout"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/browser-sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the browsers signed in to this account (#1096)
+         * @description Every live browser sign-in of the caller's account, the current one first (C-1). Behind withAuth and RequirePersonSession: CLI token, dev bypass and the legacy env token get 403 person_session_required. A session cookie on a cross-site subresource request is ignored (401). No rate limiter.
+         */
+        get: operations["listBrowserSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/browser-sessions/sign-out-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End every browser sign-in except the caller's own (#1096)
+         * @description Needs a browser sign-in: a bearer-authenticated request (also one that carries a cookie) answers 409 browser_session_required with body exactly {"error":"only a signed-in browser can sign out other browsers","code":"browser_session_required"}. A cookie-authenticated call needs the double-submit X-CSRF-Token (403 otherwise). When the removals could not be saved, the sign-ins are still ended and refused and the answer is an uncoded 500 with body exactly {"error":"Signed out, but the change could not be saved"}.
+         */
+        post: operations["signOutOtherBrowsers"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/browser-sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * End one other browser's sign-in (#1096)
+         * @description Ends another browser's sign-in of the caller's account. 404 browser_session_not_found with body exactly {"error":"no signed-in browser with this id","code":"browser_session_not_found"} for an unknown, malformed, removed or expired id (one fixed body). 409 browser_session_is_current with body exactly {"error":"this is the browser you are using; use sign out instead","code":"browser_session_is_current"} for the caller's own sign-in (use POST /auth/logout). A cookie-authenticated call needs the double-submit X-CSRF-Token (403 otherwise). When the removal could not be saved, the sign-in is still ended and refused and the answer is an uncoded 500 with body exactly {"error":"Signed out, but the change could not be saved"}.
+         */
+        delete: operations["endBrowserSession"];
         options?: never;
         head?: never;
         patch?: never;
@@ -155,7 +215,7 @@ export interface paths {
         put?: never;
         /**
          * Change the authenticated user's own password (local mode)
-         * @description Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification. Requires authentication. Not registered at all in platform mode.
+         * @description Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification; a wrong current password answers 401 and changes nothing. On success every browser sign-in of the account ends (its requests, live connections and preview links stop working) and every app token ends (#1096 FR-083). Requires authentication. Not registered at all in platform mode.
          */
         post: operations["changePassword"];
         delete?: never;
@@ -3644,6 +3704,8 @@ export interface paths {
          *     HONESTY: any bound stopping the walk sets truncated with a machine-readable reason; limit clamps are echoed in limits_applied; a walk/mount root lost mid-search is root_lost, never a quiet empty result. The SPA bar sends regex:false always (a person's query is a literal with smart-case); regex:true is the explicit API/tool opt-in.
          *
          *     Concurrency: at most 2 walks run per gateway (shared with the agent grep tool); excess requests receive 429 with Retry-After. A client disconnect cancels the server-side walk. POST rather than GET because a free-text query does not belong in a URL that lands in request logs.
+         *
+         *     Filters (#2205): file_types (seven named sets), modified_after / modified_before, created_after / created_before (on or after the start, strictly before the end) and min_size_bytes / max_size_bytes (both inclusive). Filters combine with AND, with each other and with the words and globs. While any filter is set, or the query is empty, only files are hits — folders are still searched through but never listed; an empty query with at least one filter lists every matching file, sorted by path, possibly cut off with a stated reason. Creation times are read only when a created bound is set; a file of unknown creation time never matches one and is counted in stats.files_without_created_date. Decoding is strict: an unknown body member is refused with 400 and runs no search. Every invalid input is refused with 400 and runs no search, whatever the gateway's inbound schema validation setting; with that setting off (the default) the error text is exactly one of "modified_after must be earlier than modified_before", "created_after must be earlier than created_before", "min_size_bytes must not be negative", "max_size_bytes must not be negative", "min_size_bytes must not be greater than max_size_bytes", "unknown file type: <name>", "file_types must not repeat a type: <name>", "file_types must have at most 7 entries", "query is required; send an empty string to list files by filters alone", "query is required unless a filter is set", or "invalid JSON body" (unknown member, malformed date, wrong value type, integer beyond 64 bits); with it on, the schema check may refuse first with its own 400 text. Checks run in this order: decoding, query present and a string, the existing words/path/glob bounds, file_types (count, then unknown, then repeat), sizes (negative, then min greater than max), modified range, created range, the empty-words rule. An explicit null in a filter field means the same as omitting it; query stays required and non-null.
          */
         post: operations["searchFiles"];
         delete?: never;
@@ -4736,7 +4798,7 @@ export interface components {
              */
             error: string;
             /**
-             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet).
+             * @description Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token).
              * @example csrf_missing
              */
             code?: string;
@@ -4779,9 +4841,8 @@ export interface components {
              */
             password: string;
         };
-        /** @description Returned on successful login or onboarding/complete. Contains the bearer token to use in subsequent Authorization headers and the username. */
+        /** @description Returned on a successful POST /auth/login. Carries the signed-in username only: the sign-in itself is the HttpOnly session cookie set on the same answer. No bearer token is returned or stored (issue #2229); tools that need one read the gateway's cli.token file. */
         LoginResponse: {
-            token: components["schemas"]["BearerToken"];
             /**
              * @description The authenticated user's login name.
              * @example admin
@@ -4831,6 +4892,56 @@ export interface components {
              * @example daniel@elicify.ai
              */
             username: string;
+        };
+        /**
+         * BrowserSession
+         * @description One browser signed in to the caller's account (#1096). Carries no secret: the id is the non-secret routing prefix of the session cookie, never the cookie value or its hash. label and device_kind are derived from the User-Agent header and are informational only — a client can send any User-Agent.
+         */
+        BrowserSession: {
+            /** @description Non-secret sign-in id (96 bits, base64url). Stable for the life of the sign-in. Not proof of anything on its own. */
+            id: string;
+            /**
+             * @description Browser and operating system, e.g. "Chrome on macOS". "Unknown browser" when not recognised (Dataset D-16).
+             * @example Chrome on macOS
+             */
+            label: string;
+            /**
+             * @description Picks the row icon only.
+             * @enum {string}
+             */
+            device_kind: "desktop" | "phone" | "tablet" | "unknown";
+            /** Format: date-time */
+            signed_in_at: string;
+            /**
+             * Format: date-time
+             * @description Last use of this sign-in since the gateway last started: its creation (a sign-in made since the start counts as used at that moment) or its latest authenticated request. Kept in memory only (founder Q113 B). Absent when the sign-in was made before the gateway started and has not been used since; such sign-ins are ended first by an 11th sign-in, earliest signed_in_at first (FR-091).
+             */
+            last_used_at?: string;
+            /**
+             * Format: date-time
+             * @description signed_in_at plus the sign-in lifetime (24 hours, SessionCookieMaxAge; founder Q112 A).
+             */
+            expires_at: string;
+            /** @description True only for the browser sign-in the request itself was authenticated with. Always false for a bearer-authenticated request. */
+            current: boolean;
+        };
+        /**
+         * BrowserSessionList
+         * @description Response of GET /auth/browser-sessions (#1096).
+         */
+        BrowserSessionList: {
+            /** @description Every live sign-in. Ended and expired ones are never listed, also when the removal of an ended one could not be saved yet. Order: the current sign-in first; then the rest by last_used_at, newest first, rows without last_used_at after rows with it; ties by signed_in_at, newest first; full ties by id. */
+            sessions: components["schemas"]["BrowserSession"][];
+            /** @description How many browsers may be signed in at once (founder #1096 Q1 A). */
+            max_sessions: number;
+        };
+        /**
+         * BrowserSessionsSignOutOthersResponse
+         * @description Response of POST /auth/browser-sessions/sign-out-others (#1096).
+         */
+        BrowserSessionsSignOutOthersResponse: {
+            /** @description Number of other browser sign-ins whose removal this call saved, including ones ended earlier whose removal had not been saved. */
+            ended: number;
         };
         /**
          * BrowserInspectRequest
@@ -5068,15 +5179,13 @@ export interface components {
              */
             interval_seconds?: number;
         };
-        /** @description Returned on a successful POST /onboarding/complete. WP5 (ADR-0010) composes this by auth mode: `token` is present ONLY in local mode — the caller had no session before this call, so completion bootstraps one via a one-shot bearer token, upstream's behaviour restored. In platform mode the caller already held a session (ADR-0008 ruling 2 — the omnipus.ai account is the login, and completion runs behind that session), so no token is issued and the field is absent. `username` is always present: the account the instance was set up for (the admin username just minted, in local mode; the authenticated account, in platform mode) — echoed back so the SPA does not have to re-read it. */
+        /** @description Returned on a successful POST /onboarding/complete. No bearer token is returned or stored in either auth mode (issue #2229): in local mode the session cookie set on this answer is the new admin's sign-in; in platform mode the caller already held a session (ADR-0008 ruling 2 — the omnipus.ai account is the login, and completion runs behind that session). Tools that need a bearer read the gateway's cli.token file. `username` is always present: the account the instance was set up for (the admin username just minted, in local mode; the authenticated account, in platform mode) — echoed back so the SPA does not have to re-read it. */
         OnboardingCompleteResponse: {
             /**
              * @description The account the instance was set up for.
              * @example operator@example.com
              */
             username: string;
-            /** @description Local-mode-only bootstrap bearer token for the admin account this completion just created. Absent in platform mode. */
-            token?: components["schemas"]["BearerToken"];
             /**
              * @description Non-fatal advisory message, present for either of two independent reasons, mutually exclusive on a single response: (1) the credential store is locked and the API key was stored in plaintext, or (2) the provider API key was submitted but could not be positively verified — the provider was unreachable, the key has no credit, access is regionally/model restricted, or no endpoint was available to probe against. Absent entirely when the key was actively verified as valid. A key the provider actively confirms is WRONG is never represented via this field — that outcome rejects the request with 400 instead.
              * @example Couldn't reach OpenAI to check the key — check your internet connection. Continuing for now; the key will be used as entered.
@@ -8943,6 +9052,7 @@ export interface components {
         FileSearchRequest: {
             /**
              * @description The search text. With regex:false (default) it is matched literally under the selected case mode against file names/paths and text-file content. With regex:true it is an RE2 pattern (linear-time; no backreferences/lookaround — which is what makes agent-supplied patterns safe).
+             *     #2205: required and never null — omitted or null is refused with 400 ("query is required; send an empty string to list files by filters alone"). May be empty only when at least one filter is set (`file_types`, `include_globs`, or any date or size bound); then every file passing the filters is one hit with match_kind `name` and no content scan. Empty with no filter → 400 ("query is required unless a filter is set"). Empty or whitespace-only words count as empty.
              * @example quarterly report
              */
             query: string;
@@ -8976,6 +9086,38 @@ export interface components {
             include_globs?: string[];
             /** @description doublestar patterns removed from consideration. */
             exclude_globs?: string[];
+            /** @description #2205. Only files whose extension (text after the last dot, letter case ignored) is in one of the named sets match; "other" = in none of the six named sets, or no extension. Multiple values are a union, ANDed with the globs. While any filter is set, only files are hits. Sets are defined once, in pkg/filegrep. Duplicates, unknown values and more than 7 entries are refused (400), checked in that order: more than 7 entries ("file_types must have at most 7 entries"), then an unknown value ("unknown file type: <name>"), then a repeat ("file_types must not repeat a type: <name>"). Null means the same as omitted. */
+            file_types?: ("documents" | "spreadsheets" | "slides" | "pdfs" | "images" | "code" | "other")[] | null;
+            /**
+             * Format: date-time
+             * @description #2205. Modification time on or after this instant (inclusive). Must be earlier than modified_before, else 400 ("modified_after must be earlier than modified_before"). Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+             */
+            modified_after?: string | null;
+            /**
+             * Format: date-time
+             * @description #2205. Modification time strictly before this instant. Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+             */
+            modified_before?: string | null;
+            /**
+             * Format: date-time
+             * @description #2205. Creation time on or after this instant (inclusive). A file whose creation time is not reported never matches a created bound and is counted in stats.files_without_created_date. Creation times are read only when a created bound is set. Must be earlier than created_before, else 400 ("created_after must be earlier than created_before"). Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+             */
+            created_after?: string | null;
+            /**
+             * Format: date-time
+             * @description #2205. Creation time strictly before this instant (same unknown rule as created_after). Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+             */
+            created_before?: string | null;
+            /**
+             * Format: int64
+             * @description #2205. At least this many bytes (inclusive). Negative → 400 ("min_size_bytes must not be negative"). Greater than max_size_bytes → 400 ("min_size_bytes must not be greater than max_size_bytes"). Null means the same as omitted.
+             */
+            min_size_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description #2205. At most this many bytes (inclusive); must be >= min_size_bytes. Negative → 400 ("max_size_bytes must not be negative"). Null means the same as omitted.
+             */
+            max_size_bytes?: number | null;
             /**
              * @description Lines of context to attach before and after each content hit. KB-6c SUPERSEDES the earlier v1 decision (spec R2-MIN-005) to leave this at 0 from the SPA: one bare line is rarely enough to judge a hit, and raising it to 1 needed no backend, contract or engine change — the engine already fills context_before/context_after, the SPA simply was not asking. The SPA bar now sends 1.
              * @default 0
@@ -9030,6 +9172,22 @@ export interface components {
             context_before?: string[];
             /** @description Up to context_lines lines following the match, in file order. */
             context_after?: string[];
+            /**
+             * Format: int64
+             * @description #2205. The file's size in bytes. Present on every file hit; absent on directory hits. Comes only from a metadata read that passed the protected-file check for that name.
+             * @example 1258291
+             */
+            size_bytes?: number;
+            /**
+             * Format: date-time
+             * @description #2205. The file's modification time (UTC). Present on every file hit; absent on directory hits. Comes only from a metadata read that passed the protected-file check for that name.
+             */
+            modified_at?: string;
+            /**
+             * Format: date-time
+             * @description #2205. The file's creation time (UTC). Present on a file hit only when the request set created_after or created_before — then always known, because a file of unknown creation time never matches a created bound. Never null; absent on directory hits and whenever the request had no created bound.
+             */
+            created_at?: string;
         };
         /**
          * FileSearchResponse
@@ -9064,7 +9222,7 @@ export interface components {
             };
             /** @description Walk accounting — what was covered and what was skipped, observable not silent. */
             stats: {
-                /** @description Files the walk reached (name-checked). */
+                /** @description Files that passed the hidden, ignore and glob checks (candidates), including those then rejected by type or a date/size bound (#2205). Every candidate is charged to the Files budget before any type or metadata check. Unchanged in meaning when no filter is set: the files the walk reached (name-checked). */
                 files_visited: number;
                 /** @description Content bytes actually scanned. */
                 bytes_scanned: number;
@@ -9082,10 +9240,16 @@ export interface components {
                 files_filtered_glob?: number;
                 /** @description Finding F-A: files whose content was never scanned because their first 8 KiB contained a NUL byte (FR-005 — binary files are name-matchable, never content-scanned). Such a file IS still counted in files_visited (it was reached and name-checked); this is what makes that count honest rather than silently implying every visited file's content was searched. Left optional for the same backward-compatibility reason as dirs_visited above. */
                 files_skipped_binary?: number;
-                /** @description Finding F-E: a .gitignore/.ignore file the walk found but could NOT read (permission denied, an I/O error) — as opposed to one simply not existing, which is the routine, uncounted case. When nonzero, at least one directory's filtering did not apply the rules that file would have added (it degrades to "no additional rules from this file", same as a missing one). Left optional for the same backward-compatibility reason as dirs_visited above. */
+                /** @description Finding F-E: a .gitignore/.ignore file the walk found but could NOT read (permission denied, an I/O error, or not a regular file, for example a pipe) — as opposed to one simply not existing, which is the routine, uncounted case. When nonzero, at least one directory's filtering did not apply the rules that file would have added (it degrades to "no additional rules from this file", same as a missing one). Left optional for the same backward-compatibility reason as dirs_visited above. */
                 ignore_files_unreadable?: number;
                 /** @description Finding C1: files whose content scan was abandoned because a single line (no newline seen, or one absurdly far away) grew past the engine's per-line cap before ever terminating — a file with no newline anywhere (a single-line JSON export, a minified bundle, a base64 blob) used to be read entirely into memory before any budget could reject it. Such a file IS still counted in files_visited (it was reached and name-checked, and any hits found earlier in the same file before the cap was hit are kept); this is what makes that count honest rather than silently implying the whole file was scanned. Left optional for the same backward-compatibility reason as dirs_visited above. */
                 files_skipped_long_line?: number;
+                /** @description #2205. Candidates rejected by the request's file_types. A file is counted once, at the first check it fails. Left optional for the same backward-compatibility reason as dirs_visited above. */
+                files_filtered_type?: number;
+                /** @description #2205. Candidates rejected by a date or size bound, including a file whose creation time is unknown under a created bound. A file is counted once, at the first check it fails. Left optional for the same backward-compatibility reason as dirs_visited above. */
+                files_filtered_metadata?: number;
+                /** @description #2205. Present (possibly 0) exactly when the request had a created bound (created_after or created_before); absent otherwise. Candidates that passed every earlier check (type, size, modified) and whose creation time is unknown — whether or not they contain the search words, because the creation check runs before name and content matching. Such files are also counted in files_filtered_metadata. A creation time that could not be read for a single file under a healthy root is counted in files_skipped_problems instead; a lost root is truncated_reason root_lost. */
+                files_without_created_date?: number;
             };
         };
         /**
@@ -10098,10 +10262,46 @@ export interface components {
             absent_fields?: string[];
             /** @description The effective model chain: primary first, then each fallback in order, derived through the real resolver; unknown values are null. */
             model_chain?: components["schemas"]["AgentModelChainEntry"][];
+            /** @description The stored legacy model-only fallbacks (model.fallbacks), exactly as stored, as unpaired entries: no provider, reported, never routed. The paired fallback_models list replaces this list at run time; the two are never merged. Empty when none. */
+            legacy_fallbacks?: string[];
+            /** @description The stored skill grants: each granted skill name to the folder generation token it is bound to. Names and generation tokens only. Empty when none. */
+            skill_grants?: {
+                [key: string]: string;
+            };
+            /** @description The agent's raw stored per-agent skill permission map (tools.skills.policies), exactly as stored: entries for skills that are not installed or not granted included. A different value from skill_grants; skill_permissions stays the computed view. Empty when none. */
+            stored_skill_overrides?: {
+                [key: string]: "allow" | "ask" | "deny";
+            };
+            /** @description The stored subagent settings. Always present when selected, even when the agent has no subagent settings: allow_agents is [] when none. The executor of an external worker is returned masked under executor, not here. */
+            subagents?: {
+                /** @description The stored agent ids this agent may delegate to; [] when none. */
+                allow_agents: string[];
+                /** @description The stored model for this agent's subagents, as stored; absent when not set. */
+                model?: {
+                    /** @description The stored primary model slug ("" when not set). */
+                    primary: string;
+                    /** @description The stored provider key ("" when not pinned); the key only, never the provider's credentials. */
+                    provider: string;
+                    /** @description The stored fallback model slugs, as stored. Empty when none. */
+                    fallbacks: string[];
+                };
+            };
+            /**
+             * Format: date-time
+             * @description The stored creation time of the agent record (created_at); null when not set.
+             * @example 2026-06-19T12:34:56Z
+             */
+            created_at?: string | null;
+            /**
+             * Format: date-time
+             * @description The stored last-update time of the agent record (updated_at); null when not set.
+             * @example 2026-06-19T12:34:56Z
+             */
+            updated_at?: string | null;
         };
         /**
          * AgentModelChainEntry
-         * @description One entry of an agent's EFFECTIVE model chain as reported by get_agent (AgentDetail.model_chain): the primary first, then each fallback in order. Derived through the real resolver (ResolveModelPairCfg and the agent's fallback selection), never guessed: a value that is not known is null.
+         * @description One entry of an agent's EFFECTIVE model chain as reported by get_agent (AgentDetail.model_chain): the primary first, then each fallback in order. Derived through the real resolver (ResolveModelPairCfg and the agent's fallback selection), never guessed: a value that is not known is null. Also returned in the update_agent read-back: after a change to model, provider, fallback_models or reasoning_effort, the update_agent result carries model_chain as an array of these entries.
          */
         AgentModelChainEntry: {
             /**
@@ -15600,7 +15800,7 @@ export interface components {
                 files: {
                     /**
                      * @description Path of the file inside the bundle.
-                     * @example agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/SOUL.md
+                     * @example omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/SOUL.md
                      */
                     path: string;
                     /**
@@ -22013,7 +22213,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Session revoked successfully. No response body. */
+            /** @description Signed out and the removal saved. No response body. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -22022,6 +22222,79 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            500: components["responses"]["500InternalServerError"];
+        };
+    };
+    listBrowserSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The signed-in browsers. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSessionList"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            500: components["responses"]["500InternalServerError"];
+        };
+    };
+    signOutOtherBrowsers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The other sign-ins ended and their removal saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserSessionsSignOutOthersResponse"];
+                };
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            409: components["responses"]["409Conflict"];
+            500: components["responses"]["500InternalServerError"];
+        };
+    };
+    endBrowserSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sign-in id. No pattern here, so a malformed id reaches the handler and gets the same 404. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Ended and its removal saved. Its requests, live connections and preview links stop working. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["401Unauthorized"];
+            403: components["responses"]["403Forbidden"];
+            404: components["responses"]["404NotFound"];
+            409: components["responses"]["409Conflict"];
             500: components["responses"]["500InternalServerError"];
         };
     };
@@ -22735,7 +23008,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description The source file changed since the preview: ErrorResponse.code is exactly "preview_source_changed" (current digest differs from source_version). */
+            /** @description The source file changed since the preview: ErrorResponse.code is exactly "preview_source_changed" (current digest differs from source_version). Or the requested tool_call_id is carried by more than one record in the chat (#1610): ErrorResponse.code is exactly "preview_call_id_not_unique" — the retry cannot resolve one occurrence, and it is refused before any source is read. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -32985,6 +33258,9 @@ export type PlatformAuthStartRequest = components["schemas"]["PlatformAuthStartR
 export type PlatformAuthStartResponse = components["schemas"]["PlatformAuthStartResponse"];
 export type PlatformAuthClaimRequest = components["schemas"]["PlatformAuthClaimRequest"];
 export type AuthSessionResponse = components["schemas"]["AuthSessionResponse"];
+export type BrowserSession = components["schemas"]["BrowserSession"];
+export type BrowserSessionList = components["schemas"]["BrowserSessionList"];
+export type BrowserSessionsSignOutOthersResponse = components["schemas"]["BrowserSessionsSignOutOthersResponse"];
 export type BrowserInspectRequest = components["schemas"]["BrowserInspectRequest"];
 export type BrowserInspectResponse = components["schemas"]["BrowserInspectResponse"];
 export type ChangePasswordRequest = components["schemas"]["ChangePasswordRequest"];

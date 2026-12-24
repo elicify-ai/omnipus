@@ -250,7 +250,7 @@ function performanceView({ value, setDraft, errors, toolIterError, loweredSummar
   )
 
   const switchRow = (k: Key, description: React.ReactNode, testId: string) => (
-    <FormRow key={k} label={LABELS[k]} description={description} password fieldId={`settings-limits-${k}`}>
+    <FormRow key={k} label={LABELS[k]} description={description} password fieldId={`settings-limits-${k}`} inline>
       {({ id, describedBy, fieldId }) => (
         <Switch
           id={id}

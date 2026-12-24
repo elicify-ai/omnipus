@@ -20,12 +20,19 @@ type ConfigurationMutationFailureState = {
   error_stage: string;
   message: string;
 };
-type LoginResponse = {
-  token: BearerToken;
-  username: string;
-  warning?: string | undefined;
+type BrowserSessionList = {
+  sessions: Array<BrowserSession>;
+  max_sessions: number;
 };
-type BearerToken = string;
+type BrowserSession = {
+  id: string;
+  label: string;
+  device_kind: "desktop" | "phone" | "tablet" | "unknown";
+  signed_in_at: string;
+  last_used_at?: string | undefined;
+  expires_at: string;
+  current: boolean;
+};
 type OnboardingCompleteRequest = {
   provider: OnboardingProviderApiKey | OnboardingProviderSignIn;
   admin?:
@@ -66,11 +73,6 @@ type SignInStartResponseDeviceCode = {
   device_auth_id: string;
   expires_at: string;
   interval_seconds: number;
-};
-type OnboardingCompleteResponse = {
-  username: string;
-  token?: BearerToken | undefined;
-  warning?: string | undefined;
 };
 type ProbeProviderResponse = {
   success: boolean;
@@ -1505,6 +1507,9 @@ type FileSearchResponse = {
     files_skipped_binary?: number | undefined;
     ignore_files_unreadable?: number | undefined;
     files_skipped_long_line?: number | undefined;
+    files_filtered_type?: number | undefined;
+    files_filtered_metadata?: number | undefined;
+    files_without_created_date?: number | undefined;
   };
 };
 type FileSearchHit = {
@@ -1516,6 +1521,9 @@ type FileSearchHit = {
   excerpt?: string | undefined;
   context_before?: Array<string> | undefined;
   context_after?: Array<string> | undefined;
+  size_bytes?: number | undefined;
+  modified_at?: string | undefined;
+  created_at?: string | undefined;
 };
 type VaultSearchResponse = {
   collection_id: string;
@@ -1873,6 +1881,23 @@ type AgentDetail = {
   truncated_fields?: Array<string> | undefined;
   absent_fields?: Array<string> | undefined;
   model_chain?: Array<AgentModelChainEntry> | undefined;
+  legacy_fallbacks?: Array<string> | undefined;
+  skill_grants?: {} | undefined;
+  stored_skill_overrides?: {} | undefined;
+  subagents?:
+    | {
+        allow_agents: Array<string>;
+        model?:
+          | {
+              primary: string;
+              provider: string;
+              fallbacks: Array<string>;
+            }
+          | undefined;
+      }
+    | undefined;
+  created_at?: (string | null) | undefined;
+  updated_at?: (string | null) | undefined;
 };
 type AgentToolPermission = {
   tool: string;
@@ -3196,6 +3221,7 @@ type ActivityEvent = {
 type RotateTokenResponse = {
   token: BearerToken;
 };
+type BearerToken = string;
 type WorkspaceInstructionsRequest = {
   content: string;
   revision: ConfigurationRevision;
@@ -4345,11 +4371,7 @@ export const LoginRequest = z.object({
   username: z.string().min(1),
   password: z.string().min(1).max(72),
 });
-export const BearerToken = z.string();
-export const LoginResponse: z.ZodType<LoginResponse> = z.object({
-  token: BearerToken.min(72)
-    .max(81)
-    .regex(/^omnipus_([a-f0-9]{8}_)?[a-f0-9]{64}$/),
+export const LoginResponse = z.object({
   username: z.string(),
   warning: z.string().optional(),
 });
@@ -4365,6 +4387,22 @@ export const BrowserInspectResponse = z.object({
   text: z.string().max(8192).optional(),
   html: z.string().max(16384).optional(),
   reason: z.string().max(256).optional(),
+});
+export const BrowserSession: z.ZodType<BrowserSession> = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{16}$/),
+  label: z.string().min(1).max(64),
+  device_kind: z.enum(["desktop", "phone", "tablet", "unknown"]),
+  signed_in_at: z.string().datetime({ offset: true }),
+  last_used_at: z.string().datetime({ offset: true }).optional(),
+  expires_at: z.string().datetime({ offset: true }),
+  current: z.boolean(),
+});
+export const BrowserSessionList: z.ZodType<BrowserSessionList> = z.object({
+  sessions: z.array(BrowserSession).max(10),
+  max_sessions: z.number().int().gte(10).lte(10),
+});
+export const BrowserSessionsSignOutOthersResponse = z.object({
+  ended: z.number().int().gte(0).lte(9),
 });
 export const ValidateTokenResponse = z
   .object({ username: z.string() })
@@ -4506,15 +4544,10 @@ export const OnboardingCompleteRequest =
       .optional(),
     preferences: OnboardingPreferences.optional(),
   }) satisfies z.ZodType<OnboardingCompleteRequest>;
-export const OnboardingCompleteResponse: z.ZodType<OnboardingCompleteResponse> =
-  z.object({
-    username: z.string(),
-    token: BearerToken.min(72)
-      .max(81)
-      .regex(/^omnipus_([a-f0-9]{8}_)?[a-f0-9]{64}$/)
-      .optional(),
-    warning: z.string().optional(),
-  });
+export const OnboardingCompleteResponse = z.object({
+  username: z.string(),
+  warning: z.string().optional(),
+});
 export const ProbeProviderRequest = z.object({
   id: z.string().min(1).max(64),
   auth: z.enum(["api_key", "sign_in"]),
@@ -6474,6 +6507,7 @@ export const ConfigView: z.ZodType<ConfigView> = z
   .object({ gateway: ConfigViewGateway })
   .partial()
   .passthrough();
+export const BearerToken = z.string();
 export const RotateTokenResponse: z.ZodType<RotateTokenResponse> = z.object({
   token: BearerToken.min(72)
     .max(81)
@@ -8134,7 +8168,7 @@ export const KnowledgeBaseInfo = z.object({
     .optional(),
 });
 export const FileSearchRequest = z.object({
-  query: z.string().min(1).max(1024),
+  query: z.string().min(0).max(1024),
   path: z.string().max(4096).optional(),
   regex: z.boolean().optional().default(false),
   match_all_words: z.boolean().optional().default(false),
@@ -8145,6 +8179,26 @@ export const FileSearchRequest = z.object({
   include_hidden: z.boolean().optional().default(false),
   include_globs: z.array(z.string().max(512)).max(32).optional(),
   exclude_globs: z.array(z.string().max(512)).max(32).optional(),
+  file_types: z
+    .array(
+      z.enum([
+        "documents",
+        "spreadsheets",
+        "slides",
+        "pdfs",
+        "images",
+        "code",
+        "other",
+      ])
+    )
+    .max(7)
+    .nullish(),
+  modified_after: z.string().datetime({ offset: true }).nullish(),
+  modified_before: z.string().datetime({ offset: true }).nullish(),
+  created_after: z.string().datetime({ offset: true }).nullish(),
+  created_before: z.string().datetime({ offset: true }).nullish(),
+  min_size_bytes: z.number().int().gte(0).nullish(),
+  max_size_bytes: z.number().int().gte(0).nullish(),
   context_lines: z.number().int().gte(0).lte(5).optional().default(0),
   limits: z
     .object({
@@ -8168,6 +8222,9 @@ export const FileSearchHit: z.ZodType<FileSearchHit> = z.object({
   excerpt: z.string().max(2048).optional(),
   context_before: z.array(z.string().max(2048)).max(5).optional(),
   context_after: z.array(z.string().max(2048)).max(5).optional(),
+  size_bytes: z.number().int().gte(0).optional(),
+  modified_at: z.string().datetime({ offset: true }).optional(),
+  created_at: z.string().datetime({ offset: true }).optional(),
 });
 export const FileSearchResponse: z.ZodType<FileSearchResponse> = z.object({
   hits: z.array(FileSearchHit),
@@ -8206,6 +8263,9 @@ export const FileSearchResponse: z.ZodType<FileSearchResponse> = z.object({
     files_skipped_binary: z.number().int().optional(),
     ignore_files_unreadable: z.number().int().optional(),
     files_skipped_long_line: z.number().int().optional(),
+    files_filtered_type: z.number().int().optional(),
+    files_filtered_metadata: z.number().int().optional(),
+    files_without_created_date: z.number().int().optional(),
   }),
 });
 export const VaultSearchRequest = z.object({
@@ -9654,6 +9714,23 @@ export const AgentDetail: z.ZodType<AgentDetail> = z.object({
   truncated_fields: z.array(z.string()).optional(),
   absent_fields: z.array(z.string()).optional(),
   model_chain: z.array(AgentModelChainEntry).optional(),
+  legacy_fallbacks: z.array(z.string()).optional(),
+  skill_grants: z.record(z.string()).optional(),
+  stored_skill_overrides: z.record(z.enum(["allow", "ask", "deny"])).optional(),
+  subagents: z
+    .object({
+      allow_agents: z.array(z.string()),
+      model: z
+        .object({
+          primary: z.string(),
+          provider: z.string(),
+          fallbacks: z.array(z.string()),
+        })
+        .optional(),
+    })
+    .optional(),
+  created_at: z.string().datetime({ offset: true }).nullish(),
+  updated_at: z.string().datetime({ offset: true }).nullish(),
 });
 export const AgentPreview: z.ZodType<AgentPreview> = z.object({
   preview_of: z.enum(["Main", "Subagent", "subagent_3p"]),
@@ -11194,10 +11271,110 @@ Includes session_start events from all agent stores and task lifecycle events.
     ],
   },
   {
+    method: "get",
+    path: "/auth/browser-sessions",
+    alias: "listBrowserSessions",
+    description: `Every live browser sign-in of the caller&#x27;s account, the current one first (C-1). Behind withAuth and RequirePersonSession: CLI token, dev bypass and the legacy env token get 403 person_session_required. A session cookie on a cross-site subresource request is ignored (401). No rate limiter.
+`,
+    requestFormat: "json",
+    response: BrowserSessionList,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "delete",
+    path: "/auth/browser-sessions/:id",
+    alias: "endBrowserSession",
+    description: `Ends another browser&#x27;s sign-in of the caller&#x27;s account. 404 browser_session_not_found with body exactly {&quot;error&quot;:&quot;no signed-in browser with this id&quot;,&quot;code&quot;:&quot;browser_session_not_found&quot;} for an unknown, malformed, removed or expired id (one fixed body). 409 browser_session_is_current with body exactly {&quot;error&quot;:&quot;this is the browser you are using; use sign out instead&quot;,&quot;code&quot;:&quot;browser_session_is_current&quot;} for the caller&#x27;s own sign-in (use POST /auth/logout). A cookie-authenticated call needs the double-submit X-CSRF-Token (403 otherwise). When the removal could not be saved, the sign-in is still ended and refused and the answer is an uncoded 500 with body exactly {&quot;error&quot;:&quot;Signed out, but the change could not be saved&quot;}.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/auth/browser-sessions/sign-out-others",
+    alias: "signOutOtherBrowsers",
+    description: `Needs a browser sign-in: a bearer-authenticated request (also one that carries a cookie) answers 409 browser_session_required with body exactly {&quot;error&quot;:&quot;only a signed-in browser can sign out other browsers&quot;,&quot;code&quot;:&quot;browser_session_required&quot;}. A cookie-authenticated call needs the double-submit X-CSRF-Token (403 otherwise). When the removals could not be saved, the sign-ins are still ended and refused and the answer is an uncoded 500 with body exactly {&quot;error&quot;:&quot;Signed out, but the change could not be saved&quot;}.
+`,
+    requestFormat: "json",
+    response: z.object({ ended: z.number().int().gte(0).lte(9) }),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "post",
     path: "/auth/change-password",
     alias: "changePassword",
-    description: `Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification. Requires authentication. Not registered at all in platform mode.
+    description: `Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification; a wrong current password answers 401 and changes nothing. On success every browser sign-in of the account ends (its requests, live connections and preview links stop working) and every app token ends (#1096 FR-083). Requires authentication. Not registered at all in platform mode.
 `,
     requestFormat: "json",
     parameters: [
@@ -11235,7 +11412,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "post",
     path: "/auth/login",
     alias: "login",
-    description: `Local-mode sign-in (core edition; ADR-0010 WP2 auth-mode seam). Validates credentials against the bcrypt hashes in config.json. On success, issues a bearer token, an HttpOnly session cookie (omnipus-session), and a __Host-csrf cookie. CSRF-exempt (cookie cannot pre-exist before login). Rate-limited: 5 failures per IP+username per 15 minutes → 429. Not registered at all in platform mode (desktop, hosted) — see /auth/platform/start.
+    description: `Local-mode sign-in (core edition; ADR-0010 WP2 auth-mode seam). Validates credentials against the bcrypt hashes in config.json. On success, issues an HttpOnly session cookie (omnipus-session) and a __Host-csrf cookie; no bearer token is returned or stored (issue #2229). CSRF-exempt (cookie cannot pre-exist before login). Rate-limited: 5 failures per IP+username per 15 minutes → 429. Not registered at all in platform mode (desktop, hosted) — see /auth/platform/start.
 `,
     requestFormat: "json",
     parameters: [
@@ -11273,7 +11450,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "post",
     path: "/auth/logout",
     alias: "logout",
-    description: `Clears the user&#x27;s token_hash and session_token_hash in config.json, then revokes the omnipus-session and __Host-csrf browser cookies. Requires authentication.
+    description: `Ends only this browser&#x27;s sign-in (#1096, founder Q2 A): its requests, live connections and the preview links it opened stop working, and the omnipus-session and CSRF cookies are cleared. Other browsers stay signed in. A presented bearer token is revoked as before. Requires authentication. When this browser&#x27;s removal could not be saved, the answer is an uncoded 500 with body exactly {&quot;error&quot;:&quot;Signed out, but the change could not be saved&quot;}; the cookies are still cleared and the sign-in is still refused.
 `,
     requestFormat: "json",
     response: z.void(),
@@ -12948,6 +13125,8 @@ Chat copies (#1449 D26, FR-086): deleting a file that has an associated chat cop
 HONESTY: any bound stopping the walk sets truncated with a machine-readable reason; limit clamps are echoed in limits_applied; a walk/mount root lost mid-search is root_lost, never a quiet empty result. The SPA bar sends regex:false always (a person&#x27;s query is a literal with smart-case); regex:true is the explicit API/tool opt-in.
 
 Concurrency: at most 2 walks run per gateway (shared with the agent grep tool); excess requests receive 429 with Retry-After. A client disconnect cancels the server-side walk. POST rather than GET because a free-text query does not belong in a URL that lands in request logs.
+
+Filters (#2205): file_types (seven named sets), modified_after / modified_before, created_after / created_before (on or after the start, strictly before the end) and min_size_bytes / max_size_bytes (both inclusive). Filters combine with AND, with each other and with the words and globs. While any filter is set, or the query is empty, only files are hits — folders are still searched through but never listed; an empty query with at least one filter lists every matching file, sorted by path, possibly cut off with a stated reason. Creation times are read only when a created bound is set; a file of unknown creation time never matches one and is counted in stats.files_without_created_date. Decoding is strict: an unknown body member is refused with 400 and runs no search. Every invalid input is refused with 400 and runs no search, whatever the gateway&#x27;s inbound schema validation setting; with that setting off (the default) the error text is exactly one of &quot;modified_after must be earlier than modified_before&quot;, &quot;created_after must be earlier than created_before&quot;, &quot;min_size_bytes must not be negative&quot;, &quot;max_size_bytes must not be negative&quot;, &quot;min_size_bytes must not be greater than max_size_bytes&quot;, &quot;unknown file type: &lt;name&gt;&quot;, &quot;file_types must not repeat a type: &lt;name&gt;&quot;, &quot;file_types must have at most 7 entries&quot;, &quot;query is required; send an empty string to list files by filters alone&quot;, &quot;query is required unless a filter is set&quot;, or &quot;invalid JSON body&quot; (unknown member, malformed date, wrong value type, integer beyond 64 bits); with it on, the schema check may refuse first with its own 400 text. Checks run in this order: decoding, query present and a string, the existing words/path/glob bounds, file_types (count, then unknown, then repeat), sizes (negative, then min greater than max), modified range, created range, the empty-words rule. An explicit null in a filter field means the same as omitting it; query stays required and non-null.
 `,
     requestFormat: "json",
     parameters: [
@@ -18091,7 +18270,7 @@ Invalid, empty, duplicated, overflowing or out-of-range limit returns exactly 40
       },
       {
         status: 409,
-        description: `The source file changed since the preview: ErrorResponse.code is exactly &quot;preview_source_changed&quot; (current digest differs from source_version).
+        description: `The source file changed since the preview: ErrorResponse.code is exactly &quot;preview_source_changed&quot; (current digest differs from source_version). Or the requested tool_call_id is carried by more than one record in the chat (#1610): ErrorResponse.code is exactly &quot;preview_call_id_not_unique&quot; — the retry cannot resolve one occurrence, and it is refused before any source is read.
 `,
         schema: ErrorResponse,
       },

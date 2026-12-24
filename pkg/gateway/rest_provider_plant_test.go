@@ -174,7 +174,9 @@ func diskProviderRows(t *testing.T, env *onboardAuthEnv) []map[string]any {
 	return out
 }
 
-func plantRequest(method, path, body string, signedIn bool) *http.Request {
+// plantRequest builds the request; when signedIn it carries the env's seeded
+// sign-in cookie (FR-100, "<id>.<secret>", FR-077).
+func plantRequest(method, path, body string, signedIn bool, cookie string) *http.Request {
 	var req *http.Request
 	if body == "" {
 		req = httptest.NewRequest(method, path, nil)
@@ -183,7 +185,7 @@ func plantRequest(method, path, body string, signedIn bool) *http.Request {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	if signedIn {
-		req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: platformSessionToken})
+		req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: cookie})
 	}
 	return req
 }
@@ -212,7 +214,7 @@ func TestProviderPlant_PlatformMode_AnonymousProviderRoutesRefusedOnFreshInstall
 			}
 			for i, rt := range routes {
 				ip := fmt.Sprintf("198.51.100.%d", 140+i+len(edition))
-				w := serveViaRealMux(t, env.api, env.cfg, plantRequest(rt.method, rt.path, rt.body, false), ip)
+				w := serveViaRealMux(t, env.api, env.cfg, plantRequest(rt.method, rt.path, rt.body, false, ""), ip)
 				assert.Equal(t, http.StatusUnauthorized, w.Code,
 					"%s: an anonymous caller on a platform-mode fresh install must get 401; body=%s",
 					rt.name, w.Body.String())
@@ -234,7 +236,7 @@ func TestProviderPlant_Hosted_CatalogAPIBaseRefused(t *testing.T) {
 	body := fmt.Sprintf(`{"api_key":"sk-owner","model":"rec-newest","api_base":%q}`, canary.URL+"/v1")
 
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPut, "/api/v1/providers/openrouter", body, true), "198.51.100.150")
+		plantRequest(http.MethodPut, "/api/v1/providers/openrouter", body, true, env.sessionCookie), "198.51.100.150")
 
 	require.Equal(t, http.StatusBadRequest, w.Code, "body=%s", w.Body.String())
 	var resp map[string]any
@@ -254,7 +256,7 @@ func TestProviderPlant_Local_CatalogAPIBaseOverrideKept(t *testing.T) {
 	body := fmt.Sprintf(`{"api_key":"sk-local","model":"rec-newest","api_base":%q}`, canary.URL+"/v1")
 
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPut, "/api/v1/providers/openrouter", body, false), "198.51.100.151")
+		plantRequest(http.MethodPut, "/api/v1/providers/openrouter", body, false, ""), "198.51.100.151")
 
 	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
 	rows := diskProviderRows(t, env)
@@ -276,7 +278,7 @@ func TestProviderPlant_Hosted_GuardOnWithSSRFSettingOff(t *testing.T) {
 	for i, base := range []string{canary.URL + "/v1", strings.Replace(canary.URL, "127.0.0.1", "localhost", 1) + "/v1"} {
 		body := fmt.Sprintf(`{"api_key":"sk-owner","model":"m1","protocol":"openai-compatible","api_base":%q}`, base)
 		w := serveViaRealMux(t, env.api, env.cfg,
-			plantRequest(http.MethodPut, "/api/v1/providers/mybox", body, true), fmt.Sprintf("198.51.100.%d", 153+i))
+			plantRequest(http.MethodPut, "/api/v1/providers/mybox", body, true, env.sessionCookie), fmt.Sprintf("198.51.100.%d", 153+i))
 		assert.Equal(t, http.StatusUnprocessableEntity, w.Code, "base %s: body=%s", base, w.Body.String())
 	}
 	assert.Equal(t, int64(0), canary.hits.Load())
@@ -310,7 +312,7 @@ func TestProviderPlant_ListDoesNotCallPlantedPrivateEndpoint(t *testing.T) {
 			})
 
 			w := serveViaRealMux(t, env.api, env.cfg,
-				plantRequest(http.MethodGet, "/api/v1/providers", "", tc.signedIn), fmt.Sprintf("198.51.100.%d", 160+i))
+				plantRequest(http.MethodGet, "/api/v1/providers", "", tc.signedIn, env.sessionCookie), fmt.Sprintf("198.51.100.%d", 160+i))
 
 			require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
 			assert.Equal(t, int64(0), canary.hits.Load(), "the listing must not call the planted private address")
@@ -330,7 +332,7 @@ func TestProviderPlant_ListStillCallsAllowedLocalEndpoint(t *testing.T) {
 	})
 
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodGet, "/api/v1/providers", "", false), "198.51.100.165")
+		plantRequest(http.MethodGet, "/api/v1/providers", "", false, ""), "198.51.100.165")
 
 	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
 	assert.Positive(t, canary.hits.Load())
@@ -342,7 +344,7 @@ func postPlantComplete(t *testing.T, env *onboardAuthEnv, provider, ip string) *
 	t.Helper()
 	body := `{"provider":` + provider + `,"preferences":{"name":"Daniel","tone":"direct","detail":"brief"}}`
 	return serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPost, "/api/v1/onboarding/complete", body, true), ip)
+		plantRequest(http.MethodPost, "/api/v1/onboarding/complete", body, true, env.sessionCookie), ip)
 }
 
 // TestProviderPlant_Hosted_OnboardingDropsPlantedBaseOnMatchingRow: a planted
@@ -381,7 +383,7 @@ func TestProviderPlant_Hosted_OnboardingRefusesEndpointOnCatalogID(t *testing.T)
 	probe := fmt.Sprintf(`{"id":"plantco","auth":"api_key","api_key":"sk-owner","model":"plant-model","api_base":%q}`,
 		canary.URL+"/v1")
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPost, "/api/v1/onboarding/probe-provider", probe, true), "198.51.100.172")
+		plantRequest(http.MethodPost, "/api/v1/onboarding/probe-provider", probe, true, env.sessionCookie), "198.51.100.172")
 	assert.Equal(t, http.StatusBadRequest, w.Code, "probe: body=%s", w.Body.String())
 	assert.JSONEq(t, fmt.Sprintf(`{"error":%q,"field":"api_base"}`, onboardingCatalogEndpointRefusedMsg), w.Body.String())
 
@@ -414,7 +416,7 @@ func TestProviderPlant_DNSFailureIsNotReportedAsSSRFBlock(t *testing.T) {
 	body := `{"api_key":"sk-x","model":"m1","protocol":"openai-compatible","api_base":"https://no-such-host.example.invalid/v1"}`
 
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPut, "/api/v1/providers/mybox", body, false), "198.51.100.175")
+		plantRequest(http.MethodPut, "/api/v1/providers/mybox", body, false, ""), "198.51.100.175")
 
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code, "body=%s", w.Body.String())
 	var resp map[string]any
@@ -468,11 +470,11 @@ func TestProviderPlant_Hosted_PlantedCatalogBaseNeverChecked(t *testing.T) {
 	env.api.ssrfChecker = checker
 
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPost, "/api/v1/providers/plantco/test", "", true), "198.51.100.180")
+		plantRequest(http.MethodPost, "/api/v1/providers/plantco/test", "", true, env.sessionCookie), "198.51.100.180")
 	require.Equal(t, http.StatusOK, w.Code, "test: body=%s", w.Body.String())
 
 	w = serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPut, "/api/v1/providers/plantco", `{"api_key":"sk-owner-new"}`, true), "198.51.100.181")
+		plantRequest(http.MethodPut, "/api/v1/providers/plantco", `{"api_key":"sk-owner-new"}`, true, env.sessionCookie), "198.51.100.181")
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code, "put: body=%s", w.Body.String())
 
 	assert.Contains(t, res.hosts, "plantco.invalid", "the checks must be about the catalog endpoint")
@@ -489,7 +491,7 @@ func TestProviderPlant_Hosted_OwnerSaveClearsPlantedCatalogBase(t *testing.T) {
 	env.api.ssrfChecker = checker
 
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPut, "/api/v1/providers/plantco", `{"model":"plant-model"}`, true), "198.51.100.182")
+		plantRequest(http.MethodPut, "/api/v1/providers/plantco", `{"model":"plant-model"}`, true, env.sessionCookie), "198.51.100.182")
 
 	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
 	rows := diskProviderRows(t, env)
@@ -516,7 +518,7 @@ func TestProviderPlant_Hosted_AllowlistedEndpointAccepted(t *testing.T) {
 
 	body := fmt.Sprintf(`{"api_key":"sk-owner","model":"rec-newest","api_base":%q}`, canary.URL+"/v1")
 	w = serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPut, "/api/v1/providers/openrouter", body, true), "198.51.100.184")
+		plantRequest(http.MethodPut, "/api/v1/providers/openrouter", body, true, env.sessionCookie), "198.51.100.184")
 	require.Equal(t, http.StatusOK, w.Code, "put: body=%s", w.Body.String())
 	assert.Greater(t, canary.hits.Load(), afterComplete, "the PUT key check reaches it too")
 }
@@ -563,7 +565,7 @@ func TestProviderPlant_EntitlementLocalRow(t *testing.T) {
 			})
 
 			w := serveViaRealMux(t, env.api, env.cfg,
-				plantRequest(http.MethodPost, "/api/v1/providers/localbox/entitlement", "", true),
+				plantRequest(http.MethodPost, "/api/v1/providers/localbox/entitlement", "", true, env.sessionCookie),
 				fmt.Sprintf("198.51.100.%d", 190+i))
 
 			if tc.wantHits {
@@ -594,14 +596,14 @@ func TestProviderPlant_Hosted_PlantedCatalogBaseNotProbed(t *testing.T) {
 	env.api.ssrfChecker = checker
 
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPost, "/api/v1/providers/plantco/test", "", true), "198.51.100.186")
+		plantRequest(http.MethodPost, "/api/v1/providers/plantco/test", "", true, env.sessionCookie), "198.51.100.186")
 	require.Equal(t, http.StatusOK, w.Code, "test: body=%s", w.Body.String())
 	assert.Contains(t, res.hosts, "plantco.invalid", "the key test must probe the catalog endpoint (body=%s)", w.Body.String())
 	assert.NotContains(t, res.hosts, plantedHost, "the key test must never probe the planted host")
 
 	res.hosts = nil
 	w = serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPut, "/api/v1/providers/plantco", `{"api_key":"sk-owner-new"}`, true), "198.51.100.187")
+		plantRequest(http.MethodPut, "/api/v1/providers/plantco", `{"api_key":"sk-owner-new"}`, true, env.sessionCookie), "198.51.100.187")
 	assert.Contains(t, res.hosts, "plantco.invalid", "the key save must probe the catalog endpoint (body=%s)", w.Body.String())
 	assert.NotContains(t, res.hosts, plantedHost, "the key save must never probe the planted host")
 }
@@ -823,7 +825,7 @@ func TestProviderPlant_Hosted_CustomAzureEndpoint(t *testing.T) {
 		env.api.ssrfChecker = checker
 
 		w := serveViaRealMux(t, env.api, env.cfg,
-			plantRequest(http.MethodPut, "/api/v1/providers/my-azure", body, true), "198.51.100.200")
+			plantRequest(http.MethodPut, "/api/v1/providers/my-azure", body, true, env.sessionCookie), "198.51.100.200")
 
 		require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
 		assert.Contains(t, res.hosts, azureHost, "the save must check the Azure host")
@@ -854,7 +856,7 @@ func TestProviderPlant_Hosted_CustomAzureEndpoint(t *testing.T) {
 			env.api.ssrfChecker = checker
 
 			w := serveViaRealMux(t, env.api, env.cfg,
-				plantRequest(http.MethodPut, "/api/v1/providers/my-azure", body, true), fmt.Sprintf("198.51.100.%d", 201+i))
+				plantRequest(http.MethodPut, "/api/v1/providers/my-azure", body, true, env.sessionCookie), fmt.Sprintf("198.51.100.%d", 201+i))
 
 			require.Equal(t, http.StatusUnprocessableEntity, w.Code, "body=%s", w.Body.String())
 			assert.JSONEq(t, fmt.Sprintf(`{"error":%q}`, blocked), w.Body.String())

@@ -524,6 +524,16 @@ case "$1" in
 esac
 GIT
 chmod +x "$RUNNER_FIX/bin/git"
+# flock is util-linux and exists only on Linux; without it the fixture runner
+# dies at the worker lock (exit 2, "timed out after 90m") before reaching the
+# stubbed `git fetch` it must be signalled at — the macOS failure behind #2021.
+# The stub is installed ONLY where the real command is missing: on Linux CI the
+# real flock keeps running here and this fixture is unchanged.
+if ! command -v flock >/dev/null 2>&1; then
+  printf '#!/bin/sh\nexit 0\n' >"$RUNNER_FIX/bin/flock"
+  chmod +x "$RUNNER_FIX/bin/flock"
+  echo "  fixture: no flock on this platform — the worker lock is stubbed for case 18 (uncontended)"
+fi
 cat >"$TMP/runnersig.py" <<'PY'
 import os, signal, subprocess, sys, time
 script, name, fixdir = sys.argv[1:4]

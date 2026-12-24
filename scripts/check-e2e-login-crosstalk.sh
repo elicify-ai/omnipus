@@ -75,6 +75,9 @@ SANCTIONED_FILES=(
   "tests/e2e/setup.ts"
   # (b) runs its own isolated gateway; test.use sets a BLANK storageState.
   "tests/e2e/hot-reload.spec.ts"
+  # (b) runs on its own gateway via fixtures/gateway-process.ts; never the
+  #     shared base URL.
+  "tests/e2e/signed-in-browsers.spec.ts"
 )
 
 # scan <dir> <label> -> prints offenders, returns 0 clean / 1 offenders found

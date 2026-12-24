@@ -9,20 +9,47 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func bindingSession(t *testing.T, username string) (string, config.UserConfig) {
+// bindingSession mints one fresh sign-in for username, APPENDS it to the
+// account's sign-ins in browser_sessions.json under the api's home, and
+// returns its plaintext cookie value "<id>.<secret>" (FR-077). FR-100
+// seeding (spec line 287, P3-B ruling 1); the account keeps every one of its
+// sign-ins (FR-078: up to ten browsers per account) — a second sign-in joins
+// the set, it does not replace one.
+func bindingSession(t *testing.T, api *restAPI, username string) string {
 	t.Helper()
-	plain, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
-	return plain, config.UserConfig{Username: username, SessionTokenHash: config.BcryptHash(hash)}
+	e := laneCMintEntry(laneCNewStoreID(t), time.Now().UTC().Add(-time.Hour), "Chrome on macOS", "desktop")
+	laneCAppendStoreEntries(t, api.homePath, username, []laneCSignInEntry{e})
+	return laneCCookieValue(e)
+}
+
+// laneCCookieAccount resolves which account a sign-in cookie authenticates as,
+// through the sign-in store's own Authenticate — the product's resolution path
+// (FR-092), not the seeding's intent (checker F9: a seeding error that gave
+// two cookies to one account must fail the distinct-person guard, not pass
+// on cookie inequality alone). The check reads a THROWAWAY store over the
+// same home on purpose: a fixture that forced the gateway hub's one-time
+// load would break consumers that append further sign-ins to the store file
+// after the fixture (spec line 248: the store reads the file once at start),
+// which this addendum proved against TestPackagesPlanBindingNewSessionOfSameUserSharesPlan.
+func laneCCookieAccount(t *testing.T, api *restAPI, cookie string) string {
+	t.Helper()
+	probe := browsersession.New(api.homePath, browsersession.Hooks{})
+	entry, res := probe.Authenticate(cookie)
+	require.Equal(t, browsersession.AuthOK, res,
+		"fixture: the seeded cookie must authenticate against the sign-in store")
+	require.NotNil(t, entry, "fixture: the seeded cookie resolves to a sign-in entry")
+	return entry.User
 }
 
 func bindingCall(t *testing.T, chain http.Handler, cookie, method, path, body string) packageHTTP {
@@ -44,13 +71,23 @@ func bindingFixture(t *testing.T) (*restAPI, http.Handler, string, string) {
 	b1SeedMainWriter(t, api, specSourceID, "Writer")
 	t.Cleanup(omnpkg.SetFreeBytesForTest(func(string) (int64, error) { return 1 << 40, nil }))
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
-	aCookie, a := bindingSession(t, "binding-owner")
-	bCookie, b := bindingSession(t, "binding-other")
-	require.NotEqual(t, a.Username, b.Username, "different people, not a second cookie for the same person")
-	require.NotEqual(t, aCookie, bCookie)
+	aCookie := bindingSession(t, api, "binding-owner")
+	bCookie := bindingSession(t, api, "binding-other")
+	require.NotEqual(t, aCookie, bCookie,
+		"different people, not a second cookie for the same person: two independent sign-ins")
+	// Checker F9: the distinct-person premise is OBSERVED — each cookie is
+	// resolved to the account it authenticates as (the store's own
+	// Authenticate, FR-092) and the accounts must differ; the different-cookie
+	// guard stays.
+	aUser := laneCCookieAccount(t, api, aCookie)
+	bUser := laneCCookieAccount(t, api, bCookie)
+	require.Equal(t, "binding-owner", aUser, "fixture: the owner cookie authenticates as binding-owner")
+	require.Equal(t, "binding-other", bUser, "fixture: the other cookie authenticates as binding-other")
+	require.NotEqual(t, aUser, bUser,
+		"fixture: two different people — a seeding error that gave both cookies to one account must fail here")
 	cfg := api.agentLoop.GetConfig()
 	cfg.Gateway.DevModeBypass = false
-	cfg.Gateway.Users = []config.UserConfig{a, b}
+	cfg.Gateway.Users = []config.UserConfig{{Username: "binding-owner"}, {Username: "binding-other"}}
 	return api, buildProductionMiddlewareChain(api, packageRouteMux(t, api)), aCookie, bCookie
 }
 
@@ -125,21 +162,26 @@ func TestPackagesPlanBindingDifferentUserCannotExportOrDownload(t *testing.T) {
 
 func TestPackagesPlanBindingNewSessionOfSameUserSharesPlan(t *testing.T) {
 	api, chain, first, _ := bindingFixture(t)
+	// FR-078 (P3-B ruling 1): the account holds many sign-ins — the existing
+	// plan must remain usable by the same username with an independently
+	// minted second sign-in. The sign-in store reads browser_sessions.json
+	// once at start (spec line 248: "Once, at gateway start. The file is not
+	// watched; a hand edit while the gateway runs is not seen until the next
+	// start"), so the second sign-in is seeded here, before the first
+	// authenticated request loads the store — appending after it would be the
+	// unseen hand edit the spec excludes.
+	second := bindingSession(t, api, "binding-owner")
 	plan, _ := bindingCreate(t, chain, first)
 	selection := `{"scope":"agents","agent_ids":["` + specSourceID + `"]}`
 	body := planIDBody(t, selection, plan.PlanId.String())
 	firstExport := bindingCall(t, chain, first, http.MethodPost, "/api/v1/packages/export", body)
 	planIDRequireDownload(t, firstExport, plan.FileName)
 
-	// The product stores ONE session-token hash per user. Model a subsequent
-	// sign-in by replacing that hash, not by inventing duplicate user records or
-	// an unsupported simultaneous-session store. The existing plan must remain
-	// usable by the same username with an independently minted second token.
-	second, user := bindingSession(t, "binding-owner")
 	require.NotEqual(t, first, second, "two independently minted sessions")
 	cfg := api.agentLoop.GetConfig()
-	require.Equal(t, user.Username, cfg.Gateway.Users[0].Username)
-	cfg.Gateway.Users[0].SessionTokenHash = user.SessionTokenHash
+	require.Equal(t, "binding-owner", cfg.Gateway.Users[0].Username)
+	require.Len(t, laneCSessionIDs(t, api.homePath, "binding-owner"), 2,
+		"the second sign-in joined the store instead of replacing the first (FR-078)")
 	bindingCreate(t, chain, second) // second session independently authenticates
 	for _, tc := range []struct {
 		name, method, path, body string

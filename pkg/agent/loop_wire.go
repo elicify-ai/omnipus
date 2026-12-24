@@ -15,6 +15,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/providers"
@@ -965,7 +966,7 @@ func (rw *registerSharedToolsWire3) registerTaskAndPlanTools(agentID string, age
 		agent.Tools.RegisterReplacing(setTodos)
 		agent.Tools.RegisterReplacing(tools.NewTaskDeleteTool(rw.rs.al.taskStore))
 		agent.Tools.RegisterReplacing(tools.NewAgentListTool(func() []tools.AgentInfo {
-			var infos []tools.AgentInfo
+			infos := []tools.AgentInfo{}
 			for _, id := range rw.rs.registry.ListAgentIDs() {
 				if a, ok := rw.rs.registry.GetAgent(id); ok {
 					// ADR-049 D3: System Agents (the Judge) are excluded from
@@ -977,7 +978,7 @@ func (rw *registerSharedToolsWire3) registerTaskAndPlanTools(agentID string, age
 					if a.AgentType == string(config.AgentTypeSystem) {
 						continue
 					}
-					infos = append(infos, tools.AgentInfo{ID: a.ID, Name: a.Name, Type: "custom"})
+					infos = append(infos, tools.AgentInfo{ID: a.ID, Name: a.Name, Type: listedAgentType(a)})
 				}
 			}
 			return infos
@@ -2293,4 +2294,12 @@ func (al *AgentLoop) wireSysagentDepsLocked(registry *AgentRegistry, deps *systo
 	}
 	logger.InfoCF("agent", "system.* tools wired into agent registry",
 		map[string]any{"tool_count": len(sysToolList)})
+}
+
+// listedAgentType is the type list_agents shows for a registered agent: core,
+// Main, Subagent or subagent_3p, the same names every other surface uses.
+func listedAgentType(a *AgentInstance) string {
+	return string(coreagent.ToWireType(config.AgentConfig{
+		ID: a.ID, Type: config.AgentType(a.AgentType), Subagents: a.Subagents,
+	}))
 }

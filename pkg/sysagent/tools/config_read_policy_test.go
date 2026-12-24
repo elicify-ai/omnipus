@@ -33,9 +33,12 @@ func seedSecrets(cfg *config.Config) {
 	cfg.Gateway.TrustXFF = true
 	cfg.Gateway.Token = "raw-bearer-token-fake"
 	cfg.Gateway.Users = []config.UserConfig{{
-		Username:         "admin",
-		PasswordHash:     "$2a$10$fakefakefakefakefakefakefakefakefakefakefakefakefakefa",
-		SessionTokenHash: config.BcryptHash("$2a$10$fakesessionhashfakesessionhashfakesessionhashfakeses"),
+		Username:     "admin",
+		PasswordHash: "$2a$10$fakefakefakefakefakefakefakefakefakefakefakefakefakefa",
+		// The old single-slot session_token_hash is removed from UserConfig
+		// together with every reader (signed-in-browsers-spec.md line 289,
+		// Chief Architect ruling P3-B, 20 Dec 2026): sign-ins live in their
+		// own browser_sessions.json (FR-100, line 287), outside config.json.
 	}}
 }
 

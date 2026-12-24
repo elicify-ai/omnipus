@@ -49,6 +49,13 @@ const panicLog = (text) => {
 const readBody = (req, cb) => { let b = ''; req.on('data', (c) => { b += c }); req.on('end', () => cb(b)) }
 const serve = (health) => http.createServer((req, res) => {
   if (req.url === '/health') { res.writeHead(health); res.end('x'); return }
+  if (req.url === '/api/v1/state') {
+    // State-first onboarding: a fresh gateway, plus the CSRF cookie the
+    // setup-window provider save must echo back as its double-submit pair.
+    res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'csrf=fake-csrf; Path=/' })
+    res.end('{"onboarding_complete": false}')
+    return
+  }
   if (req.url === '/api/v1/onboarding/complete' && mode === 'onboard-refuse-bare') {
     // The provider refuses the key it was sent, echoing it bare.
     readBody(req, (b) => { res.writeHead(500); res.end('provider refused ' + JSON.parse(b).provider.api_key + ' terminal') })
@@ -59,13 +66,18 @@ const serve = (health) => http.createServer((req, res) => {
     return
   }
   if (mode === 'fallback-refuse-bare') {
-    // Onboarding and re-auth succeed; saving the fallback key fails, echoing it bare.
-    if (req.url === '/api/v1/onboarding/complete') { readBody(req, () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"token":"fake-onboard-token"}') }); return }
-    if (req.url === '/api/v1/auth/reauth') { readBody(req, () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"token":"fake-reauth-token"}') }); return }
+    // Onboarding succeeds; saving the fallback key fails, echoing it bare.
+    if (req.url === '/api/v1/onboarding/complete') { readBody(req, () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}') }); return }
     if (req.method === 'PUT' && req.url.startsWith('/api/v1/providers/')) {
       readBody(req, (b) => { res.writeHead(500); res.end('provider refused ' + JSON.parse(b).api_key + ' terminal') })
       return
     }
+  }
+  if (req.method === 'PUT' && req.url.startsWith('/api/v1/providers/')) {
+    // The setup-window provider save: succeeds here; only fallback-refuse-bare
+    // (handled above) refuses it, echoing the key bare.
+    readBody(req, () => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}') })
+    return
   }
   if (req.url === '/api/v1/onboarding/complete') {
     if (mode === 'onboard-echo') {

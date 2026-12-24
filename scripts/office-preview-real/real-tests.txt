@@ -7,6 +7,7 @@
 #   - the test helper refuses to hand a test over to the dedicated job unless
 #     it is listed here, so a test can never end up running nowhere
 pkg/preview TestPreviewRenderer_RealPagesGeometryAndDistinctPixelControl
+pkg/preview TestPreviewRenderer_FilledFormValueIsVisibleAgainstEmptyField
 pkg/preview TestT125B_RealAgentPolicyNeverReachesTheGrants
 pkg/preview/launcher TestRunLimitedLinuxThirteenHundredStartsHaveNoRuntimeFatals
 pkg/agent TestOfficeUpload_ImageOnlyPDFOffersPagesAndActionablePath
