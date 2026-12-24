@@ -685,6 +685,8 @@ func matchesCatalogueSentence(code LLMErrorCode, message string) bool {
 //     (today's behaviour; provider-message trust is decided elsewhere).
 //   - A slotted code whose message is one of its sentences with every slot
 //     filled: that message, assembled.
+//   - Foreign text on a slotted code whose own sentence has no slot: that
+//     own sentence, not assembled.
 //   - Any other text on a slotted code (a literal slot, a missing fact, a
 //     foreign text): the generic sentence, assembled — a full sentence is
 //     safe to show as sent — and one warning naming the code and the slot
@@ -700,9 +702,14 @@ func assembledCatalogueSentence(code LLMErrorCode, message string) (string, bool
 	}
 	missing := unfilledSlotNames(message)
 	if len(missing) == 0 {
-		// No literal slot in the text (a foreign or already-generic text):
-		// name the slots the code's own sentence needed.
-		missing = unfilledSlotNames(defaultUserMessage(code))
+		// No literal slot in the text (a foreign or already-generic text).
+		own := defaultUserMessage(code)
+		missing = unfilledSlotNames(own)
+		if len(missing) == 0 {
+			// The code's own sentence needs no fact: show it, unmarked —
+			// the foreign text was not written by the assembly.
+			return own, false
+		}
 	}
 	warnMissingSlotFacts(code, missing)
 	return defaultUserMessage(CodeUnknown), true
