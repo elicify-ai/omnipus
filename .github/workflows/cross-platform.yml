@@ -274,6 +274,28 @@ jobs:
       - name: Run pkg/daemon tests
         run: go test -tags goolm,stdjson -count=1 -p 1 ./pkg/daemon/
 
+      # #1979 trial: the isolated-copy git tests on a real Windows runner.
+      # The run must not be empty: "no tests to run" or no passing test fails.
+      - name: Trial — pkg/gitevidence isolated-copy tests (#1979)
+        shell: bash
+        run: |
+          set -uo pipefail
+          log="$RUNNER_TEMP/childcopy-1979-windows.log"
+          if go test -tags goolm,stdjson -count=1 -p 1 -v -run '^TestChildCopy1979_' ./pkg/gitevidence/ > "$log" 2>&1; then
+            status=0
+          else
+            status=$?
+          fi
+          cat "$log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::go test exited $status" >&2
+            exit 1
+          fi
+          if grep -q "no tests to run" "$log" || ! grep -q -- "--- PASS: TestChildCopy1979_" "$log"; then
+            echo "::error::no TestChildCopy1979_ test passed — refusing a false green" >&2
+            exit 1
+          fi
+
   # #920 (docs/internal/specs/read-boundary-consistency-spec.md FR-031, founder
   # decision D12): the DS-4 Windows path cases (drive, forward-slash drive, UNC,
   # backslash-relative, mount shorthand with `\`, `..\`, drive-relative,
