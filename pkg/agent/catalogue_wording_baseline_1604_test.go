@@ -55,8 +55,11 @@ var wordingBaseline = map[string][]string{
 		`{provider} stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model.`,
 		`{provider} can't be reached: it did not answer in time`,
 	},
-	"content_policy":      {`{provider} blocked this request under its content policy: "{provider_says}". Rephrase the request.`},
-	"context_too_long":    {`This conversation is too long for {model}, even after I trimmed older turns. {provider} said: "{provider_says}". Start a new chat, shorten the message, or switch to a model with a larger context.`},
+	"content_policy": {`{provider} blocked this request under its content policy: "{provider_says}". Rephrase the request.`},
+	"context_too_long": {
+		`This conversation is too long for {model}, even after I trimmed older turns. {provider} said: "{provider_says}". Start a new chat, or switch to a model that can hold more text.`,
+		`This conversation is too long for {model}, even after I trimmed older turns. Start a new chat, or switch to a model that can hold more text.`,
+	},
 	"tool_args":           {`{model} sent invalid input to the tool {tool}: {reason}. Retry — if it repeats, try another model.`},
 	"tool_call_truncated": {`{model} ran out of output space while writing a call to {tool}, so the call was cut off. Ask for the work in smaller steps.`},
 	"schema":              {`I sent {provider} a request it could not process — a bug on my side, not your input. {provider} said: "{provider_says}". Retry; if it repeats, please report it to the Omnipus.ai team.`},
@@ -82,6 +85,21 @@ var wordingBaseline = map[string][]string{
 	"provider_request_rejected": {`{provider} rejected the request for {model}: "{provider_says}". Retry; if it repeats, please report it to the Omnipus.ai team.`},
 	"model_route_unavailable":   {`I couldn't connect to {provider} with its saved settings, so nothing was sent: {reason}. Check the API key and address in Settings → Providers.`},
 	"unknown":                   {`This reply failed with an error. {provider} said: "{provider_says}". Retry, or switch model if it repeats.`},
+}
+
+// outsideChatBaseline lists the sentences the same codes hold for surfaces
+// outside a chat (the §13.2 outside-chat forms, 2026-12-24).
+var outsideChatBaseline = map[string][]string{
+	"judge_conclusion_failed": {
+		`The Judge's conclusion couldn't be saved: {reason}. Reload the chat; if it repeats, check disk space.`,
+	},
+	"context_too_long": {
+		`This conversation is too long for {model}, even after older turns were trimmed. {provider} said: "{provider_says}". Start a new chat, or switch to a model that can hold more text.`,
+		`This conversation is too long for {model}, even after older turns were trimmed. Start a new chat, or switch to a model that can hold more text.`,
+	},
+	"schema": {
+		`The request to {provider} could not be processed — a bug in the app, not your input. {provider} said: "{provider_says}". Retry; if it repeats, please report it to the Omnipus.ai team.`,
+	},
 }
 
 // wordingFixes is the closed list of fix sentences (§13.2).
@@ -164,6 +182,20 @@ func TestCatalogueMatchesWordingBaseline(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("the outside-chat forms are held as outside-chat sentences (§13.2)", func(t *testing.T) {
+		entries := catalogueEntries(t)
+		for code, wanted := range outsideChatBaseline {
+			variants, _ := entries[code]["neutral_variants"].(map[string]any)
+			held := []string{catalogueText(entries[code], "neutral")}
+			for key := range variants {
+				held = append(held, catalogueText(entries[code], "neutral_variants", key))
+			}
+			for _, sentence := range wanted {
+				assert.Contains(t, held, sentence, "%s: outside-chat sentence missing", code)
+			}
+		}
+	})
 
 	t.Run("no status code on a main line (VS-2)", func(t *testing.T) {
 		status := regexp.MustCompile(`\{status\}|\bHTTP [0-9]{3}\b`)

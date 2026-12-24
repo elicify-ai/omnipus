@@ -74,7 +74,7 @@ func TestPerCodeFactsAndVariants(t *testing.T) {
 		},
 		{
 			code: "context_too_long", status: 400, says: "This model's maximum context length is 8192 tokens",
-			want: fmt.Sprintf(`This conversation is too long for m1, even after I trimmed older turns. %s said: "This model's maximum context length is 8192 tokens". Start a new chat, shorten the message, or switch to a model with a larger context.`, name),
+			want: fmt.Sprintf(`This conversation is too long for m1, even after I trimmed older turns. %s said: "This model's maximum context length is 8192 tokens". Start a new chat, or switch to a model that can hold more text.`, name),
 		},
 	}
 	for _, row := range quoted {
