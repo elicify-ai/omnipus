@@ -69,6 +69,7 @@ import { queryClient } from '@/lib/queryClient'
 import { fetchSessionMessages } from '@/lib/api'
 import type { Message, SessionHistoryPage } from '@/lib/api'
 import { applyHistoryPageToBucket } from './history-merge'
+import { ingestHistorySystemLines } from './system-lines'
 import { advanceHistoryEntryGenerations } from '@/lib/historyEntryReads'
 import { abortHistoryReads } from './history'
 import { logDiagnostic } from '@/lib/telemetry'
@@ -351,7 +352,10 @@ function applyProjection(sid: string, op: PendingClearRefresh, fresh: SessionHis
   }
   if (deferred) return
   // #1452 D2 A2.4: an authoritative commit voids older full-content reads.
-  if (committed) advanceHistoryEntryGenerations(sid, fresh.entries.map(entry => entry.historyPosition))
+  if (committed) {
+    advanceHistoryEntryGenerations(sid, fresh.entries.map(entry => entry.historyPosition))
+    ingestHistorySystemLines(sid, fresh.entries) // Notifications spec §7.5: saved system lines, de-duplicated by line_id
+  }
   // C4: the intent clears only now — the projection carried this
   // operation's marker (a marker unknown at arm time) and it is in the
   // view: the fresh view starts at the divider.
