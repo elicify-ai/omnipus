@@ -62,7 +62,7 @@ func (al *AgentLoop) reportGoalOutcomePending(sessionID string, rec *goal.Goal, 
 		if err := lifecycle.SaveHelperEventRepair(sessionID, session.HelperEventRepair{
 			ID: "repair-" + sourceID, SourceID: sourceID, Destinations: destinations, Event: event, PendingNotice: true,
 		}); err != nil {
-			al.emitJudgeConclusionFailed(sessionID, "The goal outcome repair notice could not be retained: "+err.Error(), err)
+			al.emitJudgeConclusionFailed(sessionID, "The goal outcome repair notice could not be retained: "+err.Error(), nil)
 		}
 	}
 	for destination, rowID := range ids {
