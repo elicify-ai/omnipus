@@ -74,6 +74,9 @@ var (
 	// ErrCopyFolderExists: the copy folder is already there, so a new copy
 	// is not created in it and the folder is left untouched.
 	ErrCopyFolderExists = errors.New("gitevidence: isolated copy folder already exists")
+	// ErrGitDataOutside: the repository's git folder or its common folder
+	// resolves outside the workspace the repository is named in (#1979).
+	ErrGitDataOutside = errors.New("gitevidence: the repository's git data lies outside its workspace")
 )
 
 // GitError is a failed engine git operation with git's own output, which
@@ -95,6 +98,34 @@ func (e *GitError) Unwrap() error { return e.Err }
 type RepoIdentity struct {
 	TopLevel  string
 	CommonDir string
+	// GitDir is the real git folder of the checkout at TopLevel (the
+	// common folder itself, unless it is a linked worktree).
+	GitDir string
+}
+
+// GitDataWithin is nil when id's git folder and common folder both lie
+// inside root, compared by real path (symlinks followed) (#1979). A git
+// folder or common folder elsewhere is ErrGitDataOutside, as a
+// *CopyProblemError; a root that cannot be resolved is another error, so
+// the caller refuses instead of skipping the check.
+func (id RepoIdentity) GitDataWithin(root string) error {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("gitevidence: resolve %s: %w", root, err)
+	}
+	for _, dir := range []string{id.GitDir, id.CommonDir} {
+		if dir == "" || !insideDir(realRoot, dir) {
+			return copyProblem(ErrGitDataOutside, "the project's git data is not inside its workspace",
+				fmt.Sprintf("git folder %s, common folder %s, workspace %s", id.GitDir, id.CommonDir, realRoot))
+		}
+	}
+	return nil
+}
+
+// insideDir reports whether path is dir or lies below it.
+func insideDir(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // SameRepositoryAt reports whether id names the repository whose top
@@ -181,7 +212,7 @@ func InspectRepository(dir string) (RepoIdentity, error) {
 	if err != nil {
 		return RepoIdentity{}, err
 	}
-	return RepoIdentity{TopLevel: resolved, CommonDir: commonDir}, nil
+	return RepoIdentity{TopLevel: resolved, CommonDir: commonDir, GitDir: gitDir}, nil
 }
 
 // resolveDotGit returns the real git directory of the checkout at top.
@@ -344,8 +375,8 @@ func VerifyRecoveryCandidate(copyDir, branch string) (bool, error) {
 	return strings.TrimSpace(string(raw)) == "ref: refs/heads/"+branch, nil
 }
 
-// CopyProblemError is a VerifyCopyGitDir refusal: Kind is ErrCopyMissing or
-// ErrCopyUnsafe, Plain the reason in plain words for a person ("its .git
+// CopyProblemError is a VerifyCopyGitDir or GitDataWithin refusal: Kind is
+// ErrCopyMissing, ErrCopyUnsafe or ErrGitDataOutside, Plain the reason in plain words for a person ("its .git
 // folder is a link"), Detail the path-level fact for logs.
 type CopyProblemError struct {
 	Kind   error

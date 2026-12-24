@@ -92,6 +92,12 @@ func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationChec
 	if err != nil {
 		return isolationSource{}, isolationR2(repo)
 	}
+	// R1 also holds for the repository's git data: its git folder and its
+	// common folder must lie inside this same workspace (#1979), checked
+	// before anything reads them.
+	if err := id.GitDataWithin(workspace.WorkspaceDir(in.home, in.workspaceID)); err != nil {
+		return isolationSource{}, isolationR1(in.given)
+	}
 	base, err := gitevidence.ResolveCopyBase(id.TopLevel)
 	if errors.Is(err, gitevidence.ErrNoCommits) {
 		return isolationSource{}, &isolationCheckFailure{
@@ -151,6 +157,15 @@ func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationChec
 	return isolationSource{topLevel: id.TopLevel, base: base}, nil
 }
 
+// isolationR1 is the R1 refusal: the given path, or the repository's git
+// data, is not inside the workspace.
+func isolationR1(given string) *isolationCheckFailure {
+	return &isolationCheckFailure{
+		refusal: fmt.Sprintf("delegate: refused — isolation.repo must be a path relative to the workspace root and name a folder inside it. %q does not.", given),
+		reason:  "the path does not name a folder inside the workspace",
+	}
+}
+
 func isolationR2(repo string) *isolationCheckFailure {
 	return &isolationCheckFailure{
 		refusal: fmt.Sprintf("delegate: refused — %q is not a git repository, so there are no commits to base a copy on. Initialise or clone the project there first, or delegate without isolation.", repo),
@@ -162,10 +177,7 @@ func isolationR2(repo string) *isolationCheckFailure {
 // ".." segment, and resolve (symlinks followed) inside the workspace. A
 // missing folder resolves lexically and is left to R2.
 func resolveIsolationPath(home, workspaceID, given string) (string, *isolationCheckFailure) {
-	r1 := &isolationCheckFailure{
-		refusal: fmt.Sprintf("delegate: refused — isolation.repo must be a path relative to the workspace root and name a folder inside it. %q does not.", given),
-		reason:  "the path does not name a folder inside the workspace",
-	}
+	r1 := isolationR1(given)
 	if filepath.IsAbs(given) || strings.HasPrefix(given, "/") || strings.HasPrefix(given, `\`) {
 		return "", r1
 	}
