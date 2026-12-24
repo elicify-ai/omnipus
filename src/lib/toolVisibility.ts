@@ -237,10 +237,14 @@ export function shouldRenderJudgeVerdictInThread(verboseChatEnabled: boolean): b
   return verboseChatEnabled
 }
 
-/** Q33: retain classified diagnostics in state; hide them only at rendering. */
+/**
+ * Q33: retain classified diagnostics in state; hide them only at rendering.
+ * `noticeShows` is the caller's `showsDetailRow(level, 'L9.notice', { inProgress })`
+ * verdict for this message (§11.2: Normal while its turn runs, Verbose after).
+ */
 export function shouldRenderContextWindowNoticeInThread(
   messageType: WireMessage['type'],
-  verboseChatEnabled: boolean,
+  noticeShows: boolean,
 ): boolean {
-  return messageType !== 'context_window_notice' || verboseChatEnabled
+  return messageType !== 'context_window_notice' || noticeShows
 }

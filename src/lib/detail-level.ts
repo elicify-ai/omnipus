@@ -20,18 +20,19 @@ export type DetailLevel = 'normal' | 'verbose' | 'debug'
  * - `L6.raw`: its raw form (Debug only);
  * - `L7.steps`: every delegation step, not only the summary (Verbose and Debug);
  * - `L9.open`: technical details open by default (Debug only).
- * And two rows the table does not name, kept at the level they had before the
- * detail level replaced the Verbose switch:
- * - `L2.verdict`: the Judge's verdict card under a goal result (Verbose and Debug);
- * - `L9.notice`: the context-window diagnostic line (Verbose and Debug).
+ * And two rows the §12.2 table does not list yet:
+ * - `L2.verdict`: the Judge's verdict card under a goal result (Verbose and Debug;
+ *   at Normal the goal outcome row L2 shows);
+ * - `L9.notice`: the context-window notice (§11.2 ContextWindowNoticeFrame,
+ *   "normal while happening; verbose after"): level-dynamic like L8.
  */
 export type DetailRowKind =
   | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7' | 'L8' | 'L9' | 'L10' | 'L11'
   | 'L6.result' | 'L6.raw' | 'L7.steps' | 'L9.open' | 'L2.verdict' | 'L9.notice'
 
-/** Context for the level-dynamic row L8 (retries, backup-model switch, connection problems). */
+/** Context for the level-dynamic rows L8 (retries, backup-model switch, connection problems) and `L9.notice`. */
 export interface DetailRowContext {
-  /** True while the retry / switch / connection problem is still happening (the reply has not ended). */
+  /** True while the row is still happening (the reply or turn it belongs to has not ended). */
   inProgress?: boolean
 }
 
@@ -46,8 +47,8 @@ const LEVEL_RANK: Record<DetailLevel, number> = { normal: 0, verbose: 1, debug: 
 // §12.2: the lowest level at which each row kind shows. L6 and L7 show at
 // every level; only their FORM changes with the level (compact line vs line +
 // result + raw; delegation summary vs every step), which the renderers decide.
-// L8 shows at every level while it is happening; once it has ended it needs
-// Verbose (D75 b) — handled in showsDetailRow.
+// L8 and L9.notice show at every level while they are happening; once ended
+// they need Verbose (D75 b; §11.2) — handled in showsDetailRow.
 const ROW_MIN_LEVEL: Record<DetailRowKind, DetailLevel> = {
   L1: 'normal', // your messages and the agent's replies
   L2: 'normal', // task and goal results; "agent needs you" requests
@@ -64,8 +65,8 @@ const ROW_MIN_LEVEL: Record<DetailRowKind, DetailLevel> = {
   'L6.raw': 'debug', // "line + result + raw"
   'L7.steps': 'verbose', // "every step"
   'L9.open': 'debug', // "open by default"
-  'L2.verdict': 'verbose', // not in the table; level kept (read for the architect)
-  'L9.notice': 'verbose', // not in the table; level kept (read for the architect)
+  'L2.verdict': 'verbose', // the Judge's verdict card (planning-goals SD-C10)
+  'L9.notice': 'verbose', // the context-window notice once its turn has ended; while happening: every level
 }
 
 /** True when `value` is one of the three detail levels. */
@@ -84,12 +85,13 @@ export function lineMeetsLevel(minLevel: DetailLevel, level: DetailLevel): boole
 /**
  * §12.2: whether a row of `kind` shows at `level`.
  *
- * L8 is the one level-dynamic row: while it is happening (`ctx.inProgress`)
- * it shows at every level (R-SL-5); once it has ended it shows only at
- * Verbose and Debug (D75 b). A caller that does not pass `inProgress: true`
- * is treated as "ended".
+ * L8 and `L9.notice` are the level-dynamic rows: while happening
+ * (`ctx.inProgress`) they show at every level (R-SL-5; §11.2 "normal while
+ * happening"); once ended they show only at Verbose and Debug (D75 b;
+ * "verbose after"). A caller that does not pass `inProgress: true` is treated
+ * as "ended".
  */
 export function showsDetailRow(level: DetailLevel, kind: DetailRowKind, ctx?: DetailRowContext): boolean {
-  if (kind === 'L8' && ctx?.inProgress === true) return true
+  if ((kind === 'L8' || kind === 'L9.notice') && ctx?.inProgress === true) return true
   return lineMeetsLevel(ROW_MIN_LEVEL[kind], level)
 }

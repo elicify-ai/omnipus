@@ -293,7 +293,7 @@ If the final streamed reply cannot be saved, the live chat shows **"Sorry, I cou
 
 A failed write does not prove that the reply or its error notice was saved. The current connection's retained event history can carry the notice, and active-turn handling attempts to record it, but failing storage can prevent that record too. After a reload or restart, inspect the saved history and gateway log rather than assuming the notice must return. Fix disk space, permissions or the path problem before retrying. Work already done outside the conversation is not undone.
 
-The **context-window compression/retry notice** described above — not a failed-save notice — is shown at the **Verbose** or **Debug** detail level (**Profile → Chat display → Detail level**) and hidden at **Normal**. Live chat, reopened history and conversation replay use that same display setting.
+The **context-window compression/retry notice** described above — not a failed-save notice — shows at every detail level while the reply it belongs to is still running. Once that reply has ended, and after a reload, it shows only at the **Verbose** or **Debug** detail level (**Profile → Chat display → Detail level**) and is hidden at **Normal**. Live chat, reopened history and conversation replay use that same display setting.
 
 ### "This endpoint did not report a context length for this model"
 

@@ -1635,14 +1635,27 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
         deliveryStatus: item.abandoned ? 'unsaved' : 'queued',
       }))
   }, [activeSessionId, messages, outboundQueue, pendingDrainQueue])
-  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L9.notice'))
+  const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
+  // §11.2 / §12.2 `L9.notice`: the context-window notice shows at every level
+  // while its own turn is running (same "while happening" rule as the L8
+  // backup-model note), and needs Verbose once that turn has ended or after a
+  // reload. The running turn is the active session's live (non-replay) turn.
+  const runningNoticeTurnId = useChatStore((s) => {
+    const bucket = activeSessionId ? s.sessionsById[activeSessionId] : undefined
+    return bucket?.isStreaming === true && !bucket.isReplaying ? bucket.activeTurnId ?? null : null
+  })
   // One presentation gate for live, REST and replay, before either list renders.
   // Hidden diagnostics remain in the bucket, with no empty virtualized row.
   const displayMessages = useMemo(
     () => [...messages, ...queuedMessages].filter((message) =>
-      shouldRenderContextWindowNoticeInThread(message.type, verboseChatEnabled),
+      shouldRenderContextWindowNoticeInThread(
+        message.type,
+        showsDetailRow(detailLevel, 'L9.notice', {
+          inProgress: runningNoticeTurnId !== null && message.turnId === runningNoticeTurnId,
+        }),
+      ),
     ),
-    [messages, queuedMessages, verboseChatEnabled],
+    [messages, queuedMessages, detailLevel, runningNoticeTurnId],
   )
   const lastAssistantMessageId = useChatStore((s) => s.lastAssistantMessageId)
   const lastAssistantMessage = useChatStore((s) =>
