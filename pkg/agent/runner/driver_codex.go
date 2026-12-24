@@ -25,6 +25,7 @@ import (
 	"io"
 	"log/slog"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -107,6 +108,9 @@ func NewCodexDriver(consent ConsentHandler) *CodexDriver {
 // FR-5.3: codex's own sandbox handles confinement.
 func (d *CodexDriver) Run(ctx context.Context, opts RunOptions) (<-chan RunEvent, error) {
 	if err := validateMaxTurns("codex", opts.MaxTurns); err != nil {
+		return nil, err
+	}
+	if err := codexRefuseUnsafeCopy(opts); err != nil { // FR-011/FR-029: first run and resume
 		return nil, err
 	}
 	d.mu.Lock()
@@ -321,6 +325,8 @@ func (d *CodexDriver) buildArgs(opts RunOptions) []string {
 		}
 		args = append(args, kept...)
 		args = append(args, preset...)
+		// FR-011: --add-dir is an exec option; resume rejects it after "resume".
+		args = slices.Insert(args, slices.Index(args, "exec")+1, codexWritableDirArgs(opts)...)
 		args = append(args, "-") // read prompt from stdin
 		return args
 	}
@@ -336,6 +342,7 @@ func (d *CodexDriver) buildArgs(opts RunOptions) []string {
 	if opts.WorkDir != "" {
 		args = append(args, "-C", opts.WorkDir)
 	}
+	args = append(args, codexWritableDirArgs(opts)...) // FR-011
 	args = append(args, kept...)
 	args = append(args, preset...)
 	args = append(args, "-") // read prompt from stdin
