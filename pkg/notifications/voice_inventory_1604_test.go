@@ -144,8 +144,8 @@ func runVoiceGuard(t *testing.T, repo string, found []emitted) (bool, string) {
 			if e.inChat != surface.inChat {
 				continue
 			}
-			quoted, err := json.Marshal(e.text)
-			require.NoError(t, err)
+			quoted, marshalErr := json.Marshal(e.text)
+			require.NoError(t, marshalErr)
 			parts = append(parts, strings.TrimSuffix(strings.TrimPrefix(string(quoted), `"`), `"`))
 		}
 		if len(parts) == 0 {

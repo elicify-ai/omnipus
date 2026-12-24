@@ -202,7 +202,7 @@ func TestDiskObserverNeverHoldsACallerLockWhileReporting(t *testing.T) {
 		_ = first
 		recursivePath := filepath.Join(t.TempDir(), "recursive.json")
 		if err := WriteFileAtomic(recursivePath, []byte("consumer"), 0o600); err != nil {
-			consumerDone <- fmt.Errorf("§14.3: the consumer's recursive write failed: %v", err)
+			consumerDone <- fmt.Errorf("§14.3: the consumer's recursive write failed: %w", err)
 			return
 		}
 		consumerDone <- nil
