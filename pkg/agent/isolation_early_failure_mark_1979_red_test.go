@@ -7,9 +7,12 @@ package agent
 // first turn is final, and the run end step removes its clean copy with no
 // finishing run open. While that removal runs, a new message to the helper is
 // refused to its sender with the removed-copy text for that sender. No new round
-// starts, nothing is queued, the message is not stored in the helper's
-// conversation (the refusal comes before the instruction is stored), and the
-// removal completes.
+// starts, nothing is queued, the helper's side stores nothing of the message,
+// and the removal completes. No sender and no parent message asks to retry
+// shortly. A person's own message, stored by the chat send before the refusal,
+// stays in their chat once. A redirect still waiting for the helper to stop
+// tells the parent once that it was not applied, with the removed-copy reason
+// and no advice to redirect or resume again: after a final end neither can work.
 //
 // The helper here is a resumed one that waits for a free slot and then cannot
 // start, because its agent is not registered when the slot frees. The run end
@@ -21,6 +24,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,12 +32,14 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 const (
 	isoEarly1979Occupier = "slot-occupant-early-1979"
 	isoEarly1979Question = "question-early-1979"
+	isoEarly1979Resume   = "continue in the copy"
 
 	// The removed-copy texts of a helper that finished failed: C-1 for resume,
 	// C-2 for steer, C-2 with the respond prefix for respond, C-3 for a person.
@@ -45,19 +51,62 @@ const (
 		"A final end is final — steer a working helper instead, or delegate new work (with isolation, if you want a new copy)."
 	isoEarly1979C3 = "I can't wake this helper: it finished failed with no changes, so its isolated copy was removed at that final end. " +
 		"A final end is final — delegate new work instead (with isolation, if you want a new copy)."
+	// The reason all of them give, which the redirect report must give too.
+	isoEarly1979Reason = "finished failed with no changes, so its isolated copy was removed at that final end. A final end is final"
 )
+
+// isoEarly1979Advice is advice that cannot work after a final end.
+var isoEarly1979Advice = []string{
+	"re-issue", "delegate redirect", "delegate resume", "use resume", `action="resume"`, `action="redirect"`,
+	"redirect again", "resume again", "try again", "retry",
+}
+
+// isoEarly1979Send is one prepared message: call sends it; ownRow is the chat
+// row the sender's side stored before sending, if it stored one.
+type isoEarly1979Send struct {
+	call   func() isoMark1979Answer
+	ownRow string
+}
 
 // isoEarly1979Sender is one way a message reaches the failed helper.
 type isoEarly1979Sender struct {
 	name    string
-	prepare func(t *testing.T, f *iso1979StopFixture) func() isoMark1979Answer
-	want    string
+	prepare func(t *testing.T, h *isoEarly1979Held) isoEarly1979Send
+	judge   func(t *testing.T, h *isoEarly1979Held, got isoMark1979Answer)
+	// reports is how many "redirect not applied" reports the parent gets.
+	reports int
+}
+
+// isoEarly1979Exactly expects a refusal reading want.
+func isoEarly1979Exactly(want string) func(*testing.T, *isoEarly1979Held, isoMark1979Answer) {
+	return func(t *testing.T, h *isoEarly1979Held, got isoMark1979Answer) {
+		t.Helper()
+		text := strings.ReplaceAll(want, "<session-id>", h.childID)
+		if !got.refused || got.text != text {
+			t.Errorf("refused = %v; the sender reads\n%q\nwant a refusal reading\n%q", got.refused, got.text, text)
+		}
+	}
+}
+
+// isoEarly1979Redirected expects the redirect report with the removed-copy
+// reason and no advice to redirect or resume again.
+func isoEarly1979Redirected(t *testing.T, h *isoEarly1979Held, got isoMark1979Answer) {
+	t.Helper()
+	prefix := "Redirect for session " + h.childID + " was not applied: "
+	if !got.refused || !strings.HasPrefix(got.text, prefix) || !strings.Contains(got.text, isoEarly1979Reason) {
+		t.Errorf("the parent is told\n%q\nwant a report starting %q with the reason %q", got.text, prefix, isoEarly1979Reason)
+	}
+	for _, advice := range isoEarly1979Advice {
+		if strings.Contains(strings.ToLower(got.text), advice) {
+			t.Errorf("the report advises %q, which cannot work after a final end:\n%q", advice, got.text)
+		}
+	}
 }
 
 // isoEarly1979Tool returns a call of the parent's delegate tool with args.
-func isoEarly1979Tool(t *testing.T, f *iso1979StopFixture, args map[string]any) func() isoMark1979Answer {
+func isoEarly1979Tool(t *testing.T, al *AgentLoop, parentID string, args map[string]any) func() isoMark1979Answer {
 	t.Helper()
-	inst, ok := f.al.GetRegistry().GetAgent(testDefaultAgentID)
+	inst, ok := al.GetRegistry().GetAgent(testDefaultAgentID)
 	if !ok {
 		t.Fatal("setup: the test agent is not registered")
 	}
@@ -69,8 +118,8 @@ func isoEarly1979Tool(t *testing.T, f *iso1979StopFixture, args map[string]any) 
 	if !ok {
 		t.Fatalf("setup: delegate tool type = %T", tool)
 	}
-	delegate.SetSessionLauncher(NewSteerLauncher(f.al))
-	ctx := tools.WithTranscriptSessionID(context.Background(), f.parentID)
+	delegate.SetSessionLauncher(NewSteerLauncher(al))
+	ctx := tools.WithTranscriptSessionID(context.Background(), parentID)
 	ctx = tools.WithAgentID(ctx, testDefaultAgentID)
 	ctx = tools.WithWorkspaceID(ctx, "ws-1")
 	return func() isoMark1979Answer {
@@ -97,57 +146,108 @@ func isoEarly1979Lines(f *iso1979StopFixture) []string {
 	}
 }
 
-func isoEarly1979Senders() []isoEarly1979Sender {
-	return []isoEarly1979Sender{
-		{
-			name: "the parent steers with the delegate tool",
-			want: isoEarly1979C2,
-			prepare: func(t *testing.T, f *iso1979StopFixture) func() isoMark1979Answer {
-				t.Helper()
-				return isoEarly1979Tool(t, f, map[string]any{"action": "steer", "session_id": f.childID, "text": isoMark1979Message})
-			},
-		},
-		{
-			name: "the parent answers the helper's open question",
-			want: isoEarly1979C2Respond,
-			prepare: func(t *testing.T, f *iso1979StopFixture) func() isoMark1979Answer {
-				t.Helper()
-				question := bootQuestion(t, f.childID, f.parentID, isoEarly1979Question)
-				if _, err := f.al.GetMessageInboxStore().Append(f.parentID, question); err != nil {
-					t.Fatalf("setup: store the helper's question: %v", err)
-				}
-				return isoEarly1979Tool(t, f, map[string]any{
-					"action": "respond", "session_id": f.childID, "correlation_id": "corr", "text": isoMark1979Message,
-				})
-			},
-		},
-		{
-			name: "the parent resumes the helper with an instruction",
-			want: isoEarly1979C1,
-			prepare: func(t *testing.T, f *iso1979StopFixture) func() isoMark1979Answer {
-				t.Helper()
-				return isoEarly1979Tool(t, f, map[string]any{"action": "resume", "session_id": f.childID, "text": isoMark1979Message})
-			},
-		},
-		{
-			name: "a person writes in the helper's chat",
-			want: isoEarly1979C3,
-			prepare: func(_ *testing.T, f *iso1979StopFixture) func() isoMark1979Answer {
-				msg := isoMark1979Person(f.childID)
-				return func() isoMark1979Answer {
-					isoEarly1979Lines(f) // earlier lines are not the answer
-					if !f.al.deliverHumanHelperInput(msg) {
-						return isoMark1979Answer{text: "<not handled as a message to a helper>"}
-					}
-					lines := isoEarly1979Lines(f)
-					if len(lines) == 0 {
-						return isoMark1979Answer{text: "<no line in the helper's chat>"}
-					}
-					return isoMark1979Answer{refused: true, text: strings.Join(lines, "\n")}
-				}
-			},
-		},
+// isoEarly1979Told returns the text of every message about the helper in the
+// parent's chat.
+func isoEarly1979Told(h *isoEarly1979Held) ([]string, error) {
+	entries, err := h.al.GetSessionStore().ReadTranscript(h.parentID)
+	if err != nil {
+		return nil, err
 	}
+	var texts []string
+	for _, e := range entries {
+		if m := e.SubagentMessage; m != nil && m.ChildSessionId != nil && *m.ChildSessionId == h.childID && m.Text != nil {
+			texts = append(texts, *m.Text)
+		}
+	}
+	return texts, nil
+}
+
+// isoEarly1979Reports returns the parent's "redirect not applied" reports.
+func isoEarly1979Reports(h *isoEarly1979Held) ([]string, error) {
+	texts, err := isoEarly1979Told(h)
+	prefix := "Redirect for session " + h.childID + " was not applied:"
+	return slices.DeleteFunc(texts, func(s string) bool { return !strings.HasPrefix(s, prefix) }), err
+}
+
+func isoEarly1979Senders() []isoEarly1979Sender {
+	tool := func(name, want string, args map[string]any) isoEarly1979Sender {
+		return isoEarly1979Sender{name: name, judge: isoEarly1979Exactly(want),
+			prepare: func(t *testing.T, h *isoEarly1979Held) isoEarly1979Send {
+				t.Helper()
+				args["session_id"] = h.childID
+				return isoEarly1979Send{call: isoEarly1979Tool(t, h.al, h.parentID, args)}
+			}}
+	}
+	respond := tool("the parent answers the helper's open question", isoEarly1979C2Respond,
+		map[string]any{"action": "respond", "correlation_id": "corr", "text": isoMark1979Message})
+	ask := respond.prepare
+	respond.prepare = func(t *testing.T, h *isoEarly1979Held) isoEarly1979Send {
+		t.Helper()
+		question := bootQuestion(t, h.childID, h.parentID, isoEarly1979Question)
+		if _, err := h.al.GetMessageInboxStore().Append(h.parentID, question); err != nil {
+			t.Fatalf("setup: store the helper's question: %v", err)
+		}
+		return ask(t, h)
+	}
+	return []isoEarly1979Sender{
+		tool("the parent steers with the delegate tool", isoEarly1979C2,
+			map[string]any{"action": "steer", "text": isoMark1979Message}),
+		respond,
+		tool("the parent resumes the helper with an instruction", isoEarly1979C1,
+			map[string]any{"action": "resume", "text": isoMark1979Message}),
+		{name: "a person writes in the helper's chat", judge: isoEarly1979Exactly(isoEarly1979C3), prepare: isoEarly1979Person},
+		{name: "a redirect that was waiting for the helper to stop", judge: isoEarly1979Redirected, reports: 1,
+			prepare: isoEarly1979Redirect},
+	}
+}
+
+// isoEarly1979Person stores the person's chat row first, as the chat send
+// does, and hands the message on with that row's id.
+func isoEarly1979Person(t *testing.T, h *isoEarly1979Held) isoEarly1979Send {
+	t.Helper()
+	msg := isoMark1979Person(h.childID)
+	row := session.TranscriptEntry{
+		ID: "early-1979-person-row", Role: "user", AgentID: testDefaultAgentID, Content: msg.Content,
+		Timestamp: time.Now().UTC(), ClientMessageID: "early-1979-client",
+	}
+	if err := h.al.ResolveSessionStore(h.childID).AppendTranscriptWithProvenance(h.childID, row, msg.GatewayUserID); err != nil {
+		t.Fatalf("setup: store the person's chat row: %v", err)
+	}
+	msg.TranscriptEntryID = row.ID
+	return isoEarly1979Send{ownRow: row.ID, call: func() isoMark1979Answer {
+		isoEarly1979Lines(h.iso1979StopFixture) // earlier lines are not the answer
+		if !h.al.deliverHumanHelperInput(msg) {
+			return isoMark1979Answer{text: "<not handled as a message to a helper>"}
+		}
+		lines := isoEarly1979Lines(h.iso1979StopFixture)
+		if len(lines) == 0 {
+			return isoMark1979Answer{text: "<no line in the helper's chat>"}
+		}
+		return isoMark1979Answer{refused: true, text: strings.Join(lines, "\n")}
+	}}
+}
+
+// isoEarly1979Redirect runs the redirect's waiter for the helper directly, as
+// steer_redirect_waiter_test.go does: a redirect call on a helper that is
+// already final returns before any revival, so only a waiter started while the
+// helper was live gets here.
+func isoEarly1979Redirect(t *testing.T, h *isoEarly1979Held) isoEarly1979Send {
+	t.Helper()
+	if h.queued.Origin == nil || h.queued.Origin.CallID == "" {
+		t.Fatal("setup: the helper has no delegate call id, so no report could reach the parent")
+	}
+	by := steer.Principal{Kind: steer.PrincipalKindAgent, ID: h.parentID}
+	return isoEarly1979Send{call: func() isoMark1979Answer {
+		h.al.awaitStoppedAndRevive(context.Background(), h.queued, by, isoMark1979Message)
+		reports, err := isoEarly1979Reports(h)
+		if err != nil {
+			return isoMark1979Answer{text: "<the parent's chat could not be read: " + err.Error() + ">"}
+		}
+		if len(reports) == 0 {
+			return isoMark1979Answer{text: "<no report to the parent>"}
+		}
+		return isoMark1979Answer{refused: true, text: strings.Join(reports, "\n")}
+	}}
 }
 
 func TestIsolationMessageToEarlyFailedHelperIsRefused(t *testing.T) {
@@ -163,9 +263,10 @@ func TestIsolationMessageToEarlyFailedHelperIsRefused(t *testing.T) {
 }
 
 // isoEarly1979Held is a helper that failed before its turn, with its run end
-// step held while it removes the copy.
+// step held while it removes the copy. queued is the record while it waited.
 type isoEarly1979Held struct {
 	*iso1979StopFixture
+	queued  *session.LifecycleRecord
 	failed  *session.LifecycleRecord
 	release func()
 }
@@ -198,13 +299,14 @@ func isoEarly1979Hold(t *testing.T) *isoEarly1979Held {
 	if admitted, _, _ := al.steerAdmission().tryAdmit(isoEarly1979Occupier, 1); !admitted {
 		t.Fatal("setup: the only slot could not be taken")
 	}
-	resumed, err := al.ReviveStoppedSession(context.Background(), f.childID, w1hOwner("iso-1979-owner"), "continue in the copy")
+	resumed, err := al.ReviveStoppedSession(context.Background(), f.childID, w1hOwner("iso-1979-owner"), isoEarly1979Resume)
 	if err != nil || !resumed {
 		t.Fatalf("setup: resume = %v, %v; want resumed", resumed, err)
 	}
 	if rec := h.record(t); rec.State != session.LifecycleQueued || al.steerAdmission().queueLen() != 1 {
 		t.Fatalf("setup: the resumed helper is %s with %d waiting; want queued and 1", rec.State, al.steerAdmission().queueLen())
 	}
+	h.queued = h.record(t)
 
 	gate := make(chan struct{})
 	var open sync.Once
@@ -256,9 +358,9 @@ func isoEarly1979Check(t *testing.T, sender isoEarly1979Sender) {
 	h := isoEarly1979Hold(t)
 	al := h.al
 
-	send := sender.prepare(t, h.iso1979StopFixture)
+	send := sender.prepare(t, h)
 	answered := make(chan isoMark1979Answer, 1)
-	go func() { answered <- send() }()
+	go func() { answered <- send.call() }()
 	var got isoMark1979Answer
 	select {
 	case got = <-answered:
@@ -271,10 +373,7 @@ func isoEarly1979Check(t *testing.T, sender isoEarly1979Sender) {
 		}
 	}
 
-	want := strings.ReplaceAll(sender.want, "<session-id>", h.childID)
-	if !got.refused || got.text != want {
-		t.Errorf("refused = %v; the sender reads\n%q\nwant a refusal reading\n%q", got.refused, got.text, want)
-	}
+	sender.judge(t, h, got)
 	if held, queued := al.steering.finishingPending(h.childID), al.steering.lenScope(h.childID); held || queued != 0 {
 		t.Errorf("the message is queued for the helper (held for the finishing run: %v, in the queue: %d); want nothing queued",
 			held, queued)
@@ -292,13 +391,70 @@ func isoEarly1979Check(t *testing.T, sender isoEarly1979Sender) {
 	}
 
 	isoEarly1979NoNewRound(t, h)
-	entries, err := al.ResolveSessionStore(h.childID).ReadTranscript(h.childID)
+	isoEarly1979Conversation(t, h, send.ownRow)
+	isoEarly1979Messages(t, h, got, sender.reports)
+}
+
+// isoEarly1979Conversation checks that the helper's conversation holds nothing
+// of the refused message, except the one row the sender's side stored itself.
+func isoEarly1979Conversation(t *testing.T, h *isoEarly1979Held, ownRow string) {
+	t.Helper()
+	store := h.al.ResolveSessionStore(h.childID)
+	entries, err := store.ReadTranscript(h.childID)
 	if err != nil {
 		t.Fatalf("read the helper's conversation: %v", err)
 	}
+	var found, want []string
 	for _, e := range entries {
 		if strings.Contains(e.Content, isoMark1979Message) {
-			t.Errorf("the refused message is stored in the helper's conversation (entry %s)", e.ID)
+			found = append(found, e.ID)
+		}
+	}
+	if ownRow != "" {
+		want = []string{ownRow}
+	}
+	if !slices.Equal(found, want) {
+		t.Errorf("the helper's chat holds the message as entries %v, want %v (only the row the sender's side stored)", found, want)
+	}
+
+	history := func(part string) bool {
+		for _, m := range store.GetHistory(h.childID) {
+			if strings.Contains(m.Content, part) {
+				return true
+			}
+		}
+		return false
+	}
+	if !history(isoEarly1979Resume) {
+		t.Fatal("setup: the model history does not show the helper's earlier instruction, so it cannot be checked")
+	}
+	switch {
+	case !history(isoMark1979Message):
+	case ownRow == "":
+		t.Error("the refused message is in the helper's model history")
+	default:
+		t.Log("the person's refused message is also in the helper's model history")
+	}
+}
+
+// isoEarly1979Messages checks the parent's messages once all has settled: the
+// expected number of redirect reports, and no advice to retry shortly anywhere.
+func isoEarly1979Messages(t *testing.T, h *isoEarly1979Held, got isoMark1979Answer, reports int) {
+	t.Helper()
+	told, err := isoEarly1979Told(h)
+	if err != nil {
+		t.Fatalf("read the parent's chat: %v", err)
+	}
+	found, err := isoEarly1979Reports(h)
+	if err != nil {
+		t.Fatalf("read the parent's chat: %v", err)
+	}
+	if len(found) != reports {
+		t.Errorf("the parent got %d \"redirect not applied\" reports, want %d: %q", len(found), reports, found)
+	}
+	for _, text := range append(told, got.text) {
+		if strings.Contains(strings.ToLower(text), "retry shortly") {
+			t.Errorf("a message asks to retry shortly, which cannot work after a final end: %q", text)
 		}
 	}
 }
