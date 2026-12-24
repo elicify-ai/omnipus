@@ -87,12 +87,13 @@ func noVerboseChatFind(node any, path string, out map[string]string) int {
 func TestContract_PersonVisibleTexts_NoVerboseChat(t *testing.T) {
 	root := noVerboseChatRepoRoot(t)
 
-	files := []string{
-		filepath.Join(root, "contracts", "asyncapi.yaml"),
-		filepath.Join(root, "contracts", "openapi.yaml"),
-	}
 	schemaFiles, err := filepath.Glob(filepath.Join(root, "contracts", "components", "schemas", "*.yaml"))
 	require.NoError(t, err)
+	files := make([]string, 0, 2+len(schemaFiles))
+	files = append(files,
+		filepath.Join(root, "contracts", "asyncapi.yaml"),
+		filepath.Join(root, "contracts", "openapi.yaml"),
+	)
 	files = append(files, schemaFiles...)
 
 	texts := map[string]string{}

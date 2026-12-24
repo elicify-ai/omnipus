@@ -39,7 +39,7 @@ import (
 // candidate identity — never from observed output.
 const (
 	routing1340SubjectBadModelTemplate = "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings."
-	routing1340SubjectFormatTemplate   = "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
+	routing1340SubjectFormatTemplate   = "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
 )
 
 // routing1340SubjectContractSentence fills a contract template with the

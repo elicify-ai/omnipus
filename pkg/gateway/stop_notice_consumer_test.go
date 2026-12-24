@@ -54,7 +54,9 @@ func TestStopOutcomes_BecomeSystemLinesNotCentreEntries(t *testing.T) {
 		{"approved_zero", nil, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
 			f.h.publishStopApprovedOutcome(f.wc, owner, stopApprovalResult{})
 		}},
-		{"no_recipient", nil, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
+		// FR-L2-3: the line belongs to the chat where Stop was pressed, so it
+		// appears there even when no user is signed in.
+		{"no_recipient", []string{l2StopApproved}, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
 			f.wc.userID = ""
 			f.h.publishStopApprovedOutcome(f.wc, owner, stopApprovalResult{AlreadyApproved: 1})
 		}},
@@ -86,7 +88,7 @@ func TestStopOutcomes_BecomeSystemLinesNotCentreEntries(t *testing.T) {
 				assert.Equal(t, "A real turn failed.", frame.Message)
 			} else {
 				require.Len(t, frames, len(tc.texts), "FR-L2-3: exactly the specified chat lines, with no centre, pop-up or terminal-error carrier")
-				var saved []l2StopLineFrame
+				saved := make([]l2StopLineFrame, 0, len(frames))
 				for i, raw := range frames {
 					saved = append(saved, assertL2StopSystemLine(t, raw, owner, tc.texts[i]))
 				}

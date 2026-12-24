@@ -31,7 +31,20 @@
       }
     ],
     "latch_no_session": [],
-    "no_recipient": [],
+    "no_recipient": [
+      {
+        "line": {
+          "created_at": "2026-10-22T08:00:00Z",
+          "line_id": "no_recipient-a",
+          "line_type": "warning",
+          "min_level": "normal",
+          "text": "Stop couldn't withdraw tool requests you had already approved: 1 of them may already have run. Check their results in this chat."
+        },
+        "seq": 1,
+        "session_id": "stop-notice-owner",
+        "type": "system_line"
+      }
+    ],
     "partial_and_failure": [
       {
         "line": {

@@ -18,9 +18,9 @@
 //     revision conflict, unreadable-file conflict) and one-shot failure
 //     injection. It does NOT emulate server-side revision arithmetic — tests
 //     control the counters explicitly, because what is under test is the
-//     browser's handling, not the server's. Landing 1 per §1.6: the fake's
-//     catalogue carries ONLY the 11 produced kinds; the 8 incident, memory
-//     and disk kinds are landing 2 and never appear in landing-1 data.
+//     browser's handling, not the server's. The fake's catalogue carries all
+//     19 kinds of §6 (FR-002): the 11 of landing 1 and the 8 incident, memory
+//     and disk kinds that step 1 adds. `stop_notice` is not a kind (D68).
 //   - "Resolution" has no REST operation (§7.3): a server-side resolve arrives
 //     as a `notification_changed` frame with `change: 'resolved'` (§8.3). The
 //     fake's read/mark-all-read methods are the only REST state ops; a test
@@ -79,21 +79,25 @@ export type NotificationCatalogueRow = NotificationPreferences['catalogue'][numb
 /** §7.3 workspace override field value (tri-state; absent means inherit). */
 export type WorkspacePreferenceValue = NotificationPreferences['workspaces'][string][NotificationKind]['notify']
 
-// ═══ 2. §6 catalogue defaults + §1.6 landing-1 visibility (fixture data) ════
+// ═══ 2. §6 catalogue defaults (fixture data) ═════════════════════════════════
+
+/** The kinds of the §6 catalogue. The Stop outcome is a chat line (D68), so
+ * `stop_notice` is not one, even while the generated enum still lists it. */
+type CatalogueKind = Exclude<NotificationKind, 'stop_notice'>
 
 // Severity / notify / pop-up per §6's catalogue table; the three Needs-you
 // kinds are locked on (D69, D67); `knowledge_drift` notifies but does NOT pop
 // up. `workspace_overridable` is §9.1's rule: Tasks & plans and Needs-you
 // kinds only. Default target screens are §6's "Target screen" column.
-const KIND_CATALOGUE: Record<NotificationKind, {
+const KIND_CATALOGUE: Record<CatalogueKind, {
   category: Notification['category']
   severity: Notification['severity']
   notify: boolean
   popup: boolean
   locked: boolean
   screen: Notification['target']['screen']
-  /** §1.6: landing 1 produces exactly these 11 kinds; the other 8 are
-   * landing 2 (incident, memory, disk) and never appear in landing-1 data. */
+  /** §1.6: true for the 11 kinds of landing 1, false for the 8 (incident,
+   * memory, disk) that step 1 adds. */
   landing1: boolean
 }> = {
   approval_requested: { category: 'needs_you', severity: 'needs_you', notify: true, popup: true, locked: true, screen: 'chat', landing1: true },
@@ -107,16 +111,6 @@ const KIND_CATALOGUE: Record<NotificationKind, {
   goal_reached: { category: 'tasks_plans', severity: 'success', notify: false, popup: false, locked: false, screen: 'chat', landing1: true },
   goal_given_up: { category: 'tasks_plans', severity: 'warning', notify: false, popup: false, locked: false, screen: 'chat', landing1: true },
   knowledge_drift: { category: 'system_wide', severity: 'warning', notify: true, popup: false, locked: false, screen: 'knowledge_base', landing1: true },
-  // D68 (CA 12:05Z/12:35Z, restored at b59fd6956): stop_notice keeps working
-  // in landing 1 — category system_wide, target chat via target.session_id,
-  // never a pop-up (D31), notify on WITHOUT a switch, no preference row (GET
-  // prefs leaves it out; PATCH naming it 400 unknown_notification_kind), no
-  // coalesce key (every failed Stop is a new unread entry). Severity is
-  // per-outcome today (warning for partial/latch/approved, error for a
-  // settled/cancel failure — pkg/gateway/websocket_cancel.go); fixtures
-  // default to warning and override per scenario. landing1 is true but it is
-  // NOT one of the 11 produced kinds — excluded from LANDING1_KINDS below.
-  stop_notice: { category: 'system_wide', severity: 'warning', notify: true, popup: false, locked: false, screen: 'chat', landing1: true },
   provider_unreachable: { category: 'system_wide', severity: 'error', notify: true, popup: true, locked: false, screen: 'providers_settings', landing1: false },
   provider_error: { category: 'system_wide', severity: 'error', notify: true, popup: true, locked: false, screen: 'providers_settings', landing1: false },
   provider_quota_exhausted: { category: 'system_wide', severity: 'error', notify: true, popup: true, locked: false, screen: 'providers_settings', landing1: false },
@@ -127,13 +121,13 @@ const KIND_CATALOGUE: Record<NotificationKind, {
   concurrency_reduced: { category: 'system_wide', severity: 'warning', notify: true, popup: true, locked: false, screen: 'performance_settings', landing1: false },
 }
 
-/** The 11 kinds landing 1 produces (§1.6), in §6 table order. `stop_notice`
- * is excluded on purpose: D68 keeps it working in landing 1, but it is not
- * one of the 11 produced kinds and has no preference row. */
-export const LANDING1_KINDS: NotificationKind[] = (Object.keys(KIND_CATALOGUE) as NotificationKind[]).filter((k) => KIND_CATALOGUE[k].landing1 && k !== 'stop_notice')
+const CATALOGUE_KINDS = Object.keys(KIND_CATALOGUE) as CatalogueKind[]
 
-/** The 8 kinds landing 2 adds (§1.6); landing-1 screens must never show them. */
-export const LANDING2_KINDS: NotificationKind[] = (Object.keys(KIND_CATALOGUE) as NotificationKind[]).filter((k) => !KIND_CATALOGUE[k].landing1)
+/** The 11 kinds of landing 1 (§1.6), in §6 table order. */
+export const LANDING1_KINDS: NotificationKind[] = CATALOGUE_KINDS.filter((k) => KIND_CATALOGUE[k].landing1)
+
+/** The 8 incident, memory and disk kinds that step 1 adds (§1.6, §6). */
+export const LANDING2_KINDS: NotificationKind[] = CATALOGUE_KINDS.filter((k) => !KIND_CATALOGUE[k].landing1)
 
 // ═══ 3. Fixture builders ═════════════════════════════════════════════════════
 
@@ -166,7 +160,8 @@ const SCREEN_DEFAULT_TARGET: Record<Notification['target']['screen'], Notificati
  * field at a time. Founder N2 = A: there is no `persisted`/`live_seq` to seed. */
 export function makeNotification(overrides: Partial<Notification> = {}): Notification {
   const kind = overrides.type ?? 'task_failed'
-  const row = KIND_CATALOGUE[kind]
+  const row = KIND_CATALOGUE[kind as CatalogueKind]
+  if (!row) throw new Error(`notifications harness: ${kind} is not a kind of the §6 catalogue`)
   return {
     id: 'notif-fixture',
     type: kind,
@@ -196,10 +191,10 @@ export function makeNotificationList(items: Notification[], overrides: Partial<O
   }
 }
 
-/** Builds the §7.3 catalogue rows — landing 1: exactly the 11 produced kinds
- * (§1.6), defaults from §6. */
+/** Builds the §7.3 catalogue rows: the 19 kinds of §6 (FR-002), with their §6
+ * defaults. */
 export function makeCatalogue(): NotificationCatalogueRow[] {
-  return LANDING1_KINDS.map((kind) => {
+  return CATALOGUE_KINDS.map((kind) => {
     const row = KIND_CATALOGUE[kind]
     return {
       kind,
@@ -214,12 +209,12 @@ export function makeCatalogue(): NotificationCatalogueRow[] {
 }
 
 /** Builds §7.3 `NotificationPreferences`: `load_state: 'ok'`, global set for
- * the landing-1 kinds to their §6 defaults, no workspace overrides.
+ * every catalogue kind to its §6 defaults, no workspace overrides.
  * `load_state` and the `workspaces` map are the fields the preferences tests
  * vary. */
 export function makePreferences(overrides: Partial<Omit<NotificationPreferences, 'catalogue' | 'global'>> = {}): NotificationPreferences {
   const global = {} as NotificationPreferences['global']
-  for (const kind of LANDING1_KINDS) {
+  for (const kind of CATALOGUE_KINDS) {
     global[kind] = { notify: KIND_CATALOGUE[kind].notify, popup: KIND_CATALOGUE[kind].popup }
   }
   return {
@@ -452,8 +447,8 @@ export class FakeNotificationsRestApi {
     this.listRevision += 1
   }
 
-  /** GET /notification-preferences → 200 `NotificationPreferences` (landing 1:
-   * catalogue of the 11 produced kinds, §1.6). */
+  /** GET /notification-preferences → 200 `NotificationPreferences` (catalogue of
+   * the 19 §6 kinds). */
   async getNotificationPreferences(): Promise<NotificationPreferences> {
     this.record('getPreferences')
     const failure = this.takeFailure('getPreferences')

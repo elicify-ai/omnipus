@@ -62,8 +62,12 @@ func outageTokenID(name string) string { return "tk-" + name }
 // outageRawToken mints the raw bearer for a token id: "omnipus_<id>_<secret>"
 // (SEC-1), with the secret derived exactly as outageUser hashes it.
 func outageRawToken(tokenID string) string {
-	return "omnipus_" + tokenID + "_" + strings.Repeat("7", 64) + tokenID
+	return "omnipus_" + tokenID + "_" + outageSecret(tokenID)
 }
+
+// outageSecret is unique per id, has no underscore and stays under bcrypt's
+// 72-byte limit.
+func outageSecret(tokenID string) string { return strings.Repeat("7", 32) + tokenID }
 
 // outageUser builds one id-tagged token identity (config.TokenEntry): the
 // stored hash covers only the secret body (config.TokenSecret), so
@@ -72,12 +76,11 @@ func outageRawToken(tokenID string) string {
 func outageUser(t *testing.T, name string) config.UserConfig {
 	t.Helper()
 	tokenID := outageTokenID(name)
-	secret := strings.Repeat("7", 64) + tokenID // unique per id, no underscore
 	return config.UserConfig{
 		Username: name,
 		Tokens: []config.TokenEntry{{
 			ID:   tokenID,
-			Hash: hashBearer(t, secret),
+			Hash: hashBearer(t, outageSecret(tokenID)),
 		}},
 	}
 }
@@ -250,9 +253,10 @@ func TestOutageReportValidationIdempotencyRateLimit(t *testing.T) {
 
 	// Identities: dana for the WARN-line field assertions (§14.4 logs the
 	// user), one identity per validation row, a flood identity for row 8, and
-	// 205 rotation identities for row 13 (≤ 10 requests each, so a per-user
-	// 10/min budget can never produce a verdict there).
-	names := []string{"dana", "row2", "row3", "row4", "row5", "row6", "row7", "row9", "row10", "row11", "row12", "flood8"}
+	// 205 rotation identities for row 13's fillers (≤ 10 requests each, so a
+	// per-user 10/min budget can never produce a verdict there) plus lru-x,
+	// which sends row 13's tracked reports.
+	names := []string{"dana", "row2", "row3", "row4", "row5", "row6", "row7", "row9", "row10", "row11", "row12", "flood8", "lru-x"}
 	for i := 0; i < 205; i++ {
 		names = append(names, fmt.Sprintf("lru-u%d", i))
 	}
@@ -270,7 +274,7 @@ func TestOutageReportValidationIdempotencyRateLimit(t *testing.T) {
 		ipSeq++
 		return fmt.Sprintf("203.0.113.%d.%d", ipSeq/250, ipSeq%250)
 	}
-	freshIP := func() string { return nextIP() } // a distinct IP per request
+	freshIP := func() string { return nextIP() }           // a distinct IP per request
 	fixedIP := func() string { return "198.51.100.7:443" } // one IP across a drive
 
 	// send drives one request as the named identity from its own fresh IP.
@@ -423,10 +427,12 @@ func TestOutageReportValidationIdempotencyRateLimit(t *testing.T) {
 
 	t.Run("row12_same_report_id_answered_204_logged_once", func(t *testing.T) {
 		start := time.Now().Add(-50 * time.Second)
-		id := outageUUID(&idSeq)
-		first := send("row12", outageBody(id, start, start.Add(-time.Second), time.Now(), 0, false))
+		// The browser re-sends its stored report unchanged (§14.4), so a
+		// logged retry carries the same duration and is counted below.
+		report := outageBody(outageUUID(&idSeq), start, start.Add(-time.Second), start.Add(50*time.Second), 0, false)
+		first := send("row12", report)
 		require.Equal(t, http.StatusNoContent, first.Code, "DS-OUT row 12: the first report is accepted")
-		second := send("row12", outageBody(id, start, start.Add(-time.Second), time.Now(), 0, false))
+		second := send("row12", report)
 		require.Equal(t, http.StatusNoContent, second.Code,
 			"DS-OUT row 12 / S-112 / §7.3: 204 also for a repeated report_id")
 		require.Len(t, outageWarnLinesWithObserved(&buf, 50_000), 1,
@@ -465,27 +471,34 @@ func TestOutageReportValidationIdempotencyRateLimit(t *testing.T) {
 			}
 		}
 
+		// The duplicate key is (user, report_id) (§14.4): X1 and X2 and
+		// their retries all come from one person, and each retry is the
+		// stored report sent again unchanged.
+		sendTracked := func(body []byte) *httptest.ResponseRecorder {
+			return outagePost(t, h, cfg, outageRawToken(outageTokenID("lru-x")), freshIP(), body)
+		}
+
 		start := time.Now().Add(-77 * time.Second)
-		x1 := outageUUID(&idSeq)
-		first := lruSend(outageBody(x1, start, start.Add(-time.Second), time.Now(), 0, false))
+		x1 := outageBody(outageUUID(&idSeq), start, start.Add(-time.Second), start.Add(77*time.Second), 0, false)
+		first := sendTracked(x1)
 		require.Equal(t, http.StatusNoContent, first.Code, "row 13: X1 accepted")
 		require.Len(t, outageWarnLinesWithObserved(&buf, 77_000), 1)
 
 		driveFillers(999)
-		repeat := lruSend(outageBody(x1, start, start.Add(-time.Second), time.Now(), 0, false))
+		repeat := sendTracked(x1)
 		require.Equal(t, http.StatusNoContent, repeat.Code,
 			"row 13: 204 also for the repeated id (§7.3)")
 		require.Len(t, outageWarnLinesWithObserved(&buf, 77_000), 1,
 			"§14.4: after 999 newer ids X1 is still inside the last-1,000 set — the repeat is suppressed, not logged again")
 
 		start2 := time.Now().Add(-87 * time.Second)
-		x2 := outageUUID(&idSeq)
-		second := lruSend(outageBody(x2, start2, start2.Add(-time.Second), time.Now(), 0, false))
+		x2 := outageBody(outageUUID(&idSeq), start2, start2.Add(-time.Second), start2.Add(87*time.Second), 0, false)
+		second := sendTracked(x2)
 		require.Equal(t, http.StatusNoContent, second.Code, "row 13: X2 accepted")
 		require.Len(t, outageWarnLinesWithObserved(&buf, 87_000), 1)
 
 		driveFillers(1_001)
-		repeat2 := lruSend(outageBody(x2, start2, start2.Add(-time.Second), time.Now(), 0, false))
+		repeat2 := sendTracked(x2)
 		require.Equal(t, http.StatusNoContent, repeat2.Code)
 		require.Len(t, outageWarnLinesWithObserved(&buf, 87_000), 2,
 			"§14.4 / S-112: after more than 1,000 newer ids within 24 h the old id is evicted and a repeat is logged again — the stated duplicate bound")
