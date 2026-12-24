@@ -51,6 +51,11 @@ export interface SystemLineProps {
   testId?: string
   /** `data-state` of the line element, for lines with a lifecycle (the retry line). */
   state?: string
+  /**
+   * Extra classes for the text element, for a wrapper that folds long text
+   * (the helper row keeps one line while folded). Layout only.
+   */
+  textClassName?: string
 }
 
 interface LineTypeStyle {
@@ -93,6 +98,15 @@ function usePrefersReducedMotion(): boolean {
   return reduced
 }
 
+/** What a live line says once when it appears: its hidden prefix, its text and the provider's quoted words (§11.1). */
+export function systemLineAnnouncement(line: SystemLineContent): string {
+  const style = LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info
+  const providerSays = typeof line.provider_says === 'string' && line.provider_says.trim().length > 0
+    ? cutProviderSays(line.provider_says)
+    : null
+  return `${style.prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`
+}
+
 /**
  * §7.6 retry_reply: the user message the reply of `turnId` answered, while
  * that turn is still the chat's latest; null when it no longer is.
@@ -107,7 +121,7 @@ function retryableUserMessageId(sessionId: string, turnId: string): string | nul
   return null
 }
 
-export function SystemLine({ line, provenance, onAction, announcement: announcementOverride, liveRegion = true, testId = 'system-line', state }: SystemLineProps) {
+export function SystemLine({ line, provenance, onAction, announcement: announcementOverride, liveRegion = true, testId = 'system-line', state, textClassName }: SystemLineProps) {
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const reducedMotion = usePrefersReducedMotion()
   const style = LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info
@@ -134,7 +148,7 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
 
   // §11.1: a live line is announced once when it appears; the text is frozen
   // at first render so a re-render never re-announces. History never announces.
-  const ownAnnouncement = useRef(`${style.prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`)
+  const ownAnnouncement = useRef(systemLineAnnouncement(line))
   const announcement = announcementOverride ?? ownAnnouncement.current
 
   const action = line.action
@@ -176,7 +190,7 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
         {/* The hidden prefix sits beside the text, not inside it, so the
             text element holds exactly what a sighted person reads. */}
         <div className="sr-only">{style.prefix} </div>
-        <span className={cn('min-w-0 break-words', style.weightClass)}>
+        <span className={cn('min-w-0 break-words', style.weightClass, textClassName)}>
           {line.text}
           {providerSays !== null && (
             <>

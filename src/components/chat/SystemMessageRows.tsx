@@ -17,6 +17,8 @@ export function OutcomeMessageContent({ message }: { message: ChatMessage }) {
     return (
       <HelperEventRow
         event={message.helperEvent}
+        messageId={message.id}
+        sessionId={message.session_id}
         announce={message.announceHelperEvent}
         pending={message.id.startsWith('repair-pending-')}
       />
