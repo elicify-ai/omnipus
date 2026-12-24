@@ -174,7 +174,7 @@ Click or tap a card or List row and the task detail panel slides in. The separat
 - Edit the goal, priority, tags, dependencies, due date, and checklist.
 - Press **Start Task** while it is idle, **Retry** after a failure, or **Stop/Clear goal loop** while it runs. Stop and Delete both ask for confirmation.
 - Press **Open in Chat** to read the run's conversation, once it has run.
-- Read the **Run history**: one row per attempt, its outcome, and a link into that run's chat. Above it sit the latest verdicts on each acceptance criterion, with the evidence behind them — the judge is explained in [goals](goals.md).
+- Read the **Run history**: one row per run, its outcome, and a link into its chat. An automatic retry stays in the same row; the link then opens the latest attempt's chat. Above it sit the latest verdicts on each acceptance criterion, with the evidence behind them — the judge is explained in [goals](goals.md).
 
 ## Notifications about tasks and plans
 
