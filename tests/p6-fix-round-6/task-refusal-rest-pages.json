@@ -12,7 +12,7 @@
       },
       {
         "agent_id": "r4-task-worker",
-        "content": "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model.",
+        "content": "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details, or try a different model.",
         "history_position": "hp1_7vNjn8PTOl6iRgwNnWH1Px4feOqliN51iz09by3xIio",
         "id": "ef5d3fe8-cc31-416f-a079-e04e21b28ef6",
         "status": "error",
