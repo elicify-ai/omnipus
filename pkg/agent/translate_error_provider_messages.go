@@ -126,10 +126,37 @@ func quotedProviderMessageFor(code LLMErrorCode, providerID, modelID, says strin
 	).Replace(tmpl)
 }
 
+// unquotedProviderMessageKey is the catalogue variant for a known provider
+// and model with no provider words (notifications spec §13.2: the quoted
+// line without its "{provider} said" sentence).
+const unquotedProviderMessageKey = "provider_message"
+
+// unquotedProviderMessageFor fills code's no-quote variant with the
+// provider's display name and the failing model; "" when the code has no
+// such variant or a slot's fact is missing.
+func unquotedProviderMessageFor(code LLMErrorCode, providerID, modelID string) string {
+	if providerID == "" {
+		return ""
+	}
+	tmpl := generated.LLMErrorMessageVariants[string(code)][unquotedProviderMessageKey]
+	if tmpl == "" || (strings.Contains(tmpl, "{model}") && modelID == "") {
+		return ""
+	}
+	return strings.NewReplacer(
+		"{provider}", scrubSlotLabel(providers.DisplayName(providerID)),
+		"{model}", scrubSlotLabel(modelID),
+	).Replace(tmpl)
+}
+
 // applyQuotedProviderMessage replaces llm's line with its code's quoted
-// form when the failing attempt's provider, model and words are known.
+// form when the failing attempt's provider, model and words are known, or
+// with its no-quote variant when only the provider and model are.
 func applyQuotedProviderMessage(llm *LLMError) {
-	if sentence := quotedProviderMessageFor(llm.Code, llm.Provider, llm.Model, llm.ProviderSays); sentence != "" {
+	sentence := quotedProviderMessageFor(llm.Code, llm.Provider, llm.Model, llm.ProviderSays)
+	if sentence == "" {
+		sentence = unquotedProviderMessageFor(llm.Code, llm.Provider, llm.Model)
+	}
+	if sentence != "" {
 		llm.Message = sentence
 		llm.ProviderMessage = true
 	}

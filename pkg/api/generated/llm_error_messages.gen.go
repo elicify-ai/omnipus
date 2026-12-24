@@ -250,6 +250,7 @@ var LLMErrorMessageVariants = map[string]map[string]string{
 		"provider_message_quoted": "{provider} blocked this request under its content policy: \"{provider_says}\". Rephrase the request.",
 	},
 	"context_too_long": {
+		"provider_message":        "This conversation is too long for {model}, even after I trimmed older turns. Start a new chat, or switch to a model that can hold more text.",
 		"provider_message_quoted": "This conversation is too long for {model}, even after I trimmed older turns. {provider} said: \"{provider_says}\". Start a new chat, or switch to a model that can hold more text.",
 	},
 	"schema": {
@@ -329,6 +330,7 @@ var LLMErrorNeutralVariants = map[string]map[string]string{
 		"final": "{provider} can't be reached: it did not answer in time",
 	},
 	"context_too_long": {
+		"provider_message":        "This conversation is too long for {model}, even after older turns were trimmed. Start a new chat, or switch to a model that can hold more text.",
 		"provider_message_quoted": "This conversation is too long for {model}, even after older turns were trimmed. {provider} said: \"{provider_says}\". Start a new chat, or switch to a model that can hold more text.",
 	},
 	"schema": {
