@@ -23,6 +23,7 @@ import { installHistoryLayout } from '../../../tests/chat-history-paging/measure
 import { seedCanonicalSession } from '../../../tests/unit/fixtures/canonical-session'
 import { VirtualizedMessageList } from './ChatMessageList'
 import { ReplyStatusFallbackProvider } from './AgentStatusIndicator'
+import { expectErrorLines } from '@/test/errorLine'
 
 // Directory HTTP only. Never replace the parser, history client, runtime,
 // message list, markdown or any row renderer.
@@ -182,7 +183,7 @@ function expectDrawn(notices: number, assistants = 0) {
   expect(list, 'instrument: production list revealed').toBeVisible()
   expect(getDroppedFrameCount(), 'instrument: real parser accepted every input').toBe(0)
   expect(list.querySelectorAll('[data-message-role="system"]'), 'drawn centred system notices').toHaveLength(notices)
-  expect(within(list).queryAllByText('Error', { exact: true }), 'drawn Error labels').toHaveLength(notices)
+  expectErrorLines(list, REFUSAL, notices) // §11.1: each notice is an error line, with no "Error" word
   expect(within(list).queryAllByTestId('assistant-message'), 'drawn assistant rows').toHaveLength(assistants)
   expect(compact(list.textContent ?? '')).toContain(compact(REFUSAL))
 }
