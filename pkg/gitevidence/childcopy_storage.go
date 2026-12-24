@@ -20,7 +20,8 @@ const repoConfigLimit = 1 << 20
 // objectformat, partialclone, worktreeconfig, relativeworktrees, refstorage,
 // preciousobjects, or one git does not know) that isolated copies do not
 // support, or "" when there is none (#1979 R11). The name is the one git
-// records, in lower case. The default values objectformat=sha1 and
+// records, in lower case; a clone made with --filter, which git records as
+// a promisor remote, is named partialclone. The default values objectformat=sha1 and
 // refstorage=files are no option. The settings file is read as a plain file
 // within a size limit; a missing file means no option.
 func UnsupportedStorageOption(id RepoIdentity) (string, error) {
@@ -48,7 +49,38 @@ func UnsupportedStorageOption(id RepoIdentity) (string, error) {
 			return key, nil
 		}
 	}
+	if promisorRemote(cfg) {
+		return "partialclone", nil
+	}
 	return "", nil
+}
+
+// promisorRemote reports whether a remote of the repository promises
+// objects the repository does not hold: a partial clone. git records a
+// clone made with --filter as remote.<name>.promisor and
+// remote.<name>.partialclonefilter, without the partialclone extension.
+func promisorRemote(cfg *formatcfg.Config) bool {
+	for _, s := range cfg.Sections {
+		if !strings.EqualFold(s.Name, "remote") {
+			continue
+		}
+		for _, sub := range s.Subsections {
+			for _, opt := range sub.Options {
+				value := strings.ToLower(strings.TrimSpace(opt.Value))
+				switch strings.ToLower(opt.Key) {
+				case "promisor":
+					if value == "" || value == "true" || value == "yes" || value == "on" || value == "1" {
+						return true
+					}
+				case "partialclonefilter":
+					if value != "" {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }
 
 // PlainReason is the reason a person sees for a failed git step: git's own
