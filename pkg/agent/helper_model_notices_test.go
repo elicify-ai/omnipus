@@ -136,7 +136,7 @@ func TestHelperNoticesAreNotPersisted(t *testing.T) {
 		}
 	}
 	require.Len(t, notes, 1, "positive control: helper fallback note is saved")
-	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.", notes[0].Content)
+	require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`, notes[0].Content)
 	var normal []string
 	for _, entry := range entries {
 		if entry.ID == "hm-normal-saved" {
