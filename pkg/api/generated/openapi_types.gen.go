@@ -18653,6 +18653,9 @@ type DelegatePeekResponse struct {
 	// IsolationPath Absolute path of this child's isolated copy. Present while the session carries a recorded isolation binding — from admission until the disposition completes — and absent otherwise (no isolation, or a fully removed copy, which clears the binding). These are recorded facts, written at admission and updated only by the disposition; they are not a live disk probe and are never re-derived per read.
 	IsolationPath *string `json:"isolation_path,omitempty"`
 
+	// IsolationWorkOutsideBranch Present only after the branch is in the project. true: some of the helper's work stayed only in its folder and is not on the branch (uncommitted files, or commits that another branch, a tag, a stash or HEAD holds and the branch does not contain). false: all of its work is on the branch. Absent while the branch is not in the project, and when this could not be checked.
+	IsolationWorkOutsideBranch *bool `json:"isolation_work_outside_branch,omitempty"`
+
 	// LatestCheckpointSummary The most recent checkpoint summary, if any.
 	LatestCheckpointSummary *string `json:"latest_checkpoint_summary,omitempty"`
 
@@ -19361,6 +19364,9 @@ type DelegateStatusResponse struct {
 
 	// IsolationPath Absolute path of this child's isolated copy. Present while the session carries a recorded isolation binding — from admission until the disposition completes — and absent otherwise (no isolation, or a fully removed copy, which clears the binding). These are recorded facts, written at admission and updated only by the disposition; they are not a live disk probe and are never re-derived per read.
 	IsolationPath *string `json:"isolation_path,omitempty"`
+
+	// IsolationWorkOutsideBranch Present only after the branch is in the project. true: some of the helper's work stayed only in its folder and is not on the branch (uncommitted files, or commits that another branch, a tag, a stash or HEAD holds and the branch does not contain). false: all of its work is on the branch. Absent while the branch is not in the project, and when this could not be checked.
+	IsolationWorkOutsideBranch *bool `json:"isolation_work_outside_branch,omitempty"`
 
 	// LastCheckpoint The most recent checkpoint, if any (absent when none — no schema `nullable: true`; see `SessionLifecycleRecord.needs_input` for why an optional nested object stays plain-optional in this contract set).
 	LastCheckpoint *struct {

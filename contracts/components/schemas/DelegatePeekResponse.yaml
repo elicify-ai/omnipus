@@ -67,3 +67,12 @@ properties:
       succeeded (for example the folder is gone and the branch remains).
       A clean copy whose folder and branch were both removed clears the
       binding, so all three fields are absent.
+  isolation_work_outside_branch:
+    type: boolean
+    description: >
+      Present only after the branch is in the project. true: some of the
+      helper's work stayed only in its folder and is not on the branch
+      (uncommitted files, or commits that another branch, a tag, a stash or
+      HEAD holds and the branch does not contain). false: all of its work is
+      on the branch. Absent while the branch is not in the project, and when
+      this could not be checked.
