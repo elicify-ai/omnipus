@@ -4007,7 +4007,7 @@ components:
           # Issue #1435/#1483: a provider "image too large / requires N patches" rejection is
           # its own cause, never relabelled media_unsupported. `model` attribution: the
           # ceiling belongs to the model; Omnipus has already resized automatically.
-          message: "An image in this conversation is too large for this model’s size limit, even after Omnipus resized it automatically. Try a smaller image, or open Verbose chat for details."
+          message: "An image in this conversation is too large for this model’s size limit, even after Omnipus resized it automatically. Try a smaller image, or set Detail level to Verbose in chat settings for details."
           attribution: model
         provider_rejected:
           message: "The model declined to respond to this request. Try rephrasing it, or switch models."
@@ -4042,13 +4042,13 @@ components:
           attribution: ambiguous
         provider_stalled:
           # Kept in lockstep with contracts/components/schemas/LLMError.yaml.
-          message: "The model provider stopped responding: nothing arrived for 5 minutes (or the silence limit set for this provider), so the call was ended. Retry — if it keeps happening, open Verbose chat for details."
+          message: "The model provider stopped responding: nothing arrived for 5 minutes (or the silence limit set for this provider), so the call was ended. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
         provider_empty_reply:
           # Issue #1664 (founder decision 2026-11-07 Q3 A): the provider ended a streaming
           # answer with no finish_reason, no text and no tool call, on every attempt.
           # Same attempt rule as a silent call. Retryable like `provider_stalled`.
-          message: "The model provider ended its answer without sending anything. Retry — if it keeps happening, open Verbose chat for details."
+          message: "The model provider ended its answer without sending anything. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
         content_policy:
           message: "The model provider blocked this request under its content policy. Try rephrasing to remove the flagged content."
@@ -4057,13 +4057,13 @@ components:
           message: "This turn needed more context than the model can hold, even after trimming older turns automatically. Try a model with a larger context window, or shorten this message."
           attribution: product
         tool_args:
-          message: "The model filled in a tool’s arguments incorrectly. Retry — Verbose chat shows which tool and what went wrong."
+          message: "The model filled in a tool’s arguments incorrectly. Retry, or set Detail level to Verbose in chat settings for details."
           attribution: model
         tool_call_truncated:
           message: "The model's tool call was cut off at its output limit before it finished. Ask for less in one step, or split the work."
           attribution: model
         schema:
-          message: "We sent the model provider a request it couldn’t process — that’s a bug on our side, not yours. Retry the turn, or open Verbose chat for technical details."
+          message: "We sent the model provider a request it couldn’t process — that’s a bug on our side, not yours. Retry the turn, or set Detail level to Verbose in chat settings for details."
           attribution: product
         agent_not_configured:
           message: "This agent isn’t on any workspace yet, so it has nowhere to work. Add it to a workspace team to get started."
@@ -4095,7 +4095,7 @@ components:
           message: "This turn was stopped before it finished."
           attribution: user
         turn_timed_out:
-          message: "The model provider didn’t answer this request in time. Retry — if it keeps happening, open Verbose chat for details."
+          message: "The model provider didn’t answer this request in time. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
         judge_time_limit:
           message: "The Judge reached its own check time limit before it finished checking this work. Raise judge.timeout_sec in config.json if checks need longer, then check again."
@@ -4104,7 +4104,7 @@ components:
           # Issue #1306 (SFH R2-3): an operational notice, not a turn exit — the
           # Judge's conclusion could not be fully saved or delivered. It ends no
           # turn. Not retryable; never a trusted provider message.
-          message: "Omnipus could not fully save or deliver the Judge's conclusion. Check disk space, file permissions and the chat's channel connection, then reload the chat. Open Verbose chat for details."
+          message: "Omnipus could not fully save or deliver the Judge's conclusion. Check disk space, file permissions and the chat's channel connection, then reload the chat. Set Detail level to Verbose in chat settings for details."
           attribution: ambiguous
         delegated_task_limit:
           message: "A delegated task reached its configured limit before finishing. Open its task or session, then adjust the named limit if more work is needed."
@@ -4117,9 +4117,9 @@ components:
           attribution: config
           provider_message: "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings."
         provider_request_rejected:
-          message: "We sent the model provider a request it rejected (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
+          message: "We sent the model provider a request it rejected (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
           attribution: product
-          provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
+          provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
         model_route_unavailable:
           message: "The provider for this model could not be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
           attribution: config
@@ -4162,7 +4162,7 @@ components:
             out_of_credit: "{cli}'s model provider account is out of credit. Top up that account to run tasks with {cli}."
         provider_error:
           # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. no facts-absent W form (W12 needs {provider} and {host}) — existing generic sentence (A4/A5, R-4).
-          message: "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model."
+          message: "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details, or try a different model."
           attribution: provider
         agent_request_limit:
           # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W11 (B3, founder E2; W11 A).
@@ -4218,7 +4218,7 @@ components:
           neutral_variants:
             no_cli: "This delegation could not continue: its previous conversation can't be resumed. Start a new delegation."
         unknown:
-          message: "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model."
+          message: "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details, or try a different model."
           attribution: unknown
       properties:
         code:
@@ -4409,7 +4409,7 @@ components:
           # Issue #1435/#1483: a provider "image too large / requires N patches" rejection is
           # its own cause, never relabelled media_unsupported. `model` attribution: the
           # ceiling belongs to the model; Omnipus has already resized automatically.
-          message: "An image in this conversation is too large for this model’s size limit, even after Omnipus resized it automatically. Try a smaller image, or open Verbose chat for details."
+          message: "An image in this conversation is too large for this model’s size limit, even after Omnipus resized it automatically. Try a smaller image, or set Detail level to Verbose in chat settings for details."
           attribution: model
         provider_rejected:
           message: "The model declined to respond to this request. Try rephrasing it, or switch models."
@@ -4444,13 +4444,13 @@ components:
           attribution: ambiguous
         provider_stalled:
           # Kept in lockstep with contracts/components/schemas/LLMError.yaml.
-          message: "The model provider stopped responding: nothing arrived for 5 minutes (or the silence limit set for this provider), so the call was ended. Retry — if it keeps happening, open Verbose chat for details."
+          message: "The model provider stopped responding: nothing arrived for 5 minutes (or the silence limit set for this provider), so the call was ended. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
         provider_empty_reply:
           # Issue #1664 (founder decision 2026-11-07 Q3 A): the provider ended a streaming
           # answer with no finish_reason, no text and no tool call, on every attempt.
           # Same attempt rule as a silent call. Retryable like `provider_stalled`.
-          message: "The model provider ended its answer without sending anything. Retry — if it keeps happening, open Verbose chat for details."
+          message: "The model provider ended its answer without sending anything. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
         content_policy:
           message: "The model provider blocked this request under its content policy. Try rephrasing to remove the flagged content."
@@ -4459,13 +4459,13 @@ components:
           message: "This turn needed more context than the model can hold, even after trimming older turns automatically. Try a model with a larger context window, or shorten this message."
           attribution: product
         tool_args:
-          message: "The model filled in a tool’s arguments incorrectly. Retry — Verbose chat shows which tool and what went wrong."
+          message: "The model filled in a tool’s arguments incorrectly. Retry, or set Detail level to Verbose in chat settings for details."
           attribution: model
         tool_call_truncated:
           message: "The model's tool call was cut off at its output limit before it finished. Ask for less in one step, or split the work."
           attribution: model
         schema:
-          message: "We sent the model provider a request it couldn’t process — that’s a bug on our side, not yours. Retry the turn, or open Verbose chat for technical details."
+          message: "We sent the model provider a request it couldn’t process — that’s a bug on our side, not yours. Retry the turn, or set Detail level to Verbose in chat settings for details."
           attribution: product
         agent_not_configured:
           message: "This agent isn’t on any workspace yet, so it has nowhere to work. Add it to a workspace team to get started."
@@ -4497,7 +4497,7 @@ components:
           message: "This turn was stopped before it finished."
           attribution: user
         turn_timed_out:
-          message: "The model provider didn’t answer this request in time. Retry — if it keeps happening, open Verbose chat for details."
+          message: "The model provider didn’t answer this request in time. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
         judge_time_limit:
           message: "The Judge reached its own check time limit before it finished checking this work. Raise judge.timeout_sec in config.json if checks need longer, then check again."
@@ -4506,7 +4506,7 @@ components:
           # Issue #1306 (SFH R2-3): an operational notice, not a turn exit — the
           # Judge's conclusion could not be fully saved or delivered. It ends no
           # turn. Not retryable; never a trusted provider message.
-          message: "Omnipus could not fully save or deliver the Judge's conclusion. Check disk space, file permissions and the chat's channel connection, then reload the chat. Open Verbose chat for details."
+          message: "Omnipus could not fully save or deliver the Judge's conclusion. Check disk space, file permissions and the chat's channel connection, then reload the chat. Set Detail level to Verbose in chat settings for details."
           attribution: ambiguous
         delegated_task_limit:
           message: "A delegated task reached its configured limit before finishing. Open its task or session, then adjust the named limit if more work is needed."
@@ -4519,9 +4519,9 @@ components:
           attribution: config
           provider_message: "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings."
         provider_request_rejected:
-          message: "We sent the model provider a request it rejected (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
+          message: "We sent the model provider a request it rejected (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
           attribution: product
-          provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
+          provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
         model_route_unavailable:
           message: "The provider for this model could not be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
           attribution: config
@@ -4564,7 +4564,7 @@ components:
             out_of_credit: "{cli}'s model provider account is out of credit. Top up that account to run tasks with {cli}."
         provider_error:
           # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. no facts-absent W form (W12 needs {provider} and {host}) — existing generic sentence (A4/A5, R-4).
-          message: "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model."
+          message: "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details, or try a different model."
           attribution: provider
         agent_request_limit:
           # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W11 (B3, founder E2; W11 A).
@@ -4620,7 +4620,7 @@ components:
           neutral_variants:
             no_cli: "This delegation could not continue: its previous conversation can't be resumed. Start a new delegation."
         unknown:
-          message: "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model."
+          message: "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details, or try a different model."
           attribution: unknown
       properties:
         code:
