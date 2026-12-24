@@ -1741,9 +1741,11 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
             {/* §11.1 / §11.2 row 1: a reply that ended in failure is announced
                 here once, as its line reads; the line in the list holds no live
                 region, so scrolling it back into view never repeats it. A
-                stopped reply is not an error and is not announced as one. */}
-            {shouldAnnounce && lastAssistantMessage?.status === 'error' && lastAssistantMessage.errorCode !== 'turn_canceled' && !lastAssistantMessage.historyPosition && (
-              <span>Error: {lastAssistantMessage.content}</span>
+                stopped turn is an info line and is announced as one; a
+                redirect or a partial reply marked "(interrupted)" draws no
+                line and announces nothing. */}
+            {shouldAnnounce && lastAssistantMessage?.status === 'error' && !lastAssistantMessage.historyPosition && (
+              <span>{lastAssistantMessage.errorCode === 'turn_canceled' ? 'Info: ' : 'Error: '}{lastAssistantMessage.content}</span>
             )}
           </div>
           {/* Office-preview spec §5.4: one polite announcement per thumbnail group. */}
