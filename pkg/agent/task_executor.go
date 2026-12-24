@@ -579,11 +579,14 @@ type initiatorResolver func(t *task.Task) (initiator *task.Initiator, selfStored
 // dependency unblock, a Calendar trigger): the work item's own stored
 // authority, re-authorized against the CURRENT graph by executeTask.
 //   - a plan member runs under the plan's initiating agent (Plan.InitiatedBy),
-//     nil when a person approved or played the plan;
+//     nil when a person approved or played the plan, unless the member carries
+//     its own Direct authority (planMemberInitiator);
 //   - any other task runs under Task.Initiator, the agent that created or
 //     assigned it, nil when a person or the scheduler did. The one exemption
 //     (ruling F13): when that initiator IS the assignee, the queue may run the
 //     task without a self-edge, though the stored budget still applies.
+//   - a start that continues a run a person started is a person start
+//     (#1261, FR-034 gap 4): a person's retry is a person start.
 func (te *TaskExecutor) automaticInitiator(t *task.Task) (*task.Initiator, bool, error) {
 	if t.PlanID != "" {
 		planStore := te.getPlanStore()
@@ -594,9 +597,12 @@ func (te *TaskExecutor) automaticInitiator(t *task.Task) (*task.Initiator, bool,
 		if err != nil {
 			return nil, false, fmt.Errorf("read plan %q: %w", t.PlanID, err)
 		}
-		return p.InitiatedBy, false, nil
+		return planMemberInitiator(t, p.InitiatedBy), false, nil
 	}
 	if t.Initiator == nil {
+		return nil, false, nil
+	}
+	if !t.Initiator.Direct && te.continuesPersonStartedRun(t) {
 		return nil, false, nil
 	}
 	return t.Initiator, t.Initiator.AgentID == t.AgentID && !t.Initiator.Direct, nil
@@ -656,9 +662,11 @@ func (te *TaskExecutor) executeTaskPlanInitiated(ctx context.Context, taskID str
 	// Plan-member dispatch is never tied to a recurring occurrence — nil.
 	// executeTask records the member's run as task.RunKindManual, never
 	// scheduled (#2181 B4); the kind passed here is the generic default.
-	var resolve initiatorResolver
-	if initiator != nil {
-		resolve = func(*task.Task) (*task.Initiator, bool, error) { return initiator, false, nil }
+	// A member's own Direct authority (a reassignment or a retry carry) wins
+	// over the plan's: plan approval is not standing authority for a step
+	// handed on later (#1261, FR-034 gap 2). A nil result is a person's start.
+	resolve := func(t *task.Task) (*task.Initiator, bool, error) {
+		return planMemberInitiator(t, initiator), false, nil
 	}
 	return te.executeTask(ctx, taskID, nil, task.RunKindScheduled, true, resolve)
 }
