@@ -82,7 +82,8 @@ type isolationSource struct {
 }
 
 // runIsolationChecks applies the pre-launch checks in their fixed order R1,
-// R2, R3, R9, R4, R5, R6, R7 (FR-004); the first failure is returned.
+// R2, R10, R11, R3, R9, R4, R5, R6, R7 (FR-004); the first failure is
+// returned.
 func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationCheckFailure) {
 	repo := filepath.ToSlash(filepath.Clean(in.given))
 	resolved, fail := resolveIsolationPath(in.home, in.workspaceID, in.given)
@@ -105,6 +106,18 @@ func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationChec
 			reason:  "its git data is outside this workspace",
 		}
 	}
+	// R11, right after R10 and before R3: a git storage option isolated
+	// copies do not support (#1979). The guard in CreateChildCopy stays.
+	option, optErr := gitevidence.UnsupportedStorageOption(id)
+	if optErr != nil {
+		return isolationSource{}, isolationR2(repo)
+	}
+	if option != "" {
+		return isolationSource{}, &isolationCheckFailure{
+			refusal: fmt.Sprintf("delegate: refused — %q uses a git storage option (%s) that isolated copies do not support yet. Delegate without isolation.", repo, option),
+			reason:  fmt.Sprintf("it uses a git storage option (%s) that isolated copies do not support yet", option),
+		}
+	}
 	base, err := gitevidence.ResolveCopyBase(id.TopLevel)
 	if errors.Is(err, gitevidence.ErrNoCommits) {
 		return isolationSource{}, &isolationCheckFailure{
@@ -120,7 +133,7 @@ func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationChec
 	isRecord, rerr := gitevidence.SameRepositoryAt(id, workspace.WorkDir(in.home, in.workspaceID))
 	if rerr != nil {
 		return isolationSource{}, &isolationCheckFailure{
-			refusal: fmt.Sprintf("delegate: refused — %q could not be checked against Omnipus's own record-keeping area (%v). Nothing was delegated; delegate again.", repo, rerr),
+			refusal: fmt.Sprintf("delegate: refused — %q could not be checked against Omnipus's own record-keeping area (%s). Nothing was delegated; delegate again.", repo, gitOutput(rerr)),
 			reason:  "it could not be checked against Omnipus's own record-keeping area",
 			retry:   true,
 		}
@@ -757,17 +770,14 @@ func isolationAgentStillMember(home, agentID, workspaceID string) bool {
 	return ok && resolved == workspaceID
 }
 
-// gitOutput is git's own output from a failed engine command, or the error
-// text when git gave none.
+// gitOutput is git's own output from a failed engine command, or the plain
+// error text when git gave none. The SHA-256 guard in CreateChildCopy, which
+// R11 normally answers first, gets the R11 reason.
 func gitOutput(err error) string {
 	if errors.Is(err, gitevidence.ErrSHA256Repository) {
-		return "the project names its commits with SHA-256, which isolated copies do not support"
+		return "the project uses a git storage option (objectFormat) that isolated copies do not support yet"
 	}
-	var gitErr *gitevidence.GitError
-	if errors.As(err, &gitErr) && strings.TrimSpace(gitErr.Output) != "" {
-		return strings.TrimSpace(gitErr.Output)
-	}
-	return err.Error()
+	return gitevidence.PlainReason(err)
 }
 
 func isFullCommitIDString(s string) bool {

@@ -415,9 +415,9 @@ func PlainCopyProblem(err error) string {
 	}
 	var pathErr *fs.PathError
 	if errors.As(err, &pathErr) {
-		return "it could not be checked: " + pathErr.Err.Error()
+		return "it could not be checked: " + withoutPrefix(pathErr.Err.Error())
 	}
-	return "it could not be checked: " + err.Error()
+	return "it could not be checked: " + withoutPrefix(err.Error())
 }
 
 // VerifyCopyGitDir is nil when copyDir is a plain copy of its own: a real
