@@ -648,6 +648,7 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 		// "the write happened to use the provider stage". The replay path
 		// round-trips it.
 		ProviderMessage: providerMessage,
+		ErrorHost:       llm.Host,
 		// Status="error" lets the replay path distinguish error entries from
 		// informational system entries (e.g. compaction summaries) without
 		// parsing the free-text Content.

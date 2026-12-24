@@ -397,6 +397,14 @@ type LLMError struct {
 	RequestID       string
 	ProviderMessage bool
 
+	// Notifications spec §7.4 facts of the failing attempt: Host is the
+	// endpoint's host name (no port, user name or password; persisted),
+	// HTTPStatus the answer's status (live-only, technical details), and
+	// ProviderSays the provider's own words, extracted and masked (§13.3).
+	Host         string
+	HTTPStatus   int
+	ProviderSays string
+
 	// NeutralMessage is Message in the neutral voice (#1857 design note
 	// D-B B1), Go-only and never on the wire: set by a known-cause producer
 	// that rendered both voices from the same facts, for surfaces outside a
@@ -959,6 +967,9 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 			llm.Message = sentence
 			llm.ProviderMessage = true
 		}
+		// Notifications spec §13.2 N2: the final network and API lines are
+		// picked and filled from the attempt's facts.
+		applyN2Final(&llm, pe, pe.Err)
 	}
 	return llm
 }
@@ -1030,13 +1041,23 @@ func TranslateTurnError(err error) LLMError {
 		if errors.As(err, &se) && se.SilentFor > 0 {
 			// The curated copy names the shipped default; the Detail carries
 			// the operator's actual limit for Verbose chat.
-			return LLMError{
+			llm := LLMError{
 				Code:      code,
 				Message:   defaultUserMessage(code),
 				Retryable: isRetryable(code),
 				Detail: buildDetail(nil, fmt.Sprintf(
 					"the model provider stopped responding for %s", se.SilentFor)),
 			}
+			// Notifications spec §13.2 N2 stalled final, when the provider
+			// of the stalled attempt is known.
+			llm.Provider, llm.Model, llm.Host = attemptIdentity(err)
+			if sentence, ok := n2FinalMessage(code, n2Facts{
+				Provider: llm.Provider, Host: llm.Host, Minutes: stallMinutes(err),
+			}); ok {
+				llm.Message = sentence
+				llm.ProviderMessage = true
+			}
+			return llm
 		}
 		return typedExitError(code, err)
 	}
@@ -1247,6 +1268,10 @@ func TranslateTurnError(err error) LLMError {
 			llm.ProviderMessage = true
 		}
 	}
+	// Notifications spec §13.2 N2: re-pick the final network and API lines
+	// for the presented code, with err's own reason (the text classifier
+	// above saw only its message).
+	applyN2Final(&llm, pe, err)
 	return llm
 }
 
@@ -1508,6 +1533,9 @@ type ProviderError struct {
 	Provider  string
 	Model     string
 	RequestID string
+	// Host is the host name of the failing attempt's endpoint
+	// (notifications spec §7.4 facts.host): no port, user name or password.
+	Host string
 }
 
 // Error implements error so *ProviderError can participate in the
@@ -1573,6 +1601,7 @@ func ProviderErrorFromFailover(fe *providers.FailoverError) *ProviderError {
 			// replacing with pp keeps the wrapping context visible.
 			pe.RequestID = pp.RequestID
 		}
+		pe.Host = common.FailureHost(fe.Wrapped)
 	}
 	// Provider-messages spec §7.2 (MAJ-110): the identity of the attempt
 	// that failed, carried by the FailoverError the chain stamped.
@@ -1658,6 +1687,7 @@ func errorToProviderError(err error) *ProviderError {
 		Status: 0,
 		Body:   "",
 		Err:    err,
+		Host:   common.FailureHost(err),
 	}
 }
 
@@ -1703,6 +1733,7 @@ func providerErrorFromChain(err error) *ProviderError {
 			Body:      pp.Body,
 			Err:       pp,
 			RequestID: pp.RequestID,
+			Host:      common.FailureHost(err),
 		}
 		var fe *providers.FailoverError
 		if errors.As(err, &fe) {

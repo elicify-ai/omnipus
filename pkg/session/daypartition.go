@@ -409,6 +409,10 @@ type TranscriptEntry struct {
 	// buildReplayErrorFrame) so the SPA renders the persisted entry
 	// exactly like the live frame.
 	ProviderMessage bool `json:"provider_message,omitempty"`
+	// ErrorHost is the host name of the failing attempt's endpoint on an
+	// error entry (notifications spec §7.4 facts.host, §11.4 item 5): no
+	// port, user name or password. Persisted and replayed as facts.host.
+	ErrorHost string `json:"error_host,omitempty"`
 	// CacheReadTokens and CacheWriteTokens carry the provider cache split for
 	// this assistant turn. Both are 0 for non-assistant entries and for legacy
 	// entries written before Wave 1 token tracking. Used to accumulate

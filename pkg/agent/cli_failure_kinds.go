@@ -638,7 +638,9 @@ func catalogueSentences(code LLMErrorCode) []string {
 	for _, variant := range variants {
 		candidates = append(candidates, variant)
 	}
-	return candidates
+	// Notifications spec §13.2: the no-quote and no-host forms of the N2
+	// lines are catalogue sentences too.
+	return append(candidates, n2DerivedForms(code)...)
 }
 
 // catalogueCodeHasSlots reports whether any of a code's chat sentences

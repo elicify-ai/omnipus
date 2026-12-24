@@ -147,7 +147,6 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 		modelID = pe.Model
 		requestID = pe.RequestID
 	}
-
 	message, assembled := assembledCatalogueSentence(code, message)
 	out := generated.LLMError{
 		Code:      string(code),
@@ -155,11 +154,22 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 		Retryable: retryable,
 		Detail:    &detail,
 	}
+	// Notifications spec §11.4 item 4: message_assembled replaces
+	// provider_message (no alias); the server's assembly alone sets it.
 	if assembled || providerMessageFor(code, providerID, modelID) != "" {
 		flag := true
 		out.MessageAssembled = &flag
 	}
-	if providerID != "" || modelID != "" || requestID != "" {
+	// §7.4 facts of the failing attempt: the fresh classification's host,
+	// status and provider words (host without port or credentials).
+	host, status, says := "", 0, ""
+	if p.ProviderError != nil {
+		host, status, says = translated.Host, translated.HTTPStatus, translated.ProviderSays
+	}
+	if says != "" {
+		out.ProviderSays = &says
+	}
+	if providerID != "" || modelID != "" || requestID != "" || host != "" || status > 0 {
 		out.Facts = &struct {
 			Host       *string `json:"host,omitempty"`
 			HttpStatus *int    `json:"http_status,omitempty"`
@@ -167,9 +177,13 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 			Provider   *string `json:"provider,omitempty"`
 			RequestId  *string `json:"request_id,omitempty"`
 		}{
+			Host:      stringPtr(host),
 			Model:     stringPtr(modelID),
 			Provider:  stringPtr(providerID),
 			RequestId: stringPtr(requestID),
+		}
+		if status > 0 {
+			out.Facts.HttpStatus = &status
 		}
 	}
 	return out
