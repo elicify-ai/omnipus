@@ -114,12 +114,15 @@ func TestPackagesExportPlanIDGaps_OnlyCreatingSessionMayExport(t *testing.T) {
 	cfg := api.agentLoop.GetConfig()
 	cfg.Gateway.DevModeBypass = false
 	cfg.Gateway.Users = nil
+	// FR-100 seeding (spec line 287, P3-B ruling 1): each sign-in lives in
+	// browser_sessions.json under the api's home; each cookie is
+	// "<id>.<secret>" (FR-077). The old single-slot session_token_hash
+	// seeding is removed (spec line 289).
+	seeded := laneCSeedStoreUsers(t, api.homePath, "plan-session-a", "plan-session-b")
 	for _, username := range []string{"plan-session-a", "plan-session-b"} {
-		plain, hash, err := middleware.MintSessionToken()
-		require.NoError(t, err)
-		cookies = append(cookies, plain)
+		cookies = append(cookies, seeded[username])
 		cfg.Gateway.Users = append(cfg.Gateway.Users, config.UserConfig{
-			Username: username, SessionTokenHash: config.BcryptHash(hash),
+			Username: username,
 		})
 	}
 	require.NotEqual(t, cookies[0], cookies[1], "two independently minted sessions, not two copies of one bearer")

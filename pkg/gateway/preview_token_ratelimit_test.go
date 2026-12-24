@@ -47,6 +47,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -174,6 +175,15 @@ func TestPreviewToken_RateLimitedAndCapped(t *testing.T) {
 			"FR-003k fixes the per-session cap at 8")
 
 		f := newPreviewFixture(t)
+		// FR-077 (spec line 1320): a session cookie MUST be `<id>.<secret>` — a
+		// raw literal matches no entry and is refused like any unknown cookie,
+		// so the cap below would measure refusals, not the cap. Both sessions
+		// here are real sign-ins of the fixture's account; the store reads the
+		// file once (spec line 248), so the second is seeded before the first
+		// mint (the store's first use), not appended after it.
+		second := laneCMintEntry(laneCNewStoreID(t), time.Now().UTC().Add(-time.Hour), "Chrome on macOS", "desktop")
+		laneCAppendStoreEntries(t, f.api.homePath, "library-preview-user", []laneCSignInEntry{second})
+		otherSession := laneCCookieValue(second)
 		for i := 0; i < MaxLivePreviewTokensPerSession+1; i++ {
 			name := fmt.Sprintf("capfile-%d.txt", i)
 			require.NoError(t, os.WriteFile(
@@ -188,7 +198,7 @@ func TestPreviewToken_RateLimitedAndCapped(t *testing.T) {
 				"workspace_id": f.workspaceID,
 				"path":         fmt.Sprintf("capfile-%d.txt", i),
 				"scope":        "file",
-			}, "session-cap")
+			}, f.sessionVal)
 			require.Equal(t, http.StatusCreated, rec.Code,
 				"mint %d must succeed — the cap is %d: %s",
 				i+1, MaxLivePreviewTokensPerSession, rec.Body.String())
@@ -198,7 +208,7 @@ func TestPreviewToken_RateLimitedAndCapped(t *testing.T) {
 			"workspace_id": f.workspaceID,
 			"path":         fmt.Sprintf("capfile-%d.txt", MaxLivePreviewTokensPerSession),
 			"scope":        "file",
-		}, "session-cap")
+		}, f.sessionVal)
 		require.Equal(t, http.StatusTooManyRequests, ninth.Code,
 			"FR-003k: the ninth live token in one session must be refused; body: %s",
 			ninth.Body.String())
@@ -209,7 +219,7 @@ func TestPreviewToken_RateLimitedAndCapped(t *testing.T) {
 			// as soon as one of them opened eight.
 			other := f.mintRaw(t, map[string]any{
 				"workspace_id": f.workspaceID, "path": "capfile-0.txt", "scope": "file",
-			}, "session-somebody-else")
+			}, otherSession)
 			require.Equal(t, http.StatusCreated, other.Code, other.Body.String())
 		})
 
@@ -220,7 +230,7 @@ func TestPreviewToken_RateLimitedAndCapped(t *testing.T) {
 			var first gen.LibraryPreviewTokenResponse
 			rec := f.mintRaw(t, map[string]any{
 				"workspace_id": f.workspaceID, "path": "capfile-0.txt", "scope": "file",
-			}, "session-cap")
+			}, f.sessionVal)
 			require.Equal(t, http.StatusCreated, rec.Code,
 				"re-minting an EXISTING scope rotates in place and must not be capped: %s",
 				rec.Body.String())
@@ -233,7 +243,7 @@ func TestPreviewToken_RateLimitedAndCapped(t *testing.T) {
 				"workspace_id": f.workspaceID,
 				"path":         fmt.Sprintf("capfile-%d.txt", MaxLivePreviewTokensPerSession),
 				"scope":        "file",
-			}, "session-cap")
+			}, f.sessionVal)
 			assert.Equal(t, http.StatusCreated, freed.Code,
 				"a revoked token must free its slot; body: %s", freed.Body.String())
 		})

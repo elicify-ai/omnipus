@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -23,6 +24,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 )
 
@@ -772,8 +774,9 @@ func (a *restAPI) withOptionalAuth(handler http.HandlerFunc) http.HandlerFunc {
 		// instead of falling through to anonymous. Like a non-matching bearer above,
 		// a cookie-parse error or no match is NOT a hard 401 here: it falls through
 		// to anonymous pass-through, keeping this the *optional*-auth path.
-		if user, err := middleware.ResolveUserFromCookie(r, cfg.Gateway.Users); err == nil && user != nil {
+		if user, entry, err := middleware.ResolveBrowserSignIn(r, a.signInStore(), cfg.Gateway.Users); err == nil && user != nil {
 			ctx := context.WithValue(r.Context(), UserContextKey{}, user)
+			ctx = middleware.WithBrowserSignIn(ctx, entry)
 			a.setCORSHeaders(w, r)
 			handler(w, r.WithContext(ctx))
 			return
@@ -803,46 +806,108 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Check rate limit before processing login.
 	if !globalLoginLimiter.check(ip, body.Username) {
 		jsonErr(w, http.StatusTooManyRequests, "too many login attempts, try again later")
 		return
 	}
 
-	// Generate bearer token and session token before the atomic update so we
-	// can return the bearer token in the response and issue the session cookie
-	// after the disk write succeeds.
 	token, err := generateUserToken(body.Username)
 	if err != nil {
 		slog.Error("auth: generate token failed", "error", err)
 		jsonErr(w, http.StatusInternalServerError, "login failed")
 		return
 	}
-	// Mint session token + bcrypt hash outside the config lock — bcrypt is
-	// intentionally slow and must not hold configMu for its duration.
-	sessionToken, sessionHash, err := middleware.MintSessionToken()
-	if err != nil {
-		slog.Error("auth: mint session token failed", "error", err)
-		jsonErr(w, http.StatusInternalServerError, "login failed")
-		return
-	}
-
-	// Pre-compute the bearer-token bcrypt hash and its embedded ID outside the
-	// config lock (bcrypt is intentionally slow; must not hold configMu).
-	// SEC-1: bcrypt only the secret body (config.TokenSecret) so the input stays
-	// under bcrypt's 72-byte ceiling — the ID prefix is non-secret routing data.
 	tokenHash, err := bcrypt.GenerateFromPassword([]byte(config.TokenSecret(token)), bcrypt.DefaultCost)
 	if err != nil {
 		slog.Error("auth: hash token failed", "error", err)
 		jsonErr(w, http.StatusInternalServerError, "login failed")
 		return
 	}
-	tokenID := config.TokenIDFromRaw(token)
-	createdAt := time.Now().UTC().Format(time.RFC3339)
-	sessionIssuedAt := middleware.FormatSessionIssuedAt(time.Now())
+	store := a.signInStore()
+	if store == nil {
+		slog.Error("auth: browser sign-in store unavailable")
+		jsonErr(w, http.StatusInternalServerError, "login failed")
+		return
+	}
+	// #1096 FR-076: label and device kind from the first 512 bytes of the
+	// User-Agent; the header itself is never stored or logged.
+	label, kind := browsersession.LabelFromUserAgent(r.Header.Get("User-Agent"))
+	in := loginWrite{
+		username: body.Username, password: body.Password,
+		tokenID: config.TokenIDFromRaw(token), tokenHash: string(tokenHash),
+		createdAt: time.Now().UTC().Format(time.RFC3339), label: label, kind: kind,
+	}
 
-	var evictedTokens int
-	if err := a.safeUpdateConfigJSON(func(m map[string]any) error {
+	// #1096 C-1 item 2: the whole sign-in holds the session registry lock.
+	var (
+		pending  *browsersession.Pending
+		evicted  int
+		loginErr error
+	)
+	_ = store.Do("sign-in", "login", func(tx *browsersession.Tx) error {
+		pending, evicted, loginErr = a.loginConfigUpdate(tx, in)
+		if loginErr != nil {
+			if pending != nil {
+				pending.Abort() // config.json not saved: restore the sign-in file
+			}
+			return nil
+		}
+		pending.Commit()
+		return nil
+	})
+	if err := loginErr; err != nil {
+		if errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrUserNotFound) {
+			jsonErr(w, http.StatusUnauthorized, "invalid credentials")
+			return
+		}
+		logsafeError("auth: login failed", "error", err)
+		if writeRequestRefusal(w, err) {
+			return
+		}
+		jsonErr(w, http.StatusInternalServerError, "login failed")
+		return
+	}
+
+	if evicted > 0 {
+		slog.Info("auth: evicted oldest bearer tokens over cap",
+			"username", body.Username, "evicted", evicted, "cap", config.MaxUserTokens)
+	}
+
+	globalLoginLimiter.recordSuccess(ip, body.Username)
+
+	middleware.WriteSessionCookie(w, r, pending.Cookie)
+
+	if err := middleware.IssueCSRFCookie(w, r); err != nil {
+		slog.Error("auth: issue CSRF cookie failed", "error", err)
+		jsonErr(w, http.StatusInternalServerError, "session init failed")
+		return
+	}
+
+	jsonOK(w, gen.LoginResponse{
+		Token:    token,
+		Username: body.Username,
+	})
+}
+
+// loginWrite is the input of one local sign-in write.
+type loginWrite struct {
+	username, password            string
+	tokenID, tokenHash, createdAt string
+	label, kind                   string
+}
+
+// loginConfigUpdate runs while the session registry lock is held (#1096
+// C-1 item 2): check the password, prepare the browser sign-in (its own file
+// write, not yet published), then add the bearer token to config.json. A
+// failure of either write leaves both files and memory as they were
+// (FR-078): the caller aborts a prepared sign-in whose config.json write
+// failed.
+func (a *restAPI) loginConfigUpdate(tx *browsersession.Tx, in loginWrite) (*browsersession.Pending, int, error) {
+	var (
+		pending *browsersession.Pending
+		evicted int
+	)
+	err := a.safeUpdateConfigJSON(func(m map[string]any) error {
 		gw, ok := m["gateway"].(map[string]any)
 		if !ok {
 			return fmt.Errorf("gateway config is not a map")
@@ -856,81 +921,30 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				continue
 			}
-			usernameStr, ok := userMap["username"].(string)
-			if !ok {
-				continue
-			}
-			if usernameStr != body.Username {
+			if name, _ := userMap["username"].(string); name != in.username {
 				continue
 			}
 			passwordHash, ok := userMap["password_hash"].(string)
 			if !ok {
 				return fmt.Errorf("user password_hash is not a string")
 			}
-			if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(body.Password)) != nil {
+			if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(in.password)) != nil {
 				return ErrInvalidCredentials
 			}
-			// SEC-1 / UAT #399: APPEND to the bearer-token set — never overwrite.
-			// Existing tokens for other tabs/devices/clients stay valid; the cap
-			// evicts only the oldest entries beyond config.MaxUserTokens.
-			evictedTokens = appendUserToken(userMap, tokenID, string(tokenHash), createdAt)
-			// Session-cookie token remains single-slot (one browser session
-			// cookie per login is the existing contract); overwrite as before.
-			userMap["session_token_hash"] = string(sessionHash)
-			// ADR-094 FR-015: the issue time next to the hash, so the
-			// planted-cookie guard can re-send this cookie with its
-			// original expiry.
-			userMap["session_issued_at"] = sessionIssuedAt
+			tx.Barrier()
+			if pending == nil { // a retried mutator reuses its prepared sign-in
+				p, err := tx.PrepareSignIn(in.username, in.label, in.kind)
+				if err != nil {
+					return err
+				}
+				pending = p
+			}
+			evicted = appendUserToken(userMap, in.tokenID, in.tokenHash, in.createdAt)
 			return nil
 		}
 		return ErrUserNotFound
-	}); err != nil {
-		if errors.Is(err, ErrInvalidCredentials) || errors.Is(err, ErrUserNotFound) {
-			jsonErr(w, http.StatusUnauthorized, "invalid credentials")
-			return
-		}
-		logsafeError("auth: login failed", "error", err)
-		if writeRequestRefusal(w, err) {
-			return
-		}
-		jsonErr(w, http.StatusInternalServerError, "login failed")
-		return
-	}
-
-	if evictedTokens > 0 {
-		slog.Info("auth: evicted oldest bearer tokens over cap",
-			"username", body.Username, "evicted", evictedTokens, "cap", config.MaxUserTokens)
-	}
-
-	// The new token is already live in memory: safeUpdateConfigJSON above ran
-	// refreshConfigAndRewireServices → SwapConfig, so withAuth reads the updated
-	// Gateway.Users immediately. We deliberately do NOT call triggerReloadAndWait here: a
-	// full service reload for a token append needlessly restarts channels/cron
-	// and can cancel an in-flight scheduled run (#412 — every login churned a
-	// reload that canceled Run-now turns).
-
-	// Reset rate limit counter on successful login.
-	globalLoginLimiter.recordSuccess(ip, body.Username)
-
-	// Issue the omnipus-session HttpOnly cookie (session-cookie auth path).
-	middleware.WriteSessionCookie(w, r, sessionToken)
-
-	// Issue a fresh __Host-csrf cookie so the SPA can echo it on subsequent
-	// state-changing requests (issue #97). Login is the canonical moment to
-	// rotate CSRF tokens — it coincides with a new bearer token.
-	// Cookie mint failure means the OS RNG is broken — refuse to return the
-	// bearer token to avoid issuing a session that cannot make CSRF-protected
-	// requests.
-	if err := middleware.IssueCSRFCookie(w, r); err != nil {
-		slog.Error("auth: issue CSRF cookie failed", "error", err)
-		jsonErr(w, http.StatusInternalServerError, "session init failed")
-		return
-	}
-
-	jsonOK(w, gen.LoginResponse{
-		Token:    token,
-		Username: body.Username,
 	})
+	return pending, evicted, err
 }
 
 // HandleValidateToken handles GET /api/v1/auth/validate.
@@ -954,8 +968,8 @@ func (a *restAPI) HandleValidateToken(w http.ResponseWriter, r *http.Request) {
 // HandleLogout handles POST /api/v1/auth/logout.
 // Revokes ONLY the caller's presented bearer token (SEC-1 / UAT #399) — the
 // user's other tokens stay valid, so concurrent sessions on other tabs/devices
-// are unaffected. It also clears the single-slot session_token_hash in
-// config.json and revokes both browser-side cookies (session + CSRF).
+// are unaffected. It also ends this browser's sign-in (#1096 FR-087) and
+// revokes both browser-side cookies (session + CSRF).
 // A CLI-token-authenticated caller (CLITokenContextKey) short-circuits
 // before any of that — it has no Gateway.Users row to look up.
 func (a *restAPI) HandleLogout(w http.ResponseWriter, r *http.Request) {
@@ -1041,9 +1055,31 @@ func (a *restAPI) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	// every token the user holds — concurrent sessions on other tabs/devices
 	// must remain valid. Recover the presented token from the Authorization
 	// header to locate its entry in the token set.
+	// #1096 FR-087: end only this browser's sign-in (Q2 A). The registry lock
+	// is released before the config.json write below (lock order, FR-095).
+	var signOutErr error
+	if current := callerSignIn(r); current != nil {
+		if store := a.signInStore(); store != nil {
+			_ = store.Do("sign-out", "logout", func(tx *browsersession.Tx) error {
+				_, signOutErr = tx.End(current.User, []string{current.ID}, browsersession.CauseSignOut)
+				return nil
+			})
+		}
+	}
+
 	var presentedToken string
 	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, "Bearer ") {
 		presentedToken = strings.TrimPrefix(auth, "Bearer ")
+	}
+	if presentedToken == "" {
+		middleware.ClearSessionCookie(w, r)
+		middleware.ClearCSRFCookie(w, r)
+		if signOutErr != nil {
+			jsonErr(w, http.StatusInternalServerError, errSignInRemovalNotSaved)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
 	presentedID := config.TokenIDFromRaw(presentedToken)
 	if err := a.safeUpdateConfigJSON(func(m map[string]any) error {
@@ -1064,9 +1100,6 @@ func (a *restAPI) HandleLogout(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			revokeUserToken(um, presentedToken, presentedID)
-			// Always clear the single-slot session-cookie hash — logout ends
-			// this browser session regardless of the bearer-token path.
-			um["session_token_hash"] = ""
 			return nil
 		}
 		return fmt.Errorf("user not found in config")
@@ -1084,6 +1117,10 @@ func (a *restAPI) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	// the server-side hashes were already cleared above.
 	middleware.ClearSessionCookie(w, r)
 	middleware.ClearCSRFCookie(w, r)
+	if signOutErr != nil {
+		jsonErr(w, http.StatusInternalServerError, errSignInRemovalNotSaved)
+		return
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -1120,45 +1157,61 @@ func (a *restAPI) HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "password change failed")
 		return
 	}
-	if err := a.safeUpdateConfigJSON(func(m map[string]any) error {
-		gw, ok := m["gateway"].(map[string]any)
-		if !ok {
-			return fmt.Errorf("gateway config not found")
+	store := a.signInStore()
+	if store == nil {
+		jsonErr(w, http.StatusInternalServerError, "password change failed")
+		return
+	}
+	// #1096 FR-083, C-1 item 2: the whole change holds the session registry
+	// lock: check the current password, end every browser sign-in (in
+	// memory, then the file), then write the new password and the cleared
+	// app tokens to config.json.
+	changeErr := store.Do("password-change", "change-password", func(tx *browsersession.Tx) error {
+		// C-1 item 2: check the current password, then end every sign-in,
+		// before the config.json write, so a failing config.json write still
+		// leaves every browser signed out.
+		if err := checkStoredPassword(a.configPath(), user.Username, body.CurrentPassword); err != nil {
+			return err
 		}
-		users, ok := gw["users"].([]any)
-		if !ok {
-			return fmt.Errorf("users not found")
-		}
-		for _, u := range users {
-			um, ok := u.(map[string]any)
+		tx.Barrier()
+		// A failed file write is logged by the store; the sign-ins stay
+		// refused in memory and the password still changes (FR-099).
+		_, _ = tx.EndAllExcept(user.Username, "", browsersession.CausePasswordChange)
+		return a.safeUpdateConfigJSON(func(m map[string]any) error {
+			gw, ok := m["gateway"].(map[string]any)
 			if !ok {
-				continue
+				return fmt.Errorf("gateway config not found")
 			}
-			if um["username"] != user.Username {
-				continue
-			}
-			passwordHash, ok := um["password_hash"].(string)
+			users, ok := gw["users"].([]any)
 			if !ok {
-				return fmt.Errorf("password_hash is not a string")
+				return fmt.Errorf("users not found")
 			}
-			if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(body.CurrentPassword)) != nil {
-				return ErrInvalidCredentials
+			for _, u := range users {
+				um, ok := u.(map[string]any)
+				if !ok {
+					continue
+				}
+				if um["username"] != user.Username {
+					continue
+				}
+				passwordHash, ok := um["password_hash"].(string)
+				if !ok {
+					return fmt.Errorf("password_hash is not a string")
+				}
+				if bcrypt.CompareHashAndPassword([]byte(passwordHash), []byte(body.CurrentPassword)) != nil {
+					return ErrInvalidCredentials
+				}
+				um["password_hash"] = string(newHash)
+				// SEC-1 / UAT #399: clear the whole bearer token set and the
+				// legacy single token hash, so old app tokens stop working.
+				um["tokens"] = []any{}
+				um["token_hash"] = ""
+				return nil
 			}
-			um["password_hash"] = string(newHash)
-			// Invalidate all existing sessions so the user must re-authenticate
-			// with the new password. SEC-1 / UAT #399: login now appends bearer
-			// tokens to the "tokens" set rather than the legacy single
-			// "token_hash" — clearing only the legacy field would leave every
-			// active bearer token in "tokens" live, so the password change would
-			// NOT log old sessions out. Clear the whole token set plus both
-			// legacy single-slot hashes.
-			um["tokens"] = []any{}
-			um["token_hash"] = ""
-			um["session_token_hash"] = ""
-			return nil
-		}
-		return ErrUserNotFound
-	}); err != nil {
+			return ErrUserNotFound
+		})
+	})
+	if err := changeErr; err != nil {
 		if errors.Is(err, ErrInvalidCredentials) {
 			jsonErr(w, http.StatusUnauthorized, "current password is incorrect")
 			return
@@ -1471,4 +1524,35 @@ func waitForReload(agentLoop *agent.AgentLoop, outcomes ...*reloadOutcomeTracker
 		)
 	}
 	return nil
+}
+
+// checkStoredPassword compares password with the stored hash of username in
+// config.json on disk (the password change reads disk, as before #1096).
+// Wrong password: ErrInvalidCredentials; no such user: ErrUserNotFound.
+func checkStoredPassword(path, username, password string) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+	var doc struct { // not-wire-format: decode-only view of the local config.json account list, never sent over any wire
+		Gateway struct {
+			Users []struct {
+				Username     string `json:"username"`
+				PasswordHash string `json:"password_hash"`
+			} `json:"users"`
+		} `json:"gateway"`
+	}
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("parse config: %w", err)
+	}
+	for _, u := range doc.Gateway.Users {
+		if u.Username != username {
+			continue
+		}
+		if bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte(password)) != nil {
+			return ErrInvalidCredentials
+		}
+		return nil
+	}
+	return ErrUserNotFound
 }

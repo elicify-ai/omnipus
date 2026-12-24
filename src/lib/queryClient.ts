@@ -2,6 +2,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { ApiError } from './api-error'
 import { ApiSchemaError } from './api/http'
 import { forceLogout } from './authLogout'
+import { setCheckingSignIn } from './signInCheck'
 import { checkTokenValidity, resetTokenValidationCache, type TokenVerdict } from '@/routes/authValidation'
 
 // ── Global 401 logout handler ─────────────────────────────────────────────────
@@ -31,11 +32,27 @@ import { checkTokenValidity, resetTokenValidationCache, type TokenVerdict } from
 
 let _pendingValidityRecheck: Promise<TokenVerdict> | null = null
 
+// signed-in-browsers-spec.md FR-097(b): the recheck gets a 5-second limit;
+// at the limit it counts as 'transient' (the session is kept and the query's
+// own error shows, as for any inconclusive check).
+export const VALIDITY_RECHECK_LIMIT_MS = 5_000
+
 function _recheckSessionValidity(): Promise<TokenVerdict> {
   if (!_pendingValidityRecheck) {
     resetTokenValidationCache()
-    _pendingValidityRecheck = checkTokenValidity(() => import('./api').then(({ validateToken }) => validateToken())).finally(() => {
+    // FR-097(b): the "checking sign-in" state starts before the recheck and
+    // ends with it, so error components show their loading presentation in
+    // between instead of an error.
+    setCheckingSignIn(true)
+    let limitTimer: ReturnType<typeof setTimeout> | undefined
+    const atLimit = new Promise<TokenVerdict>((resolve) => {
+      limitTimer = setTimeout(() => resolve('transient'), VALIDITY_RECHECK_LIMIT_MS)
+    })
+    const check = checkTokenValidity(() => import('./api').then(({ validateToken }) => validateToken()))
+    _pendingValidityRecheck = Promise.race([check, atLimit]).finally(() => {
+      clearTimeout(limitTimer)
       _pendingValidityRecheck = null
+      setCheckingSignIn(false)
     })
   }
   return _pendingValidityRecheck

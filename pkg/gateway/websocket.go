@@ -28,6 +28,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/email"
+	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
 	"github.com/elicify-ai/omnipus/pkg/pairing"
@@ -180,6 +181,10 @@ type WSHandler struct {
 	msgBus        *bus.MessageBus
 	agentLoop     *agent.AgentLoop
 	allowedOrigin string
+	// signInHome is $OMNIPUS_HOME as it stood when the handler was built; the
+	// browser sign-in set is bound to it if this handler is its first user
+	// (#1096, spec line 248). "" falls back to the environment at use.
+	signInHome string
 
 	// mailPresence is W1's ONE Mail panel presence registry
 	// (pkg/email/pool.go::PanelPresence), bound by boot via SetMailPresence
@@ -395,6 +400,10 @@ type wsConn struct {
 	// closeReq (cap 1) asks writePump to send the 4008 close frame; nil on a
 	// bare test fixture with no writePump.
 	closeReq chan struct{}
+	// signIn is the browser sign-in that authenticated this socket and its
+	// one-slot terminal request (#1096 FR-084); nil for other credentials.
+	signIn   *signInSocket
+	signInID string
 	// closeCode records 4008 once the connection was closed for falling too
 	// far behind (diagnostics and tests).
 	closeCode atomic.Int32
@@ -559,6 +568,9 @@ func newWSHandler(
 			CheckOrigin: wsCheckOrigin(allowedOrigin),
 		},
 	}
+	// #1096: remember the home in force now, so a sign-in set first bound by
+	// a handshake uses this home, not whatever $OMNIPUS_HOME holds later.
+	h.signInHome = config.OmnipusHomeDir()
 	// NOTE: Do NOT call msgBus.SetStreamDelegate(h) here.
 	// The channel Manager is the registered delegate; the bus's atomic.Pointer
 	// panics on a type mismatch if you store a different concrete type after boot.
@@ -663,6 +675,19 @@ func (h *WSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if !h.authenticateWS(conn, wc, r) {
 		return
+	}
+	// #1096 FR-095: a cookie-authenticated socket registers with its sign-in,
+	// re-checked under the socket registry lock; an end in between refuses
+	// it with 1008 through refuseWSAuth.
+	if wc.signInID != "" {
+		hub := browserSignInsFor(h.agentLoop, h.signInHome)
+		sock, ok := hub.registerSocket(wsChatPath, wc.signInID)
+		if !ok {
+			refuseWSAuth("ws", conn, r, h.agentLoop.GetConfig(), signInEndedRefusal, nil)
+			return
+		}
+		wc.signIn = sock
+		defer hub.unregisterSocket(wc.signInID, sock)
 	}
 	wc.browser = wsHandshakeIsBrowser(r) && !wc.isCLIToken
 
@@ -1049,8 +1074,9 @@ func writeCloseAuthFailedWithReason(conn *websocket.Conn, reason string) {
 func (h *WSHandler) authenticateWS(conn *websocket.Conn, wc *wsConn, r *http.Request) bool {
 	cfg := h.agentLoop.GetConfig()
 
-	if user, err := middleware.ResolveUserFromCookie(r, cfg.Gateway.Users); err == nil && user != nil {
+	if user, entry, err := middleware.ResolveBrowserSignIn(r, h.signInStore(), cfg.Gateway.Users); err == nil && user != nil {
 		wc.userID = user.Username // FR-073: needed for session_state user scoping
+		wc.signInID = entry.ID
 		conn.SetReadDeadline(time.Now().Add(wsPongWait))
 		return true
 	}
@@ -1065,7 +1091,7 @@ func (h *WSHandler) authenticateWS(conn *websocket.Conn, wc *wsConn, r *http.Req
 	// SPA) provably never arrives and then returning in silence. This gate
 	// only ever refuses — it cannot admit anyone — so it widens nothing; see
 	// classifyWSAuthRefusal for the full rationale and the measured defect.
-	if refusal, futile := classifyWSAuthRefusal(r, cfg); futile {
+	if refusal, futile := classifyWSAuthRefusal(r, cfg); futile || signInCookieRefused(r) {
 		refuseWSAuth("ws", conn, r, cfg, refusal, nil)
 		return false
 	}
@@ -1841,4 +1867,15 @@ func workflowStartRefusal(ws *generated.WorkflowStart) string {
 		return ""
 	}
 	return "Unknown workflow."
+}
+
+// wsChatPath is the chat socket route (#1096 registration barrier key).
+const wsChatPath = "/api/v1/chat/ws"
+
+// signInStore returns the browser sign-in store shared with the REST API.
+func (h *WSHandler) signInStore() *browsersession.Store {
+	if hub := browserSignInsFor(h.agentLoop, h.signInHome); hub != nil {
+		return hub.store
+	}
+	return nil
 }

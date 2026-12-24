@@ -104,15 +104,16 @@ func piRedNewDispatchHarness(t *testing.T) *piRedDispatchHarness {
 	}
 	cfg := api.agentLoop.GetConfig()
 
-	// Session user wired on the LIVE config (bcrypt of a fresh token) — the
-	// browser session-cookie auth path (auth.go's ResolveUserFromCookie
-	// fallback inside checkBearerAuth).
-	plaintext, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
+	// Session user wired on the LIVE config, its sign-in seeded in the
+	// browser_sessions.json store (FR-100, spec line 287, P3-B ruling 1) —
+	// the browser session-cookie auth path (FR-092: checkBearerAuth resolves
+	// the cookie against the store). The cookie is "<id>.<secret>" (FR-077).
+	storeHome := t.TempDir()
+	api.homePath = storeHome
+	plaintext, _ := laneCSeedStoreUser(t, storeHome, "pi-red-user")
 	h.sessionTok = plaintext
 	cfg.Gateway.Users = []config.UserConfig{{
-		Username:         "pi-red-user",
-		SessionTokenHash: config.BcryptHash(hash),
+		Username: "pi-red-user",
 	}}
 
 	mainMux := http.NewServeMux()

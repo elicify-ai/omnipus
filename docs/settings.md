@@ -4,10 +4,10 @@ Settings connects model providers, sets agent limits, records your context, and 
 
 ## What it is
 
-Settings has 12 sections in three groups, listed down the left side (on a phone, as a list you tap into):
+Settings has 13 sections in three groups, listed down the left side (on a phone, as a list you tap into):
 
 - **AI & agents**: Providers, Memory & recaps, System agents, Third-party agents, Limits
-- **Security**: Protection, Sandbox & network, Keys & secrets, Programs
+- **Security**: Protection, Sandbox & network, Keys & secrets, Programs, Sign-in
 - **System**: Gateway, Data & retention, About
 
 A section link, such as `/#/settings?tab=gateway`, names the section in the address, so reloading or sharing that link opens the same section. The browser's **Back** and **Forward** buttons revisit browsing-history entries; they need not select a different section.
@@ -20,7 +20,7 @@ Personal things are not sections here. Profile is its own screen, holding your n
 
 ### Saving changes
 
-A changed value is not stored until you press **Save changes**. As soon as a value differs from the saved one, a Save bar appears with the number of unsaved changes, **Discard** and **Save changes**. Buttons that act at once (Test, Check, Rotate, Restart, God Mode, Delete, Clear) are not part of a Save. **Programs** has no Save bar: connecting, pasting a token, disconnecting and its web-chat switch all take effect at once.
+A changed value is not stored until you press **Save changes**. As soon as a value differs from the saved one, a Save bar appears with the number of unsaved changes, **Discard** and **Save changes**. Buttons that act at once (Test, Check, Rotate, Restart, God Mode, Delete, Clear) are not part of a Save. **Programs** has no Save bar: connecting, pasting a token, disconnecting and its web-chat switch all take effect at once. **Sign-in** has no Save bar either: **End** and **Sign out other browsers** act at once after their confirmation, and **Discard** never undoes them.
 
 - Leaving a section, or following a link elsewhere in the app, with unsaved changes asks **Leave without saving 2 changes?** (with your number) first. **Stay** keeps you where you were; **Leave** drops the changes. On a phone the **Settings** back button asks the same. Closing or reloading the tab gets the browser's own question.
 - The same question appears when you use the browser's **Back** or **Forward** button, or type another Settings address into the address bar. **Stay** keeps your changes and returns you to the section you left, without reloading the page. An address that reloads the page or leaves the app gets the browser's own question instead. Two limits, only in browsers that do not offer the Navigation API (the browser feature that tells a page which history entry it is on): a jump of several entries at once through the browser's history list, to or from a typed address, can end on the wrong entry; and after a typed address, a slow device can show the leave question a second time.
@@ -161,6 +161,7 @@ Each section and neighbor screen has one job.
 | Settings, Sandbox & network | Sandbox mode, filesystem model, shell workspace limit, allowed folders, internal network addresses (all asking for your password, on one Save), and the network proxy for shell commands (on the same Save, no password, applies after a gateway restart) |
 | Settings, Keys & secrets | The credential vault |
 | Settings, Programs | Connected command-line programs such as `gh` and `fly`: their saved token, its account check, custom programs, and whether agents may use them for web-chat work |
+| Settings, Sign-in | The browsers signed in to your account, this one first; **End** one you no longer use, or **Sign out other browsers** (see [Sign-in](#sign-in)) |
 | Settings, Gateway | Bind address, port, gateway token, preview server, log level (locked when the `OMNIPUS_LOG_LEVEL` environment variable sets it); restarting the gateway |
 | Settings, Data & retention | How long chat history and memory are kept, storage numbers, Backup and restore (self-hosted edition), clearing all chat history |
 | Settings, About | Version and build information, including the **Build commit**, or a line saying it is still loading or could not be read. **Copy** puts the system information on the clipboard, with the build commit when it has loaded |
@@ -176,9 +177,10 @@ Old links keep working. An old `?tab=` name opens the section that holds those s
 | `security` | Protection |
 | `chat` | Profile, Chat display |
 | `backup`, `backups`, `restore` | Data & retention, at the **Backup and restore** row |
-| `context`, `devices`, `signin`, or a name Settings does not know | Providers |
+| `signin`, `devices` | Sign-in |
+| `context`, or a name Settings does not know | Providers |
 
-Device pairing and signed-in browsers are not in Settings at the moment. The installation-wide tool permissions, the unverified-skill setting and web search are not in Settings either: they live on [Skills & Tools](skills.md).
+Device pairing is not in Settings at the moment; searching for it says so. The installation-wide tool permissions, the unverified-skill setting and web search are not in Settings either: they live on [Skills & Tools](skills.md).
 
 **Voice input**, under **Settings → Providers**, holds the **Active transcriber**: the one service that turns your voice messages into text. Only configured services are offered. A keyed voice service needs its saved key; Audio Model is configured by its voice-model setting and does not need a separate service key here. Changing the transcriber is part of the Providers Save and asks for your password. Each voice service has its own row; for a keyed service, **Add key** or **Edit key** opens a side panel with the key field and a show/hide button, and **Save key** there asks for your password. The default model on the same page is saved by the same **Save changes**; it does not ask for the password.
 
@@ -507,6 +509,30 @@ The gateway token, under Gateway → Access, is used by apps and programs to sig
 **From a chat.** An agent in the web chat can ask for a program's token on the secure card. The card names the program and says the token is shared by every agent you switch the program on for. After you save it, the card shows **Stored — checking the account…** and then the check result; if a newer token replaces it first, the card says **Stored — replaced by a newer token**. A program card can be filled in only from Omnipus in your browser: a script using your API token is refused, and the card says **Open Omnipus in your browser to enter this token.**
 
 Only a person signed in to the web app can use this tab. Agents, the command line and API tokens cannot read or change it. Switching a program on for an agent is done in the agent's profile; see [agents](agents.md#programs).
+
+## Sign-in
+
+**Settings → Sign-in** lists the browsers signed in to your account. Searching Settings for "browsers", "signed in" or "sign out other browsers" opens it, and so do `?tab=signin` and the old `?tab=devices`. How many browsers may be signed in, how long a sign-in lasts and what to do about a lost device are on the [security page](security.md#signed-in-browsers).
+
+Each row shows the browser and system (for example "Chrome on macOS"), when it signed in, and when it was last used, or "Not used since the server restarted". This browser comes first, marked **This browser**, and has no End button. Under the rows: "Up to 10 browsers stay signed in at once. Signing in on an 11th ends the one used longest ago. After the server restarts, browsers not used since then are ended first, earliest sign-in first."
+
+| Action | What happens |
+|---|---|
+| **End** on a row | Asks "End this browser's sign-in?" ("<browser> will be signed out. You stay signed in here."). **End sign-in** ends it at once. |
+| **Sign out other browsers…** | Shown when another browser is signed in. Asks "Sign out other browsers?" ("Every browser except this one will be signed out. You stay signed in here."). Confirming ends every other browser at once. With only this browser signed in, the section says **No other browsers are signed in** instead. |
+
+While an action waits for the server, the confirmation shows **Ending…** or **Signing out…** and cannot be cancelled; it waits at most 15 seconds. After every action the list reloads, and one line under the **Signed-in browsers** heading, above the list, says what happened; it stays until your next action:
+
+| Result | What the section says |
+|---|---|
+| Ended | "<browser> is signed out." |
+| Already gone | "That browser was already signed out." |
+| Other browsers ended | "1 other browser is signed out.", "<n> other browsers are signed out." or "No other browsers were signed in." |
+| The server answered with an error | "Ending <browser> answered with an error." or "Signing out other browsers answered with an error.", then "The list below shows the current state." |
+| No answer within 15 seconds | "No answer was received for …" and "The list below has been refreshed." The screen cannot tell whether the action happened, so the reloaded list shows the current state. |
+| No answer, and the list could not reload either | The same sentence ending "and the list could not be refreshed. It may be out of date." |
+
+If the list cannot load at all, the section says **Signed-in browsers could not be loaded:** with the reason and **Retry**. If a reload fails after it loaded, the rows stay with "The list could not be refreshed: <reason>. It may be out of date." and **Retry**; **End** and **Sign out other browsers…** keep working, and a browser that is already gone answers "That browser was already signed out." If this browser's own sign-in ended meanwhile, any action goes to the sign-in screen.
 
 ## Limits and things to watch
 

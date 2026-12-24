@@ -12,7 +12,7 @@
 //
 // Auth model (FR-023): TOKEN-ONLY. The path token IS the credential. This
 // route is registered BARE on the MAIN gateway listener (ADR-044 — there is no
-// separate preview listener), without RequireSessionCookieOrBearer; it is
+// separate preview listener), without any cookie or bearer auth; it is
 // CSRF- and Origin-check-exempt by the /preview/ path prefix.
 //
 // Static mode: path-traversal guard → MIME → buffered/streaming response.

@@ -318,7 +318,8 @@
       "port": 6082,
       "solo": true,
       "specs": [
-        "tests/e2e/fr050-preauth-window.spec.ts"
+        "tests/e2e/fr050-preauth-window.spec.ts",
+        "tests/e2e/signed-in-browsers.spec.ts"
       ]
     }
   ]

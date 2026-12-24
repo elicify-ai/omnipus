@@ -21,7 +21,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/crypto/bcrypt"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -35,21 +34,19 @@ import (
 const (
 	uploadSecretBytes         = "UPLOAD-SECRET-BYTES-716"
 	workspaceMediaSecretBytes = "WORKSPACE-MEDIA-SECRET-BYTES-716"
-	ownerSessionCookie        = "owner-session-cookie-716"
 )
 
-func seedOwnerSession(t *testing.T, api *restAPI) {
+// seedOwnerSession seeds the owner's browser sign-in in the store (FR-100,
+// spec line 287, P3-B ruling 1) and returns the sign-in's plaintext cookie
+// value "<id>.<secret>" (FR-077). The old single-slot session_token_hash
+// seeding is removed (spec line 289).
+func seedOwnerSession(t *testing.T, api *restAPI) string {
 	t.Helper()
-	hash, err := bcrypt.GenerateFromPassword([]byte(ownerSessionCookie), bcrypt.MinCost)
-	require.NoError(t, err)
+	cookie, _ := laneCSeedStoreUser(t, api.homePath, "owner")
 	api.agentLoop.GetConfig().Gateway.Users = []config.UserConfig{{
-		Username:         "owner",
-		SessionTokenHash: config.BcryptHash(hash),
+		Username: "owner",
 	}}
-}
-
-func ownerCookie() *http.Cookie {
-	return &http.Cookie{Name: middleware.SessionCookieName, Value: ownerSessionCookie}
+	return cookie
 }
 
 // serveRegistered drives the production route table (registerAdditionalEndpoints)
@@ -150,10 +147,11 @@ func TestUploads_InvalidSessionCookie_Is401_AndReturnsNoBytes(t *testing.T) {
 
 func TestUploads_SessionCookie_ReturnsExactBytes(t *testing.T) {
 	api := newUploadTestAPI(t)
-	seedOwnerSession(t, api)
+	ownerCookie := seedOwnerSession(t, api)
 	path := plantChatUpload(t, api)
 
-	rec := serveRegistered(t, api, http.MethodGet, path, nil, []*http.Cookie{ownerCookie()})
+	rec := serveRegistered(t, api, http.MethodGet, path, nil,
+		[]*http.Cookie{{Name: middleware.SessionCookieName, Value: ownerCookie}})
 	require.Equal(t, http.StatusOK, rec.Code, "body=%s", rec.Body.String())
 	assert.Equal(t, uploadSecretBytes, rec.Body.String(),
 		"issue #716: a signed-in session still receives the exact uploaded bytes")
@@ -170,10 +168,11 @@ func TestWorkspaceMedia_Unauthenticated_Is401_AndReturnsNoBytes(t *testing.T) {
 
 func TestWorkspaceMedia_SessionCookie_ReturnsExactBytes(t *testing.T) {
 	api := newUploadTestAPI(t)
-	seedOwnerSession(t, api)
+	ownerCookie := seedOwnerSession(t, api)
 	path := plantWorkspaceMedia(t, api)
 
-	rec := serveRegistered(t, api, http.MethodGet, path, nil, []*http.Cookie{ownerCookie()})
+	rec := serveRegistered(t, api, http.MethodGet, path, nil,
+		[]*http.Cookie{{Name: middleware.SessionCookieName, Value: ownerCookie}})
 	require.Equal(t, http.StatusOK, rec.Code, "body=%s", rec.Body.String())
 	assert.Equal(t, workspaceMediaSecretBytes, rec.Body.String(),
 		"issue #716: a signed-in session still receives the exact workspace media bytes")

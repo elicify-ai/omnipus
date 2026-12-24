@@ -85,14 +85,15 @@ func newIdleCancelServer(t *testing.T, provider providers.LLMProvider) (*httptes
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
-	cookie, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err, "SETUP: mint cookie + hash pair")
+	// FR-100 seeding (spec line 287, P3-B ruling 1): browser_sessions.json
+	// under $OMNIPUS_HOME; the cookie is "<id>.<secret>" (FR-077).
+	cookie, _ := laneCSeedStoreUser(t, home, sv22User)
 	workspaceDir := filepath.Join(home, "workspace")
 	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
 			Host: "127.0.0.1", Port: 0,
-			Users: []config.UserConfig{{Username: sv22User, SessionTokenHash: config.BcryptHash(hash)}},
+			Users: []config.UserConfig{{Username: sv22User}},
 		},
 		Agents: config.AgentsConfig{
 			Defaults: config.AgentDefaults{Home: workspaceDir, DefaultModel: config.DefaultModel{Model: "idle-cancel"}, MaxTokens: 4096},
@@ -107,7 +108,7 @@ func newIdleCancelServer(t *testing.T, provider providers.LLMProvider) (*httptes
 	// Production steering wiring (gateway_boot.go::wireSteerDeps), the same
 	// shape newRedirectStreamServer uses.
 	boot := session.NewBootEpochStore(home)
-	_, err = boot.Mint()
+	_, err := boot.Mint()
 	require.NoError(t, err)
 	al.SetBootEpochStore(boot)
 	lifecycle := session.NewLifecycleStore(filepath.Join(home, "session_lifecycle"))

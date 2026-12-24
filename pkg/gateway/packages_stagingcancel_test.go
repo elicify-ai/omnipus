@@ -25,7 +25,6 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/stretchr/testify/require"
 )
@@ -510,14 +509,15 @@ func TestPackageApply_SessionRefusalsBeforeHandler(t *testing.T) {
 	// (middleware/csrf.go). These requests authenticate the way the SPA does
 	// — an omnipus-session cookie — so a wired session user is needed. The
 	// user also carries the harness bearer as its TokenHash so the upload
-	// fixtures keep authenticating.
-	plaintext, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
+	// fixtures keep authenticating. The sign-in lives in the browser sign-in
+	// store (FR-100, spec line 287, P3-B ruling 1); the cookie is
+	// "<id>.<secret>" (FR-077). The old single-slot session_token_hash
+	// seeding is removed (spec line 289).
+	plaintext, _ := laneCSeedStoreUser(t, api.homePath, "b1-session-user")
 	cfg := api.agentLoop.GetConfig()
 	cfg.Gateway.Users = []config.UserConfig{{
-		Username:         "b1-session-user",
-		TokenHash:        hashBearer(t, packageTestBearer),
-		SessionTokenHash: config.BcryptHash(hash),
+		Username:  "b1-session-user",
+		TokenHash: hashBearer(t, packageTestBearer),
 	}}
 
 	chain := buildProductionMiddlewareChain(api, packageRouteMux(t, api))
