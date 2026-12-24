@@ -33,7 +33,7 @@ Two `Dockerfile`s ship in `docker/`. They are not two flavours of the same build
 
 ADR-067 decided the project should ship **one** container image, the heavy one. That decision is recorded, and part of it has landed — but the consolidation is not finished, and this guide describes what exists today rather than what is planned:
 
-- The image you **pull** is still the release image, not the heavy one. It moved from Alpine to Debian slim so it can carry the PDF renderer for document previews (see "Document previews in the published image" below). The x86-64 image also carries a browser (see "The published image and browser tools"); it still has no Python or Node.
+- The image you **pull** is still the release image, not the heavy one. It moved from Alpine to Debian slim so it can carry the PDF renderer for document previews (see "Document previews in the published image" below). The x86-64 image also carries a browser (see "The published image and browser tools"); it still has no Python or Node. It does include `git`, so an agent can give a helper its own isolated copy of a project repository to work in.
 - `Dockerfile.heavy` is still **build-it-yourself**. Nothing publishes it.
 - Merging the two is genuine redesign work, not a path swap: goreleaser's container model copies an already-built binary, while the heavy image compiles its own. A single Dockerfile would have to accept goreleaser's prebuilt binary *and* carry the heavy runtime. That is tracked as follow-up work. See ADR-067 §10.1.
 
