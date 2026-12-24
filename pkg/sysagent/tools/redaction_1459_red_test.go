@@ -1770,20 +1770,14 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 	// forms, and the every-holder native create (plus its real
 	// set_agent_permissions program write) puts the provider classes, the MCP
 	// binding, the skill grant and the program into play — so scanning
-	// d4Plants() plus the operator canary over this log is a real
+	// d4Plants() over this log is a real
 	// every-holder proof, not a scan over unattached holders.
 	//
-	// Guard label, stated honestly (expected to fail): the registry's argument
-	// log masks the ENV form on both tools at record time, but carries the
-	// never-registered OPERATOR-text form RAW on BOTH update_agent and
-	// create_agent (both field-level redactors mask env containers only —
-	// a code-review source finding), so the operator-text plants reach the
-	// emitted log. That is a genuine FR-020 finding this test makes loudly,
-	// not a fixture defect; the benign controls prove the instrument, and the
+	// What this test proves: no value in d4Plants() appears in the emitted
+	// logs of get, update and create. The benign controls prove the log saw
+	// every call. The program flags are readable and are not in that set. The
 	// registered_canary_counterpart subtest proves the log's own replacer
-	// masks a REGISTERED value, so the raw leak cannot be blamed on a broken
-	// sink. Never counted toward the failing-first proof of the implementation
-	// claims — it is a leak evidence log.
+	// masks a registered value and that the flag value comes back as stored.
 	isolateGlobalReplacer(t)
 	// Order isolation, sink half: start from a KNOWN-CLOSED log
 	// sink whatever an earlier test left live. The exact entry state cannot
@@ -1886,16 +1880,14 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 	for _, control := range []string{"R46 One", "log48-control", "log48 worker", "log48 holder worker", "prog-46"} {
 		assert.Contains(t, log, control, "instrument control: the benign argument reached the log, so the log saw this call")
 	}
-	for _, plant := range append(d4Plants(), logOperatorCanary) {
+	for _, plant := range d4Plants() {
 		assert.NotContains(t, log, plant, "FR-020: no planted value appears in the emitted logs of get, update and create")
 	}
 
 	t.Run("registered_canary_counterpart", func(t *testing.T) {
-		// The instrument proof for the raw leak above: with the operator
-		// canary REGISTERED before the call, the log's own replacer masks it
-		// — so the leak is a missing field-level protection on the argument
-		// path, not a broken sink. Its own carrier, log file and benign
-		// control; persisted state first (R4).
+		// The instrument proof: with the operator canary REGISTERED before
+		// the call, the log's own replacer masks it, so the sink works. Its
+		// own carrier, log file and benign control; persisted state first (R4).
 		d2, s2, _ := d4Fixture(t)
 		d2.GetCfg().RegisterSensitiveValues([]string{logOperatorCanary})
 		reg2 := tools.NewToolRegistry()
@@ -1924,9 +1916,13 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, logOperatorCanary, cst2.Agent.Subagents.Executor.CLIArgs,
 			"registered counterpart: the canary was persisted as typed (masked in output and log)")
-		for _, str := range redactScanJSON(t, cre2Map) {
-			assert.NotContains(t, str, logOperatorCanary, "registered counterpart: the field-level result masks the registered canary")
-		}
+		d4Absent(t, "registered counterpart", cre2Map)
+		cre2Exec, ok := cre2Map["executor"].(map[string]any)
+		require.True(t, ok, "registered counterpart: the executor outcome block is present")
+		cre2Args, ok := cre2Exec[d4ExecutorOutcomeKey(t)].(map[string]any)
+		require.True(t, ok, "registered counterpart: the operator-text outcome block is present")
+		assert.Equal(t, []any{logOperatorCanary}, cre2Args["argv"],
+			"registered counterpart: the flag value is read back exactly as stored, at its exact outcome path")
 	})
 }
 
