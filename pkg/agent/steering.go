@@ -40,6 +40,12 @@ type steeringQueue struct {
 	// UTF-8 body bytes the ordinary items waiting for ONE scope may add up to.
 	// Guarded by mu; set at boot and on every reload by SetAggregateCap.
 	aggregateCap int
+	// copyRemoval holds, per helper session, the mark the run end step sets
+	// while it removes that helper's isolated copy (#1979 FR-038). It has
+	// its own leaf lock: it is set while mu is held, and read inside a
+	// lifecycle record change, which must never wait for mu.
+	copyRemovalMu sync.Mutex
+	copyRemoval   map[string]*isolationCopyRemovingError
 }
 
 type steeringTerminalTransition struct {
@@ -54,10 +60,6 @@ type steeringTerminalTransition struct {
 	// same-generation continuation on delivery failure); the buffer is
 	// never GC'd silently.
 	finishingItems []steeringQueueItem
-	// removingCopy is set by markCopyRemoval when the run end step is about
-	// to remove the helper's isolated copy (#1979 FR-038); from then on an
-	// item is refused instead of accepted. It goes away with the window.
-	removingCopy *isolationCopyRemovingError
 }
 
 type steeringQueueItem struct {
@@ -185,11 +187,11 @@ func (sq *steeringQueue) pushItemScope(scope string, item steeringQueueItem) err
 func (sq *steeringQueue) pushItemScopeChecked(scope string, item steeringQueueItem, checkOpen func() error) (finishing bool, err error) {
 	scope = normalizeSteeringScope(scope)
 	sq.mu.Lock()
+	if removing := sq.copyRemovalRefusal(scope); removing != nil {
+		sq.mu.Unlock()
+		return false, removing
+	}
 	if transition := sq.terminalizing[scope]; transition != nil {
-		if transition.removingCopy != nil {
-			sq.mu.Unlock()
-			return false, transition.removingCopy
-		}
 		// Round-3 finishing window: accept the item into the transition's
 		// own buffer rather than the main queue. The closing hand-off
 		// (runTerminalTransition / completeSteeredTurn) reads this buffer
@@ -395,28 +397,49 @@ func (sq *steeringQueue) finishingPending(scope string) bool {
 // markCopyRemoval decides, under the queue's lock, whether the run end step
 // may remove scope's isolated copy now (#1979 FR-038): false when input was
 // accepted into the open finishing window (the copy stays for the next
-// round); otherwise it marks the window so every later item is refused with
-// the removed-copy sentence, and returns true. Without an open window
-// nothing can be accepted into it, so the removal goes ahead.
+// round). Otherwise it sets the helper's removal mark and returns true; from
+// then on an item is refused (pushItemScopeChecked), and so is a revival
+// (reviveStoppedSessionWith), until clearCopyRemoval.
 func (sq *steeringQueue) markCopyRemoval(scope, outcome string) bool {
 	sq.mu.Lock()
 	defer sq.mu.Unlock()
 	scope = normalizeSteeringScope(scope)
-	transition := sq.terminalizing[scope]
-	if transition == nil {
-		return true
-	}
-	if len(transition.finishingItems) > 0 {
+	if transition := sq.terminalizing[scope]; transition != nil && len(transition.finishingItems) > 0 {
 		return false
 	}
-	transition.removingCopy = &isolationCopyRemovingError{sessionID: scope, outcome: outcome}
+	sq.copyRemovalMu.Lock()
+	defer sq.copyRemovalMu.Unlock()
+	if sq.copyRemoval == nil {
+		sq.copyRemoval = make(map[string]*isolationCopyRemovingError)
+	}
+	sq.copyRemoval[scope] = &isolationCopyRemovingError{sessionID: scope, outcome: outcome}
 	return true
 }
 
-// isolationCopyRemovingError refuses an item that arrives after the run end
-// step marked the helper's clean copy for removal: the sender is told the
-// copy was removed at that final end (spec C-2). It is also a closed scope,
-// so wake paths treat it like any finished helper.
+// clearCopyRemoval drops scope's removal mark once the removal result is
+// recorded, or once the copy is kept after all.
+func (sq *steeringQueue) clearCopyRemoval(scope string) {
+	sq.copyRemovalMu.Lock()
+	defer sq.copyRemovalMu.Unlock()
+	delete(sq.copyRemoval, normalizeSteeringScope(scope))
+}
+
+// copyRemovalRefusal is scope's removal mark as the refusal, nil without
+// one. It takes only the leaf lock, so it is safe inside a record change.
+func (sq *steeringQueue) copyRemovalRefusal(scope string) error {
+	sq.copyRemovalMu.Lock()
+	defer sq.copyRemovalMu.Unlock()
+	if removing := sq.copyRemoval[normalizeSteeringScope(scope)]; removing != nil {
+		return removing
+	}
+	return nil
+}
+
+// isolationCopyRemovingError is the typed refusal of an item or a revival
+// that arrives while the run end step removes the helper's clean copy: it
+// names the session and its final outcome, so each entry point can say it
+// in its own words. Its own text is the spec C-2 sentence. It is also a
+// closed scope, so wake paths treat it like any finished helper.
 type isolationCopyRemovingError struct {
 	sessionID string
 	outcome   string
@@ -913,7 +936,20 @@ func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID str
 			return false, fmt.Errorf("steer: revive %q: %w", sessionID, aerr)
 		}
 	}
-	newGeneration, rerr := al.steerCanceller().Revive(ctx, sessionID, by)
+	// #1979 FR-038: the removal mark is read inside the record change that
+	// starts the next round, so either this revival comes first and the run
+	// end step keeps the copy, or the mark comes first and this is refused.
+	newGeneration, rerr := al.steerCanceller().reviveWithExecution(ctx, sessionID, by, nil, nil,
+		func(*session.LifecycleRecord) error {
+			if al.steering == nil {
+				return nil
+			}
+			return al.steering.copyRemovalRefusal(sessionID)
+		})
+	var removing *isolationCopyRemovingError
+	if errors.As(rerr, &removing) {
+		return false, removing
+	}
 	if rerr != nil {
 		// Gate SFH#6: record the failed revive so the D2 launch backstop
 		// refuses truthfully instead of send-a-new-message — the user's

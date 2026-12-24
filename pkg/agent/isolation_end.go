@@ -116,14 +116,40 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 	case len(users) > 0:
 		res = isolationEndResult{deferred: true, inUse: true}
 	default:
+		var marked bool
+		var reloadErr error
 		mayRemove := func() bool {
-			return al.steering == nil || al.steering.markCopyRemoval(rec.SessionID, isolationOutcomeWord(cur.State))
+			if al.steering == nil {
+				return true
+			}
+			if !al.steering.markCopyRemoval(rec.SessionID, isolationOutcomeWord(cur.State)) {
+				return false
+			}
+			marked = true
+			// A revival that started a new round before the mark keeps the
+			// copy; one after it is refused by the mark.
+			again, loadErr := lifecycle.Load(rec.SessionID)
+			if loadErr != nil {
+				reloadErr = loadErr
+				return false
+			}
+			return again.Generation == commit.Generation
 		}
+		// The mark goes only after the result below is recorded, on every
+		// path; the recorded marker refuses from then on.
+		defer func() {
+			if marked {
+				al.steering.clearCopyRemoval(rec.SessionID)
+			}
+		}()
 		res = settleIsolationCopyGuarded(context.WithoutCancel(ctx), c, workspace.WorkspaceDir(omnipusHome(), cur.WorkspaceID), mayRemove)
+		if reloadErr != nil {
+			return fmt.Errorf("steer: complete: isolated copy at %s kept: re-read %q before the removal: %w", c.Path, rec.SessionID, reloadErr)
+		}
 	}
 	if res.withheld {
-		// FR-038: a message accepted during the check starts the next round
-		// in this same copy, exactly as one accepted before it.
+		// FR-038: a message accepted during the check, or a new round begun
+		// before the removal, keeps this same copy for that round.
 		return nil
 	}
 	helper := al.isolationHelperName(cur.AgentID, cur.Is3P)
