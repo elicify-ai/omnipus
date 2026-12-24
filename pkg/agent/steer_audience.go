@@ -383,6 +383,8 @@ func deliverySummary(msg generated.SessionMessage) string {
 		}
 	case "error":
 		if v, err := msg.AsSessionMessageError(); err == nil {
+			// Non-fatal first: the helper is still running, so the message
+			// is a notice, whatever its text says.
 			if !v.Fatal {
 				return fmt.Sprintf("A delegated session sent a notice: %s", v.Text)
 			}
