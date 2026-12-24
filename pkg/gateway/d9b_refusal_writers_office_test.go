@@ -135,34 +135,32 @@ func d9bWriterRows() []d9bWriterRow {
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal
 		}},
 		{"22_logout", func(t *testing.T) (d9Outcome, string) {
-			api, _ := newTestRestAPIWithUser(t, "d9bout", "Pass1111")
-			// A real login first (FR-100, spec line 287: the sign-in lives in
-			// browser_sessions.json). Its response token is what makes the
-			// logout a config writer at all: the cookie sign-out is a store
-			// write — the no-bearer branch of rest_auth.go::HandleLogout
-			// clears the cookies and answers 204 without touching
-			// config.json — so the write this row refuses is the presented
-			// bearer token's revocation (the safeUpdateConfigJSON branch).
+			api, tmpDir := newTestRestAPIWithUser(t, "d9bout", "Pass1111")
+			// A real sign-in first (FR-100, spec line 287: the sign-in lives
+			// in browser_sessions.json). Sign-in creates no bearer token
+			// (issue #2229), so the presented bearer comes from a row
+			// planted AFTER the sign-in — a saved sign-in removes the
+			// account's older rows. The bearer is what makes the logout a
+			// config writer at all: the cookie sign-out is a store write —
+			// the no-bearer branch of rest_auth.go::HandleLogout clears the
+			// cookies and answers 204 without touching config.json — so the
+			// write this row refuses is the presented bearer token's
+			// revocation (the safeUpdateConfigJSON branch).
 			wl := httptest.NewRecorder()
 			rl := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
 				strings.NewReader(`{"username":"d9bout","password":"Pass1111"}`))
 			rl.Header.Set("Content-Type", "application/json")
 			api.HandleLogin(wl, rl)
-			require.Equal(t, http.StatusOK, wl.Code, "instrument: the seed login must succeed; body=%s", wl.Body.String())
-			var loginBody struct {
-				Token string `json:"token"`
-			}
-			require.NoError(t, json.Unmarshal(wl.Body.Bytes(), &loginBody),
-				"instrument: the seed login answers the contract login body; body=%s", wl.Body.String())
-			require.NotEmpty(t, loginBody.Token, "instrument: the seed login returns a bearer token")
+			require.Equal(t, http.StatusOK, wl.Code, "instrument: the seed sign-in must succeed; body=%s", wl.Body.String())
 			cookies := parseCookiesFromRecorder(wl)
 			session, ok := cookies[middleware.SessionCookieName]
-			require.True(t, ok, "instrument: the seed login set the session cookie")
+			require.True(t, ok, "instrument: the seed sign-in set the session cookie")
+			plantedToken := plantTokenRow2229R2(t, tmpDir, "d9bout")
 			refusal, before := d9SeedOverlap(t, api)
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
 			r.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: session.Value})
-			r.Header.Set("Authorization", "Bearer "+loginBody.Token)
+			r.Header.Set("Authorization", "Bearer "+plantedToken)
 			r = injectUser(r, "d9bout")
 			api.HandleLogout(w, r)
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal

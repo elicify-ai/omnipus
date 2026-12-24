@@ -6,9 +6,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -811,18 +809,9 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	token, err := generateUserToken(body.Username)
-	if err != nil {
-		slog.Error("auth: generate token failed", "error", err)
-		jsonErr(w, http.StatusInternalServerError, "login failed")
-		return
-	}
-	tokenHash, err := bcrypt.GenerateFromPassword([]byte(config.TokenSecret(token)), bcrypt.DefaultCost)
-	if err != nil {
-		slog.Error("auth: hash token failed", "error", err)
-		jsonErr(w, http.StatusInternalServerError, "login failed")
-		return
-	}
+	// Issue #2229: sign-in mints, stores and returns no bearer token. The
+	// session cookie is the browser's sign-in; tools read the gateway's
+	// <OMNIPUS_HOME>/cli.token file instead.
 	store := a.signInStore()
 	if store == nil {
 		slog.Error("auth: browser sign-in store unavailable")
@@ -834,18 +823,16 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	label, kind := browsersession.LabelFromUserAgent(r.Header.Get("User-Agent"))
 	in := loginWrite{
 		username: body.Username, password: body.Password,
-		tokenID: config.TokenIDFromRaw(token), tokenHash: string(tokenHash),
-		createdAt: time.Now().UTC().Format(time.RFC3339), label: label, kind: kind,
+		label: label, kind: kind,
 	}
 
 	// #1096 C-1 item 2: the whole sign-in holds the session registry lock.
 	var (
 		pending  *browsersession.Pending
-		evicted  int
 		loginErr error
 	)
 	_ = store.Do("sign-in", "login", func(tx *browsersession.Tx) error {
-		pending, evicted, loginErr = a.loginConfigUpdate(tx, in)
+		pending, loginErr = a.loginConfigUpdate(tx, in)
 		if loginErr != nil {
 			if pending != nil {
 				pending.Abort() // config.json not saved: restore the sign-in file
@@ -868,11 +855,6 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if evicted > 0 {
-		slog.Info("auth: evicted oldest bearer tokens over cap",
-			"username", body.Username, "evicted", evicted, "cap", config.MaxUserTokens)
-	}
-
 	globalLoginLimiter.recordSuccess(ip, body.Username)
 
 	middleware.WriteSessionCookie(w, r, pending.Cookie)
@@ -884,29 +866,25 @@ func (a *restAPI) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	jsonOK(w, gen.LoginResponse{
-		Token:    token,
 		Username: body.Username,
 	})
 }
 
 // loginWrite is the input of one local sign-in write.
 type loginWrite struct {
-	username, password            string
-	tokenID, tokenHash, createdAt string
-	label, kind                   string
+	username, password string
+	label, kind        string
 }
 
 // loginConfigUpdate runs while the session registry lock is held (#1096
 // C-1 item 2): check the password, prepare the browser sign-in (its own file
-// write, not yet published), then add the bearer token to config.json. A
-// failure of either write leaves both files and memory as they were
-// (FR-078): the caller aborts a prepared sign-in whose config.json write
-// failed.
-func (a *restAPI) loginConfigUpdate(tx *browsersession.Tx, in loginWrite) (*browsersession.Pending, int, error) {
-	var (
-		pending *browsersession.Pending
-		evicted int
-	)
+// write, not yet published), then remove this account's bearer-token rows
+// from config.json (#2229). Both changes take effect together: a failure of
+// either write leaves both files and memory as they were (FR-078), so the
+// old rows keep working when the sign-in is not saved; the caller aborts a
+// prepared sign-in whose config.json write failed.
+func (a *restAPI) loginConfigUpdate(tx *browsersession.Tx, in loginWrite) (*browsersession.Pending, error) {
+	var pending *browsersession.Pending
 	err := a.safeUpdateConfigJSON(func(m map[string]any) error {
 		gw, ok := m["gateway"].(map[string]any)
 		if !ok {
@@ -939,12 +917,18 @@ func (a *restAPI) loginConfigUpdate(tx *browsersession.Tx, in loginWrite) (*brow
 				}
 				pending = p
 			}
-			evicted = appendUserToken(userMap, in.tokenID, in.tokenHash, in.createdAt)
+			// Issue #2229: sign-in adds no bearer token and removes this
+			// account's bearer-token set ("tokens"), the rows earlier
+			// versions created at sign-in, in this same config write as the
+			// new sign-in. Other accounts' rows and the legacy "token_hash"
+			// are left alone. A wrong password returned above, so it
+			// changes nothing.
+			delete(userMap, "tokens")
 			return nil
 		}
 		return ErrUserNotFound
 	})
-	return pending, evicted, err
+	return pending, err
 }
 
 // HandleValidateToken handles GET /api/v1/auth/validate.
@@ -1247,57 +1231,6 @@ func (a *restAPI) HandleChangePassword(w http.ResponseWriter, r *http.Request) {
 	middleware.ClearSessionCookie(w, r)
 	middleware.ClearCSRFCookie(w, r)
 	jsonOK(w, gen.OperationResult{Success: true})
-}
-
-// generateUserToken creates a random bearer token for authentication.
-//
-// SEC-1 / UAT #399: the token embeds a short non-secret ID prefix
-// ("omnipus_<id>_<body>") so verification can index directly to the matching
-// hash in the user's token SET instead of bcrypt-looping every entry. Use
-// config.TokenIDFromRaw to recover the embedded ID and config.TokenSecret to
-// recover the bcrypt-hashed body when storing the token's hash in a token-set
-// entry. Token entropy is 256-bit (32 bytes) in the secret body, as before —
-// the 8-hex-char (32-bit) ID is non-secret routing metadata, not part of the
-// authentication secret.
-//
-// The signature accepts a (currently unused) username parameter so existing call
-// sites compile unchanged; the token is user-agnostic — the caller stamps the ID
-// after the fact via config.TokenIDFromRaw.
-func generateUserToken(_ string) (string, error) {
-	idBytes := make([]byte, 4) // 32-bit non-secret routing prefix
-	if _, err := rand.Read(idBytes); err != nil {
-		return "", fmt.Errorf("rand read failed: %w", err)
-	}
-	body := make([]byte, 32) // 256-bit secret body
-	if _, err := rand.Read(body); err != nil {
-		return "", fmt.Errorf("rand read failed: %w", err)
-	}
-	return "omnipus_" + hex.EncodeToString(idBytes) + "_" + hex.EncodeToString(body), nil
-}
-
-// appendUserToken adds a new token entry to a user's JSON token set (the
-// "tokens" array on the userMap), evicting the oldest entries beyond
-// config.MaxUserTokens. It returns the number of evicted entries so the caller
-// can log the eviction. Login appends, never evicts the caller's own token
-// unless the cap forces it.
-func appendUserToken(userMap map[string]any, id, hash, createdAt string) (evicted int) {
-	var tokens []any
-	if raw, ok := userMap["tokens"].([]any); ok {
-		tokens = raw
-	}
-	tokens = append(tokens, map[string]any{
-		"id":         id,
-		"hash":       hash,
-		"created_at": createdAt,
-	})
-	// Cap: keep the newest config.MaxUserTokens entries (slice is append-order,
-	// so the oldest are at the front).
-	if len(tokens) > config.MaxUserTokens {
-		evicted = len(tokens) - config.MaxUserTokens
-		tokens = tokens[evicted:]
-	}
-	userMap["tokens"] = tokens
-	return evicted
 }
 
 // revokeUserToken removes exactly ONE token entry — the one matching the

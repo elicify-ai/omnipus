@@ -69,7 +69,7 @@ const SessionCookieName = "omnipus-session"
 const SessionCookieMaxAge = 86400
 
 // sessionTokenBytes is the entropy of a fresh session token (256 bits) before
-// base64 encoding. Matches generateUserToken's payload size in rest_auth.go.
+// base64 encoding, the same secret size as a bearer token's body.
 const sessionTokenBytes = 32
 
 // ErrSessionNotFound is returned by ResolveBrowserSignIn when the cookie is
@@ -93,9 +93,8 @@ func RequestIsSecure(r *http.Request) bool {
 }
 
 // generateSessionToken creates a fresh 32-byte cryptographically-random
-// session token, base64-RawURL encoded. Same payload size as the bearer-token
-// generator in pkg/gateway/rest_auth.go:655 (generateUserToken). Encoded
-// length is 43 ASCII characters.
+// session token, base64-RawURL encoded. Same secret size (32 bytes) as a
+// bearer token's body. Encoded length is 43 ASCII characters.
 //
 // The token is the PLAINTEXT cookie value the server sends to the client.
 // The server stores bcrypt(token) at rest; the client carries the plaintext.

@@ -21793,11 +21793,8 @@ type LoginRequest struct {
 	Username string `json:"username"`
 }
 
-// LoginResponse Returned on successful login or onboarding/complete. Contains the bearer token to use in subsequent Authorization headers and the username.
+// LoginResponse Returned on a successful POST /auth/login. Carries the signed-in username only: the sign-in itself is the HttpOnly session cookie set on the same answer. No bearer token is returned or stored (issue #2229); tools that need one read the gateway's cli.token file.
 type LoginResponse struct {
-	// Token Canonical opaque bearer token format used by Omnipus. Two forms are accepted: the current id-tagged form "omnipus_" + 8 hex (token id) + "_" + 64 hex (32 random bytes) = 81 characters, and the legacy form "omnipus_" + 64 hex = 72 characters (still honored for tokens minted before the multi-token model). The id segment routes verification to the right hash in the user's token set; only the 64-hex secret is bcrypt-hashed (kept under bcrypt's 72-byte limit). Used in Authorization headers, WS AuthFrame, and rotate-token responses.
-	Token string `json:"token"`
-
 	// Username The authenticated user's login name.
 	Username string `json:"username"`
 
@@ -24254,11 +24251,8 @@ type OnboardingCompleteRequest_Provider struct {
 	union json.RawMessage
 }
 
-// OnboardingCompleteResponse Returned on a successful POST /onboarding/complete. WP5 (ADR-0010) composes this by auth mode: `token` is present ONLY in local mode — the caller had no session before this call, so completion bootstraps one via a one-shot bearer token, upstream's behaviour restored. In platform mode the caller already held a session (ADR-0008 ruling 2 — the omnipus.ai account is the login, and completion runs behind that session), so no token is issued and the field is absent. `username` is always present: the account the instance was set up for (the admin username just minted, in local mode; the authenticated account, in platform mode) — echoed back so the SPA does not have to re-read it.
+// OnboardingCompleteResponse Returned on a successful POST /onboarding/complete. No bearer token is returned or stored in either auth mode (issue #2229): in local mode the session cookie set on this answer is the new admin's sign-in; in platform mode the caller already held a session (ADR-0008 ruling 2 — the omnipus.ai account is the login, and completion runs behind that session). Tools that need a bearer read the gateway's cli.token file. `username` is always present: the account the instance was set up for (the admin username just minted, in local mode; the authenticated account, in platform mode) — echoed back so the SPA does not have to re-read it.
 type OnboardingCompleteResponse struct {
-	// Token Canonical opaque bearer token format used by Omnipus. Two forms are accepted: the current id-tagged form "omnipus_" + 8 hex (token id) + "_" + 64 hex (32 random bytes) = 81 characters, and the legacy form "omnipus_" + 64 hex = 72 characters (still honored for tokens minted before the multi-token model). The id segment routes verification to the right hash in the user's token set; only the 64-hex secret is bcrypt-hashed (kept under bcrypt's 72-byte limit). Used in Authorization headers, WS AuthFrame, and rotate-token responses.
-	Token *string `json:"token,omitempty"`
-
 	// Username The account the instance was set up for.
 	Username string `json:"username"`
 

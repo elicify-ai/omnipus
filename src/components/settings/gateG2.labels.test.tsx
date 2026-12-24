@@ -76,8 +76,8 @@ it('G2-F4 FR-035 — Show changes labels every known recordable writer key inste
     const label = row.querySelector('span')?.textContent
     expect.soft(label, `G2-F4 ${key}: use the spec's human setting/category label`).toMatch(expectedLabel)
     expect.soft(row, `G2-F4 ${key}: raw configuration paths are not user-facing labels`).not.toHaveTextContent(key)
-    expect.soft(row, `G2-F4 ${key}: running value must survive label conversion`).toHaveTextContent(`running running-${index}`)
-    expect.soft(row, `G2-F4 ${key}: saved value must survive label conversion`).toHaveTextContent(`after the restart saved-${index}`)
+    expect.soft(row, `G2-F4 ${key}: running value must survive label conversion (F55 wording)`).toHaveTextContent(`Now: running-${index}.`)
+    expect.soft(row, `G2-F4 ${key}: saved value must survive label conversion (F55 wording)`).toHaveTextContent(`After the restart: saved-${index}.`)
     expect.soft(row, `G2-F4 ${key}: preserve the actual pending reason`).toHaveTextContent(index % 2 === 0 ? 'saved, not applied' : 'needs a restart')
   }
 })

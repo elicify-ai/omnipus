@@ -11,7 +11,7 @@
 //
 //	(spec BDD "Sign out ends only this browser", "A password change ends every sign-in"; Q2 A)
 //
-// order 20 TestLogin_REST1595CookieJars / TestLogin_BearerSurvivesBelowCap / TestLogin_FailedSaveKeepsState
+// order 20 TestLogin_REST1595CookieJars / TestLogin_SignInRemovesAccountAppTokensKeepsCLIToken / TestLogin_FailedSaveKeepsState
 //
 //	(#1595 scenarios; R4-MAJ-003)
 //
@@ -40,7 +40,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
+	"github.com/elicify-ai/omnipus/pkg/onboarding"
+	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
 // TestBrowserSessions_SecondSignInKeepsFirst — order 1. Browsers A and B of
@@ -101,11 +105,21 @@ func TestLogout_EndsOnlyThisBrowser(t *testing.T) {
 // change answers 401 before anything else can be asserted.
 func TestChangePassword_EndsAllBrowsersAndTokens(t *testing.T) {
 	home := t.TempDir()
-	srv := laneCStartGatewayWithTokens(t, home, 1)
+	api, srv := laneCStartGatewayWithTokensAPI(t, home, 0)
 	scriptToken := laneCFixtureBearerRaw(0)
 
 	a := laneCLogin(t, srv)
 	b := laneCLogin(t, srv)
+
+	// The script's token row is planted AFTER the two sign-ins: a saved
+	// sign-in removes the account's older rows (issue #2229), so a row
+	// seeded before the sign-ins would be gone before the password change
+	// could end it.
+	laneCPlantLegacyTokenRow(t, api, laneCUsername, scriptToken)
+	resScriptPre := laneCBearerGet(t, srv, scriptToken, "/api/v1/auth/browser-sessions")
+	defer resScriptPre.Body.Close()
+	laneCRequireStatus(t, resScriptPre, http.StatusOK,
+		"precondition: the planted script token must authenticate before any password change")
 
 	// Wrong current password changes nothing (C-1 "Ending is ordered" item 2).
 	resWrong := a.do(http.MethodPost, "/api/v1/auth/change-password",
@@ -167,90 +181,199 @@ func TestLogin_REST1595CookieJars(t *testing.T) {
 	laneCRequireStatus(t, resAgain, http.StatusOK, "#1595: the driver's re-sign-in must work")
 }
 
-// TestLogin_BearerSurvivesBelowCap — order 20, #1595 bearer-cap rows. An app
-// token survives a browser sign-in below the token cap; the cap still holds
-// (MaxUserTokens = 10, unchanged by this package — spec FR-087). RED
-// component: the browser sign-in must join the browser set
-// (GET /auth/browser-sessions), which does not exist on release.
-func TestLogin_BearerSurvivesBelowCap(t *testing.T) {
-	cases := []struct {
-		stored     int
+// TestLogin_SignInRemovesAccountAppTokensKeepsCLIToken — order 20, the spec
+// scenario "A browser sign-in removes the account's older app tokens and
+// keeps the command-line token" (signed-in-browsers-spec.md, US-7 AS1,
+// #2229). Sign-in creates no bearer token and removes the account's old
+// rows only when saved. The spec's four example rows:
+//
+//	credential                              stored  status  note
+//	an older app token of the account       1       401     the saved sign-in removed the account's rows
+//	an older app token of the account       9       401     every row of the account goes, not only the oldest
+//	an older app token of another account   1       200     only the signing-in account's rows go
+//	the command-line token                  0       200     a sign-in never touches the command-line token
+//
+// Each row also asserts the scenario's other two "Then" clauses beside the
+// status: the sign-in answer carries no token (issue #2229), and the
+// browser's sign-in joins the set.
+func TestLogin_SignInRemovesAccountAppTokensKeepsCLIToken(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		stored     int    // older app-token rows stored for the signing-in account
+		kind       string // "own": one of the account's rows; "other": another account's row; "cli": the command-line token
 		wantScript int
 		note       string
 	}{
-		{stored: 1, wantScript: http.StatusOK, note: "below the cap"},
-		{stored: 9, wantScript: http.StatusOK, note: "the login brings it to 10"},
-		{stored: 10, wantScript: http.StatusUnauthorized, note: "cap evicts the oldest bearer token (the script's)"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.note, func(t *testing.T) {
+		{"an older app token of the account, 1 stored", 1, "own", http.StatusUnauthorized,
+			"the saved sign-in removed the account's rows"},
+		{"an older app token of the account, 9 stored", 9, "own", http.StatusUnauthorized,
+			"every row of the account goes, not only the oldest"},
+		{"an older app token of another account, 1 stored", 1, "other", http.StatusOK,
+			"only the signing-in account's rows go"},
+		{"the command-line token, 0 stored", 0, "cli", http.StatusOK,
+			"a sign-in never touches the command-line token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			home := t.TempDir()
-			srv := laneCStartGatewayWithTokens(t, home, tc.stored)
-			scriptToken := laneCFixtureBearerRaw(0) // token 0 is the oldest (CreatedAt ascending)
+			var srv *httptest.Server
+			var scriptRaw string
+			var otherRowHash string
+			if tc.kind == "other" {
+				// The signing-in account holds one stored row; a second,
+				// bearer-only account holds one stored row of its own that
+				// the sign-in must leave alone.
+				cfg := laneCFixtureConfig(home)
+				ownRaw := laneCFixtureBearerRaw(0)
+				h, err := bcrypt.GenerateFromPassword([]byte(ownRaw), bcrypt.MinCost)
+				require.NoError(t, err)
+				cfg.Gateway.Users[0].Tokens = append(cfg.Gateway.Users[0].Tokens, config.TokenEntry{
+					ID:        "tok00",
+					Hash:      config.BcryptHash(h),
+					CreatedAt: time.Now().UTC().Add(-time.Hour).Format(time.RFC3339),
+				})
+				otherRaw := laneCFixtureBearerRaw(700)
+				oh, err := bcrypt.GenerateFromPassword([]byte(otherRaw), bcrypt.MinCost)
+				require.NoError(t, err)
+				otherRowHash = string(oh)
+				cfg.Gateway.Users = append(cfg.Gateway.Users, config.UserConfig{
+					Username: "otheracct",
+					Tokens: []config.TokenEntry{{
+						ID:        "tokother",
+						Hash:      config.BcryptHash(oh),
+						CreatedAt: time.Now().UTC().Add(-30 * time.Minute).Format(time.RFC3339),
+					}},
+				})
+				srv = laneCStartGatewayCfg(t, cfg, home)
+				scriptRaw = otherRaw
+			} else {
+				_, srv = laneCStartGatewayWithTokensAPI(t, home, tc.stored)
+				if tc.kind == "own" {
+					scriptRaw = laneCFixtureBearerRaw(0) // token 0 is the oldest (CreatedAt ascending)
+				} else {
+					scriptRaw = laneCCliToken
+				}
+			}
 
-			// The browser signs in through POST /auth/login.
-			b := laneCLogin(t, srv)
+			// Positive controls: all credentials being tested work before the
+			// sign-in. In the nine-row example, check every row, not just the
+			// oldest one (#2229, US-7 example table).
+			raws := []string{scriptRaw}
+			if tc.kind == "own" {
+				raws = make([]string, tc.stored)
+				for i := range raws {
+					raws[i] = laneCFixtureBearerRaw(i)
+				}
+			}
+			for i, raw := range raws {
+				pre := laneCBearerGet(t, srv, raw, "/api/v1/user-context")
+				defer pre.Body.Close()
+				laneCRequireStatus(t, pre, http.StatusOK,
+					fmt.Sprintf("positive control: credential %d must authenticate before sign-in", i+1))
+			}
 
-			res := laneCBearerGet(t, srv, scriptToken, "/api/v1/user-context")
-			defer res.Body.Close()
-			require.Equal(t, tc.wantScript, res.StatusCode,
-				"stored=%d: script's bearer request must answer %d (MaxUserTokens cap unchanged)",
-				tc.stored, tc.wantScript)
+			// The browser signs in through POST /auth/login and the sign-in
+			// is saved; the answer carries no token (issue #2229).
+			att := laneCTryLogin(t, srv)
+			require.Equal(t, http.StatusOK, att.status, "the sign-in must be saved: %s", att.body)
+			var ans map[string]any
+			require.NoError(t, json.Unmarshal([]byte(att.body), &ans),
+				"the sign-in answer must be JSON: %s", att.body)
+			_, hasToken := ans["token"]
+			require.False(t, hasToken,
+				"the sign-in answer carries no token (issue #2229): %s", att.body)
 
-			// Feature side: the browser's sign-in joined the set (one row).
-			resList := b.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
+			// Every old credential answers the example's exact status.
+			for i, raw := range raws {
+				res := laneCBearerGet(t, srv, raw, "/api/v1/user-context")
+				defer res.Body.Close()
+				require.Equal(t, tc.wantScript, res.StatusCode,
+					"stored=%d %s credential=%d: the script's bearer request must answer %d (%s)",
+					tc.stored, tc.kind, i+1, tc.wantScript, tc.note)
+			}
+			if tc.kind == "own" {
+				require.Empty(t, tokenSetHashes2229R2(t, home, laneCUsername),
+					"#2229: every stored app-token row of the signing-in account must be gone")
+			}
+
+			// The browser's sign-in joins the set (one row).
+			resList := att.browser.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
 			defer resList.Body.Close()
 			laneCRequireStatus(t, resList, http.StatusOK,
-				"the browser's sign-in must join the signed-in set; release has no /auth/browser-sessions route")
+				"the browser's sign-in must join the signed-in set")
 			rows := laneCDecode(t, resList)
 			sessions, _ := rows["sessions"].([]any)
 			require.Len(t, sessions, 1, "exactly the browser's sign-in is listed")
+
+			// The "other" row's scoping proof on disk: the second account's
+			// stored row must still sit in config.json after the sign-in.
+			if tc.kind == "other" {
+				require.True(t, laneCUserHasTokenRowOnDisk(t, home, "otheracct", otherRowHash),
+					"a sign-in must remove only the signing-in account's rows — "+
+						"the other account's stored row must stay on disk")
+			}
 		})
 	}
 }
 
 // TestLogin_FailedSaveKeepsState — order 20, R4-MAJ-003: a failed write of a
-// sign-in leaves no half state. Both caps reached; in turn each of the two
-// writes of a sign-in made to fail; the 11th browser signs in with the right
-// password; memory, config.json, browser_sessions.json and every existing app
-// token stay as they were; the answer is 500; no new sign-in or token works.
+// sign-in leaves no half state. Ten browser sign-ins stand and ten older
+// app-token rows are planted for the account; in turn each of the two writes
+// of a sign-in made to fail; the 11th browser signs in with the right
+// password; memory, config.json, browser_sessions.json and every planted
+// app-token row stay as they were — the removal of the account's rows
+// happens only together with a saved sign-in (#2229, FR-078); the answer is
+// 500 and no new sign-in works.
 func TestLogin_FailedSaveKeepsState(t *testing.T) {
 	// Subtest 1: the config.json write fails (read-only home) — runnable
 	// without any seam: os.Chmod on the home directory.
 	t.Run("config.json write fails via a read-only home", func(t *testing.T) {
 		home := t.TempDir()
-		srv := laneCStartGatewayWithTokens(t, home, 10) // 10 app tokens (cap reached)
+		api, srv := laneCStartGatewayWithTokensAPI(t, home, 0)
 
-		// 10 browser sign-ins (RED: release keeps only one). Each login also
-		// appends a bearer token, and appendUserToken evicts the oldest over
-		// the MaxUserTokens cap — so by the 10th login every SEEDED fixture
-		// token has been evicted by the cap (not by any failure) and the
-		// tokens that exist at the moment of the failed sign-in are these
-		// ten. The row's "every existing app token stays as they were" is
-		// asserted against exactly those, oldest first.
+		// 10 browser sign-ins. Sign-in creates no bearer token (issue
+		// #2229), so there are no response tokens to keep: the older
+		// app-token rows this row probes are planted AFTER the sign-ins,
+		// through the production config write. (A saved sign-in removes the
+		// account's older rows — issue #2229 — so the rows can only exist
+		// from now on.)
 		var live []*laneCBrowser
-		liveTokens := make([]string, 0, 10)
 		for i := 0; i < 10; i++ {
 			att := laneCTryLogin(t, srv)
-			require.Equal(t, http.StatusOK, att.status, "sign-in %d must succeed (BE report 5b)", i+1)
+			require.Equal(t, http.StatusOK, att.status, "sign-in %d must succeed (FR-078)", i+1)
+			require.NotEmpty(t, att.browser.session, "sign-in %d must issue its browser credential", i+1)
+			require.NotEmpty(t, att.browser.csrf, "sign-in %d must issue its CSRF cookie", i+1)
+			var answer map[string]any
+			require.NoError(t, json.Unmarshal([]byte(att.body), &answer))
+			require.NotContains(t, answer, "token", "#2229: sign-in must not return a bearer token")
 			live = append(live, att.browser)
-			var m map[string]any
-			require.NoError(t, json.Unmarshal([]byte(att.body), &m), "login body is JSON: %s", att.body)
-			tok, _ := m["token"].(string)
-			require.NotEmpty(t, tok, "login %d must return a bearer token", i+1)
-			liveTokens = append(liveTokens, tok)
+		}
+		planted := make([]string, 0, 10)
+		for i := 0; i < 10; i++ {
+			raw := laneCFixtureBearerRaw(200 + i)
+			laneCPlantLegacyTokenRow(t, api, laneCUsername, raw)
+			planted = append(planted, raw)
+		}
+		// Precondition: every planted row authenticates before the failed
+		// sign-in.
+		for i, raw := range planted {
+			resPre := laneCBearerGet(t, srv, raw, "/api/v1/user-context")
+			defer resPre.Body.Close()
+			laneCRequireStatus(t, resPre, http.StatusOK,
+				fmt.Sprintf("precondition: planted row %d must authenticate before the failed sign-in", i+1))
 		}
 
+		require.Len(t, browserSessionEntriesOnDisk(t, home, laneCUsername), 10,
+			"precondition: all ten browser sign-ins must be stored before the failed eleventh sign-in")
 		beforeCfg := laneCReadFileBytes(t, filepath.Join(home, "config.json"))
+		beforeSessions := laneCReadFileBytes(t, filepath.Join(home, laneCSessionsFile))
 
 		// Make every config.json write fail: read-only home directory.
 		require.NoError(t, os.Chmod(home, 0o500), "must be able to make the home read-only")
 		t.Cleanup(func() { _ = os.Chmod(home, 0o700) })
 
-		// The 11th browser signs in with the right password. laneCTryLogin
-		// asserts nothing: the spec's answer for this sign-in is 500 (BE
-		// report 5b: the row used laneCLogin, whose own 200 assertion is the
-		// wrong oracle here — spec line 817 "the answer is 500").
+		// The eleventh browser signs in with the right password. The
+		// request helper leaves the status to this row: spec line 817
+		// requires 500 when the sign-in cannot be saved.
 		eleventh := laneCTryLogin(t, srv)
 		require.Equal(t, http.StatusInternalServerError, eleventh.status,
 			"a sign-in whose config.json write failed must answer 500 and change nothing "+
@@ -258,15 +381,19 @@ func TestLogin_FailedSaveKeepsState(t *testing.T) {
 		require.Empty(t, eleventh.browser.session,
 			"a failed sign-in must issue no session cookie (spec line 817: no new sign-in works)")
 
-		// No half state: config.json, every existing app token and all 10
-		// browser sign-ins stay as they were (spec line 817).
+		// No half state: config.json, every planted app-token row and all 10
+		// browser sign-ins stay as they were (spec line 817). The removal of
+		// the account's rows happens only together with a SAVED sign-in —
+		// a failed save must leave the older rows working (#2229, FR-078).
 		require.Equal(t, beforeCfg, laneCReadFileBytes(t, filepath.Join(home, "config.json")),
 			"config.json must be byte-for-byte unchanged")
-		for i, tok := range liveTokens {
+		require.Equal(t, beforeSessions, laneCReadFileBytes(t, filepath.Join(home, laneCSessionsFile)),
+			"browser_sessions.json must be byte-for-byte unchanged")
+		for i, tok := range planted {
 			resScript := laneCBearerGet(t, srv, tok, "/api/v1/user-context")
 			defer resScript.Body.Close()
 			laneCRequireStatus(t, resScript, http.StatusOK,
-				fmt.Sprintf("no existing app token may be lost: the %dth sign-in's token still authenticates", i+1))
+				fmt.Sprintf("no app token may be lost: planted row %d still authenticates after the failed sign-in", i+1))
 		}
 		for _, c := range live {
 			res := c.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
@@ -291,26 +418,41 @@ func TestLogin_FailedSaveKeepsState(t *testing.T) {
 			t.Fatal("BLOCKED: the FR-099 write-failure seam for browser_sessions.json not implemented on release - spec FR-099 (Test seam), R4-MAJ-003, order 20")
 		}
 		home := t.TempDir()
-		srv := laneCStartGatewayWithTokens(t, home, 10) // 10 app tokens (cap reached)
+		api, srv := laneCStartGatewayWithTokensAPI(t, home, 0)
 
-		// 10 browser sign-ins (RED: release keeps only one). As in subtest 1:
-		// each login appends a token and the MaxUserTokens cap evicts the
-		// oldest, so the SEEDED fixture tokens are gone before the failed
-		// sign-in — these ten captured tokens are the ones that exist then,
-		// and the row's token-survival assertion probes all of them.
+		// 10 browser sign-ins. As in subtest 1: sign-in creates no bearer
+		// token (issue #2229), so the older app-token rows this row probes
+		// are planted AFTER the sign-ins, through the production config
+		// write (config.json writes still work here — the seam fails only
+		// the sign-in file).
 		var live []*laneCBrowser
-		liveTokens := make([]string, 0, 10)
 		for i := 0; i < 10; i++ {
 			att := laneCTryLogin(t, srv)
-			require.Equal(t, http.StatusOK, att.status, "sign-in %d must succeed (BE report 5b)", i+1)
+			require.Equal(t, http.StatusOK, att.status, "sign-in %d must succeed (FR-078)", i+1)
+			require.NotEmpty(t, att.browser.session, "sign-in %d must issue its browser credential", i+1)
+			require.NotEmpty(t, att.browser.csrf, "sign-in %d must issue its CSRF cookie", i+1)
+			var answer map[string]any
+			require.NoError(t, json.Unmarshal([]byte(att.body), &answer))
+			require.NotContains(t, answer, "token", "#2229: sign-in must not return a bearer token")
 			live = append(live, att.browser)
-			var m map[string]any
-			require.NoError(t, json.Unmarshal([]byte(att.body), &m), "login body is JSON: %s", att.body)
-			tok, _ := m["token"].(string)
-			require.NotEmpty(t, tok, "login %d must return a bearer token", i+1)
-			liveTokens = append(liveTokens, tok)
+		}
+		planted := make([]string, 0, 10)
+		for i := 0; i < 10; i++ {
+			raw := laneCFixtureBearerRaw(200 + i)
+			laneCPlantLegacyTokenRow(t, api, laneCUsername, raw)
+			planted = append(planted, raw)
+		}
+		// Precondition: every planted row authenticates before the failed
+		// sign-in.
+		for i, raw := range planted {
+			resPre := laneCBearerGet(t, srv, raw, "/api/v1/user-context")
+			defer resPre.Body.Close()
+			laneCRequireStatus(t, resPre, http.StatusOK,
+				fmt.Sprintf("precondition: planted row %d must authenticate before the failed sign-in", i+1))
 		}
 
+		require.Len(t, browserSessionEntriesOnDisk(t, home, laneCUsername), 10,
+			"precondition: all ten browser sign-ins must be stored before the failed eleventh sign-in")
 		beforeCfg := laneCReadFileBytes(t, filepath.Join(home, "config.json"))
 		beforeSessions := laneCReadFileBytes(t, filepath.Join(home, laneCSessionsFile))
 
@@ -328,14 +470,14 @@ func TestLogin_FailedSaveKeepsState(t *testing.T) {
 		// No half state: memory, config.json, browser_sessions.json and every
 		// existing app token stay as they were (FR-078).
 		require.Equal(t, beforeCfg, laneCReadFileBytes(t, filepath.Join(home, "config.json")),
-			"config.json must be byte-for-byte unchanged (no bearer token may survive a failed sign-in)")
+			"config.json must be byte-for-byte unchanged (every older bearer token must survive a failed sign-in)")
 		require.Equal(t, beforeSessions, laneCReadFileBytes(t, filepath.Join(home, laneCSessionsFile)),
 			"browser_sessions.json must be byte-for-byte unchanged")
-		for i, tok := range liveTokens {
+		for i, tok := range planted {
 			resScript := laneCBearerGet(t, srv, tok, "/api/v1/user-context")
 			defer resScript.Body.Close()
 			laneCRequireStatus(t, resScript, http.StatusOK,
-				fmt.Sprintf("no existing app token may be lost: the %dth sign-in's token still authenticates", i+1))
+				fmt.Sprintf("no app token may be lost: planted row %d still authenticates after the failed sign-in", i+1))
 		}
 		for _, c := range live {
 			res := c.do(http.MethodGet, "/api/v1/auth/browser-sessions", nil, false)
@@ -459,25 +601,6 @@ func laneCFixtureConfigWithBearer(home string) *config.Config {
 	return cfg
 }
 
-// laneCStartGatewayWithTokens starts a gateway whose user holds n fixture
-// bearer tokens (CreatedAt ascending, so token 0 is the oldest). The raw
-// token for slot i is laneCFixtureBearerRaw(i).
-func laneCStartGatewayWithTokens(t *testing.T, home string, n int) *httptest.Server {
-	t.Helper()
-	cfg := laneCFixtureConfig(home)
-	for i := 0; i < n; i++ {
-		raw := laneCFixtureBearerRaw(i)
-		h, err := bcrypt.GenerateFromPassword([]byte(raw), bcrypt.MinCost)
-		require.NoError(t, err)
-		cfg.Gateway.Users[0].Tokens = append(cfg.Gateway.Users[0].Tokens, config.TokenEntry{
-			ID:        fmt.Sprintf("tok%02d", i),
-			Hash:      config.BcryptHash(h),
-			CreatedAt: time.Now().UTC().Add(-time.Duration(100-i) * time.Minute).Format(time.RFC3339),
-		})
-	}
-	return laneCStartGatewayCfg(t, cfg, home)
-}
-
 // laneCFixtureBearerRaw is the raw bearer token for fixture slot i.
 func laneCFixtureBearerRaw(i int) string {
 	return fmt.Sprintf("omnipus_%064d", i)
@@ -508,4 +631,135 @@ func laneCReadFileBytes(t *testing.T, path string) []byte {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	return data
+}
+
+// laneCStartGatewayWithTokensAPI starts a gateway with n fixture bearer
+// tokens and keeps the api handle, so a test can plant rows after sign-ins through the
+// production write path (safeUpdateConfigJSON — the write the handlers
+// themselves use; its success refreshes the running config, exactly what a
+// boot-time seed would have loaded). Everything else mirrors
+// laneCStartGatewayCfg: fresh auth limiters (#598), the config written to
+// disk, the production registration, the boot's CSRF middleware wiring
+// (gateway_boot.go, CSRF double-submit).
+func laneCStartGatewayWithTokensAPI(t *testing.T, home string, n int) (*restAPI, *httptest.Server) {
+	t.Helper()
+	cfg := laneCFixtureConfig(home)
+	for i := 0; i < n; i++ {
+		raw := laneCFixtureBearerRaw(i)
+		h, err := bcrypt.GenerateFromPassword([]byte(raw), bcrypt.MinCost)
+		require.NoError(t, err)
+		cfg.Gateway.Users[0].Tokens = append(cfg.Gateway.Users[0].Tokens, config.TokenEntry{
+			ID:        fmt.Sprintf("tok%02d", i),
+			Hash:      config.BcryptHash(h),
+			CreatedAt: time.Now().UTC().Add(-time.Duration(100-i) * time.Minute).Format(time.RFC3339),
+		})
+	}
+	laneCFreshAuthLimiters(t)
+	laneCWriteConfig(t, home, cfg)
+	// #2229: the command-line credential must be persisted as well as
+	// present in memory, so a saved sign-in can refresh the same fixture.
+	configPath := filepath.Join(home, "config.json")
+	data := laneCReadFileBytes(t, configPath)
+	var disk map[string]any
+	require.NoError(t, json.Unmarshal(data, &disk))
+	gateway, isGateway := disk["gateway"].(map[string]any)
+	require.True(t, isGateway, "the fixture config must contain gateway settings")
+	gateway["cli_token"] = cfg.Gateway.CLIToken
+	data, err := json.Marshal(disk)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(configPath, data, 0o600))
+	msgBus := bus.NewMessageBus()
+	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
+	api := &restAPI{
+		agentLoop:     al,
+		allowedOrigin: "http://localhost:3000",
+		onboardingMgr: onboarding.NewManager(home),
+		homePath:      home,
+		taskStore:     task.New(home + "/tasks"),
+	}
+	mux := http.NewServeMux()
+	api.registerAdditionalEndpoints(&testMuxRegistrar{mux: mux})
+	mux.Handle("/api/v1/config", api.withAuth(withRateLimit(configLimiter, api.HandleConfig)))
+	csrfMW := middleware.CSRFMiddleware(
+		middleware.WithDefaultExempts(),
+		middleware.WithExemptPaths(activeAuthMode(api).csrfExemptPaths...),
+		middleware.WithClientIPFunc(api.clientIPWithLiveFallback),
+	)
+	srv := httptest.NewServer(csrfMW(mux))
+	t.Cleanup(srv.Close)
+	return api, srv
+}
+
+// laneCPlantLegacyTokenRow appends one legacy-shape bearer row (no id, hash =
+// bcrypt over the full raw — the leftover-row shape the #2229 rows use) to
+// <username>'s tokens through the production config write, so the running
+// config and config.json on disk both carry it (a post-boot plant, for rows
+// that must exist only AFTER the sign-ins that would have removed them).
+func laneCPlantLegacyTokenRow(t *testing.T, api *restAPI, username, raw string) {
+	t.Helper()
+	h, err := bcrypt.GenerateFromPassword([]byte(raw), bcrypt.MinCost)
+	require.NoError(t, err)
+	require.NoError(t, api.safeUpdateConfigJSON(func(m map[string]any) error {
+		gw, ok := m["gateway"].(map[string]any)
+		if !ok {
+			return fmt.Errorf("gateway config is not a map")
+		}
+		users, ok := gw["users"].([]any)
+		if !ok {
+			return fmt.Errorf("gateway.users is not an array")
+		}
+		for _, u := range users {
+			um, ok := u.(map[string]any)
+			if !ok {
+				continue
+			}
+			if name, _ := um["username"].(string); name != username {
+				continue
+			}
+			toks, _ := um["tokens"].([]any)
+			um["tokens"] = append(toks, map[string]any{
+				"id":         "",
+				"hash":       string(h),
+				"created_at": "2020-01-01T00:00:00Z",
+			})
+			return nil
+		}
+		return fmt.Errorf("user %q not found in config", username)
+	}))
+}
+
+// laneCUserHasTokenRowOnDisk reports whether <username>'s tokens in
+// config.json on disk still contain a row with exactly <hash>.
+func laneCUserHasTokenRowOnDisk(t *testing.T, home, username, hash string) bool {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(home, "config.json"))
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(data, &m))
+	gw, _ := m["gateway"].(map[string]any)
+	if gw == nil {
+		return false
+	}
+	users, _ := gw["users"].([]any)
+	for _, u := range users {
+		um, ok := u.(map[string]any)
+		if !ok {
+			continue
+		}
+		if name, _ := um["username"].(string); name != username {
+			continue
+		}
+		toks, _ := um["tokens"].([]any)
+		for _, e := range toks {
+			em, ok := e.(map[string]any)
+			if !ok {
+				continue
+			}
+			if h, _ := em["hash"].(string); h == hash {
+				return true
+			}
+		}
+		return false
+	}
+	return false
 }

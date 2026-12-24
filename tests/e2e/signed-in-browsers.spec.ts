@@ -44,6 +44,7 @@ import { test } from './fixtures/console-errors'
 import { completeLoginForm, loginAs } from './fixtures/login'
 import { freshChat } from './fixtures/session-setup'
 import { GatewayProcess } from './fixtures/gateway-process'
+import { postReloadWithBearer } from './fixtures/reload-bearer'
 import { E2E_MODEL } from './fixtures/e2e-model'
 import { startTerminalOutcomeProvider, TERMINAL_NARRATION } from './fixtures/terminal-outcome-provider'
 
@@ -121,17 +122,30 @@ const G24_LEGACY_TOKEN_HASH = '$2a$04$wd0eXsx7Y2r2gKpUX5Vyeerj9wVY9Kh3klR7mp4iY.
 const G24_SEED_PW_HASH = '$2a$04$Q/55BUj2ASbczbaePuGqzep8qGoCOOlETfsNAHUGuvYCmTs8wIYju'
 
 /** The G-24 gateway's pre-seeded admin user row (#1096): the admin this
- * file signs in everywhere (password admin123, hash above) plus the legacy
- * app-token row the bearer leg exercises. created_at is a fixed old date —
- * oldest-first eviction would never touch a fresh one-row set anyway. */
+ * file signs in everywhere (password admin123, hash above). It carries no app
+ * token: the fixture signs this account in while it starts, and a sign-in
+ * removes the account's older app tokens (#2229). */
 function g24SeedUsers(): GatewaySeedUser[] {
   return [
     {
       username: 'admin',
       password_hash: G24_SEED_PW_HASH,
-      tokens: [{ id: '', hash: G24_LEGACY_TOKEN_HASH, created_at: '2020-01-01T00:00:00Z' }],
+      tokens: [],
     },
   ]
+}
+
+/** Adds the legacy app-token row to the running G-24 gateway's admin account:
+ * written to its config.json, then loaded through POST /reload. */
+async function addLegacyAppToken(gw: GatewayProcess) {
+  const file = path.join(gw.homeDir, 'config.json')
+  const cfg = JSON.parse(fs.readFileSync(file, 'utf8')) as { gateway: { users: GatewaySeedUser[] } }
+  const admin = cfg.gateway.users.find((u) => u.username === 'admin')
+  if (!admin) throw new Error('G-24 setup: config.json has no admin user row')
+  admin.tokens = [{ id: '', hash: G24_LEGACY_TOKEN_HASH, created_at: '2020-01-01T00:00:00Z' }]
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 2))
+  const reload = await postReloadWithBearer(gw.baseURL, gw.reloadBearer())
+  expect(reload.status, 'G-24 setup: the gateway must reload the added app token').toBe(200)
 }
 
 /** The default workspace's MINTED id, read at runtime from this row's own
@@ -205,16 +219,15 @@ async function scriptedSignIn(username: string, password: string, baseURL: strin
 /** The app-token observable (G-24's bearer leg): an authenticated API address
  * that accepts account bearer tokens via Authorization: Bearer. The token is
  * NOT the login answer's — #2229 removes that field two days after lane C
- * lands (#1096). It is the SEEDED legacy row: an "omnipus_" + 64-hex
+ * lands (#1096). It is a legacy row: an "omnipus_" + 64-hex
  * token (no embedded id) whose WHOLE raw string is bcrypt-hashed in
- * gateway.users[admin].tokens[], written into the test gateway's config.json
- * BEFORE it starts — the exact shape of the #2229 guard "old token row still
+ * gateway.users[admin].tokens[], added to the running test gateway by
+ * addLegacyAppToken — the exact shape of the #2229 guard "old token row still
  * works" (pkg/gateway/rest_login_token_2229_test.go appendLegacyRow2229 /
  * legacyRawToken2229; UserConfig/TokenEntry wire keys pkg/config/config.go
  * :1515-1547). checkBearerAuth (pkg/gateway/rest.go:604 withAuth)
  * authenticates via UserConfig.VerifyToken → VerifyTokenAgainst, whose
- * no-embedded-id path scans every tokens[] entry — so the seeded row
- * authenticates without any reload. GET /api/v1/workspaces is a plain
+ * no-embedded-id path scans every tokens[] entry. GET /api/v1/workspaces is a plain
  * authenticated read behind withAuth; the signed-in-browsers LIST is
  * deliberately NOT used: a scripted bearer is refused there by design
  * (US-7 AS7 — only a signed-in person may see or end sign-ins). FR-083's
@@ -1089,11 +1102,11 @@ test.describe('G-23 — the Sign-in section: three entry points, End, bulk, stal
 
 // ── G-24 ─────────────────────────────────────────────────────────────────────
 
-test.describe('G-24 — a password change ends every browser and every app token', () => {
-  test('local mode: two browsers and a script are all signed out after A changes the password', async ({ browser }) => {
-    // This row's gateway carries the SEEDED admin + legacy app-token row
-    // (#1096 — see g24SeedUsers above): the bearer leg's token exists
-    // before the gateway starts, so no sign-in answer is ever read for it.
+test.describe('G-24 — a password change ends every browser; sign-in already ended the old app key', () => {
+  test('a password change ends every browser; sign-in already ended the old app key', async ({ browser }) => {
+    // This row's gateway carries the SEEDED admin (#1096 — see g24SeedUsers
+    // above). The bearer leg's legacy token is added after the start, so no
+    // sign-in answer is ever read for it.
     const { mock, gw } = await startRowGateway({ seedUsers: g24SeedUsers() })
     try {
       // With a user already in config.json, onboarding answers 409 and nothing
@@ -1109,22 +1122,24 @@ test.describe('G-24 — a password change ends every browser and every app token
         stateRes.status,
         'G-24 setup: the seeded gateway must accept marking onboarding complete',
       ).toBe(200)
+      await addLegacyAppToken(gw)
       // Four requirements for this row, each with its own check (#1096):
       // 1. the cookie VALUES of A and B are read BEFORE the change and the
       //    SAVED values are used afterwards (the server clears A's cookie
       //    with its answer; reading after would find none or send an empty
       //    one — a false green);
-      // 2. before the change, all three observables answer 200 on the SAME
-      //    addresses the after-checks use — only then does a later 401 prove
-      //    the sign-out (an address that never worked would pass vacuously);
-      // 3. the script's REAL app token gets its own Bearer leg (spec
-      //    signed-in-browsers-spec.md:1119 "two browsers and a script with an
-      //    app token", FR-083:1326 clears every app token): 200 before, 401
-      //    after, on an address that accepts app tokens (GET /api/v1/
-      //    workspaces behind checkBearerAuth, rest.go:604 withAuth).
-      //    #1096: the token is NOT the login answer's — #2229 removes that
-      //    field — it is the seeded legacy row, and FR-083's token clearing
-      //    (um["tokens"], rest_auth.go:1207-1208) is what must 401 it.
+      // 2. before the change, both browsers and the script's cookie answer 200
+      //    on the SAME address the after-checks use — only then does a later
+      //    401 prove the sign-out (an address that never worked would pass
+      //    vacuously);
+      // 3. the script's app token gets its own Bearer leg (spec
+      //    signed-in-browsers-spec.md row G-24) on an address that accepts app
+      //    tokens (GET /api/v1/workspaces): 200 before the first sign-in, 401
+      //    right after it, and still 401 after the change. A sign-in removes
+      //    the account's older app tokens (#2229), so the row cannot show the
+      //    change ending a live one; the Go test
+      //    TestChangePassword_EndsAllBrowsersAndTokens
+      //    (pkg/gateway/browser_sessions_lifecycle_test.go) proves that.
       // 4. BOTH changes WAIT FOR the finished answer — waitForResponse on
       //    POST /api/v1/auth/change-password, ARMED BEFORE the Save click
       //    (30 s named limit), status 200 asserted — and the old password
@@ -1132,7 +1147,11 @@ test.describe('G-24 — a password change ends every browser and every app token
       const ctxA = await browser.newContext({ baseURL: gw.baseURL })
       const ctxB = await browser.newContext({ baseURL: gw.baseURL })
       const pageA = await ctxA.newPage()
+      // A request context with no cookies: only the Bearer header can answer.
+      const appClient = await playwrightRequest.newContext({ baseURL: gw.baseURL })
+      await expectBearerIn(appClient, G24_LEGACY_APP_TOKEN, 'the app token works before the first sign-in (Bearer 200)')
       await signInViaForm(pageA, gw)
+      await expectBearerOut(appClient, G24_LEGACY_APP_TOKEN, 'the first sign-in removed the older app token (Bearer 401)')
       const pageB = await ctxB.newPage()
       await signInViaForm(pageB, gw)
       const script = await scriptedSignIn('admin', 'admin123', gw.baseURL)
@@ -1166,19 +1185,18 @@ test.describe('G-24 — a password change ends every browser and every app token
       const aCookie = await cookieValueOf(ctxA)
       const bCookie = await cookieValueOf(ctxB)
 
-      // Requirements 2 + 3: every observable works BEFORE the change — 200 on the
-      // same addresses the after-checks use, and the app token's Bearer leg.
+      // Requirement 2: every sign-in works BEFORE the change — 200 on the same
+      // address the after-checks use.
       await expectSignedIn(pageA.request, aCookie, 'A is signed in before the change')
       await expectSignedIn(pageB.request, bCookie, 'B is signed in before the change')
       await expectSignedIn(script.jar, script.cookieValue, 'the script is signed in before the change (cookie)')
-      await expectBearerIn(script.jar, G24_LEGACY_APP_TOKEN, 'the script\'s app token works before the change (Bearer 200)')
 
       await changePasswordOn(pageA, 'admin123', 'admin123-new', 'change to admin123-new')
 
       await expectSignedOut(pageA.request, aCookie, 'A is signed out')
       await expectSignedOut(pageB.request, bCookie, 'B is signed out')
       await expectSignedOut(script.jar, script.cookieValue, 'the script\'s session cookie is signed out')
-      await expectBearerOut(script.jar, G24_LEGACY_APP_TOKEN, 'the script\'s APP TOKEN is refused after the change (Bearer 401)')
+      await expectBearerOut(script.jar, G24_LEGACY_APP_TOKEN, 'the script\'s APP TOKEN is still refused after the change (Bearer 401)')
 
       // Restore the password at once so the rest of the run keeps its account.
       // Requirement 4 applies to this change too: same armed wait, same 200.
@@ -1189,6 +1207,7 @@ test.describe('G-24 — a password change ends every browser and every app token
       const again = await scriptedSignIn('admin', 'admin123', gw.baseURL)
       await expectSignedIn(again.jar, again.cookieValue, 'the old password signs in again after the change back')
 
+      await appClient.dispose()
       await ctxA.close()
       await ctxB.close()
     } finally {

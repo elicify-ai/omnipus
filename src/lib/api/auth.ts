@@ -166,9 +166,9 @@ export async function logout(signal?: AbortSignal): Promise<void> {
 // block and the response carries no bearer token, because the session that
 // authorised this call is the session that continues afterwards. In local
 // mode (the open-source edition) nothing has signed in yet — `req.admin`
-// (upstream's `{username, password}`) is required, and the response carries
-// `token`, the one-shot bearer token this call mints alongside the session
-// cookie. `req.preferences` is optional in both modes. Which shape a given
+// (upstream's `{username, password}`) is required, and the session cookie
+// set on the response is the new admin's sign-in. Neither mode returns a
+// bearer token (issue #2229). `req.preferences` is optional in both modes. Which shape a given
 // build sends is decided by the caller (src/routes/onboarding.tsx), reading
 // the app state's identity/edition — never by this function.
 export async function completeOnboardingTransaction(
