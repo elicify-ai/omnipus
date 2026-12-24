@@ -976,6 +976,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   // §12.2 row L9: the error's Technical details (Verbose and Debug).
   const showTechnicalDetails = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L9'))
+  const technicalDetailsOpen = useChatPreferencesStore((s) => s.detailLevel === 'debug')
   // Operator-reported UX fix, 2026-09-08: goal-aware thinking-indicator
   // label + goal-setup failure line (replay/historical path) — see
   // deriveGoalAwareThinkingLabel's and GoalSetupFailureLine's doc comments.
@@ -1239,7 +1240,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
         {/* ADR-051 — verbose-only "Technical details" disclosure (replay
             path). Extracted verbatim to ErrorDetailDisclosure.tsx; same mount
             gate, same DOM. */}
-        <ErrorDetailDisclosure message={message} verboseChatEnabled={showTechnicalDetails} />
+        <ErrorDetailDisclosure message={message} verboseChatEnabled={showTechnicalDetails} openByDefault={technicalDetailsOpen} />
 
         {/* Per-turn model record (FR-014). Mirrors MessageItem.tsx so
             replay sessions show the same model footer as the live
