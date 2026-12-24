@@ -90,3 +90,17 @@ func (h *WSHandler) saveStopLine(sessionID, class string, line generated.SystemL
 			"session_id", sessionID, "line_id", line.LineId, "class", class, "error", err)
 	}
 }
+
+// savedSystemLineFrame turns a saved system line back into the frame that
+// was sent live, with the same line_id and content, so history and a reload
+// show the line once with its live content (notifications spec §7.5, S-55).
+func savedSystemLineFrame(sessionID string, entry session.TranscriptEntry) (generated.SystemLineFrame, bool) {
+	if entry.Type != session.EntryTypeSystem || entry.SystemSubtype != stopLineSubtype || entry.SystemLine == nil {
+		return generated.SystemLineFrame{}, false
+	}
+	return generated.SystemLineFrame{
+		Type:      string(generated.WsFrameTypeSystemLine),
+		SessionId: sessionID,
+		Line:      *entry.SystemLine,
+	}, true
+}
