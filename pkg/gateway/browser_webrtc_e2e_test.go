@@ -178,6 +178,9 @@ type e2eFakeEncoder struct {
 	pc    *pion.PeerConnection
 	video *pion.TrackLocalStaticSample
 	audio *pion.TrackLocalStaticSample
+
+	// Startup history is complete before startE2EFakeEncoder returns and never changes afterwards.
+	commands []string
 }
 
 // startE2EFakeEncoder dials ingestWSURL, performs
@@ -236,13 +239,12 @@ func startE2EFakeEncoder(ingestWSURL, tokenHex string) (enc *e2eFakeEncoder, err
 // negotiateCapture shares one deadline across all controls, offers and reads.
 // The recapture ceiling bounds runaway loops; errors list every control seen.
 func (e *e2eFakeEncoder) negotiateCapture(deadline time.Time) (err error) {
-	var commands []string
 	var recaptures, benignControls int
 	// Twelve benign controls is a safety net, not a product rule.
 	const benignControlLimit = 12
 	var rejectedAnswer string
 	defer func() {
-		history := strings.Join(commands, "; ")
+		history := strings.Join(e.commands, "; ")
 		if err != nil {
 			if e.pc != nil {
 				_ = e.pc.Close()
@@ -275,7 +277,7 @@ func (e *e2eFakeEncoder) negotiateCapture(deadline time.Time) (err error) {
 		var frame generated.BrowserCaptureControlFrame
 		decodeErr := json.Unmarshal(data, &frame)
 		if frame.Type == string(generated.WsFrameTypeBrowserCaptureControl) {
-			commands = append(commands, e2eCaptureCommandSummary(frame))
+			e.commands = append(e.commands, e2eCaptureCommandSummary(frame))
 		}
 		if decodeErr != nil {
 			return fmt.Errorf("unmarshal capture-ingest frame: %w", decodeErr)

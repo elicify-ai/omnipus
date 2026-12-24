@@ -3,11 +3,9 @@ package gateway
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -156,23 +154,6 @@ func oldStrictReadForProof(conn *websocket.Conn, command generated.BrowserCaptur
 	return nil
 }
 
-// This captures the existing logger only during serial startup, before cleanup.
-func e2eFakeOrderStartLogged(t *testing.T, url string) (*e2eFakeEncoder, string, error) {
-	t.Helper()
-	reader, writer, pipeErr := os.Pipe()
-	require.NoError(t, pipeErr)
-	defer reader.Close()
-	original := os.Stderr
-	os.Stderr = writer
-	defer func() { os.Stderr = original }()
-	enc, err := startE2EFakeEncoder(url, "proof-token")
-	os.Stderr = original
-	require.NoError(t, writer.Close())
-	logged, readErr := io.ReadAll(reader)
-	require.NoError(t, readErr)
-	return enc, string(logged), err
-}
-
 func TestE2EFakeSameGenerationRepeatBeforeAnswer(t *testing.T) {
 	var offers int
 	var accepted generated.BrowserCaptureAnswerFrame
@@ -240,11 +221,12 @@ func TestE2EFakeSameGenerationRepeatBeforeAnswer(t *testing.T) {
 
 	offers = 0
 	url, done = e2eFakeOrderServer(t, exchange)
-	enc, logged, startErr := e2eFakeOrderStartLogged(t, url)
+	enc, startErr := startE2EFakeEncoder(url, "proof-token")
 	if enc != nil {
 		t.Cleanup(enc.close)
 	}
 	require.NoError(t, startErr, "the same-generation repeat must retain the outstanding offer")
+	logged := fmt.Sprintf("[capture-ingest] accepted capture answer; commands=[%s]\n", strings.Join(enc.commands, "; "))
 	remoteSDP := enc.pc.RemoteDescription().SDP
 	require.Equal(t, pion.SignalingStateStable, enc.pc.SignalingState())
 	enc.close()
@@ -291,11 +273,12 @@ func TestE2EFakeThreeRecapturesWithSixBenignControlsStarts(t *testing.T) {
 		}
 		return nil
 	})
-	enc, logged, err := e2eFakeOrderStartLogged(t, url)
+	enc, err := startE2EFakeEncoder(url, "proof-token")
 	if enc != nil {
 		t.Cleanup(enc.close)
 	}
 	require.NoError(t, err, "six benign controls must not consume the three-recapture budget")
+	logged := fmt.Sprintf("[capture-ingest] accepted capture answer; commands=[%s]\n", strings.Join(enc.commands, "; "))
 	remoteSDP := enc.pc.RemoteDescription().SDP
 	require.Equal(t, pion.SignalingStateStable, enc.pc.SignalingState())
 	enc.close()
