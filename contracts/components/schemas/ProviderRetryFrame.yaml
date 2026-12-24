@@ -111,6 +111,18 @@ properties:
       its stream without sending anything). Plain string, not an enum — the
       spec pins an explicit enum only for unavailable_code, and a renderer must
       never turn this frame's copy into display text (C-2).
+  reason:
+    $ref: ./FailureReason.yaml
+  http_status:
+    type: integer
+    description: HTTP status of the failed attempt; technical details only (notifications spec §7.4).
+  provider_says:
+    type: string
+    minLength: 1
+    maxLength: 2000
+    description: >-
+      The provider's own error message, extracted and masked (notifications
+      spec §7.4, §13.3, §15.1). Spec bound 2,000 bytes; enforced by the server.
   seq:
     type: integer
     format: int64
