@@ -4,9 +4,10 @@
 // filter as the virtualized rows (participantLabel.render.test.tsx covers
 // those). These tests pin the MessageItem side of that contract.
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { useChatStore } from '@/store/chat'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import type { ChatMessage } from '@/store/chat'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import type { ChatParticipant } from '@/lib/api/generated/asyncapi-types'
@@ -97,6 +98,15 @@ describe('MessageItem — the paired send_message chip is hidden (same helper as
   const reply = makeMsg({
     id: 'reply-1', content: 'the answer',
     replyToMessageId: 'req-1', replyToParticipant: human('Alice', 'telegram'),
+  })
+
+  // Notifications spec §12.2 row L6 (D75 a): at Normal a call is one name-only
+  // line, so these checks of the full chip run at Verbose.
+  beforeEach(() => {
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+  })
+  afterEach(() => {
+    useChatPreferencesStore.setState(useChatPreferencesStore.getInitialState(), true)
   })
 
   it('hides only the send_message call paired with a reply bubble in the thread', () => {

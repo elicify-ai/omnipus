@@ -35,6 +35,12 @@ function makeToolCall(overrides: Partial<ToolCallWithId>): ToolCallWithId {
 // off `data-tool` to find a specific tool call's badge, so its presence/value
 // is a contract, not an implementation detail.
 
+// Notifications spec §12.2 row L6 (D75 a): at Normal a tool row is a
+// name-only line, so the checks of the full row run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+})
+
 describe('ToolCallBadge — stable data-tool contract (F1)', () => {
   it('renders the tool-call-badge root with a data-tool attribute matching the raw tool name', () => {
     render(<ToolCallBadge toolCall={makeToolCall({ tool: 'read_file', status: 'success', duration_ms: 5 })} />)
@@ -411,9 +417,12 @@ describe('ToolCallBadge — verbose chat gate', () => {
     })
   })
 
-  it('hides a ToolSearch call by default (verboseChatEnabled false)', () => {
+  it('at Normal a ToolSearch call is a name-only line', () => {
     render(<ToolCallBadge toolCall={makeToolCall({ tool: 'ToolSearch', status: 'success' })} />)
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    const line = screen.getByTestId('tool-call-compact-line')
+    expect(line).toHaveAttribute('data-tool', 'ToolSearch')
+    expect(line.textContent).toBe(humanizeToolName('ToolSearch'))
   })
 
   it('shows a ToolSearch call when verboseChatEnabled is true', () => {
@@ -431,7 +440,10 @@ describe('ToolCallBadge — verbose chat gate', () => {
   // shouldRenderToolCall.
   it('a ToolSearch call with status "error" is VISIBLE even when verboseChatEnabled is false', () => {
     render(<ToolCallBadge toolCall={makeToolCall({ tool: 'ToolSearch', status: 'error' })} />)
-    expect(screen.getByTestId('tool-call-badge')).toBeInTheDocument()
+    expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    const line = screen.getByTestId('tool-call-compact-line')
+    expect(line).toHaveAttribute('data-tool', 'ToolSearch')
+    expect(line.textContent).toBe(humanizeToolName('ToolSearch'))
   })
 
   it('a ToolSearch call that succeeded but whose result is a _marshal_error sentinel is VISIBLE even when verboseChatEnabled is false', () => {
@@ -444,7 +456,10 @@ describe('ToolCallBadge — verbose chat gate', () => {
         })}
       />
     )
-    expect(screen.getByTestId('tool-call-badge')).toBeInTheDocument()
+    expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    const line = screen.getByTestId('tool-call-compact-line')
+    expect(line).toHaveAttribute('data-tool', 'ToolSearch')
+    expect(line.textContent).toBe(humanizeToolName('ToolSearch'))
   })
 
   // (item 8c, 2026-07-16 fix wave): a LIVE toggle within a single render —
@@ -458,6 +473,8 @@ describe('ToolCallBadge — verbose chat gate', () => {
       <ToolCallBadge toolCall={makeToolCall({ tool: 'delegate', params: { action: 'status' }, status: 'success' })} />
     )
     expect(screen.queryByTestId('tool-call-badge')).not.toBeInTheDocument()
+    expect(screen.getByTestId('tool-call-compact-line')).toHaveAttribute('data-tool', 'delegate')
+    expect(screen.getByTestId('tool-call-compact-line').textContent).toBe(humanizeToolName('delegate'))
 
     act(() => {
       useChatPreferencesStore.setState({ detailLevel: 'verbose' })
@@ -468,6 +485,8 @@ describe('ToolCallBadge — verbose chat gate', () => {
       useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
     expect(screen.queryByTestId('tool-call-badge')).not.toBeInTheDocument()
+    expect(screen.getByTestId('tool-call-compact-line')).toHaveAttribute('data-tool', 'delegate')
+    expect(screen.getByTestId('tool-call-compact-line').textContent).toBe(humanizeToolName('delegate'))
   })
 
   // ADR-091 D7/AC-7: the parent's chat must show exactly the one line a
@@ -486,6 +505,7 @@ describe('ToolCallBadge — verbose chat gate', () => {
       />
     )
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('shows a delegate run when verbose chat is on (spec D2 — verbose is unchanged)', () => {
@@ -498,18 +518,24 @@ describe('ToolCallBadge — verbose chat gate', () => {
     expect(screen.getByTestId('tool-call-badge')).toBeInTheDocument()
   })
 
-  it('hides a delegate status poll by default (noise, not a standalone action)', () => {
+  it('at Normal a delegate status poll is a name-only line (S-65)', () => {
     render(
       <ToolCallBadge
         toolCall={makeToolCall({ tool: 'delegate', params: { action: 'status' }, status: 'success' })}
       />
     )
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    const line = screen.getByTestId('tool-call-compact-line')
+    expect(line).toHaveAttribute('data-tool', 'delegate')
+    expect(line.textContent).toBe(humanizeToolName('delegate'))
   })
 
   it('an always-visible tool (remember) still renders regardless of verbose setting', () => {
     render(<ToolCallBadge toolCall={makeToolCall({ tool: 'remember', status: 'success' })} />)
-    expect(screen.getByTestId('tool-call-badge')).toBeInTheDocument()
+    expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    const line = screen.getByTestId('tool-call-compact-line')
+    expect(line).toHaveAttribute('data-tool', 'remember')
+    expect(line.textContent).toBe(humanizeToolName('remember'))
   })
 
   // delegate never consults isError — the error/marshal-failure override that
@@ -531,6 +557,7 @@ describe('ToolCallBadge — verbose chat gate', () => {
       />
     )
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('a delegate run with an error status renders in verbose chat — same as a success call', () => {
@@ -548,7 +575,7 @@ describe('ToolCallBadge — verbose chat gate', () => {
     expect(screen.getByTestId('tool-call-badge')).toBeInTheDocument()
   })
 
-  it('a delegate status poll with an error status stays HIDDEN — no isError exception for delegate', () => {
+  it('at Normal a delegate status poll with an error status is a name-only line — no isError exception', () => {
     render(
       <ToolCallBadge
         toolCall={makeToolCall({
@@ -560,6 +587,8 @@ describe('ToolCallBadge — verbose chat gate', () => {
       />
     )
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.getByTestId('tool-call-compact-line')).toHaveAttribute('data-tool', 'delegate')
+    expect(screen.getByTestId('tool-call-compact-line').textContent).toBe(humanizeToolName('delegate'))
   })
 
   it('...but a hidden status poll becomes visible once verbose chat is enabled', () => {
@@ -579,10 +608,9 @@ describe('ToolCallBadge — verbose chat gate', () => {
     expect(screen.getByTestId('tool-call-badge')).toBeInTheDocument()
   })
 
-  // REVISED 2026-07-16 (was: "REGRESSION ... is NOT hidden"): the
-  // background-dispatch/poll/read sub-cases of `bash` — unlike delegate —
-  // carry a no-isError-exception rule.
-  it('a background bash dispatch with an error status stays HIDDEN — no isError exception for background bash', () => {
+  // Background dispatch, poll and read of `bash` carry no isError exception:
+  // at Normal they are name-only lines (§12.2 row L6).
+  it('at Normal a background bash dispatch with an error status is a name-only line — no isError exception', () => {
     render(
       <ToolCallBadge
         toolCall={makeToolCall({
@@ -594,12 +622,13 @@ describe('ToolCallBadge — verbose chat gate', () => {
       />
     )
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.getByTestId('tool-call-compact-line')).toHaveAttribute('data-tool', 'bash')
+    expect(screen.getByTestId('tool-call-compact-line').textContent).toBe(humanizeToolName('bash'))
   })
 
-  // REVISED 2026-07-16 (was: "REGRESSION ... is NOT hidden"): same
-  // no-isError-exception rule applies to the `_marshal_error` sentinel too
-  // for background bash — it is just another outcome signal.
-  it('a delegate status poll with a _marshal_error result and success status stays HIDDEN', () => {
+  // Outcome signals, the `_marshal_error` sentinel included, do not change
+  // what Normal draws: a name-only line (§12.2 row L6, S-65).
+  it('at Normal a delegate status poll with a _marshal_error result is a name-only line', () => {
     render(
       <ToolCallBadge
         toolCall={makeToolCall({
@@ -611,9 +640,11 @@ describe('ToolCallBadge — verbose chat gate', () => {
       />
     )
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.getByTestId('tool-call-compact-line')).toHaveAttribute('data-tool', 'delegate')
+    expect(screen.getByTestId('tool-call-compact-line').textContent).toBe(humanizeToolName('delegate'))
   })
 
-  it('a background bash dispatch with a _marshal_error result and success status stays HIDDEN', () => {
+  it('at Normal a background bash dispatch with a _marshal_error result is a name-only line', () => {
     render(
       <ToolCallBadge
         toolCall={makeToolCall({
@@ -625,6 +656,8 @@ describe('ToolCallBadge — verbose chat gate', () => {
       />
     )
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.getByTestId('tool-call-compact-line')).toHaveAttribute('data-tool', 'bash')
+    expect(screen.getByTestId('tool-call-compact-line').textContent).toBe(humanizeToolName('bash'))
   })
 })
 
@@ -666,6 +699,7 @@ describe('ToolCallBadge — set_goal routes to the dedicated goal UI (S11)', () 
     expect(container.querySelector('[data-testid="set-goal-failed-detail"]')?.textContent).toContain('owner-session-only')
     expect(container.querySelector('[data-testid="goal-echo-card"]')).toBeNull()
     expect(container.querySelector('[data-testid="tool-call-badge"]')).toBeNull()
+    expect(container.querySelector('[data-testid="tool-call-compact-line"]')).toBeNull()
   })
 
   it('verbose OFF: a successful set_goal step renders the record card only', () => {
@@ -684,6 +718,7 @@ describe('ToolCallBadge — set_goal routes to the dedicated goal UI (S11)', () 
     expect(container.querySelectorAll('[data-testid="goal-echo-card"]')).toHaveLength(1)
     expect(container.querySelector('[data-testid="goal-echo-statement"]')?.textContent).toBe('Ship the thing.')
     expect(container.querySelector('[data-testid="tool-call-badge"]')).toBeNull()
+    expect(container.querySelector('[data-testid="tool-call-compact-line"]')).toBeNull()
   })
 
   it.each(['live JSON', 'replay envelope'] as const)('verbose ON: a successful %s step keeps the card first and adds expandable raw details', (shape) => {
@@ -733,6 +768,7 @@ describe('ToolCallBadge — set_goal routes to the dedicated goal UI (S11)', () 
     const card = screen.getByTestId('goal-echo-card')
     expect(screen.getByTestId('goal-echo-statement').textContent).toBe('Keep the goal visible.')
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     act(() => {
       useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
@@ -743,6 +779,7 @@ describe('ToolCallBadge — set_goal routes to the dedicated goal UI (S11)', () 
     })
     expect(screen.getByTestId('goal-echo-card')).toBe(card)
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('verbose chat ON: a failed set_goal keeps the ordinary raw failure display', () => {

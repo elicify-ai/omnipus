@@ -313,7 +313,7 @@ describe('bash — real classifier, no mock (end-to-end sanity check)', () => {
     return reg
   }
 
-  it('renders nothing for a background poll (action: "poll") under the real classifier', () => {
+  it('renders a name-only line for a background poll (action: "poll") at Normal', () => {
     const { container } = render(
       bashRegistration().render({
         toolCallId: 'poll-1',
@@ -323,7 +323,10 @@ describe('bash — real classifier, no mock (end-to-end sanity check)', () => {
         isError: false,
       }) as Parameters<typeof render>[0],
     )
-    expect(container).toBeEmptyDOMElement()
+    const line = container.querySelector('[data-testid="tool-call-compact-line"]')
+    expect(line).not.toBeNull()
+    expect(line!.getAttribute('data-tool')).toBe('bash')
+    expect(container.querySelector('button')).toBeNull()
   })
 
   it('renders real content for a foreground run under the real classifier', () => {

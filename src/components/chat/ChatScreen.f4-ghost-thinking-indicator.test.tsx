@@ -269,6 +269,12 @@ describe('F4 — ghost ThinkingIndicator over a visible failed ToolSearch row', 
     // placeholder could sit above a legitimately visible row; a settled
     // reply still paints no indicator and no status word (covered in
     // ChatScreen.reply-label.test.tsx and the wave1 pack).
+    // At Normal the failed call is a name-only line (§12.2 row L6); the
+    // outcome word shows from Verbose.
+    expect(screen.getByTestId('tool-call-compact-line')).toHaveAttribute('data-tool', 'ToolSearch')
+    expect(screen.queryByText('Failed')).toBeNull()
+    expect(screen.getByTestId('reply-status-indicator')).toBeInTheDocument()
+    act(() => useChatPreferencesStore.getState().setDetailLevel('verbose'))
     expect(screen.getByText('Failed')).toBeInTheDocument()
     expect(screen.getByTestId('reply-status-indicator')).toBeInTheDocument()
     expect(screen.getByText(THINKING_TEXT_RE)).toBeInTheDocument()

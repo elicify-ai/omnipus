@@ -8,8 +8,8 @@ import { shouldRenderToolCall } from './toolVisibility'
 
 describe('shouldRenderToolCall — ToolSearch', () => {
   it.each([
-    [undefined, false, false],
-    [{}, false, false],
+    [undefined, false, true],
+    [{}, false, true],
     [undefined, true, true],
     [{}, true, true],
   ])('params=%o verbose=%s → %s', (params, verbose, expected) => {
@@ -26,8 +26,8 @@ describe('shouldRenderToolCall — ToolSearch', () => {
 // `ToolSearch`, not fall through to `default: return true`.
 describe('shouldRenderToolCall — load_tool (legacy pre-rename name, same treatment as ToolSearch)', () => {
   it.each([
-    [undefined, false, false],
-    [{}, false, false],
+    [undefined, false, true],
+    [{}, false, true],
     [undefined, true, true],
     [{}, true, true],
   ])('params=%o verbose=%s → %s', (params, verbose, expected) => {
@@ -47,9 +47,9 @@ describe('shouldRenderToolCall — load_tool (legacy pre-rename name, same treat
 // TestToolVisibility_VerboseChatRevealsSkill).
 describe('shouldRenderToolCall — Skill (ADR-072 D3)', () => {
   it.each([
-    [undefined, false, false],
-    [{}, false, false],
-    [{ slug: 'release-notes' }, false, false],
+    [undefined, false, true],
+    [{}, false, true],
+    [{ slug: 'release-notes' }, false, true],
     [undefined, true, true],
     [{}, true, true],
   ])('params=%o verbose=%s → %s', (params, verbose, expected) => {
@@ -66,8 +66,8 @@ describe('shouldRenderToolCall — Skill (ADR-072 D3)', () => {
     expect(shouldRenderToolCall('Skill', { slug: 'no-such-skill' }, false, true)).toBe(true)
   })
 
-  it('a successful load stays hidden even with isError explicitly false', () => {
-    expect(shouldRenderToolCall('Skill', { slug: 'release-notes' }, false, false)).toBe(false)
+  it('a successful load shows as a line at Normal, isError explicitly false', () => {
+    expect(shouldRenderToolCall('Skill', { slug: 'release-notes' }, false, false)).toBe(true)
   })
 
   it('verbose chat reveals a Skill call regardless of outcome', () => {
@@ -115,8 +115,8 @@ describe('shouldRenderToolCall — delegate', () => {
     [{}, false],
     [{ async: true }, false],
     [{ async: false }, false],
-    [{ action: 'status' }, false],
-    [{ action: 'status', async: false }, false],
+    [{ action: 'status' }, true], // a poll is a name-only line (S-65)
+    [{ action: 'status', async: false }, true],
     [{ action: 'run', async: false }, false],
     [{ action: 'kill' }, false],
   ])('params=%o → %s', (params, expected) => {
@@ -128,10 +128,10 @@ describe('shouldRenderToolCall — bash', () => {
   it.each<[Record<string, unknown> | undefined, boolean]>([
     [undefined, true], // defaults: action=run, run_in_background=false → visible
     [{}, true],
-    [{ run_in_background: true }, false], // background run → hidden
+    [{ run_in_background: true }, true], // background run → name-only line
     [{ run_in_background: false }, true], // explicit foreground → visible
-    [{ action: 'poll' }, false],
-    [{ action: 'read' }, false],
+    [{ action: 'poll' }, true],
+    [{ action: 'read' }, true],
     [{ action: 'kill' }, true], // regression guard: kill must NOT be lumped with poll/read
     [{ action: 'kill', run_in_background: true }, true], // kill wins even against a background session
   ])('params=%o → %s', (params, expected) => {
@@ -224,7 +224,7 @@ describe('shouldRenderToolCall — delegate ignores isError entirely', () => {
     [{}, false],
     [{ async: true }, false],
     [{ async: false }, false],
-    [{ action: 'status' }, false],
+    [{ action: 'status' }, true],
     [{ action: 'kill' }, false],
   ])('params=%o isError=true → %s', (params, expected) => {
     expect(shouldRenderToolCall('delegate', params, false, true)).toBe(expected)
@@ -240,8 +240,8 @@ describe('shouldRenderToolCall — isError override does NOT apply to background
     [{ run_in_background: true }], // background dispatch
     [{ action: 'poll' }],
     [{ action: 'read' }],
-  ])('params=%o stays hidden when isError=true (non-verbose)', (params) => {
-    expect(shouldRenderToolCall('bash', params, false, true)).toBe(false)
+  ])('params=%o shows as a line when isError=true (non-verbose)', (params) => {
+    expect(shouldRenderToolCall('bash', params, false, true)).toBe(true)
   })
 
   it('becomes visible on error only once verbose chat is enabled', () => {
@@ -262,11 +262,11 @@ describe('shouldRenderToolCall — isError=false explicit is a no-op (regression
   // Confirms passing isError=false explicitly reproduces the exact same
   // classifications as omitting the parameter entirely.
   it.each<[string, Record<string, unknown> | undefined, boolean]>([
-    ['ToolSearch', undefined, false],
-    ['Skill', undefined, false],
+    ['ToolSearch', undefined, true],
+    ['Skill', undefined, true],
     ['delegate', undefined, false], // run badge hidden; the event line is the surface
-    ['delegate', { action: 'status' }, false], // status stays hidden
-    ['bash', { run_in_background: true }, false],
+    ['delegate', { action: 'status' }, true], // a poll is a name-only line
+    ['bash', { run_in_background: true }, true],
     ['bash', { action: 'kill' }, true],
     ['remember', undefined, true],
   ])('tool=%s params=%o → %s (unchanged from isError-omitted behavior)', (tool, params, expected) => {
@@ -395,7 +395,12 @@ describe('shouldRenderToolCall — delegation lines replace delegate badges (D2)
     'follow_up',
   ] as const
 
-  it.each(DELEGATE_ACTIONS)(
+  it('non-verbose: a delegate status poll shows as a name-only line (S-65)', () => {
+    expect(shouldRenderToolCall('delegate', { action: 'status' }, false)).toBe(true)
+    expect(shouldRenderToolCall('delegate', { action: 'status' }, false, true)).toBe(true)
+  })
+
+  it.each(DELEGATE_ACTIONS.filter((action) => action !== 'status'))(
     'non-verbose: delegate action %s renders no badge (the line is the surface)',
     (action) => {
       expect(shouldRenderToolCall('delegate', { action }, false)).toBe(false)

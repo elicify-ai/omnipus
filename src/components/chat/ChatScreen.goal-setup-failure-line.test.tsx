@@ -292,6 +292,7 @@ describe('ChatScreen goal-setup failure line (operator UX fix, 2026-09-08)', () 
     expect(line.textContent).toContain('A clarifying question could not be sent — retrying.')
     expect(line.textContent).toContain('invalid arguments: questions[0].options is required')
     expect(container.querySelector('[data-testid="tool-call-badge"]')).toBeNull()
+    expect(container.querySelector('[data-testid="tool-call-compact-line"]')).toBeNull()
   })
 
   it('does not change general tool-error rendering when there is no active goal', () => {

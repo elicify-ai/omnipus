@@ -109,6 +109,7 @@ it('T3: a newer saved settled delete error replaces earlier live success and sta
   expect(screen.queryAllByTestId('task-tool-card'), 'T3: the older live success must not render a success card').toHaveLength(0)
   expect(screen.queryAllByTestId('task-tool-link-open'), 'T3: a saved error with no workspace must not inherit the older success link').toHaveLength(0)
   expect(screen.queryAllByTestId('tool-call-badge'), 'T3: the saved failure is an alert, not a generic Done row').toHaveLength(0)
+  expect(screen.queryAllByTestId('tool-call-compact-line'), 'T3: the saved failure is an alert, not a generic Done row').toHaveLength(0)
   expect(screen.queryByText('Done', { exact: true }), 'T3: a newer failed call must not claim Done').toBeNull()
   expect(savedCalls().map(call => ({ id: call.id, status: call.status, result: call.result, error: call.error })), 'T3: rendering keeps the newer saved error in state').toStrictEqual([{ id: CALL, status: 'error', result: SAVED_RESULT, error: SAVED_ERROR }])
 })

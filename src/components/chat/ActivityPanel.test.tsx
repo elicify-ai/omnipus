@@ -217,6 +217,7 @@ describe('ActivityPanel — 3rd-party agent row', () => {
     expect(button).toBeDisabled()
     fireEvent.click(button as HTMLButtonElement)
     expect(screen.queryByTestId('tool-call-badge')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('tool-call-compact-line')).not.toBeInTheDocument()
   })
 })
 

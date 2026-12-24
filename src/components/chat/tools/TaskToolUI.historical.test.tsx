@@ -105,6 +105,7 @@ describe('D1 — saved workspace history renders the same task card through the 
     // badge (GenericToolCall's markup). RED today: this is exactly what
     // happens — the dispatcher has no task branch.
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     expect(screen.queryByTestId('task-tool-schedule-warning')).toBeNull()
   })
 
@@ -123,5 +124,6 @@ describe('D1 — saved workspace history renders the same task card through the 
     expect(card.textContent ?? '').toContain('Weekly report')
     expect(card.textContent ?? '').not.toMatch(RAW_RULE_RE)
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 })

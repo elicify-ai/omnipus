@@ -235,6 +235,7 @@ describe('VirtualAssistantMessageRow (PlainMessageList fallback)', () => {
 
       // The generic raw-JSON fallback must NOT have been used for this tool.
       expect(container.querySelector('[data-testid="generic-tool-call-badge"]')).toBeNull()
+      expect(container.querySelector('[data-testid="generic-tool-call-compact-line"]')).toBeNull()
       // BrowserToolBlock's own chrome (tool name label + "Watch live" button) is present.
       expect(container.textContent).toContain('browser.screenshot')
       expect(container.textContent).toContain('Watch live')
@@ -296,6 +297,7 @@ describe('VirtualAssistantMessageRow (PlainMessageList fallback)', () => {
 
       expect(container.querySelector('[data-testid="file-read-toggle"]')).toBeTruthy()
       expect(container.querySelector('[data-testid="generic-tool-call-badge"]')).toBeNull()
+      expect(container.querySelector('[data-testid="generic-tool-call-compact-line"]')).toBeNull()
     })
   })
 })

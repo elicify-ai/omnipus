@@ -87,6 +87,12 @@ it('registers the canonical bash tool and all 5 legacy aliases', () => {
 // wrapped in a bordered outer frame — it now sits behind a border-l-2 left
 // accent line.
 
+// Notifications spec §12.2 row L6 (D75 a): at Normal a tool row is a
+// name-only line, so the checks of the full row run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+})
+
 describe('bash — flat text-line status dot', () => {
   /** The toggle button is the first (and only) <button> in the row; its
    * first child is always the status indicator (dot or spinner). */
@@ -589,7 +595,7 @@ describe('bash — verbose chat gate', () => {
     })
   })
 
-  it('hides a background bash run (run_in_background: true) by default', () => {
+  it('at Normal a background bash run is a name-only line', () => {
     if (!captured.bashRender) {
       expect(BashOutputUI).toBeDefined()
       return
@@ -600,7 +606,10 @@ describe('bash — verbose chat gate', () => {
       status: { type: 'running' },
     })
     const { container } = render(element as React.ReactElement)
-    expect(container).toBeEmptyDOMElement()
+    const line = container.querySelector('[data-testid="tool-call-compact-line"]')
+    expect(line).not.toBeNull()
+    expect(line!.getAttribute('data-tool')).toBe('bash')
+    expect(container.querySelector('button')).toBeNull()
   })
 
   it('shows a background bash run when verboseChatEnabled is true', () => {
@@ -670,7 +679,7 @@ describe('bash — verbose chat gate', () => {
   // the calling agent's own response text, and the raw output stays
   // inspectable in the ActivityPanel. Only verboseChatEnabled brings this
   // row back into the thread now (see the next test).
-  it('a background bash run with a genuine error outcome (isError=true) stays HIDDEN — no isError exception for background bash', () => {
+  it('at Normal a failed background bash run is a name-only line', () => {
     // (item 8f, 2026-07-16 fix wave): hard-fail if the render fn was never
     // captured, instead of soft-guarding into a vacuous pass — this is a
     // NEW regression test added by the visibility-policy fix, so silently
@@ -690,7 +699,10 @@ describe('bash — verbose chat gate', () => {
       isError: true,
     })
     const { container } = render(element as React.ReactElement)
-    expect(container).toBeEmptyDOMElement()
+    const line = container.querySelector('[data-testid="tool-call-compact-line"]')
+    expect(line).not.toBeNull()
+    expect(line!.getAttribute('data-tool')).toBe('bash')
+    expect(container.querySelector('button')).toBeNull()
   })
 
   it('...but becomes visible once verbose chat is enabled', () => {
