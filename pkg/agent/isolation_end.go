@@ -311,7 +311,7 @@ func handOverIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir s
 		return res
 	}
 	res.fetched = true
-	outside, err := gitevidence.WorkOutsideBranch(ctx, c.SourceRepo, c.Path, c.Branch)
+	outside, err := gitevidence.WorkOutsideBranchSince(ctx, c.SourceRepo, c.Path, c.Branch, c.BaseCommit)
 	if err != nil {
 		res.outsideUnchecked = true
 		return res
