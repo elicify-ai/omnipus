@@ -248,6 +248,8 @@ On API create requests, `skills`, `mcp_servers`, and `tool_policy_changes` must 
 
 ### Built-in identity is locked
 
+A note at the top of the card says what you can change. It is information, not an error. For a built-in core agent: identity and base instructions are protected; you can change the model, tool permissions, connectors and assigned skills. For a System agent: identity and capabilities are fixed; you can still change the model and edit the instructions in Personality.
+
 Open a built-in agent's card, then **Basics**: the role badge, look, and colour choices remain visible but cannot be changed. Omnipus restores their fixed values whenever the server starts. The jobs described in the base-agent table above are distinct from these badge choices.
 
 | Built-in agent | Figure | Role badge | Colour |

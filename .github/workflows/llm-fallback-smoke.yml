@@ -132,11 +132,15 @@ jobs:
             echo "::error::onboarding/complete returned HTTP $code" >&2
             exit 1
           fi
-          tok=$(jq -r '.token // empty' /tmp/onboard.json)
-          if [ -z "$tok" ]; then
-            echo "::error::onboarding response carried no token" >&2
+          # The bearer is the gateway's CLI token, which `omnipus start` writes to
+          # $OMNIPUS_HOME/cli.token before it serves: no sign-in answer carries a
+          # token (issue #2229). POST /api/v1/agents, GET/PUT /api/v1/workspaces and
+          # the chat WebSocket accept it.
+          if [ ! -s "$OMNIPUS_HOME/cli.token" ]; then
+            echo "::error::$OMNIPUS_HOME/cli.token is missing or empty: the gateway writes its CLI token there at start" >&2
             exit 1
           fi
+          tok=$(tr -d '\r\n' < "$OMNIPUS_HOME/cli.token")
           echo "::add-mask::$tok"
           echo "SMOKE_TOKEN=$tok" >> "$GITHUB_ENV"
 

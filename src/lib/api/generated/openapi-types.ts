@@ -75,7 +75,7 @@ export interface paths {
         put?: never;
         /**
          * Authenticate with username and password (local mode)
-         * @description Local-mode sign-in (core edition; ADR-0010 WP2 auth-mode seam). Validates credentials against the bcrypt hashes in config.json. On success, issues a bearer token, an HttpOnly session cookie (omnipus-session), and a __Host-csrf cookie. CSRF-exempt (cookie cannot pre-exist before login). Rate-limited: 5 failures per IP+username per 15 minutes → 429. Not registered at all in platform mode (desktop, hosted) — see /auth/platform/start.
+         * @description Local-mode sign-in (core edition; ADR-0010 WP2 auth-mode seam). Validates credentials against the bcrypt hashes in config.json. On success, issues an HttpOnly session cookie (omnipus-session) and a __Host-csrf cookie; no bearer token is returned or stored (issue #2229). CSRF-exempt (cookie cannot pre-exist before login). Rate-limited: 5 failures per IP+username per 15 minutes → 429. Not registered at all in platform mode (desktop, hosted) — see /auth/platform/start.
          */
         post: operations["login"];
         delete?: never;
@@ -4841,9 +4841,8 @@ export interface components {
              */
             password: string;
         };
-        /** @description Returned on successful login or onboarding/complete. Contains the bearer token to use in subsequent Authorization headers and the username. */
+        /** @description Returned on a successful POST /auth/login. Carries the signed-in username only: the sign-in itself is the HttpOnly session cookie set on the same answer. No bearer token is returned or stored (issue #2229); tools that need one read the gateway's cli.token file. */
         LoginResponse: {
-            token: components["schemas"]["BearerToken"];
             /**
              * @description The authenticated user's login name.
              * @example admin
@@ -5180,15 +5179,13 @@ export interface components {
              */
             interval_seconds?: number;
         };
-        /** @description Returned on a successful POST /onboarding/complete. WP5 (ADR-0010) composes this by auth mode: `token` is present ONLY in local mode — the caller had no session before this call, so completion bootstraps one via a one-shot bearer token, upstream's behaviour restored. In platform mode the caller already held a session (ADR-0008 ruling 2 — the omnipus.ai account is the login, and completion runs behind that session), so no token is issued and the field is absent. `username` is always present: the account the instance was set up for (the admin username just minted, in local mode; the authenticated account, in platform mode) — echoed back so the SPA does not have to re-read it. */
+        /** @description Returned on a successful POST /onboarding/complete. No bearer token is returned or stored in either auth mode (issue #2229): in local mode the session cookie set on this answer is the new admin's sign-in; in platform mode the caller already held a session (ADR-0008 ruling 2 — the omnipus.ai account is the login, and completion runs behind that session). Tools that need a bearer read the gateway's cli.token file. `username` is always present: the account the instance was set up for (the admin username just minted, in local mode; the authenticated account, in platform mode) — echoed back so the SPA does not have to re-read it. */
         OnboardingCompleteResponse: {
             /**
              * @description The account the instance was set up for.
              * @example operator@example.com
              */
             username: string;
-            /** @description Local-mode-only bootstrap bearer token for the admin account this completion just created. Absent in platform mode. */
-            token?: components["schemas"]["BearerToken"];
             /**
              * @description Non-fatal advisory message, present for either of two independent reasons, mutually exclusive on a single response: (1) the credential store is locked and the API key was stored in plaintext, or (2) the provider API key was submitted but could not be positively verified — the provider was unreachable, the key has no credit, access is regionally/model restricted, or no endpoint was available to probe against. Absent entirely when the key was actively verified as valid. A key the provider actively confirms is WRONG is never represented via this field — that outcome rejects the request with 400 instead.
              * @example Couldn't reach OpenAI to check the key — check your internet connection. Continuing for now; the key will be used as entered.
@@ -15767,7 +15764,7 @@ export interface components {
                 files: {
                     /**
                      * @description Path of the file inside the bundle.
-                     * @example agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/SOUL.md
+                     * @example omnipus/agents/5f0c1a2b-3d4e-4f5a-8b7c-9d0e1f2a3b4c/SOUL.md
                      */
                     path: string;
                     /**

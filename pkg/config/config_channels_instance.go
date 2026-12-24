@@ -106,10 +106,27 @@ func KnownChannelTypes() []string {
 	return names
 }
 
+// applyDiscordFlatMentionOnly is the one Discord flat mention_only conversion,
+// shared by the loader (migrateChannelConfigs) and by CanonicalChannelInstance.
+// effectiveType is the instance type, or the type taken from the map key when
+// the instance omits it. When that type is discord and the flat flag is true,
+// group_trigger.mention_only becomes true. A key-derived discord entry is
+// converted the same way as one that already states its type. The flat key
+// stays. Idempotent. It never writes a file. Reports whether inst changed.
+func applyDiscordFlatMentionOnly(inst *ChannelInstanceConfig, effectiveType string) bool {
+	if inst == nil || effectiveType != "discord" || !inst.MentionOnly || inst.GroupTrigger.MentionOnly {
+		return false
+	}
+	inst.GroupTrigger.MentionOnly = true
+	return true
+}
+
 // CanonicalChannelInstance returns the representation the loader accepts for
 // one supported entry. Fingerprints and revision checks use this same view so
 // an omitted optional type is not mistaken for an unapplied write. It operates
-// on a value copy and never mutates a published configuration snapshot.
+// on a value copy and never mutates a published configuration snapshot. The
+// copy runs applyDiscordFlatMentionOnly, so a file unchanged since load
+// compares equal to the running copy (#2183).
 func CanonicalChannelInstance(key string, inst ChannelInstanceConfig) (ChannelInstanceConfig, bool) {
 	effectiveType := strings.TrimSpace(inst.Type)
 	if effectiveType == "" {
@@ -121,6 +138,9 @@ func CanonicalChannelInstance(key string, inst ChannelInstanceConfig) (ChannelIn
 	if inst.Type == "" {
 		inst.Type = effectiveType
 	}
+	// After the type is filled from the key, so a key-derived discord entry
+	// is converted the same way as one that already states its type.
+	applyDiscordFlatMentionOnly(&inst, effectiveType)
 	// U7: an Allow From saved as one string on an instance without a "type"
 	// key is split with the effective type's separators (WhatsApp: commas).
 	resolvePendingAllowFrom(&inst, effectiveType)
