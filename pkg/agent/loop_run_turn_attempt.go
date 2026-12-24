@@ -41,6 +41,9 @@ func (rt *agentLoopRunTurn) runProviderAttempt(
 	opts map[string]any,
 ) (response *providers.LLMResponse, err error) {
 	sentPDF := false
+	// dispatched is set just before the provider call: only an attempt that
+	// reached the provider is an observation (§14.2, call started).
+	dispatched := false
 	defer func() {
 		// The provider's own text in a failed attempt is masked here, where
 		// the answer comes in, before anything picks a message out of it,
@@ -48,6 +51,9 @@ func (rt *agentLoopRunTurn) runProviderAttempt(
 		// D81). The error values belong to this attempt, so every later
 		// reader sees the masked text.
 		providers.MaskProviderErrorText(err)
+		if dispatched {
+			rt.reportProviderAttempt(providerName, err)
+		}
 		rt.accountProviderAttempt(providerName, model, response, err)
 		rt.recordPDFAttempt(providerName, model, sentPDF, err)
 	}()
@@ -121,6 +127,7 @@ func (rt *agentLoopRunTurn) runProviderAttempt(
 		// entry identical — and both clean. See
 		// providers.StreamTextFilter.
 		var streamFilter providers.StreamTextFilter
+		dispatched = true
 		resp, streamErr := sp.ChatStream(ctx, messagesForCall, toolDefsForCall, model, opts, func(accumulated string) {
 			// B4: if the turn has been abandoned (stuck-goroutine detach),
 			// suppress further frame emits so a zombie goroutine cannot
@@ -192,6 +199,7 @@ func (rt *agentLoopRunTurn) runProviderAttempt(
 		rt.ts.setStopShown(shownBeforeStop, streamErr == nil)
 		return resp, streamErr
 	}
+	dispatched = true
 	return p.Chat(ctx, messagesForCall, toolDefsForCall, model, opts)
 }
 

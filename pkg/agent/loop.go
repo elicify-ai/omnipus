@@ -116,6 +116,9 @@ type AgentLoop struct {
 	// build only): the D14 per-turn wait budget in nanoseconds for turns
 	// started after it is set. 0 in production: providers.MaxWaitBudgetPerTurn.
 	turnWaitBudgetOverride atomic.Int64
+	// incidentFeed holds the gateway's incident feeds (SetIncidentFeed,
+	// incident_feed.go); empty without a notifier.
+	incidentFeed incidentFeedState
 	// pendingRequests / remindedRequests back the unanswered-request reminder
 	// (request_reminder.go): request id -> receiver session id, and the ids that
 	// already got their one reminder.
