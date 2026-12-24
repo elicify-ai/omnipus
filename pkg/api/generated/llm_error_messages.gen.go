@@ -207,7 +207,7 @@ var LLMErrorProviderMessages = map[string]string{
 	"model_retired":             "This model is no longer offered by {provider}. Pick a new model in the agent's settings.",
 	"bad_model":                 "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings.",
 	"provider_request_rejected": "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details.",
-	"model_route_unavailable":   "{provider} cannot serve model {model}: no usable connection could be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings.",
+	"model_route_unavailable":   "I couldn't connect to {provider} with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.",
 	"model_list_unavailable":    "PDF not sent: the model list is not loaded, so there is no way to check whether {model} reads PDFs. Restart the server; if this persists, check the \"catalog\" error in the log.",
 }
 
@@ -253,14 +253,49 @@ var LLMErrorMessageVariants = map[string]map[string]string{
 		"provider_message":        "This conversation is too long for {model}, even after I trimmed older turns. Start a new chat, or switch to a model that can hold more text.",
 		"provider_message_quoted": "This conversation is too long for {model}, even after I trimmed older turns. {provider} said: \"{provider_says}\". Start a new chat, or switch to a model that can hold more text.",
 	},
+	"tool_args": {
+		"tool": "{model} sent invalid input to the tool {tool}: {reason}. Retry — if it repeats, try another model.",
+	},
+	"tool_call_truncated": {
+		"tool": "{model} ran out of output space while writing a call to {tool}, so the call was cut off. Ask for the work in smaller steps.",
+	},
 	"schema": {
 		"provider_message_quoted": "I sent {provider} a request it could not process — a bug on my side, not your input. {provider} said: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team.",
+	},
+	"agent_not_configured": {
+		"agent": "{agent} isn't on any workspace team yet, so it has nowhere to work. Add it to a workspace team.",
+	},
+	"workspace_unavailable": {
+		"path": "I couldn't open my working folder ({path}): {reason}. Check disk space and folder permissions.",
+	},
+	"model_unavailable": {
+		"not_sent": "{model} from {provider} isn't available, so I didn't answer. Pick another model and send your message again.",
+		"switched": "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings.",
 	},
 	"model_retired": {
 		"provider_message_quoted": "{provider} no longer offers {model}: \"{provider_says}\". Pick a new model in the agent's settings.",
 	},
+	"needs_provider": {
+		"not_configured": "My provider {provider} isn't set up, so I can't answer. Set it up under Settings → Providers, or pick another model in the agent's settings.",
+		"provider":       "Your sign-in to {provider} expired. Sign in again under Settings → Providers.",
+	},
+	"model_unassigned": {
+		"agent": "{agent} has no model. Pick one in the agent's settings.",
+	},
+	"turn_timed_out": {
+		"provider": "{provider} didn't answer in time, so I ended the call. Retry; if it repeats, try another model.",
+	},
+	"judge_time_limit": {
+		"seconds": "The Judge ran out of time ({seconds} s) before it finished checking this work. Raise judge.timeout_sec in config.json, then check again.",
+	},
 	"judge_conclusion_failed": {
 		"reason": "I couldn't save the Judge's conclusion: {reason}. Reload the chat; if it repeats, check disk space.",
+	},
+	"delegated_task_limit": {
+		"task": "The delegated task \"{task}\" stopped at its {limit_name} limit ({value}). Open the task to raise the limit or continue.",
+	},
+	"context_window_unknown": {
+		"provider": "{provider} didn't report how much context {model} can hold. Set it under Settings → Limits → Model overrides → Context length.",
 	},
 	"bad_model": {
 		"provider_message_quoted": "{provider} doesn't offer the model {model}: \"{provider_says}\". Pick a new model in the agent's settings.",
@@ -335,6 +370,20 @@ var LLMErrorNeutralVariants = map[string]map[string]string{
 	},
 	"schema": {
 		"provider_message_quoted": "The request to {provider} could not be processed — a bug in the app, not your input. {provider} said: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team.",
+	},
+	"workspace_unavailable": {
+		"path": "{agent}'s working folder ({path}) could not be opened: {reason}.",
+	},
+	"model_unavailable": {
+		"not_sent": "{model} from {provider} isn't available, so there is no reply. Pick another model and send the message again.",
+		"switched": "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings.",
+	},
+	"needs_provider": {
+		"not_configured": "The agent's provider {provider} isn't set up, so there is no reply. Set it up under Settings → Providers, or pick another model in the agent's settings.",
+		"provider":       "Your sign-in to {provider} expired. Sign in again under Settings → Providers.",
+	},
+	"turn_timed_out": {
+		"provider": "{provider} didn't answer in time, so the call was ended. Retry; if it repeats, try another model.",
 	},
 	"judge_conclusion_failed": {
 		"reason": "The Judge's conclusion couldn't be saved: {reason}. Reload the chat; if it repeats, check disk space.",

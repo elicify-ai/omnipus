@@ -4112,9 +4112,15 @@ components:
         tool_args:
           message: "The model filled in a tool’s arguments incorrectly. Retry, or set Detail level to Verbose in chat settings for details."
           attribution: model
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            tool: "{model} sent invalid input to the tool {tool}: {reason}. Retry — if it repeats, try another model."
         tool_call_truncated:
           message: "The model's tool call was cut off at its output limit before it finished. Ask for less in one step, or split the work."
           attribution: model
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            tool: "{model} ran out of output space while writing a call to {tool}, so the call was cut off. Ask for the work in smaller steps."
         schema:
           message: "The model provider could not process the request it was sent: a bug in the app, not your input. Retry; if it repeats, please report it to the Omnipus.ai team."
           attribution: product
@@ -4126,12 +4132,27 @@ components:
         agent_not_configured:
           message: "This agent isn’t on any workspace yet, so it has nowhere to work. Add it to a workspace team to get started."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            agent: "{agent} isn't on any workspace team yet, so it has nowhere to work. Add it to a workspace team."
         workspace_unavailable:
           message: "This agent’s working folder could not be opened. Check that the disk has space and the folder is writable."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            path: "I couldn't open my working folder ({path}): {reason}. Check disk space and folder permissions."
+          neutral_variants:
+            path: "{agent}'s working folder ({path}) could not be opened: {reason}."
         model_unavailable:
           message: "The model you picked isn’t available for this turn, so this reply used the previous model. Check the model in Settings."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
+            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick another model and send your message again."
+          neutral_variants:
+            switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
+            not_sent: "{model} from {provider} isn't available, so there is no reply. Pick another model and send the message again."
         model_retired:
           # provider-messages spec D9/D11: a provider retired or refused the configured
           # model DURING a real call (C-24 trigger). Never shares model_unavailable's
@@ -4149,18 +4170,36 @@ components:
           # contracts/components/schemas/LLMError.yaml; see that file's comment.
           message: "Your sign-in for this provider expired. Sign in again under Settings → Providers."
           attribution: user
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            provider: "Your sign-in to {provider} expired. Sign in again under Settings → Providers."
+            not_configured: "My provider {provider} isn't set up, so I can't answer. Set it up under Settings → Providers, or pick another model in the agent's settings."
+          neutral_variants:
+            provider: "Your sign-in to {provider} expired. Sign in again under Settings → Providers."
+            not_configured: "The agent's provider {provider} isn't set up, so there is no reply. Set it up under Settings → Providers, or pick another model in the agent's settings."
         model_unassigned:
           message: "This agent has no model. Pick one in the agent's settings."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            agent: "{agent} has no model. Pick one in the agent's settings."
         turn_canceled:
           message: "This turn was stopped before it finished."
           attribution: user
         turn_timed_out:
           message: "The model provider didn’t answer this request in time. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            provider: "{provider} didn't answer in time, so I ended the call. Retry; if it repeats, try another model."
+          neutral_variants:
+            provider: "{provider} didn't answer in time, so the call was ended. Retry; if it repeats, try another model."
         judge_time_limit:
           message: "The Judge reached its own check time limit before it finished checking this work. Raise judge.timeout_sec in config.json if checks need longer, then check again."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            seconds: "The Judge ran out of time ({seconds} s) before it finished checking this work. Raise judge.timeout_sec in config.json, then check again."
         judge_conclusion_failed:
           # Issue #1306 (SFH R2-3): an operational notice, not a turn exit — the
           # Judge's conclusion could not be fully saved or delivered. It ends no
@@ -4175,9 +4214,15 @@ components:
         delegated_task_limit:
           message: "A delegated task reached its configured limit before finishing. Open its task or session, then adjust the named limit if more work is needed."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            task: "The delegated task \"{task}\" stopped at its {limit_name} limit ({value}). Open the task to raise the limit or continue."
         context_window_unknown:
           message: "This endpoint did not report a context length for this model. Set it under Settings → Limits → Model overrides → Context length."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            provider: "{provider} didn't report how much context {model} can hold. Set it under Settings → Limits → Model overrides → Context length."
         bad_model:
           message: "The model configured for this agent is not offered by its provider (bad_model). Pick a new model in the agent's settings."
           attribution: config
@@ -4195,7 +4240,7 @@ components:
         model_route_unavailable:
           message: "The provider for this model could not be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
           attribution: config
-          provider_message: "{provider} cannot serve model {model}: no usable connection could be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
+          provider_message: "I couldn't connect to {provider} with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers."
         external_cli_invalid_args:
           # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W1 (C1).
           message: "I couldn't start {cli}: it rejected its own command line, so nothing ran. Check the worker's Additional CLI arguments setting."
@@ -4612,9 +4657,15 @@ components:
         tool_args:
           message: "The model filled in a tool’s arguments incorrectly. Retry, or set Detail level to Verbose in chat settings for details."
           attribution: model
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            tool: "{model} sent invalid input to the tool {tool}: {reason}. Retry — if it repeats, try another model."
         tool_call_truncated:
           message: "The model's tool call was cut off at its output limit before it finished. Ask for less in one step, or split the work."
           attribution: model
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            tool: "{model} ran out of output space while writing a call to {tool}, so the call was cut off. Ask for the work in smaller steps."
         schema:
           message: "The model provider could not process the request it was sent: a bug in the app, not your input. Retry; if it repeats, please report it to the Omnipus.ai team."
           attribution: product
@@ -4626,12 +4677,27 @@ components:
         agent_not_configured:
           message: "This agent isn’t on any workspace yet, so it has nowhere to work. Add it to a workspace team to get started."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            agent: "{agent} isn't on any workspace team yet, so it has nowhere to work. Add it to a workspace team."
         workspace_unavailable:
           message: "This agent’s working folder could not be opened. Check that the disk has space and the folder is writable."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            path: "I couldn't open my working folder ({path}): {reason}. Check disk space and folder permissions."
+          neutral_variants:
+            path: "{agent}'s working folder ({path}) could not be opened: {reason}."
         model_unavailable:
           message: "The model you picked isn’t available for this turn, so this reply used the previous model. Check the model in Settings."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
+            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick another model and send your message again."
+          neutral_variants:
+            switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
+            not_sent: "{model} from {provider} isn't available, so there is no reply. Pick another model and send the message again."
         model_retired:
           # provider-messages spec D9/D11: a provider retired or refused the configured
           # model DURING a real call (C-24 trigger). Never shares model_unavailable's
@@ -4649,18 +4715,36 @@ components:
           # contracts/components/schemas/LLMError.yaml; see that file's comment.
           message: "Your sign-in for this provider expired. Sign in again under Settings → Providers."
           attribution: user
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            provider: "Your sign-in to {provider} expired. Sign in again under Settings → Providers."
+            not_configured: "My provider {provider} isn't set up, so I can't answer. Set it up under Settings → Providers, or pick another model in the agent's settings."
+          neutral_variants:
+            provider: "Your sign-in to {provider} expired. Sign in again under Settings → Providers."
+            not_configured: "The agent's provider {provider} isn't set up, so there is no reply. Set it up under Settings → Providers, or pick another model in the agent's settings."
         model_unassigned:
           message: "This agent has no model. Pick one in the agent's settings."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            agent: "{agent} has no model. Pick one in the agent's settings."
         turn_canceled:
           message: "This turn was stopped before it finished."
           attribution: user
         turn_timed_out:
           message: "The model provider didn’t answer this request in time. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            provider: "{provider} didn't answer in time, so I ended the call. Retry; if it repeats, try another model."
+          neutral_variants:
+            provider: "{provider} didn't answer in time, so the call was ended. Retry; if it repeats, try another model."
         judge_time_limit:
           message: "The Judge reached its own check time limit before it finished checking this work. Raise judge.timeout_sec in config.json if checks need longer, then check again."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            seconds: "The Judge ran out of time ({seconds} s) before it finished checking this work. Raise judge.timeout_sec in config.json, then check again."
         judge_conclusion_failed:
           # Issue #1306 (SFH R2-3): an operational notice, not a turn exit — the
           # Judge's conclusion could not be fully saved or delivered. It ends no
@@ -4675,9 +4759,15 @@ components:
         delegated_task_limit:
           message: "A delegated task reached its configured limit before finishing. Open its task or session, then adjust the named limit if more work is needed."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            task: "The delegated task \"{task}\" stopped at its {limit_name} limit ({value}). Open the task to raise the limit or continue."
         context_window_unknown:
           message: "This endpoint did not report a context length for this model. Set it under Settings → Limits → Model overrides → Context length."
           attribution: config
+          # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
+          variants:
+            provider: "{provider} didn't report how much context {model} can hold. Set it under Settings → Limits → Model overrides → Context length."
         bad_model:
           message: "The model configured for this agent is not offered by its provider (bad_model). Pick a new model in the agent's settings."
           attribution: config
@@ -4695,7 +4785,7 @@ components:
         model_route_unavailable:
           message: "The provider for this model could not be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
           attribution: config
-          provider_message: "{provider} cannot serve model {model}: no usable connection could be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
+          provider_message: "I couldn't connect to {provider} with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers."
         external_cli_invalid_args:
           # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W1 (C1).
           message: "I couldn't start {cli}: it rejected its own command line, so nothing ran. Check the worker's Additional CLI arguments setting."
