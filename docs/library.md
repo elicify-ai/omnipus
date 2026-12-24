@@ -101,11 +101,69 @@ Mounting wires a real folder into the workspace; unmounting removes access witho
 
 To review grants, open the **+** menu and choose **Manage mounted folders**: each mount is listed with its real path and a **Broad grant** mark. **Unmount** removes access; your files stay exactly where they are.
 
+## How to search
+
+The search bar above the file list searches the folder you are in and every folder below it, in the active workspace only. It matches file and folder names and the words inside text files; the contents of PDF and Office files are not searched. Text longer than 1,024 characters is not searched: the bar asks you to shorten it. Inside a [knowledge base](knowledge.md) the bar searches the whole knowledge base instead and shows no filters.
+
+**How words match.** Type several words and only files containing every one of them are listed. The words can sit anywhere in the file, not side by side; in a file's name, each word can appear anywhere in the name. Words are matched exactly as typed, with no wildcards or patterns. Letter case is ignored unless you type a capital letter, which makes the whole search match case exactly.
+
+**What is never searched.** The search never looks at hidden files or inside hidden folders (names starting with a dot, such as `.library`), or at anything a `.gitignore` or `.ignore` file leaves out, even when **Show hidden** is on. When that leaves files out, the line under the results counts them, for both reasons, as "skipped by .gitignore/.ignore".
+
+In a folder with many thousands of files, a search can stop early; the result then says so. Search in a smaller folder to see everything.
+
+### Filters
+
+In an ordinary folder or a mounted folder, four filters sit under the search box:
+
+| Filter | Choices |
+|---|---|
+| **Type** | Documents, Spreadsheets, Slides, PDFs, Images, Code, Other. Choose any combination: a file matches when it is any of the chosen types. |
+| **Modified** | Any time, Today, Last 7 days, Last 30 days, Last 12 months, Custom range… |
+| **Created** | The same choices as Modified, for the day the file was created. |
+| **Size** | Any size, Under 100 KB, 100 KB – 1 MB, 1 – 10 MB, 10 – 100 MB, 100 MB and up |
+
+**Type** goes by the file's extension, the part after the last dot, with letter case ignored, so `IMG_0001.JPG` is an image:
+
+| Type | Extensions |
+|---|---|
+| Documents | doc, docx, odt, rtf, txt, md, markdown, pages |
+| Spreadsheets | xls, xlsx, xlsm, ods, csv, tsv, numbers |
+| Slides | ppt, pptx, odp, key |
+| PDFs | pdf |
+| Images | png, jpg, jpeg, gif, webp, svg, bmp, tif, tiff, heic, heif, avif |
+| Code | go, py, js, jsx, ts, tsx, mjs, cjs, java, kt, swift, c, h, cpp, hpp, cs, rs, rb, php, sh, bash, zsh, ps1, sql, html, css, scss, json, yaml, yml, toml, xml |
+| Other | any other extension, or none (`README`, `archive.tar.gz`) |
+
+**Dates** count in calendar days on your computer's clock. Today starts at midnight today; Last 7 days starts at midnight six days ago, so it covers today and the six days before; Last 12 months starts on the same date a year ago, or on 28 February when today is 29 February. **Sizes** use 1 KB = 1,024 bytes, as the file list does. Each size choice includes its lower edge, so a file of exactly 100 KB counts as 100 KB – 1 MB.
+
+**Custom range.** Choose **Custom range…** in Modified or Created, pick a start date, an end date or both, and select **Apply**. Both days you pick are included; leave one side empty for an open-ended range. A start date after the end date is refused with a message under the end date. **Cancel**, the close button or Esc leaves the filter as it was.
+
+**Filters work together.** A file is listed only when it passes every filter and contains your words. While any filter is set, only files are listed: folders are still searched through, but never shown as results. To open a folder from the list, clear the filters first. If words are still in the search box, only folders with a matching name are listed. The path at the top still takes you up.
+
+**Filters alone list files.** Leave the search box empty, choose PDFs, and every PDF under the folder is listed, sorted by path. If more files match than one search returns, the list is cut short and a note says the search stopped early.
+
+### What the results tell you
+
+- With filters, a line above the results names the folder, your words and every filter in use, and ends "Only files are shown." With no filter it reads, for example, "Searching file and folder names under “Finance” — not note contents. This folder is not inside a knowledge base."
+- A file can appear twice: once because its name matches, and again, with the matching line shown, because its text matches. The name match comes first.
+- Each file shows its size and when it was last changed. While a Created filter is on, it also shows the day it was created.
+- The line under the results counts files that were searched but left out, for example "3 outside the type filter" and "5 outside the date or size filters".
+- After you change a filter or the words, the earlier results stay on screen with **Showing previous results while searching…** until the new answer arrives; the line above them still describes the earlier search.
+- When nothing matches, the bar says so: "No results for “budget” with these filters.", or with an empty search box, "No files under “Finance” match these filters."
+
+**Creation dates.** Not every disk records when a file was created; some network drives and some Linux disks do not. Mac and Windows disks normally record it; on Linux it depends on the system and the disk's format. A file whose creation date is unknown never matches a Created filter, and the bar says how many were left out for that reason, for example "3 files have no creation date and were left out." The count covers every file that passed the other filters, whether or not it contains your words. Creation dates are read only while a Created filter is set.
+
+**Clearing filters.** **Clear filters**, next to the filters, removes all four at once. To remove one, choose **Any time** or **Any size** in its menu, or **Clear filter** at the bottom of the Type menu.
+
+**How long filters last.** Filters stay while you type, clear the words, move between folders, and open a file and come back. They are cleared when you close the Library. Nothing is saved, and filters never appear in the address. In a knowledge-base folder the filters are hidden and not applied; they come back when you return to an ordinary folder.
+
+Agents can search with the same filters through their `grep` tool; see [tools](tools.md).
+
 ## What the preview shows
 
 The preview pane picks its surface by file type.
 
-**Where the preview appears.** In a full Library tab the preview sits to the right of the file list; in the side panel it sits below the list. On a phone, or any window narrower than 680 pixels, the Library shows one thing at a time: select a file and its preview fills the Library, with a **Back to files** arrow at the left of the preview header in place of the close button. Back returns you to the list exactly as you left it, including the folder you were in and any search you typed. Making a wide window narrow while a file is open switches to this one-at-a-time view straight away.
+**Where the preview appears.** In a full Library tab the preview sits to the right of the file list; in the side panel it sits below the list. On a phone, or any window narrower than 680 pixels, the Library shows one thing at a time: select a file and its preview fills the Library, with a **Back to files** arrow at the left of the preview header in place of the close button. Back returns you to the list exactly as you left it, including the folder you were in, any search you typed and any [filters](#filters) you chose. Making a wide window narrow while a file is open switches to this one-at-a-time view straight away.
 
 | File type | What you see | What you can do |
 |---|---|---|

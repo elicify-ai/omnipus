@@ -6,6 +6,7 @@ package filegrep
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"strings"
 
@@ -73,13 +74,18 @@ func newIgnoreLayer(dir string, lines []string) ignoreLayer {
 // dropped that file's rules with no trace anywhere in the response. A
 // missing file is still not counted — that remains the routine, silent
 // case; only "it exists and reading it failed" increments unreadable.
-func readIgnoreFiles(fsys fs.FS, dir string) (out [][]string, unreadable int) {
+//
+// open is the root's safe-open capability (Root.OpenRegular). When set, each
+// file is read through it, so an ignore file that is not a regular file is
+// refused at open time without waiting and counted as unreadable. Nil keeps
+// the plain fs.ReadFile, which only an in-memory file system relies on.
+func readIgnoreFiles(fsys fs.FS, open RegularOpener, dir string) (out [][]string, unreadable int) {
 	for _, name := range ignoreFileNames {
 		p := name
 		if dir != "" {
 			p = dir + "/" + name
 		}
-		data, err := fs.ReadFile(fsys, p)
+		data, err := readIgnoreFile(fsys, open, p)
 		if err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				unreadable++
@@ -91,8 +97,23 @@ func readIgnoreFiles(fsys fs.FS, dir string) (out [][]string, unreadable int) {
 	return out, unreadable
 }
 
-func loadIgnoreLayer(fsys fs.FS, dir string) (out []ignoreLayer, unreadable int) {
-	files, unreadable := readIgnoreFiles(fsys, dir)
+// readIgnoreFile reads one ignore file: through open when the root has the
+// safe-open capability, otherwise with fs.ReadFile (see readIgnoreFiles).
+func readIgnoreFile(fsys fs.FS, open RegularOpener, name string) ([]byte, error) {
+	if open == nil {
+		return fs.ReadFile(fsys, name)
+	}
+	f, err := open(name)
+	if err != nil {
+		return nil, err
+	}
+	data, err := io.ReadAll(f)
+	_ = f.Close() // read-only handle; a read failure is the error reported
+	return data, err
+}
+
+func loadIgnoreLayer(fsys fs.FS, open RegularOpener, dir string) (out []ignoreLayer, unreadable int) {
+	files, unreadable := readIgnoreFiles(fsys, open, dir)
 	out = make([]ignoreLayer, 0, len(files))
 	for _, lines := range files {
 		out = append(out, newIgnoreLayer(dir, lines))
@@ -136,7 +157,7 @@ func LoadAncestorIgnore(trueRoot fs.FS, scope string) (out []AncestorIgnoreLayer
 	segments := strings.Split(scope, "/")
 	dir := ""
 	for i := 0; i < len(segments); i++ {
-		lines, u := readIgnoreFiles(trueRoot, dir)
+		lines, u := readIgnoreFiles(trueRoot, nil, dir)
 		unreadable += u
 		for _, l := range lines {
 			out = append(out, AncestorIgnoreLayer{Dir: dir, Lines: l})

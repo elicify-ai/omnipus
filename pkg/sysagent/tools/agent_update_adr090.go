@@ -58,6 +58,11 @@ func (t *AgentUpdateTool) executeADR090(args map[string]any) *tools.ToolResult {
 			return refusal
 		}
 	}
+	// Taken before the save, so any settings change from here on is noticed.
+	settingsBefore, err := copyChainConfig(t.deps.liveConfig())
+	if err != nil {
+		return tools.ErrorResult(errorJSON("READ_FAILED", err.Error(), ""))
+	}
 	// The record, SOUL.md and AGENT.md are one staged write under one lock
 	// and one revision check (r17 §7.5 AG-05, §7.10, #1321).
 	result, executorBlock, refusal := t.mutateRecord(store, id, revision, fields, meta, args)
@@ -101,12 +106,16 @@ func (t *AgentUpdateTool) executeADR090(args map[string]any) *tools.ToolResult {
 		}
 		out["executor"] = executorBlock
 	}
-	if err := addStoredEffort(store, id, fields, out); err != nil {
-		return tools.ErrorResult(errorJSON("READ_FAILED",
-			fmt.Sprintf("the update was saved at revision %s, but %v", newRevision, err),
-			"Read the agent with get_agent"))
+	verdict := updateVerdict(activation, message)
+	if !chainFieldsTouched(fields) {
+		out["message"] = withEffectiveViewPointer(message)
+		return changeSuccess(out, verdict)
 	}
-	return changeSuccess(out, updateVerdict(activation, message))
+	check := chainVerification{deps: t.deps, store: store, id: id, revision: newRevision, before: settingsBefore}
+	if unverified := check.addTo(out, verdict); unverified != nil {
+		return unverified
+	}
+	return changeSuccess(out, verdict)
 }
 
 // externalCLIOf reads the saved agent's external CLI, if it has one.

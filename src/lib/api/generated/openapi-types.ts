@@ -3704,6 +3704,8 @@ export interface paths {
          *     HONESTY: any bound stopping the walk sets truncated with a machine-readable reason; limit clamps are echoed in limits_applied; a walk/mount root lost mid-search is root_lost, never a quiet empty result. The SPA bar sends regex:false always (a person's query is a literal with smart-case); regex:true is the explicit API/tool opt-in.
          *
          *     Concurrency: at most 2 walks run per gateway (shared with the agent grep tool); excess requests receive 429 with Retry-After. A client disconnect cancels the server-side walk. POST rather than GET because a free-text query does not belong in a URL that lands in request logs.
+         *
+         *     Filters (#2205): file_types (seven named sets), modified_after / modified_before, created_after / created_before (on or after the start, strictly before the end) and min_size_bytes / max_size_bytes (both inclusive). Filters combine with AND, with each other and with the words and globs. While any filter is set, or the query is empty, only files are hits — folders are still searched through but never listed; an empty query with at least one filter lists every matching file, sorted by path, possibly cut off with a stated reason. Creation times are read only when a created bound is set; a file of unknown creation time never matches one and is counted in stats.files_without_created_date. Decoding is strict: an unknown body member is refused with 400 and runs no search. Every invalid input is refused with 400 and runs no search, whatever the gateway's inbound schema validation setting; with that setting off (the default) the error text is exactly one of "modified_after must be earlier than modified_before", "created_after must be earlier than created_before", "min_size_bytes must not be negative", "max_size_bytes must not be negative", "min_size_bytes must not be greater than max_size_bytes", "unknown file type: <name>", "file_types must not repeat a type: <name>", "file_types must have at most 7 entries", "query is required; send an empty string to list files by filters alone", "query is required unless a filter is set", or "invalid JSON body" (unknown member, malformed date, wrong value type, integer beyond 64 bits); with it on, the schema check may refuse first with its own 400 text. Checks run in this order: decoding, query present and a string, the existing words/path/glob bounds, file_types (count, then unknown, then repeat), sizes (negative, then min greater than max), modified range, created range, the empty-words rule. An explicit null in a filter field means the same as omitting it; query stays required and non-null.
          */
         post: operations["searchFiles"];
         delete?: never;
@@ -9050,6 +9052,7 @@ export interface components {
         FileSearchRequest: {
             /**
              * @description The search text. With regex:false (default) it is matched literally under the selected case mode against file names/paths and text-file content. With regex:true it is an RE2 pattern (linear-time; no backreferences/lookaround — which is what makes agent-supplied patterns safe).
+             *     #2205: required and never null — omitted or null is refused with 400 ("query is required; send an empty string to list files by filters alone"). May be empty only when at least one filter is set (`file_types`, `include_globs`, or any date or size bound); then every file passing the filters is one hit with match_kind `name` and no content scan. Empty with no filter → 400 ("query is required unless a filter is set"). Empty or whitespace-only words count as empty.
              * @example quarterly report
              */
             query: string;
@@ -9083,6 +9086,38 @@ export interface components {
             include_globs?: string[];
             /** @description doublestar patterns removed from consideration. */
             exclude_globs?: string[];
+            /** @description #2205. Only files whose extension (text after the last dot, letter case ignored) is in one of the named sets match; "other" = in none of the six named sets, or no extension. Multiple values are a union, ANDed with the globs. While any filter is set, only files are hits. Sets are defined once, in pkg/filegrep. Duplicates, unknown values and more than 7 entries are refused (400), checked in that order: more than 7 entries ("file_types must have at most 7 entries"), then an unknown value ("unknown file type: <name>"), then a repeat ("file_types must not repeat a type: <name>"). Null means the same as omitted. */
+            file_types?: ("documents" | "spreadsheets" | "slides" | "pdfs" | "images" | "code" | "other")[] | null;
+            /**
+             * Format: date-time
+             * @description #2205. Modification time on or after this instant (inclusive). Must be earlier than modified_before, else 400 ("modified_after must be earlier than modified_before"). Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+             */
+            modified_after?: string | null;
+            /**
+             * Format: date-time
+             * @description #2205. Modification time strictly before this instant. Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+             */
+            modified_before?: string | null;
+            /**
+             * Format: date-time
+             * @description #2205. Creation time on or after this instant (inclusive). A file whose creation time is not reported never matches a created bound and is counted in stats.files_without_created_date. Creation times are read only when a created bound is set. Must be earlier than created_before, else 400 ("created_after must be earlier than created_before"). Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+             */
+            created_after?: string | null;
+            /**
+             * Format: date-time
+             * @description #2205. Creation time strictly before this instant (same unknown rule as created_after). Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+             */
+            created_before?: string | null;
+            /**
+             * Format: int64
+             * @description #2205. At least this many bytes (inclusive). Negative → 400 ("min_size_bytes must not be negative"). Greater than max_size_bytes → 400 ("min_size_bytes must not be greater than max_size_bytes"). Null means the same as omitted.
+             */
+            min_size_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description #2205. At most this many bytes (inclusive); must be >= min_size_bytes. Negative → 400 ("max_size_bytes must not be negative"). Null means the same as omitted.
+             */
+            max_size_bytes?: number | null;
             /**
              * @description Lines of context to attach before and after each content hit. KB-6c SUPERSEDES the earlier v1 decision (spec R2-MIN-005) to leave this at 0 from the SPA: one bare line is rarely enough to judge a hit, and raising it to 1 needed no backend, contract or engine change — the engine already fills context_before/context_after, the SPA simply was not asking. The SPA bar now sends 1.
              * @default 0
@@ -9137,6 +9172,22 @@ export interface components {
             context_before?: string[];
             /** @description Up to context_lines lines following the match, in file order. */
             context_after?: string[];
+            /**
+             * Format: int64
+             * @description #2205. The file's size in bytes. Present on every file hit; absent on directory hits. Comes only from a metadata read that passed the protected-file check for that name.
+             * @example 1258291
+             */
+            size_bytes?: number;
+            /**
+             * Format: date-time
+             * @description #2205. The file's modification time (UTC). Present on every file hit; absent on directory hits. Comes only from a metadata read that passed the protected-file check for that name.
+             */
+            modified_at?: string;
+            /**
+             * Format: date-time
+             * @description #2205. The file's creation time (UTC). Present on a file hit only when the request set created_after or created_before — then always known, because a file of unknown creation time never matches a created bound. Never null; absent on directory hits and whenever the request had no created bound.
+             */
+            created_at?: string;
         };
         /**
          * FileSearchResponse
@@ -9171,7 +9222,7 @@ export interface components {
             };
             /** @description Walk accounting — what was covered and what was skipped, observable not silent. */
             stats: {
-                /** @description Files the walk reached (name-checked). */
+                /** @description Files that passed the hidden, ignore and glob checks (candidates), including those then rejected by type or a date/size bound (#2205). Every candidate is charged to the Files budget before any type or metadata check. Unchanged in meaning when no filter is set: the files the walk reached (name-checked). */
                 files_visited: number;
                 /** @description Content bytes actually scanned. */
                 bytes_scanned: number;
@@ -9189,10 +9240,16 @@ export interface components {
                 files_filtered_glob?: number;
                 /** @description Finding F-A: files whose content was never scanned because their first 8 KiB contained a NUL byte (FR-005 — binary files are name-matchable, never content-scanned). Such a file IS still counted in files_visited (it was reached and name-checked); this is what makes that count honest rather than silently implying every visited file's content was searched. Left optional for the same backward-compatibility reason as dirs_visited above. */
                 files_skipped_binary?: number;
-                /** @description Finding F-E: a .gitignore/.ignore file the walk found but could NOT read (permission denied, an I/O error) — as opposed to one simply not existing, which is the routine, uncounted case. When nonzero, at least one directory's filtering did not apply the rules that file would have added (it degrades to "no additional rules from this file", same as a missing one). Left optional for the same backward-compatibility reason as dirs_visited above. */
+                /** @description Finding F-E: a .gitignore/.ignore file the walk found but could NOT read (permission denied, an I/O error, or not a regular file, for example a pipe) — as opposed to one simply not existing, which is the routine, uncounted case. When nonzero, at least one directory's filtering did not apply the rules that file would have added (it degrades to "no additional rules from this file", same as a missing one). Left optional for the same backward-compatibility reason as dirs_visited above. */
                 ignore_files_unreadable?: number;
                 /** @description Finding C1: files whose content scan was abandoned because a single line (no newline seen, or one absurdly far away) grew past the engine's per-line cap before ever terminating — a file with no newline anywhere (a single-line JSON export, a minified bundle, a base64 blob) used to be read entirely into memory before any budget could reject it. Such a file IS still counted in files_visited (it was reached and name-checked, and any hits found earlier in the same file before the cap was hit are kept); this is what makes that count honest rather than silently implying the whole file was scanned. Left optional for the same backward-compatibility reason as dirs_visited above. */
                 files_skipped_long_line?: number;
+                /** @description #2205. Candidates rejected by the request's file_types. A file is counted once, at the first check it fails. Left optional for the same backward-compatibility reason as dirs_visited above. */
+                files_filtered_type?: number;
+                /** @description #2205. Candidates rejected by a date or size bound, including a file whose creation time is unknown under a created bound. A file is counted once, at the first check it fails. Left optional for the same backward-compatibility reason as dirs_visited above. */
+                files_filtered_metadata?: number;
+                /** @description #2205. Present (possibly 0) exactly when the request had a created bound (created_after or created_before); absent otherwise. Candidates that passed every earlier check (type, size, modified) and whose creation time is unknown — whether or not they contain the search words, because the creation check runs before name and content matching. Such files are also counted in files_filtered_metadata. A creation time that could not be read for a single file under a healthy root is counted in files_skipped_problems instead; a lost root is truncated_reason root_lost. */
+                files_without_created_date?: number;
             };
         };
         /**
@@ -10205,10 +10262,46 @@ export interface components {
             absent_fields?: string[];
             /** @description The effective model chain: primary first, then each fallback in order, derived through the real resolver; unknown values are null. */
             model_chain?: components["schemas"]["AgentModelChainEntry"][];
+            /** @description The stored legacy model-only fallbacks (model.fallbacks), exactly as stored, as unpaired entries: no provider, reported, never routed. The paired fallback_models list replaces this list at run time; the two are never merged. Empty when none. */
+            legacy_fallbacks?: string[];
+            /** @description The stored skill grants: each granted skill name to the folder generation token it is bound to. Names and generation tokens only. Empty when none. */
+            skill_grants?: {
+                [key: string]: string;
+            };
+            /** @description The agent's raw stored per-agent skill permission map (tools.skills.policies), exactly as stored: entries for skills that are not installed or not granted included. A different value from skill_grants; skill_permissions stays the computed view. Empty when none. */
+            stored_skill_overrides?: {
+                [key: string]: "allow" | "ask" | "deny";
+            };
+            /** @description The stored subagent settings. Always present when selected, even when the agent has no subagent settings: allow_agents is [] when none. The executor of an external worker is returned masked under executor, not here. */
+            subagents?: {
+                /** @description The stored agent ids this agent may delegate to; [] when none. */
+                allow_agents: string[];
+                /** @description The stored model for this agent's subagents, as stored; absent when not set. */
+                model?: {
+                    /** @description The stored primary model slug ("" when not set). */
+                    primary: string;
+                    /** @description The stored provider key ("" when not pinned); the key only, never the provider's credentials. */
+                    provider: string;
+                    /** @description The stored fallback model slugs, as stored. Empty when none. */
+                    fallbacks: string[];
+                };
+            };
+            /**
+             * Format: date-time
+             * @description The stored creation time of the agent record (created_at); null when not set.
+             * @example 2026-06-19T12:34:56Z
+             */
+            created_at?: string | null;
+            /**
+             * Format: date-time
+             * @description The stored last-update time of the agent record (updated_at); null when not set.
+             * @example 2026-06-19T12:34:56Z
+             */
+            updated_at?: string | null;
         };
         /**
          * AgentModelChainEntry
-         * @description One entry of an agent's EFFECTIVE model chain as reported by get_agent (AgentDetail.model_chain): the primary first, then each fallback in order. Derived through the real resolver (ResolveModelPairCfg and the agent's fallback selection), never guessed: a value that is not known is null.
+         * @description One entry of an agent's EFFECTIVE model chain as reported by get_agent (AgentDetail.model_chain): the primary first, then each fallback in order. Derived through the real resolver (ResolveModelPairCfg and the agent's fallback selection), never guessed: a value that is not known is null. Also returned in the update_agent read-back: after a change to model, provider, fallback_models or reasoning_effort, the update_agent result carries model_chain as an array of these entries.
          */
         AgentModelChainEntry: {
             /**
