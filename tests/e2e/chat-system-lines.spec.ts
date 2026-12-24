@@ -91,7 +91,9 @@ test('S-51 and S-52: a refused connection shows the retry line, and after recove
     await openChat(page);
     await model.refuse();
     await send(page, 'Say hello.');
-    const retrying = /I can.t reach OpenRouter: connection refused\. Retrying in \d+ s \(attempt 2 of \d+\)…/;
+    // §7.4: the retry clause shows the countdown as m:ss, for example 0:08;
+    // the "8 s" examples elsewhere in the spec only illustrate the slot.
+    const retrying = /I can.t reach OpenRouter: connection refused\. Retrying in \d+:[0-5]\d \(attempt 2 of \d+\)…/;
     await expect(page.getByText(retrying).first()).toBeVisible({ timeout: 60_000 });
     // S-52: the provider answers on attempt 3, so two retries came before it.
     await expect(page.getByText(/\(attempt 3 of \d+\)/).first()).toBeVisible({ timeout: 30_000 });
