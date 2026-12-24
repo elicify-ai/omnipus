@@ -174,18 +174,13 @@ async function closeActivityPanelBeforeAxe(page: Page, subject: Locator): Promis
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
 test.beforeEach(async ({ page }) => {
-  // UPDATE 2026-09-24 (lane sq-gwfix): this file used to opt into verbose
-  // chat here so test (b) could use [data-testid="subagent-collapsed"] as
-  // its thread-based signal. ADR-091 D7/D10 (66362240d) deleted that
-  // component and its gate unconditionally — there is nothing left to opt
-  // into verbose chat FOR. Test (b) now asserts the `delegate` tool-call
-  // chip and the child's own bash call, both of which
-  // src/lib/toolVisibility.ts's shouldRenderToolCall renders in the
-  // DEFAULT, non-verbose thread already (ADR-091 D7/AC-7; bash foreground
-  // calls are visible unconditionally too) — matching
-  // replay-fidelity.spec.ts's own "no verbose-chat opt-in anywhere in this
-  // file" precedent. Test (a) never depended on verbose chat either (it
-  // seeds a transcript with no tool_calls at all).
+  // This file used to opt into verbose chat here so test (b) could use
+  // [data-testid="subagent-collapsed"] as its thread-based signal. ADR-091
+  // D7/D10 (66362240d) deleted that component and its gate. Test (b) starts
+  // at the default Normal level, where a delegation is the event line and any
+  // other tool call is a name-only line (notifications spec §12.2 rows L7 and
+  // L6), and picks Verbose only where it checks the child's command. Test (a)
+  // never depended on the level (it seeds a transcript with no tool_calls).
   await page.goto('/');
 });
 
@@ -417,8 +412,10 @@ test(
     // (3) THREAD — the child's own bash call does NOT render in the
     // PARENT's thread — a child's frames carry the child's own session_id
     // now (I-4), so there is nothing to nest here regardless of how long
-    // this test waits.
+    // this test waits. At Normal a call would show as a name-only line
+    // (notifications spec §12.2 row L6), so both shapes must be absent.
     await expect(page.locator('[data-testid="tool-call-badge"][data-tool="bash"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="tool-call-compact-line"][data-tool="bash"]')).toHaveCount(0);
 
     // (The axe scan of the delegated event line moved to the end of this
     // test, step (6): with the Activity panel held open above, its modal
@@ -458,10 +455,27 @@ test(
       )
       .not.toBeNull();
 
-    // The child's own bash call, visible in its OWN session (bash is
-    // foreground-by-default and therefore unconditionally visible per
-    // toolVisibility.ts — no verbose-chat opt-in needed here either).
-    //
+    // The child's own bash call, visible in its OWN session. At the default
+    // Normal level it is a name-only line (notifications spec §12.2 row L6):
+    // the tool is named, the command is not shown.
+    const childSessionID = await boundSurface.getAttribute('data-active-session-id');
+    expect(childSessionID, 'the surface is bound to the child session').toBeTruthy();
+    const childBashLine = page.locator('[data-testid="tool-call-compact-line"][data-tool="bash"]').first();
+    await expect(
+      childBashLine,
+      'the child\'s own bash call must show as a name-only line in the child\'s own session',
+    ).toBeVisible({ timeout: 150_000 });
+    await expect(childBashLine).not.toContainText('echo hello');
+
+    // The command is checked at Verbose, where the line carries the call and
+    // its result (row L6): pick Verbose with the real Settings control, then
+    // open the child again by its link.
+    await page.goto('/#/settings?tab=chat');
+    const detailLevel = page.getByRole('group', { name: 'Detail level' });
+    await detailLevel.getByRole('button', { name: 'Verbose', exact: true }).click();
+    await expect(detailLevel.getByRole('button', { name: 'Verbose', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await openSession(page, childSessionID as string);
+
     // CI run 36026415761 root cause (all 4 attempts, decisive failure
     // screenshot + a11y snapshot): the old locator
     // `[data-testid="tool-call-badge"][data-tool="bash"]` assumed the

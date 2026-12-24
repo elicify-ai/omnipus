@@ -26,7 +26,7 @@
  *   2. Correlate tool_call_result by session AND call id. Its successful result
  *      must contain all five seeded lines in order, including all four context
  *      lines. No transcript replay or fabricated tool result proves this.
- *   3. Preserve the visible grep badge and the original reply-fidelity checks:
+ *   3. Preserve the visible grep call line and the original reply-fidelity checks:
  *      the nonce and at least one context line must reach the browser.
  */
 
@@ -468,10 +468,11 @@ async function runGrepContextFlow(
     expect(calls(), 'the model must invoke grep exactly once, without a corrective retry').toHaveLength(1);
 
     // ── Assert (1): the grep TOOL actually ran — deterministic, independent
-    // of anything the model chose to say afterward.
+    // of anything the model chose to say afterward. At the default Normal
+    // level a call is a name-only line (notifications spec §12.2 row L6).
     await expect(
-      page.locator('[data-testid="tool-call-badge"][data-tool="grep"]').first(),
-      'expected a visible grep tool-call badge — the model must have actually ' +
+      page.locator('[data-testid="tool-call-compact-line"][data-tool="grep"]').first(),
+      'expected a visible grep tool-call line — the model must have actually ' +
         'invoked the grep tool, not merely described doing so',
     ).toBeVisible({ timeout: 5_000 });
 
@@ -496,7 +497,7 @@ async function runGrepContextFlow(
           `  completed assistant message after grepping for it.`,
           '',
           `  Seeded haystack file(s): ${seededPaths.join(', ')}`,
-          `  (a visible grep tool-call badge WAS asserted above — the tool did run;`,
+          `  (a visible grep tool-call line WAS asserted above — the tool did run;`,
           `   the gap, if any, is in the tool's real, or the model's echo of it)`,
           '',
           `  Assistant messages (${msgCount} total):`,
@@ -599,7 +600,7 @@ test('real-model grep smoke executes on the seed and renders the matched line', 
     expect(results[0].status, 'real-model grep execution succeeds').toBe('success');
     expect(String(results[0].result).split('\n').some((line) => line.endsWith(NEEDLE_LINE)),
       'the actual tool result contains the seeded data line, not just its quoted search pattern').toBe(true);
-    await expect(page.locator('[data-testid="tool-call-badge"][data-tool="grep"]').first()).toBeVisible();
+    await expect(page.locator('[data-testid="tool-call-compact-line"][data-tool="grep"]').first()).toBeVisible();
     await expect(assistantMessages(page).filter({ hasText: NEEDLE_LINE })).toHaveCount(1);
     await info.attach('real-model-grep-evidence', {
       body: JSON.stringify({ calls, results }, null, 2), contentType: 'application/json',

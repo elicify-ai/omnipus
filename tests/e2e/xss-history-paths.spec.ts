@@ -5,6 +5,7 @@ import { seedCanonicalLegacyTranscript } from './fixtures/chat-history';
 import { observeAddressedAttachReadiness } from './fixtures/addressed-attach-readiness';
 import { historyScroller, settled } from './fixtures/chat-history-paging/harness';
 import { chatInput } from './fixtures/selectors';
+import { enableVerboseChat } from './fixtures/verbose-chat';
 import { createXssSession, expectEscapedPayload, HISTORY_XSS_PAYLOAD, monitorXssExecution, openXssSession, test } from './fixtures/xss-history';
 
 // Security-lead F1: native live, actual REST older page and real document reload.
@@ -143,6 +144,9 @@ test('XSS F3 tool result: the actual expanded saved tool output retains exact ho
     tool_calls: [{ id: callId, tool: 'grep', status: 'success', content_state: 'full',
       parameters: { pattern: 'hostile', path: 'xss-tool-result.txt' }, result }],
   } satisfies Message]);
+  // The tool output is read at the Verbose level; at the default Normal level a
+  // call is a name-only line (notifications spec §12.2 row L6).
+  await enableVerboseChat(page);
   const traffic = await openXssSession(page, canonicalGateway, session.id);
   expect(traffic.frames.filter(frame => frame.type === 'tool_call_start' && frame.session_id === session.id && frame.call_id === callId),
     'real native replay contains the authored tool identity').toHaveLength(1);

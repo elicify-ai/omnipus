@@ -82,16 +82,17 @@ export async function openTerminalSession(page: Page, baseURL: string, sessionId
 
 export async function turnVerboseOff(page: Page, baseURL: string) {
   await page.goto(`${baseURL}/#/settings?tab=chat`);
-  const toggle = page.getByRole('switch', { name: 'Verbose chat' });
-  await expect(toggle).toBeVisible();
+  // Detail level control (notifications spec §12.1): Normal / Verbose / Debug.
+  const detailLevel = page.getByRole('group', { name: 'Detail level' });
+  await expect(detailLevel).toBeVisible();
+  const verbose = detailLevel.getByRole('button', { name: 'Verbose', exact: true });
+  const normal = detailLevel.getByRole('button', { name: 'Normal', exact: true });
   // Drive the shipped setting, not a synthetic localStorage state. A deliberate
-  // on->off roundtrip also proves the OFF value is persisted before reload.
-  if (await toggle.getAttribute('aria-checked') !== 'true') {
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  }
-  await toggle.click();
-  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  // Verbose->Normal roundtrip also proves the Normal value is persisted before reload.
+  await verbose.click();
+  await expect(verbose).toHaveAttribute('aria-pressed', 'true');
+  await normal.click();
+  await expect(normal).toHaveAttribute('aria-pressed', 'true');
 }
 
 export function terminalLogRows(logPath: string): Record<string, unknown>[] {
@@ -156,7 +157,7 @@ export async function assertTerminalRendering(
     `${stage}: rendered identity equals the real durable terminal entry`).toEqual(terminalEntries.map((entry) => entry.id));
   expect.soft(await page.evaluate(() => {
     const raw = localStorage.getItem('omnipus-chat-preferences');
-    return raw !== null && JSON.parse(raw).state.verboseChatEnabled === false;
-  }), `${stage}: actual persisted Verbose preference stays OFF`).toBe(true);
+    return raw !== null && JSON.parse(raw).state.detailLevel === 'normal';
+  }), `${stage}: actual persisted Detail level stays Normal`).toBe(true);
   await info.attach(`${stage}-verbose-off`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
 }

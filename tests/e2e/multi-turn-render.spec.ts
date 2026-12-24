@@ -11,6 +11,10 @@
  * Regression class: T0.5 (array-equality badge ordering). A bug where tool
  * calls "teleport" from turn 1 to turn 2's bubble during replay would pass
  * a Set-based assertion (all tool names present) but fail this DOM-ancestry check.
+ *
+ * At the default Normal level each call is a name-only line (notifications spec
+ * §12.2 row L6); the lines carry the same data-tool, and the ancestry rule is
+ * unchanged.
  */
 
 import { expect, type Page } from '@playwright/test'
@@ -21,7 +25,7 @@ import { assistantMessages } from './fixtures/selectors'
 // ── Helper: get data-message-id from the ancestor message bubble ──────────────
 
 /**
- * For each [data-testid="tool-call-badge"] element on the page, find the
+ * For each [data-testid="tool-call-compact-line"] element on the page, find the
  * nearest ancestor that has a [data-message-id] attribute and return that ID.
  *
  * If a badge is not inside any [data-message-id] ancestor, returns null.
@@ -30,7 +34,7 @@ import { assistantMessages } from './fixtures/selectors'
  */
 async function getBadgeAncestorMessageIds(page: Page): Promise<(string | null)[]> {
   return page.evaluate(() => {
-    const badges = Array.from(document.querySelectorAll('[data-testid="tool-call-badge"]'))
+    const badges = Array.from(document.querySelectorAll('[data-testid="tool-call-compact-line"]'))
     return badges.map((badge) => {
       let el: Element | null = badge.parentElement
       while (el) {
@@ -115,7 +119,7 @@ test(
     const assistants = assistantMessages(page)
     await expect(assistants).toHaveCount(2, { timeout: 15_000 })
 
-    const badges = page.locator('[data-testid="tool-call-badge"]')
+    const badges = page.locator('[data-testid="tool-call-compact-line"]')
     await expect(badges).toHaveCount(2, { timeout: 10_000 })
 
     // Capture the message IDs for the two completed assistant messages.
@@ -138,11 +142,11 @@ test(
     expect(ancestorsBefore).toHaveLength(2)
 
     // The shell badge (turn 1) must be inside turn 1's bubble
-    const shellBadge = page.locator('[data-testid="tool-call-badge"][data-tool="shell"]').first()
+    const shellBadge = page.locator('[data-testid="tool-call-compact-line"][data-tool="shell"]').first()
     await expect(shellBadge).toBeVisible({ timeout: 5_000 })
 
     const shellBadgeAncestor = await page.evaluate((shellTool) => {
-      const badge = document.querySelector(`[data-testid="tool-call-badge"][data-tool="${shellTool}"]`)
+      const badge = document.querySelector(`[data-testid="tool-call-compact-line"][data-tool="${shellTool}"]`)
       if (!badge) return null
       let el: Element | null = badge.parentElement
       while (el) {
@@ -154,7 +158,7 @@ test(
 
     // The fs.list badge (turn 2) must be inside turn 2's bubble
     const fslistBadgeAncestor = await page.evaluate((fslistTool) => {
-      const badge = document.querySelector(`[data-testid="tool-call-badge"][data-tool="${fslistTool}"]`)
+      const badge = document.querySelector(`[data-testid="tool-call-compact-line"][data-tool="${fslistTool}"]`)
       if (!badge) return null
       let el: Element | null = badge.parentElement
       while (el) {
@@ -213,7 +217,7 @@ test(
     const [replayTurn1MsgId, replayTurn2MsgId] = msgIdsAfterReplay
 
     const shellBadgeAncestorAfterReplay = await page.evaluate((shellTool) => {
-      const badge = document.querySelector(`[data-testid="tool-call-badge"][data-tool="${shellTool}"]`)
+      const badge = document.querySelector(`[data-testid="tool-call-compact-line"][data-tool="${shellTool}"]`)
       if (!badge) return null
       let el: Element | null = badge.parentElement
       while (el) {
@@ -224,7 +228,7 @@ test(
     }, 'shell')
 
     const fslistBadgeAncestorAfterReplay = await page.evaluate((fslistTool) => {
-      const badge = document.querySelector(`[data-testid="tool-call-badge"][data-tool="${fslistTool}"]`)
+      const badge = document.querySelector(`[data-testid="tool-call-compact-line"][data-tool="${fslistTool}"]`)
       if (!badge) return null
       let el: Element | null = badge.parentElement
       while (el) {

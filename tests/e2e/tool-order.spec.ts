@@ -62,11 +62,10 @@
  * carries none of that variance. No arbitrary `waitForTimeout` is used;
  * every wait is either `expect(...).toBeVisible/toBeEnabled/toHaveCount`
  * (polling) or the app's own "replay finished" signal (`chatInput`
- * re-enabling). All selectors are `data-testid="tool-call-badge"` +
- * `data-tool` (the two attributes GenericToolCall.tsx / ToolCallBadge.tsx
- * guarantee — see ChatScreen.tool-order.test.tsx's doc comment) or the
- * literal marker text — never a class name, so this file is inert to the
- * concurrent tool-row visual redesign.
+ * re-enabling). All selectors are `data-testid="tool-call-compact-line"` +
+ * `data-tool` (the name-only line a call shows at the default Normal level,
+ * notifications spec §12.2 row L6) or the literal marker text — never a class
+ * name, so this file is inert to the concurrent tool-row visual redesign.
  *
  * grep across this checkout found no reference to issues #467/#472 (no
  * hits in tests/e2e, docs/, or git log) — proceeded on the harness pattern
@@ -224,18 +223,18 @@ async function openSessionByDeepLink(page: Page, sessionId: string): Promise<voi
 
 // One interleaved part of a rendered assistant turn: either a text marker
 // (rendered via MessageBubble/HistoricalMessageMarkdown) or a tool call
-// (rendered via GenericToolCall/ToolCallBadge, always carrying
-// data-testid="tool-call-badge" + data-tool).
+// (at the default Normal level a name-only line carrying
+// data-testid="tool-call-compact-line" + data-tool).
 type Part = { kind: 'text'; marker: string } | { kind: 'tool'; tool: string }
 
 function partLabel(part: Part): string {
-  return part.kind === 'text' ? `text "${part.marker}"` : `tool badge "${part.tool}"`
+  return part.kind === 'text' ? `text "${part.marker}"` : `tool line "${part.tool}"`
 }
 
 function partLocator(root: Locator, part: Part): Locator {
   return part.kind === 'text'
     ? root.getByText(part.marker).first()
-    : root.locator(`[data-testid="tool-call-badge"][data-tool="${part.tool}"]`).first()
+    : root.locator(`[data-testid="tool-call-compact-line"][data-tool="${part.tool}"]`).first()
 }
 
 /**

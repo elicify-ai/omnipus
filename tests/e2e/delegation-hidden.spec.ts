@@ -63,6 +63,11 @@
  * use no tool"), which is agent-independent. Assertions, timeouts and the
  * count(1) pin are unchanged.
  *
+ * UPDATE (2026-12-24, issue #1604): "Verbose chat" and `verboseChatEnabled` no
+ * longer exist. The chat has a Detail level (Normal, Verbose, Debug; default
+ * Normal). At Normal a delegation shows as its event line and any other tool
+ * call as a name-only line (notifications spec §12.2 rows L7 and L6).
+ *
  * UPDATE (2026-07-17): the two root causes the history block below
  * documents are now BOTH fixed.
  *   (1) `src/routes/_app/sessions.$sessionId.tsx`'s loader no longer
@@ -173,7 +178,7 @@ import { requireLiveModelKeys } from './fixtures/e2e-model-keys';
 
 // Global storageState provides pre-authenticated session (see playwright.config.ts + global-setup.ts).
 // Deliberately does NOT call enableVerboseChat — this spec asserts the
-// DEFAULT (verbose-off) policy for its first half.
+// DEFAULT (Normal detail level) policy for its first half.
 
 // Open the Activity panel — mirrors replay-fidelity.spec.ts's own helper of
 // the same name (ADR-091 D7/FR-E-004 surface). (Its closeActivityPanel
@@ -260,12 +265,12 @@ test(
     const input = chatInput(page);
     await expect(input).toBeVisible({ timeout: 15_000 });
 
-    // Given: verbose chat is OFF — the default for a fresh browser context.
-    // playwright.config.ts's storageState (tests/e2e/fixtures/.auth/admin.json)
+    // Given: the Detail level is Normal — the default for a fresh browser
+    // context. playwright.config.ts's storageState (tests/e2e/fixtures/.auth/admin.json)
     // seeds only auth-related localStorage keys; it carries no
     // "omnipus-chat-preferences" entry, and each Playwright test runs in its
-    // own fresh browser context, so useChatPreferencesStore.verboseChatEnabled
-    // rehydrates to its default, `false` (src/store/chatPreferences.ts).
+    // own fresh browser context, so useChatPreferencesStore.detailLevel
+    // rehydrates to its default, 'normal' (src/store/chatPreferences.ts).
 
     // When: a real delegation completes. Deterministic prompt mirrors
     // handoff.spec.ts's (b) — explicit tool name, exact arguments, no prose.
@@ -330,15 +335,15 @@ test(
       .filter({ hasText: label });
     await expect(delegateLine.first()).toBeVisible({ timeout: 60_000 });
 
-    // And the other half of this file's charter, pinned directly now that
-    // fe1e2406a made it the actual policy: in the DEFAULT (verbose-off)
-    // thread the delegate tool-call badge is HIDDEN — zero badges, even while
-    // this test's own delegation is demonstrably in flight (the line above
-    // proves it is). Visibility here is computed per render from the same
-    // records the line derives from (shouldRenderToolCall's `delegate` case
-    // returns false when verbose chat is off), so a single count is exact,
-    // not a race.
+    // And the other half of this file's charter: at Normal the delegation is
+    // the summary line only (notifications spec §12.2 row L7), so there is no
+    // `delegate` tool row — neither a full badge nor a name-only line — even
+    // while this test's own delegation is demonstrably in flight (the line
+    // above proves it is). The test makes exactly one delegate run call (a
+    // status poll would be a name-only line, S-65), so a single count is
+    // exact, not a race.
     await expect(page.locator('[data-testid="tool-call-badge"][data-tool="delegate"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="tool-call-compact-line"][data-tool="delegate"]')).toHaveCount(0);
 
     // Open the panel WHILE the delegation is in flight; panelOpen (React
     // state on this unchanged ChatScreen mount) then keeps the bar mounted
@@ -379,7 +384,8 @@ test(
     await expect(row).toHaveAttribute('data-status', 'success', { timeout: 15_000 });
     await expect(row.locator('[data-testid="activity-row-open"]')).toBeVisible();
 
-    // When: verbose chat is turned ON via the real user-facing toggle. The
+    // When: the Detail level is set to Verbose with the real user-facing
+    // control (notifications spec §12.1). The
     // old Settings "Chat" tab is Profile → Chat display now (Settings
     // redesign D-3 row 10): the legacy /#/settings?tab=chat link the spec
     // itself keeps ("also the chat leave-search link") makes the router
@@ -390,11 +396,11 @@ test(
     // (see file header).
     await page.goto('/#/settings?tab=chat');
 
-    const verboseSwitch = page.getByRole('switch', { name: 'Verbose chat' });
-    await expect(verboseSwitch).toBeVisible({ timeout: 10_000 });
-    await expect(verboseSwitch).toHaveAttribute('aria-checked', 'false');
-    await verboseSwitch.click();
-    await expect(verboseSwitch).toHaveAttribute('aria-checked', 'true');
+    const detailLevel = page.getByRole('group', { name: 'Detail level' });
+    await expect(detailLevel).toBeVisible({ timeout: 10_000 });
+    await expect(detailLevel.getByRole('button', { name: 'Normal', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await detailLevel.getByRole('button', { name: 'Verbose', exact: true }).click();
+    await expect(detailLevel.getByRole('button', { name: 'Verbose', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
     // And when: navigating back to the SAME chat (browser back — restores
     // the chat route this test's session was opened at by freshChat's deep

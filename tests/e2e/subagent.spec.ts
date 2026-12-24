@@ -205,15 +205,11 @@ async function expectAssistantMessagesWithApprovalDrain(
 const framesByPage = new WeakMap<Page, DelegationFrame[]>();
 
 test.beforeEach(async ({ page }) => {
-  // UPDATE 2026-09-24 (lane sq-gwfix): this file used to opt into verbose
-  // chat here so its tests could use [data-testid="subagent-collapsed"] as
-  // their thread-based signal. ADR-091 D7/D10 (66362240d) deleted that
-  // component and its gate unconditionally — there is nothing left to opt
-  // into verbose chat FOR. Every test below now asserts the `delegate`
-  // tool-call chip and the Activity panel, neither of which
-  // src/lib/toolVisibility.ts's shouldRenderToolCall or ActivityBar.tsx
-  // gate on verboseChatEnabled — matching replay-fidelity.spec.ts's own
-  // "no verbose-chat opt-in anywhere in this file" precedent.
+  // This file used to opt into verbose chat here so its tests could use
+  // [data-testid="subagent-collapsed"] as their thread-based signal. ADR-091
+  // D7/D10 (66362240d) deleted that component and its gate. Its tests read the
+  // default Normal level; the delegation event line and the Activity panel do
+  // not depend on the Detail level.
   // Per-page WS-frames capture, for test (b)'s wire-level child-session
   // checks. Registered BEFORE page.goto('/') so it catches the chat
   // WebSocket the SPA opens on mount — a listener attached after the goto
@@ -263,10 +259,11 @@ test.beforeEach(async ({ page }) => {
 // errored ToolSearch badge" — died on 2026-10-22 (a70730fb3 + f4f0d9365: the
 // Worker core reached Researcher) and was ratified by the founder on
 // 2026-11-07: the grant is intended. With delegate Allow, the ToolSearch load
-// SUCCEEDS (ToolSearch is hidden on success, toolVisibility.ts) and the
-// delegate badge is hidden in non-verbose threads for EVERY action (isError
-// never consulted) — no badge of either kind can ever render, so the old 90s
-// badge wait could only ever time out. The refusal SURFACE is the designed
+// SUCCEEDS (at the default Normal level it is a name-only line, notifications
+// spec §12.2 row L6) and a `delegate` run call has no tool row at Normal (row
+// L7; only a status poll is a name-only line, S-65) — no badge of either kind
+// can ever render at Normal, so the old 90s badge wait could only ever time
+// out. The refusal SURFACE is the designed
 // narrator: the delegation event line. (A self-target would NOT refuse: the
 // seeded self-edge at ADR-090 FR-006 depth 10 makes a depth-capped self-fork
 // legal — the refusal under test needs a target OFF researcher's only edge.)

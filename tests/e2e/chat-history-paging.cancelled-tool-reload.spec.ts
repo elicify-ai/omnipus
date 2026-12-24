@@ -2,6 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { test, type ReloadHarness } from './fixtures/chat-history-paging/reload-fixture';
 import { CANCEL_INPUT, CANCELLED_ID, CANCELLED_COMMAND, COMPLETED_ID, COMPLETED_MARKER,
   CANCELLED_MARKER, RUNNING_MARKER, EARLIER_TOKENS } from './fixtures/chat-history-paging/reload-provider';
+import { enableVerboseChat } from './fixtures/verbose-chat';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 900 } });
 test.describe.configure({ retries: 0 });
@@ -11,6 +12,10 @@ const cancelledRow = (page: Page) => page.locator('[data-testid="bash-output-tog
   .filter({ has: page.getByText('Cancelled', { exact: true }) });
 
 async function runAndStop(reload: ReloadHarness) {
+  // The Cancelled state is read on the full row, shown from the Verbose level;
+  // at the default Normal level a call is a name-only line (notifications spec
+  // §12.2 row L6). Set before the first page load so the init script applies.
+  await enableVerboseChat(reload.page);
   await reload.ready();
   await reload.baseline(); // Independent actual completed-call/known-usage control.
   await reload.send(CANCEL_INPUT);
