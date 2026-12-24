@@ -180,6 +180,12 @@ const (
 	// so no turn is echoed twice. Payload: UserMessagePersistedPayload.
 	EventKindUserMessagePersisted
 
+	// EventKindSystemLine carries one server-written chat line that was
+	// created and saved once (system_line.go, notifications spec §7.5); the
+	// hub sends it as a system_line frame with its seq. Any system line uses
+	// it. Payload: SystemLinePayload.
+	EventKindSystemLine
+
 	eventKindCount
 )
 
@@ -227,6 +233,7 @@ var eventKindNames = [...]string{
 	"helper_event",
 	"provider_status",
 	"user_message_persisted",
+	"system_line",
 }
 
 // String returns the stable string form of an EventKind.

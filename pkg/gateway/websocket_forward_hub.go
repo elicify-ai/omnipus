@@ -88,6 +88,8 @@ func (h *WSHandler) hubSyncTap(evt agent.Event) {
 		h.hubProviderFallback(evt)
 	case agent.EventKindUserMessagePersisted:
 		h.hubUserMessagePersisted(evt)
+	case agent.EventKindSystemLine:
+		h.hubSystemLine(evt)
 	case agent.EventKindWhatsAppPairing:
 		h.hubWhatsAppPairing(evt)
 	}
