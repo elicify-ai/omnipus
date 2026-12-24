@@ -183,9 +183,10 @@ func TestTranslateLLMError_PDFRejectionPhrase(t *testing.T) {
 	}
 }
 
-// TestTranslateLLMError_NetworkAndRateLimit covers the
-// status-driven mappings (408/5xx/timeout → CodeNetwork; 429 →
-// CodeRateLimited) and the substring fallback for non-HTTP errors.
+// TestTranslateLLMError_NetworkAndRateLimit covers the status-driven
+// mappings and the retry bit. Notifications spec §28 item 5 and §13.2: a
+// provider that answered with 408 or a 5xx status is provider_error (network
+// now means the provider could not be reached at all); 429 is rate_limited.
 func TestTranslateLLMError_NetworkAndRateLimit(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -193,11 +194,11 @@ func TestTranslateLLMError_NetworkAndRateLimit(t *testing.T) {
 		wantCode  LLMErrorCode
 		wantRetry bool
 	}{
-		{"408 request timeout", &ProviderError{Status: 408}, CodeNetwork, true},
-		{"500 internal server error", &ProviderError{Status: 500}, CodeNetwork, true},
-		{"502 bad gateway", &ProviderError{Status: 502}, CodeNetwork, true},
-		{"503 service unavailable", &ProviderError{Status: 503}, CodeNetwork, true},
-		{"504 gateway timeout", &ProviderError{Status: 504}, CodeNetwork, true},
+		{"408 request timeout", &ProviderError{Status: 408}, CodeProviderError, true},
+		{"500 internal server error", &ProviderError{Status: 500}, CodeProviderError, true},
+		{"502 bad gateway", &ProviderError{Status: 502}, CodeProviderError, true},
+		{"503 service unavailable", &ProviderError{Status: 503}, CodeProviderError, true},
+		{"504 gateway timeout", &ProviderError{Status: 504}, CodeProviderError, true},
 		{"429 too many requests", &ProviderError{Status: 429}, CodeRateLimited, true},
 		{"429 with quota body", &ProviderError{Status: 429, Body: "quota exceeded"}, CodeRateLimited, true},
 	}
@@ -457,6 +458,10 @@ func TestUserMessages_SplitCodesAttributedToRealOwners(t *testing.T) {
 		"an ambiguous failure must name where to look instead of assigning blame")
 	assert.NotContains(t, strings.ToLower(UserMessageForCode(CodeNetwork)), "internet connection",
 		"a failed provider request is no proof the internet is down")
+	assert.Equal(t, "I couldn't reach the model provider. Check your network or proxy, then retry.",
+		UserMessageForCode(CodeNetwork), "the agreed no-facts network sentence")
+	assert.NotContains(t, strings.ToLower(UserMessageForCode(CodeNetwork)), "internet",
+		"no network sentence may mention the internet")
 }
 
 // TestTranslateTurnError_AgentNotWorkspaceMember is the Deliverable-4

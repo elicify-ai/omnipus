@@ -123,6 +123,20 @@ func TestPerCodeFactsAndVariants(t *testing.T) {
 	t.Run("text the assembly did not write is never marked (S-132)", func(t *testing.T) {
 		limiter := WireLLMError(ErrorPayload{Code: "rate_limited", Message: "rate limit: llm_calls_per_minute (retry after 3s)"})
 		assert.NotEqual(t, true, wireJSON(t, limiter)["message_assembled"], "code %q, sent %q", limiter.Code, limiter.Message)
+		// S-132: the reader sees the catalogue sentence of the code, never the
+		// limiter's own words.
+		assert.Equal(t, "The model provider is temporarily overloaded. Wait a moment, then retry.", limiter.Message)
+
+		// The same holds for the other codes whose catalogue sentence has no
+		// slot to fill: other text gives way to that sentence, unmarked.
+		for code, sentence := range map[string]string{
+			"provider_error": "The model provider answered with an error. Retry in a moment; if it repeats, switch model.",
+			"network":        "I couldn't reach the model provider. Check your network or proxy, then retry.",
+		} {
+			other := WireLLMError(ErrorPayload{Code: code, Message: "upstream refused: request 42 rejected"})
+			assert.Equal(t, sentence, other.Message, "code %q", code)
+			assert.NotEqual(t, true, wireJSON(t, other)["message_assembled"], "code %q, sent %q", other.Code, other.Message)
+		}
 
 		raw := WireLLMError(ErrorPayload{
 			ProviderError: &ProviderError{Status: 418, Body: "teapot says no"},
