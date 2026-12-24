@@ -23,7 +23,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
 )
@@ -231,15 +230,6 @@ func TestR5_F1_DefaultModelSaveFailureIsFixedText(t *testing.T) {
 	r5AssertClean(t, w.Body.String(), tmpDir)
 }
 
-// r5NewWSHandler builds a WSHandler over a real agent loop.
-func r5NewWSHandler(t *testing.T) *WSHandler {
-	t.Helper()
-	env := u1NewEnv(t, false)
-	h := newWSHandler(bus.NewMessageBus(), env.api.agentLoop, "")
-	t.Cleanup(h.Wait)
-	return h
-}
-
 // drainConnFrames returns every queued server->client frame of wc as text.
 func drainConnFrames(wc *wsConn) string {
 	var sb strings.Builder
@@ -277,7 +267,9 @@ func TestR5_F1_WebSocketStopFailureIsFixedText(t *testing.T) {
 
 	frames := drainConnFrames(wc)
 	line := assertL2StopSystemLine(t, []byte(strings.TrimSpace(frames)), sid, l2StopFailed)
-	r5AssertClean(t, line.Line["text"].(string), sid, lc.Dir())
+	text, ok := line.Line["text"].(string)
+	require.True(t, ok, "the line text must be a string")
+	r5AssertClean(t, text, sid, lc.Dir())
 	r5AssertClean(t, frames, lc.Dir())
 	assertL2StopTranscript(t, f, sid, []l2StopLineFrame{line})
 	stored, err := h.notifStore.ListForUser(wc.userID)
@@ -297,7 +289,9 @@ func TestR5_F4_StopSettledFailureNoticeNamesNoSession(t *testing.T) {
 	frames := drainConnFrames(wc)
 	line := assertL2StopSystemLine(t, []byte(strings.TrimSpace(frames)), sid, l2StopSettled)
 	// The frame's session_id is correlation metadata, not public failure prose.
-	r5AssertClean(t, line.Line["text"].(string), sid, "boom")
+	text, ok := line.Line["text"].(string)
+	require.True(t, ok, "the line text must be a string")
+	r5AssertClean(t, text, sid, "boom")
 	assertL2StopTranscript(t, f, sid, []l2StopLineFrame{line})
 	stored, err := h.notifStore.ListForUser(wc.userID)
 	require.NoError(t, err)

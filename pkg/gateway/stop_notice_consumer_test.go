@@ -86,7 +86,7 @@ func TestStopOutcomes_BecomeSystemLinesNotCentreEntries(t *testing.T) {
 				assert.Equal(t, "A real turn failed.", frame.Message)
 			} else {
 				require.Len(t, frames, len(tc.texts), "FR-L2-3: exactly the specified chat lines, with no centre, pop-up or terminal-error carrier")
-				var saved []l2StopLineFrame
+				saved := make([]l2StopLineFrame, 0, len(frames))
 				for i, raw := range frames {
 					saved = append(saved, assertL2StopSystemLine(t, raw, owner, tc.texts[i]))
 				}

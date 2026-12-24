@@ -215,7 +215,7 @@ func newTrackerFixtureIn(t *testing.T, keys []string, storeDir string, storeUnde
 	trackerDone := make(chan struct{})
 	t.Cleanup(func() { close(trackerDone) })
 	notifier := startIncidentTracker(store, al, al.GetConfig, home, newIncidentTracker(), trackerDone)
-	al.SetIncidentFeed(notifier.EnqueueActions, notifier.EnqueueMemory)
+	al.SetIncidentFeed(notifier.EnqueueProviderAttempt, notifier.EnqueueMemory)
 	f := &trackerFixture{al: al, h: h, wc: wc, edge: edge, store: store, home: home}
 	f.al.SetEventSyncTap(func(event agent.Event) {
 		f.h.hubSyncTap(event)

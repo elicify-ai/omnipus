@@ -62,8 +62,12 @@ func outageTokenID(name string) string { return "tk-" + name }
 // outageRawToken mints the raw bearer for a token id: "omnipus_<id>_<secret>"
 // (SEC-1), with the secret derived exactly as outageUser hashes it.
 func outageRawToken(tokenID string) string {
-	return "omnipus_" + tokenID + "_" + strings.Repeat("7", 64) + tokenID
+	return "omnipus_" + tokenID + "_" + outageSecret(tokenID)
 }
+
+// outageSecret is unique per id, has no underscore and stays under bcrypt's
+// 72-byte limit.
+func outageSecret(tokenID string) string { return strings.Repeat("7", 32) + tokenID }
 
 // outageUser builds one id-tagged token identity (config.TokenEntry): the
 // stored hash covers only the secret body (config.TokenSecret), so
@@ -72,12 +76,11 @@ func outageRawToken(tokenID string) string {
 func outageUser(t *testing.T, name string) config.UserConfig {
 	t.Helper()
 	tokenID := outageTokenID(name)
-	secret := strings.Repeat("7", 64) + tokenID // unique per id, no underscore
 	return config.UserConfig{
 		Username: name,
 		Tokens: []config.TokenEntry{{
 			ID:   tokenID,
-			Hash: hashBearer(t, secret),
+			Hash: hashBearer(t, outageSecret(tokenID)),
 		}},
 	}
 }
@@ -270,7 +273,7 @@ func TestOutageReportValidationIdempotencyRateLimit(t *testing.T) {
 		ipSeq++
 		return fmt.Sprintf("203.0.113.%d.%d", ipSeq/250, ipSeq%250)
 	}
-	freshIP := func() string { return nextIP() } // a distinct IP per request
+	freshIP := func() string { return nextIP() }           // a distinct IP per request
 	fixedIP := func() string { return "198.51.100.7:443" } // one IP across a drive
 
 	// send drives one request as the named identity from its own fresh IP.

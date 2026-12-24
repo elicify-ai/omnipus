@@ -102,7 +102,7 @@ func retiredKindDoc(t *testing.T, path string) ([]byte, float64, []map[string]an
 // retiredKindIDs lists the ids of JSON entries in the given order.
 func retiredKindIDs(t *testing.T, items []map[string]any) []string {
 	t.Helper()
-	ids := []string{}
+	ids := make([]string, 0, len(items))
 	for _, item := range items {
 		id, ok := item["id"].(string)
 		require.True(t, ok, "entry without an id: %v", item)
