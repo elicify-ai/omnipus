@@ -283,7 +283,13 @@ func (ts *turnState) turnWaitBudgetForChain() *providers.WaitBudget {
 	ts.mu.Lock()
 	defer ts.mu.Unlock()
 	if ts.turnWaitBudget == nil {
-		ts.turnWaitBudget = providers.NewWaitBudget(providers.MaxWaitBudgetPerTurn)
+		budget := providers.MaxWaitBudgetPerTurn
+		if ts.al != nil {
+			if d := time.Duration(ts.al.turnWaitBudgetOverride.Load()); d > 0 {
+				budget = d
+			}
+		}
+		ts.turnWaitBudget = providers.NewWaitBudget(budget)
 	}
 	return ts.turnWaitBudget
 }

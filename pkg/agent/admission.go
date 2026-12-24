@@ -65,9 +65,11 @@ const unmeasurableHostAgentFloor = 2
 // The last two collapse to the same answer on purpose. "I know this host is
 // short of memory" and "I cannot tell whether this host is short of memory"
 // are the same instruction to an admission gate: do not add load.
-func memoryAdmissionCap() (int, bool) {
-	high, ok := config.MemoryPressureHigh()
-	if !ok || high {
+//
+// The caller passes config.MemoryPressureHigh's one reading in, so the same
+// reading also feeds the D74 resource incidents (reportMemoryState).
+func memoryAdmissionCap(high, measured bool) (int, bool) {
+	if !measured || high {
 		return unmeasurableHostAgentFloor, true
 	}
 	return 0, false
@@ -81,12 +83,18 @@ func memoryAdmissionCap() (int, bool) {
 // a healthy host and 1 on an unmeasurable one; the floor is a ceiling for
 // the memory mechanism, never a floor that raises an operator's explicit
 // choice above what they asked for.
+//
+// Every decision also reports the measured memory state and whether the
+// memory cap binds to the incident feed (D74); only a change is sent.
 func applyMemoryCap(configured int) (effective int, memoryBinding bool) {
-	memCap, imposed := memoryAdmissionCap()
-	if !imposed || memCap >= configured {
-		return configured, false
+	high, measured := config.MemoryPressureHigh()
+	memCap, imposed := memoryAdmissionCap(high, measured)
+	effective, memoryBinding = configured, false
+	if imposed && memCap < configured {
+		effective, memoryBinding = memCap, true
 	}
-	return memCap, true
+	reportMemoryState(high, measured, memoryBinding, effective)
+	return effective, memoryBinding
 }
 
 // AdmissionController is a soft-cap gate for concurrent session workers.
