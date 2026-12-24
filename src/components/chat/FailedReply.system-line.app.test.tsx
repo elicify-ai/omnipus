@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import type { LLMError, ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { pendingRedirectSids } from '@/store/chat/runtime-state'
 import { useSessionStore } from '@/store/session'
 import { compactText, LIVE_REGIONS } from '@/test/errorLine'
 import { MAIN_ID } from '../../../tests/l1-room-ui/harness'
@@ -146,20 +147,75 @@ describe('announcing a failed reply', () => {
     expect(line, 'the reloaded reply is the error line').not.toBeNull()
   })
 
-  it('draws a live stopped turn as an info line and never announces it as an error', async () => {
+  it('announces a live stopped turn once as information, and not again when it scrolls back', async () => {
     const { socket, history } = await openMainChat()
-    const announced = watchAnnouncements('Error:')
+    for (let index = 1; index <= 30; index += 1) {
+      await emitFromGateway(socket, { type: 'user_message', session_id: MAIN_ID, id: `fill-${index}`, content: `Fill message ${index}`, timestamp: STAMP })
+    }
+    const information = watchAnnouncements(`Info: ${STOPPED}`)
+    const errors = watchAnnouncements('Error')
     await emitFromGateway(socket, failureFrame(failed('turn_canceled', STOPPED)))
     await settle()
     await waitFor(() => expect(drawn(history, STOPPED), 'instrument: the stop is shown').not.toHaveLength(0))
     expect(drawn(history, STOPPED)[0]!.closest('[data-line-type="info"]'), 'an info line').not.toBeNull()
     expect(history.querySelector('[data-line-type="error"]'), 'no error line').toBeNull()
-    expect(announced()).toBe(0)
+    expect(information(), 'announced once when it appears').toBe(1)
+
+    await act(async () => {
+      fireEvent.wheel(history, { deltaY: -10_000 })
+      history.scrollTop = 0
+      fireEvent.scroll(history)
+    })
+    await settle()
+    await waitFor(() => expect(drawn(history, STOPPED), 'instrument: the line left the screen').toHaveLength(0))
+    await act(async () => {
+      fireEvent.wheel(history, { deltaY: 10_000 })
+      history.scrollTop = history.scrollHeight
+      fireEvent.scroll(history)
+    })
+    await settle()
+    await waitFor(() => expect(drawn(history, STOPPED), 'instrument: the line is back').not.toHaveLength(0))
+    expect(information(), 'scrolling back does not announce it again').toBe(1)
+    expect(errors(), 'the word "Error" is never announced').toBe(0)
   })
 
-  it('keeps a stopped turn an info line after a reload and announces no error', async () => {
+  it('draws no stop line and announces nothing when a redirect stops the turn', async () => {
+    const { socket, history } = await openMainChat()
+    const stopped = watchAnnouncements(STOPPED)
+    const errors = watchAnnouncements('Error')
+    await emitFromGateway(socket, { type: 'token', session_id: MAIN_ID, agent_id: 'mia', content: 'Half an answer' })
+    await settle()
+    // What the composer records when it hands over /stop-redirect for a running turn.
+    pendingRedirectSids.add(MAIN_ID)
+    await emitFromGateway(socket, failureFrame(failed('turn_canceled', STOPPED)))
+    await emitFromGateway(socket, { type: 'done', session_id: MAIN_ID })
+    await settle()
+    await waitFor(() => expect(drawn(history, 'Half an answer'), 'instrument: the partial reply stays').not.toHaveLength(0))
+    expect(drawn(history, '(interrupted)'), 'a redirected reply is not marked interrupted').toHaveLength(0)
+    expect(drawn(history, STOPPED), 'no stop line').toHaveLength(0)
+    expect(stopped(), 'nothing is announced').toBe(0)
+    expect(errors()).toBe(0)
+  })
+
+  it('adds no stop line and announces nothing when a stop leaves a partial reply', async () => {
+    const { socket, history } = await openMainChat()
+    const stopped = watchAnnouncements(STOPPED)
+    const errors = watchAnnouncements('Error')
+    await emitFromGateway(socket, { type: 'token', session_id: MAIN_ID, agent_id: 'mia', content: 'Half an answer' })
+    await settle()
+    await emitFromGateway(socket, failureFrame(failed('turn_canceled', STOPPED)))
+    await emitFromGateway(socket, { type: 'done', session_id: MAIN_ID })
+    await settle()
+    await waitFor(() => expect(drawn(history, '(interrupted)'), 'the partial reply is marked').not.toHaveLength(0))
+    expect(drawn(history, STOPPED), 'no extra line').toHaveLength(0)
+    expect(stopped(), 'nothing is announced').toBe(0)
+    expect(errors()).toBe(0)
+  })
+
+  it('keeps a stopped turn an info line after a reload and announces nothing', async () => {
     const saved = entry(1, { id: 'stopped-entry', type: 'system', role: 'system', status: 'error', content: STOPPED, timestamp: STAMP })
-    const announced = watchAnnouncements('Error:')
+    const announced = watchAnnouncements(STOPPED)
+    const errors = watchAnnouncements('Error')
     const { history } = await openMainChat([
       snapshot(page([saved], { sessionId: MAIN_ID })),
       { type: 'session_state', session_id: MAIN_ID, user_id: 'stage1-tester', emitted_at: STAMP, pending_approvals: [], history_state: { status: 'available' } },
@@ -172,7 +228,8 @@ describe('announcing a failed reply', () => {
     await waitFor(() => expect(drawn(history, STOPPED), 'instrument: the reloaded line is drawn').not.toHaveLength(0))
     expect(drawn(history, STOPPED)[0]!.closest('[data-line-type="info"]'), 'an info line after a reload').not.toBeNull()
     expect(history.querySelector('[data-line-type="error"]'), 'no error line after a reload').toBeNull()
-    expect(announced()).toBe(0)
+    expect(announced(), 'a replayed stop is never announced').toBe(0)
+    expect(errors()).toBe(0)
   })
 })
 
