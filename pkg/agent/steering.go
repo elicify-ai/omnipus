@@ -480,17 +480,25 @@ func (sq *steeringQueue) clearCopyRemoval(scope string) {
 }
 
 // releaseCopyRemoval drops scope's removal mark once the removal result is
-// recorded. When the copy is gone (fully or partly) and the finishing window
-// is still open, the mark stays until finishTerminalTransition closes that
+// recorded. held is the refusal the record now gives, nil when the copy was
+// kept. When the copy is gone (fully or partly) and the finishing window is
+// still open, the mark stays, now saying exactly what the record says (S-1
+// for a partly removed copy), until finishTerminalTransition closes that
 // window: input arriving before the hand-back is delivered is refused, never
 // accepted into a round that could not start (#1979 FR-038). A kept copy, or
 // no open window, clears the mark at once.
-func (sq *steeringQueue) releaseCopyRemoval(scope string, gone bool) {
+func (sq *steeringQueue) releaseCopyRemoval(scope string, held *session.FinalEndRefusal) {
 	sq.mu.Lock()
 	defer sq.mu.Unlock()
 	scope = normalizeSteeringScope(scope)
-	if transition := sq.terminalizing[scope]; gone && transition != nil {
+	if transition := sq.terminalizing[scope]; held != nil && transition != nil {
 		transition.holdCopyRemoval = true
+		sq.copyRemovalMu.Lock()
+		if sq.copyRemoval == nil {
+			sq.copyRemoval = make(map[string]*isolationCopyRemovingError)
+		}
+		sq.copyRemoval[scope] = &isolationCopyRemovingError{refusal: held}
+		sq.copyRemovalMu.Unlock()
 		return
 	}
 	sq.clearCopyRemoval(scope)
