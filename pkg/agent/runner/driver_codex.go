@@ -319,6 +319,7 @@ func (d *CodexDriver) buildArgs(opts RunOptions) []string {
 		args := []string{
 			"--ask-for-approval", "never", "exec", "resume", id,
 			"--json", "--skip-git-repo-check",
+			"-c", `sandbox_mode="workspace-write"`, // the resumed run gets the same work-folder setting as its first run
 		}
 		if model != "" {
 			args = append(args, "-m", model)
