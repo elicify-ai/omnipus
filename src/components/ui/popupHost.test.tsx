@@ -33,7 +33,7 @@ import { useConnectionStore } from '@/store/connection'
 import { ApiError } from '@/lib/api-error'
 import { parseFrameSafe, type ServerFrame, type WsConnection } from '@/lib/ws'
 import * as chat from '@/store/chat'
-import stopInputs from '../../../../tests/e2e/fixtures/stop-notice-frames.json'
+import stopInputs from '../../../tests/e2e/fixtures/stop-notice-frames.json'
 import {
   makeChangedFrame,
   makeClearedFrame,
