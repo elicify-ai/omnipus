@@ -543,28 +543,49 @@ function recordPermissionFrame(open: Map<string, OpenPermission>, frame: unknown
   }
 }
 
-function attachOwnRunPermissionFeed(page: Page): { open: () => OpenPermission[] } {
+// One unread socket or frame. `step` is which read failed, `detail` is the socket
+// url or the first 120 characters of the frame, and `at` is the time.
+type PermissionFeedFailure = { step: string; detail: string; at: string }
+
+type PermissionFeed = {
+  open: () => OpenPermission[]
+  failures: PermissionFeedFailure[]
+}
+
+function attachOwnRunPermissionFeed(page: Page): PermissionFeed {
   const open = new Map<string, OpenPermission>()
+  const failures: PermissionFeedFailure[] = []
   const onSocket = (socket: WebSocket): void => {
-    let path = ''
+    let socketUrl = ''
+    let located: { ok: true; path: string } | { ok: false }
     try {
-      path = new URL(socket.url()).pathname
-    } catch {
-      return
+      socketUrl = socket.url()
+      located = { ok: true, path: new URL(socketUrl).pathname }
+    } catch (err) {
+      // Do not throw here: this is Playwright's websocket handler. The deny pass reports the list.
+      const detail = socketUrl !== '' ? socketUrl : (err instanceof Error ? err.message : String(err))
+      failures.push({ step: 'read socket url', detail, at: new Date().toISOString() })
+      located = { ok: false }
     }
-    if (!path.startsWith('/api/')) return
+    if (!located.ok) return
+    if (!located.path.startsWith('/api/')) return
     socket.on('framereceived', (event) => {
-      let frame: unknown
+      let raw = ''
+      let parsed: { ok: true; frame: unknown } | { ok: false }
       try {
-        frame = JSON.parse(event.payload.toString())
+        raw = event.payload.toString()
+        parsed = { ok: true, frame: JSON.parse(raw) }
       } catch {
-        return
+        // Same rule: record the frame, do not throw inside the handler.
+        failures.push({ step: 'read frame', detail: raw.slice(0, 120), at: new Date().toISOString() })
+        parsed = { ok: false }
       }
-      recordPermissionFrame(open, frame)
+      if (!parsed.ok) return
+      recordPermissionFrame(open, parsed.frame)
     })
   }
   page.on('websocket', onSocket)
-  return { open: () => [...open.values()] }
+  return { open: () => [...open.values()], failures }
 }
 
 // "" is not a found id. `??` would keep it, because an empty string is not null or undefined.
@@ -614,12 +635,21 @@ async function planOwnSessionIds(
   return own
 }
 
+function throwIfPermissionFeedUnreadable(failures: readonly PermissionFeedFailure[]): void {
+  if (failures.length === 0) return
+  throw new Error(
+    `t3b: the permission feed of this test page could not be read: ${JSON.stringify(failures)}`,
+  )
+}
+
 async function denyOwnRunPermissions(
   page: Page,
   open: readonly OpenPermission[],
   ownSessionIds: ReadonlySet<string>,
   alreadyDenied: Set<string>,
+  feedFailures: readonly PermissionFeedFailure[],
 ): Promise<void> {
+  throwIfPermissionFeedUnreadable(feedFailures)
   for (const question of open) {
     if (alreadyDenied.has(question.approvalId)) continue
     if (!ownSessionIds.has(question.sessionId)) continue
@@ -643,12 +673,13 @@ async function denyOpenOwnRunQuestions(
   workspaceId: string,
   seenSessionIds: ReadonlySet<string>,
   ownerSessionId: string,
-  feed: { open: () => OpenPermission[] },
+  feed: PermissionFeed,
   alreadyDenied: Set<string>,
 ): Promise<void> {
+  throwIfPermissionFeedUnreadable(feed.failures)
   if (workspaceId === '') return
   const own = await planOwnSessionIds(page, planId, workspaceId, seenSessionIds, ownerSessionId)
-  await denyOwnRunPermissions(page, feed.open(), own, alreadyDenied)
+  await denyOwnRunPermissions(page, feed.open(), own, alreadyDenied, feed.failures)
 }
 
 async function observeT3bAndAssertNoWedge(
@@ -656,7 +687,7 @@ async function observeT3bAndAssertNoWedge(
   planId: string,
   memberIds: Record<string, string>,
   HOLD_PHASE: string,
-  permissionFeed: { open: () => OpenPermission[] },
+  permissionFeed: PermissionFeed,
 ): Promise<void> {
   // --- Observe the plan from approval, over its full round budget ---------
   // ONE window, starting at approval, covers what used to be two steps with
