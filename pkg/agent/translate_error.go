@@ -984,6 +984,7 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 		// Notifications spec §13.2 N2: the final network and API lines are
 		// picked and filled from the attempt's facts.
 		applyN2Final(&llm, pe, pe.Err)
+		applyQuotedProviderMessage(&llm)
 		llm.FailureClass = providerFailureClass(pe, pe.Err)
 	}
 	return llm
@@ -1289,6 +1290,7 @@ func TranslateTurnError(err error) LLMError {
 	// for the presented code, with err's own reason (the text classifier
 	// above saw only its message).
 	applyN2Final(&llm, pe, err)
+	applyQuotedProviderMessage(&llm)
 	if llm.FailureClass == "" {
 		llm.FailureClass = providerFailureClass(pe, err)
 	}

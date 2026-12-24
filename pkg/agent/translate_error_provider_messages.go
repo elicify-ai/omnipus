@@ -102,6 +102,39 @@ func providerMessageFor(code LLMErrorCode, providerID, modelID string) string {
 	).Replace(tmpl)
 }
 
+// quotedProviderMessageKey is the catalogue variant that quotes the
+// provider's own words (notifications spec §13.2, DS-FACT).
+const quotedProviderMessageKey = "provider_message_quoted"
+
+// quotedProviderMessageFor fills code's quoted variant with the provider's
+// display name, the failing model and the provider's words (already
+// extracted and masked). It is "" when the code has no quoted variant or a
+// slot's fact is missing; words carrying a brace are never quoted, so the
+// sentence can always be proved a catalogue rendering.
+func quotedProviderMessageFor(code LLMErrorCode, providerID, modelID, says string) string {
+	if providerID == "" || says == "" || strings.ContainsAny(says, "{}") {
+		return ""
+	}
+	tmpl := generated.LLMErrorMessageVariants[string(code)][quotedProviderMessageKey]
+	if tmpl == "" || (strings.Contains(tmpl, "{model}") && modelID == "") {
+		return ""
+	}
+	return strings.NewReplacer(
+		"{provider}", scrubSlotLabel(providers.DisplayName(providerID)),
+		"{model}", scrubSlotLabel(modelID),
+		"{provider_says}", says,
+	).Replace(tmpl)
+}
+
+// applyQuotedProviderMessage replaces llm's line with its code's quoted
+// form when the failing attempt's provider, model and words are known.
+func applyQuotedProviderMessage(llm *LLMError) {
+	if sentence := quotedProviderMessageFor(llm.Code, llm.Provider, llm.Model, llm.ProviderSays); sentence != "" {
+		llm.Message = sentence
+		llm.ProviderMessage = true
+	}
+}
+
 // WireLLMError is the ONE assembly point from an ErrorPayload to the
 // contract's LLMError (MAJ-001): sentence, facts, and provider_message flag
 // are assembled HERE, in the agent, and the gateway hub forwards them
