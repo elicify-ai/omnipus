@@ -50,8 +50,11 @@ for (const writing of [false, true]) {
       expect(scene.ownTraffic.frames.filter(f => f.type === 'token' && f.session_id === scene.children[0].id)).toEqual([]);
       await recordScene(scene, info, '429-before-byte');
       await recoverHelper(scene);
-      await expectPainted(scene.own.getByText('Connection came back — the model answered after 1 retry.', { exact: true }),
-        'Connection came back — the model answered after 1 retry.');
+      // Notifications spec §11.3: on recovery the browser clears its own
+      // notices and adds no note; the server saves the record line.
+      await expect(scene.own.getByTestId('provider-retry-indicator')).toHaveCount(0);
+      await expect(scene.own.getByTestId('provider-waiting-indicator')).toHaveCount(0);
+      await expect(scene.own.getByText('Connection came back', { exact: false })).toHaveCount(0);
       await workingTool(scene);
       expect(await ended(scene)).toBe('working');
       scene.provider.finish[0].resolve();
