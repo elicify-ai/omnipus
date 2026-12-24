@@ -471,6 +471,11 @@ func (al *AgentLoop) admitIsolationCopy(ctx context.Context, rec *session.Lifecy
 		return admissionRetryOutcome(repo, "its earlier isolated copy at "+copyDir+" could not be checked").withCause(statErr), nil
 	}
 	if statErr == nil {
+		// The folder at this session's own copy place is kept untouched
+		// when it is not safe to check (D-A5), never taken over or removed.
+		if unsafe, ok := isolationUnsafeAtAdmission(rec, copyDir); !ok {
+			return unsafe, nil
+		}
 		ok, verifyErr := gitevidence.VerifyRecoveryCandidate(copyDir, branch)
 		if verifyErr != nil {
 			return admissionRetryOutcome(repo, "its earlier isolated copy at "+copyDir+" could not be checked").withCause(verifyErr), nil
@@ -503,10 +508,27 @@ func (al *AgentLoop) continueIsolationBinding(rec *session.LifecycleRecord, in i
 	}
 	// The copy must still be a folder with a plain .git of its own; it is
 	// read from the file system only, never with git.
-	if verifyErr := gitevidence.VerifyCopyGitDir(c.Path); verifyErr != nil {
-		return isolationAdmissionOutcome{text: isolationUnsafeCopyText(isolationAdmissionRefusedOpening, c.Path, verifyErr), cause: verifyErr}, nil
+	if unsafe, ok := isolationUnsafeAtAdmission(rec, c.Path); !ok {
+		return unsafe, nil
 	}
 	return isolationAdmissionOutcome{}, al.mutateIsolationAdmission(rec, claim, "continue", func(cur *session.IsolationCopy) { cur.AdmissionOutcome = "" })
+}
+
+// isolationUnsafeAtAdmission is the unsafe-copy check of an admission
+// (FR-029): ok when copyDir is a folder with a plain .git of its own, read
+// from the file system only, never with git. Otherwise the outcome refuses
+// with the copy kept untouched: D-A5 for a native helper, and the turn
+// text for an outside program, whose first or resumed start is its turn.
+func isolationUnsafeAtAdmission(rec *session.LifecycleRecord, copyDir string) (isolationAdmissionOutcome, bool) {
+	verifyErr := gitevidence.VerifyCopyGitDir(copyDir)
+	if verifyErr == nil {
+		return isolationAdmissionOutcome{}, true
+	}
+	opening := isolationAdmissionRefusedOpening
+	if rec.Is3P {
+		opening = isolationTurnRefusedOpening
+	}
+	return isolationAdmissionOutcome{text: isolationUnsafeCopyText(opening, copyDir, verifyErr), cause: verifyErr}, false
 }
 func (al *AgentLoop) adoptIsolationLeftover(rec *session.LifecycleRecord, src isolationSource, copyDir, branch string, claim executionClaim) (isolationAdmissionOutcome, error) {
 	if !isFullCommitIDString(rec.Isolation.BaseCommit) {
@@ -558,6 +580,11 @@ func (al *AgentLoop) createIsolationCopy(ctx context.Context, rec *session.Lifec
 	}
 	bindErr := al.bindIsolationCopy(rec, src, copyDir, branch, claim)
 	if bindErr == nil {
+		// The new copy is checked before the helper starts; an unsafe one
+		// stays recorded and untouched (D-A5).
+		if unsafe, ok := isolationUnsafeAtAdmission(rec, copyDir); !ok {
+			return unsafe, nil
+		}
 		return isolationAdmissionOutcome{}, nil
 	}
 	left, settleErr := isolationSettleCopy(copyDir)
