@@ -73,7 +73,24 @@ func TestHandBackAuditReasonTaskRun_875(t *testing.T) {
 	// goroutines start — a post-start assignment races with turn goroutines
 	// reading al.auditLogger — and the oracle below reads the chain's audit
 	// trail from auditDir.
-	f, _, _ := newAtt2181HandBackTreeAudited(t, "handback-875-audit", auditDir)
+	f, _, parentID := newAtt2181HandBackTreeAudited(t, "handback-875-audit", auditDir)
+	// Positive control for correlation: an earlier refusal in this same
+	// session must exist, but must NOT be mistaken for the resumed turn's.
+	require.Eventually(t, func() bool {
+		records, err := readScheduledAuditRecords(filepath.Join(auditDir, "audit.jsonl"))
+		if err != nil {
+			return false
+		}
+		for _, rec := range records {
+			fields, ok := rec["fields"].(map[string]any)
+			if rec["event"] == audit.EventToolPolicyAskDenied && ok &&
+				fields["session_id"] == parentID && fields["turn_id"] == f.handback.initialTurnID &&
+				fields["tool_name"] == att2181AskTool && fields["reason"] == string(audit.AskDenyReasonTaskRun) {
+				return true
+			}
+		}
+		return false
+	}, 10*time.Second, 50*time.Millisecond, "issue #875 setup: earlier task refusal audit control missing")
 
 	// The hand-back: the parent's continuation turn runs from it and calls
 	// the ask-policy tool — the same drive the #875 rider row uses.
@@ -103,7 +120,10 @@ func TestHandBackAuditReasonTaskRun_875(t *testing.T) {
 			}
 			fields, ok := rec["fields"].(map[string]any)
 			if ok && fields["tool_name"] == att2181AskTool &&
-				fields["reason"] == string(audit.AskDenyReasonTaskRun) {
+				fields["agent_id"] == testDefaultAgentID && fields["session_id"] == parentID &&
+				fields["turn_id"] == f.handback.resumedTurnID &&
+				fields["reason"] == string(audit.AskDenyReasonTaskRun) &&
+				fields["approval_id"] == "" && fields["approver_user_id"] == "" {
 				found = true
 				return true
 			}
@@ -111,9 +131,9 @@ func TestHandBackAuditReasonTaskRun_875(t *testing.T) {
 		return false
 	}, 10*time.Second, 50*time.Millisecond,
 		"issue #875: the audit must carry the unattended reason (%q) for the refused ask-policy "+
-			"call after the hand-back — a resumed turn that lost its unattended mark would show "+
-			"the expiry of an approval nobody could answer instead (found=%t)",
-		audit.AskDenyReasonTaskRun, found)
+			"call after the hand-back in parent %q resumed turn %q — an earlier refusal or "+
+			"an approval's expiry cannot satisfy this record (found=%t)",
+		audit.AskDenyReasonTaskRun, parentID, f.handback.resumedTurnID, found)
 }
 
 // TestHandBackAttendedChatStillAsks_875 — issue #875 Done-when, second

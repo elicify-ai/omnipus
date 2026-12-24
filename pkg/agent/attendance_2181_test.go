@@ -197,9 +197,10 @@ type att2181Fixture struct {
 	stub     *att2181AskBashStub
 	tasks    *task.Store
 	plans    *plan.Store
+	handback *att875HandBack
 }
 
-func newAtt2181Fixture(t *testing.T, scenario *testutil.ScenarioProvider) *att2181Fixture {
+func newAtt2181Fixture(t *testing.T, scenario *testutil.ScenarioProvider, configure ...func(*config.Config)) *att2181Fixture {
 	t.Helper()
 	t.Setenv("OMNIPUS_MAX_PARALLEL_AGENTS", "")
 	// Ruling 235 (T-R1): pin the memory provider healthy so a busy build
@@ -234,6 +235,9 @@ func newAtt2181Fixture(t *testing.T, scenario *testutil.ScenarioProvider) *att21
 			},
 		},
 		Sandbox: config.OmnipusSandboxConfig{ToolPolicies: config.DefaultConfig().Sandbox.ToolPolicies},
+	}
+	for _, apply := range configure {
+		apply(cfg)
 	}
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), scenario)
 	t.Cleanup(al.Close)
@@ -659,9 +663,10 @@ func TestHandBackKeepsUnattended_875(t *testing.T) {
 	// hand-back continuation is the run session's turn; a skipped tool call
 	// writes no transcript entry, so the provider request is the observable).
 	found := false
-	for _, req := range f.prov.AllRequests() {
+	for _, req := range f.prov.AllRequests()[f.handback.beforeResume:] {
 		for _, msg := range req {
-			if msg.Role == "tool" && strings.Contains(msg.Content, att2181AskTool) {
+			if msg.Role == "tool" && msg.ToolCallID == att875ResumedAskID &&
+				strings.Contains(msg.Content, att2181AskTool) && strings.Contains(msg.Content, "permission_denied") {
 				found = true
 				break
 			}
@@ -678,29 +683,7 @@ func TestHandBackKeepsUnattended_875(t *testing.T) {
 // helper parks inside its first provider call.
 func newAtt2181HandBackTree(t *testing.T, title string) (*att2181Fixture, *task.Task, string) {
 	t.Helper()
-	scenario := testutil.NewScenario().
-		// Parent turn 1: delegate the helper, then wait for it.
-		WithToolCall("delegate", `{"agent_id":"`+att2181HelperAgent+`","task":"do the helper part"}`).
-		WithText("waiting for my helper").
-		// Parent turn 2 (from the hand-back): the ask-policy call, then finish.
-		WithToolCall(att2181AskTool, `{"command":"`+att2181AskCommand+`"}`).
-		WithText("finished after the hand-back")
-	f := newAtt2181Fixture(t, scenario)
-
-	// The helper parks: its turn stays running until the test releases it.
-	helperInst, ok := f.al.GetRegistry().GetAgent(att2181HelperAgent)
-	require.True(t, ok)
-	park := &att2181ParkedHelper{release: make(chan struct{})}
-	helperInst.Provider = park
-	t.Cleanup(func() { park.release2181() })
-
-	tk := f.newAtt2181Task(t, title, "")
-	require.NoError(t, f.te.ExecuteTask(context.Background(), tk.ID, nil))
-
-	// Parent turn 1: the delegate launch lands; the helper parks.
-	require.Eventually(t, func() bool { return park.enteredCount() >= 1 },
-		15*time.Second, 20*time.Millisecond, "the delegated helper never reached its provider")
-	return f, tk, f.att2181RunSession(t, tk.ID)
+	return newAtt875HandBackTree(t, title, "")
 }
 
 // newAtt2181HandBackTreeAudited is newAtt2181HandBackTree for the #875 audit
@@ -712,33 +695,7 @@ func newAtt2181HandBackTree(t *testing.T, title string) (*att2181Fixture, *task.
 // this pre-start write before every reader.
 func newAtt2181HandBackTreeAudited(t *testing.T, title, auditDir string) (*att2181Fixture, *task.Task, string) {
 	t.Helper()
-	scenario := testutil.NewScenario().
-		// Parent turn 1: delegate the helper, then wait for it.
-		WithToolCall("delegate", `{"agent_id":"`+att2181HelperAgent+`","task":"do the helper part"}`).
-		WithText("waiting for my helper").
-		// Parent turn 2 (from the hand-back): the ask-policy call, then finish.
-		WithToolCall(att2181AskTool, `{"command":"`+att2181AskCommand+`"}`).
-		WithText("finished after the hand-back")
-	f := newAtt2181Fixture(t, scenario)
-
-	// The helper parks: its turn stays running until the test releases it.
-	helperInst, ok := f.al.GetRegistry().GetAgent(att2181HelperAgent)
-	require.True(t, ok)
-	park := &att2181ParkedHelper{release: make(chan struct{})}
-	helperInst.Provider = park
-	t.Cleanup(func() { park.release2181() })
-
-	// Audit logger BEFORE ExecuteTask: no task goroutine exists yet, so the
-	// write is ordered before every read.
-	f.al.auditLogger = newAuditLoggerForCancelTest(t, auditDir)
-
-	tk := f.newAtt2181Task(t, title, "")
-	require.NoError(t, f.te.ExecuteTask(context.Background(), tk.ID, nil))
-
-	// Parent turn 1: the delegate launch lands; the helper parks.
-	require.Eventually(t, func() bool { return park.enteredCount() >= 1 },
-		15*time.Second, 20*time.Millisecond, "the delegated helper never reached its provider")
-	return f, tk, f.att2181RunSession(t, tk.ID)
+	return newAtt875HandBackTree(t, title, auditDir)
 }
 
 // att2181ParkedHelper parks the helper's turn at the process edge (model
@@ -772,26 +729,11 @@ func (p *att2181ParkedHelper) enteredCount() int {
 
 func (p *att2181ParkedHelper) release2181() { p.once.Do(func() { close(p.release) }) }
 
-// att2181HandBack releases the helper and drives its real completion
-// hand-back wake into the parent: exactly the delivery the bus publishes.
+// att2181HandBack drives the authenticated completion wake saved by the
+// fixture into its retained parent: exactly the delivery the bus published.
 func (f *att2181Fixture) att2181HandBack(t *testing.T) {
 	t.Helper()
-	// Release the parked helper and wait for the real bus wake the
-	// completion publishes to the parent.
-	select {
-	case wake := <-f.al.bus.InboundChan():
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		_, err := f.al.processSystemMessage(ctx, wake)
-		require.NoError(t, err, "the parent's post-hand-back turn failed: %v", err)
-	case <-time.After(15 * time.Second):
-		t.Fatal("the released helper never published its completion hand-back wake")
-	}
-	// The parent consumed its post-hand-back scripted responses (two turns
-	// before the hand-back + the ask call and the final after it).
-	require.Eventually(t, func() bool { return f.prov.CallCount() >= 4 },
-		15*time.Second, 20*time.Millisecond,
-		"the parent's post-hand-back turn never consumed the ask-policy + final scripted responses")
+	f.driveAtt875HandBack(t)
 }
 
 // TestAttendance_OrdinaryChatHelperUnchanged — spec §11 test 9d (US-4 AS-7):
