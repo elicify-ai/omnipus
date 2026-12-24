@@ -8,6 +8,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react'
+import { Info } from '@phosphor-icons/react'
+import { expectTypedLine } from '@/test/errorLine'
 import type { Message as WireMessage } from '@/lib/api/generated/openapi-types'
 import type { ProviderFallbackFrame, ProviderFallbackNote, ServerFrame, SessionSnapshotFrame } from '@/lib/api/generated/asyncapi-types'
 import { Message as MessageSchema, SessionHistoryResponse as PageSchema } from '@/lib/api/generated/schemas'
@@ -165,7 +167,10 @@ function expectNote(source: Source, retired = false) {
     id: source.id, role: 'system', status: 'done', content: source.content, timestamp: STAMP,
     agentId: 'mia', turnId: 'saved-turn', historyPosition: source.position,
   })
-  expect.soft(screen.queryAllByTestId('provider-fallback-note'), 'actual shared note renderer, not a generic corruption placeholder').toHaveLength(1)
+  const notes = screen.queryAllByTestId('provider-fallback-note')
+  expect.soft(notes, 'actual shared note renderer, not a generic corruption placeholder').toHaveLength(1)
+  // Notifications spec §11.1/§11.2: after a reload the note is the same info line.
+  if (notes[0]) expectTypedLine(notes[0], 'info', Info, 'Info:', { soft: true })
   expect.soft(getApiSchemaErrorCount(), 'supported canonical fallback must not degrade as a malformed item after GREEN').toBe(0)
 }
 

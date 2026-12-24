@@ -21,6 +21,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, act } from '@testing-library/react'
 import * as React from 'react'
+import { CheckCircle, Info, Warning } from '@phosphor-icons/react'
+import { iconsOf } from '@/test/errorLine'
 import { useChatStore, makeBucketMessages } from '@/store/chat'
 import { emptySessionState } from '@/store/chat/session'
 import type { ChatMessage } from '@/store/chat'
@@ -145,15 +147,20 @@ async function renderScreen(): Promise<HTMLElement> {
   return container
 }
 
+// §11.1 line type table: the icon of each line type.
+const TYPE_ICON = { resolved: CheckCircle, warning: Warning, info: Info }
+
 /**
  * Notifications spec §11.1/§11.2 goal row: the headline is a system line of the
- * outcome's type, its visually hidden prefix before the unchanged wording.
+ * outcome's type, with that type's icon and its visually hidden prefix before the
+ * unchanged wording.
  */
 function expectHeadline(row: Element, type: 'resolved' | 'warning' | 'info', prefix: 'Resolved:' | 'Warning:' | 'Info:', wording: string) {
   const headline = row.querySelector('[data-testid="goal-outcome-headline"]')
   expect(headline, 'the row has a headline').not.toBeNull()
   const line = headline!.closest('[data-line-type]')
   expect(line?.getAttribute('data-line-type'), 'the headline is a system line of this type').toBe(type)
+  expect(iconsOf(line!, TYPE_ICON[type]), `the ${type} icon`).toHaveLength(1)
   const hidden = Array.from(line!.querySelectorAll('.sr-only')).filter((node) => node.textContent?.trim() === prefix)
   expect(hidden, `one visually hidden "${prefix}" prefix`).toHaveLength(1)
   const visible = headline!.cloneNode(true) as Element

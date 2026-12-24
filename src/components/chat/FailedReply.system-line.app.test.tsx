@@ -1,0 +1,204 @@
+// Notifications spec §11.1 "Announcements", §11.2 rows 1 and 2 and §7.6, in the
+// running app: a failed reply is announced once when it arrives, never again when
+// it scrolls back into view or after a reload, and each line's action does what
+// §7.6 says (S-54: Switch model opens the chat's model picker). #1604.
+//
+// The app, its router, stores and screens are real; only HTTP, the WebSocket and
+// the browser layout are doubles.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { LLMError, ServerFrame } from '@/lib/api/generated/asyncapi-types'
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { useSessionStore } from '@/store/session'
+import { compactText, LIVE_REGIONS } from '@/test/errorLine'
+import { MAIN_ID } from '../../../tests/l1-room-ui/harness'
+import {
+  emitFromGateway, mountStage1App, resetStage1App, settledMainChat, Stage1Network, stopStage1App,
+} from '../../../tests/l1-room-ui/stage1-harness'
+import { drainVirtualScrollTimer, entry, page, snapshot, STAMP } from '../../../tests/chat-history-paging/fixtures'
+import { installHistoryLayout } from '../../../tests/chat-history-paging/measurement-layout'
+
+// A slot-free catalogue sentence: the line reads it whether or not it is trusted.
+const SENTENCE = llmErrorUserMessages.workspace_unavailable
+const ANNOUNCED = `Error: ${SENTENCE}`
+
+let layout: ReturnType<typeof installHistoryLayout> | undefined
+let network: Stage1Network | undefined
+let checkRequests = true
+const observers: MutationObserver[] = []
+
+afterEach(async () => {
+  observers.splice(0).forEach((observer) => observer.disconnect())
+  await stopStage1App()
+  await drainVirtualScrollTimer()
+  layout?.restore()
+  layout = undefined
+  if (checkRequests) expect(network?.unexpected, 'every request stays on a declared edge').toStrictEqual([])
+  checkRequests = true
+  network = undefined
+})
+
+/** The main chat, open and attached. With `reload`, the frames answer the attach. */
+async function openMainChat(reload?: ServerFrame[]) {
+  layout = installHistoryLayout({ virtual: true })
+  resetStage1App()
+  network = new Stage1Network()
+  // A reload is answered over the socket; the competing history read stays open.
+  if (reload) network.respond('GET', `/api/v1/sessions/${MAIN_ID}/messages`, () => new Promise<Response>(() => {}))
+  const options = reload ? { initialAttachResponse: 'caller' as const } : {}
+  const app = await mountStage1App(undefined, options)
+  await settledMainChat(app.socket, options)
+  for (const frame of reload ?? []) await emitFromGateway(app.socket, frame)
+  await settle()
+  return { ...app, history: screen.getByRole('region', { name: 'Conversation history' }) }
+}
+
+async function settle() {
+  await act(async () => { layout?.flushResize() })
+}
+
+const failureFrame = (llm_error: LLMError): ServerFrame =>
+  ({ type: 'error', session_id: MAIN_ID, message: llm_error.message, payload: { llm_error } })
+
+const failed = (code: LLMError['code'], message: string = SENTENCE): LLMError =>
+  ({ code, message, retryable: false, message_assembled: true })
+
+/** Counts each time a live region starts to hold `text` (one announcement). */
+function watchAnnouncements(text: string): () => number {
+  const wanted = compactText(text)
+  const holding = new Set<Element>()
+  let count = 0
+  const check = () => {
+    const now = new Set(Array.from(document.body.querySelectorAll(LIVE_REGIONS))
+      .filter((region) => compactText(region.textContent ?? '').includes(wanted)))
+    for (const region of now) if (!holding.has(region)) count += 1
+    holding.clear()
+    for (const region of now) holding.add(region)
+  }
+  const observer = new MutationObserver(check)
+  observer.observe(document.body, { subtree: true, childList: true, characterData: true })
+  observers.push(observer)
+  check()
+  return () => { check(); return count }
+}
+
+/** The elements of the message list that draw `text` themselves, outside any live region. */
+function drawn(history: HTMLElement, text: string): Element[] {
+  const wanted = compactText(text)
+  const holds = (node: Element) => !node.closest(LIVE_REGIONS) && compactText(node.textContent ?? '').includes(wanted)
+  return Array.from(history.querySelectorAll('*')).filter((node) => holds(node) && !Array.from(node.children).some(holds))
+}
+
+describe('announcing a failed reply', () => {
+  it('announces "Error: " and the line once, and not again when it scrolls back', async () => {
+    expect(SENTENCE, 'instrument: the sentence has no slot').not.toMatch(/\{[a-z_]+\}/)
+    const { socket, history } = await openMainChat()
+    for (let index = 1; index <= 30; index += 1) {
+      await emitFromGateway(socket, { type: 'user_message', session_id: MAIN_ID, id: `fill-${index}`, content: `Fill message ${index}`, timestamp: STAMP })
+    }
+    const announced = watchAnnouncements(ANNOUNCED)
+    await emitFromGateway(socket, failureFrame(failed('workspace_unavailable')))
+    await settle()
+    await waitFor(() => expect(drawn(history, SENTENCE), 'instrument: the line is drawn').not.toHaveLength(0))
+    expect(announced(), 'announced once when it arrives').toBe(1)
+
+    const line = drawn(history, SENTENCE)[0]!.closest('[data-line-type="error"]')
+    expect(line, 'the failed reply is the error line').not.toBeNull()
+    expect(line!.closest(LIVE_REGIONS), 'the line in the list sits in no live region').toBeNull()
+    expect(line!.querySelector(LIVE_REGIONS), 'and holds none of its own').toBeNull()
+
+    await act(async () => {
+      fireEvent.wheel(history, { deltaY: -10_000 })
+      history.scrollTop = 0
+      fireEvent.scroll(history)
+    })
+    await settle()
+    await waitFor(() => expect(drawn(history, SENTENCE), 'instrument: the line left the screen').toHaveLength(0))
+    await act(async () => {
+      fireEvent.wheel(history, { deltaY: 10_000 })
+      history.scrollTop = history.scrollHeight
+      fireEvent.scroll(history)
+    })
+    await settle()
+    await waitFor(() => expect(drawn(history, SENTENCE), 'instrument: the line is back').not.toHaveLength(0))
+    expect(announced(), 'scrolling back does not announce it again').toBe(1)
+  })
+
+  it('does not announce it after a reload', async () => {
+    const saved = entry(1, { id: 'failed-entry', type: 'system', role: 'system', status: 'error', content: SENTENCE, timestamp: STAMP })
+    const announced = watchAnnouncements('Error:')
+    const { history } = await openMainChat([
+      snapshot(page([saved], { sessionId: MAIN_ID })),
+      { type: 'session_state', session_id: MAIN_ID, user_id: 'stage1-tester', emitted_at: STAMP, pending_approvals: [], history_state: { status: 'available' } },
+      { type: 'replay_error', session_id: MAIN_ID, entry_id: saved.id, timestamp: STAMP, kind: 'error', message: SENTENCE,
+        history_origin: { position: saved.history_position!, entry_id: saved.id, timestamp: STAMP },
+        payload: { llm_error: { code: 'workspace_unavailable', message: SENTENCE, retryable: false, message_assembled: true } } },
+      { type: 'done', session_id: MAIN_ID, stats: { frames_emitted: 1 } },
+      { type: 'catch_up_complete', session_id: MAIN_ID, boot_id: 'history-boot', seq: 100, mode: 'snapshot' },
+    ])
+    await waitFor(() => expect(drawn(history, SENTENCE), 'instrument: the reloaded line is drawn').not.toHaveLength(0))
+    expect(announced(), 'a replayed failure is never announced').toBe(0)
+    const line = drawn(history, SENTENCE)[0]!.closest('[data-line-type="error"]')
+    expect(line, 'the reloaded reply is the error line').not.toBeNull()
+  })
+
+  it('does not announce a stop by the person as an error', async () => {
+    const { socket, history } = await openMainChat()
+    const announced = watchAnnouncements('Error:')
+    await emitFromGateway(socket, failureFrame(failed('turn_canceled', 'You stopped this reply.')))
+    await settle()
+    await waitFor(() => expect(drawn(history, 'You stopped this reply.'), 'instrument: the stop is shown').not.toHaveLength(0))
+    expect(announced()).toBe(0)
+  })
+})
+
+describe('the action on a failed reply', () => {
+  const picker = () => screen.queryByLabelText('Select model')
+
+  it('CONTROL: the composer\'s own model button opens the picker here', async () => {
+    await openMainChat()
+    expect(picker()).toBeNull()
+    await userEvent.setup().click(await screen.findByTestId('composer-model-selector'))
+    expect(await screen.findByLabelText('Select model')).toBeVisible()
+  })
+
+  it('Switch model on a retired model opens the chat\'s model picker (S-54)', async () => {
+    const { socket, history } = await openMainChat()
+    await emitFromGateway(socket, failureFrame(failed('model_retired', 'Fixture sentence for a retired model.')))
+    await settle()
+    expect(picker(), 'the picker starts closed').toBeNull()
+    await userEvent.setup().click(await within(history).findByRole('button', { name: 'Switch model' }))
+    await waitFor(() => expect(picker(), 'the model picker opens').not.toBeNull())
+    expect(picker()).toBeVisible()
+    expect(useSessionStore.getState().activeSessionId, 'the same chat').toBe(MAIN_ID)
+  })
+
+  it('Open provider settings goes to the providers settings', async () => {
+    const { socket, history, router } = await openMainChat()
+    await emitFromGateway(socket, failureFrame(failed('provider_auth_failed', 'Fixture sentence for a rejected key.')))
+    await settle()
+    expect(network!.unexpected, 'instrument: every request so far was declared').toStrictEqual([])
+    await userEvent.setup().click(await within(history).findByRole('button', { name: 'Open provider settings' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/settings'))
+    expect(router.state.location.search).toMatchObject({ tab: 'providers' })
+    // The settings screen reads endpoints this fixture does not serve.
+    checkRequests = false
+  })
+
+  it('Pick a new model on a backup-model note opens the chat\'s model picker (§11.2 row 2)', async () => {
+    const { socket, history } = await openMainChat()
+    act(() => { useChatPreferencesStore.getState().setDetailLevel('verbose') })
+    await emitFromGateway(socket, {
+      type: 'provider_fallback', session_id: MAIN_ID, turn_id: 'fallback-turn', answered_model: 'fallback-x',
+      unavailable_model: 'primary-y', unavailable_code: 'model_retired',
+      text: "Answered by the Fallback model (fallback-x) because primary-y was unavailable. Pick a new model in the agent's settings.",
+    })
+    await settle()
+    expect(picker(), 'the picker starts closed').toBeNull()
+    await userEvent.setup().click(await within(history).findByRole('button', { name: 'Pick a new model' }))
+    await waitFor(() => expect(picker(), 'the model picker opens').not.toBeNull())
+    expect(useSessionStore.getState().activeSessionId, 'the same chat').toBe(MAIN_ID)
+  })
+})
