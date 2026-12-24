@@ -83,7 +83,7 @@ func TestIssue1664_B10_TranslatesToProviderEmptyReply(t *testing.T) {
 	le := agent.TranslateTurnError(common.ErrEmptyStream)
 	require.Equal(t, "provider_empty_reply", string(le.Code),
 		"#1664 B10: the empty stream's used-up attempts end in provider_empty_reply")
-	require.Equal(t, "The model provider ended its answer without sending anything. Retry — if it keeps happening, open Verbose chat for details.",
+	require.Equal(t, "The model provider ended its answer without sending anything. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details.",
 		le.Message, "#1664 B10: the founder-approved sentence (Q2, 2026-11-07)")
 	require.True(t, le.Retryable, "#1664 B10: the code is retryable")
 	require.Equal(t, generated.LLMErrorAttributionProvider, agent.AttributionForCode(le.Code),

@@ -59,7 +59,7 @@ func TestRouting1340_ReviewActualLiveAndEmptyRetryPersistence(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				body := `{"error":{"message":"account header missing sk-proj-review1340SECRET"}}`
 				code := "provider_request_rejected"
-				want := "Provider OpenRouter rejected the request for model attempted (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
+				want := "Provider OpenRouter rejected the request for model attempted (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
 				if badModel {
 					body = `{"error":{"code":"model_not_found","message":"not found sk-proj-review1340SECRET"}}`
 					code = "bad_model"
