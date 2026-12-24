@@ -176,6 +176,25 @@ describe('VirtualAssistantMessageRow — ADR-051 "Technical details" disclosure 
     expect(disclosure!.textContent).toContain('400 bad_request from provider')
   })
 
+  // Notifications spec §12.2 rows L3 and L9, FR-041: Verbose shows the details
+  // collapsed, Debug shows them open, also for a reloaded reply.
+  it('keeps the disclosure collapsed at Verbose and opens it at Debug', async () => {
+    seedBucket([errMsg({ errorCode: 'provider_rejected', errorDetail: '400 bad_request from provider' })])
+    const openAt = async (detailLevel: 'verbose' | 'debug') => {
+      useChatPreferencesStore.setState({ detailLevel })
+      let view!: ReturnType<typeof render>
+      await act(async () => {
+        view = render(<ChatScreen />)
+      })
+      const open = view.container.querySelector('[data-testid="error-detail-disclosure"]')?.hasAttribute('open')
+      view.unmount()
+      return open
+    }
+
+    expect(await openAt('verbose')).toBe(false)
+    expect(await openAt('debug')).toBe(true)
+  })
+
   it('does NOT mount the disclosure for a legacy error message (no typed errorCode)', async () => {
     useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedBucket([errMsg({ errorCode: undefined, errorDetail: undefined })])

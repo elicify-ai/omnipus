@@ -83,6 +83,24 @@ describe('MessageItem — ADR-051 "Technical details" disclosure (live render)',
     expect(disclosure.textContent).toContain('provider returned 400: bad_request')
   })
 
+  // Notifications spec §12.2 rows L3 and L9, FR-041: Verbose shows the details
+  // collapsed, Debug shows them open.
+  it('keeps the disclosure collapsed at Verbose and opens it at Debug', () => {
+    const failed = makeMsg({ errorCode: 'provider_rejected', errorDetail: 'provider returned 400' })
+    act(() => {
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+    })
+    const verbose = renderWithQuery(<MessageItem message={failed} />)
+    expect(screen.getByTestId('error-detail-disclosure')).not.toHaveAttribute('open')
+    verbose.unmount()
+
+    act(() => {
+      useChatPreferencesStore.setState({ detailLevel: 'debug' })
+    })
+    renderWithQuery(<MessageItem message={failed} />)
+    expect(screen.getByTestId('error-detail-disclosure')).toHaveAttribute('open')
+  })
+
   it('does NOT mount the disclosure when the message is in error but has no typed errorCode (legacy error)', () => {
     act(() => {
       useChatPreferencesStore.setState({ detailLevel: 'verbose' })
