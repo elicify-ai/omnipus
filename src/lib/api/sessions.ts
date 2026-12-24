@@ -229,6 +229,8 @@ export type ProviderFallbackNoteMarker = { // not-wire-format: SPA display metad
   answeredModel?: WireMessage['model']
   /** Recorded unavailable primary of a REST-loaded note (generated `Message.unavailable_model`); absent when unknown. */
   unavailableModel?: WireMessage['unavailable_model']
+  /** Notifications spec §7.4: the provider's own words on why the first model failed (live frame `provider_says`). */
+  providerSays?: string
 }
 
 interface MessageBase { // not-wire-format

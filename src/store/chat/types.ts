@@ -492,6 +492,14 @@ export interface ProviderRetryEventData {
   errorCode?: string
   previousProvider?: string
   previousModel?: string
+  /** Notifications spec §7.4: the server's retry sentence (frame `text`); the indicator adds only the countdown clause. */
+  text?: string
+  /** §7.4 / §13.2: the network reason (frame `reason`), shown under Technical details. */
+  reason?: string
+  /** §7.4: the provider's HTTP status (frame `http_status`), shown under Technical details. */
+  httpStatus?: number
+  /** §7.4: the provider's own words (frame `provider_says`), masked by the server. */
+  providerSays?: string
 }
 
 /**
