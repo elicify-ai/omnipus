@@ -1090,6 +1090,21 @@ func advanceVerifierDiffBoundary(unitID, headHash string) {
 // DiffWorkingTree("", nil) still walks the real working tree and reports
 // whatever is actually on disk.
 func (al *AgentLoop) resolveVerifierDiffText(in JudgeCriteriaInput) (diffText, headHash string) {
+	// #1979 FR-032: a goal whose session works in an isolated copy is shown
+	// the copy's diff against the commit the copy was made from, new files
+	// included, after the same mandatory secret check. It is never shown the
+	// shared folder instead.
+	if in.Scope == task.VerdictScopeGoal && strings.TrimSpace(in.GoalSessionID) != "" {
+		diff, applies, err := al.goalCopyDiff(in.GoalSessionID)
+		if applies {
+			if err != nil {
+				logger.WarnCF("agent", "verifier: could not read the isolated copy for diff evidence",
+					map[string]any{"session_id": in.GoalSessionID, "error": err.Error()})
+				return "", ""
+			}
+			return renderDiffEvidence(diff.Evidence), diff.Evidence.FromHash
+		}
+	}
 	wsID := strings.TrimSpace(in.WorkspaceID)
 	if wsID == "" {
 		return "", "" // unbound chat goal — no work-under-review workspace to diff
