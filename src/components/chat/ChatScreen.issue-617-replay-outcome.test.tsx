@@ -38,6 +38,7 @@ import { useChatStore, makeBucketMessages } from '@/store/chat'
 import type { ChatMessage, PositionedToolCall } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 
 vi.mock('@assistant-ui/react', async () => (await import('@/test/assistantUiMock')).createAssistantUiMock())
 
@@ -154,6 +155,12 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+})
+
+// Notifications spec §12.2 row L6 (D75 a): at Normal a
+// tool row is a name-only line, so the checks of the full row run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
 })
 
 describe('ChatScreen replay wiring — #617 catch-all (GenericToolCall)', () => {

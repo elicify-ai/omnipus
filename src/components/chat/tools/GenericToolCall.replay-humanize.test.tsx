@@ -17,7 +17,8 @@
 //   (b) the EXPANDED chip still shows the RAW id (power-user parity with the
 //       live path).
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { render, screen, fireEvent, within } from '@testing-library/react'
 import { GenericToolCall } from './GenericToolCall'
 import type { MessagePartStatus } from '@assistant-ui/react'
@@ -32,6 +33,12 @@ const REPRO_TOOLS: ReadonlyArray<readonly [rawTool: string, humanLabel: string]>
   ['browser.navigate', 'Navigate browser'],
   ['browser.screenshot', 'Take screenshot'],
 ]
+
+// Notifications spec §12.2 row L6 (D75 a): at Normal a
+// tool row is a name-only line, so the checks of the full row run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+})
 
 describe('baked/replay tool chips — humanized label, raw id preserved', () => {
   it.each(REPRO_TOOLS)(

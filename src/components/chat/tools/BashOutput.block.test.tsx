@@ -8,7 +8,8 @@
  * which captures the makeAssistantToolUI render fns through a mock).
  */
 
-import { describe, it, expect, vi } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { BashOutputBlock, headerCommandSummary } from './BashOutput'
 
@@ -29,6 +30,12 @@ function renderBlock(overrides: Partial<Parameters<typeof BashOutputBlock>[0]> =
     />,
   )
 }
+
+// Notifications spec §12.2 row L6 (D75 a): at Normal a
+// tool row is a name-only line, so the checks of the full row run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+})
 
 describe('BashOutputBlock — collapsed by default', () => {
   it('renders only the one-line header; the command and output are absent until expanded', () => {
