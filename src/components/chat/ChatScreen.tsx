@@ -1221,7 +1221,9 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
             in yet, so there is nothing to copy. Also suppressed for the
             terminal-empty variant (isTerminalEmpty): the turn finished with
             nothing to show, so there is still nothing to copy. */}
-        {!showEmptyPlaceholder && !isTerminalEmpty && (
+        {/* §12.2: Copy only when the message has text to copy; a name-only
+            tool line is a label, not message text, at every level. */}
+        {hasContent && !showEmptyPlaceholder && !isTerminalEmpty && (
           <div className="flex items-center gap-[var(--space-1)] opacity-70 hover:opacity-100 transition-opacity duration-150">
             <StaticCopyButton text={message.content ?? ''} />
           </div>
@@ -1520,7 +1522,9 @@ export function AssistantMessage() {
               in yet, so there is nothing to copy or retry. Also suppressed for
               the terminal-empty variant (isTerminalEmpty): the turn is over
               and there is still nothing to copy or retry. */}
-          {!showEmptyPlaceholder && !isTerminalEmpty && (
+          {/* §12.2: Copy only when the message has text to copy (see the
+              historical row above). */}
+          {hasVisibleText && !showEmptyPlaceholder && !isTerminalEmpty && (
             <ActionBarPrimitive.Root className="flex items-center gap-[var(--space-1)] opacity-70 hover:opacity-100 transition-opacity duration-150">
               <ActionBarPrimitive.Copy asChild>
                 <Button
