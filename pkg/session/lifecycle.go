@@ -224,6 +224,10 @@ type IsolationCopy struct { // not-wire-format: server-only isolation bookkeepin
 	// FetchFailure is why the end-of-run fetch did not take the branch over;
 	// the copy is then kept and only its folder is named.
 	FetchFailure string `json:"fetch_failure,omitempty"`
+	// WorkOutsideBranch records, with BranchFetched, that some of the
+	// helper's work stayed in the copy and is not on the fetched branch
+	// (uncommitted files, or commits on another branch, a tag or a stash).
+	WorkOutsideBranch bool `json:"work_outside_branch,omitempty"`
 	// AdmissionOutcome is the exact deferred admission text (D-A1..D-A4)
 	// when admission stopped the session; status repeats it. A successful
 	// admission clears it.
@@ -1004,13 +1008,16 @@ func validateIsolationFields(rec *LifecycleRecord) error {
 		return fmt.Errorf("session: lifecycle: isolation.base_commit %q is not a full commit id", c.BaseCommit)
 	}
 	if !c.Bound() {
-		if c.Changed != nil || c.FolderRemoved || c.BranchRemoved || c.BranchFetched || c.FetchFailure != "" {
+		if c.Changed != nil || c.FolderRemoved || c.BranchRemoved || c.BranchFetched || c.FetchFailure != "" || c.WorkOutsideBranch {
 			return fmt.Errorf("session: lifecycle: isolation without a binding cannot carry a fetch, a check result or a removal")
 		}
 		return nil
 	}
 	if c.BranchFetched && c.FetchFailure != "" {
 		return fmt.Errorf("session: lifecycle: isolation cannot record both a fetched branch and a fetch failure")
+	}
+	if c.WorkOutsideBranch && !c.BranchFetched {
+		return fmt.Errorf("session: lifecycle: isolation can record work outside the branch only with a fetched branch")
 	}
 	if c.BaseCommit == "" || c.SourceRepo == "" || c.Branch == "" || !filepath.IsAbs(c.Path) {
 		return fmt.Errorf("session: lifecycle: a bound isolation requires base_commit, source_repo, branch and an absolute path")

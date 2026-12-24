@@ -679,8 +679,10 @@ func FetchChildCopy(ctx context.Context, repoDir, copyDir, branch string) error 
 // CheckChildCopy reports whether the copy at copyDir changed against base,
 // the commit saved at admission (FR-012, FR-036). It runs after
 // FetchChildCopy and reads only the source's git data: changed means the
-// fetched branch tip in the source is not base, a nested repository (a .git
-// anywhere below the copy's top), or a file in the copy that differs from
+// fetched branch tip in the source is not base, HEAD or any branch, tag,
+// stash or other ref of the copy names a commit other than base (read from
+// the copy's files, see copyRefs), a nested repository (a .git anywhere
+// below the copy's top), or a file in the copy that differs from
 // base (modified, deleted, renamed, or untracked; an ignored file counts
 // only when the rule hiding it comes from a .gitignore base did not have,
 // see ignoredByNewRule). The files are compared with the source's git folder and a
@@ -701,6 +703,12 @@ func CheckChildCopy(ctx context.Context, repoDir, copyDir, branch, base string) 
 	}
 	if strings.TrimSpace(tip) != base {
 		return true, nil
+	}
+	// Work committed elsewhere in the copy (another branch, a tag, a stash,
+	// a detached HEAD) is lost if the copy is removed: it counts as changed.
+	away, err := refsAwayFromBase(copyDir, base)
+	if err != nil || away {
+		return away, err
 	}
 	nested, err := hasNestedRepository(copyDir)
 	if err != nil || nested {
@@ -729,6 +737,194 @@ func hasNestedRepository(copyDir string) (bool, error) {
 		return nil
 	})
 	return found, err
+}
+
+// copyRefs reads, from the copy's files alone (no git program, no
+// configuration), every commit its refs name: HEAD, each branch, tag,
+// stash and other ref under refs/ (loose files and packed-refs), and the
+// HEAD of every worktree added inside the copy. Symbolic refs are followed;
+// one that leads nowhere (an unborn branch) maps to "". A ref store this
+// reader does not understand, a link or an unreadable entry is an error.
+func copyRefs(copyDir string) (map[string]string, error) {
+	gitDir := filepath.Join(copyDir, ".git")
+	if _, err := os.Lstat(filepath.Join(gitDir, "reftable")); err == nil {
+		return nil, fmt.Errorf("%w: %s uses a ref store that cannot be read from its files", ErrCopyUnsafe, copyDir)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("gitevidence: check %s: %w", gitDir, err)
+	}
+	raw := map[string]string{}
+	readRefFile := func(name, p string) error {
+		info, err := os.Lstat(p)
+		if err != nil {
+			return fmt.Errorf("gitevidence: read %s: %w", p, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("%w: %s is not a plain file", ErrCopyUnsafe, p)
+		}
+		data, err := os.ReadFile(p)
+		if err != nil {
+			return fmt.Errorf("gitevidence: read %s: %w", p, err)
+		}
+		raw[name] = strings.TrimSpace(string(data))
+		return nil
+	}
+	packed := filepath.Join(gitDir, "packed-refs")
+	if info, err := os.Lstat(packed); err == nil {
+		// Same plain-file rule as every other ref file: a link, a pipe or
+		// another special file keeps the copy and is never opened.
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%w: %s is not a plain file", ErrCopyUnsafe, packed)
+		}
+		data, readErr := os.ReadFile(packed)
+		if readErr != nil {
+			return nil, fmt.Errorf("gitevidence: read %s: %w", packed, readErr)
+		}
+		for _, line := range strings.Split(string(data), "\n") {
+			line = strings.TrimSpace(line)
+			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
+				continue
+			}
+			sha, name, ok := strings.Cut(line, " ")
+			if !ok {
+				return nil, fmt.Errorf("gitevidence: unreadable line in %s", packed)
+			}
+			raw[name] = sha
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("gitevidence: read %s: %w", packed, err)
+	}
+	refsDir := filepath.Join(gitDir, "refs")
+	err := filepath.WalkDir(refsDir, func(p string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return fmt.Errorf("gitevidence: read %s: %w", p, walkErr)
+		}
+		if d.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(gitDir, p)
+		if err != nil {
+			return err
+		}
+		return readRefFile(filepath.ToSlash(rel), p)
+	})
+	if err != nil {
+		return nil, err
+	}
+	if headErr := readRefFile("HEAD", filepath.Join(gitDir, "HEAD")); headErr != nil {
+		return nil, headErr
+	}
+	worktrees := filepath.Join(gitDir, "worktrees")
+	entries, err := os.ReadDir(worktrees)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("gitevidence: read %s: %w", worktrees, err)
+	}
+	for _, e := range entries {
+		if wtErr := readRefFile("worktrees/"+e.Name()+"/HEAD", filepath.Join(worktrees, e.Name(), "HEAD")); wtErr != nil {
+			return nil, wtErr
+		}
+	}
+	resolved := make(map[string]string, len(raw))
+	for name, value := range raw {
+		for hops := 0; strings.HasPrefix(value, "ref:") && hops < 10; hops++ {
+			value = raw[strings.TrimSpace(strings.TrimPrefix(value, "ref:"))]
+		}
+		if strings.HasPrefix(value, "ref:") {
+			return nil, fmt.Errorf("gitevidence: symbolic ref %s in %s does not end", name, copyDir)
+		}
+		if value != "" && !isFullCommitID(value) {
+			return nil, fmt.Errorf("gitevidence: ref %s in %s holds %q, not a commit name", name, copyDir, value)
+		}
+		resolved[name] = value
+	}
+	return resolved, nil
+}
+
+// isFullCommitID is true for a full SHA-1 or SHA-256 object name.
+func isFullCommitID(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for _, r := range s {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// refsAwayFromBase is true when HEAD or any branch, tag, stash or other ref
+// in the copy names a commit other than base (or names none).
+func refsAwayFromBase(copyDir, base string) (bool, error) {
+	refs, err := copyRefs(copyDir)
+	if err != nil {
+		return false, err
+	}
+	for _, sha := range refs {
+		if sha != base {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// WorkOutsideBranch reports whether some of the helper's work is only in
+// the copy and not on branch as the source now has it (after FetchChildCopy):
+// a ref of the copy (HEAD, another branch, a tag, a stash, a worktree's
+// HEAD) names a commit the source branch does not contain, the copy holds a
+// nested repository, or the copy's files differ from the branch tip. The
+// copy's refs are read from its files; commits are looked up in the source
+// only. Any error is returned, and the caller must then not claim the work
+// is all on the branch.
+func WorkOutsideBranch(ctx context.Context, repoDir, copyDir, branch string) (bool, error) {
+	if verr := VerifyCopyGitDir(copyDir); verr != nil {
+		return false, verr
+	}
+	out, err := gitInRepo(ctx, repoDir, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}")
+	if err != nil {
+		return false, err
+	}
+	tip := strings.TrimSpace(out)
+	refs, err := copyRefs(copyDir)
+	if err != nil {
+		return false, err
+	}
+	for name, sha := range refs {
+		if name == "refs/heads/"+branch || sha == tip {
+			continue
+		}
+		if sha == "" {
+			return true, nil
+		}
+		kind, lookErr := gitInRepoInput(ctx, repoDir, sha+"\n", "cat-file", "--batch-check=%(objecttype)")
+		if lookErr != nil {
+			return false, lookErr
+		}
+		if strings.TrimSpace(kind) != "commit" {
+			return true, nil // not in the source at all, or not a commit
+		}
+		_, err = gitInRepo(ctx, repoDir, "merge-base", "--is-ancestor", sha, tip)
+		if isExitCode(err, 1) {
+			return true, nil
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	nested, err := hasNestedRepository(copyDir)
+	if err != nil || nested {
+		return nested, err
+	}
+	return filesDifferFromBase(ctx, repoDir, copyDir, tip)
+}
+
+// gitInRepoInput is gitInRepo with stdin text.
+func gitInRepoInput(ctx context.Context, dir, stdin string, args ...string) (string, error) {
+	pre, err := engineGitArgs(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	full := append(append(pre, "-C", dir), args...)
+	return runEngineGitInput(ctx, "", stdin, full...)
 }
 
 // filesDifferFromBase compares the copy's files with base using the

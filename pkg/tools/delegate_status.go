@@ -718,12 +718,19 @@ func isolationReportFields(rec *session.LifecycleRecord) (path, branch *string, 
 	return &p, branch, changed
 }
 
+// IsolationOutsideBranchSentence is added wherever a text says the
+// helper's work is on its branch in the project, when some of that work
+// stayed in the copy only: the end-of-run fetch takes only the commits of
+// that one branch.
+const IsolationOutsideBranchSentence = "Some of its work is only in that folder, not on the branch: uncommitted files or commits on another branch."
+
 // isolationStatusClause is the status-text form of isolationReportFields
 // (#1979 FR-014): the same recorded facts, worded as recorded rather than
 // checked. Before the end-of-run fetch only the folder is named; after a
-// successful fetch the folder and the branch; after a failed fetch the
-// folder and the reason. A partial removal names the surviving artifact.
-// Empty for a session without a recorded binding, so the prose of a
+// successful fetch the folder and the branch (plus
+// IsolationOutsideBranchSentence when some work stayed in the copy only);
+// after a failed fetch the folder and the reason. A partial removal names
+// the surviving artifact. Empty for a session without a recorded binding, so the prose of a
 // non-isolated child is unchanged.
 func isolationStatusClause(rec *session.LifecycleRecord) string {
 	if rec == nil || rec.Isolation == nil {
@@ -754,10 +761,13 @@ func isolationStatusClause(rec *session.LifecycleRecord) string {
 	}
 	switch {
 	case c.Changed == nil:
-		return text
 	case *c.Changed:
-		return text + ", changes kept, not merged"
+		text += ", changes kept, not merged"
 	default:
-		return text + ", found clean, not removed"
+		text += ", found clean, not removed"
 	}
+	if c.BranchFetched && c.WorkOutsideBranch {
+		text += ". " + IsolationOutsideBranchSentence
+	}
+	return text
 }
