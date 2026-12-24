@@ -26,6 +26,10 @@ import "testing"
 // The over-maximum rows assert the helper's own return, before the
 // engine clamps a second time. On a 64-bit machine that second clamp
 // would hide a missing upper bound, including for a value above 2^31.
+//
+// In-range values are kept as given (R7-N1): 0 and 1 for every argument,
+// plus one ordinary middle value (3 context lines, 200 total hits, 10
+// hits per file). Those wants are literals too.
 
 func TestGrepContextLinesArg_Edges(t *testing.T) {
 	const (
@@ -38,6 +42,9 @@ func TestGrepContextLinesArg_Edges(t *testing.T) {
 		want int
 	}{
 		{name: "negative uses the engine default", in: -1, want: engineDefault},
+		{name: "zero is kept", in: 0, want: 0},
+		{name: "one is kept", in: 1, want: 1},
+		{name: "an ordinary middle value is kept", in: 3, want: 3},
 		{name: "the maximum is kept", in: maximum, want: maximum},
 		{name: "one past the maximum is held at the maximum", in: maximum + 1, want: maximum},
 		{name: "above 2^31 is the maximum, not a wrapped small number", in: int64(1)<<33 + 3, want: maximum},
@@ -62,6 +69,9 @@ func TestGrepMaxMatchesArg_Edges(t *testing.T) {
 		want int
 	}{
 		{name: "negative uses the engine default", in: -1, want: engineDefault},
+		{name: "zero is kept", in: 0, want: 0},
+		{name: "one is kept", in: 1, want: 1},
+		{name: "an ordinary middle value is kept", in: 200, want: 200},
 		{name: "the maximum is kept", in: maximum, want: maximum},
 		{name: "one past the maximum is held at the maximum", in: maximum + 1, want: maximum},
 		{name: "above 2^31 is the maximum, not a wrapped small number", in: int64(1)<<33 + 3, want: maximum},
@@ -86,6 +96,9 @@ func TestGrepMaxMatchesPerFileArg_Edges(t *testing.T) {
 		want int
 	}{
 		{name: "negative uses the engine default", in: -1, want: engineDefault},
+		{name: "zero is kept", in: 0, want: 0},
+		{name: "one is kept", in: 1, want: 1},
+		{name: "an ordinary middle value is kept", in: 10, want: 10},
 		{name: "the maximum is kept", in: maximum, want: maximum},
 		{name: "one past the maximum is held at the maximum", in: maximum + 1, want: maximum},
 		{name: "above 2^31 is the maximum, not a wrapped small number", in: int64(1)<<33 + 3, want: maximum},
