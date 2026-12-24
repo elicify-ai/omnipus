@@ -93,11 +93,17 @@ func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationChec
 	if err != nil {
 		return isolationSource{}, isolationR2(repo)
 	}
-	// R1 also holds for the repository's git data: its git folder and its
-	// common folder must lie inside this same workspace (#1979), checked
-	// before anything reads them.
+	// R10, right after R2: the repository's git folder and its common
+	// folder must lie inside this same workspace (#1979), checked before
+	// anything reads them. A workspace folder that cannot be resolved is R1.
 	if boundErr := id.GitDataWithin(workspace.WorkspaceDir(in.home, in.workspaceID)); boundErr != nil {
-		return isolationSource{}, isolationR1(in.given)
+		if !errors.Is(boundErr, gitevidence.ErrGitDataOutside) {
+			return isolationSource{}, isolationR1(in.given)
+		}
+		return isolationSource{}, &isolationCheckFailure{
+			refusal: fmt.Sprintf("delegate: refused — %q keeps its git data outside this workspace, so an isolated copy cannot be made from it safely. Clone the project into the workspace, or delegate without isolation.", repo),
+			reason:  "its git data is outside this workspace",
+		}
 	}
 	base, err := gitevidence.ResolveCopyBase(id.TopLevel)
 	if errors.Is(err, gitevidence.ErrNoCommits) {
@@ -534,10 +540,10 @@ func (al *AgentLoop) continueIsolationBinding(rec *session.LifecycleRecord, in i
 }
 
 // isolationUnsafeRecovery applies D-A5 to a recovery copy: a real folder
-// at the session's own copy place, with a .git entry of its own, whose
-// .git the unsafe-copy check finds unsafe. Anything else is left to the
-// recovery-candidate rules: a folder that is no copy (no .git, or a link in
-// its place) cannot be taken over, and a check that could not run says so.
+// at the session's own copy place, with a .git entry of its own, that the
+// unsafe-copy check finds unsafe or cannot decide on. Anything else is left
+// to the recovery-candidate rules (VerifyRecoveryCandidate): a folder that
+// is no copy (no .git, or a link in its place) cannot be taken over.
 func isolationUnsafeRecovery(rec *session.LifecycleRecord, copyDir string) (isolationAdmissionOutcome, bool) {
 	info, err := os.Lstat(copyDir)
 	if err != nil || !info.IsDir() {
@@ -547,10 +553,7 @@ func isolationUnsafeRecovery(rec *session.LifecycleRecord, copyDir string) (isol
 		return isolationAdmissionOutcome{}, false
 	}
 	unsafe, ok := isolationUnsafeAtAdmission(rec, copyDir)
-	if ok || !errors.Is(unsafe.cause, gitevidence.ErrCopyUnsafe) {
-		return isolationAdmissionOutcome{}, false
-	}
-	return unsafe, true
+	return unsafe, !ok
 }
 
 // isolationUnsafeAtAdmission is the unsafe-copy check of an admission
@@ -757,6 +760,9 @@ func isolationAgentStillMember(home, agentID, workspaceID string) bool {
 // gitOutput is git's own output from a failed engine command, or the error
 // text when git gave none.
 func gitOutput(err error) string {
+	if errors.Is(err, gitevidence.ErrSHA256Repository) {
+		return "the project names its commits with SHA-256, which isolated copies do not support"
+	}
 	var gitErr *gitevidence.GitError
 	if errors.As(err, &gitErr) && strings.TrimSpace(gitErr.Output) != "" {
 		return strings.TrimSpace(gitErr.Output)
