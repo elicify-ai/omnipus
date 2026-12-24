@@ -204,8 +204,8 @@ func (t *TaskRunTool) Execute(ctx context.Context, args map[string]any) *ToolRes
 			return ErrorResult(fmt.Sprintf("run_task failed: could not confirm running task: %v", startErr))
 		}
 		return NewToolResult(fmt.Sprintf(
-			`{"task_id":%q,"status":%q,"session_id":%q,"note":"already running"}`,
-			taskID, task.StatusInProgress, sessionID))
+			`{"task_id":%q,"status":%q,"session_id":%q,"note":"already running"%s}`,
+			taskID, task.StatusInProgress, sessionID, taskResultWorkspaceField(existing.WorkspaceID)))
 	}
 
 	// Mirror the REST PATCH-to-in_progress path (rest_tasks.go): transition
@@ -244,6 +244,6 @@ func (t *TaskRunTool) Execute(ctx context.Context, args map[string]any) *ToolRes
 		return ErrorResult(fmt.Sprintf("run_task failed: could not dispatch task: %v", startErr))
 	}
 
-	return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q,"session_id":%q}`,
-		taskID, task.StatusInProgress, sessionID))
+	return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q,"session_id":%q%s}`,
+		taskID, task.StatusInProgress, sessionID, taskResultWorkspaceField(existing.WorkspaceID)))
 }

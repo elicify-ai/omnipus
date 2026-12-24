@@ -386,16 +386,9 @@ func (t *SetGoalTool) Parameters() map[string]any {
 				"items": map[string]any{
 					"type": "object",
 					"properties": map[string]any{
-						"text":     map[string]any{"type": "string", "description": "The DoD statement (1-1000 characters)."},
-						"judgment": map[string]any{"type": "string", "enum": judgmentEnum, "description": judgmentDesc},
-						"provenance": map[string]any{
-							"type": "string",
-							"enum": []string{"stated", "workspace", "floor", "inferred"},
-							"description": "stated: you are naming this quality gate explicitly. workspace: derived " +
-								"from workspace/project instructions. floor: a built-in universal gate — do not use " +
-								"this value yourself, the tool applies floor items automatically when dod is empty. " +
-								"inferred: bounded inference you are proposing, shown for approval. Required.",
-						},
+						"text":       map[string]any{"type": "string", "description": "The DoD statement (1-1000 characters)."},
+						"judgment":   map[string]any{"type": "string", "enum": judgmentEnum, "description": judgmentDesc},
+						"provenance": dodProvenanceParam(),
 					},
 					"required": []string{"text", "judgment", "provenance"},
 				},

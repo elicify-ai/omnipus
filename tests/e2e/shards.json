@@ -71,7 +71,8 @@
         "tests/e2e/side-panel-deeplink.spec.ts",
         "tests/e2e/nav-wave1.spec.ts",
         "tests/e2e/chat-history-paging.return-to-latest.spec.ts",
-        "tests/e2e/xss-history-paths.spec.ts"
+        "tests/e2e/xss-history-paths.spec.ts",
+        "tests/e2e/team-list-2063.spec.ts"
       ]
     },
     {
@@ -316,7 +317,8 @@
       "port": 6082,
       "solo": true,
       "specs": [
-        "tests/e2e/fr050-preauth-window.spec.ts"
+        "tests/e2e/fr050-preauth-window.spec.ts",
+        "tests/e2e/signed-in-browsers.spec.ts"
       ]
     }
   ]

@@ -75,7 +75,7 @@ func postHostedGuardComplete(
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
 	return serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPost, "/api/v1/onboarding/complete", string(raw), edition == config.EditionHosted), ip)
+		plantRequest(http.MethodPost, "/api/v1/onboarding/complete", string(raw), edition == config.EditionHosted, env.sessionCookie), ip)
 }
 
 // assertHostedGuardRefusedNothingStored is the refusal outcome: 422 with the
@@ -276,7 +276,7 @@ func TestOnboardingCustomHostedGuard_UpfrontCheckRunsBeforeKeyCheck(t *testing.T
 	require.NoError(t, err)
 
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPost, "/api/v1/onboarding/complete", string(raw), true), nextHostedGuardClientIP())
+		plantRequest(http.MethodPost, "/api/v1/onboarding/complete", string(raw), true, env.sessionCookie), nextHostedGuardClientIP())
 
 	assertHostedGuardRefusedNothingStored(t, env, w, "upfront-route-box", before)
 	assert.Equal(t, int64(0), canary.hits.Load(), "the refused internal address must receive no request")
