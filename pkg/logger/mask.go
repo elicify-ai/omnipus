@@ -191,7 +191,10 @@ func MaskSecretTextOrFailure(s string) (masked string, failure *MaskError) {
 	}
 	if set := sensitiveMaskValues.Load(); set != nil {
 		s = set.exact.Replace(s)
-		if strings.IndexFunc(s, unicode.IsSpace) >= 0 {
+		// A split value is joined by whitespace or by a written escape
+		// (splitValueGap), so either one makes the split patterns worth
+		// running.
+		if strings.IndexFunc(s, unicode.IsSpace) >= 0 || strings.IndexByte(s, '\\') >= 0 {
 			for _, re := range set.split {
 				s = re.ReplaceAllString(s, maskReplacement)
 			}
