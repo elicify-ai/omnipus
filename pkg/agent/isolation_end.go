@@ -136,10 +136,11 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 			return again.Generation == commit.Generation
 		}
 		// The mark goes only after the result below is recorded, on every
-		// path; the recorded marker refuses from then on.
+		// path; the recorded marker refuses from then on. A copy that is
+		// gone keeps it until the finishing window closes.
 		defer func() {
 			if marked {
-				al.steering.clearCopyRemoval(rec.SessionID)
+				al.steering.releaseCopyRemoval(rec.SessionID, res.removed || res.partlyRemoved)
 			}
 		}()
 		res = settleIsolationCopyGuarded(context.WithoutCancel(ctx), c, workspace.WorkspaceDir(omnipusHome(), cur.WorkspaceID), mayRemove)
