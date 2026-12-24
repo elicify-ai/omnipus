@@ -959,6 +959,15 @@ func transientProviderAnswer(pe *ProviderError) bool {
 	return pe != nil && (pe.Status == 408 || pe.Status >= 500 && pe.Status <= 599)
 }
 
+// retryableFor is the one retryable decision for an error with code and the
+// failing attempt pe (nil when there is none): the rule of the code, or a
+// temporary provider answer. The live frame, the saved record and the
+// classifier all use it, so a final 503 is retryable live and after a
+// reload alike.
+func retryableFor(code LLMErrorCode, pe *ProviderError) bool {
+	return isRetryable(code) || transientProviderAnswer(pe)
+}
+
 // TranslateLLMError classifies a provider/LLM error into an LLMError.
 // Called at both choke points (appendErrorTranscript write + WS-forwarder
 // EventKindError live). Input is the *ProviderError threaded via ErrorPayload
@@ -973,7 +982,7 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 	llm := LLMError{
 		Code:      code,
 		Message:   defaultUserMessage(code),
-		Retryable: isRetryable(code) || transientProviderAnswer(pe),
+		Retryable: retryableFor(code, pe),
 		Detail:    buildDetail(pe, message),
 	}
 	// provider-messages spec §7.3 (MAJ-001/C-16): assemble the §6 sentence
