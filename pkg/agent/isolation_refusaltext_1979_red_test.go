@@ -17,13 +17,18 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/agent/runner"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gitevidence"
+	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -208,5 +213,632 @@ func refusal1979Start(t *testing.T, c gitdir1979Child, frame, copyDir string) {
 	}
 	if _, statErr := os.Stat(filepath.Join(copyDir, ".git", "HEAD")); statErr != nil {
 		t.Errorf("the copy was touched: %v", statErr)
+	}
+}
+
+// --- every way into a helper's copy -----------------------------------------
+//
+// Spec "An unsafe copy is refused at admission and before every turn" and
+// dataset D10: each way in, once with an unsafe copy (it borrows another
+// repository's objects) and once with a copy whose check cannot finish. Each
+// refusal names the observed cause, starts no helper work and leaves the copy,
+// the binding and the project as they were. The unsafe shapes themselves are
+// exercised at the shared check. The recovery row for a check that cannot
+// finish is TestIsolationAdmission1979_RecoveryCheckThatCannotRunSaysSo.
+
+// refusal1979Shape is a state the unsafe-copy check must refuse; the reason in
+// the refusal names the observed cause with one of reason's words.
+type refusal1979Shape struct {
+	name   string
+	spoil  func(t *testing.T, copyDir, proj string)
+	reason []string
+}
+
+var (
+	refusal1979Unsafe = refusal1979Shape{"unsafe", func(t *testing.T, copyDir, proj string) {
+		t.Helper()
+		refusal1979Borrow(t, copyDir, filepath.Join(proj, ".git", "objects"))
+	}, []string{"borrows objects", "alternates"}}
+	refusal1979Undecided = refusal1979Shape{"undecided", func(t *testing.T, copyDir, _ string) {
+		t.Helper()
+		refusal1979Unreadable(t, copyDir)
+	}, []string{"not a directory"}}
+)
+
+// refusal1979Unreadable leaves the check unable to finish: the object store's
+// info folder is replaced by a file, so looking for its alternates fails with
+// a system error other than "does not exist".
+func refusal1979Unreadable(t *testing.T, copyDir string) {
+	t.Helper()
+	info := filepath.Join(copyDir, ".git", "objects", "info")
+	if err := os.Rename(info, info+"-kept"); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	gitdir1979Write(t, info, "not a folder\n")
+}
+
+// refusal1979Exact checks the refusal sentence of frame for copyDir in text,
+// and that its reason names the observed cause.
+func refusal1979Exact(t *testing.T, text, frame, copyDir string, reason []string) {
+	t.Helper()
+	refusal1979Want(t, text, frame, copyDir)
+	_, rest, found := strings.Cut(text, frame+copyDir+" could not be checked safely (")
+	if !found {
+		return // refusal1979Want has reported it
+	}
+	got, _, _ := strings.Cut(rest, "). The copy stays at "+copyDir)
+	if !slices.ContainsFunc(reason, func(word string) bool { return strings.Contains(got, word) }) {
+		t.Errorf("refusal reason = %q, want it to name the observed cause %q", got, reason)
+	}
+}
+
+// refusal1979Await waits until a refusal naming copyDir is among the texts,
+// and fails at once when helper work started instead.
+func refusal1979Await(t *testing.T, copyDir string, texts func() []string, started func() bool) string {
+	t.Helper()
+	deadline := time.After(30 * time.Second)
+	for {
+		all := strings.Join(texts(), "\n")
+		if strings.Contains(all, ": its isolated copy at "+copyDir) {
+			return all
+		}
+		if started() {
+			t.Fatalf("helper work started in a copy that must be refused; messages: %q", all)
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("no refusal reached the parent within 30 s; messages: %q", all)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
+
+// refusal1979State is what a refusal must leave as it found it.
+type refusal1979State struct {
+	files   map[string]string
+	binding session.IsolationCopy
+	refs    string
+}
+
+func refusal1979Capture(t *testing.T, al *AgentLoop, owner, copyDir, proj string) refusal1979State {
+	t.Helper()
+	rec, err := al.GetSessionLifecycleStore().Load(owner)
+	if err != nil || rec.Isolation == nil {
+		t.Fatalf("setup: the helper records no isolation (%v)", err)
+	}
+	return refusal1979State{
+		files:   runEnd1979Files(t, copyDir),
+		binding: *rec.Isolation,
+		refs:    iso1979Git(t, proj, "for-each-ref", "--format=%(refname) %(objectname)"),
+	}
+}
+
+// refusal1979CheckKept: every entry of the copy, the binding and the project's
+// branches are as before; nothing was checked off, handed over or removed.
+func refusal1979CheckKept(t *testing.T, al *AgentLoop, owner, copyDir, proj string, was refusal1979State) {
+	t.Helper()
+	runEnd1979CopyUnchanged(t, was.files, runEnd1979Files(t, copyDir))
+	rec, err := al.GetSessionLifecycleStore().Load(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, w := rec.Isolation, was.binding
+	if c == nil {
+		t.Fatalf("the helper lost its isolation record, want %+v", w)
+	}
+	sameBound := c.BoundAt == w.BoundAt || (c.BoundAt != nil && w.BoundAt != nil && c.BoundAt.Equal(*w.BoundAt))
+	if c.Repo != w.Repo || c.BaseCommit != w.BaseCommit || c.SourceRepo != w.SourceRepo ||
+		c.Path != w.Path || c.Branch != w.Branch || !sameBound {
+		t.Errorf("binding = %+v, want it unchanged: %+v", c, w)
+	}
+	if c.Changed != nil || c.BranchFetched || c.FolderRemoved || c.BranchRemoved || rec.IsolationCopyRemoved != nil {
+		t.Errorf("isolation = %+v, removed = %+v; want no check result, hand-over or removal", c, rec.IsolationCopyRemoved)
+	}
+	if got := iso1979Git(t, proj, "for-each-ref", "--format=%(refname) %(objectname)"); got != was.refs {
+		t.Errorf("project branches = %q, want %q: nothing may be handed over", got, was.refs)
+	}
+}
+
+// refusal1979Delegate launches and starts a helper of parent.
+func refusal1979Delegate(t *testing.T, al *AgentLoop, parent, task string, iso *steer.IsolationRequest) gitdir1979Child {
+	t.Helper()
+	res, err := NewSteerLauncher(al).Launch(context.Background(), steer.LaunchRequest{
+		SteeringSessionID: parent,
+		TargetAgentID:     testDefaultAgentID,
+		Task:              task,
+		Origin:            steer.Origin{Kind: steer.OriginKindDelegate, CallID: "call-" + strings.ReplaceAll(task, " ", "-")},
+		Isolation:         iso,
+	})
+	if err != nil {
+		t.Fatalf("setup: launch %q: %v", task, err)
+	}
+	return gitdir1979Child{al: al, parentID: parent, id: res.SessionID, generation: res.Generation}
+}
+
+func refusal1979Dispatch(t *testing.T, c gitdir1979Child) {
+	t.Helper()
+	dr, err := NewSteerLauncher(c.al).Dispatch(context.Background(), c.id, c.generation)
+	if err != nil || dr.State != steer.DispatchRunning {
+		t.Fatalf("Dispatch = %+v, %v; want running", dr, err)
+	}
+}
+
+const (
+	refusal1979HelperTask = "refusal1979 helper task"
+	refusal1979InnerTask  = "refusal1979 inner task"
+)
+
+// refusal1979Provider counts the model calls of each of the two tasks, holds
+// the first call of each until the test releases it, and answers.
+type refusal1979Provider struct {
+	mu      sync.Mutex
+	calls   map[string]int
+	entered map[string]chan struct{}
+	release map[string]chan struct{}
+}
+
+func newRefusal1979Provider() *refusal1979Provider {
+	p := &refusal1979Provider{calls: map[string]int{}, entered: map[string]chan struct{}{}, release: map[string]chan struct{}{}}
+	for _, task := range []string{refusal1979HelperTask, refusal1979InnerTask} {
+		p.entered[task] = make(chan struct{})
+		p.release[task] = make(chan struct{})
+	}
+	return p
+}
+
+func (p *refusal1979Provider) Chat(ctx context.Context, msgs []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]any) (*providers.LLMResponse, error) {
+	// A session's history starts with its own task, so the first user message
+	// naming a task says whose call this is.
+	task := ""
+	for _, m := range msgs {
+		if m.Role == "user" && strings.Contains(m.Content, refusal1979HelperTask) {
+			task = refusal1979HelperTask
+			break
+		}
+		if m.Role == "user" && strings.Contains(m.Content, refusal1979InnerTask) {
+			task = refusal1979InnerTask
+			break
+		}
+	}
+	if task != "" {
+		p.mu.Lock()
+		p.calls[task]++
+		first := p.calls[task] == 1
+		p.mu.Unlock()
+		if first {
+			close(p.entered[task])
+			select {
+			case <-p.release[task]:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	return &providers.LLMResponse{Content: "refusal1979 answer"}, nil
+}
+
+func (p *refusal1979Provider) GetDefaultModel() string { return "refusal-1979-test" }
+
+func (p *refusal1979Provider) count(task string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls[task]
+}
+
+func (p *refusal1979Provider) awaitCall(t *testing.T, task string) {
+	t.Helper()
+	select {
+	case <-p.entered[task]:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("setup: %q never reached its model", task)
+	}
+}
+
+// refusal1979Tree is a running isolated helper held in its first model call.
+type refusal1979Tree struct {
+	al            *AgentLoop
+	prov          *refusal1979Provider
+	proj          string
+	copyDir       string
+	helper        gitdir1979Child // parentID is the person's session
+	releaseHelper func()
+	releaseInner  func()
+}
+
+func newRefusal1979Tree(t *testing.T) *refusal1979Tree {
+	t.Helper()
+	home, wsDir := iso1979Home(t)
+	proj := filepath.Join(wsDir, "work", "proj")
+	iso1979Repo(t, proj)
+	al, _ := newSteerAL(t)
+	wireSteerCompletionDeps(t, al)
+	pwWireRuntime(t, al)
+	prov := newRefusal1979Provider()
+	inst, ok := al.GetRegistry().GetAgent(testDefaultAgentID)
+	if !ok {
+		t.Fatal("setup: test agent is not registered")
+	}
+	inst.Provider = prov
+	runCtx, stopRun := context.WithCancel(context.Background())
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		_ = al.Run(runCtx)
+	}()
+	t.Cleanup(func() {
+		stopRun()
+		<-runDone
+	})
+	// Registered after the loop's cleanup, so held calls are let go first.
+	f := &refusal1979Tree{
+		al: al, prov: prov, proj: proj,
+		releaseHelper: sync.OnceFunc(func() { close(prov.release[refusal1979HelperTask]) }),
+		releaseInner:  sync.OnceFunc(func() { close(prov.release[refusal1979InnerTask]) }),
+	}
+	t.Cleanup(f.releaseHelper)
+	t.Cleanup(f.releaseInner)
+
+	root := newTestSteeringSession(t, al, "ws-1")
+	f.helper = refusal1979Delegate(t, al, root, refusal1979HelperTask, &steer.IsolationRequest{Repo: "work/proj"})
+	refusal1979Dispatch(t, f.helper)
+	prov.awaitCall(t, refusal1979HelperTask)
+	rec, err := al.GetSessionLifecycleStore().Load(f.helper.id)
+	if err != nil || rec.Isolation == nil || !rec.Isolation.Bound() || rec.Isolation.Path != isolationCopyDir(home, "ws-1", f.helper.id) {
+		t.Fatalf("setup: isolation = %+v, %v; want a bound copy", rec, err)
+	}
+	f.copyDir = rec.Isolation.Path
+	return f
+}
+
+// The helper's next turn: it waits for its own helper, whose result starts it.
+func TestIsolationRefusalMatrix1979_NextTurn(t *testing.T) {
+	for _, shape := range []refusal1979Shape{refusal1979Unsafe, refusal1979Undecided} {
+		t.Run(shape.name, func(t *testing.T) {
+			f := newRefusal1979Tree(t)
+			inner := refusal1979Delegate(t, f.al, f.helper.id, refusal1979InnerTask, nil)
+			refusal1979Dispatch(t, inner)
+			f.prov.awaitCall(t, refusal1979InnerTask)
+			f.releaseHelper()
+			iso1979WaitTurn(t, f.al, f.helper.id)
+			rec, err := f.al.GetSessionLifecycleStore().Load(f.helper.id)
+			if err != nil || rec.Terminal() || f.al.getActiveTurnState(f.helper.id) != nil {
+				t.Fatalf("setup: want the helper running between turns, got %+v, %v", rec, err)
+			}
+			shape.spoil(t, f.copyDir, f.proj)
+			was := refusal1979Capture(t, f.al, f.helper.id, f.copyDir, f.proj)
+
+			f.releaseInner()
+
+			all := refusal1979Await(t, f.copyDir,
+				func() []string { return runEnd1979ParentTexts(t, f.helper) },
+				func() bool { return f.prov.count(refusal1979HelperTask) > 1 })
+			refusal1979Exact(t, all, refusal1979Turn, f.copyDir, shape.reason)
+			iso1979WaitTurn(t, f.al, f.helper.id)
+			if n := f.prov.count(refusal1979HelperTask); n != 1 {
+				t.Errorf("the helper's model was called %d times, want only the turn before the copy changed", n)
+			}
+			refusal1979CheckKept(t, f.al, f.helper.id, f.copyDir, f.proj, was)
+		})
+	}
+}
+
+// A helper of the isolated helper inherits its copy.
+func TestIsolationRefusalMatrix1979_InheritedTurn(t *testing.T) {
+	for _, shape := range []refusal1979Shape{refusal1979Unsafe, refusal1979Undecided} {
+		t.Run(shape.name, func(t *testing.T) {
+			f := newRefusal1979Tree(t)
+			shape.spoil(t, f.copyDir, f.proj)
+			was := refusal1979Capture(t, f.al, f.helper.id, f.copyDir, f.proj)
+
+			inner := refusal1979Delegate(t, f.al, f.helper.id, refusal1979InnerTask, nil)
+			refusal1979Dispatch(t, inner)
+
+			all := refusal1979Await(t, f.copyDir,
+				func() []string { return runEnd1979ParentTexts(t, inner) },
+				func() bool { return f.prov.count(refusal1979InnerTask) > 0 })
+			refusal1979Exact(t, all, refusal1979Turn, f.copyDir, shape.reason)
+			iso1979WaitTurn(t, f.al, inner.id)
+			if n := f.prov.count(refusal1979InnerTask); n != 0 {
+				t.Errorf("the inheriting helper's model was called %d times in a refused copy", n)
+			}
+			refusal1979CheckKept(t, f.al, f.helper.id, f.copyDir, f.proj, was)
+		})
+	}
+}
+
+// refusal1979Program stands in for an outside program and records the working
+// folder of every start; a held first run lasts until it is stopped.
+type refusal1979Program struct {
+	mu        sync.Mutex
+	starts    []string
+	holdFirst bool
+	cancelled chan struct{}
+	cancel    sync.Once
+}
+
+func (p *refusal1979Program) Run(ctx context.Context, opts runner.RunOptions) (<-chan runner.RunEvent, error) {
+	p.mu.Lock()
+	p.starts = append(p.starts, opts.WorkDir)
+	hold := p.holdFirst && len(p.starts) == 1
+	p.mu.Unlock()
+	ch := make(chan runner.RunEvent)
+	if !hold {
+		close(ch)
+		return ch, nil
+	}
+	// The first run stays live until it is cancelled, either way the runner
+	// contract allows.
+	go func() {
+		defer close(ch)
+		select {
+		case <-ctx.Done():
+		case <-p.cancelled:
+		}
+	}()
+	return ch, nil
+}
+
+func (p *refusal1979Program) Resume(context.Context, string, ...string) (<-chan runner.RunEvent, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.starts = append(p.starts, "resume")
+	ch := make(chan runner.RunEvent)
+	close(ch)
+	return ch, nil
+}
+
+func (p *refusal1979Program) Decide(runner.PermissionDecision) {}
+func (p *refusal1979Program) Cancel()                          { p.cancel.Do(func() { close(p.cancelled) }) }
+func (p *refusal1979Program) Input(string) error               { return nil }
+func (p *refusal1979Program) Test(context.Context) runner.ConnectionTestResult {
+	return runner.ConnectionTestResult{OK: true}
+}
+
+func (p *refusal1979Program) started() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.starts)
+}
+
+// refusal1979Outside is an isolated helper that is an outside program, not
+// yet started.
+type refusal1979Outside struct {
+	al      *AgentLoop
+	program *refusal1979Program
+	proj    string
+	copyDir string
+	helper  gitdir1979Child
+}
+
+func newRefusal1979Outside(t *testing.T, cli string, holdFirst bool) *refusal1979Outside {
+	t.Helper()
+	home, wsDir := iso1979Home(t)
+	proj := filepath.Join(wsDir, "work", "proj")
+	iso1979Repo(t, proj)
+	al, _ := newSteerAL(t)
+	wireSteerCompletionDeps(t, al)
+	program := &refusal1979Program{holdFirst: holdFirst, cancelled: make(chan struct{})}
+	prev := newExternalDriver
+	newExternalDriver = func(string, runner.ConsentHandler) (runner.ExternalAgentRunner, error) { return program, nil }
+	t.Cleanup(func() { newExternalDriver = prev })
+	agent, ok := al.GetRegistry().GetAgent(testDefaultAgentID)
+	if !ok {
+		t.Fatal("setup: no default agent")
+	}
+	agent.Subagents = &config.SubagentsConfig{Executor: &config.ExecutorConfig{Kind: config.ExecutorKindExternalCLI, CLI: cli}}
+	root := newTestSteeringSession(t, al, "ws-1")
+	helper := refusal1979Delegate(t, al, root, refusal1979HelperTask, &steer.IsolationRequest{Repo: "work/proj"})
+	rec, err := al.GetSessionLifecycleStore().Load(helper.id)
+	if err != nil || !rec.Is3P {
+		t.Fatalf("setup: helper = %+v, %v; want an outside program", rec, err)
+	}
+	return &refusal1979Outside{al: al, program: program, proj: proj, copyDir: isolationCopyDir(home, "ws-1", helper.id), helper: helper}
+}
+
+// refusal1979BeforeTurn runs change after session id is admitted and before
+// its turn starts; ran reports that it did.
+func refusal1979BeforeTurn(t *testing.T, id string, change func()) (ran func() bool) {
+	t.Helper()
+	prev := dispatchStateWriteTestHook
+	done := false
+	dispatchStateWriteTestHook = func(sessionID string, gen int) {
+		if prev != nil {
+			prev(sessionID, gen)
+		}
+		if sessionID == id && !done {
+			done = true
+			change()
+		}
+	}
+	t.Cleanup(func() { dispatchStateWriteTestHook = prev })
+	return func() bool { return done }
+}
+
+// refusalAt starts f's helper after spoiling its admitted copy, and checks that
+// the program is not started again and everything is left as it was.
+func (f *refusal1979Outside) refusalAt(t *testing.T, shape refusal1979Shape) {
+	t.Helper()
+	startsBefore := len(f.program.started())
+	var was refusal1979State
+	ran := refusal1979BeforeTurn(t, f.helper.id, func() {
+		shape.spoil(t, f.copyDir, f.proj)
+		was = refusal1979Capture(t, f.al, f.helper.id, f.copyDir, f.proj)
+	})
+
+	refusal1979Dispatch(t, f.helper)
+	if !ran() {
+		t.Fatal("setup: the copy was not changed before the turn")
+	}
+
+	all := refusal1979Await(t, f.copyDir,
+		func() []string { return runEnd1979ParentTexts(t, f.helper) },
+		func() bool { return len(f.program.started()) > startsBefore })
+	refusal1979Exact(t, all, refusal1979Turn, f.copyDir, shape.reason)
+	iso1979WaitTurn(t, f.al, f.helper.id)
+	if starts := f.program.started(); len(starts) != startsBefore {
+		t.Errorf("the outside program was started %v; want no start in a refused copy", starts[startsBefore:])
+	}
+	refusal1979CheckKept(t, f.al, f.helper.id, f.copyDir, f.proj, was)
+}
+
+func TestIsolationRefusalMatrix1979_OutsideProgramFirstStart(t *testing.T) {
+	for _, row := range []struct {
+		shape refusal1979Shape
+		cli   string
+	}{{refusal1979Unsafe, "claude-code"}, {refusal1979Undecided, "codex"}} {
+		t.Run(row.shape.name+"_"+row.cli, func(t *testing.T) {
+			newRefusal1979Outside(t, row.cli, false).refusalAt(t, row.shape)
+		})
+	}
+}
+
+// startAndHold dispatches f's helper and waits until its first run is live.
+func (f *refusal1979Outside) startAndHold(t *testing.T) {
+	t.Helper()
+	refusal1979Dispatch(t, f.helper)
+	if !w1hWaitFor(t, 30*time.Second, "the first run starts", func() bool {
+		return slices.Equal(f.program.started(), []string{f.copyDir})
+	}) {
+		t.Fatalf("setup: program starts = %q, want the first run in the copy", f.program.started())
+	}
+}
+
+// followUp queues an instruction for the running program, which then continues
+// the same conversation through the program's resume.
+func (f *refusal1979Outside) followUp(t *testing.T) {
+	t.Helper()
+	if _, err := f.al.DeliverExternalCLIInstruction(context.Background(), f.helper.id, testDefaultAgentID,
+		providers.Message{Role: "user", Content: "refusal1979 follow-up"}, "refusal1979-follow-up"); err != nil {
+		t.Fatalf("setup: follow-up: %v", err)
+	}
+}
+
+// A safe copy: the program starts in the copy and a follow-up resumes it. This
+// also shows that the recording above sees both a start and a resume.
+func TestIsolationRefusalMatrix1979_OutsideProgramSafeControl(t *testing.T) {
+	f := newRefusal1979Outside(t, "opencode", true)
+	f.startAndHold(t)
+	f.followUp(t)
+	if !w1hWaitFor(t, 30*time.Second, "the program resumes", func() bool { return len(f.program.started()) > 1 }) {
+		t.Fatalf("the program was never resumed in a safe copy: %q; messages: %q", f.program.started(), runEnd1979ParentTexts(t, f.helper))
+	}
+	iso1979WaitTurn(t, f.al, f.helper.id)
+	if starts := f.program.started(); !slices.Equal(starts, []string{f.copyDir, "resume"}) {
+		t.Fatalf("program starts = %q, want a start in the copy %s, then a resume", starts, f.copyDir)
+	}
+}
+
+// A follow-up resumes a running outside program; its copy changed since the
+// first run started, so the resume is refused before the program is touched.
+func TestIsolationRefusalMatrix1979_OutsideProgramResume(t *testing.T) {
+	for _, row := range []struct {
+		shape refusal1979Shape
+		cli   string
+	}{{refusal1979Unsafe, "opencode"}, {refusal1979Undecided, "claude-code"}} {
+		t.Run(row.shape.name+"_"+row.cli, func(t *testing.T) {
+			f := newRefusal1979Outside(t, row.cli, true)
+			f.startAndHold(t)
+			row.shape.spoil(t, f.copyDir, f.proj)
+			was := refusal1979Capture(t, f.al, f.helper.id, f.copyDir, f.proj)
+			f.followUp(t)
+
+			all := refusal1979Await(t, f.copyDir,
+				func() []string { return runEnd1979ParentTexts(t, f.helper) },
+				func() bool { return len(f.program.started()) > 1 })
+			refusal1979Exact(t, all, refusal1979Turn, f.copyDir, row.shape.reason)
+			iso1979WaitTurn(t, f.al, f.helper.id)
+			if starts := f.program.started(); !slices.Equal(starts, []string{f.copyDir}) {
+				t.Errorf("program starts = %q, want only the first run: no resume in a refused copy", starts)
+			}
+			refusal1979CheckKept(t, f.al, f.helper.id, f.copyDir, f.proj, was)
+		})
+	}
+}
+
+// A copy left by a crash before its binding was written, and unsafe: the
+// recovery refuses admission and adopts nothing.
+func TestIsolationRefusalMatrix1979_RecoveryUnsafe(t *testing.T) {
+	f := newIso1979Fixture(t)
+	res, err := f.launch(t, "work/proj")
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	copyDir := isolationCopyDir(f.home, "ws-1", res.SessionID)
+	if createErr := isolationCreateCopy(context.Background(), f.proj, copyDir, gitevidence.ChildCopyBranch(res.SessionID), f.head); createErr != nil {
+		t.Fatalf("setup: the earlier copy: %v", createErr)
+	}
+	if mutateErr := f.al.GetSessionLifecycleStore().Mutate(res.SessionID, func(cur *session.LifecycleRecord) error {
+		cur.Isolation.BaseCommit = f.head
+		return nil
+	}); mutateErr != nil {
+		t.Fatal(mutateErr)
+	}
+	refusal1979Unsafe.spoil(t, copyDir, f.proj)
+	was := refusal1979Capture(t, f.al, res.SessionID, copyDir, f.proj)
+
+	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
+
+	var stopped *tools.DelegateAdmissionStoppedError
+	if !errors.As(err, &stopped) {
+		t.Fatalf("Dispatch error = %v, want the unsafe-copy refusal", err)
+	}
+	refusal1979Exact(t, stopped.Text, refusal1979Admission, copyDir, refusal1979Unsafe.reason)
+	if dirs := f.provider.seen(); len(dirs) != 0 {
+		t.Errorf("the helper reached its model %d times in an unsafe copy", len(dirs))
+	}
+	iso1979SlotFree(t, f, res.SessionID)
+	refusal1979CheckKept(t, f.al, res.SessionID, copyDir, f.proj, was)
+}
+
+// Dataset D10 shapes the shared check's own rows (pkg/gitevidence) do not
+// have: the copy folder itself replaced, and metadata that cannot be checked.
+func TestIsolationUnsafeCopyShapes1979(t *testing.T) {
+	_, wsDir := iso1979Home(t)
+	proj := filepath.Join(wsDir, "work", "proj")
+	head := iso1979Repo(t, proj)
+	moveAway := func(t *testing.T, copyDir string) string {
+		t.Helper()
+		kept := copyDir + "-kept"
+		if err := os.Rename(copyDir, kept); err != nil {
+			t.Fatal(err)
+		}
+		return kept
+	}
+	for _, row := range []struct {
+		name   string
+		spoil  func(t *testing.T, copyDir string)
+		unsafe bool
+		cause  string
+	}{
+		{"copy_folder_is_a_link", func(t *testing.T, copyDir string) {
+			if err := os.Symlink(moveAway(t, copyDir), copyDir); err != nil {
+				t.Fatal(err)
+			}
+		}, true, "a link or a file"},
+		{"file_in_the_copy_folders_place", func(t *testing.T, copyDir string) {
+			moveAway(t, copyDir)
+			gitdir1979Write(t, copyDir, "not a folder\n")
+		}, true, "a link or a file"},
+		{"metadata_cannot_be_checked", refusal1979Unreadable, false, "not a directory"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			copyDir := filepath.Join(wsDir, "children", "shape-"+row.name)
+			if err := isolationCreateCopy(context.Background(), proj, copyDir, "worktree-shape", head); err != nil {
+				t.Fatalf("setup: copy: %v", err)
+			}
+			if err := gitevidence.VerifyCopyGitDir(copyDir); err != nil {
+				t.Fatalf("setup: the new copy is refused: %v", err)
+			}
+			row.spoil(t, copyDir)
+
+			err := gitevidence.VerifyCopyGitDir(copyDir)
+
+			if err == nil || (row.unsafe && !errors.Is(err, gitevidence.ErrCopyUnsafe)) {
+				t.Fatalf("VerifyCopyGitDir = %v, want a refusal", err)
+			}
+			if got := gitevidence.PlainCopyProblem(err); !strings.Contains(got, row.cause) {
+				t.Errorf("plain reason = %q, want it to name %q", got, row.cause)
+			}
+		})
 	}
 }
