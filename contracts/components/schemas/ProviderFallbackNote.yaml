@@ -60,3 +60,18 @@ properties:
     minLength: 1
     maxLength: 4096
     description: The persisted note text, verbatim — the ONLY free-text field on any provider frame (the SPA's trust gate for it is the session transcript itself, not a live flag).
+  provider_says:
+    type: string
+    minLength: 1
+    maxLength: 2000
+    description: >-
+      The provider's own error message, extracted and masked (notifications
+      spec §7.4, §13.3, §15.1). Spec bound 2,000 bytes; enforced by the server.
+  failure_class:
+    type: string
+    enum:
+      - network
+      - api
+    description: >-
+      Network-vs-API class of the provider failure (notifications spec §7.4,
+      §14.1). Absent for non-provider codes and for the unknown class.

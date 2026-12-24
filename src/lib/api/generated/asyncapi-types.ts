@@ -53,6 +53,7 @@ export type WsFrameType =
   | "notification_changed"
   | "notification_deleted"
   | "notification_cleared"
+  | "system_line"
   | "browser_attach"
   | "browser_input"
   | "browser_control"
@@ -465,6 +466,8 @@ export interface LLMError {
   code: "media_unsupported" | "media_too_large" | "provider_rejected" | "request_too_large" | "provider_auth_failed" | "rate_limited" | "quota_billing" | "network" | "provider_stalled" | "provider_empty_reply" | "content_policy" | "context_too_long" | "tool_args" | "tool_call_truncated" | "schema" | "agent_not_configured" | "workspace_unavailable" | "model_unavailable" | "model_retired" | "needs_provider" | "model_unassigned" | "turn_canceled" | "turn_timed_out" | "judge_time_limit" | "judge_conclusion_failed" | "delegated_task_limit" | "context_window_unknown" | "bad_model" | "provider_request_rejected" | "model_route_unavailable" | "external_cli_invalid_args" | "external_cli_model_unavailable" | "external_cli_needs_signin" | "external_cli_failed" | "external_cli_turn_limit" | "external_cli_upstream_refused" | "provider_error" | "agent_request_limit" | "tool_assembly_duplicate" | "transcript_save_failed" | "goal_state_unavailable" | "external_cli_not_found" | "external_cli_invalid_config" | "model_list_unavailable" | "delegation_not_resumable" | "unknown";
   message: string;
   retryable: boolean;
+  provider_says?: string;
+  failure_class?: "network" | "api";
   detail?: string;
   facts?: {
     provider?: string;
@@ -479,6 +482,8 @@ export interface LLMErrorReplay {
   message: string;
   retryable: boolean;
   provider_message?: boolean;
+  provider_says?: string;
+  failure_class?: "network" | "api";
 }
 
 export interface ErrorFrame {
@@ -768,6 +773,9 @@ export interface ProviderRetryFrame {
   attempt: number;
   max_attempts: number;
   error_code: string;
+  reason?: "dns_failure" | "connection_refused" | "network_unreachable" | "tls_failure" | "timed_out" | "connection_dropped" | "http_status" | "invalid_response" | "unknown";
+  http_status?: number;
+  provider_says?: string;
   seq?: number;
 }
 
@@ -811,6 +819,8 @@ export interface ProviderFallbackFrame {
   answered_model: string;
   unavailable_model: string;
   unavailable_code: "rate_limited" | "model_retired" | "model_not_found";
+  provider_says?: string;
+  failure_class?: "network" | "api";
   seq?: number;
 }
 
@@ -824,6 +834,8 @@ export interface ProviderFallbackNote {
   unavailable_model?: string;
   unavailable_code?: "rate_limited" | "model_retired" | "model_not_found";
   message: string;
+  provider_says?: string;
+  failure_class?: "network" | "api";
 }
 
 export interface LibraryChangedFrame {
@@ -1497,6 +1509,22 @@ export interface GoalOutcomeFrameOutcome {
   ended_at: string;
 }
 
+export interface SystemLine {
+  line_id: string;
+  line_type: "info" | "warning" | "error" | "resolved" | "needs_you";
+  text: string;
+  min_level: "normal" | "verbose";
+  created_at: string;
+}
+
+export interface SystemLineFrame {
+  type: "system_line";
+  session_id: string;
+  seq?: number;
+  history_origin?: HistoryEntryOrigin;
+  line: SystemLine;
+}
+
 export interface GoalOutcomeFrame {
   history_origin?: HistoryEntryOrigin;
   type: "goal_outcome";
@@ -1763,6 +1791,7 @@ export type WsFrame =
   | JudgeVerdictFrame
   | BrowserHandoverNoticeFrame
   | HelperEventFrame
+  | SystemLineFrame
   | GoalOutcomeFrame
   | KnowledgeIndexProgressFrame
   | BrowserInputOfferFrame
@@ -1876,6 +1905,7 @@ export type ServerFrame =
   | JudgeVerdictFrame
   | BrowserHandoverNoticeFrame
   | HelperEventFrame
+  | SystemLineFrame
   | GoalOutcomeFrame
   | KnowledgeIndexProgressFrame
   | BrowserInputAnswerFrame

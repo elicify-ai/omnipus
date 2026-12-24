@@ -372,6 +372,23 @@ properties:
     maxLength: 4096
   retryable:
     type: boolean
+  provider_says:
+    type: string
+    minLength: 1
+    maxLength: 2000
+    description: >-
+      The provider's own error message, extracted (notifications spec §13.3)
+      and masked (§15.1); persisted and replayed (amends ADR-051). The spec
+      bound is 2,000 bytes; the server truncates by bytes, and this schema
+      bounds characters, which a byte-bounded string never exceeds.
+  failure_class:
+    type: string
+    enum:
+      - network
+      - api
+    description: >-
+      Network-vs-API class of the provider failure (notifications spec §7.4,
+      §14.1). Absent for non-provider codes and for the unknown class.
   detail:
     type: string
     maxLength: 2048
