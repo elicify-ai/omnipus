@@ -244,18 +244,22 @@ export function failureClassDetail(failureClass: unknown): string | undefined {
 /**
  * Notifications spec §12.2 L3/L9: the technical facts of an LLM error for the
  * "Technical details" disclosure (Verbose collapsed, Debug open, never at
- * Normal): the failure class, the request ID and the masked live `detail`.
+ * Normal): the failure class, the HTTP status, the request ID and the masked
+ * live `detail`.
  * One fact per line; undefined when there is none. The main line never shows
  * these (VOICE rule 6).
  */
 export function llmErrorTechnicalDetails(le: {
   failure_class?: 'network' | 'api'
   detail?: string
-  facts?: { request_id?: string }
+  facts?: { request_id?: string; http_status?: number }
 }): string | undefined {
   const lines: string[] = []
   const failureClass = failureClassDetail(le.failure_class)
   if (failureClass !== undefined) lines.push(failureClass)
+  // L3 / VS-2: the provider's HTTP status, sent live only (§11.4 item 5).
+  const httpStatus = le.facts?.http_status
+  if (typeof httpStatus === 'number') lines.push(`HTTP status: ${httpStatus}`)
   const requestId = le.facts?.request_id
   if (typeof requestId === 'string' && requestId.trim().length > 0) lines.push(`Request ID: ${requestId}`)
   const detail = typeof le.detail === 'string' ? le.detail.trim() : ''
