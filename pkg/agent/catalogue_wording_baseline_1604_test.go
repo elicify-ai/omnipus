@@ -12,9 +12,11 @@ package agent
 // T-14.
 //
 // Each sentence must be one of the code's catalogue sentences, whichever
-// variant key holds it. The network entry is read by key where §13.2 names the
-// key or the voice. The wording of the other no-facts forms is not fixed by the
-// baseline and is not asserted here.
+// variant key holds it. The network and provider_error entries are read by key
+// where §13.2 names the key: the N2 keys are retrying, retrying_no_cause,
+// retrying_no_provider, final_dns, final_tls and final. A retry sentence for a
+// missing cause or provider exists once, under network. The wording of the
+// other no-facts forms is not fixed by the baseline and is not asserted here.
 
 import (
 	"os"
@@ -44,13 +46,14 @@ var wordingBaseline = map[string][]string{
 	"provider_error": {
 		`{provider} answered with an error: "{provider_says}".`,
 		`{provider} answered with an error.`,
-		`I can't get a reply from {provider} yet.`,
+		`{provider} returned an error`,
 		`{provider} ({host}) answered with an error: "{provider_says}". Fix: retry in a moment; if it repeats, switch model.`,
 		`{provider} ({host}) answered with an error. Fix: retry in a moment; if it repeats, switch model.`,
 	},
 	"provider_stalled": {
 		`{provider} ({host}) stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model.`,
 		`{provider} stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model.`,
+		`{provider} can't be reached: it did not answer in time`,
 	},
 	"content_policy":      {`{provider} blocked this request under its content policy: "{provider_says}". Rephrase the request.`},
 	"context_too_long":    {`This conversation is too long for {model}, even after I trimmed older turns. {provider} said: "{provider_says}". Start a new chat, shorten the message, or switch to a model with a larger context.`},
@@ -205,17 +208,54 @@ func TestCatalogueMatchesWordingBaseline(t *testing.T) {
 		}
 	})
 
-	t.Run("a retry line with no known provider has its own sentence in both voices", func(t *testing.T) {
+	t.Run("each retry line is held once under its network key, in both voices", func(t *testing.T) {
 		network := catalogueEntries(t)["network"]
 		variants, _ := network["variants"].(map[string]any)
-		var keys []string
-		for key := range variants {
-			if catalogueText(network, "variants", key) == `I can't get a reply from the model provider yet.` {
-				keys = append(keys, key)
+		for _, line := range []struct{ key, chat, outside string }{
+			{"retrying", `I can't reach {provider}: {reason}.`, `{provider} can't be reached: {reason}`},
+			{"retrying_no_cause", `I can't get a reply from {provider} yet.`, `{provider} isn't answering`},
+			{"retrying_no_provider", `I can't get a reply from the model provider yet.`, `The model provider isn't answering`},
+		} {
+			var holding []string
+			for name := range variants {
+				if catalogueText(network, "variants", name) == line.chat {
+					holding = append(holding, name)
+				}
 			}
+			assert.Equal(t, []string{line.key}, holding, "the in-chat sentence of %s", line.key)
+			assert.Equal(t, line.outside, catalogueText(network, "neutral_variants", line.key),
+				"outside-chat variant %s", line.key)
 		}
-		require.Len(t, keys, 1, "one variant holds the sentence for an unknown provider")
-		assert.Equal(t, `The model provider isn't answering`, catalogueText(network, "neutral_variants", keys[0]))
+	})
+
+	t.Run("provider_error keeps only its own retry and final forms (§13.2)", func(t *testing.T) {
+		entry := catalogueEntries(t)["provider_error"]
+		held := catalogueSentencesByCode(t)["provider_error"]
+		require.NotEmpty(t, held, "instrument: the provider_error entry was read")
+		for _, key := range []string{"retrying_no_cause", "retrying_no_provider"} {
+			assert.Empty(t, catalogueText(entry, "variants", key), "variants.%s belongs to network", key)
+			assert.Empty(t, catalogueText(entry, "neutral_variants", key), "neutral_variants.%s belongs to network", key)
+		}
+		for _, sentence := range []string{
+			`I can't get a reply from {provider} yet.`,
+			`I can't get a reply from the model provider yet.`,
+			`{provider} isn't answering`,
+			`The model provider isn't answering`,
+		} {
+			assert.NotContains(t, held, sentence, "the sentence exists once, under network")
+		}
+		for _, key := range []string{"retrying", "final"} {
+			assert.Equal(t, `{provider} returned an error`, catalogueText(entry, "neutral_variants", key),
+				"outside-chat variant %s", key)
+		}
+		assert.Contains(t, []string{
+			`{provider} answered with an error: "{provider_says}".`,
+			`{provider} answered with an error.`,
+		}, catalogueText(entry, "variants", "retrying"), "variant retrying")
+		assert.Contains(t, []string{
+			`{provider} ({host}) answered with an error: "{provider_says}". Fix: retry in a moment; if it repeats, switch model.`,
+			`{provider} ({host}) answered with an error. Fix: retry in a moment; if it repeats, switch model.`,
+		}, catalogueText(entry, "variants", "final"), "variant final")
 	})
 
 	t.Run("the Judge time limit sentence names the config key, not a settings screen (§11.2)", func(t *testing.T) {
