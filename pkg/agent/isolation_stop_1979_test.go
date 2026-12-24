@@ -13,6 +13,7 @@ package agent
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -100,8 +101,14 @@ func (f *iso1979StopFixture) assertOneIntactCopy(t *testing.T, when string) {
 	if got := iso1979Git(t, f.copyDir, "rev-parse", "--abbrev-ref", "HEAD"); got != f.branch {
 		t.Fatalf("%s: copy branch = %s, want %s", when, got, f.branch)
 	}
-	if n := strings.Count(iso1979Git(t, f.proj, "worktree", "list", "--porcelain"), "worktree "); n != 2 {
-		t.Fatalf("%s: %d worktrees, want the source and exactly one copy", when, n)
+	if info, err := os.Lstat(filepath.Join(f.copyDir, ".git")); err != nil || !info.IsDir() {
+		t.Fatalf("%s: the copy's .git is not a folder of its own (%v)", when, err)
+	}
+	if n := strings.Count(iso1979Git(t, f.proj, "worktree", "list", "--porcelain"), "worktree "); n != 1 {
+		t.Fatalf("%s: %d worktrees in the source, want only the source itself", when, n)
+	}
+	if exists, err := gitevidence.BranchExists(f.proj, f.branch); err != nil || exists {
+		t.Fatalf("%s: branch %s in the source before any end fetch (%v, %v)", when, f.branch, exists, err)
 	}
 }
 
@@ -121,9 +128,9 @@ func TestIsolationStopKeepsCopy1979(t *testing.T) {
 	if err != nil {
 		t.Fatalf("notice body: %v", err)
 	}
-	want := "Its isolated copy is kept for when it resumes: folder " + f.copyDir + ", branch " + f.branch + ". Nothing was merged."
-	if !strings.Contains(body.Text, want) {
-		t.Fatalf("stop notice = %q\nwant it to contain %q", body.Text, want)
+	want := "Its isolated copy is kept for when it resumes: folder " + f.copyDir + ". Nothing was merged."
+	if !strings.Contains(body.Text, want) || strings.Contains(body.Text, f.branch) {
+		t.Fatalf("stop notice = %q\nwant it to contain %q and not name the branch before the fetch", body.Text, want)
 	}
 
 	// Resume reuses the same copy: continuation, never a second creation.
@@ -141,8 +148,12 @@ func TestIsolationStopNoticeLine1979_OnlyForAnIntactBinding(t *testing.T) {
 	}{
 		{"no isolation", &session.LifecycleRecord{}, ""},
 		{"not bound", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p"}}, ""},
-		{"bound", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p", Path: "/c/x", Branch: "worktree-x", BoundAt: &at}},
-			" Its isolated copy is kept for when it resumes: folder /c/x, branch worktree-x. Nothing was merged."},
+		{"bound, before the end fetch: folder only", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p", Path: "/c/x", Branch: "worktree-x", BoundAt: &at}},
+			" Its isolated copy is kept for when it resumes: folder /c/x. Nothing was merged."},
+		{"bound, branch fetched: folder and branch", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p", Path: "/c/x", Branch: "worktree-x", BoundAt: &at, BranchFetched: true}},
+			" Its isolated copy is kept for when it resumes: folder /c/x; its work is on the branch worktree-x in the project. Nothing was merged. Please merge the branch in the project; don't run git in the helper's folder."},
+		{"bound, fetch failed: folder and reason", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p", Path: "/c/x", Branch: "worktree-x", BoundAt: &at, FetchFailure: "the copy's git folder is not a plain folder of its own"}},
+			" Its isolated copy is kept for when it resumes: folder /c/x. Its work could not be brought into the project: the copy's git folder is not a plain folder of its own. Nothing was merged."},
 		{"survivor", &session.LifecycleRecord{Isolation: &session.IsolationCopy{Repo: "work/p", Path: "/c/x", Branch: "worktree-x", BoundAt: &at, Changed: &f, FolderRemoved: true}}, ""},
 	}
 	for _, row := range rows {

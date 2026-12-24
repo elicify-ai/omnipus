@@ -341,7 +341,7 @@ func TestIsolationAdmission1979_MembershipRecheckedAtActualStart(t *testing.T) {
 	}
 	iso1979WriteTeam(t, f.home, "someone-else")
 	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
-	want := "The helper could not start: work/proj no longer meets the isolation rules (the helper's agent is no longer a member of this workspace). Nothing was delegated; delegate again."
+	want := "The helper could not start: work/proj no longer meets the isolation rules (the helper's agent is no longer a member of this workspace). Nothing was delegated. Fix this first, or delegate without isolation."
 	iso1979AssertStopped(t, f, res.SessionID, err, want)
 }
 
@@ -356,7 +356,7 @@ func TestIsolationAdmission1979_RepositoryGoneWhileQueuedIsDA1(t *testing.T) {
 	}
 	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
 	iso1979AssertStopped(t, f, res.SessionID, err,
-		"The helper could not start: work/proj no longer meets the isolation rules (it is not a git repository). Nothing was delegated; delegate again.")
+		"The helper could not start: work/proj no longer meets the isolation rules (it is not a git repository). Nothing was delegated. Fix this first, or delegate without isolation.")
 }
 
 func TestIsolationAdmission1979_CreationFailureIsDA2(t *testing.T) {
@@ -365,7 +365,7 @@ func TestIsolationAdmission1979_CreationFailureIsDA2(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	// A recorded base the repository does not hold makes git worktree add fail.
+	// A recorded base the repository does not hold makes the fetch fail.
 	missing := strings.Repeat("d", 40)
 	if mutateErr := f.al.GetSessionLifecycleStore().Mutate(res.SessionID, func(cur *session.LifecycleRecord) error {
 		cur.Isolation.BaseCommit = missing
@@ -489,7 +489,7 @@ func TestIsolationAdmission1979_ForeignBranchWithoutFolderIsRefusedByR6(t *testi
 	iso1979Git(t, f.proj, "branch", branch)
 	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
 	iso1979AssertStopped(t, f, res.SessionID, err,
-		"The helper could not start: work/proj no longer meets the isolation rules (the branch "+branch+" already exists). Nothing was delegated; delegate again.")
+		"The helper could not start: work/proj no longer meets the isolation rules (the branch "+branch+" already exists). Nothing was delegated. Fix this first, or delegate without isolation.")
 }
 
 // --- turn root (FR-010, S8) ----------------------------------------------------

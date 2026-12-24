@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -71,8 +72,8 @@ func TestIsolationAdmission1979_BindingAndCleanupFailIsDA3Kept(t *testing.T) {
 	fault := errors.New("injected binding write failure")
 	cleanupFault := errors.New("injected clean-up failure")
 	iso1979SetFault(t, "bind", fault)
-	isolationSettleCopy = func(_ context.Context, _, copyDir, branch, _ string) (gitevidence.AdmissionLeftover, error) {
-		return gitevidence.AdmissionLeftover{Folder: copyDir, Branch: branch}, cleanupFault
+	isolationSettleCopy = func(copyDir string) (gitevidence.AdmissionLeftover, error) {
+		return gitevidence.AdmissionLeftover{Folder: copyDir}, cleanupFault
 	}
 	t.Cleanup(func() { isolationSettleCopy = gitevidence.SettleAdmissionCopy })
 	res, err := f.launch(t, "work/proj")
@@ -132,12 +133,14 @@ func TestIsolationAdmission1979_RecoveryCheckThatCannotRunSaysSo(t *testing.T) {
 		t.Fatalf("Launch: %v", err)
 	}
 	copyDir := isolationCopyDir(f.home, "ws-1", res.SessionID)
-	if mkErr := os.MkdirAll(isolationCopyDir(f.home, "ws-1", ""), 0o755); mkErr != nil {
+	// The leftover exists, but its object store cannot be read: objects/info
+	// is a file, so looking for objects/info/alternates fails with an error
+	// other than "does not exist".
+	if mkErr := os.MkdirAll(filepath.Join(copyDir, ".git", "objects"), 0o755); mkErr != nil {
 		t.Fatal(mkErr)
 	}
-	// A link to itself: the leftover exists but cannot be resolved.
-	if linkErr := os.Symlink(copyDir, copyDir); linkErr != nil {
-		t.Fatal(linkErr)
+	if wErr := os.WriteFile(filepath.Join(copyDir, ".git", "objects", "info"), []byte("not a folder\n"), 0o600); wErr != nil {
+		t.Fatal(wErr)
 	}
 	_, err = f.l.Dispatch(context.Background(), res.SessionID, res.Generation)
 	want := "The helper could not start: work/proj no longer meets the isolation rules (its earlier isolated copy at " + copyDir + " could not be checked). Nothing was delegated; delegate again."

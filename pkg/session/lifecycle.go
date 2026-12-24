@@ -217,6 +217,13 @@ type IsolationCopy struct { // not-wire-format: server-only isolation bookkeepin
 	// binding instead (the record then carries IsolationCopyRemoved).
 	FolderRemoved bool `json:"folder_removed,omitempty"`
 	BranchRemoved bool `json:"branch_removed,omitempty"`
+	// BranchFetched records that the end-of-run fetch took the copy's branch
+	// into the source repository. Before that the branch exists only in the
+	// copy, so no notice or status names it.
+	BranchFetched bool `json:"branch_fetched,omitempty"`
+	// FetchFailure is why the end-of-run fetch did not take the branch over;
+	// the copy is then kept and only its folder is named.
+	FetchFailure string `json:"fetch_failure,omitempty"`
 	// AdmissionOutcome is the exact deferred admission text (D-A1..D-A4)
 	// when admission stopped the session; status repeats it. A successful
 	// admission clears it.
@@ -997,10 +1004,13 @@ func validateIsolationFields(rec *LifecycleRecord) error {
 		return fmt.Errorf("session: lifecycle: isolation.base_commit %q is not a full commit id", c.BaseCommit)
 	}
 	if !c.Bound() {
-		if c.Changed != nil || c.FolderRemoved || c.BranchRemoved {
-			return fmt.Errorf("session: lifecycle: isolation without a binding cannot carry a check result or a removal")
+		if c.Changed != nil || c.FolderRemoved || c.BranchRemoved || c.BranchFetched || c.FetchFailure != "" {
+			return fmt.Errorf("session: lifecycle: isolation without a binding cannot carry a fetch, a check result or a removal")
 		}
 		return nil
+	}
+	if c.BranchFetched && c.FetchFailure != "" {
+		return fmt.Errorf("session: lifecycle: isolation cannot record both a fetched branch and a fetch failure")
 	}
 	if c.BaseCommit == "" || c.SourceRepo == "" || c.Branch == "" || !filepath.IsAbs(c.Path) {
 		return fmt.Errorf("session: lifecycle: a bound isolation requires base_commit, source_repo, branch and an absolute path")

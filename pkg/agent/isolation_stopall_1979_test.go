@@ -80,15 +80,18 @@ func TestIsolationStopAllKeepsEveryCopy1979(t *testing.T) {
 		}) {
 			t.Fatalf("%s: never stopped with a notice to its parent", id)
 		}
-		want := "Its isolated copy is kept for when it resumes: folder " + copyDir + ", branch " + branch + ". Nothing was merged."
-		if !strings.Contains(notice, want) {
+		want := "Its isolated copy is kept for when it resumes: folder " + copyDir + ". Nothing was merged."
+		if !strings.Contains(notice, want) || strings.Contains(notice, branch) {
 			t.Errorf("%s: notice = %q\nwant it to contain %q", id, notice, want)
 		}
 		if _, err := os.Stat(copyDir); err != nil {
 			t.Errorf("%s: copy folder removed by a Stop: %v", id, err)
 		}
-		if exists, _ := gitevidence.BranchExists(proj, branch); !exists {
-			t.Errorf("%s: branch %s removed by a Stop", id, branch)
+		if got := iso1979Git(t, copyDir, "rev-parse", "--abbrev-ref", "HEAD"); got != branch {
+			t.Errorf("%s: copy on %s, want its branch %s kept by a Stop", id, got, branch)
+		}
+		if exists, _ := gitevidence.BranchExists(proj, branch); exists {
+			t.Errorf("%s: branch %s reached the source before any end fetch", id, branch)
 		}
 		rec, err := lifecycle.Load(id)
 		if err != nil || rec.State != session.LifecycleStopped || !rec.Isolation.Bound() || rec.Isolation.Path != copyDir {

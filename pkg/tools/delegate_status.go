@@ -695,28 +695,36 @@ func (t *DelegateTool) notDeliveredClause(rec *session.LifecycleRecord) string {
 }
 
 // isolationReportFields returns the recorded copy facts both status and peek
-// report (#1979 FR-014, FR-031): path and branch while a binding is
-// recorded, the end-of-copy check result once a disposition decided one.
-// They are read from the record only, never from the disk, so a lifecycle
-// transition or a later manual change does not alter them. A session that
-// never had a copy, or whose copy was fully removed, gets none of the three.
+// report (#1979 FR-014, FR-031): the path while a binding is recorded, the
+// branch only once the end-of-run fetch took it into the project (before
+// that it exists only in the helper's copy), and the end-of-copy check
+// result once a disposition decided one. They are read from the record
+// only, never from the disk, so a lifecycle transition or a later manual
+// change does not alter them. A session that never had a copy, or whose
+// copy was fully removed, gets none of the three.
 func isolationReportFields(rec *session.LifecycleRecord) (path, branch *string, changed *bool) {
 	if rec == nil || !rec.Isolation.Bound() {
 		return nil, nil, nil
 	}
-	p, b := rec.Isolation.Path, rec.Isolation.Branch
+	p := rec.Isolation.Path
+	if rec.Isolation.BranchFetched || rec.Isolation.Survivor() {
+		b := rec.Isolation.Branch
+		branch = &b
+	}
 	if rec.Isolation.Changed != nil {
 		c := *rec.Isolation.Changed
 		changed = &c
 	}
-	return &p, &b, changed
+	return &p, branch, changed
 }
 
 // isolationStatusClause is the status-text form of isolationReportFields
 // (#1979 FR-014): the same recorded facts, worded as recorded rather than
-// checked, and naming the surviving artifact after a partial removal. Empty
-// for a session without a recorded binding, so the prose of a non-isolated
-// child is unchanged.
+// checked. Before the end-of-run fetch only the folder is named; after a
+// successful fetch the folder and the branch; after a failed fetch the
+// folder and the reason. A partial removal names the surviving artifact.
+// Empty for a session without a recorded binding, so the prose of a
+// non-isolated child is unchanged.
 func isolationStatusClause(rec *session.LifecycleRecord) string {
 	if rec == nil || rec.Isolation == nil {
 		return ""
@@ -731,11 +739,19 @@ func isolationStatusClause(rec *session.LifecycleRecord) string {
 	c := rec.Isolation
 	if c.Survivor() {
 		if c.FolderRemoved {
-			return fmt.Sprintf("; isolated copy partly removed: the folder %s was removed, the branch %s remains", c.Path, c.Branch)
+			return fmt.Sprintf("; isolated copy partly removed: the folder %s was removed, the branch %s remains in the project", c.Path, c.Branch)
 		}
 		return fmt.Sprintf("; isolated copy partly removed: the branch %s was removed, the folder %s remains", c.Branch, c.Path)
 	}
-	text := fmt.Sprintf("; isolated copy recorded: folder %s, branch %s", c.Path, c.Branch)
+	var text string
+	switch {
+	case c.BranchFetched:
+		text = fmt.Sprintf("; isolated copy recorded: folder %s, branch %s in the project", c.Path, c.Branch)
+	case c.FetchFailure != "":
+		text = fmt.Sprintf("; isolated copy recorded: folder %s; its work could not be brought into the project (%s)", c.Path, c.FetchFailure)
+	default:
+		text = fmt.Sprintf("; isolated copy recorded: folder %s", c.Path)
+	}
 	switch {
 	case c.Changed == nil:
 		return text
