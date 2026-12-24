@@ -20,6 +20,13 @@ import (
 // still counts in the marker, but its patch is omitted.
 const copyDiffFileLimit = 8 << 20
 
+// copyDiffPortionLimit is the most old file content a copy diff holds in
+// memory at once: old contents are read in portions of at most this many
+// bytes, and each portion's patches are made before the next is read. One
+// file stays within copyDiffFileLimit, so a portion always fits at least
+// one file. A variable so a test can make portions small.
+var copyDiffPortionLimit int64 = 16 << 20 //nolint:gochecknoglobals // test seam for the memory bound above
+
 // copyDiffTooLargePatch stands in for the patch of a file above
 // copyDiffFileLimit.
 const copyDiffTooLargePatch = "(file too large to show — patch omitted)"
@@ -141,16 +148,22 @@ func (cd *copyDiffer) diff(base string) (CopyDiff, error) {
 		return CopyDiff{}, err
 	}
 	ev := &DiffEvidence{FromHash: base, ToHash: "(isolated copy, includes uncommitted changes)", Total: len(entries)}
-	old, err := cd.oldContents(entries)
+	sizes, err := cd.oldSizes(entries)
 	if err != nil {
 		return CopyDiff{}, err
 	}
-	for _, e := range entries {
-		patch, perr := cd.patch(e, old[e.oldID])
-		if perr != nil {
-			return CopyDiff{}, perr
+	for _, portion := range copyDiffPortions(entries, sizes) {
+		old, rerr := cd.oldContents(portion, sizes)
+		if rerr != nil {
+			return CopyDiff{}, rerr
 		}
-		ev.Files = append(ev.Files, FileDiff{Path: e.path, Kind: e.kind, Patch: patch})
+		for _, e := range portion {
+			patch, perr := cd.patch(e, old[e.oldID])
+			if perr != nil {
+				return CopyDiff{}, perr
+			}
+			ev.Files = append(ev.Files, FileDiff{Path: e.path, Kind: e.kind, Patch: patch})
+		}
 	}
 	ev.Matched = len(ev.Files)
 	return CopyDiff{Evidence: ev, Marker: copyDiffMarker(entries)}, nil
@@ -330,30 +343,29 @@ func (cd *copyDiffer) inCopy(path string) (string, error) {
 // within copyDiffFileLimit.
 type oldBlob struct {
 	size int64
-	data []byte
+	data string // a part of the portion's git output, not a copy
 }
 
-// oldContents reads every old blob the entries name with two git calls: one
-// for the sizes, one for the contents within copyDiffFileLimit.
-func (cd *copyDiffer) oldContents(entries []copyDiffEntry) (map[string]oldBlob, error) {
-	blobs := make(map[string]oldBlob)
+// oldSizes returns the size of every old blob the entries name, with one
+// git call.
+func (cd *copyDiffer) oldSizes(entries []copyDiffEntry) (map[string]int64, error) {
+	sizes := make(map[string]int64)
 	var ids []string
 	for _, e := range entries {
 		if e.oldID != "" {
-			if _, seen := blobs[e.oldID]; !seen {
-				blobs[e.oldID] = oldBlob{}
+			if _, seen := sizes[e.oldID]; !seen {
+				sizes[e.oldID] = 0
 				ids = append(ids, e.oldID)
 			}
 		}
 	}
 	if len(ids) == 0 {
-		return blobs, nil
+		return sizes, nil
 	}
 	out, err := cd.run(strings.Join(ids, "\n")+"\n", "cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)")
 	if err != nil {
 		return nil, err
 	}
-	var small []string
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		parts := strings.Fields(line)
 		if len(parts) != 3 {
@@ -363,15 +375,62 @@ func (cd *copyDiffer) oldContents(entries []copyDiffEntry) (map[string]oldBlob, 
 		if perr != nil {
 			return nil, fmt.Errorf("gitevidence: copy diff: unexpected cat-file size %q", line)
 		}
-		blobs[parts[0]] = oldBlob{size: n}
-		if n <= copyDiffFileLimit {
-			small = append(small, parts[0])
+		sizes[parts[0]] = n
+	}
+	return sizes, nil
+}
+
+// copyDiffPortions splits the entries, in order, into portions whose old
+// contents to read add up to at most copyDiffPortionLimit. An entry with no
+// old content to read (new, too large, or not shown) costs nothing.
+func copyDiffPortions(entries []copyDiffEntry, sizes map[string]int64) [][]copyDiffEntry {
+	var portions [][]copyDiffEntry
+	var cur []copyDiffEntry
+	var used int64
+	inCur := make(map[string]bool)
+	for _, e := range entries {
+		cost := int64(0)
+		if size := sizes[e.oldID]; e.oldID != "" && e.reason == "" && size <= copyDiffFileLimit && !inCur[e.oldID] {
+			cost = size
+		}
+		if cost > 0 && used+cost > copyDiffPortionLimit && len(cur) > 0 {
+			portions = append(portions, cur)
+			cur, used, inCur = nil, 0, make(map[string]bool)
+		}
+		if cost > 0 {
+			inCur[e.oldID] = true
+			used += cost
+		}
+		cur = append(cur, e)
+	}
+	if len(cur) > 0 {
+		portions = append(portions, cur)
+	}
+	return portions
+}
+
+// oldContents reads the old contents one portion needs with one git call:
+// every old blob it names within copyDiffFileLimit.
+func (cd *copyDiffer) oldContents(portion []copyDiffEntry, sizes map[string]int64) (map[string]oldBlob, error) {
+	blobs := make(map[string]oldBlob)
+	var small []string
+	for _, e := range portion {
+		if e.oldID == "" {
+			continue
+		}
+		if _, seen := blobs[e.oldID]; seen {
+			continue
+		}
+		size := sizes[e.oldID]
+		blobs[e.oldID] = oldBlob{size: size}
+		if e.reason == "" && size <= copyDiffFileLimit {
+			small = append(small, e.oldID)
 		}
 	}
 	if len(small) == 0 {
 		return blobs, nil
 	}
-	out, err = cd.run(strings.Join(small, "\n")+"\n", "cat-file", "--batch")
+	out, err := cd.run(strings.Join(small, "\n")+"\n", "cat-file", "--batch")
 	if err != nil {
 		return nil, err
 	}
@@ -386,7 +445,7 @@ func (cd *copyDiffer) oldContents(entries []copyDiffEntry) (map[string]oldBlob, 
 		if perr != nil || n < 0 || len(body) < n+1 || body[n] != '\n' {
 			return nil, fmt.Errorf("gitevidence: copy diff: unexpected cat-file output for %s", parts[0])
 		}
-		blobs[parts[0]] = oldBlob{size: int64(n), data: []byte(body[:n])}
+		blobs[parts[0]] = oldBlob{size: int64(n), data: body[:n]}
 		rest = body[n+1:]
 	}
 	return blobs, nil
@@ -401,7 +460,7 @@ func (cd *copyDiffer) patch(e copyDiffEntry, old oldBlob) (string, error) {
 	if old.size > copyDiffFileLimit {
 		return copyDiffTooLargePatch, nil
 	}
-	oldC := old.data
+	oldC := []byte(old.data)
 	var newC []byte
 	switch {
 	case e.kind == "delete":
