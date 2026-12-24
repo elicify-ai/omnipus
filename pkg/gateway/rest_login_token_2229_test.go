@@ -568,7 +568,8 @@ func TestOldLoginTokenRow2229_StillWorks(t *testing.T) {
 		defer reloadResp.Body.Close()
 		require.Equal(t, http.StatusOK, reloadResp.StatusCode,
 			"issue #2229 guard setup: reload with the account bearer must succeed")
-		time.Sleep(500 * time.Millisecond) // same grace the retention test waits
+		// POST /reload only queues the reload: wait until the planted row is live.
+		waitBearerLive2229F2(t, gw, raw)
 
 		oldReq, err := gw.NewRequest(http.MethodGet, "/api/v1/agents", nil)
 		require.NoError(t, err)

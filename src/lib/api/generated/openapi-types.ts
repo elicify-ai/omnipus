@@ -10262,10 +10262,46 @@ export interface components {
             absent_fields?: string[];
             /** @description The effective model chain: primary first, then each fallback in order, derived through the real resolver; unknown values are null. */
             model_chain?: components["schemas"]["AgentModelChainEntry"][];
+            /** @description The stored legacy model-only fallbacks (model.fallbacks), exactly as stored, as unpaired entries: no provider, reported, never routed. The paired fallback_models list replaces this list at run time; the two are never merged. Empty when none. */
+            legacy_fallbacks?: string[];
+            /** @description The stored skill grants: each granted skill name to the folder generation token it is bound to. Names and generation tokens only. Empty when none. */
+            skill_grants?: {
+                [key: string]: string;
+            };
+            /** @description The agent's raw stored per-agent skill permission map (tools.skills.policies), exactly as stored: entries for skills that are not installed or not granted included. A different value from skill_grants; skill_permissions stays the computed view. Empty when none. */
+            stored_skill_overrides?: {
+                [key: string]: "allow" | "ask" | "deny";
+            };
+            /** @description The stored subagent settings. Always present when selected, even when the agent has no subagent settings: allow_agents is [] when none. The executor of an external worker is returned masked under executor, not here. */
+            subagents?: {
+                /** @description The stored agent ids this agent may delegate to; [] when none. */
+                allow_agents: string[];
+                /** @description The stored model for this agent's subagents, as stored; absent when not set. */
+                model?: {
+                    /** @description The stored primary model slug ("" when not set). */
+                    primary: string;
+                    /** @description The stored provider key ("" when not pinned); the key only, never the provider's credentials. */
+                    provider: string;
+                    /** @description The stored fallback model slugs, as stored. Empty when none. */
+                    fallbacks: string[];
+                };
+            };
+            /**
+             * Format: date-time
+             * @description The stored creation time of the agent record (created_at); null when not set.
+             * @example 2026-06-19T12:34:56Z
+             */
+            created_at?: string | null;
+            /**
+             * Format: date-time
+             * @description The stored last-update time of the agent record (updated_at); null when not set.
+             * @example 2026-06-19T12:34:56Z
+             */
+            updated_at?: string | null;
         };
         /**
          * AgentModelChainEntry
-         * @description One entry of an agent's EFFECTIVE model chain as reported by get_agent (AgentDetail.model_chain): the primary first, then each fallback in order. Derived through the real resolver (ResolveModelPairCfg and the agent's fallback selection), never guessed: a value that is not known is null.
+         * @description One entry of an agent's EFFECTIVE model chain as reported by get_agent (AgentDetail.model_chain): the primary first, then each fallback in order. Derived through the real resolver (ResolveModelPairCfg and the agent's fallback selection), never guessed: a value that is not known is null. Also returned in the update_agent read-back: after a change to model, provider, fallback_models or reasoning_effort, the update_agent result carries model_chain as an array of these entries.
          */
         AgentModelChainEntry: {
             /**

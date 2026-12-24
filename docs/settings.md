@@ -224,7 +224,7 @@ Below **Chat display**, Profile also holds **Notifications**: for each kind of e
 
 ## Third-party agents
 
-**Settings → Third-party agents** decides which program runs for each external command-line tool, and which standard parameters it always gets. There is one row each for **Claude Code**, **Codex** and **opencode**. Every external worker on that tool uses these values; you do not set them per worker. Only a person signed in to the web app can change this tab: agents cannot, through any tool, and `set_config` refuses the whole sandbox section. An agent can read the saved program and parameters for one worker, read-only, through `get_agent` (see below). An agent allowed to use `get_config` can read all three rows the same way. No agent can change them.
+**Settings → Third-party agents** decides which program runs for each external command-line tool, and which standard parameters it always gets. There is one row each for **Claude Code**, **Codex** and **opencode**. Every external worker on that tool uses these values; you do not set them per worker. Only a person signed in to the web app can change this tab: agents cannot, through any tool, and `set_config` refuses the whole sandbox section. Through `get_agent` an agent can read the saved program and parameters for one worker, read-only. An agent allowed to use `get_config` can read all three rows the same way. No agent can change them.
 
 | Field | What it does |
 |---|---|

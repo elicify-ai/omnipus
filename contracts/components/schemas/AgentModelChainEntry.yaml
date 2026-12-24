@@ -4,6 +4,9 @@ description: >
   (AgentDetail.model_chain): the primary first, then each fallback in order.
   Derived through the real resolver (ResolveModelPairCfg and the agent's
   fallback selection), never guessed: a value that is not known is null.
+  Also returned in the update_agent read-back: after a change to model,
+  provider, fallback_models or reasoning_effort, the update_agent result
+  carries model_chain as an array of these entries.
 type: object
 additionalProperties: false
 required: [position, model, provider, provider_configured, model_offered, accepts_images, effort_options]
