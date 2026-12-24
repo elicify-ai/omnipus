@@ -1173,6 +1173,16 @@ func (al *AgentLoop) resolveVerifierDiffText(in JudgeCriteriaInput) (diffText, h
 // or any gitevidence error (best-effort, mirroring resolveVerifierDiffText's
 // own contract — never fail-closed into an unwarranted push denial).
 func (al *AgentLoop) resolveGoalScopedDiffEmpty(sessionID, workspaceID string) bool {
+	// #1979 FR-032: a goal whose session works in an isolated copy looks at
+	// the copy, never at the shared folder; same best-effort posture.
+	if changed, applies, err := al.goalCopyLook(sessionID); applies {
+		if err != nil {
+			logger.WarnCF("agent", "goal trigger: could not read the goal's isolated copy",
+				map[string]any{"session_id": sessionID, "error": err.Error()})
+			return true
+		}
+		return !changed
+	}
 	wsID := strings.TrimSpace(workspaceID)
 	if wsID == "" {
 		return true // unbound chat goal — diff term degenerates away (FR-014b)
