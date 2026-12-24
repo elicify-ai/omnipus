@@ -112,6 +112,10 @@ type AgentLoop struct {
 	// after a not-yet-started pairing was revoked and before its stopped
 	// frame is published. Nil in production.
 	pairingRevokeHook func()
+	// turnWaitBudgetOverride is a test seam (SetTurnWaitBudget, s1seams
+	// build only): the D14 per-turn wait budget in nanoseconds for turns
+	// started after it is set. 0 in production: providers.MaxWaitBudgetPerTurn.
+	turnWaitBudgetOverride atomic.Int64
 	// pendingRequests / remindedRequests back the unanswered-request reminder
 	// (request_reminder.go): request id -> receiver session id, and the ids that
 	// already got their one reminder.
