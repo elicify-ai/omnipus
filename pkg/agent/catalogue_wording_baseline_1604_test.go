@@ -74,7 +74,7 @@ var wordingBaseline = map[string][]string{
 	"model_retired":     {`{provider} no longer offers {model}: "{provider_says}". Pick a new model in the agent's settings.`},
 	"needs_provider":    {`Your sign-in to {provider} expired. Sign in again under Settings → Providers.`},
 	"model_unassigned":  {`{agent} has no model. Pick one in the agent's settings.`},
-	"turn_canceled":     {`You stopped this reply.`, `This reply stopped because I was shut down.`},
+	"turn_canceled":     {`This turn was stopped before it finished.`},
 	"turn_timed_out":    {`{provider} didn't answer in time, so I ended the call. Retry; if it repeats, try another model.`},
 	"judge_conclusion_failed": {
 		`I couldn't save the Judge's conclusion: {reason}. Reload the chat; if it repeats, check disk space.`,
@@ -101,6 +101,9 @@ var outsideChatBaseline = map[string][]string{
 	},
 	"turn_timed_out": {
 		`{provider} didn't answer in time, so the call was ended. Retry; if it repeats, try another model.`,
+	},
+	"model_unavailable": {
+		`{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings.`,
 	},
 }
 
@@ -306,6 +309,24 @@ func TestCatalogueMatchesWordingBaseline(t *testing.T) {
 		assert.Equal(t,
 			`{model} from {provider} isn't available, so there is no reply. Pick another model and send the message again.`,
 			catalogueText(entry, "neutral_variants", "not_sent"))
+	})
+
+	t.Run("a provider that is not set up has its own not_configured form (§13.7)", func(t *testing.T) {
+		entry := catalogueEntries(t)["needs_provider"]
+		assert.Equal(t,
+			`My provider {provider} isn't set up, so I can't answer. Set it up under Settings → Providers, or pick another model in the agent's settings.`,
+			catalogueText(entry, "variants", "not_configured"))
+		assert.Equal(t,
+			`The agent's provider {provider} isn't set up, so there is no reply. Set it up under Settings → Providers, or pick another model in the agent's settings.`,
+			catalogueText(entry, "neutral_variants", "not_configured"))
+	})
+
+	t.Run("a stopped turn holds only the plain sentence (§13.7)", func(t *testing.T) {
+		held := catalogueSentencesByCode(t)["turn_canceled"]
+		require.NotEmpty(t, held, "instrument: the turn_canceled entry was read")
+		for _, sentence := range held {
+			assert.Equal(t, `This turn was stopped before it finished.`, sentence)
+		}
 	})
 
 	t.Run("a time-out with no known provider never prints an empty provider slot (§13.7)", func(t *testing.T) {
