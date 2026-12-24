@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "id": "n-keep",
+      "type": "goal_paused",
+      "category": "needs_you",
+      "severity": "needs_you",
+      "title": "Goal paused",
+      "read": false,
+      "created_at_ms": 1790000000000,
+      "revision": 5,
+      "target": {
+        "screen": "chat",
+        "session_id": "sess-keep"
+      }
+    }
+  ],
+  "unread_count": 1,
+  "revision": 5
+}
