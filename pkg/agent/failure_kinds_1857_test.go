@@ -627,7 +627,7 @@ func TestSanitizeRunnerErrorSafeFacts(t *testing.T) {
 				"%s: the wire message must never carry a raw {slot}: %q", tc.row, wire.Message)
 			assert.True(t, filled,
 				"%s: the wire message must be the %q catalogue sentence with every slot filled, or the generic sentence; got %q", tc.row, tc.wantCode, wire.Message)
-			flagSet := wire.ProviderMessage != nil && *wire.ProviderMessage
+			flagSet := wire.MessageAssembled != nil && *wire.MessageAssembled
 			assert.Equal(t, slotted, flagSet,
 				"%s: D-A option 1: provider_message must be %v for a code with slotted sentences (filled sentence or generic fallback); got %v", tc.row, slotted, flagSet)
 		})
@@ -649,7 +649,7 @@ func TestCodeUnknownPayloadGuard(t *testing.T) {
 	t.Run("untrusted_attached_text_never_renders", func(t *testing.T) {
 		untrusted := "untrusted attached text 1857 — never display this"
 		wire := WireLLMError(ErrorPayload{Code: string(CodeUnknown), Message: untrusted})
-		flagSet := wire.ProviderMessage != nil && *wire.ProviderMessage
+		flagSet := wire.MessageAssembled != nil && *wire.MessageAssembled
 		assert.False(t, flagSet,
 			"T-54 (1) (FR-092/MAJ-004): an attached message on a CodeUnknown frame must never render — provider_message must stay unset so the SPA trust rule (F-1) shows the catalogue line, never the attached text")
 	})
