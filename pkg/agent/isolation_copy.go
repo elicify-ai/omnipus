@@ -22,6 +22,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/gitevidence"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
+	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -81,7 +82,8 @@ type isolationSource struct {
 }
 
 // runIsolationChecks applies the pre-launch checks in their fixed order R1,
-// R2, R3, R9, R4, R5, R6, R7 (FR-004); the first failure is returned.
+// R2, R10, R11, R3, R9, R4, R5, R6, R7 (FR-004); the first failure is
+// returned.
 func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationCheckFailure) {
 	repo := filepath.ToSlash(filepath.Clean(in.given))
 	resolved, fail := resolveIsolationPath(in.home, in.workspaceID, in.given)
@@ -92,11 +94,29 @@ func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationChec
 	if err != nil {
 		return isolationSource{}, isolationR2(repo)
 	}
-	// R1 also holds for the repository's git data: its git folder and its
-	// common folder must lie inside this same workspace (#1979), checked
-	// before anything reads them.
+	// R10, right after R2: the repository's git folder and its common
+	// folder must lie inside this same workspace (#1979), checked before
+	// anything reads them. A workspace folder that cannot be resolved is R1.
 	if boundErr := id.GitDataWithin(workspace.WorkspaceDir(in.home, in.workspaceID)); boundErr != nil {
-		return isolationSource{}, isolationR1(in.given)
+		if !errors.Is(boundErr, gitevidence.ErrGitDataOutside) {
+			return isolationSource{}, isolationR1(in.given)
+		}
+		return isolationSource{}, &isolationCheckFailure{
+			refusal: fmt.Sprintf("delegate: refused — %q keeps its git data outside this workspace, so an isolated copy cannot be made from it safely. Clone the project into the workspace, or delegate without isolation.", repo),
+			reason:  "its git data is outside this workspace",
+		}
+	}
+	// R11, right after R10 and before R3: a git storage option isolated
+	// copies do not support (#1979). The guard in CreateChildCopy stays.
+	option, optErr := gitevidence.UnsupportedStorageOption(id)
+	if optErr != nil {
+		return isolationSource{}, isolationR2(repo)
+	}
+	if option != "" {
+		return isolationSource{}, &isolationCheckFailure{
+			refusal: fmt.Sprintf("delegate: refused — %q uses a git storage option (%s) that isolated copies do not support yet. Delegate without isolation.", repo, option),
+			reason:  fmt.Sprintf("it uses a git storage option (%s) that isolated copies do not support yet", option),
+		}
 	}
 	base, err := gitevidence.ResolveCopyBase(id.TopLevel)
 	if errors.Is(err, gitevidence.ErrNoCommits) {
@@ -113,7 +133,7 @@ func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationChec
 	isRecord, rerr := gitevidence.SameRepositoryAt(id, workspace.WorkDir(in.home, in.workspaceID))
 	if rerr != nil {
 		return isolationSource{}, &isolationCheckFailure{
-			refusal: fmt.Sprintf("delegate: refused — %q could not be checked against Omnipus's own record-keeping area (%v). Nothing was delegated; delegate again.", repo, rerr),
+			refusal: fmt.Sprintf("delegate: refused — %q could not be checked against Omnipus's own record-keeping area (%s). Nothing was delegated; delegate again.", repo, gitOutput(rerr)),
 			reason:  "it could not be checked against Omnipus's own record-keeping area",
 			retry:   true,
 		}
@@ -312,6 +332,24 @@ func (al *AgentLoop) withIsolationTurnRoot(ctx context.Context, rec *session.Lif
 		return ctx, &isolationTurnRefusalError{text: isolationUnsafeCopyText(isolationTurnRefusedOpening, root, verr), cause: verr}
 	}
 	return WithIsolationCopyWorkDirOverride(ctx, root), nil
+}
+
+// goalCopyContext puts the isolated copy a goal is judged in onto ctx
+// (#1979 FR-032): for a goal-scope adjudication, the copy of the goal's
+// session, its own or the nearest ancestor's, with the same checks a turn
+// gets (withIsolationTurnRoot). A goal without a copy keeps ctx as it is.
+// An error means the copy applies but cannot be used: the goal's evidence
+// is in it, so nothing may be judged elsewhere.
+func (al *AgentLoop) goalCopyContext(ctx context.Context, in JudgeCriteriaInput) (context.Context, error) {
+	sessionID := strings.TrimSpace(in.GoalSessionID)
+	if in.Scope != task.VerdictScopeGoal || sessionID == "" {
+		return ctx, nil
+	}
+	copyCtx, err := al.withIsolationTurnRoot(ctx, &session.LifecycleRecord{SessionID: sessionID})
+	if err != nil {
+		return ctx, fmt.Errorf("the helper's isolated copy could not be used to check the goal: %w", err)
+	}
+	return copyCtx, nil
 }
 
 // The two openings of the unsafe-copy refusal (spec FR-029, D-A5): at
@@ -515,10 +553,10 @@ func (al *AgentLoop) continueIsolationBinding(rec *session.LifecycleRecord, in i
 }
 
 // isolationUnsafeRecovery applies D-A5 to a recovery copy: a real folder
-// at the session's own copy place, with a .git entry of its own, whose
-// .git the unsafe-copy check finds unsafe. Anything else is left to the
-// recovery-candidate rules: a folder that is no copy (no .git, or a link in
-// its place) cannot be taken over, and a check that could not run says so.
+// at the session's own copy place, with a .git entry of its own, that the
+// unsafe-copy check finds unsafe or cannot decide on. Anything else is left
+// to the recovery-candidate rules (VerifyRecoveryCandidate): a folder that
+// is no copy (no .git, or a link in its place) cannot be taken over.
 func isolationUnsafeRecovery(rec *session.LifecycleRecord, copyDir string) (isolationAdmissionOutcome, bool) {
 	info, err := os.Lstat(copyDir)
 	if err != nil || !info.IsDir() {
@@ -528,10 +566,7 @@ func isolationUnsafeRecovery(rec *session.LifecycleRecord, copyDir string) (isol
 		return isolationAdmissionOutcome{}, false
 	}
 	unsafe, ok := isolationUnsafeAtAdmission(rec, copyDir)
-	if ok || !errors.Is(unsafe.cause, gitevidence.ErrCopyUnsafe) {
-		return isolationAdmissionOutcome{}, false
-	}
-	return unsafe, true
+	return unsafe, !ok
 }
 
 // isolationUnsafeAtAdmission is the unsafe-copy check of an admission
@@ -735,14 +770,14 @@ func isolationAgentStillMember(home, agentID, workspaceID string) bool {
 	return ok && resolved == workspaceID
 }
 
-// gitOutput is git's own output from a failed engine command, or the error
-// text when git gave none.
+// gitOutput is git's own output from a failed engine command, or the plain
+// error text when git gave none. The SHA-256 guard in CreateChildCopy, which
+// R11 normally answers first, gets the R11 reason.
 func gitOutput(err error) string {
-	var gitErr *gitevidence.GitError
-	if errors.As(err, &gitErr) && strings.TrimSpace(gitErr.Output) != "" {
-		return strings.TrimSpace(gitErr.Output)
+	if errors.Is(err, gitevidence.ErrSHA256Repository) {
+		return "the project uses a git storage option (objectformat) that isolated copies do not support yet"
 	}
-	return err.Error()
+	return gitevidence.PlainReason(err)
 }
 
 func isFullCommitIDString(s string) bool {
