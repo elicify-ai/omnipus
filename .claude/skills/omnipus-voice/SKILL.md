@@ -199,7 +199,7 @@ every level and leave a record line at Verbose/Debug (L8, D42). Normative table:
 - Placeholders come from the closed slot vocabulary only ([S] §13.2:
   `{provider} {model} {provider_says} {reason} {status} {n} {seconds} {minutes} {tool}
   {agent} {path} {model_requested} {model_used} {limit_name} {value} {task} {attempt}
-  {max} {countdown} {answered_model} {unavailable_model} {host}`).
+  {max} {countdown} {answered_model} {unavailable_model} {host} {cli}`).
 
 ## Self-check before committing a message
 
