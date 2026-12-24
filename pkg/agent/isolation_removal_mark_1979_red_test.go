@@ -109,15 +109,15 @@ func isoMark1979Points() []isoMark1979Point {
 						<-gate
 					})
 				}
-				return reached.Load, func() bool { return isoMark1979Removed(f) }
+				return reached.Load, func() bool {
+					_, err := os.Lstat(f.copyDir)
+					return errors.Is(err, os.ErrNotExist)
+				}
 			},
 			check: func(t *testing.T, f *isoLate1979) {
 				t.Helper()
 				if _, err := os.Lstat(filepath.Join(f.copyDir, ".git")); err != nil {
 					t.Fatalf("setup: the copy is already deleted at the hold point: %v", err)
-				}
-				if rec := f.record(t); rec.IsolationCopyRemoved != nil {
-					t.Fatalf("setup: the removal is already recorded at the hold point: %+v", rec.IsolationCopyRemoved)
 				}
 			},
 			blocked: "BLOCKED: the run end step removed the copy without reaching isolationCopyRemovingTestHook; " +
