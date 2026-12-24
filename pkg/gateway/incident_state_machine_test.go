@@ -28,8 +28,9 @@ package gateway
 // probe traffic ever (D64); no chat lines ever written by the tracker.
 //
 // The rows a portable test cannot drive (row 5's >10-min new episode, row
-// 13's real no-space opener, row 15's Notify-off recipient) are stated gaps
-// in the test-side report, not silently dropped.
+// 15's Notify-off recipient) are stated gaps in the test-side report, not
+// silently dropped. Row 13's no-space opener is driven through the write
+// fault seam below fileutil.WriteFileAtomic.
 
 import (
 	"context"
@@ -41,6 +42,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -51,6 +54,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/notifications"
 	"github.com/elicify-ai/omnipus/pkg/providers"
@@ -73,10 +77,26 @@ type trackerEdge struct {
 	mu    sync.Mutex
 	modes map[string]string
 	calls map[string]int
+	holds map[string]*trackerHold
+}
+
+// trackerHold keeps one request of a provider open until release is closed,
+// then drops it: a turn that is still waiting on the provider.
+type trackerHold struct {
+	arrived chan struct{}
+	release chan struct{}
 }
 
 func newTrackerEdge() *trackerEdge {
-	return &trackerEdge{modes: map[string]string{}, calls: map[string]int{}}
+	return &trackerEdge{modes: map[string]string{}, calls: map[string]int{}, holds: map[string]*trackerHold{}}
+}
+
+func (e *trackerEdge) holdNext(key string) *trackerHold {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	hold := &trackerHold{arrived: make(chan struct{}), release: make(chan struct{})}
+	e.holds[key] = hold
+	return hold
 }
 
 func (e *trackerEdge) setMode(key, mode string) {
@@ -99,7 +119,14 @@ func (e *trackerEdge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	e.mu.Lock()
 	mode := e.modes[key]
 	e.calls[key]++
+	hold := e.holds[key]
+	delete(e.holds, key)
 	e.mu.Unlock()
+	if hold != nil {
+		close(hold.arrived)
+		<-hold.release
+		mode = "reset"
+	}
 	w.Header().Set("Content-Type", "application/json")
 	switch mode {
 	case "answer":
@@ -138,6 +165,7 @@ func (e *trackerEdge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // trackerFixture is one gateway process under test.
 type trackerFixture struct {
 	al      *agent.AgentLoop
+	bus     *bus.MessageBus
 	h       *WSHandler
 	wc      *wsConn
 	edge    *trackerEdge
@@ -165,8 +193,11 @@ func newTrackerFixtureIn(t *testing.T, keys []string, storeDir string, storeUnde
 	// §8.1 R3: a system-wide entry goes to EVERY configured account — with
 	// no account configured, nothing is stored. One account, the fixture
 	// connection's user.
+	// As at boot, the agents' home is a folder inside the data folder: the
+	// loop keeps sessions beside it, in the data folder the tracker watches.
+	agentHome := filepath.Join(home, "workspace")
 	cfg := &config.Config{
-		Agents:      config.AgentsConfig{Defaults: config.AgentDefaults{Home: home, DefaultModel: config.DefaultModel{Model: "tracker-m"}, MaxTokens: 4096}},
+		Agents:      config.AgentsConfig{Defaults: config.AgentDefaults{Home: agentHome, DefaultModel: config.DefaultModel{Model: "tracker-m"}, MaxTokens: 4096}},
 		Performance: config.PerformanceConfig{MaxParallelAgents: 16, MaxDelegationDepth: 3},
 		Sandbox:     config.OmnipusSandboxConfig{Mode: config.SandboxModeOff},
 		Gateway:     config.GatewayConfig{Users: []config.UserConfig{{Username: "tracker-owner"}}},
@@ -178,7 +209,7 @@ func newTrackerFixtureIn(t *testing.T, keys []string, storeDir string, storeUnde
 	for _, key := range keys {
 		agentID := "tagent-" + key
 		cfg.Agents.List = append(cfg.Agents.List, config.AgentConfig{
-			ID: agentID, Home: home,
+			ID: agentID, Home: agentHome,
 			Model:                 &config.AgentModelConfig{Primary: "tracker-m-" + key, Provider: "tprov-" + key},
 			ContextWindowOverride: &window,
 		})
@@ -216,7 +247,7 @@ func newTrackerFixtureIn(t *testing.T, keys []string, storeDir string, storeUnde
 	t.Cleanup(func() { close(trackerDone) })
 	notifier := startIncidentTracker(store, al, al.GetConfig, home, newIncidentTracker(), trackerDone)
 	al.SetIncidentFeed(notifier.EnqueueProviderAttempt, notifier.EnqueueMemory)
-	f := &trackerFixture{al: al, h: h, wc: wc, edge: edge, store: store, home: home}
+	f := &trackerFixture{al: al, bus: msgBus, h: h, wc: wc, edge: edge, store: store, home: home}
 	f.al.SetEventSyncTap(func(event agent.Event) {
 		f.h.hubSyncTap(event)
 		if event.Kind == agent.EventKindNotification {
@@ -319,6 +350,23 @@ func (f *trackerFixture) latestOf(t *testing.T, kind string) (generated.Notifica
 		}
 	}
 	return best, found
+}
+
+// centreTypes reads GET /api/v1/notifications as the fixture's one account and
+// returns the kinds listed there (T-24: every kind reaches the centre list).
+func (f *trackerFixture) centreTypes(t *testing.T) []string {
+	t.Helper()
+	api := &restAPI{notifStore: f.store}
+	resp := httptest.NewRecorder()
+	api.HandleNotifications(resp, withUser(httptest.NewRequest(http.MethodGet, "/api/v1/notifications", nil), "tracker-owner"))
+	require.Equal(t, http.StatusOK, resp.Code, "GET /notifications")
+	var list generated.NotificationList
+	require.NoError(t, json.Unmarshal(resp.Body.Bytes(), &list))
+	types := make([]string, 0, len(list.Items))
+	for _, item := range list.Items {
+		types = append(types, item.Type)
+	}
+	return types
 }
 
 // waitFor polls until cond holds, draining frames each round.
@@ -444,6 +492,76 @@ func TestIncidentTracker_APIDispatchedFailuresOpenTheirKinds(t *testing.T) {
 		entry, _ := f.latestOf(t, wantKind[key])
 		assert.Equal(t, "tprov-"+key, derefString(entry.ProviderId),
 			"one open incident per provider, keyed (kind, provider)")
+		assert.Contains(t, f.centreTypes(t), kind, "T-24: %s is listed by GET /notifications", kind)
+	}
+}
+
+func TestProviderIncidentOneEntryAffectedChats(t *testing.T) {
+	// T-26, S-04 and S-130: one entry counts every affected chat, an idle chat
+	// gets nothing, and another chat's success resolves the incident without
+	// writing anything into the chats that failed or are still waiting.
+	f := newTrackerFixture(t, []string{"a"}, "")
+	f.al.SetTurnWaitBudget(time.Millisecond)
+	f.edge.setMode("a", "reset")
+	transcript := func(chat string) []session.TranscriptEntry {
+		entries, err := f.al.GetSessionStore().ReadTranscript(chat)
+		require.NoError(t, err)
+		return entries
+	}
+	idle := f.newChat(t, "tagent-a")
+	idleStart := len(transcript(idle))
+	var failed []string
+	for i := 0; i < 3; i++ {
+		chat := f.newChat(t, "tagent-a")
+		require.Error(t, f.runTurn(t, "tagent-a", chat), "fixture: chat %d's turn fails", i+1)
+		failed = append(failed, chat)
+	}
+	f.waitFor(t, func() bool {
+		entry, ok := f.latestOf(t, "provider_unreachable")
+		return ok && entry.AffectedChatCount != nil && *entry.AffectedChatCount == 3
+	}, "S-04: one entry counts the three affected chats")
+	assert.Len(t, f.createdOf("provider_unreachable"), 1, "S-04: the event appears once")
+	assert.Len(t, transcript(idle), idleStart, "S-04: the idle chat gets nothing")
+
+	// A fourth chat is still waiting on the provider while another succeeds.
+	waiting := f.newChat(t, "tagent-a")
+	hold := f.edge.holdNext("a")
+	waitingDone := make(chan error, 1)
+	go func() { waitingDone <- f.runTurn(t, "tagent-a", waiting) }()
+	select {
+	case <-hold.arrived:
+	case <-time.After(30 * time.Second):
+		t.Fatal("fixture: the waiting chat's request never reached the provider")
+	}
+	before := map[string]int{idle: len(transcript(idle))}
+	for _, chat := range failed {
+		before[chat] = len(transcript(chat))
+	}
+
+	f.edge.setMode("a", "answer")
+	other := f.newChat(t, "tagent-a")
+	require.NoError(t, f.runTurn(t, "tagent-a", other), "fixture: another chat's turn succeeds")
+	f.waitFor(t, func() bool {
+		entry, ok := f.latestOf(t, "provider_unreachable")
+		return ok && entry.ResolvedAtMs != nil
+	}, "S-130: any successful attempt resolves the incident")
+	time.Sleep(300 * time.Millisecond)
+	for chat, count := range before {
+		assert.Len(t, transcript(chat), count, "S-130: another chat's success writes nothing into %s", chat)
+	}
+
+	// The waiting chat then fails: its own error, and no record line.
+	f.edge.setMode("a", "reset")
+	close(hold.release)
+	select {
+	case err := <-waitingDone:
+		require.Error(t, err, "fixture: the waiting chat's turn fails")
+	case <-time.After(30 * time.Second):
+		t.Fatal("fixture: the waiting chat's turn never ended")
+	}
+	for _, entry := range transcript(waiting) {
+		assert.False(t, entry.Type == "system" && entry.SystemSubtype == "system_line",
+			"S-130: a chat that failed gets no record line: %+v", entry)
 	}
 }
 
@@ -474,6 +592,14 @@ func TestIncidentTracker_ConnectionsFailingDerivedRule(t *testing.T) {
 		"§14.3: causes list earliest incident first")
 	assert.Equal(t, "Connections to AI providers are failing", entry.Title,
 		"§13.6: the derived entry's title")
+	body := strings.ToLower(derefString(entry.Body))
+	for _, key := range []string{"tprov-c1", "tprov-c2"} {
+		assert.Contains(t, body, key+": the connection dropped",
+			"§13.6 and S-76: the body lists each cause as {provider}: {reason}")
+	}
+	assert.NotContains(t, body, "internet", "S-76: no text claims the internet is down")
+	assert.Subset(t, f.centreTypes(t), []string{"provider_unreachable", "provider_connections_failing"},
+		"T-24: both kinds are listed by GET /notifications")
 
 	// Row 8: P1 recovers → connections-failing resolves below 2.
 	f.edge.setMode("c1", "answer")
@@ -487,6 +613,7 @@ func TestIncidentTracker_ConnectionsFailingDerivedRule(t *testing.T) {
 	require.True(t, ok, "row 8: the derived resolution creates the restored entry")
 	assert.Contains(t, restored.Title, "Connections to AI providers restored",
 		"§14.3: the derived resolution's restored entry reads 'Connections to AI providers restored'")
+	assert.Contains(t, f.centreTypes(t), "connection_restored", "T-24: connection_restored is listed by GET /notifications")
 
 	// D64: no probe traffic — the edge saw exactly the dispatched attempts
 	// of the fixture's turns, never a tracker probe.
@@ -544,6 +671,7 @@ func TestIncidentTracker_ConnectionsFailingCausesCappedAtTen(t *testing.T) {
 	require.NotNil(t, entry.CausesOmitted)
 	assert.Equal(t, 1, *entry.CausesOmitted, "row 16: causes_omitted counts the rest")
 	assert.Equal(t, "tprov-x01", entry.Causes[0].Provider, "row 16: earliest incident first")
+	assert.Contains(t, derefString(entry.Body), "and 1 more", "§13.6: the body names how many are not listed")
 }
 
 func TestIncidentTracker_RestartSeedsOpenEntries(t *testing.T) {
@@ -594,9 +722,8 @@ func TestIncidentTracker_RestartSeedsOpenEntries(t *testing.T) {
 func TestIncidentTracker_DiskAndMemoryKindsControl(t *testing.T) {
 	// D73/D74 controls (DS-INC rows 14, 18-adjacent): a failed session-store
 	// write (EACCES — not no-space) opens nothing, and a host without a
-	// memory measurement never raises the memory kinds. The no-space OPENER
-	// (row 13) and the memory-pressure transitions need an ENOSPC /
-	// pressure-signal seam and are stated gaps of this pack.
+	// memory measurement never raises the memory kinds. The no-space opener
+	// (row 13) and the memory-pressure transitions have their own tests below.
 	f := newTrackerFixture(t, []string{"d"}, "")
 	f.al.SetTurnWaitBudget(time.Millisecond)
 	f.edge.setMode("d", "reset")
@@ -626,6 +753,129 @@ func TestIncidentTracker_DiskAndMemoryKindsControl(t *testing.T) {
 		_, ok := f.latestOf(t, kind)
 		assert.False(t, ok,
 			"D73/D74: a non-no-space write failure opens no resource incident, and an unmeasured host never raises %s", kind)
+	}
+}
+
+func TestIncidentTracker_DiskNoSpaceThroughRealWrites(t *testing.T) {
+	// D73 / R2-MAJ-005, DS-INC row 13, S-109 and §14.3: the disk incident opens
+	// from a real write that fails for lack of space (the fault sits below
+	// fileutil.WriteFileAtomic) and resolves on the next successful observed
+	// write. The notification store's own writes, under <data>/notifications/,
+	// neither open nor resolve it.
+	f := newTrackerFixtureIn(t, []string{"d"}, "", true)
+	chat := f.newChat(t, "tagent-d")
+
+	const (
+		writesWork int32 = iota
+		notificationWritesFail
+		otherWritesFail
+	)
+	var mode atomic.Int32
+	notificationsDir := filepath.Join(f.home, "notifications") + string(filepath.Separator)
+	restore := fileutil.SetWriteFaultForTest(func(path string, _ []byte) error {
+		own := strings.HasPrefix(path, notificationsDir)
+		switch mode.Load() {
+		case notificationWritesFail:
+			if own {
+				return syscall.ENOSPC
+			}
+		case otherWritesFail:
+			if !own {
+				return syscall.ENOSPC
+			}
+		}
+		return nil
+	})
+	t.Cleanup(restore)
+	writeSession := func(title string) error {
+		return f.al.GetSessionStore().SetMeta(chat, session.MetaPatch{Title: &title})
+	}
+	writeNotification := func(id string) error {
+		_, err := f.store.Create(notifications.Notification{
+			Recipient: "tracker-owner", ID: id, Type: "knowledge_drift", Title: "fixture entry", Severity: "info",
+		})
+		return err
+	}
+	disk := func() (generated.Notification, bool) { return f.latestOf(t, "resources_low") }
+
+	mode.Store(notificationWritesFail)
+	require.ErrorIs(t, writeNotification("own-write-fails"), syscall.ENOSPC, "fixture: the store's write fails")
+	time.Sleep(500 * time.Millisecond)
+	_, opened := disk()
+	require.False(t, opened, "§14.3: a failed notification-store write opens no disk incident")
+
+	mode.Store(otherWritesFail)
+	require.ErrorIs(t, writeSession("a write with no space left"), syscall.ENOSPC, "fixture: the session write fails")
+	f.waitFor(t, func() bool { _, ok := disk(); return ok }, "D73: a no-space session write opens the disk incident")
+	entry, _ := disk()
+	require.Nil(t, entry.ResolvedAtMs, "the incident is open")
+	assert.Contains(t, f.centreTypes(t), "resources_low", "T-24: the disk incident is listed by GET /notifications")
+
+	require.NoError(t, writeNotification("own-write-works"), "fixture: the store's write succeeds")
+	time.Sleep(500 * time.Millisecond)
+	entry, _ = disk()
+	require.Nil(t, entry.ResolvedAtMs, "§14.3: a successful notification-store write does not resolve it")
+
+	mode.Store(writesWork)
+	require.NoError(t, writeSession("space is back"))
+	f.waitFor(t, func() bool { entry, ok := disk(); return ok && entry.ResolvedAtMs != nil },
+		"D73: the next successful observed write resolves the disk incident")
+}
+
+func TestIncidentTracker_MemoryPressureThroughRealAdmission(t *testing.T) {
+	// D74, DS-INC and §14.3 (resources): memory opens on the measured pressure
+	// going high and resolves when it ends; concurrency_reduced opens while the
+	// memory cap is the binding limit and resolves when it stops binding. The
+	// pressure reading is the only fake; the admission is the real one a chat
+	// message goes through.
+	f := newTrackerFixture(t, []string{"d"}, "")
+	f.edge.setMode("d", "answer")
+	var high atomic.Bool
+	t.Cleanup(config.SetMemoryProviderForTest(
+		func() (bool, bool) { return high.Load(), true },
+		func() (uint64, bool) { return 8 << 30, true }))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); _ = f.al.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-stopped:
+		case <-time.After(15 * time.Second):
+			t.Error("the inbound loop did not stop")
+		}
+	})
+	// Each message goes to a new chat, so each one is an admission decision (a
+	// follow-up in a running chat reuses its slot without deciding again).
+	sendMessage := func() {
+		t.Helper()
+		chat := f.newChat(t, "tagent-d")
+		require.NoError(t, f.bus.PublishInbound(ctx, bus.InboundMessage{
+			Channel: "webchat", ChatID: chat, SessionID: chat, Content: "hello", UserInitiated: true,
+			Metadata: map[string]string{"agent_id": "tagent-d", "workspace_id": testHarnessWorkspaceMembershipID},
+		}))
+	}
+
+	before := f.edge.callsFor("d")
+	sendMessage()
+	f.waitFor(t, func() bool { return f.edge.callsFor("d") > before }, "control: a chat message reaches a turn")
+	_, low := f.latestOf(t, "resources_low")
+	require.False(t, low, "control: no memory incident while memory is fine")
+
+	high.Store(true)
+	sendMessage()
+	for _, kind := range []string{"resources_low", "concurrency_reduced"} {
+		f.waitFor(t, func() bool { entry, ok := f.latestOf(t, kind); return ok && entry.ResolvedAtMs == nil },
+			"D74: high memory pressure opens "+kind)
+		assert.Contains(t, f.centreTypes(t), kind, "T-24: %s is listed by GET /notifications", kind)
+	}
+
+	high.Store(false)
+	sendMessage()
+	for _, kind := range []string{"resources_low", "concurrency_reduced"} {
+		f.waitFor(t, func() bool { entry, ok := f.latestOf(t, kind); return ok && entry.ResolvedAtMs != nil },
+			"D74: the end of the pressure resolves "+kind)
 	}
 }
 
