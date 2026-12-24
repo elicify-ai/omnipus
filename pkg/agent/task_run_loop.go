@@ -778,6 +778,12 @@ func (te *TaskExecutor) consumeTaskAttempt(
 		return ""
 	}
 
+	// A self-created task's retry keeps the self exemption its failed run
+	// started under (#1261, FR-034 gap 3); the carried budget still applies.
+	if retryCarryKeepsSelfExemption(t, carried) {
+		carried.Direct = false
+	}
+
 	newAttempt := t.AttemptCount + 1
 	nextStatus := task.StatusNext
 	patch := task.Patch{AttemptCount: &newAttempt, Status: &nextStatus}

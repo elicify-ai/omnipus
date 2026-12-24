@@ -2113,6 +2113,14 @@ func (tu *taskUpdateToolExecute) applyReassignment() (*ToolResult, bool) {
 	tu.patch.AgentID = &agentID
 	if tu.t.initiatorFn != nil {
 		ini := tu.t.initiatorFn(tu.ctx)
+		// A reassigned plan step runs under its reassigner, checked again at
+		// pickup: the plan's approval is not standing authority for a step
+		// handed on later (#1261, FR-034 gap 2). Direct marks that.
+		if ini != nil && tu.existing.PlanID != "" {
+			reassigner := *ini
+			reassigner.Direct = true
+			ini = &reassigner
+		}
 		tu.patch.Initiator = &ini
 	}
 	tu.updatedFields = append(tu.updatedFields, "agent_id")

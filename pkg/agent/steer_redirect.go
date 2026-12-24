@@ -249,17 +249,33 @@ func (al *AgentLoop) awaitStoppedAndRevive(ctx context.Context, initial *session
 	}
 }
 
+// errHelperFinalEnd marks the refusal a revival returns for a helper whose
+// isolated copy ended at a clean final end, or of which only part is left
+// (#1979, spec continuation refusals C-1…C-3 and S-1). Its text already says
+// what to do next, so the redirect report adds no advice of its own.
+var errHelperFinalEnd = errors.New("helper reached its final end")
+
 // reportUndeliveredRedirect tells the redirecting parent, through the same
 // visible subagent_message channel the queued-steering abandonment uses,
 // that the replacement instruction did not land — never a silent drop.
+// When the cause is a final-end refusal (errHelperFinalEnd), the report ends
+// after that reason: re-issuing the redirect or resuming cannot work (#1979).
 func (al *AgentLoop) reportUndeliveredRedirect(sessionID string, rec *session.LifecycleRecord, cause error) {
 	parentID := steerParentSessionID(rec)
 	if strings.TrimSpace(parentID) == "" {
 		return
 	}
-	al.deliverSubagentMessage(parentID, rec, "error",
-		fmt.Sprintf("Redirect for session %s was not applied: %v. Re-issue delegate redirect, or use delegate resume.",
-			sessionID, cause), nil)
+	al.deliverSubagentMessage(parentID, rec, "error", undeliveredRedirectText(sessionID, cause), nil)
+}
+
+// undeliveredRedirectText is the "redirect not applied" report for cause.
+func undeliveredRedirectText(sessionID string, cause error) string {
+	if errors.Is(cause, errHelperFinalEnd) {
+		return fmt.Sprintf("Redirect for session %s was not applied: %s.",
+			sessionID, strings.TrimSuffix(strings.TrimSpace(cause.Error()), "."))
+	}
+	return fmt.Sprintf("Redirect for session %s was not applied: %v. Re-issue delegate redirect, or use delegate resume.",
+		sessionID, cause)
 }
 
 // RedirectPending reports whether a redirect of sessionID has stopped (or is
