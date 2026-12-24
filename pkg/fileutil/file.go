@@ -86,6 +86,15 @@ func SetAfterRenameFaultForTest(f func(path string) error) (restore func()) {
 //	// Public readable file
 //	err := utils.WriteFileAtomic("public.txt", data, 0o644)
 func WriteFileAtomic(path string, data []byte, perm os.FileMode) error {
+	err := writeFileAtomic(path, data, perm)
+	// The outcome goes to the non-blocking disk observer (notifications spec
+	// §14.3, D73); err is returned exactly as the write produced it.
+	observeWrite(path, err)
+	return err
+}
+
+// writeFileAtomic is WriteFileAtomic's body.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	if f := writeFault.Load(); f != nil && *f != nil {
 		if err := (*f)(path, data); err != nil {
 			return fmt.Errorf("fileutil: write %q: %w", path, err)

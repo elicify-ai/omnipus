@@ -1,14 +1,13 @@
 // NotificationsSection.rows.test.tsx — §9.3 "Profile → Notifications, below
 // Chat display" (clarified 2026-12-02, Chief Architect 17:02Z: not a Settings
 // tab, #1519 FR-001 keeps Settings at 12 sections): the row structure
-// (R-PREF-1), the 11 landing-1 kinds only (§1.6), the Needs-you locks with
+// (R-PREF-1), all 19 kinds (§6/S-L2-03), the Needs-you locks with
 // their copy (§9.1, D69/D67), the "Also pop up" disable rule (§9.1), and the
 // Loading / Load-failed / defaults states of §9.3's state table.
 //
-// ORACLE: notifications spec §9.3 (UI + state table, line 868 as clarified),
-// §9.1 (locks, the disable rule, load_state), §1.6 line 154 (exactly the 11
-// produced kinds in the preferences screens), §6 (the kind → category
-// grouping). Never the code under test.
+// ORACLE: notifications spec §9.3 (UI + state table), §9.1 (locks, the
+// disable rule, load_state), §6 and notifications-1604-landing2-spec.md
+// S-L2-03 (exactly 19 produced kinds). Never the code under test.
 //
 // MOCK BOUNDARY: '@/lib/api' (the REST client) only — the preferences GET is
 // answered with harness fixtures shaped by the generated contract types; the
@@ -75,7 +74,31 @@ vi.mock('@/components/settings/ProfileSection', () => ({ ProfileSection: () => n
 vi.mock('@/components/settings/ChatSection', () => ({ ChatSection: () => null }))
 
 import { ProfileScreen } from '@/components/screens/ProfileScreen'
-import { makePreferences } from '@/test/notifications-harness'
+import { makePreferences as makeBasePreferences } from '@/test/notifications-harness'
+
+const INCIDENT_KINDS = [
+  'provider_unreachable', 'provider_error', 'provider_quota_exhausted', 'provider_rate_limited',
+  'provider_connections_failing', 'connection_restored', 'resources_low', 'concurrency_reduced',
+] as const
+
+// §6/S-L2-03 fixture: all eight added kinds are System-wide, On/On and
+// unlocked. Keep the REST boundary independent of the UI under test.
+function makePreferences(overrides: Parameters<typeof makeBasePreferences>[0] = {}): NotificationPreferences {
+  const base = makeBasePreferences(overrides)
+  const global = { ...base.global }
+  for (const kind of INCIDENT_KINDS) global[kind] = { notify: true, popup: true }
+  return {
+    ...base,
+    global,
+    catalogue: [
+      ...base.catalogue.filter((row) => !INCIDENT_KINDS.some((kind) => kind === row.kind)),
+      ...INCIDENT_KINDS.map((kind) => ({
+        kind, category: 'system_wide' as const, workspace_overridable: false,
+        default_notify: true, default_popup: true, notify_locked: false, popup_locked: false,
+      })),
+    ],
+  }
+}
 
 function makeClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -124,22 +147,18 @@ describe('§9.3 — the Profile section, the rows and the locks', () => {
     ).toBeTruthy()
   })
 
-  it('lists exactly the 11 landing-1 kinds — by identity, not only by count (§1.6, §9.3, §6)', async () => {
+  it('lists exactly 19 kinds by identity, with no Stop row (§6, §9.3, S-L2-03)', async () => {
     renderScreen()
 
-    // Exactly 11 of each switch — a 12th row (a landing-2 kind, §1.6) would
-    // break this count; so would a missing row.
+    // Exactly 19 of each switch: either an omitted or an extra kind fails.
     await waitFor(() => {
-      expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(11)
+      expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(19)
     })
-    expect(screen.getAllByRole('switch', { name: 'Also pop up' })).toHaveLength(11)
+    expect(screen.getAllByRole('switch', { name: 'Also pop up' })).toHaveLength(19)
 
-    // §1.6 line 154: exactly these 11 produced kinds are visible. The row
-    // identity on screen is the §6 catalogue description — §9.3 renders "per
-    // kind one row with a one-line description", and the §6 table's
-    // description column is that copy. (The "(existing)" tag on
-    // knowledge_drift is spec status, not UI copy, so it is not asserted.)
-    const landing1Rows = [
+    // §6: each produced kind has its description row (§9.3). Parenthetical
+    // status notes about a replaced kind or an existing producer are not copy.
+    const rows = [
       'Agent needs your approval', // approval_requested
       'Agent asked a question and is waiting', // question_asked
       'Goal paused — waiting for you or blocked', // goal_paused
@@ -151,34 +170,22 @@ describe('§9.3 — the Profile section, the rows and the locks', () => {
       'Goal reached', // goal_reached
       'Goal given up', // goal_given_up
       'Knowledge base search index rebuilt after drift', // knowledge_drift
+      'Provider unreachable (network failure)', // provider_unreachable
+      'Provider returned an error (API failure)', // provider_error
+      'Provider balance or quota exhausted', // provider_quota_exhausted
+      'Provider rate limit hit', // provider_rate_limited
+      'Connections to AI providers are failing', // provider_connections_failing
+      'Provider connection restored', // connection_restored
+      'System resources low (memory, disk)', // resources_low
+      'Concurrency limit reduced because resources are low', // concurrency_reduced
     ]
-    for (const row of landing1Rows) {
-      expect(
-        screen.queryByText(row),
-        `§1.6: the ${row} row (a landing-1 kind) must be listed`,
-      ).not.toBeNull()
+    expect(rows).toHaveLength(19)
+    for (const row of rows) {
+      expect(screen.getByText(row), `§6/S-L2-03: ${row} must be listed`).toBeInTheDocument()
     }
 
-    // The negative half with the 11 positives above as its control: two
-    // landing-2 kinds (§1.6's Out list) must not appear — a count-only oracle
-    // cannot see a catalogue swap, this pair can.
-    expect(
-      screen.queryByText('Provider returned an error (API failure)'), // provider_error
-      '§1.6: provider_error is a landing-2 kind — not listed until landing 2',
-    ).toBeNull()
-    expect(
-      screen.queryByText('System resources low (memory, disk)'), // resources_low
-      '§1.6: resources_low is a landing-2 kind — not listed until landing 2',
-    ).toBeNull()
-    // D68 12:05Z: stop_notice keeps working in landing 1 but has NO
-    // preference row — GET preferences leaves it out, so the section shows no
-    // switch for it (the producer notifies without a switch). Its label lives
-    // in the generated kind vocabulary, so a row that leaked in would be
-    // visible by name.
-    expect(
-      screen.queryByText('Stop did not fully take effect'), // stop_notice
-      'D68: stop_notice has no preference row in landing 1',
-    ).toBeNull()
+    // §6/D68: Stop is a chat line, not a configurable centre kind.
+    expect(screen.queryByText('Stop did not fully take effect'), 'FR-L2-3: no Stop preference row').toBeNull()
 
     // §9.3: three category groups.
     expect(screen.getByText('Needs you'), 'the Needs you group').toBeInTheDocument()
@@ -190,7 +197,7 @@ describe('§9.3 — the Profile section, the rows and the locks', () => {
     renderScreen()
 
     await waitFor(() => {
-      expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(11)
+      expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(19)
     })
     // §9.1 line 853 also has the UI disable "Also pop up" where Notify me is
     // off (4 kinds), so a count of *disabled* switches would see 10 — the
@@ -216,7 +223,7 @@ describe('§9.3 — the Profile section, the rows and the locks', () => {
     renderScreen()
 
     await waitFor(() => {
-      expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(11)
+      expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(19)
     })
     const notify = screen.getAllByRole('switch', { name: 'Notify me' })
     const popups = screen.getAllByRole('switch', { name: 'Also pop up' })
@@ -301,7 +308,7 @@ describe('§9.3 state table — Loading, Load failed, defaults', () => {
     renderScreen()
 
     await waitFor(() => {
-      expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(11)
+      expect(screen.queryAllByRole('switch', { name: 'Notify me' })).toHaveLength(19)
     })
     expect(screen.queryByTestId('query-error-state'), 'defaults is a healthy state').toBeNull()
   })
