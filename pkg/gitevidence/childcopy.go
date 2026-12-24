@@ -8,8 +8,10 @@ package gitevidence
 // Child copies (#1979, spec "delegation-isolated-workspace-spec.md"): a
 // delegated child can work in its own complete copy of one project
 // repository, with its own .git folder. The source repository's .git is
-// never shared with the copy: the copy receives the base commit by a fetch,
-// and at the end the source takes the copy's branch back by a fetch. These
+// never shared with the copy: the copy receives the base commit's objects,
+// and at the end the source takes the copy's new commits and branch back,
+// both without a git transfer command between the two (see "Engine git"
+// below). These
 // functions sit beside the plan-engine isolation ladder in isolation.go and
 // never call into it (FR-018).
 //
@@ -18,16 +20,17 @@ package gitevidence
 //     identity, never by a name, a prefix or path text (R9, FR-028).
 //   - ResolveCopyBase: the cached origin/HEAD commit, else the HEAD commit,
 //     with no network fetch (FR-008); an unborn repository is ErrNoCommits (R3).
-//   - CreateChildCopy: git init in the copy folder, a fetch of only the base
-//     commit (with its history) from the source, the branch and its checkout,
-//     and the source's origin URL and author identity in the copy's config.
+//   - CreateChildCopy: git init in the copy folder, the objects of only the
+//     base commit (with its history) from the source, the branch and its
+//     checkout, and the source's origin URL and author identity in the
+//     copy's config.
 //     No hardlinks, no shared object store, no alternates (FR-007, FR-008).
-//   - FetchChildCopy / CheckChildCopy: at the end the source fetches only the
+//   - FetchChildCopy / CheckChildCopy: at the end the source takes only the
 //     copy's branch, after the copy's .git passed VerifyCopyGitDir; the check
-//     compares the fetched tip with the base and the copy's files with the
-//     base using the source's git data and a private index (FR-012, FR-029,
-//     FR-036). No engine git call reads the copy's configuration once the
-//     helper has worked in it.
+//     compares the copy's refs with the base and the copy's files with the
+//     base using the source's objects and a private index (FR-012, FR-029,
+//     FR-036). No engine git call reads the copy's or the source's
+//     configuration.
 //   - RemoveChildCopy / SettleAdmissionCopy: the copy folder is deleted
 //     without any git call; a link in its place is never followed.
 //   - VerifyRecoveryCandidate: the crash-leftover check of FR-037, read from
@@ -42,12 +45,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/storage"
 
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
@@ -74,6 +77,18 @@ var (
 	// ErrCopyFolderExists: the copy folder is already there, so a new copy
 	// is not created in it and the folder is left untouched.
 	ErrCopyFolderExists = errors.New("gitevidence: isolated copy folder already exists")
+	// ErrGitDataOutside: the repository's git folder or its common folder
+	// resolves outside the workspace the repository is named in (#1979).
+	ErrGitDataOutside = errors.New("gitevidence: the repository's git data lies outside its workspace")
+	// ErrRefStore: the repository keeps its refs in a store Omnipus does not
+	// write (reftable), so no branch is written into it.
+	ErrRefStore = errors.New("gitevidence: the repository's ref store cannot be written safely")
+	// ErrSHA256Repository: the repository names its objects with SHA-256,
+	// which the branch writer does not support; no copy is made.
+	ErrSHA256Repository = errors.New("gitevidence: SHA-256 repositories are not supported for isolated copies")
+	// errNotPlainFile: a file the engine reads itself is a link or a special
+	// file (a named pipe, a socket or a device), so it is not opened.
+	errNotPlainFile = errors.New("gitevidence: not a plain file")
 )
 
 // GitError is a failed engine git operation with git's own output, which
@@ -95,6 +110,34 @@ func (e *GitError) Unwrap() error { return e.Err }
 type RepoIdentity struct {
 	TopLevel  string
 	CommonDir string
+	// GitDir is the real git folder of the checkout at TopLevel (the
+	// common folder itself, unless it is a linked worktree).
+	GitDir string
+}
+
+// GitDataWithin is nil when id's git folder and common folder both lie
+// inside root, compared by real path (symlinks followed) (#1979). A git
+// folder or common folder elsewhere is ErrGitDataOutside, as a
+// *CopyProblemError; a root that cannot be resolved is another error, so
+// the caller refuses instead of skipping the check.
+func (id RepoIdentity) GitDataWithin(root string) error {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return fmt.Errorf("gitevidence: resolve %s: %w", root, err)
+	}
+	for _, dir := range []string{id.GitDir, id.CommonDir} {
+		if dir == "" || !insideDir(realRoot, dir) {
+			return copyProblem(ErrGitDataOutside, "the project's git data is not inside its workspace",
+				fmt.Sprintf("git folder %s, common folder %s, workspace %s", id.GitDir, id.CommonDir, realRoot))
+		}
+	}
+	return nil
+}
+
+// insideDir reports whether path is dir or lies below it.
+func insideDir(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 // SameRepositoryAt reports whether id names the repository whose top
@@ -181,7 +224,7 @@ func InspectRepository(dir string) (RepoIdentity, error) {
 	if err != nil {
 		return RepoIdentity{}, err
 	}
-	return RepoIdentity{TopLevel: resolved, CommonDir: commonDir}, nil
+	return RepoIdentity{TopLevel: resolved, CommonDir: commonDir, GitDir: gitDir}, nil
 }
 
 // resolveDotGit returns the real git directory of the checkout at top.
@@ -344,8 +387,8 @@ func VerifyRecoveryCandidate(copyDir, branch string) (bool, error) {
 	return strings.TrimSpace(string(raw)) == "ref: refs/heads/"+branch, nil
 }
 
-// CopyProblemError is a VerifyCopyGitDir refusal: Kind is ErrCopyMissing or
-// ErrCopyUnsafe, Plain the reason in plain words for a person ("its .git
+// CopyProblemError is a VerifyCopyGitDir or GitDataWithin refusal: Kind is
+// ErrCopyMissing, ErrCopyUnsafe or ErrGitDataOutside, Plain the reason in plain words for a person ("its .git
 // folder is a link"), Detail the path-level fact for logs.
 type CopyProblemError struct {
 	Kind   error
@@ -446,126 +489,238 @@ func requirePlainDir(p, name string) error {
 	return nil
 }
 
-// filterKeyPattern matches the filter driver commands git would run on
-// checkout and status (clean, smudge, long-running process).
-var filterKeyPattern = regexp.MustCompile(`^filter\.(.+)\.(clean|smudge|process)$`)
+// Engine git (FR-029, #1979): every git call that does work runs with an
+// empty git folder Omnipus made itself (engineGitDir) as its git folder,
+// never with the project's or the copy's, so no setting, hook, filter,
+// file-system monitor or transfer command of either repository is read.
+// Objects come from GIT_OBJECT_DIRECTORY, files from --work-tree. The
+// system and global settings are switched off, and so is the lazy fetch of
+// missing objects. Branches are written without git, with go-git, into the
+// common git folder. The only git calls left with a repository of the
+// person as their git folder are pure lookups of settings (gitLookup).
 
-// engineGitArgs returns the leading "-c" arguments that switch off the
-// callbacks a repository's configuration can make git run (FR-029): hooks,
-// the file-system monitor and content filter drivers. Filter names are read
-// from the configuration git itself sees (includes followed); reading
-// configuration runs no callback.
-func engineGitArgs(ctx context.Context, repoDir string) ([]string, error) {
-	args := []string{
-		"-c", "core.hooksPath=" + os.DevNull,
-		"-c", "core.fsmonitor=false",
-	}
-	out, err := runEngineGit(ctx, append(append([]string{}, args...),
-		"-C", repoDir, "config", "--name-only", "--get-regexp", `^filter\.`)...)
-	if err != nil {
-		var ge *GitError
-		// git config exits 1 when no key matches: no filter is configured.
-		if errors.As(err, &ge) && ge.Output == "" {
-			var exitErr *exec.ExitError
-			if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-				return args, nil
-			}
-		}
-		return nil, err
-	}
-	names := map[string]bool{}
-	for _, key := range strings.Split(strings.TrimSpace(out), "\n") {
-		if m := filterKeyPattern.FindStringSubmatch(strings.TrimSpace(key)); m != nil {
-			names[m[1]] = true
-		}
-	}
-	sorted := make([]string, 0, len(names))
-	for n := range names {
-		sorted = append(sorted, n)
-	}
-	sort.Strings(sorted)
-	for _, n := range sorted {
-		args = append(args,
-			"-c", "filter."+n+".clean=",
-			"-c", "filter."+n+".smudge=",
-			"-c", "filter."+n+".process=",
-			"-c", "filter."+n+".required=false",
-		)
-	}
-	return args, nil
+// engineEnv lists the variables an engine git call that does work adds to
+// the closed child environment: no prompt, no system or global settings and
+// no lazy fetch, plus extra.
+func engineEnv(extra ...string) []string {
+	return append([]string{
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=" + os.DevNull,
+		"GIT_NO_LAZY_FETCH=1",
+	}, extra...)
 }
 
-// runEngineGit runs git with the closed child environment and returns its
-// standard output; a failure carries git's combined output.
-func runEngineGit(ctx context.Context, args ...string) (string, error) {
-	return runEngineGitInput(ctx, "", "", args...)
+// gitRun is one git call: args, the variables it adds to the closed child
+// environment, its working folder and stdin text ("" for none).
+type gitRun struct {
+	args  []string
+	env   []string
+	dir   string
+	stdin string
 }
 
-// runEngineGitInput is runEngineGit with a private index file and stdin
-// text ("" for none of either). With an index file, git also takes no
-// optional locks. The environment is built here from fixed entries only, so
-// the closed child environment stays the single environment source.
-func runEngineGitInput(ctx context.Context, indexFile, stdin string, args ...string) (string, error) {
+// command is the one place an engine git program is made: the closed child
+// environment (sandbox.ScrubGatewayEnv) with no prompt and r's variables.
+func (r gitRun) command(ctx context.Context) *exec.Cmd {
+	// #nosec G204 -- engine-internal git plumbing; every path is resolved by
+	// the engine before the call, and no argument is raw agent input.
+	cmd := exec.CommandContext(ctx, "git", r.args...)
+	env := append(sandbox.ScrubGatewayEnv(), "GIT_TERMINAL_PROMPT=0")
+	env = append(env, r.env...)
+	cmd.Env = env
+	cmd.Dir = r.dir
+	return cmd
+}
+
+// run runs the call and returns its standard output; a failure carries
+// git's combined output as a *GitError.
+func (r gitRun) run(ctx context.Context) (string, error) {
 	if !systemGitAvailable() {
 		return "", ErrGitMissing
 	}
-	// #nosec G204 -- engine-internal git plumbing; every path is resolved by
-	// the engine before the call, and no argument is raw agent input.
-	cmd := exec.CommandContext(ctx, "git", args...)
-	env := append(sandbox.ScrubGatewayEnv(), "GIT_TERMINAL_PROMPT=0")
-	if indexFile != "" {
-		env = append(env, "GIT_INDEX_FILE="+indexFile, "GIT_OPTIONAL_LOCKS=0")
-	}
-	cmd.Env = env
-	if stdin != "" {
-		cmd.Stdin = strings.NewReader(stdin)
+	cmd := r.command(ctx)
+	if r.stdin != "" {
+		cmd.Stdin = strings.NewReader(r.stdin)
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		op := "command"
-		for i := 0; i < len(args); i++ {
-			if args[i] == "-c" || args[i] == "-C" {
-				i++
-				continue
-			}
-			if strings.HasPrefix(args[i], "--git-dir=") || strings.HasPrefix(args[i], "--work-tree=") {
-				continue
-			}
-			op = args[i]
-			break
-		}
-		output := strings.TrimSpace(strings.TrimSpace(stderr.String()) + "\n" + strings.TrimSpace(stdout.String()))
-		return "", &GitError{Op: op, Output: output, Err: err}
+		return "", &GitError{Op: gitOp(r.args), Output: combinedOutput(&stderr, &stdout), Err: err}
 	}
 	return stdout.String(), nil
 }
 
-// gitInRepo runs one engine git command in dir with callbacks disabled.
-func gitInRepo(ctx context.Context, dir string, args ...string) (string, error) {
-	pre, err := engineGitArgs(ctx, dir)
-	if err != nil {
-		return "", err
+func combinedOutput(stderr, stdout *bytes.Buffer) string {
+	return strings.TrimSpace(strings.TrimSpace(stderr.String()) + "\n" + strings.TrimSpace(stdout.String()))
+}
+
+// gitOp is the git subcommand of args, for error messages.
+func gitOp(args []string) string {
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "-c" || a == "-C":
+			i++
+		case strings.HasPrefix(a, "-"):
+		default:
+			return a
+		}
 	}
-	full := append(append(pre, "-C", dir), args...)
-	return runEngineGit(ctx, full...)
+	return "command"
+}
+
+// gitLookup reads settings with the person's own settings in force: the
+// copy takes the origin URL from the project and the author identity the
+// project resolves to (the person's global identity included). It is a
+// pure lookup: git config runs no hook, filter or transfer.
+func gitLookup(ctx context.Context, dir string, args ...string) (string, error) {
+	return gitRun{args: append([]string{"-C", dir}, args...)}.run(ctx)
+}
+
+// Size limits for the files the engine reads itself.
+const (
+	refFileLimit    = 64 << 10
+	packedRefsLimit = 256 << 20
+	ignoreListLimit = 8 << 20
+)
+
+// engineGitDir is an empty bare git folder in a private temporary folder,
+// made with no template, so it holds no hook and no setting beyond what git
+// init writes. Its info/exclude carries the ignore rules a check needs.
+type engineGitDir struct {
+	dir string
+}
+
+// newEngineGitDir makes an empty git folder for SHA-1 objects.
+func newEngineGitDir(ctx context.Context) (*engineGitDir, error) {
+	dir, err := os.MkdirTemp("", "omnipus-git-")
+	if err != nil {
+		return nil, fmt.Errorf("gitevidence: private git folder: %w", err)
+	}
+	g := &engineGitDir{dir: dir}
+	if _, err = (gitRun{args: []string{"init", "-q", "--bare", "--template=", dir}, env: engineEnv(), dir: dir}).run(ctx); err != nil {
+		g.close()
+		return nil, err
+	}
+	return g, nil
+}
+
+func (g *engineGitDir) close() { _ = os.RemoveAll(g.dir) }
+
+// engineCall is one call in g: objects is the object folder git reads and
+// writes, workTree the files ("" for none) and index a private index file
+// ("" for none).
+type engineCall struct {
+	objects  string
+	workTree string
+	index    string
+	stdin    string
+}
+
+func (g *engineGitDir) cmd(c engineCall, args ...string) gitRun {
+	full := []string{"--git-dir=" + g.dir}
+	dir := g.dir
+	if c.workTree != "" {
+		full = append(full, "--work-tree="+c.workTree)
+		dir = c.workTree
+	}
+	extra := []string{"GIT_OBJECT_DIRECTORY=" + c.objects}
+	if c.index != "" {
+		extra = append(extra, "GIT_INDEX_FILE="+c.index, "GIT_OPTIONAL_LOCKS=0")
+	}
+	return gitRun{args: append(full, args...), env: engineEnv(extra...), dir: dir, stdin: c.stdin}
+}
+
+func (g *engineGitDir) run(ctx context.Context, c engineCall, args ...string) (string, error) {
+	return g.cmd(c, args...).run(ctx)
+}
+
+// transfer copies the objects revs names (one rev per line, "^" excludes)
+// from the object folder from into the object folder to: pack-objects on
+// one side, index-pack with its strict checks on the other, both with g as
+// their git folder. No transfer command runs between the two repositories.
+func (g *engineGitDir) transfer(ctx context.Context, from, to, revs string) error {
+	if !systemGitAvailable() {
+		return ErrGitMissing
+	}
+	pack := g.cmd(engineCall{objects: from}, "pack-objects", "--revs", "--stdout", "-q")
+	index := g.cmd(engineCall{objects: to}, "index-pack", "--stdin", "--fix-thin", "--strict")
+	r, w, err := os.Pipe()
+	if err != nil {
+		return fmt.Errorf("gitevidence: object transfer: %w", err)
+	}
+	packCmd := pack.command(ctx)
+	packCmd.Stdin = strings.NewReader(revs)
+	packCmd.Stdout = w
+	var packErr, indexOut, indexErr bytes.Buffer
+	packCmd.Stderr = &packErr
+	indexCmd := index.command(ctx)
+	indexCmd.Stdin = r
+	indexCmd.Stdout = &indexOut
+	indexCmd.Stderr = &indexErr
+	if err = indexCmd.Start(); err != nil {
+		_ = r.Close()
+		_ = w.Close()
+		return fmt.Errorf("gitevidence: start index-pack: %w", err)
+	}
+	_ = r.Close()
+	startErr := packCmd.Start()
+	_ = w.Close()
+	var runPackErr error
+	if startErr != nil {
+		runPackErr = startErr
+	} else {
+		runPackErr = packCmd.Wait()
+	}
+	runIndexErr := indexCmd.Wait()
+	if runPackErr != nil {
+		return &GitError{Op: "pack-objects", Output: strings.TrimSpace(packErr.String()), Err: runPackErr}
+	}
+	if runIndexErr != nil {
+		return &GitError{Op: "index-pack", Output: combinedOutput(&indexErr, &indexOut), Err: runIndexErr}
+	}
+	return nil
+}
+
+// objectsDir is the object folder of the repository id names.
+func (id RepoIdentity) objectsDir() string { return filepath.Join(id.CommonDir, "objects") }
+
+// refStorage opens the ref store of the repository at top, whose common git
+// folder is commonDir, with go-git, for reading and writing branches
+// without git; branches go to the common folder (a linked worktree shares
+// them). A reftable ref store is refused: it cannot be written safely from
+// outside git.
+func refStorage(top, commonDir string) (storage.Storer, error) {
+	if _, err := os.Lstat(filepath.Join(commonDir, "reftable")); err == nil {
+		return nil, fmt.Errorf("%w: %s uses the reftable ref store, which Omnipus does not write", ErrRefStore, commonDir)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("gitevidence: check %s: %w", commonDir, err)
+	}
+	repo, err := openNamedRepository(top)
+	if err != nil {
+		return nil, err
+	}
+	return repo.Storer, nil
 }
 
 // CreateChildCopy creates copyDir as a complete copy of repoDir with its own
 // .git folder, on a new branch at base (FR-007, FR-008): git init in the
-// copy folder, a fetch of only base (with its full history) from the source
-// into the branch, the source's origin URL and author identity written into
-// the copy's configuration, and a checkout of the branch. Nothing is shared
-// with the source: no hardlinks, no shared object store, no alternates. The
-// source repository is only read. Every call runs with the repository
-// callbacks the source's configuration names disabled (FR-029); the copy's
-// configuration at this point is the one written here. copyDir must not
-// exist yet (ErrCopyFolderExists); a failure part-way leaves a partial
-// folder that the caller settles.
+// copy folder, the objects of base with its full history carried over by
+// pack-objects and index-pack, the branch and HEAD written into the copy's
+// files, the files checked out with read-tree into the copy's own index,
+// and the source's origin URL and author identity written into the copy's
+// configuration. Nothing is shared with the source: no hardlinks, no
+// shared object store, no alternates. Every git call that does work has an
+// empty git folder of Omnipus as its git folder (FR-029), so nothing the
+// source's settings name runs; the source is only read. A SHA-256
+// repository is refused. copyDir must not exist yet (ErrCopyFolderExists);
+// a failure part-way leaves a partial folder that the caller settles.
 func CreateChildCopy(ctx context.Context, repoDir, copyDir, branch, base string) error {
 	if !systemGitAvailable() {
 		return ErrGitMissing
+	}
+	if len(base) == 64 && isFullCommitID(base) {
+		return fmt.Errorf("%w: base %s", ErrSHA256Repository, base)
 	}
 	if !isFullHexHash(base) {
 		return fmt.Errorf("gitevidence: base %q is not a full commit id", base)
@@ -576,10 +731,6 @@ func CreateChildCopy(ctx context.Context, repoDir, copyDir, branch, base string)
 		return fmt.Errorf("gitevidence: check copy folder %s: %w", copyDir, err)
 	}
 	src, err := InspectRepository(repoDir)
-	if err != nil {
-		return err
-	}
-	pre, err := engineGitArgs(ctx, src.TopLevel)
 	if err != nil {
 		return err
 	}
@@ -596,26 +747,40 @@ func CreateChildCopy(ctx context.Context, repoDir, copyDir, branch, base string)
 		}
 		return fmt.Errorf("gitevidence: create copy folder %s: %w", copyDir, err)
 	}
-	// protocol.version=2 lets the fetch name one commit by its id, whatever
-	// protocol version a user configuration asks for.
-	pre = append(pre, "-c", "protocol.version=2")
-	run := func(args ...string) error {
-		_, runErr := runEngineGit(ctx, append(append([]string{}, pre...), args...)...)
-		return runErr
-	}
-	if err = run("init", "-q", "--template=", copyDir); err != nil {
+	g, err := newEngineGitDir(ctx)
+	if err != nil {
 		return err
 	}
-	if err = run("-C", copyDir, "fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
-		src.TopLevel, base+":refs/heads/"+branch); err != nil {
+	defer g.close()
+	// The copy's own git folder, made fresh: nothing in it comes from the
+	// source or the person's settings.
+	if _, err = (gitRun{args: []string{"init", "-q", "--template=", copyDir}, env: engineEnv(), dir: g.dir}).run(ctx); err != nil {
 		return err
+	}
+	copyGit := filepath.Join(copyDir, ".git")
+	copyObjects := filepath.Join(copyGit, "objects")
+	if err = g.transfer(ctx, src.objectsDir(), copyObjects, base+"\n"); err != nil {
+		return err
+	}
+	st, err := refStorage(copyDir, copyGit)
+	if err != nil {
+		return err
+	}
+	name := plumbing.NewBranchReferenceName(branch)
+	if err = st.SetReference(plumbing.NewHashReference(name, plumbing.NewHash(base))); err != nil {
+		return fmt.Errorf("gitevidence: write branch %s in %s: %w", branch, copyDir, err)
+	}
+	if err = st.SetReference(plumbing.NewSymbolicReference(plumbing.HEAD, name)); err != nil {
+		return fmt.Errorf("gitevidence: write HEAD in %s: %w", copyDir, err)
 	}
 	for _, kv := range settings {
-		if err = run("-C", copyDir, "config", "--local", kv[0], kv[1]); err != nil {
+		if _, err = (gitRun{args: []string{"config", "--file", filepath.Join(copyGit, "config"), kv[0], kv[1]}, env: engineEnv("GIT_DIR=" + g.dir), dir: g.dir}).run(ctx); err != nil {
 			return err
 		}
 	}
-	return run("-C", copyDir, "checkout", "-q", branch)
+	_, err = g.run(ctx, engineCall{objects: copyObjects, workTree: copyDir, index: filepath.Join(copyGit, "index")},
+		"read-tree", "-u", "--reset", base)
+	return err
 }
 
 // copySettingsFromSource returns the settings a copy takes over from its
@@ -640,10 +805,10 @@ func copySettingsFromSource(ctx context.Context, srcTop string) ([][2]string, er
 	return settings, nil
 }
 
-// gitConfigValue reads one configuration value of the repository at dir;
-// ok is false when the key is not set.
+// gitConfigValue reads one configuration value of the repository at dir
+// (a pure lookup, see gitLookup); ok is false when the key is not set.
 func gitConfigValue(ctx context.Context, dir, key string) (value string, ok bool, err error) {
-	out, err := gitInRepo(ctx, dir, "config", "--get", key)
+	out, err := gitLookup(ctx, dir, "config", "--get", key)
 	if err != nil {
 		if isExitCode(err, 1) {
 			return "", false, nil
@@ -660,37 +825,136 @@ func isExitCode(err error, code int) bool {
 }
 
 // FetchChildCopy takes the copy's branch over into the source repository
-// (end of the run, after every process of the helper is gone): the source
-// fetches only refs/heads/<branch> from copyDir's .git into its own branch
-// of the same name. The copy is checked first with VerifyCopyGitDir; when
-// that fails nothing is fetched and the error says why. The fetch runs in
-// the source with its callbacks disabled; it reads no configuration of the
-// copy beyond what serving a fetch reads, and never forces an existing
-// source branch.
+// (end of the run, after every process of the helper is gone). The copy is
+// checked first with VerifyCopyGitDir; when that fails nothing is taken
+// over and the error says why. The branch tip is read from the copy's ref
+// files; the commits of the tip the source does not have yet are carried
+// over by pack-objects and index-pack with an empty git folder of Omnipus,
+// so no setting of the copy or the source is read (FR-029). The source's
+// branch is then written with go-git into its common git folder: created
+// when missing, moved forward when it is an ancestor of the tip and still
+// holds the value read, and never forced. It is read back after writing.
 func FetchChildCopy(ctx context.Context, repoDir, copyDir, branch string) error {
 	if err := VerifyCopyGitDir(copyDir); err != nil {
 		return err
 	}
-	_, err := gitInRepo(ctx, repoDir, "fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules",
-		filepath.Join(copyDir, ".git"), "refs/heads/"+branch+":refs/heads/"+branch)
-	return err
+	refs, err := copyRefs(copyDir)
+	if err != nil {
+		return err
+	}
+	tip := refs["refs/heads/"+branch]
+	if tip == "" {
+		return fmt.Errorf("gitevidence: %s has no commit on branch %s to take over", copyDir, branch)
+	}
+	if len(tip) == 64 {
+		return fmt.Errorf("%w: branch %s at %s", ErrSHA256Repository, branch, tip)
+	}
+	src, err := InspectRepository(repoDir)
+	if err != nil {
+		return err
+	}
+	g, err := newEngineGitDir(ctx)
+	if err != nil {
+		return err
+	}
+	defer g.close()
+	copyObjects := filepath.Join(copyDir, ".git", "objects")
+	present, err := g.commitsPresent(ctx, copyObjects, src.objectsDir(), tip)
+	if err != nil {
+		return err
+	}
+	if !present[tip] {
+		var revs strings.Builder
+		revs.WriteString(tip + "\n")
+		for sha := range present {
+			revs.WriteString("^" + sha + "\n")
+		}
+		if err = g.transfer(ctx, copyObjects, src.objectsDir(), revs.String()); err != nil {
+			return err
+		}
+	}
+	return g.setSourceBranch(ctx, src, branch, tip)
+}
+
+// commitsPresent lists the commits of tip's history (read from the object
+// folder from) that the object folder to already holds.
+func (g *engineGitDir) commitsPresent(ctx context.Context, from, to, tip string) (map[string]bool, error) {
+	history, err := g.run(ctx, engineCall{objects: from}, "rev-list", tip)
+	if err != nil {
+		return nil, err
+	}
+	answer, err := g.run(ctx, engineCall{objects: to, stdin: history}, "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	if err != nil {
+		return nil, err
+	}
+	present := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(answer), "\n") {
+		if sha, kind, ok := strings.Cut(line, " "); ok && kind == "commit" {
+			present[sha] = true
+		}
+	}
+	return present, nil
+}
+
+// setSourceBranch points the source's branch at tip with go-git (D1): the
+// branch lives in the common git folder (the source may be a linked
+// worktree); an existing branch is replaced only when tip contains it and
+// it still holds the value read; the result is read back.
+func (g *engineGitDir) setSourceBranch(ctx context.Context, src RepoIdentity, branch, tip string) error {
+	st, err := refStorage(src.TopLevel, src.CommonDir)
+	if err != nil {
+		return err
+	}
+	name := plumbing.NewBranchReferenceName(branch)
+	want := plumbing.NewHash(tip)
+	old, err := st.Reference(name)
+	switch {
+	case errors.Is(err, plumbing.ErrReferenceNotFound):
+		old = nil
+	case err != nil:
+		return fmt.Errorf("gitevidence: read branch %s of %s: %w", branch, src.TopLevel, err)
+	case old.Type() != plumbing.HashReference:
+		return fmt.Errorf("gitevidence: branch %s of %s is a symbolic ref, so it is not replaced", branch, src.TopLevel)
+	case old.Hash() == want:
+		return nil
+	default:
+		_, ancErr := g.run(ctx, engineCall{objects: src.objectsDir()}, "merge-base", "--is-ancestor", old.Hash().String(), tip)
+		if isExitCode(ancErr, 1) {
+			return fmt.Errorf("gitevidence: branch %s of %s is at %s, which %s does not contain, so it is not replaced", branch, src.TopLevel, old.Hash(), tip)
+		}
+		if ancErr != nil {
+			return ancErr
+		}
+	}
+	if err = st.CheckAndSetReference(plumbing.NewHashReference(name, want), old); err != nil {
+		return fmt.Errorf("gitevidence: write branch %s of %s: %w", branch, src.TopLevel, err)
+	}
+	back, err := st.Reference(name)
+	if err != nil {
+		return fmt.Errorf("gitevidence: read back branch %s of %s: %w", branch, src.TopLevel, err)
+	}
+	if back.Hash() != want {
+		return fmt.Errorf("gitevidence: branch %s of %s reads %s after writing %s", branch, src.TopLevel, back.Hash(), tip)
+	}
+	return nil
 }
 
 // CheckChildCopy reports whether the copy at copyDir changed against base,
-// the commit saved at admission (FR-012, FR-036). It needs no fetch: a clean
-// copy is removed without its branch ever reaching the project, and only a
-// changed copy is fetched. Changed means: the copy has no branch named
-// branch, or HEAD or any branch (its own included), tag, stash or other ref
-// of the copy names a commit other than base (read from the copy's files,
-// see copyRefs); a nested repository (a .git anywhere below the copy's top);
-// or a file in the copy that differs from base (modified, deleted, renamed,
-// or untracked; an ignored file counts only when the rule hiding it comes
-// from a .gitignore base did not have, see ignoredByNewRule). The files are
-// compared with the source's git folder, which already has base, and a
-// private index, submodules ignored, so no configuration of the copy is
-// read. A missing folder, a copy whose .git is not a plain folder of its
-// own, or refs that cannot be read is an error: the check could not decide
-// (FR-024).
+// the commit saved at admission (FR-012, FR-036). It needs no transfer: a
+// clean copy is removed without its branch ever reaching the project, and
+// only a changed copy is handed over. Changed means: the copy has no branch
+// named branch, or HEAD or any branch (its own included), tag, stash or
+// other ref of the copy names a commit other than base (read from the
+// copy's files, see copyRefs); a nested repository (a .git anywhere below
+// the copy's top); or a file in the copy that differs from base (modified,
+// deleted, renamed, or untracked; an ignored file counts only when the rule
+// hiding it comes from a .gitignore base did not have, see
+// ignoredByNewRule). The files are compared with the source's objects,
+// which already have base, an empty git folder of Omnipus and a private
+// index, submodules ignored, so no configuration of the copy or the source
+// is read. A missing folder, a copy whose .git is not a plain folder of its
+// own, a special file where git would read rules, or refs that cannot be
+// read is an error: the check could not decide (FR-024).
 func CheckChildCopy(ctx context.Context, repoDir, copyDir, branch, base string) (changed bool, err error) {
 	if verr := VerifyCopyGitDir(copyDir); verr != nil {
 		if errors.Is(verr, ErrCopyUnsafe) {
@@ -713,41 +977,56 @@ func CheckChildCopy(ctx context.Context, repoDir, copyDir, branch, base string) 
 			return true, nil
 		}
 	}
-	nested, err := hasNestedRepository(copyDir)
+	nested, err := scanCopyTree(copyDir)
 	if err != nil || nested {
 		return nested, err
 	}
-	return filesDifferFromBase(ctx, repoDir, copyDir, base)
+	src, err := InspectRepository(repoDir)
+	if err != nil {
+		return false, err
+	}
+	return filesDiffer(ctx, src, copyDir, base, base)
 }
 
-// hasNestedRepository reports whether any ".git" entry (folder, file or
-// link) exists below copyDir other than the copy's own .git. Links are not
-// followed.
-func hasNestedRepository(copyDir string) (bool, error) {
+// scanCopyTree walks the copy without following links. It reports whether
+// any ".git" entry (folder, file or link) exists below copyDir other than
+// the copy's own .git, and refuses a .gitignore or .gitattributes that is a
+// special file (a named pipe, a socket or a device): git would wait on it
+// for ever, so the check could not decide.
+func scanCopyTree(copyDir string) (nested bool, err error) {
 	own := filepath.Join(copyDir, ".git")
-	found := false
-	err := filepath.WalkDir(copyDir, func(p string, d os.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(copyDir, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return fmt.Errorf("gitevidence: check %s: %w", p, walkErr)
 		}
 		if p == own {
 			return filepath.SkipDir
 		}
-		if d.Name() == ".git" {
-			found = true
+		switch d.Name() {
+		case ".git":
+			nested = true
 			return filepath.SkipAll
+		case ".gitignore", ".gitattributes":
+			if d.Type()&(fs.ModeNamedPipe|fs.ModeSocket|fs.ModeDevice|fs.ModeCharDevice|fs.ModeIrregular) != 0 {
+				return copyProblem(ErrCopyUnsafe, "it holds a special file where git reads its rules", p+" is not a plain file")
+			}
 		}
 		return nil
 	})
-	return found, err
+	if err != nil {
+		return false, err
+	}
+	return nested, nil
 }
 
 // copyRefs reads, from the copy's files alone (no git program, no
 // configuration), every commit its refs name: HEAD, each branch, tag,
 // stash and other ref under refs/ (loose files and packed-refs), and the
-// HEAD of every worktree added inside the copy. Symbolic refs are followed;
-// one that leads nowhere (an unborn branch) maps to "". A ref store this
-// reader does not understand, a link or an unreadable entry is an error.
+// HEAD of every worktree added inside the copy. Every file is opened as a
+// plain file only (no link, no named pipe or other special file) and read
+// up to a size limit. Symbolic refs are followed; one that leads nowhere
+// (an unborn branch) maps to "". A ref store this reader does not
+// understand, a link or an unreadable entry is an error.
 func copyRefs(copyDir string) (map[string]string, error) {
 	gitDir := filepath.Join(copyDir, ".git")
 	if _, err := os.Lstat(filepath.Join(gitDir, "reftable")); err == nil {
@@ -757,31 +1036,20 @@ func copyRefs(copyDir string) (map[string]string, error) {
 	}
 	raw := map[string]string{}
 	readRefFile := func(name, p string) error {
-		info, err := os.Lstat(p)
+		data, err := readCopyFile(p, refFileLimit)
 		if err != nil {
-			return fmt.Errorf("gitevidence: read %s: %w", p, err)
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("%w: %s is not a plain file", ErrCopyUnsafe, p)
-		}
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return fmt.Errorf("gitevidence: read %s: %w", p, err)
+			return err
 		}
 		raw[name] = strings.TrimSpace(string(data))
 		return nil
 	}
 	packed := filepath.Join(gitDir, "packed-refs")
-	if info, err := os.Lstat(packed); err == nil {
-		// Same plain-file rule as every other ref file: a link, a pipe or
-		// another special file keeps the copy and is never opened.
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%w: %s is not a plain file", ErrCopyUnsafe, packed)
-		}
-		data, readErr := os.ReadFile(packed)
-		if readErr != nil {
-			return nil, fmt.Errorf("gitevidence: read %s: %w", packed, readErr)
-		}
+	data, err := readCopyFile(packed, packedRefsLimit)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
 		for _, line := range strings.Split(string(data), "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, "^") {
@@ -793,20 +1061,18 @@ func copyRefs(copyDir string) (map[string]string, error) {
 			}
 			raw[name] = sha
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("gitevidence: read %s: %w", packed, err)
 	}
 	refsDir := filepath.Join(gitDir, "refs")
-	err := filepath.WalkDir(refsDir, func(p string, d os.DirEntry, walkErr error) error {
+	err = filepath.WalkDir(refsDir, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return fmt.Errorf("gitevidence: read %s: %w", p, walkErr)
 		}
 		if d.IsDir() {
 			return nil
 		}
-		rel, err := filepath.Rel(gitDir, p)
-		if err != nil {
-			return err
+		rel, relErr := filepath.Rel(gitDir, p)
+		if relErr != nil {
+			return relErr
 		}
 		return readRefFile(filepath.ToSlash(rel), p)
 	})
@@ -842,6 +1108,17 @@ func copyRefs(copyDir string) (map[string]string, error) {
 	return resolved, nil
 }
 
+// readCopyFile reads one ref file of the copy as a plain file within limit;
+// a file that is not plain keeps the copy (ErrCopyUnsafe). A missing file
+// is os.ErrNotExist.
+func readCopyFile(p string, limit int64) ([]byte, error) {
+	data, err := readPlainFile(p, limit)
+	if errors.Is(err, errNotPlainFile) {
+		return nil, fmt.Errorf("%w: %s is not a plain file", ErrCopyUnsafe, p)
+	}
+	return data, err
+}
+
 // isFullCommitID is true for a full SHA-1 or SHA-256 object name.
 func isFullCommitID(s string) bool {
 	if len(s) != 40 && len(s) != 64 {
@@ -855,27 +1132,57 @@ func isFullCommitID(s string) bool {
 	return true
 }
 
-// WorkOutsideBranch reports whether some of the helper's work is only in
-// the copy and not on branch as the source now has it (after FetchChildCopy):
-// a ref of the copy (HEAD, another branch, a tag, a stash, a worktree's
-// HEAD) names a commit the source branch does not contain, the copy holds a
-// nested repository, or the copy's files differ from the branch tip. The
-// copy's refs are read from its files; commits are looked up in the source
-// only. Any error is returned, and the caller must then not claim the work
-// is all on the branch.
+// WorkOutsideBranch is WorkOutsideBranchSince with the ignore rules taken
+// from the branch tip itself; the run end uses WorkOutsideBranchSince with
+// the base saved at admission.
 func WorkOutsideBranch(ctx context.Context, repoDir, copyDir, branch string) (bool, error) {
+	return workOutsideBranch(ctx, repoDir, copyDir, branch, "")
+}
+
+// WorkOutsideBranchSince reports whether some of the helper's work is only
+// in the copy and not on branch as the source now has it (after
+// FetchChildCopy): a ref of the copy (HEAD, another branch, a tag, a stash,
+// a worktree's HEAD) names a commit the source branch does not contain (a
+// tag counts by the commit it names), the copy holds a nested repository,
+// or the copy's files differ from the branch tip. An ignored file counts
+// when the rule hiding it is not in base, the commit saved at admission
+// (FR-012). The copy's refs are read from its files; every git call has an
+// empty git folder of Omnipus as its git folder. Any error is returned, and
+// the caller must then not claim the work is all on the branch.
+func WorkOutsideBranchSince(ctx context.Context, repoDir, copyDir, branch, base string) (bool, error) {
+	if !isFullCommitID(base) {
+		return false, fmt.Errorf("gitevidence: base %q is not a full commit id", base)
+	}
+	return workOutsideBranch(ctx, repoDir, copyDir, branch, base)
+}
+
+func workOutsideBranch(ctx context.Context, repoDir, copyDir, branch, base string) (bool, error) {
 	if verr := VerifyCopyGitDir(copyDir); verr != nil {
 		return false, verr
 	}
-	out, err := gitInRepo(ctx, repoDir, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}")
+	src, err := InspectRepository(repoDir)
 	if err != nil {
 		return false, err
 	}
-	tip := strings.TrimSpace(out)
+	st, err := refStorage(src.TopLevel, src.CommonDir)
+	if err != nil {
+		return false, err
+	}
+	ref, err := st.Reference(plumbing.NewBranchReferenceName(branch))
+	if err != nil {
+		return false, fmt.Errorf("gitevidence: read branch %s of %s: %w", branch, src.TopLevel, err)
+	}
+	tip := ref.Hash().String()
 	refs, err := copyRefs(copyDir)
 	if err != nil {
 		return false, err
 	}
+	g, err := newEngineGitDir(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer g.close()
+	copyObjects := filepath.Join(copyDir, ".git", "objects")
 	for name, sha := range refs {
 		if name == "refs/heads/"+branch || sha == tip {
 			continue
@@ -883,67 +1190,74 @@ func WorkOutsideBranch(ctx context.Context, repoDir, copyDir, branch string) (bo
 		if sha == "" {
 			return true, nil
 		}
-		kind, lookErr := gitInRepoInput(ctx, repoDir, sha+"\n", "cat-file", "--batch-check=%(objecttype)")
-		if lookErr != nil {
-			return false, lookErr
-		}
-		if strings.TrimSpace(kind) != "commit" {
-			return true, nil // not in the source at all, or not a commit
-		}
-		_, err = gitInRepo(ctx, repoDir, "merge-base", "--is-ancestor", sha, tip)
-		if isExitCode(err, 1) {
-			return true, nil
-		}
-		if err != nil {
-			return false, err
+		outside, lookErr := g.commitOutside(ctx, copyObjects, src.objectsDir(), sha, tip)
+		if lookErr != nil || outside {
+			return outside, lookErr
 		}
 	}
-	nested, err := hasNestedRepository(copyDir)
+	nested, err := scanCopyTree(copyDir)
 	if err != nil || nested {
 		return nested, err
 	}
-	return filesDifferFromBase(ctx, repoDir, copyDir, tip)
+	if base == "" {
+		base = tip
+	}
+	return filesDiffer(ctx, src, copyDir, tip, base)
 }
 
-// gitInRepoInput is gitInRepo with stdin text.
-func gitInRepoInput(ctx context.Context, dir, stdin string, args ...string) (string, error) {
-	pre, err := engineGitArgs(ctx, dir)
+// commitOutside reports whether the object sha of the copy (a commit, or a
+// tag that names one) is a commit the source's tip does not contain. A tag
+// is followed to its commit in the copy's objects; an object that names no
+// commit counts as outside.
+func (g *engineGitDir) commitOutside(ctx context.Context, copyObjects, srcObjects, sha, tip string) (bool, error) {
+	peeled, err := g.run(ctx, engineCall{objects: copyObjects, stdin: sha + "^{commit}\n"},
+		"cat-file", "--batch-check=%(objectname) %(objecttype)")
 	if err != nil {
-		return "", err
+		return false, err
 	}
-	full := append(append(pre, "-C", dir), args...)
-	return runEngineGitInput(ctx, "", stdin, full...)
+	commit, kind, _ := strings.Cut(strings.TrimSpace(peeled), " ")
+	if kind != "commit" {
+		return true, nil
+	}
+	kindInSource, err := g.run(ctx, engineCall{objects: srcObjects, stdin: commit + "\n"},
+		"cat-file", "--batch-check=%(objecttype)")
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(kindInSource) != "commit" {
+		return true, nil // not in the source at all
+	}
+	_, err = g.run(ctx, engineCall{objects: srcObjects}, "merge-base", "--is-ancestor", commit, tip)
+	if isExitCode(err, 1) {
+		return true, nil
+	}
+	return false, err
 }
 
-// filesDifferFromBase compares the copy's files with base using the
-// source's git folder as the repository, copyDir as the work tree and a
-// private index that holds base.
-func filesDifferFromBase(ctx context.Context, repoDir, copyDir, base string) (bool, error) {
-	src, err := InspectRepository(repoDir)
+// filesDiffer compares the copy's files with tree using the source's
+// objects, an empty git folder of Omnipus, copyDir as the work tree and a
+// private index that holds tree. The ignore rules are the copy's own
+// .gitignore files, the source's info/exclude and the person's global
+// ignore list, the last two copied into the empty folder as plain files
+// (see writeExcludes). ruleBase is the commit whose .gitignore files count
+// as old rules (ignoredByNewRule).
+func filesDiffer(ctx context.Context, src RepoIdentity, copyDir, tree, ruleBase string) (bool, error) {
+	g, err := newEngineGitDir(ctx)
 	if err != nil {
 		return false, err
 	}
-	gitDir, err := resolveDotGit(src.TopLevel)
-	if err != nil {
+	defer g.close()
+	if err = g.writeExcludes(ctx, src); err != nil {
 		return false, err
 	}
-	pre, err := engineGitArgs(ctx, src.TopLevel)
-	if err != nil {
-		return false, err
-	}
-	indexDir, err := os.MkdirTemp("", "omnipus-copy-check-")
-	if err != nil {
-		return false, fmt.Errorf("gitevidence: private index for %s: %w", copyDir, err)
-	}
-	defer func() { _ = os.RemoveAll(indexDir) }()
-	indexFile := filepath.Join(indexDir, "index")
-	args := append(append([]string{}, pre...),
-		"-c", "core.splitIndex=false", "-c", "core.untrackedCache=false",
-		"--git-dir="+gitDir, "--work-tree="+copyDir)
+	call := engineCall{objects: src.objectsDir(), workTree: copyDir, index: filepath.Join(g.dir, "omnipus-check-index")}
+	pre := []string{"-c", "core.splitIndex=false", "-c", "core.untrackedCache=false", "-c", "core.excludesFile=" + os.DevNull}
 	run := func(stdin string, more ...string) (string, error) {
-		return runEngineGitInput(ctx, indexFile, stdin, append(append([]string{}, args...), more...)...)
+		c := call
+		c.stdin = stdin
+		return g.run(ctx, c, append(append([]string{}, pre...), more...)...)
 	}
-	if _, err = run("", "read-tree", base); err != nil {
+	if _, err = run("", "read-tree", tree); err != nil {
 		return false, err
 	}
 	if _, err = run("", "update-index", "-q", "--refresh", "--ignore-submodules"); err != nil {
@@ -962,7 +1276,67 @@ func filesDifferFromBase(ctx context.Context, repoDir, copyDir, base string) (bo
 	if others != "" {
 		return true, nil
 	}
-	return ignoredByNewRule(run, base)
+	return ignoredByNewRule(run, ruleBase)
+}
+
+// writeExcludes writes the person's global ignore list and the source's
+// info/exclude, in that order, into g's info/exclude, so a check sees the
+// same ignore rules as git in the source without reading any setting of
+// the source. Each file is read as a plain file within a size limit; a
+// missing file is fine, any other failure means the check could not
+// decide.
+func (g *engineGitDir) writeExcludes(ctx context.Context, src RepoIdentity) error {
+	person, err := personIgnoreList(ctx, g)
+	if err != nil {
+		return err
+	}
+	var rules []byte
+	for _, p := range []string{person, filepath.Join(src.CommonDir, "info", "exclude")} {
+		if p == "" {
+			continue
+		}
+		data, readErr := readPlainFile(p, ignoreListLimit)
+		if errors.Is(readErr, os.ErrNotExist) {
+			continue
+		}
+		if readErr != nil {
+			return fmt.Errorf("gitevidence: read ignore list %s: %w", p, readErr)
+		}
+		rules = append(append(rules, data...), '\n')
+	}
+	info := filepath.Join(g.dir, "info")
+	if err = os.MkdirAll(info, 0o700); err != nil {
+		return fmt.Errorf("gitevidence: private ignore list: %w", err)
+	}
+	if err = os.WriteFile(filepath.Join(info, "exclude"), rules, 0o600); err != nil {
+		return fmt.Errorf("gitevidence: private ignore list: %w", err)
+	}
+	return nil
+}
+
+// personIgnoreList is the path of the person's global ignore list: the
+// core.excludesFile the person's settings name (a pure lookup with the
+// empty folder as git folder, so no project setting is read), else git's
+// default place, $XDG_CONFIG_HOME/git/ignore or ~/.config/git/ignore. ""
+// means there is no such place.
+func personIgnoreList(ctx context.Context, g *engineGitDir) (string, error) {
+	out, err := gitRun{
+		args: []string{"--git-dir=" + g.dir, "config", "--get", "--path", "core.excludesFile"},
+		dir:  g.dir,
+	}.run(ctx)
+	switch {
+	case err == nil && strings.TrimSpace(out) != "":
+		return strings.TrimRight(out, "\n"), nil
+	case err != nil && !isExitCode(err, 1):
+		return "", err
+	}
+	if xdg := os.Getenv("XDG_CONFIG_HOME"); xdg != "" {
+		return filepath.Join(xdg, "git", "ignore"), nil
+	}
+	if home := os.Getenv("HOME"); home != "" {
+		return filepath.Join(home, ".config", "git", "ignore"), nil
+	}
+	return "", nil
 }
 
 // ignoredByNewRule reports whether an ignored file or folder in the copy is
@@ -971,7 +1345,7 @@ func filesDifferFromBase(ctx context.Context, repoDir, copyDir, base string) (bo
 // leave a copy clean, but a .gitignore the helper added could hide its own
 // work, so a match from a .gitignore that is not in base counts as changed.
 // A changed .gitignore of base is already a change (diff-files). run is the
-// private-index git runner of filesDifferFromBase; every failure is returned
+// private-index git runner of filesDiffer; every failure is returned
 // so the check never decides "clean" without knowing.
 func ignoredByNewRule(run func(stdin string, args ...string) (string, error), base string) (bool, error) {
 	ignored, err := run("", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
@@ -1065,12 +1439,40 @@ func RemoveChildCopy(ctx context.Context, repoDir, copyDir, branch, base string)
 		return res, err
 	}
 	if exists {
-		if _, err = gitInRepo(ctx, repoDir, "update-ref", "-d", "refs/heads/"+branch, base); err != nil {
+		if err = deleteSourceBranch(repoDir, branch, base); err != nil {
 			return res, err
 		}
 	}
 	res.BranchRemoved = true
 	return res, nil
+}
+
+// deleteSourceBranch deletes the source's branch with go-git, only while it
+// still names base; the branch lives in the common git folder.
+func deleteSourceBranch(repoDir, branch, base string) error {
+	src, err := InspectRepository(repoDir)
+	if err != nil {
+		return err
+	}
+	st, err := refStorage(src.TopLevel, src.CommonDir)
+	if err != nil {
+		return err
+	}
+	name := plumbing.NewBranchReferenceName(branch)
+	ref, err := st.Reference(name)
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("gitevidence: read branch %s of %s: %w", branch, src.TopLevel, err)
+	}
+	if ref.Type() != plumbing.HashReference || ref.Hash().String() != base {
+		return fmt.Errorf("gitevidence: branch %s of %s no longer names %s, so it is not removed", branch, src.TopLevel, base)
+	}
+	if err = st.RemoveReference(name); err != nil {
+		return fmt.Errorf("gitevidence: remove branch %s of %s: %w", branch, src.TopLevel, err)
+	}
+	return nil
 }
 
 // removeCopyFolder deletes copyDir and everything in it without running

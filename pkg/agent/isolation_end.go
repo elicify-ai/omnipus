@@ -16,6 +16,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
 // The run end step of an isolated helper's own copy (#1979 FR-012, FR-013,
@@ -113,7 +114,7 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 	case len(users) > 0:
 		res = isolationEndResult{deferred: true, inUse: true}
 	default:
-		res = settleIsolationCopy(context.WithoutCancel(ctx), c)
+		res = settleIsolationCopy(context.WithoutCancel(ctx), c, workspace.WorkspaceDir(omnipusHome(), cur.WorkspaceID))
 	}
 	helper := al.isolationHelperName(cur.AgentID, cur.Is3P)
 	settled := settledIsolationCopy(c, res, helper)
@@ -267,31 +268,50 @@ func (al *AgentLoop) isolationCopyUsers(owner *session.LifecycleRecord) ([]strin
 }
 
 // settleIsolationCopy runs the check and then the removal or the
-// hand-over, once nothing uses the copy any more.
-func settleIsolationCopy(ctx context.Context, c session.IsolationCopy) isolationEndResult {
+// hand-over, once nothing uses the copy any more. wsDir is the workspace
+// the project is named in: the project's git data must still lie inside it
+// (#1979), checked before the check and again right before the hand-over.
+func settleIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir string) isolationEndResult {
+	if err := projectGitDataWithin(c.SourceRepo, wsDir); err != nil {
+		return isolationEndResult{checkFailure: isolationCheckReason(err)}
+	}
 	changed, err := gitevidence.CheckChildCopy(ctx, c.SourceRepo, c.Path, c.Branch, c.BaseCommit)
 	if err != nil {
 		return isolationEndResult{checkFailure: isolationCheckReason(err)}
 	}
 	if changed {
-		return handOverIsolationCopy(ctx, c)
+		return handOverIsolationCopy(ctx, c, wsDir)
 	}
 	return removeIsolationCopy(ctx, c)
+}
+
+// projectGitDataWithin is nil when the project at top is still a
+// repository whose git folder and common folder lie inside wsDir.
+func projectGitDataWithin(top, wsDir string) error {
+	id, err := gitevidence.InspectRepository(top)
+	if err != nil {
+		return err
+	}
+	return id.GitDataWithin(wsDir)
 }
 
 // handOverIsolationCopy fetches the changed copy's branch into the project
 // (the one hand-over, gitevidence.FetchChildCopy) and then asks whether
 // work stayed outside that branch. When that cannot be decided, the third
 // state "not checked" is recorded; "outside" is never guessed.
-func handOverIsolationCopy(ctx context.Context, c session.IsolationCopy) isolationEndResult {
+func handOverIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir string) isolationEndResult {
 	yes := true
 	res := isolationEndResult{changed: &yes}
+	if err := projectGitDataWithin(c.SourceRepo, wsDir); err != nil {
+		res.fetchFailure = isolationCheckReason(err)
+		return res
+	}
 	if err := gitevidence.FetchChildCopy(ctx, c.SourceRepo, c.Path, c.Branch); err != nil {
 		res.fetchFailure = gitOutput(err)
 		return res
 	}
 	res.fetched = true
-	outside, err := gitevidence.WorkOutsideBranch(ctx, c.SourceRepo, c.Path, c.Branch)
+	outside, err := gitevidence.WorkOutsideBranchSince(ctx, c.SourceRepo, c.Path, c.Branch, c.BaseCommit)
 	if err != nil {
 		res.outsideUnchecked = true
 		return res

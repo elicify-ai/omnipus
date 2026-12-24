@@ -24,9 +24,9 @@ import (
 )
 
 func turnCheck1979Refusal(copyDir, reason string) string {
-	return "The helper could not start: its isolated copy at " + copyDir +
-		" is no longer a plain copy of its own (" + reason +
-		"). The copy was left as it is; check it, or remove it and start the helper again."
+	return "The helper's turn was refused: its isolated copy at " + copyDir +
+		" could not be checked safely (" + reason +
+		"). The copy stays at " + copyDir + ". Delegate new work instead."
 }
 
 // turnCheck1979BorrowingCopy is a copy folder whose .git borrows objects
@@ -122,8 +122,8 @@ func TestIsolationTurnCheck1979_ResumeRefusedAndCopyStays(t *testing.T) {
 		t.Fatalf("Revive: %v", err)
 	}
 	_, err := NewSteerLauncher(f.al).Dispatch(context.Background(), f.childID, f.gen)
-	want := "The helper could not start: work/proj no longer meets the isolation rules (its isolated copy at " + f.copyDir +
-		" is missing or no longer a plain copy of its own). Nothing was delegated. Fix this first, or delegate without isolation."
+	want := "The helper could not start: its isolated copy at " + f.copyDir +
+		" could not be checked safely (its .git folder borrows objects from another repository). The copy stays at " + f.copyDir + ". Delegate new work instead."
 	var stopped *tools.DelegateAdmissionStoppedError
 	if !errors.As(err, &stopped) || stopped.Text != want {
 		t.Fatalf("Dispatch(resumed) error = %v\nwant %q", err, want)
