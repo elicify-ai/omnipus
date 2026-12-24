@@ -252,7 +252,26 @@ func TestDiskObserverReturnsTheOriginalErrorUnchanged(t *testing.T) {
 	// original error is returned unchanged". The error WriteFileAtomic
 	// returns must be identical (message and errors.Is chain) to the
 	// pre-observer write's error, and the outcome's flags must match the
-	// failure it observed.
+	// failure it observed. The pre-observer errors are captured before the
+	// observer starts, from the same paths the observed writes use (the
+	// message contains the path), so they emit no outcome of their own.
+	dir := t.TempDir()
+	faultedPath := filepath.Join(dir, "faulted.json")
+	nospacePath := filepath.Join(dir, "nospace.json")
+	failingWrite := func(path string, fault error) error {
+		restore := SetWriteFaultForTest(func(string, []byte) error { return fault })
+		defer restore()
+		return WriteFileAtomic(path, []byte("x"), 0o600)
+	}
+	baseline := failingWrite(faultedPath, errObserverProbe)
+	if baseline == nil || !errors.Is(baseline, errObserverProbe) {
+		t.Fatalf("fixture: the pre-observer faulted write must fail with the probe sentinel; got %v", baseline)
+	}
+	nospaceBaseline := failingWrite(nospacePath, errENOSPCProbe)
+	if nospaceBaseline == nil || !errors.Is(nospaceBaseline, syscall.ENOSPC) {
+		t.Fatalf("fixture: the pre-observer ENOSPC write must fail with ENOSPC; got %v", nospaceBaseline)
+	}
+
 	outcomes, stop := StartDiskObserver()
 	consumed := make(chan WriteOutcome, 8)
 	done := make(chan struct{})
@@ -272,8 +291,6 @@ func TestDiskObserverReturnsTheOriginalErrorUnchanged(t *testing.T) {
 	}()
 	t.Cleanup(func() { stop(); <-done })
 
-	dir := t.TempDir()
-
 	// Success: nil is nil, and the outcome says OK.
 	if err := WriteFileAtomic(filepath.Join(dir, "ok.json"), []byte("ok"), 0o600); err != nil {
 		t.Fatalf("§14.3: an observed successful write must return nil; got %v", err)
@@ -289,19 +306,7 @@ func TestDiskObserverReturnsTheOriginalErrorUnchanged(t *testing.T) {
 
 	// A non-no-space failure: same message as the pre-observer write, same
 	// sentinel; the outcome reports OK=false, NoSpace=false.
-	baseline := func() error {
-		restore := SetWriteFaultForTest(func(string, []byte) error { return errObserverProbe })
-		defer restore()
-		return WriteFileAtomic(filepath.Join(dir, "baseline.json"), []byte("x"), 0o600)
-	}()
-	if baseline == nil || !errors.Is(baseline, errObserverProbe) {
-		t.Fatalf("fixture: the pre-observer faulted write must fail with the probe sentinel; got %v", baseline)
-	}
-	faultErr := func() error {
-		restore := SetWriteFaultForTest(func(string, []byte) error { return errObserverProbe })
-		defer restore()
-		return WriteFileAtomic(filepath.Join(dir, "faulted.json"), []byte("x"), 0o600)
-	}()
+	faultErr := failingWrite(faultedPath, errObserverProbe)
 	if faultErr == nil {
 		t.Fatalf("§14.3: the faulted write must fail")
 	}
@@ -325,24 +330,15 @@ func TestDiskObserverReturnsTheOriginalErrorUnchanged(t *testing.T) {
 
 	// A no-space failure: same message, and the outcome reports NoSpace=true
 	// (D73: a no-space failure is the disk incident's opener).
-	nospaceBaseline := func() error {
-		restore := SetWriteFaultForTest(func(string, []byte) error { return errENOSPCProbe })
-		defer restore()
-		return WriteFileAtomic(filepath.Join(dir, "nospace-baseline.json"), []byte("x"), 0o600)
-	}()
-	if nospaceBaseline == nil || !errors.Is(nospaceBaseline, syscall.ENOSPC) {
-		t.Fatalf("fixture: the pre-observer ENOSPC write must fail with ENOSPC; got %v", nospaceBaseline)
-	}
-	nospaceErr := func() error {
-		restore := SetWriteFaultForTest(func(string, []byte) error { return errENOSPCProbe })
-		defer restore()
-		return WriteFileAtomic(filepath.Join(dir, "nospace.json"), []byte("x"), 0o600)
-	}()
+	nospaceErr := failingWrite(nospacePath, errENOSPCProbe)
 	if nospaceErr == nil {
 		t.Fatalf("§14.3: the no-space write must fail")
 	}
 	if nospaceErr.Error() != nospaceBaseline.Error() {
 		t.Fatalf("§14.3: the observed no-space write's error changed: got %q, want %q", nospaceErr.Error(), nospaceBaseline.Error())
+	}
+	if !errors.Is(nospaceErr, syscall.ENOSPC) {
+		t.Fatalf("§14.3: the observed no-space write's error must still match ENOSPC via errors.Is; got %v", nospaceErr)
 	}
 	select {
 	case o := <-consumed:
