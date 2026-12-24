@@ -212,45 +212,51 @@ func isoMark1979Senders() []isoMark1979Sender {
 			name: "a person writes in the helper's chat",
 			want: isoMark1979C3,
 			prepare: func(_ *testing.T, f *isoLate1979, _ string) func() isoMark1979Answer {
-				msg := isoMark1979Person(f.childID)
-				return func() isoMark1979Answer {
-					if !f.al.deliverHumanHelperInput(msg) {
-						return isoMark1979Answer{text: "<not handled as a message to a helper>"}
-					}
-					var lines []string
-					for {
-						select {
-						case out := <-f.al.bus.OutboundChan():
-							if out.ChatID == f.childID {
-								lines = append(lines, out.Content)
-							}
-						default:
-							if len(lines) == 0 {
-								return isoMark1979Answer{text: "<no line in the helper's chat>"}
-							}
-							return isoMark1979Answer{refused: true, text: strings.Join(lines, "\n")}
-						}
-					}
-				}
+				return isoMark1979Chat(f.al, f.childID, isoMark1979Person(f.childID))
 			},
 		},
 		{
-			// The person's message path read the record before the final end,
-			// so it queues the message for the helper's run.
+			// The person's message path checked the helper while it was still
+			// running, so the message goes to the queue and not to a revival.
+			// The path has no stop between that check and the queue where a
+			// message could be held, so this one carries steer_message_id, the
+			// marker the revive check passes by (reviveInboundIsHumanTurn);
+			// nothing else on this path reads it.
 			name: "a person's message that saw the helper still running",
 			want: isoMark1979C3,
 			prepare: func(_ *testing.T, f *isoLate1979, _ string) func() isoMark1979Answer {
 				msg := isoMark1979Person(f.childID)
-				return func() isoMark1979Answer {
-					_, status, err := f.al.enqueueInboundSteeringMessage(f.childID, testDefaultAgentID,
-						providers.Message{Role: "user", Content: msg.Content}, "", inboundInputOrigin(msg))
-					if err != nil {
-						return isoMark1979Answer{refused: true, text: userVisibleTurnError(err)}
-					}
-					return isoMark1979Answer{text: fmt.Sprintf("<accepted, status %d>", status)}
-				}
+				msg.Metadata["steer_message_id"] = "checked-while-running-1979"
+				return isoMark1979Chat(f.al, f.childID, msg)
 			},
 		},
+	}
+}
+
+// isoMark1979Chat delivers msg the way the helper's chat does and returns the
+// line the person reads, if any.
+func isoMark1979Chat(al *AgentLoop, childID string, msg bus.InboundMessage) func() isoMark1979Answer {
+	return func() isoMark1979Answer {
+		for len(al.bus.OutboundChan()) > 0 {
+			<-al.bus.OutboundChan()
+		}
+		if !al.deliverHumanHelperInput(msg) {
+			return isoMark1979Answer{text: "<not handled as a message to a helper>"}
+		}
+		var lines []string
+		for {
+			select {
+			case out := <-al.bus.OutboundChan():
+				if out.ChatID == childID {
+					lines = append(lines, out.Content)
+				}
+			default:
+				if len(lines) == 0 {
+					return isoMark1979Answer{text: "<no line in the helper's chat>"}
+				}
+				return isoMark1979Answer{refused: true, text: strings.Join(lines, "\n")}
+			}
+		}
 	}
 }
 

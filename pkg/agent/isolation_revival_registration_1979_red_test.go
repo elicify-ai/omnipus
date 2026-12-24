@@ -538,14 +538,9 @@ func isoHeld1979MarkSender(t *testing.T, name string) isoMark1979Sender {
 	return isoMark1979Sender{}
 }
 
-// isoHeld1979SubHelper returns a sub-helper's result sent to the helper the way
-// a delivery sends it into a live turn: stored in the helper's inbox, then queued
-// for the helper as a wake. It covers that queue only. With no live turn the
-// product delivers a sub-helper's result through WakeSession, which these rows do
-// not drive.
-func isoHeld1979SubHelper(t *testing.T, f *isoLate1979) func() isoMark1979Answer {
+// isoHeld1979SubMessage is the final result of the helper's own sub-helper.
+func isoHeld1979SubMessage(t *testing.T, messageID string) generated.SessionMessage {
 	t.Helper()
-	const messageID = "sub-helper-1979-final"
 	var msg generated.SessionMessage
 	if err := msg.FromSessionMessageHandback(generated.SessionMessageHandback{
 		MessageId: messageID, SessionId: "sub-helper-1979", CreatedAt: time.Now().UTC(), Depth: 2,
@@ -555,6 +550,18 @@ func isoHeld1979SubHelper(t *testing.T, f *isoLate1979) func() isoMark1979Answer
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return msg
+}
+
+// isoHeld1979SubHelper returns a sub-helper's result sent to the helper the way
+// a delivery sends it into a live turn: stored in the helper's inbox, then queued
+// for the helper as a wake. It covers that queue only; with no live turn a
+// delivery uses WakeSession, which
+// TestIsolationSubHelperResultAfterTheRemovalIsSavedOnce drives.
+func isoHeld1979SubHelper(t *testing.T, f *isoLate1979) func() isoMark1979Answer {
+	t.Helper()
+	const messageID = "sub-helper-1979-final"
+	msg := isoHeld1979SubMessage(t, messageID)
 	return func() isoMark1979Answer {
 		if appended, err := f.al.GetMessageInboxStore().Append(f.childID, msg); err != nil || !appended.Accepted {
 			return isoMark1979Answer{text: "<the result was not stored in the helper's inbox>"}
@@ -867,9 +874,9 @@ func (h *isoReg1979Held) nextRoundAccepts(t *testing.T) {
 		t.Errorf("the parent's steer is refused: %q", got.text)
 	}
 	msg := isoMark1979Person(h.childID)
-	if _, _, err := h.al.enqueueInboundSteeringMessage(h.childID, testDefaultAgentID,
-		providers.Message{Role: "user", Content: personText}, "", inboundInputOrigin(msg)); err != nil {
-		t.Errorf("the person's message is refused: %v", err)
+	msg.Content = personText
+	if got := isoMark1979Chat(h.al, h.childID, msg)(); got.refused {
+		t.Errorf("the person's message is refused: %q", got.text)
 	}
 	if got := isoHeld1979SubHelper(t, h.isoLate1979)(); got.refused {
 		t.Errorf("the sub-helper's result is refused: %q", got.text)
