@@ -57,9 +57,6 @@ export const PROVIDERS_CATALOG = JSON.parse(
   }>
 }
 
-/** A syntactically valid BearerToken (contracts/components/schemas/BearerToken.yaml). */
-const FAKE_TOKEN = `omnipus_${'a1b2c3d4'}_${'0'.repeat(64)}`
-
 /** Everything an onboarding run observed on the wire. */
 export interface OnboardingWireLog {
   /** Bodies of every POST /onboarding/complete, newest last. */
@@ -138,7 +135,8 @@ export async function stubOnboarding(
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ token: FAKE_TOKEN, username: 'e2e-admin' }),
+      // The real answer carries no token (issue #2229); the stub matches it.
+      body: JSON.stringify({ username: 'e2e-admin' }),
     })
   })
 

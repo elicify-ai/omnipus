@@ -1,7 +1,7 @@
 import { redirect } from '@tanstack/react-router'
 import type { AppState } from '@/lib/api/generated/openapi-types'
 import { isRequestCancelledError } from '@/lib/api-error'
-import { forceLogout } from '@/lib/authLogout'
+import { endManualSignOut, forceLogout, manualSignOutTicket } from '@/lib/authLogout'
 import { IdentityCheckError } from '@/lib/accountEpoch'
 import { hasStoredSession, useAuthStore } from '@/store/auth'
 import { checkTokenValidity, resetTokenValidationCache } from './authValidation'
@@ -21,6 +21,17 @@ type AuthenticatedRouteContext = {
 
 /** Shared sign-in/onboarding gate for every authenticated chrome layout. */
 export async function authenticatedBeforeLoad(routeContext: AuthenticatedRouteContext): Promise<void> {
+  // FR-105 (#1096, signed-in-browsers-spec.md): taken before the check starts,
+  // so a check that began before a manual Sign out's answer never ends the
+  // manual state.
+  const ticket = manualSignOutTicket()
+  await checkSignedIn(routeContext)
+  // The gate let the person in (it throws otherwise): back in the app
+  // without reloading, so a later forced sign-out shows its own notice.
+  endManualSignOut(ticket)
+}
+
+async function checkSignedIn(routeContext: AuthenticatedRouteContext): Promise<void> {
   // Module-load failures belong to the router error UI, not the state-fetch fallback.
   const { fetchAppState, validateToken } = await import('@/lib/api')
   const rememberCurrentLocation = () => captureLoginReturn(routeContext.location?.href)

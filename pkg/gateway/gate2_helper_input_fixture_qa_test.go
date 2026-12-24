@@ -76,11 +76,15 @@ func newQA2HelperInputFixture(t *testing.T) *qa2HelperInputFixture {
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
-	tokens := map[string]string{"qa2-owner": "qa2-test-owner-cookie", "qa2-other": "qa2-test-other-cookie"}
+	// FR-100 seeding (spec line 287, P3-B ruling 1): the sign-ins live in
+	// browser_sessions.json under $OMNIPUS_HOME (the WS handler's store hub
+	// falls back to it); each cookie is "<id>.<secret>" (FR-077). The old
+	// single-slot session_token_hash seeding is removed (spec line 289).
+	tokens := laneCSeedStoreUsers(t, home, "qa2-owner", "qa2-other")
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: 8080, Users: []config.UserConfig{
-			{Username: "qa2-owner", SessionTokenHash: mustBcryptHash(t, tokens["qa2-owner"])},
-			{Username: "qa2-other", SessionTokenHash: mustBcryptHash(t, tokens["qa2-other"])},
+			{Username: "qa2-owner"},
+			{Username: "qa2-other"},
 		}},
 		Agents: config.AgentsConfig{
 			Defaults: config.AgentDefaults{Home: home, DefaultModel: config.DefaultModel{Model: "qa2-helper-input-model"}, MaxTokens: 4096, MaxToolIterations: 10},

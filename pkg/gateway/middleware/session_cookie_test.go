@@ -20,9 +20,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
-
-	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 )
 
 // ---------------------------------------------------------------------------
@@ -52,29 +49,18 @@ func parseCookies(t *testing.T, resp *httptest.ResponseRecorder) map[string]*htt
 	return result
 }
 
-// buildUserWithSessionHash returns a UserConfig with a bcrypt hash of the
-// given plaintext token stored in SessionTokenHash.
-func buildUserWithSessionHash(t *testing.T, username, plaintext string) config.UserConfig {
-	t.Helper()
-	hash, err := bcrypt.GenerateFromPassword([]byte(plaintext), bcrypt.MinCost)
-	require.NoError(t, err)
-	return config.UserConfig{
-		Username:         username,
-		SessionTokenHash: config.BcryptHash(hash),
-	}
-}
+// buildUserWithSessionHash is REMOVED (Chief Architect ruling P3-B, 20 Dec
+// 2026, 01:27Z): it seeded the old single-slot session_token_hash on
+// UserConfig, a field removed together with every reader
+// (signed-in-browsers-spec.md lines 287/289). Sign-ins live in their own
+// browser_sessions.json (FR-100); the store-based cookie resolution is
+// ResolveBrowserSignIn (browser_signin.go), covered by the lane C tests in
+// pkg/gateway (orders 1-33).
 
-// buildUserWithBearerHash returns a UserConfig with a bcrypt hash of the
-// given plaintext token stored in TokenHash.
-func buildUserWithBearerHash(t *testing.T, username, plaintext string) config.UserConfig {
-	t.Helper()
-	hash, err := bcrypt.GenerateFromPassword([]byte(plaintext), bcrypt.MinCost)
-	require.NoError(t, err)
-	return config.UserConfig{
-		Username:  username,
-		TokenHash: config.BcryptHash(hash),
-	}
-}
+// buildUserWithBearerHash is removed with the #73 tombstone above: its only
+// users were the removed RequireSessionCookieOrBearer tests. Bearer-token
+// seeding for live tests (checkBearerAuth's bearer branch) exists in the
+// pkg/gateway fixtures; no middleware test seeds it any more.
 
 // slogRecorder captures slog records for assertion in tests.
 type slogRecorder struct {
@@ -198,97 +184,21 @@ func TestWriteSessionCookie_DifferentTokensDifferentCookieValues(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// #71 — ResolveUserFromCookie
-// BDD: Various cookie resolution scenarios.
-// Traces to: path-sandbox-and-capability-tiers-spec.md
+// #71 — ResolveUserFromCookie tests are REMOVED (Chief Architect ruling P3-B,
+// 20 Dec 2026, 01:27Z): their whole point was resolving a user from the
+// omnipus-session cookie against the old single-slot session_token_hash
+// stored on UserConfig. That storage is gone: at gateway start the session
+// store reads no session_token_hash and no session_issued_at from config.json
+// (FR-100, signed-in-browsers-spec.md line 287) and the fields are removed
+// from the user configuration type together with every reader (line 289).
+// Cookie authentication now resolves through the per-browser sign-in store
+// (ResolveBrowserSignIn, browser_signin.go), covered by the lane C tests in
+// pkg/gateway — orders 1-33, in particular TestBrowserSessions_
+// OldSingleSlotGrantsNothing (order 33) for the old cookie granting nothing.
+// The ErrSessionNotFound / ErrSessionCookieCrossSiteSubresource sentinels
+// live on (ResolveBrowserSignIn returns them); their sentinel tests below
+// stay. The file stays (no deletion) as the tombstone of the removed tests.
 // ---------------------------------------------------------------------------
-
-func TestResolveUserFromCookie_CookiePresent_MatchesUser(t *testing.T) {
-	// BDD: Given a cookie present with a value matching user "alice"'s SessionTokenHash,
-	// When ResolveUserFromCookie is called,
-	// Then alice is returned with nil error.
-	plaintext := "session-token-alice-12345678901234567890123"
-	alice := buildUserWithSessionHash(t, "alice", plaintext)
-
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.AddCookie(&http.Cookie{Name: SessionCookieName, Value: plaintext})
-
-	user, err := ResolveUserFromCookie(r, []config.UserConfig{alice})
-	require.NoError(t, err)
-	require.NotNil(t, user)
-	assert.Equal(t, "alice", user.Username)
-}
-
-func TestResolveUserFromCookie_CookieAbsent_ReturnsErrSessionNotFound(t *testing.T) {
-	// BDD: Given no cookie in the request,
-	// When ResolveUserFromCookie is called,
-	// Then ErrSessionNotFound is returned.
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	users := []config.UserConfig{
-		buildUserWithSessionHash(t, "alice", "some-token"),
-	}
-	user, err := ResolveUserFromCookie(r, users)
-	assert.Nil(t, user)
-	assert.ErrorIs(t, err, ErrSessionNotFound)
-}
-
-func TestResolveUserFromCookie_CookiePresent_NoUserMatches(t *testing.T) {
-	// BDD: Given a cookie with a value that matches NO user's SessionTokenHash,
-	// When ResolveUserFromCookie is called,
-	// Then ErrSessionNotFound is returned.
-	alice := buildUserWithSessionHash(t, "alice", "correct-token-alice")
-
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "wrong-token-entirely"})
-
-	user, err := ResolveUserFromCookie(r, []config.UserConfig{alice})
-	assert.Nil(t, user)
-	assert.ErrorIs(t, err, ErrSessionNotFound)
-}
-
-func TestResolveUserFromCookie_UserDeletedBetweenRequestAndResolve(t *testing.T) {
-	// BDD: Given a cookie value that used to belong to a deleted user,
-	// When ResolveUserFromCookie is called with empty users list,
-	// Then ErrSessionNotFound is returned.
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "orphaned-token"})
-
-	user, err := ResolveUserFromCookie(r, []config.UserConfig{})
-	assert.Nil(t, user)
-	assert.ErrorIs(t, err, ErrSessionNotFound)
-}
-
-func TestResolveUserFromCookie_MultipleUsers_MatchesCorrectOne(t *testing.T) {
-	// BDD: Given two users alice and bob with different session hashes,
-	// When a cookie matching bob is presented,
-	// Then bob (not alice) is returned — not always the first user.
-	plainAlice := "token-for-alice-unique-12345678901234567"
-	plainBob := "token-for-bob-unique-098765432109876543"
-	alice := buildUserWithSessionHash(t, "alice", plainAlice)
-	bob := buildUserWithSessionHash(t, "bob", plainBob)
-
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.AddCookie(&http.Cookie{Name: SessionCookieName, Value: plainBob})
-
-	user, err := ResolveUserFromCookie(r, []config.UserConfig{alice, bob})
-	require.NoError(t, err)
-	require.NotNil(t, user)
-	assert.Equal(t, "bob", user.Username, "must return bob, not alice (first user)")
-}
-
-func TestResolveUserFromCookie_EmptyCookieValue_ReturnsErrSessionNotFound(t *testing.T) {
-	// BDD: Given a cookie with empty value,
-	// When ResolveUserFromCookie is called,
-	// Then ErrSessionNotFound is returned (empty value is not valid).
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.AddCookie(&http.Cookie{Name: SessionCookieName, Value: ""})
-	users := []config.UserConfig{
-		buildUserWithSessionHash(t, "alice", "token"),
-	}
-	user, err := ResolveUserFromCookie(r, users)
-	assert.Nil(t, user)
-	assert.ErrorIs(t, err, ErrSessionNotFound)
-}
 
 // ---------------------------------------------------------------------------
 // #72 — ClearSessionCookie attributes
@@ -368,280 +278,21 @@ func TestClearCSRFCookie_PlainHTTP_UsesUnprefixedName(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// #73 — RequireSessionCookieOrBearer middleware
-// BDD scenarios: cookie-only, bearer-only, both-same-user, both-different-users,
-// neither-401, getCfg-nil-500, invalid-cookie-no-bearer-401.
-// Traces to: path-sandbox-and-capability-tiers-spec.md
+// #73 — RequireSessionCookieOrBearer tests are REMOVED (Chief Architect
+// ruling P3-B, 20 Dec 2026, 01:27Z): the middleware's cookie branch resolved
+// the old single-slot session (ResolveUserFromCookie over
+// UserConfig.SessionTokenHash), storage removed by the signed-in-browsers
+// spec (signed-in-browsers-spec.md lines 287/289: the session store reads no
+// session_token_hash and no session_issued_at from config.json, FR-100; the
+// fields are removed from the user configuration type together with every
+// reader). With no product caller left, the middleware goes with its reader;
+// its bearer and mismatch-log behaviours live on in the live cookie-fallback
+// sites (checkBearerAuth, WSHandler.authenticateWS, BrowserWSHandler.
+// authenticate) and the store-based ResolveBrowserSignIn covered by the lane
+// C tests in pkg/gateway (orders 1-33, in particular order 33
+// TestBrowserSessions_OldSingleSlotGrantsNothing). The file stays (no
+// deletion) as the tombstone of the removed tests.
 // ---------------------------------------------------------------------------
-
-// buildMiddlewareUsers creates a test config with the given users for the
-// RequireSessionCookieOrBearer middleware.
-func buildMiddlewareConfig(users []config.UserConfig) *config.Config {
-	return &config.Config{
-		Gateway: config.GatewayConfig{
-			Users:                users,
-			AuthMismatchLogLevel: "warn",
-		},
-	}
-}
-
-// cookieOnlyRequest creates a request with only the session cookie set.
-func cookieOnlyRequest(t *testing.T, sessionPlaintext string) *http.Request {
-	t.Helper()
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.AddCookie(&http.Cookie{Name: SessionCookieName, Value: sessionPlaintext})
-	return r
-}
-
-// bearerOnlyRequest creates a request with only a bearer token Authorization header.
-func bearerOnlyRequest(bearerPlaintext string) *http.Request {
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.Header.Set("Authorization", "Bearer "+bearerPlaintext)
-	return r
-}
-
-// bothAuthRequest creates a request with both session cookie and bearer token.
-func bothAuthRequest(t *testing.T, sessionPlaintext, bearerPlaintext string) *http.Request {
-	t.Helper()
-	r := cookieOnlyRequest(t, sessionPlaintext)
-	r.Header.Set("Authorization", "Bearer "+bearerPlaintext)
-	return r
-}
-
-// nextHandlerCapture returns a handler that captures the user from context.
-func nextHandlerCapture(captured *(*config.UserConfig)) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u, _ := r.Context().Value(ctxkey.UserContextKey{}).(*config.UserConfig)
-		*captured = u
-		w.WriteHeader(http.StatusOK)
-	})
-}
-
-func TestRequireSessionCookieOrBearer_CookieOnly_Passes(t *testing.T) {
-	// BDD: Given only a valid session cookie,
-	// When middleware runs,
-	// Then request proceeds; context user is the cookie user.
-	// Traces to: path-sandbox-and-capability-tiers-spec.md
-	sessionPlain := "session-cookie-alice-plaintext-0000001"
-	alice := buildUserWithSessionHash(t, "alice", sessionPlain)
-	cfg := buildMiddlewareConfig([]config.UserConfig{alice})
-
-	var captured *config.UserConfig
-	mw := RequireSessionCookieOrBearer(func() *config.Config { return cfg })
-	h := mw(nextHandlerCapture(&captured))
-
-	w := httptest.NewRecorder()
-	r := cookieOnlyRequest(t, sessionPlain)
-	h.ServeHTTP(w, r)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	require.NotNil(t, captured)
-	assert.Equal(t, "alice", captured.Username, "context user must be the cookie user")
-}
-
-func TestRequireSessionCookieOrBearer_BearerOnly_Passes(t *testing.T) {
-	// BDD: Given only a valid bearer token,
-	// When middleware runs,
-	// Then request proceeds; context user is the bearer user.
-	// Traces to: path-sandbox-and-capability-tiers-spec.md
-	bearerPlain := "bearer-token-bob-plain-text-000001234"
-	bob := buildUserWithBearerHash(t, "bob", bearerPlain)
-	cfg := buildMiddlewareConfig([]config.UserConfig{bob})
-
-	var captured *config.UserConfig
-	mw := RequireSessionCookieOrBearer(func() *config.Config { return cfg })
-	h := mw(nextHandlerCapture(&captured))
-
-	w := httptest.NewRecorder()
-	r := bearerOnlyRequest(bearerPlain)
-	h.ServeHTTP(w, r)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	require.NotNil(t, captured)
-	assert.Equal(t, "bob", captured.Username, "context user must be the bearer user")
-}
-
-func TestRequireSessionCookieOrBearer_BothSameUser_Passes(t *testing.T) {
-	// BDD: Given both cookie AND bearer that identify the SAME user,
-	// When middleware runs,
-	// Then request proceeds; no log entry emitted.
-	// Traces to: path-sandbox-and-capability-tiers-spec.md
-	sessionPlain := "session-cookie-alice-both-same-user00001"
-	bearerPlain := "bearer-token-alice-both-same-user000001"
-	sessionHash, _ := bcrypt.GenerateFromPassword([]byte(sessionPlain), bcrypt.MinCost)
-	bearerHash, _ := bcrypt.GenerateFromPassword([]byte(bearerPlain), bcrypt.MinCost)
-	alice := config.UserConfig{
-		Username:         "alice",
-		SessionTokenHash: config.BcryptHash(sessionHash),
-		TokenHash:        config.BcryptHash(bearerHash),
-	}
-	cfg := buildMiddlewareConfig([]config.UserConfig{alice})
-
-	var captured *config.UserConfig
-	mw := RequireSessionCookieOrBearer(func() *config.Config { return cfg })
-	h := mw(nextHandlerCapture(&captured))
-
-	w := httptest.NewRecorder()
-	r := bothAuthRequest(t, sessionPlain, bearerPlain)
-	h.ServeHTTP(w, r)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	require.NotNil(t, captured)
-	assert.Equal(t, "alice", captured.Username)
-}
-
-func TestRequireSessionCookieOrBearer_BothDifferentUsers_CookieWins_LogEmitted(t *testing.T) {
-	// BDD: Given both cookie (alice) AND bearer (bob) identifying DIFFERENT users,
-	// When middleware runs,
-	// Then request proceeds with alice (cookie wins); log is emitted containing
-	// "auth: cookie+bearer identify different users; cookie wins; cookie_user=alice bearer_user=bob".
-	// Traces to: path-sandbox-and-capability-tiers-spec.md / #73c
-	sessionPlain := "session-alice-00000001-different-users-0"
-	bearerPlain := "bearer-bob-00000001-different-users-0000"
-	sessionHash, _ := bcrypt.GenerateFromPassword([]byte(sessionPlain), bcrypt.MinCost)
-	bearerHash, _ := bcrypt.GenerateFromPassword([]byte(bearerPlain), bcrypt.MinCost)
-	alice := config.UserConfig{
-		Username:         "alice",
-		SessionTokenHash: config.BcryptHash(sessionHash),
-	}
-	bob := config.UserConfig{
-		Username:  "bob",
-		TokenHash: config.BcryptHash(bearerHash),
-	}
-	cfg := &config.Config{
-		Gateway: config.GatewayConfig{
-			Users:                []config.UserConfig{alice, bob},
-			AuthMismatchLogLevel: "warn",
-		},
-	}
-
-	// Install a custom slog handler to capture the log record.
-	recorder := &slogRecorder{}
-	oldLogger := slog.Default()
-	slog.SetDefault(slog.New(recorder))
-	t.Cleanup(func() { slog.SetDefault(oldLogger) })
-
-	var captured *config.UserConfig
-	mw := RequireSessionCookieOrBearer(func() *config.Config { return cfg })
-	h := mw(nextHandlerCapture(&captured))
-
-	w := httptest.NewRecorder()
-	r := bothAuthRequest(t, sessionPlain, bearerPlain)
-	h.ServeHTTP(w, r)
-
-	assert.Equal(t, http.StatusOK, w.Code)
-	require.NotNil(t, captured)
-	assert.Equal(t, "alice", captured.Username, "cookie must win over bearer on mismatch")
-
-	// Assert log entry.
-	require.NotEmpty(t, recorder.records, "a log entry must be emitted on cookie+bearer mismatch")
-	msg := recorder.records[0].Message
-	assert.Contains(t, msg, "cookie+bearer identify different users",
-		"log must contain the mismatch message")
-	assert.Contains(t, msg, "cookie wins", "log must state cookie wins")
-	assert.Contains(t, msg, "cookie_user=alice", "log must name cookie user")
-	assert.Contains(t, msg, "bearer_user=bob", "log must name bearer user")
-}
-
-func TestRequireSessionCookieOrBearer_NeitherAuth_Returns401(t *testing.T) {
-	// BDD: Given no cookie AND no bearer token,
-	// When middleware runs,
-	// Then 401 Unauthorized is returned.
-	// Traces to: path-sandbox-and-capability-tiers-spec.md
-	cfg := buildMiddlewareConfig([]config.UserConfig{})
-	mw := RequireSessionCookieOrBearer(func() *config.Config { return cfg })
-	h := mw(nextHandler)
-
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	h.ServeHTTP(w, r)
-
-	assert.Equal(t, http.StatusUnauthorized, w.Code)
-	assert.Contains(t, w.Body.String(), "unauthorized")
-}
-
-func TestRequireSessionCookieOrBearer_GetCfgReturnsNil_Returns500(t *testing.T) {
-	// BDD: Given getCfg returns nil (fail-closed semantics),
-	// When middleware runs,
-	// Then 500 Internal Server Error is returned.
-	// Traces to: path-sandbox-and-capability-tiers-spec.md
-	mw := RequireSessionCookieOrBearer(func() *config.Config { return nil })
-	h := mw(nextHandler)
-
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	h.ServeHTTP(w, r)
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-	assert.Contains(t, w.Body.String(), "config unavailable")
-}
-
-func TestRequireSessionCookieOrBearer_InvalidCookieNoBearerReturns401(t *testing.T) {
-	// BDD: Given a cookie with a corrupted/invalid token and NO bearer token,
-	// When middleware runs,
-	// Then 401 is returned.
-	// Traces to: path-sandbox-and-capability-tiers-spec.md
-	alice := buildUserWithSessionHash(t, "alice", "correct-session-token")
-	cfg := buildMiddlewareConfig([]config.UserConfig{alice})
-	mw := RequireSessionCookieOrBearer(func() *config.Config { return cfg })
-	h := mw(nextHandler)
-
-	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	r.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "this-is-not-a-valid-session-token"})
-	h.ServeHTTP(w, r)
-
-	assert.Equal(t, http.StatusUnauthorized, w.Code)
-}
-
-func TestRequireSessionCookieOrBearer_PanicOnNilGetCfg(t *testing.T) {
-	// Verify that passing nil getCfg panics at construction (not at request time).
-	// This catches programmer errors at wiring time.
-	assert.Panics(t, func() {
-		RequireSessionCookieOrBearer(nil)
-	})
-}
-
-// ---------------------------------------------------------------------------
-// #73c — AuthMismatchLogLevel configurable
-// BDD: Given cfg.Gateway.AuthMismatchLogLevel set to "debug",
-// When cookie+bearer identify different users,
-// Then middleware still admits the request (cookie wins).
-// Traces to: path-sandbox-and-capability-tiers-spec.md
-// ---------------------------------------------------------------------------
-
-func TestRequireSessionCookieOrBearer_AuthMismatchLogLevel_Debug(t *testing.T) {
-	// BDD: Given auth_mismatch_log_level="debug",
-	// When cookie+bearer identify different users,
-	// Then middleware proceeds (policy unchanged; only log level differs).
-	sessionPlain := "session-alice-debug-level-00000000001"
-	bearerPlain := "bearer-bob-debug-level-00000000000001"
-	sessionHash, _ := bcrypt.GenerateFromPassword([]byte(sessionPlain), bcrypt.MinCost)
-	bearerHash, _ := bcrypt.GenerateFromPassword([]byte(bearerPlain), bcrypt.MinCost)
-	alice := config.UserConfig{
-		Username:         "alice",
-		SessionTokenHash: config.BcryptHash(sessionHash),
-	}
-	bob := config.UserConfig{Username: "bob", TokenHash: config.BcryptHash(bearerHash)}
-	cfg := &config.Config{
-		Gateway: config.GatewayConfig{
-			Users:                []config.UserConfig{alice, bob},
-			AuthMismatchLogLevel: "debug",
-		},
-	}
-
-	var captured *config.UserConfig
-	mw := RequireSessionCookieOrBearer(func() *config.Config { return cfg })
-	h := mw(nextHandlerCapture(&captured))
-
-	w := httptest.NewRecorder()
-	r := bothAuthRequest(t, sessionPlain, bearerPlain)
-	h.ServeHTTP(w, r)
-
-	assert.Equal(t, http.StatusOK, w.Code, "middleware must proceed even at debug log level")
-	require.NotNil(t, captured)
-	assert.Equal(t, "alice", captured.Username, "cookie still wins at debug level")
-}
 
 // ---------------------------------------------------------------------------
 // RequestIsSecure export test

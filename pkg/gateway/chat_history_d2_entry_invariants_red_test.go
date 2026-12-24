@@ -41,10 +41,13 @@ func TestHistoryEntryRead_RealCredentialClasses(t *testing.T) {
 			var cookie *http.Cookie
 			switch kind {
 			case "cookie":
-				raw, h, e := middleware.MintSessionToken()
-				require.NoError(t, e)
-				cfg.Gateway.Users = []config.UserConfig{{Username: "d2-cookie", SessionTokenHash: config.BcryptHash(h)}}
-				cookie = &http.Cookie{Name: middleware.SessionCookieName, Value: raw}
+				// FR-100 seeding (spec line 287, P3-B ruling 1): the sign-in
+				// lives in browser_sessions.json under the api's home; the
+				// cookie is "<id>.<secret>" (FR-077). The old single-slot
+				// session_token_hash seeding is removed (spec line 289).
+				cookieVal, _ := laneCSeedStoreUser(t, api.homePath, "d2-cookie")
+				cfg.Gateway.Users = []config.UserConfig{{Username: "d2-cookie"}}
+				cookie = &http.Cookie{Name: middleware.SessionCookieName, Value: cookieVal}
 			case "CLI_bearer":
 				cfg.Gateway.CLIToken = &config.TokenEntry{Hash: config.BcryptHash(hash)}
 			default:

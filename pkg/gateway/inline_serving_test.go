@@ -857,7 +857,12 @@ func serveViaWorkspaceMediaRoute(t *testing.T, filename string, body []byte) *ht
 //
 // The token is minted rather than fabricated because "a token never widens
 // access" (FR-003b) is enforced at mint time, so a fabricated grant would
-// exercise a path production never takes.
+// exercise a path production never takes. The mint request is authenticated
+// the production way (FR-092): a real store sign-in (FR-100 seeding) whose
+// cookie rides through the real withAuth chain, which resolves it against
+// the sign-in store and the configured users. The grant is keyed from the
+// resolved sign-in's id — never from the raw cookie value — which is exactly
+// what a fabricated raw cookie used to exercise before FR-092.
 func serveViaLibraryPreviewRoute(t *testing.T, filename string, body []byte) *httptest.ResponseRecorder {
 	t.Helper()
 	api, workspaceID := buildLibraryTestAPI(t)
@@ -867,15 +872,19 @@ func serveViaLibraryPreviewRoute(t *testing.T, filename string, body []byte) *ht
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, filename), body, 0o600))
 
+	// FR-100 seeding (spec line 287): the sign-in lives in browser_sessions.json
+	// under the restAPI's home; the cookie is "<id>.<secret>" (FR-077).
+	plaintext, _ := laneCSeedStoreUser(t, api.homePath, "library-preview-user")
+
 	mintBody, err := json.Marshal(map[string]any{
 		"workspace_id": workspaceID, "path": filename, "scope": "file",
 	})
 	require.NoError(t, err)
 	mintReq := httptest.NewRequest(http.MethodPost, libraryPreviewMintPath, bytes.NewReader(mintBody))
-	mintReq.AddCookie(&http.Cookie{
-		Name: middleware.SessionCookieName, Value: "inline-serving-session"})
+	mintReq.Header.Set("Content-Type", "application/json")
+	mintReq.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: plaintext})
 	mintRec := httptest.NewRecorder()
-	routes.handleMintPreviewToken(mintRec, mintReq)
+	api.withAuth(routes.handleMintPreviewToken)(mintRec, mintReq)
 	require.Equal(t, http.StatusCreated, mintRec.Code, mintRec.Body.String())
 
 	var minted gen.LibraryPreviewTokenResponse

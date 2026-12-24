@@ -31,7 +31,7 @@ import { Badge } from '@/components/ui/badge'
 import { fetchConfig, updateConfig, rotateGatewayToken, fetchGatewayStatus, fetchAboutInfo, getErrorMessage, type Config } from '@/lib/api'
 import { useUiStore } from '@/store/ui'
 import { usePendingRestart } from '@/hooks/restart'
-import { SaveBarPanel, SettingRow } from './SaveBar'
+import { SaveBarPanel, SettingRow, SettingsSelect } from './SaveBar'
 import { toWriteResponse } from './saveOutcome'
 import { useSaveBar, type SaveBarField, type SaveBarValue } from './useSaveBar'
 import { GatewayRestartModal } from './GatewayRestartModal'
@@ -277,20 +277,19 @@ export function GatewaySection() {
         <Card className="px-[var(--space-3)]">
           <SettingRow state={state} field={bindField}>
             {({ id, fieldId, value, setValue, describedBy }) => (
-              <select tabIndex={0}
+              <SettingsSelect
                 id={id}
                 data-settings-field={fieldId}
                 value={String(value ?? LOCAL_ONLY)}
                 onChange={(e) => setValue(e.target.value)}
                 aria-describedby={describedBy}
-                className="flex h-9 pointer-coarse:min-h-[var(--target-touch-minimum)] w-full max-w-xs rounded-md border border-[var(--color-border)] bg-transparent px-[var(--space-3)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]"
               >
                 {[LOCAL_ONLY, ALL_INTERFACES].map((o) => (
                   <option key={o} value={o}>
                     {BIND_LABELS[o]} ({o})
                   </option>
                 ))}
-              </select>
+              </SettingsSelect>
             )}
           </SettingRow>
           <SettingRow state={state} field={portField} />

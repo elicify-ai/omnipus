@@ -314,7 +314,7 @@ type gatewayHandle struct {
 	// process in a goroutine so it can detect a boot abort while polling, so
 	// nothing else may call cmd.Wait() — kill() drains this channel instead.
 	waited    <-chan error
-	token     string // bearer token obtained after onboarding
+	token     string // bearer read from <homeDir>/cli.token after start (readCLIToken)
 	csrfToken string // CSRF token extracted from Set-Cookie on state-changing responses
 	// agentFallback is the explicit agent fallback slug (flag/env override).
 	// Empty: onboard reads the fallback from tests/e2e/e2e-model.json when
@@ -552,17 +552,46 @@ func startGateway(ctx context.Context, omnipusBin, homeDir string, port int) (*g
 		return nil, fmt.Errorf("gateway /health returned %d", resp.StatusCode)
 	}
 
+	// The gateway writes its CLI bearer to <homeDir>/cli.token before it
+	// serves (clitoken.EnsureCLIToken at start); no sign-in answer carries a
+	// token any more (issue #2229), so this file is the runner's credential
+	// for every call that follows.
+	token, err := readCLIToken(homeDir)
+	if err != nil {
+		cmd.Process.Kill() // errcheck rationale (out of errcheck scope; kept as documentation): killing a test subprocess; ErrProcessDone if it already exited is expected and harmless
+		return nil, err
+	}
+
 	return &gatewayHandle{
 		homeDir: homeDir,
 		baseURL: baseURL,
 		cmd:     cmd,
 		waited:  waited,
+		token:   token,
 	}, nil
+}
+
+// readCLIToken reads the CLI bearer the gateway wrote to <homeDir>/cli.token.
+// A missing or empty file is an error naming the path: without it no call
+// after start can authenticate. The runner reads the file by path because it
+// cannot import the gateway's internal clitoken package.
+func readCLIToken(homeDir string) (string, error) {
+	path := filepath.Join(homeDir, "cli.token")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read the gateway's CLI token %s: %w", path, err)
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return "", fmt.Errorf("the gateway's CLI token file %s is empty", path)
+	}
+	return token, nil
 }
 
 // onboard completes onboarding against the running gateway, setting up the
 // provider entry with the real API key and creating the eval admin account.
-// It stores the returned bearer token in h.token.
+// It authenticates with h.token, the CLI bearer startGateway read from
+// cli.token; the onboarding answer carries no token (issue #2229).
 //
 // agentModel is a <provider>/<model> slug; the API key is chosen by that
 // provider (evalKeyEnvs). When a fallback is configured (h.agentFallback, or
@@ -620,22 +649,6 @@ func (h *gatewayHandle) onboard(agentModel string) error {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
 		return fmt.Errorf("onboard returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
-	}
-
-	// Extract the token from the response.
-	var onboardResp struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(respBody, &onboardResp); err == nil && onboardResp.Token != "" {
-		h.token = onboardResp.Token
-	}
-	// If no token in onboard response, login separately.
-	if h.token == "" {
-		tok, err := h.login("eval-admin", password)
-		if err != nil {
-			return fmt.Errorf("login after onboard: %w", err)
-		}
-		h.token = tok
 	}
 
 	if !hasFallback {
@@ -744,32 +757,6 @@ func (h *gatewayHandle) expect2xx(resp *http.Response, err error) error {
 		return fmt.Errorf("HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	return nil
-}
-
-// login authenticates and returns a bearer token.
-func (h *gatewayHandle) login(username, password string) (string, error) {
-	body := map[string]string{"username": username, "password": password}
-	bodyBytes, _ := json.Marshal(body)
-	resp, err := h.doStatefulPost("/api/v1/auth/login", bodyBytes)
-	if err != nil {
-		return "", fmt.Errorf("login POST: %w", err)
-	}
-	defer resp.Body.Close()
-	h.extractCSRF(resp)
-	respBody, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("login returned %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
-	}
-	var lr struct {
-		Token string `json:"token"`
-	}
-	if err := json.Unmarshal(respBody, &lr); err != nil {
-		return "", fmt.Errorf("parse login response: %w", err)
-	}
-	if lr.Token == "" {
-		return "", fmt.Errorf("login response contained no token")
-	}
-	return lr.Token, nil
 }
 
 // kill terminates the gateway process and removes the home directory.

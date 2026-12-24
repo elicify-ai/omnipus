@@ -67,13 +67,20 @@ say "gateway up (pid $GW_PID)"
 # persists nothing, so this is also the credential check.
 ONB=$(curl -s -X POST "$BASE/api/v1/onboarding/complete" -H 'Content-Type: application/json' \
   -d "{\"provider\":{\"id\":\"openrouter\",\"api_key\":\"${KEY}\",\"model\":\"${MODEL}\"},\"admin\":{\"username\":\"${UAT_USER}\",\"password\":\"${UAT_PASS}\"}}")
-TOKEN=$(printf '%s' "$ONB" | python3 -c 'import sys,json;d=json.load(sys.stdin);print(d.get("token") or d.get("session_token") or "")' 2>/dev/null)
-if [ -z "$TOKEN" ]; then
-  say "onboarding produced no token. response:"; printf '%s\n' "$ONB" | head -c 600 >&2; echo >&2
+if ! printf '%s' "$ONB" | python3 -c 'import sys,json;d=json.load(sys.stdin);sys.exit(0 if d.get("username") else 1)' 2>/dev/null; then
+  say "onboarding failed. response:"; printf '%s\n' "$ONB" | head -c 600 >&2; echo >&2
   kill "$GW_PID" 2>/dev/null; exit 1
 fi
+# The bearer is the gateway's CLI token, written to $HOME_DIR/cli.token at start:
+# no sign-in answer carries a token (issue #2229). The calls below (POST agents,
+# POST workspaces) and the agent-run harness (chat WebSocket) accept it.
+if [ ! -s "$HOME_DIR/cli.token" ]; then
+  say "$HOME_DIR/cli.token is missing or empty: the gateway writes its CLI token there at start"
+  kill "$GW_PID" 2>/dev/null; exit 1
+fi
+TOKEN=$(tr -d '\r\n' < "$HOME_DIR/cli.token")
 printf '%s' "$TOKEN" > "$HOME_DIR/uat.token"
-say "onboarded; token stored"
+say "onboarded; CLI token stored"
 
 auth() { curl -s -H "Authorization: Bearer $TOKEN" "$@"; }
 

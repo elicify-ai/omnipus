@@ -51,7 +51,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/channels"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
-	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -144,14 +143,15 @@ func ho14ServeAndBind(t *testing.T, p *ho14GateProvider) (*websocket.Conn, strin
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
-	cookie, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err, "SETUP: mint cookie + hash pair")
+	// FR-100 seeding (spec line 287, P3-B ruling 1): browser_sessions.json
+	// under $OMNIPUS_HOME; the cookie is "<id>.<secret>" (FR-077).
+	cookie, _ := laneCSeedStoreUser(t, home, sv22User)
 	workspaceDir := filepath.Join(home, "workspace")
 	require.NoError(t, os.MkdirAll(workspaceDir, 0o755))
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
 			Host: "127.0.0.1", Port: 0,
-			Users: []config.UserConfig{{Username: sv22User, SessionTokenHash: config.BcryptHash(hash)}},
+			Users: []config.UserConfig{{Username: sv22User}},
 		},
 		Agents: config.AgentsConfig{
 			Defaults: config.AgentDefaults{Home: workspaceDir, DefaultModel: config.DefaultModel{Model: "idle-cancel"}, MaxTokens: 4096},
@@ -163,7 +163,7 @@ func ho14ServeAndBind(t *testing.T, p *ho14GateProvider) (*websocket.Conn, strin
 	t.Cleanup(msgBus.Close)
 	al := mustAgentLoop(t, cfg, msgBus, p)
 	boot := session.NewBootEpochStore(home)
-	_, err = boot.Mint()
+	_, err := boot.Mint()
 	require.NoError(t, err, "SETUP: mint the boot epoch")
 	al.SetBootEpochStore(boot)
 	lifecycle := session.NewLifecycleStore(filepath.Join(home, "session_lifecycle"))
