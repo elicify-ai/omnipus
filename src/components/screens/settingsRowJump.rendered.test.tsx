@@ -439,7 +439,12 @@ const WITNESS_PHRASES: Record<string, string[]> = {
  * ("Sandbox mode"). Testing Library role queries ignore hidden elements by
  * default (`hidden: false`), which is the perceivability rule the witness
  * needs (CHECK R9-01). Row headings witness through the separate heading
- * leg, never through this set.
+ * leg, never through this set. WP-4's design-system sweep (#2132, F60
+ * radios B, commit 86c744d7e) renders that named radio group as the
+ * catalogued RadioGroup (spec :556), whose role is `radiogroup` — added
+ * for the Sandbox mode row only, through WITNESS_EXTRA_CONTROL_ROLES
+ * below, so this shared list stays the vocabulary every other control
+ * row is witnessed by.
  */
 const CONTROL_WITNESS_ROLES = [
   'button',
@@ -454,6 +459,31 @@ const CONTROL_WITNESS_ROLES = [
   'link',
   'group',
 ] as const
+
+/**
+ * Per-row EXTRA control-witness roles, tried AFTER CONTROL_WITNESS_ROLES,
+ * for the named row only. WP-4's design-system sweep (#2132, F60 radios B,
+ * commit 86c744d7e) renders Sandbox mode's named radio group as the design
+ * system's catalogued RadioGroup (spec :556), carrying role `radiogroup`
+ * (aria-label "Sandbox mode") where the release's fieldset carried
+ * `group`. The row keeps BOTH legs — `group` still witnesses a fieldset
+ * build, so the sweep stays green on the release and on the sweep — and
+ * every OTHER control row keeps exactly CONTROL_WITNESS_ROLES: this is a
+ * re-aim, not a blanket widening of the shared list. The extra role rides
+ * the same all-inside ownership rule as any role leg (findSpecWitness): a
+ * `radiogroup` named "Sandbox mode" OUTSIDE the marked row leaves the leg
+ * with a same-named copy it does not own and fails it, and no other row
+ * lists the role, so a `radiogroup` elsewhere witnesses nothing — the
+ * anchored exact-name match cannot turn a radio option's name ("Sandbox
+ * mode: Enforce") into the group's name either. Like the state witnesses,
+ * it rides the row's own witness leg only: the foreign-witness probes
+ * pass no per-row extras, mirroring R11's no-fallback rule.
+ */
+type WitnessControlRole = (typeof CONTROL_WITNESS_ROLES)[number] | 'radiogroup'
+
+const WITNESS_EXTRA_CONTROL_ROLES: Record<string, readonly WitnessControlRole[]> = {
+  'sandbox-mode': ['radiogroup'], // row 42: the named radio group is now the kit RadioGroup
+}
 
 /**
  * The witness KIND per indexed row — what the SPEC names as that row's own
@@ -494,7 +524,7 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'model-overrides': 'control', // FR-058 (spec:1984): named collapsible group; spec:541/544: named disclosure control
   'auto-approve': 'control', // row 36: the Auto-approve switch
   'audit-log': 'control', // row 48: the "View log" action
-  'sandbox-mode': 'control', // row 42: 3 radios — the named fieldset group
+  'sandbox-mode': 'control', // row 42: 3 radios — the named radio group (release fieldset `group`; WP-4 kit RadioGroup `radiogroup`, WITNESS_EXTRA_CONTROL_ROLES)
   'filesystem-model': 'control', // row 43: 2 radios — the named fieldset group
   'custom-programs': 'control', // S1 UI state table: Add a custom program
   'programs-in-web-chat': 'control', // S1 FR-009: web-chat switch
@@ -725,7 +755,11 @@ function findSpecWitness(
       continue
     }
     if (kind === 'control') {
-      for (const role of CONTROL_WITNESS_ROLES) {
+      const roles: readonly WitnessControlRole[] = [
+        ...CONTROL_WITNESS_ROLES,
+        ...(entryRowId ? WITNESS_EXTRA_CONTROL_ROLES[entryRowId] ?? [] : []),
+      ]
+      for (const role of roles) {
         const matches = screen.queryAllByRole(role, { name: pattern })
         const inside = matches.filter((m) => row.contains(m))
         if (inside.length === 0) continue

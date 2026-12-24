@@ -233,7 +233,7 @@ function SearchRoleCard({
             {label}
           </p>
 
-          <p className="mt-[var(--space-1)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+          <div className="mt-[var(--space-1)] text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
             {current ? (
               <>
                 <span>{current.display_name}</span>
@@ -247,7 +247,7 @@ function SearchRoleCard({
             ) : (
               <span className="text-[var(--color-muted)]">None</span>
             )}
-          </p>
+          </div>
 
           {role === 'default' && current?.search_depth_cap && (
             <p className="mt-[var(--space-0-5)] text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
