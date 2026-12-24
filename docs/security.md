@@ -641,11 +641,11 @@ An agent that hands work to a helper can ask for the helper to work in its own i
 
 > delegate: refused — "\<repo>" is Omnipus's own record-keeping area, not a project repository. Name a project folder you keep yourself.
 
-**An unsafe copy is refused and left where it is.** When a helper starts in its copy, and again when a stopped helper is resumed, Omnipus checks that the copy is still a plain copy of its own: the folder Omnipus made, reached directly and not through a link, with a plain `.git` folder, no `objects/info/alternates` file and no link inside `objects/`. If the copy fails this check, or the check cannot decide, the helper does not start or is not resumed. The copy is left as it is: Omnipus does not repair or delete it, and the helper does not work anywhere else instead. When the helper is starting, the message is:
+**An unsafe copy is refused and left where it is.** When a helper starts in its copy, and again before each later turn it takes there (for example after a new message, or when a stopped helper is resumed), Omnipus checks that the copy is still a plain copy of its own: the folder Omnipus made, reached directly and not through a link, with a plain `.git` folder, no `objects/info/alternates` file and no link inside `objects/`. If the copy fails this check, or the check cannot decide, the helper does not start or that turn is refused, so no helper work runs. The copy is left as it is: Omnipus does not repair or delete it, and the helper does not work anywhere else instead. When the helper is starting, the message is:
 
 > The helper could not start: its isolated copy at \<path> could not be checked safely (\<reason>). The copy stays at \<path>. Delegate new work instead.
 
-When a stopped helper is resumed, or an external program is started in the copy, the message is:
+Before a later turn, for example when the helper gets a new message or a stopped helper is resumed, and whenever an external program is started in the copy, the message is:
 
 > The helper's turn was refused: its isolated copy at \<path> could not be checked safely (\<reason>). The copy stays at \<path>. Delegate new work instead.
 
