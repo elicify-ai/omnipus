@@ -972,7 +972,7 @@ Existing typed frames and transcript entries stay; each maps through **one adapt
 | `ProviderFallbackFrame` / persisted fallback note | `ProviderFallbackNoteLine` | info: `ProviderFallbackFrame.text` live, the persisted `message` after reload (the same bytes), quoting why the first model failed (`provider_says`) | no | normal while the turn runs; **verbose after the reply ends** (D75, L8 literal) | Pick a new model when `model_retired` |
 | `RateLimitFrame` (Omnipus's own limiter, SEC-26) | `RateLimitIndicator` | warning | yes until `retry_after` | normal | — |
 | `ContextWindowNoticeFrame` | system pill | info | yes during compaction | normal while happening; verbose after | — |
-| `CancelStageFrame` | stop-button state | info | yes | normal | — |
+| ~~`CancelStageFrame`~~ | ~~stop-button state~~ | ~~info~~ | ~~yes~~ | ~~normal~~ | **Struck 2026-12-24:** no system line; the stop button already shows the stage, and a second line adds nothing |
 | Goal outcome entry (`system_subtype: goal_outcome`) | `GoalOutcomeRow` | resolved (`met`) / warning (`rounds_exhausted`, `other`) / info (`stopped_by_user`) | no | normal (L2) | — |
 | Helper event entry (`helper_event`) | `HelperEventRow` | by kind (2026-12-24): warning for `verdict_unmet`, `not_verified`, `resume_refused`, `timed_out`, `blocker`, `failed`; info for `stopped`, `restarted`, `finished`, `question` | per event | normal | — |
 | Browser handover notice, goal acknowledgement, clear-context divider | system pill | info | no | normal | — |
@@ -1075,6 +1075,13 @@ The voice owner (`prometheus-prompt-engineer`, dispatched by team-lead) lands VS
 - `x-user-message-attributions` stays.
 - The copy-rule tests (`pkg/agent/translate_error_test.go`, `src/lib/llm-error.test.ts`) change narrowly (MIN-004): the rule "no `product` or `config` message tells the user to switch models" is kept as a ban on **unqualified** model-shopping — a qualified remedy ("switch to a model with a larger limit", "switch to a model that reads it") stays allowed, as in the baseline; "no message tells the user to contact support" is relaxed by exactly the D48 sentence.
 - **2026-12-02, Chief Architect 23:20Z:** `bad_model` stays a `config` fault and `TestUserMessages_OurFaultsDoNotSendUsersModelShopping` stays unchanged. Its copy says `Pick a new model in the agent's settings.` (all forms, chat and neutral), matching the founder-approved `model_retired` line of the 2026-10-22 wording file — one word, same meaning, not a founder question. The WORDING row's "Pick a different model" is superseded by this line.
+- **2026-12-24, outside-chat forms** (checked with the `omnipus-voice` skill). The chat form stays as in WORDING §1; the outside-chat form is new:
+
+| Code, variant | In chat (WORDING §1) | Outside chat |
+|---|---|---|
+| `judge_conclusion_failed`, with `{reason}` | `I couldn't save the Judge's conclusion: {reason}. Reload the chat; if it repeats, check disk space.` | `The Judge's conclusion couldn't be saved: {reason}. Reload the chat; if it repeats, check disk space.` |
+| `context_too_long`, `provider_says` present | `This conversation is too long for {model}, even after I trimmed older turns. {provider} said: "{provider_says}". Start a new chat, shorten the message, or switch to a model with a larger context.` | `This conversation is too long for {model}, even after older turns were trimmed. {provider} said: "{provider_says}". Start a new chat, shorten the message, or switch to a model with a larger context.` |
+| `schema`, `provider_says` present | `I sent {provider} a request it could not process — a bug on my side, not your input. {provider} said: "{provider_says}". Retry; if it repeats, please report it to the Omnipus.ai team.` (ending per VS-1) | `The request to {provider} could not be processed — a bug in the app, not your input. {provider} said: "{provider_says}". Retry; if it repeats, please report it to the Omnipus.ai team.` |
 
 N2 lines (D64; replaces the round-0 network split table). Retry rows show the server's `text` followed by the one fixed retry clause `Retrying in {countdown} (attempt {attempt} of {max})…` (§7.4); no server text contains a countdown (round-2 R2-MAJ-006). No line carries a status code at Normal (VS-2).
 
