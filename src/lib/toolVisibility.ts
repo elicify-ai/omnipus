@@ -22,37 +22,22 @@
 // decides whether a given tool call renders inline in the live/finalized
 // chat view when "verbose chat" is off. Some tool calls are noisy
 // background infra with no standalone meaning to someone reading the
-// conversation (a background delegate kicking off, a background shell
-// session being polled) — those stay hidden by default; anything a human
-// would recognize as a deliberate, meaningful action stays visible.
+// conversation (a background delegate kicking off) — those stay hidden by
+// default when another surface already tells the story (notifications spec
+// §12.2: set_goal is row L2, delegate row L7, show_to_user row L5); every
+// other tool call is row L6 and shows at Normal (D75 a).
 //
-// Ground truth for the two multi-action tools (`delegate`, `bash`) was
-// verified directly against the current tool registry on
-// origin/hotfix/v0.1.1:
-//   - pkg/tools/delegate.go — DelegateTool.execute() defaults `action` to
-//     "run" when absent (`action == "" { action = "run" }`), and
-//     executeRun() defaults `async` to `true` when the field is absent
-//     (`async := true` before the presence check) — i.e. delegate is
-//     background-by-default. `action: "status"` is dispatched before the
-//     async branch even applies, so it wins regardless of `async`.
-//   - pkg/tools/shell.go — ExecTool.execute() defaults `action` to "run"
-//     when absent, identically to delegate. `run_in_background` is read via
-//     getBoolArg(), whose zero value (missing/non-bool) is `false` — i.e.
-//     bash is foreground-by-default.
+// Ground truth for `delegate` was verified directly against the tool
+// registry on origin/hotfix/v0.1.1: pkg/tools/delegate.go —
+// DelegateTool.execute() defaults `action` to "run" when absent
+// (`action == "" { action = "run" }`), and executeRun() defaults `async` to
+// `true` when the field is absent (`async := true` before the presence
+// check) — i.e. delegate is background-by-default. `action: "status"` is
+// dispatched before the async branch even applies, so it wins regardless of
+// `async`.
 
 import type { Message as WireMessage } from '@/lib/api/generated/openapi-types'
-
-/** Narrow an unknown params bag to a string field, honoring only real strings. */
-function paramString(params: Record<string, unknown> | undefined, key: string): string | undefined {
-  const value = params?.[key]
-  return typeof value === 'string' ? value : undefined
-}
-
-/** Narrow an unknown params bag to a boolean field, honoring only real booleans. */
-function paramBool(params: Record<string, unknown> | undefined, key: string): boolean | undefined {
-  const value = params?.[key]
-  return typeof value === 'boolean' ? value : undefined
-}
+import type { DetailLevel } from '@/lib/detail-level'
 
 /**
  * Decide whether a tool call should render inline in the chat transcript.
@@ -62,42 +47,35 @@ function paramBool(params: Record<string, unknown> | undefined, key: string): bo
  * anymore (revised 2026-07-16, user-approved): whether an error/denial
  * forces visibility is now a per-tool-class decision, not a single
  * short-circuit above the switch —
- *   - `ToolSearch` (renamed from `load_tool`, ADR-071 D1): an error still
- *     forces visibility. It has no calling agent's own turn to explain the
- *     failure in, and no other render surface exists for it — so without
- *     this exception the failure would be invisible everywhere except
- *     verbose chat.
- *   - `Skill` (ADR-072 D3): mirrors `ToolSearch` exactly — hidden on success,
- *     forced visible on error. A refused/denied or not-found skill load is a
- *     real, security-relevant outcome the reader needs to see; a successful
- *     load is the silent "check the menu" habit D3 deliberately does not
- *     narrate (see the ADR's D3 §3 and D3.1's audit-vs-render distinction —
- *     the call is still audited and still in the transcript either way, this
- *     is render-only).
+ *   - `ToolSearch` and `Skill`: visible at every detail level, success or
+ *     error (notifications spec §12.2 row L6 at Normal, D75 a: every other
+ *     tool call shows as a compact line, including calls hidden at Normal
+ *     before). The legacy `load_tool` name (ToolSearch before ADR-071 D1)
+ *     follows the same rule.
  *   - `delegate`: hidden for every action when verbose chat is off. The
  *     event line carries the story (a `status`/`peek`/`inbox` call produces
  *     no line either — that is the event derivation's job). `isError` is
  *     never consulted. Verbose chat still shows every call (the short-
  *     circuit above).
- *   - The background-dispatch/poll/read sub-cases of `bash`: NO error
- *     exception. A failed background shell command is returned to the
- *     CALLING agent's own turn as the tool result — that agent decides how
- *     (and whether) to explain the failure in its own response text. Only
- *     verbose chat brings one of these rows back into the thread.
+ *   - `bash`: every call is visible at every detail level — foreground,
+ *     background dispatch (`run_in_background`), `poll`, `read` and `kill`
+ *     (notifications spec §12.2 row L6, D75 a; Chief Architect addendum
+ *     4 Dec 11:10Z: background bash has no surface of its own).
  *   - Every other case ignores `isError` entirely (they're either always
- *     visible or, for `bash`'s foreground/`kill` cases, don't depend on it).
+ *     visible or hidden by a dedicated surface that does not depend on it).
  *
  * @param tool The tool name as it appears on the wire (e.g. "bash", "delegate", "mcp_github_create_issue").
- * @param params The tool call's arguments, if any.
+ * @param _params The tool call's arguments, if any. No case reads them any more (the
+ *   last one, `bash`'s action split, went with D75 a); kept so the call signature is unchanged.
  * @param verboseChatEnabled When true, every tool call renders — this function short-circuits to `true`.
  * @param isError When true, the call's outcome was an error/denial/failure. Only honored by the
- *   `ToolSearch` case (see above) — every other case decides visibility from tool+params alone.
+ *   `show_to_user` case (see above) — every other case decides visibility from the tool name alone.
  *   Defaults to `false` so existing call sites that haven't been updated with an outcome signal
- *   keep their current (name/params-only) behavior unchanged.
+ *   keep their current (name-only) behavior unchanged.
  */
 export function shouldRenderToolCall(
   tool: string,
-  params: Record<string, unknown> | undefined,
+  _params: Record<string, unknown> | undefined,
   verboseChatEnabled: boolean,
   isError: boolean = false,
 ): boolean {
@@ -110,35 +88,11 @@ export function shouldRenderToolCall(
   switch (tool) {
     // --- Hidden by default: noisy infra with no standalone chat meaning ---
 
-    case 'ToolSearch':
-    case 'load_tool':
-      // Every call is infrastructure (loading a tool's full definition into
-      // context) — never a meaningful standalone action to a chat reader.
-      // Exception: an error/failure outcome still forces visibility (see
-      // this function's doc comment) — unlike background-bash below, there
-      // is no calling-agent turn that narrates a ToolSearch failure on its
-      // behalf.
-      // `load_tool` is the pre-ADR-071-D1 name for this same tool — kept
-      // here (mirroring humanizeToolName.ts's EXPLICIT_LABELS entry, FR-015)
-      // solely so a conversation transcript recorded before the rename still
-      // gets the same hide-by-default/error-forces-visible treatment instead
-      // of falling through to `default: return true`.
-      return isError
-
-    case 'Skill':
-      // ADR-072 D3: mirrors ToolSearch exactly. A successful `Skill` call is
-      // the silent "check the menu" habit D3 deliberately does not narrate —
-      // hidden by default. A refused/denied or not-found load is a real,
-      // security-relevant outcome (D3.1: every call is audited regardless of
-      // render visibility) the reader needs to see, so an error/failure
-      // outcome still forces visibility, same as ToolSearch.
-      return isError
-
     case 'show_to_user':
       // chat-links spec FR-018: a successful call's reader-facing surface is
       // the Library opening (or the "Open in Library" notice), not the call
       // chip. A refusal (other workspace, missing file, rate limit, …) has no
-      // other surface, so an error still forces visibility, like ToolSearch.
+      // other surface, so an error still forces visibility.
       return isError
 
     case 'set_goal':
@@ -153,7 +107,7 @@ export function shouldRenderToolCall(
       // reader-facing meaning). This `false` governs only the RAW call
       // chip's own visibility (GenericToolCall/the Fallback, which a
       // registered dedicated tool UI bypasses entirely) — it does not hide
-      // the card itself. No error exception HERE: unlike ToolSearch/Skill,
+      // the card itself. No error exception HERE: unlike show_to_user,
       // a failed/rejected `set_goal` submission does not bring the RAW call
       // chip back — but it is not invisible either (ADR-082 D9 review S4):
       // the dedicated UI renders a one-line quiet "Goal registration
@@ -174,33 +128,28 @@ export function shouldRenderToolCall(
       return false
     }
 
-    case 'bash': {
-      // action defaults to "run" (pkg/tools/shell.go execute()).
-      const action = paramString(params, 'action') ?? 'run'
-      if (action === 'poll' || action === 'read') {
-        // Checking on / reading from an already-running background session
-        // — noisy polling, not a new action. No error exception (same
-        // LLM-mediated rationale as delegate above) — verbose only.
-        return false
-      }
-      if (action === 'kill') {
-        // A deliberate operator action (terminating a session) — always
-        // visible, even though it targets a background session. Must NOT be
-        // lumped in with poll/read.
-        return true
-      }
-      // run_in_background defaults to false (getBoolArg() zero value) —
-      // bash is foreground-by-default. The background-dispatch branch below
-      // has no error exception either, for the same reason as poll/read; a
-      // foreground run doesn't need one since it's already always visible.
-      const runInBackground = paramBool(params, 'run_in_background') ?? false
-      return !(action === 'run' && runInBackground)
-    }
-
     // --- Always visible: deliberate, standalone-meaningful actions ---
     // Named explicitly (rather than left to fall through) so this switch
     // stays a readable, exhaustive table — a future reader can see at a
     // glance these were a deliberate inclusion, not an oversight.
+
+    case 'bash':
+      // Every action — foreground run, background dispatch, poll, read,
+      // kill — is row L6: background bash has no surface of its own, so
+      // each call shows as one line at Normal (notifications spec §12.2,
+      // D75 a; Chief Architect addendum 4 Dec 11:10Z).
+      return true
+
+    case 'ToolSearch':
+    case 'load_tool':
+    case 'Skill':
+      // Notifications spec §12.2 row L6, D75 a: at Normal every other tool
+      // call shows as a compact line — including these, which were hidden on
+      // success before (a failure was already visible). `load_tool` is the
+      // pre-ADR-071-D1 name of ToolSearch (mirroring humanizeToolName.ts's
+      // EXPLICIT_LABELS entry, FR-015), kept so a transcript recorded before
+      // the rename renders exactly like a new one.
+      return true
 
     case 'remember':
     case 'get_usage':
@@ -223,12 +172,46 @@ export function shouldRenderToolCall(
   }
 }
 
+// Notifications spec §12.2: tool calls that another row covers, so they are
+// NOT row L6 ("every other tool call"). L5 — tool calls with visible output
+// (files, web pages, images), which keep their cards at every level;
+// show_to_user, whose success surface is the Library (Chief Architect
+// addendum 4 Dec 11:10Z). L2 — set_goal and the task tools (goal and task
+// results). L7 — delegate (the delegation event line). Canonical names and
+// the legacy aliases old transcripts still carry.
+const NOT_ROW_L6_TOOLS: ReadonlySet<string> = new Set([
+  // L5: files
+  'read_file', 'file.read', 'write_file', 'file.write', 'edit_file', 'append_file',
+  'list_directory', 'list_dir', 'file.list',
+  // L5: web pages and previews
+  'search_web', 'web_search', 'fetch_url', 'web_fetch',
+  'serve_web', 'web_serve', 'serve_workspace', 'run_in_workspace',
+  'create_email_draft', 'create-email-draft', 'show_to_user',
+  // L2: goal and task results
+  'set_goal', 'create_task', 'update_task', 'run_task', 'delete_task',
+  // L7: delegation
+  'delegate',
+])
+
+/**
+ * Notifications spec §12.2 row L6 ("every other tool call") at Normal: one
+ * compact line that names the tool, no result and no raw details (D75 a;
+ * Chief Architect addendum 4 Dec 11:10Z). True only at the Normal level and
+ * only for an L6 tool — browser tools (L5, images) and the tools listed in
+ * NOT_ROW_L6_TOOLS keep their cards; Verbose and Debug keep every card.
+ */
+export function rendersCompactToolLine(tool: string, level: DetailLevel): boolean {
+  if (level !== 'normal') return false
+  if (/^browser[._]/.test(tool)) return false
+  return !NOT_ROW_L6_TOOLS.has(tool)
+}
+
 /**
  * Decide whether a `Message.type === 'judge_verdict'` transcript entry
  * renders as a standalone card in the chat THREAD (ADR-049 SD-C10). Judge
  * calls are out-of-turn internal LLM actions with no standalone meaning to a
- * reader — same class as background-`bash` — so they follow the same
- * hide-by-default, verbose-only rule rather than a bespoke policy.
+ * reader — so they follow a hide-by-default, verbose-only rule rather than
+ * a bespoke policy.
  * Delegate badges are verbose-only too (delegation chat surface D2); the
  * grey event line is the normal-thread delegation surface, and a judge
  * verdict is not that line. The verdict is still fully persisted (transcript
