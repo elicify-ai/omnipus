@@ -20547,7 +20547,7 @@ export interface components {
             unacked_count: number;
             /** @description Absolute path of this child's isolated copy. Present while the session carries a recorded isolation binding — from admission until the disposition completes — and absent otherwise (no isolation, or a fully removed copy, which clears the binding). These are recorded facts, written at admission and updated only by the disposition; they are not a live disk probe and are never re-derived per read. */
             isolation_path?: string;
-            /** @description The branch created for this child's copy. Present under the same recorded-binding conditions as isolation_path, including a partial removal where only the branch (or only the folder) survived — the hand-back and prose name the survivor. */
+            /** @description Present only after the branch is in the project. */
             isolation_branch?: string;
             /** @description Result of the end-of-copy check, as recorded at the disposition. Absent until that check has run (the child is still working, stopped or queued — a Stop never runs the disposition). true: the check found changes and the copy is kept. false: the check found the copy clean but a binding survives — removal was deferred, failed, or only partly succeeded (for example the folder is gone and the branch remains). A clean copy whose folder and branch were both removed clears the binding, so all three fields are absent. */
             isolation_changed?: boolean;
@@ -20638,7 +20638,7 @@ export interface components {
             latest_progress_pct?: number;
             /** @description Absolute path of this child's isolated copy. Present while the session carries a recorded isolation binding — from admission until the disposition completes — and absent otherwise (no isolation, or a fully removed copy, which clears the binding). These are recorded facts, written at admission and updated only by the disposition; they are not a live disk probe and are never re-derived per read. */
             isolation_path?: string;
-            /** @description The branch created for this child's copy. Present under the same recorded-binding conditions as isolation_path, including a partial removal where only the branch (or only the folder) survived — the hand-back and prose name the survivor. */
+            /** @description Present only after the branch is in the project. */
             isolation_branch?: string;
             /** @description Result of the end-of-copy check, as recorded at the disposition. Absent until that check has run (the child is still working, stopped or queued — a Stop never runs the disposition). true: the check found changes and the copy is kept. false: the check found the copy clean but a binding survives — removal was deferred, failed, or only partly succeeded (for example the folder is gone and the branch remains). A clean copy whose folder and branch were both removed clears the binding, so all three fields are absent. */
             isolation_changed?: boolean;

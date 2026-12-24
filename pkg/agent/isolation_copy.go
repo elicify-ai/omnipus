@@ -30,6 +30,18 @@ import (
 // isolated copy (FR-007): workspaces/<workspace-id>/children/.
 const isolationCopiesFolder = "children"
 
+// Test seams (#1979). Production uses the gitevidence engine unchanged and
+// no record-write fault. isolationCreateCopy is the copy creation admission
+// calls; isolationSettleCopy is the narrow-rule clean-up of this admission's
+// own copy; isolationRecordWriteFault, when set, fails the named admission
+// record write ("base" before the copy exists, "bind" after it) without
+// writing.
+var (
+	isolationCreateCopy       = gitevidence.CreateChildCopy
+	isolationSettleCopy       = gitevidence.SettleAdmissionCopy
+	isolationRecordWriteFault func(stage string) error
+)
+
 // isolationAncestorLimit bounds the walk up the delegation tree when a
 // session looks for the copy it inherits (S8).
 const isolationAncestorLimit = 64
@@ -44,6 +56,9 @@ func isolationCopyDir(home, workspaceID, childSessionID string) string {
 type isolationCheckFailure struct {
 	refusal string
 	reason  string
+	// retry marks a failure a later attempt can get past by itself (a check
+	// that could not run); every other rule needs a fix first.
+	retry bool
 }
 
 // isolationCheckInput is what the shared checks need. callerCopy is the copy
@@ -62,7 +77,6 @@ type isolationCheckInput struct {
 // isolationSource is the resolved repository a copy is made from.
 type isolationSource struct {
 	topLevel string
-	identity gitevidence.RepoIdentity
 	base     string
 }
 
@@ -88,7 +102,17 @@ func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationChec
 	if err != nil {
 		return isolationSource{}, isolationR2(repo)
 	}
-	if record, rerr := gitevidence.InspectRepository(workspace.WorkDir(in.home, in.workspaceID)); rerr == nil && gitevidence.SameRepository(id, record) {
+	// R9 by file identity against <workspace>/work and its .git; a check that
+	// could not run refuses rather than passing.
+	isRecord, rerr := gitevidence.SameRepositoryAt(id, workspace.WorkDir(in.home, in.workspaceID))
+	if rerr != nil {
+		return isolationSource{}, &isolationCheckFailure{
+			refusal: fmt.Sprintf("delegate: refused — %q could not be checked against Omnipus's own record-keeping area (%v). Nothing was delegated; delegate again.", repo, rerr),
+			reason:  "it could not be checked against Omnipus's own record-keeping area",
+			retry:   true,
+		}
+	}
+	if isRecord {
 		return isolationSource{}, &isolationCheckFailure{
 			refusal: fmt.Sprintf("delegate: refused — %q is Omnipus's own record-keeping area, not a project repository. Name a project folder you keep yourself.", repo),
 			reason:  "it is Omnipus's own record-keeping area",
@@ -124,7 +148,7 @@ func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationChec
 			reason:  "it is inside the isolated-copies folder",
 		}
 	}
-	return isolationSource{topLevel: id.TopLevel, identity: id, base: base}, nil
+	return isolationSource{topLevel: id.TopLevel, base: base}, nil
 }
 
 func isolationR2(repo string) *isolationCheckFailure {
@@ -265,8 +289,33 @@ func (al *AgentLoop) withIsolationTurnRoot(ctx context.Context, rec *session.Lif
 	if err != nil {
 		return ctx, err
 	}
+	if root == "" {
+		return ctx, nil
+	}
+	// FR-029: a turn never runs in a copy whose .git stopped being a plain
+	// folder of its own, nor in one that could not be checked. Only the turn
+	// is refused: the copy, its branch and its record stay as they are. The
+	// end-of-copy check before the source fetches runs in addition.
+	if verr := gitevidence.VerifyCopyGitDir(root); verr != nil {
+		return ctx, &isolationTurnRefusalError{text: fmt.Sprintf(
+			"The helper could not start: its isolated copy at %s is no longer a plain copy of its own (%s). The copy was left as it is; check it, or remove it and start the helper again.",
+			root, gitevidence.PlainCopyProblem(verr)), cause: verr}
+	}
 	return WithIsolationCopyWorkDirOverride(ctx, root), nil
 }
+
+// isolationTurnRefusalError is a refused turn whose text is the exact sentence the
+// person sees; it is an errIsolationCopyUnusable.
+type isolationTurnRefusalError struct {
+	text  string
+	cause error
+}
+
+func (e *isolationTurnRefusalError) Error() string { return e.text }
+
+func (e *isolationTurnRefusalError) Is(target error) bool { return target == errIsolationCopyUnusable }
+
+func (e *isolationTurnRefusalError) Unwrap() error { return e.cause }
 
 // callerIsolationCopy is the copy the delegating session works in, for R5:
 // its own or an inherited one. A recorded but unusable copy still counts.
@@ -323,9 +372,32 @@ func (o isolationAdmissionOutcome) withCause(err error) isolationAdmissionOutcom
 	return o
 }
 
+// Endings of a D-A1 outcome: a reason that does not go away by itself asks
+// for a fix (or a delegation without isolation); only a check that could
+// not run, where a retry can help, says "delegate again".
+const (
+	isolationEndingFix   = "Nothing was delegated. Fix this first, or delegate without isolation."
+	isolationEndingRetry = "Nothing was delegated; delegate again."
+)
+
+// admissionRulesOutcome is the D-A1 outcome for a lasting reason.
 func admissionRulesOutcome(repo, reason string) isolationAdmissionOutcome {
 	return isolationAdmissionOutcome{text: fmt.Sprintf(
-		"The helper could not start: %s no longer meets the isolation rules (%s). Nothing was delegated; delegate again.", repo, reason)}
+		"The helper could not start: %s no longer meets the isolation rules (%s). %s", repo, reason, isolationEndingFix)}
+}
+
+// admissionRetryOutcome is the D-A1 outcome for a check that could not run.
+func admissionRetryOutcome(repo, reason string) isolationAdmissionOutcome {
+	return isolationAdmissionOutcome{text: fmt.Sprintf(
+		"The helper could not start: %s no longer meets the isolation rules (%s). %s", repo, reason, isolationEndingRetry)}
+}
+
+// admissionCheckOutcome is the D-A1 outcome of a failed shared check.
+func admissionCheckOutcome(repo string, fail *isolationCheckFailure) isolationAdmissionOutcome {
+	if fail.retry {
+		return admissionRetryOutcome(repo, fail.reason)
+	}
+	return admissionRulesOutcome(repo, fail.reason)
 }
 
 // admitIsolationCopy settles an isolated child's copy at admission, after
@@ -355,20 +427,30 @@ func (al *AgentLoop) admitIsolationCopy(ctx context.Context, rec *session.Lifecy
 	}
 	src, fail := runIsolationChecks(in)
 	if fail != nil {
-		return admissionRulesOutcome(repo, fail.reason), nil
+		return admissionCheckOutcome(repo, fail), nil
 	}
 	if c.SourceRepo != "" && resolvedOrLexical(c.SourceRepo) != resolvedOrLexical(src.topLevel) {
 		return admissionRulesOutcome(repo, "it is no longer the repository recorded for this helper"), nil
 	}
-	if _, statErr := os.Lstat(copyDir); statErr == nil {
-		if ok, _ := gitevidence.VerifyRecoveryCandidate(src.topLevel, copyDir, branch); ok {
+	_, statErr := os.Lstat(copyDir)
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return admissionRetryOutcome(repo, "its earlier isolated copy at "+copyDir+" could not be checked").withCause(statErr), nil
+	}
+	if statErr == nil {
+		ok, verifyErr := gitevidence.VerifyRecoveryCandidate(copyDir, branch)
+		if verifyErr != nil {
+			return admissionRetryOutcome(repo, "its earlier isolated copy at "+copyDir+" could not be checked").withCause(verifyErr), nil
+		}
+		if ok {
 			return al.adoptIsolationLeftover(rec, src, copyDir, branch, claim)
 		}
+		// Not this session's own leftover: it is never removed or reused.
+		return admissionRulesOutcome(repo, "a folder it cannot take over as its isolated copy is already at "+copyDir), nil
 	}
 	// First creation: the branch-collision rule applies (FR-009, FR-037).
 	in.checkBranch = true
 	if _, fail := runIsolationChecks(in); fail != nil {
-		return admissionRulesOutcome(repo, fail.reason), nil
+		return admissionCheckOutcome(repo, fail), nil
 	}
 	return al.createIsolationCopy(ctx, rec, src, repo, copyDir, branch, claim)
 }
@@ -380,17 +462,21 @@ func (al *AgentLoop) continueIsolationBinding(rec *session.LifecycleRecord, in i
 	}
 	src, fail := runIsolationChecks(in)
 	if fail != nil {
-		return admissionRulesOutcome(repo, fail.reason), nil
+		return admissionCheckOutcome(repo, fail), nil
 	}
 	if resolvedOrLexical(c.SourceRepo) != resolvedOrLexical(src.topLevel) {
 		return admissionRulesOutcome(repo, "it is no longer the repository this helper's copy was made from"), nil
 	}
-	if cp, inspectErr := gitevidence.InspectRepository(c.Path); inspectErr != nil || cp.CommonDir != src.identity.CommonDir {
-		return admissionRulesOutcome(repo, "its isolated copy at "+c.Path+" is missing or no longer a checkout of it").withCause(inspectErr), nil
+	// The copy must still be a folder with a plain .git of its own; it is
+	// read from the file system only, never with git.
+	if verifyErr := gitevidence.VerifyCopyGitDir(c.Path); verifyErr != nil {
+		if errors.Is(verifyErr, gitevidence.ErrCopyMissing) || errors.Is(verifyErr, gitevidence.ErrCopyUnsafe) {
+			return admissionRulesOutcome(repo, "its isolated copy at "+c.Path+" is missing or no longer a plain copy of its own").withCause(verifyErr), nil
+		}
+		return admissionRetryOutcome(repo, "its isolated copy at "+c.Path+" could not be checked").withCause(verifyErr), nil
 	}
-	return isolationAdmissionOutcome{}, al.mutateIsolationAdmission(rec, claim, func(cur *session.IsolationCopy) { cur.AdmissionOutcome = "" })
+	return isolationAdmissionOutcome{}, al.mutateIsolationAdmission(rec, claim, "continue", func(cur *session.IsolationCopy) { cur.AdmissionOutcome = "" })
 }
-
 func (al *AgentLoop) adoptIsolationLeftover(rec *session.LifecycleRecord, src isolationSource, copyDir, branch string, claim executionClaim) (isolationAdmissionOutcome, error) {
 	if !isFullCommitIDString(rec.Isolation.BaseCommit) {
 		return isolationAdmissionOutcome{text: fmt.Sprintf(
@@ -411,7 +497,7 @@ func (al *AgentLoop) createIsolationCopy(ctx context.Context, rec *session.Lifec
 		base = src.base
 	}
 	// FR-037: the base is on the record before any copy exists.
-	if err := al.mutateIsolationAdmission(rec, claim, func(cur *session.IsolationCopy) {
+	if err := al.mutateIsolationAdmission(rec, claim, "base", func(cur *session.IsolationCopy) {
 		if cur.BaseCommit == "" {
 			cur.BaseCommit = base
 		}
@@ -421,11 +507,21 @@ func (al *AgentLoop) createIsolationCopy(ctx context.Context, rec *session.Lifec
 	}); err != nil {
 		return isolationAdmissionOutcome{}, err
 	}
-	if createErr := gitevidence.CreateChildCopy(ctx, src.topLevel, copyDir, branch, base); createErr != nil {
+	if createErr := isolationCreateCopy(ctx, src.topLevel, copyDir, branch, base); createErr != nil {
+		if errors.Is(createErr, gitevidence.ErrCopyFolderExists) {
+			// The folder is not this admission's creation: it is never removed.
+			return admissionRulesOutcome(repo, "a folder it cannot take over as its isolated copy is already at "+copyDir).withCause(createErr), nil
+		}
+		if ctx.Err() != nil {
+			// A Stop cancelled the creation: its owner lands the Stop; this
+			// admission's own partial copy is removed.
+			left, settleErr := isolationSettleCopy(copyDir)
+			return isolationAdmissionOutcome{}, al.stoppedDuringCreation(rec, left, errors.Join(createErr, settleErr))
+		}
 		text := fmt.Sprintf("The isolated copy of %s could not be created: %q. The helper stopped before starting; nothing was delegated.", repo, gitOutput(createErr))
-		left, settleErr := gitevidence.SettleAdmissionCopy(ctx, src.topLevel, copyDir, branch, base)
+		left, settleErr := isolationSettleCopy(copyDir)
 		if !left.Empty() {
-			text += fmt.Sprintf(" Some partial files remain at %s; remove them by hand when you no longer need them.", leftoverPlace(left, repo))
+			text += fmt.Sprintf(" Some partial files remain at %s; remove them by hand when you no longer need them.", left.Folder)
 		}
 		return isolationAdmissionOutcome{text: text, cause: errors.Join(createErr, settleErr)}, nil
 	}
@@ -433,17 +529,9 @@ func (al *AgentLoop) createIsolationCopy(ctx context.Context, rec *session.Lifec
 	if bindErr == nil {
 		return isolationAdmissionOutcome{}, nil
 	}
-	left, settleErr := gitevidence.SettleAdmissionCopy(ctx, src.topLevel, copyDir, branch, base)
+	left, settleErr := isolationSettleCopy(copyDir)
 	if errors.Is(bindErr, errIsolationStopDuringCreation) {
-		// A Stop landed while the copy was being created: the narrow
-		// admission rule settles this admission's own copy (FR-030); the
-		// Stop itself owns the landing.
-		text := "The helper was stopped while its isolated copy was being created; the copy was removed."
-		if !left.Empty() {
-			text = fmt.Sprintf("The helper was stopped while its isolated copy was being created; part of the copy remains at %s.", leftoverPlace(left, repo))
-		}
-		recordErr := al.mutateIsolationOutcome(rec.SessionID, rec.Generation, text)
-		return isolationAdmissionOutcome{}, fmt.Errorf("%w: %s: %w", steer.ErrDispatchCancelled, text, errors.Join(settleErr, recordErr))
+		return isolationAdmissionOutcome{}, al.stoppedDuringCreation(rec, left, settleErr)
 	}
 	cause := errors.Join(bindErr, settleErr)
 	if !left.Empty() {
@@ -455,14 +543,35 @@ func (al *AgentLoop) createIsolationCopy(ctx context.Context, rec *session.Lifec
 
 var errIsolationStopDuringCreation = errors.New("isolated copy: a Stop landed during creation")
 
+// stoppedDuringCreation records what is left after a Stop that arrived while
+// the copy was being created (FR-030) and returns the settled-dispatch
+// error. The Stop itself owns the landing; cause carries any clean-up or
+// creation failure.
+func (al *AgentLoop) stoppedDuringCreation(rec *session.LifecycleRecord, left gitevidence.AdmissionLeftover, cause error) error {
+	text := "The helper was stopped while its isolated copy was being created; the copy was removed."
+	if !left.Empty() {
+		text = fmt.Sprintf("The helper was stopped while its isolated copy was being created; part of the copy remains at %s.", left.Folder)
+	}
+	recordErr := al.mutateIsolationOutcome(rec.SessionID, rec.Generation, text)
+	if joined := errors.Join(cause, recordErr); joined != nil {
+		return fmt.Errorf("%w: %s: %w", steer.ErrDispatchCancelled, text, joined)
+	}
+	return fmt.Errorf("%w: %s", steer.ErrDispatchCancelled, text)
+}
+
 var errIsolationAdmissionSuperseded = errors.New("isolated copy: admission no longer owns the session")
 
 // mutateIsolationAdmission changes the record's copy bookkeeping only while
 // this admission still owns the session.
-func (al *AgentLoop) mutateIsolationAdmission(rec *session.LifecycleRecord, claim executionClaim, change func(*session.IsolationCopy)) error {
+func (al *AgentLoop) mutateIsolationAdmission(rec *session.LifecycleRecord, claim executionClaim, stage string, change func(*session.IsolationCopy)) error {
 	return al.GetSessionLifecycleStore().Mutate(rec.SessionID, func(cur *session.LifecycleRecord) error {
 		if cur == nil || cur.Generation != rec.Generation || !claim.matches(cur) || cur.Isolation == nil {
 			return errIsolationAdmissionSuperseded
+		}
+		if isolationRecordWriteFault != nil {
+			if err := isolationRecordWriteFault(stage); err != nil {
+				return err
+			}
 		}
 		change(cur.Isolation)
 		return nil
@@ -479,6 +588,11 @@ func (al *AgentLoop) bindIsolationCopy(rec *session.LifecycleRecord, src isolati
 		}
 		if (cur.Stop != nil && cur.Stop.Generation == cur.Generation) || cur.State == session.LifecycleStopped {
 			return errIsolationStopDuringCreation
+		}
+		if isolationRecordWriteFault != nil {
+			if err := isolationRecordWriteFault("bind"); err != nil {
+				return err
+			}
 		}
 		if cur.Isolation.SourceRepo == "" {
 			cur.Isolation.SourceRepo = src.topLevel
@@ -504,7 +618,7 @@ func (al *AgentLoop) mutateIsolationOutcome(sessionID string, generation int, te
 // stopForIsolationAdmission ends the session stopped with the deferred
 // outcome (FR-030): the text goes on the record for status, the stop lands
 // through the same fence-less landing a never-ran Stop uses, and the caller
-// receives the outcome. The admission slot was already released.
+// receives the outcome. The caller has already released the slot.
 func (al *AgentLoop) stopForIsolationAdmission(rec *session.LifecycleRecord, outcome isolationAdmissionOutcome) error {
 	var errs []error
 	if outcome.cause != nil {
@@ -513,8 +627,18 @@ func (al *AgentLoop) stopForIsolationAdmission(rec *session.LifecycleRecord, out
 	if err := al.mutateIsolationOutcome(rec.SessionID, rec.Generation, outcome.text); err != nil {
 		errs = append(errs, err)
 	}
-	if err := al.landSteeredStopReport(context.Background(), rec.SessionID, rec.Generation, ""); err != nil {
-		errs = append(errs, err)
+	// A Stop accepted meanwhile is landed by its own owner (the execution
+	// disposition); this landing only ends a session nobody stopped.
+	cur, loadErr := al.GetSessionLifecycleStore().Load(rec.SessionID)
+	switch {
+	case loadErr != nil:
+		errs = append(errs, loadErr)
+	case cur.Generation != rec.Generation, cur.State == session.LifecycleStopped,
+		cur.Stop != nil && cur.Stop.Generation == cur.Generation:
+	default:
+		if err := al.landSteeredStopReport(context.Background(), rec.SessionID, rec.Generation, ""); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	stopped := &tools.DelegateAdmissionStoppedError{Text: outcome.text}
 	if len(errs) > 0 {
@@ -543,13 +667,6 @@ func gitOutput(err error) string {
 	return err.Error()
 }
 
-func leftoverPlace(left gitevidence.AdmissionLeftover, repo string) string {
-	if left.Folder != "" {
-		return left.Folder
-	}
-	return fmt.Sprintf("branch %s in %s", left.Branch, repo)
-}
-
 func isFullCommitIDString(s string) bool {
 	if len(s) != 40 && len(s) != 64 {
 		return false
@@ -564,11 +681,62 @@ func isFullCommitIDString(s string) bool {
 
 // isolationStopNoticeLine is the stop notice sentence naming a kept copy
 // (FR-015): every Stop keeps a bound copy, so every stop notice of a session
-// with an intact binding names it. "" for a session without one.
+// with an intact binding names it. Before the end-of-run fetch the branch
+// exists only in the copy, so only the folder is named; after a successful
+// fetch the folder and the branch; after a failed fetch the folder and the
+// reason. "" for a session without an intact binding.
 func isolationStopNoticeLine(rec *session.LifecycleRecord) string {
 	if rec == nil || !rec.Isolation.Bound() || rec.Isolation.Survivor() {
 		return ""
 	}
-	return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s, branch %s. Nothing was merged.",
-		rec.Isolation.Path, rec.Isolation.Branch)
+	c := rec.Isolation
+	switch {
+	case c.BranchFetched:
+		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s; its work is on the branch %s in the project. Nothing was merged. Please merge the branch in the project; don't run git in the helper's folder.",
+			c.Path, c.Branch)
+	case c.FetchFailure != "":
+		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s. Its work could not be brought into the project: %s. Nothing was merged.",
+			c.Path, c.FetchFailure)
+	default:
+		return fmt.Sprintf(" Its isolated copy is kept for when it resumes: folder %s. Nothing was merged.", c.Path)
+	}
+}
+
+// isolationCopyContext is the context the copy step runs under: a claimed
+// Stop (graceful interrupt) or a hard abort of the registered turn cancels
+// it. release ends the watcher.
+func isolationCopyContext(ts *turnState) (ctx context.Context, release func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	ts.setTurnCancel(cancel) // runTurn installs its own later
+	wake := ts.cancelWake()
+	go func() {
+		select {
+		case <-wake:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
+}
+
+// admitIsolationAfterRegistration settles an isolated child's copy after
+// dispatch registered the run and released the admission lock, and before
+// the running write (FR-009). The registration keeps a second run of the
+// session out, and a Stop finds the run and cancels the copy step. On a
+// deferred outcome or an error the run is taken back, the slot is released
+// (and an accepted Stop landed) through the execution disposition, and the
+// outcome or error is returned.
+func (al *AgentLoop) admitIsolationAfterRegistration(rec *session.LifecycleRecord, claim executionClaim, ts *turnState) error {
+	ctx, release := isolationCopyContext(ts)
+	outcome, err := al.admitIsolationCopy(ctx, rec, claim)
+	release()
+	if err == nil && !outcome.stopped() {
+		return nil
+	}
+	al.finishRefusedSteeredTurnBody(ts)
+	finishErr := al.finishExecutionDisposition(ts.opts.executionDisposition)
+	if err != nil {
+		return errors.Join(fmt.Errorf("steer: dispatch: isolated copy: %w", err), finishErr)
+	}
+	return errors.Join(al.stopForIsolationAdmission(rec, outcome), finishErr)
 }

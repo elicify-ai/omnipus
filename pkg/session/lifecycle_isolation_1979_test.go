@@ -194,6 +194,17 @@ func TestLifecycleIsolation1979_ValidationRefusesInconsistentFacts(t *testing.T)
 		"check result without a binding": func(t *testing.T, r *LifecycleRecord) {
 			r.Isolation = &IsolationCopy{Repo: "work/p", Changed: isoBool(false)}
 		},
+		"fetched branch without a binding": func(t *testing.T, r *LifecycleRecord) {
+			r.Isolation = &IsolationCopy{Repo: "work/p", BranchFetched: true}
+		},
+		"fetch failure without a binding": func(t *testing.T, r *LifecycleRecord) {
+			r.Isolation = &IsolationCopy{Repo: "work/p", FetchFailure: "copy unsafe"}
+		},
+		"fetched branch and fetch failure together": func(t *testing.T, r *LifecycleRecord) {
+			c := isoBound(t)
+			c.BranchFetched, c.FetchFailure = true, "copy unsafe"
+			r.Isolation = c
+		},
 		"binding without base": func(t *testing.T, r *LifecycleRecord) {
 			c := isoBound(t)
 			c.BaseCommit = ""

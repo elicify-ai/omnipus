@@ -581,14 +581,16 @@ func (t *DelegateTool) Description() string {
 		"multi-step work or work you must verify before relying on it; leave it off for a quick lookup or " +
 		"a single action. A helper never inherits your goal or criteria, and it cannot set a goal for " +
 		"itself: only criteria and dod on this call give it one. " +
-		"Optional isolation={\"repo\": \"work/<project>\"} on run gives the helper its own linked git copy of " +
+		"Optional isolation={\"repo\": \"work/<project>\"} on run gives the helper its own complete git copy of " +
 		"that repository (a project folder with checked-out files and at least one commit, inside the " +
-		"workspace), on a new branch, created when the helper starts; without it the helper works in " +
+		"workspace) in a separate folder, created when the helper starts; without it the helper works in " +
 		"the shared folder, or in your own copy if you have one. You cannot ask for isolation from a session " +
-		"that already works in a copy. A clean copy is removed at the helper's final end; a changed one is " +
-		"kept, never merged — merge its branch yourself with git. status and peek report the copy as " +
-		"isolation_path, isolation_branch and isolation_changed (true: changes kept; false: found clean but " +
-		"not removed; absent: not decided yet). These are recorded facts, not a live check of the disk. " +
+		"that already works in a copy. When the helper ends, its work is brought into the project as a " +
+		"branch; a clean copy is then removed, a changed one is kept, never merged — merge the branch in the " +
+		"project yourself, and don't run git in the helper's folder. status and peek report the copy as " +
+		"isolation_path, isolation_branch (only once the branch is in the project) and isolation_changed " +
+		"(true: changes kept; false: found clean but not removed; absent: not decided yet). These are " +
+		"recorded facts, not a live check of the disk. " +
 		"action=\"status\" checks on a previously-delegated session by its session_id — the only way " +
 		"to address a child; use list_jobs to see everything you have outstanding. " +
 		"action=\"inbox\" drains messages the child has pushed back to you (progress/" +

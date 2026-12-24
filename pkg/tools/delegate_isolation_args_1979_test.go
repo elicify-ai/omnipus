@@ -81,9 +81,14 @@ func TestDelegateIsolationArgs1979_SchemaAndDescription(t *testing.T) {
 		t.Fatalf("isolation.repo description = %q", desc)
 	}
 	d := tool.Description()
-	for _, want := range []string{"isolation", "a project folder with checked-out files", "isolation_path", "isolation_branch", "isolation_changed", "never merged"} {
+	for _, want := range []string{"isolation", "a project folder with checked-out files", "isolation_path", "isolation_branch", "isolation_changed", "never merged",
+		"complete git copy", "isolation_branch (only once the branch is in the project)", "don't run git in the helper's folder"} {
 		if !strings.Contains(d, want) {
 			t.Errorf("description lacks %q", want)
 		}
+	}
+	// A complete copy with its own .git: nothing is linked to the source.
+	if strings.Contains(d, "linked git copy") {
+		t.Errorf("description still promises a linked copy: %q", d)
 	}
 }
