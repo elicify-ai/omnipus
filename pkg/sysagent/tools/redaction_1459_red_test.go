@@ -805,6 +805,7 @@ func TestRedact_S18_SettingsOwnedProgramText(t *testing.T) {
 		"R-25: the Settings path value is returned exactly as entered, at its exact path")
 }
 
+//budget:exception one spec test (46) with independent t.Run parts, kept under one name
 func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	// Spec test 46 (BDD-26, FR-020): one independent successful call per tool
 	// against the D-4 carrier (d4Fixture), which plants a value in every
@@ -1259,6 +1260,7 @@ func TestRedact_GetUpdateCreate_SuccessfulCalls_PlantedValues(t *testing.T) {
 	})
 }
 
+//budget:exception one spec test (47) with independent t.Run parts, kept under one name
 func TestRedact_OuterFilterDisabled_FieldLevel(t *testing.T) {
 	// Spec test 47 (FR-010): field-level protection proven with the
 	// outer output filter OFF for the executor class that still masks — the
