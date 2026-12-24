@@ -1070,9 +1070,9 @@ func copyRefs(copyDir string) (map[string]string, error) {
 		if d.IsDir() {
 			return nil
 		}
-		rel, err := filepath.Rel(gitDir, p)
-		if err != nil {
-			return err
+		rel, relErr := filepath.Rel(gitDir, p)
+		if relErr != nil {
+			return relErr
 		}
 		return readRefFile(filepath.ToSlash(rel), p)
 	})
@@ -1295,12 +1295,12 @@ func (g *engineGitDir) writeExcludes(ctx context.Context, src RepoIdentity) erro
 		if p == "" {
 			continue
 		}
-		data, err := readPlainFile(p, ignoreListLimit)
-		if errors.Is(err, os.ErrNotExist) {
+		data, readErr := readPlainFile(p, ignoreListLimit)
+		if errors.Is(readErr, os.ErrNotExist) {
 			continue
 		}
-		if err != nil {
-			return fmt.Errorf("gitevidence: read ignore list %s: %w", p, err)
+		if readErr != nil {
+			return fmt.Errorf("gitevidence: read ignore list %s: %w", p, readErr)
 		}
 		rules = append(append(rules, data...), '\n')
 	}

@@ -95,7 +95,7 @@ func runIsolationChecks(in isolationCheckInput) (isolationSource, *isolationChec
 	// R1 also holds for the repository's git data: its git folder and its
 	// common folder must lie inside this same workspace (#1979), checked
 	// before anything reads them.
-	if err := id.GitDataWithin(workspace.WorkspaceDir(in.home, in.workspaceID)); err != nil {
+	if boundErr := id.GitDataWithin(workspace.WorkspaceDir(in.home, in.workspaceID)); boundErr != nil {
 		return isolationSource{}, isolationR1(in.given)
 	}
 	base, err := gitevidence.ResolveCopyBase(id.TopLevel)
@@ -471,9 +471,9 @@ func (al *AgentLoop) admitIsolationCopy(ctx context.Context, rec *session.Lifecy
 		return admissionRetryOutcome(repo, "its earlier isolated copy at "+copyDir+" could not be checked").withCause(statErr), nil
 	}
 	if statErr == nil {
-		// The folder at this session's own copy place is kept untouched
-		// when it is not safe to check (D-A5), never taken over or removed.
-		if unsafe, ok := isolationUnsafeAtAdmission(rec, copyDir); !ok {
+		// A copy of its own at this session's copy place that fails the
+		// unsafe-copy check is kept untouched (D-A5), never taken over.
+		if unsafe, refused := isolationUnsafeRecovery(rec, copyDir); refused {
 			return unsafe, nil
 		}
 		ok, verifyErr := gitevidence.VerifyRecoveryCandidate(copyDir, branch)
@@ -512,6 +512,26 @@ func (al *AgentLoop) continueIsolationBinding(rec *session.LifecycleRecord, in i
 		return unsafe, nil
 	}
 	return isolationAdmissionOutcome{}, al.mutateIsolationAdmission(rec, claim, "continue", func(cur *session.IsolationCopy) { cur.AdmissionOutcome = "" })
+}
+
+// isolationUnsafeRecovery applies D-A5 to a recovery copy: a real folder
+// at the session's own copy place, with a .git entry of its own, whose
+// .git the unsafe-copy check finds unsafe. Anything else is left to the
+// recovery-candidate rules: a folder that is no copy (no .git, or a link in
+// its place) cannot be taken over, and a check that could not run says so.
+func isolationUnsafeRecovery(rec *session.LifecycleRecord, copyDir string) (isolationAdmissionOutcome, bool) {
+	info, err := os.Lstat(copyDir)
+	if err != nil || !info.IsDir() {
+		return isolationAdmissionOutcome{}, false
+	}
+	if _, err = os.Lstat(filepath.Join(copyDir, ".git")); err != nil {
+		return isolationAdmissionOutcome{}, false
+	}
+	unsafe, ok := isolationUnsafeAtAdmission(rec, copyDir)
+	if ok || !errors.Is(unsafe.cause, gitevidence.ErrCopyUnsafe) {
+		return isolationAdmissionOutcome{}, false
+	}
+	return unsafe, true
 }
 
 // isolationUnsafeAtAdmission is the unsafe-copy check of an admission
