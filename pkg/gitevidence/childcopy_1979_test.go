@@ -486,9 +486,34 @@ func TestChildCopy1979_Check_UndecidableIsAnError(t *testing.T) {
 	}
 }
 
+// FR-024 / D3 row 6: the check does not need the branch in the project. A
+// clean copy the project has never received is unchanged; a changed one is
+// changed.
+func TestChildCopy1979_Check_BeforeAnyHandOver(t *testing.T) {
+	dir, c0 := ccRepo(t)
+	for _, row := range []struct {
+		session string
+		file    string
+		changed bool
+	}{{"s-unsent-clean", "", false}, {"s-unsent-changed", "new.txt", true}} {
+		copyDir, branch := ccCopy(t, dir, c0, row.session)
+		if row.file != "" {
+			writeFile(t, copyDir, row.file, "new\n")
+		}
+		if got := ccGit(t, dir, "for-each-ref", "refs/heads/"+branch); got != "" {
+			t.Fatalf("setup: the project already has %s: %s", branch, got)
+		}
+		changed, err := CheckChildCopy(context.Background(), dir, copyDir, branch, c0)
+		if err != nil || changed != row.changed {
+			t.Fatalf("CheckChildCopy(%s) = %v, %v; want changed=%v", row.session, changed, err, row.changed)
+		}
+	}
+}
+
 // #1979 spec refusal R6 and edge row 12 ("branch already in repo: refused,
 // branch untouched"): the hand-over never forces a branch the source already
-// has. It fails, names that branch, and the source branch is unchanged.
+// has. It fails for that reason, names the branch, and the source branch still
+// has exactly its old commit.
 func TestChildCopy1979_Fetch_NeverForcesAnExistingSourceBranch(t *testing.T) {
 	dir, c0 := ccRepo(t)
 	copyDir, branch := ccCopy(t, dir, c0, "s-taken")
@@ -496,8 +521,13 @@ func TestChildCopy1979_Fetch_NeverForcesAnExistingSourceBranch(t *testing.T) {
 	other := ccCommit(t, dir, "other.txt", "other\n")
 	ccGit(t, dir, "branch", branch, other)
 	err := FetchChildCopy(context.Background(), dir, copyDir, branch)
-	if err == nil || !strings.Contains(err.Error(), branch) {
-		t.Fatalf("FetchChildCopy(existing diverged branch) error = %v, want a refusal naming %s", err, branch)
+	if err == nil {
+		t.Fatal("FetchChildCopy(existing diverged branch) succeeded, want a refusal")
+	}
+	for _, part := range []string{branch, "does not contain", "not replaced"} {
+		if !strings.Contains(err.Error(), part) {
+			t.Fatalf("FetchChildCopy(existing diverged branch) error = %q, want it to contain %q", err, part)
+		}
 	}
 	if got := ccGit(t, dir, "rev-parse", "refs/heads/"+branch); got != other {
 		t.Fatalf("source branch moved to %s, want it kept at %s", got, other)
