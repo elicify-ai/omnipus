@@ -258,7 +258,12 @@ function onConnected(): void {
     pending = enqueueReport(pending, { ...state.active, ended_at: iso(now) }, now)
   }
   writeState({ active: null, pending })
-  if (pending.length > 0) {
+  // The socket announces `open` before the app marks itself connected
+  // (src/lib/ws.ts: the send capability is settled first), so sending
+  // usually starts from the store's connected edge in
+  // startConnectionOutageReporting. This call covers a store that is
+  // already connected.
+  if (pending.length > 0 && useConnectionStore.getState().isConnected) {
     stopSending()
     void sendPending()
   }
@@ -294,11 +299,20 @@ export function startConnectionOutageReporting(): () => void {
   })
 
   let lastAttempt = useConnectionStore.getState().reconnectAttempt
+  let wasConnected = useConnectionStore.getState().isConnected
   const offStore = useConnectionStore.subscribe((state) => {
     if (state.reconnectPhase !== null && state.reconnectAttempt > 0 && state.reconnectAttempt !== lastAttempt) {
       onReconnectAttempt()
     }
     lastAttempt = state.reconnectAttempt
+    // Step 3, sending half: the app is connected now, so the reports queued
+    // on `open` (and any kept across a reload) go out.
+    const becameConnected = state.isConnected && !wasConnected
+    wasConnected = state.isConnected
+    if (becameConnected && readState().pending.length > 0) {
+      stopSending()
+      void sendPending()
+    }
   })
 
   // Reports queued before a reload are sent once connected (step 3).
