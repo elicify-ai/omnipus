@@ -53,8 +53,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/goal"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -147,7 +149,8 @@ func retry1261LoopAt(
 			},
 		},
 	}
-	cfg.Sandbox.ToolPolicies = map[string]string{"goal_claim": "allow"}
+	// bash: the paired goal's checks run through it, unattended.
+	cfg.Sandbox.ToolPolicies = map[string]string{"goal_claim": "allow", "bash": "allow"}
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), provider)
 	t.Cleanup(func() { al.Close() })
 	lifecycle := session.NewLifecycleStore(filepath.Join(home, "session_lifecycle"))
@@ -170,6 +173,33 @@ func retry1261Task(t *testing.T, al *AgentLoop, tk *task.Task) {
 		tk.Status = task.StatusNext
 	}
 	require.NoError(t, GetTaskStore(al).Create(tk))
+}
+
+// retry1261GoalTask creates a runnable task together with its paired goal
+// record, as production task creation does; without the record a run has no
+// goal loop and a goal_claim is refused. The criteria are checks, so no Judge
+// turn is involved.
+func retry1261GoalTask(t *testing.T, al *AgentLoop, tk *task.Task) {
+	t.Helper()
+	tk.Prompt = "do the fixture work"
+	tk.Action = task.ActionLLM
+	tk.WorkspaceID = testWS
+	if tk.Status == "" {
+		tk.Status = task.StatusNext
+	}
+	check := func(id string) task.AcceptanceCriterion {
+		return task.AcceptanceCriterion{
+			ID: id, Kind: task.KindCheck, Judgment: task.JudgmentBoolean, Text: "the fixture check passes",
+			Check:  &task.CriterionCheck{Command: "exit 0"},
+			Author: task.CriterionAuthor{Kind: task.AuthorKindUser, ID: "tester"},
+		}
+	}
+	tk.Criteria = []task.AcceptanceCriterion{check("c1")}
+	require.NoError(t, GetTaskStore(al).Create(tk))
+	g, err := goal.New(generated.GoalOwnerKindTask, tk.ID, generated.GoalSourceTaskExplicit, tk.Prompt, "",
+		tk.Criteria, []task.AcceptanceCriterion{check("dod1")}, config.DefaultGoalMaxRounds, time.Now().UTC())
+	require.NoError(t, err)
+	require.NoError(t, goal.NewStore(config.OmnipusHomeDir()).Create(g))
 }
 
 // retry1261WaitSettled waits until taskID reaches a terminal status and
@@ -387,28 +417,43 @@ func TestRetry1261_SelfTaskRetryKeepsExemption(t *testing.T) {
 	// No edges at all: there is no self-edge to fall back on. The stored
 	// exemption is the only authority, at the first automatic start AND at
 	// the retry.
-	al, _ := retry1261Loop(t, nil, &retry1261FailOnceProvider{})
+	provider := &retry1261FailOnceProvider{}
+	al, _ := retry1261Loop(t, nil, provider)
 
 	m := &task.Task{
 		Title: "self-created task retried after failure", AgentID: rtAssignee,
 		Initiator: &task.Initiator{AgentID: rtAssignee, Depth: 0}, // self-created, stored initiator = self
 	}
-	retry1261Task(t, al, m)
+	retry1261GoalTask(t, al, m)
+
+	// The first run's session is read while its turn is failing: with a
+	// paired goal record a failed try does not settle the task, so the first
+	// settled record is already the retry's.
+	firstRun := make(chan string, 1)
+	provider.onFirst = func() {
+		cur, err := GetTaskStore(al).Get(m.ID)
+		if err != nil {
+			t.Errorf("read the task during the first turn: %v", err)
+			firstRun <- ""
+			return
+		}
+		firstRun <- cur.SessionID
+	}
 
 	// First start: the automatic path applies the stored exemption (today's
 	// behaviour, and the control that shows the exemption exists at all).
 	require.NoError(t, al.taskExecutor.ExecuteTask(ctx, m.ID, nil),
 		"fixture: the stored self exemption must carry the first automatic start")
-	first := retry1261WaitSettled(t, al, m.ID)
-	firstSession := first.SessionID
+	var firstSession string
+	select {
+	case firstSession = <-firstRun:
+	case <-time.After(retry1261Timeout):
+		t.Fatal("fixture: the first turn never reached its model")
+	}
 	require.NotEmpty(t, firstSession, "fixture: the first run must leave its session on the task")
 	rec1, err := al.GetSessionLifecycleStore().Load(firstSession)
 	require.NoError(t, err)
 	require.NotNil(t, rec1.InitiatedBy, "fixture: the exempted automatic start records its initiator")
-
-	// The first run failed on the provider (the fixture); the run loop's own
-	// transition consumed attempt 1 and carried the run's authority forward.
-	require.Equal(t, 1, first.AttemptCount, "fixture: the failed run consumed its attempt")
 
 	// AUTHORITY ORACLE (D7 row 3): the ensuing automatic retry starts the
 	// SAME failed task with the exemption intact — it is picked up, runs in a
@@ -420,6 +465,9 @@ func TestRetry1261_SelfTaskRetryKeepsExemption(t *testing.T) {
 		final.Status, final.Result)
 	require.NotEqual(t, firstSession, final.SessionID,
 		"D7 row 3: the retry runs in a fresh run session of the same task")
+	// The first run failed on the provider (the fixture); the run loop's own
+	// transition consumed attempt 1 and carried the run's authority forward.
+	require.Equal(t, 1, final.AttemptCount, "fixture: the failed run consumed its attempt")
 	require.NotContains(t, final.Result, "delegation policy",
 		"D7 row 3: the retry must not be refused by the delegation policy")
 
@@ -462,7 +510,7 @@ func TestRetry1261_PersonStartedRetryIsPersonStart(t *testing.T) {
 		Title: "person-started task retried automatically", AgentID: rtAssignee,
 		Initiator: &task.Initiator{AgentID: rtCaller, Depth: 0},
 	}
-	retry1261Task(t, al, m)
+	retry1261GoalTask(t, al, m)
 
 	// The person starts it — a person's start needs no edge (control). The
 	// setup follows the real start callers: both mark the task in_progress
@@ -544,7 +592,7 @@ func TestRetry1261_PersonRetryMovesTheOpenRun(t *testing.T) {
 		Title: "person-started run that moves to its retry", AgentID: rtAssignee,
 		Initiator: &task.Initiator{AgentID: rtCaller, Depth: 0},
 	}
-	retry1261Task(t, al, m)
+	retry1261GoalTask(t, al, m)
 
 	first := make(chan []task.TaskRun, 1)
 	entered := make(chan struct{})
