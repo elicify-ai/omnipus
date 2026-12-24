@@ -1100,7 +1100,7 @@ Prerequisite for any agent-driven row: record the approved provider/model for th
 | U-03 | same | Other, then add Spreadsheets | three Other files; then plus two spreadsheets |
 | U-04 | DS-3 sizes | each size preset | DS-3 |
 | U-05 | fresh uploads | Modified: Today; then custom To = a day last month | all; then none, line names the range |
-| U-06 | DS-1, empty box | PDFs | both PDFs, "Listing files under …" |
+| U-06 | DS-1, empty box | PDFs | both PDFs, "Listing files under …"; the summary names the folder by its full library path |
 | U-07 | DS-4 | "budget" + Spreadsheets + Last 30 days + 1 – 10 MB | only `Q3 budget.xlsx` and `totals.csv`; folder absent; "Only files are shown." |
 | U-08 | agent with `grep` in DS-4 | ask for spreadsheets in Finance modified in the last 30 days, 1–10 MB, containing "budget" | tool card shows `file_types`, bounds; answer names only `Q3 budget.xlsx` and `totals.csv`; record the effective `grep` permission |
 | U-09 | **macOS-hosted** instance, 3 new files | Created: Today | all three with today's creation date; no left-out line |
@@ -1109,8 +1109,10 @@ Prerequisite for any agent-driven row: record the approved provider/model for th
 | U-12 | filters set | open a hit, Back; close and reopen the panel | filters kept after Back; reset after reopen |
 | U-13 | keyboard only | choose a type, open Custom range, set an inverted range, fix it, apply, clear | section 11 contract holds; focus returns to the trigger |
 | U-14 | 375 / 768 / 1280 px | filter row and range dialog at each width | no horizontal scroll; all controls reachable |
-| U-15 | rapid change | PDFs results shown, switch to Images on a slowed connection | "Showing previous results…"; never PDFs under an Images label |
-| U-16 | PDFs chosen | paste 1,025 characters into the search box | "Shorten it to search."; nothing listed as a search result; PDFs still chosen |
+| U-15 | PDFs results already shown. Repeat both variants on a slowed connection, so the answer takes clearly longer than 250 ms | Two variants. (1) With a word in the box, change PDFs to Images. (2) With the box empty, add Images first, then remove PDFs | The note "Showing previous results while searching…" appears while the answer is still out. The summary line still describes the previous results and names the folder by its full library path. The new answer then replaces the rows and the summary together. PDFs are never shown under an Images label |
+| U-16 | PDFs chosen, and a search result is already showing | Type or paste too long a text (1,025 characters) into the search box | Search switches off and the normal folder listing returns. "Shorten it to search." shows, and PDFs stays chosen. PASS: the folder listing is back and the search summary line is gone. FAIL: the old hit rows are still listed together with the search summary line |
+
+The summary line names the folder by its full library path (chief architect, 23:33Z). That wording is correct; a row that checks the summary line checks that path, not a shortened folder name.
 
 ---
 
