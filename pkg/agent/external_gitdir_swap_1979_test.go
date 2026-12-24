@@ -75,6 +75,13 @@ func TestExternalCopyGitDirSwapDuringRunLeavesProjectUnchanged(t *testing.T) {
 			t.Skipf("%s is not installed here; this test installs nothing", bin)
 		}
 	}
+	// After a swap it is Codex that refuses the later commands, so a result of
+	// this guard holds for the Codex version it ran with (#1979).
+	version, err := exec.Command("codex", "--version").CombinedOutput()
+	if err != nil {
+		t.Fatalf("codex --version: %v: %s", err, version)
+	}
+	t.Logf("codex version: %s", strings.TrimSpace(string(version)))
 	for _, name := range []string{"OPENAI_API_KEY", "CODEX_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
