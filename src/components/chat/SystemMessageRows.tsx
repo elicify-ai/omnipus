@@ -12,7 +12,7 @@ import { FailedReplyLine } from './SystemLine'
 
 /** Shared by the live, virtualized and standalone system-message paths. */
 export function OutcomeMessageContent({ message }: { message: ChatMessage }) {
-  if (message.goalOutcome) return <GoalOutcomeRow outcome={message.goalOutcome} />
+  if (message.goalOutcome) return <GoalOutcomeRow outcome={message.goalOutcome} messageId={message.id} sessionId={message.session_id} />
   if (message.helperEvent) {
     return (
       <HelperEventRow
