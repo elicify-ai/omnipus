@@ -486,7 +486,9 @@ describe('provider_status — waiting shows the notice, responding clears it, re
     expect(bucket().providerStatusEvent).toBeNull()
   })
 
-  it('recovered clears BOTH the waiting notice and a stale provider_retry line, and appends exactly one recovered note with the retry count', () => {
+  // Notifications spec §11.3: the server saves the one recovered record line,
+  // so the browser adds no note of its own on recovery.
+  it('recovered clears BOTH the waiting notice and a stale provider_retry line, and adds no message', () => {
     useChatStore.getState().handleFrame(providerRetryFrame({ seq: 1 }))
     expect(bucket().providerRetryEvent).not.toBeNull()
     useChatStore.getState().handleFrame(
@@ -498,25 +500,29 @@ describe('provider_status — waiting shows the notice, responding clears it, re
     expect(bucket().providerRetryEvent).toBeNull()
     expect(bucket().providerStatusEvent).not.toBeNull()
 
+    const before = [...bucket().messageOrder]
+
     useChatStore.getState().handleFrame(providerStatusFrame({ seq: 3, state: 'recovered', retries: 2 }))
 
     expect(bucket().providerStatusEvent).toBeNull()
     expect(bucket().providerRetryEvent).toBeNull()
-    const notes = bucket().messageOrder
-      .map((id) => bucket().messagesById[id])
-      .filter((m) => m.role === 'system' && m.content.includes('came back'))
-    expect(notes).toHaveLength(1)
-    expect(notes[0].content).toBe('Connection came back — the model answered after 2 retries.')
+    expect(bucket().messageOrder, 'the browser adds no note of its own').toEqual(before)
   })
 
-  it('recovered notes the singular after exactly one retry', () => {
-    useChatStore.getState().handleFrame(providerStatusFrame({ seq: 1, state: 'recovered', retries: 1 }))
+  it('recovered with both notices up clears both and adds no message', () => {
+    useChatStore.getState().handleFrame(
+      providerStatusFrame({ seq: 1, state: 'waiting', silentSince: '2026-09-27T00:00:10Z' }),
+    )
+    useChatStore.getState().handleFrame(providerRetryFrame({ seq: 2 }))
+    expect(bucket().providerStatusEvent, 'SETUP: the waiting notice is up').not.toBeNull()
+    expect(bucket().providerRetryEvent, 'SETUP: the retry line is up').not.toBeNull()
+    const before = [...bucket().messageOrder]
 
-    const notes = bucket().messageOrder
-      .map((id) => bucket().messagesById[id])
-      .filter((m) => m.role === 'system' && m.content.includes('came back'))
-    expect(notes).toHaveLength(1)
-    expect(notes[0].content).toBe('Connection came back — the model answered after 1 retry.')
+    useChatStore.getState().handleFrame(providerStatusFrame({ seq: 3, state: 'recovered', retries: 1 }))
+
+    expect(bucket().providerStatusEvent).toBeNull()
+    expect(bucket().providerRetryEvent).toBeNull()
+    expect(bucket().messageOrder, 'the browser adds no note of its own').toEqual(before)
   })
 
   it('contract violation: an unknown state (or a recovered with no retry count) is skipped + logged, rendering no invented copy', () => {
