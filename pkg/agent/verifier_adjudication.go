@@ -1189,14 +1189,11 @@ func (al *AgentLoop) resolveVerifierDiffText(in JudgeCriteriaInput) (diffText, h
 // own contract — never fail-closed into an unwarranted push denial).
 func (al *AgentLoop) resolveGoalScopedDiffEmpty(sessionID, workspaceID string) bool {
 	// #1979 FR-032: a goal whose session works in an isolated copy looks at
-	// the copy, never at the shared folder; same best-effort posture.
+	// the copy, never at the shared folder.
+	// A copy that could not be read is not "empty": the zero-output triple
+	// must not fire on a look that did not happen (goalCopyLook logs it).
 	if changed, applies, err := al.goalCopyLook(sessionID); applies {
-		if err != nil {
-			logger.WarnCF("agent", "goal trigger: could not read the goal's isolated copy",
-				map[string]any{"session_id": sessionID, "error": err.Error()})
-			return true
-		}
-		return !changed
+		return err == nil && !changed
 	}
 	wsID := strings.TrimSpace(workspaceID)
 	if wsID == "" {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -312,11 +313,41 @@ func (al *AgentLoop) goalCopyDiff(sessionID string) (diff gitevidence.CopyDiff, 
 	case c.Survivor():
 		return gitevidence.CopyDiff{}, true, fmt.Errorf("%w: only part of the isolated copy of session %s is left", errIsolationCopyUnusable, rec.SessionID)
 	}
-	diff, err = gitevidence.DiffCopySinceBase(context.Background(), c.SourceRepo, c.Path, c.BaseCommit, al.copyDiffSecretCheck())
+	ctx, cancel := context.WithTimeout(context.Background(), goalCopyLookTimeout)
+	defer cancel()
+	diff, err = gitevidence.DiffCopySinceBase(ctx, c.SourceRepo, c.Path, c.BaseCommit, al.copyDiffSecretCheck())
 	if err != nil {
+		if ctx.Err() != nil {
+			return gitevidence.CopyDiff{}, true, fmt.Errorf("read the isolated copy of session %s: git did not finish within %s and was stopped", rec.SessionID, goalCopyLookTimeout)
+		}
 		return gitevidence.CopyDiff{}, true, fmt.Errorf("read the isolated copy of session %s: %w", rec.SessionID, err)
 	}
 	return diff, true, nil
+}
+
+// goalCopyLookTimeout is the longest one read of a goal's isolated copy may
+// take; then git is stopped and the copy counts as not read, never as
+// unchanged (#1979 FR-032). One look takes about 1 s on a project of 16,500
+// files. A variable so a test can shorten it.
+var goalCopyLookTimeout = 10 * time.Second //nolint:gochecknoglobals // test seam for the time limit above
+
+// goalCopyUnreadWarned holds the goal sessions whose copy read failure is
+// already logged: one line per goal, not one per sweep. A good read clears
+// the entry, so a later failure is logged again.
+var goalCopyUnreadWarned sync.Map //nolint:gochecknoglobals // process-wide log dedup, see above
+
+// noteGoalCopyRead logs a failed read of a goal's isolated copy once per goal
+// session and clears the mark after a good read.
+func noteGoalCopyRead(sessionID string, err error) {
+	if err == nil {
+		goalCopyUnreadWarned.Delete(sessionID)
+		return
+	}
+	if _, already := goalCopyUnreadWarned.LoadOrStore(sessionID, true); already {
+		return
+	}
+	logger.WarnCF("agent", "goal: the isolated copy could not be read; it does not count as unchanged",
+		map[string]any{"session_id": sessionID, "error": err.Error()})
 }
 
 // goalCopyMarkerPrefix marks a copy-diff marker in the per-session look
@@ -330,12 +361,17 @@ const goalCopyMarkerPrefix = "copy:"
 // not have to commit, so the look compares the marker of the copy's full
 // diff against its saved base, kept in memory only; nothing is written into
 // the project's git data. The first look sets the boundary and reports no
-// change, as the shared-folder look does. A failed read keeps the last
-// boundary.
+// change, as the shared-folder look does. A failed read, a stopped one
+// included, keeps the last boundary, is logged once per goal, and is never
+// reported as no change.
 func (al *AgentLoop) goalCopyLook(sessionID string) (changed, applies bool, err error) {
 	diff, applies, err := al.goalCopyDiff(sessionID)
-	if !applies || err != nil {
-		return false, applies, err
+	if !applies {
+		return false, false, nil
+	}
+	noteGoalCopyRead(sessionID, err)
+	if err != nil {
+		return false, true, err
 	}
 	marker := goalCopyMarkerPrefix + diff.Marker
 	s := goalTriggers()

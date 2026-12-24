@@ -47,6 +47,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -529,6 +530,8 @@ func (r gitRun) command(ctx context.Context) *exec.Cmd {
 	env = append(env, r.env...)
 	cmd.Env = env
 	cmd.Dir = r.dir
+	// A stopped call returns even if a child of git still holds its output.
+	cmd.WaitDelay = 2 * time.Second
 	return cmd
 }
 
