@@ -164,13 +164,10 @@ function errorAction(code: string, sessionId: string | undefined): SystemLineAct
     return sessionId ? { kind: 'switch_model', label: 'Switch model', session_id: sessionId } : undefined
   }
   if (PROVIDER_SETTINGS_CODES.has(code)) return { kind: 'open_provider_settings', label: 'Open provider settings' }
-  // §11.2 "Open settings (judge_time_limit)": §7.6 names no plain settings
-  // kind. The Judge time limit lives under Settings → Limits, the screen
-  // open_performance_settings opens.
-  if (code === 'judge_time_limit') return { kind: 'open_performance_settings', label: 'Open settings' }
-  // §7.6: open_task requires workspace_id and task_id. The error frame
-  // carries neither, so no action is emitted until a producer adds them
-  // (navigation never trusts a guessed id).
+  // §11.2: `judge_time_limit` has no action — its limit is set only in
+  // config.json and no screen holds it, so its sentence names the key.
+  // `delegated_task_limit` has no action either: it is reserved and has no
+  // producer (§13.7); an action is added only together with a producer.
   return undefined
 }
 
