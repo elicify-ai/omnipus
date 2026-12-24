@@ -16,14 +16,16 @@ package agent
 // is held by a git stand-in before it decides about the copy. No case depends on
 // timing.
 //
-// Two more rows of FR-038 and the refusals C-1, C-2 and C-3. Once the copy is
-// removed, while the finishing run is still open (its final hand-back held), a
+// Two more rows of FR-038 and the refusals C-1, C-2, C-3 and S-1. Once the copy
+// is removed, while the finishing run is still open (its final hand-back held), a
 // steer and a sub-helper's result are refused at once with the removed-copy
-// text: nothing is queued or stored and the hand-back is delivered once. And a
-// revival that started before the removal, held before it reserves anything and
-// continuing only after the removal has completely finished, is refused with
-// the removed-copy text for its sender: the helper's conversation stores
-// nothing and its generation does not change.
+// text: nothing is queued or stored and the hand-back is delivered once. If the
+// removal stopped partway, the refusal is the S-1 text (only part of the copy is
+// left), never that it was removed. And a revival that started before the
+// removal, held before it reserves anything and continuing only after the
+// removal has completely finished, is refused with the removed-copy text for its
+// sender: the helper's conversation stores nothing and its generation does not
+// change.
 
 import (
 	"context"
@@ -352,15 +354,38 @@ func isoHeld1979WindowOpen(al *AgentLoop, childID string) bool {
 	return al.steering.terminalizing[normalizeSteeringScope(childID)] != nil
 }
 
-// isoHeld1979Removed is a finished helper whose copy is removed and whose final
-// hand-back is held, so its finishing run is still open.
+// isoHeld1979Removed is a finished helper whose copy is removed, fully or
+// partly, and whose final hand-back is held, so its finishing run is still open.
 type isoHeld1979Removed struct {
 	*isoReg1979Held
 	handBack *isoHeld1979HandBack
 	release  func()
 }
 
-func isoHeld1979Hold(t *testing.T) *isoHeld1979Removed {
+// isoHeld1979Stick puts into the copy a folder that cannot be fully deleted. It
+// holds only an empty folder, so git sees no change in the copy.
+func isoHeld1979Stick(t *testing.T, copyDir string) {
+	t.Helper()
+	stuck := filepath.Join(copyDir, "stuck-1979")
+	if err := os.MkdirAll(filepath.Join(stuck, "inner"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(stuck, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chmod(stuck, 0o755); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("make the stuck folder writable again: %v", err)
+		}
+	})
+	if err := os.Mkdir(filepath.Join(stuck, "probe"), 0o755); err == nil {
+		t.Fatal("setup: this user can write into a read-only folder, so the removal cannot be made to fail")
+	}
+}
+
+// isoHeld1979Hold finishes a helper clean and holds its final hand-back after the
+// run end step dealt with its copy. partly makes the removal fail partway.
+func isoHeld1979Hold(t *testing.T, partly bool) *isoHeld1979Removed {
 	t.Helper()
 	f := newIsoLate1979(t)
 	f.al.SetSteerSessionLauncher(NewSteerLauncher(f.al)) // as the gateway does at boot
@@ -372,17 +397,25 @@ func isoHeld1979Hold(t *testing.T) *isoHeld1979Removed {
 	held := &isoHeld1979HandBack{inner: f.al.getUpwardDeliverer(), childID: f.childID, gate: gate}
 	f.al.SetSteerAudienceDeps(f.al.getSteerAudienceResolver(), f.al.getBoundaryObserver(), held)
 
+	if partly {
+		isoHeld1979Stick(t, f.copyDir)
+	}
 	f.provider.free()
 	if !w1hWaitFor(t, isoLate1979Wait, "the final hand-back is sent", held.reached.Load) {
 		t.Fatalf("setup: the finished helper's hand-back was never sent (record: %+v)", f.record(t))
 	}
 	h := &isoHeld1979Removed{isoReg1979Held: &isoReg1979Held{isoLate1979: f, parentID: parentID}, handBack: held, release: release}
-	if rec := f.record(t); rec.State != session.LifecycleCompleted || rec.IsolationCopyRemoved == nil {
-		t.Fatalf("setup: at the hold point the helper is %s with marker %+v; want completed with the copy recorded removed",
-			rec.State, rec.IsolationCopyRemoved)
-	}
-	if _, err := os.Lstat(f.copyDir); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("setup: the copy is not deleted at the hold point: %v", err)
+	rec := f.record(t)
+	_, statErr := os.Lstat(f.copyDir)
+	switch {
+	case rec.State != session.LifecycleCompleted:
+		t.Fatalf("setup: the helper is %s at the hold point, want completed", rec.State)
+	case !partly && (rec.IsolationCopyRemoved == nil || !errors.Is(statErr, os.ErrNotExist)):
+		t.Fatalf("setup: the copy is not removed and recorded so at the hold point (folder: %v, marker: %+v)",
+			statErr, rec.IsolationCopyRemoved)
+	case partly && (statErr != nil || rec.IsolationCopyRemoved != nil || rec.Isolation == nil || !rec.Isolation.PartlyRemoved):
+		t.Fatalf("setup: the copy is not recorded partly removed at the hold point (folder: %v, marker: %+v, copy: %+v)",
+			statErr, rec.IsolationCopyRemoved, rec.Isolation)
 	}
 	if results, _ := h.told(t); len(results) != 0 || !isoHeld1979WindowOpen(f.al, f.childID) {
 		t.Fatalf("setup: at the hold point the parent has %d results and the finishing run is open = %v; want 0 and true",
@@ -532,9 +565,17 @@ func isoHeld1979SubHelper(t *testing.T, f *isoLate1979) func() isoMark1979Answer
 	}
 }
 
+// The S-1 text of a steer (spec S-1 tool text, delegate: steer: shape), around
+// the name of what survives.
+const (
+	isoHeld1979S1Start = "delegate: steer: session <session-id> keeps only part of its isolated copy ("
+	isoHeld1979S1End   = "); the checkout is gone, so there is nothing to continue in. Merge or remove what survives; " +
+		"a new delegation starts a fresh copy."
+)
+
 func TestIsolationInputWhileTheHandBackIsHeldIsRefused(t *testing.T) {
 	t.Run("a steer and a sub-helper's result", func(t *testing.T) {
-		h := isoHeld1979Hold(t)
+		h := isoHeld1979Hold(t, false)
 		steerer := isoHeld1979MarkSender(t, "the parent's steer that saw the helper still running")
 		send := steerer.prepare(t, h.isoLate1979, h.parentID)
 		sub := isoHeld1979SubHelper(t, h.isoLate1979)
@@ -550,8 +591,27 @@ func TestIsolationInputWhileTheHandBackIsHeldIsRefused(t *testing.T) {
 		h.deliveredOnce(t)
 	})
 
+	t.Run("a partly removed copy, a steer and a sub-helper's result", func(t *testing.T) {
+		h := isoHeld1979Hold(t, true)
+		steerer := isoHeld1979MarkSender(t, "the parent's steer that saw the helper still running")
+		send := steerer.prepare(t, h.isoLate1979, h.parentID)
+		sub := isoHeld1979SubHelper(t, h.isoLate1979)
+		start := strings.ReplaceAll(isoHeld1979S1Start, "<session-id>", h.childID)
+		if got := h.answerAtOnce(t, "the steer", send); !got.refused || !strings.HasPrefix(got.text, start) ||
+			!strings.HasSuffix(got.text, isoHeld1979S1End) || len(got.text) <= len(start)+len(isoHeld1979S1End) {
+			t.Errorf("the steer: refused = %v; the parent reads\n%q\nwant the S-1 refusal\n%q<what survives>%q",
+				got.refused, got.text, start, isoHeld1979S1End)
+		}
+		if got := h.answerAtOnce(t, "the sub-helper's result", sub); !got.refused ||
+			!strings.Contains(got.text, "only part of its isolated copy") || strings.Contains(got.text, "was removed") {
+			t.Errorf("the sub-helper's result: refused = %v; its delivery reads\n%q\nwant the S-1 refusal "+
+				"(only part of its isolated copy is left), not that the copy was removed", got.refused, got.text)
+		}
+		h.deliveredOnce(t)
+	})
+
 	t.Run("the parent steers with the delegate tool", func(t *testing.T) {
-		h := isoHeld1979Hold(t)
+		h := isoHeld1979Hold(t, false)
 		steerer := isoHeld1979MarkSender(t, "the parent steers with the delegate tool")
 		want := strings.ReplaceAll(steerer.want, "<session-id>", h.childID)
 		got := h.answerAtOnce(t, "the steer", steerer.prepare(t, h.isoLate1979, h.parentID))
