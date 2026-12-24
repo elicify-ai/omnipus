@@ -15,6 +15,7 @@ package gitevidence
 import (
 	"context"
 	"fmt"
+	"os"
 	"testing"
 )
 
@@ -70,6 +71,40 @@ func TestChildCopyNewIgnoreRules1979(t *testing.T) {
 				t.Errorf("changed = %t, want %t (changed=false means the run end deletes the copy)", changed, row.changed)
 			}
 		})
+	}
+	t.Run("new_folder_holding_only_object_files_is_removed", newRules1979ObjectFilesRow)
+}
+
+// newRules1979ObjectFilesRow is the clean control with the removal: the base
+// ignores *.o and the helper leaves a new folder holding only object files, so
+// the copy counts as clean and its folder is deleted (FR-012, FR-027).
+func newRules1979ObjectFilesRow(t *testing.T) {
+	x := xfer1979New(t)
+	writeFile(t, x.source, ".gitignore", "*.o\n")
+	writeFile(t, x.source, "src/main.c", "int main(void) { return 0; }\n")
+	x.run(t, x.source, "add", ".gitignore", "src/main.c")
+	x.run(t, x.source, "commit", "-q", "-m", "ignore object files")
+	x.base = x.run(t, x.source, "rev-parse", "HEAD")
+	x.create(t)
+	writeFile(t, x.copyDir, "obj/main.o", "object\n")
+	writeFile(t, x.copyDir, "obj/lib/util.o", "object\n")
+	if got := x.run(t, x.copyDir, "status", "--porcelain", "--untracked-files=all"); got != "" {
+		t.Fatalf("setup: git status shows %q; this row is about files the base rule hides", got)
+	}
+
+	changed, err := CheckChildCopy(context.Background(), x.source, x.copyDir, x.branch, x.base)
+	if err != nil || changed {
+		t.Fatalf("check: changed = %t, error = %v; want a clean copy", changed, err)
+	}
+	res, err := RemoveChildCopy(context.Background(), x.source, x.copyDir, x.branch, x.base)
+	if err != nil || !res.FolderRemoved {
+		t.Fatalf("removal = %+v, error = %v; want the copy folder removed", res, err)
+	}
+	if _, statErr := os.Stat(x.copyDir); !os.IsNotExist(statErr) {
+		t.Errorf("the clean copy still exists after the removal: stat error = %v", statErr)
+	}
+	if got := x.run(t, x.source, "rev-parse", "HEAD"); got != x.base {
+		t.Errorf("project HEAD = %s, want the unchanged base %s", got, x.base)
 	}
 }
 

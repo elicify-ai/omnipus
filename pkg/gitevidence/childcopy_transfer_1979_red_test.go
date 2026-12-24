@@ -369,7 +369,7 @@ func xfer1979RewriteRow(t *testing.T) {
 	// holding a branch with the copy's name; and one for the project path.
 	decoy := filepath.Join(decoys, xfer1979Helper)
 	decoyProject := filepath.Join(decoys, "projects", "project")
-	var foreign []string
+	foreign := make([]string, 0, 2)
 	for i, dir := range []string{decoy, decoyProject} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
