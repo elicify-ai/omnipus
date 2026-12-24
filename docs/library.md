@@ -138,7 +138,7 @@ In an ordinary folder or a mounted folder, four filters sit under the search box
 
 **Custom range.** Choose **Custom range…** in Modified or Created, pick a start date, an end date or both, and select **Apply**. Both days you pick are included; leave one side empty for an open-ended range. A start date after the end date is refused with a message under the end date. **Cancel**, the close button or Esc leaves the filter as it was.
 
-**Filters work together.** A file is listed only when it passes every filter and contains your words. While any filter is set, only files are listed: folders are still searched through, but never shown as results.
+**Filters work together.** A file is listed only when it passes every filter and contains your words. While any filter is set, only files are listed: folders are still searched through, but never shown as results. To open a folder from the list, clear the filters first. If words are still in the search box, only folders with a matching name are listed. The path at the top still takes you up.
 
 **Filters alone list files.** Leave the search box empty, choose PDFs, and every PDF under the folder is listed, sorted by path. If more files match than one search returns, the list is cut short and a note says the search stopped early.
 

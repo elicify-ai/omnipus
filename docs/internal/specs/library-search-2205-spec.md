@@ -1105,7 +1105,7 @@ Prerequisite for any agent-driven row: record the approved provider/model for th
 | U-08 | agent with `grep` in DS-4 | ask for spreadsheets in Finance modified in the last 30 days, 1–10 MB, containing "budget" | tool card shows `file_types`, bounds; answer names only `Q3 budget.xlsx` and `totals.csv`; record the effective `grep` permission |
 | U-09 | **macOS-hosted** instance, 3 new files | Created: Today | all three with today's creation date; no left-out line |
 | U-10 | Linux instance | take an independent birth-time receipt for the new files on that instance's disk, then Created: Today | the branch the receipt selects: all listed with dates, or none with "N files have no creation date…" (N = files) |
-| U-11 | Spreadsheets chosen | open a knowledge-base folder, return | no row inside; still chosen after |
+| U-11 | Spreadsheets chosen in an ordinary folder | open a note inside a knowledge-base folder through a chat link (the Library follows the address; with a filter set the list shows no folders to click), then go up with the path at the top | no filter row and no file search inside the knowledge base; still chosen after (the way up lands at the workspace top level when the two folders are siblings) |
 | U-12 | filters set | open a hit, Back; close and reopen the panel | filters kept after Back; reset after reopen |
 | U-13 | keyboard only | choose a type, open Custom range, set an inverted range, fix it, apply, clear | section 11 contract holds; focus returns to the trigger |
 | U-14 | 375 / 768 / 1280 px | filter row and range dialog at each width | no horizontal scroll; all controls reachable |
