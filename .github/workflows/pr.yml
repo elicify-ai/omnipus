@@ -1151,6 +1151,12 @@ jobs:
     needs: [changes, setup, design-system, design-system-browser, design-system-screenshot]
     if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.spa == 'true'
     timeout-minutes: 15
+    container:
+      # #1426: same image as the jobs whose reports this job reads. The audit compares
+      # test reports by full path, and the container's work folder (/__w/...) differs
+      # from the host's (/home/runner/work/...), so all of them must run in the same place.
+      image: mcr.microsoft.com/playwright:v1.61.1-noble
+      options: --user 1001
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
