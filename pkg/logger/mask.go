@@ -83,14 +83,21 @@ func maskPairsCap(n int) int {
 	return 2 * n
 }
 
-// splitValuePattern matches v with any run of whitespace (a line break
-// included) between any two of its characters — rule M2.
+// splitValueGap is what may stand between two characters of a registered
+// value under rule M2: whitespace (a line break included), or a line break
+// or tab written as an escape — \n, \r, \t or \u000a, \u000d, \u0009 —
+// behind one or more backslashes, as text nested in JSON writes it
+// (notifications spec §15.1 M2, §13.3 row 15).
+const splitValueGap = `(?:\s|\\+(?:[nrt]|u000[9aAdD]))*`
+
+// splitValuePattern matches v with any run of whitespace or written line
+// break between any two of its characters — rule M2.
 func splitValuePattern(v string) *regexp.Regexp {
 	var b strings.Builder
 	first := true
 	for _, r := range v {
 		if !first {
-			b.WriteString(`\s*`)
+			b.WriteString(splitValueGap)
 		}
 		first = false
 		b.WriteString(regexp.QuoteMeta(string(r)))
