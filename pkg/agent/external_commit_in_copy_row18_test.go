@@ -17,6 +17,10 @@ package agent
 //
 // Live-gated: skipped unless OMNIPUS_1979_LIVE_EXTERNAL=1 and codex and python3
 // are on PATH.
+//
+// Skipped in CI. Run once on the final landing head (log with the Codex
+// version into the evidence file) and again on every change of the Codex
+// version or its start options.
 
 import (
 	"bufio"

@@ -635,15 +635,17 @@ func TestChildCopy1979_SettleAdmissionCopy(t *testing.T) {
 	}
 }
 
-// ccScript writes a shell script that appends name to marker.
+// ccScript writes a shell script that appends name to marker. Both paths use
+// forward slashes: git and the shell read a Windows backslash as an escape
+// (#1979).
 func ccScript(t *testing.T, marker, name string) string {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), name+".sh")
-	body := "#!/bin/sh\necho " + name + " >> \"" + marker + "\"\ncat 2>/dev/null\nexit 0\n"
+	body := "#!/bin/sh\necho " + name + " >> \"" + filepath.ToSlash(marker) + "\"\ncat 2>/dev/null\nexit 0\n"
 	if err := os.WriteFile(p, []byte(body), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return p
+	return filepath.ToSlash(p)
 }
 
 // D5 row 1 / FR-029: hooks, the file-system monitor and filter drivers set
@@ -670,7 +672,7 @@ func TestChildCopy1979_EngineGitRunsNoSourceCallbacks(t *testing.T) {
 	if err := os.WriteFile(included, []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ccGit(t, dir, "config", "include.path", included)
+	ccGit(t, dir, "config", "include.path", filepath.ToSlash(included))
 
 	ctx := context.Background()
 	copyDir, branch := filepath.Join(filepath.Dir(dir), "children", "s-cb"), ChildCopyBranch("s-cb")
@@ -733,7 +735,7 @@ func TestChildCopy1979_EngineGitNeverRunsTheCopysConfiguredPrograms(t *testing.T
 		}
 	}
 	ccGit(t, copyDir, "config", "core.fsmonitor", ccScript(t, marker, "fsmonitor"))
-	ccGit(t, copyDir, "config", "core.hooksPath", hooks)
+	ccGit(t, copyDir, "config", "core.hooksPath", filepath.ToSlash(hooks))
 	ccGit(t, copyDir, "config", "filter.mark.clean", ccScript(t, marker, "clean"))
 	ccGit(t, copyDir, "config", "filter.mark.smudge", ccScript(t, marker, "smudge"))
 	ccGit(t, copyDir, "config", "core.pager", ccScript(t, marker, "pager"))

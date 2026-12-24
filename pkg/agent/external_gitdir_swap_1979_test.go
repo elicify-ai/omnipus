@@ -10,6 +10,10 @@ package agent
 // drives the real `codex exec` against the fake model server of row 18.
 //
 // Live-gated like row 18: OMNIPUS_1979_LIVE_EXTERNAL=1 with codex and python3.
+//
+// Skipped in CI. Run once on the final landing head (log with the Codex
+// version into the evidence file) and again on every change of the Codex
+// version or its start options.
 
 import (
 	"context"
@@ -75,6 +79,13 @@ func TestExternalCopyGitDirSwapDuringRunLeavesProjectUnchanged(t *testing.T) {
 			t.Skipf("%s is not installed here; this test installs nothing", bin)
 		}
 	}
+	// After a swap it is Codex that refuses the later commands, so a result of
+	// this guard holds for the Codex version it ran with (#1979).
+	version, err := exec.Command("codex", "--version").CombinedOutput()
+	if err != nil {
+		t.Fatalf("codex --version: %v: %s", err, version)
+	}
+	t.Logf("codex version: %s", strings.TrimSpace(string(version)))
 	for _, name := range []string{"OPENAI_API_KEY", "CODEX_API_KEY", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"} {
 		t.Setenv(name, "")
 		if err := os.Unsetenv(name); err != nil {
