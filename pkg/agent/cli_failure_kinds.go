@@ -654,6 +654,17 @@ func catalogueCodeHasSlots(code LLMErrorCode) bool {
 	return false
 }
 
+// isSlotFreeCatalogueSentence reports whether message is, byte for byte, one
+// of the code's chat sentences that has no slot.
+func isSlotFreeCatalogueSentence(code LLMErrorCode, message string) bool {
+	for _, candidate := range catalogueSentences(code) {
+		if candidate == message && !messageHasSlots(candidate) {
+			return true
+		}
+	}
+	return false
+}
+
 // matchesCatalogueSentence reports whether message is one of the code's chat
 // sentences with every slot filled.
 func matchesCatalogueSentence(code LLMErrorCode, message string) bool {
@@ -679,7 +690,9 @@ func matchesCatalogueSentence(code LLMErrorCode, message string) bool {
 //     safe to show as sent — and one warning naming the code and the slot
 //     names that had no fact, never their values (F7). Never a raw slot.
 func assembledCatalogueSentence(code LLMErrorCode, message string) (string, bool) {
-	if !catalogueCodeHasSlots(code) {
+	if !catalogueCodeHasSlots(code) || isSlotFreeCatalogueSentence(code, message) {
+		// Nothing was filled in: the plain sentence is shown as written and
+		// is not marked assembled (notifications spec §11.4 item 4).
 		return message, false
 	}
 	if matchesCatalogueSentence(code, message) {
