@@ -76,6 +76,43 @@ func waitForGoalState(t *testing.T, taskID string, want generated.GoalState) *go
 	return rec
 }
 
+// sessionSeeingWorker is a claimingWorker that also notes the session each of
+// its turns ran in, as the turn itself saw it. A task has one run record and an
+// automatic retry moves it to the retry's session, so an earlier attempt's
+// session cannot be read from the run record (#1979).
+type sessionSeeingWorker struct {
+	*claimingWorker
+	seenMu sync.Mutex
+	seen   []string // the session of the request that STARTED each turn
+}
+
+func (w *sessionSeeingWorker) Chat(
+	ctx context.Context, msgs []providers.Message, defs []providers.ToolDefinition, model string, opts map[string]any,
+) (*providers.LLMResponse, error) {
+	if lastConversationMessageForFixture(msgs).Role != "tool" {
+		w.seenMu.Lock()
+		w.seen = append(w.seen, tools.ToolTranscriptSessionID(ctx))
+		w.seenMu.Unlock()
+	}
+	return w.claimingWorker.Chat(ctx, msgs, defs, model, opts)
+}
+
+// turnSessions returns the session of each of the want turns, in order.
+func (w *sessionSeeingWorker) turnSessions(t *testing.T, want int) []string {
+	t.Helper()
+	w.seenMu.Lock()
+	defer w.seenMu.Unlock()
+	if len(w.seen) != want {
+		t.Fatalf("turn sessions = %q, want %d turns", w.seen, want)
+	}
+	for i, sid := range w.seen {
+		if sid == "" {
+			t.Fatalf("turn %d saw no session: %q", i+1, w.seen)
+		}
+	}
+	return append([]string(nil), w.seen...)
+}
+
 // Given a task run whose first claim the Judge overturns
 // When the worker keeps working and claims again
 // Then the second claim is judged in the SAME run and session, the goal spent
@@ -124,7 +161,7 @@ func TestTaskRun_UnmetVerdictKeepsWorkingInTheSameRun(t *testing.T) {
 // session with the goal reactivated (fresh tries, no ACTIVE re-entry warning),
 // and run 2's claim is upheld.
 func TestTaskRun_GoalTriesExhaustedRestartsInAFreshRun(t *testing.T) {
-	worker := newClaimingWorker(turnClaimMet("wrote report.md"))
+	worker := &sessionSeeingWorker{claimingWorker: newClaimingWorker(turnClaimMet("wrote report.md"))}
 	al, judgeInst := newGoalLoopTestLoop(t, worker, func(cfg *config.Config) { cfg.Planning.GoalMaxRounds = 2 })
 	judge := &b6ScriptedJudge{metFromCall: 3, reason: runLoopJudgeReason}
 	judgeInst.Provider = judge
@@ -150,8 +187,14 @@ func TestTaskRun_GoalTriesExhaustedRestartsInAFreshRun(t *testing.T) {
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("ListRuns: %+v, %v", runs, err)
 	}
-	if runs[0].SessionID == final.SessionID {
+	sessions := worker.turnSessions(t, 3)
+	firstSession := sessions[0]
+	if firstSession == final.SessionID {
 		t.Errorf("the restart must run in a NEW session; both runs used %q", final.SessionID)
+	}
+	if runs[0].SessionID != final.SessionID || sessions[2] != final.SessionID {
+		t.Errorf("run record session %q, final session %q, last turn's session %q — the one run record must point at the last attempt's session",
+			runs[0].SessionID, final.SessionID, sessions[2])
 	}
 	rec := waitForGoalState(t, tk.ID, generated.GoalStateMet)
 	if len(rec.TerminalHistory) != 1 || rec.TerminalHistory[0].Round != 2 {
@@ -175,7 +218,7 @@ func TestTaskRun_GoalTriesExhaustedRestartsInAFreshRun(t *testing.T) {
 // run's session: the restarts in between end each run's goal only so the next
 // run can reactivate it, and are not the task ending.
 func TestTaskRun_ThirdFailedAttemptEndsFailedWithReason(t *testing.T) {
-	worker := newClaimingWorker(turnClaimMet("wrote report.md"))
+	worker := &sessionSeeingWorker{claimingWorker: newClaimingWorker(turnClaimMet("wrote report.md"))}
 	al, judgeInst := newGoalLoopTestLoop(t, worker, func(cfg *config.Config) { cfg.Planning.GoalMaxRounds = 1 })
 	t.Cleanup(tools.SetTaskGoalEndedHook(al.recordTaskGoalOutcome))
 	judgeInst.Provider = &b6ScriptedJudge{metFromCall: alwaysUnmet, reason: runLoopJudgeReason}
@@ -201,10 +244,19 @@ func TestTaskRun_ThirdFailedAttemptEndsFailedWithReason(t *testing.T) {
 	if err != nil || len(runs) != 1 {
 		t.Fatalf("ListRuns = %+v, %v; want the task's one run", runs, err)
 	}
-	if runs[0].SessionID == final.SessionID {
+	sessions := worker.turnSessions(t, 3)
+	firstSession := sessions[0]
+	if firstSession == final.SessionID {
 		t.Fatalf("the first run and the final run share session %q — the restarts did not start fresh runs", final.SessionID)
 	}
-	if n := countGoalOutcomeEntries(t, store, runs[0].SessionID); n != 0 {
+	if sessions[0] == sessions[1] || sessions[1] == sessions[2] || sessions[0] == sessions[2] {
+		t.Errorf("attempt sessions = %q, want every attempt in its own session", sessions)
+	}
+	if runs[0].SessionID != final.SessionID || sessions[2] != final.SessionID {
+		t.Errorf("run record session %q, final session %q, last turn's session %q — the one run record must point at the last attempt's session",
+			runs[0].SessionID, final.SessionID, sessions[2])
+	}
+	if n := countGoalOutcomeEntries(t, store, firstSession); n != 0 {
 		t.Errorf("the first run's session carries %d goal outcome line(s), want 0 — a restart is not the task ending", n)
 	}
 }
@@ -232,7 +284,7 @@ func countGoalOutcomeEntries(t *testing.T, store *session.UnifiedStore, sid stri
 // emits exactly one live Judge verdict event, each carrying the session of the
 // run it belongs to: two for the first run, one for the restarted run.
 func TestTaskRun_EachAdjudicationEmitsOneVerdictForItsRunSession(t *testing.T) {
-	worker := newClaimingWorker(turnClaimMet("wrote report.md"))
+	worker := &sessionSeeingWorker{claimingWorker: newClaimingWorker(turnClaimMet("wrote report.md"))}
 	al, judgeInst := newGoalLoopTestLoop(t, worker, func(cfg *config.Config) { cfg.Planning.GoalMaxRounds = 2 })
 	judgeInst.Provider = &b6ScriptedJudge{metFromCall: 3, reason: runLoopJudgeReason}
 	events, stop := recordAgentEvents(t, al)
@@ -245,11 +297,16 @@ func TestTaskRun_EachAdjudicationEmitsOneVerdictForItsRunSession(t *testing.T) {
 		t.Fatalf("status = %q, want done (result: %s)", final.Status, final.Result)
 	}
 	runs, err := al.taskStore.ListRuns(tk.ID)
-	if err != nil || len(runs) != 1 || runs[0].SessionID == final.SessionID {
+	sessions := worker.turnSessions(t, 3)
+	if err != nil || len(runs) != 1 || sessions[0] == final.SessionID {
 		t.Fatalf("runs = %+v (err %v), final session %q — want one run whose restart used a fresh session",
 			runs, err, final.SessionID)
 	}
-	firstRun, restarted := runs[0].SessionID, final.SessionID
+	if runs[0].SessionID != final.SessionID || sessions[2] != final.SessionID {
+		t.Errorf("run record session %q, final session %q, last turn's session %q — the one run record must point at the last attempt's session",
+			runs[0].SessionID, final.SessionID, sessions[2])
+	}
+	firstRun, restarted := sessions[0], final.SessionID
 
 	perSession := map[string]int{}
 	events.mu.Lock()
