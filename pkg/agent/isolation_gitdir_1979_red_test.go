@@ -11,11 +11,13 @@ package agent
 // before the copy's branch is taken back into the project. A refusal before
 // launch leaves no child and no copy (spec
 // "delegation-isolated-workspace-spec.md", refusal table: "Refusals are
-// pre-launch"; R1: a repository that resolves outside the workspace).
+// pre-launch"; R10: the resolved repository keeps its git data outside the
+// workspace).
 
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -27,8 +29,12 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
+
+// gitdir1979R10 is the spec's R10 text for the repository these rows name.
+const gitdir1979R10 = `delegate: refused — "work/proj" keeps its git data outside this workspace, so an isolated copy cannot be made from it safely. Clone the project into the workspace, or delegate without isolation.`
 
 func TestIsolationGitFolderBoundary1979(t *testing.T) {
 	t.Run("before_creation", gitdir1979BeforeCreationRows)
@@ -171,7 +177,10 @@ func gitdir1979BeforeCreationRows(t *testing.T) {
 				t.Fatalf("launch accepted a repository whose git data lies outside the workspace; the copy at %s holds commit %s of that repository",
 					rec.Isolation.Path, iso1979Git(t, rec.Isolation.Path, "rev-parse", "HEAD"))
 			}
-			t.Logf("refused before launch: %v", err)
+			var refusal *tools.DelegateIsolationRefusalError
+			if !errors.As(err, &refusal) || refusal.Text != gitdir1979R10 {
+				t.Errorf("launch error = %v\nwant refusal %q", err, gitdir1979R10)
+			}
 			if entries := gitdir1979Entries(t, filepath.Join(l.wsDir, "children")); len(entries) != 0 {
 				t.Errorf("a refused launch left %v in the copies folder", entries)
 			}
