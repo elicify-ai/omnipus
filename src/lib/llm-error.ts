@@ -149,9 +149,11 @@ export function getLLMErrorDisplay(
     detail?: string
     /** MAJ-104 — the server's explicit "this message text is user-facing" flag. */
     provider_message?: boolean
+    /** Notifications spec §7.4: the provider's own words, extracted and masked by the server. */
+    provider_says?: string
   },
   verboseChatEnabled: boolean,
-): { message: string; detail?: string } {
+): { message: string; detail?: string; providerSays?: string } {
   const delegatedLimitMessage = le.message.trim()
   // MAJ-104/C-14 — subtype trust gate: the SPA renders the server-assembled
   // `le.message` ONLY when the entry carries the explicit `provider_message`
@@ -160,9 +162,11 @@ export function getLLMErrorDisplay(
   // llm_calls_per_minute (retry after Ns)") and NO flag, so that text can
   // never reach a bubble — live or replayed. The kept `delegated_task_limit`
   // exception is unchanged (controller-authored, always user-facing).
-  // Conclusion handling is never provider-authored copy, even if a sender flags it.
+  // Notifications spec §11.4 item 4: the flag means "assembled with every
+  // slot filled" for ANY code, so judge_conclusion_failed is no longer
+  // excluded: its server sentence names the recorded reason.
   const providerMessageTrusted =
-    le.code !== 'judge_conclusion_failed' && le.provider_message === true && delegatedLimitMessage.length > 0
+    le.provider_message === true && delegatedLimitMessage.length > 0
   const delegatedLimitTrusted =
     le.code === 'delegated_task_limit' && delegatedLimitMessage.length > 0
   const trusted = providerMessageTrusted || delegatedLimitTrusted
@@ -185,7 +189,78 @@ export function getLLMErrorDisplay(
   const rawDetail = typeof le.detail === 'string' ? le.detail.trim() : ''
   const detail =
     verboseChatEnabled && rawDetail.length > 0 ? le.detail : undefined
-  return detail ? { message, detail } : { message }
+  const providerSays = providerSaysForMainLine(le.provider_says, message)
+  return {
+    message,
+    ...(detail ? { detail } : {}),
+    ...(providerSays !== undefined ? { providerSays } : {}),
+  }
+}
+
+/** Notifications spec §13.3: the provider's words on a main line are cut at 300 code points. */
+export const PROVIDER_SAYS_MAX_CODE_POINTS = 300
+
+/**
+ * §13.3: cuts `text` at 300 code points (never inside a surrogate pair) and
+ * adds "…" when cut. Cutting an already cut text changes nothing, so the
+ * adapter and the renderer may both apply it.
+ */
+export function cutProviderSays(text: string): string {
+  const codePoints = Array.from(text)
+  if (codePoints.length <= PROVIDER_SAYS_MAX_CODE_POINTS) return text
+  if (codePoints.length === PROVIDER_SAYS_MAX_CODE_POINTS + 1 && codePoints[PROVIDER_SAYS_MAX_CODE_POINTS] === '…') return text
+  return `${codePoints.slice(0, PROVIDER_SAYS_MAX_CODE_POINTS).join('')}…`
+}
+
+/**
+ * §11.1 "Provider message" / VOICE rule 3: the provider's own words, cut for
+ * the main line, when they are not already part of `mainText`. A
+ * server-assembled sentence (§11.4) usually quotes them itself; quoting them
+ * a second time would repeat them. Returns undefined when there is nothing to
+ * add: no words, blank words, or words the main line already carries. The
+ * browser adds only the quote marks, never wording of its own.
+ */
+export function providerSaysForMainLine(providerSays: string | undefined, mainText: string): string | undefined {
+  if (typeof providerSays !== 'string') return undefined
+  const trimmed = providerSays.trim()
+  if (trimmed.length === 0) return undefined
+  const cut = cutProviderSays(trimmed)
+  const withoutEllipsis = cut.endsWith('…') ? cut.slice(0, -1) : cut
+  if (mainText.includes(trimmed) || mainText.includes(withoutEllipsis)) return undefined
+  return cut
+}
+
+/** §7.4 `failure_class` in technical-details words. */
+const FAILURE_CLASS_LABEL: Record<'network' | 'api', string> = {
+  network: 'network (the provider could not be reached)',
+  api: 'API (the provider answered with an error)',
+}
+
+/** One "Failure class: …" technical-details line, or undefined. Shared by the error and retry lines. */
+export function failureClassDetail(failureClass: unknown): string | undefined {
+  return isFailureClass(failureClass) ? `Failure class: ${FAILURE_CLASS_LABEL[failureClass]}` : undefined
+}
+
+/**
+ * Notifications spec §12.2 L3/L9: the technical facts of an LLM error for the
+ * "Technical details" disclosure (Verbose collapsed, Debug open, never at
+ * Normal): the failure class, the request ID and the masked live `detail`.
+ * One fact per line; undefined when there is none. The main line never shows
+ * these (VOICE rule 6).
+ */
+export function llmErrorTechnicalDetails(le: {
+  failure_class?: 'network' | 'api'
+  detail?: string
+  facts?: { request_id?: string }
+}): string | undefined {
+  const lines: string[] = []
+  const failureClass = failureClassDetail(le.failure_class)
+  if (failureClass !== undefined) lines.push(failureClass)
+  const requestId = le.facts?.request_id
+  if (typeof requestId === 'string' && requestId.trim().length > 0) lines.push(`Request ID: ${requestId}`)
+  const detail = typeof le.detail === 'string' ? le.detail.trim() : ''
+  if (detail.length > 0) lines.push(formatErrorDetail(detail))
+  return lines.length > 0 ? lines.join('\n') : undefined
 }
 
 // ─── Safe optional accessors ─────────────────────────────────────────────────
@@ -206,6 +281,8 @@ function isTypedLLMError(value: unknown): value is {
   retryable: boolean
   detail?: string
   provider_message?: boolean
+  provider_says?: string
+  failure_class?: unknown
   facts?: GeneratedLLMError['facts']
 } {
   if (typeof value !== 'object' || value === null) return false
@@ -236,6 +313,9 @@ export function readLLMErrorFromFrame(frame: unknown): LLMError | undefined {
     retryable: le.retryable,
     ...(typeof le.detail === 'string' ? { detail: le.detail } : {}),
     ...(le.provider_message === true ? { provider_message: true as const } : {}),
+    // Notifications spec §7.4: the provider's own words and the failure class.
+    ...(typeof le.provider_says === 'string' ? { provider_says: le.provider_says } : {}),
+    ...(isFailureClass(le.failure_class) ? { failure_class: le.failure_class } : {}),
     ...(le.facts ? { facts: le.facts } : {}),
   }
 }
@@ -258,7 +338,15 @@ export function readLLMErrorFromReplayFrame(frame: unknown): LLMErrorReplay | un
     message: le.message,
     retryable: le.retryable,
     ...(le.provider_message === true ? { provider_message: true as const } : {}),
+    // Notifications spec §7.4: provider_says and failure_class are persisted
+    // and replayed (§11.4 item 5).
+    ...(typeof le.provider_says === 'string' ? { provider_says: le.provider_says } : {}),
+    ...(isFailureClass(le.failure_class) ? { failure_class: le.failure_class } : {}),
   }
+}
+
+function isFailureClass(value: unknown): value is 'network' | 'api' {
+  return value === 'network' || value === 'api'
 }
 
 /**
