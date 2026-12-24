@@ -28,9 +28,7 @@ import (
 // run must work in the copy, and the copy must pass VerifyCopyGitDir.
 func codexCopyGitDir(copyDir, workDir string) (string, error) {
 	if verr := gitevidence.VerifyCopyGitDir(copyDir); verr != nil {
-		return "", &codexCopyRefusalError{text: fmt.Sprintf(
-			"The helper could not start: its isolated copy at %s is no longer a plain copy of its own (%s). The copy was left as it is; check it, or remove it and start the helper again.",
-			copyDir, gitevidence.PlainCopyProblem(verr)), cause: verr}
+		return "", codexTurnRefusal(copyDir, gitevidence.PlainCopyProblem(verr), verr)
 	}
 	if err := codexRunWorksInCopy(copyDir, workDir); err != nil {
 		return "", err
@@ -40,9 +38,7 @@ func codexCopyGitDir(copyDir, workDir string) (string, error) {
 		resolved, err = filepath.Abs(resolved)
 	}
 	if err != nil {
-		return "", &codexCopyRefusalError{text: fmt.Sprintf(
-			"The helper could not start: its isolated copy at %s could not be checked (%v). The copy was left as it is; check it, or remove it and start the helper again.",
-			copyDir, err), cause: err}
+		return "", codexTurnRefusal(copyDir, err.Error(), err)
 	}
 	return filepath.Join(resolved, ".git"), nil
 }
@@ -54,9 +50,14 @@ func codexRunWorksInCopy(copyDir, workDir string) error {
 	if copyErr == nil && workErr == nil && os.SameFile(copyInfo, workInfo) {
 		return nil
 	}
+	return codexTurnRefusal(copyDir, fmt.Sprintf("its working folder is %q", workDir), nil)
+}
+
+// codexTurnRefusal is the spec's unsafe-copy turn text (#1979), word for word.
+func codexTurnRefusal(copyDir, reason string, cause error) error {
 	return &codexCopyRefusalError{text: fmt.Sprintf(
-		"The helper could not start: it should work in its isolated copy at %s, but its working folder is %q. The copy was left as it is; start the helper again.",
-		copyDir, workDir)}
+		"The helper's turn was refused: its isolated copy at %s could not be checked safely (%s). The copy stays at %s. Delegate new work instead.",
+		copyDir, reason, copyDir), cause: cause}
 }
 
 // codexCopyRefusalError is a refused run whose text is the exact sentence the

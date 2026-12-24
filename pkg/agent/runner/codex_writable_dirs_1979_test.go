@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -17,6 +18,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/elicify-ai/omnipus/pkg/gitevidence"
 )
 
 // newCopy1979 makes a plain copy folder (its own .git with objects/ and
@@ -146,37 +149,38 @@ func TestCodexWritableDirs_1979_NoCopyNoExtraFolder(t *testing.T) {
 
 // unsafeCopyCases1979 builds copies that fail the plain-copy check, or runs
 // that do not work in their copy. Each returns the options and the folder
-// whose contents must stay unchanged, plus a fragment the refusal must name.
+// whose contents must stay unchanged, plus the reason the refusal must give
+// ("" means the plain-copy check's own reason for that folder).
 func unsafeCopyCases1979() map[string]func(t *testing.T) (RunOptions, string, string) {
 	return map[string]func(t *testing.T) (RunOptions, string, string){
 		"copy missing": func(t *testing.T) (RunOptions, string, string) {
 			missing := filepath.Join(t.TempDir(), "gone")
-			return RunOptions{WorkDir: missing, IsolatedCopyDir: missing}, "", "no longer a plain copy of its own"
+			return RunOptions{WorkDir: missing, IsolatedCopyDir: missing}, "", ""
 		},
 		".git missing": func(t *testing.T) (RunOptions, string, string) {
 			dir := t.TempDir()
-			return RunOptions{WorkDir: dir, IsolatedCopyDir: dir}, dir, "no longer a plain copy of its own"
+			return RunOptions{WorkDir: dir, IsolatedCopyDir: dir}, dir, ""
 		},
 		".git is a gitdir file": func(t *testing.T) (RunOptions, string, string) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, ".git"), []byte("gitdir: /elsewhere\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			return RunOptions{WorkDir: dir, IsolatedCopyDir: dir}, dir, "no longer a plain copy of its own"
+			return RunOptions{WorkDir: dir, IsolatedCopyDir: dir}, dir, ""
 		},
 		".git points to another repository": func(t *testing.T) (RunOptions, string, string) {
 			copyDir := newCopy1979(t)
 			if err := os.WriteFile(filepath.Join(copyDir, ".git", "commondir"), []byte("/elsewhere/.git\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			return RunOptions{WorkDir: copyDir, IsolatedCopyDir: copyDir}, copyDir, "no longer a plain copy of its own"
+			return RunOptions{WorkDir: copyDir, IsolatedCopyDir: copyDir}, copyDir, ""
 		},
 		".git borrows objects": func(t *testing.T) (RunOptions, string, string) {
 			copyDir := newCopy1979(t)
 			if err := os.WriteFile(filepath.Join(copyDir, ".git", "objects", "info", "alternates"), []byte("/elsewhere/objects\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			return RunOptions{WorkDir: copyDir, IsolatedCopyDir: copyDir}, copyDir, "no longer a plain copy of its own"
+			return RunOptions{WorkDir: copyDir, IsolatedCopyDir: copyDir}, copyDir, ""
 		},
 		".git is a link to a folder": func(t *testing.T) (RunOptions, string, string) {
 			if runtime.GOOS == "windows" {
@@ -190,7 +194,7 @@ func unsafeCopyCases1979() map[string]func(t *testing.T) (RunOptions, string, st
 			if err := os.Symlink(target, filepath.Join(dir, ".git")); err != nil {
 				t.Fatal(err)
 			}
-			return RunOptions{WorkDir: dir, IsolatedCopyDir: dir}, dir, "no longer a plain copy of its own"
+			return RunOptions{WorkDir: dir, IsolatedCopyDir: dir}, dir, ""
 		},
 		"copy folder is a link": func(t *testing.T) (RunOptions, string, string) {
 			if runtime.GOOS == "windows" {
@@ -201,11 +205,12 @@ func unsafeCopyCases1979() map[string]func(t *testing.T) (RunOptions, string, st
 			if err := os.Symlink(copyDir, link); err != nil {
 				t.Fatal(err)
 			}
-			return RunOptions{WorkDir: link, IsolatedCopyDir: link}, copyDir, "no longer a plain copy of its own"
+			return RunOptions{WorkDir: link, IsolatedCopyDir: link}, copyDir, ""
 		},
 		"run works elsewhere": func(t *testing.T) (RunOptions, string, string) {
 			copyDir := newCopy1979(t)
-			return RunOptions{WorkDir: t.TempDir(), IsolatedCopyDir: copyDir}, copyDir, "should work in its isolated copy"
+			elsewhere := t.TempDir()
+			return RunOptions{WorkDir: elsewhere, IsolatedCopyDir: copyDir}, copyDir, fmt.Sprintf("its working folder is %q", elsewhere)
 		},
 	}
 }
@@ -236,7 +241,13 @@ func TestCodexWritableDirs_1979_UnsafeCopyRefusesFirstRunAndResume(t *testing.T)
 
 	for name, build := range unsafeCopyCases1979() {
 		t.Run(name, func(t *testing.T) {
-			opts, keep, fragment := build(t)
+			opts, keep, reason := build(t)
+			if reason == "" {
+				reason = gitevidence.PlainCopyProblem(gitevidence.VerifyCopyGitDir(opts.IsolatedCopyDir))
+			}
+			// The spec's unsafe-copy turn text (#1979), word for word.
+			want := fmt.Sprintf("The helper's turn was refused: its isolated copy at %s could not be checked safely (%s). The copy stays at %s. Delegate new work instead.",
+				opts.IsolatedCopyDir, reason, opts.IsolatedCopyDir)
 			opts.Input, opts.MaxTurns, opts.RunID = "task", 3, "run-1979"
 			before := ""
 			if keep != "" {
@@ -247,11 +258,8 @@ func TestCodexWritableDirs_1979_UnsafeCopyRefusesFirstRunAndResume(t *testing.T)
 				if err == nil {
 					t.Fatalf("%s: an unsafe copy must refuse the run", phase)
 				}
-				msg := err.Error()
-				for _, want := range []string{"The helper could not start", opts.IsolatedCopyDir, fragment, "The copy was left as it is"} {
-					if !strings.Contains(msg, want) {
-						t.Fatalf("%s: refusal %q must contain %q", phase, msg, want)
-					}
+				if msg := err.Error(); msg != want {
+					t.Fatalf("%s: refusal\n got: %q\nwant: %q", phase, msg, want)
 				}
 				if keep != "" {
 					if after := snapshot1979(t, keep); after != before {
