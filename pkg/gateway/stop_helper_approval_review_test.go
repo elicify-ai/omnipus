@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -145,6 +144,7 @@ func reviewPartialApprovalDiscovery(t *testing.T) {
 	f := newStopHelperApprovalFixture(t)
 	parent := f.newChat(t)
 	f.startParent(t, parent)
+	bindTestConnToSession(f.h, f.wc.userID, parent, f.wc)
 	child := f.launch(t, parent, "ASK:child.txt")
 	good := f.awaitApproval(t, child)
 	grandchild := f.launch(t, child, "ASK:grandchild.txt")
@@ -153,13 +153,7 @@ func reviewPartialApprovalDiscovery(t *testing.T) {
 	// A directory at the journal path is unreadable as a journal on every
 	// supported platform, including root CI; no chmod/root false green.
 	journal := filepath.Join(store.Dir(), grandchild+".jsonl")
-	backup := journal + ".review-backup"
-	require.NoError(t, os.Rename(journal, backup))
-	require.NoError(t, os.Mkdir(journal, 0o700))
-	t.Cleanup(func() {
-		require.NoError(t, os.Remove(journal))
-		require.NoError(t, os.Rename(backup, journal))
-	})
+	blockStopTestJournal(t, journal)
 	_, fault := store.Load(grandchild)
 	var pathError *os.PathError
 	require.ErrorAs(t, fault, &pathError, "positive control: child journal really is unreadable")
@@ -167,8 +161,9 @@ func reviewPartialApprovalDiscovery(t *testing.T) {
 	require.Equal(t, ApprovalStateDeniedCancel, f.state(good.ApprovalID), "reachable branch must still be cancelled")
 	require.Equal(t, ApprovalStatePending, f.state(bad.ApprovalID), "unreadable branch must not be falsely reported cancelled")
 	var visible bool
-	for _, frame := range reviewDrainErrors(t, f) {
-		visible = visible || strings.Contains(frame.Message, "helper sessions could not be listed")
+	for _, frame := range reviewDrainErrors(t, f, parent) {
+		// FR-L2-3/§13.2 includes incomplete helper discovery in partial.
+		visible = visible || frame.Message == l2StopPartial
 		assert.NotContains(t, frame.Message, journal, "public failure must not leak raw storage paths")
 	}
 	assert.True(t, visible, "Stop must visibly report incomplete helper approval discovery")
@@ -182,6 +177,7 @@ func reviewPartialApprovalDiscovery(t *testing.T) {
 func reviewApprovalRace(t *testing.T, approveWins bool) {
 	f := newStopHelperApprovalFixture(t)
 	parent := f.newChat(t)
+	bindTestConnToSession(f.h, f.wc.userID, parent, f.wc)
 	f.startParent(t, parent)
 	child := f.launch(t, parent, "ASK:child.txt")
 	entry := f.awaitApproval(t, child)
@@ -217,7 +213,7 @@ func reviewApprovalRace(t *testing.T, approveWins bool) {
 		require.ErrorIs(t, err, os.ErrNotExist)
 		require.False(t, f.al.ApprovalGrants().IsAllowed(child, "mia", "write_file", entry.Args))
 	}
-	notices, allResolutions := reviewDrainStopFrames(t, f)
+	notices, allResolutions := reviewDrainStopFrames(t, f, parent)
 	var resolutions []generated.ToolApprovalResolvedFrame
 	for _, frame := range allResolutions {
 		if frame.ApprovalId == entry.ApprovalID {
@@ -230,7 +226,7 @@ func reviewApprovalRace(t *testing.T, approveWins bool) {
 		wantState = "approved"
 		var approvedNotice bool
 		for _, frame := range notices {
-			approvedNotice = approvedNotice || frame.Message == "Stop did not withdraw 1 already-approved tool request(s). Those actions may already have run."
+			approvedNotice = approvedNotice || frame.Message == l2StopApproved // §13.2 approved outcome
 		}
 		assert.True(t, approvedNotice, "Stop outcome must disclose that Approve already won")
 	}
@@ -346,13 +342,13 @@ func forwardStopTestEvent(h *WSHandler, wc *wsConn, event agent.Event) {
 	}
 }
 
-func reviewDrainErrors(t *testing.T, f *stopHelperApprovalFixture) []reviewStopNotice {
+func reviewDrainErrors(t *testing.T, f *stopHelperApprovalFixture, owner string) []reviewStopNotice {
 	t.Helper()
-	notices, _ := reviewDrainStopFrames(t, f)
+	notices, _ := reviewDrainStopFrames(t, f, owner)
 	return notices
 }
 
-func reviewDrainStopFrames(t *testing.T, f *stopHelperApprovalFixture) ([]reviewStopNotice, []generated.ToolApprovalResolvedFrame) {
+func reviewDrainStopFrames(t *testing.T, f *stopHelperApprovalFixture, owner string) ([]reviewStopNotice, []generated.ToolApprovalResolvedFrame) {
 	t.Helper()
 	var notices []reviewStopNotice
 	var resolutions []generated.ToolApprovalResolvedFrame
@@ -364,12 +360,18 @@ func reviewDrainStopFrames(t *testing.T, f *stopHelperApprovalFixture) ([]review
 			switch frame.Type {
 			case "error":
 				notices = append(notices, reviewStopNotice{Message: frame.Message})
-			case "notification_created":
-				var notice generated.NotificationCreatedFrame
-				require.NoError(t, json.Unmarshal(raw, &notice))
-				require.Equal(t, "stop_notice", notice.Notification.Type)
-				require.NotNil(t, notice.Notification.Body)
-				notices = append(notices, reviewStopNotice{Message: *notice.Notification.Body})
+			case "system_line":
+				var line l2StopLineFrame
+				require.NoError(t, json.Unmarshal(raw, &line))
+				// Only the five §13.2 sentences are allowed; callers separately
+				// require the partial or approved outcome for their interleaving.
+				text, ok := line.Line["text"].(string)
+				require.True(t, ok)
+				require.Contains(t, []string{l2StopPartial, l2StopApproved, l2StopFailed, l2StopSettled, l2StopLatch}, text, "§13.2: expected Stop class")
+				assertL2StopSystemLine(t, raw, owner, text)
+				notices = append(notices, reviewStopNotice{Message: text})
+			case "notification_created", "notification_changed":
+				t.Errorf("FR-L2-3: Stop must not create or update a centre entry: %s", raw)
 			case "tool_approval_resolved":
 				var resolved generated.ToolApprovalResolvedFrame
 				require.NoError(t, json.Unmarshal(raw, &resolved))

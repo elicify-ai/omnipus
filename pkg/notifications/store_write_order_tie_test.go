@@ -53,9 +53,9 @@ func TestListForUser_SameMillisecondTiesFollowWriteOrder(t *testing.T) {
 		// The first-written entry carries the lexicographically LARGER id, so
 		// the banned id tie-break would sort it first and fail this subtest
 		// deterministically instead of by chance.
-		_, err := store.Create(Notification{Recipient: "tie-owner", ID: "ntf_tie-zebra-written-first", Type: "stop_notice", Title: "written first", CreatedAtMs: sharedMs})
+		_, err := store.Create(Notification{Recipient: "tie-owner", ID: "ntf_tie-zebra-written-first", Type: "task_started", Title: "written first", CreatedAtMs: sharedMs})
 		require.NoError(t, err)
-		_, err = store.Create(Notification{Recipient: "tie-owner", ID: "ntf_tie-apple-written-second", Type: "stop_notice", Title: "written second", CreatedAtMs: sharedMs})
+		_, err = store.Create(Notification{Recipient: "tie-owner", ID: "ntf_tie-apple-written-second", Type: "task_started", Title: "written second", CreatedAtMs: sharedMs})
 		require.NoError(t, err)
 
 		list, err := store.ListForUser("tie-owner")
@@ -69,9 +69,9 @@ func TestListForUser_SameMillisecondTiesFollowWriteOrder(t *testing.T) {
 	t.Run("the same order after the store is reopened from disk", func(t *testing.T) {
 		dir := t.TempDir()
 		store := NewStore(dir)
-		_, err := store.Create(Notification{Recipient: "tie-owner", ID: "ntf_tie-zebra-written-first", Type: "stop_notice", Title: "written first", CreatedAtMs: sharedMs})
+		_, err := store.Create(Notification{Recipient: "tie-owner", ID: "ntf_tie-zebra-written-first", Type: "task_started", Title: "written first", CreatedAtMs: sharedMs})
 		require.NoError(t, err)
-		_, err = store.Create(Notification{Recipient: "tie-owner", ID: "ntf_tie-apple-written-second", Type: "stop_notice", Title: "written second", CreatedAtMs: sharedMs})
+		_, err = store.Create(Notification{Recipient: "tie-owner", ID: "ntf_tie-apple-written-second", Type: "task_started", Title: "written second", CreatedAtMs: sharedMs})
 		require.NoError(t, err)
 
 		reopened := NewStore(dir)
@@ -94,7 +94,7 @@ func TestListForUser_SameMillisecondTiesFollowWriteOrder(t *testing.T) {
 			ids[k] = fmt.Sprintf("ntf_tie-cap-%03d", notificationCap-k)
 		}
 		for k := range ids {
-			_, err := store.Create(Notification{Recipient: "tie-owner", ID: ids[k], Type: "stop_notice", Title: fmt.Sprintf("entry %d", k), CreatedAtMs: sharedMs})
+			_, err := store.Create(Notification{Recipient: "tie-owner", ID: ids[k], Type: "task_started", Title: fmt.Sprintf("entry %d", k), CreatedAtMs: sharedMs})
 			require.NoError(t, err)
 		}
 

@@ -54,13 +54,13 @@ function seed() {
   const store = useNotificationsStore.getState()
   // §6: task_failed → Tasks & plans; approval_requested → Needs you;
   // knowledge_drift → System-wide. Two unread task failures, one unread
-  // approval, one read system-wide entry — plus a stop_notice (D68: kept in
-  // landing 1, category system_wide, unread).
+  // approval, one read system-wide entry and one unread provider incident.
+  // §6/FR-L2-3: the incident replaces the removed Stop-centre fixture.
   store.apply(makeCreatedFrame(makeNotification({ id: 't-1', type: 'task_failed', title: 'First', revision: 1 }), false))
   store.apply(makeCreatedFrame(makeNotification({ id: 't-2', type: 'task_failed', title: 'Second', revision: 2 }), false))
   store.apply(makeCreatedFrame(makeNotification({ id: 'n-1', type: 'approval_requested', title: 'Approval', revision: 3 }), false))
   store.apply(makeCreatedFrame(makeNotification({ id: 's-1', type: 'knowledge_drift', title: 'Drift', read: true, revision: 4 }), false))
-  store.apply(makeCreatedFrame(makeNotification({ id: 's-2', type: 'stop_notice', title: 'Stop could not finish', revision: 5 }), false))
+  store.apply(makeCreatedFrame(makeNotification({ id: 's-2', type: 'provider_unreachable', title: 'Provider unreachable', revision: 5 }), false))
 }
 
 function filterOption(name: RegExp): HTMLElement {
@@ -98,12 +98,11 @@ describe('§8.6 filter — segmented control with counts and arrow keys', () => 
 
     // §8.6: "each with its count (unread items in that category)"; §6 maps
     // task_failed → Tasks & plans (2 unread), approval_requested → Needs you
-    // (1 unread), System-wide counts the unread stop_notice (D68: stop_notice
-    // is category system_wide in landing 1; the read knowledge_drift entry
-    // does not count).
+    // (1 unread), System-wide counts the unread provider_unreachable (§6);
+    // the read knowledge_drift entry does not count.
     expect(within(tasks).getByText('2'), 'Tasks & plans counts its 2 unread').toBeInTheDocument()
     expect(within(needsYou).getByText('1'), 'Needs you counts its 1 unread').toBeInTheDocument()
-    expect(within(systemWide).getByText('1'), 'System-wide counts its 1 unread (the D68 stop_notice)').toBeInTheDocument()
+    expect(within(systemWide).getByText('1'), 'System-wide counts its 1 unread provider incident').toBeInTheDocument()
     expect(within(all).getByText('4'), 'All counts all 4 unread').toBeInTheDocument()
 
     // A segmented control: single-select pressed state (catalogue contract,
@@ -157,19 +156,14 @@ describe('§8.6 filter — segmented control with counts and arrow keys', () => 
     expect(screen.queryByRole('button', { name: 'Show all' }), '§8.6: Show all returns to All').not.toBeNull()
   })
 
-  it('a stop_notice entry sits under System-wide (D68: category system_wide in landing 1)', () => {
+  it('a provider_unreachable entry sits under System-wide (§6, §8.6)', () => {
     render(<NotificationPanel />)
 
-    // On All, the entry is rendered like any other (the §8.6 filter has no
-    // stop_notice option of its own — the filter lists only the three
-    // categories, §1.6).
-    expect(screen.queryByText('Stop could not finish'), 'D68: the centre shows the stop_notice row').not.toBeNull()
+    // The filter groups kinds by their §6 category; it has no per-kind option.
+    expect(screen.getByText('Provider unreachable')).toBeInTheDocument()
 
     fireEvent.click(filterOption(/System-wide/))
-    expect(
-      screen.queryByText('Stop could not finish'),
-      'D68 12:05Z: stop_notice is category system_wide, so the row sits under System-wide',
-    ).not.toBeNull()
+    expect(screen.getByText('Provider unreachable'), '§6: provider incidents are System-wide').toBeInTheDocument()
     expect(screen.queryByText('First'), 'the narrow shows its own category only').toBeNull()
     expect(screen.queryByText('Approval'), 'the narrow shows its own category only').toBeNull()
   })
@@ -296,7 +290,7 @@ describe('§8.6 header actions and the Mutation-failed row', () => {
       '§8.6: Retry follows the sentence',
     ).toBeTruthy()
     await vi.waitFor(() => {
-      expect(useNotificationsStore.getState().unreadCount, '§8.6: the badge is restored (4 unread: t-1, t-2, n-1 and the D68 stop_notice)').toBe(4)
+      expect(useNotificationsStore.getState().unreadCount, '§8.6: the badge is restored (4 unread: t-1, t-2, n-1 and the provider incident)').toBe(4)
     })
   })
 
@@ -376,7 +370,7 @@ describe('§8.6 focus repair', () => {
       'BLOCKED: §8.4.3 rule 2 not implemented — the cleared frame must remove the focused row first',
     ).toBeNull()
     const active = document.activeElement?.textContent ?? ''
-    // W2 (fe report): the seed's store order is newest-first — [s-2 'Stop…',
+    // W2 (fe report): the seed's store order is newest-first — [s-2 'Provider unreachable',
     // s-1 'Drift', n-1 'Approval', t-2 'Second', t-1 'First'] — so the row
     // AFTER the cleared 'Second' is 'First' (§8.6 line 831: next row, else
     // previous, else the filter). The old expectation named 'Third', which is
@@ -421,7 +415,7 @@ describe('in-flight delete and Clear all (§8.4.3 rule 1, CA ruling 3 Dec 2026, 
           makeNotification({ id: 't-2', type: 'task_failed', title: 'Second', revision: 2 }),
           makeNotification({ id: 'n-1', type: 'approval_requested', title: 'Approval', revision: 3 }),
           makeNotification({ id: 's-1', type: 'knowledge_drift', title: 'Drift', read: true, revision: 4 }),
-          makeNotification({ id: 's-2', type: 'stop_notice', title: 'Stop could not finish', revision: 5 }),
+          makeNotification({ id: 's-2', type: 'provider_unreachable', title: 'Provider unreachable', revision: 5 }),
         ], { revision: 6, unread_count: 3 }),
       )
     })
@@ -587,7 +581,7 @@ describe('in-flight delete and Clear all (§8.4.3 rule 1, CA ruling 3 Dec 2026, 
           makeNotification({ id: 't-2', type: 'task_failed', title: 'Second', revision: 2 }),
           makeNotification({ id: 'n-1', type: 'approval_requested', title: 'Approval', revision: 3 }),
           makeNotification({ id: 's-1', type: 'knowledge_drift', title: 'Drift', read: true, revision: 4 }),
-          makeNotification({ id: 's-2', type: 'stop_notice', title: 'Stop could not finish', revision: 5 }),
+          makeNotification({ id: 's-2', type: 'provider_unreachable', title: 'Provider unreachable', revision: 5 }),
         ], { revision: 6, unread_count: 4 }),
       )
     })

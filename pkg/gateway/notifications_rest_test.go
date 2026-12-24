@@ -30,17 +30,18 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/notifications"
 )
 
-// landing1ProducedKinds — §1.6: only these 11 kinds are visible in landing 1.
-var landing1ProducedKinds = []string{
+// prefsProducedKinds — §6, SC-001 and S-L2-03: the closed 19-kind catalogue.
+var prefsProducedKinds = []string{
 	"approval_requested", "question_asked", "goal_paused",
 	"task_started", "task_finished", "task_failed",
-	"schedule_finished", "schedule_failed",
-	"goal_reached", "goal_given_up", "knowledge_drift",
+	"schedule_finished", "schedule_failed", "goal_reached", "goal_given_up",
+	"provider_unreachable", "provider_error", "provider_quota_exhausted",
+	"provider_rate_limited", "provider_connections_failing", "connection_restored",
+	"resources_low", "concurrency_reduced", "knowledge_drift",
 }
 
-// the8NotYetProducedKinds — §1.6: a PATCH naming one of these answers
-// 400 unknown_notification_kind until landing 2.
-var the8NotYetProducedKinds = []string{
+// prefsIncidentKinds — §6/§9.2: configurable globally, not per workspace.
+var prefsIncidentKinds = []string{
 	"provider_unreachable", "provider_error", "provider_quota_exhausted",
 	"provider_rate_limited", "provider_connections_failing", "connection_restored",
 	"resources_low", "concurrency_reduced",
@@ -240,7 +241,7 @@ func TestNotificationCentreREST(t *testing.T) {
 // from the centre table to stay under the 240-line function budget: the
 // §9.3 codes, the G2 conflict bodies and the DS-PREF rows 5 and 10.
 func TestNotificationPreferencesREST(t *testing.T) {
-	t.Run("prefs_get_lists_exactly_the_11_kinds", func(t *testing.T) {
+	t.Run("prefs_get_lists_exactly_the_19_kinds", func(t *testing.T) {
 		api, _, _ := newNotificationsRESTAPI(t)
 
 		resp := notifPrefsRequest(t, api, http.MethodGet, nil)
@@ -253,22 +254,40 @@ func TestNotificationPreferencesREST(t *testing.T) {
 		for _, row := range prefs.Catalogue {
 			kinds = append(kinds, string(row.Kind))
 		}
-		assert.ElementsMatch(t, landing1ProducedKinds, kinds,
-			"§1.6: the catalogue lists exactly the 11 landing-1 kinds — no more, no fewer")
+		assert.ElementsMatch(t, prefsProducedKinds, kinds,
+			"§6/SC-001/S-L2-03: the catalogue lists exactly 19 kinds, with stop_notice removed")
 		assert.True(t, prefs.Global["approval_requested"].Notify, "§6/D69: approval_requested ships notify on")
+	})
+
+	t.Run("prefs_patch_incident_kinds_globally_is_200_and_durable", func(t *testing.T) {
+		for _, kind := range prefsIncidentKinds {
+			t.Run(kind, func(t *testing.T) {
+				api, _, _ := newNotificationsRESTAPI(t)
+				resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+					"base_revision": 0,
+					"global":        map[string]any{kind: map[string]any{"notify": false}},
+				})
+				require.Equal(t, 200, resp.Code, "§6/§9.2/S-L2-03: %s is configurable globally: %s", kind, resp.Body.String())
+				get := notifPrefsRequest(t, api, http.MethodGet, nil)
+				require.Equal(t, 200, get.Code, "§9.2: the saved preference can be read")
+				var prefs generated.NotificationPreferences
+				require.NoError(t, json.Unmarshal(get.Body.Bytes(), &prefs))
+				require.Contains(t, prefs.Global, kind, "§9.2: the global switch is present after reload")
+				assert.False(t, prefs.Global[kind].Notify, "§9.2: the accepted notify-off update persists")
+				assert.Equal(t, int64(1), prefs.Revision, "§9.2: one accepted PATCH advances revision once")
+			})
+		}
 	})
 
 	t.Run("prefs_patch_unknown_kind_is_400", func(t *testing.T) {
 		api, _, _ := newNotificationsRESTAPI(t)
-		for _, kind := range the8NotYetProducedKinds {
-			resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
-				"base_revision": 0,
-				"global":        map[string]any{kind: map[string]any{"notify": false}},
-			})
-			require.Equal(t, 400, resp.Code, "§1.6/§9.3: kind %s is not produced in landing 1", kind)
-			assert.Equal(t, "unknown_notification_kind", errBodyCode(t, resp),
-				"§9.3: the rejection names unknown_notification_kind, body %s", resp.Body.String())
-		}
+		resp := notifPrefsRequest(t, api, http.MethodPatch, map[string]any{
+			"base_revision": 0,
+			"global":        map[string]any{"not_a_notification_kind": map[string]any{"notify": false}},
+		})
+		require.Equal(t, 400, resp.Code, "§9.3: a truly unknown kind is still rejected")
+		assert.Equal(t, "unknown_notification_kind", errBodyCode(t, resp),
+			"§9.3: the rejection keeps its exact error code")
 	})
 
 	t.Run("prefs_patch_locked_switch_is_400", func(t *testing.T) {
@@ -363,7 +382,7 @@ func TestNotificationPreferencesREST(t *testing.T) {
 			"global":        map[string]any{"stop_notice": map[string]any{"notify": false}},
 		})
 		require.Equal(t, 400, resp.Code,
-			"§1.6: stop_notice works as today until landing 2 but is not a configurable kind, got %d body %s",
+			"§6 Removed and reserved/D68: stop_notice is no longer a centre kind, got %d body %s",
 			resp.Code, resp.Body.String())
 		assert.Equal(t, "unknown_notification_kind", errBodyCode(t, resp),
 			"§1.6: a switch for a kind that can never be configured is rejected, body %s", resp.Body.String())
@@ -371,7 +390,7 @@ func TestNotificationPreferencesREST(t *testing.T) {
 		get := notifPrefsRequest(t, api, http.MethodGet, nil)
 		require.Equal(t, 200, get.Code)
 		assert.NotContains(t, get.Body.String(), "stop_notice",
-			"§1.6: GET lists only the 11 landing-1 kinds — stop_notice is not among them")
+			"§6/SC-001: GET lists the 19 current kinds, without stop_notice")
 	})
 }
 
