@@ -280,6 +280,8 @@ func TestRemovedUserConnectionClosedByPeriodicCheckAfterPrune(t *testing.T) {
 	srv, api, _ := laneCPruneStartGateway(t, home, entriesByUser)
 
 	conn := laneCDialChatSocket(t, srv, laneCCookieValue(byName[laneCPruneRemovedUser]))
+	laneCWaitRegisteredSockets(t, api, byName[laneCPruneRemovedUser].ID, 1,
+		"the removed account's open connection")
 
 	laneCPruneWriteConfigUsers(t, home, laneCPruneKeptUser)
 	laneCPruneLogin(t, srv, laneCPruneKeptUser)
@@ -308,6 +310,8 @@ func TestPruneKeepsOtherUsersConnectionAndPreviewLink(t *testing.T) {
 	kept := browsers[byName[laneCPruneKeptUser].ID]
 	keptURL := laneCPruneMintLibrary(t, kept)
 	keptConn := laneCDialChatSocket(t, srv, laneCCookieValue(byName[laneCPruneKeptUser]))
+	laneCWaitRegisteredSockets(t, api, byName[laneCPruneKeptUser].ID, 1,
+		"the kept account's open connection")
 
 	// Both controls before the removal: the kept account's link serves and
 	// its connection is open.

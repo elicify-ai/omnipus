@@ -46,8 +46,9 @@ import (
 const laneCErrorFrameMessage = "This browser's sign-in has ended."
 
 // laneCStartGatewayWithWS adds the chat and live-browser WebSocket routes to
-// the harness gateway (boot registers them on the same mux).
-func laneCStartGatewayWithWS(t *testing.T, home string, entries []laneCSignInEntry) (*httptest.Server, map[string]*laneCBrowser) {
+// the harness gateway (boot registers them on the same mux). It returns the
+// restAPI so the rows can wait for socket registration (laneCWaitRegisteredSockets).
+func laneCStartGatewayWithWS(t *testing.T, home string, entries []laneCSignInEntry) (*httptest.Server, *restAPI, map[string]*laneCBrowser) {
 	t.Helper()
 	// Fresh auth limiters, as laneCStartGatewayCfg does (#598 per-test-limiter convention).
 	laneCFreshAuthLimiters(t)
@@ -88,7 +89,7 @@ func laneCStartGatewayWithWS(t *testing.T, home string, entries []laneCSignInEnt
 	for _, e := range entries {
 		browsers[e.ID] = laneCBrowserFromEntry(t, srv, e)
 	}
-	return srv, browsers
+	return srv, api, browsers
 }
 
 // laneCDialChatSocket dials the chat WebSocket authenticating with the
@@ -102,6 +103,45 @@ func laneCDialChatSocket(t *testing.T, srv *httptest.Server, cookieValue string)
 func laneCDialBrowserSocket(t *testing.T, srv *httptest.Server, cookieValue string) *websocket.Conn {
 	t.Helper()
 	return laneCDial(t, srv, "/api/v1/browser/ws", cookieValue, "live-browser socket")
+}
+
+// laneCWaitRegisteredSockets waits until the hub has registered at least want
+// live sockets for the sign-in id, reading the registry under sockMu with a
+// bounded poll, and fails the row with a clear message if the wait times out.
+//
+// The server answers the WebSocket upgrade first and registers the socket
+// afterwards (websocket.go::ServeHTTP), so a row that dials and then fires
+// its cause without waiting can race the registration: if the cause wins,
+// the just-dialled socket is refused as expired ("Your session expired —
+// reload the page to reconnect.") instead of being closed as ended. Every
+// row that asserts the close of a dialled socket therefore holds here before
+// its cause, so what the row asserts is the close of a REGISTERED socket
+// (FR-084, C-1 "Ending is ordered" item 5). The wait is deliberately NOT
+// inside the dial helpers: the D-6 row holds registration at its own barrier
+// on purpose, and a wait there would hang it.
+func laneCWaitRegisteredSockets(t *testing.T, api *restAPI, id string, want int, what string) {
+	t.Helper()
+	h := api.signIns()
+	if h == nil {
+		t.Fatalf("%s: the browser sign-in hub is missing — there is no socket registry to wait for", what)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		h.sockMu.Lock()
+		got := len(h.sockets[id])
+		h.sockMu.Unlock()
+		if got >= want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: the server registered only %d of the %d expected socket(s) for the "+
+				"sign-in within 5 s — the row needs its sockets REGISTERED before the cause, "+
+				"otherwise the close it asserts races the registration and the socket is "+
+				"refused as expired instead of closed as ended (FR-084, C-1 \"Ending is "+
+				"ordered\" item 5)", what, got, want)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func laneCDial(t *testing.T, srv *httptest.Server, path, cookieValue, what string) *websocket.Conn {
@@ -247,10 +287,11 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 				laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour).UTC(), "Chrome on macOS", "desktop"),
 				laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-24*time.Hour+5*time.Second).UTC(), "Safari on iPadOS", "tablet"),
 			}
-			srv, browsers := laneCStartGatewayWithWS(t, home, entries)
+			srv, api, browsers := laneCStartGatewayWithWS(t, home, entries)
 
 			chat := laneCDialChatSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
 			live := laneCDialBrowserSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
+			laneCWaitRegisteredSockets(t, api, "bbbbbbbbbbbbbbbb", 2, "B's chat and live-browser sockets")
 
 			if c.force != nil {
 				c.force(t, srv, browsers)
@@ -288,7 +329,7 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour).UTC(), "Chrome on macOS", "desktop"),
 			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour).UTC(), "Safari on iPadOS", "tablet"),
 		}
-		srv, browsers := laneCStartGatewayWithWS(t, home, entries)
+		srv, api, browsers := laneCStartGatewayWithWS(t, home, entries)
 
 		chat1 := laneCDialChatSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
 		chat2 := laneCDialChatSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
@@ -296,6 +337,8 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 		live1 := laneCDialBrowserSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
 		live2 := laneCDialBrowserSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
 		aChat := laneCDialChatSocket(t, srv, browsers["aaaaaaaaaaaaaaaa"].session)
+		laneCWaitRegisteredSockets(t, api, "bbbbbbbbbbbbbbbb", 5, "the five sockets of B")
+		laneCWaitRegisteredSockets(t, api, "aaaaaaaaaaaaaaaa", 1, "the socket of A")
 
 		res := browsers["aaaaaaaaaaaaaaaa"].do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
 		defer res.Body.Close()
@@ -325,7 +368,7 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour).UTC(), "Chrome on macOS", "desktop"),
 			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour).UTC(), "Safari on iPadOS", "tablet"),
 		}
-		srv, browsers := laneCStartGatewayWithWS(t, home, entries)
+		srv, api, browsers := laneCStartGatewayWithWS(t, home, entries)
 
 		// This row does NOT create a stalled or blocked write and claims no
 		// such thing: the kernel receive buffer is shrunk best-effort
@@ -341,6 +384,7 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 		if tc, ok := stalled.UnderlyingConn().(*net.TCPConn); ok {
 			_ = tc.SetReadBuffer(4096)
 		}
+		laneCWaitRegisteredSockets(t, api, "bbbbbbbbbbbbbbbb", 1, "the stalled connection")
 
 		res := browsers["aaaaaaaaaaaaaaaa"].do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
 		defer res.Body.Close()
@@ -367,8 +411,9 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour).UTC(), "Chrome on macOS", "desktop"),
 			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour).UTC(), "Safari on iPadOS", "tablet"),
 		}
-		srv, browsers := laneCStartGatewayWithWS(t, home, entries)
+		srv, api, browsers := laneCStartGatewayWithWS(t, home, entries)
 		chat := laneCDialChatSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
+		laneCWaitRegisteredSockets(t, api, "bbbbbbbbbbbbbbbb", 1, "the chat socket held at the file-write barrier")
 
 		armed := make(chan struct{})
 		resume := make(chan struct{})
@@ -419,9 +464,10 @@ func TestBrowserSessions_EndClosesWebSockets(t *testing.T) {
 			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour).UTC(), "Chrome on macOS", "desktop"),
 			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour).UTC(), "Safari on iPadOS", "tablet"),
 		}
-		srv, browsers := laneCStartGatewayWithWS(t, home, entries)
+		srv, api, browsers := laneCStartGatewayWithWS(t, home, entries)
 		chatB := laneCDialChatSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
 		liveB := laneCDialBrowserSocket(t, srv, browsers["bbbbbbbbbbbbbbbb"].session)
+		laneCWaitRegisteredSockets(t, api, "bbbbbbbbbbbbbbbb", 2, "B's sockets with the lock hooks recording")
 
 		var mu sync.Mutex
 		var goroutines []string
@@ -510,7 +556,7 @@ func TestBrowserSessions_AdmissionAfterEndRefused(t *testing.T) {
 			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour).UTC(), "Chrome on macOS", "desktop"),
 			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-2*time.Hour).UTC(), "Safari on iPadOS", "tablet"),
 		}
-		srv, browsers := laneCStartGatewayWithWS(t, home, entries)
+		srv, _, browsers := laneCStartGatewayWithWS(t, home, entries)
 
 		res := browsers["aaaaaaaaaaaaaaaa"].do(http.MethodDelete, "/api/v1/auth/browser-sessions/bbbbbbbbbbbbbbbb", nil, true)
 		defer res.Body.Close()
@@ -533,7 +579,7 @@ func TestBrowserSessions_AdmissionAfterEndRefused(t *testing.T) {
 			laneCMintEntry("aaaaaaaaaaaaaaaa", time.Now().Add(-time.Hour).UTC(), "Chrome on macOS", "desktop"),
 			laneCMintEntry("bbbbbbbbbbbbbbbb", time.Now().Add(-(24*time.Hour - 1200*time.Millisecond)).UTC(), "Safari on iPadOS", "tablet"),
 		}
-		srv, browsers := laneCStartGatewayWithWS(t, home, entries)
+		srv, _, browsers := laneCStartGatewayWithWS(t, home, entries)
 
 		armed := make(chan struct{})
 		resume := make(chan struct{})
