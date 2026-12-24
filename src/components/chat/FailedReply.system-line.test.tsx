@@ -236,19 +236,24 @@ describe.each(FAILURES)('a reply that failed with %s', (code, action) => {
   })
 })
 
-describe('a reply the user stopped', () => {
-  it.each(ROUTES)('%s: is an info line "You stopped this reply.", not an error', async (route) => {
+// §11.2 (2026-12-24): a stopped turn is an information line with the one plain
+// sentence, on the live frame and after a reload; never an error line.
+const STOPPED = 'This turn was stopped before it finished.'
+
+describe('a stopped turn', () => {
+  it.each(ROUTES)('%s: is an info line with the plain sentence, not an error', async (route) => {
     await renderScreen()
-    arrive(route, failure('turn_canceled', 'You stopped this reply.'))
+    arrive(route, failure('turn_canceled', STOPPED))
     expect(linesOfType('error'), 'a stop is not an error').toHaveLength(0)
     expect(errorIcons(history())).toHaveLength(0)
     const lines = linesOfType('info')
     expect(lines, 'one info line').toHaveLength(1)
     const line = lines[0]!
     expect(iconsOf(line, Info), 'the Info icon').toHaveLength(1)
+    expect(line.querySelector('svg')?.getAttribute('class'), 'the info colour').toContain('var(--color-info)')
     expect(hiddenTexts(line), 'one visually hidden "Info:" prefix').toEqual(['Info:'])
     expect(buttonsOf(line), 'a stop offers no action').toEqual([])
-    expect(withoutLiveRegions(line)).toBe(compactText('Info:You stopped this reply.'))
+    expect(withoutLiveRegions(line)).toBe(compactText(`Info:${STOPPED}`))
   })
 })
 

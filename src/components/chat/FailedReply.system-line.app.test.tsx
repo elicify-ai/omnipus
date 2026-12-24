@@ -23,6 +23,8 @@ import { installHistoryLayout } from '../../../tests/chat-history-paging/measure
 // A slot-free catalogue sentence: the line reads it whether or not it is trusted.
 const SENTENCE = llmErrorUserMessages.workspace_unavailable
 const ANNOUNCED = `Error: ${SENTENCE}`
+// §11.2 (2026-12-24): the one sentence a stopped turn shows.
+const STOPPED = 'This turn was stopped before it finished.'
 
 let layout: ReturnType<typeof installHistoryLayout> | undefined
 let network: Stage1Network | undefined
@@ -144,12 +146,32 @@ describe('announcing a failed reply', () => {
     expect(line, 'the reloaded reply is the error line').not.toBeNull()
   })
 
-  it('does not announce a stop by the person as an error', async () => {
+  it('draws a live stopped turn as an info line and never announces it as an error', async () => {
     const { socket, history } = await openMainChat()
     const announced = watchAnnouncements('Error:')
-    await emitFromGateway(socket, failureFrame(failed('turn_canceled', 'You stopped this reply.')))
+    await emitFromGateway(socket, failureFrame(failed('turn_canceled', STOPPED)))
     await settle()
-    await waitFor(() => expect(drawn(history, 'You stopped this reply.'), 'instrument: the stop is shown').not.toHaveLength(0))
+    await waitFor(() => expect(drawn(history, STOPPED), 'instrument: the stop is shown').not.toHaveLength(0))
+    expect(drawn(history, STOPPED)[0]!.closest('[data-line-type="info"]'), 'an info line').not.toBeNull()
+    expect(history.querySelector('[data-line-type="error"]'), 'no error line').toBeNull()
+    expect(announced()).toBe(0)
+  })
+
+  it('keeps a stopped turn an info line after a reload and announces no error', async () => {
+    const saved = entry(1, { id: 'stopped-entry', type: 'system', role: 'system', status: 'error', content: STOPPED, timestamp: STAMP })
+    const announced = watchAnnouncements('Error:')
+    const { history } = await openMainChat([
+      snapshot(page([saved], { sessionId: MAIN_ID })),
+      { type: 'session_state', session_id: MAIN_ID, user_id: 'stage1-tester', emitted_at: STAMP, pending_approvals: [], history_state: { status: 'available' } },
+      { type: 'replay_error', session_id: MAIN_ID, entry_id: saved.id, timestamp: STAMP, kind: 'error', message: STOPPED,
+        history_origin: { position: saved.history_position!, entry_id: saved.id, timestamp: STAMP },
+        payload: { llm_error: { code: 'turn_canceled', message: STOPPED, retryable: false, message_assembled: true } } },
+      { type: 'done', session_id: MAIN_ID, stats: { frames_emitted: 1 } },
+      { type: 'catch_up_complete', session_id: MAIN_ID, boot_id: 'history-boot', seq: 100, mode: 'snapshot' },
+    ])
+    await waitFor(() => expect(drawn(history, STOPPED), 'instrument: the reloaded line is drawn').not.toHaveLength(0))
+    expect(drawn(history, STOPPED)[0]!.closest('[data-line-type="info"]'), 'an info line after a reload').not.toBeNull()
+    expect(history.querySelector('[data-line-type="error"]'), 'no error line after a reload').toBeNull()
     expect(announced()).toBe(0)
   })
 })
