@@ -54,7 +54,9 @@ func TestStopOutcomes_BecomeSystemLinesNotCentreEntries(t *testing.T) {
 		{"approved_zero", nil, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
 			f.h.publishStopApprovedOutcome(f.wc, owner, stopApprovalResult{})
 		}},
-		{"no_recipient", nil, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
+		// FR-L2-3: the line belongs to the chat where Stop was pressed, so it
+		// appears there even when no user is signed in.
+		{"no_recipient", []string{l2StopApproved}, false, func(t *testing.T, f *stopHelperApprovalFixture, owner string) {
 			f.wc.userID = ""
 			f.h.publishStopApprovedOutcome(f.wc, owner, stopApprovalResult{AlreadyApproved: 1})
 		}},

@@ -31,10 +31,11 @@ const systemLines = Object.values(
 const socket = { send: vi.fn<WsConnection['send']>() }
 const STAMP = '2026-10-22T08:00:00Z'
 const LATCH = 'I found nothing running to stop before the Stop request ran out of time. If this reply is still working, press Stop again.'
+const APPROVED = "Stop couldn't withdraw tool requests you had already approved: 1 of them may already have run. Check their results in this chat."
 
 type StopCase = Exclude<keyof typeof inputs.cases, 'real_turn_error_control'>
 const CASES: ReadonlyArray<{ name: StopCase; texts: readonly string[] }> = [
-  { name: 'approved', texts: ["Stop couldn't withdraw tool requests you had already approved: 1 of them may already have run. Check their results in this chat."] },
+  { name: 'approved', texts: [APPROVED] },
   { name: 'latch_expired', texts: [LATCH] },
   { name: 'partial_and_failure', texts: [
     "I couldn't stop all of this reply's work: some of it could not be reached and may still be running. Press Stop again.",
@@ -42,7 +43,8 @@ const CASES: ReadonlyArray<{ name: StopCase; texts: readonly string[] }> = [
   ] },
   { name: 'settlement_failure', texts: ["I couldn't finish stopping this reply because its state could not be saved. Press Stop again; if this repeats, check the server's storage."] },
   { name: 'approved_zero', texts: [] },
-  { name: 'no_recipient', texts: [] },
+  // FR-L2-3: with no signed-in user the chat still gets the line.
+  { name: 'no_recipient', texts: [APPROVED] },
   { name: 'latch_no_session', texts: [] },
 ]
 

@@ -61,10 +61,11 @@ test('S-50 and S-55: a rejected key shows one line with the provider\'s words, l
     await openSignedIn(page, gateway);
     await openChat(page);
     await send(page, 'Say hello.');
-    const openSettings = page.getByRole('button', { name: 'Open settings' })
-      .or(page.getByRole('link', { name: 'Open settings' }));
+    // §11.2: a rejected key's action is "Open provider settings".
+    const openProviderSettings = page.getByRole('button', { name: 'Open provider settings' })
+      .or(page.getByRole('link', { name: 'Open provider settings' }));
     await expect(page.getByText(line)).toHaveCount(1, { timeout: 60_000 });
-    await expect(openSettings).toBeVisible();
+    await expect(openProviderSettings).toBeVisible();
     await expect(page.locator('body')).not.toContainText(KEY);
 
     const centre = await page.request.get(`${gateway.baseURL}/api/v1/notifications`);
@@ -73,7 +74,7 @@ test('S-50 and S-55: a rejected key shows one line with the provider\'s words, l
 
     await page.reload();
     await expect(page.getByText(line)).toHaveCount(1, { timeout: 30_000 });
-    await expect(openSettings).toBeVisible();
+    await expect(openProviderSettings).toBeVisible();
   });
 });
 
