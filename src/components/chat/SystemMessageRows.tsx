@@ -69,6 +69,8 @@ export function SystemMessage() {
     return (
       <MessagePrimitive.Root>
         <ProviderFallbackNoteLine
+          messageId={storeMsg.id}
+          sessionId={storeMsg.session_id}
           message={storeMsg.providerFallbackNote.message}
           pickNewModelHint={storeMsg.providerFallbackNote.pickNewModelHint}
           providerSays={storeMsg.providerFallbackNote.providerSays}
@@ -134,6 +136,8 @@ export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
     return (
       <div data-message-role="system" data-message-id={message.id}>
         <ProviderFallbackNoteLine
+          messageId={message.id}
+          sessionId={message.session_id}
           message={message.providerFallbackNote.message}
           pickNewModelHint={message.providerFallbackNote.pickNewModelHint}
           providerSays={message.providerFallbackNote.providerSays}

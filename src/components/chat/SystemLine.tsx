@@ -235,7 +235,7 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
  */
 type TargetNavigate = Parameters<typeof openNotificationTarget>[1]
 
-function useSystemLineNavigation(): (action: SystemLineAction) => void {
+export function useSystemLineNavigation(): (action: SystemLineAction) => void {
   // Guarded like the other chat-side callers: outside a router (isolated
   // renders) an action does nothing instead of throwing.
   const router = useRouter({ warn: false }) as RegisteredRouter | undefined

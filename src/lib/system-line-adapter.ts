@@ -290,6 +290,40 @@ function fromRetryCarrier(frame: ProviderRetryFrame): SystemLineContent | null {
   }
 }
 
+/** The sentence saved notes of a retired model end with; the line shows it as its action instead. */
+export const PICK_NEW_MODEL_HINT = "Pick a new model in the agent's settings."
+
+/**
+ * §11.2 fallback row for a note the store already holds (live, replayed or
+ * loaded from history): same type, level and action as `fromFallbackCarrier`.
+ * A retired model's saved note ends with the pick-a-new-model sentence; the
+ * line drops it from the text because the action says it.
+ */
+export function fallbackNoteToSystemLine(
+  messageId: string,
+  note: { message: string; pickNewModelHint?: boolean; providerSays?: string },
+  sessionId: string | undefined,
+  turnRunning: boolean,
+): SystemLineContent | null {
+  const action: SystemLineAction | undefined = note.pickNewModelHint && sessionId
+    ? { kind: 'switch_model', label: 'Pick a new model', session_id: sessionId }
+    : undefined
+  // Without the action (no chat to act in) the saved sentence stays as text.
+  const text = action && note.message.endsWith(PICK_NEW_MODEL_HINT)
+    ? note.message.slice(0, -PICK_NEW_MODEL_HINT.length).trimEnd()
+    : note.message
+  if (text.trim().length === 0) return null
+  const providerSays = providerSaysForMainLine(note.providerSays, note.message)
+  return {
+    line_id: `fallback:${messageId}`,
+    line_type: 'info',
+    text,
+    min_level: turnRunning ? 'normal' : 'verbose',
+    ...(providerSays !== undefined ? { provider_says: providerSays } : {}),
+    ...(action ? { action } : {}),
+  }
+}
+
 function fromFallbackCarrier(carrier: ProviderFallbackFrame | ProviderFallbackNote, turnRunning: boolean): SystemLineContent | null {
   // Live: the frame's `text`; after reload: the persisted `message` — the
   // same bytes (§7.4). A live frame without `text` gives no line here.
