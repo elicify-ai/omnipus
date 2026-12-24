@@ -274,14 +274,14 @@ jobs:
       - name: Run pkg/daemon tests
         run: go test -tags goolm,stdjson -count=1 -p 1 ./pkg/daemon/
 
-      # #1979 trial: the isolated-copy git tests on a real Windows runner.
+      # #1979 trial: two isolated-copy git tests on a real Windows runner.
       # The run must not be empty: "no tests to run" or no passing test fails.
       - name: Trial — pkg/gitevidence isolated-copy tests (#1979)
         shell: bash
         run: |
           set -uo pipefail
           log="$RUNNER_TEMP/childcopy-1979-windows.log"
-          if go test -tags goolm,stdjson -count=1 -p 1 -v -run '^TestChildCopy1979_' ./pkg/gitevidence/ > "$log" 2>&1; then
+          if go test -tags goolm,stdjson -count=1 -p 1 -v -run '^TestChildCopy1979_EngineGit(RunsNoSourceCallbacks|NeverRunsTheCopysConfiguredPrograms)$' ./pkg/gitevidence/ > "$log" 2>&1; then
             status=0
           else
             status=$?
@@ -291,10 +291,16 @@ jobs:
             echo "::error::go test exited $status" >&2
             exit 1
           fi
-          if grep -q "no tests to run" "$log" || ! grep -q -- "--- PASS: TestChildCopy1979_" "$log"; then
-            echo "::error::no TestChildCopy1979_ test passed — refusing a false green" >&2
+          if grep -q "no tests to run" "$log"; then
+            echo "::error::no test matched — refusing a false green" >&2
             exit 1
           fi
+          for t in TestChildCopy1979_EngineGitRunsNoSourceCallbacks TestChildCopy1979_EngineGitNeverRunsTheCopysConfiguredPrograms; do
+            if ! grep -q -- "--- PASS: $t " "$log"; then
+              echo "::error::$t did not pass — refusing a false green" >&2
+              exit 1
+            fi
+          done
 
   # #920 (docs/internal/specs/read-boundary-consistency-spec.md FR-031, founder
   # decision D12): the DS-4 Windows path cases (drive, forward-slash drive, UNC,
