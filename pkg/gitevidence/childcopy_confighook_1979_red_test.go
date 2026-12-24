@@ -113,7 +113,7 @@ func confighook1979UseGit(t *testing.T) string {
 	major, _ := strconv.Atoi(m[1])
 	minor, _ := strconv.Atoi(m[2])
 	if major < 2 || (major == 2 && minor < 54) {
-		t.Fatalf("this row proves nothing with %s: hooks set in git config need git 2.54 or newer", version)
+		t.Skipf("SKIPPED, not passed: with %s this row proves nothing; hooks set in git config need git 2.54 or newer (#1979 FR-029)", version)
 	}
 	return version
 }
