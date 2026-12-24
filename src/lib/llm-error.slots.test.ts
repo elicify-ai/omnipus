@@ -172,10 +172,11 @@ describe('#1857 D-A SPA layer — property: no raw slot ever reaches the screen'
           // Property: output never matches the slot pattern (D-A, both layers).
           expect(SLOT.test(out), `D-A SPA layer: literal slot reached the display (${where}): ${out}`).toBe(false)
 
-          // Expected value, derived from the design note's rules and the
-          // existing trust gates (judge_conclusion_failed never trusted;
-          // delegated_task_limit trusted without the flag).
-          const trustedByFlag = flag === true && message.trim().length > 0 && code !== 'judge_conclusion_failed'
+          // Expected value, derived from the design note's rules and the trust
+          // gates. Notifications spec §11.4 item 4: a
+          // server-assembled message is trusted for any code, the judge's
+          // included; delegated_task_limit is trusted without the flag.
+          const trustedByFlag = flag === true && message.trim().length > 0
           const trustedByCode = code === 'delegated_task_limit' && message.trim().length > 0
           const trusted = trustedByFlag || trustedByCode
           const messageHasSlot = SLOT.test(message)
