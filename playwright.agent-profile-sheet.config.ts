@@ -49,12 +49,14 @@ export default defineConfig({
   reporter: [['list']],
   use: { baseURL, trace: 'retain-on-failure', screenshot: 'only-on-failure', video: 'off' },
   webServer: {
-    command: `npx vite build --config ${HARNESS_CONFIG} && npx vite preview --config ${HARNESS_CONFIG} --port ${port} --strictPort`,
+    command: `npx vite build --config ${HARNESS_CONFIG} && npx vite preview --config ${HARNESS_CONFIG} --host 127.0.0.1 --port ${port} --strictPort`,
     url: `${baseURL}/tests/agents/agent-profile-sheet.harness.html`,
     reuseExistingServer: !process.env.CI,
-    // The harness build compiles the full AgentProfile graph once; on the
-    // shared pod this is minutes.
-    timeout: 900_000,
+    // Show the build and preview output, so a start that never answers can be
+    // diagnosed from the log.
+    stdout: 'pipe',
+    // Covers one harness build plus the preview start.
+    timeout: 180_000,
   },
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
 })
