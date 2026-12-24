@@ -538,8 +538,10 @@ func isoHeld1979MarkSender(t *testing.T, name string) isoMark1979Sender {
 }
 
 // isoHeld1979SubHelper returns a sub-helper's result sent to the helper the way
-// a delivery sends it into a running or finishing round: stored in the helper's
-// inbox, then queued for the helper as a wake.
+// a delivery sends it into a live turn: stored in the helper's inbox, then queued
+// for the helper as a wake. It covers that queue only. With no live turn the
+// product delivers a sub-helper's result through WakeSession, which these rows do
+// not drive.
 func isoHeld1979SubHelper(t *testing.T, f *isoLate1979) func() isoMark1979Answer {
 	t.Helper()
 	const messageID = "sub-helper-1979-final"
@@ -565,13 +567,12 @@ func isoHeld1979SubHelper(t *testing.T, f *isoLate1979) func() isoMark1979Answer
 	}
 }
 
-// The S-1 text of a steer (spec S-1 tool text, delegate: steer: shape), around
-// the name of what survives.
-const (
-	isoHeld1979S1Start = "delegate: steer: session <session-id> keeps only part of its isolated copy ("
-	isoHeld1979S1End   = "); the checkout is gone, so there is nothing to continue in. Merge or remove what survives; " +
-		"a new delegation starts a fresh copy."
-)
+// isoHeld1979S1 is the S-1 text of a steer (spec S-1 tool text with the
+// delegate: steer: prefix, partly-removed wording of 2026-12-24), where <path> is
+// the folder left behind.
+const isoHeld1979S1 = "delegate: steer: session <session-id> keeps only part of its isolated copy (folder <path>), " +
+	"so there is nothing to continue in. Remove that folder when you no longer need it; " +
+	"a new delegation starts a fresh copy."
 
 func TestIsolationInputWhileTheHandBackIsHeldIsRefused(t *testing.T) {
 	t.Run("a steer and a sub-helper's result", func(t *testing.T) {
@@ -596,16 +597,15 @@ func TestIsolationInputWhileTheHandBackIsHeldIsRefused(t *testing.T) {
 		steerer := isoHeld1979MarkSender(t, "the parent's steer that saw the helper still running")
 		send := steerer.prepare(t, h.isoLate1979, h.parentID)
 		sub := isoHeld1979SubHelper(t, h.isoLate1979)
-		start := strings.ReplaceAll(isoHeld1979S1Start, "<session-id>", h.childID)
-		if got := h.answerAtOnce(t, "the steer", send); !got.refused || !strings.HasPrefix(got.text, start) ||
-			!strings.HasSuffix(got.text, isoHeld1979S1End) || len(got.text) <= len(start)+len(isoHeld1979S1End) {
-			t.Errorf("the steer: refused = %v; the parent reads\n%q\nwant the S-1 refusal\n%q<what survives>%q",
-				got.refused, got.text, start, isoHeld1979S1End)
+		want := strings.NewReplacer("<session-id>", h.childID, "<path>", h.copyDir).Replace(isoHeld1979S1)
+		if got := h.answerAtOnce(t, "the steer", send); !got.refused || got.text != want {
+			t.Errorf("the steer: refused = %v; the parent reads\n%q\nwant a refusal reading\n%q", got.refused, got.text, want)
 		}
-		if got := h.answerAtOnce(t, "the sub-helper's result", sub); !got.refused ||
-			!strings.Contains(got.text, "only part of its isolated copy") || strings.Contains(got.text, "was removed") {
-			t.Errorf("the sub-helper's result: refused = %v; its delivery reads\n%q\nwant the S-1 refusal "+
-				"(only part of its isolated copy is left), not that the copy was removed", got.refused, got.text)
+		left := strings.TrimPrefix(want, "delegate: steer: ")
+		if got := h.answerAtOnce(t, "the sub-helper's result", sub); !got.refused || !strings.Contains(got.text, left) ||
+			strings.Contains(got.text, "was removed") {
+			t.Errorf("the sub-helper's result: refused = %v; its delivery reads\n%q\nwant a refusal containing\n%q"+
+				"\nand not saying the copy was removed", got.refused, got.text, left)
 		}
 		h.deliveredOnce(t)
 	})
