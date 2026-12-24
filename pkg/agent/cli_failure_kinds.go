@@ -121,7 +121,7 @@ func fillMessageSlots(text string, facts messageSlotFacts) string {
 		replacements = append(replacements, "{cli}", facts.cli)
 	}
 	if facts.model != "" {
-		replacements = append(replacements, "{model}", scrubDetailText(facts.model))
+		replacements = append(replacements, "{model}", scrubSlotLabel(facts.model))
 	}
 	if facts.n > 0 {
 		replacements = append(replacements, "{n}", fmt.Sprint(facts.n))

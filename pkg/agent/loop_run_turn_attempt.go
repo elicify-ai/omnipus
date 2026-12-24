@@ -42,6 +42,12 @@ func (rt *agentLoopRunTurn) runProviderAttempt(
 ) (response *providers.LLMResponse, err error) {
 	sentPDF := false
 	defer func() {
+		// The provider's own text in a failed attempt is masked here, where
+		// the answer comes in, before anything picks a message out of it,
+		// logs it, classifies it or forwards it (notifications spec §15.1,
+		// D81). The error values belong to this attempt, so every later
+		// reader sees the masked text.
+		providers.MaskProviderErrorText(err)
 		rt.accountProviderAttempt(providerName, model, response, err)
 		rt.recordPDFAttempt(providerName, model, sentPDF, err)
 	}()
