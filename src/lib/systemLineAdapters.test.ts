@@ -60,7 +60,10 @@ describe('a turn that ended in a failure (ErrorFrame, ReplayErrorFrame)', () => 
   const PROVIDER_SETTINGS = [
     'provider_auth_failed', 'quota_billing', 'needs_provider', 'model_route_unavailable', 'context_window_unknown',
   ]
-  const WITH_ACTION = [...SWITCH_MODEL, ...PROVIDER_SETTINGS, 'judge_time_limit', 'delegated_task_limit']
+  // `judge_time_limit` has no action: the limit is only in config.json, which no
+  // screen shows. `delegated_task_limit` is reserved and has no producer
+  // (§13.7), so it has none either (notifications-spec.md §11.2).
+  const WITH_ACTION = [...SWITCH_MODEL, ...PROVIDER_SETTINGS]
   const NO_ACTION = llmErrorCodes.filter((code) => !WITH_ACTION.includes(code))
 
   it('covers only codes the contract has', () => {
@@ -83,30 +86,8 @@ describe('a turn that ended in a failure (ErrorFrame, ReplayErrorFrame)', () => 
     expect(line.action?.kind).toBe('open_provider_settings')
   })
 
-  it('names the button Open settings for a rejected key (S-50)', () => {
-    expect(mapped(failed('provider_auth_failed')).action?.label).toBe('Open settings')
-  })
-
-  it('offers Open settings for the Judge time limit', () => {
-    const line = mapped(failed('judge_time_limit'))
-
-    expect(line.line_type).toBe('error')
-    expect(line.action).toMatchObject({ kind: 'open_performance_settings', label: 'Open settings' })
-  })
-
-  // §7.6: open_task needs workspace_id and task_id, or the button can open
-  // nothing. No carrier field supplies them yet, so this row stays red until
-  // the contract gives the error frame a source for them.
-  it('offers Open task for a delegated task limit', () => {
-    const line = mapped(failed('delegated_task_limit'))
-
-    expect(line.line_type).toBe('error')
-    expect(line.action, 'Open task with the ids §7.6 requires').toMatchObject({
-      kind: 'open_task',
-      label: 'Open task',
-      workspace_id: expect.any(String),
-      task_id: expect.any(String),
-    })
+  it('names the button Open provider settings for a rejected key (§11.2)', () => {
+    expect(mapped(failed('provider_auth_failed')).action?.label).toBe('Open provider settings')
   })
 
   it.each(NO_ACTION.filter((code) => code !== 'turn_canceled'))('offers nothing for %s', (code) => {
