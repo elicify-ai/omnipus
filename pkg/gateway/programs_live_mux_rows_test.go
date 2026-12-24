@@ -134,6 +134,18 @@ func pgLiveMuxRows() []pgLiveMuxRow {
 	// returns a program token or credential, so no program writer exists here;
 	// the generic S113 request/refusal probe is the right and sufficient row.
 	rows = append(rows, pgLiveMuxRow{"/api/v1/notification-preferences", "generic", "Notification-centre preference switches (per-user notify/popup booleans); handler touches no program token or credential, so no writer exemption; generic S113 request/refusal probe."})
+	// Signed-in browsers (#1096): the three endpoints under
+	// /api/v1/auth/browser-sessions (the trailing-slash pattern carries the
+	// {id} End and sign-out-others subpaths). The spec puts them behind
+	// withAuth + RequirePersonSession (spec line 85) and answers only the
+	// person's own sign-in state — the list, one End and the bulk end
+	// (spec lines 321-323, 522-525) — never a program token or credential,
+	// so no program writer exists here; the generic S113 request/refusal
+	// probe is the right and sufficient row.
+	rows = append(rows,
+		pgLiveMuxRow{"/api/v1/auth/browser-sessions", "generic", "Signed-in browsers list (GET; spec lines 85, 321, 522): the person's own sign-in state behind RequirePersonSession, no program token or credential; generic S113 request/refusal probe."},
+		pgLiveMuxRow{"/api/v1/auth/browser-sessions/", "generic", "Signed-in browsers {id} End and sign-out-others subpaths (spec lines 85, 322-323, 523-525): the person's own sign-in state behind RequirePersonSession, no program token or credential; generic S113 request/refusal probe."},
+	)
 	for _, pattern := range []string{"/api/v1/programs", "/api/v1/programs/", "/api/v1/credentials", "/api/v1/credentials/", "/api/v1/secret-requests/"} {
 		rows = append(rows, pgLiveMuxRow{pattern, "payload", "S113 route-specific valid method/payload rows in pgSweepTarget/pgConcreteProgramsPayloads and the prepared secret-request fixture; no generic-only writer exemption."})
 	}

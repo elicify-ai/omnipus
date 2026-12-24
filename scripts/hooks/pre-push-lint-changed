@@ -39,7 +39,10 @@
 #           the same version .github/workflows/pr.yml pins for CI;
 #        c. `make lint-tool-error-status`;
 #        d. `heavy golangci-lint run --build-tags=goolm,stdjson,s1seams
-#           <packages>` -- the build tags CI's lint job uses.
+#           <package>` -- one heavy call per package, run one after another
+#           in the order the packages were collected; the first package
+#           whose call exits non-zero stops the hook (the build tags CI's
+#           lint job uses).
 #      Any failure (missing heavy, missing or wrong-version golangci-lint, a
 #      finding, a runner failure) prints the cause and exits non-zero, which
 #      stops the whole push.
@@ -203,10 +206,15 @@ make GOLANGCI_LINT=golangci-lint golangci-lint-version-check ||
 make lint-tool-error-status ||
   fail "make lint-tool-error-status reported a finding or failed"
 
-echo "pre-push-lint-changed: linting ${packages[*]}"
-heavy golangci-lint run --build-tags="$BUILD_TAGS" "${packages[@]}"
-status=$?
-[ "$status" -eq 0 ] ||
-  fail "heavy golangci-lint run exited $status (lint findings above, or a heavy runner failure) for: ${packages[*]}"
+total="${#packages[@]}"
+index=0
+for pkg in "${packages[@]}"; do
+  index=$((index + 1))
+  echo "pre-push-lint-changed: linting $pkg ($index of $total)"
+  heavy golangci-lint run --build-tags="$BUILD_TAGS" "$pkg"
+  status=$?
+  [ "$status" -eq 0 ] ||
+    fail "heavy golangci-lint run exited $status (lint findings above, or a heavy runner failure) for: $pkg"
+done
 
 exit 0

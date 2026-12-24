@@ -83,13 +83,14 @@ var reservedUsernames = map[string]struct{}{
 // with a name reservedUsernames blocks.
 const reservedUsernameMsg = "this username is reserved and cannot be registered"
 
-// issueSessionCookieFn is FR-011's session-cookie issuer, indirected through a
-// package-level var (matching middleware.IssueSessionCookie's signature) so
-// tests can force a failure (e.g. simulating a disk fault mid-onboarding)
-// without needing real filesystem fault injection between the two
-// safeUpdateConfigJSON calls in HandleCompleteOnboarding. Production always
-// resolves to middleware.IssueSessionCookie.
-var issueSessionCookieFn = middleware.IssueSessionCookie
+// issueSessionCookieFn is FR-011's session-cookie issuer seam, a package-level
+// var so tests can force a failure (e.g. simulating a disk fault
+// mid-onboarding) without real filesystem fault injection. Production leaves
+// it nil and signs in through signInHost().IssueSession.
+var issueSessionCookieFn func(
+	w http.ResponseWriter, r *http.Request, username string,
+	mutate func(func(map[string]any) error) error,
+) (string, error) // nil in production: the sign-in joins the browser sign-in set (#1096 FR-087)
 
 // errOnboardingUsernameTaken is the sentinel the config mutation returns when
 // the requested admin username already exists in gateway.users. See
@@ -1465,8 +1466,7 @@ func (ro *restAPIHandleCompleteOnboarding) completionPolicyRule() string {
 // issueLocalSessionCookies is LOCAL-MODE ONLY (ADR-0010 WP5): restored from
 // upstream (merge base 184d7247). It issues the omnipus-session cookie bound
 // to the new admin's username, now that gateway.users has been persisted
-// (IssueSessionCookie's configMutator locates the user by username and
-// requires it to already exist), then the __Host-csrf cookie the onboarding
+// (the sign-in requires the user to already exist), then the __Host-csrf cookie the onboarding
 // client needs for subsequent state-changing requests (the route is
 // CSRF-exempt for exactly that reason — see
 // pkg/gateway/middleware/csrf.go). Both run BEFORE committed=true: a
@@ -1475,7 +1475,13 @@ func (ro *restAPIHandleCompleteOnboarding) completionPolicyRule() string {
 // the client can retry (the mutate closure above is idempotent on a
 // matching username). Returns true if it already wrote an error response.
 func (ro *restAPIHandleCompleteOnboarding) issueLocalSessionCookies() bool {
-	if _, err := issueSessionCookieFn(ro.w, ro.r, ro.body.Admin.Username, ro.a.safeUpdateConfigJSON); err != nil {
+	issue := issueSessionCookieFn
+	if issue == nil {
+		issue = func(w http.ResponseWriter, r *http.Request, username string, _ func(func(map[string]any) error) error) (string, error) {
+			return ro.a.signInHost().IssueSession(w, r, username)
+		}
+	}
+	if _, err := issue(ro.w, ro.r, ro.body.Admin.Username, ro.a.safeUpdateConfigJSON); err != nil {
 		slog.Error("onboarding: issue session cookie failed", "error", err)
 		jsonErr(ro.w, http.StatusInternalServerError, "session init failed")
 		return true

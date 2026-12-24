@@ -1,14 +1,15 @@
 import { useEffect, useState } from 'react'
 import { createFileRoute } from '@tanstack/react-router'
 import { motion } from 'framer-motion'
-import { Eye, EyeSlash, SpinnerGap, ArrowRight, User, Key, Info } from '@phosphor-icons/react'
+import { Eye, EyeSlash, SpinnerGap, ArrowRight, User, Key } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Wordmark } from '@/components/shared/Wordmark'
 import { signIn, SignInBusyError, SignOutFailedError, consumeSignInOutcome, useSignedInCheck, useSubmitAfterCheck } from '@/lib/signIn'
-import { consumeLogoutReason, LOGOUT_REASON_MESSAGE } from '@/lib/authLogout'
+import { consumeSignOutNotice } from '@/lib/authLogout'
+import { Callout, CalloutDescription } from '@/components/ui/callout'
 import { OMNIPUS_MARK_URL as OmnipusAvatar } from '@/lib/brandAssets'
 import { consumeLoginReturn } from './-loginReturn'
 
@@ -19,19 +20,18 @@ function LoginScreen() {
   const [status, setStatus] = useState<'idle' | 'loading' | 'error'>('idle')
   const [error, setError] = useState('')
 
-  // D2 fix: explain an INVOLUNTARY logout (forced by a 401/1008, stashed by
-  // forceLogout() — see authLogout.ts). A manual Sidebar "Sign out" never
-  // stashes a reason, so this stays null and no banner renders for that
-  // path (per the D2 spec's "must not show a scary conflict message" rule).
-  // Read via useEffect (not a useState lazy initializer) so React 19
-  // StrictMode's double-invoked effects can't clobber the message: the
-  // second invocation always finds the key already cleared and no-ops
-  // (see consumeLogoutReason's own idempotency doc comment) rather than
-  // overwriting the already-set banner with null.
+  // D2 fix, signed-in-browsers-spec.md FR-097/FR-105: one notice after a
+  // sign-out. A forced sign-out (a 401/1008, stashed by forceLogout() — see
+  // authLogout.ts) shows the neutral text with the counts of what was not
+  // kept; a manual Sign out shows a notice only when the server answered
+  // with an error or gave no answer. Read via useEffect (not a useState lazy
+  // initializer) so React 19 StrictMode's double-invoked effects can't
+  // clobber the message: the second invocation always finds the notice
+  // already consumed and no-ops rather than overwriting it with null.
   const [logoutNotice, setLogoutNotice] = useState<string | null>(null)
   useEffect(() => {
-    const reason = consumeLogoutReason()
-    if (reason) setLogoutNotice(LOGOUT_REASON_MESSAGE[reason])
+    const notice = consumeSignOutNotice()
+    if (notice) setLogoutNotice(notice)
   }, [])
 
   // The reason the last sign-in in this tab was refused, kept across the
@@ -127,20 +127,9 @@ function LoginScreen() {
         </p>
 
         {logoutNotice && (
-          <div
-            data-testid="logout-notice"
-            role="status"
-            aria-live="polite"
-            className="mb-[var(--space-4)] flex items-start gap-[var(--space-2)] rounded-lg px-[var(--space-2-5)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)]"
-            style={{
-              backgroundColor: 'color-mix(in srgb, var(--color-accent) 8%, transparent)',
-              border: '1px solid color-mix(in srgb, var(--color-accent) 25%, transparent)',
-              color: 'var(--color-secondary)',
-            }}
-          >
-            <Info size={14} weight="bold" className="mt-[var(--space-0-5)] shrink-0" style={{ color: 'var(--color-accent)' }} />
-            <span>{logoutNotice}</span>
-          </div>
+          <Callout data-testid="logout-notice" aria-live="polite" className="mb-[var(--space-4)]">
+            <CalloutDescription>{logoutNotice}</CalloutDescription>
+          </Callout>
         )}
 
         <form onSubmit={handleSubmit} onKeyDown={onKeyDown} className="space-y-[var(--space-3)]">
