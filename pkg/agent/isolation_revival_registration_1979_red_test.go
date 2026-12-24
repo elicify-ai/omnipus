@@ -15,17 +15,32 @@ package agent
 // the revival is counted and before it saves the instruction. The run end step
 // is held by a git stand-in before it decides about the copy. No case depends on
 // timing.
+//
+// Two more rows of FR-038 and the refusals C-1, C-2 and C-3. Once the copy is
+// removed, while the finishing run is still open (its final hand-back held), a
+// steer and a sub-helper's result are refused at once with the removed-copy
+// text: nothing is queued or stored and the hand-back is delivered once. And a
+// revival that started before the removal, held before it reserves anything and
+// continuing only after the removal has completely finished, is refused with
+// the removed-copy text for its sender: the helper's conversation stores
+// nothing and its generation does not change.
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
 // isoReg1979Held is a helper whose round ended clean, with its run end step
@@ -304,5 +319,375 @@ func TestIsolationFirstRevivalEndingKeepsSecondCounted(t *testing.T) {
 			(rec.IsolationCopyRemoved != nil || rec.Isolation != nil && !rec.Isolation.EndUnsettled())
 	}) {
 		t.Errorf("the second round did not end: %+v", h.record(t))
+	}
+}
+
+// isoHeld1979HandBack holds the delivery of the helper's first final hand-back
+// and counts every delivery of a final one.
+type isoHeld1979HandBack struct {
+	inner   steer.UpwardDeliverer
+	childID string
+	gate    <-chan struct{}
+	once    sync.Once
+	reached atomic.Bool
+	finals  atomic.Int32
+}
+
+func (d *isoHeld1979HandBack) Deliver(ctx context.Context, ev steer.UpwardEvent) (steer.Delivery, error) {
+	if ev.ChildSessionID == d.childID && isTerminalOutcome(ev.Outcome) {
+		d.finals.Add(1)
+		d.once.Do(func() {
+			d.reached.Store(true)
+			<-d.gate
+		})
+	}
+	return d.inner.Deliver(ctx, ev)
+}
+
+// isoHeld1979WindowOpen reports whether the helper's finishing run is still
+// open, so that input can still be accepted for another round.
+func isoHeld1979WindowOpen(al *AgentLoop, childID string) bool {
+	al.steering.mu.Lock()
+	defer al.steering.mu.Unlock()
+	return al.steering.terminalizing[normalizeSteeringScope(childID)] != nil
+}
+
+// isoHeld1979Removed is a finished helper whose copy is removed and whose final
+// hand-back is held, so its finishing run is still open.
+type isoHeld1979Removed struct {
+	*isoReg1979Held
+	handBack *isoHeld1979HandBack
+	release  func()
+}
+
+func isoHeld1979Hold(t *testing.T) *isoHeld1979Removed {
+	t.Helper()
+	f := newIsoLate1979(t)
+	f.al.SetSteerSessionLauncher(NewSteerLauncher(f.al)) // as the gateway does at boot
+	parentID := f.record(t).SteeringSessionID()
+	gate := make(chan struct{})
+	var open sync.Once
+	release := func() { open.Do(func() { close(gate) }) }
+	t.Cleanup(release) // runs before the loop closes
+	held := &isoHeld1979HandBack{inner: f.al.getUpwardDeliverer(), childID: f.childID, gate: gate}
+	f.al.SetSteerAudienceDeps(f.al.getSteerAudienceResolver(), f.al.getBoundaryObserver(), held)
+
+	f.provider.free()
+	if !w1hWaitFor(t, isoLate1979Wait, "the final hand-back is sent", held.reached.Load) {
+		t.Fatalf("setup: the finished helper's hand-back was never sent (record: %+v)", f.record(t))
+	}
+	h := &isoHeld1979Removed{isoReg1979Held: &isoReg1979Held{isoLate1979: f, parentID: parentID}, handBack: held, release: release}
+	if rec := f.record(t); rec.State != session.LifecycleCompleted || rec.IsolationCopyRemoved == nil {
+		t.Fatalf("setup: at the hold point the helper is %s with marker %+v; want completed with the copy recorded removed",
+			rec.State, rec.IsolationCopyRemoved)
+	}
+	if _, err := os.Lstat(f.copyDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("setup: the copy is not deleted at the hold point: %v", err)
+	}
+	if results, _ := h.told(t); len(results) != 0 || !isoHeld1979WindowOpen(f.al, f.childID) {
+		t.Fatalf("setup: at the hold point the parent has %d results and the finishing run is open = %v; want 0 and true",
+			len(results), isoHeld1979WindowOpen(f.al, f.childID))
+	}
+	t.Logf("a live turn for the helper at this moment: %v", f.al.liveTurnForSession(f.childID) != nil)
+	return h
+}
+
+// answerAtOnce returns send's answer, which must come while the hand-back is
+// still held.
+func (h *isoHeld1979Removed) answerAtOnce(t *testing.T, name string, send func() isoMark1979Answer) isoMark1979Answer {
+	t.Helper()
+	answered := make(chan isoMark1979Answer, 1)
+	go func() { answered <- send() }()
+	select {
+	case got := <-answered:
+		return got
+	case <-time.After(5 * time.Second):
+		t.Errorf("%s: no answer while the hand-back was held", name)
+		h.release()
+		return isoReg1979Answered(t, answered)
+	}
+}
+
+// deliveredOnce lets the held hand-back go and checks that it reaches the parent
+// exactly once, nothing is queued, no round follows and the helper's
+// conversation stores nothing of the refused message.
+func (h *isoHeld1979Removed) deliveredOnce(t *testing.T) {
+	t.Helper()
+	if held, queued := h.al.steering.finishingPending(h.childID), h.al.steering.lenScope(h.childID); held || queued != 0 {
+		t.Errorf("input is queued for the helper (held for the finishing run: %v, in the queue: %d); want nothing queued",
+			held, queued)
+	}
+	h.release()
+	if !w1hWaitFor(t, isoLate1979Wait, "the hand-back is delivered and the finishing run closes", func() bool {
+		results, _ := h.told(t)
+		return len(results) > 0 && !isoHeld1979WindowOpen(h.al, h.childID)
+	}) {
+		t.Errorf("the finishing run did not end with the hand-back delivered (record: %+v)", h.record(t))
+	}
+	isoHeld1979NothingFollows(t, h.isoLate1979)
+	results, _ := h.told(t)
+	if len(results) != 1 || results[0] != "first answer" || h.handBack.finals.Load() != 1 {
+		t.Errorf("the parent holds %q after %d final deliveries; want the hand-back \"first answer\" delivered exactly once",
+			results, h.handBack.finals.Load())
+	}
+	isoHeld1979Conversation(t, h.isoLate1979, "")
+}
+
+// isoHeld1979NothingFollows watches for a short while that no round starts and
+// that the finished helper stays at its first generation.
+func isoHeld1979NothingFollows(t *testing.T, f *isoLate1979) {
+	t.Helper()
+	gate := f.al.steerAdmission()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+		select {
+		case call := <-f.provider.later:
+			t.Errorf("the helper ran again (copy present: %v, marked removed: %v)", call.copyThere, call.markedRemoved)
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+		rec := f.record(t)
+		running := f.al.getActiveTurnState(f.childID) != nil
+		if rec.State != session.LifecycleCompleted || rec.Generation != 1 || running || gate.queueLen() != 0 || gate.hasReservation(f.childID, 2) {
+			t.Errorf("a new round started: the helper is %s at generation %d (running turn: %v, waiting: %d); "+
+				"want completed at generation 1 and nothing running or waiting", rec.State, rec.Generation, running, gate.queueLen())
+			return
+		}
+	}
+}
+
+// isoHeld1979Conversation checks that the helper's conversation holds nothing of
+// the refused message, except the one row the sender's side stored itself.
+func isoHeld1979Conversation(t *testing.T, f *isoLate1979, ownRow string) {
+	t.Helper()
+	store := f.al.ResolveSessionStore(f.childID)
+	entries, err := store.ReadTranscript(f.childID)
+	if err != nil {
+		t.Fatalf("read the helper's conversation: %v", err)
+	}
+	var found, want []string
+	for _, e := range entries {
+		if strings.Contains(e.Content, isoMark1979Message) {
+			found = append(found, e.ID)
+		}
+	}
+	if ownRow != "" {
+		want = []string{ownRow}
+	}
+	if !slices.Equal(found, want) {
+		t.Errorf("the helper's chat holds the message as entries %v, want %v (only the row the sender's side stored)", found, want)
+	}
+	history := func(part string) bool {
+		for _, m := range store.GetHistory(f.childID) {
+			if strings.Contains(m.Content, part) {
+				return true
+			}
+		}
+		return false
+	}
+	if !history(isoLate1979Task) {
+		t.Fatal("setup: the model history does not show the helper's task, so it cannot be checked")
+	}
+	if history(isoMark1979Message) {
+		t.Error("the refused message is in the helper's model history")
+	}
+}
+
+// isoHeld1979MarkSender is the removal mark row's sender with this name.
+func isoHeld1979MarkSender(t *testing.T, name string) isoMark1979Sender {
+	t.Helper()
+	for _, s := range isoMark1979Senders() {
+		if s.name == name {
+			return s
+		}
+	}
+	t.Fatalf("setup: no sender named %q", name)
+	return isoMark1979Sender{}
+}
+
+// isoHeld1979SubHelper returns a sub-helper's result sent to the helper the way
+// a delivery sends it into a running or finishing round: stored in the helper's
+// inbox, then queued for the helper as a wake.
+func isoHeld1979SubHelper(t *testing.T, f *isoLate1979) func() isoMark1979Answer {
+	t.Helper()
+	const messageID = "sub-helper-1979-final"
+	var msg generated.SessionMessage
+	if err := msg.FromSessionMessageHandback(generated.SessionMessageHandback{
+		MessageId: messageID, SessionId: "sub-helper-1979", CreatedAt: time.Now().UTC(), Depth: 2,
+		SenderIdentity: "worker", Direction: generated.SessionMessageHandbackDirectionChildToParent,
+		Mode: generated.SessionMessageHandbackModeFinal, ResultSoFar: "sub-helper result 1979",
+		Artifacts: []string{}, OpenQuestions: []string{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	return func() isoMark1979Answer {
+		if appended, err := f.al.GetMessageInboxStore().Append(f.childID, msg); err != nil || !appended.Accepted {
+			return isoMark1979Answer{text: "<the result was not stored in the helper's inbox>"}
+		}
+		err := f.al.EnqueueSteeringWake(f.childID, testDefaultAgentID, f.childID, messageID,
+			providers.Message{Role: "user", Content: deliverySummary(msg)})
+		if err != nil {
+			return isoMark1979Answer{refused: true, text: err.Error()}
+		}
+		return isoMark1979Answer{text: "<accepted>"}
+	}
+}
+
+func TestIsolationInputWhileTheHandBackIsHeldIsRefused(t *testing.T) {
+	t.Run("a steer and a sub-helper's result", func(t *testing.T) {
+		h := isoHeld1979Hold(t)
+		steerer := isoHeld1979MarkSender(t, "the parent's steer that saw the helper still running")
+		send := steerer.prepare(t, h.isoLate1979, h.parentID)
+		sub := isoHeld1979SubHelper(t, h.isoLate1979)
+		want := strings.ReplaceAll(steerer.want, "<session-id>", h.childID)
+		if got := h.answerAtOnce(t, "the steer", send); !got.refused || got.text != want {
+			t.Errorf("the steer: refused = %v; the parent reads\n%q\nwant a refusal reading\n%q", got.refused, got.text, want)
+		}
+		removed := strings.TrimPrefix(want, "delegate: steer: ")
+		if got := h.answerAtOnce(t, "the sub-helper's result", sub); !got.refused || !strings.Contains(got.text, removed) {
+			t.Errorf("the sub-helper's result: refused = %v; its delivery reads\n%q\nwant a refusal containing\n%q",
+				got.refused, got.text, removed)
+		}
+		h.deliveredOnce(t)
+	})
+
+	t.Run("the parent steers with the delegate tool", func(t *testing.T) {
+		h := isoHeld1979Hold(t)
+		steerer := isoHeld1979MarkSender(t, "the parent steers with the delegate tool")
+		want := strings.ReplaceAll(steerer.want, "<session-id>", h.childID)
+		got := h.answerAtOnce(t, "the steer", steerer.prepare(t, h.isoLate1979, h.parentID))
+		if !got.refused || got.text != want {
+			t.Errorf("the steer: refused = %v; the parent reads\n%q\nwant a refusal reading\n%q", got.refused, got.text, want)
+		}
+		h.deliveredOnce(t)
+	})
+}
+
+// isoHeld1979Reason is the removed-copy reason of a helper that finished done.
+const isoHeld1979Reason = "finished done with no changes, so its isolated copy was removed at that final end. A final end is final"
+
+// isoHeld1979Redirected expects the redirect report with the removed-copy reason
+// and no advice to redirect or resume again.
+func isoHeld1979Redirected(t *testing.T, h *isoEarly1979Held, got isoMark1979Answer) {
+	t.Helper()
+	prefix := "Redirect for session " + h.childID + " was not applied: "
+	if !got.refused || !strings.HasPrefix(got.text, prefix) || !strings.Contains(got.text, isoHeld1979Reason) {
+		t.Errorf("the parent is told\n%q\nwant a report starting %q with the reason %q", got.text, prefix, isoHeld1979Reason)
+	}
+	for _, advice := range isoEarly1979Advice {
+		if strings.Contains(strings.ToLower(got.text), advice) {
+			t.Errorf("the report advises %q, which cannot work after a final end:\n%q", advice, got.text)
+		}
+	}
+}
+
+// isoHeld1979Senders are the senders whose message revives a finished helper,
+// with the refusal each one reads: C-1 for resume, C-2 for steer, C-3 for a
+// person, the redirect report for a waiting redirect.
+func isoHeld1979Senders() []isoEarly1979Sender {
+	tool := func(name, want, action string) isoEarly1979Sender {
+		return isoEarly1979Sender{name: name, judge: isoEarly1979Exactly(want),
+			prepare: func(t *testing.T, h *isoEarly1979Held) isoEarly1979Send {
+				t.Helper()
+				return isoEarly1979Send{call: isoEarly1979Tool(t, h.al, h.parentID,
+					map[string]any{"action": action, "session_id": h.childID, "text": isoMark1979Message})}
+			}}
+	}
+	resumeText := strings.ReplaceAll(isoEarly1979C1, "finished failed", "finished done")
+	return []isoEarly1979Sender{
+		tool("the parent resumes the helper with an instruction", resumeText, "resume"),
+		tool("the parent steers with the delegate tool", isoMark1979C2, "steer"),
+		{name: "a person writes in the helper's chat", judge: isoEarly1979Exactly(isoMark1979C3), prepare: isoEarly1979Person},
+		{name: "a redirect that was waiting for the helper to stop", judge: isoHeld1979Redirected, reports: 1,
+			prepare: isoEarly1979Redirect},
+	}
+}
+
+// isoHeld1979AtReservation holds the helper's first revival before it reserves
+// anything, after it has read the helper's record.
+func isoHeld1979AtReservation(t *testing.T, childID string) (arrived func() bool, release func()) {
+	t.Helper()
+	gate := make(chan struct{})
+	release = sync.OnceFunc(func() { close(gate) })
+	t.Cleanup(release)
+	var reached atomic.Bool
+	var once sync.Once
+	reviveBeforeReservationTestHook = func(id string) {
+		if id != childID {
+			return
+		}
+		once.Do(func() {
+			reached.Store(true)
+			<-gate
+		})
+	}
+	return reached.Load, release
+}
+
+// isoHeld1979Outlive starts sender's revival while the run end step is still
+// checking the copy, holds it before the reservation until the removal has
+// completely finished, then lets it go on and checks its refusal.
+func isoHeld1979Outlive(t *testing.T, sender isoEarly1979Sender) {
+	t.Helper()
+	f := newIsoLate1979(t)
+	f.al.SetSteerSessionLauncher(NewSteerLauncher(f.al)) // as the gateway does at boot
+	running := f.record(t)
+	reg := &isoReg1979Held{isoLate1979: f, parentID: running.SteeringSessionID()}
+	entered, decide := isoLate1979CheckGate(t, f.copyDir)
+	f.provider.free()
+	if !w1hWaitFor(t, isoLate1979Wait, "the end-of-copy check reads the copy", entered) {
+		t.Fatal("setup: the end-of-copy check never read the copy")
+	}
+	f.awaitCommitted(t)
+
+	arrived, release := isoHeld1979AtReservation(t, f.childID)
+	h := &isoEarly1979Held{ // the early row's senders read only these fields
+		iso1979StopFixture: &iso1979StopFixture{al: f.al, parentID: reg.parentID, childID: f.childID, copyDir: f.copyDir},
+		queued:             running,
+		release:            release,
+	}
+	send := sender.prepare(t, h)
+	answered := make(chan isoMark1979Answer, 1)
+	go func() { answered <- send.call() }()
+	w1hWaitFor(t, isoLate1979Wait, "the revival is held before the reservation", func() bool { return arrived() || len(answered) == 1 })
+	if !arrived() {
+		t.Fatalf("setup: the message was answered before its revival reached the hold point: %+v", isoReg1979Answered(t, answered))
+	}
+
+	decide()
+	if !w1hWaitFor(t, isoLate1979Wait, "the removal finishes and the result is delivered", func() bool {
+		results, _ := reg.told(t)
+		return f.record(t).IsolationCopyRemoved != nil && len(results) == 1 && !isoHeld1979WindowOpen(f.al, f.childID)
+	}) {
+		t.Fatalf("setup: the removal did not finish while the revival was held: %+v", f.record(t))
+	}
+	if _, err := os.Lstat(f.copyDir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("setup: the copy is not deleted: %v", err)
+	}
+
+	release()
+	sender.judge(t, h, isoReg1979Answered(t, answered))
+	isoHeld1979NothingFollows(t, f)
+	isoHeld1979Conversation(t, f, send.ownRow)
+	if results, _ := reg.told(t); len(results) != 1 {
+		t.Errorf("the parent holds %d results, want the one hand-back: %q", len(results), results)
+	}
+	reports, err := isoEarly1979Reports(h)
+	if err != nil {
+		t.Fatalf("read the parent's chat: %v", err)
+	}
+	if len(reports) != sender.reports {
+		t.Errorf("the parent got %d \"redirect not applied\" reports, want %d: %q", len(reports), sender.reports, reports)
+	}
+}
+
+func TestIsolationRevivalContinuingAfterTheRemovalIsRefused(t *testing.T) {
+	// Registered before every helper fixture, so the hook is cleared only
+	// after that helper's loop has closed.
+	reset := func() { reviveBeforeReservationTestHook = nil }
+	for _, sender := range isoHeld1979Senders() {
+		t.Run(sender.name, func(t *testing.T) {
+			t.Cleanup(reset)
+			isoHeld1979Outlive(t, sender)
+		})
 	}
 }
