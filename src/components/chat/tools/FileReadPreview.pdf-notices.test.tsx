@@ -215,6 +215,11 @@ describe('issue #1968 T26 — read_file PDF notices in FileReadBlock', () => {
 // ── library_read → GenericToolCall ───────────────────────────────────────────
 
 describe('issue #1968 T26 — library_read PDF notices in the generic tool row', () => {
+  // Notifications spec §12.2 row L6: the generic row shows its result from Verbose.
+  beforeEach(() => {
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+  })
+
   describe.each(CASES)('$label', (c) => {
     it('live: the generic row shows every notice ahead of the body', () => {
       // What ChatScreen's FallbackToolUI renders for a tool without its own UI.

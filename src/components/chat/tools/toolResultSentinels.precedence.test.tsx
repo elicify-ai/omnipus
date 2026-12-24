@@ -37,6 +37,11 @@ const delegationDenied = {
 }
 
 describe('GenericToolCall — isRunning/isCancelled beat sentinel detection (F1)', () => {
+  // Notifications spec §12.2 row L6: the status words show from Verbose.
+  beforeEach(() => {
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+  })
+
   it('a RUNNING call whose result already carries a delegation-denied sentinel shows "Running...", not the sentinel label', () => {
     const RUNNING_STATUS: MessagePartStatus = { type: 'running' }
     render(
