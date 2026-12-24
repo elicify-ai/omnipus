@@ -1915,7 +1915,7 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 		cst2, err := s2.ReadState(cre2ID)
 		require.NoError(t, err)
 		assert.Equal(t, logOperatorCanary, cst2.Agent.Subagents.Executor.CLIArgs,
-			"registered counterpart: the canary was persisted as typed (masked in output and log)")
+			"registered counterpart: the canary was persisted as typed (masked in the log)")
 		d4Absent(t, "registered counterpart", cre2Map)
 		cre2Exec, ok := cre2Map["executor"].(map[string]any)
 		require.True(t, ok, "registered counterpart: the executor outcome block is present")
