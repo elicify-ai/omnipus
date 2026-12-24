@@ -263,8 +263,8 @@ func TestHonest2181_A6_FailedRunStoresTheClassifiedCause(t *testing.T) {
 // One line per missed LOCAL day is TestHonest2181_A7_MissedFireSendsOneLinePerMissedLocalDay,
 // one line for EACH of two missed local days (complete ordered line set) is
 // TestHonest2181_A7_MissedFireSendsOneLineForEachMissedLocalDay; the
-// no-source-chat case (nothing sent, Warn) is
-// TestHonest2181_A7_MissedFireWithNoSourceChatSendsNothingAndWarns; the
+// no-source-chat case (FR-L2-8: centre event, no chat line) is
+// TestHonest2181_A7_MissedFireWithNoSourceChatRaisesCentreEntryAndNoChatLine; the
 // full-queue case (Warn, boot continues, record still saved) is
 // TestHonest2181_A7_MissedFireWhenTheOutboundQueueIsFullWarnsAndTheBootContinues;
 // the durable already-recorded suppression on a fresh boot is
@@ -737,32 +737,14 @@ func TestHonest2181_A7_MissedFireSendsOneLinePerMissedLocalDay(t *testing.T) {
 	}
 }
 
-// A7, no source chat (CA ruling kept, 18:05Z: the case waits for the #1604
-// notification centre): a routine with no SourceChannel/SourceChatID is told
-// NOWHERE. The old inbound fallback (channel "system", chat "task:<id>") is
-// ruled out together with the notifier route itself, so NOTHING may arrive on
-// either bus, across three boots, and the case is logged at WARN so it is not
-// silent. The missed record itself must still be written: suppressing the
-// notice must not suppress the bookkeeping. GREEN today by design (today's
-// code also sends nothing and logs): it protects the outbound fix from
-// over-reaching — a fix that starts delivering to the task chat, or that
-// drops the case silently, fails here.
-func TestHonest2181_A7_MissedFireWithNoSourceChatSendsNothingAndWarns(t *testing.T) {
-	// task_trigger.go logs this case through slog.Warn, i.e. the process-global
-	// slog default handler — not the package zerolog logger. The capture
-	// REPLACES that default with a text handler at WARN writing into the
-	// shared race-free sink (test_helpers_test.go::captureDefaultSlog — CHECK
-	// finding F2: a bare bytes.Buffer is read without the logger's lock and
-	// is raced by unrelated background warn producers; the sink's Write and
-	// String are synchronized, and the previous default is restored via
-	// t.Cleanup). The assertion goes through a7WarnMatchesReason: level AND
-	// message AND this task's id AND the no-source reason ("the routine has
-	// no source chat") on the ONE record, never a bare substring over the
-	// whole capture. A demotion to Debug, an escalation to Error, a silent
-	// drop, a record naming some other task, or a not-told Warn carrying a
-	// DIFFERENT reason (e.g. the queue-full reason) all fail here.
+// FR-L2-8/S-L2-08 replaces A7's no-source warning with one schedule_failed
+// event. Across three boots both chat buses remain empty, the missed record
+// stays unique, and the event carries the task identity and §13.6 body.
+func TestHonest2181_A7_MissedFireWithNoSourceChatRaisesCentreEntryAndNoChatLine(t *testing.T) {
 	slogCap := captureDefaultSlog(t, slog.LevelWarn)
 	al, _ := newGoalLoopTestLoop(t, &mockProvider{}, nil)
+	collector := &taskNotificationCollector{}
+	al.SetTaskNotificationHook(collector.hook)
 	var view a7BusRead
 
 	dir := t.TempDir()
@@ -825,8 +807,23 @@ func TestHonest2181_A7_MissedFireWithNoSourceChatSendsNothingAndWarns(t *testing
 	if inCount := view.inboundTotal(); inCount != 0 {
 		t.Errorf("a routine with no source chat was told on the INBOUND bus anyway (%v) — that starts an agent turn", view.inboundContents())
 	}
-	if !a7WarnMatchesReason(slogCap.String(), tsk.ID, "the routine has no source chat") {
-		t.Errorf("the no-source-chat case was not logged as a WARN record naming task %s and saying the owner was not told because the routine has no source chat; captured log:\n%s", tsk.ID, slogCap.String())
+	events := collector.ofKind("schedule_failed")
+	if len(events) != 1 {
+		t.Fatalf("FR-L2-8: three boots with one newly recorded missed run produce exactly one schedule_failed event; got %+v", events)
+	}
+	if events[0].taskID != tsk.ID || events[0].taskTitle != tsk.Title || events[0].runID != "" {
+		t.Errorf("FR-L2-8: task target has the routine id/title and no run id; got %+v", events[0])
+	}
+	wantBody := wantMissedRunBody(missed.In(time.UTC).Format("Monday 2 January"))
+	if events[0].cause != wantBody {
+		t.Errorf("FR-L2-8/§13.6: want frozen missed-run body %q, got %q", wantBody, events[0].cause)
+	}
+	if got := len(missedRuns(t, task.New(tasksDir), tsk.ID)); got != 1 {
+		t.Errorf("FR-L2-8: later boots must not duplicate the missed record; got %d", got)
+	}
+	if a7WarnMatchesReason(slogCap.String(), tsk.ID, "the routine has no source chat") ||
+		a7WarnMatchesReason(slogCap.String(), tsk.ID, "waits for the #1604 notification centre") {
+		t.Errorf("FR-L2-8: the no-source waiting warning is removed; log:\n%s", slogCap.String())
 	}
 }
 

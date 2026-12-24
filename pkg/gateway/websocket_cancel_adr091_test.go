@@ -6,28 +6,29 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
 func TestCascade_PartialReported_FrameAndChannel(t *testing.T) {
-	// The cancel-stage facts stay on the session hub. Operational text goes
-	// to the requesting user's notification center, not a terminal chat error.
+	// FR-L2-3/§13.2: stage facts and the warning line stay in the originating
+	// chat. Neither a centre entry nor a terminal chat error is produced.
 	f := newStopHelperApprovalFixture(t)
 	h, wc := f.h, f.wc
+	root := f.newChat(t)
+	bindTestConnToSession(h, wc.userID, root, wc)
 	report := steer.CancelReport{
-		Reached:                []string{"root", "a", "c"},
+		Reached:                []string{root, "a", "c"},
 		Unreachable:            []steer.UnreachableSession{{ID: "b", Reason: "unreadable"}, {ID: "d", Reason: "missing edge"}},
 		SkippedNewerGeneration: []string{"revived"},
 		SkippedTerminal:        []string{"done"},
 	}
 
-	h.sendCancelReportFrame(wc, "root", "detached", report)
-	h.sendCancelPartialNotice(wc, "root", report)
+	h.sendCancelReportFrame(wc, root, "detached", report)
+	h.sendCancelPartialNotice(wc, root, report)
 
 	// Stage facts are numbered once in the session journal. The notice must
 	// never replay as a terminal error against a later chat turn.
-	hub := h.hubs.lookup("root")
+	hub := h.hubs.lookup(root)
 	if hub == nil {
 		t.Fatal("the Stop report must be published through the session hub")
 	}
@@ -38,8 +39,8 @@ func TestCascade_PartialReported_FrameAndChannel(t *testing.T) {
 		t.Fatalf("terminal chat errors for an operational notice = %d, want 0", got)
 	}
 	stored, err := h.notifStore.ListForUser(wc.userID)
-	if err != nil || len(stored) != 1 || stored[0].Body != "stopped 3 of 5; 2 unreachable" {
-		t.Fatalf("persisted partial notice = %+v, error = %v", stored, err)
+	if err != nil || len(stored) != 0 {
+		t.Fatalf("FR-L2-3: Stop must not create a centre entry: %+v, error = %v", stored, err)
 	}
 
 	if len(wc.sendCh) != 2 {
@@ -68,7 +69,7 @@ func TestCascade_PartialReported_FrameAndChannel(t *testing.T) {
 	if err := json.Unmarshal(<-wc.sendCh, &frame); err != nil {
 		t.Fatalf("decode cancel report: %v", err)
 	}
-	if frame.Type != "cancel_stage" || frame.SessionID != "root" || frame.Stage != "detached" || !frame.Partial {
+	if frame.Type != "cancel_stage" || frame.SessionID != root || frame.Stage != "detached" || !frame.Partial {
 		t.Fatalf("cancel report envelope = %+v", frame)
 	}
 	if !slices.Equal(frame.Reached, report.Reached) || !slices.Equal(frame.SkippedNewerGeneration, report.SkippedNewerGeneration) || !slices.Equal(frame.SkippedTerminal, report.SkippedTerminal) {
@@ -78,25 +79,11 @@ func TestCascade_PartialReported_FrameAndChannel(t *testing.T) {
 		t.Fatalf("unreachable = %+v", frame.Unreachable)
 	}
 
-	var notice generated.NotificationCreatedFrame
-	if err := json.Unmarshal(<-wc.sendCh, &notice); err != nil {
-		t.Fatalf("decode partial notice: %v", err)
-	}
-	if notice.Type != "notification_created" || notice.Notification.Type != "stop_notice" || notice.Notification.Target.SessionId == nil || *notice.Notification.Target.SessionId != "root" || notice.Notification.Body == nil {
-		t.Fatalf("partial notice envelope = %+v", notice)
-	}
-	// The exact wording is fixed by the spec, not read off the producer:
-	// adr-091-wp-d-cancel-cascade-spec.md's "Partial reported" row requires
-	// "exactly one line on the originating channel: 'stopped 3 of 5; 2
-	// unreachable'" — which is why this fixture reaches 3 and loses 2. The
-	// notice names the partial FAILURE only; "revived" sits in
-	// skipped_newer_generation on the frame above (asserted there) and is
-	// deliberately absent from this line, because a revival that landed
-	// after the Stop is a correct outcome, not something the cascade failed
-	// to do (ADR-091 D8, "the later instruction wins").
-	if *notice.Notification.Body != "stopped 3 of 5; 2 unreachable" {
-		t.Fatalf("partial notice = %q", *notice.Notification.Body)
-	}
+	// §13.2 replaces the old counted centre prose with the frozen partial
+	// sentence. All reached/unreachable/generation facts remain on the stage
+	// frame above (ADR-091 D8: a later instruction still wins).
+	line := assertL2StopSystemLine(t, <-wc.sendCh, root, l2StopPartial)
+	assertL2StopTranscript(t, f, root, []l2StopLineFrame{line})
 }
 
 // TestCascade_SkippedNewerGenerationAloneIsNotPartial pins WP-D US-1/AS-9,

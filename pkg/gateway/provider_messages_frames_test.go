@@ -489,9 +489,9 @@ func TestReplayErrorFrame_ProviderMessageFlagRoundTrips_MAJ104(t *testing.T) {
 	}
 	f := buildReplayErrorFrame(pmSessionID, flagged)
 	require.NotNil(t, f.Payload, "flagged entry must carry an llm_error replay payload")
-	require.NotNil(t, f.Payload.LlmError.ProviderMessage,
+	require.NotNil(t, f.Payload.LlmError.MessageAssembled,
 		"provider_message=true must round-trip onto the replay carrier (MAJ-104/C-14)")
-	require.True(t, *f.Payload.LlmError.ProviderMessage)
+	require.True(t, *f.Payload.LlmError.MessageAssembled)
 	require.Equal(t, "provider_auth_failed", f.Payload.LlmError.Code)
 	require.Equal(t, flagged.Content, f.Payload.LlmError.Message)
 
@@ -502,7 +502,7 @@ func TestReplayErrorFrame_ProviderMessageFlagRoundTrips_MAJ104(t *testing.T) {
 	}
 	f2 := buildReplayErrorFrame(pmSessionID, unflagged)
 	require.NotNil(t, f2.Payload)
-	require.Nil(t, f2.Payload.LlmError.ProviderMessage,
+	require.Nil(t, f2.Payload.LlmError.MessageAssembled,
 		"own-limiter row persists provider_message=false → the replay carrier must OMIT the flag (RG-2: catalogue copy)")
 }
 

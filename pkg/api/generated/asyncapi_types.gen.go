@@ -882,17 +882,19 @@ type LLMError struct {
 	Code string `json:"code"`
 	// Live-only technical detail; never persisted or replayed.
 	Detail *string `json:"detail,omitempty"`
-	// Structured facts about the FAILING attempt, assembled server-side (provider-messages spec §7.1 item 1). All fields optional — facts absent means the catalogue sentence renders. Deliberately closed to provider/model/request_id ONLY — no retry_after_seconds, no retry_at, no attempts, no max_attempts (OBS-103 — the SPA has no consumer for retry facts on the error frame; retry timing lives on the provider_retry frame, whose consumer is the indicator), no billing_url (D6), no error_id (no fetch path — §5/D1).
+	// Structured facts about the FAILING attempt, assembled server-side (provider-messages spec §7.1 item 1). All fields optional — facts absent means the catalogue sentence renders. Deliberately closed to provider/model/request_id plus http_status and host (notifications spec §7.4) — no retry_after_seconds, no retry_at, no attempts, no max_attempts (OBS-103 — the SPA has no consumer for retry facts on the error frame; retry timing lives on the provider_retry frame, whose consumer is the indicator), no billing_url (D6), no error_id (no fetch path — §5/D1).
 	Facts *struct {
-		Model     *string `json:"model,omitempty"`
-		Provider  *string `json:"provider,omitempty"`
-		RequestId *string `json:"request_id,omitempty"`
+		Host       *string `json:"host,omitempty"`
+		HttpStatus *int    `json:"http_status,omitempty"`
+		Model      *string `json:"model,omitempty"`
+		Provider   *string `json:"provider,omitempty"`
+		RequestId  *string `json:"request_id,omitempty"`
 	} `json:"facts,omitempty"`
 	// Network-vs-API class of the provider failure (notifications spec §7.4, §14.1). Absent for non-provider codes and for the unknown class.
 	FailureClass *string `json:"failure_class,omitempty"`
 	Message      string  `json:"message"`
-	// Server-authored subtype/trust flag (MAJ-104, C-14) — when true, `message` carries the server-assembled catalogue sentence, every slot filled (any code), and the SPA renders it; when absent or false, the SPA keeps today's catalogue-copy rendering keyed on `code` (e.g. the own-limiter's internal rate_limited text — RG-2). Set at write time by the agent's assembly path; the replay shape carries the same flag so a reloaded session renders identically.
-	ProviderMessage *bool `json:"provider_message,omitempty"`
+	// Trust flag (notifications spec §11.4 item 4; replaces provider_message, no alias). True when `message` is the sentence the server's assembly rendered from a catalogue variant with every slot filled from facts at the emit site, for any code. The browser shows `message` when this is true and the catalogue copy keyed on `code` otherwise. Set only by the server's assembly; persisted, so a reloaded session renders the same.
+	MessageAssembled *bool `json:"message_assembled,omitempty"`
 	// The provider's own error message, extracted (notifications spec §13.3) and masked (§15.1); persisted and replayed (amends ADR-051). The spec bound is 2,000 bytes; the server truncates by bytes, and this schema bounds characters, which a byte-bounded string never exceeds.
 	ProviderSays *string `json:"provider_says,omitempty"`
 	Retryable    bool    `json:"retryable"`
@@ -902,11 +904,15 @@ type LLMError struct {
 type LLMErrorReplay struct {
 	// Error code. `judge_conclusion_failed` is an operational notice that the Judge's conclusion could not be fully saved or delivered; it ends no turn, so a client must not treat it as the end of the chat's running turn (issue #1306).
 	Code string `json:"code"`
+	// Persisted facts of the failing attempt (notifications spec §7.4, §11.4 item 5). Only the host travels on the replay shape; http_status and request_id stay live-only.
+	Facts *struct {
+		Host *string `json:"host,omitempty"`
+	} `json:"facts,omitempty"`
 	// Network-vs-API class of the provider failure (notifications spec §7.4, §14.1). Absent for non-provider codes and for the unknown class.
 	FailureClass *string `json:"failure_class,omitempty"`
 	Message      string  `json:"message"`
-	// Server-authored subtype/trust flag (MAJ-104, C-14), replay twin of the live LLMError flag — when true, `message` carries the persisted server-assembled catalogue sentence, every slot filled (any code), and the SPA renders it after reload; when absent or false, catalogue copy keyed on `code`, byte-identical to today (RG-2). No `facts` object on the replay shape (§7.1 item 3 — the persisted message itself carries the provider naming, C-13).
-	ProviderMessage *bool `json:"provider_message,omitempty"`
+	// Trust flag (notifications spec §11.4 item 4; replaces provider_message, no alias). True when `message` is the sentence the server's assembly rendered from a catalogue variant with every slot filled from facts at the emit site, for any code. The browser shows `message` when this is true and the catalogue copy keyed on `code` otherwise. Set only by the server's assembly; persisted, so a reloaded session renders the same.
+	MessageAssembled *bool `json:"message_assembled,omitempty"`
 	// The provider's own error message, extracted (notifications spec §13.3) and masked (§15.1); persisted and replayed (amends ADR-051). The spec bound is 2,000 bytes; the server truncates by bytes, and this schema bounds characters, which a byte-bounded string never exceeds.
 	ProviderSays *string `json:"provider_says,omitempty"`
 	Retryable    bool    `json:"retryable"`
@@ -1203,8 +1209,10 @@ type ProviderFallbackFrame struct {
 	// The provider's own error message, extracted and masked (notifications spec §7.4, §13.3, §15.1). Spec bound 2,000 bytes; enforced by the server.
 	ProviderSays *string `json:"provider_says,omitempty"`
 	// Per-session sequence number of this frame (#823 catch-up redesign). Optional: absent on an unsequenced copy. Keep in sync by hand with contracts/components/schemas/ProviderFallbackFrame.yaml.
-	Seq              *int64 `json:"seq,omitempty"`
-	SessionId        string `json:"session_id"`
+	Seq       *int64 `json:"seq,omitempty"`
+	SessionId string `json:"session_id"`
+	// The finished note sentence (notifications spec §7.4), byte-identical to the note persisted for that turn and replayed as ProviderFallbackNote.message.
+	Text             string `json:"text"`
 	TurnId           string `json:"turn_id"`
 	Type             string `json:"type"`
 	UnavailableCode  string `json:"unavailable_code"`
@@ -1252,8 +1260,10 @@ type ProviderRetryFrame struct {
 	// Per-session sequence number of this frame (#823 catch-up redesign). Optional: absent on an unsequenced copy. Keep in sync by hand with contracts/components/schemas/ProviderRetryFrame.yaml.
 	Seq       *int64 `json:"seq,omitempty"`
 	SessionId string `json:"session_id"`
-	TurnId    string `json:"turn_id"`
-	Type      string `json:"type"`
+	// The finished cause sentence assembled by the server, without the retry clause (notifications spec §7.4, §11.4 item 3), for example "I can't reach OpenRouter: connection refused." The browser appends the one fixed retry clause, filled from retry_at, sent_at, attempt and max_attempts.
+	Text   string `json:"text"`
+	TurnId string `json:"turn_id"`
+	Type   string `json:"type"`
 }
 
 // ProviderStatusFrame — Server → client (issues #1478 and #1280). The state of the model-provider call a running turn is waiting on: `waiting` (nothing has arrived since silent_since; this attempt ends at stall_at when known — the request timeout before the first response byte, the silence limit after it — and attempt/max_attempts count the agent loop's calls, issue #1664), `responding` (data arrives again, or the call returned, after a `waiting` notice), `recovered` (the call succeeded after `retries` automatic retries), `ended` (issue #1537, top-chat copy only: that helper turn has ended; the main chat removes the helper's named row). Issue #1537: a helper's status is published twice — to the helper's own chat without identity fields, and to the top chat with child_session_id and agent_id (both or neither, and `ended` only with them — the anyOf below). Named fields only, never provider text. Keep in sync by hand with contracts/components/schemas/ProviderStatusFrame.yaml.

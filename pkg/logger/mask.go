@@ -607,3 +607,20 @@ func hasLetterAndDigit(s string) bool {
 	}
 	return false
 }
+
+// MaskIngressText masks a whole provider answer where it comes in, before
+// any message is picked out of it, logged or forwarded (notifications spec
+// §15.1 M1–M6, D81, FR-070): a registered value split across two lines is
+// masked because both halves reach the masker together. It is
+// MaskSecretTextOrFailure; when masking fails the text is dropped ("") and
+// one ERROR names what was being masked (source) with the panic type and
+// stack, never the text itself.
+func MaskIngressText(source, text string) string {
+	masked, failure := MaskSecretTextOrFailure(text)
+	if failure != nil {
+		ErrorCF("mask", "provider text could not be masked and was dropped",
+			map[string]any{"source": source, "panic_type": failure.PanicType, "stack": failure.Stack})
+		return ""
+	}
+	return masked
+}

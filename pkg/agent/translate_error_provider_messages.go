@@ -97,8 +97,8 @@ func providerMessageFor(code LLMErrorCode, providerID, modelID string) string {
 		return ""
 	}
 	return strings.NewReplacer(
-		"{provider}", scrubDetailText(providers.DisplayName(providerID)),
-		"{model}", scrubDetailText(modelID),
+		"{provider}", scrubSlotLabel(providers.DisplayName(providerID)),
+		"{model}", scrubSlotLabel(modelID),
 	).Replace(tmpl)
 }
 
@@ -118,7 +118,7 @@ func providerMessageFor(code LLMErrorCode, providerID, modelID string) string {
 //     request_id, as an anonymous literal matching the generated shape
 //     (field-for-field — the compiler verifies type identity). Absent
 //     identity → facts absent. NO retry keys under facts (OBS-103).
-//  4. provider_message: set when the final code has a §6 provider-message
+//  4. message_assembled (formerly provider_message): set when the final code has a §6 provider-message
 //     template AND identity is present — the marker that the message on
 //     the wire is the assembled sentence (MAJ-103/C-14 write-side) — OR
 //     when the code's catalogue sentence carries message slots and
@@ -157,13 +157,15 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 	}
 	if assembled || providerMessageFor(code, providerID, modelID) != "" {
 		flag := true
-		out.ProviderMessage = &flag
+		out.MessageAssembled = &flag
 	}
 	if providerID != "" || modelID != "" || requestID != "" {
 		out.Facts = &struct {
-			Model     *string `json:"model,omitempty"`
-			Provider  *string `json:"provider,omitempty"`
-			RequestId *string `json:"request_id,omitempty"`
+			Host       *string `json:"host,omitempty"`
+			HttpStatus *int    `json:"http_status,omitempty"`
+			Model      *string `json:"model,omitempty"`
+			Provider   *string `json:"provider,omitempty"`
+			RequestId  *string `json:"request_id,omitempty"`
 		}{
 			Model:     stringPtr(modelID),
 			Provider:  stringPtr(providerID),
@@ -190,12 +192,25 @@ func stringPtr(s string) *string {
 // detail, whatever the masking.
 var keyShapedToken = regexp.MustCompile(`sk-[A-Za-z0-9][A-Za-z0-9_-]{4,}`)
 
-// scrubDetailText scrubs every registered credential out of diagnostic text
-// and, on top, redacts key-shaped fragments the credential replacer cannot
-// know (the provider may echo an unregistered key). The detail crosses the
-// WebSocket on every error frame, so neither path may leak it.
+// scrubSlotLabel scrubs a configured label (a provider display name or a
+// model id) before it fills a {provider} or {model} slot: registered
+// credentials and key-shaped fragments only. It does not apply the full
+// §15.1 contract, whose M6 rule (long opaque runs) would redact an ordinary
+// long model id such as a dated model name.
+func scrubSlotLabel(s string) string {
+	return keyShapedToken.ReplaceAllString(logger.ScrubSensitiveValues(s), logger.MaskReplacement)
+}
+
+// scrubDetailText masks provider text (an error body, a stream error message
+// or a diagnostic detail) with the notifications spec §15.1 contract, rules
+// M1–M6 (logger.MaskSecretText): registered values, a registered value split
+// by whitespace, authentication carriers, key and JWT shapes, prefix-anchored
+// partial echoes and long opaque runs. The log replacer runs first so its
+// "[FILTERED]" marker is shown as "[redacted]". The detail crosses the
+// WebSocket on every error frame. A text that cannot be masked is dropped
+// (""), with one ERROR that never carries the text (logger.MaskIngressText).
 func scrubDetailText(s string) string {
-	return keyShapedToken.ReplaceAllString(logger.ScrubSensitiveValues(s), "[redacted]")
+	return logger.MaskIngressText("error detail", logger.ScrubSensitiveValues(s))
 }
 
 // wireDetailMaxBytes keeps a controller-authored detail inside the

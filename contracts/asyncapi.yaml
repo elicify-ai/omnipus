@@ -4014,16 +4014,16 @@ components:
           # Issue #1435/#1483: a provider "image too large / requires N patches" rejection is
           # its own cause, never relabelled media_unsupported. `model` attribution: the
           # ceiling belongs to the model; Omnipus has already resized automatically.
-          message: "An image in this conversation is too large for this model’s size limit, even after Omnipus resized it automatically. Try a smaller image, or open Verbose chat for details."
+          message: "An image in this conversation is too large for this model’s size limit, even after it was resized automatically. Try a smaller image, or set Detail level to Verbose in chat settings for details."
           attribution: model
         provider_rejected:
           message: "The model declined to respond to this request. Try rephrasing it, or switch models."
           attribution: model
         request_too_large:
-          message: "We built a request that was too large for this model to accept. Try shortening your message, or switch to a model with a larger limit."
+          message: "The request was too large for this model to accept. Shorten the message or attachments, or switch to a model with a larger limit."
           attribution: product
         provider_auth_failed:
-          message: "The model provider rejected our credentials. Check this provider’s API key in Settings."
+          message: "The model provider rejected the API key. Update the key in Settings → Providers."
           attribution: config
           # provider-messages spec §6: templated variant names the failing attempt's
           # provider (C-16); the plain message above is the facts-absent fallback.
@@ -4045,17 +4045,42 @@ components:
           attribution: config
           provider_message: "{provider} says your account is out of credit."
         network:
-          message: "We couldn’t reach the model provider. Check your internet connection and retry."
+          message: "I couldn't reach the model provider. Check your network or proxy, then retry."
           attribution: ambiguous
+          neutral: "The model provider can't be reached. Check your network or proxy, then retry."
+          # Notifications spec §13.2 N2 lines. The retry forms are the cause
+          # sentence only; the browser appends the one fixed retry clause.
+          # The final forms are picked by the observed reason; with no known host
+          # the plain message above is the final line.
+          variants:
+            retrying: "I can't reach {provider}: {reason}."
+            retrying_no_cause: "I can't get a reply from {provider} yet."
+            retrying_no_provider: "I can't get a reply from the model provider yet."
+            final_dns: "I couldn't reach {provider} ({host}): {reason}. Fix: check your network or the provider's address in Settings → Providers."
+            final_tls: "I couldn't reach {provider} ({host}): {reason}. Fix: check your proxy or certificate settings."
+            final: "I couldn't reach {provider} ({host}): {reason}. Fix: check your network or proxy."
+          neutral_variants:
+            retrying: "{provider} can't be reached: {reason}"
+            retrying_no_cause: "{provider} isn't answering"
+            retrying_no_provider: "The model provider isn't answering"
+            final_dns: "{provider} can't be reached: {reason}"
+            final_tls: "{provider} can't be reached: {reason}"
+            final: "{provider} can't be reached: {reason}"
         provider_stalled:
           # Kept in lockstep with contracts/components/schemas/LLMError.yaml.
-          message: "The model provider stopped responding: nothing arrived for 5 minutes (or the silence limit set for this provider), so the call was ended. Retry — if it keeps happening, open Verbose chat for details."
+          message: "The model provider stopped responding: nothing arrived for 5 minutes (or the silence limit set for this provider), so the call was ended. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
+          # Notifications spec §13.2 N2 stalled final; with no known host the
+          # server drops " ({host})".
+          variants:
+            final: "{provider} ({host}) stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model."
+          neutral_variants:
+            final: "{provider} can't be reached: it did not answer in time"
         provider_empty_reply:
           # Issue #1664 (founder decision 2026-11-07 Q3 A): the provider ended a streaming
           # answer with no finish_reason, no text and no tool call, on every attempt.
           # Same attempt rule as a silent call. Retryable like `provider_stalled`.
-          message: "The model provider ended its answer without sending anything. Retry — if it keeps happening, open Verbose chat for details."
+          message: "The model provider ended its answer without sending anything. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
         content_policy:
           message: "The model provider blocked this request under its content policy. Try rephrasing to remove the flagged content."
@@ -4064,13 +4089,13 @@ components:
           message: "This turn needed more context than the model can hold, even after trimming older turns automatically. Try a model with a larger context window, or shorten this message."
           attribution: product
         tool_args:
-          message: "The model filled in a tool’s arguments incorrectly. Retry — Verbose chat shows which tool and what went wrong."
+          message: "The model filled in a tool’s arguments incorrectly. Retry, or set Detail level to Verbose in chat settings for details."
           attribution: model
         tool_call_truncated:
           message: "The model's tool call was cut off at its output limit before it finished. Ask for less in one step, or split the work."
           attribution: model
         schema:
-          message: "We sent the model provider a request it couldn’t process — that’s a bug on our side, not yours. Retry the turn, or open Verbose chat for technical details."
+          message: "The model provider could not process the request it was sent: a bug in the app, not your input. Retry; if it repeats, please report it to the Omnipus.ai team."
           attribution: product
         agent_not_configured:
           message: "This agent isn’t on any workspace yet, so it has nowhere to work. Add it to a workspace team to get started."
@@ -4102,7 +4127,7 @@ components:
           message: "This turn was stopped before it finished."
           attribution: user
         turn_timed_out:
-          message: "The model provider didn’t answer this request in time. Retry — if it keeps happening, open Verbose chat for details."
+          message: "The model provider didn’t answer this request in time. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
         judge_time_limit:
           message: "The Judge reached its own check time limit before it finished checking this work. Raise judge.timeout_sec in config.json if checks need longer, then check again."
@@ -4111,7 +4136,7 @@ components:
           # Issue #1306 (SFH R2-3): an operational notice, not a turn exit — the
           # Judge's conclusion could not be fully saved or delivered. It ends no
           # turn. Not retryable; never a trusted provider message.
-          message: "Omnipus could not fully save or deliver the Judge's conclusion. Check disk space, file permissions and the chat's channel connection, then reload the chat. Open Verbose chat for details."
+          message: "The Judge's conclusion could not be fully saved or delivered. Check disk space, file permissions and the chat's channel connection, then reload the chat. Set Detail level to Verbose in chat settings for details."
           attribution: ambiguous
         delegated_task_limit:
           message: "A delegated task reached its configured limit before finishing. Open its task or session, then adjust the named limit if more work is needed."
@@ -4124,9 +4149,9 @@ components:
           attribution: config
           provider_message: "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings."
         provider_request_rejected:
-          message: "We sent the model provider a request it rejected (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
+          message: "The model provider rejected the request as badly formed. Retry; if it repeats, please report it to the Omnipus.ai team."
           attribution: product
-          provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
+          provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
         model_route_unavailable:
           message: "The provider for this model could not be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
           attribution: config
@@ -4168,9 +4193,18 @@ components:
           variants:
             out_of_credit: "{cli}'s model provider account is out of credit. Top up that account to run tasks with {cli}."
         provider_error:
-          # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. no facts-absent W form (W12 needs {provider} and {host}) — existing generic sentence (A4/A5, R-4).
-          message: "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model."
+          # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W12 provider/host forms are the N2 variants below (notifications spec §13.2); the no-facts sentence is the §13.2 API form.
+          message: "The model provider answered with an error. Retry in a moment; if it repeats, switch model."
           attribution: provider
+          # Notifications spec §13.2 N2 lines. Without the provider's words the
+          # server drops the quote (: "{provider_says}"); with no provider or no
+          # cause yet it uses network.retrying_no_provider or retrying_no_cause.
+          variants:
+            retrying: "{provider} answered with an error: \"{provider_says}\"."
+            final: "{provider} ({host}) answered with an error: \"{provider_says}\". Fix: retry in a moment; if it repeats, switch model."
+          neutral_variants:
+            retrying: "{provider} returned an error"
+            final: "{provider} returned an error"
         agent_request_limit:
           # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W11 (B3, founder E2; W11 A).
           message: "I've reached my limit of model requests for this hour. I can continue in {minutes} minutes, or you can raise the limit in Settings."
@@ -4212,9 +4246,9 @@ components:
         model_list_unavailable:
           # Issue #1968 FR-3: no catalogue document is loaded and the request holds a
           # PDF, so the turn ends before any provider call (message C1).
-          message: 'PDF not sent: the model list is not loaded, so Omnipus cannot check whether this model reads PDFs. Restart Omnipus; if this persists, check the "catalog" error in the log.'
+          message: 'PDF not sent: the model list is not loaded, so there is no way to check whether this model reads PDFs. Restart the server; if this persists, check the "catalog" error in the log.'
           attribution: product
-          provider_message: 'PDF not sent: the model list is not loaded, so Omnipus cannot check whether {model} reads PDFs. Restart Omnipus; if this persists, check the "catalog" error in the log.'
+          provider_message: 'PDF not sent: the model list is not loaded, so there is no way to check whether {model} reads PDFs. Restart the server; if this persists, check the "catalog" error in the log.'
         delegation_not_resumable:
           # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W14 form 1 (B16a resume unavailable, selected by errExternalResumeUnavailable's identity; ARCHITECT-RULING-R4 D3); variant no_cli W14's no-fact form (no CLI display name known). The no_cli neutral twin applies W14's clause drop to the neutral form (the spec defines the no-fact chat form only).
           message: "I couldn't continue this delegation in {cli}: its previous conversation can't be resumed. Start a new delegation."
@@ -4225,7 +4259,7 @@ components:
           neutral_variants:
             no_cli: "This delegation could not continue: its previous conversation can't be resumed. Start a new delegation."
         unknown:
-          message: "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model."
+          message: "This reply failed with an error. Retry, or switch model if it repeats."
           attribution: unknown
       properties:
         code:
@@ -4313,7 +4347,7 @@ components:
             Structured facts about the FAILING attempt, assembled server-side
             (provider-messages spec §7.1 item 1). All fields optional — facts absent
             means the catalogue sentence renders. Deliberately closed to
-            provider/model/request_id ONLY — no retry_after_seconds, no retry_at, no
+            provider/model/request_id plus http_status and host (notifications spec §7.4) — no retry_after_seconds, no retry_at, no
             attempts, no max_attempts (OBS-103 — the SPA has no consumer for retry
             facts on the error frame; retry timing lives on the provider_retry frame,
             whose consumer is the indicator), no billing_url (D6), no error_id (no
@@ -4334,15 +4368,29 @@ components:
                 Provider request id (x-request-id / request-id / x-amzn-requestid /
                 cf-ray as labelled last resort, OBS-003). VERBOSE-RENDER-ONLY (C-20,
                 PM-2) — renders only under Verbose chat, never to a non-Verbose viewer.
-        provider_message:
+            http_status:
+              type: integer
+              description: >-
+                HTTP status of the failing attempt (notifications spec §7.4). Technical
+                details only, at Verbose and Debug; never on the main line (VS-2).
+                Live-only, never persisted.
+            host:
+              type: string
+              minLength: 1
+              maxLength: 253
+              description: >-
+                Host name of the failing candidate's endpoint, named by the final network
+                and API sentences (notifications spec §13.2, §13.7): never its port, and
+                never a user name or password the address carries. Persisted.
+        message_assembled:
           type: boolean
           description: >-
-            Server-authored subtype/trust flag (MAJ-104, C-14) — when true, `message`
-            carries the server-assembled catalogue sentence, every slot filled (any code),
-            and the SPA renders it; when absent or false, the SPA keeps today's catalogue-copy rendering
-            keyed on `code` (e.g. the own-limiter's internal rate_limited text — RG-2).
-            Set at write time by the agent's assembly path; the replay shape carries
-            the same flag so a reloaded session renders identically.
+            Trust flag (notifications spec §11.4 item 4; replaces provider_message,
+            no alias). True when `message` is the sentence the server's assembly
+            rendered from a catalogue variant with every slot filled from facts at
+            the emit site, for any code. The browser shows `message` when this is
+            true and the catalogue copy keyed on `code` otherwise. Set only by the
+            server's assembly; persisted, so a reloaded session renders the same.
     LLMErrorReplay:
       title: LLMErrorReplay
       description: Replay-safe translated provider/LLM error with live-only detail omitted.
@@ -4416,16 +4464,16 @@ components:
           # Issue #1435/#1483: a provider "image too large / requires N patches" rejection is
           # its own cause, never relabelled media_unsupported. `model` attribution: the
           # ceiling belongs to the model; Omnipus has already resized automatically.
-          message: "An image in this conversation is too large for this model’s size limit, even after Omnipus resized it automatically. Try a smaller image, or open Verbose chat for details."
+          message: "An image in this conversation is too large for this model’s size limit, even after it was resized automatically. Try a smaller image, or set Detail level to Verbose in chat settings for details."
           attribution: model
         provider_rejected:
           message: "The model declined to respond to this request. Try rephrasing it, or switch models."
           attribution: model
         request_too_large:
-          message: "We built a request that was too large for this model to accept. Try shortening your message, or switch to a model with a larger limit."
+          message: "The request was too large for this model to accept. Shorten the message or attachments, or switch to a model with a larger limit."
           attribution: product
         provider_auth_failed:
-          message: "The model provider rejected our credentials. Check this provider’s API key in Settings."
+          message: "The model provider rejected the API key. Update the key in Settings → Providers."
           attribution: config
           # provider-messages spec §6: templated variant names the failing attempt's
           # provider (C-16); the plain message above is the facts-absent fallback.
@@ -4447,17 +4495,42 @@ components:
           attribution: config
           provider_message: "{provider} says your account is out of credit."
         network:
-          message: "We couldn’t reach the model provider. Check your internet connection and retry."
+          message: "I couldn't reach the model provider. Check your network or proxy, then retry."
           attribution: ambiguous
+          neutral: "The model provider can't be reached. Check your network or proxy, then retry."
+          # Notifications spec §13.2 N2 lines. The retry forms are the cause
+          # sentence only; the browser appends the one fixed retry clause.
+          # The final forms are picked by the observed reason; with no known host
+          # the plain message above is the final line.
+          variants:
+            retrying: "I can't reach {provider}: {reason}."
+            retrying_no_cause: "I can't get a reply from {provider} yet."
+            retrying_no_provider: "I can't get a reply from the model provider yet."
+            final_dns: "I couldn't reach {provider} ({host}): {reason}. Fix: check your network or the provider's address in Settings → Providers."
+            final_tls: "I couldn't reach {provider} ({host}): {reason}. Fix: check your proxy or certificate settings."
+            final: "I couldn't reach {provider} ({host}): {reason}. Fix: check your network or proxy."
+          neutral_variants:
+            retrying: "{provider} can't be reached: {reason}"
+            retrying_no_cause: "{provider} isn't answering"
+            retrying_no_provider: "The model provider isn't answering"
+            final_dns: "{provider} can't be reached: {reason}"
+            final_tls: "{provider} can't be reached: {reason}"
+            final: "{provider} can't be reached: {reason}"
         provider_stalled:
           # Kept in lockstep with contracts/components/schemas/LLMError.yaml.
-          message: "The model provider stopped responding: nothing arrived for 5 minutes (or the silence limit set for this provider), so the call was ended. Retry — if it keeps happening, open Verbose chat for details."
+          message: "The model provider stopped responding: nothing arrived for 5 minutes (or the silence limit set for this provider), so the call was ended. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
+          # Notifications spec §13.2 N2 stalled final; with no known host the
+          # server drops " ({host})".
+          variants:
+            final: "{provider} ({host}) stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model."
+          neutral_variants:
+            final: "{provider} can't be reached: it did not answer in time"
         provider_empty_reply:
           # Issue #1664 (founder decision 2026-11-07 Q3 A): the provider ended a streaming
           # answer with no finish_reason, no text and no tool call, on every attempt.
           # Same attempt rule as a silent call. Retryable like `provider_stalled`.
-          message: "The model provider ended its answer without sending anything. Retry — if it keeps happening, open Verbose chat for details."
+          message: "The model provider ended its answer without sending anything. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
         content_policy:
           message: "The model provider blocked this request under its content policy. Try rephrasing to remove the flagged content."
@@ -4466,13 +4539,13 @@ components:
           message: "This turn needed more context than the model can hold, even after trimming older turns automatically. Try a model with a larger context window, or shorten this message."
           attribution: product
         tool_args:
-          message: "The model filled in a tool’s arguments incorrectly. Retry — Verbose chat shows which tool and what went wrong."
+          message: "The model filled in a tool’s arguments incorrectly. Retry, or set Detail level to Verbose in chat settings for details."
           attribution: model
         tool_call_truncated:
           message: "The model's tool call was cut off at its output limit before it finished. Ask for less in one step, or split the work."
           attribution: model
         schema:
-          message: "We sent the model provider a request it couldn’t process — that’s a bug on our side, not yours. Retry the turn, or open Verbose chat for technical details."
+          message: "The model provider could not process the request it was sent: a bug in the app, not your input. Retry; if it repeats, please report it to the Omnipus.ai team."
           attribution: product
         agent_not_configured:
           message: "This agent isn’t on any workspace yet, so it has nowhere to work. Add it to a workspace team to get started."
@@ -4504,7 +4577,7 @@ components:
           message: "This turn was stopped before it finished."
           attribution: user
         turn_timed_out:
-          message: "The model provider didn’t answer this request in time. Retry — if it keeps happening, open Verbose chat for details."
+          message: "The model provider didn’t answer this request in time. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
           attribution: provider
         judge_time_limit:
           message: "The Judge reached its own check time limit before it finished checking this work. Raise judge.timeout_sec in config.json if checks need longer, then check again."
@@ -4513,7 +4586,7 @@ components:
           # Issue #1306 (SFH R2-3): an operational notice, not a turn exit — the
           # Judge's conclusion could not be fully saved or delivered. It ends no
           # turn. Not retryable; never a trusted provider message.
-          message: "Omnipus could not fully save or deliver the Judge's conclusion. Check disk space, file permissions and the chat's channel connection, then reload the chat. Open Verbose chat for details."
+          message: "The Judge's conclusion could not be fully saved or delivered. Check disk space, file permissions and the chat's channel connection, then reload the chat. Set Detail level to Verbose in chat settings for details."
           attribution: ambiguous
         delegated_task_limit:
           message: "A delegated task reached its configured limit before finishing. Open its task or session, then adjust the named limit if more work is needed."
@@ -4526,9 +4599,9 @@ components:
           attribution: config
           provider_message: "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings."
         provider_request_rejected:
-          message: "We sent the model provider a request it rejected (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
+          message: "The model provider rejected the request as badly formed. Retry; if it repeats, please report it to the Omnipus.ai team."
           attribution: product
-          provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Open Verbose chat for technical details."
+          provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
         model_route_unavailable:
           message: "The provider for this model could not be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
           attribution: config
@@ -4570,9 +4643,18 @@ components:
           variants:
             out_of_credit: "{cli}'s model provider account is out of credit. Top up that account to run tasks with {cli}."
         provider_error:
-          # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. no facts-absent W form (W12 needs {provider} and {host}) — existing generic sentence (A4/A5, R-4).
-          message: "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model."
+          # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W12 provider/host forms are the N2 variants below (notifications spec §13.2); the no-facts sentence is the §13.2 API form.
+          message: "The model provider answered with an error. Retry in a moment; if it repeats, switch model."
           attribution: provider
+          # Notifications spec §13.2 N2 lines. Without the provider's words the
+          # server drops the quote (: "{provider_says}"); with no provider or no
+          # cause yet it uses network.retrying_no_provider or retrying_no_cause.
+          variants:
+            retrying: "{provider} answered with an error: \"{provider_says}\"."
+            final: "{provider} ({host}) answered with an error: \"{provider_says}\". Fix: retry in a moment; if it repeats, switch model."
+          neutral_variants:
+            retrying: "{provider} returned an error"
+            final: "{provider} returned an error"
         agent_request_limit:
           # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W11 (B3, founder E2; W11 A).
           message: "I've reached my limit of model requests for this hour. I can continue in {minutes} minutes, or you can raise the limit in Settings."
@@ -4614,9 +4696,9 @@ components:
         model_list_unavailable:
           # Issue #1968 FR-3: no catalogue document is loaded and the request holds a
           # PDF, so the turn ends before any provider call (message C1).
-          message: 'PDF not sent: the model list is not loaded, so Omnipus cannot check whether this model reads PDFs. Restart Omnipus; if this persists, check the "catalog" error in the log.'
+          message: 'PDF not sent: the model list is not loaded, so there is no way to check whether this model reads PDFs. Restart the server; if this persists, check the "catalog" error in the log.'
           attribution: product
-          provider_message: 'PDF not sent: the model list is not loaded, so Omnipus cannot check whether {model} reads PDFs. Restart Omnipus; if this persists, check the "catalog" error in the log.'
+          provider_message: 'PDF not sent: the model list is not loaded, so there is no way to check whether {model} reads PDFs. Restart the server; if this persists, check the "catalog" error in the log.'
         delegation_not_resumable:
           # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W14 form 1 (B16a resume unavailable, selected by errExternalResumeUnavailable's identity; ARCHITECT-RULING-R4 D3); variant no_cli W14's no-fact form (no CLI display name known). The no_cli neutral twin applies W14's clause drop to the neutral form (the spec defines the no-fact chat form only).
           message: "I couldn't continue this delegation in {cli}: its previous conversation can't be resumed. Start a new delegation."
@@ -4627,7 +4709,7 @@ components:
           neutral_variants:
             no_cli: "This delegation could not continue: its previous conversation can't be resumed. Start a new delegation."
         unknown:
-          message: "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model."
+          message: "This reply failed with an error. Retry, or switch model if it repeats."
           attribution: unknown
       properties:
         code:
@@ -4687,16 +4769,31 @@ components:
           maxLength: 4096
         retryable:
           type: boolean
-        provider_message:
+        message_assembled:
           type: boolean
           description: >-
-            Server-authored subtype/trust flag (MAJ-104, C-14), replay twin of the
-            live LLMError flag — when true, `message` carries the persisted
-            server-assembled catalogue sentence, every slot filled (any code),
-            and the SPA renders it after reload; when
-            absent or false, catalogue copy keyed on `code`, byte-identical to today
-            (RG-2). No `facts` object on the replay shape (§7.1 item 3 — the persisted
-            message itself carries the provider naming, C-13).
+            Trust flag (notifications spec §11.4 item 4; replaces provider_message,
+            no alias). True when `message` is the sentence the server's assembly
+            rendered from a catalogue variant with every slot filled from facts at
+            the emit site, for any code. The browser shows `message` when this is
+            true and the catalogue copy keyed on `code` otherwise. Set only by the
+            server's assembly; persisted, so a reloaded session renders the same.
+        facts:
+          type: object
+          additionalProperties: false
+          description: >-
+            Persisted facts of the failing attempt (notifications spec §7.4, §11.4
+            item 5). Only the host travels on the replay shape; http_status and
+            request_id stay live-only.
+          properties:
+            host:
+              type: string
+              minLength: 1
+              maxLength: 253
+              description: >-
+                Host name of the failing candidate's endpoint, named by the final network
+                and API sentences (notifications spec §13.2, §13.7): never its port, and
+                never a user name or password the address carries. Persisted.
         provider_says:
           type: string
           minLength: 1
@@ -6235,6 +6332,7 @@ components:
       - attempt
       - max_attempts
       - error_code
+      - text
       additionalProperties: false
       anyOf:
       - required:
@@ -6319,6 +6417,15 @@ components:
         http_status:
           type: integer
           description: HTTP status of the failed attempt; technical details only (notifications spec §7.4).
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: >-
+            The finished cause sentence assembled by the server, without the retry
+            clause (notifications spec §7.4, §11.4 item 3), for example "I can't
+            reach OpenRouter: connection refused." The browser appends the one fixed
+            retry clause, filled from retry_at, sent_at, attempt and max_attempts.
         provider_says:
           type: string
           minLength: 1
@@ -6539,6 +6646,7 @@ components:
       - answered_model
       - unavailable_model
       - unavailable_code
+      - text
       additionalProperties: false
       properties:
         type:
@@ -6566,6 +6674,14 @@ components:
           - rate_limited
           - model_retired
           - model_not_found
+        text:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: >-
+            The finished note sentence (notifications spec §7.4), byte-identical to
+            the note persisted for that turn and replayed as
+            ProviderFallbackNote.message.
         provider_says:
           type: string
           minLength: 1

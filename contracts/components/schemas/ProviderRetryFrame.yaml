@@ -30,6 +30,7 @@ required:
   - attempt
   - max_attempts
   - error_code
+  - text
 additionalProperties: false
 anyOf:
   - required:
@@ -116,6 +117,15 @@ properties:
   http_status:
     type: integer
     description: HTTP status of the failed attempt; technical details only (notifications spec §7.4).
+  text:
+    type: string
+    minLength: 1
+    maxLength: 4096
+    description: >-
+      The finished cause sentence assembled by the server, without the retry
+      clause (notifications spec §7.4, §11.4 item 3), for example "I can't
+      reach OpenRouter: connection refused." The browser appends the one fixed
+      retry clause, filled from retry_at, sent_at, attempt and max_attempts.
   provider_says:
     type: string
     minLength: 1

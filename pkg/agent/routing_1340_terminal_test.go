@@ -29,7 +29,7 @@ func TestRouting1340_TerminalMessageRequiresCompleteFacts(t *testing.T) {
 		})
 		want := UserMessageForCode(CodeProviderRequestRejected)
 		wire := WireLLMError(ErrorPayload{Code: string(llm.Code), Message: llm.Message, ProviderError: &ProviderError{Status: 400, Provider: tc.provider, Model: tc.model}})
-		if llm.Code != LLMErrorCode("provider_request_rejected") || llm.Message != want || llm.ProviderMessage || (wire.ProviderMessage != nil && *wire.ProviderMessage) {
+		if llm.Code != LLMErrorCode("provider_request_rejected") || llm.Message != want || llm.ProviderMessage || (wire.MessageAssembled != nil && *wire.MessageAssembled) {
 			t.Errorf("partial facts must keep catalogue message without trust flag: llm=%+v wire=%+v", llm, wire)
 		}
 	}
