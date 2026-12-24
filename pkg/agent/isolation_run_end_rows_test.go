@@ -423,7 +423,7 @@ func TestIsolationRunEnd_GatewayStopDuringTheStepKeepsAndNamesTheCopy(t *testing
 		loose bool
 	}{
 		{"after the end mark, before the check result", "read-tree", false, true},
-		{"during the hand-over fetch", "fetch", false, false},
+		{"during the hand-over fetch", "index-pack", false, false},
 		{"during the work-on-branch check", "merge-base", true, false},
 	}
 	for _, stage := range stages {
