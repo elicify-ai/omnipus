@@ -1604,6 +1604,7 @@ func (rt *agentLoopRunTurn) callProviderOnce(messagesForCall []providers.Message
 	// request holding a PDF is refused before any provider call when no model
 	// list is loaded to decide whether a model reads PDFs (FR-3).
 	rt.pdfAttempts = nil
+	rt.providerFirstFailedAt.Store(0) // a new provider round waits afresh
 	if refusal := rt.refuseUncheckablePDFs(messagesForCall); refusal != nil {
 		return nil, refusal
 	}
