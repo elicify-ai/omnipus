@@ -124,19 +124,32 @@ func TestEnvironmentSetupIsolatedRepro1979(t *testing.T) {
 		}
 		return out
 	}
+	// The paths seen during the wait are the ones checked: a helper that ends
+	// meanwhile has its copy removed, and a second search would find nothing.
+	installed := map[string][]string{}
 	deadline := time.Now().Add(90 * time.Second)
-	for len(found("first")) == 0 || len(found("second")) == 0 {
+	for len(installed) < len(siblings) {
+		for _, name := range siblings {
+			if paths := found(name); len(paths) > 0 {
+				installed[name] = paths
+			}
+		}
+		if len(installed) == len(siblings) {
+			break
+		}
 		if time.Now().After(deadline) {
 			mu.Lock()
 			defer mu.Unlock()
-			t.Fatalf("PRECONDITION: both installs did not finish: first %v, second %v; tool results %v",
-				found("first"), found("second"), answers)
+			t.Fatalf("PRECONDITION: both installs did not finish: seen %v; tool results %v", installed, answers)
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
 	for _, name := range siblings {
+		if len(installed[name]) == 0 {
+			t.Fatalf("no install path to check for the %s sibling", name)
+		}
 		iso := isolationCopyDir(f.home, geRow17WSID, ids[name]) + string(os.PathSeparator)
-		for _, p := range found(name) {
+		for _, p := range installed[name] {
 			t.Logf("%s sibling installed %s", name, p)
 			if !strings.HasPrefix(p, iso) {
 				t.Errorf("the %s sibling's install landed at %s, want it under its own copy %s", name, p, iso)
