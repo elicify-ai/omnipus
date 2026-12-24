@@ -14,6 +14,7 @@ import { splitMessageParts } from '@/lib/messageParts'
 import { formatErrorDetail } from '@/lib/llm-error'
 import { getMessageStatusSuffix } from '@/lib/truncation'
 import { OutcomeMessageContent } from './SystemMessageRows'
+import { FailedReplyLine } from './SystemLine'
 import { AgentReplyLabel, ParticipantMessageRow, usePairedReplyToIds, useParticipantLabelParts } from './ParticipantLabels'
 import { isSendChipHiddenByReply, replyHeaderParts } from './participantLabel'
 import { assistantRowCorrelationAttributes } from './assistantRowAttributes'
@@ -159,18 +160,15 @@ export function MessageItem({ message }: MessageItemProps) {
     // HelperEventRow places itself in the composer column (#2059).
     if (message.helperEvent) return <OutcomeMessageContent message={message} />
     // R5 (fix round 2): a saved system row whose record says 'error' shows
-    // the error notice — its text plus an exact "Error" label in the error
-    // colour, matching the live error row's footer label — never the neutral
+    // the failed-reply line (§11.2 row 1: sign, hidden prefix, text, action),
+    // the same line an assistant error row draws — never the neutral
     // completed-line pill (which hides the failure at idle). Same rule as
     // SystemMessageRows.tsx::VirtualSystemMessageRow; every list path routes
     // through one of the two.
     if (message.status === 'error') {
       return (
-        <div className="flex justify-center py-[var(--space-2)]">
-          <div className="flex max-w-full flex-wrap items-baseline gap-x-[var(--space-2)] rounded-full bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
-            <span>{message.content}</span>
-            <span className="shrink-0 text-[length:var(--type-caption-size)] font-medium">Error</span>
-          </div>
+        <div className="py-[var(--space-2)]">
+          <FailedReplyLine message={message} />
         </div>
       )
     }
@@ -264,6 +262,8 @@ export function MessageItem({ message }: MessageItemProps) {
             by this fix. */}
         {messageParts.map((part, idx) => {
           if (part.type === 'text') {
+            // §11.2 row 1: a failed reply's sentence is drawn by SystemLine below.
+            if (message.status === 'error') return null
             return <MessageBubble key={`text-${idx}`} text={part.text} isUser={isUser} />
           }
           const resolved = toolCalls[part.call.id]
@@ -274,6 +274,7 @@ export function MessageItem({ message }: MessageItemProps) {
             </div>
           )
         })}
+        {message.status === 'error' && <FailedReplyLine message={message} />}
 
         {/* Footer */}
         <div className="flex items-center gap-[var(--space-2-5)] px-[var(--space-1)]">
@@ -282,9 +283,6 @@ export function MessageItem({ message }: MessageItemProps) {
           </span>
           {statusSuffix && (
             <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] italic">{statusSuffix}</span>
-          )}
-          {message.status === 'error' && (
-            <span className="text-[length:var(--type-caption-size)] text-[var(--color-error)]">Error</span>
           )}
           {message.role === 'assistant' && <ModelFooter model={message.model} effort={message.effort} turnReasoningTokens={message.turnReasoningTokens} />}
         </div>

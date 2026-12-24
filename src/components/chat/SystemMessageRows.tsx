@@ -8,6 +8,7 @@ import { ClearContextDivider } from './ClearContextDivider'
 import { ProviderFallbackNoteLine } from './ProviderFallbackNoteLine'
 import { GoalOutcomeRow } from './GoalOutcomeRow'
 import { HelperEventRow } from './HelperEventRow'
+import { FailedReplyLine } from './SystemLine'
 
 /** Shared by the live, virtualized and standalone system-message paths. */
 export function OutcomeMessageContent({ message }: { message: ChatMessage }) {
@@ -82,19 +83,16 @@ export function SystemMessage() {
     )
   }
   // N4 (fix round 3): same rule as VirtualSystemMessageRow's R5 branch — a
-  // system row whose record says 'error' renders as the centred error notice
+  // system row whose record says 'error' renders as the failed-reply line (§11.2 row 1)
   // on this live AssistantUI path too, never as the neutral grey pill.
   if (storeMsg?.status === 'error') {
     return (
       <MessagePrimitive.Root
-        className="flex justify-center py-[var(--space-2)]"
+        className="py-[var(--space-2)]"
         data-message-role="system"
         data-message-id={storeMsg.id}
       >
-        <div className="flex max-w-full flex-wrap items-baseline gap-x-[var(--space-2)] rounded-full bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
-          <span>{storeMsg.content}</span>
-          <span className="shrink-0 text-[length:var(--type-caption-size)] font-medium">Error</span>
-        </div>
+        <FailedReplyLine message={storeMsg} />
       </MessagePrimitive.Root>
     )
   }
@@ -146,18 +144,15 @@ export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
     return <ClearContextDivider messageId={message.id} content={message.content ?? ''} />
   }
   // R5 (fix round 2): a saved system row whose record says 'error' renders
-  // as the error notice — the same presentation a live error row gets (its
-  // text plus an exact "Error" label in the error colour) — never as the
+  // as the failed-reply line (§11.2 row 1: sign, hidden prefix, text) — the
+  // same presentation a live error row gets — never as the
   // neutral grey pill, which would read as an ordinary completed line and
   // hide the failure at idle. Round 1 B1 made the REST adapter preserve the
   // saved status; this is its presentation half.
   if (message.status === 'error') {
     return (
-      <div data-message-role="system" data-message-id={message.id} className="flex justify-center py-[var(--space-2)]">
-        <div className="flex max-w-full flex-wrap items-baseline gap-x-[var(--space-2)] rounded-full bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-error)]">
-          <span>{message.content}</span>
-          <span className="shrink-0 text-[length:var(--type-caption-size)] font-medium">Error</span>
-        </div>
+      <div data-message-role="system" data-message-id={message.id} className="py-[var(--space-2)]">
+        <FailedReplyLine message={message} />
       </div>
     )
   }

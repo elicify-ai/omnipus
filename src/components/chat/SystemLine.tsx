@@ -18,9 +18,11 @@ import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { cn } from '@/lib/utils'
 import { cutProviderSays } from '@/lib/llm-error'
 import { lineMeetsLevel } from '@/lib/detail-level'
-import type { SystemLineAction, SystemLineContent, SystemLineType } from '@/lib/system-line-adapter'
+import { failedReplyToSystemLine, type SystemLineAction, type SystemLineContent, type SystemLineType } from '@/lib/system-line-adapter'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useChatStore } from '@/store/chat'
+import type { ChatMessage } from '@/store/chat/types'
+import { useSessionStore } from '@/store/session'
 import { useSystemLines, type SystemLineEntry } from '@/store/chat/system-lines'
 import { openNotificationTarget } from '@/components/notifications/notificationTargets'
 import { ChatColumn } from './ChatColumn'
@@ -266,4 +268,19 @@ export function ChatSystemLines({ sessionId }: { sessionId: string | null }) {
       ))}
     </ChatColumn>
   )
+}
+
+// ── FailedReplyLine: a reply that ended in failure (§11.2 row 1) ──────────
+
+/**
+ * The failed reply's line: sign, hidden prefix, the error sentence and the
+ * action for its code, drawn by `SystemLine`. Drawn as history: a list row
+ * remounts when it scrolls back into view, so it holds no live region; the
+ * chat's own reply announcer (ChatScreen) says it once when it arrives.
+ */
+export function FailedReplyLine({ message }: { message: Pick<ChatMessage, 'id' | 'content' | 'errorCode' | 'session_id'> }) {
+  const activeSessionId = useSessionStore((s) => s.activeSessionId)
+  const navigate = useSystemLineNavigation()
+  const line = failedReplyToSystemLine(message, message.session_id ?? activeSessionId ?? undefined)
+  return <SystemLine line={line} provenance="history" onAction={navigate} testId="failed-reply-line" />
 }

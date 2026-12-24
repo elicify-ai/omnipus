@@ -24,7 +24,7 @@ import { renderHistoricalToolCall } from './tools/HistoricalToolCallBlock'
 import { classifySetGoalCall } from './tools/SetGoalToolUI'
 import { RateLimitIndicator } from './RateLimitIndicator'
 import { ProviderRetryIndicator } from './ProviderRetryIndicator'
-import { ChatSystemLines } from './SystemLine'
+import { ChatSystemLines, FailedReplyLine } from './SystemLine'
 import { ProviderWaitingIndicator } from './ProviderWaitingIndicator'
 import { ProviderHelperRows } from './ProviderHelperRows'
 import { useNoticeClock } from './useNoticeClock'
@@ -1053,6 +1053,8 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
 
   // Live results must invalidate the split even without a message bake.
   const partGroups = useHistoryPartGroups(message, positionedToolCalls, activeSessionId ?? '') // #1452 D2 saved-preview text controls; S11 per-part markers
+  // §11.2 row 1: a failed reply's sentence is drawn by SystemLine, not as reply text.
+  const failedReply = message.status === 'error'
   const delegationSplit = splitAnchoredDelegationEvents(delegationEvents, message.id, {
     spans: message.spans,
     toolCalls: positionedToolCalls,
@@ -1179,6 +1181,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
               (incorrectly) rendering the paragraph as one unbroken block. */}
           {partGroups.map(group => <div key={group.key} data-history-part={group.position}>{group.parts.map((part: DisplayPart, idx) => {
             if (part.type === 'text') {
+              if (failedReply) return null
               return <HistoricalMessageMarkdown key={`text-${idx}`} content={part.text} chatLinks />
             }
             if (part.type === 'more') return <HistoryShowRest key={`more-${part.position}`} sessionId={activeSessionId ?? ''} position={part.position} originalSizeBytes={part.originalSizeBytes} />
@@ -1199,6 +1202,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
               running: tc.status === 'running' && (callId in toolCalls || (!!activeTurnId && message.turnId === activeTurnId)),
             })}</div>
           })}</div>)}
+          {failedReply && <FailedReplyLine message={message} />}
           {/* Inline indicator — 1b (founder UI feedback 2026-10-11): rendered
               AFTER the parts, pinned at the bottom of the running reply, in
               the position where the next text/tool will appear. While
@@ -1672,7 +1676,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
   const shouldAnnounce = lastAssistantMessage?.id != null && lastAssistantMessage.id !== lastAnnouncedIdRef.current
 
   useEffect(() => {
-    if (lastAssistantMessage?.id && lastAssistantMessage.status === 'done') {
+    if (lastAssistantMessage?.id && (lastAssistantMessage.status === 'done' || lastAssistantMessage.status === 'error')) {
       lastAnnouncedIdRef.current = lastAssistantMessage.id
     }
   }, [lastAssistantMessage?.id, lastAssistantMessage?.status])
@@ -1728,10 +1732,18 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
 
         <ThreadPrimitive.Root className="flex flex-col flex-1 min-h-0">
           {/* ARIA live region: announces new assistant messages to screen readers.
-              Only fires when a genuinely new message ID arrives and is complete. */}
+              Only fires when a genuinely new message ID arrives and is complete
+              or has failed. */}
           <div aria-live="polite" aria-atomic="true" className="sr-only">
             {shouldAnnounce && lastAssistantMessage?.status === 'done' && !lastAssistantMessage.historyPosition && (
               <span>New response from {activeAgentName}</span>
+            )}
+            {/* §11.1 / §11.2 row 1: a reply that ended in failure is announced
+                here once, as its line reads; the line in the list holds no live
+                region, so scrolling it back into view never repeats it. A
+                stopped reply is not an error and is not announced as one. */}
+            {shouldAnnounce && lastAssistantMessage?.status === 'error' && lastAssistantMessage.errorCode !== 'turn_canceled' && !lastAssistantMessage.historyPosition && (
+              <span>Error: {lastAssistantMessage.content}</span>
             )}
           </div>
           {/* Office-preview spec §5.4: one polite announcement per thumbnail group. */}

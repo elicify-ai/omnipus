@@ -205,6 +205,30 @@ function fromErrorCarrier(frame: ErrorFrame | ReplayErrorFrame): SystemLineConte
   }
 }
 
+/**
+ * §11.2 row 1 for a failed reply the store already holds (live or
+ * replayed). The store keeps the sentence and the code, not the frame, so
+ * the line is built from those: same type, level and action as
+ * `fromErrorCarrier`. Technical details stay with `ErrorDetailDisclosure`.
+ */
+export function failedReplyToSystemLine(
+  message: { id: string; content?: string; errorCode?: string },
+  sessionId: string | undefined,
+): SystemLineContent {
+  const lineId = `error:${message.id}`
+  if (message.errorCode === 'turn_canceled') {
+    return { line_id: lineId, line_type: 'info', text: 'You stopped this reply.', min_level: 'normal' }
+  }
+  const action = message.errorCode !== undefined ? errorAction(message.errorCode, sessionId) : undefined
+  return {
+    line_id: lineId,
+    line_type: 'error',
+    text: message.content ?? '',
+    min_level: 'normal',
+    ...(action ? { action } : {}),
+  }
+}
+
 function fromWireSystemLine(frame: SystemLineFrame): SystemLineContent {
   // The five wire fields pass through (FR-L2-1); component-only fields stay
   // absent until a producer adds them to the wire.
