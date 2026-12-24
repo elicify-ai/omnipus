@@ -1530,15 +1530,8 @@ type UserConfig struct {
 	// Tokens is the active bearer-token SET (SEC-1). Since issue #2229 sign-in
 	// adds no entry and removes this user's entries; logout removes a single
 	// entry and password reset clears all.
-	Tokens           []TokenEntry `json:"tokens,omitempty"`
-	SessionTokenHash BcryptHash   `json:"session_token_hash,omitempty"` // bcrypt hash of session cookie token
-	// SessionIssuedAt is the RFC 3339 UTC time the current session cookie was
-	// issued, written together with SessionTokenHash. The cookie's expiry is
-	// this time plus SessionCookieMaxAge; the ADR-094 FR-015 planted-cookie
-	// guard re-sends the genuine cookie with exactly that expiry. Empty for a
-	// session issued before the field existed (that session is never re-sent).
-	SessionIssuedAt string `json:"session_issued_at,omitempty"`
-	Name            string `json:"name,omitempty"`
+	Tokens []TokenEntry `json:"tokens,omitempty"`
+	Name   string       `json:"name,omitempty"`
 }
 
 type GatewayConfig struct {

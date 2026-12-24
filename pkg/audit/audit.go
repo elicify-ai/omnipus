@@ -213,6 +213,8 @@ var validEventNames = map[EventName]struct{}{
 	"git_evidence_sandbox_block":   {},
 	"path.access_denied":           {},
 	"path.search_roots":            {}, // #920 FR-021: one row per agent grep search (pkg/tools/path_audit.go)
+	"browser_sign_in.created":      {}, // #1096: a browser sign-in was created (pkg/gateway/browser_signins.go onCreated)
+	"browser_sign_in.ended":        {}, // #1096: a browser sign-in ended, one row per end (pkg/gateway/browser_signins.go onSaved)
 	EventStartup:                   {},
 	EventShutdown:                  {},
 	EventBootAbort:                 {},

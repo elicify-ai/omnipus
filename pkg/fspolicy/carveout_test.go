@@ -169,6 +169,11 @@ func TestBuildCarveOuts_MergedSecretSet(t *testing.T) {
 	want := []string{
 		filepath.Join(home, "master.key"),
 		filepath.Join(home, "credentials.json"),
+		// browser_sessions.json is in the fixed secret set (FR-100, #1096 lane
+		// C, threat T12): it holds the bcrypt hashes of every browser sign-in,
+		// so no agent tool may read it or plant a sign-in of its own — exactly
+		// like credentials.json.
+		filepath.Join(home, "browser_sessions.json"),
 		filepath.Join(home, "config.json"),
 		filepath.Join(home, "cli.token"),
 		filepath.Join(home, "entities"),

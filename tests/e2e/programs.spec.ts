@@ -169,10 +169,12 @@ test.describe('Programs — private real gateway', () => {
 const WEB_CHAT = 'Agents may use connected programs for work that comes from the web chat';
 const SECTION_NAMES = [
   'Providers', 'Memory & recaps', 'System agents', 'Third-party agents', 'Limits',
-  'Protection', 'Sandbox & network', 'Keys & secrets', 'Programs',
+  'Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in',
   'Gateway', 'Data & retention', 'About',
 ];
-const SECURITY_NAMES = ['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'];
+// #1096 FR-103, spec :460: 13 sections; the Security group is Protection,
+// Sandbox & network, Keys & secrets, Programs, Sign-in.
+const SECURITY_NAMES = ['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in'];
 const PROGRAMS_READ = '**/api/v1/programs';
 // Settings C-6 corrected by 5cfdb112d: the switch saves through S1's
 // /programs/settings endpoint. The exact browser request-path assertion
@@ -221,19 +223,19 @@ for (const layout of [
 ]) {
   test.describe(`Settings Programs placement — ${layout.name}`, () => {
     test.use({ viewport: { width: layout.width, height: layout.height }, isMobile: layout.phone, hasTouch: layout.phone });
-    test('FR-001: exactly twelve sections, Programs last in Security after Keys & secrets', async ({ page, programsS1: f }, info) => {
+    test('FR-001: exactly thirteen sections, Sign-in after Programs at the end of Security', async ({ page, programsS1: f }, info) => {
       await page.goto(`${f.gateway.baseURL}/#/settings`);
       const nav = page.getByRole('navigation', { name: 'Settings sections' });
       await expect(nav.getByRole('group')).toHaveCount(3);
-      await expect(nav.getByRole('link')).toHaveCount(12);
+      await expect(nav.getByRole('link')).toHaveCount(13);
       await expect(nav.getByRole('link')).toHaveText(SECTION_NAMES);
       for (const [name, labels] of [
-        ['AI & agents', SECTION_NAMES.slice(0, 5)], ['Security', SECURITY_NAMES], ['System', SECTION_NAMES.slice(9)],
+        ['AI & agents', SECTION_NAMES.slice(0, 5)], ['Security', SECURITY_NAMES], ['System', SECTION_NAMES.slice(10)],
       ] as const) {
         await expect(nav.getByRole('group', { name, exact: true }).getByRole('link')).toHaveText(labels);
       }
       const security = nav.getByRole('group', { name: 'Security', exact: true });
-      await expect(security.getByRole('link')).toHaveCount(4);
+      await expect(security.getByRole('link')).toHaveCount(5);
       await expect(security.getByRole('link', { name: 'Programs', exact: true })).toBeVisible();
       await programsEvidence(page, info, `${layout.name}-security-list`);
       await security.getByRole('link', { name: 'Programs', exact: true }).click();

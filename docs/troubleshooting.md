@@ -129,6 +129,8 @@ The web app signs you in once, then uses a session cookie; signing in does not g
 
 For local development only, `"dev_mode_bypass": true` under `gateway` lets requests through with no token; the gateway warns at boot and answers 503 on admin routes while it is on. Never enable it on a machine others can reach.
 
+In development mode the **Settings > Sign-in** list of signed-in browsers is refused on purpose (403) and shows "Signed-in browsers could not be loaded". It works again once `dev_mode_bypass` is off and you sign in.
+
 ## Chat replies with a limited-mode message
 
 On a fresh install the gateway boots into **limited mode**: it serves the web app but has no model, and every chat message returns the reason, such as `no default model configured; gateway started in limited mode`. The same happens when the API key behind your default model stops resolving; each reply then names the credential at fault.

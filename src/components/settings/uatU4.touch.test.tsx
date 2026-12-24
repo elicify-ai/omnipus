@@ -8,7 +8,7 @@ import { cleanup, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SETTINGS_SECTIONS, type SettingsSectionId } from './settingsSections'
 import { programsR63 } from '../../../tests/helpers/settings-programs-r63'
-import { catalogG1, jsonG1, providersG1, sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
+import { browserSessionsG1, catalogG1, jsonG1, providersG1, sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 import { controlsU4, touchSweepU4 } from '../../../tests/helpers/settings-u4-sweep'
 import { tokenAxisU3 } from '../../../tests/helpers/settings-u3-contracts'
 
@@ -18,6 +18,9 @@ const SECTIONS: { section: SettingsSectionId; path: string }[] = [
   { section: 'limits', path: '/settings/context' }, { section: 'protection', path: '/security/sandbox-config' },
   { section: 'sandbox', path: '/security/sandbox-config' }, { section: 'keys', path: '/credentials' },
   { section: 'programs', path: '/programs' },
+  // #1096 lane C: Sign-in, after Programs in Security (spec line 460); its
+  // one read is the browser-sessions list (spec line 321).
+  { section: 'signin', path: '/auth/browser-sessions' },
   { section: 'gateway', path: '/config' }, { section: 'data', path: '/settings/retention' }, { section: 'about', path: '/about' },
 ]
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
@@ -37,6 +40,11 @@ async function assertSweep(state: string, nonempty = true) {
 it.each(SECTIONS)('T4-5 — every visible control in loaded $section (including expanded groups)', async ({ section, path }) => {
   const t = transportG1()
   t.defaults['/programs'] = programsR63
+  // #1096 lane C: the Sign-in list read answers US-8 scenario 1's three
+  // sign-ins, so the loaded sweep covers the section's real controls (the
+  // other rows' End buttons and the "Sign out other browsers…" bulk), not
+  // the S3 error state's Retry.
+  if (section === 'signin') t.defaults['/auth/browser-sessions'] = browserSessionsG1
   if (section === 'sandbox') {
     t.on('GET', '/security/sandbox-config', () => jsonG1({
       ...t.defaults['/security/sandbox-config'] as object, workspace_path_guard: true,

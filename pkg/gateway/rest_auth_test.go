@@ -248,39 +248,11 @@ func plantReleaseTokenRow2229R2(t *testing.T, tmpDir, username string) (raw, id 
 	return raw, id
 }
 
-// plantSessionHash2229R2 writes a live session-cookie credential for
-// <username> into config.json on disk — session_token_hash = bcrypt(raw) —
-// mirroring what a session-cookie sign-in persists. Gives the password
-// change's "clear session_token_hash" step a live value to clear, so the
-// empty-after assertion proves revocation rather than "never set".
-func plantSessionHash2229R2(t *testing.T, tmpDir, username, raw string) string {
-	t.Helper()
-	hash, err := bcrypt.GenerateFromPassword([]byte(raw), bcrypt.MinCost)
-	require.NoError(t, err)
-	rawCfg, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
-	require.NoError(t, err)
-	var m map[string]any
-	require.NoError(t, json.Unmarshal(rawCfg, &m))
-	gwMap, ok := m["gateway"].(map[string]any)
-	require.True(t, ok, "config.gateway must be an object")
-	users, ok := gwMap["users"].([]any)
-	require.True(t, ok, "config.gateway.users must be an array")
-	planted := false
-	for _, u := range users {
-		um, ok := u.(map[string]any)
-		if !ok || um["username"] != username {
-			continue
-		}
-		um["session_token_hash"] = string(hash)
-		planted = true
-		break
-	}
-	require.True(t, planted, "user %q must exist in config.json to plant a session hash", username)
-	out, err := json.Marshal(m)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.json"), out, 0o600))
-	return string(hash)
-}
+// plantSessionHash2229R2 was removed with the field it served: sign-ins no
+// longer write a single-slot session_token_hash (FR-100 stores sign-ins in
+// browser_sessions.json; the field is removed from UserConfig, spec line
+// 289). Its check lives on in TestHandleChangePassword_InvalidatesExistingToken
+// as the browser_sessions.json precondition and post-change empty assertion.
 
 // tokenSetHashes2229R2 returns the sorted list of hashes in <username>'s
 // tokens[] set from config.json on disk. Compared as a whole sorted set, not
@@ -302,7 +274,14 @@ func tokenSetHashes2229R2(t *testing.T, tmpDir, username string) []string {
 		if !ok || um["username"] != username {
 			continue
 		}
-		toks, _ := um["tokens"].([]any)
+		rawTokens, hasTokens := um["tokens"]
+		if !hasTokens {
+			// #2229 removes this key on a saved sign-in. A present null or
+			// wrongly typed value is not the same as an absent list.
+			break
+		}
+		toks, tokensAreArray := rawTokens.([]any)
+		require.True(t, tokensAreArray, "a present tokens value must be an array, not null or another type")
 		for _, e := range toks {
 			entry, ok := e.(map[string]any)
 			if !ok {
@@ -337,7 +316,14 @@ func tokenSetIDs2229R2(t *testing.T, tmpDir, username string) []string {
 		if !ok || um["username"] != username {
 			continue
 		}
-		toks, _ := um["tokens"].([]any)
+		rawTokens, hasTokens := um["tokens"]
+		if !hasTokens {
+			// #2229 removes this key on a saved sign-in. A present null or
+			// wrongly typed value is not the same as an absent list.
+			break
+		}
+		toks, tokensAreArray := rawTokens.([]any)
+		require.True(t, tokensAreArray, "a present tokens value must be an array, not null or another type")
 		for _, e := range toks {
 			entry, ok := e.(map[string]any)
 			if !ok {
@@ -371,7 +357,14 @@ func verifyRawInSet2229R2(t *testing.T, tmpDir, username, raw string) bool {
 		if !ok || um["username"] != username {
 			continue
 		}
-		toks, _ := um["tokens"].([]any)
+		rawTokens, hasTokens := um["tokens"]
+		if !hasTokens {
+			// #2229 removes this key on a saved sign-in. A present null or
+			// wrongly typed value is not the same as an absent list.
+			break
+		}
+		toks, tokensAreArray := rawTokens.([]any)
+		require.True(t, tokensAreArray, "a present tokens value must be an array, not null or another type")
 		for _, e := range toks {
 			entry, ok := e.(map[string]any)
 			if !ok {
@@ -978,6 +971,9 @@ func TestHandleLogin_DevModeBypass_DenyByDefault(t *testing.T) {
 // Used by logout and change-password tests where the caller needs to control tmpDir.
 func newTestRestAPIWithUser(t *testing.T, username, password string) (*restAPI, string) {
 	t.Helper()
+	// #598, FR-098: each fixture starts with fresh auth limiters; tests of
+	// the limiters themselves still exercise the production thresholds.
+	laneCFreshAuthLimiters(t)
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
 	tmpDir := t.TempDir()
 
@@ -986,7 +982,12 @@ func newTestRestAPIWithUser(t *testing.T, username, password string) (*restAPI, 
 	createTestConfigWithUser(t, tmpDir, username, string(hash))
 
 	cfg := &config.Config{
-		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: 8080},
+		Gateway: config.GatewayConfig{
+			Host: "127.0.0.1", Port: 8080,
+			// FR-092: the configured account must exist on disk and in the
+			// running config for a stored browser sign-in to authenticate.
+			Users: []config.UserConfig{{Username: username, PasswordHash: string(hash)}},
+		},
 		Agents: config.AgentsConfig{
 			Defaults: config.AgentDefaults{
 				Home:         tmpDir,
@@ -1070,10 +1071,9 @@ func TestHandleLogout_Success(t *testing.T) {
 		"the logoutuser record must still be present after logout")
 	// The tokens key must still be present AS AN ARRAY after logout: logout
 	// empties the token entries, it must not delete the key, and a persisted
-	// "tokens": null is a regression, not an empty set. The []any type is
-	// asserted on the value read HERE, before the emptiness checks below —
-	// the helpers behind those checks discard a failed type assertion, so a
-	// null set would read as empty there and pass vacuously.
+	// "tokens": null is a regression, not an empty set. Assert the []any
+	// type here before emptiness: this also pins the key's presence, whereas
+	// the shared helpers permit a missing key after a saved sign-in (#2229).
 	tokensAfter, tokensAreArray := userMapAfterLogout["tokens"].([]any)
 	require.True(t, tokensAreArray,
 		"the tokens key must still be present (as an array) after logout — a null or missing set is a regression")
@@ -1585,20 +1585,18 @@ func TestHandleChangePassword_Unauthenticated(t *testing.T) {
 
 // --- Token entropy and hash-storage regression guards ---
 
-// TestHandleLogin_SessionCookieNotPlaintextInConfig verifies that the sign-in
-// credential HandleLogin now issues — the session cookie — is stored
-// hash-only: config.json holds session_token_hash = bcrypt(cookie value),
-// the cookie VALUE never appears in config.json, no bearer-token row is
-// written, and the answer carries no token field (#2229).
+// TestHandleLogin_SessionCookieNotPlaintextInConfig verifies hash-only storage
+// of the browser cookie under FR-100 and C-1 Storage: browser_sessions.json
+// holds bcrypt over the cookie's secret part, while neither that file nor
+// config.json contains the plaintext credential. Sign-in adds no bearer-token
+// row and the answer carries no token field (#2229).
 // BDD: Given a user "hashcheckuser" with a known password,
 // When POST /api/v1/auth/login succeeds,
 // Then the answer carries no token field,
-// And config.json holds session_token_hash = bcrypt(session cookie value),
-// And the session cookie value string is NOT present anywhere in config.json,
+// And browser_sessions.json holds one entry matching the cookie id with
+// bcrypt(secret), not the removed single-slot session_token_hash,
+// And neither persisted file contains the plaintext cookie or secret,
 // And no bearer-token row was appended.
-// Turned over (was TestHandleLogin_StoresBcryptedTokenHash,
-// which verified the removed answer token's hash; renamed because the old
-// name is no longer true — the credential now guarded is the session cookie).
 func TestHandleLogin_SessionCookieNotPlaintextInConfig(t *testing.T) {
 	api, tmpDir := newTestRestAPIWithUser(t, "hashcheckuser", "hash-check-pw-123")
 
@@ -1628,17 +1626,32 @@ func TestHandleLogin_SessionCookieNotPlaintextInConfig(t *testing.T) {
 	userMap, userMapOk := usersRaw[0].(map[string]any)
 	require.True(t, userMapOk, "config.gateway.users[0] must be an object")
 
-	// The session cookie is stored as bcrypt(cookie value) in
-	// session_token_hash — hash-only storage for the new credential too.
-	sessionHash, _ := userMap["session_token_hash"].(string)
-	require.NotEmpty(t, sessionHash,
-		"session_token_hash must be written to disk when the session cookie is issued")
+	// C-1 Storage: <id>.<secret>; only bcrypt(secret) is persisted, in the
+	// dedicated sign-in file, never in the removed config.json fields.
+	cookieID, cookieSecret, hasSeparator := strings.Cut(session.Value, ".")
+	require.True(t, hasSeparator, "the browser cookie must have the specified <id>.<secret> shape")
+	require.Len(t, cookieID, 16, "C-1 Storage: the browser id is 16 characters")
+	require.Len(t, cookieSecret, 43, "C-1 Storage: the browser secret is 43 characters")
+	entries := browserSessionEntriesOnDisk(t, tmpDir, "hashcheckuser")
+	require.Len(t, entries, 1, "FR-100: sign-in must save exactly one browser entry")
+	require.Equal(t, cookieID, entries[0]["id"], "the stored entry must belong to the issued cookie")
+	sessionHash, hashIsString := entries[0]["hash"].(string)
+	require.True(t, hashIsString, "the saved browser entry must hold a string hash")
+	require.NotEmpty(t, sessionHash, "the issued cookie's secret must have a stored hash")
 	require.NoError(t,
-		bcrypt.CompareHashAndPassword([]byte(sessionHash), []byte(session.Value)),
-		"session_token_hash must be bcrypt of the session cookie value")
+		bcrypt.CompareHashAndPassword([]byte(sessionHash), []byte(cookieSecret)),
+		"C-1 Storage: the browser entry must hold bcrypt of only the cookie's secret part")
+	require.NotContains(t, userMap, "session_token_hash", "FR-100: sign-in must not recreate the old hash field")
+	require.NotContains(t, userMap, "session_issued_at", "FR-100: sign-in must not recreate the old timestamp field")
 
-	assert.False(t, strings.Contains(string(raw), session.Value),
-		"the session cookie value must NOT appear anywhere in config.json — hash-only storage required")
+	sessionRaw, err := os.ReadFile(filepath.Join(tmpDir, laneCSessionsFile))
+	require.NoError(t, err)
+	for name, data := range map[string][]byte{"config.json": raw, "browser_sessions.json": sessionRaw} {
+		assert.NotContains(t, string(data), session.Value,
+			"the plaintext cookie must not appear in %s", name)
+		assert.NotContains(t, string(data), cookieSecret,
+			"the plaintext cookie secret must not appear in %s", name)
+	}
 
 	after := tokenSetHashes2229R2(t, tmpDir, "hashcheckuser")
 	assert.Equal(t, before, after,
@@ -2149,61 +2162,91 @@ func TestHandleValidateToken_TriggerReloadNotConfigured(t *testing.T) {
 }
 
 // TestHandleChangePassword_InvalidatesExistingToken verifies that after a
-// successful password change, the existing token is invalidated:
-//  1. token_hash and session_token_hash are cleared in config.json on disk.
+// successful password change, the existing credentials are invalidated:
+//  1. token_hash is cleared in config.json on disk, every browser sign-in of
+//     the user is ended (FR-083; spec line 273 — a password change ends
+//     every sign-in), and the user's whole bearer-token set is emptied
+//     (SEC-1 / UAT #399).
 //  2. The planted old bearer token no longer verifies and, presented to
 //     /auth/validate through the real withAuth, returns 401.
 //
-// The existing token comes from a PLANTED old token-set row (login no longer
-// issues tokens; green before and after #2229).
+// The bearer token is a PLANTED old token-set row (sign-in creates no token
+// since #2229). It is planted AFTER the seed sign-in: a saved sign-in
+// removes the account's existing rows, so only a row planted afterwards is
+// still live for the password change to end.
 //
-// BDD: Given a user "tknuser" with password "OldTokenPass1" whose tokens[]
-// set on disk holds one planted old row,
+// BDD: Given a user "tknuser" with password "OldTokenPass1" who signed in —
+// the sign-in stored in browser_sessions.json (FR-100) — and holds one
+// planted old tokens[] row,
 // When POST /auth/change-password with correct current_password succeeds,
 // Then: (a) token_hash is empty in config.json on disk,
 //
-//	(b) session_token_hash is empty in config.json on disk,
+//	(b) no sign-in entry for the user remains in browser_sessions.json
+//	    (FR-083 — the store is the session storage since FR-100; the old
+//	    single-slot session_token_hash on config.json is removed, spec
+//	    line 289),
 //	(c) the planted row is gone from the tokens set,
 //	(d) the planted token presented to /auth/validate via withAuth
 //	    returns 401 Unauthorized.
 //
-// This test is designed to FAIL on code where HandleChangePassword did NOT clear
-// token_hash / session_token_hash / the token set, and PASS on the fixed code.
+// This test is designed to FAIL on code where HandleChangePassword did NOT
+// clear token_hash / end the stored sign-ins / empty the token set, and PASS
+// on the fixed code.
 func TestHandleChangePassword_InvalidatesExistingToken(t *testing.T) {
 	api, tmpDir := newTestRestAPIWithUser(t, "tknuser", "OldTokenPass1")
 
-	// Step 1: Plant the old token row so an existing token is live on disk
-	// before the password change (the precondition the old login step built).
+	// Step 1: the seed sign-in. It answers 200 and stores the browser
+	// sign-in in browser_sessions.json (FR-100, spec line 287) — that entry
+	// is what the password change must end. It answers with the session
+	// cookie only: no token field (issue #2229).
+	seedW := httptest.NewRecorder()
+	seedR := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
+		strings.NewReader(`{"username":"tknuser","password":"OldTokenPass1"}`))
+	seedR.Header.Set("Content-Type", "application/json")
+	api.HandleLogin(seedW, seedR)
+	require.Equal(t, http.StatusOK, seedW.Code,
+		"the seed sign-in must succeed (got %s)", seedW.Body.String())
+	var seedAns map[string]any
+	require.NoError(t, json.Unmarshal(seedW.Body.Bytes(), &seedAns),
+		"the sign-in answer must be JSON: %s", seedW.Body.String())
+	_, hasTokenField := seedAns["token"]
+	require.False(t, hasTokenField,
+		"the sign-in answers with the session cookie only — no token field (issue #2229): %s", seedW.Body.String())
+
+	// Step 2: plant the old token row after the sign-in. Under #2229, a
+	// saved sign-in removes existing rows, so this credential must be
+	// planted afterwards to remain live for the password change.
 	plantedRaw := plantTokenRow2229R2(t, tmpDir, "tknuser")
+	require.NoError(t, api.safeUpdateConfigJSON(func(map[string]any) error { return nil }),
+		"the planted bearer must be loaded into the running config")
 	require.NotEmpty(t, tokenSetHashes2229R2(t, tmpDir, "tknuser"),
 		"a planted token row must be live on disk before the password change (precondition)")
 	require.True(t, verifyRawInSet2229R2(t, tmpDir, "tknuser", plantedRaw),
 		"precondition: the planted token must verify before the password change")
 
-	// Step 1b: plant a live session-cookie hash too — a signed-in browser
-	// session must be revoked by the password change, not only the bearer
-	// set. Required present (and verifying) BEFORE the change; the Step 3a
-	// empty-after assertion proves revocation only because this precondition
-	// holds.
-	sessionRaw := "session-cookie-raw-change-password-2229"
-	plantedSessionHash := plantSessionHash2229R2(t, tmpDir, "tknuser", sessionRaw)
-	diskDataBefore, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
-	require.NoError(t, err)
-	var diskCfgBefore map[string]any
-	require.NoError(t, json.Unmarshal(diskDataBefore, &diskCfgBefore))
-	gwMapBefore, ok := diskCfgBefore["gateway"].(map[string]any)
-	require.True(t, ok, "gateway key must be present in config.json before the password change")
-	usersBefore, ok := gwMapBefore["users"].([]any)
-	require.True(t, ok, "users array must be present in config.json before the password change")
-	require.Len(t, usersBefore, 1)
-	userMapBefore, ok := usersBefore[0].(map[string]any)
-	require.True(t, ok)
-	require.Equal(t, plantedSessionHash, userMapBefore["session_token_hash"],
-		"precondition: a live session_token_hash must sit on disk before the password change")
-	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(plantedSessionHash), []byte(sessionRaw)),
-		"precondition: the planted session hash must verify against its raw cookie value")
+	// FR-100 precondition (spec line 287): the seed sign-in is stored in
+	// browser_sessions.json under the restAPI's home — it is that entry the
+	// password change must end (FR-083). This replaces the old planted
+	// session_token_hash precondition: sign-ins no longer write a
+	// single-slot session_token_hash (spec line 289), so the equivalent
+	// proof lives on the sign-in store — required present here, asserted
+	// empty after the change, with the cookie accepted before and refused
+	// afterwards through the real authentication middleware.
+	require.Len(t, browserSessionEntriesOnDisk(t, tmpDir, "tknuser"), 1,
+		"precondition: the seed sign-in is stored in browser_sessions.json (FR-100)")
+	cookies := parseCookiesFromRecorder(seedW)
+	sessionCookie, hasSessionCookie := cookies[middleware.SessionCookieName]
+	require.True(t, hasSessionCookie, "the seed sign-in must issue a session cookie")
+	require.NotEmpty(t, sessionCookie.Value, "the issued session cookie must carry a credential")
+	beforeCookieReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/validate", nil)
+	beforeCookieReq.AddCookie(sessionCookie)
+	beforeCookieW := httptest.NewRecorder()
+	api.withAuth(api.HandleValidateToken)(beforeCookieW, beforeCookieReq)
+	require.Equal(t, http.StatusOK, beforeCookieW.Code,
+		"precondition: the stored browser credential must authenticate before the password change")
 
-	// Step 2: Change password — must clear token_hash and session_token_hash.
+	// Step 3: Change password — must clear token_hash, empty the bearer set,
+	// and end every sign-in of the user (FR-083, spec line 273).
 	cpBody := `{"current_password":"OldTokenPass1","new_password":"NewTokenPass2"}`
 	cpReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/change-password", strings.NewReader(cpBody))
 	cpReq.Header.Set("Content-Type", "application/json")
@@ -2213,7 +2256,9 @@ func TestHandleChangePassword_InvalidatesExistingToken(t *testing.T) {
 	require.Equal(t, http.StatusOK, cpW.Code,
 		"change-password must succeed (got %s)", cpW.Body.String())
 
-	// Step 3a: Verify token_hash and session_token_hash are cleared on disk.
+	// Step 4: Verify token_hash is cleared on disk, no sign-in entry of the
+	// user remains in browser_sessions.json (FR-083), and the bearer set is
+	// emptied.
 	diskDataAfter, err := os.ReadFile(filepath.Join(tmpDir, "config.json"))
 	require.NoError(t, err)
 	var diskCfgAfter map[string]any
@@ -2228,8 +2273,25 @@ func TestHandleChangePassword_InvalidatesExistingToken(t *testing.T) {
 	assert.Equal(t, "", userMapAfter["token_hash"],
 		"token_hash must be cleared in config.json after password change — "+
 			"old token must be invalidated")
-	assert.Equal(t, "", userMapAfter["session_token_hash"],
-		"session_token_hash must be cleared in config.json after password change")
+	// The single-slot session_token_hash check of the pre-merge row proved
+	// the signed-in browser's cookie credential was cleared. Sign-ins no
+	// longer write that field (FR-100 moved sign-ins to browser_sessions.json,
+	// spec line 289), so the equivalent proof is the sign-in store: the entry
+	// required present above is asserted absent below. What remains provable
+	// about the removed field is its absence — a password change must not
+	// resurrect a single-slot session credential.
+	_, hasSessionHash := userMapAfter["session_token_hash"]
+	assert.False(t, hasSessionHash,
+		"the removed single-slot session_token_hash must not come back on a password change (spec line 289)")
+	require.Empty(t, browserSessionEntriesOnDisk(t, tmpDir, "tknuser"),
+		"a password change ends every browser sign-in: no entry may remain in "+
+			"browser_sessions.json (FR-083, spec line 273)")
+	afterCookieReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/validate", nil)
+	afterCookieReq.AddCookie(sessionCookie)
+	afterCookieW := httptest.NewRecorder()
+	api.withAuth(api.HandleValidateToken)(afterCookieW, afterCookieReq)
+	assert.Equal(t, http.StatusUnauthorized, afterCookieW.Code,
+		"the previously valid browser credential must be refused after the password change (FR-083)")
 	// SEC-1 / UAT #399: the active bearer-token SET must also be emptied, else the
 	// old token still verifies via UserConfig.VerifyToken and the password change
 	// would not invalidate existing sessions.
@@ -2239,7 +2301,7 @@ func TestHandleChangePassword_InvalidatesExistingToken(t *testing.T) {
 	assert.False(t, verifyRawInSet2229R2(t, tmpDir, "tknuser", plantedRaw),
 		"the planted token must no longer verify after the password change")
 
-	// Step 3b: The planted token, routed through withAuth (which calls
+	// Step 5: The planted token, routed through withAuth (which calls
 	// checkBearerAuth and verifies against the in-memory config), must yield
 	// 401 because HandleChangePassword cleared the token state above.
 	//
@@ -2499,95 +2561,14 @@ func TestHandleChangePassword_ReloadTimeout_LogsDistinctWarning(t *testing.T) {
 	assert.Contains(t, string(logged), "cpuser-reload-timeout")
 }
 
-// TestSessionUsableWithoutRestart verifies that a session written to disk via
-// safeUpdateConfigJSON authenticates immediately, with no process restart.
-//
-// Before the A2 fix, safeUpdateConfigJSON only wrote to disk. The in-memory config
-// (used by withAuth via GetConfig()) still had no session hash, so the request
-// fell through to the "no credential" branch and returned 401 for every request.
-//
-// After the fix, safeUpdateConfigJSON calls refreshConfigAndRewireServices so GetConfig()
-// returns the config carrying the freshly issued session immediately.
-//
-// The writer used to be POST /onboarding/complete, which created an account and
-// issued its cookie in one call. Under ADR-0008 ruling 2 it does neither — the
-// account comes from the platform and the session is issued against it — so this
-// test drives IssueSessionCookie, which is the call that now performs the write
-// whose in-memory visibility is the whole point here.
-func TestSessionUsableWithoutRestart(t *testing.T) {
-	tmpDir := t.TempDir()
-	// A gateway that knows the account but has no session for it yet — the
-	// state a platform instance is in between provisioning and first sign-in.
-	// version:1 is required — any other version now fails to load outright
-	// (there is no legacy migration path).
-	minimalCfg := []byte(`{"version":1,"agents":{"defaults":{},"list":[]},"providers":[],` +
-		`"gateway":{"users":[{"username":"operator@example.com","password_hash":""}]}}`)
-	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "config.json"), minimalCfg, 0o600))
-
-	cfg := &config.Config{
-		Gateway: config.GatewayConfig{
-			Host: "127.0.0.1", Port: 8080,
-			Users: []config.UserConfig{{Username: "operator@example.com"}},
-		},
-		Agents: config.AgentsConfig{
-			Defaults: config.AgentDefaults{
-				Home:         tmpDir,
-				DefaultModel: config.DefaultModel{Model: "test-model"},
-				MaxTokens:    4096,
-			},
-		},
-	}
-	msgBus := bus.NewMessageBus()
-	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
-
-	t.Setenv("OMNIPUS_MASTER_KEY", testMasterKey)
-	credStore, credErr := func() (*credentials.Store, error) {
-		s := credentials.NewStore(filepath.Join(tmpDir, "credentials.json"))
-		if err := credentials.Unlock(s); err != nil {
-			return nil, err
-		}
-		return s, nil
-	}()
-	require.NoError(t, credErr)
-
-	api := &restAPI{
-		agentLoop:     al,
-		homePath:      tmpDir,
-		allowedOrigin: "http://localhost:3000",
-		onboardingMgr: onboarding.NewManager(tmpDir),
-		taskStore:     task.New(tmpDir + "/tasks"),
-		credStore:     credStore,
-	}
-
-	// Step 1: issue a session against the account — writes session_token_hash to
-	// disk AND refreshes the in-memory config.
-	issueReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/session", nil)
-	issueW := httptest.NewRecorder()
-	_, issueErr := middleware.IssueSessionCookie(
-		issueW, issueReq, "operator@example.com", api.safeUpdateConfigJSON)
-	require.NoError(t, issueErr, "issuing the session cookie must succeed")
-
-	var sessionCookie *http.Cookie
-	for _, c := range issueW.Result().Cookies() {
-		if c.Name == middleware.SessionCookieName {
-			sessionCookie = c
-		}
-	}
-	require.NotNil(t, sessionCookie, "a session cookie must be issued")
-
-	// Step 2: use it via withAuth (which falls back to GetConfig() since there
-	// is no configSnapshotMiddleware in unit tests). Before the A2 fix this
-	// returns 401.
-	validateHandler := api.withAuth(api.HandleValidateToken)
-	validateReq := httptest.NewRequest(http.MethodGet, "/api/v1/auth/validate", nil)
-	validateReq.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: sessionCookie.Value})
-	validateW := httptest.NewRecorder()
-	validateHandler(validateW, validateReq)
-
-	assert.Equal(t, http.StatusOK, validateW.Code,
-		"validate must return 200 immediately after the session write, with no restart: %s",
-		validateW.Body.String())
-	var validateResp map[string]any
-	require.NoError(t, json.Unmarshal(validateW.Body.Bytes(), &validateResp))
-	assert.Equal(t, "operator@example.com", validateResp["username"])
-}
+// TestSessionUsableWithoutRestart is REMOVED in this merge (lane C's test-pack
+// reconciliation, "removed test #25"): it drove
+// middleware.IssueSessionCookie, the retired single-slot cookie issuer —
+// sign-ins no longer write a session_token_hash (FR-100 stores sign-ins in
+// browser_sessions.json; the field is removed from UserConfig, spec line
+// 289). Its property — a credential issued against the account is usable AT
+// ONCE through the real chain, with no restart — lives on as
+// auth_session_edges_test.go::TestLogin_UsableImmediatelyWithoutRestart,
+// which drives the real sign-in flow (POST /api/v1/auth/login → the browser
+// sign-in store) and reads the login-minted cookie immediately. This comment
+// stays as the tombstone of the removed test.

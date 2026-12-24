@@ -25,7 +25,6 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
-	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/stretchr/testify/require"
 )
@@ -50,12 +49,14 @@ func newUndoRouteFixture(t *testing.T, count int) *undoRouteFixture {
 	packageT5.Now = func() time.Time { return f.now }
 	packageT5.Reload = func() (bool, error) { return true, nil }
 	f.api = packageAPI(t)
-	plain, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
+	// The sign-in lives in the browser sign-in store (FR-100, spec line 287,
+	// P3-B ruling 1); the cookie is "<id>.<secret>" (FR-077). The old
+	// single-slot session_token_hash seeding is removed (spec line 289).
+	plain, _ := laneCSeedStoreUser(t, f.api.homePath, "undo-route-user")
 	f.session = "omnipus-session=" + plain
 	f.api.agentLoop.GetConfig().Gateway.Users = []config.UserConfig{{
-		Username: "undo-route-user", TokenHash: hashBearer(t, packageTestBearer),
-		SessionTokenHash: config.BcryptHash(hash),
+		Username:  "undo-route-user",
+		TokenHash: hashBearer(t, packageTestBearer),
 	}}
 	f.chain = buildProductionMiddlewareChain(f.api, packageRouteMux(t, f.api))
 	f.ws = createWorkspaceViaAPI(t, f.api, "Destination", "")

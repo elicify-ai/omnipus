@@ -154,8 +154,10 @@ export async function claimPlatformAuth(state: string): Promise<AuthSessionRespo
  * server-already-rejected path (401/WS 1008) and has no cookie left worth
  * revoking.
  */
-export async function logout(): Promise<void> {
-  return request<void>('/auth/logout', { method: 'POST' })
+// `signal` bounds the manual Sign out (signed-in-browsers-spec.md FR-106);
+// the CSRF recovery inside request() honours it too.
+export async function logout(signal?: AbortSignal): Promise<void> {
+  return request<void>('/auth/logout', { method: 'POST', ...(signal ? { signal } : {}) })
 }
 
 // completeOnboardingTransaction finalises first-run setup. WP5 (ADR-0010)
