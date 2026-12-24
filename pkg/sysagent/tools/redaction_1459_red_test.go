@@ -1908,6 +1908,10 @@ func TestRedact_Logs_PlantedValues(t *testing.T) {
 		assert.Contains(t, log2, "log48 registered worker", "instrument control: the log saw the registered call")
 		assert.NotContains(t, log2, logOperatorCanary,
 			"instrument proof: the REGISTERED operator canary is masked by the log replacer (the raw leak above is not a broken-sink artifact)")
+		for _, plant := range d4Plants() {
+			assert.NotContains(t, log2, plant,
+				"FR-020: no planted value appears in the registered call's own emitted log")
+		}
 		var cre2Map map[string]any
 		require.NoError(t, json.Unmarshal([]byte(cre2.ForLLM), &cre2Map), "the create result is JSON")
 		cre2ID, _ := cre2Map["id"].(string)
