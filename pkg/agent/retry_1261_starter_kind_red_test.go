@@ -288,10 +288,6 @@ func TestRetry1261_MemberRetryKeepsDelegationBudget(t *testing.T) {
 	// fixture's saved allowance: strictly tighter than the plan's current
 	// allowance (1 remaining against the plan's 3). The tightness is the
 	// discriminating fixture, not a label.
-	// The failed run's record, minted by the real producer with the D7 row-1
-	// fixture's saved allowance: strictly tighter than the plan's current
-	// allowance (1 remaining against the plan's 3). The tightness is the
-	// discriminating fixture, not a label.
 	meta, err := al.GetSessionStore().NewSession(session.SessionTypeTask, "", rtAssignee)
 	require.NoError(t, err)
 	title, wsID := m.Title, testWS
