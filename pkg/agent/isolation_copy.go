@@ -775,7 +775,7 @@ func isolationAgentStillMember(home, agentID, workspaceID string) bool {
 // R11 normally answers first, gets the R11 reason.
 func gitOutput(err error) string {
 	if errors.Is(err, gitevidence.ErrSHA256Repository) {
-		return "the project uses a git storage option (objectFormat) that isolated copies do not support yet"
+		return "the project uses a git storage option (objectformat) that isolated copies do not support yet"
 	}
 	return gitevidence.PlainReason(err)
 }

@@ -15,25 +15,14 @@ import (
 // for git storage options.
 const repoConfigLimit = 1 << 20
 
-// storageOptionNames spells the git storage options (repository
-// extensions) as git documents them; the settings file stores them in any
-// case.
-var storageOptionNames = map[string]string{
-	"objectformat":      "objectFormat",
-	"partialclone":      "partialClone",
-	"worktreeconfig":    "worktreeConfig",
-	"relativeworktrees": "relativeWorktrees",
-	"refstorage":        "refStorage",
-	"preciousobjects":   "preciousObjects",
-}
-
 // UnsupportedStorageOption names the first git storage option (a repository
-// extension in the [extensions] section of the repository's settings file)
-// that isolated copies do not support, or "" when there is none (#1979
-// R11). The default values objectFormat=sha1 and refStorage=files are no
-// option. An option git does not know is named as written. The settings
-// file is read as a plain file within a size limit; a missing file means no
-// option.
+// extension in the [extensions] section of the repository's settings file:
+// objectformat, partialclone, worktreeconfig, relativeworktrees, refstorage,
+// preciousobjects, or one git does not know) that isolated copies do not
+// support, or "" when there is none (#1979 R11). The name is the one git
+// records, in lower case. The default values objectformat=sha1 and
+// refstorage=files are no option. The settings file is read as a plain file
+// within a size limit; a missing file means no option.
 func UnsupportedStorageOption(id RepoIdentity) (string, error) {
 	data, err := readPlainFile(filepath.Join(id.CommonDir, "config"), repoConfigLimit)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -56,10 +45,7 @@ func UnsupportedStorageOption(id RepoIdentity) (string, error) {
 			if (key == "objectformat" && value == "sha1") || (key == "refstorage" && value == "files") {
 				continue
 			}
-			if name, ok := storageOptionNames[key]; ok {
-				return name, nil
-			}
-			return opt.Key, nil
+			return key, nil
 		}
 	}
 	return "", nil
