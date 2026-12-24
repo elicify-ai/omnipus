@@ -16,16 +16,17 @@ package agent
 // is held by a git stand-in before it decides about the copy. No case depends on
 // timing.
 //
-// Two more rows of FR-038 and the refusals C-1, C-2, C-3 and S-1. Once the copy
+// Further rows of FR-038 and the refusals C-1, C-2, C-3 and S-1. Once the copy
 // is removed, while the finishing run is still open (its final hand-back held), a
-// steer and a sub-helper's result are refused at once with the removed-copy
-// text: nothing is queued or stored and the hand-back is delivered once. If the
-// removal stopped partway, the refusal is the S-1 text (only part of the copy is
-// left), never that it was removed. And a revival that started before the
-// removal, held before it reserves anything and continuing only after the
-// removal has completely finished, is refused with the removed-copy text for its
-// sender: the helper's conversation stores nothing and its generation does not
-// change.
+// steer, a sub-helper's result and a person's message are refused at once with
+// the removed-copy text: nothing is queued or stored and the hand-back is
+// delivered once. If the removal stopped partway, the refusal is the S-1 text
+// (only part of the copy is left), never that it was removed. A revival that
+// started before the removal, held before it reserves anything and continuing
+// only after the removal has completely finished, is refused with the
+// removed-copy text for its sender: the helper's conversation stores nothing and
+// its generation does not change. And the mark ends with its round: after a round
+// whose copy was kept, the next round of the same helper accepts messages.
 
 import (
 	"context"
@@ -574,7 +575,33 @@ const isoHeld1979S1 = "delegate: steer: session <session-id> keeps only part of 
 	"so there is nothing to continue in. Remove that folder when you no longer need it; " +
 	"a new delegation starts a fresh copy."
 
+// isoHeld1979S1Person is the S-1 line a person reads (spec S-1 person line).
+const isoHeld1979S1Person = "I can't wake this helper: only part of its isolated copy is left (folder <path>), " +
+	"so there is nothing to continue in. Remove that folder when you no longer need it; " +
+	"a new delegation starts a fresh copy."
+
+// refusesPerson sends a person's message that saw the helper still running and
+// checks the line the person reads; <path> in line is the helper's copy folder.
+func (h *isoHeld1979Removed) refusesPerson(t *testing.T, line string) {
+	t.Helper()
+	person := isoHeld1979MarkSender(t, "a person's message that saw the helper still running")
+	send := person.prepare(t, h.isoLate1979, h.parentID)
+	want := strings.ReplaceAll(line, "<path>", h.copyDir)
+	if got := h.answerAtOnce(t, "the person", send); !got.refused || got.text != want {
+		t.Errorf("the person: refused = %v; the person reads\n%q\nwant a refusal reading\n%q", got.refused, got.text, want)
+	}
+	h.deliveredOnce(t)
+}
+
 func TestIsolationInputWhileTheHandBackIsHeldIsRefused(t *testing.T) {
+	t.Run("a person's message that saw the helper still running", func(t *testing.T) {
+		isoHeld1979Hold(t, false).refusesPerson(t, isoMark1979C3)
+	})
+
+	t.Run("a partly removed copy, a person's message that saw the helper still running", func(t *testing.T) {
+		isoHeld1979Hold(t, true).refusesPerson(t, isoHeld1979S1Person)
+	})
+
 	t.Run("a steer and a sub-helper's result", func(t *testing.T) {
 		h := isoHeld1979Hold(t, false)
 		steerer := isoHeld1979MarkSender(t, "the parent's steer that saw the helper still running")
@@ -750,4 +777,163 @@ func TestIsolationRevivalContinuingAfterTheRemovalIsRefused(t *testing.T) {
 			isoHeld1979Outlive(t, sender)
 		})
 	}
+}
+
+// isoAgain1979Provider holds the first model call of the helper's next round
+// until freed and records the text of every later one.
+type isoAgain1979Provider struct {
+	started  atomic.Bool
+	entered  chan struct{}
+	release  chan struct{}
+	freeOnce sync.Once
+	seen     chan string
+}
+
+func (p *isoAgain1979Provider) Chat(ctx context.Context, msgs []providers.Message, _ []providers.ToolDefinition,
+	_ string, _ map[string]any,
+) (*providers.LLMResponse, error) {
+	var text strings.Builder
+	for _, m := range msgs {
+		text.WriteString(m.Content + "\n")
+	}
+	if !strings.Contains(text.String(), isoLate1979Task) {
+		return &providers.LLMResponse{Content: "not the helper"}, nil
+	}
+	if p.started.CompareAndSwap(false, true) {
+		close(p.entered)
+		select {
+		case <-p.release:
+			return &providers.LLMResponse{Content: "working on it"}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	select {
+	case p.seen <- text.String():
+	default:
+	}
+	return &providers.LLMResponse{Content: "done"}, nil
+}
+
+func (p *isoAgain1979Provider) GetDefaultModel() string { return "iso-again-1979" }
+
+func (p *isoAgain1979Provider) free() { p.freeOnce.Do(func() { close(p.release) }) }
+
+// isoAgain1979End lets the helper's first round end and waits until its result
+// reached the parent and the finishing run closed, with the copy kept.
+func isoAgain1979End(t *testing.T, f *isoLate1979) *isoReg1979Held {
+	t.Helper()
+	f.al.SetSteerSessionLauncher(NewSteerLauncher(f.al)) // as the gateway does at boot
+	h := &isoReg1979Held{isoLate1979: f, parentID: f.record(t).SteeringSessionID()}
+	f.provider.free()
+	if !w1hWaitFor(t, isoLate1979Wait, "the result reaches the parent and the finishing run closes", func() bool {
+		results, _ := h.told(t)
+		return len(results) > 0 && !isoHeld1979WindowOpen(f.al, f.childID)
+	}) {
+		t.Fatalf("setup: the first round did not end (record: %+v)", f.record(t))
+	}
+	if rec := f.record(t); rec.State != session.LifecycleCompleted || rec.IsolationCopyRemoved != nil ||
+		rec.Isolation == nil || rec.Isolation.Survivor() {
+		t.Fatalf("setup: the helper's copy is not kept after the first round (record: %+v)", rec)
+	}
+	return h
+}
+
+// nextRoundAccepts resumes the helper and, while its next round is held, sends it
+// a steer, a person's message and a sub-helper's result. None is refused and each
+// reaches the model.
+func (h *isoReg1979Held) nextRoundAccepts(t *testing.T) {
+	t.Helper()
+	const steerText, personText = "steer to the next round 1979", "person message to the next round 1979"
+	next := &isoAgain1979Provider{entered: make(chan struct{}), release: make(chan struct{}), seen: make(chan string, 16)}
+	inst, ok := h.al.GetRegistry().GetAgent(testDefaultAgentID)
+	if !ok {
+		t.Fatal("setup: the test agent is not registered")
+	}
+	inst.Provider = next
+	t.Cleanup(next.free)
+	if got := h.resume(t)(); got.refused {
+		t.Fatalf("the resume of a helper whose copy was kept is refused: %q", got.text)
+	}
+	select {
+	case <-next.entered:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("the next round never reached its model (record: %+v)", h.record(t))
+	}
+
+	steerCall := isoEarly1979Tool(t, h.al, h.parentID,
+		map[string]any{"action": "steer", "session_id": h.childID, "text": steerText})
+	if got := steerCall(); got.refused {
+		t.Errorf("the parent's steer is refused: %q", got.text)
+	}
+	msg := isoMark1979Person(h.childID)
+	if _, _, err := h.al.enqueueInboundSteeringMessage(h.childID, testDefaultAgentID,
+		providers.Message{Role: "user", Content: personText}, "", inboundInputOrigin(msg)); err != nil {
+		t.Errorf("the person's message is refused: %v", err)
+	}
+	if got := isoHeld1979SubHelper(t, h.isoLate1979)(); got.refused {
+		t.Errorf("the sub-helper's result is refused: %q", got.text)
+	}
+	next.free()
+
+	missing := []string{steerText, personText, "sub-helper result 1979"}
+	deadline := time.After(isoLate1979Wait)
+	for len(missing) > 0 {
+		select {
+		case seen := <-next.seen:
+			missing = slices.DeleteFunc(missing, func(m string) bool { return strings.Contains(seen, m) })
+		case <-deadline:
+			t.Errorf("the next round never read %q", missing)
+			return
+		}
+	}
+}
+
+// FR-038: the removal mark ends with its round. After a round whose copy was
+// kept, the next round of the same helper accepts messages. The copy is kept
+// because the helper changed it, or because its removal could not start after
+// the copy was marked (a link stands where the folder was).
+func TestIsolationNextRoundAfterAKeptCopyAcceptsMessages(t *testing.T) {
+	t.Run("the helper changed its copy", func(t *testing.T) {
+		f := newIsoLate1979(t)
+		if err := os.WriteFile(filepath.Join(f.copyDir, "work-1979.txt"), []byte("work\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		isoAgain1979End(t, f).nextRoundAccepts(t)
+	})
+
+	t.Run("the removal of its marked copy could not start", func(t *testing.T) {
+		// Registered before the helper fixture, so it runs after the loop closed.
+		t.Cleanup(func() { isolationCopyRemovingTestHook = nil })
+		f := newIsoLate1979(t)
+		aside := f.copyDir + ".aside"
+		var marked atomic.Bool
+		isolationCopyRemovingTestHook = func(id string) {
+			if id != f.childID || !marked.CompareAndSwap(false, true) {
+				return
+			}
+			if err := os.Rename(f.copyDir, aside); err != nil {
+				t.Errorf("setup: set the copy aside: %v", err)
+				return
+			}
+			if err := os.Symlink(aside, f.copyDir); err != nil {
+				t.Errorf("setup: put a link in the copy's place: %v", err)
+			}
+		}
+		h := isoAgain1979End(t, f)
+		if !marked.Load() {
+			t.Fatal("BLOCKED: the run end step never reached isolationCopyRemovingTestHook; required by #1979 " +
+				"(FR-038): mark the copy as being removed, then call the hook before the folder is deleted")
+		}
+		if c := f.record(t).Isolation; c.NotRemoved == "" {
+			t.Fatalf("setup: the removal was not recorded as failed: %+v", c)
+		}
+		if err := os.Rename(f.copyDir, f.copyDir+".link"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(aside, f.copyDir); err != nil {
+			t.Fatal(err)
+		}
+		h.nextRoundAccepts(t)
+	})
 }
