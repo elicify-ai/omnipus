@@ -10,6 +10,7 @@ import { isPendingTailMessage } from './cursor'
 import { emptyHistoryState, historyRowsPatch, retainedPending } from './history-state'
 import { applySavedToolOwnership, savedToolCallOwners, savedToolOwnerPatch, applyHistoryPageToBucket, HistoryPageDeferredError, reachedClosedClear, releaseHistoryProtection, rememberHistoryReadFacts, settleHistorySpans, beginHistoryReadTick, bindHistoryEntries, lastBoundOccurrence } from './history-merge'
 import { foldTurnSegments, rekeyBucketIndexes, rekeyToolOwners } from './history-fold'
+import { ingestHistorySystemLines } from './system-lines'
 export { emptyHistoryState } from './history-state'
 export type { HistorySlice, HistorySliceContext, HistoryActionKind, HistoryPageSizing, SessionHistoryState, SessionHistoryRange, HistoryRequestState } from './types'
 
@@ -62,6 +63,7 @@ export function createHistorySlice(context: HistorySliceContext): HistorySlice {
           withBucket(sid, b => applyHistoryPageToBucket(b, page, kind, owner.baseline, owner.readTick))
           // #1452 D2 A2.4: an authoritative commit voids older full-content reads.
           advanceHistoryEntryGenerations(sid, page.entries.map(entry => entry.historyPosition))
+          ingestHistorySystemLines(sid, page.entries) // Notifications spec §7.5: saved system lines, de-duplicated by line_id
         }
         if (!valid()) return
         failed.get(sid)?.delete(kind)
@@ -120,6 +122,7 @@ export function createHistorySlice(context: HistorySliceContext): HistorySlice {
     if (ordered.join() !== staged.map(entry => entry.historyPosition).join()) throw new Error('Contradictory refresh order.')
     commitRefresh(sid, ordered, staged, contexts, recordedTokens, owner, old.length)
     advanceHistoryEntryGenerations(sid, ordered)
+    ingestHistorySystemLines(sid, staged) // Notifications spec §7.5
   }
   function commitRefresh(sid: string, ordered: string[], staged: SessionHistoryPage['entries'], contexts: SessionHistoryPage['page_info']['context'][], recordedTokens: number | undefined, owner: ReadOwner, oldLength: number): void {
     withBucket(sid, original => {

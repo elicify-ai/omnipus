@@ -300,6 +300,8 @@ interface MessageBase { // not-wire-format
   goalOutcome?: WireGoalOutcome
   /** Immutable helper-event payload; shared by the generated REST/WS shapes. */
   helperEvent?: WireMessage['helper_event']
+  /** Notifications spec §7.5 history item 4: a saved system line (generated `Message.system_line`), read by the system-lines store. */
+  systemLine?: WireMessage['system_line']
   /**
    * ADR-087 D2 — set on the last assistant entry of an incomplete turn.
    * Only populated for assistant messages (only role the backend ever
@@ -638,6 +640,7 @@ interface RawMessage { // not-wire-format: adapter alias over the generated Mess
   goal_outcome?: WireGoalOutcome
   system_subtype?: WireMessage['system_subtype']
   helper_event?: WireMessage['helper_event']
+  system_line?: WireMessage['system_line']
   subagent_start?: WireMessage['subagent_start']
   subagent_state?: WireMessage['subagent_state']
   subagent_message?: WireMessage['subagent_message']
@@ -859,6 +862,8 @@ function rawToMessage(raw: RawMessage): Message {
       ...(raw.system_subtype === 'helper_event' && raw.helper_event
         ? { helperEvent: raw.helper_event, content: raw.helper_event.text }
         : {}),
+      // Notifications spec §7.5: the saved system line; the system-lines store renders it.
+      ...(raw.system_subtype === 'system_line' && raw.system_line ? { systemLine: raw.system_line } : {}),
       // ADR-049 D2/D4/SD-C10: a persisted `type: judge_verdict` entry cold-
       // loaded via REST must carry `type`/`verdict` through so ChatScreen's
       // `msg.type === 'judge_verdict'` branch can render
