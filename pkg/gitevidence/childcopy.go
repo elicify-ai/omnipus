@@ -499,26 +499,37 @@ func requirePlainDir(p, name string) error {
 // common git folder. The only git calls left with a repository of the
 // person as their git folder are pure lookups of settings (gitLookup).
 
-// engineEnv is the environment of an engine git call that does work: the
-// closed child environment, no prompt, no system or global settings and no
-// lazy fetch, plus extra.
+// engineEnv lists the variables an engine git call that does work adds to
+// the closed child environment: no prompt, no system or global settings and
+// no lazy fetch, plus extra.
 func engineEnv(extra ...string) []string {
-	env := append(sandbox.ScrubGatewayEnv(),
-		"GIT_TERMINAL_PROMPT=0",
+	return append([]string{
 		"GIT_CONFIG_NOSYSTEM=1",
-		"GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_CONFIG_GLOBAL=" + os.DevNull,
 		"GIT_NO_LAZY_FETCH=1",
-	)
-	return append(env, extra...)
+	}, extra...)
 }
 
-// gitRun is one git call: args, its environment, working folder and
-// stdin text ("" for none).
+// gitRun is one git call: args, the variables it adds to the closed child
+// environment, its working folder and stdin text ("" for none).
 type gitRun struct {
 	args  []string
 	env   []string
 	dir   string
 	stdin string
+}
+
+// command is the one place an engine git program is made: the closed child
+// environment (sandbox.ScrubGatewayEnv) with no prompt and r's variables.
+func (r gitRun) command(ctx context.Context) *exec.Cmd {
+	// #nosec G204 -- engine-internal git plumbing; every path is resolved by
+	// the engine before the call, and no argument is raw agent input.
+	cmd := exec.CommandContext(ctx, "git", r.args...)
+	env := append(sandbox.ScrubGatewayEnv(), "GIT_TERMINAL_PROMPT=0")
+	env = append(env, r.env...)
+	cmd.Env = env
+	cmd.Dir = r.dir
+	return cmd
 }
 
 // run runs the call and returns its standard output; a failure carries
@@ -527,11 +538,7 @@ func (r gitRun) run(ctx context.Context) (string, error) {
 	if !systemGitAvailable() {
 		return "", ErrGitMissing
 	}
-	// #nosec G204 -- engine-internal git plumbing; every path is resolved by
-	// the engine before the call, and no argument is raw agent input.
-	cmd := exec.CommandContext(ctx, "git", r.args...)
-	cmd.Env = r.env
-	cmd.Dir = r.dir
+	cmd := r.command(ctx)
 	if r.stdin != "" {
 		cmd.Stdin = strings.NewReader(r.stdin)
 	}
@@ -567,10 +574,7 @@ func gitOp(args []string) string {
 // project resolves to (the person's global identity included). It is a
 // pure lookup: git config runs no hook, filter or transfer.
 func gitLookup(ctx context.Context, dir string, args ...string) (string, error) {
-	return gitRun{
-		args: append([]string{"-C", dir}, args...),
-		env:  append(sandbox.ScrubGatewayEnv(), "GIT_TERMINAL_PROMPT=0"),
-	}.run(ctx)
+	return gitRun{args: append([]string{"-C", dir}, args...)}.run(ctx)
 }
 
 // Size limits for the files the engine reads itself.
@@ -645,16 +649,12 @@ func (g *engineGitDir) transfer(ctx context.Context, from, to, revs string) erro
 	if err != nil {
 		return fmt.Errorf("gitevidence: object transfer: %w", err)
 	}
-	// #nosec G204 -- see gitRun.run.
-	packCmd := exec.CommandContext(ctx, "git", pack.args...)
-	packCmd.Env, packCmd.Dir = pack.env, pack.dir
+	packCmd := pack.command(ctx)
 	packCmd.Stdin = strings.NewReader(revs)
 	packCmd.Stdout = w
 	var packErr, indexOut, indexErr bytes.Buffer
 	packCmd.Stderr = &packErr
-	// #nosec G204 -- see gitRun.run.
-	indexCmd := exec.CommandContext(ctx, "git", index.args...)
-	indexCmd.Env, indexCmd.Dir = index.env, index.dir
+	indexCmd := index.command(ctx)
 	indexCmd.Stdin = r
 	indexCmd.Stdout = &indexOut
 	indexCmd.Stderr = &indexErr
@@ -1322,7 +1322,6 @@ func (g *engineGitDir) writeExcludes(ctx context.Context, src RepoIdentity) erro
 func personIgnoreList(ctx context.Context, g *engineGitDir) (string, error) {
 	out, err := gitRun{
 		args: []string{"--git-dir=" + g.dir, "config", "--get", "--path", "core.excludesFile"},
-		env:  append(sandbox.ScrubGatewayEnv(), "GIT_TERMINAL_PROMPT=0"),
 		dir:  g.dir,
 	}.run(ctx)
 	switch {
