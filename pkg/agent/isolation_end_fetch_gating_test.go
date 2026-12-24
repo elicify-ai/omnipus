@@ -295,8 +295,9 @@ func TestIsolationRunEnd_FailedFetchNamesFolderAndReasonOnly(t *testing.T) {
 	f := geRow17Loop(t)
 	r := efStart(t, f, "")
 	efCommitInCopy(t, r.copyDir)
-	// The check passes and the hand-over fetch itself fails.
-	efWrapGit(t, "fetch", "fail")
+	// The check passes and the hand-over's object transfer itself fails, on
+	// the receiving side (git index-pack).
+	efWrapGit(t, "index-pack", "fail")
 	inbox := r.finish(t)
 
 	for _, want := range []string{
