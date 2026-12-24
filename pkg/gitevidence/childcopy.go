@@ -676,11 +676,27 @@ func (g *engineGitDir) transfer(ctx context.Context, from, to, revs string) erro
 		runPackErr = packCmd.Wait()
 	}
 	runIndexErr := indexCmd.Wait()
-	if runPackErr != nil {
-		return &GitError{Op: "pack-objects", Output: strings.TrimSpace(packErr.String()), Err: runPackErr}
-	}
-	if runIndexErr != nil {
-		return &GitError{Op: "index-pack", Output: combinedOutput(&indexErr, &indexOut), Err: runIndexErr}
+	return transferError(runPackErr, strings.TrimSpace(packErr.String()), runIndexErr, combinedOutput(&indexErr, &indexOut))
+}
+
+// transferError names why an object transfer failed. When both sides
+// failed, each side's own message is kept: a receiving side that stops
+// early makes the sending side fail too (its pipe closes), so reporting
+// only the sender would hide the reason that matters.
+func transferError(packErr error, packOut string, indexErr error, indexOut string) error {
+	switch {
+	case packErr != nil && indexErr != nil:
+		var parts []string
+		for _, out := range []string{indexOut, packOut} {
+			if out != "" {
+				parts = append(parts, out)
+			}
+		}
+		return &GitError{Op: "index-pack", Output: strings.Join(parts, "; "), Err: errors.Join(indexErr, packErr)}
+	case packErr != nil:
+		return &GitError{Op: "pack-objects", Output: packOut, Err: packErr}
+	case indexErr != nil:
+		return &GitError{Op: "index-pack", Output: indexOut, Err: indexErr}
 	}
 	return nil
 }
