@@ -925,7 +925,15 @@ func classifyByMessage(body string) LLMErrorCode {
 // isNetworkMessage reports a transport failure by the one shared vocabulary
 // (providers.IsTransportFailure).
 func isNetworkMessage(body string) bool {
-	return providers.IsTransportFailure(errors.New(body))
+	err := errors.New(body)
+	if providers.IsTransportFailure(err) {
+		return true
+	}
+	// A TLS handshake or certificate failure is a network failure too
+	// (notifications spec §14.1 row "TLS handshake or certificate failure").
+	// It stays out of the retry vocabulary: only the chat code reads it.
+	_, reason, _ := providers.ClassifyFailure(err)
+	return reason == providers.FailureReasonTLS
 }
 
 // classifyByProviderError is the top-level dispatch: prefer
