@@ -2209,6 +2209,8 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 - **Then** session, turn, tool-call, approval and request ids and the full masked failure detail are shown
 - **And** no raw request or response of the successful call is shown (D66)
 - **And (25 Dec 2026)** Technical details show the chat ID and the turn ID when they are known; a line whose ID is not known is left out, never shown empty
+- **25 Dec 2026:** the approval ID is not added to the permission card; that card stays as it is (LK-9). The tool-call ID already shows in the raw part of a tool row at Debug, so it is not added again.
+- **25 Dec 2026:** after a reload a failed reply has no stored details. At Debug its Technical details part still shows, with the chat ID and the turn ID; at Verbose, with no IDs shown, the part stays away as today.
 
 #### S-65: Every other tool call at Normal, including ones hidden today
 **Traces to**: US-7 AC-2 · **Category**: Happy Path
