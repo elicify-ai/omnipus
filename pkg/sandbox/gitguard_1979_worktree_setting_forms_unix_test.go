@@ -23,7 +23,10 @@ import (
 // TestGitGuard_1979_ProjectWorktreeSetting_TabInValueRefused: git releases
 // differ in how they read a tab inside a value (some read a space, later ones
 // keep the tab). The link gets exactly the name this git reads, so a real
-// checkout goes through it into the record folder.
+// checkout goes through it into the record folder. With git that keeps the tab
+// (2.45 and later) this row also passes without the guard change, so on those
+// machines it only proves nothing broke; on git 2.43 it is red without the
+// guard change.
 func TestGitGuard_1979_ProjectWorktreeSetting_TabInValueRefused(t *testing.T) {
 	f := newSettingFixture1979(t)
 	appendSetting1979(t, f.project, "[core]\n\tworktree = ../record\tlink\n")
@@ -138,6 +141,30 @@ func inspectWithin1979(t *testing.T, g *sandbox.GitGuard, argv []string, cwd str
 	case <-time.After(bound):
 		t.Fatalf("%q in %q: no answer within %s", argv, cwd, bound)
 		return sandbox.ExecDecision{}
+	}
+}
+
+// TestGitGuard_1979_ProjectWorktreeSetting_PipeGitEntryRefused: a project's
+// ".git" that is a named pipe cannot be read; the guard answers without waiting
+// on it and refuses.
+func TestGitGuard_1979_ProjectWorktreeSetting_PipeGitEntryRefused(t *testing.T) {
+	f := newSettingFixture1979(t)
+	entry := filepath.Join(f.project, ".git")
+	if err := os.Rename(entry, entry+".kept"); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(entry, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Lstat(entry); err != nil || st.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatalf("instrument: the project's .git is not a named pipe (%v)", err)
+	}
+	for _, form := range f.checkoutForms() {
+		t.Run(form.name, func(t *testing.T) {
+			if d := inspectWithin1979(t, f.guard, form.argv, form.cwd, 5*time.Second); d.Allowed {
+				t.Errorf("%q run in %q must be refused; allowed (%s)", form.argv, form.cwd, d.PolicyRule)
+			}
+		})
 	}
 }
 
