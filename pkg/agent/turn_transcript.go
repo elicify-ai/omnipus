@@ -502,6 +502,17 @@ func isServerWrittenStage(stage, kind string) bool {
 	return ok
 }
 
+// keepsServerWrittenText reports whether the record keeps content as written:
+// text from a server-written stage, or the fixed reply sent when the
+// sender's own message could not be saved (messageNotSavedReply, filed as
+// unknown), which a reload must show exactly as the live notice did.
+func keepsServerWrittenText(stage, kind string, code LLMErrorCode, content string) bool {
+	if isServerWrittenStage(stage, kind) {
+		return true
+	}
+	return code == CodeUnknown && content == messageNotSavedReply
+}
+
 func (ts *turnState) appendErrorTranscript(kind, stage, message string, pe ...*ProviderError) {
 	ts.writeErrorTranscript(kind, stage, message, "", pe...)
 }
@@ -650,8 +661,9 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 	// same trust decision as the live frame (WireLLMError), so a reload
 	// shows the same text and flag. A slotted code keeps only its filled
 	// catalogue sentence; anything else becomes the generic sentence. A hook
-	// reason or the own limiter's text is not catalogue text and is kept.
-	if !isServerWrittenStage(stage, kind) {
+	// reason, the own limiter's text and the not-saved reply are not
+	// catalogue text and are kept.
+	if !keepsServerWrittenText(stage, kind, llm.Code, content) {
 		var assembled bool
 		content, assembled = assembledCatalogueSentence(llm.Code, content)
 		providerMessage = providerMessage || assembled
