@@ -58,13 +58,13 @@ export function RoomScreen(props: RoomScreenProps) {
 }
 
 /** FR-048: this group's question cards, one at a time with "+N more" (as the normal chat). */
-function RoomQuestionTail({ roomId }: { roomId: string }) {
+export function RoomQuestionTail({ roomId, agentName }: { roomId: string; agentName: (agentId: string) => string }) {
   const cards = useRoomQuestionCards(roomId)
   const first = cards[0]
   if (!first) return null
   return (
     <div className="w-full max-w-3xl mx-auto px-[var(--space-3)]" data-testid="room-question-tail">
-      <AskUserQuestionCard card={first} />
+      <AskUserQuestionCard card={first} agentName={agentName(first.agent_id)} />
       {cards.length > 1 && (
         <p className="text-center text-[length:var(--type-caption-size)] text-[var(--color-muted)] mt-[var(--space-1)]">+{cards.length - 1} more</p>
       )}
@@ -173,7 +173,7 @@ function RoomSession({ workspaceId, roomId }: RoomScreenProps) {
               />
               {/* FR-048, FR-051: only the cards of THIS group's work; secret
                   and helper cards stay in the agent's own chat. */}
-              <RoomQuestionTail roomId={roomId} />
+              <RoomQuestionTail roomId={roomId} agentName={view.agentName} />
               <ToolApprovalThreadTail roomId={roomId} />
               <div className="relative w-full">
                 <div className="w-full max-w-3xl mx-auto px-[var(--space-3)] pt-[var(--space-2)] pb-[var(--space-2)]">

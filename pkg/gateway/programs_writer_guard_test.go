@@ -83,6 +83,9 @@ func pgWriterTargets(t *testing.T, source *pgWriterSource) map[string]*types.Fun
 }
 
 func TestProgramCredential_WriterReferences(t *testing.T) {
+	if pgRaceDetectorOn {
+		t.Skip("reads and type-checks source only (no goroutine of ours): the race detector adds no coverage and makes it slow; the same test runs with every platform and file in the normal job")
+	}
 	root := pgWriterRoot(t)
 	t.Chdir(root)
 	old := build.Default
