@@ -21,7 +21,7 @@ const stopReasonSchemaEnforcementFailed anthropic.StopReason = common.StreamCode
 // reply could not be read; it is kept because it can have another cause. Text
 // that was already streamed is not taken back: the chat can keep it.
 func schemaEnforcementError(usage *UsageInfo, readErr error) error {
-	message := "the reply did not match the required format; none of its tool calls ran and it is not used for the next request, but text already shown can stay in the chat"
+	message := "the reply did not match the required format; none of its tool calls ran and it is not added to the agent's conversation history, but text already shown can stay in the chat"
 	if readErr != nil {
 		message += "; reading the reply also failed: " + readErr.Error()
 	}

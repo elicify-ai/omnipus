@@ -20,7 +20,7 @@ import (
 
 var (
 	errSchemaReply = &common.StreamProviderError{
-		Code: common.StreamCodeSchemaEnforcementFailed, Message: "none of its tool calls ran and it is not used for the next request",
+		Code: common.StreamCodeSchemaEnforcementFailed, Message: "none of its tool calls ran and it is not added to the agent's conversation history",
 	}
 	errUnclearRejection = &common.ProviderError{Status: 418, Body: "endpoint retired without a pinned phrase"}
 )
@@ -74,8 +74,8 @@ func TestFinalFailure_FollowsTheLastFailureNotAnEarlierImageRetry(t *testing.T) 
 		want         LLMErrorCode
 		detail       string
 	}{
-		{"format failure, no image retry", false, errSchemaReply, CodeProviderError, "schema_enforcement_failed: none of its tool calls ran and it is not used for the next request"},
-		{"format failure", true, errSchemaReply, CodeProviderError, "schema_enforcement_failed: none of its tool calls ran and it is not used for the next request"},
+		{"format failure, no image retry", false, errSchemaReply, CodeProviderError, "schema_enforcement_failed: none of its tool calls ran and it is not added to the agent's conversation history"},
+		{"format failure", true, errSchemaReply, CodeProviderError, "schema_enforcement_failed: none of its tool calls ran and it is not added to the agent's conversation history"},
 		{"unknown stream code", true, &common.StreamProviderError{Code: "some_new_code", Message: "odd"}, CodeProviderError, "some_new_code"},
 		{"overload, HTTP 529", true, &common.ProviderError{Status: 529, Body: "Overloaded"}, CodeNetwork, "529"},
 		{"overload in the stream", true, &common.StreamProviderError{Code: "overloaded_error", Message: "Overloaded"}, CodeNetwork, "overloaded_error"},

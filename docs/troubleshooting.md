@@ -139,16 +139,16 @@ Finish onboarding to fix it. Open `http://localhost:5000` — on a fresh install
 
 ## A chat turn stops before a finished answer
 
-If a turn fails after text starts streaming, chat shows a failure message in place of the unfinished reply, even with **Verbose chat** off. Enable **Profile → Chat display → Verbose chat** before retrying to inspect tool activity and any available technical details. A turn you stop yourself still keeps its partial reply.
+If a turn fails after text starts streaming, chat shows a failure message in place of the unfinished reply, even with **Verbose chat** off; after you reopen or reload the chat, the saved text of that reply can appear again next to the failure message. Enable **Profile → Chat display → Verbose chat** before retrying to inspect tool activity and any available technical details. A turn you stop yourself still keeps its partial reply.
 
 When you stop a turn, the stopped-turn notice appears after the partial reply, and a reopened or reloaded conversation shows the same order, with the reply and its tool cards together in one bubble. Conversations saved before this was fixed (#1775) keep their old saved order: the notice sits before the partial reply and the reply can show split in two. That is cosmetic. Nothing is lost, and new stops are saved in the corrected order. If the reload happens in the moment before the notice is saved (a slow disk or a stalled provider can delay it by about 2 seconds), the notice is shown once: the saved copy is matched to the one already on screen. If you press Stop before the assistant has written anything, you now see the stopped-turn notice straight away, the same as after a reload, instead of an empty "(interrupted)" bubble with no notice.
 
-A provider can also report an error after it has already started streaming a reply (OpenRouter does this when an upstream model fails). Omnipus runs none of the tool calls in that reply, does not use its text for the next request, and names the failure by the provider's own error code instead of calling everything a network fault. Text that was already shown can stay in the chat:
+A provider can also report an error after it has already started streaming a reply (OpenRouter does this when an upstream model fails). Omnipus runs none of the tool calls in that reply, does not add its text to the agent's conversation history, and names the failure by the provider's own error code instead of calling everything a network fault. Text that was already shown can stay in the chat:
 
 | What the provider reported | What you see | Retried? |
 |---|---|---|
 | A temporary fault (server error, overloaded, timeout) | The connection-failure message | Yes, when nothing of the reply was shown yet — see the next section |
-| The model's reply did not match a required format (Anthropic's `schema_enforcement_failed`) | The generic unknown-failure message; **Verbose chat** adds Anthropic's stop reason and that none of the reply's tool calls ran and that the reply is not used for the next request | Yes, when nothing of the reply was shown yet |
+| The model's reply did not match a required format (Anthropic's `schema_enforcement_failed`) | The generic unknown-failure message; **Verbose chat** adds Anthropic's stop reason and that none of the reply's tool calls ran and that the reply is not added to the agent's conversation history | Yes, when nothing of the reply was shown yet |
 | Rate limit (429) | The rate-limit message | Yes — see the next section |
 | Billing or credit (402) | The billing message | No |
 | Bad or missing key (401, 403) | The provider-rejected-your-key message | No |

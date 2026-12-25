@@ -133,7 +133,7 @@ func TestSchemaEnforcementFailed_ChatDiscardsTheResponse(t *testing.T) {
 				[]Message{{Role: "user", Content: "hi"}}, bindingTools(), "claude-opus-5-6", map[string]any{"max_tokens": 256})
 			requireSchemaFailure(t, resp, err)
 			assert.EqualError(t, err, "provider ended the response with an error (schema_enforcement_failed: "+
-				"the reply did not match the required format; none of its tool calls ran and it is not used for the next request, but text already shown can stay in the chat)")
+				"the reply did not match the required format; none of its tool calls ran and it is not added to the agent's conversation history, but text already shown can stay in the chat)")
 		})
 	}
 }
