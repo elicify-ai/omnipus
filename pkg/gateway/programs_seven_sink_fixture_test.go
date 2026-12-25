@@ -63,6 +63,16 @@ func newProgramsSentinelFixture(t *testing.T, god bool, configure ...func(*confi
 		t.Cleanup(func() { agent.SetGodModeAvailable(previousAvailability) })
 	}
 	home := t.TempDir()
+	// Pin one spelling of the temp folder for this whole fixture: on macOS
+	// /var/folders/... is a symlink alias of /private/var/folders/..., and the
+	// bash workspace path guard compares command text against the EFFECTIVE
+	// (symlink-resolved) working directory, so a command naming the unresolved
+	// spelling is refused as a write outside the working directory (#1989).
+	// Every derived path below takes this one resolved value; sibling tests
+	// sharing the fixture need no resolution of their own.
+	resolvedHome, evalErr := filepath.EvalSymlinks(home)
+	require.NoError(t, evalErr, "instrument: the temp folder must resolve to its real spelling")
+	home = resolvedHome
 	_, source, _, callerOK := runtime.Caller(0)
 	require.True(t, callerOK)
 	for _, token := range []string{programsSinkSentinel, programsSinkRotated} {
