@@ -9,7 +9,10 @@ import { isClearContextMarker } from '@/lib/clearMarker'
 import { ProviderFallbackNoteLine } from './ProviderFallbackNoteLine'
 import { GoalOutcomeRow } from './GoalOutcomeRow'
 import { HelperEventRow } from './HelperEventRow'
-import { FailedReplyLine } from './SystemLine'
+import { FailedReplyLine, SystemLine } from './SystemLine'
+import { ChatColumn } from './ChatColumn'
+import { carrierToSystemLine, type SystemLineContent } from '@/lib/system-line-adapter'
+import type { ContextWindowNoticeFrame } from '@/lib/api/generated/asyncapi-types'
 
 /** Shared by the live, virtualized and standalone system-message paths. */
 export function OutcomeMessageContent({ message }: { message: ChatMessage }) {
@@ -43,6 +46,26 @@ function useFallbackNoteReplyRunning(note: ChatMessage | undefined): boolean {
     const running = runningTurnId(sessionId ? s.sessionsById[sessionId] : undefined)
     return running === null || running === note.turnId
   })
+}
+
+/** The §11.2 adapter line of a small note row, or null for any other system row. */
+function noteLine(message: ChatMessage): { line: SystemLineContent; textTestId?: string } | null {
+  if (message.type === 'context_window_notice' && message.contextWindowNotice) {
+    // The adapter reads the entry id, the notice and the time; the other
+    // frame fields are carried as the store holds them.
+    const carrier: ContextWindowNoticeFrame = {
+      type: 'context_window_notice',
+      session_id: message.session_id ?? '',
+      turn_id: message.turnId ?? '',
+      agent_id: message.agentId ?? '',
+      entry_id: message.id,
+      timestamp: message.timestamp,
+      notice: message.contextWindowNotice,
+    }
+    const line = carrierToSystemLine(carrier)
+    return line ? { line } : null
+  }
+  return null
 }
 
 /**
@@ -119,6 +142,18 @@ function SystemRow({
     return (
       <Frame className="py-[var(--space-2)]" data-message-role="system" data-message-id={message.id}>
         <FailedReplyLine message={message} />
+      </Frame>
+    )
+  }
+  // §11.2 small notes are grey system lines, not announced (as before).
+  // A row's test id, when it has one, sits on the sentence itself.
+  const note = message ? noteLine(message) : null
+  if (note) {
+    return (
+      <Frame {...savedMarks}>
+        <ChatColumn inset={false}>
+          <SystemLine line={note.line} provenance={live ? 'live' : 'history'} liveRegion={false} textTestId={note.textTestId} />
+        </ChatColumn>
       </Frame>
     )
   }
