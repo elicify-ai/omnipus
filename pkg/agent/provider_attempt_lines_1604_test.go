@@ -292,8 +292,16 @@ func TestRecoveryRecordLine(t *testing.T) {
 		previous := slog.Default()
 		slog.SetDefault(slog.New(logger.NewSlogHandler()))
 		t.Cleanup(func() { slog.SetDefault(previous) })
+		// The fault is on the real transcript append: an earlier entry saves, then
+		// the transcript path refuses writes.
+		require.NoError(t, h.store.AppendTranscript(h.sid, session.TranscriptEntry{
+			ID: "t29-before-fault", Type: session.EntryTypeSystem, Content: "saved before the fault",
+		}), "SETUP: the transcript saves before the fault")
+		restore := steeringReviewBlockTranscript(t, h.store, h.sid)
+		require.Error(t, h.store.AppendTranscript(h.sid, session.TranscriptEntry{
+			ID: "t29-during-fault", Type: session.EntryTypeSystem, Content: "refused by the fault",
+		}), "SETUP: the transcript save returns an error")
 		readLog := captureLogFile(t, logger.WARN)
-		restore := wu22BlockModelWrite(t, h.store, h.sid)
 
 		_, err := rt.callProviderOnce([]providers.Message{{Role: "user", Content: "hello"}}, nil)
 
