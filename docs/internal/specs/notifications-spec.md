@@ -2206,7 +2206,7 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 **Traces to**: US-7 AC-3 · **Category**: Happy Path
 - **Given** Debug selected and a chat with one successful reply and one failed reply
 - **When** the chat renders
-- **Then** session, turn, tool-call, approval and request ids and the full masked failure detail are shown
+- **Then** session, turn, tool-call, ~~approval~~ (25 Dec 2026, LK-9) and request ids and the full masked failure detail are shown
 - **And** no raw request or response of the successful call is shown (D66)
 - **And (25 Dec 2026)** Technical details show the chat ID and the turn ID when they are known; a line whose ID is not known is left out, never shown empty
 - **25 Dec 2026:** the approval ID is not added to the permission card; that card stays as it is (LK-9). The tool-call ID already shows in the raw part of a tool row at Debug, so it is not added again.
