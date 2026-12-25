@@ -362,9 +362,13 @@ HANG_CAP="${SELFCHECK_HANG_CAP:-40}"
 run_cluster_bounded() { # $1 tiers-spec
   OUT="$TMP/out.txt"
   : > "$FAKE_RUN"
+  # a stalled git fetch ends by itself within about 20 seconds (git obeys the
+  # low-speed and ssh timeouts) instead of outliving the cap
   PATH="$TMP/bin:$PATH" CI_CLUSTER_APP=selfcheck CI_CLUSTER_START_TIMEOUT=20 CI_CLUSTER_LOG_DIR="$FAKE_DIR/logs" \
     CI_CLUSTER_TIERS="$1" CI_CLUSTER_WATCH_INTERVAL=1 CI_CLUSTER_DEAD_STRIKES=2 \
     CI_CLUSTER_CONTROL_TIMEOUT=2 CI_CLUSTER_REAP_GRACE=2 GIT_TERMINAL_PROMPT=0 \
+    GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=20 \
+    GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3" \
     bash "$CLUSTER" "$FULL" >"$OUT" 2>&1 &
   local p=$! i=0
   while running "$p" && [ "$i" -lt "$HANG_CAP" ]; do sleep 1; i=$((i + 1)); done

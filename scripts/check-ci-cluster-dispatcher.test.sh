@@ -50,16 +50,26 @@ run_guard() {
   RUN_PID=''
 }
 # group_members <pgid>: who is still in that process group (ps by pgid — works
-# on macOS and Linux alike).
-group_members() { ps -ax -o pgid=,pid=,args= 2>/dev/null | awk -v g="$1" '$1 + 0 == g + 0'; }
+# on macOS and Linux alike). Fails when the process list itself is unavailable:
+# a check that cannot look must not pass.
+group_members() {
+  local out
+  out=$(ps -ax -o pgid=,pid=,args= 2>/dev/null) || return 1
+  printf '%s\n' "$out" | awk -v g="$1" '$1 + 0 == g + 0'
+}
 # assert_group_ends <label> <pgid>: directly after the run, wait up to 5 s for
 # every member of the run's process group to end, then PASS or FAIL. This
 # observes membership; it reports and never signals (#2256) — so it also sees
-# children with no marker on their command line.
+# children with no marker on their command line. A failing process list is a
+# FAIL, never a PASS.
 assert_group_ends() { # $1 label $2 group id (the run leader's pid)
   local label="$1" g="$2" left='' i
   for i in 1 2 3 4 5; do
-    left="$(group_members "$g")"
+    if ! left="$(group_members "$g")"; then
+      echo "  FAIL [$label-leaks]: could not list processes — cannot prove the group is gone"
+      FAIL=$((FAIL + 1))
+      return
+    fi
     [ -z "$left" ] && break
     [ "$i" -eq 5 ] || sleep 1
   done
