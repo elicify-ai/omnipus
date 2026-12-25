@@ -143,6 +143,24 @@ jobs:
           fi
           echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
 
+      - name: Record what is in the image
+        run: |
+          set -euo pipefail
+          built="$(sha256sum src/dist/omnipus_linux_amd64*/omnipus | cut -d' ' -f1)"
+          inside="$(docker run --rm --entrypoint sha256sum "$IMAGE_ID" /usr/local/bin/omnipus | cut -d' ' -f1)"
+          echo "program built=$built in-image=$inside"
+          [ "$built" = "$inside" ] || { echo "::error::the program in the image is not the one built here"; exit 1; }
+          files="$RUNNER_TEMP/image-files.txt"
+          docker run --rm --entrypoint find "$IMAGE_ID" / -xdev -type f -not -path '/proc/*' -not -path '/sys/*' > "$files"
+          echo "files in image: $(wc -l < "$files")"
+          echo "packaged files by folder:"
+          grep '^/usr/local/' "$files" | cut -d/ -f1-7 | sort | uniq -c | awk "NR<=60"
+          if grep -E '/(pdfium|documents)_(linux|darwin|windows)_(amd64|arm64)\.(tar\.gz|zip)$' "$files"; then
+            echo "::error::a placeholder download file is in the image"
+            exit 1
+          fi
+          echo "placeholder download files in image: 0"
+
       # The driver runs as root: the container is root and writes the mounted
       # ./data with owner-only permissions, so the runner user could not read
       # cli.token or the session transcripts. Everything the driver needs is
@@ -234,6 +252,24 @@ jobs:
             exit 1
           fi
           echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+
+      - name: Record what is in the image
+        run: |
+          set -euo pipefail
+          built="$(sha256sum src/dist/omnipus_linux_amd64*/omnipus | cut -d' ' -f1)"
+          inside="$(docker run --rm --entrypoint sha256sum "$IMAGE_ID" /usr/local/bin/omnipus | cut -d' ' -f1)"
+          echo "program built=$built in-image=$inside"
+          [ "$built" = "$inside" ] || { echo "::error::the program in the image is not the one built here"; exit 1; }
+          files="$RUNNER_TEMP/image-files.txt"
+          docker run --rm --entrypoint find "$IMAGE_ID" / -xdev -type f -not -path '/proc/*' -not -path '/sys/*' > "$files"
+          echo "files in image: $(wc -l < "$files")"
+          echo "packaged files by folder:"
+          grep '^/usr/local/' "$files" | cut -d/ -f1-7 | sort | uniq -c | awk "NR<=60"
+          if grep -E '/(pdfium|documents)_(linux|darwin|windows)_(amd64|arm64)\.(tar\.gz|zip)$' "$files"; then
+            echo "::error::a placeholder download file is in the image"
+            exit 1
+          fi
+          echo "placeholder download files in image: 0"
 
       # Same root-user reasoning as the scripted pass; the model key reaches
       # root's environment only through --preserve-env, only in this step,
