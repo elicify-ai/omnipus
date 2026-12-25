@@ -153,7 +153,8 @@ func TestIsolationTurnCheck1979_ResumeRefusedAndCopyStays(t *testing.T) {
 	}
 }
 
-// The check that cannot run refuses too, with the system's reason.
+// The check that cannot run refuses too, with one plain reason that carries no
+// system text.
 func TestIsolationTurnCheck1979_CheckThatCannotRunRefuses(t *testing.T) {
 	al, _ := newSteerAL(t)
 	copyDir := filepath.Join(t.TempDir(), "children", "child-2")
@@ -179,7 +180,7 @@ func TestIsolationTurnCheck1979_CheckThatCannotRunRefuses(t *testing.T) {
 		t.Fatalf("seed: %v", err)
 	}
 	_, err := al.withIsolationTurnRoot(context.Background(), rec)
-	want := turnCheck1979Refusal(copyDir, "it could not be checked: not a directory")
+	want := turnCheck1979Refusal(copyDir, "Omnipus could not read all of its git data")
 	if !errors.Is(err, errIsolationCopyUnusable) || err.Error() != want {
 		t.Fatalf("turn root refusal = %v\nwant %q", err, want)
 	}

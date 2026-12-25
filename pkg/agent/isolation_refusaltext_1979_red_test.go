@@ -10,7 +10,9 @@ package agent
 // "delegation-isolated-workspace-spec.md", "Unsafe-copy check at admission
 // and before every turn": one text before the helper starts (D-A5), one text
 // when a turn is refused. An outside program's first or resumed start uses
-// the turn text. <reason> is the observed cause; the spec does not fix it.
+// the turn text. <reason> is the observed cause. For a copy whose git data
+// cannot all be read it is one fixed text (refusal1979Unread); otherwise the
+// spec does not fix the wording.
 
 import (
 	"context"
@@ -230,9 +232,13 @@ func refusal1979Start(t *testing.T, c gitdir1979Child, frame, copyDir string) {
 // repository's objects.
 const refusal1979Borrows = "its .git folder borrows objects from another repository"
 
+// refusal1979Unread is the plain reason of a copy whose check cannot finish
+// because something in it cannot be read.
+const refusal1979Unread = "Omnipus could not read all of its git data"
+
 // refusal1979Shape is a state the unsafe-copy check must refuse. reason is the
-// refusal's plain reason, naming the observed cause; noteCause is how the
-// reason of the end-of-copy note ends.
+// refusal's plain reason, naming the observed cause; noteCause is the reason in
+// the end-of-copy note.
 type refusal1979Shape struct {
 	name      string
 	spoil     func(t *testing.T, copyDir, proj string)
@@ -248,7 +254,7 @@ var (
 	refusal1979Undecided = refusal1979Shape{"undecided", func(t *testing.T, copyDir, _ string) {
 		t.Helper()
 		refusal1979Unreadable(t, copyDir)
-	}, "it could not be checked: not a directory", "not a directory"}
+	}, refusal1979Unread, refusal1979Unread}
 )
 
 // refusal1979Unreadable leaves the check unable to finish: the object store's
@@ -293,8 +299,8 @@ func refusal1979Messages(t *testing.T, texts []string, copyDir, reason, noteCaus
 		tail := "). It stays at folder " + copyDir + "."
 		got, framed := strings.CutPrefix(texts[0], head)
 		got, closed := strings.CutSuffix(got, tail)
-		if !framed || !closed || (got != noteCause && !strings.HasSuffix(got, ": "+noteCause)) {
-			t.Errorf("first message = %q\nwant the end-of-copy note %q<a reason ending %q>%q", texts[0], head, noteCause, tail)
+		if !framed || !closed || got != noteCause {
+			t.Errorf("first message = %q\nwant %q", texts[0], head+noteCause+tail)
 		}
 	}
 	refusal := "failed: " + refusal1979Sentence(refusal1979Turn, copyDir, reason)
@@ -852,7 +858,7 @@ func TestIsolationUnsafeCopyShapes1979(t *testing.T) {
 			moveAway(t, copyDir)
 			gitdir1979Write(t, copyDir, "not a folder\n")
 		}, true, "a link or a file"},
-		{"metadata_cannot_be_checked", refusal1979Unreadable, false, "not a directory"},
+		{"metadata_cannot_be_checked", refusal1979Unreadable, false, refusal1979Unread},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			copyDir := filepath.Join(wsDir, "children", "shape-"+row.name)
@@ -869,8 +875,14 @@ func TestIsolationUnsafeCopyShapes1979(t *testing.T) {
 			if err == nil || (row.unsafe && !errors.Is(err, gitevidence.ErrCopyUnsafe)) {
 				t.Fatalf("VerifyCopyGitDir = %v, want a refusal", err)
 			}
-			if got := gitevidence.PlainCopyProblem(err); !strings.Contains(got, row.cause) {
+			// An unsafe shape names its cause in words of its own; a check that
+			// cannot read the copy gives one fixed reason.
+			got := gitevidence.PlainCopyProblem(err)
+			if row.unsafe && !strings.Contains(got, row.cause) {
 				t.Errorf("plain reason = %q, want it to name %q", got, row.cause)
+			}
+			if !row.unsafe && got != row.cause {
+				t.Errorf("plain reason = %q, want %q", got, row.cause)
 			}
 		})
 	}
