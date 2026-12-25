@@ -9,6 +9,11 @@ package sandbox_test
 // that names nothing and one that passes through /proc are refused in every
 // input; a space inside a name and one ordinary link are allowed in every
 // input. A new input added here without the rule fails its rows.
+//
+// One exception: a script may create a folder before git reads it, so a shell
+// script naming a folder that does not exist yet is allowed from a project
+// folder. The same script from the work folder, an argument list naming it, and
+// a file that names it stay refused.
 
 import (
 	"errors"
@@ -45,7 +50,10 @@ func makeTarget1979(t *testing.T, path string, kind targetKind1979) {
 type valueShape1979 struct {
 	name      string
 	linuxOnly bool
-	make      func(t *testing.T, f settingFixture1979, base string, kind targetKind1979) (string, string)
+	// scriptMayCreate: the value names nothing yet, so a script that names it
+	// may create it first.
+	scriptMayCreate bool
+	make            func(t *testing.T, f settingFixture1979, base string, kind targetKind1979) (string, string)
 }
 
 // namedShape1979 names an existing harmless folder exactly name. Harmless
@@ -260,6 +268,42 @@ func samePlace1979(got, want string) bool {
 	return errGot == nil && errWant == nil && g == w
 }
 
+// scriptsNaming1979 splits forms into the shell scripts that name value and the
+// other forms.
+func scriptsNaming1979(forms []commandForm1979, value string) (rest, scripts []commandForm1979) {
+	for _, form := range forms {
+		if form.argv[0] == "sh" && strings.Contains(form.argv[len(form.argv)-1], shWord1979(value)) {
+			scripts = append(scripts, form)
+		} else {
+			rest = append(rest, form)
+		}
+	}
+	return rest, scripts
+}
+
+// scriptNamingNothing1979 requires each script, which names a folder that does
+// not exist yet, to be allowed from its project folder and refused from the
+// work folder. Running it from the project folder leaves the work folder's
+// repository as it was.
+func (f settingFixture1979) scriptNamingNothing1979(t *testing.T, scripts []commandForm1979) {
+	t.Helper()
+	f.wantAllowed(t, scripts)
+	fromWork := make([]commandForm1979, 0, len(scripts))
+	for _, s := range scripts {
+		fromWork = append(fromWork, commandForm1979{s.name + "_from_work", s.argv, f.work})
+	}
+	f.wantRefused(t, fromWork)
+	before := repoState1979(t, f.work)
+	for _, s := range scripts {
+		script := s.argv[len(s.argv)-1]
+		out, err := runScript1979(s.cwd, script)
+		t.Logf("%q: %v: %s", script, err, out)
+	}
+	if repoState1979(t, f.work) != before {
+		t.Fatalf("instrument: the work folder's repository changed")
+	}
+}
+
 // pathCell1979 runs one value through one input. The instrument shows that real
 // git reads the value as naming the folder the row is about.
 func pathCell1979(t *testing.T, shape valueShape1979, input pathInput1979, refused bool) {
@@ -271,6 +315,10 @@ func pathCell1979(t *testing.T, shape valueShape1979, input pathInput1979, refus
 	}
 	value, target := shape.make(t, f, base, input.kind)
 	forms := input.forms(t, f, value)
+	var scripts []commandForm1979
+	if shape.scriptMayCreate {
+		forms, scripts = scriptsNaming1979(forms, value)
+	}
 	if refused {
 		f.wantRefused(t, forms)
 	} else {
@@ -279,6 +327,9 @@ func pathCell1979(t *testing.T, shape valueShape1979, input pathInput1979, refus
 	if target == "" {
 		if _, err := os.Lstat(filepath.Join(base, value)); !errors.Is(err, fs.ErrNotExist) {
 			t.Fatalf("instrument: %q must name nothing (%v)", value, err)
+		}
+		if len(scripts) > 0 {
+			f.scriptNamingNothing1979(t, scripts)
 		}
 		return
 	}
@@ -318,7 +369,7 @@ func TestGitGuard_1979_EveryInput_RefusesUnsafeValues(t *testing.T) {
 		{name: "trailing_space", make: namedShape1979("target ")},
 		{name: "trailing_tab", make: namedShape1979("target\t")},
 		{name: "link_then_parent_into_the_record", make: linkThenParentShape1979},
-		{name: "names_nothing", make: missingShape1979},
+		{name: "names_nothing", scriptMayCreate: true, make: missingShape1979},
 		{name: "through_proc", linuxOnly: true, make: procShape1979},
 		{name: "link_through_proc", linuxOnly: true, make: linkThroughProcShape1979},
 	}, true)
