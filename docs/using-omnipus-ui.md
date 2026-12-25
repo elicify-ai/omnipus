@@ -255,7 +255,7 @@ Full content you load is kept only while you stay in the chat. Leaving the chat 
 
 ### Answering a question card
 
-When an agent asks you questions, a card docks above the message box with one tab per question. The card shows the name of the agent that asks, and the agent's internal id only when the agent has no name on record. Every question can be answered with the keyboard alone:
+When an agent asks you questions, a card docks above the message box with one tab per question. The card shows the name of the agent that asks; if the name is not available, it shows the agent's internal id instead. Every question can be answered with the keyboard alone:
 
 - **↑** and **↓** move between the options and the free-text field; **Space** selects or clears an option.
 - **Enter** confirms the question and moves to the next unanswered one. Choosing an option — by click or **Space** — never moves on by itself; on a question with nothing chosen yet, **Enter** on an option picks it and moves on in one step.
