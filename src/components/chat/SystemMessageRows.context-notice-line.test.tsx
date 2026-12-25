@@ -70,6 +70,6 @@ describe('the chat-shortened notice is a system line (§11.2)', () => {
     const ordinary = { id: 'ordinary-copy', role: 'system', content: NOTICE, timestamp: '2026-12-25T04:00:00Z', status: 'done' } as ChatMessage
     render(<VirtualSystemMessageRow message={ordinary} />)
     expect(screen.getByText(NOTICE, { exact: true })).toBeInTheDocument()
-    expect(screen.getByTestId('system-line'), 'the record, not the words, makes the notice').not.toHaveAttribute('data-line-id', 'context:ordinary-copy')
+    expect(screen.getByTestId('system-line'), 'the record, not the words, makes the notice').toHaveAttribute('data-line-id', 'system:ordinary-copy')
   })
 })
