@@ -69,6 +69,21 @@ var am1857Facts = map[string]string{
 	"model":   "test-model-1857",
 	"n":       "7",
 	"minutes": "3",
+	// The other catalogue slots, one fact each (#1604, notifications spec
+	// section 13.7).
+	"agent":           "Test Agent 1857",
+	"host":            "openrouter.ai",
+	"limit_name":      "tool calls",
+	"model_requested": "test-requested-1857",
+	"model_used":      "test-used-1857",
+	"path":            "/srv/agents/test-1857",
+	"provider":        "OpenRouter",
+	"provider_says":   "Insufficient balance",
+	"reason":          "connection refused",
+	"seconds":         "30",
+	"task":            "Test task 1857",
+	"tool":            "bash",
+	"value":           "5",
 }
 
 func am1857Fill(t *testing.T, template string, facts map[string]string) string {

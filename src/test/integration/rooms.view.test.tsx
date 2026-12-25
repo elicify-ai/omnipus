@@ -142,7 +142,9 @@ describe('RoomScreen header and request states — FR-171/175/201; §6.11', () =
     const panel = await screen.findByTestId('participants-panel')
     expect(await within(panel).findByText(label, { exact: true })).toBeVisible()
     if (state === 'unknown' || state === 'held') expect(screen.queryByText('working', { exact: true })).toBeNull()
-    if (state === 'interrupted') expect(screen.getByRole('button', { name: /^ask again$/i })).toBeEnabled()
+    // The group line has its own Ask again (notifications spec §11.1 LK-1);
+    // this checks the one in Participants.
+    if (state === 'interrupted') expect(within(panel).getByRole('button', { name: /^ask again$/i })).toBeEnabled()
     if (state === 'awaiting_approval' || state === 'waiting_on_user') {
       // #1449 FR-028 adds a second Jim link on the working line;
       // FR-035 / S-52 separately require this link in Participants.

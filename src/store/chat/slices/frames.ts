@@ -2101,6 +2101,9 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                       if (errorEntryId) msg.errorEntryId = errorEntryId
                       if (llmError.facts) msg.errorFacts = llmError.facts
                     }
+                    // S-64: the failed reply keeps the turn the browser
+                    // knows, read before endTurnState clears it below.
+                    if (resolvedStatus === 'error' && !msg.turnId && draft.activeTurnId) msg.turnId = draft.activeTurnId
                   }
                   draft.isStreaming = false
                   if (clearReplayingNow) {
@@ -2120,6 +2123,9 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
               // then the live frame arrived): do not mint a duplicate.
               if (lastIsSameError) {
                 return produce(b, (draft) => {
+                  // S-64: an error bubble without a turn takes the one the browser knows.
+                  const last = lastMsgId ? draft.messagesById[lastMsgId] : undefined
+                  if (last && !last.turnId && draft.activeTurnId) last.turnId = draft.activeTurnId
                   draft.isStreaming = false
                   if (clearReplayingNow) draft.isReplaying = false
                   markTurnFinished(targetSid, draft.activeTurnId)
@@ -2143,6 +2149,9 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
                 timestamp: new Date().toISOString(),
                 status: isCancelAck ? 'interrupted' : 'error',
                 isStreaming: false,
+                // S-64: a reply that failed before its first word keeps the
+                // turn the browser knows (cleared just below); unknown: none.
+                ...(!isCancelAck && b.activeTurnId ? { turnId: b.activeTurnId } : {}),
                 ...(!isCancelAck && llmError
                   ? {
                       errorCode: llmError.code,

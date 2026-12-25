@@ -20,6 +20,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
+	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
 const t29Message = "provider attempt failed"
@@ -146,10 +147,46 @@ func TestPerAttemptWarnLine(t *testing.T) {
 	})
 }
 
-// t29Records returns the persisted system lines of a session as JSON.
+// t29Turn prepares one turn whose primary model fails with each error in turn
+// and then answers. With a backup, a second model follows the primary.
+func t29Turn(t *testing.T, primary *issue1478Provider, backup *issue1478Provider) (*wu22Harness, *agentLoopRunTurn) {
+	t.Helper()
+	h := wu22NewHarness(t, primary)
+	candidates := []providers.FallbackCandidate{{Provider: "p", Model: "m"}}
+	pool := map[string]providers.LLMProvider{"p": primary}
+	if backup != nil {
+		candidates = append(candidates, providers.FallbackCandidate{Provider: "q", Model: "n"})
+		pool["q"] = backup
+	}
+	h.agent.Model, h.agent.Candidates = "m", candidates
+	h.agent.StoreProviderPool(pool)
+	h.al.fallback = providers.NewFallbackChain(providers.NewCooldownTracker()).
+		WithRetryWait(func(ctx context.Context, _ time.Duration) error { return ctx.Err() })
+	rt := h.responseStage().rq.ri.rf.rt
+	rt.activeCandidates, rt.activeProvider, rt.llmModel = candidates, primary, "m"
+	return h, rt
+}
+
+// t29Failing fails the first n calls with a lost connection, then answers.
+func t29Failing(n int) *issue1478Provider {
+	return &issue1478Provider{script: func(_ context.Context, call int) (*providers.LLMResponse, error) {
+		if call <= n {
+			return nil, t29ConnReset()
+		}
+		return &providers.LLMResponse{Content: "back"}, nil
+	}}
+}
+
+// t29Records returns the persisted system lines of the turn's own chat.
 func t29Records(t *testing.T, h *wu22Harness) []map[string]any {
 	t.Helper()
-	entries, err := h.store.ReadTranscript(h.sid)
+	return t29RecordsIn(t, h, h.sid)
+}
+
+// t29RecordsIn returns the persisted system lines of a chat as JSON.
+func t29RecordsIn(t *testing.T, h *wu22Harness, sessionID string) []map[string]any {
+	t.Helper()
+	entries, err := h.store.ReadTranscript(sessionID)
 	require.NoError(t, err)
 	var records []map[string]any
 	for _, entry := range entries {
@@ -189,6 +226,53 @@ func TestRecoveryRecordLine(t *testing.T) {
 		require.Empty(t, t29Records(t, h))
 	})
 
+	t.Run("one retry is counted in the singular", func(t *testing.T) {
+		h, _, err := t29Call(t, t29ConnReset())
+
+		require.NoError(t, err)
+		records := t29Records(t, h)
+		require.Len(t, records, 1)
+		require.Regexp(t, regexp.MustCompile(`^Connection to \S.* restored after 1 retry \(\d+ s\)\.$`), records[0]["text"])
+		require.NotContains(t, records[0]["text"], "1 retries")
+	})
+
+	t.Run("a turn that ends in an error records no recovery", func(t *testing.T) {
+		primary := t29Failing(50)
+		h, rt := t29Turn(t, primary, nil)
+
+		_, err := rt.callProviderOnce([]providers.Message{{Role: "user", Content: "hello"}}, nil)
+
+		require.Error(t, err, "SETUP: the provider never comes back")
+		require.Greater(t, primary.calls, 1, "SETUP: the turn did retry")
+		require.Empty(t, t29Records(t, h))
+	})
+
+	t.Run("a backup model that answers at its first try records no recovery", func(t *testing.T) {
+		primary, backup := t29Failing(50), t29Failing(0)
+		h, rt := t29Turn(t, primary, backup)
+
+		_, err := rt.callProviderOnce([]providers.Message{{Role: "user", Content: "hello"}}, nil)
+
+		require.NoError(t, err)
+		require.Positive(t, primary.calls, "SETUP: the first model was tried and failed")
+		require.Equal(t, 1, backup.calls, "SETUP: the backup answered at its first try")
+		require.Empty(t, t29Records(t, h))
+	})
+
+	t.Run("a helper records the recovery in its own chat", func(t *testing.T) {
+		h, rt := t29Turn(t, t29Failing(2), nil)
+		top, err := h.store.NewSession(session.SessionTypeChat, "webchat", h.agent.ID)
+		require.NoError(t, err)
+		h.ts.routingSessionID = session.RoutingSessionID(top.ID)
+		require.NotEqual(t, h.sid, top.ID, "SETUP: the helper's chat is not the top chat")
+
+		_, err = rt.callProviderOnce([]providers.Message{{Role: "user", Content: "hello"}}, nil)
+
+		require.NoError(t, err)
+		require.Len(t, t29Records(t, h), 1, "the chat of the turn that waited carries the line")
+		require.Empty(t, t29RecordsIn(t, h, top.ID), "the top chat carries no copy")
+	})
+
 	t.Run("a record that cannot be saved is still sent and logged once (FR-L2-2)", func(t *testing.T) {
 		provider := &issue1478Provider{script: func(_ context.Context, call int) (*providers.LLMResponse, error) {
 			if call <= 2 {
@@ -208,8 +292,16 @@ func TestRecoveryRecordLine(t *testing.T) {
 		previous := slog.Default()
 		slog.SetDefault(slog.New(logger.NewSlogHandler()))
 		t.Cleanup(func() { slog.SetDefault(previous) })
+		// The fault is on the real transcript append: an earlier entry saves, then
+		// the transcript path refuses writes.
+		require.NoError(t, h.store.AppendTranscript(h.sid, session.TranscriptEntry{
+			ID: "t29-before-fault", Type: session.EntryTypeSystem, Content: "saved before the fault",
+		}), "SETUP: the transcript saves before the fault")
+		restore := steeringReviewBlockTranscript(t, h.store, h.sid)
+		require.Error(t, h.store.AppendTranscript(h.sid, session.TranscriptEntry{
+			ID: "t29-during-fault", Type: session.EntryTypeSystem, Content: "refused by the fault",
+		}), "SETUP: the transcript save returns an error")
 		readLog := captureLogFile(t, logger.WARN)
-		restore := wu22BlockModelWrite(t, h.store, h.sid)
 
 		_, err := rt.callProviderOnce([]providers.Message{{Role: "user", Content: "hello"}}, nil)
 

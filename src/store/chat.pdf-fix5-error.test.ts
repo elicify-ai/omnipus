@@ -59,7 +59,7 @@ describe('PDF C1 model-specific bubble and trust boundary', () => {
   for (const mode of ['live', 'replay'] as const) {
     it(`${mode}: controller-authored C1 displays the actual model without verbose mode`, () => {
       deliver(mode, {
-        code: 'model_list_unavailable', message: C1, retryable: false, provider_message: true,
+        code: 'model_list_unavailable', message: C1, retryable: false, message_assembled: true,
       })
       const messages = getMessages(useChatStore.getState().sessionsById[SID])
       expect(messages).toHaveLength(1)

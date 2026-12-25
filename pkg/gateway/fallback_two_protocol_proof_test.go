@@ -35,8 +35,18 @@ import (
 const (
 	proofPrimaryModel  = "MiniMax-M3.1-Flash-Preview"
 	proofFallbackModel = "deepseek/deepseek-v4.1-flash"
-	proofNote          = "Answered by the Fallback model (deepseek/deepseek-v4.1-flash) because MiniMax-M3.1-Flash-Preview was unavailable."
+	proofNotePrefix    = "Answered by the Fallback model (deepseek/deepseek-v4.1-flash) because MiniMax-M3.1-Flash-Preview was unavailable"
 )
+
+// proofNote is the note one row must write. It quotes the primary's words when
+// the provider answered with some (notifications spec §11.4 item 3, S-107,
+// FR-051); a refused connection has none.
+func proofNote(words string) string {
+	if words == "" {
+		return proofNotePrefix + "."
+	}
+	return proofNotePrefix + `: "` + words + `".`
+}
 
 type proofHit struct {
 	Model string
@@ -174,14 +184,21 @@ func proofDataRoot(gatewayHome string) string {
 	return filepath.Dir(gatewayHome)
 }
 
-func countProofNotes(gatewayHome string) int {
+// countProofNotes counts text in the transcripts, written as JSON writes it
+// inside a string.
+func countProofNotes(gatewayHome, text string) int {
+	encoded, err := json.Marshal(text)
+	if err != nil {
+		panic(err)
+	}
+	needle := string(encoded[1 : len(encoded)-1])
 	n := 0
 	_ = filepath.Walk(proofDataRoot(gatewayHome), func(path string, info os.FileInfo, walkErr error) error {
 		// Unreadable entries are skipped, never fatal: only readable
 		// transcript.jsonl files are counted.
 		if walkErr == nil && info != nil && !info.IsDir() && strings.HasSuffix(path, "transcript.jsonl") {
 			if raw, readErr := os.ReadFile(path); readErr == nil {
-				n += strings.Count(string(raw), proofNote)
+				n += strings.Count(string(raw), needle)
 			}
 		}
 		return nil
@@ -210,7 +227,7 @@ func proofTextHas(frames []map[string]any, gatewayHome, token string) bool {
 	return found
 }
 
-func driveProofTurn(t *testing.T, gw *testutil.TestGateway, home string, timeout time.Duration) []map[string]any {
+func driveProofTurn(t *testing.T, gw *testutil.TestGateway, home, note string, timeout time.Duration) []map[string]any {
 	t.Helper()
 	wsURL := "ws" + strings.TrimPrefix(gw.URL, "http") + "/api/v1/chat/ws"
 	conn, resp, err := websocket.DefaultDialer.Dial(wsURL, nil)
@@ -254,7 +271,7 @@ func driveProofTurn(t *testing.T, gw *testutil.TestGateway, home string, timeout
 			continue
 		}
 		noteDeadline := time.Now().Add(2 * time.Second)
-		for time.Now().Before(noteDeadline) && countProofNotes(home) < 1 {
+		for time.Now().Before(noteDeadline) && countProofNotes(home, note) < 1 {
 			time.Sleep(50 * time.Millisecond)
 		}
 		break
@@ -368,8 +385,9 @@ func TestFallbackTwoProtocolProof(t *testing.T) {
 				}}),
 			)
 
-			frames := driveProofTurn(t, gw, gw.HomeDir(), tc.timeout)
-			notes := countProofNotes(gw.HomeDir())
+			frames := driveProofTurn(t, gw, gw.HomeDir(), proofNote(tc.message), tc.timeout)
+			notes := countProofNotes(gw.HomeDir(), proofNotePrefix)
+			quoted := countProofNotes(gw.HomeDir(), proofNote(tc.message))
 
 			if tc.wantFallback {
 				if primary != nil {
@@ -382,6 +400,7 @@ func TestFallbackTwoProtocolProof(t *testing.T) {
 				require.Equal(t, []string{proofFallbackModel}, fallback.models())
 				require.True(t, proofTextHas(frames, gw.HomeDir(), token), "the answer must contain the token only stub B returns")
 				require.Equal(t, 1, notes, "the transcript must contain the fallback note exactly once")
+				require.Equal(t, 1, quoted, "the saved note must read: %s", proofNote(tc.message))
 				frame := fallbackFrame(frames)
 				require.NotNil(t, frame, "a provider_fallback frame must be sent on the websocket")
 				require.Equal(t, proofFallbackModel, frame["answered_model"])

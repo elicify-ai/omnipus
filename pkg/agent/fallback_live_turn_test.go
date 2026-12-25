@@ -150,9 +150,10 @@ func TestProviderFallbackLiveTurn(t *testing.T) {
 			require.Len(t, notes, wantFallbacks, "real transcript wiring must not suppress the fallback hook")
 			if wantFallbacks == 1 {
 				require.Greater(t, noteIndex, answerIndex, "FB-2: saved note follows the assistant answer")
-				wantNote := "Answered by the Fallback model (final-x2) because primary-y was unavailable."
+				// S-107/FR-051: the note quotes the first model's words.
+				wantNote := `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded".`
 				if tc.code == "model_retired" {
-					wantNote += " Pick a new model in the agent's settings."
+					wantNote = `Answered by the Fallback model (final-x2) because primary-y was unavailable: "model has been decommissioned". Pick a new model in the agent's settings.`
 				}
 				require.Equal(t, wantNote, notes[0].Content)
 			}

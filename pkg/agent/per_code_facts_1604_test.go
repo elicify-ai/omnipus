@@ -9,12 +9,14 @@ package agent
 // filled from the inputs below; the trust flag and the provider's words are
 // read from the JSON the wire carries, so the field names are the contract's.
 //
-// Not covered here: the final network and provider-error forms name the host,
-// which no field carries into the assembly yet; the replay accessor after a
-// reload is a gateway matter.
+// Not covered here: the final network and provider-error forms that name the
+// host, which no field carries into the assembly yet (a network failure with no
+// known host is covered); the replay accessor after a reload is a gateway
+// matter.
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"testing"
@@ -72,7 +74,7 @@ func TestPerCodeFactsAndVariants(t *testing.T) {
 		},
 		{
 			code: "context_too_long", status: 400, says: "This model's maximum context length is 8192 tokens",
-			want: fmt.Sprintf(`This conversation is too long for m1, even after I trimmed older turns. %s said: "This model's maximum context length is 8192 tokens". Start a new chat, shorten the message, or switch to a model with a larger context.`, name),
+			want: fmt.Sprintf(`This conversation is too long for m1, even after I trimmed older turns. %s said: "This model's maximum context length is 8192 tokens". Start a new chat, or switch to a model that can hold more text.`, name),
 		},
 	}
 	for _, row := range quoted {
@@ -120,14 +122,28 @@ func TestPerCodeFactsAndVariants(t *testing.T) {
 
 	t.Run("text the assembly did not write is never marked (S-132)", func(t *testing.T) {
 		limiter := WireLLMError(ErrorPayload{Code: "rate_limited", Message: "rate limit: llm_calls_per_minute (retry after 3s)"})
-		assert.NotEqual(t, true, wireJSON(t, limiter)["message_assembled"])
+		assert.NotEqual(t, true, wireJSON(t, limiter)["message_assembled"], "code %q, sent %q", limiter.Code, limiter.Message)
+		// S-132: the reader sees the catalogue sentence of the code, never the
+		// limiter's own words.
+		assert.Equal(t, "The model provider is temporarily overloaded. Wait a moment, then retry.", limiter.Message)
+
+		// The same holds for the other codes whose catalogue sentence has no
+		// slot to fill: other text gives way to that sentence, unmarked.
+		for code, sentence := range map[string]string{
+			"provider_error": "The model provider answered with an error. Retry in a moment; if it repeats, switch model.",
+			"network":        "I couldn't reach the model provider. Check your network or proxy, then retry.",
+		} {
+			other := WireLLMError(ErrorPayload{Code: code, Message: "upstream refused: request 42 rejected"})
+			assert.Equal(t, sentence, other.Message, "code %q", code)
+			assert.NotEqual(t, true, wireJSON(t, other)["message_assembled"], "code %q, sent %q", other.Code, other.Message)
+		}
 
 		raw := WireLLMError(ErrorPayload{
 			ProviderError: &ProviderError{Status: 418, Body: "teapot says no"},
 			Message:       "teapot says no",
 		})
 		assert.NotEqual(t, "teapot says no", raw.Message)
-		assert.NotEqual(t, true, wireJSON(t, raw)["message_assembled"])
+		assert.NotEqual(t, true, wireJSON(t, raw)["message_assembled"], "code %q, sent %q", raw.Code, raw.Message)
 	})
 
 	t.Run("a stalled provider with a known name uses the N2 line without a host", func(t *testing.T) {
@@ -141,6 +157,27 @@ func TestPerCodeFactsAndVariants(t *testing.T) {
 		assert.Equal(t,
 			fmt.Sprintf("%s stopped sending data for 5 min, so I ended the call. Fix: retry; if it happens again, switch model.", name),
 			wordingQuotes.Replace(llm.Message))
+	})
+
+	t.Run("a network failure with no known host uses the no-facts sentence in chat and outside it", func(t *testing.T) {
+		refused := errors.New("dial tcp: connect: connection refused")
+		failures := map[string]error{
+			"no provider identity":        refused,
+			"provider known, host is not": &ProviderError{Provider: providerID, Model: model, Err: refused},
+		}
+		for situation, failure := range failures {
+			t.Run(situation, func(t *testing.T) {
+				llm := TranslateTurnError(failure)
+
+				require.Equal(t, CodeNetwork, llm.Code)
+				assert.Equal(t,
+					"I couldn't reach the model provider. Check your network or proxy, then retry.",
+					wordingQuotes.Replace(llm.Message))
+				assert.Equal(t,
+					"The model provider can't be reached. Check your network or proxy, then retry.",
+					wordingQuotes.Replace(turnErrorUserText(failure)))
+			})
+		}
 	})
 
 	t.Run("a stalled provider without a name leaves no empty slot", func(t *testing.T) {

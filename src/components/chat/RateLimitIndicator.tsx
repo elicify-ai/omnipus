@@ -81,7 +81,7 @@ export function RateLimitIndicator({
   if (!waiting) return null
   const canRetry = remaining <= 0
   const line: SystemLineContent = canRetry
-    ? { line_id: waiting.line_id, line_type: 'resolved', text: RATE_LIMIT_CLEARED_TEXT, min_level: 'normal' }
+    ? { line_id: waiting.line_id, line_type: 'warning', text: RATE_LIMIT_CLEARED_TEXT, min_level: 'normal' }
     : { ...waiting, text: `${waiting.text} — Retry in ${formatSeconds(remaining)}` }
 
   return (
@@ -94,6 +94,7 @@ export function RateLimitIndicator({
           line={line}
           provenance="live"
           announcement={systemLineAnnouncement(canRetry ? line : waiting)}
+          settled={canRetry}
           testId="rate-limit-line"
         />
       </div>

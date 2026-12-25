@@ -1,1 +1,1 @@
-Omnipus could not fully save or deliver the Judge's conclusion. Check disk space, file permissions and the chat's channel connection, then reload the chat. Set Detail level to Verbose in chat settings for details.
+The Judge's conclusion could not be fully saved or delivered. Check disk space, file permissions and the chat's channel connection, then reload the chat. Set Detail level to Verbose in chat settings for details.

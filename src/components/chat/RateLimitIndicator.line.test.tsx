@@ -1,8 +1,8 @@
 // Notifications spec §11.2 row "RateLimitFrame", chat-message look of 25 Dec
 // 2026: Omnipus's own model-request limit draws no line of its own (the
 // failed reply with the server's sentence is the one line); the tool-call
-// limit is one amber line with its countdown and X, then a grey line once
-// the wait is over; each state is announced once, the countdown never.
+// limit is always a warning line with its countdown and X; its sign turns
+// grey once the wait is over (LK-7); each state is announced once, the countdown never.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RateLimitIndicator } from './RateLimitIndicator'
@@ -57,10 +57,12 @@ describe('RateLimitIndicator', () => {
     expect(liveRegions(container)).toEqual(['Warning: Tool call rate limited'])
     act(() => vi.advanceTimersByTime(2000))
     const row = screen.getByTestId('rate-limit-line')
-    expect(row).toHaveAttribute('data-line-type', 'resolved')
+    expect(row).toHaveAttribute('data-line-type', 'warning')
     expect(row).toHaveTextContent('Retry available — rate limit cleared')
-    expect(liveRegions(container)).toEqual(['Resolved: Retry available — rate limit cleared'])
+    expect(liveRegions(container)).toEqual(['Warning: Retry available — rate limit cleared'])
+    expect(container.querySelector('[data-phosphor-icon]')).toHaveAttribute('data-phosphor-icon', 'Warning')
     expect(container.querySelector('[data-phosphor-icon]')?.getAttribute('class')).toContain('text-[var(--color-muted)]')
+    expect(screen.getByRole('button', { name: 'Dismiss rate limit notice' })).toBeInTheDocument()
   })
 
   it('keeps the X, which dismisses the notice', () => {

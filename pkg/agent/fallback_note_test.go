@@ -9,6 +9,9 @@
 //   - §6 note template: "Answered by the Fallback model ({X}) because {Y}
 //     was unavailable." — the D12 hint ("Pick a new model in the agent's
 //     settings.") appears ONLY when unavailable_code is model_retired.
+//   - Notifications spec §11.4 item 3, S-107 and FR-051: the note quotes why
+//     the first model failed — `because {Y} was unavailable: "{words}".` —
+//     with the words taken as §13.3 says (a plain-text body: its first line).
 //   - Notifications spec §11.4 item 5 and S-107 replace the older §7.4 (D17)
 //     once-per-pair-per-chat cap: the note is saved once per (turn,
 //     unavailable model, answering model). Within one turn a later same-pair
@@ -71,10 +74,15 @@ func (p *fbNoteScriptedProvider) Chat(ctx context.Context, messages []providers.
 	if model != fbNoteFinal {
 		// Every candidate except the final fallback fails: primary-y and
 		// (for the multi-hop test) mid-x1 both hit the unavailable path.
-		// No C-24 retirement phrase → rate_limited, no D12 hint.
+		// No C-24 retirement phrase → rate_limited, no D12 hint. mid-x1 says
+		// something else, so a note quoting the wrong attempt is caught.
+		body := "rate limit exceeded for tenant"
+		if model == fbNoteMid {
+			body = "the middle candidate said no"
+		}
 		return nil, &common.ProviderError{
 			Status:            429,
-			Body:              "rate limit exceeded for tenant",
+			Body:              body,
 			RetryAfterSeconds: 3600,
 		}
 	}
@@ -172,7 +180,7 @@ func TestFallbackNote_ThreeIterationsOneTurn_SingleNote_MIN102(t *testing.T) {
 	notes := fbNoteEntries(t, store, sid)
 	require.Len(t, notes, 1,
 		"3 iterations hitting the same pair must produce exactly ONE note (MIN-102/row 33(a)); got %d", len(notes))
-	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
+	require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`,
 		notes[0].Content, "the note text is the §6 template with the FB-1 pair substituted")
 	require.Equal(t, fbNotePrimary, notes[0].UnavailableModel, "the note must name the unavailable primary")
 	require.Equal(t, fbNoteFinal, notes[0].Model, "the note must name the answering fallback")
@@ -234,7 +242,7 @@ func TestFallbackNote_NoteAfterAssistantEntry_FB2(t *testing.T) {
 	}
 	require.Greater(t, noteIdx, answerIdx,
 		"the note entry (index %d) must sit AFTER the assistant answer entry (index %d) in the persisted transcript (FB-2/MIN-103)", noteIdx, answerIdx)
-	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
+	require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`,
 		entries[noteIdx].Content, "the persisted note is the §6 sentence")
 }
 
@@ -262,9 +270,9 @@ func TestFallbackNote_MultiHopChain_NamesPrimary_MIN103(t *testing.T) {
 
 	notes := fbNoteEntries(t, store, sid)
 	require.Len(t, notes, 1)
-	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
+	require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`,
 		notes[0].Content,
-		"the note must name the PRIMARY (first candidate), not the immediately-preceding failure mid-x1 (MIN-103/§6)")
+		"the note must name the PRIMARY (first candidate) and quote its words, not the immediately-preceding failure mid-x1 (MIN-103/§6, S-107)")
 	require.Equal(t, fbNotePrimary, notes[0].UnavailableModel, "the persisted pair fact is the primary")
 	require.Equal(t, fbNoteFinal, notes[0].Model, "the persisted pair fact is the answering fallback")
 	require.NotContains(t, notes[0].Content, fbNoteMid,
@@ -327,7 +335,7 @@ func TestFallbackNote_OncePerTurnAndPairSurvivesRestart_TranscriptDerived(t *tes
 	notes := fbNoteEntries(t, store2, sid)
 	require.Len(t, notes, 2, "a later turn saves its own note; got %d notes", len(notes))
 	for _, note := range notes {
-		require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
+		require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`,
 			note.Content)
 	}
 }
@@ -364,7 +372,7 @@ func TestFallbackNote_NewTurnSamePair_SavesItsOwnNote(t *testing.T) {
 	require.Len(t, notes, 2, "a NEW turn saves its own note (§11.4 item 5); got %d notes", len(notes))
 	for i, turnID := range []string{"turn-fb-e-1", "turn-fb-e-2"} {
 		require.Equal(t, turnID, notes[i].TurnID)
-		require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.",
+		require.Equal(t, `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded for tenant".`,
 			notes[i].Content, "each note names the pair")
 	}
 }

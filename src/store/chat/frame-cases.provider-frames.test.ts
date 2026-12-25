@@ -2,11 +2,10 @@
 // frame reducers — provider-frames.ts::handleProviderFrame — driven through the
 // REAL useChatStore.handleFrame (frame-cases.catchup.test.ts precedent, not a
 // hand-rolled reducer double). Expected values derive from the spec (§6 exact
-// templates, §7.4/D17 once-per-CHAT-per-pair, MIN-104 qualifier, D12 hint gate)
-// and from the backend rule in
-// pkg/agent/fallback_note.go::queueProviderFallbackNote (frame always emitted,
-// note only when the pair is fresh) — never from the implementation under
-// test.
+// templates, §7.4, MIN-104 qualifier, D12 hint gate) and from the notifications
+// spec §11.4 item 5 and S-107 (one note per turn, unavailable model and
+// answering model; the frame is sent on every fallback) — never from the
+// implementation under test.
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatStore } from './store'
@@ -81,6 +80,8 @@ function providerFallbackFrame(fields: {
   answered?: string
   unavailable?: string
   code?: 'rate_limited' | 'model_retired'
+  /** The server's own note sentence, when the frame carries one. */
+  text?: string
 }): ServerFrame {
   return {
     type: 'provider_fallback',
@@ -89,6 +90,7 @@ function providerFallbackFrame(fields: {
     answered_model: fields.answered ?? 'fallback-x',
     unavailable_model: fields.unavailable ?? 'primary-y',
     unavailable_code: fields.code ?? 'rate_limited',
+    ...(fields.text ? { text: fields.text } : {}),
     seq: fields.seq,
   } as unknown as ServerFrame
 }
@@ -100,6 +102,8 @@ function replayFallbackFrame(fields: {
   unavailable?: string
   message?: string
   code?: 'rate_limited' | 'model_retired'
+  /** The turn the saved note belongs to (its own turn_id); absent on older notes. */
+  turnId?: string
 }): ServerFrame {
   return {
     type: 'replay_provider_fallback',
@@ -110,6 +114,7 @@ function replayFallbackFrame(fields: {
     unavailable_model: fields.unavailable ?? 'primary-y',
     unavailable_code: fields.code ?? 'rate_limited',
     message: fields.message ?? EXPECTED_NOTE_TEXT,
+    ...(fields.turnId ? { turn_id: fields.turnId } : {}),
   } as unknown as ServerFrame
 }
 
@@ -205,7 +210,7 @@ describe('provider_retry — fact threading (§7.1 item 3 / §8 item 2)', () => 
   })
 })
 
-describe('provider_fallback — live path + the D17 once-per-CHAT-per-pair guard', () => {
+describe('provider_fallback — live path, one note per turn and model pair (notifications spec §11.4 item 5, S-107)', () => {
   it('appends exactly one §6 note; a repeat frame for the SAME pair in ONE turn adds no second note', () => {
     useChatStore.getState().handleFrame(providerFallbackFrame({ seq: 10 }))
     useChatStore.getState().handleFrame(providerFallbackFrame({ seq: 11 }))
@@ -217,13 +222,12 @@ describe('provider_fallback — live path + the D17 once-per-CHAT-per-pair guard
     expect(bucket().providerRetryEvent).toBeNull()
   })
 
-  it('D17: the same pair in a NEW turn of the same chat adds no second note (once per CHAT per pair, not per turn)', () => {
-    useChatStore.getState().handleFrame(providerFallbackFrame({ seq: 10, turnId: 'turn-1' }))
-    useChatStore.getState().handleFrame(providerFallbackFrame({ seq: 11, turnId: 'turn-2' }))
+  it('S-107: the same pair in a later turn of the same chat gets its own note, each with its own cause', () => {
+    useChatStore.getState().handleFrame(providerFallbackFrame({ seq: 10, turnId: 'turn-1', text: 'Note quoting "overloaded".' }))
+    useChatStore.getState().handleFrame(providerFallbackFrame({ seq: 11, turnId: 'turn-2', text: 'Note quoting "rate limit exceeded".' }))
 
     const notes = fallbackNotes()
-    expect(notes).toHaveLength(1)
-    expect(notes[0].content).toBe(EXPECTED_NOTE_TEXT)
+    expect(notes.map((n) => n.content)).toStrictEqual(['Note quoting "overloaded".', 'Note quoting "rate limit exceeded".'])
   })
 
   it('a changed pair appends a second note (only a pair change re-notes, §7.4/D17)', () => {
@@ -236,14 +240,58 @@ describe('provider_fallback — live path + the D17 once-per-CHAT-per-pair guard
     expect(notes[1].content).toBe('Answered by the Fallback model (fallback-x) because primary-z was unavailable.')
   })
 
-  it('a pair already shown by replay seeds the guard — a live frame for that pair adds nothing (no live duplicate after load)', () => {
-    useChatStore.getState().handleFrame(replayFallbackFrame({ entryId: 'e1' }))
-    useChatStore.getState().handleFrame(providerFallbackFrame({ seq: 10, turnId: 'turn-2' }))
+  it('a note already shown by replay is not added again by a live frame of the same turn (no double note after a load)', () => {
+    useChatStore.getState().handleFrame(replayFallbackFrame({ entryId: 'e1', turnId: 'turn-1' }))
+    useChatStore.getState().handleFrame(providerFallbackFrame({ seq: 10, turnId: 'turn-1' }))
 
     const notes = fallbackNotes()
     expect(notes).toHaveLength(1)
     // The survivor is the REPLAYED row — proving the live frame appended nothing.
     expect(notes[0].id).toBe('e1')
+  })
+
+  it('S-107: after a replayed note, a later turn with the same pair still gets its own note', () => {
+    useChatStore.getState().handleFrame(replayFallbackFrame({ entryId: 'e1', turnId: 'turn-1' }))
+    useChatStore.getState().handleFrame(providerFallbackFrame({ seq: 10, turnId: 'turn-2' }))
+
+    const notes = fallbackNotes()
+    expect(notes).toHaveLength(2)
+    expect(notes[0].id).toBe('e1')
+    expect(notes[1].content).toBe(EXPECTED_NOTE_TEXT)
+  })
+
+  it('S-107: the saved note replayed while the live one is shown adds no second note (reconnect)', () => {
+    useChatStore.getState().handleFrame(providerFallbackFrame({ seq: 10, turnId: 'turn-1' }))
+    useChatStore.getState().handleFrame(replayFallbackFrame({ entryId: 'e1', turnId: 'turn-1' }))
+
+    expect(fallbackNotes().map((n) => n.content)).toStrictEqual([EXPECTED_NOTE_TEXT])
+  })
+
+  it('S-107: a saved note without a turn id never hides a live note by its model pair', () => {
+    useChatStore.getState().handleFrame(replayFallbackFrame({ entryId: 'e1' }))
+    useChatStore.getState().handleFrame(providerFallbackFrame({ seq: 10, turnId: 'turn-1' }))
+
+    const notes = fallbackNotes()
+    expect(notes).toHaveLength(2)
+    expect(notes[0].id).toBe('e1')
+  })
+
+  it('S-107: saved notes without a turn id are told apart by their entry id, not their pair', () => {
+    useChatStore.getState().handleFrame(replayFallbackFrame({ entryId: 'e1' }))
+    useChatStore.getState().handleFrame(replayFallbackFrame({ entryId: 'e2' }))
+    useChatStore.getState().handleFrame(replayFallbackFrame({ entryId: 'e1' }))
+
+    expect(fallbackNotes().map((n) => n.id)).toStrictEqual(['e1', 'e2'])
+  })
+
+  it('S-107: two saved notes for the same pair from different turns both show after a reload', () => {
+    useChatStore.getState().handleFrame(replayFallbackFrame({ entryId: 'e1', turnId: 'turn-1', message: 'Note quoting "overloaded".' }))
+    useChatStore.getState().handleFrame(replayFallbackFrame({ entryId: 'e2', turnId: 'turn-2', message: 'Note quoting "rate limit exceeded".' }))
+
+    expect(fallbackNotes().map((n) => [n.id, n.content])).toStrictEqual([
+      ['e1', 'Note quoting "overloaded".'],
+      ['e2', 'Note quoting "rate limit exceeded".'],
+    ])
   })
 
   it('a deduped repeat still clears the retry-indicator slot (the guard dedupes the note, not the frame)', () => {
@@ -306,13 +354,13 @@ describe('provider_fallback — live path + the D17 once-per-CHAT-per-pair guard
   it('a live frame deduped as the FIRST fallback still clears the retry-indicator slot (replay-seeded pair)', () => {
     useChatStore.getState().handleFrame(providerRetryFrame({ seq: 5 }))
     expect(bucket().providerRetryEvent).not.toBeNull()
-    // The replay carrier renders the note and seeds the pair; it does not
+    // The replay carrier renders the note and seeds the guard; it does not
     // touch the live retry slot.
-    useChatStore.getState().handleFrame(replayFallbackFrame({ entryId: 'e1' }))
+    useChatStore.getState().handleFrame(replayFallbackFrame({ entryId: 'e1', turnId: 'turn-1' }))
     expect(bucket().providerRetryEvent).not.toBeNull()
     useChatStore.getState().handleFrame(providerFallbackFrame({ seq: 6 }))
 
-    // Deduped (pair seeded) — yet the frame itself still clears the slot.
+    // Deduped (same turn and pair) — yet the frame itself still clears the slot.
     expect(bucket().providerRetryEvent).toBeNull()
     expect(fallbackNotes()).toHaveLength(1)
   })
@@ -486,7 +534,9 @@ describe('provider_status — waiting shows the notice, responding clears it, re
     expect(bucket().providerStatusEvent).toBeNull()
   })
 
-  it('recovered clears BOTH the waiting notice and a stale provider_retry line, and appends exactly one recovered note with the retry count', () => {
+  // Notifications spec §11.3: the server saves the one recovered record line,
+  // so the browser adds no note of its own on recovery.
+  it('recovered clears BOTH the waiting notice and a stale provider_retry line, and adds no message', () => {
     useChatStore.getState().handleFrame(providerRetryFrame({ seq: 1 }))
     expect(bucket().providerRetryEvent).not.toBeNull()
     useChatStore.getState().handleFrame(
@@ -498,25 +548,29 @@ describe('provider_status — waiting shows the notice, responding clears it, re
     expect(bucket().providerRetryEvent).toBeNull()
     expect(bucket().providerStatusEvent).not.toBeNull()
 
+    const before = [...bucket().messageOrder]
+
     useChatStore.getState().handleFrame(providerStatusFrame({ seq: 3, state: 'recovered', retries: 2 }))
 
     expect(bucket().providerStatusEvent).toBeNull()
     expect(bucket().providerRetryEvent).toBeNull()
-    const notes = bucket().messageOrder
-      .map((id) => bucket().messagesById[id])
-      .filter((m) => m.role === 'system' && m.content.includes('came back'))
-    expect(notes).toHaveLength(1)
-    expect(notes[0].content).toBe('Connection came back — the model answered after 2 retries.')
+    expect(bucket().messageOrder, 'the browser adds no note of its own').toEqual(before)
   })
 
-  it('recovered notes the singular after exactly one retry', () => {
-    useChatStore.getState().handleFrame(providerStatusFrame({ seq: 1, state: 'recovered', retries: 1 }))
+  it('recovered with both notices up clears both and adds no message', () => {
+    useChatStore.getState().handleFrame(
+      providerStatusFrame({ seq: 1, state: 'waiting', silentSince: '2026-09-27T00:00:10Z' }),
+    )
+    useChatStore.getState().handleFrame(providerRetryFrame({ seq: 2 }))
+    expect(bucket().providerStatusEvent, 'SETUP: the waiting notice is up').not.toBeNull()
+    expect(bucket().providerRetryEvent, 'SETUP: the retry line is up').not.toBeNull()
+    const before = [...bucket().messageOrder]
 
-    const notes = bucket().messageOrder
-      .map((id) => bucket().messagesById[id])
-      .filter((m) => m.role === 'system' && m.content.includes('came back'))
-    expect(notes).toHaveLength(1)
-    expect(notes[0].content).toBe('Connection came back — the model answered after 1 retry.')
+    useChatStore.getState().handleFrame(providerStatusFrame({ seq: 3, state: 'recovered', retries: 1 }))
+
+    expect(bucket().providerStatusEvent).toBeNull()
+    expect(bucket().providerRetryEvent).toBeNull()
+    expect(bucket().messageOrder, 'the browser adds no note of its own').toEqual(before)
   })
 
   it('contract violation: an unknown state (or a recovered with no retry count) is skipped + logged, rendering no invented copy', () => {

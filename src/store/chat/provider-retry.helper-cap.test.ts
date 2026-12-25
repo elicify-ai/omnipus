@@ -37,9 +37,18 @@ it.each(['helper own', 'idle main named'] as const)('%s at-cap countdown starts 
 
   feed(status('recovered', child, turn, { retries: 1 }))
   const recovered = 'Connection came back — the model answered after 1 retry.'
-  const recoveryRows = own ? lines(container, recovered) : named(container, 'Researcher', recovered)
-  expect(recoveryRows, `dataset3: ${whose} shows exactly one recovery after the120s retry`).toHaveLength(1)
-  expect(recoveryRows[0]).toBeVisible()
-  expect(recoveryRows[0].textContent?.trim()).toBe(own ? recovered : `Researcher: ${recovered}`)
+  if (own) {
+    // Notifications spec §11.3: the server saves the recovered record line;
+    // the browser only clears its notices and adds no note.
+    expect(bucket().providerStatusEvent).toBeNull()
+    expect(bucket().providerRetryEvent).toBeNull()
+    expect(bucket().messageOrder, 'the browser adds no note of its own').toEqual([])
+    expect(lines(container, 'Connection came back')).toHaveLength(0)
+  } else {
+    const recoveryRows = named(container, 'Researcher', recovered)
+    expect(recoveryRows, `dataset3: ${whose} shows exactly one recovery after the120s retry`).toHaveLength(1)
+    expect(recoveryRows[0]).toBeVisible()
+    expect(recoveryRows[0].textContent?.trim()).toBe(`Researcher: ${recovered}`)
+  }
   expect(lines(container, 'Retrying automatically'), 'dataset3: recovery replaces, never stacks with, the countdown').toHaveLength(0)
 })
