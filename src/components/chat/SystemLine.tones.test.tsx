@@ -6,7 +6,7 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { FailedReplyLine, SystemLine } from './SystemLine'
-import type { SystemLineContent, SystemLineType } from '@/lib/system-line-adapter'
+import { carrierToSystemLine, type SystemLineContent, type SystemLineType } from '@/lib/system-line-adapter'
 import { useChatStore } from '@/store/chat'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { emptySessionState } from '@/store/chat/session'
@@ -67,6 +67,16 @@ describe('SystemLine tones', () => {
     expect(sign(container).getAttribute('class')).not.toContain(RED)
     expect(screen.getByTestId('tone-line').className).toContain(MUTED)
     expect(screen.getByText('Error:')).toBeInTheDocument()
+  })
+
+  it.each(['stopped', 'refused', 'bash_failed'] as const)('draws a %s helper line with a grey sign, keeping the hidden Warning prefix', (kind) => {
+    const helper = carrierToSystemLine({ type: 'delegation_line', line_id: `helper-${kind}`, text: 'Mia stopped.', kind })
+    if (!helper) throw new Error('no line')
+    const { container } = render(<SystemLine line={helper} provenance="history" testId="tone-line" />)
+    expect(screen.getByTestId('tone-line')).toHaveAttribute('data-line-type', 'warning')
+    expect(sign(container).getAttribute('class')).toContain(MUTED)
+    expect(sign(container).getAttribute('class')).not.toContain(AMBER)
+    expect(screen.getByText('Warning:')).toBeInTheDocument()
   })
 
   it('draws bright text for an amber line marked as needing the person', () => {

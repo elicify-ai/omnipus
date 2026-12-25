@@ -24,9 +24,11 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useChatStore } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat/types'
 import { useSessionStore } from '@/store/session'
+import { useUiStore } from '@/store/ui'
 import { useSystemLines, type SystemLineEntry } from '@/store/chat/system-lines'
 import { openNotificationTarget } from '@/components/notifications/notificationTargets'
 import { ChatColumn } from './ChatColumn'
+import { useConversationKind } from './conversationSource'
 
 /**
  * A browser-side button on the line that calls an existing function of the
@@ -40,6 +42,13 @@ export interface SystemLineButton {
   /** Text of a tooltip on the button, when the button needs a warning beside it. */
   tooltip?: string
   testId?: string
+  /**
+   * The address the control opens, when it opens a screen of the app (a
+   * group member's main chat, spec U37). The control is then a real link
+   * (role link, with this href, so it can also open in a new tab); a plain
+   * click calls `onClick` for the in-app navigation instead of reloading.
+   */
+  href?: string
 }
 
 export interface SystemLineProps {
@@ -152,7 +161,7 @@ export function systemLineAnnouncement(line: SystemLineContent): string {
   return `${prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`
 }
 
-export function SystemLine({ line, provenance, onAction, button, announcement: announcementOverride, liveRegion = true, testId = 'system-line', textTestId, dataAttributes, state, textLayout, emphasis = false, settled = false }: SystemLineProps) {
+export function SystemLine({ line, provenance, onAction, button, announcement: announcementOverride, liveRegion = true, testId = 'system-line', textTestId, dataAttributes, state, textLayout, emphasis = false, settled: settledProp = false }: SystemLineProps) {
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const reducedMotion = usePrefersReducedMotion()
   const style = LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info
@@ -160,6 +169,8 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
   // A line still in progress shows a clock; the colour stays the type's.
   const IconComponent = inProgress ? Clock : style.icon
   const iconName = inProgress ? 'Clock' : style.iconName
+  // A line the adapter knows to be over (a finished event) is settled too.
+  const settled = settledProp || line.settled === true
   const bright = !settled && (emphasis || EMPHASIS_TYPES.has(line.line_type))
   const animate = inProgress && !reducedMotion
 
@@ -229,7 +240,7 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
           className={cn(
             'min-w-0 break-words',
             textLayout === 'fold' && 'flex-1 truncate group-open:whitespace-pre-wrap group-open:break-words',
-            textLayout === 'wrap' && 'wrap-break-word',
+            textLayout === 'wrap' && 'wrap-break-word whitespace-pre-line',
           )}
         >
           {line.text}
@@ -238,9 +249,6 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
               {' '}
               <q className="whitespace-pre-wrap">{providerSays}</q>
             </>
-          )}
-          {inProgress && (
-            <span aria-hidden="true" className={cn(animate && 'animate-pulse')}>…</span>
           )}
         </span>
         {action && (
@@ -267,7 +275,24 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
 }
 
 function SystemLineButtonControl({ button }: { button: SystemLineButton }) {
-  const control = (
+  const { href, onClick } = button
+  const control = href ? (
+    <Button asChild variant="link" size="sm" className="px-[var(--space-1)] text-[length:var(--type-caption-size)]">
+      <a
+        href={href}
+        data-testid={button.testId}
+        onClick={(event) => {
+          // A modified or middle click keeps the browser's own behaviour
+          // (new tab or window); a plain click navigates inside the app.
+          if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          onClick()
+        }}
+      >
+        {button.label}
+      </a>
+    </Button>
+  ) : (
     <Button
       variant="link"
       size="sm"
@@ -292,8 +317,8 @@ function SystemLineButtonControl({ button }: { button: SystemLineButton }) {
 /**
  * §7.6 navigating actions. The destination screen loads its own object and
  * says when it is gone (openNotificationTarget). `switch_model` opens the
- * chat; opening its model picker needs a hook the composer does not offer
- * yet, so the chat is where the person picks the model.
+ * composer's model picker: at once in the open chat, otherwise after the
+ * chat has opened.
  */
 type TargetNavigate = Parameters<typeof openNotificationTarget>[1]
 
@@ -316,8 +341,19 @@ export function useSystemLineNavigation(): (action: SystemLineAction) => void {
           openNotificationTarget({ screen: 'task', workspace_id: action.workspace_id, task_id: action.task_id }, navigate)
         }
         return
+      case 'switch_model': {
+        if (!action.session_id) return
+        const openPicker = () => useUiStore.getState().setModelSelectorOpen(true)
+        if (action.session_id === useSessionStore.getState().activeSessionId) {
+          openPicker()
+          return
+        }
+        const navigateThenOpen = ((options: Parameters<RegisteredRouter['navigate']>[0]) =>
+          router.navigate(options).then(openPicker)) as unknown as TargetNavigate
+        openNotificationTarget({ screen: 'chat', session_id: action.session_id }, navigateThenOpen)
+        return
+      }
       case 'review':
-      case 'switch_model':
         if (action.session_id) openNotificationTarget({ screen: 'chat', session_id: action.session_id }, navigate)
         return
     }
@@ -358,7 +394,9 @@ export function FailedReplyLine({ message }: { message: Pick<ChatMessage, 'id' |
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const navigate = useSystemLineNavigation()
   const sessionId = message.session_id ?? activeSessionId ?? undefined
-  const line = failedReplyToSystemLine(message, sessionId)
+  // A group chat has no model picker, so its failed replies get no Switch model link.
+  const inRoom = useConversationKind() === 'room'
+  const line = failedReplyToSystemLine(message, inRoom ? undefined : sessionId)
   // Once the person has sent a newer message, the failure is no longer
   // blocking: the line settles to grey (sign and text).
   const carriedOn = useChatStore((s) => {

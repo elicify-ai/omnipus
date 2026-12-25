@@ -7087,10 +7087,6 @@
       "lane": 3
     },
     {
-      "source": "src/components/chat/ClearContextDivider.tsx",
-      "lane": 3
-    },
-    {
       "source": "src/components/chat/ComposerMediaLibrary.tsx",
       "lane": 4
     },
