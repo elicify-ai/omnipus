@@ -456,12 +456,15 @@ func TestElementTimeout_ProbeBudgetIsItsOwn(t *testing.T) {
 	}
 }
 
-// TestElementTimeout_StopEndsTheLook — a Stop (the caller's turn context
-// cancelled) ends the look AT ONCE instead of letting it run to its full
-// budget after the person pressed Stop (docs check of 88b1beb8e, F5). The
-// stop context is only a signal: the look's budget still derives from the
-// tab's context, so a page limit that expired the caller's budget earlier
-// cannot make the look dead on arrival.
+// TestElementTimeout_StopEndsTheLook — the caller's TURN context being
+// cancelled ends the look instead of letting it run to its full budget (docs
+// check of 88b1beb8e, F5). This is the hard stop: a person's Stop first asks
+// the agent to stop and cancels only the model call, so an already-running
+// look may still finish first, within its budget; the turn context this test
+// cancels is what the hard stop delivers later. The stop context is only a
+// signal: the look's budget still derives from the tab's context, so a page
+// limit that expired the caller's budget earlier cannot make the look dead on
+// arrival.
 //
 // The pre-change red is structural, not behavioral: before the stop watcher
 // there was NO parameter through which a Stop could reach the look at all,
@@ -480,7 +483,7 @@ func TestElementTimeout_StopEndsTheLook(t *testing.T) {
 	defer restore()
 
 	go func() {
-		time.Sleep(100 * time.Millisecond) // the Stop lands mid-look
+		time.Sleep(100 * time.Millisecond) // the cancellation lands mid-look
 		stopCancel()
 	}()
 
@@ -496,7 +499,7 @@ func TestElementTimeout_StopEndsTheLook(t *testing.T) {
 	}
 	msg := err.Error()
 	if strings.Contains(msg, "stopped answering") {
-		t.Errorf("a look the person stopped must not be reported as a tab that stopped answering; got %q", msg)
+		t.Errorf("a look whose caller's context was cancelled must not be reported as a tab that stopped answering; got %q", msg)
 	}
 	if !strings.Contains(msg, "the final check") {
 		t.Errorf("the cause must stay in the message — the look was cancelled, it never answered; got %q", msg)
@@ -505,9 +508,9 @@ func TestElementTimeout_StopEndsTheLook(t *testing.T) {
 
 // TestElementTimeout_StopCancelledProbeKeepsDeadlineTextCause — the K2
 // distinction: deadlineOver must mean the look's own BUDGET ran out
-// (errors.Is(..., context.DeadlineExceeded)), not "any ended context". A Stop
-// cancels the look's context, and a page error that carries the deadline TEXT
-// while that happens has ANSWERED — its cause stays in the message, and the
+// (errors.Is(..., context.DeadlineExceeded)), not "any ended context". The
+// caller's context can also be cancelled (the hard stop), and a page error
+// that carries the deadline TEXT while that happens has ANSWERED — its cause stays in the message, and the
 // answer is never the stuck-tab text.
 //
 // RED before the errors.Is narrowing: the cancelled context alone made
@@ -519,7 +522,7 @@ func TestElementTimeout_StopCancelledProbeKeepsDeadlineTextCause(t *testing.T) {
 	defer stopCancel()
 	probeErr := errors.New("cdp: Runtime.evaluate: Error: context deadline exceeded while the page's script ran")
 	restore := swapProbeSeam(t, func(ctx context.Context, _ string) (locatorLook, error) {
-		<-ctx.Done() // the Stop cancels the look…
+		<-ctx.Done() // the caller's context is cancelled mid-look…
 		return locatorLook{}, probeErr
 	})
 	defer restore()

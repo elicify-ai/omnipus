@@ -605,8 +605,9 @@ func isMarkerSelector(selector string) bool {
 //   - The tab went away (closed, crashed) before or during the look: say so
 //     — nothing is left to check. (The look derives its budget from the
 //     caller's start-of-call tab context, so it is never born dead when the
-//     caller's wait context expired first; a closed tab or a Stop — via
-//     stopCtx — still ends it at once.)
+//     caller's wait context expired first; a closed tab ends it at once, and
+//     so does the turn context's cancellation — the hard stop — via
+//     stopCtx.)
 //   - The look answers and nothing matches: if the failed call addressed a
 //     TEMPORARY MARKER (text=/role= resolution), the marker's element was
 //     resolved and then lost — the page changed; the original locator may
@@ -635,10 +636,11 @@ func isMarkerSelector(selector string) bool {
 // captured at the START of the failed call, before its page deadline was
 // layered on — the look's budget derives from it, the dialog evidence and
 // the probe all answer THAT tab, and a mid-wait tab switch cannot redirect
-// them. stopCtx is the caller's TURN context, used ONLY as a stop signal: a
-// Stop cancels the look at once instead of letting it run to its budget, but
-// it never bounds the look, because a page limit may already have expired
-// that context. Never call this from a tool that does not act on an element:
+// them. stopCtx is the caller's TURN context, used ONLY as a stop signal: its
+// cancellation — the hard stop, which a person's Stop reaches only after its
+// ask phase — ends the look instead of letting it run to its budget, but it
+// never bounds the look, because a page limit may already have expired that
+// context. Never call this from a tool that does not act on an element:
 // without a locator the look has nothing to ask the page, and
 // dialogAwareTimeout is already the right answer there.
 func elementAwareTimeout(
@@ -679,12 +681,15 @@ func elementAwareTimeout(
 	liveCtx := tabCtx
 	probeCtx, probeCancel := context.WithTimeout(liveCtx, elementProbeTimeout)
 	if stopCtx != nil {
-		// A Stop — the caller's turn context being cancelled — ends the look
-		// at once instead of letting it run to its full budget after the
-		// person pressed Stop (docs check of 88b1beb8e, F5). The caller's
-		// context is ONLY a stop signal here, never the look's budget: it
-		// may already be expired by the page limit, and a look created from
-		// it would be born dead.
+		// The caller's TURN context being cancelled ends the look instead of
+		// letting it run to its full budget (docs check of 88b1beb8e, F5).
+		// This is the HARD stop: a person's Stop first asks the agent to
+		// stop and cancels the model call — the turn context is cancelled
+		// later, by the hard stop — so an already-running look may still
+		// finish first, within its budget. The caller's context is ONLY a
+		// stop signal here, never the look's budget: it may already be
+		// expired by the page limit, and a look created from it would be
+		// born dead.
 		watchDone := make(chan struct{})
 		go func() {
 			defer close(watchDone)
@@ -706,9 +711,10 @@ func elementAwareTimeout(
 	// torn down (recheck of 88b1beb8e, silent-failure F2): only a look whose
 	// own budget really ran out may become the stuck-tab answer — errors.Is
 	// against DeadlineExceeded, because ANY ended context is not the same
-	// thing (fix round 4, K2): a Stop cancels this context too, and a page
-	// error carrying the deadline TEXT that arrives while the Stop cancels
-	// must keep its cause, never become the stuck-tab answer. isCDPTimeout
+	// thing (fix round 4, K2): the caller's context can also be cancelled —
+	// the hard stop — and a page error carrying the deadline TEXT that
+	// arrives while that happens must keep its cause, never become the
+	// stuck-tab answer. isCDPTimeout
 	// also matches the error TEXT, so a page that answers with an exception
 	// containing "context deadline exceeded" must never be classified by it
 	// alone.
