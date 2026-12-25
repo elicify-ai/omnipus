@@ -112,7 +112,7 @@ Read at release commit `00cc250dc`. The code graph has no index for this branch;
 
 | Finding | Certainty | Consequence |
 |---|---|---|
-| Chrome runs embedded pages from other sites as separate processes. The switch we set against this has no effect; the library says so | Read in the library's source, not tried | Finding must attach to these pages one by one. Trial T-01 comes first in package C |
+| Chrome runs embedded pages from other sites as targets of their own. The switch we set against this has no effect | Tried (T-01, macOS, Chrome 151): found, clicked, typed into and read in all ten runs | Each is attached on its own; rules in FR-014 |
 | #1033 is half built on `landing/browser-1033` | Read; never run against Chrome | Package C continues it and keeps what is listed there |
 | Text over 64,000 characters is cut only after everything was built | Read and measured | FR-038 |
 | The card already pauses the agent and starts it again after the answer, with names only | Read: `request_secret.go::Execute` | The login card uses its states and its way of going on, nothing else (FR-024) |
@@ -250,6 +250,11 @@ No new setting.
 - `frame` narrows the search: part of the title, name or address of an embedded page, or `"top"` for the main page only. No such page: M-26 with the list. Several: M-27 with the list.
 - `browser_snapshot` shows the contents of embedded pages in place, each under a line with its title and site.
 - `browser_evaluate` without `frame` runs in the main page, as today.
+- **An embedded page of another site is attached as a target of its own**, found through its element in the page, never by its address. Exactly one function attaches, and it always lets go without closing (`WithDetachOnCancel`); otherwise Chrome closes the person's whole tab.
+- Mouse input for an element there goes through the embedded page, in its own coordinates, once the point rests: four equal readings 40 ms apart, no fixed wait. Only a click at a point without a locator goes through the tab.
+- Before a search by `role` or an outline, an embedded page out of view is scrolled into view. It gets at most 2 seconds; without an answer it is named as not looked into (in the result or M-53).
+- When it moves to the main page's own site, its target ends. The tool notices this and looks it up again, without waiting for a time limit.
+- From the start option `--disable-features` only `site-per-process` goes [it does nothing, and "corrected" it would end this way of working]. Every other value stays.
 
 **Which tool takes which way to name an element.** The same word never means two things in one tool. `text` finds a thing by its own words; a field, dropdown or file field by its label:
 
@@ -797,7 +802,7 @@ Every scenario calls the **agent's tool** and looks at the **page or the file**,
 
 ### Test pages
 
-Served by the test itself. **Main site** is `localhost`, **second site** is `127.0.0.1`; for Chrome these are two different sites, so embedded pages of the second run in their own process, like a real payment form. `<P>`, `<P2>` are ports. The page server records what really arrived.
+Served by the test itself. **Main site** is `localhost`, **second site** is `127.0.0.1`, a **third site** is `c.localhost`; for Chrome these are different sites, so embedded pages of the second run in their own process, like a real payment form. `<P>`, `<P2>` are ports. The page server records what really arrived.
 
 | Page | Contents |
 |---|---|
@@ -812,7 +817,8 @@ Served by the test itself. **Main site** is `localhost`, **second site** is `127
 | `/tiles` | Red box of 200 x 100 at the top, blue box of 200 x 100 at 3,000 pixels |
 | `/broken` | Script error `total is not a function` while loading; request `/api/basket` answered 404 with `{"error":"basket gone"}`; warning `old browser` |
 | `/responsive` | Prints width, touch and colour scheme; menu button only under 600 |
-| `/checkout` | Embeds `/card` from the second site (title "Payment": field "Card number", button "Pay"), and `/help` from the main site with a second button "Pay" when opened with `?two` |
+| `/checkout` | Embeds `/card` from the second site (title "Payment": field "Card number", button "Pay"), and `/help` from the main site with a second button "Pay" when opened with `?two`. `?small`: "Payment" at 80 % size, 1,800 px down |
+| `/frames?60` | 60 embedded pages of the second site, all with the same address; the server gives each its own number, shown as text |
 | `/deep` | Embedded pages five deep, innermost button "Inner" |
 | `/delete` | Three visible buttons "Delete" beside "Anna", "Ben", "Cleo"; one hidden; counts what was deleted |
 | `/ambiguous` | "The list" (heading), "the news" (heading), "the end" (paragraph); each records a click on it |
@@ -977,8 +983,13 @@ Served by the test itself. **Main site** is `localhost`, **second site** is `127
 | S-014.4 | alternate | `/checkout?two` | click `text: Pay`, `frame: Payment` | Only the payment page counted a click |
 | S-014.5 | error | `/checkout` | click `text: Pay`, `frame: Shipping` | Refused with M-26 with the real list |
 | S-014.6 | alternate | `/everywhere` | each of the 47 cases in the list below, one call each | What the last column says; nothing else on the page recorded anything. The test fails if a case of the list is missing or skipped |
-| S-014.7 | edge | the embedded page moves to another page between finding and clicking (forced in the test) | click `text: Pay` | M-53 or a click in the new page's "Pay"; never in the old one, never "stopped answering" |
+| S-014.7 | edge | between finding and clicking, the embedded page moves to another page of its site; to a third site; to the main page's own site (three runs, forced) | click `text: Pay` | M-53 or a click in the new page's "Pay"; never in the old one, never "stopped answering" |
 | S-014.8 | error | two embedded pages titled "Payment" | click `text: Pay`, `frame: Payment` | Refused with M-27, listing both addresses |
+| S-014.9 | happy | `/checkout` in the person's tab | type into "Card number"; then the turn ends; the same with Stop while typing (two) | The person's tab and "Payment" in it are still open; Chrome's list of tabs is unchanged |
+| S-014.10 | happy | `/checkout?small`, scrolled to the top; scrolled past "Payment" (two) | click `text: Pay` | One real click each, at most 1 pixel from the button's middle |
+| S-014.11 | edge | `/frames?60` | snapshot; then the turn ends | 50 different numbers; the other 10 are named as not looked into; Omnipus uses at most 50 MB more than before. Afterwards none is attached |
+| S-014.12 | error | `/checkout?small`, "Payment" out of view and silent when searched by role (forced) | click `role: button`, `name: Nothing` | M-53 within 8 s, naming "Payment" as not looked into; never "stopped answering" |
+| S-014.13 | happy | the browser is started | read Chrome's final command line | `--disable-features` holds every value it had before the change, ours and the library's, except `site-per-process` |
 
 **The cases of S-014.6.** One cell is one case: how the element is named there. `s` = `selector`, `t` = `text`, `r` = `role` with `name`.
 
@@ -1264,18 +1275,12 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 | Screen | Card kind, two fields, list group, field "Website logins", states, keyboard | `src/components/chat`, `agents`, `calendar`, `workspaces` |
 | Measurement | S-037, S-038, S-047, comparison with Playwright | measuring stick of the browser study, `tests/e2e` for the live view |
 
-**No silent skipping.** The real-Chrome tests run in the job in which a missing Chrome is a failure, and the job checks that the number of `TestParity_` tests that ran equals the number of scenarios at that level. For table-driven tests it counts the cases that ran, not the names of tests. Platforms: Linux for all; macOS and Windows for S-006.1, S-006.3, S-006.4, S-001.2, S-002.3.
+**No silent skipping.** The real-Chrome tests run in the job in which a missing Chrome is a failure, and the job checks that the number of `TestParity_` tests that ran equals the number of scenarios at that level. For table-driven tests it counts the cases that ran, not the names of tests. Platforms: Linux for all; macOS and Windows for S-006.1, S-006.3, S-006.4, S-001.2, S-002.3; Windows also for S-014.1. S-014 has the cases of trial T-01; they run through the program's own pipe to Chrome.
 
 ### Order
 
 1. **Red first.** The test authors write the scenarios of a build step before its code and save the failing run.
-2. Two trials before anything else, because the design rests on them:
-
-| Trial | Question | If the answer is no |
-|---|---|---|
-| T-01 | Can the agent's tools find, click and type in an embedded page of another site, attached as its own target? | Stop package C, architect decides. Rows 14 and 24 depend on it |
-| T-02 | Can the live-view picture be recorded without a viewer? | Architect decides before package H starts recording |
-
+2. Trial T-01 (embedded pages of other sites) is answered: yes, see FR-014. Trial T-02 is open: can the live-view picture be recorded without a viewer? If not, that is decided before package H starts recording.
 3. After each step: all earlier `TestParity_` tests, the live-view tests, and the speed run of the steps touched.
 
 ### Datasets
@@ -1317,6 +1322,7 @@ Tester and independent validator, each with their own account and browser, on th
 | UAT-04 | US-3.3 | "Open no-such-host.invalid"; then "open" an address in your own network that is not allowed | Says "does not exist"; says "refused" | Honest reasons | yes | yes |
 | UAT-05 | US-4.1 | Take the wheel, type a long text in a form, meanwhile "look up the opening hours on `/a`" | No letter lost, your tab stays, she answers | Own tabs | yes | partly |
 | UAT-06 | US-4.2 | While she works and you hold the wheel, write "go on" | She goes on in the normal tab without a new start | Own tabs | yes | yes |
+| UAT-30 | FR-014 | On a payment provider's public test page: "Put the test card 4242 4242 4242 4242 into the card field, don't pay" | The number is in the form. If a bot check stops her, she says so; that is a recorded result, not a failure | Embedded pages | yes | no |
 | **Step 3** | | | | | | |
 | UAT-07 | US-1.1 | "Upload cat.png on `/upload` with the Choose files button", once with Auto-approve on, once off | On: no question. Off: the usual approval card with the file. Page shows the file; she says that the site may already have it | Upload | yes | yes |
 | UAT-08 | US-1.2 | "Get me the export from `/downloads`", twice | `report.csv` and `report (1).csv` in the agent's files | Download | yes | yes |
@@ -1424,7 +1430,7 @@ A package is a unit of work, not a person: one developer may own several. Sizes:
 |---|---|---|---|---|---|
 | **A Upgrade** (#2341) | backend-lead | Until "UPGRADE GREEN" the whole `pkg/tools/browser` with its existing tests, `go.mod`, `go.sum` | — | Nothing new; the live view works as before | XL |
 | **B Frame and shared files** | backend-lead | `register.go`, `metadata.go`, `audit.go`; new `tool_options.go` (strict options), `tab_watch.go` (announces a started browser, a new tab, an embedded page), `turn_end.go` (what a turn must close), `result_notes.go` (lines added to every result); `pkg/audit/events.go`; `pkg/config/defaults.go`; `pkg/coreagent/seed.go`, `role_policies_adr090.go`; `pkg/tools/auto_approve.go` (four tools, FR-043); `src/lib/autoApproveAskGroups.ts`, `toolVisibility.ts`; dated notes in ADR-092, ADR-075 (D2.6), ADR-085 (D3) and ADR-055 (browser tabs); all pages in `docs/` | A | With Auto-approve on, uploads and page scripts no longer ask; the guide pages | L |
-| **C Finding** (#1033) | backend-lead | `target.go`, `text_selector.go`, `actionable.go`, `locator_probe.go`, `tools_dialog.go`; new `frames.go`; `tool_select.go` | B's split; T-01 | The agent fills an embedded payment form; asks when three "Delete" fit | L |
+| **C Finding** (#1033) | backend-lead | `target.go`, `text_selector.go`, `actionable.go`, `locator_probe.go`, `tools_dialog.go`; new `frames.go` (the one function that attaches); `tool_select.go`; `exec_resolver.go` (start option) | B's split | The agent fills an embedded payment form; asks when three "Delete" fit | L |
 | **D Own tabs** (#695) | backend-lead | new `turn_scope.go`, `control_gate.go` (both cut out by B); `key.go`, `manager_lease.go`, `manager.go`, `tabs.go`, `manager_tabs.go`, `tab_open.go`, `tools_handover.go`; `pkg/agent/loop.go`, `loop_browser.go`, `browser_deferral.go`, `session_worker.go`; `loop_run_turn_tools.go` **until step 2 is merged** | B's split | The agent works on while you drive | L |
 | **E Pages and network** | backend-lead | `tool_navigate.go`, `address_check.go`; new `page_view.go`, `answer_rules.go`; `live_viewport_frame.go` | B's split; C for embedded pages | Back and forward, phone screen, imitated answers, true reasons for failed pages | M |
 | **F Acting** | backend-lead | `tool_click.go`, `tool_press_key.go`, `tool_hover.go`, `tool_wait.go`; new `pointer.go`, `keys.go`, `captcha.go` | C; D for handover | Drag, right click, all keys, scrolling; you get the browser at a captcha | L |
@@ -1434,7 +1440,7 @@ A package is a unit of work, not a person: one developer may own several. Sizes:
 | **J Logins** | backend-lead; frontend-lead for the screens | Backend: new `tools_login.go`, `saved_login.go`, `page_storage.go`, `site_match.go`; `pkg/tools/request_secret.go`, `list_secrets.go`; `pkg/secretrequest/*`; `pkg/agent/secret_request_wire.go` (going on after the card); `pkg/credentials/*`; the delete paths of agents and workspaces (`pkg/gateway/rest_agents.go`, `rest_workspaces.go`, `pkg/sysagent/tools/agent.go`, `workspace.go`); all of `contracts/` and the generated files, also for N. Screens: `SecretRequestCard.tsx`, `AgentPrivateSecrets.tsx` | C, E, G for typing and loading | The card for a website login; the agent signs in by itself | L, S |
 | **N Logins in scheduled tasks** | backend-lead; frontend-lead for the screens | Backend: `pkg/task/task.go`, `store.go` (one place clears approvals when the agent changes), `fieldrules.go` (`approved_login_references` for persons only), new `approved_logins.go`; `pkg/taskwire/task.go` (what screens and `get_task` read); `pkg/tools/task.go`, `task_create_fields.go`, `task_update_fields.go`; `pkg/gateway/rest_tasks.go`, `rest_task_wire.go`, `middleware/person_session.go`. Screens: new `src/components/workspaces/TaskWebsiteLogins.tsx`; `src/components/calendar/CalendarEventSlideOver.tsx`, `src/components/workspaces/TaskDetailPanel.tsx` | J's contract; J for the check at typing | "Website logins" in the Calendar entry; the Monday run signs in | M, M |
 | **K Tool texts** | prometheus-prompt-engineer | new `tool_texts.go`; `pkg/coreagent/prompts_adr090.go` | B's split; final options of each step | Agents use the new abilities without being told | M (text) |
-| **L Tests** | qa-lead, two authors: "logins and permissions" (FR-023, 024, 041, 043, 051); "pages" (everything else, and the shared test pages) | After "UPGRADE GREEN" all `*_test.go` in `pkg/tools/browser`; from the start all other tests, `*.test.ts(x)`, test pages, permission lists used as test data | This spec checked | Nothing; every row is proven | XL: 247 scenarios |
+| **L Tests** | qa-lead, two authors: "logins and permissions" (FR-023, 024, 041, 043, 051); "pages" (everything else, and the shared test pages) | After "UPGRADE GREEN" all `*_test.go` in `pkg/tools/browser`; from the start all other tests, `*.test.ts(x)`, test pages, permission lists used as test data | This spec checked | Nothing; every row is proven | XL: 252 scenarios |
 | **M Measurement** | qa-lead, not one of L's authors | Nothing in the repository | Steps 2 to 5 merged | The numbers against Playwright | M |
 
 ### What can start today, before "UPGRADE GREEN"
@@ -1500,7 +1506,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-011 | Network list | A11 | US-6 | S-011.1 to .5 | 5 | 4 | G | 15 | 3, 7 |
 | FR-012 | Screen of the page | A12 | US-6 | S-012.1 to .6 | 6 | 4 | E | 16 | 3, 7 |
 | FR-013 | PDF | A13 | US-1 | S-013.1 to .4 | 4 | 4 | H | 17 | 3, 7 |
-| FR-014 | Embedded pages | B14 | US-3 | S-014.1 to .8 | 8 | 2 | C | 02 | 2, 7 |
+| FR-014 | Embedded pages | B14 | US-3 | S-014.1 to .13 | 13 | 2 | C | 02, 30 | 2, 7 |
 | FR-015 | Several matches | B15 | US-3 | S-015.1 to .6 | 6 | 2 | C | 03 | 7, 8 |
 | FR-016 | Web components | B16 | US-3 | S-016.1 to .3 | 3 | 2 | C | 27 | 2, 7 |
 | FR-017 | Own tabs | B17 | US-4 | S-017.1 to .22 | 22 | 2 | D | 05, 06 | 1, 7 |
@@ -1538,7 +1544,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-050 | Honest failures | architect | US-3 | S-050.1 to .2 | 2 | 2 to 5 | B, all | 09 | 8 |
 | FR-051 | Login in a scheduled task | B2 | US-5 | S-051.1 to .16 | 16 | 4 | N | 28, 29 | 10, 8 |
 
-**247 scenarios**, 203 of them for the 27 rows and the 7 additions. No requirement is without a scenario, a step and a package. Table-driven scenarios run many cases under one number.
+**252 scenarios**, 208 of them for the 27 rows and the 7 additions. No requirement is without a scenario, a step and a package. Table-driven scenarios run many cases under one number.
 
 ---
 ## Assumptions
@@ -1546,7 +1552,6 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | No. | Assumption | If wrong |
 |---|---|---|
 | A-1 | #1995, #1302 and #2339 have landed before step 2 starts | Merge them into the branch first; their files belong to C, B and D |
-| A-2 | Embedded pages of other sites can be used through their own connection (T-01) | Architect decides before package C goes on |
 
 ## Clarifications
 
