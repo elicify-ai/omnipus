@@ -11306,7 +11306,7 @@ export interface components {
              */
             kernel_level: boolean;
             /**
-             * @description Whether kernel-level enforcement is actually live on this process. A kernel-capable backend may not have policy applied if Apply() was not called yet (e.g. sandbox mode is off).
+             * @description Whether the kernel-level policy is live for programs this gateway starts through the sandbox. It is enforced only in Enforce mode; in Permissive mode nothing is blocked. A kernel-capable backend may not have policy applied if Apply() was not called yet (e.g. sandbox mode is off).
              * @example true
              */
             policy_applied: boolean;
