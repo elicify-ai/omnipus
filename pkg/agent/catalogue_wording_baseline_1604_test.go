@@ -305,10 +305,23 @@ func TestCatalogueMatchesWordingBaseline(t *testing.T) {
 		}, catalogueText(entry, "variants", "final"), "variant final")
 	})
 
+	// §13.2: `message` is the sentence with no facts, and a sentence that
+	// carries a fact is an explicit variant. §13.7: judge_time_limit carries
+	// {seconds}. The sentence is the wording file's judge_time_limit row. No
+	// settings screen holds this limit (§11.2), so both forms name the key.
 	t.Run("the Judge time limit sentence names the config key, not a settings screen (§11.2)", func(t *testing.T) {
-		assert.Equal(t,
-			`The Judge ran out of time ({seconds} s) before it finished checking this work. Raise judge.timeout_sec in config.json, then check again.`,
-			catalogueText(catalogueEntries(t)["judge_time_limit"], "message"))
+		entry := catalogueEntries(t)["judge_time_limit"]
+		variants, _ := entry["variants"].(map[string]any)
+		var held []string
+		for key := range variants {
+			held = append(held, catalogueText(entry, "variants", key))
+		}
+		assert.Contains(t, held,
+			`The Judge ran out of time ({seconds} s) before it finished checking this work. Raise judge.timeout_sec in config.json, then check again.`)
+		plain := catalogueText(entry, "message")
+		assert.Contains(t, plain, "judge.timeout_sec", "the no-facts sentence names the key")
+		assert.NotContains(t, plain, "{", "the no-facts sentence has no slot")
+		assert.NotContains(t, plain, "Settings", "there is no settings screen for this limit")
 	})
 
 	t.Run("a refused provider and model pair has its own not_sent form (§13.7)", func(t *testing.T) {
