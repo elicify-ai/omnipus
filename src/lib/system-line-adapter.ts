@@ -14,21 +14,17 @@
 
 import type {
   BrowserHandoverNoticeFrame,
-  CancelStageFrame,
   ContextWindowNoticeFrame,
-  ErrorFrame,
   GoalOutcomeFrame,
   HelperEventFrame,
-  ProviderFallbackFrame,
-  ProviderFallbackNote,
   ProviderRetryFrame,
   RateLimitFrame,
-  ReplayErrorFrame,
   SystemLine as WireSystemLine,
   SystemLineFrame,
 } from '@/lib/api/generated/asyncapi-types'
-import { failureClassDetail, getLLMErrorDisplay, llmErrorTechnicalDetails, providerSaysForMainLine } from '@/lib/llm-error'
+import { failureClassDetail, providerSaysForMainLine } from '@/lib/llm-error'
 import { goalOutcomeHeadline } from '@/lib/goalOutcome'
+import type { DelegationEventKind } from '@/lib/delegationEvents.types'
 
 /** §7.5 `line_type` (R-SL-3). */
 export type SystemLineType = WireSystemLine['line_type']
@@ -38,7 +34,7 @@ export type SystemLineMinLevel = WireSystemLine['min_level']
 
 /** §7.5 `SystemLineAction` — required ids per kind in §7.6. */
 export interface SystemLineAction { // not-wire-format: the §7.5 action joins the wire with its first producer (FR-L2-1); until then the adapter fills it from existing carriers
-  kind: 'switch_model' | 'open_provider_settings' | 'open_task' | 'open_performance_settings' | 'retry_reply' | 'review'
+  kind: 'switch_model' | 'open_provider_settings' | 'open_task' | 'open_performance_settings' | 'review'
   label: string
   session_id?: string
   turn_id?: string
@@ -73,23 +69,17 @@ export interface SystemLineAdapterContext { // not-wire-format: in-browser rende
 
 /** Store-internal carriers (§11.2 rows whose renderer reads store state, not a frame). */
 export type StoreSystemCarrier = // not-wire-format: in-browser carrier descriptors for the store-internal §11.2 rows
-  | { type: 'restart_interrupted'; session_id: string; text: string; retry_turn_id?: string }
+  | { type: 'restart_interrupted'; session_id: string; text: string }
   | { type: 'unavailable_chat'; session_id: string; text: string }
-  | { type: 'delegation_line'; line_id: string; text: string; running: boolean }
+  | { type: 'delegation_line'; line_id: string; text: string; kind: DelegationEventKind }
   | { type: 'goal_acknowledgement'; line_id: string; text: string }
   | { type: 'clear_context_divider'; line_id: string; text: string }
-  | { type: 'connection_line'; state: 'unreachable' | 'offline' | 'back'; text: string }
+  | { type: 'connection_line'; state: 'unreachable' | 'offline' | 'gave_up' | 'gave_up_offline' | 'back'; text: string }
   | { type: 'working_step'; session_id: string; text: string }
 
 export type SystemLineCarrier =
-  | ErrorFrame
-  | ReplayErrorFrame
-  | ProviderRetryFrame
-  | ProviderFallbackFrame
-  | ProviderFallbackNote
   | RateLimitFrame
   | ContextWindowNoticeFrame
-  | CancelStageFrame
   | GoalOutcomeFrame
   | HelperEventFrame
   | BrowserHandoverNoticeFrame
@@ -104,6 +94,11 @@ const SWITCH_MODEL_CODES: ReadonlySet<string> = new Set([
 const PROVIDER_SETTINGS_CODES: ReadonlySet<string> = new Set([
   'provider_auth_failed', 'quota_billing', 'needs_provider', 'model_route_unavailable', 'context_window_unknown',
 ])
+
+// §11.2 delegation line: a helper or background command that ended badly is
+// a warning, one that finished is resolved, every other event is info.
+const DELEGATION_WARNING_KINDS: ReadonlySet<DelegationEventKind> = new Set(['stopped', 'refused', 'bash_failed'])
+const DELEGATION_RESOLVED_KINDS: ReadonlySet<DelegationEventKind> = new Set(['finished', 'bash_finished'])
 
 // Helper events that report something went wrong or stayed unfinished.
 const HELPER_WARNING_KINDS: ReadonlySet<string> = new Set([
@@ -171,46 +166,11 @@ function errorAction(code: string, sessionId: string | undefined): SystemLineAct
   return undefined
 }
 
-function fromErrorCarrier(frame: ErrorFrame | ReplayErrorFrame): SystemLineContent {
-  const sessionId = frame.session_id
-  const le = frame.payload?.llm_error
-  const idBase = frame.type === 'replay_error' ? frame.entry_id : `${sessionId ?? 'unknown'}:${frame.seq !== undefined ? frame.seq : 'live'}`
-  const lineId = `error:${idBase}`
-  const createdAt = frame.type === 'replay_error' ? { created_at: frame.timestamp } : {}
-  if (!le) {
-    // A frame without the typed payload: its own message is the only text
-    // there is (sanitised upstream, as before).
-    return { line_id: lineId, line_type: 'error', text: frame.message, min_level: 'normal', ...createdAt }
-  }
-  if (le.code === 'turn_canceled') {
-    // A stopped turn is an info line with the catalogue sentence, not an error.
-    return { line_id: lineId, line_type: 'info', text: getLLMErrorDisplay(le, false).message, min_level: 'normal', ...createdAt }
-  }
-  // Details are always carried; the renderer decides by level (L9, FR-040).
-  const display = getLLMErrorDisplay(le, false)
-  const details = llmErrorTechnicalDetails({
-    failure_class: le.failure_class,
-    detail: 'detail' in le ? le.detail : undefined,
-    facts: 'facts' in le ? le.facts : undefined,
-  })
-  const action = errorAction(le.code, sessionId)
-  return {
-    line_id: lineId,
-    line_type: 'error',
-    text: display.message,
-    min_level: 'normal',
-    ...(display.providerSays !== undefined ? { provider_says: display.providerSays } : {}),
-    ...(action ? { action } : {}),
-    ...(details ? { details } : {}),
-    ...createdAt,
-  }
-}
-
 /**
  * §11.2 row 1 for a failed reply the store already holds (live or
  * replayed). The store keeps the sentence and the code, not the frame, so
- * the line is built from those: same type, level and action as
- * `fromErrorCarrier`. Technical details stay with `ErrorDetailDisclosure`.
+ * the line is built from those, with the action for its code. Technical
+ * details stay with `ErrorDetailDisclosure`.
  */
 export function failedReplyToSystemLine(
   message: { id: string; content?: string; errorCode?: string },
@@ -241,54 +201,43 @@ function fromWireSystemLine(frame: SystemLineFrame): SystemLineContent {
 function fromStoreCarrier(carrier: StoreSystemCarrier): SystemLineContent {
   switch (carrier.type) {
     case 'restart_interrupted':
+      // Blocked: nothing continues until the person sends a message.
       return {
         line_id: `restart:${carrier.session_id}`,
-        line_type: 'warning',
+        line_type: 'error',
         text: carrier.text,
         min_level: 'normal',
-        ...(carrier.retry_turn_id
-          ? { action: { kind: 'retry_reply', label: 'Retry reply', session_id: carrier.session_id, turn_id: carrier.retry_turn_id } satisfies SystemLineAction }
-          : {}),
       }
     case 'unavailable_chat':
       return { line_id: `unavailable:${carrier.session_id}`, line_type: 'error', text: carrier.text, min_level: 'normal' }
     case 'delegation_line':
-      return { line_id: carrier.line_id, line_type: 'info', in_progress: carrier.running, text: carrier.text, min_level: 'normal' }
-    case 'goal_acknowledgement':
-    case 'clear_context_divider':
-      return { line_id: carrier.line_id, line_type: 'info', text: carrier.text, min_level: 'normal' }
-    case 'connection_line':
-      // R-SL-6: client-only, never persisted; resolved "Up to date" when back.
+      // One event per line, so the line never shows progress (in_progress false).
       return {
-        line_id: 'connection',
-        line_type: carrier.state === 'back' ? 'resolved' : 'warning',
-        in_progress: carrier.state !== 'back',
+        line_id: carrier.line_id,
+        line_type: DELEGATION_WARNING_KINDS.has(carrier.kind) ? 'warning' : DELEGATION_RESOLVED_KINDS.has(carrier.kind) ? 'resolved' : 'info',
+        in_progress: false,
         text: carrier.text,
         min_level: 'normal',
       }
+    case 'goal_acknowledgement':
+    case 'clear_context_divider':
+      return { line_id: carrier.line_id, line_type: 'info', text: carrier.text, min_level: 'normal' }
+    case 'connection_line': {
+      // R-SL-6: client-only, never persisted. Amber and in progress while the
+      // page still tries; red once it has stopped trying; resolved "Up to
+      // date" when back.
+      const gaveUp = carrier.state === 'gave_up' || carrier.state === 'gave_up_offline'
+      const trying = carrier.state === 'unreachable' || carrier.state === 'offline'
+      return {
+        line_id: 'connection',
+        line_type: carrier.state === 'back' ? 'resolved' : gaveUp ? 'error' : 'warning',
+        in_progress: trying,
+        text: carrier.text,
+        min_level: 'normal',
+      }
+    }
     case 'working_step':
       return { line_id: `working:${carrier.session_id}`, line_type: 'info', in_progress: true, text: carrier.text, min_level: 'normal' }
-  }
-}
-
-function fromRetryCarrier(frame: ProviderRetryFrame): SystemLineContent | null {
-  // §7.4: the line is the server's cause sentence plus the one fixed retry
-  // clause, which the renderer fills from the typed facts. Without the
-  // server's sentence there is no line for this table to give; the
-  // indicator keeps rendering the frame itself.
-  const text = serverFrameText(frame)
-  if (text === undefined) return null
-  const details = retryTechnicalDetails(frame)
-  const providerSays = providerSaysForMainLine(frame.provider_says, text)
-  return {
-    line_id: `retry:${frame.turn_id}`,
-    line_type: 'warning',
-    in_progress: true,
-    text,
-    // L8: every level while the turn waits.
-    min_level: 'normal',
-    ...(providerSays !== undefined ? { provider_says: providerSays } : {}),
-    ...(details ? { details } : {}),
   }
 }
 
@@ -297,7 +246,8 @@ export const PICK_NEW_MODEL_HINT = "Pick a new model in the agent's settings."
 
 /**
  * §11.2 fallback row for a note the store already holds (live, replayed or
- * loaded from history): same type, level and action as `fromFallbackCarrier`.
+ * loaded from history): Normal while the reply runs, Verbose once it has
+ * ended (D75 b / L8), with Pick a new model for a retired first model.
  * A retired model's saved note ends with the pick-a-new-model sentence; the
  * line drops it from the text because the action says it.
  */
@@ -326,31 +276,6 @@ export function fallbackNoteToSystemLine(
   }
 }
 
-function fromFallbackCarrier(carrier: ProviderFallbackFrame | ProviderFallbackNote, turnRunning: boolean): SystemLineContent | null {
-  // Live: the frame's `text`; after reload: the persisted `message` — the
-  // same bytes (§7.4). A live frame without `text` gives no line here.
-  const text = carrier.type === 'provider_fallback' ? serverFrameText(carrier) : carrier.message
-  if (text === undefined || text.trim().length === 0) return null
-  const sessionId = carrier.session_id
-  const action: SystemLineAction | undefined =
-    carrier.unavailable_code === 'model_retired' && sessionId
-      ? { kind: 'switch_model', label: 'Pick a new model', session_id: sessionId }
-      : undefined
-  const providerSays = providerSaysForMainLine(carrier.provider_says, text)
-  const details = failureClassDetail(carrier.failure_class)
-  return {
-    line_id: carrier.type === 'provider_fallback' ? `fallback:${carrier.turn_id}` : `fallback:${carrier.entry_id}`,
-    line_type: 'info',
-    text,
-    // D75 b / L8: Normal while the reply runs, Verbose once it has ended.
-    min_level: turnRunning ? 'normal' : 'verbose',
-    ...(providerSays !== undefined ? { provider_says: providerSays } : {}),
-    ...(action ? { action } : {}),
-    ...(details ? { details } : {}),
-    ...(carrier.type === 'replay_provider_fallback' ? { created_at: carrier.timestamp } : {}),
-  }
-}
-
 /**
  * §11.2: map one carrier to the `SystemLine` component's `line` props.
  * Returns null for a carrier that renders no line.
@@ -358,14 +283,6 @@ function fromFallbackCarrier(carrier: ProviderFallbackFrame | ProviderFallbackNo
 export function carrierToSystemLine(carrier: SystemLineCarrier, ctx: SystemLineAdapterContext = {}): SystemLineContent | null {
   const turnRunning = ctx.turnRunning !== false
   switch (carrier.type) {
-    case 'error':
-    case 'replay_error':
-      return fromErrorCarrier(carrier)
-    case 'provider_retry':
-      return fromRetryCarrier(carrier)
-    case 'provider_fallback':
-    case 'replay_provider_fallback':
-      return fromFallbackCarrier(carrier, turnRunning)
     case 'rate_limit':
       return {
         line_id: `rate-limit:${carrier.session_id}`,
@@ -378,20 +295,11 @@ export function carrierToSystemLine(carrier: SystemLineCarrier, ctx: SystemLineA
       return {
         line_id: `context:${carrier.entry_id}`,
         line_type: 'info',
-        in_progress: turnRunning,
+        // The notice reports that the chat was shortened; it shows no progress.
+        in_progress: false,
         text: carrier.notice.message,
         min_level: turnRunning ? 'normal' : 'verbose',
         created_at: carrier.timestamp,
-      }
-    case 'cancel_stage':
-      return {
-        line_id: `cancel:${carrier.session_id}`,
-        line_type: 'info',
-        in_progress: true,
-        // The stop control's own word; the renderer adds the animated
-        // ellipsis of an in-progress line.
-        text: 'Stopping',
-        min_level: 'normal',
       }
     case 'goal_outcome': {
       const ending = carrier.outcome.ending

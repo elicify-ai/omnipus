@@ -41,6 +41,7 @@ export function GoalOutcomeRow({ outcome, messageId, sessionId }: GoalOutcomeRow
         provenance="history"
         testId="goal-outcome-headline"
         textLayout="fold"
+        settled
       />
       {copy.summary && (
         <span
