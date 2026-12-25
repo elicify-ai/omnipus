@@ -602,14 +602,21 @@ func TestElementTimeout_TabClosedAndStop_TabAnswerWins(t *testing.T) {
 	stopCtx, stopCancel := context.WithCancel(context.Background())
 	defer stopCancel()
 	probeErr := errors.New("cdp: Runtime.evaluate: Error: context deadline exceeded while the page's script ran")
+	// bothLanded is closed only after the Stop AND the tab close have both
+	// fired; the fake probe returns its error only then, so the answer is
+	// never read in the window where only the Stop has landed — there the
+	// Stop answer would be the RIGHT one and the test would turn red by
+	// chance (review of e350b3575).
+	bothLanded := make(chan struct{})
 	restore := swapProbeSeam(t, func(ctx context.Context, _ string) (locatorLook, error) {
 		<-ctx.Done()
+		<-bothLanded
 		return locatorLook{}, probeErr
 	})
 	defer restore()
 
 	go func() {
-		time.Sleep(50 * time.Millisecond)
+		defer close(bothLanded)
 		stopCancel()
 		closeTab()
 	}()
