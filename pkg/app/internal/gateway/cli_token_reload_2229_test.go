@@ -59,7 +59,28 @@ func TestCLITokenFile2229_ReloadAuthenticates(t *testing.T) {
 	defer reloadResp.Body.Close()
 	require.Equal(t, http.StatusOK, reloadResp.StatusCode,
 		"issue #2229 guard setup: reload with the account bearer must succeed")
-	time.Sleep(500 * time.Millisecond) // same grace the retention test waits
+	// POST /reload only queues the reload and answers 200 at once: wait, for up
+	// to 15 s, until the cli.token bearer is accepted on a protected request,
+	// i.e. until the bootstrap reload has made it live. The checks below stay
+	// as they were.
+	cliBearer := strings.TrimSpace(raw)
+	liveDeadline := time.Now().Add(15 * time.Second)
+	for {
+		liveReq, liveErr := gw.NewRequest(http.MethodGet, "/api/v1/agents", nil)
+		require.NoError(t, liveErr)
+		liveReq.Header.Set("Authorization", "Bearer "+cliBearer)
+		liveResp, liveErr := gw.Do(liveReq)
+		require.NoError(t, liveErr)
+		liveStatus := liveResp.StatusCode
+		liveResp.Body.Close()
+		if liveStatus == http.StatusOK {
+			break
+		}
+		if time.Now().After(liveDeadline) {
+			t.Fatalf("issue #2229 guard setup: the cli.token bearer was still refused (last status %d) 15 s after /reload", liveStatus)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 
 	// The guard itself: the production
 	// /reload authorizer has SEPARATE user-token and CLI-token paths
