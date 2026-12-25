@@ -40,10 +40,10 @@ function startPaintRecorder() {
     for (const surface of document.querySelectorAll('[data-active-session-id]')) {
       const sessionId = surface.getAttribute('data-active-session-id')!;
       const own = window.__hmReadPaintedRows([...surface.querySelectorAll('[data-testid="provider-retry-indicator"]')],
-        { prefix: '^', clause: 'Retrying automatically in \\d+:\\d{2}', minimal: false });
+        { prefix: '^', clause: 'Retrying in \\d+:\\d{2}', minimal: false });
       own.forEach((row, ordinal) => found.push({ sessionId, kind: 'own', name: '', ordinal, text: row.text }));
       const named = window.__hmReadPaintedRows([...surface.querySelectorAll('[data-testid="provider-helper-rows"] :is(span, p, div)')],
-        { prefix: '^.+?: ', clause: 'Retrying automatically in \\d+:\\d{2}', minimal: true });
+        { prefix: '^.+?: ', clause: 'Retrying in \\d+:\\d{2}', minimal: true });
       const ordinals = new Map<string, number>();
       for (const row of named) {
         const name = row.text.slice(0, row.text.indexOf(': '));
@@ -64,7 +64,7 @@ function startPaintRecorder() {
         for (const row of candidates) {
           const key = JSON.stringify([row.sessionId, row.kind, row.name, row.ordinal]);
           if (seen.has(key)) continue;
-          const match = /Retrying automatically in (\d+):([0-5]\d)/.exec(row.text)!;
+          const match = /Retrying in (\d+):([0-5]\d)/.exec(row.text)!;
           state.rows.push({ ...row, paintedAtMs, confirmedAtMs, paintedEpochMs: performance.timeOrigin + paintedAtMs,
             displayedSeconds: Number(match[1]) * 60 + Number(match[2]) });
           seen.add(key); emit('first-countdown');
@@ -148,11 +148,11 @@ export function assertCountdownPaint(snapshot: PaintSnapshot, target: CountdownT
 export async function checkFirstPaintInstrument(page: Page, info: TestInfo) {
   const recorder = await installNoticePaintRecorder(page, info, 'instrument');
   // Only a private DOM instrument page. No gateway/model frame is fabricated.
-  await page.goto('data:text/html,<main data-active-session-id="instrument"><div data-testid="provider-retry-indicator">openrouter is rate-limiting requests right now. Retrying automatically in 0:07 (attempt 2 of 6).<span hidden>0:10</span></div></main>');
+  await page.goto('data:text/html,<main data-active-session-id="instrument"><div data-testid="provider-retry-indicator">openrouter is rate-limiting requests right now. Retrying in 0:07 (attempt 2 of 6).<span hidden>0:10</span></div></main>');
   await expect.poll(() => page.evaluate(() => window.__hmPaint.rows.length), { timeout: 2_000 }).toBe(1);
   const first = await page.evaluate(() => window.__hmPaint.snapshot());
   await page.locator('[data-testid="provider-retry-indicator"]').evaluate(el => {
-    el.textContent = 'openrouter is rate-limiting requests right now. Retrying automatically in 0:10 (attempt 2 of 6).';
+    el.textContent = 'openrouter is rate-limiting requests right now. Retrying in 0:10 (attempt 2 of 6).';
   });
   const after = await page.evaluate(() => new Promise<PaintSnapshot>(resolve => {
     requestAnimationFrame(() => requestAnimationFrame(() => resolve(window.__hmPaint.snapshot())));

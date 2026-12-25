@@ -60,6 +60,8 @@ export interface SystemLineContent { // not-wire-format: component props (§7.5 
   min_level: SystemLineMinLevel
   replaces_line_id?: string
   created_at?: string
+  /** Browser-only: the line reports an event that is over, so its sign is grey (§11.1 LK-3). */
+  settled?: boolean
 }
 
 /** Facts the carrier alone does not hold. */
@@ -213,11 +215,14 @@ function fromStoreCarrier(carrier: StoreSystemCarrier): SystemLineContent {
     case 'unavailable_chat':
       return { line_id: `unavailable:${carrier.session_id}`, line_type: 'error', text: carrier.text, min_level: 'normal' }
     case 'delegation_line':
-      // One event per line, so the line never shows progress (in_progress false).
+      // One event per line, so the line never shows progress (in_progress
+      // false) and is settled: a stopped, refused or failed helper keeps its
+      // warning type and hidden prefix with a grey sign (§11.1 LK-3).
       return {
         line_id: carrier.line_id,
         line_type: DELEGATION_WARNING_KINDS.has(carrier.kind) ? 'warning' : DELEGATION_RESOLVED_KINDS.has(carrier.kind) ? 'resolved' : 'info',
         in_progress: false,
+        settled: true,
         text: carrier.text,
         min_level: 'normal',
       }

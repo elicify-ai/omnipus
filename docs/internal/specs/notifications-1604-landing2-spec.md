@@ -115,6 +115,23 @@ FR-054 now reads: "Every new or surviving system message MUST be written with th
 
 ---
 
+### 3.6 Additions from the Chief Architect, 24 Dec 2026
+
+**Detail level: two more rows next to the main spec §12.2 table** (Chief Architect 24 Dec, 04:17Z). They do not change the 33 cells of §12.2; they say where two existing outputs sit.
+
+| # | What | Normal | Verbose | Debug | Source |
+|---|---|---|---|---|---|
+| L2.verdict | The judge's verdict card in the chat | Not shown (the goal outcome line covers Normal) | Shown | Shown | SD-C10 |
+| L9.notice | The context-window notice | Shown while its turn runs; gone after the turn ends and after a reload | Shown, stays | Shown, stays | main spec §11.2; same rule as the backup-model note (L8); no new contract field |
+
+**Stored notifications of a removed kind** (Chief Architect 24 Dec, 07:10Z). Sentence for the main spec §8.5: "Stored entries of a kind the contract no longer has are not shown or counted, and are removed at the next write." `stop_notice` leaves the kinds in the same landing as this filter and its replacement, the Warning line in the chat where Stop was pressed (main spec §11.2, S-117).
+
+**Masking a value split by an escaped line break** (Chief Architect 24 Dec, 07:49Z):
+- Main spec §13.3, DS-EXTRACT row 15, new expected text: "`[redacted]`: rule M2 also matches a value split by an escaped line break, on the whole response before anything is selected".
+- Main spec §15.1, rule M2: besides whitespace, a gap may be one of the written escapes `\n`, `\r` and `\t` (also with several backslashes, for text nested in JSON) and `\u000a`, `\u000d`, `\u0009`. The expectation stays as strict as SC-006: no piece of 4 or more characters of the split value on any surface.
+
+**Provider incidents** (Chief Architect 24 Dec, 07:49Z): one tracker per gateway (main spec §14.3), owned by the notifier. The agent hands over one finished observation per provider attempt, successes included, with masked text only. The call never blocks the turn (a bounded queue that drops and counts when full). The incident kind (§14.1) is decided in one place. Without a notifier the turn runs normally.
+
 ## 4. Re-grounding against today's release
 
 Release `cebd684781`, 23 Dec 2026. Each item is checked before the failing tests of its area.
@@ -144,7 +161,7 @@ The main spec §21 FRs named in §3 apply word for word (FR-054 as narrowed in �
 | FR-L2-3 | The Stop outcome line MUST use exactly one of the five §13.2 Stop sentences. It MUST reach only the chat session where Stop was pressed, and MUST create no centre entry and no pop-up. | §13.2 dated table; Chief Architect 2 Dec 18:42Z; D68 |
 | FR-L2-4 | The record line MUST be written at `pkg/agent/provider_status.go::noteProviderRecovered`, with that turn's own retry count and waiting time. The incident tracker MUST NOT write chat lines. | Chief Architect 2 Dec §4; §11.3 dated line |
 | FR-L2-5 | The disk observer MUST never delay `fileutil.WriteFileAtomic`. A full queue drops the event and counts the drop. | Chief Architect 2 Dec §5; T-58 |
-| FR-L2-6 | `verboseChatEnabled` MUST be derived from the detail level only: no stored field, no setter. A browser holding an old stored `verboseChatEnabled: true` MUST read as Normal, and no code reads, moves or deletes the old key. | Chief Architect ca87a27 and 7d8aca2 (4 Dec); §12.1 |
+| FR-L2-6 | `verboseChatEnabled` MUST be derived from the detail level only: no stored field, no setter. A browser holding an old stored `verboseChatEnabled: true` MUST read as Normal, and no code reads, moves or deletes the old key. The storage name `omnipus-chat-preferences` stays; the old field is never read into the state, there is no migration, and the field disappears at the next save (there is no "not overwritten" expectation). | Chief Architect ca87a27 and 7d8aca2 (4 Dec); §12.1; Chief Architect 24 Dec (K3) |
 | FR-L2-7 | A resource incident MUST log WARN "resource incident started" (`kind`, `resource`) and "resource incident ended" (`kind`, `resource`, `duration`). `causes[].provider` MUST be the display name. | Chief Architect 2 Dec 21:40Z; §7.1 and §14.3 dated lines |
 | FR-L2-8 | When the boot sweep newly records missed run times for a Calendar routine, the system MUST raise exactly **one** `schedule_failed` centre entry per routine per boot, **with or without a source chat**. It goes through the router to the recipients of the Calendar `schedule_failed` row of §8.1, with: target `task` without `run_id` (as the "Calendar dispatch failure" row); coalesce key `schedule:<task_id>`; the §13.6 title; the frozen §13.6 missed-run body. It is resolved by the next successful run of the same routine (§6, existing trigger). A later boot MUST NOT raise it again for run times already recorded. A routine from an external chat keeps #2197's line in that chat **and** gets the centre entry; a routine from the web chat, or one with no source chat, gets the centre entry and no chat line. The pop-up follows the person's `schedule_failed` switches. The "waits for the #1604 notification centre" WARN is removed. No new kind, no contract change. | Chief Architect 23 Dec 2026 03:00Z and on spec `653777c7b9`; #2197 `tellOwnerMissedFires`; same rule as `pkg/agent/task_notify.go::publishTaskOutcome` |
 

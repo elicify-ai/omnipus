@@ -42,6 +42,13 @@ export interface SystemLineButton {
   /** Text of a tooltip on the button, when the button needs a warning beside it. */
   tooltip?: string
   testId?: string
+  /**
+   * The address the control opens, when it opens a screen of the app (a
+   * group member's main chat, spec U37). The control is then a real link
+   * (role link, with this href, so it can also open in a new tab); a plain
+   * click calls `onClick` for the in-app navigation instead of reloading.
+   */
+  href?: string
 }
 
 export interface SystemLineProps {
@@ -154,7 +161,7 @@ export function systemLineAnnouncement(line: SystemLineContent): string {
   return `${prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`
 }
 
-export function SystemLine({ line, provenance, onAction, button, announcement: announcementOverride, liveRegion = true, testId = 'system-line', textTestId, dataAttributes, state, textLayout, emphasis = false, settled = false }: SystemLineProps) {
+export function SystemLine({ line, provenance, onAction, button, announcement: announcementOverride, liveRegion = true, testId = 'system-line', textTestId, dataAttributes, state, textLayout, emphasis = false, settled: settledProp = false }: SystemLineProps) {
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const reducedMotion = usePrefersReducedMotion()
   const style = LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info
@@ -162,6 +169,8 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
   // A line still in progress shows a clock; the colour stays the type's.
   const IconComponent = inProgress ? Clock : style.icon
   const iconName = inProgress ? 'Clock' : style.iconName
+  // A line the adapter knows to be over (a finished event) is settled too.
+  const settled = settledProp || line.settled === true
   const bright = !settled && (emphasis || EMPHASIS_TYPES.has(line.line_type))
   const animate = inProgress && !reducedMotion
 
@@ -266,7 +275,24 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
 }
 
 function SystemLineButtonControl({ button }: { button: SystemLineButton }) {
-  const control = (
+  const { href, onClick } = button
+  const control = href ? (
+    <Button asChild variant="link" size="sm" className="px-[var(--space-1)] text-[length:var(--type-caption-size)]">
+      <a
+        href={href}
+        data-testid={button.testId}
+        onClick={(event) => {
+          // A modified or middle click keeps the browser's own behaviour
+          // (new tab or window); a plain click navigates inside the app.
+          if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+          event.preventDefault()
+          onClick()
+        }}
+      >
+        {button.label}
+      </a>
+    </Button>
+  ) : (
     <Button
       variant="link"
       size="sm"

@@ -81,8 +81,8 @@ vi.mock('./ConnectionStatus', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./ConnectionStatus')>()
   return {
     ...actual,
-    ChatConnectionNotice: await sentinel('notice-connection'),
-    RestartInterruptedNotice: await sentinel('notice-restart'),
+    // The connection line and the restart notice are both drawn here.
+    ChatNoticeLines: await sentinel('notice-lines'),
   }
 })
 
@@ -170,8 +170,7 @@ describe('ChatScreen — every notice sits in the one shared chat column (#2059 
     expectInSharedColumn(q('composer-card'), 'composer card')
     expectInSharedColumn(q('agent-removed-banner'), 'read-only banner')
     for (const id of [
-      'notice-connection',
-      'notice-restart',
+      'notice-lines',
       'notice-rate-limit',
       'notice-provider-retry',
       'notice-provider-waiting',

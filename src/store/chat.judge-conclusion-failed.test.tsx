@@ -126,7 +126,7 @@ function startRealFrameSequence(): void {
 function emitConclusionNotice(): void {
   act(() => {
     // Deliberately session-scoped: no fake client_message_id refusal field,
-    // no provider_message trust bypass, and no turn_id binding to the new turn.
+    // no message_assembled trust bypass, and no turn_id binding to the new turn.
     useChatStore.getState().handleFrame({
       type: 'error', session_id: SID, message: 'disk full: raw backend diagnostic must not be ordinary copy',
       payload: { llm_error: {

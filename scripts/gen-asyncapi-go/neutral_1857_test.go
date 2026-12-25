@@ -14,6 +14,11 @@ package main
 //
 // First-person tokens named by the design note: \bI\b, I', I’, \bme\b, \bmy\b.
 //
+// Notifications spec §13.2 (2026-12-24) sets one closed slot vocabulary with
+// {provider} and {host} in it, and its outside-chat lines use them ("{provider}
+// can't be reached: {reason}"), so neutral forms accept them. {fix} is not a
+// slot.
+//
 // The fixtures are written for this file (small synthetic catalogues), not
 // copied from the shipped contract, so the tests do not depend on the wording
 // under founder review. The positive controls prove the failures are caused by
@@ -140,29 +145,50 @@ func TestGeneratorNeutralForms1857(t *testing.T) {
 		}
 	})
 
-	t.Run("neutral_with_out_of_vocabulary_slot_fails", func(t *testing.T) {
-		for _, bad := range []string{"{provider} could not be started.", "{oops} stopped.", "{cli} could not start {host}."} {
-			doc := neutralFixtureDoc(map[string]map[string]any{
-				"alpha": neutralEntry("I could not start {cli}.", map[string]any{"neutral": bad}),
-			})
-			if _, err := extractUserMessageCatalogue(doc, "LLMError"); err == nil {
-				t.Errorf("D-B generator: a neutral form with an out-of-vocabulary slot must fail the generator, got nil for %q", bad)
-			}
+	// neutralWith builds one entry whose neutral form, or neutral variant, is
+	// the given sentence and is otherwise valid.
+	neutralWith := func(field, sentence string) map[string]any {
+		row := map[string]any{
+			"neutral":          "{cli} could not be started.",
+			"variants":         map[string]any{"v1": "I stopped {cli}."},
+			"neutral_variants": map[string]any{"v1": "{cli} was stopped."},
 		}
-	})
+		if field == "neutral" {
+			row["neutral"] = sentence
+		} else {
+			row["neutral_variants"] = map[string]any{"v1": sentence}
+		}
+		return neutralFixtureDoc(map[string]map[string]any{"alpha": neutralEntry("I could not start {cli}.", row)})
+	}
 
-	t.Run("neutral_variant_with_out_of_vocabulary_slot_fails", func(t *testing.T) {
-		doc := neutralFixtureDoc(map[string]map[string]any{
-			"alpha": neutralEntry("I could not start {cli}.", map[string]any{
-				"neutral":          "{cli} could not be started.",
-				"variants":         map[string]any{"v1": "I stopped {cli}."},
-				"neutral_variants": map[string]any{"v1": "{provider} was stopped."},
-			}),
-		})
-		if _, err := extractUserMessageCatalogue(doc, "LLMError"); err == nil {
-			t.Fatal("D-B generator: a neutral_variants sentence with an out-of-vocabulary slot must fail the generator, got nil")
+	for _, field := range []string{"neutral", "neutral_variants"} {
+		for _, slot := range []string{"{provider}", "{host}"} {
+			t.Run("outside_chat_slot_is_accepted_"+field+"_"+slot, func(t *testing.T) {
+				doc := neutralWith(field, slot+" could not be reached.")
+				if _, err := extractUserMessageCatalogue(doc, "LLMError"); err != nil {
+					t.Fatalf("§13.2: a %s sentence may name %s, got: %v", field, slot, err)
+				}
+			})
 		}
-	})
+	}
+
+	for subtest, field := range map[string]string{
+		"neutral_with_out_of_vocabulary_slot_fails":         "neutral",
+		"neutral_variant_with_out_of_vocabulary_slot_fails": "neutral_variants",
+	} {
+		t.Run(subtest, func(t *testing.T) {
+			for _, slot := range []string{"{oops}", "{fix}"} {
+				_, err := extractUserMessageCatalogue(neutralWith(field, "{cli} stopped at "+slot+"."), "LLMError")
+				if err == nil {
+					t.Errorf("D-B generator: a %s sentence with an out-of-vocabulary slot must fail the generator, got nil for %s", field, slot)
+					continue
+				}
+				if !strings.Contains(err.Error(), slot) {
+					t.Errorf("D-B generator: the error must name the refused slot %s, got: %v", slot, err)
+				}
+			}
+		})
+	}
 
 	t.Run("neutral_that_is_itself_first_person_fails", func(t *testing.T) {
 		// Rule 4 of spec §13.8.4: a neutral twin is for surfaces outside a

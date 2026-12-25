@@ -24,6 +24,7 @@ import { seedCanonicalSession } from '../../../tests/unit/fixtures/canonical-ses
 import captured from '../../../tests/p6-fix-round-2/hub-replay-errors.json'
 import { VirtualizedMessageList } from './ChatMessageList'
 import { ReplyStatusFallbackProvider } from './AgentStatusIndicator'
+import { compactText, expectErrorLines, expectInMessageColumn, withoutLiveRegions } from '@/test/errorLine'
 
 // Directory HTTP only. Never replace the parser, history client, runtime,
 // message list, markdown or any row renderer.
@@ -128,23 +129,21 @@ function expectSameErrorNotice(sid: string, text: string) {
 
   // One shared contract oracle for all routes; no observed DOM supplies the
   // expected outcome. Centre/error colour are the product's layout/token rules.
-  const labels = within(list).queryAllByText('Error', { exact: true })
+  // §11.1: the notice's "Error" word is now the error line's icon and visually
+  // hidden prefix.
+  const lines = expectErrorLines(list, text, 1, { soft: true })
   const notices = [...list.querySelectorAll<HTMLElement>('[data-message-role="system"]')]
-  expect.soft(labels, 'N4: exactly one visible Error label through the production list').toHaveLength(1)
   expect.soft(notices, 'N4: exactly one centred notice, not an agent reply').toHaveLength(1)
   expect.soft(within(list).queryAllByTestId('assistant-message'), 'N4: no assistant bubble for the completion/refusal').toHaveLength(0)
-  for (const label of labels) {
-    expect(label).toBeVisible()
-    expect(label.closest('.sr-only, [aria-hidden="true"]'), 'N4: hidden text is not an Error label').toBeNull()
-  }
+  for (const line of lines) expect(line).toBeVisible()
   for (const notice of notices) {
     expect(notice).toBeVisible()
-    expect(notice, 'N4: centred notice layout on every path').toHaveClass('flex', 'justify-center')
-    expect(notice).toContainElement(labels[0])
+    expectInMessageColumn(lines[0], list)
+    expect(notice).toContainElement(lines[0] ?? null)
     const red = [...notice.querySelectorAll<HTMLElement>('*')].filter((node) => node.classList.contains('text-[var(--color-error)]'))
-    expect(red, 'N4: text and label share the error-coloured notice, not a neutral pill').toHaveLength(1)
-    expect(red[0]).toContainElement(labels[0])
-    expect(compact(notice.textContent ?? ''), 'N4: same full message plus Error presentation, with no agent header').toBe(compact(text + 'Error'))
+    expect(red, 'N4: the notice is error-coloured, not a neutral pill').toHaveLength(1)
+    expect(lines[0]?.contains(red[0] ?? null), 'N4: the colour is on the error line').toBe(true)
+    expect(withoutLiveRegions(notice), 'N4: same full message plus Error presentation, with no agent header').toBe(compactText(`Error:${text}`))
   }
 }
 

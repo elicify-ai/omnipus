@@ -9,13 +9,11 @@
  * Oracles come from the SPEC ONLY:
  *   - MIN-005: the injected 429 carries `retry-after: 3` (suite speed); the
  *     120 s formatting is component-level (ProviderRetryIndicator.test.tsx).
- *   - D3 row 1 countdown template, under the per-error-code wording the
- *     product shipped for #1280/#1478 (retryProblemClause in
- *     ProviderRetryIndicator.tsx): a 429 renders "«Provider» is
- *     rate-limiting requests right now. Retrying automatically in mm:ss
- *     (attempt n of max)." — asserted as the countdown line for attempt 2
- *     of 6 and then attempt 3 of 6 (two 429s before the answer, per the
- *     mock's 429/429/200 script). The cap is 6 because this spec's gateway
+ *   - The retry line of notifications spec §13.2 and §7.4: a provider answer
+ *     quotes the provider, "{provider} answered with an error:
+ *     "{provider_says}". Retrying in m:ss (attempt n of max)…" — asserted as
+ *     the countdown line for attempt 2 of 6 and then attempt 3 of 6 (two 429s
+ *     before the answer, per the mock's 429/429/200 script). The cap is 6 because this spec's gateway
  *     is a SINGLE-candidate chain (GatewayProcess onboards no
  *     fallback_models), so the issue #1280 last-candidate plan governs:
  *     RetryPlanMaxAttempts = 6 (pkg/providers/retry_plan.go). Attempt
@@ -23,8 +21,9 @@
  *   - A-5: the terminal state is the assistant's answer replacing the
  *     indicator (no success-coloured "cleared" state in e2e either).
  *   - Scan 1 (DG-1/DG-2, MAJ-105): the raw provider body — here carrying the
- *     sentinel in the 429 body — must appear NOWHERE: not in any WS frame of
- *     any type, not in the non-Verbose DOM. The e2e is scan 2's surface
+ *     sentinel in a 429 body field the quote is not taken from — must appear
+ *     NOWHERE: not in any WS frame of any type, not in the non-Verbose DOM.
+ *     The provider's own message (§13.3) is quoted on purpose. The e2e is scan 2's surface
  *     (rows 14/15 own scan 1's unit halves; this file re-proves the whole
  *     log end to end).
  *   - C-2/MAJ-015: the provider_retry frame carries named fields only — no
@@ -157,7 +156,8 @@ function startMockProvider(): Promise<MockProvider> {
               JSON.stringify({
                 error: {
                   type: 'rate_limit_error',
-                  message: 'rate limited by mock provider ' + SENTINEL,
+                  message: 'rate limited by mock provider',
+                  internal_trace: SENTINEL,
                 },
               }),
             );
@@ -258,7 +258,7 @@ test.describe('provider-messages row 20 (A-1, A-5, DG-1, DG-2, MIN-005)', () => 
       await input.fill('Say hello.');
       await input.press('Enter');
 
-      // ── A-1: the countdown line, D3 template, attempt 2 of 6 ──
+      // ── A-1: the countdown line, §13.2 sentence and §7.4 clause, attempt 2 of 6 ──
       // Scoped to the indicator's visible <span> (not its sr-only live-region
       // <div>, ProviderRetryIndicator.tsx): the same line is deliberately
       // rendered twice — once for screen readers, once for sighted users — so
@@ -269,7 +269,7 @@ test.describe('provider-messages row 20 (A-1, A-5, DG-1, DG-2, MIN-005)', () => 
           .getByTestId('provider-retry-indicator')
           .locator('span')
           .filter({
-            hasText: /is rate-limiting requests right now\. Retrying automatically in \d+:\d{2} \(attempt 2 of 6\)\./,
+            hasText: /OpenRouter answered with an error: "rate limited by mock provider"\. Retrying in \d+:\d{2} \(attempt 2 of 6\)…/,
           }),
       ).toBeVisible({ timeout: 20_000 });
 
@@ -282,7 +282,9 @@ test.describe('provider-messages row 20 (A-1, A-5, DG-1, DG-2, MIN-005)', () => 
       );
       const timeline = texts.join('\n');
       // First wait: attempt 2 of 6 ...
-      expect(timeline).toContain('Retrying automatically in');
+      expect(timeline).toContain('Retrying in');
+      // The provider's own words are quoted on screen (§13.3).
+      expect(timeline).toContain('"rate limited by mock provider"');
       expect(timeline).toContain('(attempt 2 of 6)');
       // ... second wait: attempt 3 of 6 (the second 429's frame) ...
       expect(timeline).toContain('(attempt 3 of 6)');

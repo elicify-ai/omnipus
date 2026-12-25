@@ -146,9 +146,10 @@ func pagingPFRunActualTurn(t *testing.T, fixture *pagingPFFixture) (session.Tran
 	require.Equal(t, pagingPFAnswered, note.Model)
 	require.Equal(t, pagingPFPrimary, note.UnavailableModel)
 	require.Equal(t, fixture.transport.code, note.UnavailableCode)
-	wantText := "Answered by the Fallback model (final-x2) because primary-y was unavailable."
+	// S-107/FR-051: the note quotes the first model's words.
+	wantText := `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded".`
 	if fixture.transport.code == "model_retired" {
-		wantText += " Pick a new model in the agent's settings."
+		wantText = `Answered by the Fallback model (final-x2) because primary-y was unavailable: "This model has been decommissioned". Pick a new model in the agent's settings.`
 	}
 	require.Equal(t, wantText, note.Content, "provider specification frozen copy, not observed output used as the oracle")
 	frames := pagingDrain(t, fixture.live)

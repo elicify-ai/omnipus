@@ -171,7 +171,27 @@ func TestSettingsNeutralVoice1857(t *testing.T) {
 // ─── R1: live frame and reloaded frame agree ────────────────────────────────
 
 func TestReplayMatchesLiveAssembledSentence1857(t *testing.T) {
-	facts := map[string]string{"cli": "Claude Code", "model": "test-model-1857", "n": "7", "minutes": "3"}
+	// One fact for every catalogue slot, as in pkg/agent's am1857Facts.
+	facts := map[string]string{
+		"cli":     "Claude Code",
+		"model":   "test-model-1857",
+		"n":       "7",
+		"minutes": "3",
+		// The other catalogue slots (#1604, notifications spec section 13.7).
+		"agent":           "Test Agent 1857",
+		"host":            "openrouter.ai",
+		"limit_name":      "tool calls",
+		"model_requested": "test-requested-1857",
+		"model_used":      "test-used-1857",
+		"path":            "/srv/agents/test-1857",
+		"provider":        "OpenRouter",
+		"provider_says":   "Insufficient balance",
+		"reason":          "connection refused",
+		"seconds":         "30",
+		"task":            "Test task 1857",
+		"tool":            "bash",
+		"value":           "5",
+	}
 
 	type sentence struct{ code, variant, text string }
 	var all []sentence

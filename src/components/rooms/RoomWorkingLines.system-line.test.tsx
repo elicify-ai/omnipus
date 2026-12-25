@@ -69,7 +69,9 @@ describe('group member lines are system lines (§11.2)', () => {
     expect(sign(line)).toHaveClass('text-[var(--color-warning)]')
     expect(line).toHaveClass('text-[var(--color-secondary)]')
     expect(within(line).getByText('Ray is waiting for you in its main chat.', { exact: true })).toBeInTheDocument()
-    await userEvent.click(within(line).getByRole('button', { name: "Open Ray's main chat" }))
+    const link = within(line).getByRole('link', { name: "Open Ray's main chat" })
+    expect(link).toHaveAttribute('href', '#/sessions/ray-main')
+    await userEvent.click(link)
     expect(mockNavigate).toHaveBeenCalledWith({ to: '/sessions/$sessionId', params: { sessionId: 'ray-main' } })
   })
 

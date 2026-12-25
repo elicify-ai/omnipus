@@ -6,6 +6,8 @@
 // DOM text does not contain, so the quote marks are optional in the patterns.
 
 import { expect, type Page, type WebSocketRoute } from '@playwright/test';
+import fs from 'node:fs';
+import path from 'node:path';
 import { Agent, NotificationList, Session, Workspace } from '../../src/lib/api/generated/schemas';
 import type {
   AgentCreateRequestMain, SessionCreateRequest, WorkspaceCreateRequest,
@@ -15,7 +17,9 @@ import { chooseLevel } from './fixtures/detail-level';
 import { chatInput, waitForConnected } from './fixtures/selectors';
 import { freshChat, openSessionByDeepLink } from './fixtures/session-setup';
 import { GatewayProcess } from './fixtures/gateway-process';
-import { openSignedIn, startScriptedModel, type ScriptedModel, type ScriptedReply } from './fixtures/scripted-model';
+import {
+  openSignedIn, startScriptedModel, type ScriptedCall, type ScriptedModel, type ScriptedReply,
+} from './fixtures/scripted-model';
 
 test.setTimeout(300_000);
 
@@ -25,6 +29,20 @@ const KEY = 'sk-or-v1-0123456789abcdef';
 const ANSWER = 'The scripted model answered.';
 const OFFLINE = /Can.t reach the server right now\. This page reconnects on its own when it.s back\./;
 const AGENTS_AT_WORK = /agents? (are|is|keep)s? (still )?working/i;
+// §13.2: the final line names the host only, never the port or a login.
+const FINAL_REFUSED = /I couldn.t reach OpenRouter \(127\.0\.0\.1\): connection refused\. Fix: check your network or proxy\./;
+// Made up, like every credential these specs use.
+const LOGIN_USER = 'probe-user';
+const LOGIN_PASSWORD = 'made-up-password';
+
+// The copies of a sentence a person sees. A screen reader's announcement holds
+// another copy in an announcing region (polite or assertive; the message list
+// itself is marked aria-live="off"), so those copies are not counted. Checks
+// that a sentence is absent keep the plain text locator, which counts every copy.
+const ANNOUNCING = '[aria-live="polite"], [aria-live="assertive"], [role="status"], [role="alert"]';
+const shownText = (page: Page, text: RegExp) => page.getByText(text).and(page.locator(
+  `:not(${ANNOUNCING}, :is(${ANNOUNCING}) *)`,
+));
 
 async function isolated(
   models: string[],
@@ -64,7 +82,7 @@ test('S-50 and S-55: a rejected key shows one line with the provider\'s words, l
     // §11.2: a rejected key's action is "Open provider settings".
     const openProviderSettings = page.getByRole('button', { name: 'Open provider settings' })
       .or(page.getByRole('link', { name: 'Open provider settings' }));
-    await expect(page.getByText(line)).toHaveCount(1, { timeout: 60_000 });
+    await expect(shownText(page, line)).toHaveCount(1, { timeout: 60_000 });
     await expect(openProviderSettings).toBeVisible();
     await expect(page.locator('body')).not.toContainText(KEY);
 
@@ -73,7 +91,7 @@ test('S-50 and S-55: a rejected key shows one line with the provider\'s words, l
     expect(items.filter((item) => item.type === 'provider_error'), 'one account-level entry').toHaveLength(1);
 
     await page.reload();
-    await expect(page.getByText(line)).toHaveCount(1, { timeout: 30_000 });
+    await expect(shownText(page, line)).toHaveCount(1, { timeout: 30_000 });
     await expect(openProviderSettings).toBeVisible();
   });
 });
@@ -84,18 +102,21 @@ test('S-51 and S-52: a refused connection shows the retry line, and after recove
     await openChat(page);
     await model.refuse();
     await send(page, 'Say hello.');
-    const retrying = /I can.t reach OpenRouter: connection refused\. Retrying in \d+ s \(attempt 2 of \d+\)…/;
-    await expect(page.getByText(retrying).first()).toBeVisible({ timeout: 60_000 });
+    // §7.4: the retry clause shows the countdown as m:ss, for example 0:08;
+    // the "8 s" examples elsewhere in the spec only illustrate the slot.
+    const retrying = /I can.t reach OpenRouter: connection refused\. Retrying in \d+:[0-5]\d \(attempt 2 of \d+\)…/;
+    await expect(shownText(page, retrying).first()).toBeVisible({ timeout: 60_000 });
     // S-52: the provider answers on attempt 3, so two retries came before it.
-    await expect(page.getByText(/\(attempt 3 of \d+\)/).first()).toBeVisible({ timeout: 30_000 });
+    await expect(shownText(page, /\(attempt 3 of \d+\)/).first()).toBeVisible({ timeout: 30_000 });
     await model.listen();
     await expect(page.getByText(ANSWER)).toBeVisible({ timeout: 120_000 });
     // Normal is the default level: no connection line remains.
     await expect(page.getByText(/can.t reach OpenRouter/)).toHaveCount(0);
 
     // Verbose shows one resolved line, also after a reload (S-55); Normal hides it.
-    const restored = page.getByText(/Connection to OpenRouter restored after 2 retries \(\d+(\.\d+)? s\)\./);
-    await expect(restored).toHaveCount(0);
+    const record = /Connection to OpenRouter restored after 2 retries \(\d+(\.\d+)? s\)\./;
+    const restored = shownText(page, record);
+    await expect(page.getByText(record)).toHaveCount(0);
     await chooseLevel(page, gateway, 'Verbose');
     await expect(restored).toHaveCount(1, { timeout: 30_000 });
     await page.reload();
@@ -104,7 +125,7 @@ test('S-51 and S-52: a refused connection shows the retry line, and after recove
     await expect(restored.first()).toBeVisible({ timeout: 30_000 });
     await chooseLevel(page, gateway, 'Normal');
     await expect(page.getByText(ANSWER)).toBeVisible({ timeout: 30_000 });
-    await expect(restored).toHaveCount(0);
+    await expect(page.getByText(record)).toHaveCount(0);
   });
 });
 
@@ -114,16 +135,50 @@ test('S-58: when the retries run out the line names the host and one fix, never 
     await openChat(page);
     await model.refuse();
     await send(page, 'Say hello.');
-    const final = /I couldn.t reach OpenRouter \(127\.0\.0\.1(:\d+)?\): connection refused\. Fix: check your network or proxy\./;
-    await expect(page.getByText(final)).toBeVisible({ timeout: 240_000 });
+    await expect(shownText(page, FINAL_REFUSED)).toBeVisible({ timeout: 240_000 });
     await expect(page.locator('body')).not.toContainText(/internet/i);
   });
 });
 
+test('S-58: an address with a port and a login shows the host alone', async ({ page }) => {
+  await isolated([MODEL], () => ({ answer: ANSWER }), async (gateway, model) => {
+    const { host, port } = new URL(model.url);
+    // Setup refuses a login in the address, so it is added to the stored one
+    // while the gateway is down.
+    await gateway.kill9();
+    gateway.assertStoppedForFixture();
+    const configPath = path.join(gateway.homeDir, 'config.json');
+    let rewritten = 0;
+    const config: unknown = JSON.parse(fs.readFileSync(configPath, 'utf8'), (key, value: unknown) => {
+      if (key !== 'api_base' || typeof value !== 'string' || !value.includes(`//${host}`)) return value;
+      rewritten += 1;
+      return value.replace(`//${host}`, `//${LOGIN_USER}:${LOGIN_PASSWORD}@${host}`);
+    });
+    expect(rewritten, 'a stored provider address now carries the login').toBeGreaterThan(0);
+    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
+    await gateway.restart();
+
+    await openSignedIn(page, gateway);
+    await openChat(page);
+    // The address with the login still reaches the scripted model.
+    await send(page, 'Say hello.');
+    await expect(page.getByText(ANSWER)).toBeVisible({ timeout: 60_000 });
+    await model.refuse();
+    await send(page, 'Say hello again.');
+    await expect(shownText(page, FINAL_REFUSED)).toBeVisible({ timeout: 240_000 });
+    const body = page.locator('body');
+    await expect(body).not.toContainText(`:${port}`);
+    await expect(body).not.toContainText(LOGIN_USER);
+    await expect(body).not.toContainText(LOGIN_PASSWORD);
+  });
+});
+
 test('S-107 and S-66: each backup-model note keeps the cause of its own switch, at Verbose, and hides at Normal', async ({ page }) => {
-  const script = (call: { model: string; prompt: string }): ScriptedReply => {
-    if (call.model === BACKUP) return { answer: `Backup answer to: ${call.prompt}` };
-    return call.prompt.includes('First')
+  const script = (call: ScriptedCall): ScriptedReply => {
+    // The second request still carries the first question in its history.
+    const question = call.asked.includes('Second question.') ? 'Second question.' : 'First question.';
+    if (call.model === BACKUP) return { answer: `Backup answer to: ${question}` };
+    return question === 'First question.'
       ? { status: 503, body: { error: { message: 'overloaded' } } }
       : { status: 429, body: { error: { message: 'rate limit exceeded' } } };
   };
@@ -168,7 +223,7 @@ test('S-107 and S-66: each backup-model note keeps the cause of its own switch, 
     await send(page, 'Second question.');
     await expect(page.getByText('Backup answer to: Second question.')).toBeVisible({ timeout: 120_000 });
     expect(
-      model.calls.filter((call) => call.model === MODEL && call.prompt.includes('Second')).length,
+      model.calls.filter((call) => call.model === MODEL && call.asked.includes('Second question.')).length,
       'the second reply must try the first model again',
     ).toBeGreaterThan(0);
     await expectNotes();
@@ -190,7 +245,23 @@ test('S-107 and S-66: each backup-model note keeps the cause of its own switch, 
   });
 });
 
-test('S-53: losing only the page\'s connection shows the app-wide and chat lines, which leave no history', async ({ page }) => {
+// §11.3 and S-53 (#823): the app-wide indicator shows at once, and the chat line
+// only once the loss has lasted 2 minutes, both with the same sentence.
+async function expectOutageLines(page: Page, lostAt: number): Promise<void> {
+  const chatLine = page.getByTestId('connection-status-line');
+  await expect(page.getByTestId('connection-loss-banner')).toContainText(OFFLINE, { timeout: 20_000 });
+  await expect(chatLine).toHaveCount(0);
+  await expect(page.locator('body')).not.toContainText(AGENTS_AT_WORK);
+  // 100 seconds into the loss there is still no chat line.
+  await page.waitForTimeout(Math.max(0, lostAt + 100_000 - Date.now()));
+  await expect(chatLine).toHaveCount(0);
+  await expect(chatLine).toContainText(OFFLINE, { timeout: 40_000 });
+  await expect(page.locator('body')).not.toContainText(AGENTS_AT_WORK);
+}
+
+test('S-53: losing only the page\'s connection shows the app-wide line at once and the chat line after two minutes, with no history', async ({ page }) => {
+  // The cut itself lasts more than two minutes.
+  test.setTimeout(420_000);
   let cut = false;
   const sockets: WebSocketRoute[] = [];
   await page.routeWebSocket(/\/api\/v1\/chat\/ws/, (socket) => {
@@ -207,12 +278,9 @@ test('S-53: losing only the page\'s connection shows the app-wide and chat lines
     await send(page, 'Say hello.');
     await expect.poll(() => model.calls.length, { timeout: 30_000 }).toBeGreaterThan(0);
     cut = true;
+    const lostAt = Date.now();
     await Promise.all(sockets.map((socket) => socket.close()));
-    // §11.3: one app-wide indicator and one chat line, with the same sentence.
-    await expect(page.getByTestId('connection-loss-banner')).toContainText(OFFLINE, { timeout: 20_000 });
-    await expect(page.getByTestId('connection-status-line')).toContainText(OFFLINE);
-    await expect(page.locator('body')).not.toContainText(AGENTS_AT_WORK);
-    await page.waitForTimeout(20_000);
+    await expectOutageLines(page, lostAt);
     cut = false;
     await expect(page.getByText(OFFLINE)).toHaveCount(0, { timeout: 60_000 });
     await expect(page.getByText(ANSWER)).toBeVisible({ timeout: 30_000 });
@@ -223,16 +291,16 @@ test('S-53: losing only the page\'s connection shows the app-wide and chat lines
 });
 
 test('S-124: a gateway stop during a reply shows the same lines, then the Interrupted notice', async ({ page }) => {
+  // The stop itself lasts more than two minutes.
+  test.setTimeout(420_000);
   await isolated([MODEL], () => ({ answer: ANSWER, delayMs: 90_000 }), async (gateway, model) => {
     await openSignedIn(page, gateway);
     await openChat(page);
     await send(page, 'Say hello.');
     await expect.poll(() => model.calls.length, { timeout: 30_000 }).toBeGreaterThan(0);
+    const lostAt = Date.now();
     await gateway.kill9();
-    await expect(page.getByTestId('connection-loss-banner')).toContainText(OFFLINE, { timeout: 20_000 });
-    await expect(page.getByTestId('connection-status-line')).toContainText(OFFLINE);
-    await expect(page.locator('body')).not.toContainText(AGENTS_AT_WORK);
-    await page.waitForTimeout(20_000);
+    await expectOutageLines(page, lostAt);
     await gateway.restart({ relogin: false });
     await expect(page.getByText(OFFLINE)).toHaveCount(0, { timeout: 60_000 });
     await expect(page.getByText(/Interrupted/).first()).toBeVisible({ timeout: 30_000 });
@@ -244,9 +312,9 @@ test('S-124: a gateway stop during a reply shows the same lines, then the Interr
 
 test('S-130: another chat\'s recovery does not resolve this chat\'s warning', async ({ page, context }) => {
   let recovering = 0;
-  const script = (call: { prompt: string }): ScriptedReply => {
+  const script = (call: ScriptedCall): ScriptedReply => {
     const limited = { status: 429, body: { error: { message: 'slow down' } }, headers: { 'retry-after': '3' } };
-    if (call.prompt.includes('chat A')) return limited;
+    if (call.asked.includes('chat A')) return limited;
     recovering += 1;
     return recovering === 1 ? limited : { answer: ANSWER };
   };
@@ -262,17 +330,18 @@ test('S-130: another chat\'s recovery does not resolve this chat\'s warning', as
     await send(other, 'Question in chat B.');
     const warning = /Retrying in \d+/;
     const record = /restored after \d+ retr/i;
-    await expect(page.getByText(warning).first()).toBeVisible({ timeout: 30_000 });
+    await expect(shownText(page, warning).first()).toBeVisible({ timeout: 30_000 });
     await expect(other.getByText(ANSWER)).toBeVisible({ timeout: 60_000 });
     // B's line follows S-52: it goes and leaves B's own record line.
     await expect(other.getByText(warning)).toHaveCount(0);
-    await expect(other.getByText(record)).toHaveCount(1, { timeout: 30_000 });
-    await expect(page.getByText(warning).first()).toBeVisible();
+    await expect(shownText(other, record)).toHaveCount(1, { timeout: 30_000 });
+    await expect(shownText(page, warning).first()).toBeVisible();
     // A runs out: its final line stays and no record line says it recovered. The
-    // sentence is the error catalogue's for rate_limited (contracts LLMError),
-    // with the provider named or not; the retry line never carries its advice.
-    const final = /OpenRouter is busy right now\. You can retry the turn\.|The model provider is temporarily overloaded\. Wait a moment, then retry\./;
-    await expect(page.getByText(final)).toBeVisible({ timeout: 120_000 });
+    // sentence is the error catalogue's for a rate limit with the provider's own
+    // words quoted (contracts LLMError rate_limited, provider_message_quoted);
+    // the retry line never carries its advice.
+    const final = /OpenRouter is limiting requests: [“"]?slow down[”"]?\. Retry in a moment, or switch model\./;
+    await expect(shownText(page, final)).toBeVisible({ timeout: 120_000 });
     await expect(page.getByText(record)).toHaveCount(0);
   });
 });

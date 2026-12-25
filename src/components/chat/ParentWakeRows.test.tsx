@@ -86,6 +86,9 @@ import { ChatScreen } from './ChatScreen'
 
 const SID = 'parent-wake-render'
 const RESTART_SENTENCE = 'Interrupted by a restart.'
+// Notifications spec §11.1: a helper row is an info line, so what a screen
+// reader hears starts with that type's visually hidden prefix.
+const ANNOUNCEMENT = `Info: ${RESTART_SENTENCE}`
 const PENDING_SENTENCE = "A helper event could not be saved in this chat. Omnipus will retry. This is not a failure of the helper's work."
 
 function frame(): ServerFrame {
@@ -178,7 +181,7 @@ describe('ParentWakeRows', () => {
     const announced = Array.from(document.querySelectorAll('[aria-live]'))
       .map((node) => node.textContent ?? '')
       .filter((text) => text.includes(RESTART_SENTENCE))
-    expect(announced, 'one live announcement names the new row (§19)').toEqual([RESTART_SENTENCE])
+    expect(announced, 'one live announcement names the new row (§19)').toEqual([ANNOUNCEMENT])
 
     await user.click(summary)
     expect(summary.closest('details')?.hasAttribute('open')).toBe(true)
@@ -191,7 +194,7 @@ describe('ParentWakeRows', () => {
     const afterReplay = Array.from(document.querySelectorAll('[aria-live]'))
       .map((node) => node.textContent ?? '')
       .filter((text) => text.includes(RESTART_SENTENCE))
-    expect(afterReplay, 'replay does not announce the row again (§19)').toEqual([RESTART_SENTENCE])
+    expect(afterReplay, 'replay does not announce the row again (§19)').toEqual([ANNOUNCEMENT])
     expect(screen.getAllByText(RESTART_SENTENCE)).toHaveLength(1)
   })
 })

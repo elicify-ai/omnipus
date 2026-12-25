@@ -66,7 +66,14 @@ export function RoomWorkingLines({
         if (!line) return null
         const mainChat = attention ? memberMainSessionId(workspace, agentId) : undefined
         const button = mainChat
-          ? { label: `Open ${name}'s main chat`, onClick: () => void navigate({ to: '/sessions/$sessionId', params: { sessionId: mainChat } }) }
+          ? {
+              // Spec U37: a real link to the member's main chat. The app uses
+              // hash routing, so the address is the "#/" form other in-app
+              // links use; a plain click still navigates through the router.
+              label: `Open ${name}'s main chat`,
+              href: `#/sessions/${encodeURIComponent(mainChat)}`,
+              onClick: () => void navigate({ to: '/sessions/$sessionId', params: { sessionId: mainChat } }),
+            }
           : delivery.state === 'interrupted'
             ? {
                 label: 'Ask again',
