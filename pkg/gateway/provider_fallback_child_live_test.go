@@ -180,7 +180,7 @@ func TestProviderFallbackLive_DelegatedChildKeepsOwnSession(t *testing.T) {
 	require.Equal(t, []string{childFallbackPrimary, childFallbackModel}, calls, "only the child makes provider calls and falls back")
 	childNotes := childFallbackNotes(t, store, child.SessionID)
 	require.Len(t, childNotes, 1, "the genuine fallback note must be saved in C")
-	require.Equal(t, "Answered by the Fallback model (child-fallback) because child-primary was unavailable.", childNotes[0].Content)
+	require.Equal(t, `Answered by the Fallback model (child-fallback) because child-primary was unavailable: "rate limit exceeded".`, childNotes[0].Content)
 	require.Empty(t, childFallbackNotes(t, store, parent.ID), "P must not acquire C's saved fallback note")
 
 	mu.Lock()

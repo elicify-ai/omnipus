@@ -21,6 +21,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, act } from '@testing-library/react'
 import * as React from 'react'
+import { Check, Info, Warning } from '@phosphor-icons/react'
+import { iconsOf } from '@/test/errorLine'
 import { useChatStore, makeBucketMessages } from '@/store/chat'
 import { emptySessionState } from '@/store/chat/session'
 import type { ChatMessage } from '@/store/chat'
@@ -145,6 +147,29 @@ async function renderScreen(): Promise<HTMLElement> {
   return container
 }
 
+// §11.1 line type table: the icon of each line type.
+const TYPE_ICON = { resolved: Check, warning: Warning, info: Info }
+
+/**
+ * Notifications spec §11.1/§11.2 goal row: the headline is a system line of the
+ * outcome's type, with that type's icon and its visually hidden prefix before the
+ * unchanged wording.
+ */
+function expectHeadline(row: Element, type: 'resolved' | 'warning' | 'info', prefix: 'Resolved:' | 'Warning:' | 'Info:', wording: string) {
+  const headline = row.querySelector('[data-testid="goal-outcome-headline"]')
+  expect(headline, 'the row has a headline').not.toBeNull()
+  const line = headline!.closest('[data-line-type]')
+  expect(line?.getAttribute('data-line-type'), 'the headline is a system line of this type').toBe(type)
+  expect(iconsOf(line!, TYPE_ICON[type]), `the ${type} icon`).toHaveLength(1)
+  const hidden = Array.from(line!.querySelectorAll('.sr-only')).filter((node) => node.textContent?.trim() === prefix)
+  expect(hidden, `one visually hidden "${prefix}" prefix`).toHaveLength(1)
+  const visible = headline!.cloneNode(true) as Element
+  visible.querySelectorAll('.sr-only').forEach((node) => node.remove())
+  expect(visible.textContent?.trim(), 'the visible wording').toBe(wording)
+  const compact = (value: string) => value.replace(/\s/g, '')
+  expect(compact(line!.textContent ?? ''), 'the prefix, then the wording, and nothing else').toBe(compact(`${prefix}${wording}`))
+}
+
 describe('ChatScreen — goal outcome line (Verbose chat OFF)', () => {
   beforeEach(() => {
     useConnectionStore.setState({
@@ -186,9 +211,7 @@ describe('ChatScreen — goal outcome line (Verbose chat OFF)', () => {
     const rows = container.querySelectorAll('[data-testid="goal-outcome-line"]')
     expect(rows).toHaveLength(1)
     const row = rows[0]
-    expect(row.querySelector('[data-testid="goal-outcome-headline"]')!.textContent).toBe(
-      `Goal not met after 5 tries — ${GOAL_TEXT}`,
-    )
+    expectHeadline(row, 'warning', 'Warning:', `Goal not met after 5 tries — ${GOAL_TEXT}`)
     expect(row.querySelector('[data-testid="goal-outcome-summary"]')!.textContent).toBe(`Judge: ${UNMET_REASON}`)
 
     // In place: between the goal command and the later message.
@@ -222,8 +245,10 @@ describe('ChatScreen — goal outcome line (Verbose chat OFF)', () => {
 
     const container = await renderScreen()
 
-    const headlines = Array.from(container.querySelectorAll('[data-testid="goal-outcome-headline"]')).map((el) => el.textContent)
-    expect(headlines).toEqual(['Goal met — write pill-test.txt', 'Goal stopped by you — ship the release notes'])
+    const outcomes = container.querySelectorAll('[data-testid="goal-outcome-line"]')
+    expect(outcomes).toHaveLength(2)
+    expectHeadline(outcomes[0], 'resolved', 'Resolved:', 'Goal met — write pill-test.txt')
+    expectHeadline(outcomes[1], 'info', 'Info:', 'Goal stopped by you — ship the release notes')
     const tones = Array.from(container.querySelectorAll('[data-testid="goal-outcome-line"]')).map((el) =>
       el.getAttribute('data-goal-tone'),
     )
@@ -255,9 +280,7 @@ describe('ChatScreen — goal outcome line (Verbose chat OFF)', () => {
 
     const rows = container.querySelectorAll('[data-testid="goal-outcome-line"]')
     expect(rows).toHaveLength(1)
-    expect(rows[0].querySelector('[data-testid="goal-outcome-headline"]')!.textContent).toBe(
-      `Goal not met after 5 tries — ${GOAL_TEXT}`,
-    )
+    expectHeadline(rows[0], 'warning', 'Warning:', `Goal not met after 5 tries — ${GOAL_TEXT}`)
   })
 
   it('does not render an outcome line for an ordinary system banner', async () => {

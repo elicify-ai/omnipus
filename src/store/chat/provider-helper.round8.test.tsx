@@ -1,8 +1,11 @@
 // #1537 round 8 N1/N2. Oracles: FR-005/006, copy table row 3, and
 // API and Data: "No retry count is invented"; own-path contract-violation parity.
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
+import { act } from '@testing-library/react'
 import { reset, feed, retry, status, active, mount, named, lines, bucket, SID, AT } from '../../../tests/helper-model-notices/harness'
 import * as diagnostics from '@/lib/telemetry'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { useSystemLinesStore } from './system-lines'
 
 beforeEach(() => { reset(); vi.useFakeTimers(); vi.setSystemTime(new Date(AT)) })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -22,20 +25,38 @@ it.each([
   expect(bucket().messageOrder, 'FR-005: named recovery is not an unnamed main-chat system message').toEqual([])
 })
 
-it.each([
-  [1, 'Connection came back — the model answered after 1 retry.'],
-  [2, 'Connection came back — the model answered after 2 retries.'],
-] as const)('N1 helper own recovered retries=%i is the exact unprefixed note', (retries, sentence) => {
+// Notifications spec §11.3: the server saves the recovered record line, so on
+// recovery the browser clears its own notices and adds no note.
+it.each([1, 2] as const)('N1 helper own recovered retries=%i clears both notices and adds no note', retries => {
   feed(active('helper-turn'), retry('', 'helper-turn'))
   const { container } = mount()
   expect(lines(container, 'Retrying automatically'), 'N1 instrument: own notice is visible before recovery').toHaveLength(1)
   feed(status('recovered', '', 'helper-turn', { retries }))
-  expect(bucket().messageOrder.map(id => bucket().messagesById[id].content), 'N1: exact own-chat persisted-in-memory system-note content').toEqual([sentence])
-  const notes = lines(container, sentence)
-  expect(notes, 'N1: the helper sees its own recovered note').toHaveLength(1)
-  expect(notes[0].textContent, 'N1: exact own sentence, no invented helper prefix').toBe(sentence)
-  expect(notes[0]).toBeVisible()
+  expect(bucket().providerStatusEvent).toBeNull()
+  expect(bucket().providerRetryEvent).toBeNull()
+  expect(bucket().messageOrder, 'the browser adds no note of its own').toEqual([])
+  expect(lines(container, 'Connection came back')).toHaveLength(0)
+  expect(lines(container, 'Retrying automatically')).toHaveLength(0)
   expect(container.textContent).not.toContain('Researcher:')
+})
+
+it('after recovery and the server record line there is one recovery line at Verbose and none at Normal', async () => {
+  useSystemLinesStore.setState({ bySession: {} })
+  useChatPreferencesStore.getState().setDetailLevel('normal')
+  feed(active('turn-r'), retry('', 'turn-r'))
+  const { container } = mount()
+  expect(lines(container, 'Retrying automatically'), 'instrument: the wait is visible before recovery').toHaveLength(1)
+  const record = 'Connection to openrouter restored after 1 retry (30 s).'
+  feed(status('recovered', '', 'turn-r', { retries: 1 }), {
+    type: 'system_line', session_id: SID,
+    line: { line_id: 'sl-recovered-1', line_type: 'resolved', min_level: 'verbose', text: record, created_at: AT },
+  })
+  const recoveryLines = () => [...lines(container, 'Connection came back'), ...lines(container, 'restored after')]
+  expect(recoveryLines(), 'no recovery line at Normal').toHaveLength(0)
+  await act(async () => useChatPreferencesStore.getState().setDetailLevel('verbose'))
+  expect(recoveryLines().map(line => line.textContent?.trim()), 'exactly the one record line at Verbose').toEqual([record])
+  await act(async () => useChatPreferencesStore.getState().setDetailLevel('normal'))
+  expect(recoveryLines()).toHaveLength(0)
 })
 
 it.each([

@@ -199,17 +199,7 @@ every level and leave a record line at Verbose/Debug (L8, D42). Normative table:
 - Placeholders come from the closed slot vocabulary only ([S] §13.2:
   `{provider} {model} {provider_says} {reason} {status} {n} {seconds} {minutes} {tool}
   {agent} {path} {model_requested} {model_used} {limit_name} {value} {task} {attempt}
-  {max} {countdown} {answered_model} {unavailable_model} {host} {fix}`).
-- **`{fix}` is a closed slot.** Its only values are the Fix sentences in [S] §13.2,
-  copied verbatim:
-
-| Situation | `{fix}` value |
-|---|---|
-| Network `dns_failure` | `check your network or the provider's address in Settings → Providers.` |
-| Network `tls_failure` | `check your proxy or certificate settings.` |
-| Every other network reason | `check your network or proxy.` |
-| API final | `retry in a moment; if it repeats, switch model.` |
-| Stalled final | `retry; if it happens again, switch model.` |
+  {max} {countdown} {answered_model} {unavailable_model} {host} {cli}`).
 
 ## Self-check before committing a message
 

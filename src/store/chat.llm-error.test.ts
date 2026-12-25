@@ -564,15 +564,16 @@ describe("ADR-051 — cancel-ack sub-path unchanged", () => {
 // ---------------------------------------------------------------------------
 // Issue #1968 T27 (FR-3, S8): `model_list_unavailable` ends a PDF turn when
 // no model list is loaded. Its bubble must show notice C1 live AND after a
-// reload (replay). Oracle: spec docs/specs/read-file-native-pdf.md §5.6 C1,
-// checked by its fixed fragments, never read off the generated catalogue.
+// reload (replay). Oracle: the #1968 C1 notice in the contract's current
+// wording (#1604, contracts/asyncapi.yaml model_list_unavailable), checked by
+// its fixed fragments, never read off the generated catalogue.
 // ---------------------------------------------------------------------------
 
 describe('issue #1968 T27 — model_list_unavailable bubble shows C1 live and on replay', () => {
   const C1_FRAGMENTS = [
     'PDF not sent: the model list is not loaded',
     'reads PDFs',
-    'Restart Omnipus',
+    'Restart the server',
     'check the "catalog" error in the log',
   ]
   const RAW = 'catalog: no document loaded for model fx/doc-reader-9'

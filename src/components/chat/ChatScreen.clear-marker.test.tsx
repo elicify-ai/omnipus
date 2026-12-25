@@ -7,8 +7,9 @@
 // Reason, shown to the person, nothing changed).
 //
 // What must hold, through the real ChatScreen render path:
-//   - the /clear marker row renders as a QUIET DIVIDER (its own testid), not
-//     as an ordinary chat bubble;
+//   - the /clear marker row renders as a grey information line (its own
+//     testid), not as an ordinary chat bubble (notifications spec §11.2 and
+//     §11.1 LK-2 to LK-4);
 //   - any OTHER system row (an unknown marker, a help line, a refusal
 //     reason) never crashes the renderer and is never silently dropped — it
 //     renders plainly, without the divider discriminator;
@@ -19,8 +20,10 @@
 // other ChatScreen.*.test.tsx in this directory relies on.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, act } from '@testing-library/react'
+import { render, act, within } from '@testing-library/react'
 import * as React from 'react'
+import { Info } from '@phosphor-icons/react'
+import { expectTypedLine, iconsOf, LIVE_REGIONS } from '@/test/errorLine'
 import { useChatStore, makeBucketMessages } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
@@ -144,7 +147,7 @@ describe('ChatScreen — the /clear marker row and other system rows (FR-030/031
     vi.unstubAllGlobals()
   })
 
-  it('renders the clear marker as a quiet divider with the marker text, not a chat bubble', async () => {
+  it('renders the clear marker as a grey info line with the marker text, not a chat bubble', async () => {
     seedBucket([
       { id: 'u1', role: 'user', status: 'done', content: 'what changed?', timestamp: new Date().toISOString() },
       { id: 'clear-1', role: 'system', status: 'done', content: CLEAR_MARKER_TEXT, timestamp: new Date().toISOString() },
@@ -156,14 +159,21 @@ describe('ChatScreen — the /clear marker row and other system rows (FR-030/031
       container = result.container
     })
 
-    const divider = container.querySelector('[data-testid="clear-context-divider"]')
-    expect(divider, 'the marker row renders as the quiet divider').toBeTruthy()
+    const divider = container.querySelector<HTMLElement>('[data-testid="clear-context-divider"]')
+    expect(divider, 'the marker row renders as its own line').toBeTruthy()
     expect(divider!.textContent).toContain(CLEAR_MARKER_TEXT)
-    // Presentation, not just identity: the row IS a divider — the catalogued
-    // Separator primitive flanks the marker text (two hairline rules), and
-    // none of the ordinary system-pill treatment (the rounded bubble) is
-    // present.
-    expect(divider!.querySelectorAll('[data-orientation="horizontal"]')).toHaveLength(2)
+    // Presentation, not just identity: a grey information line (a muted sign
+    // and muted text, no rules, frame or background, not announced), and none
+    // of the ordinary system-pill treatment (the rounded bubble).
+    expectTypedLine(divider!, 'info', Info, 'Info:')
+    expect(iconsOf(divider!, Info)[0]?.getAttribute('class')).toContain('var(--color-muted)')
+    expect(within(divider!).getByText(CLEAR_MARKER_TEXT).textContent).toBe(CLEAR_MARKER_TEXT)
+    expect(divider!.getAttribute('class')).toContain('text-[var(--color-muted)]')
+    expect(divider!.querySelectorAll('[data-orientation="horizontal"]')).toHaveLength(0)
+    expect(
+      [divider!, ...divider!.querySelectorAll('*')].filter((element) => /(^|\s)(border|bg)(-|\[|\s|$)/.test(element.getAttribute('class') ?? '')),
+    ).toEqual([])
+    expect(divider!.querySelector(LIVE_REGIONS)).toBeNull()
     expect(divider!.querySelector('.rounded-full')).toBeNull()
   })
 

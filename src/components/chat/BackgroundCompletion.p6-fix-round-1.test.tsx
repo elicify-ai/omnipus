@@ -13,6 +13,7 @@ import { seedCanonicalSession } from '../../../tests/unit/fixtures/canonical-ses
 import { entry, page } from '../../../tests/chat-history-paging/fixtures'
 import { MessageItem } from './MessageItem'
 import { ActivityBar } from './ActivityBar'
+import { expectErrorLines } from '@/test/errorLine'
 
 vi.mock('@/lib/api', async (original) => ({
   ...await original<typeof import('@/lib/api')>(),
@@ -64,7 +65,7 @@ describe('T-B1 live error completion rendering and durable identity', () => {
     expect(messages()).toHaveLength(1)
     expect(messages()[0], 'B1: the live row carries the saved entry identity').toMatchObject({ content: TEXT, status: 'error', errorEntryId: ID })
     expect(screen.getAllByText(TEXT)).toHaveLength(1)
-    expect(screen.getAllByText('Error', { exact: true })).toHaveLength(1)
+    expectErrorLines(document.body, TEXT) // §11.1: the hidden prefix and icon replace the "Error" word
 
     act(() => { useChatStore.getState().handleFrame(frame) })
     expect(messages(), 'same durable entry replayed over the socket is idempotent').toHaveLength(1)
@@ -82,7 +83,7 @@ describe('T-B1 live error completion rendering and durable identity', () => {
     expect(messages().filter((message) => message.content === TEXT), 'reload cannot add a second error copy').toHaveLength(1)
     expect(messages().find((message) => message.content === TEXT), 'B1: REST reload must preserve the live error presentation and saved entry identity').toMatchObject({ status: 'error', errorEntryId: ID })
     expect(screen.getAllByText(TEXT)).toHaveLength(1)
-    expect(screen.getAllByText('Error', { exact: true })).toHaveLength(1)
+    expectErrorLines(document.body, TEXT)
     view.unmount()
   })
 })

@@ -26,6 +26,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, act } from '@testing-library/react'
 import * as React from 'react'
+import { Info } from '@phosphor-icons/react'
+import { expectTypedLine } from '@/test/errorLine'
 import { useChatStore, makeBucketMessages } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
@@ -223,5 +225,9 @@ describe('VirtualSystemMessageRow — browser-handover notice (ADR-085 BROWSER-F
     expect(goalAckEl).not.toBe(noticeEl)
     expect(goalAckEl!.textContent).toBe('Goal set. Working out what done looks like.')
     expect(noticeEl!.textContent).toBe(NOTICE_TEXT)
+    // Notifications spec §11.1 and §11.2: both are information lines, with the
+    // information sign and a visually hidden "Info:" for screen readers.
+    expectTypedLine(goalAckEl!, 'info', Info, 'Info:')
+    expectTypedLine(noticeEl!, 'info', Info, 'Info:')
   })
 })
