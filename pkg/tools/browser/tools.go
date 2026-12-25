@@ -658,8 +658,42 @@ func clearTargetValue(target string) chromedp.Action {
 		if !out.Cleared {
 			return fmt.Errorf("the clear did not hold: the page put the old value back — the field now holds %q", out.Value)
 		}
-		if !out.Cleared {
-			return fmt.Errorf("the clear did not hold: the page put the old value back — the field now holds %q", out.Value)
+		return nil
+	})
+}
+
+// refuseLockedTargetJS reads the field's lock state only — no writes, no
+// events. The same three locks the clear's ladder checks (readOnly, disabled,
+// aria-disabled). Disabled fields are already refused by the actionability
+// gate, which knows nothing about readOnly.
+const refuseLockedTargetJS = `(function(){
+  var el = document.querySelector(%s);
+  if (!el || !el.isConnected) { return {found: false, locked: false, value: ""}; }
+  var locked = !!(el.readOnly) || !!(el.disabled) || el.getAttribute('aria-disabled') === 'true';
+  return {found: true, locked: locked, value: el.isContentEditable ? el.textContent : String(el.value)};
+})()`
+
+// refuseLockedTarget refuses browser_type on a field the person cannot edit —
+// read-only or disabled — in BOTH modes, before anything runs (recheck of
+// 88b1beb8e, the G2 gap): with clear:true clearTargetValue's ladder refuses
+// too, but with clear:false the keystrokes go nowhere and the call used to
+// report success over a field nothing was typed into. Read-only and disabled
+// are refused, never worked around — a person cannot edit them either.
+func refuseLockedTarget(target string) chromedp.Action {
+	return chromedp.ActionFunc(func(ctx context.Context) error {
+		var out struct {
+			Found  bool   `json:"found"`
+			Locked bool   `json:"locked"`
+			Value  string `json:"value"`
+		}
+		if err := chromedp.Evaluate(fmt.Sprintf(refuseLockedTargetJS, jsString(target)), &out).Do(ctx); err != nil {
+			return err
+		}
+		if !out.Found {
+			return fmt.Errorf("the resolved element is no longer in the page, so there is nothing to type into")
+		}
+		if out.Locked {
+			return fmt.Errorf("the field cannot be edited right now (it is read-only or disabled), so nothing was typed")
 		}
 		return nil
 	})
@@ -855,6 +889,12 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	// observe the same incremental typing they would from a human clearing
 	// the field and retyping.
 	var actions []chromedp.Action
+	// A field the person cannot edit is refused in BOTH modes, before
+	// anything runs (recheck of 88b1beb8e, the G2 gap): with clear:false the
+	// keystrokes go nowhere and the call would report success over a field
+	// nothing was typed into. With clear:true the clear's own ladder refuses
+	// as well; this gate runs first so the refusal never depends on the flag.
+	actions = append(actions, refuseLockedTarget(target))
 	if clearField {
 		// chromedp.SetValue(target, "") is the broken call being replaced —
 		// see clearTargetValue for why it cannot be used on this chromedp.

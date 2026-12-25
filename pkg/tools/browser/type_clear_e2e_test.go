@@ -777,3 +777,36 @@ func TestTypeClear_E2E_FocusRestoreIsAnError(t *testing.T) {
 			"the tool must never type behind the focus-restored old text — no \"oldtyped\" may exist")
 	})
 }
+
+// TestTypeClear_E2E_LockedFieldRefusesPlainTyping — clear:false must refuse a
+// field the person cannot edit exactly like clear:true does (recheck of
+// 88b1beb8e, G2 gap): read-only fields let the keystrokes go nowhere, and the
+// call used to report success over a field nothing was typed into.
+//
+// RED before the mode-independent lock check: the read-only subtest reports
+// success (the disabled subtest was already refused, by the actionability
+// gate).
+func TestTypeClear_E2E_LockedFieldRefusesPlainTyping(t *testing.T) {
+	registry, mgr := typeClearHonestPage(t)
+	typeTool := mustGetTool(t, registry, "browser_type")
+
+	t.Run("read-only, clear:false", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#readonly", "text": "typed"})
+		require.NotNil(t, res)
+		require.True(t, res.IsError,
+			"typing into a read-only field must be refused in the plain mode too; got success: %s", res.ForLLM)
+		assert.Contains(t, res.ForLLM, "read-only or disabled",
+			"the refusal must say why; got: %s", res.ForLLM)
+		assert.Equal(t, "old", fieldValue(t, mgr, "#readonly"),
+			"the read-only field must keep its value")
+	})
+
+	t.Run("disabled, clear:false", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#disabledel", "text": "typed"})
+		require.NotNil(t, res)
+		require.True(t, res.IsError,
+			"typing into a disabled field must be refused in the plain mode too; got success: %s", res.ForLLM)
+		assert.Equal(t, "old", fieldValue(t, mgr, "#disabledel"),
+			"the disabled field must keep its value")
+	})
+}
