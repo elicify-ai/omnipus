@@ -1093,15 +1093,6 @@ func scanCopyTree(copyDir string) (nested bool, err error) {
 				return copyProblem(ErrCopyUnsafe, "it holds a special file where git reads its rules", p+" is not a plain file")
 			}
 		}
-		if d.Type().IsRegular() {
-			// git reports a file it cannot open as a change, so a check
-			// would show success after a failed read. Opening each plain
-			// file once (nothing is read) finds that before git runs.
-			if openErr := openPlainFileCheck(p); openErr != nil && !errors.Is(openErr, os.ErrNotExist) {
-				return unreadableCopyProblem(copyDir, fmt.Errorf("gitevidence: check %s: %w", p, openErr),
-					ErrCopyFilesUnreadable, CopyFilesUnreadablePlain, "isolated copy's files could not be read")
-			}
-		}
 		return nil
 	})
 	if err != nil {
@@ -1366,19 +1357,57 @@ func filesDiffer(ctx context.Context, src RepoIdentity, copyDir, tree, ruleBase 
 		return false, err
 	}
 	if _, err = run("", "diff-files", "--quiet", "--ignore-submodules=all"); err != nil {
-		if isExitCode(err, 1) {
-			return true, nil
+		if !isExitCode(err, 1) {
+			return false, err
 		}
-		return false, err
+		changed, nameErr := run("", "diff-files", "--name-only", "-z", "--ignore-submodules=all")
+		if nameErr != nil {
+			return false, nameErr
+		}
+		if err = openListedFiles(copyDir, changed); err != nil {
+			return false, err
+		}
+		return true, nil
 	}
 	others, err := run("", "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return false, err
 	}
 	if others != "" {
+		if err = openListedFiles(copyDir, others); err != nil {
+			return false, err
+		}
 		return true, nil
 	}
 	return ignoredByNewRule(run, ruleBase)
+}
+
+// openListedFiles opens once, reading nothing, each plain file that git
+// named in list (paths relative to copyDir, each ended by a NUL byte), so
+// a file git could not open is reported as unreadable, not as a change.
+// Links, folders, deleted files and special files are skipped: they count
+// as changed, as before. Only files git already found changed or new are
+// opened, so an unchanged copy costs nothing extra and an unreadable
+// ignored file never blocks a clean removal.
+func openListedFiles(copyDir, list string) error {
+	for _, name := range strings.Split(list, "\x00") {
+		if name == "" {
+			continue
+		}
+		p := filepath.Join(copyDir, filepath.FromSlash(name))
+		info, err := os.Lstat(p)
+		if err == nil {
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			err = openPlainFileCheck(p)
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return unreadableCopyProblem(copyDir, fmt.Errorf("gitevidence: check %s: %w", p, err),
+				ErrCopyFilesUnreadable, CopyFilesUnreadablePlain, "isolated copy's files could not be read")
+		}
+	}
+	return nil
 }
 
 // writeExcludes writes the person's global ignore list and the source's
