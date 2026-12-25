@@ -193,6 +193,7 @@ export const llmErrorMessageVariants: Partial<Record<LLMErrorCode, Record<string
   },
   provider_stalled: {
     final: "{provider} ({host}) stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model.",
+    final_no_host: "{provider} stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model.",
   },
   content_policy: {
     provider_message_quoted: "{provider} blocked this request under its content policy: \"{provider_says}\". Rephrase the request.",
@@ -260,7 +261,11 @@ export const llmErrorMessageVariants: Partial<Record<LLMErrorCode, Record<string
   },
   provider_error: {
     final: "{provider} ({host}) answered with an error: \"{provider_says}\". Fix: retry in a moment; if it repeats, switch model.",
+    final_no_host: "{provider} answered with an error: \"{provider_says}\". Fix: retry in a moment; if it repeats, switch model.",
+    final_no_host_no_quote: "{provider} answered with an error. Fix: retry in a moment; if it repeats, switch model.",
+    final_no_quote: "{provider} ({host}) answered with an error. Fix: retry in a moment; if it repeats, switch model.",
     retrying: "{provider} answered with an error: \"{provider_says}\".",
+    retrying_no_quote: "{provider} answered with an error.",
   },
   tool_assembly_duplicate: {
     mcp: "I couldn't get my tools ready: two tools have the same name, and one comes from a connected MCP server. Check this agent's tools and MCP servers.",
