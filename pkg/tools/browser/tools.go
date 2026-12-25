@@ -1012,7 +1012,10 @@ func (t *GetTextTool) Execute(ctx context.Context, args map[string]any) *tools.T
 		// (bare context-deadline timeouts) don't embed the selector in their
 		// own error text, so scrubMarkerFromError alone can't guarantee the
 		// locator appears in the message.
-		if routed, ok := dialogAwareTimeout(mgr, sid, "browser_get_text", err); ok {
+		// elementAwareTimeout (issue #1995): a deadline here usually means the
+		// element never appeared — decide that from the page, not from the
+		// stuck-tab guess. Awaits presence, not visibility.
+		if routed, ok := elementAwareTimeout(mgr, sid, "browser_get_text", err, tabCtx, target, displayTarget, false); ok {
 			return tools.ErrorResult(routed.Error())
 		}
 		return tools.ErrorResult(fmt.Sprintf("browser_get_text: element %q not found: %s",
@@ -1022,7 +1025,11 @@ func (t *GetTextTool) Execute(ctx context.Context, args map[string]any) *tools.T
 	var resultText string
 	err = chromedp.Run(tabCtx, chromedp.Text(target, &resultText, chromedp.ByQuery))
 	if err != nil {
-		if routed, ok := dialogAwareTimeout(mgr, sid, "browser_get_text", err); ok {
+		// elementAwareTimeout (issue #1995), same decision as the presence
+		// wait above. If the tab context itself has expired by now the probe
+		// fails immediately and the message degrades to the stuck-tab text,
+		// which is the correct answer for a tab that late in the call.
+		if routed, ok := elementAwareTimeout(mgr, sid, "browser_get_text", err, tabCtx, target, displayTarget, false); ok {
 			return tools.ErrorResult(routed.Error())
 		}
 		return tools.ErrorResult(fmt.Sprintf("browser_get_text: element %q not found: %s",
@@ -1161,7 +1168,11 @@ func (t *WaitTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	err = chromedp.Run(waitCtx, chromedp.WaitVisible(target, chromedp.ByQuery))
 	waitCancel()
 	if err != nil {
-		if routed, ok := dialogAwareTimeout(mgr, sid, "browser_wait", err); ok {
+		// elementAwareTimeout (issue #1995): this tool's deadline can mean
+		// "never appeared" OR "exists but is hidden" — the page probe tells
+		// those apart from the stuck-tab guess. browser_wait's contract IS
+		// visibility, so the probe's answer is judged as a VISIBILITY await.
+		if routed, ok := elementAwareTimeout(mgr, sid, "browser_wait", err, tabCtx, target, displayTarget, true); ok {
 			return tools.ErrorResult(routed.Error())
 		}
 		return tools.ErrorResult(fmt.Sprintf("browser_wait: timeout waiting for %q: %s",

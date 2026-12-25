@@ -26,6 +26,7 @@ package browser
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -403,18 +404,38 @@ func dialogAwareTimeout(mgr *BrowserManager, sessionID, toolName string, err err
 	}
 
 	if dlg := mgr.PendingDialogOn(sessionID); dlg != nil {
-		return fmt.Errorf("%s: the tab is blocked by %s — answer it with browser_handle_dialog{accept:false} and retry",
-			toolName, dlg.Summary()), true
+		return dialogBlockedError(toolName, dlg), true
 	}
+	return stuckTabError(mgr, sessionID, toolName), true
+}
 
+// dialogBlockedError is the CONFIRMED-dialog message: a dialog is recorded
+// against the tab, so the cause is known and the verb that clears it is named.
+func dialogBlockedError(toolName string, dlg *PendingDialog) error {
+	return fmt.Errorf("%s: the tab is blocked by %s — answer it with browser_handle_dialog{accept:false} and retry",
+		toolName, dlg.Summary())
+}
+
+// suspectedDialogAdvice is the hedged advice body dialogAwareTimeout and
+// elementAwareTimeout both return when NO dialog is recorded — the cause is a
+// guess, so the message hedges the cause and commits to the action. Excludes
+// the tool-name prefix so elementAwareTimeout can embed it after its own
+// evidence clause; stuckTabError wraps it with the prefix, byte-identical to
+// dialogAwareTimeout's historical message.
+func suspectedDialogAdvice(mgr *BrowserManager, sessionID string) string {
 	after := ""
 	if act := mgr.lastActivationOn(sessionID); act != "" {
 		after = " after " + act
 	}
-	return fmt.Errorf("%s: the tab stopped answering%s. It may have an open dialog that predates this session's "+
+	return fmt.Sprintf("the tab stopped answering%s. It may have an open dialog that predates this session's "+
 		"listener — try browser_handle_dialog{accept:false}; if that reports no dialog, the tab is wedged (crashed, "+
-		"closed, or holding stale CDP state) and a re-navigate is what recovers it",
-		toolName, after), true
+		"closed, or holding stale CDP state) and a re-navigate is what recovers it", after)
+}
+
+// stuckTabError is the full hedged message for "this tab did not answer its
+// deadline and there is no better evidence about why".
+func stuckTabError(mgr *BrowserManager, sessionID, toolName string) error {
+	return fmt.Errorf("%s: %s", toolName, suspectedDialogAdvice(mgr, sessionID))
 }
 
 // isCDPTimeout reports whether err is the "the tab stopped answering" shape,
@@ -429,4 +450,147 @@ func isCDPTimeout(err error) bool {
 		return true
 	}
 	return strings.Contains(err.Error(), "context deadline exceeded")
+}
+
+// ---------------------------------------------------------------------------
+// Issue #1995 — locator tools decide "missing element" from the page itself
+// ---------------------------------------------------------------------------
+
+// elementProbeTimeout bounds the single page check elementAwareTimeout makes
+// before it may claim anything about an element. Its own budget, deliberately
+// small and deliberately SEPARATE from the caller's wait budget: a
+// Runtime.evaluate round trip on a live renderer answers in milliseconds, but
+// on a tab that is genuinely wedged or dead the evaluate never returns, and
+// the diagnosis must then cost a fraction of the caller's 8s presence wait —
+// never a second full wait. 3s clears any honest round trip (including a busy
+// main thread finishing one long task) while keeping a dead tab's total at
+// wait + 3s.
+const elementProbeTimeout = 3 * time.Second
+
+// probeLocatorFn is the CDP seam for elementAwareTimeout's page check,
+// swappable for the same reason handleJavaScriptDialogFn is: the diagnosis
+// logic is assertable without Chrome (element_timeout_test.go asserts each
+// branch at this seam), while element_timeout_e2e_test.go drives the real
+// page check against real Chrome.
+var probeLocatorFn = func(ctx context.Context, selector string) (bool, error) {
+	return probeLocatorPresent(ctx, selector)
+}
+
+// probeLocatorPresent asks the PAGE — one Runtime.evaluate, no chromedp
+// cached node state — whether selector matches any element right now.
+//
+// Why the page and not the tab's own CDP bookkeeping: a tab can be alive
+// while its cached element numbers are stale (see dialogAwareTimeout's
+// OBSERVED 2026-09-02 note — fixed in f8f28a020, but staleness of that kind
+// is not a bug you delete once), and in exactly that state a wait runs into
+// its deadline although the element EXISTS. document.querySelector consults
+// the live DOM and cannot inherit that staleness, so a clean "nothing
+// matches" from here is page evidence, not a cached guess.
+//
+// The selector is embedded via json.Marshal — inert string data, never
+// raw-concatenated — the same injection-safety discipline buildTextSelectorScript
+// documents; it must not be weakened, because the selector is model-supplied.
+func probeLocatorPresent(ctx context.Context, selector string) (bool, error) {
+	selJSON, err := json.Marshal(selector)
+	if err != nil {
+		return false, err
+	}
+	script := fmt.Sprintf(`(function(){ return document.querySelector(%s) !== null; })()`, selJSON)
+	var present bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(script, &present)); err != nil {
+		return false, err
+	}
+	return present, nil
+}
+
+// elementAwareTimeout is the locator-tool counterpart of dialogAwareTimeout —
+// same rewrite contract, one more input of evidence. dialogAwareTimeout's
+// callers act on whole tabs or pages, so any CDP deadline there IS tab
+// trouble and the hedged stuck-tab message is the best available answer. The
+// locator tools (browser_get_text, browser_wait) are different: their
+// deadline often simply means "the element never appeared", and reporting
+// that as a stuck tab sends the agent answering dialogs and re-navigating for
+// a selector typo — issue #1995.
+//
+// The extra input is page evidence, and dialogAwareTimeout's long comment is
+// why "the tab answered something recently" would NOT do: a tab can be alive
+// while its cached element numbers are stale, and then the wait also runs
+// into its deadline although the element EXISTS. So the decision is made from
+// the page itself — one separately bounded querySelector probe
+// (probeLocatorPresent, elementProbeTimeout) — split five ways:
+//
+//   - A dialog IS recorded: dialogAwareTimeout's confirmed-dialog message,
+//     and the probe never runs — the wedged renderer cannot answer it, and
+//     the dialog IS the answer.
+//   - The probe answers and nothing matches: "element %q not found", naming
+//     the locator the agent used — never the stuck-tab text.
+//   - The probe answers and the element is there, but the caller awaited
+//     VISIBILITY (browser_wait): "did not become visible within the wait
+//     budget" — the truthful answer for an element that exists but is hidden.
+//   - The probe answers and the element is there where only PRESENCE was
+//     awaited (browser_get_text): the deadline is stale tab state, not a
+//     missing element — today's stuck-tab recovery advice stands verbatim
+//     (suspectedDialogAdvice), now prefixed with the evidence that the
+//     element is on the page.
+//   - The probe itself gets no answer within its own budget: the tab really
+//     is not answering — exactly today's hedged stuck-tab message, byte for
+//     byte (stuckTabError).
+//
+// Returns (rewritten, true) / (nil, false) under the same contract as
+// dialogAwareTimeout. The caller passes the same tab context its failed CDP
+// call ran on (minus its own shorter wait deadline, which has already been
+// cancelled by the time this runs), the INTERNAL selector the failed call
+// addressed (marker or plain CSS — both are ordinary CSS the page can
+// resolve), and the locator as the AGENT wrote it (displayTarget) for the
+// message. Never call this from a tool that does not act on an element:
+// without a locator the probe has nothing to ask the page, and
+// dialogAwareTimeout is already the right answer there.
+func elementAwareTimeout(
+	mgr *BrowserManager,
+	sessionID, toolName string,
+	err error,
+	tabCtx context.Context,
+	targetSelector, displayTarget string,
+	awaitVisibility bool,
+) (error, bool) {
+	if err == nil || mgr == nil || !isCDPTimeout(err) {
+		return nil, false
+	}
+
+	if dlg := mgr.PendingDialogOn(sessionID); dlg != nil {
+		return dialogBlockedError(toolName, dlg), true
+	}
+
+	probeCtx, probeCancel := context.WithTimeout(tabCtx, elementProbeTimeout)
+	present, perr := probeLocatorFn(probeCtx, targetSelector)
+	probeCancel()
+
+	switch {
+	case perr != nil:
+		// The page would not answer even the tiny probe: a genuinely stuck
+		// tab, and today's advice is the right answer. This is also the
+		// degrade path for an expired tab context (a wait that outlived
+		// PageTimeout): the probe fails immediately and the message is what
+		// the agent always got.
+		return stuckTabError(mgr, sessionID, toolName), true
+	case !present:
+		// Page evidence: nothing matching the locator is on the page. The
+		// issue #1995 answer — and never the stuck-tab text.
+		return fmt.Errorf("%s: element %q not found — nothing matching it is on the page",
+			toolName, displayTarget), true
+	case awaitVisibility:
+		// The element exists but never satisfied a visibility wait: browser_wait's
+		// truthful answer, pointing at the tool that reads presence instead.
+		return fmt.Errorf("%s: element %q is on the page but did not become visible within the wait "+
+			"budget — it exists but is hidden (display:none, visibility:hidden, opacity:0, or zero-size), "+
+			"so a visibility wait can never satisfy it; use browser_get_text, which reads DOM presence "+
+			"rather than visibility, when you only need the element's content or to confirm it exists",
+			toolName, displayTarget), true
+	default:
+		// The element IS on the page and the caller only awaited presence:
+		// the deadline is stale tab state, not a missing element. Keep the
+		// recovery advice verbatim, with the evidence named.
+		return fmt.Errorf("%s: element %q IS on the page, so this is not a missing element — %s",
+			toolName, displayTarget, suspectedDialogAdvice(mgr, sessionID)), true
+	}
 }
