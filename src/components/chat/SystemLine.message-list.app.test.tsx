@@ -20,6 +20,7 @@ import type { ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import type { Message } from '@/lib/api/generated/openapi-types'
 import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { useConnectionStore } from '@/store/connection'
 import { compactText, expectTypedLine, iconsOf, LIVE_REGIONS, watchSpoken } from '@/test/errorLine'
 import { json, MAIN_ID, TestSocket } from '../../../tests/l1-room-ui/harness'
 import {
@@ -37,6 +38,12 @@ const STOP = "I couldn't stop all of this reply's work: some of it could not be 
 const RESTORED = 'Connection to openrouter restored after 2 retries (14 s).'
 const stopLine: Line = { line_id: 'saved-stop-line', line_type: 'warning', min_level: 'normal', text: STOP, created_at: STAMP }
 const recordLine: Line = { line_id: 'saved-record-line', line_type: 'resolved', min_level: 'verbose', text: RESTORED, created_at: STAMP }
+// §13.2: the Stop sentence for tool requests already approved, here two of them.
+const APPROVED = "Stop couldn't withdraw tool requests you had already approved: 2 of them may already have run. Check their results in this chat."
+const approvedLine: Line = { line_id: 'saved-approved-line', line_type: 'warning', min_level: 'normal', text: APPROVED, created_at: STAMP }
+// Any red line: only the region that announces it matters.
+const FAULT = 'A fixture red line.'
+const faultLine: Line = { line_id: 'saved-fault-line', line_type: 'error', min_level: 'normal', text: FAULT, created_at: STAMP }
 
 // The boot the harness attaches under; its own attach ends at sequence 1.
 const BOOT = 'stage1-fixture'
@@ -104,10 +111,16 @@ async function openMainChat(
 
 const conversation = () => screen.getByRole('region', { name: 'Conversation history' })
 
+/** The node's text without what the live regions inside it hold. */
+function outsideLiveRegions(node: Node): string {
+  if (node instanceof Element && node.matches(LIVE_REGIONS)) return ''
+  return node.nodeType === Node.TEXT_NODE ? node.textContent ?? '' : Array.from(node.childNodes, outsideLiveRegions).join('')
+}
+
 /** The innermost elements under `root` that draw `text`, live regions aside. */
 function drawn(root: HTMLElement, text: string): HTMLElement[] {
   const wanted = compactText(text)
-  const holds = (node: Element) => !node.closest(LIVE_REGIONS) && compactText(node.textContent ?? '').includes(wanted)
+  const holds = (node: Element) => !node.closest(LIVE_REGIONS) && compactText(outsideLiveRegions(node)).includes(wanted)
   return Array.from(root.querySelectorAll<HTMLElement>('*')).filter((node) => holds(node) && !Array.from(node.children).some(holds))
 }
 
@@ -360,6 +373,100 @@ describe('a saved system line is announced once (§11.1)', () => {
     await arrive('after a reload', stopLine)
     await waitFor(() => expect(drawn(document.body, STOP), 'instrument: the line is drawn').not.toHaveLength(0))
     expect(announced(), 'a replayed line is never announced').toBe(0)
+  })
+})
+
+/**
+ * Delivers the frames within one screen frame, as the gateway sends them back to
+ * back: the socket client hands them to the chat together. Returns the size of
+ * each batch it handed over.
+ */
+async function emitTogether(socket: TestSocket, ...frames: ServerFrame[]): Promise<number[]> {
+  const client = useConnectionStore.getState().connection as unknown as {
+    callbacks: { onFrames: (batch: ServerFrame[]) => void }
+  }
+  const deliver = client.callbacks.onFrames
+  const batches: number[] = []
+  client.callbacks.onFrames = (batch) => { batches.push(batch.length); deliver(batch) }
+  try {
+    await act(async () => { frames.forEach((frame) => socket.receive(frame)) })
+    await waitFor(() => expect(batches.reduce((sum, size) => sum + size, 0), 'instrument: the frames reach the chat').toBe(frames.length))
+  } finally {
+    client.callbacks.onFrames = deliver
+  }
+  await settle()
+  return batches
+}
+
+/** Which of `lines` were put into a live region from now on, one entry per time, in order. */
+function listenFor(...lines: string[]): () => string[] {
+  const watch = watchSpoken('')
+  watchers.push(watch.stop)
+  return () => {
+    const spoken = compactText(watch.heard().join(''))
+    const found: Array<[number, string]> = []
+    for (const line of lines) {
+      const wanted = compactText(line)
+      for (let from = spoken.indexOf(wanted); from > -1; from = spoken.indexOf(wanted, from + wanted.length)) found.push([from, line])
+    }
+    return found.sort((a, b) => a[0] - b[0]).map(([, line]) => line)
+  }
+}
+
+describe('lines that arrive together, and how they are read out (§11.1)', () => {
+  it('two Stop warnings that arrive together are each announced once, in order', async () => {
+    const { socket } = await openMainChat()
+    const heard = listenFor(APPROVED, STOP)
+    const batches = await emitTogether(socket, liveLine(approvedLine, 2), liveLine(stopLine, 3))
+    expect(batches, 'instrument: the two lines arrive as one batch').toStrictEqual([2])
+    await waitFor(() => expect(drawn(conversation(), STOP), 'instrument: the lines are drawn').toHaveLength(1))
+    expect(drawn(conversation(), APPROVED), 'instrument: both rows are drawn').toHaveLength(1)
+    await waitFor(() => expect(heard(), 'each warning announced once, in the order sent').toStrictEqual([APPROVED, STOP]))
+    await emitTogether(socket, question('q-after', AFTER))
+    expect(heard(), 'a later message repeats nothing').toStrictEqual([APPROVED, STOP])
+  })
+
+  it('at Normal, a warning that arrives with a Verbose line is announced, the Verbose line is not', async () => {
+    const { socket } = await openMainChat()
+    const heard = listenFor(STOP, RESTORED)
+    const batches = await emitTogether(socket, liveLine(stopLine, 2), liveLine(recordLine, 3))
+    expect(batches, 'instrument: the two lines arrive as one batch').toStrictEqual([2])
+    await waitFor(() => expect(drawn(conversation(), STOP), 'instrument: the warning is drawn').toHaveLength(1))
+    expect(drawn(conversation(), RESTORED), 'instrument: the Verbose line is hidden at Normal').toHaveLength(0)
+    await waitFor(() => expect(heard(), 'the warning once, the hidden line not at all').toStrictEqual([STOP]))
+    await emitTogether(socket, question('q-after', AFTER))
+    expect(heard(), 'a later message repeats nothing').toStrictEqual([STOP])
+  })
+
+  it('a line hidden at Normal is not announced when the level changes to Verbose', async () => {
+    const { socket } = await openMainChat()
+    const heard = listenFor(RESTORED)
+    await emitTogether(socket, liveLine(recordLine, 2))
+    expect(drawn(conversation(), RESTORED), 'instrument: hidden at Normal').toHaveLength(0)
+    // What the Detail level control sets, while the chat stays open.
+    await act(async () => { useChatPreferencesStore.getState().setDetailLevel('verbose') })
+    await settle()
+    await waitFor(() => expect(drawn(conversation(), RESTORED), 'instrument: the line is drawn at Verbose').toHaveLength(1))
+    expect(heard(), 'showing it later announces nothing').toStrictEqual([])
+  })
+
+  // WAI-ARIA 1.2: status and alert read their whole region again by default
+  // (aria-atomic true), which would repeat earlier lines.
+  it('both announcing regions read only what is added to them (aria-atomic="false")', async () => {
+    const { socket } = await openMainChat()
+    const regionsWith = (text: string) => Array.from(document.body.querySelectorAll(LIVE_REGIONS))
+      .filter((region) => compactText(region.textContent ?? '').includes(compactText(text)))
+    await emitTogether(socket, liveLine(stopLine, 2))
+    await waitFor(() => expect(regionsWith(STOP), 'instrument: the warning is announced').toHaveLength(1))
+    const polite = regionsWith(STOP)[0]!
+    expect(polite.getAttribute('role'), 'instrument: the polite region').toBe('status')
+    expect.soft(polite.getAttribute('aria-atomic'), 'the status region reads only what is added').toBe('false')
+
+    await emitTogether(socket, liveLine(faultLine, 3))
+    await waitFor(() => expect(regionsWith(FAULT), 'instrument: the red line is announced').toHaveLength(1))
+    const urgent = regionsWith(FAULT)[0]!
+    expect(urgent.getAttribute('role'), 'instrument: the alert region').toBe('alert')
+    expect(urgent.getAttribute('aria-atomic'), 'the alert region reads only what is added').toBe('false')
   })
 })
 
