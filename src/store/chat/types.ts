@@ -740,17 +740,19 @@ export interface SessionChatState {
   /** #1537 FR-008 — see ProviderServerClock. */
   providerServerClock?: ProviderServerClock | null
   /**
-   * provider-messages §7.4/D17 — the (unavailable, answered) model pairs for
-   * which a fallback note is already visible in THIS chat (live-appended by
-   * the `provider_fallback` case, or seeded by a `replay_provider_fallback`
-   * carrier on load), keyed by fallbackPairKey(). The live view's half of the
-   * once-per-CHAT-per-pair rule: the backend emits the frame on every
+   * Notifications spec §11.4 item 5, S-107 — the (turn, unavailable,
+   * answered) keys for which a fallback note is already visible in THIS chat
+   * (live-appended by the `provider_fallback` case, or seeded by a
+   * `replay_provider_fallback` carrier or a history page that names its
+   * turn), keyed by fallbackNoteKey(). The live view's half of the
+   * once-per-turn-and-pair rule: the backend emits the frame on every
    * same-pair fallback (a later iteration re-frames), so without this guard a
-   * same-pair repeat renders duplicate notes live and then collapses to one
-   * on reload. Matches the backend's pair-ever-noted transcript scan
-   * (pkg/agent/fallback_note.go::queueProviderFallbackNote): the set only
-   * grows. Reset with the bucket (load/snapshot wipe); replay re-seeds it so
-   * a freshly-loaded chat starts consistent with what replay showed.
+   * same-turn repeat renders duplicate notes live and then collapses to one
+   * on reload. Matches the backend's per-turn transcript scan
+   * (pkg/agent/fallback_note.go::sessionTranscriptHasFallbackNote): the set
+   * only grows. A saved note without a turn seeds nothing. Reset with the
+   * bucket (load/snapshot wipe); replay re-seeds it so a freshly-loaded chat
+   * starts consistent with what replay showed.
    * Optional — see the fixture-compat note on goalStatus.
    */
   providerFallbackPairsSeen?: Set<string>
