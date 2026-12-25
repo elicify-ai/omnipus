@@ -32,8 +32,10 @@ func TestRouting1340_UserClassification(t *testing.T) {
 		{"auth403", 403, "", CodeProviderAuthFailed},
 		{"billing402", 402, "", CodeQuotaBilling},
 		{"rate429", 429, `{"error":{"code":"model_not_found"}}`, CodeRateLimited},
-		{"timeout408", 408, "", CodeNetwork},
-		{"upstream500", 500, `{"error":{"code":"model_not_found"}}`, CodeNetwork},
+		// Notifications spec §14.1: any received status of 400 or above, 408
+		// and 5xx included, is an API failure, not a network one.
+		{"timeout408", 408, "", CodeProviderError},
+		{"upstream500", 500, `{"error":{"code":"model_not_found"}}`, CodeProviderError},
 		{"media_override", 400, `{"error":{"message":"image input not supported"}}`, CodeMediaUnsupported},
 		{"policy_override", 400, `{"error":{"message":"content policy violation"}}`, CodeContentPolicy},
 		{"context_override", 400, `{"error":{"message":"context length exceeded"}}`, CodeContextTooLong},
