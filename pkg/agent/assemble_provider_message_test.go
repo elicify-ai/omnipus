@@ -107,15 +107,19 @@ func TestTemplate_SubstitutesFailingAttemptProvider_C16(t *testing.T) {
 	if llm.Code != CodeProviderAuthFailed {
 		t.Fatalf("code = %q, want %q", llm.Code, CodeProviderAuthFailed)
 	}
-	// The chain skipped the cooling primary; the FALLBACK attempt (anthropic)
-	// is the failing one — C-16 says the line names IT, never the primary.
-	want := templateWith("provider_auth_failed", "anthropic")
-	if llm.Message != want {
-		t.Fatalf("message = %q, want the §6 template naming the failing attempt's provider: %q (C-16/MAJ-110)", llm.Message, want)
-	}
 	// AU-3: the key fragment from the body never reaches the message.
 	if strings.Contains(llm.Message, "sk-proj") {
 		t.Fatalf("message leaks the key fragment: %q (AU-3/C-19)", llm.Message)
+	}
+	// The chain skipped the cooling primary; the FALLBACK attempt (anthropic)
+	// is the failing one — C-16 says the line names IT, never the primary.
+	// The provider's words are known here, so the line quotes them, and the
+	// whole echoed token is masked (notifications spec §13.2, S-50; §15.1 M5:
+	// a partial echo after a known key prefix is replaced as one token).
+	want := providers.DisplayName("anthropic") +
+		` rejected the API key: "Incorrect API key provided: [redacted]". Update the key in Settings → Providers.`
+	if llm.Message != want {
+		t.Fatalf("message = %q, want the quoted line naming the failing attempt's provider: %q (C-16/MAJ-110)", llm.Message, want)
 	}
 }
 
@@ -129,10 +133,13 @@ func TestChannelReplyTranslator_FactsAware_DG8(t *testing.T) {
 		t.Fatalf("code = %q, want %q (DG-8, B-1 scenario)", llm.Code, CodeQuotaBilling)
 	}
 	// Both candidates failed billing; the last failing attempt is the
-	// fallback (anthropic) — the sentence names it.
-	want := templateWith("quota_billing", "anthropic")
+	// fallback (anthropic) — the sentence names it and quotes its words
+	// (notifications spec §13.2, the provider-words form).
+	name := providers.DisplayName("anthropic")
+	want := name + ` says your account is out of credit: "insufficient credits". Top up your ` +
+		name + ` account, or switch to another provider.`
 	if llm.Message != want {
-		t.Fatalf("message = %q, want the §6 sentence naming the failing attempt: %q (DG-8/C-16)", llm.Message, want)
+		t.Fatalf("message = %q, want the quoted sentence naming the failing attempt: %q (DG-8/C-16)", llm.Message, want)
 	}
 	if llm.Retryable {
 		t.Fatal("retryable = true, want false (B-1: no auto-retry for billing)")

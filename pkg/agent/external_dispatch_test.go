@@ -263,8 +263,10 @@ func TestExternalDispatch_WorkspacelessAgentRefused(t *testing.T) {
 	for _, p := range errPayloads {
 		if p.Code == string(CodeAgentNotConfigured) {
 			found = true
-			if p.Message != UserMessageForCode(CodeAgentNotConfigured) {
-				t.Errorf("message = %q, want catalogue copy", p.Message)
+			// The approved agent_not_configured sentence, with the agent's name.
+			want := "External Agent With No Workspace isn't on any workspace team yet, so it has nowhere to work. Add it to a workspace team."
+			if p.Message != want {
+				t.Errorf("message = %q, want %q", p.Message, want)
 			}
 			if p.Stage != "workspace" {
 				t.Errorf("stage = %q, want workspace", p.Stage)

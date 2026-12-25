@@ -195,18 +195,28 @@ func TestHonest2181_A6_FailedRunDoesNotTransitionATerminalLifecycle(t *testing.T
 // is stripped and the REMAINDER must start with `<code>: `; the old lead-in
 // followed by a code (`execution error: <code>: ...`) is rejected; two
 // different codes are tested so a fix that writes provider_error for every
-// failure fails.
+// failure fails. A provider that answered with any status of 400 or more is an
+// API failure (§14.1); a refused connection is a network failure. A task
+// record is read outside a chat, so it carries the outside-chat sentence
+// (§13.2, §13.8.4).
 func TestHonest2181_A6_FailedRunStoresTheClassifiedCause(t *testing.T) {
+	answered := func(status int) func(*testing.T) error {
+		return func(*testing.T) error { return a6ProviderErr(status) }
+	}
+	// The network sentence differs by voice; the spec's outside-chat form.
+	const networkOutsideChat = "The model provider can't be reached. Check your network or proxy, then retry."
 	for _, tc := range []struct {
-		name   string
-		status int
-		want   LLMErrorCode
+		name    string
+		failure func(t *testing.T) error
+		want    LLMErrorCode
+		plain   string
 	}{
-		{"provider_error", 404, CodeProviderError},
-		{"network", 503, CodeNetwork},
+		{"provider_error", answered(404), CodeProviderError, UserMessageForCode(CodeProviderError)},
+		{"provider_error_503", answered(503), CodeProviderError, UserMessageForCode(CodeProviderError)},
+		{"network_refused", refusedConnectionErr, CodeNetwork, networkOutsideChat},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			terr := a6ProviderErr(tc.status)
+			terr := tc.failure(t)
 			if code := TranslateTurnError(terr).Code; code != tc.want {
 				t.Fatalf("BLOCKED: fixture classifies to %q, want %q", code, tc.want)
 			}
@@ -226,8 +236,8 @@ func TestHonest2181_A6_FailedRunStoresTheClassifiedCause(t *testing.T) {
 			if strings.HasPrefix(reason, "execution error: ") {
 				t.Errorf("the reason still opens with the old lead-in: %q", reason)
 			}
-			if !strings.Contains(reason, UserMessageForCode(tc.want)) {
-				t.Errorf("the reason %q lost the plain message %q", reason, UserMessageForCode(tc.want))
+			if !strings.Contains(reason, tc.plain) {
+				t.Errorf("the reason %q lost the plain message %q", reason, tc.plain)
 			}
 		})
 	}

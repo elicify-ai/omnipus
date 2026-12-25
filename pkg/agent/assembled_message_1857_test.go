@@ -38,6 +38,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -487,7 +488,23 @@ func TestNeutralVoiceSurfaces1857(t *testing.T) {
 
 func TestNeutralCopyRules1857(t *testing.T) {
 	contract := am1857Contract(t)
-	vocabulary := map[string]bool{"cli": true, "model": true, "n": true, "minutes": true}
+	// The closed slot vocabulary of §13.2.
+	vocabulary := map[string]bool{}
+	for _, slot := range strings.Fields("provider model provider_says reason status n seconds minutes tool " +
+		"agent path model_requested model_used limit_name value task attempt max countdown " +
+		"answered_model unavailable_model host cli") {
+		vocabulary[slot] = true
+	}
+	// §13.2 outside-chat forms that state other facts than the chat form, with
+	// the facts each one names.
+	exceptions := map[string][]string{
+		"workspace_unavailable/path": {"agent", "path", "reason"},
+		"provider_stalled/final":     {"provider"},
+		"network/final":              {"provider", "reason"},
+		"network/final_dns":          {"provider", "reason"},
+		"network/final_tls":          {"provider", "reason"},
+	}
+	applied := map[string]bool{}
 	banned := []string{"switch models", "switch model.", "different model", "another model", "pick a model"}
 	checked := 0
 
@@ -513,8 +530,19 @@ func TestNeutralCopyRules1857(t *testing.T) {
 			checked++
 			assert.False(t, am1857HasFirstPerson(neutral), "D-B: the neutral twin of %s/%q carries a first-person token: %q", code, variant, neutral)
 			// Same facts as the chat form: identical slot sets, closed vocabulary.
-			assert.ElementsMatch(t, am1857SlotNames(chat), am1857SlotNames(neutral),
-				"D-B: %s/%q neutral twin must name the same facts as the chat form", code, variant)
+			// Only the named §13.2 forms may differ, each with the exact facts its
+			// outside form names; an entry whose two forms agree fails too.
+			name := code + "/" + variant
+			if want, exempt := exceptions[name]; exempt {
+				applied[name] = true
+				got := am1857SlotNames(neutral)
+				assert.ElementsMatch(t, want, got, "D-B: %s neutral twin names other facts than the listed exception", name)
+				assert.False(t, am1857SameSlots(am1857SlotNames(chat), got),
+					"D-B: %s names the same facts in both voices now; remove it from the exceptions", name)
+			} else {
+				assert.ElementsMatch(t, am1857SlotNames(chat), am1857SlotNames(neutral),
+					"D-B: %s/%q neutral twin must name the same facts as the chat form", code, variant)
+			}
 			for _, name := range am1857SlotNames(neutral) {
 				assert.True(t, vocabulary[name], "D-B: %s/%q neutral twin uses slot {%s} outside the closed vocabulary", code, variant, name)
 			}
@@ -532,4 +560,15 @@ func TestNeutralCopyRules1857(t *testing.T) {
 		}
 	}
 	assert.Positive(t, checked, "C3 / D-B: no neutral twin exists in the contract yet (first-person chat forms found none)")
+	for name := range exceptions {
+		assert.True(t, applied[name], "D-B: exception %s matches no first-person chat form; remove it", name)
+	}
+}
+
+// am1857SameSlots reports whether two slot lists name the same facts.
+func am1857SameSlots(a, b []string) bool {
+	x, y := slices.Clone(a), slices.Clone(b)
+	slices.Sort(x)
+	slices.Sort(y)
+	return slices.Equal(x, y)
 }

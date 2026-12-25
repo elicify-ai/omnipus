@@ -78,6 +78,7 @@ var wordingBaseline = map[string][]string{
 	"turn_timed_out":    {`{provider} didn't answer in time, so I ended the call. Retry; if it repeats, try another model.`},
 	"judge_conclusion_failed": {
 		`I couldn't save the Judge's conclusion: {reason}. Reload the chat; if it repeats, check disk space.`,
+		judgeConclusionPlain,
 	},
 	"context_window_unknown":    {`{provider} didn't report how much context {model} can hold. Set it under Settings → Limits → Model overrides → Context length.`},
 	"bad_model":                 {`{provider} doesn't offer the model {model}: "{provider_says}". Pick a new model in the agent's settings.`},
@@ -200,6 +201,15 @@ func TestCatalogueMatchesWordingBaseline(t *testing.T) {
 				assert.Contains(t, held, sentence, "%s: outside-chat sentence missing", code)
 			}
 		}
+	})
+
+	// §13.2 row "judge_conclusion_failed, plain (no {reason}; the catalogue
+	// message)": one sentence in both voices, and "the catalogue entry has no
+	// separate outside-chat form".
+	t.Run("the plain judge line is one sentence for both voices (§13.2)", func(t *testing.T) {
+		entry := catalogueEntries(t)["judge_conclusion_failed"]
+		assert.Equal(t, judgeConclusionPlain, catalogueText(entry, "message"))
+		assert.Empty(t, catalogueText(entry, "neutral"), "no separate outside-chat form")
 	})
 
 	t.Run("no status code on a main line (VS-2)", func(t *testing.T) {

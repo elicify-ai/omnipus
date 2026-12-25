@@ -1310,7 +1310,8 @@ func pdf1968AssertStoredC1(t *testing.T, store *session.UnifiedStore, sid, model
 
 func pdf1968C1Error(notice, model string) error {
 	lower := strings.ToLower(notice)
-	for _, part := range []string{"pdf not sent", "model list", "not loaded", "cannot check", model, "pdf", "restart", "omnipus", "persists", "catalog", "error", "log"} {
+	// The reworded line (§13.4 voice) says "no way to check" and "restart the server".
+	for _, part := range []string{"pdf not sent", "model list", "not loaded", "no way to check", model, "pdf", "restart the server", "persists", "catalog", "error", "log"} {
 		if !strings.Contains(lower, strings.ToLower(part)) {
 			return fmt.Errorf("C1 lacks %q: %s", part, notice)
 		}
@@ -1337,7 +1338,7 @@ func TestPDF1968NoticeOracles(t *testing.T) {
 	// independent. This is not an expected-value call to the unit under test.
 	c1 := strings.Replace(UserMessageForCode(LLMErrorCode("model_list_unavailable")), "this model", "fx/model", 1)
 	require.NoError(t, pdf1968C1Error(c1, "fx/model"))
-	for _, part := range []string{"fx/model", "Restart Omnipus", "catalog", "log"} {
+	for _, part := range []string{"fx/model", "Restart the server", "catalog", "log"} {
 		require.Error(t, pdf1968C1Error(strings.ReplaceAll(c1, part, ""), "fx/model"), "missing %s", part)
 	}
 }
