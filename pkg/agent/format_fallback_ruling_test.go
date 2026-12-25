@@ -94,7 +94,7 @@ func TestFormatRuling_400FallsBackWithVisibleNote(t *testing.T) {
 		}
 	}
 	require.Len(t, notes, 1, "one saved fallback line, so a reloaded chat shows it too")
-	require.Equal(t, `Answered by the Fallback model (fallback-m) because primary-m was unavailable: "attempt-1-rejection-7731".`, notes[0].Content)
+	require.Equal(t, `Answered by the Fallback model (fallback-m) because primary-m was unavailable: "attempt-1 rejection-7731".`, notes[0].Content)
 }
 
 func TestFormatRuling_EveryCandidateRejectedKeepsClearError(t *testing.T) {

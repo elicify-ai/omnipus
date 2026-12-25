@@ -148,10 +148,11 @@ func TestProviderFallbackLiveTurn(t *testing.T) {
 			}
 			require.GreaterOrEqual(t, answerIndex, 0, "the answer must be saved, not just returned")
 			require.Len(t, notes, wantFallbacks, "real transcript wiring must not suppress the fallback hook")
+			var wantNote string
 			if wantFallbacks == 1 {
 				require.Greater(t, noteIndex, answerIndex, "FB-2: saved note follows the assistant answer")
 				// S-107/FR-051: the note quotes the first model's words.
-				wantNote := `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded".`
+				wantNote = `Answered by the Fallback model (final-x2) because primary-y was unavailable: "rate limit exceeded".`
 				if tc.code == "model_retired" {
 					wantNote = `Answered by the Fallback model (final-x2) because primary-y was unavailable: "model has been decommissioned". Pick a new model in the agent's settings.`
 				}
@@ -190,7 +191,7 @@ func TestProviderFallbackLiveTurn(t *testing.T) {
 				}, live[0].Meta)
 				require.Equal(t, ProviderFallbackPayload{
 					SessionID: meta.ID, TurnID: start.Meta.TurnID, AnsweredModel: fbNoteFinal,
-					UnavailableModel: fbNotePrimary, UnavailableCode: tc.code,
+					UnavailableModel: fbNotePrimary, UnavailableCode: tc.code, Text: wantNote,
 				}, live[0].Payload)
 				require.Equal(t, live[0], tapEvents[0])
 			}
