@@ -498,6 +498,76 @@ func applyReconcileOutcome(result map[string]any, outcome ReconcileOutcome) {
 
 // --- browser_type (US-5) ---
 
+// clearTargetOutcome is what clearFieldValueJS returns to Go.
+type clearTargetOutcome struct {
+	// Found is false when the resolved element was no longer in the page —
+	// possible if it was removed between the actionability gate and the clear.
+	Found bool `json:"found"`
+	// Value is the post-clear read-back, typed by the script itself.
+	Value string `json:"value"`
+}
+
+// clearFieldValueJS clears the resolved element and returns what it now holds.
+//
+// The selector arrives as an embedded, json.Marshal'd string literal
+// (jsString) and NOTHING else is parameterised — deliberately, because of why
+// this script exists (#2306): chromedp's SetValue passes the value as a
+// runtime.CallFunctionOn ARGUMENT, and on chromedp v0.15.1 every argument is
+// marshalled by the experimental go-json-experiment library, whose
+// CallArgument `value` field is tagged `omitempty,omitzero` — so an
+// empty-string argument is dropped on the wire (the CallArgument arrives as
+// {}). The page function then receives undefined, the DOM setter coerces that
+// to the literal string "undefined", and chromedp's own read-back check fails
+// with "could not set value on node". Embedding the (always non-empty)
+// selector in the source and passing NO arguments at all keeps the empty
+// value away from that marshaller entirely.
+//
+// The clearing itself mirrors what chromedp's own SetValue would have done,
+// plus the half it never did for contenteditable: the native .value property
+// for INPUT/TEXTAREA/SELECT (a plain property for anything else without one),
+// textContent for a contenteditable. The two bubbled events are the SAME ones
+// chromedp's setAttribute page function dispatches for a value write, so
+// framework listeners (React and friends) observe the emptied field and not
+// only the DOM mutation; the real keystrokes from SendKeys follow after.
+const clearFieldValueJS = `(function(){
+  var el = document.querySelector(%s);
+  if (!el) { return {found: false, value: ""}; }
+  var v;
+  if (el.isContentEditable) {
+    el.textContent = '';
+    v = el.textContent;
+  } else {
+    el.value = '';
+    v = el.value;
+  }
+  el.dispatchEvent(new Event('input', {bubbles: true}));
+  el.dispatchEvent(new Event('change', {bubbles: true}));
+  return {found: true, value: String(v)};
+})()`
+
+// clearTargetValue is browser_type's clear:true primitive (#2306).
+//
+// It keeps chromedp's own SetValue discipline at the Go layer: the script's
+// read-back is compared against the value that was written, so a clear that
+// did not land is an ERROR, never a silent success — exactly the check that
+// turned the dropped empty string into a visible failure instead of a field
+// quietly holding "undefined".
+func clearTargetValue(target string) chromedp.Action {
+	return chromedp.ActionFunc(func(ctx context.Context) error {
+		var out clearTargetOutcome
+		if err := chromedp.Evaluate(fmt.Sprintf(clearFieldValueJS, jsString(target)), &out).Do(ctx); err != nil {
+			return err
+		}
+		if !out.Found {
+			return fmt.Errorf("the resolved element is no longer in the page, so there is nothing to clear")
+		}
+		if out.Value != "" {
+			return fmt.Errorf("the clear did not land: the field still holds %q", out.Value)
+		}
+		return nil
+	})
+}
+
 type TypeTool struct {
 	tools.BaseTool
 	// browserAudit is FR-027's audit sink, populated by the tool registry
@@ -646,8 +716,15 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	// the field and retyping.
 	var actions []chromedp.Action
 	if clearField {
-		actions = append(actions, chromedp.SetValue(target, "", chromedp.ByQuery))
+		// chromedp.SetValue(target, "") is the broken call being replaced —
+		// see clearTargetValue for why it cannot be used on this chromedp.
+		actions = append(actions, clearTargetValue(target))
 	}
+	// SendKeys("") is a deliberate no-op-plus-focus on this chromedp (zero key
+	// events dispatched), so a clear:true call with an EMPTY text lands here as
+	// clear-only — TestTypeClear_E2E_ClearWithEmptyTextEmptiesOnly pins that
+	// behavior, so a chromedp bump that changes SendKeys("") cannot sneak a
+	// regression past it.
 	actions = append(actions, chromedp.SendKeys(target, text, chromedp.ByQuery))
 
 	err = chromedp.Run(tabCtx, actions...)
