@@ -1,6 +1,6 @@
 Status: Draft
 
-ADR: none — no open design decision. This spec replaces the "explicitly out of scope" list in section D2.6 of [ADR-075, Workspace-scoped browser sessions](../architecture/ADR-075-workspace-scoped-browser-sessions.md) (see "What this spec replaces, changes and keeps").
+ADR: none — no open design decision. This spec replaces the "explicitly out of scope" list in section D2.6 of [ADR-075, Workspace-scoped browser sessions](../architecture/ADR-075-workspace-scoped-browser-sessions.md).
 
 # Feature Specification: Agents use the browser as well as Playwright does
 
@@ -17,8 +17,6 @@ ADR: none — no open design decision. This spec replaces the "explicitly out of
 An agent in Omnipus can open pages, click, type and read. It cannot upload or download a file, use a payment form that is embedded from another site, press Ctrl+A, scroll, fill a whole form in one go, or say why a page is broken. When something cannot work, it often waits 30 seconds and then names the wrong cause. This spec closes all 27 known gaps and the seven faults of #1033, and sets speed targets.
 
 After the change a user can say "download the invoice and put the total into the sheet", "fill in this booking form" or "check the checkout on a phone screen and record it", and the agent does it with its own browser tools. When the agent meets a login page, it asks for the login with a secure card in the chat. The person enters it once; Omnipus types it, only on the site it was saved for, and does not hand it to the agent.
-
-There are 20 browser tools afterwards: the 17 of today, the finished upload tool that was held back, and two new ones.
 
 **In scope**: rows 1 to 27 of the coverage list, the seven #1033 requirements, the library upgrade they are built on, speed, texts, permissions, user documentation. **Not in scope**: the live view for people (epic #2334) — but nothing here may break it. Applying the address check to every connection of the browser (#2349).
 
@@ -55,12 +53,12 @@ The requirement number is the row number of the coverage list: **FR-001 is row 1
 
 | Document | Section | This spec |
 |---|---|---|
-| ADR-075, Workspace-scoped browser sessions | D2.6 "Explicitly out of scope" (network interception, frame targeting, drag and drop, cookie and storage work) | **Replaces.** All four are built. Its other line, no engine swap and no new runtime program, is **kept** |
+| ADR-075, Workspace-scoped browser sessions | D2.6 "Explicitly out of scope" (network interception, frame targeting, drag and drop, cookie and storage work) | **Replaces** (dated note there). All four are built. Its other line, no engine swap and no new runtime program, is **kept** |
 | Browser agent capability spec | FR-029 (`browser_upload_file` held back until #659) | **Replaces.** #659 is closed; the tool is registered. Default stays "ask"; Auto-approve now skips the question |
 | Browser agent capability spec | FR-017 (64,000 limit), FR-038 | **Keeps** the limit, **adds** reading on and searching (FR-021) |
 | ADR-085, Browser control handover, and its spec | D2 (a deferred call), D5 (nothing is captured while a person drives), D7 (`browser_handover`) | **Keeps** the rules, **changes** the texts that tell the agent to stop all browser work, and **adds** the agent's own tabs (FR-017) |
-| ADR-085 and its spec | D3 (the next message gives the wheel back) | **Extends**: a person's message during a running turn gives it back too. The later corrections there (only a person's message counts; a held wheel runs out; a question card does not count) are **kept** |
-| ADR-055, Browser tab activation and session lifecycle | Which tab is in front | **Changes** one case: after an agent's own extra tab comes forward, the person's tab is put back in front |
+| ADR-085 and its spec | D3 (the next message gives the wheel back) | **Extends** (dated note there): a person's message during a running turn gives it back too. The later corrections there (only a person's message counts; a held wheel runs out; a question card does not count) are **kept** |
+| ADR-055, Browser tab activation and session lifecycle | Which tab is in front | **Changes** one case (dated note there): after an agent's own extra tab comes forward, the person's tab is put back in front |
 | ADR-041, Browser tabs (multi-target) | Tab list and numbering | **Keeps**, adds a third group in the list |
 | Kept as they are | ADR-075 D2.1, D2.2, D2.10, D2.11; browser agent capability spec FR-018, FR-041; ADR-061 (WebRTC is the only live video; recording uses the same stream); the specs on browser ownership, shared Chrome, signed-in browsers and wiring | **Keeps.** "Saved login" here means a website's, never a sign-in to Omnipus |
 | ADR-046, Unified filesystem workspace model | One checkpoint for every path | **Keeps**: uploads, downloads, PDF, pictures and recordings all pass it. Uploads move from its rule for writing to its rule for reading |
@@ -85,7 +83,6 @@ Nothing is open. These answers are built into the requirements.
 |---|---|
 | Downloads need no question | They are part of a click or of opening an address. Files land only in the agent's own folder and are never overwritten. The answer and the audit log name each file |
 | No video recording on Windows | The live view does not run there. Steps and pictures work |
-| Approving a login for a task covers the login from the card (user name and password), not the saved copy of a signed-in state (FR-023) | One simple list in the task. A website that asks for a code stays usable while this browser is still signed in there; otherwise the task stops and tells you |
 
 ---
 ## Existing Codebase Context
@@ -136,7 +133,7 @@ Three things cross the boundary to the screen: the secure card, the list of save
 | `contracts/components/schemas/SecretRequestField.yaml` | New optional boolean `plain`: the field shows what is typed (user name) and accepts 1 to 200 characters instead of at least 4 |
 | New `contracts/components/schemas/TaskApprovedLogin.yaml` | `reference`, `site`, `label`, `approved_at`, `valid` (false when that login was replaced or deleted) |
 | `contracts/components/schemas/Task.yaml` | New optional `approved_logins`: list of `TaskApprovedLogin`, at most 20 |
-| `contracts/components/schemas/TaskCreateRequest.yaml`, `TaskUpdateRequest.yaml` | New optional `approved_logins`: list of reference names. Missing: nothing changes. A list replaces the whole list; an empty one removes all. Only a signed-in person may send it: otherwise 403 `person_session_required` (FR-051) |
+| `contracts/components/schemas/TaskCreateRequest.yaml`, `TaskUpdateRequest.yaml` | New optional `approved_login_references`: list of names. Missing: nothing changes. A list replaces the whole list; an empty one removes all. Only a signed-in person may send it: otherwise 403 `person_session_required` (FR-051) |
 | `contracts/openapi.yaml` | Descriptions only; no new address |
 
 No live-view message and no notification kind changes.
@@ -348,7 +345,7 @@ Known kinds: reCAPTCHA, hCaptcha, Cloudflare, Arkose, GeeTest, DataDome. An unkn
 - **One at a time per workspace browser**: `save`, `load` and `clear` wait for each other, also across agents, at most 30 seconds (M-74). Other work in the browser goes on.
 - At most 5 MB each: M-38. Name: 1 to 40 letters, digits, space, `-`, `_`.
 - Refused while a person drives, like every other action.
-- The normal tool permission decides, "ask" by default; Auto-approve skips the question. One exception follows from B2: in an unattended run `load` is not possible (M-76), because nobody approved it for that task. Websites where this browser is already signed in stay usable there, as today.
+- The normal tool permission decides, "ask" by default. This holds in an unattended run too: "ask" without Auto-approve is refused like any call nobody can answer; "allow" or Auto-approve runs.
 - A login kept in the browser's built-in database (IndexedDB) or bound to a device is not covered. The result of `save` says so when the site uses that database.
 
 **FR-024 (row 24) A website login: the card asks, Omnipus types.** This is the way for passwords. It uses the secure card that exists for other secrets.
@@ -403,7 +400,7 @@ Known kinds: reCAPTCHA, hCaptcha, Cloudflare, Arkose, GeeTest, DataDome. An unkn
 
 **FR-035 Library upgrade (#2341, build step 1).** The browser library is raised from 0.15.1 to 0.25.0. No tool, setting, text or live-view behaviour changes by it. All existing browser tests pass on it before anything else is built on the branch. The own pipe connection stays, unless the library's passes the same tests. No old-interface mode is left.
 
-**FR-036 Tool budget.** After the change there are **20 browser tools**: the 17 offered today, the finished but held-back upload tool, and two new ones. Descriptions plus parameters together are **at most 28,000 characters** (today 28,224 for the 17 offered, 30,129 with upload). No single tool is over 3,500. No existing tool is folded into another [a rule an operator saved for one tool must keep its meaning]. No text may rely on another tool's text having been read first. A test measures the size.
+**FR-036 Tool budget.** After the change there are **20 browser tools**: the 17 offered today, the finished but held-back upload tool, and two new ones. Descriptions plus parameters together are **at most 28,000 characters** (today 28,224 for the 17 offered, 30,129 with upload). No single tool is over 3,500. No existing tool is folded into another [a rule an operator saved for one tool must keep its meaning]. No text may rely on another tool's text having been read first. The tool search reads only names and descriptions, so an ability's words must stand there. If the 12 agent tasks show that agents still miss an ability, it gets a tool of its own.
 
 **FR-037 Screenshot speed.** No fixed pause. On a page that has finished loading, the middle value of 30 screenshots of the full page and of the visible part is at most 100 ms (today 624 ms for the full page). On a page still loading the tool waits for it, at most 3 seconds, and says so if it was not finished.
 
@@ -459,7 +456,7 @@ An unknown option MUST be refused by name (M-65). Options that do not go togethe
 |---|---|
 | Where | In the task's own screen: the Calendar entry, field "Website logins". It lists the logins of the chosen agent in this workspace, one tick each, none ticked at first. The task panel shows the same field |
 | What is stored | With the task: one entry per approved login, naming exactly that stored version, with its site |
-| Who | Only a signed-in person. `create_task` and `update_task` have no such option and refuse it by name. A request to `POST` or `PATCH /tasks` that carries the field `approved_logins` needs the existing check for a signed-in person (`RequirePersonSession`): with the CLI token or in bypass mode it gets 403 `person_session_required`. Without the field these requests work as today |
+| Who | Only a signed-in person. `create_task` and `update_task` have no such option and refuse it by name. A request to `POST` or `PATCH /tasks` that carries the field `approved_login_references` needs the existing check for a signed-in person (`RequirePersonSession`): with the CLI token or in bypass mode it gets 403 `person_session_required`. Without the field these requests work as today |
 | Which logins | Only current ones of the task's agent in the task's workspace. Otherwise 400: `The login you chose was replaced or deleted, or does not belong to this agent and workspace. Nothing was saved. Choose again.` This also answers a Calendar entry that was opened before the login was replaced |
 | A refused request | Changes nothing, not even the other fields in it. A refused `POST` creates no task |
 | Without approval | Nothing is typed (M-56, or M-75 if no login is saved). As with every call that nobody can approve, the agent reports itself blocked and the task ends Failed. Its result names the website and what to do. The existing notification "Scheduled task failed" appears; a click opens the task |
@@ -549,7 +546,6 @@ Fixed parts are exact; `<…>` is filled in. All start with the tool's name and 
 | M-73 | `text is what gets typed. Name the field with selector, or role with name. Nothing was typed.` |
 | M-74 | `another agent is saving or loading a login in this browser. Nothing was done. Try again in a moment.` |
 | M-75 | `no login is saved for <site>, and nobody can be asked in this run. A person can enter it in a chat with you and approve it in the task's Calendar entry. Do not try again; report this.` |
-| M-76 | `a saved login can't be loaded in a run where nobody can be asked. Websites where this browser is already signed in still work.` |
 
 Numbers missing in this list are not used.
 
@@ -611,9 +607,9 @@ Measured with the real tools at `00cc250dc`; "description" is the prose, "parame
 | `browser_login` | — | 1,100 |
 | **Total** | **20,906 + 9,223 = 30,129** (offered today: 28,224) | **27,900; limit 28,000** |
 
-The numbers per tool are a plan, not a measurement, and may be shifted between tools; the total and the 3,500 per tool are the requirement. The plan is tight. If the first version (package K) does not fit, the architect decides what changes.
+The numbers per tool are a plan, not a measurement, and may be shifted between tools; the total and the 3,500 per tool are the requirement. If K's first version does not fit, the architect decides what changes.
 
-**How the texts get shorter**: each tool says in one short sentence, the same everywhere, how to name an element. Everything else that matters only in a certain moment (a person drives, several matches, wrong option) stands in the message of that moment. No text sends the agent to another tool's text, because an agent may have loaded only one of them.
+**How the texts get shorter**: each tool says in one short sentence, the same everywhere, how to name an element. Everything else that matters only in a certain moment (a person drives, several matches, wrong option) stands in the message of that moment.
 
 ---
 ## User Stories and Acceptance Criteria
@@ -1132,7 +1128,7 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 | S-023.3 | happy | two logins | login `list` | Names, sites, dates; nothing else |
 | S-023.4 | happy | loaded | login `clear` on that site | `/account` no longer shows the name; other sites' cookies remain |
 | S-023.5 | error | agent B, same workspace | login `load`, `name: shop` | M-61; not in B's list |
-| S-023.6 | error | an unattended run, Auto-approve on; this browser is already signed in | login `load`; then open `/account` | M-76; then "Hello Mia" |
+| S-023.6 | alternate | an unattended run, browser signed out; `browser_login` is "ask" without Auto-approve; "ask" with it; "allow" (three runs) | login `load`, then open `/account` | "Not run: needs approval, and nobody can be asked in this run.", nothing loaded; "Hello Mia"; "Hello Mia" |
 | S-023.7 | alternate | signed in on `/login-local` | `save`, browser emptied, `load`, open the page; then `clear`, open it | Signed in; signed out |
 | S-023.8 | alternate | loaded | login `delete`, then open `/account`; then `clear`, open it | M-71 and still "Hello Mia"; then not |
 | S-023.9 | error | logins of two people for one site | two agents call `load` at the same moment | One after the other; afterwards all entries are of one login, never a mix. If the first is held for 31 s (forced), the second gets M-74 |
@@ -1192,6 +1188,7 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 |---|---|---|---|---|---|
 | S-035.1 | FR-035 | happy | the branch after step 1 | run all existing browser tests | Same tests, all green as before the upgrade |
 | S-036.1 | FR-036 | happy | fresh installation | list the agent's browser tools | Exactly the 20 names; at most 28,000 characters; none over 3,500 |
+| S-036.2 | FR-036 | happy | fresh installation, Mia | tool search for "scroll a web page"; "drag on a web page"; "save a web page as PDF"; "record the browser"; "download from a web page"; "phone screen for a web page" (six) | Among the tools it loads: `browser_hover`; `browser_click`; `browser_screenshot`; `browser_screenshot`; `browser_click`; `browser_navigate` |
 | S-037.1 | FR-037 | happy | `/a`, loaded | 30 screenshots `area: page`, 30 `area: view` | Middle value of each at most 100 ms |
 | S-037.2 | FR-037 | edge | a page that never finishes loading | screenshot | Picture within 4 s, marked as not finished |
 | S-038.1 | FR-038 | happy | `/rows` | 30 snapshots, taking turns with Playwright | Middle value at most Playwright's |
@@ -1239,10 +1236,10 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 | S-051.4 | alternate | approved | a person changes the title; the agent changes the title with `update_task`; the same agent is set again by `PATCH` and by `update_task`; it fires twice (five) | The stored approval is the same after each; both runs sign in |
 | S-051.5 | error | approved | another agent by the Calendar entry, by `PATCH`, by `update_task` (three runs); then the first agent again | No approval after the first change and none after the second; fires: M-56 |
 | S-051.6 | alternate | approved for agent A; agent B has a login too | a person sets agent B and ticks B's login in one save | Exactly B's login is approved; fires: signs in with it |
-| S-051.7 | error | an approved task | an agent calls `create_task` and `update_task` with `approved_logins` and a new title (two) | Refused, naming the option; no new task; title and approval unchanged |
+| S-051.7 | error | an approved task | an agent calls `create_task` and `update_task` with `approved_login_references` and a new title (two) | Refused, naming the option; no new task; title and approval unchanged |
 | S-051.8 | error | — | a plan creates a task and starts it | No approval; M-56 |
-| S-051.9 | error | CLI token; bypass mode (two), each by `POST` and by `PATCH` | send a title and `approved_logins` | 403 `person_session_required`; no new task; title and approval unchanged |
-| S-051.10 | happy | an approved task | `PATCH`: CLI token, only a title; person, only a title; person, title and `approved_logins: []` | Saved each time; approval stays; stays; is gone |
+| S-051.9 | error | CLI token; bypass mode (two), each by `POST` and by `PATCH` | send a title and `approved_login_references` | 403 `person_session_required`; no new task; title and approval unchanged |
+| S-051.10 | happy | an approved task | `PATCH`: CLI token, only a title; person, only a title; person, title and `approved_login_references: []` | Saved each time; approval stays; stays; is gone |
 | S-051.11 | error | a signed-in person | `POST` and `PATCH` with a title and a login of another agent; of another workspace; a replaced one (six) | 400 with the text of FR-051; no new task; title and approval unchanged |
 | S-051.12 | error | the Calendar entry is open; meanwhile the login is replaced (screen test) | tick the login shown, Save | The refusal is shown; the entry stays open with its inputs; the list shows the new login, not ticked; nothing is saved |
 | S-051.13 | alternate | not approved, but this browser is still signed in | the schedule starts the run | Does its work without typing a login |
@@ -1267,7 +1264,7 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 
 ### Order
 
-1. **Red first.** The test author writes the scenarios of a build step before its code and saves the failing run.
+1. **Red first.** The test authors write the scenarios of a build step before its code and save the failing run.
 2. Two trials before anything else, because the design rests on them:
 
 | Trial | Question | If the answer is no |
@@ -1297,10 +1294,10 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 | Tests that expect the first of several matches | Old rule replaced |
 | `pkg/tools/auto_approve_test.go`, `pkg/gateway/auto_approve_classification_test.go`, tests of the settings list "Always asks when set to Ask" | Upload and page scripts run under Auto-approve; the new login tool too |
 | Upload tests that expect the rule for writing | Upload uses the rule for reading |
-| `pkg/tools/t8_parity_tables_test.go` (`TestParity_RecursivePaths_MappingAndExclusions`, `TestParity_TablesRefuseAnUnmappedLeaf`) | `approved_logins` is a field for persons only, with its reason |
+| `pkg/tools/t8_parity_tables_test.go` (`TestParity_RecursivePaths_MappingAndExclusions`, `TestParity_TablesRefuseAnUnmappedLeaf`) | The request field `approved_login_references` is for persons only, with its reason |
 | Permission and catalogue lists in `pkg/config`, `pkg/coreagent`, `pkg/tools`, `pkg/gateway`, `src/lib` | Two names in, none out |
 
-Every other browser and live-view test stays as it is. Only the test author changes tests.
+Every other browser and live-view test stays as it is. Only the test authors change tests.
 
 ### UAT rows (hands-on, as a user talking to an agent)
 
@@ -1373,7 +1370,7 @@ Tester and independent validator, each with their own account and browser, on th
 6. The result is the median over the conclusive tasks. Ours must not be above Playwright's in calls, tokens and seconds.
 7. If ours takes more than 1.25 times Playwright's seconds in a conclusive task, both sides run it 3 more times. Then all 6 runs count, 4 of 6 must succeed, and the 1.25 must hold.
 8. No conclusive task at all: the comparison is "not shown", and that is not green.
-9. The versions of both tools, the harness, the model and Chrome are written into the result.
+9. Playwright is the newest version. The versions of both tools, the harness, the model and Chrome are written into the result.
 
 A step in which ours is slower on purpose is listed with its reason (today: typing under 100 characters). The 12 tasks fully test only 3 of the 27 gaps; that is why part 2 exists.
 
@@ -1381,7 +1378,7 @@ A step in which ours is slower on purpose is listed with its reason (today: typi
 
 | Question | Answer |
 |---|---|
-| Can an agent call it? | Mia and Jim: all 20 tools, found by search. The tool list, the explicit permission for every agent and the words by which the search finds a tool are part of package B; checked by S-036.1 and S-043.1 |
+| Can an agent call it? | Mia and Jim: all 20 tools, found by search. The tool list, the explicit permission for every agent and the words by which the search finds a tool are part of package B; checked by S-036.1, S-036.2 and S-043.1 |
 | Do agents know of it? | The sentence about browser tools in their instructions names the 20, upload included |
 | Is there a screen? | Card, list and the Calendar field for logins; everything else is used by asking an agent |
 
@@ -1403,7 +1400,7 @@ A step in which ours is slower on purpose is listed with its reason (today: typi
 ---
 ## Work Packages
 
-**One file, one owner.** A package keeps its files through all build steps. If another package needs something in them, it writes its own function in its own file and the owner adds the one line that calls it. Everything goes to one branch, `landing/browser-2306`, and lands once. Tests belong only to the test author.
+**One file, one owner.** A package keeps its files through all build steps. If another package needs something in them, it writes its own function in its own file and the owner adds the one line that calls it. Everything goes to one branch, `landing/browser-2306`, and lands once. Tests belong only to the two test authors.
 
 ### Build steps
 
@@ -1422,7 +1419,7 @@ A package is a unit of work, not a person: one developer may own several. Sizes:
 | Package | Owner | Files it alone writes | Waits for | What the founder can see | Size |
 |---|---|---|---|---|---|
 | **A Upgrade** (#2341) | backend-lead | Until "UPGRADE GREEN" the whole `pkg/tools/browser` with its existing tests, `go.mod`, `go.sum` | — | Nothing new; the live view works as before | XL |
-| **B Frame and shared files** | backend-lead | `register.go`, `metadata.go`, `audit.go`; new `tool_options.go` (strict options), `tab_watch.go` (announces a started browser, a new tab, an embedded page), `turn_end.go` (what a turn must close), `result_notes.go` (lines added to every result); `pkg/audit/events.go`; `pkg/config/defaults.go`; `pkg/coreagent/seed.go`, `role_policies_adr090.go`; `pkg/tools/auto_approve.go` (four tools, FR-043); `src/lib/autoApproveAskGroups.ts`, `toolVisibility.ts`; dated note in ADR-092; all pages in `docs/` | A | With Auto-approve on, uploads and page scripts no longer ask; the guide pages | L |
+| **B Frame and shared files** | backend-lead | `register.go`, `metadata.go`, `audit.go`; new `tool_options.go` (strict options), `tab_watch.go` (announces a started browser, a new tab, an embedded page), `turn_end.go` (what a turn must close), `result_notes.go` (lines added to every result); `pkg/audit/events.go`; `pkg/config/defaults.go`; `pkg/coreagent/seed.go`, `role_policies_adr090.go`; `pkg/tools/auto_approve.go` (four tools, FR-043); `src/lib/autoApproveAskGroups.ts`, `toolVisibility.ts`; dated notes in ADR-092, ADR-075 (D2.6), ADR-085 (D3) and ADR-055 (browser tabs); all pages in `docs/` | A | With Auto-approve on, uploads and page scripts no longer ask; the guide pages | L |
 | **C Finding** (#1033) | backend-lead | `target.go`, `text_selector.go`, `actionable.go`, `locator_probe.go`, `tools_dialog.go`; new `frames.go`; `tool_select.go` | B's split; T-01 | The agent fills an embedded payment form; asks when three "Delete" fit | L |
 | **D Own tabs** (#695) | backend-lead | new `turn_scope.go`, `control_gate.go` (both cut out by B); `key.go`, `manager_lease.go`, `manager.go`, `tabs.go`, `manager_tabs.go`, `tab_open.go`, `tools_handover.go`; `pkg/agent/loop.go`, `loop_browser.go`, `browser_deferral.go`, `session_worker.go`; `loop_run_turn_tools.go` **until step 2 is merged** | B's split | The agent works on while you drive | L |
 | **E Pages and network** | backend-lead | `tool_navigate.go`, `address_check.go`; new `page_view.go`, `answer_rules.go`; `live_viewport_frame.go` | B's split; C for embedded pages | Back and forward, phone screen, imitated answers, true reasons for failed pages | M |
@@ -1431,10 +1428,10 @@ A package is a unit of work, not a person: one developer may own several. Sizes:
 | **H Files and pictures** | backend-lead | `tool_upload.go`, `tool_screenshot.go`; new `downloads.go`, `page_pdf.go`, `recording.go`; `capture_session.go`, `captureext/embedded/*` | C; T-02 for video | Upload, download, PDF, recorded runs | XL |
 | **I Several steps** | backend-lead | new `tools_steps.go`, `pkg/agent/browser_steps.go`; `pkg/agent/loop_run_turn_tools.go` **from step 4** | B, D merged | Several steps in one call | M |
 | **J Logins** | backend-lead; frontend-lead for the screens | Backend: new `tools_login.go`, `saved_login.go`, `page_storage.go`, `site_match.go`; `pkg/tools/request_secret.go`, `list_secrets.go`; `pkg/secretrequest/*`; `pkg/agent/secret_request_wire.go` (going on after the card); `pkg/credentials/*`; the delete paths of agents and workspaces (`pkg/gateway/rest_agents.go`, `rest_workspaces.go`, `pkg/sysagent/tools/agent.go`, `workspace.go`); all of `contracts/` and the generated files, also for N. Screens: `SecretRequestCard.tsx`, `AgentPrivateSecrets.tsx` | C, E, G for typing and loading | The card for a website login; the agent signs in by itself | L, S |
-| **N Logins in scheduled tasks** | backend-lead; frontend-lead for the screens | Backend: `pkg/task/task.go`, `store.go` (one place clears approvals when the agent changes), `fieldrules.go` (field for persons only), new `approved_logins.go`; `pkg/taskwire/task.go` (what screens and `get_task` read); `pkg/tools/task.go`, `task_create_fields.go`, `task_update_fields.go`; `pkg/gateway/rest_tasks.go`, `rest_task_wire.go`, `middleware/person_session.go`. Screens: new `src/components/workspaces/TaskWebsiteLogins.tsx`; `src/components/calendar/CalendarEventSlideOver.tsx`, `src/components/workspaces/TaskDetailPanel.tsx` | J's contract; J for the check at typing | "Website logins" in the Calendar entry; the Monday run signs in | M, M |
+| **N Logins in scheduled tasks** | backend-lead; frontend-lead for the screens | Backend: `pkg/task/task.go`, `store.go` (one place clears approvals when the agent changes), `fieldrules.go` (`approved_login_references` for persons only), new `approved_logins.go`; `pkg/taskwire/task.go` (what screens and `get_task` read); `pkg/tools/task.go`, `task_create_fields.go`, `task_update_fields.go`; `pkg/gateway/rest_tasks.go`, `rest_task_wire.go`, `middleware/person_session.go`. Screens: new `src/components/workspaces/TaskWebsiteLogins.tsx`; `src/components/calendar/CalendarEventSlideOver.tsx`, `src/components/workspaces/TaskDetailPanel.tsx` | J's contract; J for the check at typing | "Website logins" in the Calendar entry; the Monday run signs in | M, M |
 | **K Tool texts** | prometheus-prompt-engineer | new `tool_texts.go`; `pkg/coreagent/prompts_adr090.go` | B's split; final options of each step | Agents use the new abilities without being told | M (text) |
-| **L Tests** | qa-lead, one author for all | After "UPGRADE GREEN" all `*_test.go` in `pkg/tools/browser`; from the start all other tests, `*.test.ts(x)`, test pages, permission lists used as test data | This spec checked | Nothing; every row is proven | XL: 244 scenarios |
-| **M Measurement** | qa-lead, another person than L | Nothing in the repository | Steps 2 to 5 merged | The numbers against Playwright | M |
+| **L Tests** | qa-lead, two authors: "logins and permissions" (FR-023, 024, 041, 043, 051); "pages" (everything else, and the shared test pages) | After "UPGRADE GREEN" all `*_test.go` in `pkg/tools/browser`; from the start all other tests, `*.test.ts(x)`, test pages, permission lists used as test data | This spec checked | Nothing; every row is proven | XL: 245 scenarios |
+| **M Measurement** | qa-lead, not one of L's authors | Nothing in the repository | Steps 2 to 5 merged | The numbers against Playwright | M |
 
 ### What can start today, before "UPGRADE GREEN"
 
@@ -1443,7 +1440,7 @@ Until then nobody but A writes in `pkg/tools/browser`, tests included. A then ha
 | Package | Part that can start |
 |---|---|
 | A | Running |
-| B | `auto_approve.go` with its settings list, the ADR-092 note, first version of the guide pages |
+| B | `auto_approve.go` with its settings list, the four ADR notes, first version of the guide pages |
 | H | Trial T-02, on a test page of its own outside the repository |
 | J | Contract first; then encrypted store, `request_secret`, going on after the card, both screens |
 | N | After the contract: everything but the last check together with J |
@@ -1521,7 +1518,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-033 | Unreadable selector | #1033, lead | US-3 | S-033.1 to .2 | 2 | 2 | C | — | 8 |
 | FR-034 | Reading in embedded parts | #1033, lead | US-3 | S-034.1, S-014.6 | 1 | 2 | C | 02 | 7 |
 | FR-035 | Library upgrade | #2341 | US-8 | S-035.1 | 1 | 1 | A | 01 | none: nothing visible |
-| FR-036 | Tool budget | study | US-8 | S-036.1 | 1 | 2 to 5 | B, K | — | 6, 7 |
+| FR-036 | Tool budget | study | US-8 | S-036.1 to .2 | 2 | 2 to 5 | B, K | — | 6, 7 |
 | FR-037 | Screenshot speed | study | US-8 | S-037.1 to .2 | 2 | 3 | H | — | none: only faster |
 | FR-038 | Very long pages | study | US-8 | S-038.1, S-021.3 | 1 | 3 | G | 12 | 7 |
 | FR-039 | Typing speed | study | US-8 | S-039.1 | 1 | 3 | G | 11 | none: only faster |
@@ -1537,7 +1534,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-050 | Honest failures | architect | US-3 | S-050.1 to .2 | 2 | 2 to 5 | B, all | 09 | 8 |
 | FR-051 | Login in a scheduled task | B2 | US-5 | S-051.1 to .16 | 16 | 4 | N | 28, 29 | 10, 8 |
 
-**244 scenarios**, 202 of them for the 27 rows and the 7 additions. No requirement is without a scenario, a step and a package. Table-driven scenarios run many cases under one number.
+**245 scenarios**, 202 of them for the 27 rows and the 7 additions. No requirement is without a scenario, a step and a package. Table-driven scenarios run many cases under one number.
 
 ---
 ## Assumptions
@@ -1546,8 +1543,6 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 |---|---|---|
 | A-1 | #1995, #1302 and #2339 have landed before step 2 starts | Merge them into the branch first; their files belong to C, B and D |
 | A-2 | Embedded pages of other sites can be used through their own connection (T-01) | Architect decides before package C goes on |
-| A-3 | The two trials are done in the first days of step 2 | The steps behind them wait |
-| A-4 | The comparison uses Playwright's newest version at the time of the run | Numbers are compared only within one run |
 
 ## Clarifications
 
@@ -1561,4 +1556,4 @@ Decided by the architect; other choices carry their reason where they stand. The
 
 ---
 
-**Both critique rounds are worked in. Next: check by the Chief Architect, then the failing tests of step 2.**
+**Checked by the Chief Architect. Next: the failing tests of step 2.**
