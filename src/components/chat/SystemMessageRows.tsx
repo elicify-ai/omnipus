@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react'
 import { MessagePrimitive, useMessage } from '@assistant-ui/react'
-import { Separator } from '@/components/ui/separator'
 import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import type { ChatMessage } from '@/store/chat/types'
@@ -49,7 +48,7 @@ function useFallbackNoteReplyRunning(note: ChatMessage | undefined): boolean {
 }
 
 /** The §11.2 adapter line of a small note row, or null for any other system row. */
-function noteLine(message: ChatMessage): { line: SystemLineContent; textTestId?: string } | null {
+function noteLine(message: ChatMessage): { line: SystemLineContent; testId?: string; textTestId?: string; marksOnLine?: boolean } | null {
   if (message.type === 'context_window_notice' && message.contextWindowNotice) {
     // The adapter reads the entry id, the notice and the time; the other
     // frame fields are carried as the store holds them.
@@ -64,6 +63,22 @@ function noteLine(message: ChatMessage): { line: SystemLineContent; textTestId?:
     }
     const line = carrierToSystemLine(carrier)
     return line ? { line } : null
+  }
+  if (message.browserHandoverNoticeId) {
+    const line = carrierToSystemLine({ type: 'browser_handover_notice', session_id: message.session_id ?? '', message_id: message.id, text: message.content ?? '' })
+    return line ? { line, textTestId: 'browser-handover-notice' } : null
+  }
+  if (message.goalAckGoalId) {
+    const line = carrierToSystemLine({ type: 'goal_acknowledgement', line_id: message.id, text: message.content ?? '' })
+    return line ? { line, textTestId: 'goal-ack-line' } : null
+  }
+  if (isClearContextMarker(message)) {
+    // A saved /clear marker separates context segments. The reached
+    // boundary's Show earlier messages action belongs to HistoryBoundary,
+    // not to every marker. The marker line itself carries the row's marks
+    // on both paths, as the divider did.
+    const line = carrierToSystemLine({ type: 'clear_context_divider', line_id: message.id, text: message.content ?? '' })
+    return line ? { line, testId: 'clear-context-divider', marksOnLine: true } : null
   }
   return null
 }
@@ -117,22 +132,26 @@ function SystemRow({
       </Frame>
     )
   }
-  if (message && isClearContextMarker(message)) {
-    // A saved /clear marker separates context segments. The reached
-    // boundary's Show earlier messages action belongs to HistoryBoundary,
-    // not to every marker. The divider carries its own marks, so the saved
-    // path draws it with no frame.
-    const divider = (
-      <div data-message-role="system" data-message-id={message.id}>
-        <div data-testid="clear-context-divider" className="flex items-center gap-[var(--space-2)] px-[var(--space-3)] py-[var(--space-2)]">
-          <div className="min-w-0 flex-1"><Separator /></div>
-          <span className="whitespace-nowrap text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">{message.content ?? ''}</span>
-          <div className="min-w-0 flex-1"><Separator /></div>
-        </div>
-      </div>
+  // §11.2 small notes (chat shortened, browser handover, goal
+  // acknowledgement, clear-context marker) are grey system lines, not
+  // announced (as before). The handover and goal test ids sit on the
+  // sentence itself; the marker's on the line.
+  const note = message ? noteLine(message) : null
+  if (note) {
+    return (
+      <Frame {...(note.marksOnLine ? {} : savedMarks)}>
+        <ChatColumn inset={false}>
+          <SystemLine
+            line={note.line}
+            provenance={live ? 'live' : 'history'}
+            liveRegion={false}
+            testId={note.testId}
+            textTestId={note.textTestId}
+            dataAttributes={note.marksOnLine && message ? { 'data-message-role': 'system', 'data-message-id': message.id } : undefined}
+          />
+        </ChatColumn>
+      </Frame>
     )
-    if (!live) return divider
-    return <Frame className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">{divider}</Frame>
   }
   // A system row whose record says 'error' renders as the failed-reply line
   // (§11.2 row 1: sign, hidden prefix, text) on both paths, never as the
@@ -145,22 +164,9 @@ function SystemRow({
       </Frame>
     )
   }
-  // §11.2 small notes are grey system lines, not announced (as before).
-  // A row's test id, when it has one, sits on the sentence itself.
-  const note = message ? noteLine(message) : null
-  if (note) {
-    return (
-      <Frame {...savedMarks}>
-        <ChatColumn inset={false}>
-          <SystemLine line={note.line} provenance={live ? 'live' : 'history'} liveRegion={false} textTestId={note.textTestId} />
-        </ChatColumn>
-      </Frame>
-    )
-  }
   return (
     <Frame
       {...savedMarks}
-      data-testid={message?.goalAckGoalId ? 'goal-ack-line' : message?.browserHandoverNoticeId ? 'browser-handover-notice' : undefined}
       className="flex justify-center py-[var(--space-2)]"
     >
       <div className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] rounded-full">
