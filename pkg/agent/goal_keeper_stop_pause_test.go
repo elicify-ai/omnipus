@@ -212,7 +212,11 @@ func TestKeeperStopPause_RequestCancelPausesTheSession(t *testing.T) {
 	// early races t.TempDir's cleanup ("directory not empty").
 	select {
 	case <-blockTool.ctxErr:
-	case <-time.After(5 * time.Second):
+	// After a Stop, the app first waits cancelHardAbortDelay (3 s, cancel.go)
+	// for a clean end and only then cuts the running tool call off. The wait
+	// here must therefore be well above 3 s, or a loaded machine fails it
+	// although the Stop worked. Same check, longer wait.
+	case <-time.After(15 * time.Second):
 		t.Fatal("the cancel never reached the Judge's in-flight tool call")
 	}
 	select {

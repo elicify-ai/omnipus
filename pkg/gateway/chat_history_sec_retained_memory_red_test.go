@@ -30,7 +30,7 @@ func TestHistoryPageSecurity_RetainedHeapScalesWithPreviews(t *testing.T) {
 	prepared, baseline := secRetainedPreparedPage(t, groups)
 	// The helper's payload, append entries, store and request are no longer
 	// inputs on this stack. Keep ONLY its returned prepared page alive past GC.
-	runtime.GC()
+	secCollectTwice()
 	var after runtime.MemStats
 	runtime.ReadMemStats(&after)
 	runtime.KeepAlive(prepared)
@@ -60,7 +60,7 @@ func secRetainedPreparedPage(t *testing.T, groups int) (preparedHistoryPage, uin
 	// Warm before the baseline. Take the baseline BEFORE constructing the
 	// corpus so collecting source inputs cannot hide retained page allocation.
 	secWarmPreparedPage(t)
-	runtime.GC()
+	secCollectTwice()
 	var before runtime.MemStats
 	runtime.ReadMemStats(&before)
 	store, sid := secSeedNearAdmission(t, groups)
@@ -69,6 +69,16 @@ func secRetainedPreparedPage(t *testing.T, groups int) (preparedHistoryPage, uin
 	prepared, err := request.Read(context.Background(), store)
 	require.NoError(t, err, "actual reader, reduction, preparation, metering and carrier validation complete")
 	return prepared, before.HeapAlloc
+}
+
+// secCollectTwice runs two collections in a row. One runtime.GC() can leave a
+// freed 8 MiB buffer in the runtime's reuse pool; only the second drops it. Such
+// a buffer is not part of the prepared page: with one collection the delta
+// jumped between about 0.5 MB and 8.9 MB for the same page. The limit and every
+// check are unchanged; what the page really holds stays through both.
+func secCollectTwice() {
+	runtime.GC()
+	runtime.GC()
 }
 
 func secWarmPreparedPage(t *testing.T) {

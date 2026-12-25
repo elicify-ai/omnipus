@@ -538,6 +538,7 @@ Boundary conditions:
 **Scope Boundaries**:
 - The system MUST NOT change the sign-in lifetime of 24 hours (founder Q112 A).
 - Changed by #2229: the system MUST NOT mint a bearer token on `POST /auth/login`; a saved sign-in removes the signing-in account's older bearer-token rows, and a sign-in that is not saved removes none. Scripts use the command-line token, which a sign-in never touches (this replaces MAJ-009's "keep minting" line).
+- If saving worked but the refresh failed, the sign-in is taken back and the old rows stay removed.
 - The system MUST NOT add an agent tool or a `set_config` path for sign-ins.
 
 ## Integration Boundaries
@@ -1406,6 +1407,7 @@ Where tests run: RED (test author) in `pkg/gateway`, `pkg/gateway/middleware`, `
 | FR-076 | US-7 | The configuration read never shows sign-ins; The list shows every signed-in browser | TestBrowserSessions_UserAgentLabels (D-16); TestBrowserSessions_ListEndSignOutOthers | DOC-009 |
 | FR-077 | US-7 | One password-strength check per request | TestBrowserSessions_OneBcryptPerRequest (D-6) | — (no user-visible change) |
 | FR-078 | US-7 | The 11th sign-in ends the one used longest ago; Simultaneous sign-ins never exceed the cap; A failed save of a new sign-in changes nothing | TestBrowserSessions_EvictsLeastRecentlyUsed (D-5); TestLogin_FailedSaveKeepsState | DOC-009 |
+| FR-078 | US-7 | Saved sign-in, failed refresh (#2229 scope rule) | TestLogin_FailedRefreshTakesSignInBack | DOC-009 |
 | FR-079 | US-7 | A sign-in older than its lifetime is refused | TestBrowserSessions_ExpiryEnforcedServerSide (D-6) | DOC-009 |
 | FR-080 | US-8 | Only a signed-in person may use the browser list; The list shows every signed-in browser | TestBrowserSessions_PersonOnly; TestBrowserSessions_RouteTable; TestBrowserSessions_ListEndSignOutOthers | DOC-009 |
 | FR-081 | US-8 | Ending a sign-in without the CSRF header is refused; A request with a bearer token never acts as a browser sign-in | TestBrowserSessions_ListEndSignOutOthers (D-7 rows 9–11); TestBrowserSessions_BearerNeverActsAsBrowser | — (no user-visible change) |

@@ -490,6 +490,59 @@ func TestLogin_FailedSaveKeepsState(t *testing.T) {
 	})
 }
 
+// TestLogin_FailedRefreshTakesSignInBack — #2229, spec scope rule beside
+// FR-078: "If saving worked but the refresh failed, the sign-in is taken back
+// and the old rows stay removed." The refresh after the config.json write is
+// made to fail the real way, without a test hook: the only agent record on
+// disk is unparseable. The first sign-in answers 500 and leaves no browser
+// sign-in; the account's older app-token rows are gone from config.json; once
+// the record is out of the way, a second sign-in works.
+func TestLogin_FailedRefreshTakesSignInBack(t *testing.T) {
+	home := t.TempDir()
+	_, srv := laneCStartGatewayWithTokensAPI(t, home, 2)
+
+	old := []string{laneCFixtureBearerRaw(0), laneCFixtureBearerRaw(1)}
+	for i, raw := range old {
+		res := laneCBearerGet(t, srv, raw, "/api/v1/user-context")
+		defer res.Body.Close()
+		laneCRequireStatus(t, res, http.StatusOK,
+			fmt.Sprintf("positive control: older row %d must authenticate before the sign-in", i+1))
+	}
+	require.Len(t, tokenSetHashes2229R2(t, home, laneCUsername), 2,
+		"positive control: both older rows are stored before the sign-in")
+
+	agentsDir := filepath.Join(home, "entities", "agents")
+	require.NoError(t, os.MkdirAll(agentsDir, 0o700))
+	broken := filepath.Join(agentsDir, "broken-2229.json")
+	require.NoError(t, os.WriteFile(broken, []byte("{not json"), 0o600))
+
+	first := laneCTryLogin(t, srv)
+	require.Equal(t, http.StatusInternalServerError, first.status,
+		"a sign-in whose refresh failed must answer with an error: %s", first.body)
+	require.Empty(t, first.browser.session, "a taken-back sign-in must issue no session cookie")
+	require.Empty(t, tokenSetHashes2229R2(t, home, laneCUsername),
+		"the config.json write was saved: the account's older rows stay removed")
+	require.Empty(t, browserSessionEntriesOnDisk(t, home, laneCUsername),
+		"the sign-in is taken back: no browser sign-in may be stored")
+
+	// The refresh can succeed again.
+	require.NoError(t, os.Rename(broken, broken+".aside"))
+
+	second := laneCTryLogin(t, srv)
+	require.Equal(t, http.StatusOK, second.status, "the second sign-in must work: %s", second.body)
+	require.NotEmpty(t, second.browser.session, "the second sign-in must issue its browser credential")
+	require.Len(t, browserSessionEntriesOnDisk(t, home, laneCUsername), 1,
+		"exactly the second browser sign-in is stored")
+	require.Len(t, laneCListedIDs(t, second.browser), 1, "exactly the second sign-in is listed")
+	require.Empty(t, tokenSetHashes2229R2(t, home, laneCUsername), "the older rows stay removed")
+	for i, raw := range old {
+		res := laneCBearerGet(t, srv, raw, "/api/v1/user-context")
+		defer res.Body.Close()
+		require.Equal(t, http.StatusUnauthorized, res.StatusCode,
+			"older row %d must be refused once the running config is refreshed", i+1)
+	}
+}
+
 // TestBrowserSessions_OldSingleSlotGrantsNothing — order 33 (Chief Architect
 // ruling 19 Dec 20:22Z). A config.json with session_token_hash (and
 // session_issued_at) set plus the matching old unprefixed cookie: the request

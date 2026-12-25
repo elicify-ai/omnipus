@@ -183,16 +183,32 @@ func bootExpectingFailure(t *testing.T, cfg *config.Config, homePath string, cre
 	}
 }
 
+// requireNoNewOwnedServiceGoroutines fails when a service goroutine that did
+// not exist before the boot is still there after it. A stopped service
+// signals "done" a moment before its last goroutine really ends, so one
+// snapshot right after the boot can see a goroutine that is already on its way
+// out. The check therefore repeats for up to 2 s and fails only if a new
+// goroutine is still there at the end; no name or frame is ignored, so a
+// service that is never stopped still fails.
 func requireNoNewOwnedServiceGoroutines(t *testing.T, before map[string]string) {
 	t.Helper()
-	var leaked []string
-	for id, g := range ownedServiceGoroutines(t) {
-		if _, existed := before[id]; !existed {
-			leaked = append(leaked, g)
+	newGoroutines := func() []string {
+		var leaked []string
+		for id, g := range ownedServiceGoroutines(t) {
+			if _, existed := before[id]; !existed {
+				leaked = append(leaked, g)
+			}
 		}
+		return leaked
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	leaked := newGoroutines()
+	for len(leaked) != 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		leaked = newGoroutines()
 	}
 	if len(leaked) != 0 {
-		t.Fatalf("the failed boot left %d service goroutine(s) running after it returned:\n%s",
+		t.Fatalf("the failed boot left %d service goroutine(s) running 2 s after it returned:\n%s",
 			len(leaked), strings.Join(leaked, "\n\n"))
 	}
 }
