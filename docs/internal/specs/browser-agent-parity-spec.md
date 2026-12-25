@@ -360,7 +360,7 @@ Known kinds: reCAPTCHA, hCaptcha, Cloudflare, Arkose, GeeTest, DataDome. An unkn
 | The website says the password is wrong | The agent reads that on the page and asks with a new card. The new login replaces the old one |
 | Next time | Steps 1 to 3 are gone; the stored login is used |
 
-- The card has only the states it has today; it does not run out. While it is open, the page stays in the normal tabs. An extra tab (FR-017) closes with the pause; afterwards the agent opens the address again in a new tab of its own. Saving the card does not give the wheel back.
+- The card has only the states it has today; it does not run out. While it is open, the page stays in the normal tabs. An extra tab (FR-017) closes with the pause; afterwards the agent opens the address again in a new tab of its own. Saving the card does not give the wheel back. The agent goes on at the end of the same conversation; nothing before it changes (FR-049).
 - **One fill, one version.** A fill is one `browser_type` call. It reads the login once, at its start, for all its fields.
 - **Belongs to** one agent, one workspace and one website, and is typed only there. "Website" means the page that contains the field has exactly the stored scheme, host and port: `https://shop.example` does not match `https://www.shop.example`, `http://shop.example` or `https://shop.example:8443`. Otherwise nothing is typed, and M-41 names both.
 - The page that is open **now** counts, not the one the agent asked for. Check and filling are one step in the page itself, so a page change in between fills nothing.
@@ -442,6 +442,8 @@ An unknown option MUST be refused by name (M-65). Options that do not go togethe
 | Typing, dragging, scrolling, filling a form, `browser_steps` | Look at the wheel between their parts and stop there. The result says what was done |
 | A drag that is stopped | Lets go of the mouse button and of held keys, so the person does not start with a stuck button |
 | A picture, PDF or page text that is finished only after the change | Thrown away, never handed to the agent |
+
+**The conversation only grows.** During a turn, and when the agent goes on after a login card (FR-024), new messages MUST be added only at the end of the conversation. Nothing already sent is changed, moved or removed, and nothing is inserted in between. Not meant: the note with clock and scratchpad that every request drops and builds anew (`appendVolatileNote`), and the shortening of a conversation that has become too long, both as today.
 
 **FR-050 Honest failures.** A failed call MUST say which of these two happened, and never the wrong one:
 
@@ -1155,6 +1157,7 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 | S-024.14 | error | the encrypted store is locked | type `saved_login: password` | M-57 |
 | S-024.15 | alternate | the agent met `/login` in the normal tabs; the card is open; a person takes the wheel and types in `/form` | the person saves the card | One new turn; the wheel stays with the person. A call in the normal tabs: M-67. The agent opens `/login` in a tab of its own and signs in; the server counted one sign-in. The person's tab, text and cursor are unchanged. When the turn ends, the agent's tab is gone |
 | S-024.16 | alternate | a person drives and types in `/form`; the agent met `/login` in a tab of its own; the card is open | first look at the tabs; then the person saves the card | The agent's tab is gone with the pause. Then as in S-024.15, in a tab with a new identity |
+| S-024.17 | happy | the card is open | the person saves it; the agent goes on and signs in | All messages of the saved conversation from before are the same, in the same order; everything new stands after them. Compared as in S-049.7 |
 
 ### US-6: imitation and recording (build step 5)
 
@@ -1218,6 +1221,7 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 | S-049.4 | error | filling eight fields | after field 3 | 1 to 3 filled, the rest "not tried" |
 | S-049.5 | error | a screenshot, a PDF, page text (three) | after the start, before the end | No picture, file or text reaches the agent |
 | S-049.6 | error | five steps | during step 2 | 3 to 5 are not run |
+| S-049.7 | happy | the person holds the wheel, the turn is running and has sent several requests to the model | the person writes; the turn goes on | The wheel is free. All messages of the saved conversation from before are the same, in the same order; the person's message and everything later stand after them. Compared without the temporary note (`withoutVolatileNotes`) |
 
 **FR-050 Honest failures**
 
@@ -1255,7 +1259,7 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 | Level | What | Where |
 |---|---|---|
 | Acceptance, real Chrome | Every scenario S-001 to S-034, and S-037 to S-040, S-042, S-044, S-049, S-050 | `pkg/tools/browser/parity_*_test.go`, one file per requirement area; test names `TestParity_S001_1_…` so each scenario is found by its number |
-| Whole program, real Chrome | S-001.11, S-017.8, S-017.9, S-017.11, S-017.15 to .21, S-022, S-023.5, .6, .9, S-024.1, .2, .9 to .16, S-043, S-045, S-051 | `pkg/agent`, `pkg/gateway`. The model is a script there, the browser is real. S-024.1, S-024.10 and S-051.15 depend on what a real model decides; they run in addition with the UAT model |
+| Whole program, real Chrome | S-001.11, S-017.8, S-017.9, S-017.11, S-017.15 to .21, S-022, S-023.5, .6, .9, S-024.1, .2, .9 to .17, S-043, S-045, S-049.7, S-051 | `pkg/agent`, `pkg/gateway`. The model is a script there, the browser is real. S-024.1, S-024.10 and S-051.15 depend on what a real model decides; they run in addition with the UAT model |
 | Without browser | Name cleaning, matching of sites, keys, limits, strict options, text sizes | next to the code |
 | Screen | Card kind, two fields, list group, field "Website logins", states, keyboard | `src/components/chat`, `agents`, `calendar`, `workspaces` |
 | Measurement | S-037, S-038, S-047, comparison with Playwright | measuring stick of the browser study, `tests/e2e` for the live view |
@@ -1430,7 +1434,7 @@ A package is a unit of work, not a person: one developer may own several. Sizes:
 | **J Logins** | backend-lead; frontend-lead for the screens | Backend: new `tools_login.go`, `saved_login.go`, `page_storage.go`, `site_match.go`; `pkg/tools/request_secret.go`, `list_secrets.go`; `pkg/secretrequest/*`; `pkg/agent/secret_request_wire.go` (going on after the card); `pkg/credentials/*`; the delete paths of agents and workspaces (`pkg/gateway/rest_agents.go`, `rest_workspaces.go`, `pkg/sysagent/tools/agent.go`, `workspace.go`); all of `contracts/` and the generated files, also for N. Screens: `SecretRequestCard.tsx`, `AgentPrivateSecrets.tsx` | C, E, G for typing and loading | The card for a website login; the agent signs in by itself | L, S |
 | **N Logins in scheduled tasks** | backend-lead; frontend-lead for the screens | Backend: `pkg/task/task.go`, `store.go` (one place clears approvals when the agent changes), `fieldrules.go` (`approved_login_references` for persons only), new `approved_logins.go`; `pkg/taskwire/task.go` (what screens and `get_task` read); `pkg/tools/task.go`, `task_create_fields.go`, `task_update_fields.go`; `pkg/gateway/rest_tasks.go`, `rest_task_wire.go`, `middleware/person_session.go`. Screens: new `src/components/workspaces/TaskWebsiteLogins.tsx`; `src/components/calendar/CalendarEventSlideOver.tsx`, `src/components/workspaces/TaskDetailPanel.tsx` | J's contract; J for the check at typing | "Website logins" in the Calendar entry; the Monday run signs in | M, M |
 | **K Tool texts** | prometheus-prompt-engineer | new `tool_texts.go`; `pkg/coreagent/prompts_adr090.go` | B's split; final options of each step | Agents use the new abilities without being told | M (text) |
-| **L Tests** | qa-lead, two authors: "logins and permissions" (FR-023, 024, 041, 043, 051); "pages" (everything else, and the shared test pages) | After "UPGRADE GREEN" all `*_test.go` in `pkg/tools/browser`; from the start all other tests, `*.test.ts(x)`, test pages, permission lists used as test data | This spec checked | Nothing; every row is proven | XL: 245 scenarios |
+| **L Tests** | qa-lead, two authors: "logins and permissions" (FR-023, 024, 041, 043, 051); "pages" (everything else, and the shared test pages) | After "UPGRADE GREEN" all `*_test.go` in `pkg/tools/browser`; from the start all other tests, `*.test.ts(x)`, test pages, permission lists used as test data | This spec checked | Nothing; every row is proven | XL: 247 scenarios |
 | **M Measurement** | qa-lead, not one of L's authors | Nothing in the repository | Steps 2 to 5 merged | The numbers against Playwright | M |
 
 ### What can start today, before "UPGRADE GREEN"
@@ -1506,7 +1510,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-021 | Long pages | B21 | US-3 | S-021.1 to .6 | 6 | 3 | G | 12 | 7 |
 | FR-022 | Several steps | B22 | US-6 | S-022.1 to .11 | 11 | 4 | I | 23 | 5, 7 |
 | FR-023 | Keep and load a login | B23 | US-5 | S-023.1 to .11 | 11 | 4 | J | 20, 21 | 4, 5 |
-| FR-024 | Website login by card | B24 | US-5 | S-024.1 to .16 | 16 | 4 | J | 18, 19, 22 | 4, 8, 9 |
+| FR-024 | Website login by card | B24 | US-5 | S-024.1 to .17 | 17 | 4 | J | 18, 19, 22 | 4, 8, 9 |
 | FR-025 | Imitated answers | B25 | US-6 | S-025.1 to .7 | 7 | 5 | E | 24 | 3, 7 |
 | FR-026 | Recording | B26 | US-6 | S-026.1 to .7 | 7 | 5 | H | 25 | 3, 7 |
 | FR-027 | Captcha | B27 | US-7 | S-027.1 to .6 | 6 | 3 | F | 14 | 2, 8 |
@@ -1530,11 +1534,11 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-045 | Audit | ADR-075 | US-8 | S-045.1 | 1 | 3 to 5 | B | 18 | 5 |
 | FR-047 | Live view unharmed | order | US-8 | S-047.1 | 1 | 1 to 5 | all, M | 01, 16 | none: unchanged |
 | FR-048 | Finished | rule 8 | US-8 | S-048.1 | 1 | end | M, L | all | none: process |
-| FR-049 | A person takes the wheel | architect | US-4 | S-049.1 to .6 | 6 | 2 to 5 | D, all | 01, 05 | 1 |
+| FR-049 | A person takes the wheel | architect | US-4 | S-049.1 to .7 | 7 | 2 to 5 | D, all | 01, 05 | 1 |
 | FR-050 | Honest failures | architect | US-3 | S-050.1 to .2 | 2 | 2 to 5 | B, all | 09 | 8 |
 | FR-051 | Login in a scheduled task | B2 | US-5 | S-051.1 to .16 | 16 | 4 | N | 28, 29 | 10, 8 |
 
-**245 scenarios**, 202 of them for the 27 rows and the 7 additions. No requirement is without a scenario, a step and a package. Table-driven scenarios run many cases under one number.
+**247 scenarios**, 203 of them for the 27 rows and the 7 additions. No requirement is without a scenario, a step and a package. Table-driven scenarios run many cases under one number.
 
 ---
 ## Assumptions
@@ -1556,4 +1560,4 @@ Decided by the architect; other choices carry their reason where they stand. The
 
 ---
 
-**Checked by the Chief Architect. Next: the failing tests of step 2.**
+**Design check done. Next: the failing tests of step 2.**
