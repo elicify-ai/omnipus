@@ -1,5 +1,5 @@
 import React, { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
-import { defaultRangeExtractor, elementScroll, useVirtualizer, type Range } from '@tanstack/react-virtual'
+import { defaultRangeExtractor, elementScroll, useVirtualizer, type Range, type Virtualizer } from '@tanstack/react-virtual'
 import { ThreadPrimitive } from '@assistant-ui/react'
 import type { ChatMessage } from '@/store/chat'
 import type { DelegationEvent } from '@/lib/delegationEvents.types'
@@ -81,6 +81,25 @@ function keepFocusedRow(range: Range, scroller: HTMLElement | null, keys: readon
   const from = Math.min(drawn[0], index), to = Math.max(drawn[drawn.length - 1], index)
   if (to - from >= drawn.length + FOCUS_KEEP_DISTANCE) return drawn
   return Array.from({ length: to - from + 1 }, (_, i) => from + i)
+}
+
+/**
+ * Give every drawn row without a stored height its real height, after the
+ * estimates changed. "Not stored" does not mean "never measured": the
+ * virtualizer stores a height only when it differs from the estimate, and the
+ * ResizeObserver stays silent while the row keeps its size. Such a row would
+ * take the new estimate: a gap, an overlap, or blank canvas for a silent saved
+ * row, which draws nothing. Rows with a stored height keep it: the
+ * ResizeObserver reports their changes, and reading them here could store a
+ * code block while it is still empty.
+ */
+function measureDrawnRows(virtualizer: Virtualizer<HTMLDivElement, Element>, scroller: HTMLElement | null): void {
+  virtualizer.getTotalSize() // Rebuilds the offsets that resizeItem compares against.
+  for (const element of scroller?.querySelectorAll<HTMLElement>('[data-index]') ?? []) {
+    const index = Number(element.dataset.index)
+    if (!Number.isInteger(index) || virtualizer.itemSizeCache.has(virtualizer.options.getItemKey(index))) continue
+    virtualizer.resizeItem(index, historyLayoutHeight(element))
+  }
 }
 
 /** The message ids that own a tool call — the owner half of the store record. */
@@ -322,29 +341,21 @@ function VirtualizedMessageListInner({
 
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => !viewport.historical
   useLayoutEffect(() => {
-    // A new row average re-estimates only the rows that were never measured.
-    // measure() is what makes the virtualizer read the estimates again, but it
-    // also drops every measured size, so put those back. Without them a measured
-    // row outside the drawn range falls back to its estimate and moves the
-    // range; a code block that grows after each mount then changes the average
-    // again, without end (React error #185).
-    const measured = new Map(virtualizer.itemSizeCache)
+    // A new row average only changes the estimates. measure() is what makes the
+    // virtualizer read them again, but it also drops every stored height, so put
+    // those back. Without them a row outside the drawn range falls back to its
+    // estimate and moves the range; a code block that grows after each mount
+    // then changes the average again, without end (React error #185).
+    const stored = new Map(virtualizer.itemSizeCache)
     virtualizer.measure()
-    for (const [key, size] of measured) virtualizer.itemSizeCache.set(key, size)
+    for (const [key, size] of stored) virtualizer.itemSizeCache.set(key, size)
+    measureDrawnRows(virtualizer, scrollContainerRef.current)
   }, [virtualizer, viewport.average])
   useLayoutEffect(() => {
     // A new width or the verbose switch can change the height of every row, so
-    // here all measured sizes are dropped. The ResizeObserver does not report a
-    // mounted row whose size stayed the same, so that row would keep a full-row
-    // estimate: blank canvas for a silent saved row, which draws nothing.
-    // Re-measure what is mounted, after recomputing the (now estimated) offsets
-    // resizeItem compares against.
+    // here all stored heights are dropped.
     virtualizer.measure()
-    virtualizer.getTotalSize()
-    for (const element of scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-index]') ?? []) {
-      const index = Number(element.dataset.index)
-      if (Number.isInteger(index)) virtualizer.resizeItem(index, historyLayoutHeight(element))
-    }
+    measureDrawnRows(virtualizer, scrollContainerRef.current)
   }, [virtualizer, viewport.widthGeneration, verboseChatEnabled])
   useLayoutEffect(() => {
     const kept = new Set(historicalMessages.map(historyRowKey))
