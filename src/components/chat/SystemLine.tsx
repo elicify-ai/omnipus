@@ -12,7 +12,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { useRouter, type RegisteredRouter } from '@tanstack/react-router'
-import { CheckCircle, HandPalm, Info, Warning, XCircle, type Icon } from '@phosphor-icons/react'
+import { Check, Clock, Info, Warning, XCircle, type Icon } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -21,6 +21,7 @@ import { cutProviderSays } from '@/lib/llm-error'
 import { lineMeetsLevel } from '@/lib/detail-level'
 import { failedReplyToSystemLine, type SystemLineAction, type SystemLineContent, type SystemLineType } from '@/lib/system-line-adapter'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { useChatStore } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat/types'
 import { useSessionStore } from '@/store/session'
 import { useSystemLines, type SystemLineEntry } from '@/store/chat/system-lines'
@@ -74,13 +75,25 @@ export interface SystemLineProps {
    * words so nothing is cut off (the backup-model note). Default: wraps.
    */
   textLayout?: 'fold' | 'wrap'
+  /**
+   * Brighter text for a line the person must act on that is not red or
+   * waiting for the person by type (the server's Stop-did-not-fully-work
+   * line). Red and waiting lines are always bright.
+   */
+  emphasis?: boolean
+  /**
+   * The problem the line reports is over (a finished outcome, or a failure
+   * the person has carried on from): grey sign and grey text, whatever the
+   * type. The hidden prefix keeps the type.
+   */
+  settled?: boolean
 }
 
 interface LineTypeStyle {
   icon: Icon
   iconName: string
+  /** Sign colour while the problem is open; a settled line's sign is grey. */
   colorClass: string
-  weightClass: string
 }
 
 // §11.1 type table, accessible prefix column (visually hidden). Kept apart
@@ -93,14 +106,22 @@ const LINE_PREFIX: Record<SystemLineType, string> = {
   needs_you: 'Needs you:',
 }
 
-// §11.1 type table: icon, colour token, text weight.
+// §11.1 type table: sign and its colour. Only the sign carries colour, and
+// only while the problem is open (red: blocked; amber: a problem that does
+// not block yet); everything else has a grey sign. A waiting-for-you line
+// looks like a warning.
+const MUTED_SIGN = 'text-[var(--color-muted)]'
 const LINE_TYPE_STYLE: Record<SystemLineType, LineTypeStyle> = {
-  info: { icon: Info, iconName: 'Info', colorClass: 'text-[var(--color-info)]', weightClass: 'font-[var(--font-weight-regular)]' },
-  warning: { icon: Warning, iconName: 'Warning', colorClass: 'text-[var(--color-warning)]', weightClass: 'font-[var(--font-weight-medium)]' },
-  error: { icon: XCircle, iconName: 'XCircle', colorClass: 'text-[var(--color-error)]', weightClass: 'font-[var(--font-weight-semibold)]' },
-  resolved: { icon: CheckCircle, iconName: 'CheckCircle', colorClass: 'text-[var(--color-success)]', weightClass: 'font-[var(--font-weight-regular)]' },
-  needs_you: { icon: HandPalm, iconName: 'HandPalm', colorClass: 'text-[var(--color-accent)]', weightClass: 'font-[var(--font-weight-semibold)]' },
+  info: { icon: Info, iconName: 'Info', colorClass: MUTED_SIGN },
+  warning: { icon: Warning, iconName: 'Warning', colorClass: 'text-[var(--color-warning)]' },
+  error: { icon: XCircle, iconName: 'XCircle', colorClass: 'text-[var(--color-error)]' },
+  resolved: { icon: Check, iconName: 'Check', colorClass: MUTED_SIGN },
+  needs_you: { icon: Warning, iconName: 'Warning', colorClass: 'text-[var(--color-warning)]' },
 }
+
+// Lines whose text is drawn brighter because the person must act: every
+// blocked (red) line and every line that waits for the person.
+const EMPHASIS_TYPES: ReadonlySet<SystemLineType> = new Set(['error', 'needs_you'])
 
 function readReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
@@ -131,12 +152,16 @@ export function systemLineAnnouncement(line: SystemLineContent): string {
   return `${prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`
 }
 
-export function SystemLine({ line, provenance, onAction, button, announcement: announcementOverride, liveRegion = true, testId = 'system-line', textTestId, dataAttributes, state, textLayout }: SystemLineProps) {
+export function SystemLine({ line, provenance, onAction, button, announcement: announcementOverride, liveRegion = true, testId = 'system-line', textTestId, dataAttributes, state, textLayout, emphasis = false, settled = false }: SystemLineProps) {
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const reducedMotion = usePrefersReducedMotion()
   const style = LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info
-  const IconComponent = style.icon
   const inProgress = line.in_progress === true
+  // A line still in progress shows a clock; the colour stays the type's.
+  const IconComponent = inProgress ? Clock : style.icon
+  const iconName = inProgress ? 'Clock' : style.iconName
+  const signClass = settled ? MUTED_SIGN : style.colorClass
+  const bright = !settled && (emphasis || EMPHASIS_TYPES.has(line.line_type))
   const animate = inProgress && !reducedMotion
 
   // L9: technical details only at Verbose (collapsed) and Debug (open). The
@@ -175,13 +200,16 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
         data-line-type={line.line_type}
         data-line-id={line.line_id}
         data-in-progress={inProgress ? 'true' : undefined}
-        className="flex min-w-0 flex-wrap items-center gap-x-[var(--space-1)] gap-y-[var(--space-0-5)] px-[var(--space-3)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)] text-[var(--color-secondary)]"
+        className={cn(
+          'flex min-w-0 flex-wrap items-center gap-x-[var(--space-1)] gap-y-[var(--space-0-5)] px-[var(--space-3)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)]',
+          bright ? 'text-[var(--color-secondary)]' : 'text-[var(--color-muted)]',
+        )}
       >
         <IconComponent
-          data-phosphor-icon={style.iconName}
+          data-phosphor-icon={iconName}
           size={15}
           aria-hidden="true"
-          className={cn('shrink-0', style.colorClass, animate && 'animate-pulse')}
+          className={cn('shrink-0', signClass, animate && 'animate-pulse')}
         />
         {provenance === 'live' && liveRegion && (
           <div role="status" aria-live="polite" className="sr-only">
@@ -195,7 +223,6 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
           data-testid={textTestId}
           className={cn(
             'min-w-0 break-words',
-            style.weightClass,
             textLayout === 'fold' && 'flex-1 truncate group-open:whitespace-pre-wrap group-open:break-words',
             textLayout === 'wrap' && 'wrap-break-word',
           )}
@@ -294,7 +321,9 @@ export function useSystemLineNavigation(): (action: SystemLineAction) => void {
 
 function NavigableSystemLine({ entry }: { entry: SystemLineEntry }) {
   const navigate = useSystemLineNavigation()
-  return <SystemLine line={entry} provenance={entry.provenance} onAction={navigate} />
+  // The server's only warning line is the Stop-did-not-fully-work line, which
+  // asks the person to press Stop again; its text is bright.
+  return <SystemLine line={entry} provenance={entry.provenance} onAction={navigate} emphasis={entry.line_type === 'warning'} />
 }
 
 /** The system lines of `sessionId` that meet the current detail level, in arrival order. */
@@ -323,6 +352,19 @@ export function ChatSystemLines({ sessionId }: { sessionId: string | null }) {
 export function FailedReplyLine({ message }: { message: Pick<ChatMessage, 'id' | 'content' | 'errorCode' | 'session_id'> }) {
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const navigate = useSystemLineNavigation()
-  const line = failedReplyToSystemLine(message, message.session_id ?? activeSessionId ?? undefined)
-  return <SystemLine line={line} provenance="history" onAction={navigate} testId="failed-reply-line" />
+  const sessionId = message.session_id ?? activeSessionId ?? undefined
+  const line = failedReplyToSystemLine(message, sessionId)
+  // Once the person has sent a newer message, the failure is no longer
+  // blocking: the line settles to grey (sign and text).
+  const carriedOn = useChatStore((s) => {
+    const bucket = sessionId ? s.sessionsById[sessionId] : undefined
+    if (!bucket) return false
+    for (let i = bucket.messageOrder.length - 1; i >= 0; i--) {
+      const id = bucket.messageOrder[i]
+      if (id === message.id) return false
+      if (bucket.messagesById[id]?.role === 'user') return true
+    }
+    return false
+  })
+  return <SystemLine line={line} provenance="history" onAction={navigate} testId="failed-reply-line" settled={carriedOn} />
 }

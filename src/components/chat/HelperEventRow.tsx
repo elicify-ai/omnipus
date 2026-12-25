@@ -58,6 +58,7 @@ export function HelperEventRow({ event, messageId, sessionId, announce = false, 
             announcement={announcement}
             testId="helper-event-system-line"
             textLayout="fold"
+            settled
           />
         </OutcomeDisclosure>
       </div>
