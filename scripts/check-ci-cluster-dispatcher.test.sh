@@ -21,13 +21,19 @@ TMP_DIR="$(mktemp -d /tmp/ci-cluster-dispatcher-test.XXXXXX)"
 # selfcheck is missing — that is Test 3's case)
 GIT_DIR_ABS="$(git -C "$REPO" rev-parse --absolute-git-dir)"
 
+# running <pid>: is this pid still a RUNNING job of this shell? The shell's
+# own job table, not kill -0: bash reaps an ended child on its own before
+# wait is called, so the wait alone does not reserve the number — only the
+# table tells a live child from a reused one. (The microseconds between the
+# check and a signal on it are an accepted gap.)
+running() { jobs -rp | grep -qx "$1"; }
 # run_guard <outfile> [ENV=value]...: one guard run, with its own TMPDIR below
 # $TMP_DIR. Under set -m the run is its own process group. RUN_PID is that
-# group's leader — our own child, not yet waited for, so its number is ours;
-# only the INT/TERM traps use it, and it is forgotten the moment the wait
-# returns (a completed run's number is never kept: it could belong to someone
-# else). GROUP_ID is the same number kept only for the observation below — it
-# is never signalled, and gone before the next run starts.
+# group's leader; only the INT/TERM traps signal it, and only while the job
+# table still lists it. It is forgotten the moment the wait returns (a
+# completed run's number is never kept: it could belong to someone else).
+# GROUP_ID is the same number kept only for the observation below — it is
+# never signalled, and gone before the next run starts.
 RUN_PID=''
 GROUP_ID=''
 RUN_NO=0
@@ -65,13 +71,13 @@ assert_group_ends() { # $1 label $2 group id (the run leader's pid)
     echo "  PASS [$label-leaks]: nothing left in the run's process group"; PASS=$((PASS + 1))
   fi
 }
-# INT/TERM: KILL the group of the run going NOW — its leader is our own child,
-# not yet waited for, so the number is ours — wait for it, remove the folder,
-# and exit (130/143) through the EXIT trap. Between runs there is no RUN_PID
-# and only the folder is removed. (A shell started plainly in the background
-# has SIGINT ignored and cannot trap it; TERM works either way.)
+# INT/TERM: KILL the group of the run going NOW — only while the job table
+# still lists its leader — wait for it, remove the folder, and exit (130/143)
+# through the EXIT trap. Between runs there is no RUN_PID and only the folder
+# is removed. (A shell started plainly in the background has SIGINT ignored
+# and cannot trap it; TERM works either way.)
 cleanup_running() {
-  if [ -n "$RUN_PID" ]; then
+  if [ -n "$RUN_PID" ] && running "$RUN_PID"; then
     kill -KILL -- "-$RUN_PID" 2>/dev/null
     wait "$RUN_PID" 2>/dev/null
     RUN_PID=''

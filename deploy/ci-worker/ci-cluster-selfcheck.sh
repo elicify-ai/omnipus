@@ -145,7 +145,14 @@ case "$1 $2" in
         fi
         [ -f "$D/live-$id" ] && standin "$D/standin-pids-$id" "$ref" "$gate" "$attempt"
         [ -f "$D/foreign-live-$id" ] && standin "$D/foreign-pids-$id" "$ref" "$gate" "foreign-attempt-1"
-        endgate() { [ -f "$D/standin-pids-$id" ] && kill $(cat "$D/standin-pids-$id") 2>/dev/null; rm -f "$D/standin-pids-$id"; }
+        endgate() { # signal only our own stand-ins the job table still lists — never a stored number
+          [ -f "$D/standin-pids-$id" ] || return 0
+          local p
+          for p in $(cat "$D/standin-pids-$id"); do
+            jobs -rp | grep -qx "$p" && kill "$p" 2>/dev/null
+          done
+          rm -f "$D/standin-pids-$id"
+        }
         # case 4: another dispatcher takes the machine over while this gate runs - done
         # here, at a fixed point after our marker was written, not by a racing
         # background poller (which lost the race under load once this check ran in CI)
@@ -338,13 +345,19 @@ grep -q "tiers 'go' and 'node' share machine mA — one tier per machine" "$OUT"
 
 # ---- cases 8-17: the 2026-10-18 half-open-session hang, its verdicts, and what proves them ----
 # Like run_cluster, but at the watchdog's fastest cadence AND with a hard cap (40s, SELFCHECK_HANG_CAP overrides)
+# running <pid>: is this pid still a RUNNING job of this shell? The shell's
+# own job table, not kill -0: bash reaps an ended child on its own before
+# wait is called, so the wait alone does not reserve the number — only the
+# table tells a live child from a reused one. (The microseconds between the
+# check and a signal on it are an accepted gap.)
+running() { jobs -rp | grep -qx "$1"; }
 # cap: the "dead" fake console never ends while the run file exists (only the
 # dispatcher's termination ends it sooner), so a broken watchdog fails the case
 # by cap (RC=143), not by hanging. At the cap the run file is removed (the
-# helpers end themselves) and the dispatcher — this function's own child, not
-# yet waited for, so the number is ours — is KILLed, then waited. Nothing is
-# hunted by name or by a stored number (#2256); a console alive after a NORMAL
-# exit is the named "(cleanup)" failure, checked before the run file is removed.
+# helpers end themselves) and the dispatcher is KILLed — signalled only while
+# the job table still lists it — then waited. Nothing is hunted by name or by
+# a stored number (#2256); a console alive after a NORMAL exit is the named
+# "(cleanup)" failure, checked before the run file is removed.
 HANG_CAP="${SELFCHECK_HANG_CAP:-40}"
 run_cluster_bounded() { # $1 tiers-spec
   OUT="$TMP/out.txt"
@@ -354,10 +367,10 @@ run_cluster_bounded() { # $1 tiers-spec
     CI_CLUSTER_CONTROL_TIMEOUT=2 CI_CLUSTER_REAP_GRACE=2 GIT_TERMINAL_PROMPT=0 \
     bash "$CLUSTER" "$FULL" >"$OUT" 2>&1 &
   local p=$! i=0
-  while kill -0 "$p" 2>/dev/null && [ "$i" -lt "$HANG_CAP" ]; do sleep 1; i=$((i + 1)); done
-  if kill -0 "$p" 2>/dev/null; then
+  while running "$p" && [ "$i" -lt "$HANG_CAP" ]; do sleep 1; i=$((i + 1)); done
+  if running "$p"; then
     rm -f "$FAKE_RUN"              # the helpers end themselves
-    kill -KILL "$p" 2>/dev/null    # our own child, not yet waited for
+    kill -KILL "$p" 2>/dev/null    # only while the job table lists it
     wait "$p" 2>/dev/null; RC=143
     echo "selfcheck: dispatcher was KILLED at the ${HANG_CAP}s cap — it HUNG (watchdog broken?)" >> "$OUT"
     return
