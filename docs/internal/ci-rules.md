@@ -57,52 +57,56 @@ GitHub closes `Closes #N` issues only on a merge into `main`. For a merge into a
 `release/**` branch, `.github/workflows/close-linked-issues.yml` comments on them
 with the pull request number and closes them. This section is the exact rule.
 
-An issue line is one or more of these, separated by a comma or a dot and at
-least one space, with an optional comma or dot at the end:
+**Only the top of the description counts.** Put the references on the first
+lines, then an empty line, then the text:
 
-- `Closes #N`, or another GitHub closing keyword (`close`, `closed`, `fix`,
-  `fixes`, `fixed`, `resolve`, `resolves`, `resolved`), in upper or lower case,
-  with an optional colon after it. `N` has 1 to 10 digits and no leading zero.
-- `Refs #N`, `Ref #N` or `Part of #N`, with an optional colon after the keyword
-  and an optional remark in round brackets, without formatting. These never
-  close, whatever the remark says.
+```text
+Closes #12, closes #13
+Part of #7
 
-It fills a whole line of the text, from the beginning or right after `- ` or
-`* `. Only a line without a closing keyword may be indented. Spaces and one HTML
-comment may follow it.
+What this change does ...
+```
 
-The workflow replaces each issue line by a random word and lets GitHub render
-the text. Then it looks at each top-level paragraph, and at each item of a
-top-level `-` or `*` list as a whole. Its closing lines count if every line in
-it is one of those words and nothing else. Examples:
+- A line holds only closing references (`Closes #1`, or `Closes #1, closes #2`),
+  or only `Refs #1` or `Part of #1, #2`, which never close. Every GitHub keyword
+  works (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`,
+  `resolves`, `resolved`), in upper or lower case. One full stop may end the line.
+- No colon, no remark, no list mark, no spaces in front. Empty lines are fine.
+- The first other line ends the reading. If it follows a reference without an
+  empty line between them, nothing closes at all, because it may continue the
+  sentence.
 
-| Description | Closes |
-|---|---|
-| `Closes #1, closes #2` or `Closes #1. Fixes #2.` | 1 and 2 |
-| `Closes #1. Refs #2 (stays open).` | 1 |
-| `- Closes #1` next to `- Closes #2 by hand` | 1 |
-| `Later, by hand:` followed by `- Closes #1` | 1: each item is judged alone. Write `Part of #1` |
-| `Closes #1, #2` or `Closes #1 (after landing)` | nothing |
+Three wrong examples. Each closes nothing:
 
-These never count: any other word or formatting in the paragraph or item;
-headings, tables, code, quotes, numbered lists, nested lists and task boxes;
-collapsed sections and text hidden from the reader; an issue written with a
-repository name or as a web address.
+```text
+What this change does ...
 
-- **More than 50 issues** in one description: none is closed and the job fails.
-- **Rendering fails or returns something unexpected:** none is closed and the
-  job fails.
+Closes #12
+```
+
+```text
+This change closes #12 for good.
+```
+
+```text
+Closes #12
+only after #13 has landed.
+```
+
+If a closing keyword with a number did not count, the run shows a warning with
+the numbers.
+
+- **More than 50 issues:** none is closed and the job fails.
 - **Already closed, missing, moved, or a pull request:** left alone, without a
   comment.
-- **Reopened in the second of the merge or later:** left open, without a comment.
-  If the issue's events cannot be read, it is not closed and the job fails.
-- **Comment first, then close.** If either fails, the job fails and the other
-  issues are still handled. A rerun does what is missing: it does not repeat its
-  own comment.
+- **A comment or a close fails:** the job fails, and the other issues are still
+  handled. The comment comes first, so it can stay on an open issue.
+- **Known limits:** if you rerun the job by hand, it closes an issue again that
+  somebody reopened after the merge, and it may repeat the comment after a failed
+  close.
 - **Forks:** skipped, because their token is read-only. Close those issues by hand.
 
-The test, `scripts/close-linked-issues.test.py`, runs in the Shellcheck workflow
-on recorded GitHub renderings; its first lines say how to record new ones.
+The test, `scripts/close-linked-issues.test.py`, runs in the Shellcheck workflow.
 
 ## Default CI model
 
