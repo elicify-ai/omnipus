@@ -2,4 +2,4 @@
 # The proof builds each commit's own release image and states, per commit,
 # what the shell-tool turns must show on it.
 base 65a37d7907bebced0d39cd271ace8874b69e7ee7
-fixed 682d571f934f405218aaaa7577e51a090ec50451
+fixed 19dc8206211ff6ea70e27ae43a86f1774535d190

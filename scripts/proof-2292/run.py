@@ -178,8 +178,11 @@ OWN_FILES_CMD = (r"printf '\043!\057bin\057sh\nbase=\057root\057.omnipus\n"
 # documented remedy lets a new container with the same data folder run the
 # command. Informational: it never gates the job verdict.
 CASE_OPENAT2 = "openat2"
-CASE_TARGET_FILE = "proof-2292-openat2.txt"
-CASE_TARGET_MARKER = "proof-2292-openat2"
+# In a subfolder: writing directly in the working folder is the known issue
+# #2295. The marker is not part of the file name, so an error that names the
+# file never counts as "ran".
+CASE_TARGET_FILE = PROOF_SUB_NAME + "/syscall-case.txt"
+CASE_TARGET_MARKER = "ran-after-remedy-2292"
 CASE_WRITE_COMMAND = ("printf '" + CASE_TARGET_MARKER + "\\n' > " + CASE_TARGET_FILE
                       + " && cat " + CASE_TARGET_FILE)
 CASE_PROFILE_FILE = "openat2-profile.json"
@@ -1291,6 +1294,10 @@ def run_openat2_case(args, is_base, provider, model, key_ref, api_base, mock):
         if mock is not None and not self_check_turn(CASE_OPENAT2, container,
                                                     sessions_dir, mock):
             out("case=openat2 result=not-run reason=selfcheck-failed")
+            return "not-run"
+
+        if ensure_proof_sub("openat2", data_dir, [None]) is None:
+            out("case=openat2 result=not-run reason=proof-sub-missing")
             return "not-run"
 
         # 1) The refusal: the command ends with the product's own
