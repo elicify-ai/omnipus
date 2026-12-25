@@ -6,8 +6,10 @@
 // RED root cause, not an isolated schema-valid mapper claim. GREEN/mutation
 // and proof-of-failability are deferred to a fresh CHECK instance.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react'
+import { Info } from '@phosphor-icons/react'
+import { expectTypedLine } from '@/test/errorLine'
 import type { Message as WireMessage } from '@/lib/api/generated/openapi-types'
 import type { ProviderFallbackFrame, ProviderFallbackNote, ServerFrame, SessionSnapshotFrame } from '@/lib/api/generated/asyncapi-types'
 import { Message as MessageSchema, SessionHistoryResponse as PageSchema } from '@/lib/api/generated/schemas'
@@ -97,7 +99,9 @@ async function load(sources: Source[]) {
 }
 
 function deliver(...frames: ServerFrame[]) {
-  for (const frame of frames) {
+  for (const sent of frames) {
+    // The server writes a live note's text from the frame's own facts (spec §7.4).
+    const frame = sent.type === 'provider_fallback' ? { ...sent, text: noteText(sent) } : sent
     const parsed = parseFrameSafe(frame)
     expect(parsed, 'fixture: genuine generated-valid live/replay carrier').not.toBeNull()
     if (!parsed) throw new Error('Fixture instrument: generated frame validation failed')
@@ -108,8 +112,15 @@ function deliver(...frames: ServerFrame[]) {
   }
 }
 
+// The live note sentence the server sends (notifications spec §7.4: byte-identical
+// to the persisted note), for the same section 6 wording as BASE and RETIRED.
+function noteText(facts: Facts): string {
+  const base = `Answered by the Fallback model (${facts.answered_model}) because ${facts.unavailable_model} was unavailable.`
+  return facts.unavailable_code === 'model_retired' ? `${base} ${HINT}` : base
+}
+
 function live(facts = KNOWN): ProviderFallbackFrame {
-  return { type: 'provider_fallback', session_id: sid, turn_id: 'later-live-turn', ...facts }
+  return { type: 'provider_fallback', session_id: sid, turn_id: 'later-live-turn', ...facts, text: noteText(facts) }
 }
 
 function HistoricalRows() {
@@ -156,7 +167,10 @@ function expectNote(source: Source, retired = false) {
     id: source.id, role: 'system', status: 'done', content: source.content, timestamp: STAMP,
     agentId: 'mia', turnId: 'saved-turn', historyPosition: source.position,
   })
-  expect.soft(screen.queryAllByTestId('provider-fallback-note'), 'actual shared note renderer, not a generic corruption placeholder').toHaveLength(1)
+  const notes = screen.queryAllByTestId('provider-fallback-note')
+  expect.soft(notes, 'actual shared note renderer, not a generic corruption placeholder').toHaveLength(1)
+  // Notifications spec §11.1/§11.2: after a reload the note is the same info line.
+  if (notes[0]) expectTypedLine(notes[0], 'info', Info, 'Info:', { soft: true })
   expect.soft(getApiSchemaErrorCount(), 'supported canonical fallback must not degrade as a malformed item after GREEN').toBe(0)
 }
 
@@ -210,23 +224,26 @@ describe.each(VIEWS)('PF=A real paged history -> %s system renderer', view => {
     expect.soft(screen.queryByText(HINT, { exact: true }), 'rate_limited does not invent a retired-model hint').not.toBeInTheDocument()
   })
 
-  it('keeps saved retired text verbatim and shows the settings hint exactly once', async () => {
+  // Notifications spec §11.2 fallback row: a retired model's note offers "Pick
+  // a new model" as its one action, and the hint sentence is not also shown.
+  function expectOneNewModelStep(why: string) {
+    const note = screen.getByTestId('provider-fallback-note')
+    expect.soft(within(note).queryAllByRole('button', { name: 'Pick a new model' }), why).toHaveLength(1)
+    expect.soft(note.textContent, 'the reason stays').toContain(BASE)
+    expect.soft(note.textContent, why).not.toContain(HINT)
+  }
+
+  it('keeps saved retired text verbatim and offers the new-model step exactly once', async () => {
     const source = fallback(1, { ...KNOWN, unavailable_code: 'model_retired' }, RETIRED)
     await load([source]); show(view)
     expectNote(source, true)
-    const noteText = screen.getByTestId('provider-fallback-note').textContent
-    expect(noteText, 'the rendered fallback note has text before counting its hint').not.toBeNull()
-    if (noteText === null) throw new TypeError('Rendered fallback note text is missing')
-    expect.soft(noteText.split(HINT).length - 1,
-      'D12/Q4: saved text already has the single hint; do not append a duplicate').toBe(1)
+    expectOneNewModelStep('D12/Q4: saved text already has the single hint; do not repeat it beside the action')
   })
 
-  it('CONTROL: existing live retired composition is the intended single-hint oracle', async () => {
+  it('CONTROL: existing live retired composition offers the same one step', async () => {
     await load([])
     deliver({ ...live(), unavailable_code: 'model_retired' }); show(view)
-    const note = screen.getByTestId('provider-fallback-note')
-    expect(note.textContent).toContain(BASE)
-    expect(note.textContent?.split(HINT)).toHaveLength(2)
+    expectOneNewModelStep('a live retired note offers the step once')
     expect(getApiSchemaErrorCount()).toBe(0)
   })
 
@@ -235,8 +252,7 @@ describe.each(VIEWS)('PF=A real paged history -> %s system renderer', view => {
     const source = fallback(1, { ...KNOWN, unavailable_code: 'model_retired' }, RETIRED)
     deliver(source.carrier); show(view)
     expect(useChatStore.getState().sessionsById[sid].messagesById[source.id].content).toBe(RETIRED)
-    expect(screen.getByTestId('provider-fallback-note').textContent?.split(HINT),
-      'live parity: a saved retired replay must not display two settings hints').toHaveLength(2)
+    expectOneNewModelStep('live parity: a saved retired replay must not display two settings hints')
   })
 })
 
@@ -277,7 +293,8 @@ it('seeds the existing per-chat pair guard from REST without suppressing a chang
     'Q4: accepted REST ingestion seeds the existing guard, not a second guard').toStrictEqual(new Set([PAIR]))
   // C-8: this announces call2 of3, after a60s honored retry (not a timing oracle).
   deliver({ type: 'provider_retry', session_id: sid, turn_id: 'later-live-turn', provider: 'openrouter', model: PRIMARY,
-    retry_at: '2026-10-21T10:01:00Z', retry_after_seconds: 60, sent_at: STAMP, attempt: 2, max_attempts: 3, error_code: 'rate_limited' })
+    retry_at: '2026-10-21T10:01:00Z', retry_after_seconds: 60, sent_at: STAMP, attempt: 2, max_attempts: 3, error_code: 'rate_limited',
+    text: 'openrouter is limiting requests right now.' })
   expect(useChatStore.getState().sessionsById[sid].providerRetryEvent?.turnId).toBe('later-live-turn')
   deliver(live())
   expect.soft(useChatStore.getState().sessionsById[sid].providerRetryEvent, 'pair suppression still clears the live retry slot').toBeNull()

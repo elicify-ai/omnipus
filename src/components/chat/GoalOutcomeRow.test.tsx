@@ -1,7 +1,8 @@
 /**
  * GoalOutcomeRow.test.tsx — the rendered goal outcome line (founder decision
- * 2026-09-14): the three founder-specified variants, the icon tone (Forge Gold
- * only for met), and the one-line truncation with expand.
+ * 2026-09-14): the three founder-specified variants, the icon tone (green
+ * only for met, notifications spec §11.1), and the one-line truncation with
+ * expand.
  */
 
 import { describe, it, expect } from 'vitest'
@@ -31,8 +32,9 @@ describe('GoalOutcomeRow', () => {
     expect(row).toHaveAttribute('data-goal-tone', 'met')
     expect(screen.getByTestId('goal-outcome-headline')).toHaveTextContent(`Goal met — ${GOAL_TEXT}`)
     expect(screen.getByTestId('goal-outcome-summary')).toHaveTextContent('The Judge confirmed all 3 criteria.')
-    // Forge Gold is reserved for met.
-    expect(row.querySelector('svg')?.getAttribute('class')).toContain('var(--color-accent)')
+    // Notifications spec §11.1: a reached goal is a resolved line, green.
+    // Forge Gold means "Needs you" there.
+    expect(row.querySelector('svg')?.getAttribute('class')).toContain('var(--color-success)')
   })
 
   it("not met: renders the tries count from the data and the Judge's last reason, truncated to one line", () => {
@@ -47,6 +49,8 @@ describe('GoalOutcomeRow', () => {
     expect(summary).toHaveClass('truncate')
     expect(row.querySelector('svg')?.getAttribute('class')).toContain('var(--color-warning)')
     expect(row.querySelector('svg')?.getAttribute('class')).not.toContain('var(--color-accent)')
+    // A missed goal must never look reached (§11.1 resolved is green).
+    expect(row.querySelector('svg')?.getAttribute('class')).not.toContain('var(--color-success)')
   })
 
   it('stopped: renders "Goal stopped by you — <goal text>" with no Judge line', () => {

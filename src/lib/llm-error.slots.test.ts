@@ -2,6 +2,8 @@
  * llm-error.slots.test.ts — #1857 frontend round, RED tests for the SPA half
  * of design-note decision D-A ("trust the server-filled sentence through the
  * existing provider_message flag, with a fail-closed slot guard in the SPA").
+ * The contract now names that trust flag message_assembled (notifications spec
+ * §11.4 item 4, #1604), with no alias.
  *
  * Oracles (never a sentence literal; W1–W21 are under founder review):
  *   - spec docs/internal/specs/notifications-spec.md §13.2 (a rendered
@@ -41,13 +43,18 @@ import {
 const SLOT = /\{[a-z_]+\}/
 const GUARD_TAG = 'llm_error.slot_guard'
 
-// Test facts. The slot names are the contract's closed message vocabulary
-// ({cli} {model} {n} {minutes}); the values are test inputs, not catalogue text.
+// Test facts. The slot names are the slots of the contract's closed vocabulary
+// that the released catalogue uses (notifications spec §13.2); the values are
+// test inputs, not catalogue text.
 const FACTS: Record<string, string> = {
   cli: 'Claude Code',
   model: 'test-model-1857',
   n: '7',
   minutes: '3',
+  provider: 'Test Provider',
+  host: 'provider.example',
+  reason: 'connection refused',
+  provider_says: 'Upstream is overloaded',
 }
 
 /** Fill every slot of a catalogue template from FACTS; an unknown slot is a test setup error. */
@@ -98,14 +105,14 @@ type Path = 'live' | 'replay'
 function display(
   code: string,
   message: string,
-  providerMessage: boolean | undefined,
+  assembled: boolean | undefined,
   path: Path,
 ): { message: string; detail?: string } {
   const wire = {
     code,
     message,
     retryable: false,
-    ...(providerMessage === undefined ? {} : { provider_message: providerMessage }),
+    ...(assembled === undefined ? {} : { message_assembled: assembled }),
   }
   const frame = { payload: { llm_error: wire } }
   const typed = path === 'live' ? readLLMErrorFromFrame(frame) : readLLMErrorFromReplayFrame(frame)
@@ -166,7 +173,7 @@ describe('#1857 D-A SPA layer — property: no raw slot ever reaches the screen'
         for (const path of paths) {
           warn.mockClear()
           const message = messageFor(code, kind)
-          const where = `code=${code} provider_message=${String(flag)} message=${kind} path=${path}`
+          const where = `code=${code} message_assembled=${String(flag)} message=${kind} path=${path}`
           const out = display(code, message, flag, path).message
 
           // Property: output never matches the slot pattern (D-A, both layers).
@@ -221,13 +228,15 @@ describe('#1857 D-A SPA layer — a filled, flagged message is shown byte for by
     }
   })
 
-  it.each(slottedCodes)('%s without the flag shows the generic sentence, never a slot', (code) => {
+  // A code whose main sentence is slot-free (only its variants carry slots)
+  // shows that catalogue sentence; a slotted main sentence shows the unknown one.
+  it.each(slottedCodes)('%s without the flag shows its slot-free catalogue sentence or the unknown one', (code) => {
     const filled = fill(codeToDisplay[code])
     const out = display(code, filled, undefined, 'live').message
     expect(
       out,
-      'D-A SPA layer: with no provider_message flag the SPA must not trust the text; a slotted code shows codeToDisplay.unknown',
-    ).toBe(codeToDisplay.unknown)
+      'D-A SPA layer: with no message_assembled flag the SPA must not trust the text; it shows the guarded catalogue sentence',
+    ).toBe(guardedFallback(code))
   })
 })
 
