@@ -516,12 +516,12 @@ type clearTargetOutcome struct {
 	// Cleared reports what the field holds AFTER both events ran: the page's
 	// own listeners had their chance to accept or put the old value back.
 	Cleared bool `json:"cleared"`
-	// Value is the field's content after the events — what the page kept.
-	Value string `json:"value"`
 }
 
-// clearFieldValueJS clears the resolved element and returns what the page
-// KEPT.
+// clearFieldValueJS clears the resolved element and reports only booleans:
+// the cleared/kept decision is computed in the page, and the field's content
+// does not cross back to Go — the error does not repeat the field's content
+// (fix round 5, P1).
 //
 // The selector arrives as an embedded, json.Marshal'd string literal
 // (jsString) and NOTHING else is parameterised — deliberately, because of why
@@ -571,7 +571,7 @@ type clearTargetOutcome struct {
 // an empty .value but is not "deselect everything".
 const clearFieldValueJS = `(function(){
   var el = document.querySelector(%s);
-  if (!el) { return {found: false, editable: false, locked: false, gone: false, cleared: false, value: ""}; }
+  if (!el) { return {found: false, editable: false, locked: false, gone: false, cleared: false}; }
   var tag = String(el.tagName).toUpperCase();
   var editable = !!el.isContentEditable;
   var inputType = tag === 'INPUT' && typeof el.type === 'string' ? String(el.type).toLowerCase() : '';
@@ -582,12 +582,11 @@ const clearFieldValueJS = `(function(){
     else if (tag === 'INPUT' && inputType !== '' && !buttonish) { editable = true; }
   }
   if (!editable) {
-    return {found: true, editable: false, locked: false, gone: false, cleared: false, value: ""};
+    return {found: true, editable: false, locked: false, gone: false, cleared: false};
   }
   var locked = !!(el.readOnly) || !!(el.disabled) || el.getAttribute('aria-disabled') === 'true';
   if (locked) {
-    var kept = el.isContentEditable ? el.textContent : String(el.value);
-    return {found: true, editable: true, locked: true, gone: false, cleared: false, value: kept};
+    return {found: true, editable: true, locked: true, gone: false, cleared: false};
   }
   if (tag === 'SELECT') {
     el.selectedIndex = -1;
@@ -609,28 +608,26 @@ const clearFieldValueJS = `(function(){
   el.dispatchEvent(new Event('change', {bubbles: true}));
   var still = el.isConnected && document.querySelector(%s) === el;
   if (!still) {
-    return {found: true, editable: true, locked: false, gone: true, cleared: false, value: ""};
+    return {found: true, editable: true, locked: false, gone: true, cleared: false};
   }
-  var value;
   var cleared;
   if (tag === 'SELECT') {
     cleared = el.selectedOptions.length === 0;
-    value = String(el.value);
   } else if (el.isContentEditable) {
-    value = el.textContent;
-    cleared = value === '';
+    cleared = el.textContent === '';
   } else {
-    value = String(el.value);
-    cleared = value === '';
+    cleared = String(el.value) === '';
   }
-  return {found: true, editable: true, locked: false, gone: false, cleared: cleared, value: value};
+  return {found: true, editable: true, locked: false, gone: false, cleared: cleared};
 })()`
 
 // clearTargetValue is browser_type's clear:true primitive (#2306).
 //
-// It keeps chromedp's own SetValue discipline at the Go layer: the script's
-// read-back is compared against the value that was written, so a clear that
-// did not land is an ERROR, never a silent success — exactly the check that
+// It keeps chromedp's own SetValue discipline at the Go layer: the script
+// compares its own read-back against the value that was written, in the
+// page, and returns only whether the clear held — so a clear that did not
+// land is an ERROR, never a silent success, and the error does not repeat
+// the field's content (fix round 5, P1) — exactly the check that
 // turned the dropped empty string into a visible failure instead of a field
 // quietly holding "undefined". Since the round-2 script re-reads the field
 // AFTER its events, that check also catches a page that puts the old value
@@ -656,21 +653,22 @@ func clearTargetValue(target string) chromedp.Action {
 			return fmt.Errorf("the page removed or replaced the field while the clear ran — check the page and retry")
 		}
 		if !out.Cleared {
-			return fmt.Errorf("the clear did not hold: the page put the old value back — the field now holds %q", out.Value)
+			return fmt.Errorf("the clear did not hold: the page put the old value back")
 		}
 		return nil
 	})
 }
 
 // refuseLockedTargetJS reads the field's lock state only — no writes, no
-// events. The same three locks the clear's ladder checks (readOnly, disabled,
-// aria-disabled). Disabled fields are already refused by the actionability
-// gate, which knows nothing about readOnly.
+// events, and no field content back to Go. The same three locks the clear's
+// ladder checks (readOnly, disabled, aria-disabled). Disabled fields are
+// already refused by the actionability gate, which knows nothing about
+// readOnly.
 const refuseLockedTargetJS = `(function(){
   var el = document.querySelector(%s);
-  if (!el || !el.isConnected) { return {found: false, locked: false, value: ""}; }
+  if (!el || !el.isConnected) { return {found: false, locked: false}; }
   var locked = !!(el.readOnly) || !!(el.disabled) || el.getAttribute('aria-disabled') === 'true';
-  return {found: true, locked: locked, value: el.isContentEditable ? el.textContent : String(el.value)};
+  return {found: true, locked: locked};
 })()`
 
 // refuseLockedTarget refuses browser_type on a field the person cannot edit —
@@ -682,9 +680,8 @@ const refuseLockedTargetJS = `(function(){
 func refuseLockedTarget(target string) chromedp.Action {
 	return chromedp.ActionFunc(func(ctx context.Context) error {
 		var out struct {
-			Found  bool   `json:"found"`
-			Locked bool   `json:"locked"`
-			Value  string `json:"value"`
+			Found  bool `json:"found"`
+			Locked bool `json:"locked"`
 		}
 		if err := chromedp.Evaluate(fmt.Sprintf(refuseLockedTargetJS, jsString(target)), &out).Do(ctx); err != nil {
 			return err
@@ -707,13 +704,13 @@ func refuseLockedTarget(target string) chromedp.Action {
 // anything else is the page having replaced the field during the focus.
 const verifyClearHeldJS = `(function(){
   var el = document.querySelector(%s);
-  if (!el || !el.isConnected) { return {found: false, gone: true, cleared: false, value: ""}; }
+  if (!el || !el.isConnected) { return {found: false, gone: true, cleared: false}; }
   var still = document.querySelector(%s) === el;
-  if (!still) { return {found: false, gone: true, cleared: false, value: ""}; }
+  if (!still) { return {found: false, gone: true, cleared: false}; }
   var value = el.isContentEditable ? el.textContent : String(el.value);
   var isSelect = String(el.tagName).toUpperCase() === 'SELECT';
   var cleared = isSelect ? el.selectedOptions.length === 0 : value === '';
-  return {found: true, gone: false, cleared: cleared, value: value};
+  return {found: true, gone: false, cleared: cleared};
 })()`
 
 // verifyClearHeld is the second half of browser_type's clear:true sequence
@@ -726,10 +723,11 @@ const verifyClearHeldJS = `(function(){
 // A restored field is an ERROR naming it, and because the error fires here,
 // the SendKeys of new text — when there is any — never starts: the tool
 // never types behind focus-restored old text and never reports success over
-// a field the page filled back in. For a select the same read applies the
-// SELECT rule — nothing selected — and never the value rule: focus can
-// re-select an option whose value is empty, and a select whose value is ""
-// is not "cleared" (fix round 4, K1).
+// a field the page filled back in. The restored field is an ERROR, and the
+// error does not repeat the field's content (fix round 5, P1). For a select
+// the same read applies the SELECT rule — nothing selected — and never the
+// value rule: focus can re-select an option whose value is empty, and a
+// select whose value is "" is not "cleared" (fix round 4, K1).
 func verifyClearHeld(target string) chromedp.Action {
 	return chromedp.ActionFunc(func(ctx context.Context) error {
 		var out clearTargetOutcome
@@ -740,7 +738,7 @@ func verifyClearHeld(target string) chromedp.Action {
 			return fmt.Errorf("the page removed or replaced the field while the clear ran — check the page and retry")
 		}
 		if !out.Cleared {
-			return fmt.Errorf("the clear did not hold: the page put the old value back — the field now holds %q", out.Value)
+			return fmt.Errorf("the clear did not hold: the page put the old value back")
 		}
 		return nil
 	})
