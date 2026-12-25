@@ -34,7 +34,7 @@
 
 ## Amendment, 2026-12-25
 
-Why: the hotfix landed, Claude Opus 5.6 and Sonnet 5.6 went on sale, tool lists work differently since #1963, and the architecture review of 2026-12-04 asked for three changes. The core design (D1 to D13) stands. Code facts were read at `65a37d790`; API facts come from Anthropic's documentation fetched on 2026-12-25. Rows below that this amendment changes carry the mark "[A*n*]".
+Why: the hotfix landed, Claude Opus 5.6 and Sonnet 5.6 went on sale, tool lists work differently since #1963, and the architecture review of 2026-12-04 asked for three changes. The review of the shared types on 2026-12-25 added A10. The core design (D1 to D13) stands. Code facts were read at `65a37d790`; API facts come from Anthropic's documentation fetched on 2026-12-25. Rows below that this amendment changes carry the mark "[A*n*]".
 
 | # | Topic | Changes |
 |---|---|---|
@@ -47,6 +47,7 @@ Why: the hotfix landed, Claude Opus 5.6 and Sonnet 5.6 went on sale, tool lists 
 | A7 | Work split: a shared-types commit, then two backend developers and one frontend developer | D13 |
 | A8 | The "rejected the request" line after #1604 | D7, hard constraint #8, Consequences |
 | A9 | Limits of the caching promise | D10 |
+| A10 | Conditions from the architecture review of the shared types | D2, D4, D5, D8 |
 
 ### A1. The older models are named; every other Claude model is protected
 
@@ -150,6 +151,7 @@ D13's "one backend owner … no frontend code change" is replaced:
 | Shared type | Where |
 |---|---|
 | Replay stamp (series, generation, "not replayable" mark), the admitted ordered block list, and the note-kind marker, as private fields (`json:"-"`) on `Message`; the private kind of a system block | `pkg/providers/protocoltypes/types.go` |
+| `LLMResponse.ReplyBlocks`: the reply in received order, on its way from the adapter to the agent loop; private (`json:"-"`). Added and approved in the review of the shared types [A10] | `pkg/providers/protocoltypes/types.go` |
 | The typed binding refusal, wrapping the original provider error | `pkg/providers/protocoltypes` |
 | The count of left-out reasoning blocks on the per-request report | `pkg/providers/effortdialect/encode.go::Sent` |
 
@@ -173,6 +175,29 @@ The adapter and the agent loop's new files need not wait for #1604. The shared l
 - Today's changing note sits after the last cache marker, so caching inside a turn already works. The main gain of this ADR is kept reasoning; the extra caching gain is probably smaller (🔶 Inferred; U9 measures it).
 - Between turns the conversation is **not** append-only, by founder decision Q1: the earlier turn's reasoning is removed. The cache is probably lost from the first removed block on (🔶 Inferred). The counters of D13 measure it.
 - Cache measurement for other providers is not part of this ADR. It has its own lane in epic #2079.
+
+### A10. Conditions from the review of the shared types
+
+The shared types were approved with three conditions. Two more points came up while the types were written. All five are requirements with tests in the spec (FR-037 to FR-041).
+
+| # | Rule | Side | Why |
+|---|---|---|---|
+| 1 | **Complete or nothing.** The adapter returns `ReplyBlocks` only when it can represent every block of the reply. A block kind it does not know, or tool arguments that are not a JSON object, means: no `ReplyBlocks`, and one warning. | Adapter | A reply with a silent hole would be sent back as if it were complete, and every later signature check would fail for a reason nobody can see. |
+| 2 | **One function stores a reply.** It produces `Content`, `ToolCalls`, `ThinkingBlocks` and the stored `ReplyBlocks` together. Every change to the reply (redacted arguments, shortened arguments, removed tool-call markup) happens there, once, for all four. | Agent loop | With two places, one of the four can keep the original. |
+| 3 | **Only replies and turn notes get a stamp.** Never tool results, user messages or recalled messages. | Agent loop | `pkg/agent/window_groups.go::recallBlockPosition` finds the recalled messages by comparing them whole (`reflect.DeepEqual`). A stamp on them would make them impossible to find, and relief would lose track of them. |
+| 4 | **The relief notice carries its label.** It is a system message without blocks today, so it gets one block of kind `relief_notice`. | Agent loop | Without the label, the check counts a normal relief as an undeclared change. |
+| 5 | **The left-out count survives extra settings.** `effortdialect.ApplyExtraBody` builds a new `Sent` when an operator's extra settings override the effort; it must keep `ReasoningLeftOut`. | Adapter | The loss of reasoning would go unreported. The Anthropic adapter does not call this function today, so this is a safeguard. |
+
+Details of rule 1:
+- A tool call without arguments (`{}`) is a valid object and changes nothing.
+- Arguments that the adapter accepts today although they are not an object (`null`, or an object wrapped in a JSON string) still run the tool as today. Only the ordered list is missing.
+- Arguments that already fail the call today (broken JSON, a list, a number) fail it as before: there is no reply at all.
+- Without the list, the reply is sent back as text and tool calls without reasoning (D5), and D8 decides about the thinking setting.
+
+Details of rule 2:
+- Arguments that need no change keep the provider's own JSON text.
+- A signed reasoning block cannot be edited, and it can repeat the value that was removed. So a reply that was changed keeps no reasoning block, neither in `ThinkingBlocks` nor in `ReplyBlocks`. Nothing is lost by this: D5 already forbids sending them.
+- When the adapter returned no list, none is stored. The function never builds one from the other three fields.
 
 ## Summary (plain English)
 
@@ -266,6 +291,7 @@ Founder decision Q1: **within one turn only.** Retention, boundary frequency and
 | Rule | Detail |
 |---|---|
 | Stamp | When an assistant reply is admitted (D5), the message receives a private, in-memory **replay stamp** of (series, generation). It is `json:"-"` and never encoded by `pkg/session/model_payload.go`. `pkg/agent/window_groups.go::sameArchiveIdentity` must not compare it. Stamps are never rewritten. |
+| What gets a stamp [A10] | Assistant replies produced in this series, and turn notes (their series only). Never tool results, user messages or recalled messages: `pkg/agent/window_groups.go::recallBlockPosition` compares recalled messages with `reflect.DeepEqual`. |
 | Series start | New series, generation 1. Messages from earlier turns, and messages rebuilt from the archive, carry no stamp and are never replayed. This replaces the hotfix's earlier-turn rule. |
 | Eligible | A message's signed reasoning is sent if its stamp equals (current series, current generation), and admission did not mark it non-replayable (D5). |
 | Boundary | Raises the generation by one. Every earlier stamp is stale from then on, so "once out, keep out" holds. Replies admitted after the boundary carry the new generation and are sent back normally. |
@@ -302,7 +328,7 @@ A1 answer: **option A.** The **instruction content** is rendered once at series 
 - the workspace-instructions note;
 - the web-rendering note.
 
-The **history projections** (the breadcrumb and the relief notice) change only at a declared relief boundary. Site-2 and Site-3 rebuilds reuse the frozen instruction content and re-render only the projections and the window. An `AGENT.md` edit made during a turn takes effect on the next turn.
+The **history projections** (the breadcrumb and the relief notice) change only at a declared relief boundary. Site-2 and Site-3 rebuilds reuse the frozen instruction content and re-render only the projections and the window. The relief notice becomes a system message with one block of kind `relief_notice` [A10]. An `AGENT.md` edit made during a turn takes effect on the next turn.
 
 The tool list is not frozen. A change in tool membership is a boundary (D6). Founder decision Q3: accept it, log it, count it, and do not use the Anthropic beta for now.
 
@@ -315,7 +341,9 @@ A2 answer: **option A.**
 | Rule | Detail |
 |---|---|
 | Authority | The Anthropic adapter returns a reply's content as an ordered list of blocks. **Admission** (`recordToolCalls`, the final-answer path in `pkg/agent/loop_run_turn_iterations.go`, and the continuation path) turns it once into the **admitted ordered block list**, which is the single authority for replay. `Content`, `ToolCalls` and `ThinkingBlocks` are views derived at admission. The message is not edited afterwards; any replacement goes through admission again. |
-| Admission edits | Redaction replaces the replayed tool arguments; over-size elision does too. If **any** block of the reply is changed by admission, **none** of that reply's thinking is replayable. Thinking before the edit cannot be kept either, because the documentation's secret rule says to drop thinking after the first appearance, and a model may have reasoned about the secret before the call. This is the simplest safe rule and it is rare. Redacted or oversized arguments are never kept to save a signature. |
+| Complete or nothing [A10] | The adapter returns the ordered list only when it can represent every block. An unknown block kind, or tool arguments that are not a JSON object, means no list and one warning (model, reason, block kind or tool name; never the arguments). |
+| One function [A10] | `Content`, `ToolCalls`, `ThinkingBlocks` and the stored list come from one function when the reply is stored. Redaction, shortening and markup removal happen there, once, for all four. |
+| Admission edits | Redaction replaces the replayed tool arguments; over-size elision does too. If **any** block of the reply is changed by admission, **none** of that reply's thinking is replayable. Thinking before the edit cannot be kept either, because the documentation's secret rule says to drop thinking after the first appearance, and a model may have reasoned about the secret before the call. This is the simplest safe rule and it is rare. Redacted or oversized arguments are never kept to save a signature. Removing unparseable tool-call markup from the text (`pkg/agent/loop_truncation.go::stripOrphanToolCallMarkup`) is an edit too [A10]. |
 | Run validity | The reply's blocks are never sent, so the next reply's first block was produced without them. The run stays unbroken; no generation change is needed. |
 | Storage | The ordered list is private and in-memory only (`json:"-"`), turn-local, and not added to the disk codec. Within-turn scope means a message rebuilt from the archive is never replayed. The persisted `thinking_blocks` member stays as it is (no replay reader in this phase; the cross-turn follow-up decides). |
 | Old serializer | The flat "thinking first" replay in `buildParams` is **deleted**. A message without an admitted list is sent as text and tool calls only. |
@@ -360,7 +388,7 @@ The adapter turns the checked messages into the request body deterministically: 
 |---|---|
 | Guard for preserved-thinking destinations | `currentLoopLacksThinkingBlocks` withholds the thinking setting only when the **latest** assistant tool-call message, the open tool call, carries no replayable thinking. Earlier tool calls left out by a boundary or by admission are a documented front-run omission (C.1) and do not count. The setting is therefore withheld on at most the first request after a boundary or an admission edit. Fresh thinking produced from then on is replayed. |
 | Guard for the older Claude models on A1's list | Unchanged (not bound; existing behaviour). |
-| Provider leave-outs are reported | When the adapter leaves out replayable reasoning on its own (thinking off, budget or withheld; the hotfix's request-validity rule), it reports a count through the existing per-request report option (`pkg/providers/effortdialect/encode.go::Report`, `::ReportOptionKey`, `Sent`, already filled by the Anthropic adapter). The agent records cause `reasoning_left_out` and raises the generation, so blocks left out once are never sent again ("once out, keep out"). |
+| Provider leave-outs are reported | When the adapter leaves out replayable reasoning on its own (thinking off, budget or withheld; the hotfix's request-validity rule), it reports a count through the existing per-request report option (`pkg/providers/effortdialect/encode.go::Report`, `::ReportOptionKey`, `Sent`, already filled by the Anthropic adapter). The agent records cause `reasoning_left_out` and raises the generation, so blocks left out once are never sent again ("once out, keep out"). `::ApplyExtraBody` keeps the count when it builds a new `Sent` [A10]. |
 | Tests | Two or more continuations after a boundary, with an explicit positive effort and with provider-default effort. |
 
 ### D9. Reasoning carriers and model transitions (fixes MAJ-009; founder decision Q4)
@@ -631,6 +659,7 @@ Stable rows become automated end-to-end tests over time (root `CLAUDE.md`, "Hand
 | Test-support precedent | `pkg/agent/testutil/scenario_provider.go` header; grep found no non-test importer of `pkg/agent/testutil` | Verified |
 | Amendment: which models run the check, and what each accepts | *Prefix checks*, *Thinking configuration*, *Model deprecations*, fetched 2026-12-25 | Verified (documentation; no live call) |
 | Amendment: the two sets of older models differ | *Thinking configuration*, "Sampling parameters", fetched 2026-12-25; `thinking_binding.go::samplingRejectedModels` | Verified (documentation; no live call) |
+| Amendment A10: the readers and writers named there | `pkg/agent/window_groups.go::recallBlockPosition`, `::mapWindowMessages`; `pkg/agent/context_relief_notice.go::injectContextReliefNotice`; `pkg/providers/effortdialect/encode.go::ApplyExtraBody`; `pkg/agent/loop_truncation.go::stripOrphanToolCallMarkup`; `pkg/providers/common/common.go::DecodeToolCallArguments`; `pkg/providers/anthropic/provider.go::parseResponse`, read at `00cc250dc` | Verified (source) |
 | Amendment: code state at `65a37d790` | `thinking_binding.go::modelMatches`, `effort_request.go::isEffortRejection`, `::effortResendFailure`, `tool_surface.go::manifestCompressed`, `pkg/providers/fallback.go` (`FailoverFormat` skips `MarkFailure`); grep for `.Volatile` in `pkg` | Verified |
 | Epic | `gh issue view 2079`: OPEN, "Epic: Anthropic reasoning replay and prompt caching (reliable long agent turns)" | Verified |
 | No in-process turn recovery | grep for `func .*recover[A-Za-z]*Turn` and `func .*[Rr]esume[A-Za-z]*Turn` in `pkg`: no match | Verified (by search) |

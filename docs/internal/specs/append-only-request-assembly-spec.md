@@ -4,7 +4,7 @@
 **Status**: Draft (grill rounds 1 and 2 fixed; updated 2026-12-25 with the ADR amendment, see "Update, 2026-12-25")
 **Epic**: elicify-ai/omnipus#2079, "Epic: Anthropic reasoning replay and prompt caching (reliable long agent turns)" (P1). Related items there: #654, #943, #815, #1323, #1456, #2333 (Claude 5.6 fix) and #2081 (out of scope here, see FD-7). #750 and #2032 are closed.
 **Input**:
-- The ADR `docs/internal/architecture/ADR-20261203-append-only-request-assembly.md`, decisions D1 to D13, with its erratum of 2026-12-04 and its **amendment of 2026-12-25 (A1 to A9)**.
+- The ADR `docs/internal/architecture/ADR-20261203-append-only-request-assembly.md`, decisions D1 to D13, with its erratum of 2026-12-04 and its **amendment of 2026-12-25 (A1 to A10)**.
 - The founder decisions of 2026-12-04 (table below).
 - The ADR grill round on `96abad482` and the spec grill rounds on `efc9222d5` and `6e2ae5275`; every finding is answered in the "Review resolution" sections at the end.
 - Code read at `release/v0.1.1` `f5fa94e1d` and the hotfix at `b2ce84cfe`; the parts named in the ADR amendment were re-read at `65a37d790` (2026-12-25).
@@ -31,6 +31,7 @@ What this update changed; the reasons are in the ADR amendment.
 | All readers of the old note marker (A6) | Symbols table; FR-022; test 10 |
 | Shared types first, then two backend developers and one frontend developer (A7) | "Cluster placement"; "Contract and data changes" |
 | The fallback line after #1604: server sentence, no provider quote for a reasoning refusal, one line per turn and model pair (A8) | US-10, US-13; UI states; S-34, S-39, S-44; tests 25, 27, 33; FR-024, FR-026; U13 |
+| Conditions from the review of the shared types, and two points found while writing them (A10) | "Cluster placement"; US-5; FR-037 to FR-041; S-50 to S-54; tests 39 to 43; datasets "Reply conversion" and "One function, four views" |
 
 **Term.** A **preserved-thinking model** (also "protected model") in this spec is, on the native Anthropic endpoint, every model whose id starts with `claude-` and that is not on the list of older models in ADR amendment A1.
 
@@ -93,8 +94,12 @@ GitNexus MCP tools were unavailable in this session. The tables come from Read a
 | `pkg/agent/loop_media.go::turnUserMessageIndex` | modifies | Reads the note marker to find the user's own message. |
 | `pkg/agent/tool_surface.go::readTurnToolSurface`, `::manifestCompressed`, `::retainedTools` | calls (unchanged) | Tool levels and the definitions a chat keeps (#1963). |
 | `pkg/providers/effortdialect/encode.go::Report`, `::ReportOptionKey`, `Sent` | extends | The per-request report channel from adapter to agent. |
+| `pkg/providers/effortdialect/encode.go::ApplyExtraBody` | modifies | Builds a new `Sent` when an operator's extra settings override the effort, which drops every other field (FR-041). Called by the OpenAI-compatible adapter only. |
+| `pkg/agent/context_relief_notice.go::injectContextReliefNotice` | modifies | Adds the relief notice as a system message without blocks, so it has no place for a label (FR-040). |
+| `pkg/agent/loop_truncation.go::stripOrphanToolCallMarkup` | modifies | Removes unparseable tool-call markup from the reply's text before the reply is stored (FR-038). |
+| `pkg/agent/window_groups.go::recallBlockPosition` | constrains | Finds the recalled messages with `reflect.DeepEqual` (FR-039). |
 | `pkg/providers/bedrock/provider_bedrock.go::currentLoopHasToolCall` | modifies | Reads the note marker. |
-| `pkg/providers/protocoltypes/types.go::Message` | extends | Private fields only (`json:"-"`). |
+| `pkg/providers/protocoltypes/types.go::Message`, `::LLMResponse` | extends | Private fields only (`json:"-"`). |
 | `src/components/chat/ProviderFallbackNoteLine.tsx`; `src/components/chat/SystemMessageRows.tsx`; `src/store/chat/slices/provider-frames.ts::handleProviderFrame`, `::assembleFallbackNoteMessage` | calls; `assembleFallbackNoteMessage` modifies (FD-6) | Live and replayed fallback line. Today the live sentence is assembled in the frontend from the code. After #1604 the live frame carries the server's sentence and the frontend assembles one only for a frame without it. |
 | `contracts/components/schemas/ProviderFallbackFrame.yaml`, `ProviderFallbackNote.yaml`, `Message.yaml`; the inline copies `ProviderFallbackFrame` and `ProviderFallbackNote` in `contracts/asyncapi.yaml` | modifies (FD-6) | The `unavailable_code` enums of all three carriers. |
 
@@ -128,7 +133,7 @@ The feature spans the agent loop (`pkg/agent`), the providers (`pkg/providers`, 
 
 | Order | Part | Files |
 |---|---|---|
-| 1 | **Shared types**, one small commit without behaviour, read in an architecture review before anything builds on it | `pkg/providers/protocoltypes/types.go` (private fields: replay stamp, ordered blocks, note kind, system-block kind; the typed binding refusal), `pkg/providers/effortdialect/encode.go::Sent` (left-out count) |
+| 1 | **Shared types**, one small commit without behaviour, read in an architecture review before anything builds on it | `pkg/providers/protocoltypes/types.go` (private fields: replay stamp, ordered blocks, note kind, system-block kind; `LLMResponse.ReplyBlocks`, which carries the ordered reply from the adapter to the agent loop; the typed binding refusal), `pkg/providers/effortdialect/encode.go::Sent` (left-out count) |
 | 2a | **Agent loop** (backend developer A) | `pkg/agent/**`, `pkg/session/model_payload.go`; after #1604: `pkg/agent/loop_run_turn*.go`, `pkg/agent/fallback_note.go`, `contracts/**` with the regenerated types |
 | 2b | **Adapter** (backend developer B; owns the shared types after step 1) | `pkg/providers/anthropic/**` without the test fake, `pkg/providers/common/cache_messages.go`, the marker reader in `pkg/providers/bedrock/provider_bedrock.go`, `pkg/providers/effortdialect/**` |
 | 3 | **Live fallback line** (frontend developer), after the contract edit | `src/store/chat/slices/provider-frames.ts` |
@@ -234,6 +239,7 @@ The provider's request rules then decide what else can be sent (founder decision
 3. **Given** such a reply as reply 2 of a turn with **provider-default effort**, **When** requests 3 and 4 are sent, **Then** request 3 carries the reasoning of reply 1 and none of reply 2, request 4 carries the reasoning of replies 1 and 3, no boundary is recorded, and the strict stand-in reports no mismatch.
 4. **Given** such a reply as reply 2 of a turn with an **explicit effort**, **When** requests 3 and 4 are sent, **Then** request 3 carries no reasoning at all and no thinking setting, one `reasoning_left_out` boundary is recorded and appears in the turn summary, and request 4 carries the reasoning of reply 3 (if reply 3 returned any).
 5. **Given** any of the above, **When** the turn ends, **Then** no unredacted or full-length arguments exist anywhere in memory or storage for that reply.
+6. **Given** a reply that was changed when it was stored, **When** its text, tool calls, reasoning blocks and ordered list are read, **Then** all four show the changed version, and none holds the original value (FR-038).
 
 ### User Story 6: A refusal falls back to the configured model (P0, backend and frontend)
 
@@ -366,6 +372,7 @@ Boundary conditions (timeline rule of US-3):
 
 ## Edge Cases
 
+- A reply with a block kind the adapter does not know, or with tool arguments that are not a JSON object: the reply is used as today, but it is sent back as text and tool calls without reasoning, and a warning is logged (FR-037).
 - Reasoning blocks with empty text: sent back unchanged (the documentation says such a block is complete).
 - Two replies reusing one tool-call id: each reply's eligibility is its own.
 - A boundary and an admission edit in the same step: one boundary; that reply's reasoning is not sent.
@@ -413,6 +420,14 @@ Boundary conditions (timeline rule of US-3):
 - No request sends `block_binding` with thinking off.
 - A model id gets this treatment if the endpoint is the native one, the id starts with `claude-`, and the id is not on the list of older models. That list matches the exact id, the id plus a date (`-` and eight digits), or the id plus an `@` suffix; never another prefix.
 
+**Reply conversion (adapter):**
+- `LLMResponse.ReplyBlocks` is either the complete reply in received order or nil. It is nil if the reply holds a block kind other than text, thinking, redacted thinking and tool call, or a tool call whose arguments are not a JSON object.
+- Each such reply logs exactly one warning with the model, the reason (`unknown_block` or `tool_arguments_not_object`) and the block kind or tool name. The arguments are never logged.
+
+**Stored reply (agent loop):**
+- The joined text blocks of the stored `ReplyBlocks` equal `Content`; its reasoning blocks equal `ThinkingBlocks`; its tool calls equal `ToolCalls` in id, name, order and arguments. This holds whenever a list is stored.
+- Only assistant replies and turn notes carry a stamp.
+
 **Refusal classification:**
 - A provider response with HTTP 400, error type `invalid_request_error`, and a message containing "is bound to a different conversation" is classified as a reasoning refusal. Nothing else is. The typed error wraps the provider's error; it is never an effort rejection.
 
@@ -420,7 +435,7 @@ Boundary conditions (timeline rule of US-3):
 - **Instructions** (`instructions`): the static prompt, dynamic-context lines, active skills, workspace-instructions note and web-rendering note, rendered once per series. They are in **no** cause's scope and stay byte-identical for the whole series (FR-008).
 - **History projections** (`projections`): the relief breadcrumb (a part of the leading system message, rewritten by `pkg/agent/window_relief.go::rebuildBreadcrumb`) and the relief notice (a system-role message placed by `pkg/agent/context_relief_notice.go::injectContextReliefNotice`, refreshed by `::refreshNotice`). The Anthropic adapter lifts both into the top-level system field (`pkg/providers/anthropic/provider.go::buildParams`, `case "system"`). They may change only under `relief` or `rebuild`.
 
-Each system block carries a private kind (`instructions`, `breadcrumb`, `relief_notice`) set by the code that renders it; the check compares the instruction blocks and the projection blocks separately and never infers a kind from text. Any difference outside the scope of the declared causes since the baseline is an undeclared change, logged in addition to the boundary. One attempt raises the generation once, however many causes and undeclared parts it reports.
+Each system block carries a private kind (`instructions`, `breadcrumb`, `relief_notice`) set by the code that renders it; the check compares the instruction blocks and the projection blocks separately and never infers a kind from text. The relief notice is a system message with exactly one block, of kind `relief_notice`. A block without a kind is compared as strictly as `instructions`. Any difference outside the scope of the declared causes since the baseline is an undeclared change, logged in addition to the boundary. One attempt raises the generation once, however many causes and undeclared parts it reports.
 
 | Cause | Parts it may change |
 |---|---|
@@ -1069,6 +1084,53 @@ A separate instance with a fresh data folder, onboarded with an approved Anthrop
 
 **Examples**: every row of the dataset "Sampling settings".
 
+#### Scenario Outline S-50: A reply is recorded completely or not at all
+**Traces to**: User Story 1, Acceptance Scenario 4
+**Category**: Error Path
+- **Given** a provider reply that holds reasoning, text, a tool call and `<special part>`, received with or without streaming
+- **When** the adapter converts it
+- **Then** the ordered list is `<list>` and the number of warnings is `<warnings>`
+- **And** text, tool calls and reasoning reach the agent as today
+- **And** when the list is missing, the next request carries the reply as text and tool calls without reasoning
+
+**Examples**: every row of the dataset "Reply conversion".
+
+#### Scenario Outline S-51: One function stores all four views of a reply
+**Traces to**: User Story 5, Acceptance Scenario 6
+**Category**: Error Path
+- **Given** a reply of reasoning, text, tool call, where `<change needed>`
+- **When** the reply is stored, on each path that stores replies (tool step, final answer, continuation, answer kept before a steering message)
+- **Then** text, tool calls, reasoning blocks and the ordered list are `<result>`, and they agree with each other
+- **And** a search for the original value in all four finds nothing
+
+**Examples**: every row of the dataset "One function, four views".
+
+#### Scenario S-52: Recalled messages stay findable
+**Traces to**: User Story 3, Acceptance Scenario 2
+**Category**: Edge Case
+- **Given** a turn with a stamped reply, a tool result, a turn note, a steering message and a block of recalled messages
+- **When** the stamps are read and relief looks for the recalled block
+- **Then** only the reply and the note carry a stamp
+- **And** the recalled block is found at its place
+
+#### Scenario S-53: The relief notice carries its label
+**Traces to**: User Story 3, Acceptance Scenario 2
+**Category**: Edge Case
+- **Given** a turn in which relief adds, and later refreshes, the relief notice
+- **When** the next requests are checked
+- **Then** the notice is one system block of kind `relief_notice`, with the same text as today in the request
+- **And** the check reports one `relief` boundary per relief and no undeclared change
+- **And** the instruction blocks keep the kind `instructions` after the messages are normalized
+
+#### Scenario S-54: The left-out count survives extra settings
+**Traces to**: User Story 9, Acceptance Scenario 1
+**Category**: Edge Case
+- **Given** a report that counts 3 left-out reasoning blocks, and extra settings that `<override or not>` the effort
+- **When** the extra settings are applied
+- **Then** the report still counts 3
+
+**Examples**: `<override or not>` = override; do not override.
+
 #### Scenario Outline S-45: Goal-authoring rubric lifecycle
 **Traces to**: User Story 2, Acceptance Scenario 6
 **Category**: Alternate Path
@@ -1153,6 +1215,11 @@ Tests that assert note or instruction content compare bytes **between requests**
 | 36 | Live acceptance U9 (approved paid run; not an automated test) | UAT | S-47 | Real `llm_usage` cache reads under the recorded prerequisites; no fake substitute |
 | 37 | `anthropic/TestProtectedModels_OlderListOnly` (table) | Unit | S-48 | Every row of "Model classes". Fails if the older list matches by plain prefix (`claude-opus-5` swallowing `claude-opus-5-6`) or if an unknown Claude id is unprotected. Existing adapter tests use the invented id `claude-m`, which now counts as protected; the test author checks them before RED |
 | 38 | `anthropic/TestSamplingSettings_OlderListOnly` (table) | Unit | S-49 | Every row of "Sampling settings". Fails if one list serves both rules (row 3) or if a new family name gets a temperature (rows 4 and 5). The existing `temperature_sampling_test.go` stays green unchanged |
+| 39 | `anthropic/TestReplyBlocks_CompleteOrNone` (table) | Unit | S-50 | Every row of "Reply conversion", with and without streaming, through the adapter's public calls. Fails if an unknown block is skipped silently, if the warning is missing or holds the arguments, or if a tool call without arguments loses the list |
+| 40 | `agent/TestAdmission_OneSourceForFourViews` (table) | Unit | S-51 | Every row of "One function, four views" on every path that stores a reply. Searches all four views for the original value and for the changed one. Fails if one view is built or edited elsewhere |
+| 41 | `agent/TestReplayStamp_OnlyRepliesAndNotes` | Unit | S-52 | Stamps on replies and notes only; `recallBlockPosition` still finds the recalled block. Fails if a recalled message or a tool result gets a stamp |
+| 42 | `agent/TestReliefNotice_LabelledBlock` | Unit | S-53 | One block of kind `relief_notice` after adding, refreshing and normalizing; no undeclared change; request text as today |
+| 43 | `effortdialect/TestApplyExtraBody_KeepsLeftOutCount` | Unit | S-54 | Count kept with and without an override; value and reason as today |
 
 ### Test datasets
 
@@ -1246,6 +1313,28 @@ Tests that assert note or instruction content compare bytes **between requests**
 | 4 | The ids of "Model classes" rows 1 to 3 (protected, dated and invented future ids) | Native | Left out | S-49 |
 | 5 | `claude-opus-4-7` and `claude-opus-6` | An Anthropic-compatible endpoint that is not Anthropic's | Left out | S-49 |
 | 6 | An id that does not start with `claude-` | An Anthropic-compatible endpoint | Sent | S-49 |
+
+#### Dataset: Reply conversion
+
+| # | Special part of the reply | Boundary type | Ordered list | Warnings | Traces to |
+|---|---|---|---|---|---|
+| 1 | None: thinking, redacted thinking, text, tool call | Happy | Complete, in received order | 0 | S-50 |
+| 2 | A tool call without arguments (`{}`) | Empty | Complete; arguments `{}` | 0 | S-50 |
+| 3 | A `server_tool_use` block between text and tool call | Unknown kind | Missing | 1, `unknown_block` | S-50 |
+| 4 | A block of an invented kind (`future_block`) | Unknown kind | Missing | 1, `unknown_block` | S-50 |
+| 5 | Tool arguments `null` | Not an object | Missing; the tool runs with empty arguments as today | 1, `tool_arguments_not_object` | S-50 |
+| 6 | Tool arguments that are a JSON string holding an object | Not an object | Missing; the tool runs with that object as today | 1, `tool_arguments_not_object` | S-50 |
+| 7 | Tool arguments that are broken JSON, a list or a number | Refused today | No reply; the call fails with today's tool-arguments error | — | S-50 |
+
+#### Dataset: One function, four views
+
+| # | Change needed | Text | Tool calls and ordered list | Reasoning blocks | Traces to |
+|---|---|---|---|---|---|
+| 1 | None | As received | As received, with the provider's own argument text | As received | S-51 |
+| 2 | An environment override value in the arguments, repeated in the reasoning | As received | The redacted arguments, the same in both | None | S-51 |
+| 3 | Arguments over the size limit | As received | The shortened marker, the same in both | None | S-51 |
+| 4 | Unparseable tool-call markup in the text | Cleaned, the same in the text blocks | As received | None | S-51 |
+| 5 | None, and the adapter returned no ordered list | As received | Tool calls as received; no ordered list | As received | S-51 |
 
 #### Dataset: Request preparation and actual sends
 
@@ -1347,6 +1436,11 @@ Tests that assert note or instruction content compare bytes **between requests**
 | FR-034 | Note and steering accounting MUST be content-free: per-send note counts by kind, `notes_other_series` = 0, and per-turn `notes_added_<kind>`, `instruction_renders` and `steering_delivered`. | D3, D13 |
 | FR-035 | On the native endpoint, every model id that starts with `claude-` MUST get the preserved-thinking rule unless it is on the list of older models. The list MUST match exact ids, dated ids and `@` forms only. A listed model MUST NOT receive the binding setting, its beta header or an added adaptive setting. | A1 |
 | FR-036 | A model id that starts with `claude-` MUST NOT receive a configured `temperature`, `top_p` or `top_k` on any endpoint the Anthropic adapter serves, unless it is on the list of older models that accept them. That list is separate from FR-035's and uses the same exact match. With thinking on, and for models that are not Claude, today's behaviour stays. | A1 |
+| FR-037 | The Anthropic adapter MUST return the ordered list of a reply completely or not at all. A block kind it does not know, or tool arguments that are not a valid JSON object, MUST give no list and one warning without the arguments. A reply with a missing part MUST NOT be sent back as complete. | D5, A10 |
+| FR-038 | Text, tool calls, reasoning blocks and the stored ordered list of a reply MUST come from one function when the reply is stored. Redaction, shortening and markup removal MUST happen there, once, for all four. A changed reply MUST keep no reasoning block. Unchanged arguments MUST keep the provider's JSON text. No list MUST be built when the adapter returned none. | D5, A10 |
+| FR-039 | Only assistant replies and turn notes MUST carry a replay stamp; tool results, user messages and recalled messages MUST NOT. | D2, A10 |
+| FR-040 | The relief notice MUST be a system message with one block of kind `relief_notice`. | D4, A10 |
+| FR-041 | The count of left-out reasoning MUST survive when an operator's extra settings override the effort report. | D8, A10 |
 
 ## Success Criteria
 
@@ -1399,8 +1493,13 @@ Tests that assert note or instruction content compare bytes **between requests**
 | D3, D13 | FR-034 | US-2, US-9 | S-31 | 23 | U2, U4, U5 |
 | A1 | FR-035 | US-1, US-7 | S-48 | 6, 37 | U1 |
 | A1 | FR-036 | US-1 | S-49 | 38 | (automated only) |
+| D5, A10 | FR-037 | US-1 | S-50 | 39 | (automated only) |
+| D5, A10 | FR-038 | US-5 | S-51 | 40 | (automated only) |
+| D2, A10 | FR-039 | US-3 | S-52 | 41 | (automated only) |
+| D4, A10 | FR-040 | US-3 | S-53 | 42 | U7 |
+| D8, A10 | FR-041 | US-9 | S-54 | 43 | (automated only) |
 
-Completeness check: every FR has at least one scenario and one test. Every scenario S-01 to S-49 appears in at least one row.
+Completeness check: every FR has at least one scenario and one test. Every scenario S-01 to S-54 appears in at least one row.
 
 ---
 
