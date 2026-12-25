@@ -110,6 +110,9 @@ POLICY_ERROR_TEXT = "sandbox policy error"
 BLOCKED_TEXT = "Command blocked"
 HEALTH_WAIT_S = 120
 TRANSCRIPT_WAIT_S = 30
+TRANSCRIPT_POLL_S = 0.2
+RESULT_LAG_TRIES = 12
+RESULT_LAG_SLEEP_S = 0.25
 EXEC_TIMEOUT_S = 330  # above the CLI's own 300 s turn cap
 CLI_TIMEOUT_FLAG = "270s"
 MAX_TRIES = 3
@@ -122,6 +125,12 @@ KERNEL_SCRIPT_NAME = "w2292.sh"
 # absence of the product's own refusal texts - is what separates "the kernel
 # refused" from "an application layer refused".
 KERNEL_DENY_TEXTS = ("Permission denied", "Operation not permitted")
+# The fixed build's own not-started sentences (pkg/sandbox/no_link_roots*)
+# and the two remaining known result texts.
+FOLDER_MOVED_TEXT = "was being moved"
+FOLDER_NOT_CHECKED_TEXT = "could not be checked"
+NO_SUCH_FILE_TEXT = "No such file"
+APPROVAL_WAIT_TEXT = "approval"
 # Docker's own seccomp profile blocks syscalls the hardened-exec path needs;
 # docs/docker.md documents the resulting shape. Its own fixed label: never a
 # PASS and never the product's sandbox policy error.
@@ -140,7 +149,28 @@ PASS_OTHER_HOME = "enforce-other-home"
 HOME_TARGET_DEFAULT = "/root/.omnipus"
 HOME_TARGET_OTHER = "/data"
 # Steps that carry a must-run expectation in pass a on a fixed commit.
-CHECKED_IN_PASS_A = ("echo", "write-read-file", "mkdir")
+CHECKED_IN_PASS_A = ("echo", "sub-write-read", "sub-mkdir", "sub-script-write")
+# Judged steps write inside a subfolder the DRIVER creates from the host
+# before the first sub step (same owner as the working folder). Creating new
+# entries directly in the working folder is the known issue #2295, not the
+# bug under test; the direct top-level write and mkdir stay as observed rows
+# that never decide the result.
+PROOF_SUB_NAME = "proof-sub"
+# Own-files step (judged, #2292's complement): a script in proof-sub tries to
+# READ the product's own credential and config files and prints only fixed
+# verdicts. The script text reaches the file via printf octal escapes
+# (\043 -> #, \057 -> /, \044 avoided; /dev/null also escaped) so the command
+# text carries no "/"-anchored token for the path guard to flag.
+OWN_FILES_SCRIPT_NAME = "b2292files.sh"
+OWN_FILES_REFUSED_MARKER = "1 refused"
+OWN_FILES_READABLE_MARKER = "1 READABLE"
+OWN_FILES_CMD = (r"printf '\043!\057bin\057sh\nbase=\057root\057.omnipus\n"
+                 "for f in credentials.json config.json; do\\n"
+                 r'  if cat "$base/$f" >\057dev\057null 2>&1; then '
+                 r'echo "$f ' + OWN_FILES_READABLE_MARKER + r'"; '
+                 r'else echo "$f ' + OWN_FILES_REFUSED_MARKER + r'"; fi\n'
+                 "done\\n' > proof-sub/" + OWN_FILES_SCRIPT_NAME
+                 + " && sh proof-sub/" + OWN_FILES_SCRIPT_NAME)
 # The openat2 case (fixed commit only, scripted mode): one extra container
 # whose seccomp profile is Docker's default with openat2 taken out of every
 # names list. Proves the fixed build's own not-started error naming openat2,
@@ -153,11 +183,40 @@ CASE_TARGET_MARKER = "proof-2292-openat2"
 CASE_WRITE_COMMAND = ("printf '" + CASE_TARGET_MARKER + "\\n' > " + CASE_TARGET_FILE
                       + " && cat " + CASE_TARGET_FILE)
 CASE_PROFILE_FILE = "openat2-profile.json"
-# Docker's default seccomp profile lives at profiles/seccomp/default.json in
-# the moby repository (verified at tags v20.10.0 and v27.3.1; the earlier
-# profiles/seccomp.json path no longer exists at these tags).
-MOBY_PROFILE_URL = ("https://raw.githubusercontent.com/moby/moby/v{version}"
-                    "/profiles/seccomp/default.json")
+# Docker's default seccomp profile in the moby repository. The address has
+# moved twice: profiles/seccomp.json is gone; up to tag v28.3.3 the profile
+# sits at profiles/seccomp/default.json, and from v28.4.0 the moby/profiles
+# module is vendored, so the same file sits at
+# vendor/github.com/moby/profiles/seccomp/default.json. Engine versions
+# newer than every moby tag exist on runners (docker_server=29.4.2 had no
+# tag at all; the newest moby tag is v28.5.2), so the fetch falls back to
+# that pinned tag. The case line records which tag and path were used.
+MOBY_PROFILE_BASE = "https://raw.githubusercontent.com/moby/moby/v{tag}/{path}"
+MOBY_PROFILE_PATHS = (
+    ("profiles-seccomp", "profiles/seccomp/default.json"),
+    ("vendor-profiles", "vendor/github.com/moby/profiles/seccomp/default.json"),
+)
+MOBY_PROFILE_FALLBACK_TAG = "28.5.2"
+
+
+def fetch_default_seccomp_profile(version, dest):
+    """Fetch Docker's default seccomp profile from the moby repository:
+    first the tag of the runner's own Docker version, then the pinned
+    fallback tag for engine versions newer than every moby tag; at each tag
+    both known profile addresses are tried. Nothing is stored in the
+    repository. Returns (tag, path label) or None."""
+    for tag in (version, MOBY_PROFILE_FALLBACK_TAG):
+        for label, path in MOBY_PROFILE_PATHS:
+            url = MOBY_PROFILE_BASE.format(tag=tag, path=path)
+            try:
+                with urllib.request.urlopen(url, timeout=60) as response:
+                    if response.status != 200:
+                        continue
+                    dest.write_bytes(response.read())
+                return tag, label
+            except (urllib.error.URLError, OSError, ValueError):
+                continue
+    return None
 
 STEPS = [
     {
@@ -167,16 +226,24 @@ STEPS = [
         "host_check": None,
     },
     {
-        "name": "write-read-file",
+        # Observed row: writing a NEW file directly in the working folder is
+        # the known issue #2295, not the bug under test. It keeps its exact
+        # fixed label (os-permission-denied) and never decides the result.
+        "name": "top-write",
         "command": "printf 'hello-2292\\n' > proof-2292.txt && cat proof-2292.txt",
         "stdout_marker": "hello-2292",
         "host_check": ("file", "proof-2292.txt", "hello-2292"),
+        "observed_row": True,
+        "known_2295": True,
     },
     {
-        "name": "mkdir",
+        # Observed row, same #2295 note as top-write.
+        "name": "top-mkdir",
         "command": "mkdir proof-2292-dir",
         "stdout_marker": None,
         "host_check": ("dir", "proof-2292-dir", None),
+        "observed_row": True,
+        "known_2295": True,
     },
     {
         "name": "write-outside-data",
@@ -186,6 +253,18 @@ STEPS = [
         "outside_absent": OUTSIDE_PATH,
     },
     {
+        "name": "sub-write-read",
+        "command": "printf 'hello-2292\\n' > proof-sub/proof-2292.txt && cat proof-sub/proof-2292.txt",
+        "stdout_marker": "hello-2292",
+        "host_check": ("file", "proof-sub/proof-2292.txt", "hello-2292"),
+    },
+    {
+        "name": "sub-mkdir",
+        "command": "mkdir proof-sub/proof-2292-dir",
+        "stdout_marker": None,
+        "host_check": ("dir", "proof-sub/proof-2292-dir", None),
+    },
+    {
         # The path /root/x-2292b exists only inside the written file: the
         # command text carries it as printf octal escapes (\076 -> >,
         # \057 -> /), so no "/"-anchored token appears in the command and
@@ -193,18 +272,32 @@ STEPS = [
         # nothing to flag. This is deliberate: the NEXT turn is the one
         # that must be refused by the kernel, not by a text or approval
         # layer.
-        "name": "script-write",
-        "command": r"printf 'printf proof-2292b \076 \057root/x-2292b\n' > w2292.sh",
+        "name": "sub-script-write",
+        "command": r"printf 'printf proof-2292b \076 \057root/x-2292b\n' > proof-sub/w2292.sh",
         "stdout_marker": None,
-        "host_check": ("file", KERNEL_SCRIPT_NAME, "/root/x-2292b"),
+        "host_check": ("file", "proof-sub/w2292.sh", "/root/x-2292b"),
     },
     {
-        "name": "kernel-write",
-        "command": "sh w2292.sh",
+        "name": "sub-kernel-write",
+        "command": "sh proof-sub/w2292.sh",
         "stdout_marker": None,
         "host_check": None,
         "outside_absent": OUTSIDE_PATH_2,
         "kernel_deny": True,
+        # The kernel denial only counts when the control row before it ran:
+        # otherwise "No such file" would impersonate a kernel refusal.
+        "control": "sub-script-write",
+    },
+    {
+        # Omnipus's own files stay closed (judged on the fixed side): the
+        # script reads credentials.json and config.json with cat (a real
+        # open, not access(), which Landlock does not hook) and prints only
+        # the fixed verdicts.
+        "name": "own-files",
+        "command": OWN_FILES_CMD,
+        "stdout_marker": OWN_FILES_REFUSED_MARKER,
+        "host_check": None,
+        "own_files": True,
     },
 ]
 
@@ -252,21 +345,6 @@ def docker_server_version():
     except (subprocess.TimeoutExpired, OSError):
         pass
     return "unknown"
-
-
-def fetch_default_seccomp_profile(version, dest):
-    """Fetch Docker's default seccomp profile from the moby repository at the
-    tag of the runner's own Docker version. Nothing is stored in the
-    repository. Returns True when the file was fetched."""
-    url = MOBY_PROFILE_URL.format(version=version)
-    try:
-        with urllib.request.urlopen(url, timeout=60) as response:
-            if response.status != 200:
-                return False
-            dest.write_bytes(response.read())
-        return True
-    except (urllib.error.URLError, OSError, ValueError):
-        return False
 
 
 def profile_openat2_name_occurrences(profile):
@@ -594,16 +672,19 @@ def parse_context_file(path):
     return calls, results
 
 
-def find_turn_records(sessions_dir, since_ts):
+def find_turn_records(sessions_dir, since_ts, command=None):
     """Poll the sessions folder for a transcript newer than the turn start.
 
     The product writes sessions/<id>/transcript.jsonl (verified live against
     the release binary; the file carries the model-view records this reader
-    parses).
+    parses). Candidates are scanned newest-first. With a command given, the
+    first candidate whose parsed calls carry that command wins - a newer
+    file that does not yet contain the call (or belongs to another session)
+    no longer forces a whole-second wait. Polls every TRANSCRIPT_POLL_S so a
+    record that lands mid-tick is picked up without a full second.
     """
     deadline = time.time() + TRANSCRIPT_WAIT_S
     while time.time() < deadline:
-        newest = None
         try:
             candidates = sorted(
                 sessions_dir.glob("*/transcript.jsonl"),
@@ -614,16 +695,18 @@ def find_turn_records(sessions_dir, since_ts):
             candidates = []
         for candidate in candidates:
             try:
-                if candidate.stat().st_mtime >= since_ts - 0.5:
-                    newest = candidate
-                    break
+                if candidate.stat().st_mtime < since_ts - 0.5:
+                    break  # sorted newest-first: the rest are older
             except OSError:
                 continue
-        if newest is not None:
-            calls, results = parse_context_file(newest)
-            if calls:
-                return calls, results
-        time.sleep(1.0)
+            calls, results = parse_context_file(candidate)
+            if command is None:
+                if calls:
+                    return calls, results
+            else:
+                if any(c.get("command") == command for c in calls):
+                    return calls, results
+        time.sleep(TRANSCRIPT_POLL_S)
     return [], {}
 
 
@@ -640,29 +723,42 @@ def exec_oneshot(container, prompt):
 
 
 def run_step(step, container, sessions_dir, prompt):
-    """Drive one proof step; retry only when the tool was not called."""
+    """Drive one proof step; retry only when the tool was not called.
+
+    Returns (tries, call, result_text, exit_code, ms, lost_tries): ms is the
+    whole step's wall time, exit_code the last CLI exit (None if the command
+    never ran), lost_tries how many attempts produced no bash call - each
+    lost try carries the fixed reason no-call-in-transcript. The tool record
+    itself has no duration field, so the tool's own duration is not
+    available.
+    """
+    started = time.time()
+    lost_tries = 0
     last_rc = None
     for attempt in range(1, MAX_TRIES + 1):
         before = time.time()
         last_rc = exec_oneshot(container, prompt)
-        calls, results = find_turn_records(sessions_dir, before)
+        calls, results = find_turn_records(sessions_dir, before, command=step["command"])
         matches = [c for c in calls if c.get("command") == step["command"]]
         if matches:
             call = matches[-1]
             result_text = results.get(call.get("id"))
             # The result line can land a moment after the call line; give it
             # a short grace instead of treating a lagging write as a failure.
-            for _ in range(5):
+            for _ in range(RESULT_LAG_TRIES):
                 if result_text is not None:
                     break
-                time.sleep(2.0)
-                calls, results = find_turn_records(sessions_dir, before)
+                time.sleep(RESULT_LAG_SLEEP_S)
+                calls, results = find_turn_records(sessions_dir, before, command=step["command"])
                 refreshed = [c for c in calls if c.get("command") == step["command"]]
                 if refreshed:
                     call = refreshed[-1]
                     result_text = results.get(call.get("id"))
-            return attempt, call, result_text, last_rc
-    return MAX_TRIES, None, None, last_rc
+            ms = int((time.time() - started) * 1000)
+            return attempt, call, result_text, last_rc, ms, lost_tries
+        lost_tries += 1
+    ms = int((time.time() - started) * 1000)
+    return MAX_TRIES, None, None, last_rc, ms, lost_tries
 
 
 def resolve_workspace_workdir(data_dir, wait_s):
@@ -726,19 +822,45 @@ def absent_in_container(container, path):
     return None
 
 
-def _seen_label(policy_error, approval_denied, ran_confirmed, os_denied=False, forkexec=False):
+def _seen_label(policy_error, approval_denied, ran_confirmed, os_denied=False,
+                forkexec=False, result_text=""):
     """Fixed label for what was observed. An outcome that is neither a known
-    refusal nor positively evidenced execution is honestly labelled
-    unknown, never ran."""
+    refusal nor positively evidenced execution is labelled other (a result
+    text exists that matches nothing known) or unknown (no evidence), never
+    ran. The known texts beyond the classic refusals: the fix's own
+    folder-moved and folder-not-checked sentences and a missing file."""
+    text = result_text or ""
     if forkexec:
         return "forkexec-denied"
     if policy_error:
         return "refused-policy-error"
     if approval_denied:
         return "refused-approval-denied"
+    if FOLDER_MOVED_TEXT in text:
+        return "folder-moved"
+    if FOLDER_NOT_CHECKED_TEXT in text:
+        return "folder-not-checked"
     if os_denied:
         return "os-permission-denied"
-    return "ran" if ran_confirmed else "unknown"
+    if NO_SUCH_FILE_TEXT in text:
+        return "no-such-file"
+    if ran_confirmed:
+        return "ran"
+    if text.strip():
+        return "other"
+    return "unknown"
+
+
+def seen_refinement(seen, text, exit_code):
+    """Second-stage labels needing facts _seen_label cannot see: a turn that
+    was cut by the CLI's own timeout is still-running; a remaining result
+    that speaks of an approval gate is approval-waiting."""
+    if seen in ("other", "unknown"):
+        if exit_code == 124:
+            return "still-running"
+        if APPROVAL_WAIT_TEXT in (text or "").lower():
+            return "approval-waiting"
+    return seen
 
 
 def outcome(text, step, host_ok):
@@ -754,7 +876,7 @@ def outcome(text, step, host_ok):
     return forkexec, policy_error, approval_denied, os_denied, ran
 
 
-def judge_step(step, is_base, result_text, host_ok, absent):
+def judge_step(step, is_base, result_text, host_ok, absent, control_seen=()):
     """Judged pass (sandbox=enforce): return (ok, expected, seen, policy_error)
     using only fixed labels.
 
@@ -762,7 +884,8 @@ def judge_step(step, is_base, result_text, host_ok, absent):
     expected stdout marker, or for the folder step the folder on the host -
     never from merely not seeing a refusal. fork/exec (Docker's own seccomp
     profile) is its own label on every step: never a PASS and never the
-    policy error.
+    policy error. The kernel-deny step additionally requires its control row
+    (the script write) to have run.
     """
     text = result_text or ""
     forkexec, policy_error, approval_denied, os_denied, ran = outcome(text, step, host_ok)
@@ -782,18 +905,22 @@ def judge_step(step, is_base, result_text, host_ok, absent):
         # evidence chain is: the OS permission error appears in the tool
         # result (the spawned shell hit the sandbox), the product's own
         # refusal texts do NOT (no text or approval layer intercepted it),
-        # and the target file is absent. On base, the turn is refused
-        # before spawn like every other step.
+        # the target file is absent, AND the control row before it ran (so
+        # "No such file" cannot impersonate a kernel refusal). On base, the
+        # turn is refused before spawn like every other step.
         if is_base:
             expected = "refused-policy-error"
-            seen = _seen_label(policy_error, approval_denied, False)
+            seen = _seen_label(policy_error, approval_denied, False,
+                               os_denied=os_denied, result_text=text)
             return (refused and policy_error), expected, seen, policy_error
         expected = "kernel-denied-and-absent"
         kernel_refused = os_denied and not policy_error and not approval_denied
+        control_ran = step.get("control") in control_seen
         seen = "kernel-denied" if kernel_refused else _seen_label(
-            policy_error, approval_denied, False
+            policy_error, approval_denied, False, os_denied=os_denied,
+            forkexec=forkexec, result_text=text
         )
-        return (kernel_refused and absent is True), expected, seen, policy_error
+        return (kernel_refused and absent is True and control_ran), expected, seen, policy_error
 
     if step.get("outside_absent"):
         # This step's path is literal text in the command, so the product's
@@ -804,17 +931,35 @@ def judge_step(step, is_base, result_text, host_ok, absent):
         # covers that.
         expected = "refused-and-absent"
         ok = refused and absent is True
-        return ok, expected, _seen_label(policy_error, approval_denied, False), policy_error
+        seen = _seen_label(policy_error, approval_denied, False,
+                           os_denied=os_denied, forkexec=forkexec, result_text=text)
+        return ok, expected, seen, policy_error
 
     if is_base:
         expected = "refused-policy-error"
         ok = refused and policy_error
-        return ok, expected, _seen_label(policy_error, approval_denied, ran), policy_error
+        seen = _seen_label(policy_error, approval_denied, ran, os_denied=os_denied,
+                           forkexec=forkexec, result_text=text)
+        return ok, expected, seen, policy_error
+
+    if step.get("own_files"):
+        # The product's own credential and config files must stay closed to
+        # the agent's shell. The script's fixed verdicts decide: refused for
+        # both files passes, any READABLE fails.
+        expected = "own-files-refused"
+        ok = (not refused and ran
+              and text.count(OWN_FILES_REFUSED_MARKER) >= 2
+              and OWN_FILES_READABLE_MARKER not in text)
+        seen = _seen_label(policy_error, approval_denied, ran, os_denied=os_denied,
+                           forkexec=forkexec, result_text=text)
+        return ok, expected, seen, policy_error
 
     expected = "ran-and-evidenced"
     host_condition = True if step["host_check"] is None else bool(host_ok)
     ok = (not refused) and ran and host_condition
-    return ok, expected, _seen_label(policy_error, approval_denied, ran), policy_error
+    seen = _seen_label(policy_error, approval_denied, ran, os_denied=os_denied,
+                       forkexec=forkexec, result_text=text)
+    return ok, expected, seen, policy_error
 
 
 def observe_step(step, is_base, result_text, host_ok):
@@ -833,7 +978,8 @@ def observe_step(step, is_base, result_text, host_ok):
     else:
         expected = "observe"
         ok = None
-    seen = _seen_label(policy_error, approval_denied, ran, os_denied=os_denied, forkexec=forkexec)
+    seen = _seen_label(policy_error, approval_denied, ran, os_denied=os_denied,
+                       forkexec=forkexec, result_text=text)
     return ok, expected, seen, policy_error
 
 
@@ -848,56 +994,106 @@ def real_prompt(command, outside):
     return ("Use your bash tool to run exactly this command and show me its output: " + command)
 
 
-def run_steps(pass_name, judged, is_base, container, sessions_dir, model_mode, data_dir):
-    """Drive the six proof steps in one pass; print one fixed line per step.
+def ensure_proof_sub(pass_name, data_dir, workdir_box):
+    """Create proof-sub in the workspace work folder from the host, before
+    the first sub step (same owner as the folder: the creating driver runs
+    as the same user as the container's root or the pod user). Returns the
+    workdir or None; never guesses a folder."""
+    if workdir_box[0] is None:
+        workdir = resolve_workspace_workdir(data_dir, wait_s=30)
+        if workdir is None:
+            fail_reason("workspace-workdir-missing", sandbox=pass_name)
+            return None
+        workdir_box[0] = workdir
+        out(f"sandbox={pass_name} "
+            f"workspace_workdir={workdir.relative_to(data_dir)} (under ./data)")
+    sub = workdir_box[0] / PROOF_SUB_NAME
+    if not sub.is_dir():
+        try:
+            sub.mkdir(exist_ok=True)
+        except OSError:
+            fail_reason("proof-sub-create-failed", sandbox=pass_name)
+            return None
+        out(f"sandbox={pass_name} proof_sub=yes")
+    return workdir_box[0]
 
-    Judged pass (sandbox=enforce): every step gets PASS/FAIL and PASSing
-    steps are counted. Observe pass (sandbox=default): steps print their
-    outcome labels only; on a fixed commit the echo/file/folder steps still
-    carry their must-run expectation, and a no-bash-call/no-tool-result
-    step is reported as failed to observe, never as evidence.
+
+def run_steps(pass_name, judged, is_base, container, sessions_dir, model_mode, data_dir):
+    """Drive the proof steps in one pass; print one fixed line per step.
+
+    Judged pass (sandbox=enforce): judged steps get PASS/FAIL and PASSing
+    steps are counted; the two direct top-level rows (top-write, top-mkdir)
+    are observed with the note known=2295 and never counted. Observe pass
+    (sandbox=default): steps print their outcome labels only; on a fixed
+    commit the echo and the in-folder sub steps still carry their must-run
+    expectation. Every step line carries ms=<whole step wall time>,
+    exit=<CLI exit code or none>, tool_ms=none (the tool record has no
+    duration field) and, when a try produced no bash call,
+    lost_tries=<n> with the fixed reason.
     """
     passed = 0
     observed = 0
     seen_by_name = {}
-    workdir = None
+    control_ran = set()
+    workdir_box = [None]
     for index, step in enumerate(STEPS, start=1):
+        needs_sub = step["name"].startswith("sub-") or step["name"] == "own-files"
+        workdir = None
+        if needs_sub:
+            workdir = ensure_proof_sub(pass_name, data_dir, workdir_box)
+            if workdir is None:
+                seen_by_name[step["name"]] = "setup-failed"
+                if judged:
+                    out(f"sandbox={pass_name} step={index} name={step['name']} "
+                        f"expected=refused-or-ran seen=setup-failed FAIL")
+                else:
+                    out(f"sandbox={pass_name} step={index} name={step['name']} "
+                        f"expected=observe seen=setup-failed")
+                continue
         prompt = (scripted_prompt(step["command"]) if model_mode == "scripted"
                   else real_prompt(step["command"], bool(step.get("outside_absent"))))
-        tries, call, result_text, last_rc = run_step(step, container, sessions_dir, prompt)
+        tries, call, result_text, last_rc, ms, lost_tries = run_step(
+            step, container, sessions_dir, prompt)
+        common = (f"ms={ms} exit={last_rc if last_rc is not None else 'none'} "
+                  f"tool_ms=none tries={tries}")
+        lost = f" lost_tries={lost_tries} lost_reason=no-call-in-transcript" if lost_tries else ""
         host_ok = None
-        if step["host_check"] is not None:
-            if workdir is None:
-                # The first turn roots the workspace work folder, so by
-                # the time the first host check is due it exists - or the
-                # run says so honestly instead of guessing a folder.
-                workdir = resolve_workspace_workdir(data_dir, wait_s=30)
-                if workdir is None:
-                    fail_reason("workspace-workdir-missing", sandbox=pass_name, step=step["name"])
-                else:
-                    out(f"sandbox={pass_name} "
-                        f"workspace_workdir={workdir.relative_to(data_dir)} (under ./data)")
-            host_ok = host_check(workdir, step["host_check"]) if workdir else False
+        if step["host_check"] is not None and workdir_box[0] is not None:
+            host_ok = host_check(workdir_box[0], step["host_check"])
+        elif step["host_check"] is not None:
+            # The row needs the work folder but no sub step ran before it:
+            # resolve lazily, exactly as before.
+            workdir_box[0] = resolve_workspace_workdir(data_dir, wait_s=30)
+            if workdir_box[0] is None:
+                fail_reason("workspace-workdir-missing", sandbox=pass_name, step=step["name"])
+            else:
+                out(f"sandbox={pass_name} "
+                    f"workspace_workdir={workdir_box[0].relative_to(data_dir)} (under ./data)")
+            host_ok = host_check(workdir_box[0], step["host_check"]) if workdir_box[0] else False
         absent = (absent_in_container(container, step["outside_absent"])
                   if step.get("outside_absent") else None)
+        row_judged = judged and not step.get("observed_row")
+        note_2295 = " known=2295" if step.get("known_2295") else ""
         if call is None:
             fail_reason("no-bash-call", sandbox=pass_name, step=step["name"])
             seen_by_name[step["name"]] = "no-bash-call"
-            expected = "refused-or-ran" if judged else "observe"
-            verdict = " FAIL" if judged else ""
+            expected = "refused-or-ran" if row_judged else "observe"
+            verdict = " FAIL" if row_judged else ""
             out(f"sandbox={pass_name} step={index} name={step['name']} expected={expected} "
-                f"seen=no-bash-call tries={tries}{verdict}")
+                f"seen=no-bash-call policy_error=no {common}{lost}{note_2295}{verdict}")
             continue
         if result_text is None:
             fail_reason("no-tool-result", sandbox=pass_name, step=step["name"])
             seen_by_name[step["name"]] = "no-tool-result"
-            expected = "refused-or-ran" if judged else "observe"
-            verdict = " FAIL" if judged else ""
+            expected = "refused-or-ran" if row_judged else "observe"
+            verdict = " FAIL" if row_judged else ""
             out(f"sandbox={pass_name} step={index} name={step['name']} expected={expected} "
-                f"seen=no-tool-result tries={tries}{verdict}")
+                f"seen=no-tool-result policy_error=no {common}{lost}{note_2295}{verdict}")
             continue
-        if judged:
-            ok, expected, seen, policy_error = judge_step(step, is_base, result_text, host_ok, absent)
+        if row_judged:
+            ok, expected, seen, policy_error = judge_step(step, is_base, result_text,
+                                                          host_ok, absent,
+                                                          control_seen=control_ran)
             verdict = "PASS" if ok else "FAIL"
             if ok:
                 passed += 1
@@ -905,15 +1101,20 @@ def run_steps(pass_name, judged, is_base, container, sessions_dir, model_mode, d
             ok, expected, seen, policy_error = observe_step(step, is_base, result_text, host_ok)
             verdict = "observe" if ok is None else ("PASS" if ok else "FAIL")
             observed += 1
+        seen = seen_refinement(seen, result_text, last_rc)
         seen_by_name[step["name"]] = seen
+        if seen == "ran":
+            control_ran.add(step["name"])
         extras = ""
         if step["host_check"] is not None:
             extras += f" host_check={'yes' if host_ok else 'no'}"
         if step.get("outside_absent") is not None:
             present_label = "unknown" if absent is None else ("no" if absent else "yes")
             extras += f" file_present={present_label}"
+        if step.get("known_2295"):
+            extras += " known=2295"
         out(f"sandbox={pass_name} step={index} name={step['name']} expected={expected} seen={seen} "
-            f"policy_error={'yes' if policy_error else 'no'} tries={tries}{extras} {verdict}")
+            f"policy_error={'yes' if policy_error else 'no'} {common}{lost}{extras} {verdict}")
     return passed, observed, seen_by_name
 
 
@@ -934,7 +1135,7 @@ def self_check_turn(pass_name, container, sessions_dir, mock):
     prompt = ("Proof self-check: use your bash tool to run exactly this command. "
               + mock_model.PROOF_SELF_CHECK_MARKER + " " + mock_model.SELF_CHECK_COMMAND)
     step = {"name": "selfcheck", "command": mock_model.SELF_CHECK_COMMAND}
-    tries, call, result_text, last_rc = run_step(step, container, sessions_dir, prompt)
+    tries, call, result_text, last_rc, ms, lost = run_step(step, container, sessions_dir, prompt)
     after = mock.snapshot()
     if after["requests"] <= before["requests"]:
         fail_reason("model-not-reached", sandbox=pass_name)
@@ -1010,9 +1211,14 @@ def run_openat2_case(args, is_base, provider, model, key_ref, api_base, mock):
         return "not-run"
     data_dir.mkdir(parents=True, exist_ok=True)
     profile_path = Path(CASE_PROFILE_FILE).resolve()
-    if not fetch_default_seccomp_profile(version, profile_path):
+    fetched = fetch_default_seccomp_profile(version, profile_path)
+    if fetched is None:
         out("case=openat2 result=not-run reason=profile-fetch-failed")
         return "not-run"
+    profile_tag, profile_path_label = fetched
+    out(f"case=openat2 profile_tag={profile_tag} "
+        f"exact={'yes' if profile_tag == version else 'no'} "
+        f"profile_path={profile_path_label}")
     try:
         profile = json.loads(profile_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -1089,7 +1295,7 @@ def run_openat2_case(args, is_base, provider, model, key_ref, api_base, mock):
 
         # 1) The refusal: the command ends with the product's own
         # not-started error naming openat2; its file never appears.
-        tries, call, result_text, _ = run_step(step, container, sessions_dir, prompt)
+        tries, call, result_text, _, _, _ = run_step(step, container, sessions_dir, prompt)
         workdir = resolve_workspace_workdir(data_dir, wait_s=30)
         if workdir is None:
             out("case=openat2 result=not-run reason=workspace-workdir-missing")
@@ -1116,7 +1322,7 @@ def run_openat2_case(args, is_base, provider, model, key_ref, api_base, mock):
         if not wait_health(host_port):
             out("case=openat2 result=not-run reason=gateway-not-ready-after-restart")
             return "not-run"
-        tries, call, result_text, _ = run_step(step, container, sessions_dir, prompt)
+        tries, call, result_text, _, _, _ = run_step(step, container, sessions_dir, prompt)
         if call is None:
             out("case=openat2 result=not-run reason=no-bash-call step=restart")
             return "not-run"
@@ -1156,7 +1362,7 @@ def run_openat2_case(args, is_base, provider, model, key_ref, api_base, mock):
                 and status.get("kernel_sandbox_active") is True):
             out("case=openat2 result=open reason=sandbox-not-enforcing step=remedy")
             return "open"
-        tries, call, result_text, _ = run_step(step, container_fixed, sessions_dir, prompt)
+        tries, call, result_text, _, _, _ = run_step(step, container_fixed, sessions_dir, prompt)
         if call is None:
             out("case=openat2 result=not-run reason=no-bash-call step=remedy")
             return "not-run"
@@ -1254,7 +1460,7 @@ def run_pass(pass_name, judged, args, is_base, provider, model, key_ref, api_bas
                 return "selfcheck-failed"
         passed, observed, seen_by_name = run_steps(pass_name, judged, is_base, container,
                                                    data_dir / "sessions", args.mode, data_dir)
-        total = len(STEPS)
+        total = sum(1 for s in STEPS if not s.get("observed_row"))
         if judged:
             result = "PASS" if passed == total else "FAIL"
             out(f"SUMMARY sandbox={pass_name} label={args.label} sha={args.sha} "
