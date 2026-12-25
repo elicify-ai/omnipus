@@ -21,6 +21,55 @@ export function compactText(value: string): string {
   return value.replace(/\s/g, '')
 }
 
+/**
+ * Watches for text holding `text` being put into a live region from now on,
+ * which is what a screen reader speaks. It reads the mutation records, so a
+ * sentence that appears and is removed again before the watcher runs is still
+ * seen. Each piece of page content is heard once; text that only leaves a region
+ * is not spoken. `heard` gives what was put in, in order.
+ */
+export function watchSpoken(text: string): { heard: () => string[]; stop: () => void } {
+  const wanted = compactText(text)
+  const seen = new Set<Node>()
+  const heard: string[] = []
+  const liveRegionOf = (node: Node) => {
+    const element = node instanceof Element ? node : node.parentElement
+    const region = element?.closest(LIVE_REGIONS) ?? null
+    return region?.getAttribute('aria-live') === 'off' ? null : region
+  }
+  const add = (node: Node) => {
+    const value = node.textContent ?? ''
+    if (seen.has(node) || !compactText(value).includes(wanted)) return
+    seen.add(node)
+    heard.push(value)
+  }
+  // `place` is where the content was put; it still tells the region when the
+  // content has since been removed.
+  const put = (node: Node, place: Node) => {
+    if (liveRegionOf(place)) add(node)
+    else if (node instanceof Element) {
+      for (const region of [node, ...Array.from(node.querySelectorAll(LIVE_REGIONS))]) {
+        if (liveRegionOf(region) === region) add(region)
+      }
+    }
+  }
+  const collect = (records: MutationRecord[]) => {
+    for (const record of records) {
+      if (record.type === 'characterData') put(record.target, record.target.parentNode ?? record.target)
+      else for (const node of Array.from(record.addedNodes)) put(node, record.target)
+    }
+  }
+  const observer = new MutationObserver(collect)
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+  return {
+    heard: () => {
+      collect(observer.takeRecords())
+      return heard
+    },
+    stop: () => observer.disconnect(),
+  }
+}
+
 /** The drawn text of an element, without the live regions that repeat it for screen readers. */
 export function withoutLiveRegions(element: Element): string {
   const copy = element.cloneNode(true) as Element

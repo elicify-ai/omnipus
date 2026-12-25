@@ -17,7 +17,7 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { useSystemLinesStore } from '@/store/chat/system-lines'
-import { LIVE_REGIONS } from '@/test/errorLine'
+import { LIVE_REGIONS, watchSpoken } from '@/test/errorLine'
 import { emptyHistoryPage, queryDataWithEmptyHistory, type HistoryReadPort } from '../../../tests/chat-history-paging/legacy-fixtures'
 
 vi.mock('@assistant-ui/react', async () => (await import('@/test/assistantUiMock')).createAssistantUiMock())
@@ -136,34 +136,6 @@ function expectLinkAction(button: HTMLElement): void {
   expect(button.className).toContain('underline-offset-4')
   expect(button.className).toContain('hover:underline')
   expect(button.className).not.toMatch(/hover:bg-|(^|\s)border/)
-}
-
-/**
- * Watches for `text` being put into a live region from now on, which is what a
- * screen reader speaks. Text that only leaves a region is not spoken. Returns a
- * function that stops the watch and gives what was put in.
- */
-function watchAnnouncements(text: string): () => string[] {
-  const spoken: string[] = []
-  const collect = (records: MutationRecord[]) => {
-    for (const record of records) {
-      for (const node of record.type === 'characterData' ? [record.target] : Array.from(record.addedNodes)) {
-        const own = node instanceof Element ? node : node.parentElement
-        const region = own?.closest(LIVE_REGIONS)
-        const inside = node instanceof Element ? Array.from(node.querySelectorAll(LIVE_REGIONS)) : []
-        for (const element of [...(region ? [node] : []), ...inside]) {
-          if (element.textContent?.includes(text)) spoken.push(element.textContent)
-        }
-      }
-    }
-  }
-  const observer = new MutationObserver(collect)
-  observer.observe(document.body, { childList: true, subtree: true, characterData: true })
-  return () => {
-    collect(observer.takeRecords())
-    observer.disconnect()
-    return spoken
-  }
 }
 
 beforeEach(() => {
@@ -294,7 +266,7 @@ describe('a failed reply once the chat has carried on (LK-6)', () => {
     expect(signColour(line())).toBe('--color-error')
     expect(textColour(line(), sentence)).toBe('--color-secondary')
     expectLinkAction(within(line()).getByRole('button', { name: 'Switch model' }))
-    const spoken = watchAnnouncements(sentence)
+    const watch = watchSpoken(sentence)
 
     receive({ type: 'user_message', session_id: SID, id: 'next', content: 'Next question', timestamp: AT })
     await act(async () => {})
@@ -303,7 +275,8 @@ describe('a failed reply once the chat has carried on (LK-6)', () => {
     expect(textColour(line(), sentence)).toBe('--color-muted')
     expect(within(line()).queryAllByRole('button')).toEqual([])
     expect(hiddenPrefixes(line())).toEqual(['Error:'])
-    expect(spoken(), 'settling announces nothing new').toEqual([])
+    expect(watch.heard(), 'settling announces nothing new').toEqual([])
+    watch.stop()
   })
 })
 
