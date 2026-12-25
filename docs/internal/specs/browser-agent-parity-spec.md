@@ -129,9 +129,9 @@ Three things cross the boundary to the screen: the secure card, the list of save
 |---|---|
 | `contracts/components/schemas/SecretRecipientDisplay.yaml` | `kind` gets `website_login`. `lines`, in this order: site, agent and workspace, label |
 | `contracts/asyncapi.yaml`, inline copies of `SecretRecipientDisplay` and `SecretRequestField` | The same changes, kept in step by hand as the files say |
-| `contracts/components/schemas/SecretNameEntry.yaml` | `kind` gets `website_login`; `owner` also applies to it; new optional `username` (1 to 200 characters, only for this kind) |
+| `contracts/components/schemas/SecretNameEntry.yaml` | `kind` gets `website_login`; `owner` also applies to it; new optional `site`, `label` (as in `TaskApprovedLogin`) and `username` (1 to 200 characters), only for this kind |
 | `contracts/components/schemas/SecretRequestField.yaml` | New optional boolean `plain`: the field shows what is typed (user name) and accepts 1 to 200 characters instead of at least 4 |
-| New `contracts/components/schemas/TaskApprovedLogin.yaml` | `reference`, `site`, `label`, `approved_at`, `valid` (false when that login was replaced or deleted) |
+| New `contracts/components/schemas/TaskApprovedLogin.yaml` | `reference`, `site`, `label`, `approved_at`, `valid` (false when that login was replaced or deleted, or the encrypted store can't be read) |
 | `contracts/components/schemas/Task.yaml` | New optional `approved_logins`: list of `TaskApprovedLogin`, at most 20 |
 | `contracts/components/schemas/TaskCreateRequest.yaml`, `TaskUpdateRequest.yaml` | New optional `approved_login_references`: list of names. Missing: nothing changes. A list replaces the whole list; an empty one removes all. Only a signed-in person may send it: otherwise 403 `person_session_required` (FR-051) |
 | `contracts/openapi.yaml` | Descriptions only; no new address |
@@ -357,8 +357,8 @@ Known kinds: reCAPTCHA, hCaptcha, Cloudflare, Arkose, GeeTest, DataDome. An unkn
 
 | Step | What happens |
 |---|---|
-| 1. The agent meets a login page | It calls `browser_type` with `saved_login`. No login for this website: M-40 names the exact site and tells the agent to ask with the card, by itself |
-| 2. The card appears in the chat | `request_secret` with `website` (and `login_label` if there are several). The card shows website and agent; the person enters user name and password. The agent pauses |
+| 1. The agent meets a login page | It calls `browser_type` with `saved_login`. No login for this website: M-40 names the exact site and tells the agent to ask with the card, by itself. If the agent may not use `request_secret` (neither allow nor ask): M-40b |
+| 2. The card appears in the chat | `request_secret` with `website` (and `login_label` if there are several; without one the login is called "Main account"). The card shows website and agent; the person enters user name and password. The agent pauses |
 | 3. The person saves | The agent goes on by itself, once. It learns only that the login is saved |
 | 4. Omnipus types | `browser_type` with `saved_login: "username"` and `"password"`, alone or in `fields`. The result says "filled", not the value |
 | The person cancels | The card shows "Cancelled — nothing was stored.", as every secure card. Nothing is sent to the agent; it goes on when the person writes |
@@ -367,9 +367,9 @@ Known kinds: reCAPTCHA, hCaptcha, Cloudflare, Arkose, GeeTest, DataDome. An unkn
 
 - The card has only the states it has today; it does not run out. While it is open, the page stays in the normal tabs. An extra tab (FR-017) closes with the pause; afterwards the agent opens the address again in a new tab of its own. Saving the card does not give the wheel back. The agent goes on at the end of the same conversation; nothing before it changes (FR-049).
 - **One fill, one version.** A fill is one `browser_type` call. It reads the login once, at its start, for all its fields.
-- **Belongs to** one agent, one workspace and one website, and is typed only there. "Website" means the page that contains the field has exactly the stored scheme, host and port: `https://shop.example` does not match `https://www.shop.example`, `http://shop.example` or `https://shop.example:8443`. Otherwise nothing is typed, and M-41 names both.
+- **Belongs to** one agent, one workspace and one website, and is typed only there. The agent is the one that asked for it, so a main agent can't collect a login for a helper. "Website" means the page that contains the field has exactly the stored scheme, host and port: `https://shop.example` does not match `https://www.shop.example`, `http://shop.example` or `https://shop.example:8443`. Otherwise nothing is typed, and M-41 names both.
 - The page that is open **now** counts, not the one the agent asked for. Check and filling are one step in the page itself, so a page change in between fills nothing.
-- `list_secrets` shows site, label and user name, so the agent can choose.
+- `list_secrets` shows site, label and user name, so the agent can choose. The screens take them from the fields `site`, `label` and `username`, never from the display lines.
 - As with the other card secrets, a login is not typed in a turn started by a message from a chat channel (M-39). In an unattended run it needs the approval of FR-051.
 
 ### Build step 5 — imitation and recording (rows 25, 26)
@@ -473,10 +473,12 @@ An unknown option MUST be refused by name (M-65). Options that do not go togethe
 | What happens to the task or the login | The approval |
 |---|---|
 | Ordinary edit by a person or an agent; the same agent is chosen again; the next occurrence of the same task | Stays |
+| The same ticks are saved again | Stays with its old date; no new audit entry |
 | The task really gets another agent, by any way (Calendar, task panel, `PATCH`, `update_task`) | All gone |
 | A Calendar entry is saved with a new agent and logins ticked for that agent | The old ones gone, the ticked ones valid |
 | A new task (`create_task`, also inside a plan). Tasks can't be copied or imported | Starts without |
 | The login is replaced or deleted | Ended; it never passes to the new version. The next fill is refused, also with Auto-approve on: M-56, or M-75 if no login is left |
+| The encrypted store can't be read | Kept, but shown with `valid: false`, and the log gets an error. The list of logins fails; the next fill is refused with M-57. When the store can be read again, the approval holds again |
 | The person takes the tick away | Gone, also while the task runs: the next fill is refused with M-56 |
 
 - It holds for every unattended run of that task. If a person starts the task and can answer, no approval is needed, as in a chat, and the login stored now is used.
@@ -526,6 +528,7 @@ Fixed parts are exact; `<…>` is filled in. All start with the tool's name and 
 | M-38 | `the login of this site is larger than 5 MB and was not saved.` |
 | M-39 | `a website login can't be typed in a conversation that came from a chat channel. Websites where this browser is already signed in still work. Otherwise ask in the web app.` |
 | M-40 | `no login is saved for <site>. Ask for it now with request_secret and website "<site>"; you go on after the person has answered.` |
+| M-40b | `no login is saved for <site>, and you can't ask for one. Say so in your answer: a person can allow request_secret for this agent in its settings, or an agent that may ask can do this step.` |
 | M-41 | `the open page is <site now>, the login "<label>" is for <site>. Nothing was typed.` |
 | M-46 | `the recording stopped: <200 pictures / 10 minutes / 300 MB> reached. It is kept in <folder>.` |
 | M-47 | `video needs the live view, which is not available here: <reason>. Start again without video; steps and pictures are recorded.` |
@@ -684,7 +687,7 @@ Three places change, no screen is new. The secure card gets the kind "Website lo
 | Element | Text or behaviour |
 |---|---|
 | Kind line | `Used only for · Website login` |
-| Lines | `Site: https://shop.example` / `Agent: Mia, workspace Office` / `Name: Main account` |
+| Lines | `Site: https://shop.example` / `Agent: Mia, workspace Office` / `Name: Main account`. No line "Belongs to" and no `owner` on the card; the agent line says it |
 | Fields | `User name` (visible while typing), `Password` (dots, as on every card) |
 | Promise | `Omnipus types it only into the site shown here, never into the chat, and hides it in output where possible. An agent working on that page could still see it, for example with a script.` |
 
@@ -712,10 +715,10 @@ Saved logins (cookies, FR-023) are not in this list; ask the agent for them. **L
 | The agent has logins in this workspace | One tick box each: site, name, user name. Not ticked at first. Saved with the entry's Save button; in the task panel at once, like its other fields |
 | None | `This agent has no website logins here. Ask it in the chat to sign in somewhere; it will ask you with a secure card.` |
 | No agent chosen | `Choose an agent first.` |
-| Saved although a ticked login was replaced meanwhile | The refusal of FR-051 above the Save button. The entry stays open with all inputs; the list is loaded again |
-| An approved login was replaced or deleted | Its line: `No longer valid: this login was replaced or deleted.` The new one stands below it, not ticked |
-| Agent changed in the entry | All ticks gone, with the line `Approvals belong to the agent. Choose again.` |
-| Loading; error with Retry | As in the list "Private secrets" |
+| Any error on saving, also the refusal of FR-051 | Directly above the buttons. The entry stays open with all inputs. After a refusal of FR-051 the list is loaded again |
+| An approved login has `valid: false` | Not ticked, can't be ticked, with its line: `No longer valid: this login was replaced or deleted.` It goes with the next saved change. The new login stands below it, not ticked. If the freshly loaded list shows that login as current, the list decides |
+| Agent changed in the entry | All ticks gone. Only if there were any: the line `Approvals belong to the agent. Choose again.`, until the next tick. After saving, the calendar shows the task's newest state, looked up by its id |
+| Loading; error with Retry | As in the list "Private secrets". Also when the encrypted store can't be read: then only the error is shown, no line "No longer valid" |
 | Heartbeat of an agent | No such field, so no login |
 
 ---
@@ -730,7 +733,7 @@ Saved logins (cookies, FR-023) are not in this list; ask the agent for them. **L
 
 ## Accessibility
 
-The card stays usable by keyboard: order site, user name, password, Save, Decline. Both fields have a visible label tied to the field. The kind, site and promise are read out when the card gets the focus. Errors are tied to their field and announced. The user name field has `autocomplete="off"`, so the browser fills in nothing by mistake. No colour carries meaning alone. The tick boxes in the Calendar entry form a named group; each reads out site, name and user name, and the line "No longer valid" is tied to its box.
+The card stays usable by keyboard: order site, user name, password, Save, Cancel. Both fields have a visible label tied to the field. The kind, site and promise are read out with the card's first field. Errors are tied to their field and announced. The user name field has `autocomplete="off"`, so the browser fills in nothing by mistake. No colour carries meaning alone. The tick boxes in the Calendar entry form a named group; each reads out site, name and user name, and the line "No longer valid" is tied to its box.
 
 ## Design-System Components
 
@@ -756,7 +759,7 @@ Two layers, no third: the global list is the ceiling, an agent's own entry can o
 
 If the person sets a tool to "allow", it runs without a question. The approval card shows what it shows for every tool: the call's arguments, for an upload the file paths.
 
-**Per agent**: Mia and Jim get every row above. Planner, Researcher, General Purpose and Omnipus get no browser tool, as today; the two new names are denied for them explicitly. Agents made by users follow the global list.
+**Per agent**: Mia, Jim, Planner, Researcher and General Purpose keep every browser tool they have today (allow; upload on ask) and follow the defaults above for the new names: `browser_login` ask, `browser_steps` allow. `request_secret` stays as today. Omnipus and the hidden system agents get no browser tool; the two new names are denied for Omnipus explicitly. Agents made by users follow the global list.
 
 ---
 
@@ -1152,7 +1155,7 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 
 | ID | Category | Given | When | Then |
 |---|---|---|---|---|
-| S-024.1 | happy | no login stored; the person asks "what does my account page say?" | the agent meets `/login` | M-40, then the card, without a word from the person; it shows site and agent |
+| S-024.1 | happy | no login stored; the person asks "what does my account page say?" | the agent meets `/login` | M-40, then the card, without a word from the person; it shows site, agent and the name "Main account" |
 | S-024.2 | happy | after S-024.1 | the person saves user name and password | Without another message the agent goes on, signs in and answers with "Hello Mia" |
 | S-024.3 | happy | login stored | type `fields` with `saved_login` for both, then click "Sign in" | No card; the server received the exact password; the result says "filled" |
 | S-024.4 | error | the same page on port `<P2>` | type `saved_login: password` | M-41; field empty |
@@ -1169,6 +1172,7 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 | S-024.15 | alternate | the agent met `/login` in the normal tabs; the card is open; a person takes the wheel and types in `/form` | the person saves the card | One new turn; the wheel stays with the person. A call in the normal tabs: M-67. The agent opens `/login` in a tab of its own and signs in; the server counted one sign-in. The person's tab, text and cursor are unchanged. When the turn ends, the agent's tab is gone |
 | S-024.16 | alternate | a person drives and types in `/form`; the agent met `/login` in a tab of its own; the card is open | first look at the tabs; then the person saves the card | The agent's tab is gone with the pause. Then as in S-024.15, in a tab with a new identity |
 | S-024.17 | happy | the card is open | the person saves it; the agent goes on and signs in | All messages of the saved conversation from before are the same, in the same order; everything new stands after them. Compared as in S-049.7 |
+| S-024.18 | error | Researcher with its default permissions, no login stored; the same after a person allowed `request_secret` for it (two) | type `saved_login: password` on `/login` | M-40b, no card, field empty; M-40 |
 
 ### US-6: imitation and recording (build step 5)
 
@@ -1210,7 +1214,7 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 | S-040.1 | FR-040 | error | a link leading out, in every ability that writes (download, picture, PDF, recording) | each once | Refused each time; the outside folder is unchanged |
 | S-042.1 | FR-042 | error | — | give a refused address to `browser_navigate`, `browser_open_tab` and as a step (three) | M-50 each time, never M-49 |
 | S-042.2 | FR-042 | error | an allowed address that redirects to a refused one | `browser_navigate`, `browser_open_tab` (two) | M-50; nothing of that page in the result; the tab is left as today |
-| S-043.1 | FR-043 | happy | fresh installation | read each agent's permissions | Exactly the table in "Permissions" |
+| S-043.1 | FR-043 | happy | fresh installation | read the browser permissions of Mia, Jim, Planner, Researcher, General Purpose; of Omnipus and the hidden system agents | The five: upload and login "ask", all others "allow". The rest: none; both new names "deny" for Omnipus |
 | S-043.2 | FR-043 | happy | an existing installation whose saved list lacks upload, login and steps, and holds an allow, an ask and a deny of its own for other browser tools | start the program | Upload "ask", login "ask", steps "allow"; every saved entry is unchanged |
 | S-043.3 | FR-043 | happy | upload, login and page scripts set to "ask", a person in the chat; Auto-approve on | call each (whole agent) | None asks; each is done |
 | S-043.4 | FR-043 | error | the same three on "ask", Auto-approve off, a scheduled task | call each | "Not run: needs approval, and nobody can be asked in this run."; the task ends Failed |
@@ -1256,11 +1260,13 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 | S-051.9 | error | CLI token; bypass mode (two), each by `POST` and by `PATCH` | send a title and `approved_login_references` | 403 `person_session_required`; no new task; title and approval unchanged |
 | S-051.10 | happy | an approved task | `PATCH`: CLI token, only a title; person, only a title; person, title and `approved_login_references: []` | Saved each time; approval stays; stays; is gone |
 | S-051.11 | error | a signed-in person | `POST` and `PATCH` with a title and a login of another agent; of another workspace; a replaced one (six) | 400 with the text of FR-051; no new task; title and approval unchanged |
-| S-051.12 | error | the Calendar entry is open; meanwhile the login is replaced (screen test) | tick the login shown, Save | The refusal is shown; the entry stays open with its inputs; the list shows the new login, not ticked; nothing is saved |
+| S-051.12 | error | the Calendar entry is open; meanwhile the login is replaced (screen test) | tick the login shown, Save | The refusal is shown; it stands directly above the buttons; the entry stays open with its inputs; the list shows the new login, not ticked; nothing is saved |
 | S-051.13 | alternate | not approved, but this browser is still signed in | the schedule starts the run | Does its work without typing a login |
 | S-051.14 | alternate | approved; the task runs, login not yet typed | the person takes the tick away | The fill is refused with M-56 |
 | S-051.15 | happy | a login is stored | the person asks for a weekly invoice | The agent's answer names the login and the Calendar entry |
-| S-051.16 | happy | Calendar entry and task panel (screen test) | open, tick, save, open again; change the agent | All states of the table under "Screens"; the tick is kept; then gone |
+| S-051.16 | happy | Calendar entry and task panel (screen test) | open, tick, save, open again; change the agent, save, open again from the calendar | All states of the table under "Screens"; the tick is kept; then gone, without loading the calendar again |
+| S-051.17 | error | approved; the encrypted store can't be read, later it can (forced) | read the task; open the entry; fires; then the store works again: Retry | `valid` is false and the log has an error; the error with Retry instead of the list; M-57, nothing typed. Then the tick is there and `valid` is true |
+| S-051.18 | alternate | login A approved yesterday | a person saves A again; then A and B | Date of A unchanged and no new audit entry; then A still has its date, B has the new one, and there is one new audit entry, for B |
 
 ---
 ## Test-Driven Development Plan
@@ -1270,7 +1276,7 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 | Level | What | Where |
 |---|---|---|
 | Acceptance, real Chrome | Every scenario S-001 to S-034, and S-037 to S-040, S-042, S-044, S-049, S-050 | `pkg/tools/browser/parity_*_test.go`, one file per requirement area; test names `TestParity_S001_1_…` so each scenario is found by its number |
-| Whole program, real Chrome | S-001.11, S-017.8, S-017.9, S-017.11, S-017.15 to .21, S-022, S-023.5, .6, .9, S-024.1, .2, .9 to .17, S-043, S-045, S-049.7, S-051 | `pkg/agent`, `pkg/gateway`. The model is a script there, the browser is real. S-024.1, S-024.10 and S-051.15 depend on what a real model decides; they run in addition with the UAT model |
+| Whole program, real Chrome | S-001.11, S-017.8, S-017.9, S-017.11, S-017.15 to .21, S-022, S-023.5, .6, .9, S-024.1, .2, .9 to .18, S-043, S-045, S-049.7, S-051 | `pkg/agent`, `pkg/gateway`. The model is a script there, the browser is real. S-024.1, S-024.10 and S-051.15 depend on what a real model decides; they run in addition with the UAT model |
 | Without browser | Name cleaning, matching of sites, keys, limits, strict options, text sizes | next to the code |
 | Screen | Card kind, two fields, list group, field "Website logins", states, keyboard | `src/components/chat`, `agents`, `calendar`, `workspaces` |
 | Measurement | S-037, S-038, S-047, comparison with Playwright | measuring stick of the browser study, `tests/e2e` for the live view |
@@ -1388,7 +1394,7 @@ A step in which ours is slower on purpose is listed with its reason (today: typi
 
 | Question | Answer |
 |---|---|
-| Can an agent call it? | Mia and Jim: all 20 tools, found by search. The tool list, the explicit permission for every agent and the words by which the search finds a tool are part of package B; checked by S-036.1, S-036.2 and S-043.1 |
+| Can an agent call it? | Mia, Jim, Planner, Researcher and General Purpose: all 20 tools, found by search. The tool list and the words by which the search finds a tool are part of package B, the permissions of package J; checked by S-036.1, S-036.2 and S-043.1 |
 | Do agents know of it? | The sentence about browser tools in their instructions names the 20, upload included |
 | Is there a screen? | Card, list and the Calendar field for logins; everything else is used by asking an agent |
 
@@ -1429,7 +1435,7 @@ A package is a unit of work, not a person: one developer may own several. Sizes:
 | Package | Owner | Files it alone writes | Waits for | What the founder can see | Size |
 |---|---|---|---|---|---|
 | **A Upgrade** (#2341) | backend-lead | Until "UPGRADE GREEN" the whole `pkg/tools/browser` with its existing tests, `go.mod`, `go.sum` | — | Nothing new; the live view works as before | XL |
-| **B Frame and shared files** | backend-lead | `register.go`, `metadata.go`, `audit.go`; new `tool_options.go` (strict options), `tab_watch.go` (announces a started browser, a new tab, an embedded page), `turn_end.go` (what a turn must close), `result_notes.go` (lines added to every result); `pkg/audit/events.go`; `pkg/config/defaults.go`; `pkg/coreagent/seed.go`, `role_policies_adr090.go`; `pkg/tools/auto_approve.go` (four tools, FR-043); `src/lib/autoApproveAskGroups.ts`, `toolVisibility.ts`; dated notes in ADR-092, ADR-075 (D2.6), ADR-085 (D3) and ADR-055 (browser tabs); all pages in `docs/` | A | With Auto-approve on, uploads and page scripts no longer ask; the guide pages | L |
+| **B Frame and shared files** | backend-lead | `register.go`, `metadata.go`, `audit.go`; new `tool_options.go` (strict options), `tab_watch.go` (announces a started browser, a new tab, an embedded page), `turn_end.go` (what a turn must close), `result_notes.go` (lines added to every result); `pkg/audit/events.go`; all pages in `docs/`, without the ADR notes | A | The guide pages | L |
 | **C Finding** (#1033) | backend-lead | `target.go`, `text_selector.go`, `actionable.go`, `locator_probe.go`, `tools_dialog.go`; new `frames.go` (the one function that attaches); `tool_select.go`; `exec_resolver.go` (start option) | B's split | The agent fills an embedded payment form; asks when three "Delete" fit | L |
 | **D Own tabs** (#695) | backend-lead | new `turn_scope.go`, `control_gate.go` (both cut out by B); `key.go`, `manager_lease.go`, `manager.go`, `tabs.go`, `manager_tabs.go`, `tab_open.go`, `tools_handover.go`; `pkg/agent/loop.go`, `loop_browser.go`, `browser_deferral.go`, `session_worker.go`; `loop_run_turn_tools.go` **until step 2 is merged** | B's split | The agent works on while you drive | L |
 | **E Pages and network** | backend-lead | `tool_navigate.go`, `address_check.go`; new `page_view.go`, `answer_rules.go`; `live_viewport_frame.go` | B's split; C for embedded pages | Back and forward, phone screen, imitated answers, true reasons for failed pages | M |
@@ -1437,10 +1443,10 @@ A package is a unit of work, not a person: one developer may own several. Sizes:
 | **G Reading and forms** | backend-lead | `tool_get_text.go`, `tool_type.go`, `tool_evaluate.go`, `tools_snapshot.go`; new `form_fill.go`, `page_log.go` | C; J for the password line | A whole form in one step; "why does my page not work?" | L |
 | **H Files and pictures** | backend-lead | `tool_upload.go`, `tool_screenshot.go`; new `downloads.go`, `page_pdf.go`, `recording.go`; `capture_session.go`, `captureext/embedded/*` | C; T-02 for video | Upload, download, PDF, recorded runs | XL |
 | **I Several steps** | backend-lead | new `tools_steps.go`, `pkg/agent/browser_steps.go`; `pkg/agent/loop_run_turn_tools.go` **from step 4** | B, D merged | Several steps in one call | M |
-| **J Logins** | backend-lead; frontend-lead for the screens | Backend: new `tools_login.go`, `saved_login.go`, `page_storage.go`, `site_match.go`; `pkg/tools/request_secret.go`, `list_secrets.go`; `pkg/secretrequest/*`; `pkg/agent/secret_request_wire.go` (going on after the card); `pkg/credentials/*`; the delete paths of agents and workspaces (`pkg/gateway/rest_agents.go`, `rest_workspaces.go`, `pkg/sysagent/tools/agent.go`, `workspace.go`); all of `contracts/` and the generated files, also for N. Screens: `SecretRequestCard.tsx`, `AgentPrivateSecrets.tsx` | C, E, G for typing and loading | The card for a website login; the agent signs in by itself | L, S |
+| **J Logins** | backend-lead; frontend-lead for the screens | Backend: new `tools_login.go`, `saved_login.go`, `page_storage.go`, `site_match.go`; `pkg/tools/request_secret.go`, `list_secrets.go`; `pkg/secretrequest/*`; `pkg/agent/secret_request_wire.go` (going on after the card); `pkg/credentials/*`; the delete paths of agents and workspaces (`pkg/gateway/rest_agents.go`, `rest_workspaces.go`, `pkg/sysagent/tools/agent.go`, `workspace.go`); all of `contracts/` and the generated files, also for N. For FR-043: `pkg/tools/auto_approve.go` (four tools; `autoPathCovered` stays unchanged); `pkg/config/defaults.go`; `pkg/coreagent/role_policies_adr090.go`, `seed.go` with its list of tool names, and that list's twin `pkg/gateway/gateway_sandbox.go::buildKnownBuiltinToolNames`; `src/lib/autoApproveAskGroups.ts`, `toolVisibility.ts`; dated notes in ADR-092, ADR-075 (D2.6), ADR-085 (D3) and ADR-055 (browser tabs). Screens: `SecretRequestCard.tsx`, `AgentPrivateSecrets.tsx` | C, E, G for typing and loading | The card for a website login; the agent signs in by itself; with Auto-approve on, uploads and page scripts no longer ask | L, S |
 | **N Logins in scheduled tasks** | backend-lead; frontend-lead for the screens | Backend: `pkg/task/task.go`, `store.go` (one place clears approvals when the agent changes), `fieldrules.go` (`approved_login_references` for persons only), new `approved_logins.go`; `pkg/taskwire/task.go` (what screens and `get_task` read); `pkg/tools/task.go`, `task_create_fields.go`, `task_update_fields.go`; `pkg/gateway/rest_tasks.go`, `rest_task_wire.go`, `middleware/person_session.go`. Screens: new `src/components/workspaces/TaskWebsiteLogins.tsx`; `src/components/calendar/CalendarEventSlideOver.tsx`, `src/components/workspaces/TaskDetailPanel.tsx` | J's contract; J for the check at typing | "Website logins" in the Calendar entry; the Monday run signs in | M, M |
 | **K Tool texts** | prometheus-prompt-engineer | new `tool_texts.go`; `pkg/coreagent/prompts_adr090.go` | B's split; final options of each step | Agents use the new abilities without being told | M (text) |
-| **L Tests** | qa-lead, two authors: "logins and permissions" (FR-023, 024, 041, 043, 051); "pages" (everything else, and the shared test pages) | After "UPGRADE GREEN" all `*_test.go` in `pkg/tools/browser`; from the start all other tests, `*.test.ts(x)`, test pages, permission lists used as test data | This spec checked | Nothing; every row is proven | XL: 252 scenarios |
+| **L Tests** | qa-lead, two authors: "logins and permissions" (FR-023, 024, 041, 043, 051); "pages" (everything else, and the shared test pages) | After "UPGRADE GREEN" all `*_test.go` in `pkg/tools/browser`; from the start all other tests, `*.test.ts(x)`, test pages, permission lists used as test data | This spec checked | Nothing; every row is proven | XL: 255 scenarios |
 | **M Measurement** | qa-lead, not one of L's authors | Nothing in the repository | Steps 2 to 5 merged | The numbers against Playwright | M |
 
 ### What can start today, before "UPGRADE GREEN"
@@ -1450,9 +1456,9 @@ Until then nobody but A writes in `pkg/tools/browser`, tests included. A then ha
 | Package | Part that can start |
 |---|---|
 | A | Running |
-| B | `auto_approve.go` with its settings list, the four ADR notes, first version of the guide pages |
+| B | First version of the guide pages |
 | H | Trial T-02, on a test page of its own outside the repository |
-| J | Contract first; then encrypted store, `request_secret`, going on after the card, both screens |
+| J | Contract first; then the files for FR-043 with the four ADR notes, encrypted store, `request_secret`, going on after the card, both screens |
 | N | After the contract: everything but the last check together with J |
 | K | First version of all 20 texts as a text file, measured; it must exist before step 3 |
 | L | Test pages; tests of N and of J's first part; the scenarios of step 2 as drafts outside the browser folder |
@@ -1516,7 +1522,7 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-021 | Long pages | B21 | US-3 | S-021.1 to .6 | 6 | 3 | G | 12 | 7 |
 | FR-022 | Several steps | B22 | US-6 | S-022.1 to .11 | 11 | 4 | I | 23 | 5, 7 |
 | FR-023 | Keep and load a login | B23 | US-5 | S-023.1 to .11 | 11 | 4 | J | 20, 21 | 4, 5 |
-| FR-024 | Website login by card | B24 | US-5 | S-024.1 to .17 | 17 | 4 | J | 18, 19, 22 | 4, 8, 9 |
+| FR-024 | Website login by card | B24 | US-5 | S-024.1 to .18 | 18 | 4 | J | 18, 19, 22 | 4, 8, 9 |
 | FR-025 | Imitated answers | B25 | US-6 | S-025.1 to .7 | 7 | 5 | E | 24 | 3, 7 |
 | FR-026 | Recording | B26 | US-6 | S-026.1 to .7 | 7 | 5 | H | 25 | 3, 7 |
 | FR-027 | Captcha | B27 | US-7 | S-027.1 to .6 | 6 | 3 | F | 14 | 2, 8 |
@@ -1535,16 +1541,16 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-040 | File path check | brief, rule 3 | US-1 | S-040.1 | 1 | 3 | H | 09 | 5 |
 | FR-041 | Passwords in results | B1 | US-5 | S-024.12, S-024.13 | (2) | 4 | J | 18 | 4 |
 | FR-042 | Address check | as today | US-8 | S-042.1 to .2 | 2 | 2 | E | 04 | 8 |
-| FR-043 | Permissions | founder | US-8 | S-043.1 to .4 | 4 | 2 to 5 | B | 07, 20 | 5, 6 |
+| FR-043 | Permissions | founder | US-8 | S-043.1 to .4 | 4 | 2 to 5 | J | 07, 20 | 5, 6 |
 | FR-044 | Fail fast | brief, rule 6 | US-3 | S-044.1 to .2 | 2 | 2 to 5 | B, all | 04 | 8 |
 | FR-045 | Audit | ADR-075 | US-8 | S-045.1 | 1 | 3 to 5 | B | 18 | 5 |
 | FR-047 | Live view unharmed | order | US-8 | S-047.1 | 1 | 1 to 5 | all, M | 01, 16 | none: unchanged |
 | FR-048 | Finished | rule 8 | US-8 | S-048.1 | 1 | end | M, L | all | none: process |
 | FR-049 | A person takes the wheel | architect | US-4 | S-049.1 to .7 | 7 | 2 to 5 | D, all | 01, 05 | 1 |
 | FR-050 | Honest failures | architect | US-3 | S-050.1 to .2 | 2 | 2 to 5 | B, all | 09 | 8 |
-| FR-051 | Login in a scheduled task | B2 | US-5 | S-051.1 to .16 | 16 | 4 | N | 28, 29 | 10, 8 |
+| FR-051 | Login in a scheduled task | B2 | US-5 | S-051.1 to .18 | 18 | 4 | N | 28, 29 | 10, 8 |
 
-**252 scenarios**, 208 of them for the 27 rows and the 7 additions. No requirement is without a scenario, a step and a package. Table-driven scenarios run many cases under one number.
+**255 scenarios**, 209 of them for the 27 rows and the 7 additions. No requirement is without a scenario, a step and a package. Table-driven scenarios run many cases under one number.
 
 ---
 ## Assumptions
