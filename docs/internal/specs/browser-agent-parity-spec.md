@@ -482,6 +482,7 @@ An unknown option MUST be refused by name (M-65). Options that do not go togethe
 | The person takes the tick away | Gone, also while the task runs: the next fill is refused with M-56 |
 
 - It holds for every unattended run of that task. If a person starts the task and can answer, no approval is needed, as in a chat, and the login stored now is used.
+- Only the task's own agent can use an approved login. A helper that the scheduled task starts types no login, even if it is approved for the task (M-76).
 - No new notification kind, no new screen, no general permission system.
 
 ---
@@ -556,6 +557,7 @@ Fixed parts are exact; `<…>` is filled in. All start with the tool's name and 
 | M-73 | `text is what gets typed. Name the field with selector, or role with name. Nothing was typed.` |
 | M-74 | `another agent is saving or loading a login in this browser. Nothing was done. Try again in a moment.` |
 | M-75 | `no login is saved for <site>, and nobody can be asked in this run. A person can enter it in a chat with you and approve it in the task's Calendar entry. Do not try again; report this.` |
+| M-76 | `the login "<label>" for <site> can only be used by the task's own agent, not by a helper, so nothing was typed. Report this to the agent that started you; it can sign in itself.` |
 
 Numbers missing in this list are not used.
 
@@ -1267,6 +1269,8 @@ A person holds the wheel on `/form` from the start in all but S-017.13. Tabs are
 | S-051.16 | happy | Calendar entry and task panel (screen test) | open, tick, save, open again; change the agent, save, open again from the calendar | All states of the table under "Screens"; the tick is kept; then gone, without loading the calendar again |
 | S-051.17 | error | approved; the encrypted store can't be read, later it can (forced) | read the task; open the entry; fires; then the store works again: Retry | `valid` is false and the log has an error; the error with Retry instead of the list; M-57, nothing typed. Then the tick is there and `valid` is true |
 | S-051.18 | alternate | login A approved yesterday | a person saves A again; then A and B | Date of A unchanged and no new audit entry; then A still has its date, B has the new one, and there is one new audit entry, for B |
+| S-051.19 | error | approved; the task's agent starts a helper | fires; the helper types `saved_login: password` | M-76, nothing typed |
+| S-051.20 | alternate | approved; the task's agent starts a helper | fires; the helper reports back; then the task's own agent types `saved_login: password` | Typed |
 
 ---
 ## Test-Driven Development Plan
@@ -1405,7 +1409,7 @@ A step in which ours is slower on purpose is listed with its reason (today: typi
 | DOC-1 | `docs/browser.md` | "How to take over from the agent", steps 3 and 4 and the diagram: the agent goes on in a tab of its own; your message gives the wheel back, also while it works | 2 |
 | DOC-2 | `docs/browser.md` | New part "What the agent can do": files, forms, embedded pages, captcha, what stays impossible | 3 |
 | DOC-3 | `docs/browser.md` | New part "Test a website": messages, requests, phone screen, imitated answers, recording; video not on Windows | 4, 5 |
-| DOC-4 | `docs/browser.md`, `docs/security.md` | New part "Logins": the card first, exact site, shared browser of a workspace, saved login, how to remove. The sentence of FR-041, and: once signed in, a website stays signed in for every agent of that workspace | 4 |
+| DOC-4 | `docs/browser.md`, `docs/security.md` | New part "Logins": the card first, exact site, shared browser of a workspace, saved login, how to remove. The sentence of FR-041, and: once signed in, a website stays signed in for every agent of that workspace. In `docs/browser.md` also: "Only the task's own agent can use an approved login. A helper it starts can't; the agent has to sign in itself." | 4 |
 | DOC-5 | `docs/security.md` | Permissions: `browser_login`, `browser_steps`, upload offered. The list "Always asks when set to Ask" loses "Browser scripts and uploads". Uploads can be any file the agent can read. New audit entries | 3, 4 |
 | DOC-6 | `docs/tools.md` | Rows of the browser tools and their permissions; the part on Auto-approve: uploads and page scripts no longer ask | 2 to 5 |
 | DOC-7 | `docs/reference/built-in-tools.md` | All 20 tools with options and their mark "Under Auto" | 2 to 5 |
@@ -1446,7 +1450,7 @@ A package is a unit of work, not a person: one developer may own several. Sizes:
 | **J Logins** | backend-lead; frontend-lead for the screens | Backend: new `tools_login.go`, `saved_login.go`, `page_storage.go`, `site_match.go`; `pkg/tools/request_secret.go`, `list_secrets.go`; `pkg/secretrequest/*`; `pkg/agent/secret_request_wire.go` (going on after the card); `pkg/credentials/*`; the delete paths of agents and workspaces (`pkg/gateway/rest_agents.go`, `rest_workspaces.go`, `pkg/sysagent/tools/agent.go`, `workspace.go`); all of `contracts/` and the generated files, also for N. For FR-043: `pkg/tools/auto_approve.go` (four tools; `autoPathCovered` stays unchanged); `pkg/config/defaults.go`; `pkg/coreagent/role_policies_adr090.go`, `seed.go` with its list of tool names, and that list's twin `pkg/gateway/gateway_sandbox.go::buildKnownBuiltinToolNames`; `src/lib/autoApproveAskGroups.ts`, `toolVisibility.ts`; dated notes in ADR-092, ADR-075 (D2.6), ADR-085 (D3) and ADR-055 (browser tabs). Screens: `SecretRequestCard.tsx`, `AgentPrivateSecrets.tsx` | C, E, G for typing and loading | The card for a website login; the agent signs in by itself; with Auto-approve on, uploads and page scripts no longer ask | L, S |
 | **N Logins in scheduled tasks** | backend-lead; frontend-lead for the screens | Backend: `pkg/task/task.go`, `store.go` (one place clears approvals when the agent changes), `fieldrules.go` (`approved_login_references` for persons only), new `approved_logins.go`; `pkg/taskwire/task.go` (what screens and `get_task` read); `pkg/tools/task.go`, `task_create_fields.go`, `task_update_fields.go`; `pkg/gateway/rest_tasks.go`, `rest_task_wire.go`, `middleware/person_session.go`. Screens: new `src/components/workspaces/TaskWebsiteLogins.tsx`; `src/components/calendar/CalendarEventSlideOver.tsx`, `src/components/workspaces/TaskDetailPanel.tsx` | J's contract; J for the check at typing | "Website logins" in the Calendar entry; the Monday run signs in | M, M |
 | **K Tool texts** | prometheus-prompt-engineer | new `tool_texts.go`; `pkg/coreagent/prompts_adr090.go` | B's split; final options of each step | Agents use the new abilities without being told | M (text) |
-| **L Tests** | qa-lead, two authors: "logins and permissions" (FR-023, 024, 041, 043, 051); "pages" (everything else, and the shared test pages) | After "UPGRADE GREEN" all `*_test.go` in `pkg/tools/browser`; from the start all other tests, `*.test.ts(x)`, test pages, permission lists used as test data | This spec checked | Nothing; every row is proven | XL: 255 scenarios |
+| **L Tests** | qa-lead, two authors: "logins and permissions" (FR-023, 024, 041, 043, 051); "pages" (everything else, and the shared test pages) | After "UPGRADE GREEN" all `*_test.go` in `pkg/tools/browser`; from the start all other tests, `*.test.ts(x)`, test pages, permission lists used as test data | This spec checked | Nothing; every row is proven | XL: 257 scenarios |
 | **M Measurement** | qa-lead, not one of L's authors | Nothing in the repository | Steps 2 to 5 merged | The numbers against Playwright | M |
 
 ### What can start today, before "UPGRADE GREEN"
@@ -1548,9 +1552,9 @@ Row "A1" is row 1 of table A in the coverage list. Tests are named after the sce
 | FR-048 | Finished | rule 8 | US-8 | S-048.1 | 1 | end | M, L | all | none: process |
 | FR-049 | A person takes the wheel | architect | US-4 | S-049.1 to .7 | 7 | 2 to 5 | D, all | 01, 05 | 1 |
 | FR-050 | Honest failures | architect | US-3 | S-050.1 to .2 | 2 | 2 to 5 | B, all | 09 | 8 |
-| FR-051 | Login in a scheduled task | B2 | US-5 | S-051.1 to .18 | 18 | 4 | N | 28, 29 | 10, 8 |
+| FR-051 | Login in a scheduled task | B2 | US-5 | S-051.1 to .20 | 20 | 4 | N | 28, 29 | 10, 8 |
 
-**255 scenarios**, 209 of them for the 27 rows and the 7 additions. No requirement is without a scenario, a step and a package. Table-driven scenarios run many cases under one number.
+**257 scenarios**, 209 of them for the 27 rows and the 7 additions. No requirement is without a scenario, a step and a package. Table-driven scenarios run many cases under one number.
 
 ---
 ## Assumptions
