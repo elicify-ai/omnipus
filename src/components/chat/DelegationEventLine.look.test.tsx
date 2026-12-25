@@ -79,7 +79,9 @@ describe.each(kinds)('the %s delegation line', (kind) => {
     const text = Array.from(line.querySelectorAll('span')).find((span) => !span.matches('.sr-only') && (span.textContent ?? '').length > 0)
     expect(text, 'the sentence').toBeDefined()
     expect(colourOf(text!, line), 'muted text').toBe('--color-muted')
-    expect(document.body.querySelectorAll(LIVE_REGIONS), 'not announced').toHaveLength(0)
+    // The catalogued button keeps one empty status region; an empty region says nothing.
+    const announced = Array.from(document.body.querySelectorAll(LIVE_REGIONS)).map((region) => region.textContent?.trim()).filter(Boolean)
+    expect(announced, 'not announced').toEqual([])
     expect(line.querySelector('[class*="animate-"]'), 'nothing moves').toBeNull()
   })
 })

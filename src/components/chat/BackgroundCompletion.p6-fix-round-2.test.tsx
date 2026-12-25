@@ -181,6 +181,9 @@ describe('R5: cold REST system/error uses the error presentation', () => {
     expect(fetchHistory, 'instrument: requested real REST history path').toHaveBeenCalledTimes(1)
     expect(messages(sid).find((message) => message.id === saved.id)).toMatchObject({ content: text, status: 'error' })
     expect(screen.getByText(text), 'R5: error text itself stays visible').toBeInTheDocument()
-    expectErrorLines(document.body, text) // R5: saved system/error must not use a neutral grey pill
+    // R5: a saved system/error is never a neutral grey pill. In the older page,
+    // newer messages of the person's follow the error, so it is settled: muted
+    // sign and text, error line kept (§11.1 LK-6).
+    expectErrorLines(document.body, text, 1, { settled: mode === 'older' })
   })
 })

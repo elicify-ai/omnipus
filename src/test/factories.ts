@@ -56,7 +56,7 @@ export function makeAgent(overrides: Partial<Agent> = {}): Agent {
 }
 
 // Terminal latest-page metadata for the small narration-only replay fixtures.
-export function makeSnapshotHistory(rowCount: 0 | 1 | 2): Pick<SessionSnapshotFrame, 'has_earlier' | 'has_later' | 'page_info'> {
+export function makeSnapshotHistory(rowCount: 0 | 1 | 2 | 3): Pick<SessionSnapshotFrame, 'has_earlier' | 'has_later' | 'page_info'> {
   const firstPosition = `hp1_${'A'.repeat(43)}`
   return {
     has_earlier: false,

@@ -113,8 +113,10 @@ export function errorLines(root: Element, text: string): HTMLElement[] {
 /**
  * `count` lines of the §11.1 error shape carry `text`, and `root` shows no
  * "Error" word. With `soft`, a failed check is reported and the test goes on.
+ * With `settled`, the chat has carried on after the line, so its sign and text
+ * are muted (LK-6); the hidden prefix and the icon stay.
  */
-export function expectErrorLines(root: HTMLElement, text: string, count = 1, { soft = false } = {}): HTMLElement[] {
+export function expectErrorLines(root: HTMLElement, text: string, count = 1, { soft = false, settled = false } = {}): HTMLElement[] {
   const check = <T,>(actual: T, message: string) => (soft ? expect.soft(actual, message) : expect(actual, message))
   check(within(root).queryAllByText('Error', { exact: true }), 'no visible "Error" word').toHaveLength(0)
   const lines = errorLines(root, text)
@@ -127,9 +129,16 @@ export function expectErrorLines(root: HTMLElement, text: string, count = 1, { s
     check(prefixes, 'one visually hidden "Error:" prefix').toHaveLength(1)
     check(prefixes.every((node) => !node.closest('[aria-hidden="true"]')), 'screen readers hear the prefix').toBe(true)
     check(errorIcons(line), 'the XCircle icon').toHaveLength(1)
-    check([line, ...line.querySelectorAll('*')].some((node) => node.classList.contains(ERROR_COLOUR)), 'the error colour token').toBe(true)
+    const coloured = [line, ...line.querySelectorAll('*')].some((node) => node.classList.contains(ERROR_COLOUR))
+    check(coloured, settled ? 'no error colour once the chat carried on' : 'the error colour token').toBe(!settled)
     const holder = textElement(line, text)
-    check(holder && textColour(holder, line), 'secondary text').toBe('--color-secondary')
+    if (settled) {
+      const [sign] = errorIcons(line)
+      check(sign && textColour(sign, line), 'a muted sign').toBe('--color-muted')
+      check(holder && textColour(holder, line), 'muted text').toBe('--color-muted')
+    } else {
+      check(holder && textColour(holder, line), 'secondary text').toBe('--color-secondary')
+    }
     check(holder !== undefined && !isBold(holder, line), 'text that is not bold').toBe(true)
   }
   return lines

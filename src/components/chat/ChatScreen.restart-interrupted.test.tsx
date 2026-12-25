@@ -724,7 +724,7 @@ describe('S-59 — a newer turn removes the restart notice and its button', () =
     }
 
     expect(colourOf(notice.querySelector('svg')!)).toBe('--color-error')
-    expect(colourOf(within(notice).getByText('The restart cut this answer off.'))).toBe('--color-secondary')
+    expect(colourOf(within(notice).getByText('Interrupted · The restart cut this answer off. Send a message to continue.'))).toBe('--color-secondary')
     const link = within(notice).getByRole('button', { name: 'Generate again' })
     expect(link.className).toContain('underline-offset-4')
     expect(link.className).toContain('hover:underline')
@@ -750,7 +750,8 @@ describe('S-59 — a newer turn removes the restart notice and its button', () =
 
   it('an answer for a newer turn streams in from another tab or device', async () => {
     await noticeWithButton()
-    feed(answerFrames)
+    // Frames arrive one message at a time, and each is drawn before the next.
+    for (const frame of answerFrames) feed([frame])
     await waitFor(() => expect(queryClient.isFetching({ queryKey: ['sessions'] })).toBe(0))
     expect(screen.getByText('Fresh answer')).toBeInTheDocument()
     expectNoticeAndButtonGone()

@@ -23,6 +23,17 @@ vi.mock('@assistant-ui/react', async () => ({
   useExternalStoreRuntime: () => ({}),
   AssistantRuntimeProvider: ({ children }: { children: ReactNode }) => children,
 }))
+// The notice lines read the saved session list too. A test that serves it sets
+// this network double; otherwise the real request is made, as before.
+const sessionsPort = vi.hoisted(() => ({ serve: undefined as undefined | (() => Promise<unknown>) }))
+vi.mock('@/lib/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/lib/api')>()
+  return {
+    ...actual,
+    fetchSessions: (...args: Parameters<typeof actual.fetchSessions>) =>
+      sessionsPort.serve ? sessionsPort.serve() : actual.fetchSessions(...args),
+  }
+})
 const SID = 'uat-reconnect-session'
 // Both reconnect snapshots select one saved narration source; controls and the
 // pre-drop live token do not become additional historical groups (D3/D4).
@@ -140,18 +151,17 @@ describe('U4 — reconnect behaviour through real runtime/socket callbacks', () 
   })
 
   it('refreshes lifecycle metadata before a held catch-up boundary without publishing partial history', async () => {
-    await connect()
     let serverLifecycle: Session['status'] = 'active'
-    const lifecycle = new QueryObserver(queryClient, {
-      queryKey: ['sessions'],
-      // Network boundary only: the production cache and lifecycle observer stay real.
-      queryFn: async (): Promise<Session[]> => [{
-        id: SID, type: 'main', agent_id: 'jim', title: 'Jim main', status: serverLifecycle,
-        channel: 'web', partitions: [], created_at: '2026-10-06T00:00:00Z', updated_at: '2026-10-06T00:00:01Z',
-        stats: { tokens_in: 0, tokens_out: 0, tokens_total: 0, cost: 0, tool_calls: 0, message_count: 0 },
-      }],
-      staleTime: Infinity,
-    })
+    // Network boundary only: the production cache and lifecycle observers stay
+    // real. The notice lines read the same list, so they get the same answer.
+    const serveSessions = async (): Promise<Session[]> => [{
+      id: SID, type: 'main', agent_id: 'jim', title: 'Jim main', status: serverLifecycle,
+      channel: 'web', partitions: [], created_at: '2026-10-06T00:00:00Z', updated_at: '2026-10-06T00:00:01Z',
+      stats: { tokens_in: 0, tokens_out: 0, tokens_total: 0, cost: 0, tool_calls: 0, message_count: 0 },
+    }]
+    sessionsPort.serve = serveSessions
+    await connect()
+    const lifecycle = new QueryObserver(queryClient, { queryKey: ['sessions'], queryFn: serveSessions, staleTime: Infinity })
     const unsubscribe = lifecycle.subscribe(() => {})
     try {
       await flushFrames()
@@ -177,6 +187,7 @@ describe('U4 — reconnect behaviour through real runtime/socket callbacks', () 
       expect(useChatStore.getState().sessionsById[SID].awaitingCatchUp).toBe(false)
     } finally {
       unsubscribe()
+      sessionsPort.serve = undefined
     }
   })
 

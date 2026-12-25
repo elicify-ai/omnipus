@@ -138,8 +138,33 @@ function expectLinkAction(button: HTMLElement): void {
   expect(button.className).not.toMatch(/hover:bg-|(^|\s)border/)
 }
 
-const announcedBy = (text: string) =>
-  Array.from(document.body.querySelectorAll(LIVE_REGIONS)).filter((region) => region.textContent?.includes(text))
+/**
+ * Watches for `text` being put into a live region from now on, which is what a
+ * screen reader speaks. Text that only leaves a region is not spoken. Returns a
+ * function that stops the watch and gives what was put in.
+ */
+function watchAnnouncements(text: string): () => string[] {
+  const spoken: string[] = []
+  const collect = (records: MutationRecord[]) => {
+    for (const record of records) {
+      for (const node of record.type === 'characterData' ? [record.target] : Array.from(record.addedNodes)) {
+        const own = node instanceof Element ? node : node.parentElement
+        const region = own?.closest(LIVE_REGIONS)
+        const inside = node instanceof Element ? Array.from(node.querySelectorAll(LIVE_REGIONS)) : []
+        for (const element of [...(region ? [node] : []), ...inside]) {
+          if (element.textContent?.includes(text)) spoken.push(element.textContent)
+        }
+      }
+    }
+  }
+  const observer = new MutationObserver(collect)
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+  return () => {
+    collect(observer.takeRecords())
+    observer.disconnect()
+    return spoken
+  }
+}
 
 beforeEach(() => {
   useChatStore.setState(useChatStore.getInitialState(), true)
@@ -269,21 +294,22 @@ describe('a failed reply once the chat has carried on (LK-6)', () => {
     expect(signColour(line())).toBe('--color-error')
     expect(textColour(line(), sentence)).toBe('--color-secondary')
     expectLinkAction(within(line()).getByRole('button', { name: 'Switch model' }))
-    const announcedBefore = announcedBy(sentence).length
+    const spoken = watchAnnouncements(sentence)
 
     receive({ type: 'user_message', session_id: SID, id: 'next', content: 'Next question', timestamp: AT })
+    await act(async () => {})
 
     expect(signColour(line())).toBe('--color-muted')
     expect(textColour(line(), sentence)).toBe('--color-muted')
     expect(within(line()).queryAllByRole('button')).toEqual([])
     expect(hiddenPrefixes(line())).toEqual(['Error:'])
-    expect(announcedBy(sentence).length, 'settling announces nothing new').toBe(announcedBefore)
+    expect(spoken(), 'settling announces nothing new').toEqual([])
   })
 })
 
 describe("the server's own lines (LK-3, LK-4)", () => {
   const systemLine = (line_type: 'info' | 'warning', text: string): ServerFrame => ({
-    type: 'system_line', session_id: SID,
+    type: 'system_line', session_id: SID, seq: 1,
     line: { line_id: `line-${line_type}`, line_type, text, min_level: 'normal', created_at: AT },
   })
 
