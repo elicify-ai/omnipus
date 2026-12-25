@@ -154,7 +154,7 @@ export function systemLineAnnouncement(line: SystemLineContent): string {
   return `${prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`
 }
 
-export function SystemLine({ line, provenance, onAction, button, announcement: announcementOverride, liveRegion = true, testId = 'system-line', textTestId, dataAttributes, state, textLayout, emphasis = false, settled = false }: SystemLineProps) {
+export function SystemLine({ line, provenance, onAction, button, announcement: announcementOverride, liveRegion = true, testId = 'system-line', textTestId, dataAttributes, state, textLayout, emphasis = false, settled: settledProp = false }: SystemLineProps) {
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const reducedMotion = usePrefersReducedMotion()
   const style = LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info
@@ -162,6 +162,8 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
   // A line still in progress shows a clock; the colour stays the type's.
   const IconComponent = inProgress ? Clock : style.icon
   const iconName = inProgress ? 'Clock' : style.iconName
+  // A line the adapter knows to be over (a finished event) is settled too.
+  const settled = settledProp || line.settled === true
   const bright = !settled && (emphasis || EMPHASIS_TYPES.has(line.line_type))
   const animate = inProgress && !reducedMotion
 
