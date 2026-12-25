@@ -1,68 +1,45 @@
 /**
- * One muted, single-line delegation event. Not a published control: it
- * composes the catalogued Button for [open] and the existing grey-line
- * grammar (caption size, muted colour). The leading mark is a Phosphor
- * icon, not an emoji glyph.
+ * Delegation lines (notifications spec §11.2, row "Delegation line"): one
+ * line per helper or background-command event, drawn by the shared
+ * SystemLine. The line type comes from the event kind (adapter); "[open]"
+ * opens the helper's own chat. A line reports one event, so it never shows
+ * progress, and it is never announced.
  */
 import { Children, Fragment, createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowRight, Check, Prohibit, Warning } from '@phosphor-icons/react'
 import { ChatColumn } from './ChatColumn'
+import { SystemLine } from './SystemLine'
 import { useNavigate } from '@tanstack/react-router'
 import { useMessage } from '@assistant-ui/react'
-import { Button } from '@/components/ui/button'
+import { carrierToSystemLine } from '@/lib/system-line-adapter'
 import { delegationEventLineText, delegationEventShowsOpen } from '@/lib/delegationEventLine'
-import type { DelegationEvent, DelegationEventKind } from '@/lib/delegationEvents.types'
+import type { DelegationEvent } from '@/lib/delegationEvents.types'
 import { appendUnclaimedCalls } from '@/lib/delegationEventPlacement'
-
-function LineMark({ kind }: { kind: DelegationEventKind }) {
-  const common = { size: 12, 'aria-hidden': true as const, className: 'shrink-0' }
-  switch (kind) {
-    case 'finished':
-    case 'bash_finished':
-      return <Check weight="bold" {...common} />
-    case 'stopped':
-    case 'refused':
-    case 'bash_failed':
-      return <Warning {...common} />
-    case 'cancelled':
-    case 'bash_stopped':
-      return <Prohibit {...common} />
-    default:
-      return <ArrowRight {...common} />
-  }
-}
 
 export function DelegationEventLine({ event }: { event: DelegationEvent }) {
   const navigate = useNavigate()
   const text = delegationEventLineText(event)
   const childSessionId = event.childSessionId
   const showOpen = delegationEventShowsOpen(event) && typeof childSessionId === 'string'
+  const line = carrierToSystemLine({ type: 'delegation_line', line_id: event.id, text, kind: event.kind })
+  if (!line) return null
   return (
-    <div
-      data-testid="delegation-event-line"
-      data-event-kind={event.kind}
-      data-event-id={event.id}
-      className="flex min-w-0 items-center gap-[var(--space-1)] px-[var(--space-3)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)] text-[var(--color-muted)]"
-    >
-      <LineMark kind={event.kind} />
-      {/* Hands-on round 2 (VA-01): a long line (a refusal reason at 375 px)
-          wraps instead of being cut behind an ellipsis. */}
-      <span className="min-w-0 wrap-break-word">{text}</span>
-      {showOpen && (
-        <Button
-          type="button"
-          variant="link"
-          size="sm"
-          data-testid="delegation-event-open"
-          className="h-auto shrink-0 px-0 py-0 text-[length:var(--type-caption-size)]"
-          onClick={() => {
-            void navigate({ to: '/sessions/$sessionId', params: { sessionId: childSessionId } })
-          }}
-        >
-          [open]
-        </Button>
-      )}
-    </div>
+    <SystemLine
+      line={line}
+      provenance="history"
+      liveRegion={false}
+      testId="delegation-event-line"
+      dataAttributes={{ 'data-event-kind': event.kind, 'data-event-id': event.id }}
+      // Hands-on round 2 (VA-01): a long line (a refusal reason at 375 px)
+      // wraps instead of being cut behind an ellipsis.
+      textLayout="wrap"
+      button={showOpen ? {
+        label: '[open]',
+        testId: 'delegation-event-open',
+        onClick: () => {
+          void navigate({ to: '/sessions/$sessionId', params: { sessionId: childSessionId } })
+        },
+      } : undefined}
+    />
   )
 }
 
