@@ -421,12 +421,14 @@ func (e *CopyProblemError) Unwrap() []error {
 const CopyUnreadablePlain = "Omnipus could not read all of its git data"
 
 // ErrCopyFilesUnreadable is a copy whose working files (outside its .git)
-// could not all be read while the end-of-copy check walked them.
+// could not all be read: a folder the end-of-copy check walks, or a file
+// git reports as changed or new that the check opens.
 var ErrCopyFilesUnreadable = errors.New("gitevidence: isolated copy's files could not be read")
 
 // CopyFilesUnreadablePlain is the reason a person reads when the copy's
-// working files could not all be read (FR-029): one sentence, no system
-// text; the folder and the system error go to the log.
+// working files could not all be read, in the walk or when a changed or
+// new file is opened (FR-029): one sentence, no system text; the folder
+// and the system error go to the log.
 const CopyFilesUnreadablePlain = "Omnipus could not read all files in this copy"
 
 // unreadableCopyProblem returns err unchanged when it already names a copy
@@ -1361,7 +1363,10 @@ func filesDiffer(ctx context.Context, src RepoIdentity, copyDir, tree, ruleBase 
 		if !isExitCode(err, 1) {
 			return false, err
 		}
-		changed, nameErr := run("", "diff-files", "--name-only", "-z", "--ignore-submodules=all")
+		// Deleted tracked files are left out (--diff-filter=d): a folder the
+		// helper replaced by a file or a link lists its old files as deleted,
+		// and those count as changed without being opened (FR-024).
+		changed, nameErr := run("", "diff-files", "--name-only", "-z", "--diff-filter=d", "--ignore-submodules=all")
 		if nameErr != nil {
 			return false, nameErr
 		}
@@ -1391,10 +1396,12 @@ func filesDiffer(ctx context.Context, src RepoIdentity, copyDir, tree, ruleBase 
 // openListedFiles opens once, reading nothing, each plain file that git
 // named in list (paths relative to copyDir, each ended by a NUL byte), so
 // a file git could not open is reported as unreadable, not as a change.
-// Links, folders, deleted files and special files are skipped: they count
-// as changed, as before. Only files git already found changed or new are
-// opened, so an unchanged copy costs nothing extra and an unreadable
-// ignored file never blocks a clean removal.
+// The caller leaves deleted tracked files out of the list. A listed path
+// that is a link, a folder or a special file, or that is gone by the time
+// it is checked, is skipped and counts as changed. Only the last part of
+// the path is checked without following links. Only files git already
+// found changed or new are opened, so an unchanged copy costs nothing
+// extra and an unreadable ignored file never blocks a clean removal.
 func openListedFiles(copyDir, list string) error {
 	for _, name := range strings.Split(list, "\x00") {
 		if name == "" {
