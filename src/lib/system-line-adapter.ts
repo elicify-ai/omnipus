@@ -24,6 +24,7 @@ import type {
 } from '@/lib/api/generated/asyncapi-types'
 import { failureClassDetail, providerSaysForMainLine } from '@/lib/llm-error'
 import { goalOutcomeHeadline } from '@/lib/goalOutcome'
+import type { DelegationEventKind } from '@/lib/delegationEvents.types'
 
 /** §7.5 `line_type` (R-SL-3). */
 export type SystemLineType = WireSystemLine['line_type']
@@ -70,7 +71,7 @@ export interface SystemLineAdapterContext { // not-wire-format: in-browser rende
 export type StoreSystemCarrier = // not-wire-format: in-browser carrier descriptors for the store-internal §11.2 rows
   | { type: 'restart_interrupted'; session_id: string; text: string }
   | { type: 'unavailable_chat'; session_id: string; text: string }
-  | { type: 'delegation_line'; line_id: string; text: string; running: boolean }
+  | { type: 'delegation_line'; line_id: string; text: string; kind: DelegationEventKind }
   | { type: 'goal_acknowledgement'; line_id: string; text: string }
   | { type: 'clear_context_divider'; line_id: string; text: string }
   | { type: 'connection_line'; state: 'unreachable' | 'offline' | 'back'; text: string }
@@ -93,6 +94,11 @@ const SWITCH_MODEL_CODES: ReadonlySet<string> = new Set([
 const PROVIDER_SETTINGS_CODES: ReadonlySet<string> = new Set([
   'provider_auth_failed', 'quota_billing', 'needs_provider', 'model_route_unavailable', 'context_window_unknown',
 ])
+
+// §11.2 delegation line: a helper or background command that ended badly is
+// a warning, one that finished is resolved, every other event is info.
+const DELEGATION_WARNING_KINDS: ReadonlySet<DelegationEventKind> = new Set(['stopped', 'refused', 'bash_failed'])
+const DELEGATION_RESOLVED_KINDS: ReadonlySet<DelegationEventKind> = new Set(['finished', 'bash_finished'])
 
 // Helper events that report something went wrong or stayed unfinished.
 const HELPER_WARNING_KINDS: ReadonlySet<string> = new Set([
@@ -204,7 +210,14 @@ function fromStoreCarrier(carrier: StoreSystemCarrier): SystemLineContent {
     case 'unavailable_chat':
       return { line_id: `unavailable:${carrier.session_id}`, line_type: 'error', text: carrier.text, min_level: 'normal' }
     case 'delegation_line':
-      return { line_id: carrier.line_id, line_type: 'info', in_progress: carrier.running, text: carrier.text, min_level: 'normal' }
+      // One event per line, so the line never shows progress (in_progress false).
+      return {
+        line_id: carrier.line_id,
+        line_type: DELEGATION_WARNING_KINDS.has(carrier.kind) ? 'warning' : DELEGATION_RESOLVED_KINDS.has(carrier.kind) ? 'resolved' : 'info',
+        in_progress: false,
+        text: carrier.text,
+        min_level: 'normal',
+      }
     case 'goal_acknowledgement':
     case 'clear_context_divider':
       return { line_id: carrier.line_id, line_type: 'info', text: carrier.text, min_level: 'normal' }
@@ -276,7 +289,8 @@ export function carrierToSystemLine(carrier: SystemLineCarrier, ctx: SystemLineA
       return {
         line_id: `context:${carrier.entry_id}`,
         line_type: 'info',
-        in_progress: turnRunning,
+        // The notice reports that the chat was shortened; it shows no progress.
+        in_progress: false,
         text: carrier.notice.message,
         min_level: turnRunning ? 'normal' : 'verbose',
         created_at: carrier.timestamp,
