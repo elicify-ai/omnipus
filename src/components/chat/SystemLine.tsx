@@ -241,9 +241,6 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
               <q className="whitespace-pre-wrap">{providerSays}</q>
             </>
           )}
-          {inProgress && (
-            <span aria-hidden="true" className={cn(animate && 'animate-pulse')}>…</span>
-          )}
         </span>
         {action && (
           <Button variant="link" size="sm" onClick={handleAction} className="px-[var(--space-1)] text-[length:var(--type-caption-size)]">
