@@ -2875,7 +2875,7 @@ Every code of §13.7 × variants {no facts, provider/model known, `provider_says
 
 #### DS-TARGET — targets and actions (T-43)
 
-One row per `screen` and per action `kind` of §7.6: required ids present → navigates to that object; one required id missing → contract invalid (DS-FRAME); object deleted → the "no longer exists" text; the restart notice once a newer turn exists → the notice and its button are gone and nothing can be sent (**25 Dec 2026:** replaces the dropped `retry_reply` row and its sentence) Knowledge drift (round-2 R2-MAJ-012), driven from a real `DriftReport.Root`: one mount → that mount; two mounts in `ws_b` and `ws_a` → `ws_a`'s; mount removed after the entry → "This knowledge base is no longer available here."; no mount at report time → no entry, WARN (S-128).
+One row per `screen` and per action `kind` of §7.6: required ids present → navigates to that object; one required id missing → contract invalid (DS-FRAME); object deleted → the "no longer exists" text; the restart notice once a newer turn exists → the notice and its button are gone and nothing can be sent (**25 Dec 2026:** replaces the dropped `retry_reply` row and its sentence). Knowledge drift (round-2 R2-MAJ-012), driven from a real `DriftReport.Root`: one mount → that mount; two mounts in `ws_b` and `ws_a` → `ws_a`'s; mount removed after the entry → "This knowledge base is no longer available here."; no mount at report time → no entry, WARN (S-128).
 
 ### 20.2 Regression requirements
 
