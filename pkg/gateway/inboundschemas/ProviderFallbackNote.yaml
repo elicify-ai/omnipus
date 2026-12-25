@@ -38,6 +38,11 @@ properties:
     type: string
     format: date-time
     description: RFC 3339 time the note was persisted (ReplayErrorFrame pattern).
+  turn_id:
+    type: string
+    minLength: 1
+    maxLength: 128
+    description: Turn the note belongs to; missing on notes saved without one.
   answered_model:
     type: string
     minLength: 1

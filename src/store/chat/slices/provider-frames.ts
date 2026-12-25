@@ -77,24 +77,25 @@ export function assembleFallbackNoteMessage(
 }
 
 /**
- * The (unavailable, answered) pair key for the D17 once-per-CHAT-per-pair
- * guard. NUL separator — model ids cannot contain NUL, so the join is
- * collision-free where a literal `|` would not be (('ab','c') vs ('a','bc')).
+ * The (turn, unavailable, answered) key of the one-note-per-turn-and-pair
+ * guard (notifications spec §11.4 item 5, S-107). NUL separator — turn and
+ * model ids cannot contain NUL, so the join is collision-free where a
+ * literal `|` would not be (('ab','c') vs ('a','bc')).
  */
-export function fallbackPairKey(unavailableModel: string, answeredModel: string): string {
-  return `${unavailableModel}\u0000${answeredModel}`
+export function fallbackNoteKey(turnId: string, unavailableModel: string, answeredModel: string): string {
+  return `${turnId}\u0000${unavailableModel}\u0000${answeredModel}`
 }
 
 /**
  * Live path: the SPA has no transcript-entry id for a just-received
  * `provider_fallback` frame, so the synthetic note message gets a generated
  * id. The backend emits the frame on EVERY same-pair fallback (a later
- * iteration re-frames — §7.4/D17) but queues the transcript note only when
- * the pair is fresh, so the live view dedupes on the (unavailable, answered)
- * pair (fallbackPairKey) — the store-level half of D17's once-per-CHAT-per-
- * pair rule. A replay seed (below) stops a live duplicate after a load; a
- * reconnect's session_snapshot resets the set, and the persisted note's
- * carrier re-seeds it (spec FB-2/MIN-103/D17).
+ * iteration re-frames — §7.4/D17) but saves the transcript note once per
+ * turn and pair, so the live view dedupes on (turn, unavailable, answered)
+ * (fallbackNoteKey) — the store-level half of the once-per-turn-and-pair
+ * rule (§11.4 item 5, S-107). A replay or history seed with a known turn
+ * stops a live duplicate after a load; a saved note without a turn seeds
+ * nothing (spec FB-2/MIN-103).
  */
 export function buildFallbackNoteMessage(params: {
   id: string
@@ -261,17 +262,18 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
         ...(fallbackFrame.provider_says ? { providerSays: fallbackFrame.provider_says } : {}),
         ...(fallbackFrame.turn_id ? { turnId: fallbackFrame.turn_id } : {}),
       })
-      const pairKey = fallbackPairKey(fallbackFrame.unavailable_model, fallbackFrame.answered_model)
+      const noteKey = fallbackNoteKey(fallbackFrame.turn_id, fallbackFrame.unavailable_model, fallbackFrame.answered_model)
       withBucket(targetSid, (b) => {
-        // D17 once-per-CHAT-per-pair guard: the backend re-frames every
-        // same-pair fallback, so only a pair NOT already noted in this chat
-        // (live or replay-seeded) appends a note. The retry-slot clear is
-        // deliberately OUTSIDE the guard — every frame still clears it; the
-        // guard dedupes the visible note, never the frame.
-        if (b.providerFallbackPairsSeen?.has(pairKey)) return { providerRetryEvent: null }
+        // Once per turn and pair (§11.4 item 5, S-107): the backend re-frames
+        // every same-pair fallback, so only a turn-and-pair NOT already noted
+        // (live, replay- or history-seeded) appends a note; a later turn with
+        // the same pair gets its own note and its own cause. The retry-slot
+        // clear is deliberately OUTSIDE the guard — every frame still clears
+        // it; the guard dedupes the visible note, never the frame.
+        if (b.providerFallbackPairsSeen?.has(noteKey)) return { providerRetryEvent: null }
         return {
           providerRetryEvent: null,
-          providerFallbackPairsSeen: new Set(b.providerFallbackPairsSeen).add(pairKey),
+          providerFallbackPairsSeen: new Set(b.providerFallbackPairsSeen).add(noteKey),
           ...applyMessageArray([...getMessages(b), note], b),
         }
       })
@@ -305,21 +307,24 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
         // second row (a gap re-attach that re-reads an already-applied seq
         // range, or a defensive double-delivery).
         if (b.messagesById[noteFrame.entry_id] != null) return {}
-        const patch = applyMessageArray([...getMessages(b), note], b)
-        // Seed the D17 pair guard so a later live frame for a pair replay
-        // already rendered adds no duplicate (dispatch Finding 1: live must
-        // start consistent with what replay showed). Carriers that predate
-        // model fields (never produced today — buildReplayFallbackNote always
-        // sets them) seed nothing rather than guessing a pair.
-        if (noteFrame.answered_model != null && noteFrame.unavailable_model != null) {
-          return {
-            ...patch,
-            providerFallbackPairsSeen: new Set(b.providerFallbackPairsSeen).add(
-              fallbackPairKey(noteFrame.unavailable_model, noteFrame.answered_model),
-            ),
-          }
+        // Once per turn and pair (§11.4 item 5, S-107). Only a note that
+        // names its turn and both models has a key; a note saved without a
+        // turn (or, never produced today, without its models) is told apart
+        // by its entry id alone and never hides or is hidden by a live note.
+        const noteKey = noteFrame.turn_id != null && noteFrame.answered_model != null && noteFrame.unavailable_model != null
+          ? fallbackNoteKey(noteFrame.turn_id, noteFrame.unavailable_model, noteFrame.answered_model)
+          : null
+        if (noteKey === null) return applyMessageArray([...getMessages(b), note], b)
+        // The saved note of a turn whose live note is already shown (a
+        // reconnect re-reads it) adds no second note.
+        if (b.providerFallbackPairsSeen?.has(noteKey)) return {}
+        // Seed the guard so a later live frame of the same turn and pair
+        // adds no duplicate (live must start consistent with what replay
+        // showed).
+        return {
+          ...applyMessageArray([...getMessages(b), note], b),
+          providerFallbackPairsSeen: new Set(b.providerFallbackPairsSeen).add(noteKey),
         }
-        return patch
       })
       return true
     }

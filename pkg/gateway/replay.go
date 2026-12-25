@@ -1728,6 +1728,9 @@ func buildReplayFallbackNote(sessionID string, entry session.TranscriptEntry) ge
 		AnsweredModel:    strPtr(entry.Model),
 		UnavailableModel: strPtr(entry.UnavailableModel),
 		UnavailableCode:  strPtr(entry.UnavailableCode),
+		// The turn the note belongs to; a note saved without one leaves
+		// the field off the wire.
+		TurnId: strPtr(entry.TurnID),
 	}
 	return note
 }
