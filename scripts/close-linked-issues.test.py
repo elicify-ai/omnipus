@@ -52,6 +52,7 @@ class RuleTest(unittest.TestCase):
             ('Closes #5\rCloses #6', [5, 6], []),
             ('Closes #5.\nPart of #6.', [5], []),
             ('Closes #5\ncloses #5\n\nText, fixes #5', [5], []),
+            ('Closes #2332, closes #1234567890\nRefs #2333', [2332, 1234567890], []),
             ('Closes #5\n\nonly after #6 has landed', [5], []),
         ])
         for keyword in ('close', 'closes', 'closed', 'fix', 'fixes', 'fixed',
@@ -87,6 +88,10 @@ class RuleTest(unittest.TestCase):
             '', 'Refs #5', 'Closes PR #5', 'Closes #5a', 'Encloses #5', 'Closes other/repo#5',
             f'Closes https://github.com/{REPO}/issues/5', 'Closes GH-5', 'Closes &#35;5',
             'Closes #\uff15', 'Clo\u017fes #5', 'Closes #12345678901')])
+        # Eleven digits are no issue number: not closed, and no shorter number is named.
+        self.check([('Closes #12345678901', [], []),
+                    ('Closes #12345678901\n\nCloses #5', [], [5]),
+                    ('Text.\n\nCloses #2332, closes #1234567890, closes #12345678901', [], [2332, 1234567890])])
         # Not a valid number, but somebody meant something by it.
         self.check([('Closes #007', [], [7]), ('Closes #0', [], [0])])
         # A line that only refers follows the same rule.
@@ -175,6 +180,16 @@ class StepTest(unittest.TestCase):
         self.assertEqual(fake.writes, writes_for(5, 6))
         self.assertEqual(fake.tokens, {'Bearer test-token'})
         self.assertEqual(done.stdout, 'Issues to close: #5, #6\n#5: closed\n#6: closed\n')
+
+    def test_a_long_number_is_used_whole(self):
+        done, fake = self.run_step('Closes #2332', {2: OPEN, 23: OPEN, 233: OPEN, 2332: OPEN})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(fake.calls, [
+            ('GET', '/repos/elicify-ai/omnipus/issues/2332', None),
+            ('POST', '/repos/elicify-ai/omnipus/issues/2332/comments',
+             {'body': 'Closing this issue: #77 was merged into `release/v0.1.1`.'}),
+            ('PATCH', '/repos/elicify-ai/omnipus/issues/2332',
+             {'state': 'closed', 'state_reason': 'completed'})])
 
     def test_nothing_at_the_top_calls_nothing(self):
         for body in (None, '', 'Part of #5'):
