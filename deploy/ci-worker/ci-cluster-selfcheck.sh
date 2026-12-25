@@ -47,7 +47,48 @@ RUNCI="$HERE/runci.sh"
 [ -f "$CLUSTER" ] || { echo "selfcheck: missing $CLUSTER" >&2; exit 2; }
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/ci-cluster-selfcheck.XXXXXX")" || exit 2
-trap 'pkill -f "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
+# #2256: every background job gets its own process group, so a bounded run's
+# dispatcher and everything below it (the fake console, its stand-ins) can be
+# killed as ONE tree. Before this, the cap killed only the dispatcher pid and
+# the never-self-ending console (plus an orphaned tier job waiting on it)
+# survived every run whose console ignored TERM — and an interrupted run
+# survived everything, because the old cleanup was a TERM-only pkill on EXIT
+# that never ran when this script itself was killed outright.
+set -m
+# Bounded-run bookkeeping: BPID is the dispatcher running right now (its pgid
+# equals its pid under set -m), BFAKE the fake-state dir holding the
+# console/stand-in pid files. Every exit path — cap, normal end, interrupt —
+# goes through cleanup_tree.
+BPID='' BFAKE=''
+reap_recorded_pids() { # $1 fake-state dir: TERM, grace, then KILL every recorded pid
+  local d="$1" f p
+  [ -n "$d" ] || return 0
+  for f in "$d"/console-pid "$d"/standin-pids-* "$d"/foreign-pids-*; do
+    [ -f "$f" ] || continue
+    while IFS= read -r p; do
+      case "$p" in ''|*[!0-9]*) continue ;; esac
+      kill -TERM "$p" 2>/dev/null || continue
+    done < "$f"
+  done
+  sleep 1
+  for f in "$d"/console-pid "$d"/standin-pids-* "$d"/foreign-pids-*; do
+    [ -f "$f" ] || continue
+    while IFS= read -r p; do
+      case "$p" in ''|*[!0-9]*) continue ;; esac
+      kill -KILL "$p" 2>/dev/null || true
+    done < "$f"
+  done
+}
+cleanup_tree() {
+  if [ -n "$BPID" ] && kill -0 "$BPID" 2>/dev/null; then
+    kill -KILL -- "-$BPID" 2>/dev/null   # the whole dispatcher group (set -m: pgid=pid)
+  fi
+  reap_recorded_pids "$BFAKE"
+  BPID=''; BFAKE=''
+}
+trap 'cleanup_tree; pkill -f "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
+trap 'cleanup_tree; exit 130' INT
+trap 'cleanup_tree; exit 143' TERM
 if command -v md5sum >/dev/null 2>&1; then MD5="$(md5sum "$RUNCI" | awk '{print $1}')"; else MD5="$(md5 -q "$RUNCI")"; fi
 FULL="$(git -C "$HERE/../.." rev-parse HEAD)"
 SHORT="$(git -C "$HERE/../.." rev-parse --short "$FULL")"
@@ -326,6 +367,10 @@ grep -q "tiers 'go' and 'node' share machine mA — one tier per machine" "$OUT"
 # cap: the "dead" fake console NEVER ends by itself (it only ends when the
 # dispatcher terminates it), so if the watchdog is broken the case must FAIL by
 # cap (RC=143), not hang the selfcheck. RC=1/0 within the cap IS the no-hang proof.
+# The cap kills the dispatcher's whole process group and reaps the recorded
+# console/stand-in pids (#2256 — the old pid-only kill left the console and an
+# orphaned tier job running forever); a NORMAL exit must also leave the console
+# dead, or the case fails "(cleanup)".
 HANG_CAP="${SELFCHECK_HANG_CAP:-40}"
 run_cluster_bounded() { # $1 tiers-spec
   OUT="$TMP/out.txt"
@@ -334,13 +379,28 @@ run_cluster_bounded() { # $1 tiers-spec
     CI_CLUSTER_CONTROL_TIMEOUT=2 CI_CLUSTER_REAP_GRACE=2 GIT_TERMINAL_PROMPT=0 \
     bash "$CLUSTER" "$FULL" >"$OUT" 2>&1 &
   local p=$! i=0
+  BPID="$p" BFAKE="$FAKE_DIR"
   while kill -0 "$p" 2>/dev/null && [ "$i" -lt "$HANG_CAP" ]; do sleep 1; i=$((i + 1)); done
   if kill -0 "$p" 2>/dev/null; then
-    kill -9 "$p" 2>/dev/null; wait "$p" 2>/dev/null; RC=143
+    # #2256: this was `kill -9 "$p"` — the dispatcher's pid alone. Its console
+    # (which never ends by itself) and any stand-ins survived it, and on a
+    # TERM-ignoring console an orphaned tier job kept waiting forever.
+    # The group kill takes the dispatcher's whole tree instead.
+    cleanup_tree
+    wait "$p" 2>/dev/null; RC=143
     echo "selfcheck: dispatcher was KILLED at the ${HANG_CAP}s cap — it HUNG (watchdog broken?)" >> "$OUT"
     return
   fi
   wait "$p"; RC=$?
+  # #2256: a console that outlives a NORMAL dispatcher exit is a dispatcher
+  # defect (its watchdog terminates the console before finishing) — fail, then
+  # reap. Stand-ins are fixture plumbing whose endgate never runs when a gate
+  # is terminated — reap them unconditionally.
+  if console_alive; then
+    fail "(cleanup) the dispatcher exited leaving its hung console (pid $(cat "$FAKE_DIR/console-pid" 2>/dev/null)) alive"
+  fi
+  reap_recorded_pids "$FAKE_DIR"
+  BPID=''; BFAKE=''
 }
 # two_machines: both machines start stopped (the dispatcher starts, owns and stops them)
 two_machines() { echo stopped > "$FAKE_DIR/state-mA"; echo stopped > "$FAKE_DIR/state-mB"; }
