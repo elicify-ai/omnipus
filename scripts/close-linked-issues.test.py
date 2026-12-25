@@ -5,8 +5,10 @@ The script is taken from the workflow file, so what is tested is what runs.
 The closing part runs as its own process against a local fake of the GitHub
 API; no real issue is read or closed.
 
-GitHub's own rendering of every description used here is recorded in
-close-linked-issues.rendered.json, so the tests run offline. After adding or
+GitHub's own rendering of every text the script submits here is recorded in
+close-linked-issues.rendered.json, so the tests run offline. The script marks
+the issue lines with a word that is random in every run; the recordings hold a
+fixed one, WORD. After adding or
 changing a description, record again and look at the diff (needs `gh`, logged
 in; it only calls POST /markdown, about once a second):
 
@@ -16,6 +18,7 @@ import copy
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -46,8 +49,12 @@ RECORD = '--record' in sys.argv
 RENDERED = {} if RECORD else json.loads(FIXTURE.read_text(encoding='utf-8'))
 
 
+# Starts every marker in the recorded texts.
+WORD = 'line0123456789abcdefn'
+
+
 def render(text):
-    """Return GitHub's rendering of a description."""
+    """Return GitHub's rendering of a text."""
     if RECORD and text not in RENDERED:
         time.sleep(1)
         RENDERED[text] = subprocess.run(
@@ -68,7 +75,7 @@ class RuleTest(unittest.TestCase):
     def check(self, cases):
         for text, expected in cases:
             with self.subTest(text=text):
-                self.assertEqual(issues_to_close(text, render(text)), expected)
+                self.assertEqual(issues_to_close(text, render, WORD), expected)
 
     def test_issue_lines_close(self):
         self.check([
@@ -304,43 +311,79 @@ class RuleTest(unittest.TestCase):
             ('- Closes #5\n\n  Closes #6', []),
         ])
 
-    def test_a_link_must_lead_to_that_issue_in_this_repository(self):
-        text = 'Closes #5'
-        for href, expected in (('elicify-ai/omnipus/issues/5', [5]),
-                               ('Elicify-AI/Omnipus/issues/5', [5]),
-                               ('elicify-ai/omnipus/pull/5', [5]),  # the API tells it is one
-                               ('elicify-ai/omnipus/issues/6', []),
-                               ('elicify-ai/omnipus/discussions/5', []),
-                               ('elicify-ai/moved/issues/5', [])):
-            with self.subTest(href=href):
-                html = f'<p dir="auto">Closes <a href="https://github.com/{href}">#5</a></p>'
-                self.assertEqual(issues_to_close(text, html), expected)
+    def test_a_sample_elsewhere_does_not_make_another_line_count(self):
+        # GitHub renders each last paragraph like "Closes #5", but it is not
+        # written that way; the line that is written that way closes nothing.
+        sample = '```\nCloses #5\n```\n\n'
+        self.check([
+            (sample + 'Closes &#35;5', []),
+            (sample + '  Closes #5', []),
+            (sample + 'Closes elicify-ai/omnipus#5', []),
+            (sample + 'Closes https://github.com/elicify-ai/omnipus/issues/5', []),
+            ('Closes #5 by hand, not by this merge.\n\nCloses &#35;5', []),
+            (sample + '<p align="center">Closes #5</p>', []),
+            ('- * Closes #5\n\nCloses &#35;5', []),
+            (sample + 'Closes #[5](https://github.com/elicify-ai/omnipus/issues/5)', []),
+            (sample + '1. Closes #5', []),
+            # GitHub does not link this number, so only the text could tell.
+            (sample + 'Closes &#35;99999', []),
+            # A link target takes no space, so the item's text is the next line.
+            ('1. [example]: /relative\nCloses #5', []),
+            (sample + 'Closes #5', [5]),
+        ])
+
+    def test_a_reference_counts_only_as_plain_text(self):
+        self.check([
+            ('Closes #5\n  Refs #6', [5]),
+            ('- Closes #5\n  Part of #6', [5]),
+            ('- Closes #5\n  Closes #6', []),
+            ('Closes #5\nRefs #6 (`)\nRefs #7 (`)', []),
+            ('Closes #5\nRefs #6 (<!--)', []),
+            ('Closes #5\nRefs #6 (*later*)', []),
+            ('Closes #5\nRefs elicify-ai/omnipus#6', []),
+        ])
+
+    def test_a_marker_written_by_somebody_else_closes_nothing(self):
+        other = WORD.replace('0', '1')
+        self.check([(f'{other}0\n\n```\nCloses #5\n```', []), (f'{other}0\nCloses #5', [])])
+
+    def test_only_a_bare_marker_counts(self):
+        for html, expected in ((f'<p dir="auto">{WORD}0</p>', [5]),
+                               (f'<p dir="auto">{WORD}1</p>', []),
+                               (f'<p dir="auto">{WORD}0 x</p>', []),
+                               (f'<p dir="auto"><a href="/x">{WORD}0</a></p>', []),
+                               ('<p dir="auto">Closes <a href="https://github.com/'
+                                'elicify-ai/omnipus/issues/5">#5</a></p>', [])):
+            with self.subTest(html=html):
+                self.assertEqual(issues_to_close('Closes #5', lambda text: html, WORD), expected)
 
     def test_html_that_is_no_rendered_description_is_an_error(self):
         for html in ('<!DOCTYPE html><html><body><p>Closes #5</p></body></html>',
                      '<p>Closes #5', '<p>Closes #5</li></p>', '</p><p>Closes #5</p>'):
             with self.subTest(html=html), self.assertRaises(ValueError):
-                issues_to_close('Closes #5', html)
+                issues_to_close('Closes #5', lambda text: html, WORD)
 
 
 BOT = {'login': 'github-actions[bot]'}
 MERGED = '2026-12-25T10:00:00Z'
 AFTER = '2026-12-25T10:00:05Z'
-COMMENT = 'Closed by the merge of #77 into `release/v0.1.1`.'
+COMMENT = 'Closing this issue: #77 was merged into `release/v0.1.1`.'
 
 
 class FakeGitHub:
     """Answers the calls the script makes, records the writes and keeps the
     state of the issues, so that a second run sees what the first one did.
 
-    refuse: calls that fail and change nothing. lost: calls that do their work
-    but whose answer never arrives. rendering: replaces the recorded one.
+    refuse: calls that fail and change nothing; (method, number) means all of
+    them, (method, number, 'events') only that list. lost: calls that do their
+    work but whose answer never arrives. rendering: replaces the recorded one.
+    words: the random word of each submitted text, WORD in all that is kept.
     """
 
     def __init__(self, issues, refuse=None):
         self.issues = {number: copy.deepcopy(issue) for number, issue in issues.items()}
         self.refuse, self.lost = refuse or {}, set()
-        self.comments, self.rendering = {}, None
+        self.comments, self.events, self.rendering, self.words = {}, {}, None, []
         self.writes, self.headers, self.rendered = [], [], []
         fake = self
 
@@ -349,8 +392,13 @@ class FakeGitHub:
                 size = int(self.headers.get('Content-Length') or 0)
                 body = json.loads(self.rfile.read(size)) if size else None
                 if self.path == '/markdown':
+                    word = re.search(r'line[0-9a-f]{16}n(?=[0-9])', body['text'])[0]
+                    fake.words.append(word)
+                    body['text'] = body['text'].replace(word, WORD)
                     fake.rendered.append(body)
-                    self.send(*(fake.rendering or (200, 'text/html;charset=utf-8', render(body['text']))))
+                    status, kind, html = fake.rendering or (
+                        200, 'text/html;charset=utf-8', render(body['text']))
+                    self.send(status, kind, html.replace(WORD, word))
                     return
                 fake.headers.append(dict(self.headers))
                 if self.command != 'GET':
@@ -362,6 +410,7 @@ class FakeGitHub:
                 number = int(number)
                 reply = fake.issues.get(number, 404)
                 reply = fake.refuse.get((self.command, number), reply)
+                reply = fake.refuse.get((self.command, number, rest), reply)
                 if isinstance(reply, dict):
                     status, reply = fake.act(self.command, number, rest, parse_qs(url.query), body)
                 else:
@@ -390,16 +439,24 @@ class FakeGitHub:
 
     def act(self, command, number, rest, query, body):
         issue, comments = self.issues[number], self.comments.setdefault(number, [])
+        events = self.events.setdefault(number, [])
         if command == 'PATCH':
-            issue.update(body, closed_by=BOT, closed_at=AFTER)
+            issue.update(body)
+            events.append({'event': 'closed', 'created_at': AFTER})
         elif command == 'POST':
             comments.append({'user': BOT, 'body': body['body'], 'updated_at': AFTER})
             return 201, comments[-1]
         elif rest:
-            recent = [c for c in comments if c['updated_at'] >= query['since'][0]]
+            entries = {'events': events, 'comments': [
+                c for c in comments if c['updated_at'] >= query.get('since', [''])[0]]}[rest]
             size, page = int(query['per_page'][0]), int(query['page'][0])
-            return 200, recent[size * (page - 1):size * page]
+            return 200, entries[size * (page - 1):size * page]
         return 200, issue
+
+    def reopen(self, number, at='2026-12-25T11:00:00Z'):
+        """A person reopens the issue."""
+        self.issues[number]['state'] = 'open'
+        self.events.setdefault(number, []).append({'event': 'reopened', 'created_at': at})
 
     def stop(self):
         self.server.shutdown()
@@ -421,13 +478,13 @@ class ScriptCase(unittest.TestCase):
         fake = self.start_fake(issues, refuse)
         return self.run_against(fake, body), fake
 
-    def run_against(self, fake, body, attempt=1):
+    def run_against(self, fake, body, pull=77):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         script, event = Path(folder.name, 'step.py'), Path(folder.name, 'event.json')
         script.write_text(SCRIPT, encoding='utf-8')
         event.write_text(json.dumps({'pull_request': {
-            'number': 77, 'body': body, 'base': {'ref': 'release/v0.1.1'},
+            'number': pull, 'body': body, 'base': {'ref': 'release/v0.1.1'},
             'merged_at': MERGED}}), encoding='utf-8')
         # The same command line GitHub makes of the step's `shell`.
         command = [str(script) if part == '{0}' else part
@@ -435,14 +492,13 @@ class ScriptCase(unittest.TestCase):
         return subprocess.run(
             command, capture_output=True, text=True, timeout=60,
             env={**os.environ, 'GH_TOKEN': 'test-token', 'GITHUB_EVENT_PATH': str(event),
-                 'GITHUB_RUN_ATTEMPT': str(attempt),
                  'GITHUB_API_URL': f'http://127.0.0.1:{fake.server.server_port}'})
 
     def writes_for(self, *numbers):
         return [write for number in numbers for write in (
+            ('POST', f'/repos/{REPO}/issues/{number}/comments', {'body': COMMENT}),
             ('PATCH', f'/repos/{REPO}/issues/{number}',
-             {'state': 'closed', 'state_reason': 'completed'}),
-            ('POST', f'/repos/{REPO}/issues/{number}/comments', {'body': COMMENT}))]
+             {'state': 'closed', 'state_reason': 'completed'}))]
 
 
 class ClosingTest(ScriptCase):
@@ -452,7 +508,13 @@ class ClosingTest(ScriptCase):
         self.assertEqual(fake.writes, self.writes_for(5))
         self.assertEqual({h['Authorization'] for h in fake.headers}, {'Bearer test-token'})
         self.assertEqual(fake.rendered, [
-            {'text': 'Closes #5\nPart of #6\nCloses #5', 'mode': 'gfm', 'context': REPO}])
+            {'text': f'{WORD}0\n{WORD}1\n{WORD}2', 'mode': 'gfm', 'context': REPO}])
+
+    def test_the_marker_is_new_in_every_run(self):
+        fake = self.start_fake({5: OPEN})
+        for _ in range(2):
+            self.assertEqual(self.run_against(fake, 'Closes #5').returncode, 0)
+        self.assertEqual(len(set(fake.words)), 2)
 
     def test_nothing_to_close_is_green_and_calls_nothing(self):
         for body in (None, '', 'Part of #5'):
@@ -463,7 +525,7 @@ class ClosingTest(ScriptCase):
                 self.assertEqual(fake.headers + fake.rendered, [])
 
     def test_a_description_that_cannot_be_rendered_closes_nothing_and_is_red(self):
-        good = '<p>Closes #5</p>'
+        good = f'<p>{WORD}0</p>'
         for rendering in ((500, 'text/html', good), (403, 'application/json', '{}'),
                           (200, 'application/json', json.dumps(good)),
                           (200, 'text/html', '<!DOCTYPE html>' + good),
@@ -492,17 +554,22 @@ class ClosingTest(ScriptCase):
         done, fake = self.run_script('Closes #5\nCloses #6', {5: OPEN, 6: OPEN},
                                      refuse={('PATCH', 5): 403})
         self.assertEqual(done.returncode, 1, done.stdout)
-        # No comment on #5: it would claim a close that did not happen.
-        self.assertEqual(fake.writes, self.writes_for(5)[:1] + self.writes_for(6))
+        # The comment on #5 says what is true so far; the job is red.
+        self.assertEqual(fake.writes, self.writes_for(5, 6))
         self.assertIn('::error::#5', done.stdout)
         self.assertIn('Failed: #5', done.stderr)
 
-    def test_a_read_or_comment_that_fails_is_red(self):
-        for refuse, status in (({('GET', 5): 403}, OPEN), ({('POST', 5): 403}, OPEN), ({}, 500)):
+    def test_a_read_or_comment_that_fails_is_red_and_does_not_close(self):
+        for refuse, status in (({('GET', 5): 403}, OPEN), ({('POST', 5): 403}, OPEN), ({}, 500),
+                               ({('GET', 5, 'events'): 403}, OPEN),
+                               ({('GET', 5, 'events'): 404}, OPEN),
+                               ({('GET', 5, 'comments'): 403}, OPEN)):
             with self.subTest(refuse=refuse, status=status):
-                done, _ = self.run_script('Closes #5', {5: status}, refuse=refuse)
+                done, fake = self.run_script('Closes #5\nCloses #6', {5: status, 6: OPEN}, refuse=refuse)
                 self.assertEqual(done.returncode, 1, done.stdout)
                 self.assertIn('::error::#5', done.stdout)
+                self.assertNotIn(self.writes_for(5)[1], fake.writes)
+                self.assertEqual(fake.issues[6]['state'], 'closed')
 
     def test_a_missing_issue_during_the_close_is_red(self):
         # Only the first look may find nothing; a close that finds nothing failed.
@@ -528,10 +595,10 @@ class ClosingTest(ScriptCase):
 class RerunTest(ScriptCase):
     """The same merge processed again. Every run uses the state the last one left."""
 
-    def rerun(self, fake, body, attempt=2):
+    def rerun(self, fake, body, pull=77):
         """Run again; return the exit code and what this run wrote."""
         before = len(fake.writes)
-        done = self.run_against(fake, body, attempt)
+        done = self.run_against(fake, body, pull)
         return done.returncode, fake.writes[before:]
 
     def test_a_finished_run_is_not_repeated(self):
@@ -541,47 +608,75 @@ class RerunTest(ScriptCase):
 
     def test_an_issue_reopened_afterwards_stays_open(self):
         _, fake = self.run_script('Closes #5', {5: OPEN})
-        fake.issues[5]['state'] = 'open'
+        fake.reopen(5)
         self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
         self.assertEqual(fake.issues[5]['state'], 'open')
 
-    def test_the_own_comment_is_found_behind_many_others(self):
+    def test_an_issue_reopened_before_a_late_first_run_stays_open(self):
+        # In the second of the merge the order is unknown: left open too.
+        for at in ('2026-12-25T11:00:00Z', MERGED):
+            with self.subTest(at=at):
+                fake = self.start_fake({5: OPEN})
+                fake.reopen(5, at)
+                self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
+
+    def test_an_issue_reopened_after_a_failed_comment_stays_open(self):
+        fake = self.start_fake({5: OPEN}, refuse={('POST', 5): 500})
+        self.assertEqual(self.run_against(fake, 'Closes #5').returncode, 1)
+        fake.reopen(5)
+        fake.refuse = {}
+        self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
+
+    def test_an_issue_reopened_after_its_comment_was_deleted_stays_open(self):
         _, fake = self.run_script('Closes #5', {5: OPEN})
-        fake.issues[5]['state'] = 'open'
+        fake.comments[5] = []
+        fake.reopen(5)
+        self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
+
+    def test_a_reopening_before_the_merge_and_other_events_do_not_keep_it_open(self):
+        fake = self.start_fake({5: OPEN})
+        fake.reopen(5, '2026-12-25T09:59:59Z')
+        fake.events[5].append({'event': 'labeled', 'created_at': AFTER})
+        self.assertEqual(self.rerun(fake, 'Closes #5'), (0, self.writes_for(5)))
+
+    def test_a_reopening_is_found_behind_many_other_events(self):
+        fake = self.start_fake({5: OPEN})
+        fake.events[5] = [{'event': 'labeled', 'created_at': AFTER}] * 100
+        fake.reopen(5)
+        self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
+
+    def test_the_own_comment_is_found_behind_many_others(self):
+        fake = self.start_fake({5: OPEN}, refuse={('PATCH', 5): 500})
+        self.assertEqual(self.run_against(fake, 'Closes #5').returncode, 1)
         other = {'user': {'login': 'someone'}, 'body': 'text', 'updated_at': AFTER}
         fake.comments[5][:0] = [other] * 100
-        self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
+        fake.refuse = {}
+        self.assertEqual(self.rerun(fake, 'Closes #5'), (0, self.writes_for(5)[1:]))
 
     def test_only_the_own_account_and_this_pull_request_count(self):
-        for login, body in (('someone', COMMENT), (BOT['login'], COMMENT.replace('#77', '#7'))):
-            with self.subTest(login=login, body=body):
+        for user, body in (({'login': 'someone'}, COMMENT), (None, COMMENT),
+                           (BOT, COMMENT.replace('#77', '#7'))):
+            with self.subTest(user=user, body=body):
                 fake = self.start_fake({5: OPEN})
-                fake.comments[5] = [{'user': {'login': login}, 'body': body, 'updated_at': AFTER}]
+                fake.comments[5] = [{'user': user, 'body': body, 'updated_at': AFTER}]
                 self.assertEqual(self.rerun(fake, 'Closes #5'), (0, self.writes_for(5)))
 
-    def test_a_missing_comment_is_added_once(self):
+    def test_a_failed_comment_or_close_is_made_up_for_once(self):
         body = 'Closes #5\nCloses #6'
-        for fault in ('refused comment', 'lost answer to the close'):
-            with self.subTest(fault=fault):
-                fake = self.start_fake({5: OPEN, 6: OPEN})
-                if fault == 'refused comment':
-                    fake.refuse = {('POST', 5): 500}
-                else:
-                    fake.lost = {('PATCH', 5)}
+        for refuse, lost, missing in (({('POST', 5): 500}, set(), self.writes_for(5)),
+                                      ({('PATCH', 5): 500}, set(), self.writes_for(5)[1:]),
+                                      ({}, {('POST', 5)}, self.writes_for(5)[1:]),
+                                      ({}, {('PATCH', 5)}, [])):
+            with self.subTest(refuse=refuse, lost=lost):
+                fake = self.start_fake({5: OPEN, 6: OPEN}, refuse)
+                fake.lost = lost
                 self.assertEqual(self.run_against(fake, body).returncode, 1)
-                self.assertEqual(fake.comments[5], [])
                 fake.refuse, fake.lost = {}, set()
-                self.assertEqual(self.rerun(fake, body), (0, self.writes_for(5)[1:]))
-                self.assertEqual(self.rerun(fake, body, attempt=3), (0, []))
+                self.assertEqual(self.rerun(fake, body), (0, missing))
+                self.assertEqual([c['body'] for c in fake.comments[5]], [COMMENT])
+                self.assertEqual(self.rerun(fake, body), (0, []))
 
-    def test_a_comment_whose_answer_was_lost_is_not_repeated(self):
-        fake = self.start_fake({5: OPEN})
-        fake.lost = {('POST', 5)}
-        self.assertEqual(self.run_against(fake, 'Closes #5').returncode, 1)
-        fake.lost = set()
-        self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
-
-    def test_an_issue_closed_for_another_reason_gets_no_comment(self):
+    def test_an_issue_that_is_already_closed_gets_no_comment(self):
         def closed(by, at):
             return {'state': 'closed', 'closed_by': by, 'closed_at': at}
 
@@ -590,15 +685,27 @@ class RerunTest(ScriptCase):
             'by a deleted account': (closed(None, AFTER), []),
             'before this merge': (closed(BOT, '2026-12-25T09:59:59Z'), []),
             'by another merge': (closed(BOT, AFTER), [COMMENT.replace('#77', '#78')]),
+            'by the same account, nobody knows why': (closed(BOT, AFTER), []),
         }
         for name, (issue, comments) in cases.items():
             with self.subTest(name):
                 fake = self.start_fake({5: issue})
                 fake.comments[5] = [{'user': BOT, 'body': c, 'updated_at': AFTER} for c in comments]
                 self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
-        with self.subTest('by another merge that is still running'):
-            fake = self.start_fake({5: closed(BOT, AFTER)})
-            self.assertEqual(self.rerun(fake, 'Closes #5', attempt=1), (0, []))
+
+    def test_no_merge_claims_the_close_of_another(self):
+        theirs = COMMENT.replace('#77', '#78')
+        for refuse, lost, expected in (({('POST', 5): 500}, set(), [theirs]),
+                                       ({}, {('PATCH', 5)}, [COMMENT])):
+            with self.subTest(refuse=refuse, lost=lost):
+                fake = self.start_fake({5: OPEN}, refuse)
+                fake.lost = lost
+                self.assertEqual(self.run_against(fake, 'Closes #5').returncode, 1)
+                fake.refuse, fake.lost = {}, set()
+                for pull in (78, 78, 77):
+                    self.assertEqual(self.rerun(fake, 'Closes #5', pull)[0], 0)
+                self.assertEqual([c['body'] for c in fake.comments[5]], expected)
+                self.assertEqual(fake.issues[5]['state'], 'closed')
 
 
 class CallTest(unittest.TestCase):

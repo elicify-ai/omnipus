@@ -54,24 +54,27 @@ before its next push or reopen when the paid LLM shards must run.
 ## Closing linked issues
 
 GitHub closes `Closes #N` issues only on a merge into `main`. For a merge into a
-`release/**` branch, `.github/workflows/close-linked-issues.yml` closes them and
-comments with the pull request number. This section is the exact rule.
+`release/**` branch, `.github/workflows/close-linked-issues.yml` comments on them
+with the pull request number and closes them. This section is the exact rule.
 
-GitHub renders the description, and the workflow judges the result. It looks at
-each top-level paragraph, and at each item of a top-level `-` or `*` list as a
-whole. All text in it must be issue lines; then its closing lines count.
-
-An issue line is one or more of these, separated by a comma or a dot and a
-space, with an optional comma or dot at the end:
+An issue line is one or more of these, separated by a comma or a dot and at
+least one space, with an optional comma or dot at the end:
 
 - `Closes #N`, or another GitHub closing keyword (`close`, `closed`, `fix`,
   `fixes`, `fixed`, `resolve`, `resolves`, `resolved`), in upper or lower case,
-  with an optional colon after it.
-- `Refs #N`, `Ref #N` or `Part of #N`, with an optional remark in round brackets.
-  These never close, whatever the remark says.
+  with an optional colon after it. `N` has 1 to 10 digits and no leading zero.
+- `Refs #N`, `Ref #N` or `Part of #N`, with an optional colon after the keyword
+  and an optional remark in round brackets, without formatting. These never
+  close, whatever the remark says.
 
-A line that closes must start at the beginning of its line in the text, or right
-after `- ` or `* `. Examples:
+It fills a whole line of the text, from the beginning or right after `- ` or
+`* `. Only a line without a closing keyword may be indented. Spaces and one HTML
+comment may follow it.
+
+The workflow replaces each issue line by a random word and lets GitHub render
+the text. Then it looks at each top-level paragraph, and at each item of a
+top-level `-` or `*` list as a whole. Its closing lines count if every line in
+it is one of those words and nothing else. Examples:
 
 | Description | Closes |
 |---|---|
@@ -89,10 +92,13 @@ repository name or as a web address.
 - **More than 50 issues** in one description: none is closed and the job fails.
 - **Rendering fails or returns something unexpected:** none is closed and the
   job fails.
-- **Already closed, missing, moved, or a pull request:** left alone.
-- **Rerun:** an issue that already has the comment for this pull request is left
-  alone, so one reopened on purpose stays open. If the issue was closed but the
-  comment is missing, the rerun adds it.
+- **Already closed, missing, moved, or a pull request:** left alone, without a
+  comment.
+- **Reopened in the second of the merge or later:** left open, without a comment.
+  If the issue's events cannot be read, it is not closed and the job fails.
+- **Comment first, then close.** If either fails, the job fails and the other
+  issues are still handled. A rerun does what is missing: it does not repeat its
+  own comment.
 - **Forks:** skipped, because their token is read-only. Close those issues by hand.
 
 The test, `scripts/close-linked-issues.test.py`, runs in the Shellcheck workflow

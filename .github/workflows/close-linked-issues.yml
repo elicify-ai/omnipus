@@ -3,13 +3,15 @@ name: Close linked issues
 # GitHub closes "Closes #N" issues only when a pull request merges into the
 # default branch (main). This workflow does the same for release branches.
 #
-# The rule: GitHub renders the description, and this script judges the result.
+# The rule: an issue line is "Closes #N" (any GitHub closing keyword; "Closes
+# #1, closes #2" is fine) or "Refs #N" / "Part of #N", written out in the text.
 # A top-level paragraph, or one whole item of a top-level bullet list, closes
-# issues only if all its text is issue lines: "Closes #N" (any GitHub closing
-# keyword; "Closes #1, closes #2" is fine), next to "Refs #N" or "Part of #N".
-# Any other word or formatting in it closes nothing, and so does everything
-# else in the description: a missed close is harmless, a wrong close is not.
+# issues only if every line of it is an issue line. Everything else closes
+# nothing: a missed close is harmless, a wrong close is not.
 # The exact rule: docs/internal/ci-rules.md, "Closing linked issues".
+#
+# To know what is a paragraph, the script replaces each issue line by a random
+# word, lets GitHub render the text, and looks where the words come out.
 #
 # Why `pull_request` and not `pull_request_target`:
 # - For a merged pull request GitHub runs this file from the branch it was
@@ -55,6 +57,7 @@ jobs:
           import json
           import os
           import re
+          import secrets
           import sys
           import time
           import urllib.error
@@ -65,10 +68,14 @@ jobs:
           MAX_ISSUES = 50
 
           CLOSE = r'(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? +#([1-9][0-9]{0,9})'
-          REF = r'(?:refs?|part of):? +#[0-9]+(?: \([^()]*\))?'
+          # The remark holds no character that means something in Markdown.
+          REF = r'(?:refs?|part of):? +#[0-9]+(?: \([^()\[\]<>*_~`$&|\\\r\n]*\))?'
           FLAGS = re.IGNORECASE | re.ASCII
+          # A whole line; blanks and one HTML comment may follow the issue line.
           ISSUE_LINE = re.compile(
-              f'(?:{CLOSE}|{REF})(?:[.,] +(?:{CLOSE}|{REF}))*[.,]?', FLAGS)
+              r'(?<![^\r\n])(?P<start>[-*] |[ \t]*)'
+              f'(?P<line>(?:{CLOSE}|{REF})(?:[.,] +(?:{CLOSE}|{REF}))*[.,]?)'
+              r'(?=[ \t]*(?:<!--[^<>\r\n]*-->[ \t]*)?(?![^\r\n]))', FLAGS)
           # HTML elements that have no end tag.
           VOID = {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
                   'link', 'meta', 'source', 'track', 'wbr'}
@@ -80,8 +87,8 @@ jobs:
               """Collects the lines of each unit of the rendered description.
 
               A unit is a top-level paragraph or one item of a top-level bullet
-              list. A unit with anything but text, line breaks, paragraphs and
-              links to an issue of this repository is dropped.
+              list. A unit with anything but text, line breaks and paragraphs is
+              dropped.
               """
 
               def __init__(self, html):
@@ -104,25 +111,16 @@ jobs:
                           self.lines, self.plain = [''], True
                   elif tag == 'br' or self.path == ['ul', 'li', 'p']:
                       self.lines.append('')
-                  elif tag == 'a':
-                      self.link, self.link_start = dict(attrs).get('href') or '', len(self.lines[-1])
                   else:
                       self.plain = False
 
               def handle_endtag(self, tag):
                   if tag in VOID or not self.path or self.path[-1] != tag:
                       raise ValueError(f'unexpected </{tag}> in the rendered description')
-                  if self.lines is not None:
-                      if self.at_unit():
-                          if self.plain:
-                              self.units.append([line.strip(' \n') for line in self.lines])
-                          self.lines = None
-                      elif tag == 'a':
-                          number = self.lines[-1][self.link_start:].removeprefix('#')
-                          home = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
-                          if self.link.lower() not in (f'{home}/{kind}/{number}'.lower()
-                                                       for kind in ('issues', 'pull')):
-                              self.plain = False
+                  if self.lines is not None and self.at_unit():
+                      if self.plain:
+                          self.units.append([line.strip(' \n') for line in self.lines])
+                      self.lines = None
                   self.path.pop()
 
               def handle_data(self, data):
@@ -133,29 +131,31 @@ jobs:
                   raise ValueError('a whole page came back, not a rendered description')
 
 
-          def issues_to_close(text, html):
-              """Return the issue numbers the description closes, each once."""
-              # Rendering hides how a line was written: "Closes other-name/repo#5"
-              # and "Closes #007" can look like "Closes #5". A line that closes
-              # must also stand in the text as it is, at the start of its line.
-              written = set()
-              for line in re.split(r'\r\n?|\n', text):
-                  match = ISSUE_LINE.match(line.removeprefix('- ').removeprefix('* '))
-                  if match:
-                      written.add(match[0])
+          def issues_to_close(text, render, word):
+              """Return the issue numbers the description closes, each once.
+
+              word: the start of every marker, unknown to who wrote the text.
+              """
+              closes = {}  # marker: the numbers its line closes
+
+              def mark(match):
+                  # Drop the references first: a remark in their brackets may
+                  # itself contain a closing keyword.
+                  numbers = re.findall(CLOSE, re.sub(REF, '', match['line'], flags=FLAGS), FLAGS)
+                  if numbers and match['start'].isspace():
+                      return match[0]  # only a reference may be indented
+                  marker = f'{word}{len(closes)}'
+                  closes[marker] = [int(number) for number in numbers]
+                  return match['start'] + marker
+
+              marked = ISSUE_LINE.sub(mark, text)
+              if not any(closes.values()):
+                  return []
               found = []
-              for unit in Rendered(html).units:
-                  closing = {}
-                  for line in filter(None, unit):
-                      if not ISSUE_LINE.fullmatch(line):
-                          break
-                      # Drop the references first: a remark in their brackets
-                      # may itself contain a closing keyword.
-                      closing[line] = re.findall(CLOSE, re.sub(REF, '', line, flags=FLAGS), FLAGS)
-                      if closing[line] and line not in written:
-                          break
-                  else:
-                      found.extend(int(number) for numbers in closing.values() for number in numbers)
+              for unit in Rendered(render(marked)).units:
+                  lines = [line for line in unit if line]
+                  if all(line in closes for line in lines):
+                      found += [number for line in lines for number in closes[line]]
               return list(dict.fromkeys(found))
 
 
@@ -192,29 +192,23 @@ jobs:
               return json.loads(answer) if returns == 'application/json' else answer
 
 
-          def named_issues(text):
-              if not re.search(CLOSE, text, FLAGS):
-                  return []
-              return issues_to_close(text, call(
-                  'POST', '/markdown', returns='text/html',
-                  data={'text': text, 'mode': 'gfm', 'context': os.environ['GITHUB_REPOSITORY']}))
+          def render(text):
+              return call('POST', '/markdown', returns='text/html', data={
+                  'text': text, 'mode': 'gfm', 'context': os.environ['GITHUB_REPOSITORY']})
 
 
-          def own_comments(path, since):
-              """Return what this workflow wrote on the issue since the merge."""
+          def read_all(path, query=''):
+              """Return the entries of all pages of a list."""
               found, page = [], 1
-              while True:
-                  comments = call('GET', f'{path}/comments?since={since}&per_page=100&page={page}')
-                  found += [c['body'] for c in comments if c['user'] and c['user']['login'] == BOT]
-                  if len(comments) < 100:
-                      return found
+              while entries := call('GET', f'{path}?{query}per_page=100&page={page}'):
+                  found += entries
                   page += 1
+              return found
 
 
           def close_issue(number, pull):
               path = f"/repos/{os.environ['GITHUB_REPOSITORY']}/issues/{number}"
-              start = 'Closed by the merge of #'
-              comment = f"{start}{pull['number']} into `{pull['base']['ref']}`."
+              merged_at = pull['merged_at']
               try:
                   issue = call('GET', path)
               except urllib.error.HTTPError as error:
@@ -225,32 +219,30 @@ jobs:
               if 'pull_request' in issue:
                   print(f'::warning::#{number}: is a pull request, left alone')
                   return
-              if issue['state'] == 'open':
-                  if comment in own_comments(path, pull['merged_at']):
-                      print(f'#{number}: reopened after this merge closed it, left open')
-                      return
-                  call('PATCH', path, {'state': 'closed', 'state_reason': 'completed'})
-                  print(f'#{number}: closed')
-              else:
-                  # A rerun adds the comment an earlier attempt failed to write,
-                  # unless another pull request's merge closed the issue.
-                  unfinished = (
-                      os.environ['GITHUB_RUN_ATTEMPT'] != '1'
-                      and (issue.get('closed_by') or {}).get('login') == BOT
-                      and issue['closed_at'] >= pull['merged_at']
-                      and not any(c.startswith(start) for c in own_comments(path, pull['merged_at'])))
-                  if not unfinished:
-                      print(f'#{number}: already closed')
-                      return
-                  print(f'#{number}: closed by an earlier attempt, adding its comment')
-              call('POST', f'{path}/comments', {'body': comment})
+              if issue['state'] != 'open':
+                  print(f'#{number}: already closed')
+                  return
+              # Times are whole seconds; the second of the merge counts as after it.
+              if any(e['event'] == 'reopened' and e['created_at'] >= merged_at
+                     for e in read_all(f'{path}/events')):
+                  print(f'#{number}: reopened after this merge, left open')
+                  return
+              # The comment comes first: it stays true if the close then fails,
+              # and a rerun that finds it only has to close.
+              comment = f"Closing this issue: #{pull['number']} was merged into `{pull['base']['ref']}`."
+              if not any(c['body'] == comment and c['user'] and c['user']['login'] == BOT
+                         for c in read_all(f'{path}/comments', f'since={merged_at}&')):
+                  call('POST', f'{path}/comments', {'body': comment})
+              call('PATCH', path, {'state': 'closed', 'state_reason': 'completed'})
+              print(f'#{number}: closed')
 
 
           def main():
               with open(os.environ['GITHUB_EVENT_PATH'], encoding='utf-8') as event_file:
                   pull = json.load(event_file)['pull_request']
               try:
-                  numbers = named_issues(pull['body'] or '')
+                  numbers = issues_to_close(
+                      pull['body'] or '', render, f'line{secrets.token_hex(8)}n')
               except Exception as error:
                   print(f'::error::Could not read the description, closed none: {error!r}')
                   sys.exit(1)
