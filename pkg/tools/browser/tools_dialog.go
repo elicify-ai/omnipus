@@ -704,11 +704,15 @@ func elementAwareTimeout(
 	look, perr := probeLocatorFn(probeCtx, targetSelector)
 	// The probe's OWN deadline is read here, before the look's context is
 	// torn down (recheck of 88b1beb8e, silent-failure F2): only a look whose
-	// own budget really ran out may become the stuck-tab answer. isCDPTimeout
+	// own budget really ran out may become the stuck-tab answer — errors.Is
+	// against DeadlineExceeded, because ANY ended context is not the same
+	// thing (fix round 4, K2): a Stop cancels this context too, and a page
+	// error carrying the deadline TEXT that arrives while the Stop cancels
+	// must keep its cause, never become the stuck-tab answer. isCDPTimeout
 	// also matches the error TEXT, so a page that answers with an exception
 	// containing "context deadline exceeded" must never be classified by it
-	// alone — its cause stays in the message.
-	deadlineOver := probeCtx.Err() != nil
+	// alone.
+	deadlineOver := errors.Is(probeCtx.Err(), context.DeadlineExceeded)
 	probeCancel()
 
 	switch {

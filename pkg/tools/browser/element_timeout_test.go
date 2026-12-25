@@ -502,3 +502,46 @@ func TestElementTimeout_StopEndsTheLook(t *testing.T) {
 		t.Errorf("the cause must stay in the message — the look was cancelled, it never answered; got %q", msg)
 	}
 }
+
+// TestElementTimeout_StopCancelledProbeKeepsDeadlineTextCause — the K2
+// distinction: deadlineOver must mean the look's own BUDGET ran out
+// (errors.Is(..., context.DeadlineExceeded)), not "any ended context". A Stop
+// cancels the look's context, and a page error that carries the deadline TEXT
+// while that happens has ANSWERED — its cause stays in the message, and the
+// answer is never the stuck-tab text.
+//
+// RED before the errors.Is narrowing: the cancelled context alone made
+// deadlineOver true, and the deadline-shaped page error was classified as a
+// stuck tab.
+func TestElementTimeout_StopCancelledProbeKeepsDeadlineTextCause(t *testing.T) {
+	mgr := newElementTimeoutManager(t)
+	stopCtx, stopCancel := context.WithCancel(context.Background())
+	defer stopCancel()
+	probeErr := errors.New("cdp: Runtime.evaluate: Error: context deadline exceeded while the page's script ran")
+	restore := swapProbeSeam(t, func(ctx context.Context, _ string) (locatorLook, error) {
+		<-ctx.Done() // the Stop cancels the look…
+		return locatorLook{}, probeErr
+	})
+	defer restore()
+
+	go func() {
+		time.Sleep(100 * time.Millisecond) // …mid-look
+		stopCancel()
+	}()
+
+	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
+		"#probe", "#probe", false, timeoutTabCtx(t, mgr), stopCtx)
+	if !ok || err == nil {
+		t.Fatal("a stop-cancelled look whose page answered with an error must still be rewritten")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "the final check") {
+		t.Errorf("the message must say the FINAL CHECK failed, not the tab; got %q", msg)
+	}
+	if !strings.Contains(msg, probeErr.Error()) {
+		t.Errorf("the cause must be in the message verbatim; got %q", msg)
+	}
+	if strings.Contains(msg, "stopped answering") {
+		t.Errorf("a page that answered — even while the Stop cancelled the look — must never become stuck-tab wording; got %q", msg)
+	}
+}
