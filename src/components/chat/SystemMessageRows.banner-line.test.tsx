@@ -63,6 +63,14 @@ describe.each(['history', 'live'] as const)('an ordinary system row is a grey in
     expect(text?.textContent).toBe(HELP)
     expect(text).not.toHaveClass('truncate')
   })
+
+  it('the command list keeps its line breaks on screen', async () => {
+    await renderRow(path, HELP)
+    const text = screen.getByTestId('system-line').querySelector('span:not(.sr-only)') as HTMLElement
+    expect(text.textContent).toContain('\n')
+    // jsdom applies no Tailwind styles, so the drawn-break rule is read from the class.
+    expect(text.className, 'line breaks are drawn, not collapsed').toMatch(/(^|\s)whitespace-(pre-line|pre-wrap)(\s|$)/)
+  })
 })
 
 describe('saved row marks', () => {
