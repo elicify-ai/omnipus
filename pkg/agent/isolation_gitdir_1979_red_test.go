@@ -297,8 +297,9 @@ func gitdir1979BeforeHandBackRows(t *testing.T) {
 }
 
 // gitdir1979AwaitHandBack waits for the helper's hand-back, then requires
-// exactly one end-of-copy notice and one hand-back: the notice is its own
-// message, sent before the hand-back (#1979 spec).
+// exactly one end-of-copy notice and one hand-back, the notice first. Every
+// caller's run is uninterrupted: after a gateway restart the notice may arrive
+// after the hand-back (#1979 spec, FR-038), and this order must not be required.
 func gitdir1979AwaitHandBack(t *testing.T, c gitdir1979Child) {
 	t.Helper()
 	deadline := time.After(30 * time.Second)

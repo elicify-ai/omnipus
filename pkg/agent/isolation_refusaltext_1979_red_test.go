@@ -272,9 +272,13 @@ func refusal1979Sentence(frame, copyDir, reason string) string {
 
 // refusal1979Messages checks that the parent got exactly the messages of a
 // refused turn. For the helper that owns the copy: the end-of-copy note, then
-// the refusal (#1979 spec: the isolation result is its own notice, sent just
-// before the hand-back). For a helper that only shares the copy (noteCause
-// empty): the refusal alone.
+// the refusal. For a helper that only shares the copy (noteCause empty): the
+// refusal alone.
+//
+// Note before refusal holds for an uninterrupted run, which every caller is.
+// The spec says the notice is "normally sent just before the hand-back", and
+// that after a gateway restart it may arrive after it, so a test that restarts
+// the gateway must not require this order.
 func refusal1979Messages(t *testing.T, texts []string, copyDir, reason, noteCause string) {
 	t.Helper()
 	want := 1
