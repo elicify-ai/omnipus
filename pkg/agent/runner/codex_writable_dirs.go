@@ -38,7 +38,11 @@ func codexCopyGitDir(copyDir, workDir string) (string, error) {
 		resolved, err = filepath.Abs(resolved)
 	}
 	if err != nil {
-		return "", codexTurnRefusal(copyDir, err.Error(), err)
+		// FR-029: the person reads the one plain reason; the path and the
+		// system error go to the log.
+		slog.Warn("runner/codex: the isolated copy's path could not be read",
+			"copy", copyDir, "error", err.Error())
+		return "", codexTurnRefusal(copyDir, gitevidence.CopyUnreadablePlain, err)
 	}
 	return filepath.Join(resolved, ".git"), nil
 }
