@@ -317,7 +317,13 @@ func (al *AgentLoop) withIsolationTurnRoot(ctx context.Context, rec *session.Lif
 	if rec == nil {
 		return ctx, nil
 	}
-	root, err := al.isolationTurnRoot(rec.SessionID)
+	return al.withIsolationTurnRootFor(ctx, rec.SessionID)
+}
+
+// withIsolationTurnRootFor is withIsolationTurnRoot for the session with
+// this id: only the id is needed to find and check its copy.
+func (al *AgentLoop) withIsolationTurnRootFor(ctx context.Context, sessionID string) (context.Context, error) {
+	root, err := al.isolationTurnRoot(sessionID)
 	if err != nil {
 		return ctx, err
 	}
@@ -348,10 +354,7 @@ func (al *AgentLoop) goalCopyContext(ctx context.Context, in JudgeCriteriaInput)
 	if in.Scope != task.VerdictScopeGoal || sessionID == "" {
 		return ctx, nil
 	}
-	// Only the session id is read here; the record feeds no turn, so it
-	// carries no origin set (the same form as session.LifecycleStore's
-	// record for a missing parent).
-	copyCtx, err := al.withIsolationTurnRoot(ctx, &session.LifecycleRecord{SessionID: sessionID, Provenance: nil})
+	copyCtx, err := al.withIsolationTurnRootFor(ctx, sessionID)
 	if err != nil {
 		return ctx, fmt.Errorf("the helper's isolated copy could not be used to check the goal: %w", err)
 	}

@@ -167,11 +167,15 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 	var recordErr error
 	if res.removed {
 		removed := &session.IsolationCopyRemoved{Outcome: cur.State, RemovedAt: time.Now().UTC(), EndNotice: line}
-		held = session.FinalEndRefusalFor(&session.LifecycleRecord{SessionID: rec.SessionID, Provenance: rec.Provenance, IsolationCopyRemoved: removed})
+		ended := *cur
+		ended.IsolationCopyRemoved = removed
+		held = session.FinalEndRefusalFor(&ended)
 		recordErr = lifecycle.AppendIsolationUpdate(rec.SessionID, commit.Generation, commit.CommitID, nil, removed)
 	} else {
 		settled.EndNotice = line
-		held = session.FinalEndRefusalFor(&session.LifecycleRecord{SessionID: rec.SessionID, Provenance: rec.Provenance, Isolation: settled})
+		ended := *cur
+		ended.Isolation, ended.IsolationCopyRemoved = settled, nil
+		held = session.FinalEndRefusalFor(&ended)
 		recordErr = lifecycle.AppendIsolationUpdate(rec.SessionID, commit.Generation, commit.CommitID, settled, nil)
 	}
 	if recordErr != nil {
