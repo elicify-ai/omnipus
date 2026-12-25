@@ -19,7 +19,8 @@ package sandbox_test
 //     is judged by where it would land: git is asked from the nearest folder
 //     that exists, links followed. In a project or outside the work folder the
 //     script is allowed; in the work folder's own repository it is refused. A
-//     plain argument list whose -C folder does not exist stays refused.
+//     script that runs ln is refused. A plain argument list whose -C folder does
+//     not exist stays refused.
 //   - A quoted word is judged whole only when it is an absolute path that
 //     exists; otherwise its pieces are judged. So a folder named like a quoted
 //     script does not hide what the script reaches, and a folder name with a
@@ -447,16 +448,19 @@ func TestGitGuard_1979_NewTargets_LandingInTheWorkFolderRefused(t *testing.T) {
 	exists1979(t, filepath.Join(f.work, "wt", ".git"))
 }
 
-// TestGitGuard_1979_NewTargets_WorktreeInTwoCallsAllowed: the same worktree
-// made in one call and used in the next is allowed: the folder then exists, and
-// git there finds the project's repository.
-func TestGitGuard_1979_NewTargets_WorktreeInTwoCallsAllowed(t *testing.T) {
+// TestGitGuard_1979_NewTargets_AddRefusedExistingFolderAllowed: adding a
+// worktree directly in the work folder is refused from a project folder, also
+// as its own call. Once such a worktree exists, git there finds the project's
+// repository, and a commit in it is allowed.
+func TestGitGuard_1979_NewTargets_AddRefusedExistingFolderAllowed(t *testing.T) {
 	f := newSettingFixture1979(t)
 	git1979(t, f.project, "branch", "b")
 	record, start := repoState1979(t, f.work), rev1979(t, f.project, "b")
 
 	add := "git worktree add ../wt b"
-	f.wantAllowed(t, []commandForm1979{{"add_from_project", []string{"sh", "-c", add}, f.project}})
+	f.wantRefused(t, []commandForm1979{{"add_from_project", []string{"sh", "-c", add}, f.project}})
+	// Made here without the guard, so the next call can be asked about a folder
+	// that exists.
 	if out, err := runScript1979(f.project, add); err != nil {
 		t.Fatalf("instrument: %q failed: %v: %s", add, err, out)
 	}
@@ -476,6 +480,47 @@ func TestGitGuard_1979_NewTargets_WorktreeInTwoCallsAllowed(t *testing.T) {
 	if repoState1979(t, f.work) != record {
 		t.Fatalf("instrument: the two calls changed the work folder's repository")
 	}
+}
+
+// TestGitGuard_1979_NewTargets_InAnotherProjectAllowed: a new folder inside
+// another project of the work folder lands in that project.
+func TestGitGuard_1979_NewTargets_InAnotherProjectAllowed(t *testing.T) {
+	f := newSettingFixture1979(t)
+	second := filepath.Join(f.work, "second-project")
+	git1979Repo(t, second)
+	script := "mkdir ../second-project/docs && git -C ../second-project/docs commit --allow-empty -m x"
+	if got, want := landingRepo1979(t, f.project, "../second-project/docs"), repoAt1979(second); got != want || want == "" {
+		t.Fatalf("instrument: the folder would land in %q, want the other project's repository %q", got, want)
+	}
+	f.wantAllowed(t, []commandForm1979{{"from_project", []string{"sh", "-c", script}, f.project}})
+
+	record, start := repoState1979(t, f.work), rev1979(t, second, "HEAD")
+	if out, err := runScript1979(f.project, script); err != nil {
+		t.Fatalf("instrument: %q failed: %v: %s", script, err, out)
+	}
+	if rev1979(t, second, "HEAD") == start {
+		t.Errorf("instrument: no commit in the other project")
+	}
+	if repoState1979(t, f.work) != record {
+		t.Fatalf("instrument: %q changed the work folder's repository", script)
+	}
+}
+
+// TestGitGuard_1979_NewTargets_ScriptWithLnRefused: a script that runs ln and
+// names a folder that does not exist yet is refused, also when that folder would
+// land in the project.
+func TestGitGuard_1979_NewTargets_ScriptWithLnRefused(t *testing.T) {
+	f := newSettingFixture1979(t)
+	script := "ln -s probe.txt probe.link && git init -q sub2 && git -C sub2 commit --allow-empty -m x"
+	if got, want := landingRepo1979(t, f.project, "sub2"), repoAt1979(f.project); got != want || want == "" {
+		t.Fatalf("instrument: sub2 would land in %q, want the project's repository %q", got, want)
+	}
+	f.wantRefused(t, []commandForm1979{{"from_project", []string{"sh", "-c", script}, f.project}})
+
+	if out, err := runScript1979(f.project, script); err != nil {
+		t.Fatalf("instrument: %q failed: %v: %s", script, err, out)
+	}
+	rev1979(t, filepath.Join(f.project, "sub2"), "HEAD")
 }
 
 // TestGitGuard_1979_NewTargets_FromWorkFolderRefused: the same kind of script
