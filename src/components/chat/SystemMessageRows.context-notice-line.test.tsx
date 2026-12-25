@@ -65,11 +65,11 @@ describe('the chat-shortened notice is a system line (§11.2)', () => {
     expectNoticeLine()
   })
 
-  it('CONTROL: an ordinary system message with the same words stays the plain row', async () => {
+  it('CONTROL: an ordinary system message with the same words is not the notice line', async () => {
     const { VirtualSystemMessageRow } = await import('./SystemMessageRows')
     const ordinary = { id: 'ordinary-copy', role: 'system', content: NOTICE, timestamp: '2026-12-25T04:00:00Z', status: 'done' } as ChatMessage
     render(<VirtualSystemMessageRow message={ordinary} />)
-    expect(screen.queryByTestId('system-line')).toBeNull()
     expect(screen.getByText(NOTICE, { exact: true })).toBeInTheDocument()
+    expect(screen.getByTestId('system-line'), 'the record, not the words, makes the notice').not.toHaveAttribute('data-line-id', 'context:ordinary-copy')
   })
 })

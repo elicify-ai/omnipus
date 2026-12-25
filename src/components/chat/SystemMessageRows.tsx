@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import { MessagePrimitive, useMessage } from '@assistant-ui/react'
 import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
@@ -92,14 +91,16 @@ function noteLine(message: ChatMessage): { line: SystemLineContent; testId?: str
  */
 function SystemRow({
   message,
+  rowId,
   live,
   replyRunning,
-  pillText,
+  text,
 }: {
   message: ChatMessage | undefined
+  rowId: string
   live: boolean
   replyRunning: boolean
-  pillText: ReactNode
+  text: string
 }) {
   const Frame = live ? MessagePrimitive.Root : 'div'
   const savedMarks = !live && message ? { 'data-message-role': 'system', 'data-message-id': message.id } : {}
@@ -164,14 +165,20 @@ function SystemRow({
       </Frame>
     )
   }
+  // Every other system row (a started chat, the command list, a refused
+  // command) is a plain grey info line with no action, on both paths. It was
+  // never announced and still is not. The text wraps and is never cut.
+  const line = carrierToSystemLine({
+    type: 'system_line',
+    session_id: message?.session_id ?? '',
+    line: { line_id: `system:${rowId}`, line_type: 'info', text, min_level: 'normal', created_at: message?.timestamp ?? '' },
+  })
+  if (!line) return null
   return (
-    <Frame
-      {...savedMarks}
-      className="flex justify-center py-[var(--space-2)]"
-    >
-      <div className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] rounded-full">
-        {pillText}
-      </div>
+    <Frame {...savedMarks}>
+      <ChatColumn inset={false}>
+        <SystemLine line={line} provenance={live ? 'live' : 'history'} liveRegion={false} textLayout="wrap" />
+      </ChatColumn>
     </Frame>
   )
 }
@@ -182,22 +189,12 @@ export function SystemMessage() {
   const storeMsg = useChatStore((s) => s.messagesById[message.id])
   // §12.2 L8: the fallback note hides at Normal once its reply has ended.
   const replyRunning = useFallbackNoteReplyRunning(storeMsg?.providerFallbackNote ? storeMsg : undefined)
-  return (
-    <SystemRow
-      message={storeMsg}
-      live
-      replyRunning={replyRunning}
-      pillText={
-        <MessagePrimitive.Parts>
-          {({ part }) => part.type === 'text' ? <span>{part.text}</span> : null}
-        </MessagePrimitive.Parts>
-      }
-    />
-  )
+  const text = message.content.map((part) => (part.type === 'text' ? part.text : '')).join('')
+  return <SystemRow message={storeMsg} rowId={message.id} live replyRunning={replyRunning} text={text} />
 }
 
 /** Historical/virtualized path, also used when ResizeObserver is unavailable. */
 export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
   const replyRunning = useFallbackNoteReplyRunning(message.providerFallbackNote ? message : undefined)
-  return <SystemRow message={message} live={false} replyRunning={replyRunning} pillText={<span>{message.content}</span>} />
+  return <SystemRow message={message} rowId={message.id} live={false} replyRunning={replyRunning} text={message.content ?? ''} />
 }
