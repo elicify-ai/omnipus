@@ -1356,6 +1356,7 @@ func filesDiffer(ctx context.Context, src RepoIdentity, copyDir, tree, ruleBase 
 	if _, err = run("", "update-index", "-q", "--refresh", "--ignore-submodules"); err != nil {
 		return false, err
 	}
+	trackedChanged := false
 	if _, err = run("", "diff-files", "--quiet", "--ignore-submodules=all"); err != nil {
 		if !isExitCode(err, 1) {
 			return false, err
@@ -1367,8 +1368,10 @@ func filesDiffer(ctx context.Context, src RepoIdentity, copyDir, tree, ruleBase 
 		if err = openListedFiles(copyDir, changed); err != nil {
 			return false, err
 		}
-		return true, nil
+		trackedChanged = true
 	}
+	// New files are opened too when a tracked file changed: an unreadable
+	// new file beside a changed one must not be reported as kept work.
 	others, err := run("", "ls-files", "-z", "--others", "--exclude-standard")
 	if err != nil {
 		return false, err
@@ -1377,6 +1380,9 @@ func filesDiffer(ctx context.Context, src RepoIdentity, copyDir, tree, ruleBase 
 		if err = openListedFiles(copyDir, others); err != nil {
 			return false, err
 		}
+		return true, nil
+	}
+	if trackedChanged {
 		return true, nil
 	}
 	return ignoredByNewRule(run, ruleBase)
