@@ -149,6 +149,9 @@ func onboardAdminWithCookies2229(t *testing.T, gw *testutil.TestGateway) *signIn
 			}
 			t.Logf("onboarding 429 (shared per-IP onboarding budget); retrying in %s (attempt %d)", wait, attempt)
 			time.Sleep(wait)
+			// The server closes an idle connection after 30 s and the wait can
+			// be exactly that long, so the next request must open a new one.
+			gw.HTTPClient.CloseIdleConnections()
 			continue
 		}
 		require.Fail(t, "issue #2229 precondition: onboarding must succeed",
