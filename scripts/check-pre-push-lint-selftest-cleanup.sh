@@ -10,9 +10,12 @@
 # behind).
 #
 # Hermetic: every observed run gets its own runs directory under a RESOLVED
-# temp parent (the macOS /var -> /private/var symlink in TMPDIR otherwise
-# breaks the selftest's own controls), never the global TMPDIR contents.
-# Nothing outside the folder this script creates is touched or removed.
+# temp parent, never the global TMPDIR contents. (The selftest canonicalizes
+# its own mktemp path since #2256, so a slash-terminated or symlinked TMPDIR no
+# longer breaks its controls — the resolution here stays as hermetic
+# bookkeeping, and the shape rows below prove the selftest passes under all
+# three TMPDIR shapes.) Nothing outside the folder this script creates is
+# touched or removed.
 # The check mirrors the rule it asserts: a run that exits 0 removes the
 # one temporary folder it created itself; any other exit keeps it (with
 # the run logs) and prints its path.
@@ -60,12 +63,27 @@ cleanup_check_work() {
   fi
 }
 
-# assert_success_cleans <label> <script>: the script must exit 0 and leave no
-# omnipus-lint-hook-selftest.* folder in the TMPDIR it was given.
+# assert_success_cleans <label> <script> [shape]: the script must exit 0 and
+# leave no omnipus-lint-hook-selftest.* folder in the TMPDIR it was given.
+# shape picks the TMPDIR the run observes (#2256): plain (the runs dir, the old
+# behaviour), slash (a slash-terminated value — the macOS default) or symlink
+# (a symlink to the runs dir). All three must pass: the selftest canonicalizes
+# its mktemp path, so a '//'-carrying or symlinked TMPDIR can no longer break
+# its controls' pwd -P comparisons.
 assert_success_cleans() {
-  local label="$1" script="$2" runs out rc leftover
+  local label="$1" script="$2" shape="${3:-plain}" runs out rc leftover
+  local tmpdir_value link
   runs="$(mktemp -d "$CLEANUP_WORK/runs-success-$label.XXXXXX")" || { note_fail "$label" "could not create its runs directory"; return; }
-  out="$(TMPDIR="$runs" bash "$script" 2>&1)"
+  case "$shape" in
+    plain) tmpdir_value="$runs" ;;
+    slash) tmpdir_value="$runs/" ;;
+    symlink)
+      link="$CLEANUP_WORK/runs-link-$label"
+      ln -sfn "$runs" "$link" || { note_fail "$label" "could not create the symlink"; return; }
+      tmpdir_value="$link" ;;
+    *) note_fail "$label" "unknown TMPDIR shape: $shape"; return ;;
+  esac
+  out="$(TMPDIR="$tmpdir_value" bash "$script" 2>&1)"
   rc=$?
   printf '%s\n' "$out" > "$CLEANUP_WORK/out-success-$label.log"
   if [ "$rc" -ne 0 ]; then
@@ -176,6 +194,12 @@ build_failbin || exit 2
 
 # (a) a passing self-test run removes its own temp folder (the full suite).
 assert_success_cleans real "$SELFTEST"
+# (c) #2256: the same passing run must also hold under a slash-terminated
+# TMPDIR (the default macOS shape) and (d) under a TMPDIR reached through a
+# symlink — both made the selftest's own controls fail with exit 99 before the
+# selftest canonicalized its mktemp path.
+assert_success_cleans tmpdir-slash "$SELFTEST" slash
+assert_success_cleans tmpdir-symlink "$SELFTEST" symlink
 # (b) a failing run keeps the folder and prints its path (real exit path 99).
 assert_failure_keeps real-fail "$SELFTEST" yes
 
