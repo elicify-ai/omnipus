@@ -7,7 +7,7 @@ import { isClearContextMarker } from '@/lib/clearMarker'
 import { ProviderFallbackNoteLine } from './ProviderFallbackNoteLine'
 import { GoalOutcomeRow } from './GoalOutcomeRow'
 import { HelperEventRow } from './HelperEventRow'
-import { FailedReplyLine, SystemLine } from './SystemLine'
+import { FailedReplyLine, SavedSystemLine, SystemLine } from './SystemLine'
 import { ChatColumn } from './ChatColumn'
 import { carrierToSystemLine, type SystemLineContent } from '@/lib/system-line-adapter'
 import type { ContextWindowNoticeFrame } from '@/lib/api/generated/asyncapi-types'
@@ -133,6 +133,17 @@ function SystemRow({
           providerSays={message.providerFallbackNote.providerSays}
           replyRunning={replyRunning}
         />
+      </Frame>
+    )
+  }
+  // §7.5: a server-authored system line (Stop outcome, connection record) is
+  // this row, live and after a reload, filtered by its detail level.
+  if (message?.systemLine) {
+    return (
+      <Frame {...savedMarks}>
+        <ChatColumn inset={false}>
+          <SavedSystemLine message={message} />
+        </ChatColumn>
       </Frame>
     )
   }

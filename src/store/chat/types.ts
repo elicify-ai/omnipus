@@ -215,6 +215,8 @@ export type ChatMessage = Message & {
   isStreaming?: boolean
   /** SPA-only arrival cue; absent on cold history and false during replay. */
   announceHelperEvent?: boolean
+  /** SPA-only arrival cue of a server system line (§7.5, §11.1); absent on cold history, false during replay. */
+  announceSystemLine?: boolean
   /** Original wire identity, independent of a replay-rekeyed display id. */
   clientMessageId?: string
   /** Ordinary first-send status only. */
