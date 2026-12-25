@@ -34,7 +34,7 @@
 
 ## Amendment, 2026-12-25
 
-Why: the hotfix landed, Claude Opus 5.6 and Sonnet 5.6 went on sale, tool lists work differently since #1963, and the architecture review of 2026-12-04 asked for three changes. The review of the shared types on 2026-12-25 added A10. The core design (D1 to D13) stands. Code facts were read at `65a37d790`; API facts come from Anthropic's documentation fetched on 2026-12-25. Rows below that this amendment changes carry the mark "[A*n*]".
+Why: the hotfix landed, Claude Opus 5.6 and Sonnet 5.6 went on sale, tool lists work differently since #1963, and the architecture review of 2026-12-04 asked for three changes. The review of the shared types on 2026-12-25 added A10; the review of this amendment on the same day corrected A3 and extended A10 (see "Review resolution (amendment, 2026-12-25)"). The core design (D1 to D13) stands. Code facts were read at `65a37d790`; API facts come from Anthropic's documentation fetched on 2026-12-25. Rows below that this amendment changes carry the mark "[A*n*]".
 
 | # | Topic | Changes |
 |---|---|---|
@@ -47,7 +47,7 @@ Why: the hotfix landed, Claude Opus 5.6 and Sonnet 5.6 went on sale, tool lists 
 | A7 | Work split: a shared-types commit, then two backend developers and one frontend developer | D13 |
 | A8 | The "rejected the request" line after #1604 | D7, hard constraint #8, Consequences |
 | A9 | Limits of the caching promise | D10 |
-| A10 | Conditions from the architecture review of the shared types | D2, D4, D5, D8 |
+| A10 | Conditions from the architecture review of the shared types | D2, D4, D5, D8, D9 |
 
 ### A1. The older models are named; every other Claude model is protected
 
@@ -114,7 +114,7 @@ Order: #2333 adds the 5.6 ids to both of today's lists first. The adapter lane o
 |---|---|
 | A failed check is always a 400, not a "possible" one. | D7 is unchanged and matters more: without the protection every tool step after the first is refused. |
 | Thinking cannot be switched off (`disabled` and budgets are a 400). | The "thinking off" case of D8 does not occur on 5.6 in normal use: the current model catalogue offers no Off switch for it. Withholding the thinking **field** (D8) stays valid; the model then thinks adaptively. |
-| No earlier model reads 5.6 reasoning. Opus 5.6 reads every listed model; Sonnet 5.6 does not read Opus 5.6. | D9 is unchanged: blocks are sent as they are and the API drops the unreadable ones without an error. A fallback from 5.6 to an earlier model answers without the earlier reasoning; back on 5.6 the blocks are read again. |
+| No earlier model reads 5.6 reasoning. Opus 5.6 reads Sonnet 5.6 and most earlier models, but **not** Fable 5.1, Mythos 5.1, Fable 5, Mythos 5 or Mythos Preview. Sonnet 5.6 does not read Opus 5.6. The full table is in the documentation: [Which model switches keep the reasoning](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking#which-model-switches-keep-reasoning). | D9 is unchanged: blocks are sent as they are and the API drops the unreadable ones without an error. A fallback from 5.6 to an earlier model answers without the earlier reasoning; back on 5.6 the blocks are read again. |
 | Blocks of 5.6, 5.2, Sonnet 5.5 and Haiku 5.5 are bound to the account. | D9's "different account" row already covers it. |
 | New stop reason `schema_enforcement_failed`. | Handled by #2333, not here. |
 
@@ -178,26 +178,40 @@ The adapter and the agent loop's new files need not wait for #1604. The shared l
 
 ### A10. Conditions from the review of the shared types
 
-The shared types were approved with three conditions. Two more points came up while the types were written. All five are requirements with tests in the spec (FR-037 to FR-041).
+The shared types were approved with three conditions. Two more points came up while the types were written, and three more in the review of this amendment (rules 6 to 8). All are requirements with tests in the spec (FR-037 to FR-043).
 
 | # | Rule | Side | Why |
 |---|---|---|---|
-| 1 | **Complete or nothing.** The adapter returns `ReplyBlocks` only when it can represent every block of the reply. A block kind it does not know, or tool arguments that are not a JSON object, means: no `ReplyBlocks`, and one warning. | Adapter | A reply with a silent hole would be sent back as if it were complete, and every later signature check would fail for a reason nobody can see. |
+| 1 | **Complete or nothing.** The adapter returns `ReplyBlocks` only when it can represent every block of the reply. A block kind it does not know, an ordinary text block without any text, or tool arguments that are not a JSON object, means: no `ReplyBlocks`, and one warning. | Adapter | A reply with a silent hole would be sent back as if it were complete, and every later signature check would fail for a reason nobody can see. |
 | 2 | **One function stores a reply.** It produces `Content`, `ToolCalls`, `ThinkingBlocks` and the stored `ReplyBlocks` together. Every change to the reply (redacted arguments, shortened arguments, removed tool-call markup) happens there, once, for all four. | Agent loop | With two places, one of the four can keep the original. |
 | 3 | **Only replies and turn notes get a stamp.** Never tool results, user messages or recalled messages. | Agent loop | `pkg/agent/window_groups.go::recallBlockPosition` finds the recalled messages by comparing them whole (`reflect.DeepEqual`). A stamp on them would make them impossible to find, and relief would lose track of them. |
 | 4 | **The relief notice carries its label.** It is a system message without blocks today, so it gets one block of kind `relief_notice`. | Agent loop | Without the label, the check counts a normal relief as an undeclared change. |
 | 5 | **The left-out count survives extra settings.** `effortdialect.ApplyExtraBody` builds a new `Sent` when an operator's extra settings override the effort; it must keep `ReasoningLeftOut`. | Adapter | The loss of reasoning would go unreported. The Anthropic adapter does not call this function today, so this is a safeguard. |
+| 6 | **An extension cannot lose or misuse the private data.** (Extensions are the hooks of `docs/hooks/README.md`.) Omnipus keeps the private replay data on its own side and gives an extension a copy without it. What the extension left unchanged gets its private data back. A reply whose text or tool calls it changed is a changed reply (rule 2). | Agent loop | An extension in its own process returns JSON, and the private fields are not in it: a reply that was only looked at would lose its reasoning. A built-in extension can change the text while the ordered list still holds the old one. |
+| 7 | **The size limit measures the text that is kept**, in one place: the function of rule 2. | Agent loop | The limit measures a re-encoded copy today. The provider's own text can be much longer, for example through white space or repeated keys, and would pass. |
+| 8 | **The loss is counted with its cause:** `redacted`, `shortened`, `markup_removed` or `extension`, in the existing `replay_turn_summary` line. | Agent loop | Once the blocks are gone, no later request can report them as left out. |
 
 Details of rule 1:
 - A tool call without arguments (`{}`) is a valid object and changes nothing.
 - Arguments that the adapter accepts today although they are not an object (`null`, or an object wrapped in a JSON string) still run the tool as today. Only the ordered list is missing.
 - Arguments that already fail the call today (broken JSON, a list, a number) fail it as before: there is no reply at all.
 - Without the list, the reply is sent back as text and tool calls without reasoning (D5), and D8 decides about the thinking setting.
+- **An ordinary text block without any text** cannot be sent back: the API's request schema asks for at least one character. Sending the reply without that block could fail the signature check, and the documentation does not say whether it would. Without the list there is no signature of this reply to check, so neither problem can stop the person's turn. The cost is this reply's reasoning. ❓ **Open for the live check (#2274):** does the API return such blocks at all, and is leaving one out safe? If it is safe, the reasoning can be kept later.
+- A *thinking* block without text is different: with its signature it is complete, and it is sent back unchanged.
 
 Details of rule 2:
-- Arguments that need no change keep the provider's own JSON text.
-- A signed reasoning block cannot be edited, and it can repeat the value that was removed. So a reply that was changed keeps no reasoning block, neither in `ThinkingBlocks` nor in `ReplyBlocks`. Nothing is lost by this: D5 already forbids sending them.
+- Arguments that need no change keep the provider's own JSON text. When a value is hidden, the other values keep their exact value; a large number is never rounded.
+- **Size.** The limit applies to the JSON text that would be stored, after hiding values, counted in characters. At the limit it is kept. One character over, the whole argument text is replaced by today's marker (`arguments_elided_over_bound`), the same marker in `ToolCalls` and in `ReplyBlocks`. Nothing is ever cut in the middle, and a signed block is never shortened: it goes as a whole. The check that decides whether the tool may run stays separate and unchanged. So a call whose text is too long only through white space still runs, and history shows the marker.
+- A signed reasoning block cannot be edited, and it can repeat the value that was removed. So a reply that was changed keeps no signed reasoning block, neither in `ThinkingBlocks` nor in `ReplyBlocks`. This means **signed reasoning only**: the thinking text a person can see stays as it is today.
+- What the model loses is its own earlier thinking for that step. It may think again, which can cost time and tokens. What the next request may still carry is decided by D8 and founder decision FD-8 (spec FR-031), unchanged: with an explicit effort and an open tool call, the earlier reasoning of the turn is left out once, as one counted `reasoning_left_out` boundary; with the default effort only the changed reply loses its reasoning. Storing a changed reply adds no boundary of its own.
 - When the adapter returned no list, none is stored. The function never builds one from the other three fields.
+
+Details of rule 6:
+- **After the reply.** The comparison is made once, after the last extension: same text, and the same tool calls in the same order (id, name, argument value). If both are the same, the private data and the provider's argument text are put back, and any other visible change (for example the token usage) is kept. If not, the reply is stored with the extension's change, without signed reasoning and without an ordered list, with the cause `extension`. A completely new reply is the same case. Omnipus cannot know where a new text belongs between the signed blocks, so it does not build a list.
+- **Before the request.** The returned messages are matched with Omnipus's own, in order. A message that is equal in everything the extension can see is Omnipus's own message again, with its stamp, note mark, block labels and ordered list. A message that was changed, added, or moved in front of one already matched has no private data and counts as an ordinary message. The check of D6 then sees the difference like any other undeclared change: the request is sent, the earlier reasoning is left out, and one error line is logged.
+- An extension that adds the same text at the same position, counted from the start, in every request of the turn changes nothing between two requests, so it costs nothing. One that puts a text at the end of every request costs the earlier reasoning every time, because the text moves. The hook documentation must say so.
+- A `before_tool` hook is not part of this: it runs after the reply is stored and changes only what the tool gets, as today.
+- No new hook type, setting or public field.
 
 ## Summary (plain English)
 
@@ -341,8 +355,9 @@ A2 answer: **option A.**
 | Rule | Detail |
 |---|---|
 | Authority | The Anthropic adapter returns a reply's content as an ordered list of blocks. **Admission** (`recordToolCalls`, the final-answer path in `pkg/agent/loop_run_turn_iterations.go`, and the continuation path) turns it once into the **admitted ordered block list**, which is the single authority for replay. `Content`, `ToolCalls` and `ThinkingBlocks` are views derived at admission. The message is not edited afterwards; any replacement goes through admission again. |
-| Complete or nothing [A10] | The adapter returns the ordered list only when it can represent every block. An unknown block kind, or tool arguments that are not a JSON object, means no list and one warning (model, reason, block kind or tool name; never the arguments). |
-| One function [A10] | `Content`, `ToolCalls`, `ThinkingBlocks` and the stored list come from one function when the reply is stored. Redaction, shortening and markup removal happen there, once, for all four. |
+| Complete or nothing [A10] | The adapter returns the ordered list only when it can represent every block. An unknown block kind, an ordinary text block without text, or tool arguments that are not a JSON object, means no list and one warning (model, reason, block kind or tool name; never the arguments). |
+| One function [A10] | `Content`, `ToolCalls`, `ThinkingBlocks` and the stored list come from one function when the reply is stored. Redaction, shortening and markup removal happen there, once, for all four. The size limit measures the text that is stored. |
+| Extensions [A10] | A reply whose text or tool calls an extension changed is an admission edit with the cause `extension`. A reply it left unchanged keeps its private data. |
 | Admission edits | Redaction replaces the replayed tool arguments; over-size elision does too. If **any** block of the reply is changed by admission, **none** of that reply's thinking is replayable. Thinking before the edit cannot be kept either, because the documentation's secret rule says to drop thinking after the first appearance, and a model may have reasoned about the secret before the call. This is the simplest safe rule and it is rare. Redacted or oversized arguments are never kept to save a signature. Removing unparseable tool-call markup from the text (`pkg/agent/loop_truncation.go::stripOrphanToolCallMarkup`) is an edit too [A10]. |
 | Run validity | The reply's blocks are never sent, so the next reply's first block was produced without them. The run stays unbroken; no generation change is needed. |
 | Storage | The ordered list is private and in-memory only (`json:"-"`), turn-local, and not added to the disk codec. Within-turn scope means a message rebuilt from the archive is never replayed. The persisted `thinking_blocks` member stays as it is (no replay reader in this phase; the cross-turn follow-up decides). |
@@ -407,7 +422,7 @@ The adapter turns the checked messages into the request body deterministically: 
 | Fallback → primary (next iteration) | Eligible reasoning of both models is sent unchanged. The primary reads its own blocks and those it can read, and the API drops the rest. |
 | Primary → a fallback on another route (OpenRouter, OpenAI-compatible, Bedrock) | Each route serializes only its own carrier; a native signature is never translated to another route, or the reverse. |
 | Primary → a non-thinking fallback | Its reply has no reasoning; the primary's reasoning stays eligible. |
-| Any → a model reached with thinking off or a budget | The provider leave-out rule (D8) applies and is recorded. |
+| Any → a model reached with thinking off | The provider leave-out rule (D8) applies and is recorded. The adapter sends no thinking budget any more, so a budget is not a case of its own [A10]. |
 | Different attachment presentation per candidate | The check sees an `attachments` difference, which is a boundary. This is conservative and rare. |
 | Same model with a different account (multi-key) | The API drops blocks from another account with no error (C.1); it is not a boundary. |
 
@@ -562,6 +577,7 @@ Stable rows become automated end-to-end tests over time (root `CLAUDE.md`, "Hand
 | Document | Change (documentation TODOs) |
 |---|---|
 | `docs/operations/observability.md`, "Request layout" (user-facing) | Notes are added once and kept for the turn; instructions are fixed per turn; earlier turns' reasoning is not sent; boundary causes and log levels; the `undeclared` error line; the counters. |
+| `docs/hooks/README.md`, the LLM hooks (user-facing) [A10] | An extension that only looks costs nothing. One that changes a reply's text or tool calls costs that reply's reasoning. One that adds a new text to every request costs the earlier reasoning each time. Where the count is. |
 | `docs/providers-and-models.md` and `docs/troubleshooting.md` (user-facing; the hotfix already edits them) | Add that a refused reasoning replay follows the same fallback path. The user sees "Answered by the Fallback model (X) because Y rejected the request." (FD-6) live and after a reload, or the rejected-request message when no fallback answers. The turn then continues without the earlier reasoning. |
 | `docs/internal/specs/prompt-caching-spec.md`, User Story 3 | Amendment: turn notes are appended and kept, and the tail breakpoint moves (D10). |
 | ADR "Context overflow — the sliding window extended mid-turn, …" | Dated amendment: relief and recall are declared boundaries; turn notes are reseeded at relief. |
@@ -643,6 +659,21 @@ Stable rows become automated end-to-end tests over time (root `CLAUDE.md`, "Hand
 | OBS-001 | D5 single authority; old serializer deleted |
 | A1, A2, A3 | D4, D5, T1 |
 
+## Review resolution (amendment, 2026-12-25)
+
+Review of the amendment and of the spec update. Every finding was checked against the code and the documentation. All are accepted; two were solved differently from the proposal (F5, F6).
+
+| Finding | Resolution |
+|---|---|
+| F1 extensions lose or misuse the private data | A10 rules 6 and 8, "Details of rule 6"; D5 row "Extensions"; hook documentation |
+| F2 the size limit measured another text than the one kept | A10 rule 7, "Size" under rule 2; D5 row "One function" |
+| F3 expected results too general | Spec only (S-50, S-51, test 40) |
+| F4 "Opus 5.6 reads every listed model" was wrong | A3 corrected and linked to the documentation. D9 does not depend on it and is unchanged |
+| F5 user text after a tool result | No change here: D2 already says it does not end the turn. The adapter's own input has one form for it; both request forms are tested on the strict fake (spec tests 1, 8, 9) |
+| F6 empty ordinary text block | A10 rule 1: no ordered list. Open for the live check (#2274) |
+| O1 the loss was not counted | A10 rule 8 |
+| Budget row in the transition table | D9: the adapter sends no budget |
+
 ## Evidence
 
 | Claim | Evidence | Certainty |
@@ -660,6 +691,10 @@ Stable rows become automated end-to-end tests over time (root `CLAUDE.md`, "Hand
 | Amendment: which models run the check, and what each accepts | *Prefix checks*, *Thinking configuration*, *Model deprecations*, fetched 2026-12-25 | Verified (documentation; no live call) |
 | Amendment: the two sets of older models differ | *Thinking configuration*, "Sampling parameters", fetched 2026-12-25; `thinking_binding.go::samplingRejectedModels` | Verified (documentation; no live call) |
 | Amendment A10: the readers and writers named there | `pkg/agent/window_groups.go::recallBlockPosition`, `::mapWindowMessages`; `pkg/agent/context_relief_notice.go::injectContextReliefNotice`; `pkg/providers/effortdialect/encode.go::ApplyExtraBody`; `pkg/agent/loop_truncation.go::stripOrphanToolCallMarkup`; `pkg/providers/common/common.go::DecodeToolCallArguments`; `pkg/providers/anthropic/provider.go::parseResponse`, read at `00cc250dc` | Verified (source) |
+| Amendment A10: extensions get and return the reply before it is stored | `pkg/agent/hook_process.go::ProcessHook.BeforeLLM`, `::AfterLLM`; `pkg/agent/hooks.go::cloneLLMResponse`, `::cloneProviderMessages`; `pkg/agent/loop_run_turn.go::prepareLLMRequest`; `pkg/agent/loop_run_turn_response.go::handleProviderResponse`, read at `00cc250dc` | Verified (source) |
+| Amendment A10: the size limit measures a re-encoded copy today | `pkg/agent/loop_run_turn_response.go::recordToolCalls`; `pkg/agent/user_message_bound.go::serialisedToolArgsChars` | Verified (source) |
+| Amendment A10: an ordinary text block needs at least one character; a signed thinking block may be empty | *Create a Message*, `TextBlockParam.text`, `minLength: 1`; *Thinking blocks*; both fetched 2026-12-25 | Verified (documentation); what the live API does: Unknown |
+| Amendment A3: which model reads which reasoning | *Preserved thinking*, "Which model switches keep the reasoning" and "Earlier models", fetched 2026-12-25 | Verified (documentation; no live call) |
 | Amendment: code state at `65a37d790` | `thinking_binding.go::modelMatches`, `effort_request.go::isEffortRejection`, `::effortResendFailure`, `tool_surface.go::manifestCompressed`, `pkg/providers/fallback.go` (`FailoverFormat` skips `MarkFailure`); grep for `.Volatile` in `pkg` | Verified |
 | Epic | `gh issue view 2079`: OPEN, "Epic: Anthropic reasoning replay and prompt caching (reliable long agent turns)" | Verified |
 | No in-process turn recovery | grep for `func .*recover[A-Za-z]*Turn` and `func .*[Rr]esume[A-Za-z]*Turn` in `pkg`: no match | Verified (by search) |
