@@ -96,6 +96,7 @@ The call counts are from `git grep "addToast("` on release `cebd684781`. Each ar
 | Raw request and response of successful provider calls at Debug | D66, issue #1546 |
 | Part 2, external delivery | §1.2, §29 |
 | A 20th kind for missed runs | Chief Architect 23 Dec 03:00Z |
+| A provider echo of a key that is already partly starred (a known key prefix, stars, then the last characters) keeps its unstarred last characters after masking: rule M5 replaces the whole token only while it still sees the prefix. Accepted as a known limit; a whole key never appears | Main spec §15.1 M4/M5 |
 
 ### 3.5 Wording: no 392-entry manifest (narrowing, Chief Architect 23 Dec 03:00Z)
 
