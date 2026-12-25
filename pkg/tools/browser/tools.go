@@ -658,6 +658,52 @@ func clearTargetValue(target string) chromedp.Action {
 		if !out.Cleared {
 			return fmt.Errorf("the clear did not hold: the page put the old value back — the field now holds %q", out.Value)
 		}
+		if !out.Cleared {
+			return fmt.Errorf("the clear did not hold: the page put the old value back — the field now holds %q", out.Value)
+		}
+		return nil
+	})
+}
+
+// verifyClearHeldJS re-reads the field READ-ONLY after SendKeys' focus: no
+// writes and no events — the clear's own input/change events already fired
+// exactly once in clearFieldValueJS, and dispatching them again would notify
+// the page twice for one clear. The node identity is re-proved the same way
+// (the selector must still resolve to the connected node that was emptied);
+// anything else is the page having replaced the field during the focus.
+const verifyClearHeldJS = `(function(){
+  var el = document.querySelector(%s);
+  if (!el || !el.isConnected) { return {found: false, gone: true, cleared: false, value: ""}; }
+  var still = document.querySelector(%s) === el;
+  if (!still) { return {found: false, gone: true, cleared: false, value: ""}; }
+  var value = el.isContentEditable ? el.textContent : String(el.value);
+  return {found: true, gone: false, cleared: value === "", value: value};
+})()`
+
+// verifyClearHeld is the second half of browser_type's clear:true sequence
+// (recheck of 88b1beb8e, silent-failure F1). clearTargetValue already reads
+// the field back after the clear's own input/change events — but the
+// chromedp.SendKeys that follows FOCUSES the field, and focus runs the
+// page's own code: an onfocus handler can put the old value back after that
+// check has passed. This action therefore runs after that focus (the last
+// thing in the sequence that focuses the field) and re-reads it read-only.
+// A restored field is an ERROR naming it, and because the error fires here,
+// the SendKeys of new text — when there is any — never starts: the tool
+// never types behind focus-restored old text and never reports success over
+// a field the page filled back in. For a select the same read checks the
+// options (nothing selected), not .value.
+func verifyClearHeld(target string) chromedp.Action {
+	return chromedp.ActionFunc(func(ctx context.Context) error {
+		var out clearTargetOutcome
+		if err := chromedp.Evaluate(fmt.Sprintf(verifyClearHeldJS, jsString(target), jsString(target)), &out).Do(ctx); err != nil {
+			return err
+		}
+		if !out.Found {
+			return fmt.Errorf("the page removed or replaced the field while the clear ran — check the page and retry")
+		}
+		if !out.Cleared {
+			return fmt.Errorf("the clear did not hold: the page put the old value back — the field now holds %q", out.Value)
+		}
 		return nil
 	})
 }
@@ -813,13 +859,30 @@ func (t *TypeTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 		// chromedp.SetValue(target, "") is the broken call being replaced —
 		// see clearTargetValue for why it cannot be used on this chromedp.
 		actions = append(actions, clearTargetValue(target))
+		// The composition order is clear → focus → verify → (only then)
+		// type. SendKeys("") dispatches zero key events but FOCUSES the
+		// field, and focus is the last window the page gets: an onfocus
+		// handler can put the old value back after the clear's own
+		// post-event read-back has already passed (recheck of 88b1beb8e,
+		// silent-failure F1). verifyClearHeld runs after that last focus —
+		// before success on a clear-only call, and before any new text can
+		// land behind restored old text. Focusing an already-focused field
+		// fires no second focus event, so the real keys below run without
+		// re-opening the window.
+		actions = append(actions, chromedp.SendKeys(target, "", chromedp.ByQuery))
+		actions = append(actions, verifyClearHeld(target))
+		if text != "" {
+			actions = append(actions, chromedp.SendKeys(target, text, chromedp.ByQuery))
+		}
+	} else {
+		// SendKeys("") is a deliberate no-op-plus-focus on this chromedp (zero
+		// key events dispatched); a clear:true call with an EMPTY text lands
+		// in the branch above as clear-then-focus-then-verify, with the same
+		// observable outcome TestTypeClear_E2E_ClearWithEmptyTextEmptiesOnly
+		// pins — so a chromedp bump that changes SendKeys("") cannot sneak a
+		// regression past it.
+		actions = append(actions, chromedp.SendKeys(target, text, chromedp.ByQuery))
 	}
-	// SendKeys("") is a deliberate no-op-plus-focus on this chromedp (zero key
-	// events dispatched), so a clear:true call with an EMPTY text lands here as
-	// clear-only — TestTypeClear_E2E_ClearWithEmptyTextEmptiesOnly pins that
-	// behavior, so a chromedp bump that changes SendKeys("") cannot sneak a
-	// regression past it.
-	actions = append(actions, chromedp.SendKeys(target, text, chromedp.ByQuery))
 
 	err = chromedp.Run(tabCtx, actions...)
 	if err != nil {

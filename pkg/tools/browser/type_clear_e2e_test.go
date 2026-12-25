@@ -703,3 +703,77 @@ func TestTypeClear_E2E_ReadBackGuardRefusingSetter(t *testing.T) {
 	assert.Equal(t, "old", fieldValue(t, mgr, "#refusesetter"),
 		"the refusing field must still hold its old value")
 }
+
+// typeClearFocusFixtureHTML — a field whose FOCUS handler restores the old
+// value whenever the field is handed an empty value. The window this guards
+// is different from the input/change listener window of
+// TestTypeClear_E2E_RejectedClearIsAnError: the clear's own events have
+// already been checked when SendKeys focuses the element, and that focus can
+// run the page's own code and put the old text back AFTER the check passed.
+var typeClearFocusFixtureHTML = `<!doctype html>
+<html><body>
+  <input id="focusrestore" value="old"
+         onfocus="if (this.value === '') { this.value = 'old'; }">
+  <input id="focusrestore2" value="old"
+         onfocus="if (this.value === '') { this.value = 'old'; }">
+  <input id="plain" value="old">
+</body></html>`
+
+func typeClearFocusPage(t *testing.T) (*tools.ToolRegistry, *BrowserManager) {
+	t.Helper()
+	skipIfNoBrowser(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(typeClearFocusFixtureHTML))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	registry, mgr := newPermissiveRegistry(t, testBrowserCfg(t))
+	mgr.memoryPressureFn = func(int) (bool, bool) { return false, true }
+
+	res := mustGetTool(t, registry, "browser_navigate").Execute(context.Background(), map[string]any{"url": srv.URL})
+	require.False(t, res.IsError, "navigate must succeed; got: %s", res.ForLLM)
+	return registry, mgr
+}
+
+// TestTypeClear_E2E_FocusRestoreIsAnError — the check must happen AFTER the
+// last thing that can focus the field and BEFORE success (clear-only) or
+// before any new text is typed (text case): SendKeys' focus can run the
+// page's own onfocus code and put the old value back after the clear's own
+// post-event check already passed.
+//
+// RED before the focus-window check: clear-only reports success while the
+// field holds the restored "old"; with text, the tool types behind the
+// restored value ("old" + typed text) and still reports success.
+func TestTypeClear_E2E_FocusRestoreIsAnError(t *testing.T) {
+	registry, mgr := typeClearFocusPage(t)
+	typeTool := mustGetTool(t, registry, "browser_type")
+
+	t.Run("clear-only", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#focusrestore", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.True(t, res.IsError,
+			"a clear the page put back through its focus handler must be an error; got success: %s", res.ForLLM)
+		assert.Contains(t, res.ForLLM, "put the old value back",
+			"the error must name what happened to the clear; got: %s", res.ForLLM)
+		assert.Equal(t, "old", fieldValue(t, mgr, "#focusrestore"),
+			"the field must hold exactly what the page's focus handler restored")
+	})
+
+	t.Run("with text to type", func(t *testing.T) {
+		// A DIFFERENT, never-focused element: the first subtest leaves the
+		// focus on #focusrestore, and focusing an already-focused field
+		// fires no focus event — an already-focused field is simply not the
+		// focus window this test guards (and a second call against it is
+		// legitimately clean). #focusrestore2 gives the subtest a fresh
+		// focus, which is the scenario the check exists for.
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#focusrestore2", "text": "typed", "clear": true})
+		require.NotNil(t, res)
+		require.True(t, res.IsError,
+			"the clear did not survive the focus, so the call must fail BEFORE typing; got success: %s", res.ForLLM)
+		assert.Equal(t, "old", fieldValue(t, mgr, "#focusrestore2"),
+			"the tool must never type behind the focus-restored old text — no \"oldtyped\" may exist")
+	})
+}
