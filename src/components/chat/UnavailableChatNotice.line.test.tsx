@@ -28,7 +28,7 @@ afterEach(() => {
 
 describe('useUnavailableChatLine', () => {
   it('gives no line while the chat is available', () => {
-    seed({ status: 'ready' } as Partial<Entry>)
+    seed({ status: 'ready' } as unknown as Partial<Entry>)
     expect(renderHook(() => useUnavailableChatLine()).result.current).toBeNull()
   })
 

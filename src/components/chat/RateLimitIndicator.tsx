@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { X } from '@phosphor-icons/react'
 import { IconButton } from '@/components/ui/icon-button'
 import { carrierToSystemLine, rateLimitLabel, type SystemLineContent } from '@/lib/system-line-adapter'
-import { SystemLine } from './SystemLine'
+import { SystemLine, systemLineAnnouncement } from './SystemLine'
 
 export interface RateLimitIndicatorProps {
   scope: 'agent' | 'channel' | 'global'
@@ -87,7 +87,15 @@ export function RateLimitIndicator({
   return (
     <div className="flex min-w-0 items-center" data-testid="rate-limit-indicator">
       <div className="min-w-0 flex-1">
-        <SystemLine key={canRetry ? 'cleared' : 'waiting'} line={line} provenance="live" testId="rate-limit-line" />
+        {/* Announced once per state, without the countdown: a number frozen at
+            first render would be wrong a second later. */}
+        <SystemLine
+          key={canRetry ? 'cleared' : 'waiting'}
+          line={line}
+          provenance="live"
+          announcement={systemLineAnnouncement(canRetry ? line : waiting)}
+          testId="rate-limit-line"
+        />
       </div>
       <IconButton
         size="sm"
