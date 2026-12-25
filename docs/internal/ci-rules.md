@@ -29,6 +29,15 @@ The existing path/language filters and paid `run-e2e` label selection still appl
 | Manual full-workflow dispatch | Any branch | — | Removed from the four workflows that had it |
 | Weekly scheduled CodeQL scan | Default `main` | — | Retained |
 
+One small workflow outside that table runs on a merge: `close-linked-issues.yml`.
+When a pull request from this repository merges into a `release/**` branch, it
+closes the issues named in the description and comments with the pull request
+number. A paragraph closes issues only if it holds nothing but `Closes #N`,
+`Refs #N` or `Part of #N` lines; any other word in it closes nothing. A
+top-level `- ` or `* ` list item counts as its own paragraph. Pull requests
+from forks are skipped (their token is read-only), so close those issues by hand.
+Its test, `scripts/close-linked-issues.test.py`, runs in the Shellcheck workflow.
+
 PR events include `opened`, `synchronize`, `reopened`, `ready_for_review`, and
 `converted_to_draft`. Draft status never disables a job. Unrestricted manual
 full-workflow dispatch was removed from PR, build, Cross-Platform and Shellcheck;
