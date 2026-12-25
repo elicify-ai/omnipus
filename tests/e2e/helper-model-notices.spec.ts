@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { expect } from '@playwright/test';
 import { test } from './fixtures/console-errors';
 import { waitForConnected } from './fixtures/selectors';
+import { chooseLevel } from './fixtures/detail-level';
 import { createNoticeScene, expectNamed, visibleNamed, recordScene, type NoticeScene } from './fixtures/helper-notices-harness';
 import { SessionDetail } from '../../src/lib/api/generated/schemas';
 import { recoverHelper } from './fixtures/helper-notices-recovery';
@@ -45,7 +46,7 @@ for (const writing of [false, true]) {
       await scene.releaseFailures();
       await expectNamed(scene);
       await expect(scene.own.getByTestId('provider-retry-indicator'), 'FR-001/004: helper own retry before any answer').toBeVisible();
-      await expectPainted(scene.own.getByTestId('provider-retry-indicator'), /Retrying automatically/);
+      await expectPainted(scene.own.getByTestId('provider-retry-indicator'), /OpenRouter answered with an error: "scripted helper unavailable"\. Retrying in \d+:\d{2}/);
       expect((await paintedText(scene.own.getByTestId('provider-retry-indicator')))[0]).not.toContain('Researcher:');
       expect(scene.ownTraffic.frames.filter(f => f.type === 'token' && f.session_id === scene.children[0].id)).toEqual([]);
       await recordScene(scene, info, '429-before-byte');
@@ -94,9 +95,12 @@ for (const script of ['empty', 'timeout'] as const) {
     const scene = await createNoticeScene(page, info, { script });
     try {
       await scene.releaseFailures();
-      const clause = script === 'empty' ? 'sent an empty reply' : 'did not start answering in time';
-      await expectNamed(scene, 'Researcher', clause);
-      await expectPainted(scene.own.getByTestId('provider-retry-indicator'), new RegExp(clause));
+      // Notifications spec §13.2 and §14.1: an empty reply names no cause; a
+      // request with no response headers is a network failure, timed out.
+      const cause = script === 'empty' ? "I can't get a reply from OpenRouter yet\\."
+        : "I can't reach OpenRouter: it did not answer in time\\.";
+      await expectNamed(scene, 'Researcher', `${cause} Retrying in`);
+      await expectPainted(scene.own.getByTestId('provider-retry-indicator'), new RegExp(`${cause} Retrying in \\d+:\\d{2}`));
       scene.provider.answer[0].resolve(); await workingTool(scene);
       await expect.poll(() => visibleNamed(page, 'Researcher', 'Retrying')).toEqual([]);
       expect(await ended(scene)).toBe('working');
@@ -124,6 +128,12 @@ test('fallback first-call tool answer: primary 429 x3 + fallback x1 clears named
     await expect.poll(() => visibleNamed(page, 'Researcher', 'Retrying')).toEqual([]);
     scene.provider.finish[0].resolve();
     await expect.poll(() => ended(scene), { timeout: 40_000 }).toBe('done');
+    // Notifications spec §12.2 row L8: once the reply has ended, the backup
+    // note is hidden at Normal and shows at Verbose.
+    await scene.own.reload(); await waitForConnected(scene.own);
+    await expectPainted(scene.own.getByText('HM_CHILD_0_OK', { exact: true }), 'HM_CHILD_0_OK');
+    await expect(scene.own.getByText(/Answered by the Fallback model/)).toHaveCount(0);
+    await chooseLevel(scene.own, scene.gateway, 'Verbose');
     await scene.own.reload(); await waitForConnected(scene.own);
     await expectPainted(scene.own.getByText(/Answered by the Fallback model/), /Answered by the Fallback model/);
     await expectPainted(scene.own.getByText('HM_CHILD_0_OK', { exact: true }), 'HM_CHILD_0_OK');
@@ -183,7 +193,7 @@ test('silence then 429: clear-before-retry live and after reload in both chats',
       f.turn_id === ownTurn && (f.type === 'provider_status' || f.type === 'provider_retry'));
     expect(ownEvents.slice(0, 3).map(f => f.type === 'provider_retry' ? 'retry' : f.state),
       'FR-013 own live: silence clear is published BEFORE the new own retry').toEqual(['waiting', 'responding', 'retry']);
-    const ownSentence = /^openrouter is rate-limiting requests right now\. Retrying automatically in \d:\d{2} \(attempt 2 of 6\)\.$/;
+    const ownSentence = /^OpenRouter answered with an error: "main model is temporarily rate limited"\. Retrying in \d:\d{2} \(attempt 2 of 6\)…$/;
     await expectPainted(page.getByTestId('provider-retry-indicator'), ownSentence);
     await expect(page.getByTestId('provider-waiting-indicator'), 'FR-013 own live: old silence is gone').toHaveCount(0);
     const helperWaitingIndex = () => scene.traffic.frames.findIndex(f => f.type === 'provider_status' && f.state === 'waiting' &&
@@ -237,7 +247,7 @@ test('same turn retry → recovery → real tool → retry: only current row rep
     await recoverHelper(scene);
     await page.reload(); await waitForConnected(page);
     await expectNamed(scene, 'Researcher', 'after 1 retry');
-    await expect.poll(() => visibleNamed(page, 'Researcher', 'Retrying automatically')).toEqual([]);
+    await expect.poll(() => visibleNamed(page, 'Researcher', 'Retrying in')).toEqual([]);
     await expect.poll(() => scene.provider.evidence.requests.filter(r => r.role === 'helper-0' && r.status === 429).length, { timeout: 40_000 }).toBe(2);
     await expectNamed(scene);
     const retries = scene.traffic.frames.filter(f => f.type === 'provider_retry' && f.child_session_id === scene.children[0].id);
