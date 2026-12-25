@@ -171,7 +171,7 @@ describe('a re-opened file whose fresh read fails (R5-SF-1)', () => {
 
     const preview = screen.getByTestId('library-preview-pane')
     expect(preview).toHaveTextContent(BODY_A)
-    const refreshNotice = screen.getByText('Could not refresh this file — showing the earlier version.')
+    const refreshNotice = await screen.findByText('Could not refresh this file — showing the earlier version.')
     const refreshAlert = refreshNotice.closest('[role="alert"]')
     expect(refreshAlert).not.toBeNull()
     // Founder Q10: the notice has no Retry. The control used to be a sibling of the alert.
@@ -197,7 +197,7 @@ describe('a re-opened file whose fresh read fails (R5-SF-1)', () => {
     await waitFor(() => expect(contentFailures).toBeGreaterThanOrEqual(3))
 
     expect(screen.getByTestId('library-editor-textarea')).toHaveValue(`${BODY_A}\n${DRAFT}`)
-    const refreshNotice = screen.getByText('Could not refresh this file — showing the earlier version.')
+    const refreshNotice = await screen.findByText('Could not refresh this file — showing the earlier version.')
     expect(refreshNotice.closest('[role="alert"]')).not.toBeNull()
   })
 
