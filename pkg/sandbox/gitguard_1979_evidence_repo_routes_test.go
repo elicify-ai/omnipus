@@ -199,10 +199,18 @@ func TestGitGuard_1979_EvidenceRepoRoutes(t *testing.T) {
 
 	t.Run("D9_6_undeterminable_target_fails_closed", func(t *testing.T) {
 		// A mutating git command whose target repository cannot be determined
-		// (the working folder is not inside any repository and no route names
-		// one) is treated as acting on the evidence repository and refused.
-		wantRefused1979(t, l, "row 6 (fail-closed, undeterminable target)",
-			[]string{"git", "reset", "--hard"}, l.outside)
+		// (here the folder's ".git" file names a git folder that does not
+		// exist) is treated as acting on the evidence repository and refused.
+		broken := filepath.Join(l.outside, "broken-pointer")
+		if err := os.MkdirAll(broken, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pointer := "gitdir: " + filepath.Join(l.outside, "no-such-git-folder") + "\n"
+		if err := os.WriteFile(filepath.Join(broken, ".git"), []byte(pointer), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		wantRefused1979(t, l, "row 6 (fail-closed, .git file naming a missing folder)",
+			[]string{"git", "reset", "--hard"}, broken)
 	})
 
 	t.Run("D9_7_independent_project_repo_under_work_is_ordinary_tool_policy", func(t *testing.T) {
