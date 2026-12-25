@@ -548,3 +548,82 @@ func TestElementTimeout_StopCancelledProbeKeepsDeadlineTextCause(t *testing.T) {
 		t.Errorf("a page that answered — even while the Stop cancelled the look — must never become stuck-tab wording; got %q", msg)
 	}
 }
+
+// TestElementTimeout_TabClosesDuringTheLook_SaysSo — a tab that CLOSES while
+// the look runs cancels the look's context without its budget running out,
+// so the deadline reading never fires; the answer must still be the tab-gone
+// one, never "the final check failed". RED before fix round 5 (P2): the
+// tab-closed check sat behind the deadline check, which a closed tab cannot
+// satisfy, and the agent got the generic final-check wording. The older
+// TabGone_SaysSo covers only a tab that never existed.
+func TestElementTimeout_TabClosesDuringTheLook_SaysSo(t *testing.T) {
+	mgr := newElementTimeoutManager(t)
+	tabCtx, closeTab := context.WithCancel(timeoutTabCtx(t, mgr))
+	defer closeTab()
+	probeErr := errors.New("cdp: Runtime.evaluate: execution context destroyed")
+	restore := swapProbeSeam(t, func(ctx context.Context, _ string) (locatorLook, error) {
+		<-ctx.Done() // the look ends only when the closing tab ends it…
+		return locatorLook{}, probeErr
+	})
+	defer restore()
+
+	go func() {
+		time.Sleep(50 * time.Millisecond) // …mid-look
+		closeTab()
+	}()
+
+	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
+		"#probe", "#probe", false, tabCtx, nil)
+	if !ok || err == nil {
+		t.Fatal("a tab that closes during the look must be rewritten with the tab-gone answer")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "tab went away") {
+		t.Errorf("the message must say the tab went away; got %q", msg)
+	}
+	if strings.Contains(msg, "failed before it could answer") {
+		t.Errorf("a tab that closed must not be answered with the generic final-check wording; got %q", msg)
+	}
+	if strings.Contains(msg, "stopped answering") {
+		t.Errorf("a tab that is gone cannot stop answering; got %q", msg)
+	}
+}
+
+// TestElementTimeout_TabClosedAndStop_TabAnswerWins — a Stop that lands
+// during the same look in which the tab closes does not take the answer:
+// the tab-gone fact is the one an agent can act on, and a stop cannot bring
+// a closed tab back. Pins the order the round-5 fix documents: the tab's
+// context first, the look's deadline second, and a stop only through its
+// cancellation of the look.
+func TestElementTimeout_TabClosedAndStop_TabAnswerWins(t *testing.T) {
+	mgr := newElementTimeoutManager(t)
+	tabCtx, closeTab := context.WithCancel(timeoutTabCtx(t, mgr))
+	defer closeTab()
+	stopCtx, stopCancel := context.WithCancel(context.Background())
+	defer stopCancel()
+	probeErr := errors.New("cdp: Runtime.evaluate: Error: context deadline exceeded while the page's script ran")
+	restore := swapProbeSeam(t, func(ctx context.Context, _ string) (locatorLook, error) {
+		<-ctx.Done()
+		return locatorLook{}, probeErr
+	})
+	defer restore()
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		stopCancel()
+		closeTab()
+	}()
+
+	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
+		"#probe", "#probe", false, tabCtx, stopCtx)
+	if !ok || err == nil {
+		t.Fatal("a tab that closes during the look must be rewritten even when a Stop also landed")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "tab went away") {
+		t.Errorf("when the tab closes and a Stop lands, the tab answer must win; got %q", msg)
+	}
+	if strings.Contains(msg, "failed before it could answer") || strings.Contains(msg, "stopped answering") {
+		t.Errorf("neither the generic final-check wording nor stuck-tab wording may win; got %q", msg)
+	}
+}

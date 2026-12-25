@@ -603,11 +603,15 @@ func isMarkerSelector(selector string) bool {
 //     named, never converted into stuck-tab or not-found wording. A page
 //     that answers with an error has ANSWERED.
 //   - The tab went away (closed, crashed) before or during the look: say so
-//     — nothing is left to check. (The look derives its budget from the
-//     caller's start-of-call tab context, so it is never born dead when the
-//     caller's wait context expired first; a closed tab ends it at once, and
-//     so does the turn context's cancellation — the hard stop — via
-//     stopCtx.)
+//     — nothing is left to check. The look's failure is read against the
+//     tab's own context FIRST (fix round 5, P2): a closing tab cancels the
+//     look instead of letting its budget run out, so only this check can
+//     name it. When a stop lands during the same look, the tab answer wins;
+//     a stop with the tab still alive keeps the look's own cause instead.
+//     (The look derives its budget from the caller's start-of-call tab
+//     context, so it is never born dead when the caller's wait context
+//     expired first; a closed tab ends it at once, and so does the turn
+//     context's cancellation — the hard stop — via stopCtx.)
 //   - The look answers and nothing matches: if the failed call addressed a
 //     TEMPORARY MARKER (text=/role= resolution), the marker's element was
 //     resolved and then lost — the page changed; the original locator may
@@ -728,14 +732,23 @@ func elementAwareTimeout(
 		if dlg := mgr.PendingDialogOnTab(sessionID, tabCtx); dlg != nil {
 			return dialogBlockedError(toolName, dlg), true
 		}
+		// The tab's own context ended during the look: the tab went away —
+		// that is a different answer from a tab that sits there and does not
+		// answer. Read FIRST among the failure causes, before the deadline
+		// (fix round 5, P2): a closing tab cancels the look's context instead
+		// of letting its budget run out, so the deadline reading below never
+		// sees it and the answer would fall through to "the final check
+		// failed". Order when both land during one look: the TAB answer wins
+		// over a Stop — this branch requires the tab's own context to have
+		// really ended, which is the fact an agent can act on. A Stop with
+		// the tab still alive never reaches it: liveCtx.Err() is nil then,
+		// and the stop-cancelled look keeps its own answer below (its cause,
+		// fix round 4, K2).
+		if liveCtx.Err() != nil {
+			return fmt.Errorf("%s: the tab went away (closed or crashed) while the final check ran — "+
+				"re-open the page and retry", toolName), true
+		}
 		if deadlineOver && isCDPTimeout(perr) {
-			if liveCtx.Err() != nil {
-				// The tab's own context ended during the look: the tab went
-				// away — that is a different answer from a tab that sits
-				// there and does not answer.
-				return fmt.Errorf("%s: the tab went away (closed or crashed) while the final check ran — "+
-					"re-open the page and retry", toolName), true
-			}
 			// The page would not answer even the tiny, freshly-budgeted
 			// look: a genuinely stuck tab, and today's advice is the right
 			// answer. This is the ONLY path to the stuck-tab text.
