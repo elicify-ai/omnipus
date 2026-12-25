@@ -4,7 +4,7 @@
  * One compact message unit, not a card (R-SL-2): it wraps and never scrolls
  * sideways. A chat domain component, not published to the design-system
  * catalogue; it composes catalogued primitives only (`Button`,
- * `DisclosureRow`).
+ * `DisclosureRow`, `Tooltip`).
  *
  * Props: `line` — every §7.5 field (`SystemLineContent`, filled by
  * src/lib/system-line-adapter.ts) — and `provenance`. The detail level is
@@ -15,6 +15,7 @@ import { useRouter, type RegisteredRouter } from '@tanstack/react-router'
 import { CheckCircle, HandPalm, Info, Warning, XCircle, type Icon } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import { cutProviderSays } from '@/lib/llm-error'
 import { lineMeetsLevel } from '@/lib/detail-level'
@@ -26,12 +27,28 @@ import { useSystemLines, type SystemLineEntry } from '@/store/chat/system-lines'
 import { openNotificationTarget } from '@/components/notifications/notificationTargets'
 import { ChatColumn } from './ChatColumn'
 
+/**
+ * A browser-side button on the line that calls an existing function of the
+ * screen (§11.2 rows such as Generate again, Retry, Try again, [open]). It
+ * carries no contract field; a line with an `action` shows that instead
+ * (R-SL-7: at most one button).
+ */
+export interface SystemLineButton {
+  label: string
+  onClick: () => void
+  /** Text of a tooltip on the button, when the button needs a warning beside it. */
+  tooltip?: string
+  testId?: string
+}
+
 export interface SystemLineProps {
   line: SystemLineContent
   /** `live` lines announce once when they appear; `history` copies never announce (§11.1). */
   provenance: 'live' | 'history'
   /** Called for a navigating action (§7.6). */
   onAction?: (action: SystemLineAction) => void
+  /** The one optional click handler, with its label; ignored when the line has an `action`. */
+  button?: SystemLineButton
   /**
    * The text of the live region, when the caller decides when a line counts
    * as new (the retry line announces once per attempt, §11.1). Without it the
@@ -45,6 +62,10 @@ export interface SystemLineProps {
   liveRegion?: boolean
   /** Test id of the line element; defaults to "system-line". */
   testId?: string
+  /** Test id of the text element, for rows whose tests read the sentence alone. */
+  textTestId?: string
+  /** `data-*` attributes of the line element, beside its test id (message and event ids of the row it draws). */
+  dataAttributes?: Record<`data-${string}`, string | undefined>
   /** `data-state` of the line element, for lines with a lifecycle (the retry line). */
   state?: string
   /**
@@ -110,7 +131,7 @@ export function systemLineAnnouncement(line: SystemLineContent): string {
   return `${prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`
 }
 
-export function SystemLine({ line, provenance, onAction, announcement: announcementOverride, liveRegion = true, testId = 'system-line', state, textLayout }: SystemLineProps) {
+export function SystemLine({ line, provenance, onAction, button, announcement: announcementOverride, liveRegion = true, testId = 'system-line', textTestId, dataAttributes, state, textLayout }: SystemLineProps) {
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const reducedMotion = usePrefersReducedMotion()
   const style = LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info
@@ -148,6 +169,7 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
   return (
     <div className="min-w-0" data-testid="system-line-root">
       <div
+        {...dataAttributes}
         data-testid={testId}
         data-state={state}
         data-line-type={line.line_type}
@@ -170,6 +192,7 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
             text element holds exactly what a sighted person reads. */}
         <div className="sr-only">{LINE_PREFIX[line.line_type] ?? LINE_PREFIX.info} </div>
         <span
+          data-testid={textTestId}
           className={cn(
             'min-w-0 break-words',
             style.weightClass,
@@ -193,6 +216,7 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
             {action.label}
           </Button>
         )}
+        {!action && button && <SystemLineButtonControl button={button} />}
       </div>
       {showDetails && (
         <div className="px-[var(--space-3)]">
@@ -207,6 +231,27 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
         </div>
       )}
     </div>
+  )
+}
+
+function SystemLineButtonControl({ button }: { button: SystemLineButton }) {
+  const control = (
+    <Button
+      variant="link"
+      size="sm"
+      onClick={button.onClick}
+      data-testid={button.testId}
+      className="px-[var(--space-1)] text-[length:var(--type-caption-size)]"
+    >
+      {button.label}
+    </Button>
+  )
+  if (!button.tooltip) return control
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{control}</TooltipTrigger>
+      <TooltipContent>{button.tooltip}</TooltipContent>
+    </Tooltip>
   )
 }
 
