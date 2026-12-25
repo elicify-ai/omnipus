@@ -286,6 +286,7 @@ jobs:
           sudo --preserve-env=GITHUB_STEP_SUMMARY,OPENROUTER_API_KEY_CI \
             python3 scripts/proof-2292/run.py \
             --mode real \
+            --passes b \
             --label "${{ matrix.label }}" \
             --sha "${{ matrix.sha }}" \
             --repo src \

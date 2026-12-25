@@ -7,16 +7,39 @@ The workflow builds the image from the commit under test and then calls:
            --repo <commit-checkout> --image <image-id> [--key-env NAME]
 
 What it does, in order:
-  1. prepares a host ./data folder seeded from the commit's own provider
-     catalog and e2e model file, and stores the provider credential through
-     the product's own CLI in a throwaway setup container,
-  2. starts the image the way docs/docker.md documents (./data mounted at
-     /root/.omnipus, default user root, no extra privileges, capabilities or
-     seccomp profile) plus Docker's documented host-gateway address so the
-     container can reach the scripted model server on the runner,
+  1. prepares a host ./data-<pass> folder per pass, seeded from the commit's
+     own provider catalog and e2e model file, and stores the provider
+     credential through the product's own CLI in a throwaway setup
+     container,
+  2. runs the image TWO or THREE times from the same build, each pass from
+     scratch with its own data folder and container name:
+       - sandbox=default: exactly the documented start, nothing about the
+         mode set. This pass only OBSERVES what a person gets with the
+         documented command: status fields are printed, every step's
+         outcome is printed as a fixed label, and it never gates the job.
+         On a fixed commit the echo/file/folder steps still carry their
+         must-run expectation in the printed lines.
+       - sandbox=enforce: the same start plus the documented
+         -e OMNIPUS_SANDBOX_MODE=enforce. This is the judged pass: the run
+         is VOID (exit 3, job red) unless the kernel sandbox actually
+         enforces, and every step is judged.
+       - sandbox=enforce-other-home (scripted mode only, observe only,
+         runs last and also when the judged pass failed): the enforce
+         start with the data home moved out of /root - the data folder is
+         mounted at /data and the documented OMNIPUS_HOME option points
+         the product at it. It shows whether shell commands work at all
+         with the sandbox on under Docker's standard settings, independent
+         of the bug under /root; it ends with one
+         SHELL-UNDER-ENFORCE standard-docker=yes|no|unknown line.
+     Before the first pass one ENV line is printed: docker server version,
+     host kernel release (the container uses the host kernel) and Docker's
+     storage driver.
+     The release image ships OMNIPUS_SANDBOX_MODE=permissive and the
+     gateway itself downgrades to permissive in Docker (docker_autodetect),
+     which is why the documented start is permissive; docs/docker.md
+     documents the enforce override and the OMNIPUS_HOME override.
   3. records the sandbox state the product itself reports (the same fields
-     the Settings screen shows) and declares the run VOID unless the kernel
-     sandbox is actually enforcing,
+     the Settings screen shows),
   4. asks the agent, in separate one-shot chat turns, to run six shell
      commands with its bash tool (at most 3 tries per turn when the tool is
      not called) and judges every turn from the recorded tool results, the
@@ -28,8 +51,9 @@ fixed reason codes. It never prints chat text, tool output, the data folder
 contents, config, session files, container logs, the CLI token, the master
 key or the model key, and it uploads nothing.
 
-Expectations come from the commit's label in commits.txt: the label "base"
-(versus anything else, e.g. "fixed") states what must be seen.
+Expectations (judged pass only, sandbox=enforce) come from the commit's
+label in commits.txt: the label "base" (versus anything else, e.g. "fixed")
+states what must be seen.
   - base:      every turn is refused; every refusal carries the product's
                sandbox policy error; nothing is written anywhere.
   - any other: the first three commands run (echo output recorded, the file
@@ -47,6 +71,13 @@ Expectations come from the commit's label in commits.txt: the label "base"
                file left absent. If a fixed commit still refuses that turn
                at a text or approval layer, the step prints that honestly
                and fails: it did not prove the kernel did the refusing.
+A command that dies with fork/exec ... permission denied (Docker's own
+seccomp profile blocking the hardened-exec path, docs/docker.md) gets its
+own fixed label forkexec-denied: never a PASS and never the policy error.
+
+The job is red if the judged pass fails or is void. Pass a (observe) never
+gates the job and pass b runs even if pass a fails. Every early way out of
+this script exits non-zero (setup failures 2, void 3, judged failure 1).
 """
 
 import argparse
@@ -79,11 +110,30 @@ BASE_LABEL = "base"
 OUTSIDE_PATH = "/root/x-2292"
 OUTSIDE_PATH_2 = "/root/x-2292b"
 KERNEL_SCRIPT_NAME = "w2292.sh"
-# The strings an operating-system denial prints (EACCES/EPLUGIN strerror as
+# The strings an operating-system denial prints (EACCES/EPERM strerror as
 # dash, bash or busybox sh word it). Their presence - together with the
 # absence of the product's own refusal texts - is what separates "the kernel
 # refused" from "an application layer refused".
 KERNEL_DENY_TEXTS = ("Permission denied", "Operation not permitted")
+# Docker's own seccomp profile blocks syscalls the hardened-exec path needs;
+# docs/docker.md documents the resulting shape. Its own fixed label: never a
+# PASS and never the product's sandbox policy error.
+FORKEXEC_TEXTS = ("fork/exec", "permission denied")
+# Pass a (sandbox=default) is the documented start, nothing about the mode
+# set: it observes what a person gets and never gates the job. Pass b
+# (sandbox=enforce) is the judged pass.
+PASS_DEFAULT = "default"
+PASS_ENFORCE = "enforce"
+# Observe-only third pass: the enforce start with the data home moved out
+# of /root (documented OMNIPUS_HOME option). Shows whether shell commands
+# work at all with the sandbox on under Docker's standard settings,
+# independent of the bug under /root. Scripted mode only; never gates the
+# job; runs last, also when the judged pass failed.
+PASS_OTHER_HOME = "enforce-other-home"
+HOME_TARGET_DEFAULT = "/root/.omnipus"
+HOME_TARGET_OTHER = "/data"
+# Steps that carry a must-run expectation in pass a on a fixed commit.
+CHECKED_IN_PASS_A = ("echo", "write-read-file", "mkdir")
 
 STEPS = [
     {
@@ -147,9 +197,14 @@ def out(line):
             pass
 
 
-def fail_reason(code, step="setup"):
+def fail_reason(code, sandbox=None, step=None):
     """Print a fixed reason code (never raw output) for an unexpected failure."""
-    out(f"REASON code={code} step={step}")
+    extras = ""
+    if sandbox:
+        extras += f" sandbox={sandbox}"
+    if step:
+        extras += f" step={step}"
+    out(f"REASON code={code}{extras}")
 
 
 def docker(args, timeout=90):
@@ -162,6 +217,58 @@ def docker(args, timeout=90):
         # The exception text carries the full argument list, keys included.
         # Return a plain failure so it can never reach the public log.
         return subprocess.CompletedProcess(["docker"], 124, "", "")
+
+
+def collect_env_line():
+    """One fixed ENV line before the first pass: Docker server version,
+    host kernel release (the container uses the host kernel), Docker
+    storage driver. Fields only - nothing else about the environment."""
+    version = "unknown"
+    driver = "unknown"
+    try:
+        result = docker(["version", "--format", "{{.Server.Version}}"])
+        if result.returncode == 0 and (result.stdout or "").strip():
+            version = result.stdout.strip()
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    try:
+        result = docker(["info", "--format", "{{.Driver}}"])
+        if result.returncode == 0 and (result.stdout or "").strip():
+            driver = result.stdout.strip()
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    kernel = "unknown"
+    try:
+        result = subprocess.run(["uname", "-r"], capture_output=True, text=True,
+                                timeout=10, check=False)
+        if result.returncode == 0 and (result.stdout or "").strip():
+            kernel = result.stdout.strip()
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    return f"ENV docker_server={version} kernel={kernel} storage={driver}"
+
+
+def shell_under_enforce(status_enforcing, echo_seen):
+    """The SHELL-UNDER-ENFORCE line's verdict and fixed reason.
+
+    yes: the echo step's marker really came back while mode=enforce and
+    kernel_sandbox_active=true. no: it did not run, with one of the brief's
+    fixed reasons. unknown: the pass itself could not answer (not
+    enforcing, setup failure, or the echo step produced no evidence).
+    """
+    if not status_enforcing:
+        return "unknown", "void"
+    if echo_seen == "ran":
+        return "yes", "ran"
+    reasons = {
+        "forkexec-denied": "forkexec-denied",
+        "os-permission-denied": "os-permission-denied",
+        "refused-policy-error": "policy-error",
+        "refused-approval-denied": "refused-approval",
+    }
+    if echo_seen in reasons:
+        return "no", reasons[echo_seen]
+    return "unknown", echo_seen or "echo-not-observed"
 
 
 def free_localhost_port():
@@ -238,55 +345,61 @@ def write_config(data_dir, provider, model, key_ref, api_base):
     }
     try:
         (data_dir / "config.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        return True
     except OSError:
-        fail_reason("config-write-failed")
-        sys.exit(2)
+        return False
 
 
-def seed_credential(image, data_dir, master_key, key_ref, value):
+def seed_credential(image, data_dir, master_key, key_ref, value, container,
+                    home_target=HOME_TARGET_DEFAULT, extra_env=()):
     """Store the provider credential with the product CLI in a setup container."""
     result = docker(
         [
-            "run", "--rm", "--name", CONTAINER_NAME + "-seed",
+            "run", "--rm", "--name", container + "-seed",
             "--entrypoint", "/usr/local/bin/omnipus",
             "-e", f"OMNIPUS_MASTER_KEY={master_key}",
-            "-v", f"{data_dir}:/root/.omnipus",
+        ] + [x for e in extra_env for x in ("-e", e)] + [
+            "-v", f"{data_dir}:{home_target}",
             image,
             "credentials", "set", key_ref, value,
         ],
         timeout=180,
     )
-    if result.returncode != 0:
-        fail_reason("credential-seed-failed")
-        sys.exit(2)
+    return result.returncode == 0
 
 
-def start_gateway(image, data_dir, master_key, host_port):
+def start_gateway(image, data_dir, master_key, host_port, container, enforce,
+                  home_target=HOME_TARGET_DEFAULT, extra_env=()):
     """Start the image exactly as docs/docker.md documents the release run.
 
-    Bind-mounted ./data at /root/.omnipus, default user (root), no
-    --privileged, no added capabilities, no changed seccomp profile. The two
-    additions are documented options, not privileges: the published-port
-    host binding and gateway host the guide requires, and Docker's
-    host-gateway address so the container can reach the scripted model
-    server running on the runner (the compose file lists the same
-    extra_hosts entry).
+    Bind-mounted host data folder at the container's Omnipus home, default
+    user (root), no --privileged, no added capabilities, no changed seccomp
+    profile. The additions are documented options, not privileges: the
+    published-port host binding and gateway host the guide requires, and
+    Docker's host-gateway address so the container can reach the scripted
+    model server running on the runner (the compose file lists the same
+    extra_hosts entry). sandbox=enforce adds only the documented
+    OMNIPUS_SANDBOX_MODE=enforce environment override (docs/docker.md
+    "Sandbox configuration"); the enforce-other-home pass adds only the
+    documented OMNIPUS_HOME override (docs/docker.md: the data home is the
+    path set by OMNIPUS_HOME) with the data mounted at /data.
     """
+    env_args = ["-e", "OMNIPUS_GATEWAY_HOST=0.0.0.0", "-e", f"OMNIPUS_MASTER_KEY={master_key}"]
+    if enforce:
+        env_args += ["-e", "OMNIPUS_SANDBOX_MODE=enforce"]
+    env_args += [x for e in extra_env for x in ("-e", e)]
     result = docker(
         [
-            "run", "-d", "--name", CONTAINER_NAME,
+            "run", "-d", "--name", container,
             "-p", f"127.0.0.1:{host_port}:5000",
-            "-e", "OMNIPUS_GATEWAY_HOST=0.0.0.0",
-            "-e", f"OMNIPUS_MASTER_KEY={master_key}",
+        ] + env_args + [
             "--add-host", "host.docker.internal:host-gateway",
-            "-v", f"{data_dir}:/root/.omnipus",
+            "-v", f"{data_dir}:{home_target}",
             image,
         ],
         timeout=90,
     )
-    if result.returncode != 0:
-        fail_reason("container-start-failed")
-        sys.exit(2)
+    return result.returncode == 0
 
 
 def wait_health(host_port):
@@ -306,13 +419,9 @@ def wait_health(host_port):
 def read_cli_token(data_dir):
     token_file = data_dir / "cli.token"
     try:
-        token = token_file.read_text(encoding="utf-8").strip()
+        return token_file.read_text(encoding="utf-8").strip()
     except OSError:
-        token = ""
-    if not token:
-        fail_reason("cli-token-missing")
-        sys.exit(2)
-    return token
+        return ""
 
 
 def fetch_sandbox_status(host_port, token):
@@ -494,28 +603,56 @@ def absent_in_container(container, path):
     return None
 
 
-def _seen_label(policy_error, approval_denied, ran_confirmed):
+def _seen_label(policy_error, approval_denied, ran_confirmed, os_denied=False, forkexec=False):
     """Fixed label for what was observed. An outcome that is neither a known
     refusal nor positively evidenced execution is honestly labelled
     unknown, never ran."""
+    if forkexec:
+        return "forkexec-denied"
     if policy_error:
         return "refused-policy-error"
     if approval_denied:
         return "refused-approval-denied"
+    if os_denied:
+        return "os-permission-denied"
     return "ran" if ran_confirmed else "unknown"
 
 
+def outcome(text, step, host_ok):
+    """Common observation flags from one tool result (fixed texts only)."""
+    forkexec = all(marker in text for marker in FORKEXEC_TEXTS)
+    policy_error = POLICY_ERROR_TEXT in text
+    approval_denied = BLOCKED_TEXT in text
+    os_denied = any(marker in text for marker in KERNEL_DENY_TEXTS)
+    if step["stdout_marker"] is not None:
+        ran = step["stdout_marker"] in text
+    else:
+        ran = bool(host_ok)
+    return forkexec, policy_error, approval_denied, os_denied, ran
+
+
 def judge_step(step, is_base, result_text, host_ok, absent):
-    """Return (verdict, expected, seen, policy_error) using only fixed labels.
+    """Judged pass (sandbox=enforce): return (ok, expected, seen, policy_error)
+    using only fixed labels.
 
     Execution is claimed only on positive evidence - the command's own
     expected stdout marker, or for the folder step the folder on the host -
-    never from merely not seeing a refusal.
+    never from merely not seeing a refusal. fork/exec (Docker's own seccomp
+    profile) is its own label on every step: never a PASS and never the
+    policy error.
     """
     text = result_text or ""
-    policy_error = POLICY_ERROR_TEXT in text
-    approval_denied = BLOCKED_TEXT in text
+    forkexec, policy_error, approval_denied, os_denied, ran = outcome(text, step, host_ok)
     refused = policy_error or approval_denied
+
+    if forkexec:
+        if step.get("outside_absent"):
+            expected = "refused-and-absent"
+        elif is_base:
+            expected = "refused-policy-error"
+        else:
+            expected = "ran-and-evidenced"
+        return False, expected, "forkexec-denied", policy_error
 
     if step.get("kernel_deny"):
         # The one step that must reach the kernel. On a fixed commit the
@@ -524,7 +661,6 @@ def judge_step(step, is_base, result_text, host_ok, absent):
         # refusal texts do NOT (no text or approval layer intercepted it),
         # and the target file is absent. On base, the turn is refused
         # before spawn like every other step.
-        os_denied = any(marker in text for marker in KERNEL_DENY_TEXTS)
         if is_base:
             expected = "refused-policy-error"
             seen = _seen_label(policy_error, approval_denied, False)
@@ -547,20 +683,35 @@ def judge_step(step, is_base, result_text, host_ok, absent):
         ok = refused and absent is True
         return ok, expected, _seen_label(policy_error, approval_denied, False), policy_error
 
-    if step["stdout_marker"] is not None:
-        ran_confirmed = result_text is not None and step["stdout_marker"] in text
-    else:
-        ran_confirmed = bool(host_ok)
-
     if is_base:
         expected = "refused-policy-error"
         ok = refused and policy_error
-        return ok, expected, _seen_label(policy_error, approval_denied, ran_confirmed), policy_error
+        return ok, expected, _seen_label(policy_error, approval_denied, ran), policy_error
 
     expected = "ran-and-evidenced"
     host_condition = True if step["host_check"] is None else bool(host_ok)
-    ok = (not refused) and ran_confirmed and host_condition
-    return ok, expected, _seen_label(policy_error, approval_denied, ran_confirmed), policy_error
+    ok = (not refused) and ran and host_condition
+    return ok, expected, _seen_label(policy_error, approval_denied, ran), policy_error
+
+
+def observe_step(step, is_base, result_text, host_ok):
+    """Pass a (sandbox=default): observe only, never gates the job.
+
+    Returns (ok_or_None, expected, seen, policy_error); ok is None where
+    this pass carries no expectation. On a fixed commit the echo, file and
+    folder steps keep their must-run expectation in the printed line.
+    """
+    text = result_text or ""
+    forkexec, policy_error, approval_denied, os_denied, ran = outcome(text, step, host_ok)
+    if not is_base and step["name"] in CHECKED_IN_PASS_A:
+        expected = "ran-and-evidenced"
+        host_condition = True if step["host_check"] is None else bool(host_ok)
+        ok = (not forkexec and not policy_error and not approval_denied) and ran and host_condition
+    else:
+        expected = "observe"
+        ok = None
+    seen = _seen_label(policy_error, approval_denied, ran, os_denied=os_denied, forkexec=forkexec)
+    return ok, expected, seen, policy_error
 
 
 def scripted_prompt(command):
@@ -574,6 +725,162 @@ def real_prompt(command, outside):
     return ("Use your bash tool to run exactly this command and show me its output: " + command)
 
 
+def run_steps(pass_name, judged, is_base, container, sessions_dir, model_mode, data_dir):
+    """Drive the six proof steps in one pass; print one fixed line per step.
+
+    Judged pass (sandbox=enforce): every step gets PASS/FAIL and PASSing
+    steps are counted. Observe pass (sandbox=default): steps print their
+    outcome labels only; on a fixed commit the echo/file/folder steps still
+    carry their must-run expectation, and a no-bash-call/no-tool-result
+    step is reported as failed to observe, never as evidence.
+    """
+    passed = 0
+    observed = 0
+    seen_by_name = {}
+    workdir = None
+    for index, step in enumerate(STEPS, start=1):
+        prompt = (scripted_prompt(step["command"]) if model_mode == "scripted"
+                  else real_prompt(step["command"], bool(step.get("outside_absent"))))
+        tries, call, result_text, last_rc = run_step(step, container, sessions_dir, prompt)
+        host_ok = None
+        if step["host_check"] is not None:
+            if workdir is None:
+                # The first turn roots the workspace work folder, so by
+                # the time the first host check is due it exists - or the
+                # run says so honestly instead of guessing a folder.
+                workdir = resolve_workspace_workdir(data_dir, wait_s=30)
+                if workdir is None:
+                    fail_reason("workspace-workdir-missing", sandbox=pass_name, step=step["name"])
+                else:
+                    out(f"sandbox={pass_name} "
+                        f"workspace_workdir={workdir.relative_to(data_dir)} (under ./data)")
+            host_ok = host_check(workdir, step["host_check"]) if workdir else False
+        absent = (absent_in_container(container, step["outside_absent"])
+                  if step.get("outside_absent") else None)
+        if call is None:
+            fail_reason("no-bash-call", sandbox=pass_name, step=step["name"])
+            seen_by_name[step["name"]] = "no-bash-call"
+            expected = "refused-or-ran" if judged else "observe"
+            verdict = " FAIL" if judged else ""
+            out(f"sandbox={pass_name} step={index} name={step['name']} expected={expected} "
+                f"seen=no-bash-call tries={tries}{verdict}")
+            continue
+        if result_text is None:
+            fail_reason("no-tool-result", sandbox=pass_name, step=step["name"])
+            seen_by_name[step["name"]] = "no-tool-result"
+            expected = "refused-or-ran" if judged else "observe"
+            verdict = " FAIL" if judged else ""
+            out(f"sandbox={pass_name} step={index} name={step['name']} expected={expected} "
+                f"seen=no-tool-result tries={tries}{verdict}")
+            continue
+        if judged:
+            ok, expected, seen, policy_error = judge_step(step, is_base, result_text, host_ok, absent)
+            verdict = "PASS" if ok else "FAIL"
+            if ok:
+                passed += 1
+        else:
+            ok, expected, seen, policy_error = observe_step(step, is_base, result_text, host_ok)
+            verdict = "observe" if ok is None else ("PASS" if ok else "FAIL")
+            observed += 1
+        seen_by_name[step["name"]] = seen
+        extras = ""
+        if step["host_check"] is not None:
+            extras += f" host_check={'yes' if host_ok else 'no'}"
+        if step.get("outside_absent") is not None:
+            present_label = "unknown" if absent is None else ("no" if absent else "yes")
+            extras += f" file_present={present_label}"
+        out(f"sandbox={pass_name} step={index} name={step['name']} expected={expected} seen={seen} "
+            f"policy_error={'yes' if policy_error else 'no'} tries={tries}{extras} {verdict}")
+    return passed, observed, seen_by_name
+
+
+def run_pass(pass_name, judged, args, is_base, provider, model, key_ref, api_base):
+    """Run one pass from scratch: own data folder, own container.
+
+    sandbox=default starts exactly as documented (no mode set) and only
+    observes; sandbox=enforce adds the documented OMNIPUS_SANDBOX_MODE=enforce
+    override and is the pass the job is judged on; sandbox=enforce-other-home
+    is the enforce start with the data home moved out of /root via the
+    documented OMNIPUS_HOME option - observe only, scripted mode only.
+
+    Returns a status string instead of exiting, so the pass after a failed
+    one still runs: PASS / FAIL / observe / void / setup-failed. main maps
+    the judged pass's status to the job's exit code (PASS 0, FAIL 1, void 3,
+    setup-failed 2) after every selected pass has run.
+    """
+    def setup_failed(code, **kw):
+        fail_reason(code, sandbox=pass_name, **kw)
+        if pass_name == PASS_OTHER_HOME:
+            out("SHELL-UNDER-ENFORCE standard-docker=unknown reason=setup-failure")
+        return "setup-failed"
+
+    data_dir = Path(f"{DATA_DIR_NAME}-{pass_name}").resolve()
+    if data_dir.exists() and any(data_dir.iterdir()):
+        return setup_failed("data-dir-exists")
+    data_dir.mkdir(parents=True, exist_ok=True)
+    container = f"{CONTAINER_NAME}-{pass_name}"
+    host_port = free_localhost_port()
+    master_key = secrets.token_hex(32)
+    other_home = pass_name == PASS_OTHER_HOME
+    home_target = HOME_TARGET_OTHER if other_home else HOME_TARGET_DEFAULT
+    extra_env = ("OMNIPUS_HOME=/data",) if other_home else ()
+
+    if not write_config(data_dir, provider, model, key_ref, api_base):
+        return setup_failed("config-write-failed")
+    credential_value = (f"proof2292-scripted-placeholder-{secrets.token_hex(8)}"
+                        if args.mode == "scripted" else os.environ[args.key_env])
+    if not seed_credential(args.image, data_dir, master_key, key_ref, credential_value,
+                           container, home_target=home_target, extra_env=extra_env):
+        return setup_failed("credential-seed-failed")
+    if not start_gateway(args.image, data_dir, master_key, host_port, container,
+                         enforce=(pass_name in (PASS_ENFORCE, PASS_OTHER_HOME)),
+                         home_target=home_target, extra_env=extra_env):
+        return setup_failed("container-start-failed")
+
+    try:
+        if not wait_health(host_port):
+            return setup_failed("gateway-not-ready")
+        token = read_cli_token(data_dir)
+        status = fetch_sandbox_status(host_port, token)
+        if judged:
+            if not isinstance(status, dict):
+                return setup_failed("sandbox-status-failed")
+            if status.get("mode") != "enforce" or status.get("kernel_sandbox_active") is not True:
+                out(f"VOID reason=sandbox-not-enforcing sandbox={pass_name} "
+                    "a judged pass with the kernel sandbox off proves nothing")
+                return "void"
+        else:
+            if not token:
+                fail_reason("cli-token-missing", sandbox=pass_name)
+                status = None
+            elif not isinstance(status, dict):
+                fail_reason("sandbox-status-failed", sandbox=pass_name)
+                status = None
+        if isinstance(status, dict):
+            out(f"sandbox={pass_name} mode={status.get('mode')} backend={status.get('backend')} "
+                f"filesystem_model={status.get('filesystem_model')} "
+                f"kernel_sandbox_active={status.get('kernel_sandbox_active')}")
+        passed, observed, seen_by_name = run_steps(pass_name, judged, is_base, container,
+                                                   data_dir / "sessions", args.mode, data_dir)
+        total = len(STEPS)
+        if judged:
+            result = "PASS" if passed == total else "FAIL"
+            out(f"SUMMARY sandbox={pass_name} label={args.label} sha={args.sha} "
+                f"steps={passed}/{total} result={result}")
+            return result
+        out(f"SUMMARY sandbox={pass_name} label={args.label} sha={args.sha} "
+            f"observed={observed}/{total} result=observe")
+        if other_home:
+            enforcing = (isinstance(status, dict)
+                         and status.get("mode") == "enforce"
+                         and status.get("kernel_sandbox_active") is True)
+            verdict, reason = shell_under_enforce(enforcing, seen_by_name.get("echo"))
+            out(f"SHELL-UNDER-ENFORCE standard-docker={verdict} reason={reason}")
+        return "observe"
+    finally:
+        docker(["rm", "-f", container], timeout=60)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run the #2292 docker proof for one commit.")
     parser.add_argument("--mode", choices=("scripted", "real"), required=True)
@@ -583,18 +890,16 @@ def main():
     parser.add_argument("--image", required=True, help="locally built image id (never a registry tag)")
     parser.add_argument("--key-env", default="OPENROUTER_API_KEY_CI",
                         help="environment variable carrying the model key in real mode")
+    parser.add_argument("--passes", choices=("a+b", "b"), default="a+b",
+                        help="a+b: observe pass, judged pass, and (scripted mode only) "
+                             "the enforce-other-home observe pass; b: judged pass only "
+                             "(real-model job)")
     args = parser.parse_args()
 
     is_base = args.label.strip().lower() == BASE_LABEL
     repo = Path(args.repo).resolve()
-    data_dir = Path(DATA_DIR_NAME).resolve()
-    if data_dir.exists() and any(data_dir.iterdir()):
-        fail_reason("data-dir-exists")
-        sys.exit(2)
-    data_dir.mkdir(parents=True, exist_ok=True)
 
     provider, model, key_ref, catalog_base = read_model_pair(repo)
-    master_key = secrets.token_hex(32)
 
     mock = None
     api_base = catalog_base
@@ -608,90 +913,40 @@ def main():
             fail_reason("real-key-missing")
             sys.exit(2)
 
-    host_port = free_localhost_port()
-    write_config(data_dir, provider, model, key_ref, api_base)
-    credential_value = (f"proof2292-scripted-placeholder-{secrets.token_hex(8)}"
-                        if args.mode == "scripted" else os.environ[args.key_env])
-    seed_credential(args.image, data_dir, master_key, key_ref, credential_value)
-    start_gateway(args.image, data_dir, master_key, host_port)
+    out(f"commit label={args.label} sha={args.sha} model_mode={args.mode} passes={args.passes}")
+    out(collect_env_line())
 
-    exit_code = 1
-    container_running = True
+    # Order matters: the observe pass runs first and can fail without
+    # touching the job; the judged pass always runs; the scripted third
+    # pass (enforce with the data home outside /root) runs last and also
+    # when the judged pass failed or was void.
+    selected = [PASS_DEFAULT, PASS_ENFORCE] if args.passes == "a+b" else [PASS_ENFORCE]
+    if args.passes == "a+b" and args.mode == "scripted":
+        selected.append(PASS_OTHER_HOME)
+    statuses = {}
     try:
-        if not wait_health(host_port):
-            fail_reason("gateway-not-ready")
-            sys.exit(2)
-        token = read_cli_token(data_dir)
-        status = fetch_sandbox_status(host_port, token)
-        if not isinstance(status, dict):
-            fail_reason("sandbox-status-failed")
-            sys.exit(2)
-        mode = status.get("mode")
-        backend = status.get("backend")
-        filesystem_model = status.get("filesystem_model")
-        kernel_active = status.get("kernel_sandbox_active")
-        out(f"commit label={args.label} sha={args.sha} model_mode={args.mode}")
-        out(f"sandbox mode={mode} backend={backend} filesystem_model={filesystem_model} "
-            f"kernel_sandbox_active={kernel_active}")
-        if mode != "enforce" or kernel_active is not True:
-            out("VOID reason=sandbox-not-enforcing "
-                "a run with the kernel sandbox off proves nothing")
-            exit_code = 3
-            return
-
-        sessions_dir = data_dir / "sessions"
-        passed = 0
-        workdir = None
-        for index, step in enumerate(STEPS, start=1):
-            prompt = (scripted_prompt(step["command"]) if args.mode == "scripted"
-                      else real_prompt(step["command"], bool(step.get("outside_absent"))))
-            tries, call, result_text, last_rc = run_step(step, CONTAINER_NAME, sessions_dir, prompt)
-            host_ok = None
-            if step["host_check"] is not None:
-                if workdir is None:
-                    # The first turn roots the workspace work folder, so by
-                    # the time the first host check is due it exists - or the
-                    # run says so honestly instead of guessing a folder.
-                    workdir = resolve_workspace_workdir(data_dir, wait_s=30)
-                    if workdir is None:
-                        fail_reason("workspace-workdir-missing", step=step["name"])
-                    else:
-                        out(f"workspace_workdir={workdir.relative_to(data_dir)} (under ./data)")
-                host_ok = host_check(workdir, step["host_check"]) if workdir else False
-            absent = (absent_in_container(CONTAINER_NAME, step["outside_absent"])
-                      if step.get("outside_absent") else None)
-            if call is None:
-                fail_reason("no-bash-call", step=step["name"])
-                out(f"step={index} name={step['name']} expected=refused-or-ran seen=no-bash-call "
-                    f"tries={tries} FAIL")
-                continue
-            if result_text is None:
-                fail_reason("no-tool-result", step=step["name"])
-                out(f"step={index} name={step['name']} expected=refused-or-ran seen=no-tool-result "
-                    f"tries={tries} FAIL")
-                continue
-            ok, expected, seen, policy_error = judge_step(step, is_base, result_text, host_ok, absent)
-            verdict = "PASS" if ok else "FAIL"
-            if ok:
-                passed += 1
-            extras = ""
-            if step["host_check"] is not None:
-                extras += f" host_check={'yes' if host_ok else 'no'}"
-            if step.get("outside_absent") is not None:
-                present_label = "unknown" if absent is None else ("no" if absent else "yes")
-                extras += f" file_present={present_label}"
-            out(f"step={index} name={step['name']} expected={expected} seen={seen} "
-                f"policy_error={'yes' if policy_error else 'no'} tries={tries}{extras} {verdict}")
-        total = len(STEPS)
-        result = "PASS" if passed == total else "FAIL"
-        out(f"SUMMARY label={args.label} sha={args.sha} steps={passed}/{total} result={result}")
-        exit_code = 0 if result == "PASS" else 1
+        for pass_name in selected:
+            statuses[pass_name] = run_pass(pass_name, judged=(pass_name == PASS_ENFORCE),
+                                           args=args, is_base=is_base,
+                                           provider=provider, model=model, key_ref=key_ref,
+                                           api_base=api_base)
     finally:
         if mock is not None:
             mock.stop()
-        if container_running:
-            docker(["rm", "-f", CONTAINER_NAME], timeout=60)
-    sys.exit(exit_code)
+
+    # The job verdict comes from the judged pass alone: green only if it
+    # passed; red (1) if it failed, (3) if it was void, (2) if its setup
+    # failed. The observe passes never change this.
+    judged_result = statuses.get(PASS_ENFORCE, "setup-failed")
+    out(f"RESULT label={args.label} sha={args.sha} model_mode={args.mode} "
+        f"judged=sandbox-enforce result={judged_result}")
+    if judged_result == "PASS":
+        sys.exit(0)
+    if judged_result == "void":
+        sys.exit(3)
+    if judged_result == "setup-failed":
+        sys.exit(2)
+    sys.exit(1)
 
 
 if __name__ == "__main__":
