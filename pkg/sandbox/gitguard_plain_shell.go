@@ -270,7 +270,10 @@ func (g *GitGuard) plainGitInit(args []string, effCwd string) ExecDecision {
 	if hasDotDotElement(operand) {
 		return refuse(where)
 	}
-	target := resolvePathBestEffort(joinDir(effCwd, operand), "")
+	if effCwd == "" {
+		return refuse(where)
+	}
+	target := resolvePathBestEffort(operand, resolvePathBestEffort(effCwd, ""))
 	for _, e := range strings.Split(filepath.ToSlash(target), "/") {
 		if strings.EqualFold(e, ".git") {
 			return refuse(where)

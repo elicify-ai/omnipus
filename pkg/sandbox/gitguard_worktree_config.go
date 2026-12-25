@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	gitconfig "github.com/go-git/go-git/v5/plumbing/format/config"
 )
@@ -19,9 +21,9 @@ import (
 // a few kilobytes; a larger file cannot be judged and fails closed.
 const maxGitConfigSize = 1 << 20
 
-// maxWorktreeLinkHops bounds the links followed while resolving one
-// core.worktree value; more than that cannot be judged and fails closed.
-const maxWorktreeLinkHops = 40
+// maxGitPathLinkHops bounds the links followed while resolving one path
+// value; more than that cannot be judged and fails closed.
+const maxGitPathLinkHops = 40
 
 // worktreeKeyAssignment finds every "worktree =" assignment in a raw config
 // file, in any letter case, whatever section or comment it stands in.
@@ -32,10 +34,10 @@ var worktreeKeyAssignment = regexp.MustCompile(`(?i)worktree[ \t]*=`)
 // A relative value counts from the folder holding that file, as git counts it
 // from the git dir. A value that leads to or into a protected .git makes the
 // repository the evidence repository: git would write that folder's files on
-// checkout. A file that exists but cannot be read or parsed, or a value whose
-// target cannot be known, is repoUnknown. Otherwise repoOther. The setting as
-// such is never refused: submodules use it normally, and a value naming the
-// work folder itself is fine.
+// checkout. A file that exists but cannot be read or parsed, a file with more
+// than one value, or a value whose target cannot be known, is repoUnknown.
+// Otherwise repoOther. The setting as such is never refused: submodules use it
+// normally, and a value naming the work folder itself is fine.
 func (g *GitGuard) worktreeConfigVerdict(dirs ...string) (repoVerdict, string) {
 	seen := map[string]bool{}
 	for _, d := range dirs {
@@ -46,7 +48,7 @@ func (g *GitGuard) worktreeConfigVerdict(dirs ...string) (repoVerdict, string) {
 			}
 			seen[p] = true
 			values, ok := readCoreWorktree(p)
-			if !ok {
+			if !ok || len(values) > 1 {
 				return repoUnknown, ""
 			}
 			for _, v := range values {
@@ -56,7 +58,7 @@ func (g *GitGuard) worktreeConfigVerdict(dirs ...string) (repoVerdict, string) {
 				if strings.HasPrefix(v, "~") {
 					return repoUnknown, ""
 				}
-				target, ok := resolveWorktreeValue(v, d)
+				target, ok := resolveGitPathValue(v, d)
 				if !ok {
 					return repoUnknown, ""
 				}
@@ -69,14 +71,36 @@ func (g *GitGuard) worktreeConfigVerdict(dirs ...string) (repoVerdict, string) {
 	return repoOther, ""
 }
 
-// resolveWorktreeValue resolves a raw core.worktree value the way git reaches
-// it: git changes into the folder, so each step is taken on the real file
-// system, a link is followed before a later ".." and ".." goes to the parent
-// of the folder actually reached. Nothing is cleaned by text first, which
-// would drop "lnk/.." before the link is seen. A relative value starts at
-// base, the git dir holding the setting. A target that does not exist, too
-// many links, or any other lookup error returns ok false.
-func resolveWorktreeValue(raw, base string) (string, bool) {
+// resolveGitPathValue is the one path rule of the git guard (#1979). It
+// resolves a raw path value the guard reads (core.worktree, a "commondir"
+// file, the "gitdir:" line of a .git file, -C, --git-dir, --work-tree and a
+// literal GIT_DIR, GIT_WORK_TREE or GIT_COMMON_DIR) the way git reaches it,
+// and refuses (ok false) what is unusual instead of copying git's handling:
+// a control character, a leading or trailing space, on Windows a leading
+// slash without a drive, a target that does not exist, any step through /proc
+// or through a special entry such as a Windows junction, and too many links.
+// A relative value starts at base, which must be an absolute folder already
+// resolved through links.
+func resolveGitPathValue(raw, base string) (string, bool) {
+	if raw == "" || strings.IndexFunc(raw, unicode.IsControl) >= 0 || strings.TrimSpace(raw) != raw {
+		return "", false
+	}
+	return walkGitPath(raw, base, true)
+}
+
+// walkGitPath resolves raw step by step on the real file system, as git does
+// when it changes into a folder: a link is followed before a later "..", and
+// ".." goes to the parent of the folder actually reached. Nothing is cleaned
+// by text first, which would drop "lnk/.." before the link is seen. With
+// strict, a missing step returns ok false; without it, the missing rest is
+// appended cleaned (it holds no link to follow). A step through /proc, a
+// special entry, more than maxGitPathLinkHops links, on Windows a value or
+// link with a leading slash and no drive, or any other lookup error returns
+// ok false.
+func walkGitPath(raw, base string, strict bool) (string, bool) {
+	if windowsRootRelative(raw) {
+		return "", false
+	}
 	cur := base
 	rest := raw
 	if filepath.IsAbs(raw) {
@@ -84,7 +108,7 @@ func resolveWorktreeValue(raw, base string) (string, bool) {
 		cur = vol + string(filepath.Separator)
 		rest = raw[len(vol):]
 	}
-	if !filepath.IsAbs(cur) {
+	if !filepath.IsAbs(cur) || throughProc(cur) {
 		return "", false
 	}
 	pending := splitPathComponents(rest)
@@ -100,8 +124,17 @@ func resolveWorktreeValue(raw, base string) (string, bool) {
 			continue
 		}
 		next := filepath.Join(cur, c)
+		if throughProc(next) {
+			return "", false
+		}
 		info, err := os.Lstat(next)
 		if err != nil {
+			if strict || !(errors.Is(err, fs.ErrNotExist) || isNotDirErr(err)) {
+				return "", false
+			}
+			return filepath.Join(append([]string{next}, pending...)...), true
+		}
+		if info.Mode()&specialEntryModes != 0 {
 			return "", false
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
@@ -109,11 +142,11 @@ func resolveWorktreeValue(raw, base string) (string, bool) {
 			continue
 		}
 		hops++
-		if hops > maxWorktreeLinkHops {
+		if hops > maxGitPathLinkHops {
 			return "", false
 		}
 		link, err := os.Readlink(next)
-		if err != nil || link == "" {
+		if err != nil || link == "" || windowsRootRelative(link) {
 			return "", false
 		}
 		if filepath.IsAbs(link) {
@@ -124,6 +157,28 @@ func resolveWorktreeValue(raw, base string) (string, bool) {
 		pending = append(splitPathComponents(link), pending...)
 	}
 	return cur, true
+}
+
+// specialEntryModes are the entry types a path step may not be: a Windows
+// junction or other reparse point (ModeIrregular), a device, a named pipe or a
+// socket.
+const specialEntryModes = fs.ModeIrregular | fs.ModeDevice | fs.ModeCharDevice | fs.ModeNamedPipe | fs.ModeSocket
+
+// throughProc reports a step into /proc on a system that has it. /proc/self
+// names the guard's own process when the guard reads it and git's process
+// when git does, so no answer reached through it holds for git; /dev/fd links
+// there too.
+func throughProc(p string) bool {
+	return runtime.GOOS != "windows" && pathIsUnder(p, "/proc")
+}
+
+// windowsRootRelative reports, on Windows, a path with a leading slash and no
+// drive: git treats it as absolute, Go as relative.
+func windowsRootRelative(p string) bool {
+	if runtime.GOOS != "windows" || p == "" || filepath.VolumeName(p) != "" {
+		return false
+	}
+	return p[0] == '/' || p[0] == '\\'
 }
 
 // splitPathComponents splits p at every separator git accepts on this
@@ -137,13 +192,15 @@ func splitPathComponents(p string) []string {
 // readCoreWorktree returns every core.worktree value in the git config file at
 // p, parsed with go-git's config decoder. A missing file holds none; a file
 // that is not a regular file, cannot be read, is larger than maxGitConfigSize
-// or does not parse returns ok false. Where go-git may read a value
-// differently from git, ok is false too: a value holding a control character
-// (a newline from a continued line, a tab), or a file whose raw text holds a
-// different number of "worktree =" assignments than the values go-git found. The file is opened without blocking and
-// checked as a regular file before any read, so a named pipe swapped in cannot
-// hang the guard, and the read itself is bounded, so a file that grows after
-// the check cannot exceed the limit.
+// or does not parse returns ok false. Where go-git may read the file
+// differently from git, ok is false too: a control character in the raw file
+// other than a line end or a tab (a lone carriage return is seen here, before
+// go-git drops it), a value holding a control character (a newline from a
+// continued line, a tab), or a raw text with a different number of
+// "worktree =" assignments than the values go-git found. The file is opened
+// without blocking and checked as a regular file before any read, so a named
+// pipe swapped in cannot hang the guard, and the read itself is bounded, so a
+// file that grows after the check cannot exceed the limit.
 func readCoreWorktree(p string) ([]string, bool) {
 	if _, err := os.Stat(p); err != nil {
 		if errors.Is(err, fs.ErrNotExist) || isNotDirErr(err) {
@@ -158,6 +215,9 @@ func readCoreWorktree(p string) ([]string, bool) {
 	data, readOK := readRegularBounded(f, maxGitConfigSize)
 	// A failed close counts as a failed read, which fails closed.
 	if closeErr := f.Close(); closeErr != nil || !readOK {
+		return nil, false
+	}
+	if !rawConfigControlsOK(data) {
 		return nil, false
 	}
 	cfg := gitconfig.New()
@@ -180,6 +240,29 @@ func readCoreWorktree(p string) ([]string, bool) {
 		return nil, false
 	}
 	return values, true
+}
+
+// rawConfigControlsOK reports whether the raw config text holds no control
+// character other than a newline, a tab, or a carriage return directly before
+// a newline. Text that is not valid UTF-8 is refused as well.
+func rawConfigControlsOK(data []byte) bool {
+	for i := 0; i < len(data); {
+		r, size := utf8.DecodeRune(data[i:])
+		if r == utf8.RuneError && size <= 1 {
+			return false
+		}
+		switch {
+		case r == '\n' || r == '\t':
+		case r == '\r':
+			if i+1 >= len(data) || data[i+1] != '\n' {
+				return false
+			}
+		case unicode.IsControl(r):
+			return false
+		}
+		i += size
+	}
+	return true
 }
 
 // readRegularBounded reads the opened file f when it is a regular file of at
