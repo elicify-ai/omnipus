@@ -212,11 +212,10 @@ func TestIsolationRefusalMatrix1979_InheritedLaterTurn(t *testing.T) {
 
 	// Its own helper's result starts the next turn.
 	releaseOwn()
-	all := refusal1979Await(t, f.copyDir,
-		func() []string { return runEnd1979ParentTexts(t, inner) },
-		func() bool { return innerCalls.Load() > 2 })
-	refusal1979Want(t, all, refusal1979Turn, f.copyDir)
+	texts := func() []string { return runEnd1979ParentTexts(t, inner) }
+	refusal1979Await(t, f.copyDir, texts, func() bool { return innerCalls.Load() > 2 })
 	iso1979WaitTurn(t, f.al, inner.id)
+	refusal1979Messages(t, texts(), f.copyDir, "its .git folder is a link", "")
 
 	if n := innerCalls.Load(); n != 2 {
 		t.Errorf("the model was called %d times, want only the 2 calls of the first turn", n)

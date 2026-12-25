@@ -226,23 +226,29 @@ func refusal1979Start(t *testing.T, c gitdir1979Child, frame, copyDir string) {
 // exercised at the shared check. The recovery row for a check that cannot
 // finish is TestIsolationAdmission1979_RecoveryCheckThatCannotRunSaysSo.
 
-// refusal1979Shape is a state the unsafe-copy check must refuse; the reason in
-// the refusal names the observed cause with one of reason's words.
+// refusal1979Borrows is the plain reason of a copy that borrows another
+// repository's objects.
+const refusal1979Borrows = "its .git folder borrows objects from another repository"
+
+// refusal1979Shape is a state the unsafe-copy check must refuse. reason is the
+// refusal's plain reason, naming the observed cause; noteCause is how the
+// reason of the end-of-copy note ends.
 type refusal1979Shape struct {
-	name   string
-	spoil  func(t *testing.T, copyDir, proj string)
-	reason []string
+	name      string
+	spoil     func(t *testing.T, copyDir, proj string)
+	reason    string
+	noteCause string
 }
 
 var (
 	refusal1979Unsafe = refusal1979Shape{"unsafe", func(t *testing.T, copyDir, proj string) {
 		t.Helper()
 		refusal1979Borrow(t, copyDir, filepath.Join(proj, ".git", "objects"))
-	}, []string{"borrows objects", "alternates"}}
+	}, refusal1979Borrows, refusal1979Borrows}
 	refusal1979Undecided = refusal1979Shape{"undecided", func(t *testing.T, copyDir, _ string) {
 		t.Helper()
 		refusal1979Unreadable(t, copyDir)
-	}, []string{"not a directory"}}
+	}, "it could not be checked: not a directory", "not a directory"}
 )
 
 // refusal1979Unreadable leaves the check unable to finish: the object store's
@@ -257,30 +263,51 @@ func refusal1979Unreadable(t *testing.T, copyDir string) {
 	gitdir1979Write(t, info, "not a folder\n")
 }
 
-// refusal1979Exact checks the refusal sentence of frame for copyDir in text,
-// and that its reason names the observed cause.
-func refusal1979Exact(t *testing.T, text, frame, copyDir string, reason []string) {
+// refusal1979Sentence is the whole refusal of frame for copyDir (spec
+// "Unsafe-copy check at admission and before every turn").
+func refusal1979Sentence(frame, copyDir, reason string) string {
+	return frame + copyDir + " could not be checked safely (" + reason + "). The copy stays at " +
+		copyDir + ". Delegate new work instead."
+}
+
+// refusal1979Messages checks that the parent got exactly the messages of a
+// refused turn. For the helper that owns the copy: the end-of-copy note, then
+// the refusal (#1979 spec: the isolation result is its own notice, sent just
+// before the hand-back). For a helper that only shares the copy (noteCause
+// empty): the refusal alone.
+func refusal1979Messages(t *testing.T, texts []string, copyDir, reason, noteCause string) {
 	t.Helper()
-	refusal1979Want(t, text, frame, copyDir)
-	_, rest, found := strings.Cut(text, frame+copyDir+" could not be checked safely (")
-	if !found {
-		return // refusal1979Want has reported it
+	want := 1
+	if noteCause != "" {
+		want = 2
 	}
-	got, _, _ := strings.Cut(rest, "). The copy stays at "+copyDir)
-	if !slices.ContainsFunc(reason, func(word string) bool { return strings.Contains(got, word) }) {
-		t.Errorf("refusal reason = %q, want it to name the observed cause %q", got, reason)
+	if len(texts) != want {
+		t.Fatalf("the parent got %d messages, want %d: %q", len(texts), want, texts)
+	}
+	if noteCause != "" {
+		head := "Its isolated copy was not removed (the end-of-copy check could not decide: "
+		tail := "). It stays at folder " + copyDir + "."
+		got, framed := strings.CutPrefix(texts[0], head)
+		got, closed := strings.CutSuffix(got, tail)
+		if !framed || !closed || (got != noteCause && !strings.HasSuffix(got, ": "+noteCause)) {
+			t.Errorf("first message = %q\nwant the end-of-copy note %q<a reason ending %q>%q", texts[0], head, noteCause, tail)
+		}
+	}
+	refusal := "failed: " + refusal1979Sentence(refusal1979Turn, copyDir, reason)
+	if got := texts[len(texts)-1]; got != refusal {
+		t.Errorf("last message = %q\nwant %q", got, refusal)
 	}
 }
 
 // refusal1979Await waits until a refusal naming copyDir is among the texts,
 // and fails at once when helper work started instead.
-func refusal1979Await(t *testing.T, copyDir string, texts func() []string, started func() bool) string {
+func refusal1979Await(t *testing.T, copyDir string, texts func() []string, started func() bool) {
 	t.Helper()
 	deadline := time.After(30 * time.Second)
 	for {
 		all := strings.Join(texts(), "\n")
 		if strings.Contains(all, ": its isolated copy at "+copyDir) {
-			return all
+			return
 		}
 		if started() {
 			t.Fatalf("helper work started in a copy that must be refused; messages: %q", all)
@@ -509,11 +536,11 @@ func TestIsolationRefusalMatrix1979_NextTurn(t *testing.T) {
 
 			f.releaseInner()
 
-			all := refusal1979Await(t, f.copyDir,
-				func() []string { return runEnd1979ParentTexts(t, f.helper) },
+			texts := func() []string { return runEnd1979ParentTexts(t, f.helper) }
+			refusal1979Await(t, f.copyDir, texts,
 				func() bool { return f.prov.count(refusal1979HelperTask) > 1 })
-			refusal1979Exact(t, all, refusal1979Turn, f.copyDir, shape.reason)
 			iso1979WaitTurn(t, f.al, f.helper.id)
+			refusal1979Messages(t, texts(), f.copyDir, shape.reason, shape.noteCause)
 			if n := f.prov.count(refusal1979HelperTask); n != 1 {
 				t.Errorf("the helper's model was called %d times, want only the turn before the copy changed", n)
 			}
@@ -533,11 +560,11 @@ func TestIsolationRefusalMatrix1979_InheritedTurn(t *testing.T) {
 			inner := refusal1979Delegate(t, f.al, f.helper.id, refusal1979InnerTask, nil)
 			refusal1979Dispatch(t, inner)
 
-			all := refusal1979Await(t, f.copyDir,
-				func() []string { return runEnd1979ParentTexts(t, inner) },
+			texts := func() []string { return runEnd1979ParentTexts(t, inner) }
+			refusal1979Await(t, f.copyDir, texts,
 				func() bool { return f.prov.count(refusal1979InnerTask) > 0 })
-			refusal1979Exact(t, all, refusal1979Turn, f.copyDir, shape.reason)
 			iso1979WaitTurn(t, f.al, inner.id)
+			refusal1979Messages(t, texts(), f.copyDir, shape.reason, "")
 			if n := f.prov.count(refusal1979InnerTask); n != 0 {
 				t.Errorf("the inheriting helper's model was called %d times in a refused copy", n)
 			}
@@ -670,11 +697,11 @@ func (f *refusal1979Outside) refusalAt(t *testing.T, shape refusal1979Shape) {
 		t.Fatal("setup: the copy was not changed before the turn")
 	}
 
-	all := refusal1979Await(t, f.copyDir,
-		func() []string { return runEnd1979ParentTexts(t, f.helper) },
+	texts := func() []string { return runEnd1979ParentTexts(t, f.helper) }
+	refusal1979Await(t, f.copyDir, texts,
 		func() bool { return len(f.program.started()) > startsBefore })
-	refusal1979Exact(t, all, refusal1979Turn, f.copyDir, shape.reason)
 	iso1979WaitTurn(t, f.al, f.helper.id)
+	refusal1979Messages(t, texts(), f.copyDir, shape.reason, shape.noteCause)
 	if starts := f.program.started(); len(starts) != startsBefore {
 		t.Errorf("the outside program was started %v; want no start in a refused copy", starts[startsBefore:])
 	}
@@ -742,11 +769,11 @@ func TestIsolationRefusalMatrix1979_OutsideProgramResume(t *testing.T) {
 			was := refusal1979Capture(t, f.al, f.helper.id, f.copyDir, f.proj)
 			f.followUp(t)
 
-			all := refusal1979Await(t, f.copyDir,
-				func() []string { return runEnd1979ParentTexts(t, f.helper) },
+			texts := func() []string { return runEnd1979ParentTexts(t, f.helper) }
+			refusal1979Await(t, f.copyDir, texts,
 				func() bool { return len(f.program.started()) > 1 })
-			refusal1979Exact(t, all, refusal1979Turn, f.copyDir, row.shape.reason)
 			iso1979WaitTurn(t, f.al, f.helper.id)
+			refusal1979Messages(t, texts(), f.copyDir, row.shape.reason, row.shape.noteCause)
 			if starts := f.program.started(); !slices.Equal(starts, []string{f.copyDir}) {
 				t.Errorf("program starts = %q, want only the first run: no resume in a refused copy", starts)
 			}
@@ -782,7 +809,9 @@ func TestIsolationRefusalMatrix1979_RecoveryUnsafe(t *testing.T) {
 	if !errors.As(err, &stopped) {
 		t.Fatalf("Dispatch error = %v, want the unsafe-copy refusal", err)
 	}
-	refusal1979Exact(t, stopped.Text, refusal1979Admission, copyDir, refusal1979Unsafe.reason)
+	if want := refusal1979Sentence(refusal1979Admission, copyDir, refusal1979Unsafe.reason); stopped.Text != want {
+		t.Errorf("refusal = %q\nwant %q", stopped.Text, want)
+	}
 	if dirs := f.provider.seen(); len(dirs) != 0 {
 		t.Errorf("the helper reached its model %d times in an unsafe copy", len(dirs))
 	}

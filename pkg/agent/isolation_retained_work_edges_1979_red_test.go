@@ -65,11 +65,7 @@ func retainedWork1979OlderProjectTag(t *testing.T) {
 // received from the helper.
 func retainedWork1979Notice(t *testing.T, al *AgentLoop, parentID, childID string) string {
 	t.Helper()
-	msgs, _, _, err := al.GetMessageInboxStore().Drain(parentID, childID, "", 10)
-	if err != nil {
-		t.Fatalf("read the parent's inbox: %v", err)
-	}
-	for _, m := range msgs {
+	for _, m := range parentInbox1979(t, al, parentID, childID) {
 		if kind, kindErr := m.Discriminator(); kindErr == nil && kind == "error" {
 			body, decodeErr := m.AsSessionMessageError()
 			if decodeErr != nil {

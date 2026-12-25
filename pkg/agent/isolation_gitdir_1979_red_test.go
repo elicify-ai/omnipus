@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -295,8 +296,9 @@ func gitdir1979BeforeHandBackRows(t *testing.T) {
 	}
 }
 
-// gitdir1979AwaitHandBack waits for the helper's hand-back message; other
-// messages from the helper may arrive before it.
+// gitdir1979AwaitHandBack waits for the helper's hand-back, then requires
+// exactly one end-of-copy notice and one hand-back: the notice is its own
+// message, sent before the hand-back (#1979 spec).
 func gitdir1979AwaitHandBack(t *testing.T, c gitdir1979Child) {
 	t.Helper()
 	deadline := time.After(30 * time.Second)
@@ -307,14 +309,20 @@ func gitdir1979AwaitHandBack(t *testing.T, c gitdir1979Child) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msgs, _, _, err := c.al.GetMessageInboxStore().Drain(c.parentID, c.id, "", 20)
-		if err != nil {
-			t.Fatal(err)
-		}
+		msgs := parentInbox1979(t, c.al, c.parentID, c.id)
+		kinds := make([]string, 0, len(msgs))
 		for _, m := range msgs {
-			if kind, kindErr := m.Discriminator(); kindErr == nil && kind == "handback" && rec.State == session.LifecycleCompleted {
-				return
+			kind, kindErr := m.Discriminator()
+			if kindErr != nil {
+				t.Fatal(kindErr)
 			}
+			kinds = append(kinds, kind)
+		}
+		if rec.State == session.LifecycleCompleted && slices.Contains(kinds, "handback") {
+			if !slices.Equal(kinds, []string{"error", "handback"}) {
+				t.Fatalf("messages to the parent = %q, want one notice, then one hand-back", kinds)
+			}
+			return
 		}
 		select {
 		case <-deadline:

@@ -66,12 +66,8 @@ func runEnd1979KeptResult(t *testing.T, all string) {
 // parent: notices and the hand-back.
 func runEnd1979ParentTexts(t *testing.T, c gitdir1979Child) []string {
 	t.Helper()
-	msgs, _, _, err := c.al.GetMessageInboxStore().Drain(c.parentID, c.id, "", 20)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var texts []string
-	for _, m := range msgs {
+	for _, m := range parentInbox1979(t, c.al, c.parentID, c.id) {
 		kind, err := m.Discriminator()
 		if err != nil {
 			t.Fatal(err)

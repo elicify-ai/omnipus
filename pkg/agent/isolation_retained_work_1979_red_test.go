@@ -242,10 +242,7 @@ func retainedWork1979AwaitHandBack(t *testing.T, al *AgentLoop, parentID, childI
 		if err != nil {
 			t.Fatalf("read hand-back completion: %v", err)
 		}
-		msgs, _, _, err := al.GetMessageInboxStore().Drain(parentID, childID, "", 10)
-		if err != nil {
-			t.Fatalf("read hand-back inbox: %v", err)
-		}
+		msgs := parentInbox1979(t, al, parentID, childID)
 		notices, handBacks := []string{}, []string{}
 		for _, m := range msgs {
 			kind, kindErr := m.Discriminator()
