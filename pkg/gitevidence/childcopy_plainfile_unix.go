@@ -15,6 +15,21 @@ import (
 	"syscall"
 )
 
+// openPlainFileCheck opens p once and closes it, reading nothing, to learn
+// whether a plain file of a copy can be read. It never follows a link and
+// never waits on a named pipe; a path that became a link is not an error
+// (git reads a link as a link).
+func openPlainFileCheck(p string) error {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
 // readPlainFile reads p only when it is a plain file, within limit bytes
 // (#1979 F7). It never follows a link and never waits on a named pipe: the
 // file is opened without following links and without blocking, and its

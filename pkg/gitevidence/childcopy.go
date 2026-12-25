@@ -1093,6 +1093,15 @@ func scanCopyTree(copyDir string) (nested bool, err error) {
 				return copyProblem(ErrCopyUnsafe, "it holds a special file where git reads its rules", p+" is not a plain file")
 			}
 		}
+		if d.Type().IsRegular() {
+			// git reports a file it cannot open as a change, so a check
+			// would show success after a failed read. Opening each plain
+			// file once (nothing is read) finds that before git runs.
+			if openErr := openPlainFileCheck(p); openErr != nil && !errors.Is(openErr, os.ErrNotExist) {
+				return unreadableCopyProblem(copyDir, fmt.Errorf("gitevidence: check %s: %w", p, openErr),
+					ErrCopyFilesUnreadable, CopyFilesUnreadablePlain, "isolated copy's files could not be read")
+			}
+		}
 		return nil
 	})
 	if err != nil {
