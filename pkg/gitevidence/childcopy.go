@@ -420,6 +420,31 @@ func (e *CopyProblemError) Unwrap() []error {
 // sentence for all of them, with no system text.
 const CopyUnreadablePlain = "Omnipus could not read all of its git data"
 
+// ErrCopyFilesUnreadable is a copy whose working files (outside its .git)
+// could not all be read while the end-of-copy check walked them.
+var ErrCopyFilesUnreadable = errors.New("gitevidence: isolated copy's files could not be read")
+
+// CopyFilesUnreadablePlain is the reason a person reads when the copy's
+// working files could not all be read (FR-029): one sentence, no system
+// text; the folder and the system error go to the log.
+const CopyFilesUnreadablePlain = "Omnipus could not read all files in this copy"
+
+// unreadableCopyProblem returns err unchanged when it already names a copy
+// problem, or an unsafe or missing copy. Any other error is a read error:
+// the copy folder and the system error go to the log as a warning, and the
+// person reads plain (kind and the error stay reachable with errors.Is).
+func unreadableCopyProblem(copyDir string, err error, kind error, plain, logMsg string) error {
+	var problem *CopyProblemError
+	if errors.As(err, &problem) || errors.Is(err, ErrCopyUnsafe) || errors.Is(err, ErrCopyMissing) {
+		return err
+	}
+	logger.WarnCF("gitevidence", logMsg, map[string]any{
+		"copy":  copyDir,
+		"error": err.Error(),
+	})
+	return &CopyProblemError{Kind: kind, Plain: plain, Detail: err.Error(), Cause: err}
+}
+
 func copyProblem(kind error, plain, detail string) error {
 	return &CopyProblemError{Kind: kind, Plain: plain, Detail: detail}
 }
@@ -1053,7 +1078,8 @@ func scanCopyTree(copyDir string) (nested bool, err error) {
 	own := filepath.Join(copyDir, ".git")
 	err = filepath.WalkDir(copyDir, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			return fmt.Errorf("gitevidence: check %s: %w", p, walkErr)
+			return unreadableCopyProblem(copyDir, fmt.Errorf("gitevidence: check %s: %w", p, walkErr),
+				ErrCopyFilesUnreadable, CopyFilesUnreadablePlain, "isolated copy's files could not be read")
 		}
 		if p == own {
 			return filepath.SkipDir
@@ -1082,8 +1108,19 @@ func scanCopyTree(copyDir string) (nested bool, err error) {
 // plain file only (no link, no named pipe or other special file) and read
 // up to a size limit. Symbolic refs are followed; one that leads nowhere
 // (an unborn branch) maps to "". A ref store this reader does not
-// understand, a link or an unreadable entry is an error.
+// understand, a link or an unreadable entry is an error; an error that is
+// neither unsafe nor missing reads CopyUnreadablePlain, with the folder and
+// the system error in the log (FR-029).
 func copyRefs(copyDir string) (map[string]string, error) {
+	refs, err := readCopyRefs(copyDir)
+	if err != nil {
+		return nil, unreadableCopyProblem(copyDir, err, ErrCopyUnreadable, CopyUnreadablePlain,
+			"isolated copy's branches or HEAD could not be read")
+	}
+	return refs, nil
+}
+
+func readCopyRefs(copyDir string) (map[string]string, error) {
 	gitDir := filepath.Join(copyDir, ".git")
 	if _, err := os.Lstat(filepath.Join(gitDir, "reftable")); err == nil {
 		return nil, fmt.Errorf("%w: %s uses a ref store that cannot be read from its files", ErrCopyUnsafe, copyDir)
