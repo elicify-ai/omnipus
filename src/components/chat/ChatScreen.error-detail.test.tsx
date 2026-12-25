@@ -18,6 +18,8 @@ import { render, act } from '@testing-library/react'
 import * as React from 'react'
 import { useChatStore, makeBucketMessages } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat'
+import type { ServerFrame } from '@/lib/api/generated/asyncapi-types'
+import { parseFrameSafe, type WsConnection } from '@/lib/ws'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
@@ -278,5 +280,44 @@ describe('Debug "Technical details" — chat ID and turn ID (S-64)', () => {
     expect(details, 'the ids exist, so Debug shows them').not.toBeNull()
     expect(details!.textContent).toMatch(CHAT_ID_LINE)
     expect(details!.textContent).toMatch(/turn id\W+turn-78/i)
+  })
+
+  // The real path: the message is sent, the server names the turn
+  // (turn_started), and the provider refuses the key before any word of the
+  // reply arrives. The error frame itself names no turn.
+  it('names the turn of a reply that failed before its first word', async () => {
+    useChatPreferencesStore.setState({ detailLevel: 'debug' })
+    seedBucket([])
+    const sender = { send: vi.fn<WsConnection['send']>().mockReturnValue(true) }
+    act(() => {
+      // A send-only stand-in for the socket: the test reads the frames it records.
+      useConnectionStore.getState().setConnection(sender as unknown as WsConnection)
+      useConnectionStore.getState().setConnected(true)
+    })
+    act(() => useChatStore.getState().sendMessage('What is the weather today?'))
+    expect(sender.send, 'the message was sent').toHaveBeenCalled()
+
+    const sentence = 'OpenRouter rejected the API key. Check the key in Settings → Providers.'
+    const frames: ServerFrame[] = [
+      { type: 'turn_started', session_id: SID, active_turn: { turn_id: 'turn-91', agent_id: 'agent-1', started_at: '2026-03-29T10:00:01Z' } },
+      { type: 'error', session_id: SID, message: sentence, payload: { llm_error: { code: 'provider_auth_failed', message: sentence, retryable: false } } },
+      { type: 'done', session_id: SID, turn_id: 'turn-91' },
+    ]
+    for (const frame of frames) {
+      expect(parseFrameSafe(frame), `the ${frame.type} frame is valid under the contract`).not.toBeNull()
+      act(() => useChatStore.getState().handleFrame(frame))
+    }
+    const rows = Object.values(useChatStore.getState().sessionsById[SID].messagesById)
+    expect(rows.filter((m) => m.role === 'assistant' && m.status === 'error').map((m) => m.errorCode),
+      'the reply failed before its first word').toEqual(['provider_auth_failed'])
+
+    let view!: ReturnType<typeof render>
+    await act(async () => {
+      view = render(<ChatScreen />)
+    })
+    const details = view.container.querySelector('[data-testid="error-detail-disclosure"]')
+    expect(details, 'Debug shows the Technical details of the failed reply').not.toBeNull()
+    expect(details!.textContent).toMatch(CHAT_ID_LINE)
+    expect(details!.textContent).toMatch(/turn id\W+turn-91/i)
   })
 })
