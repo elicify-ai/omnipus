@@ -32,7 +32,7 @@ import (
 )
 
 // workdirShellHint1979 is the sentence every other refused script carries.
-const workdirShellHint1979 = "To work in a project, run one plain git command with -C <project folder>."
+const workdirShellHint1979 = "To work in a project, run one plain git command with -C <project folder>, for example add, commit, merge or pull."
 
 // workdirShell1979 is a work folder (the protected repository) holding two
 // independent project repositories and the folders the init rules need.
