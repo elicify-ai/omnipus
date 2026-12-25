@@ -22,7 +22,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
+	"syscall"
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -223,59 +225,48 @@ func (al *AgentLoop) reportUndeliverableGoalConclusion(store *session.UnifiedSto
 			map[string]any{"session_id": work.sessionID, "error": werr.Error()})
 		detail += "; saving the undeliverable note also failed: " + werr.Error()
 	}
-	al.emitJudgeConclusionFailed(work.sessionID, detail, audErr)
+	al.emitJudgeConclusionFailed(work.sessionID, detail, nil)
 }
 
 // emitJudgeConclusionFailed raises the judge_conclusion_failed notice for
-// sessionID (issue #1306, SFH R2-3). The message is the catalogue sentence
-// with the save or delivery error as its reason (notifications spec §13.7,
-// S-132), or the plain catalogue sentence when cause gives none; the full
-// cause stays in the scrubbed, Verbose-only detail. The notice ends no turn.
-func (al *AgentLoop) emitJudgeConclusionFailed(sessionID, detail string, cause error) {
+// sessionID. saveErr is the error of a failed save of the conclusion, or nil
+// for every other failure (a failed delivery, a repair notice, an unread
+// verdict): only a save failure has a sentence of its own. detail carries
+// the full error for technical details.
+func (al *AgentLoop) emitJudgeConclusionFailed(sessionID, detail string, saveErr error) {
 	al.emitEvent(EventKindError, EventMeta{Source: "goal_loop", SessionKey: sessionID}, ErrorPayload{
 		Stage: "goal_conclusion", Code: string(CodeJudgeConclusionFailed), SessionID: sessionID,
-		Message: judgeConclusionFailedMessage(cause), Detail: detail,
+		Message: judgeConclusionFailedMessage(saveErr), Detail: detail,
 	})
 }
 
-// judgeConclusionFailedReasonMax bounds the reason quoted in the line.
-const judgeConclusionFailedReasonMax = 200
-
-// judgeConclusionFailedMessage is the judge_conclusion_failed line for
-// cause: the catalogue "reason" variant filled with the innermost error's
-// text (the operating-system or store error, without the wrapping that
-// names files), masked (§15.1), on one line and bounded. With no usable
-// reason it is the plain catalogue sentence.
-func judgeConclusionFailedMessage(cause error) string {
+// judgeConclusionFailedMessage is the judge_conclusion_failed line for a
+// failed save: the catalogue "reason" variant filled with a short plain
+// reason for a known cause. Raw error text never fills it, since it can
+// name paths. An unknown cause, or no save error, gives the plain catalogue
+// sentence; the error itself stays in the detail.
+func judgeConclusionFailedMessage(saveErr error) string {
 	plain := UserMessageForCode(CodeJudgeConclusionFailed)
-	if cause == nil {
-		return plain
-	}
+	reason := judgeConclusionSaveReason(saveErr)
 	template := generated.LLMErrorMessageVariants[string(CodeJudgeConclusionFailed)]["reason"]
-	if template == "" {
+	if reason == "" || template == "" {
 		return plain
-	}
-	inner := cause
-	for {
-		next := errors.Unwrap(inner)
-		if next == nil {
-			break
-		}
-		inner = next
-	}
-	reason := strings.Join(strings.Fields(inner.Error()), " ")
-	masked, ok := logger.MaskSecretText(reason)
-	if !ok {
-		return plain
-	}
-	reason = strings.TrimRight(strings.TrimSpace(masked), ".")
-	if reason == "" || strings.ContainsAny(reason, "{}") {
-		return plain
-	}
-	if r := []rune(reason); len(r) > judgeConclusionFailedReasonMax {
-		reason = string(r[:judgeConclusionFailedReasonMax]) + "…"
 	}
 	return strings.Replace(template, "{reason}", reason, 1)
+}
+
+// judgeConclusionSaveReason is the plain {reason} words for a known save
+// failure, or "" when the cause is not known.
+func judgeConclusionSaveReason(saveErr error) string {
+	switch {
+	case saveErr == nil:
+		return ""
+	case errors.Is(saveErr, syscall.ENOSPC):
+		return "the disk is full"
+	case errors.Is(saveErr, fs.ErrPermission):
+		return "no permission to write the file"
+	}
+	return ""
 }
 
 // appendGoalConclusionFn writes a Judge conclusion to the session transcript
@@ -409,7 +400,7 @@ func (al *AgentLoop) deliverGoalConclusionToRoute(sessionID, conclusion string) 
 	if err != nil {
 		logger.ErrorCF("agent", "goal: the Judge conclusion could not be delivered to the goal's chat",
 			map[string]any{"session_id": sessionID, "error": err.Error()})
-		al.emitJudgeConclusionFailed(sessionID, "The Judge's conclusion could not be delivered to this chat's channel: "+err.Error(), err)
+		al.emitJudgeConclusionFailed(sessionID, "The Judge's conclusion could not be delivered to this chat's channel: "+err.Error(), nil)
 	}
 }
 

@@ -495,6 +495,7 @@ func (fc *FallbackChain) Execute(
 				left = 1
 			}
 			attemptCtx, attemptCancel := fc.candidateBudget(ctx, left, candidate)
+			attemptCtx = withAttemptPosition(attemptCtx, AttemptPosition{Candidate: i, RetryRound: attemptNo - 1})
 			resp, err := run(attemptCtx, candidate.Provider, candidate.Model)
 			attemptCancel() // release resources immediately; do not defer inside the loop
 

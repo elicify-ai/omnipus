@@ -194,7 +194,7 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 	if p.Code != "" {
 		code = LLMErrorCode(p.Code)
 		message = p.Message
-		retryable = IsRetryableCode(code)
+		retryable = retryableFor(code, p.ProviderError)
 		detail = BuildDetail(p.ProviderError, message)
 		if p.Detail != "" {
 			detail = boundWireDetail(BuildDetail(p.ProviderError, p.Detail))

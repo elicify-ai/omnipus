@@ -1304,7 +1304,7 @@ func (ag *agentLoopRunGoalAdjudication) finishMetGoal() agentLoopRunGoalAdjudica
 	// exists, even when Stop or a parked card holds its later placement. The
 	// final id owns the only wake; never fall back under the verdict-round id.
 	if err := ag.al.ackMetVerdictEntry(ag.sessionID, ag.rec.GoalID, ag.verdict.Round); err != nil {
-		ag.al.emitJudgeConclusionFailed(ag.sessionID, "The verdict remains unread and will be retried: "+err.Error(), err)
+		ag.al.emitJudgeConclusionFailed(ag.sessionID, "The verdict remains unread and will be retried: "+err.Error(), nil)
 	}
 	ag.ret0 = true
 	return agentLoopRunGoalAdjudicationReturn

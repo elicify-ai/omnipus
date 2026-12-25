@@ -2,10 +2,8 @@ package gateway
 
 import (
 	"fmt"
-	"time"
 
-	"github.com/google/uuid"
-
+	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
@@ -26,19 +24,17 @@ func stopLineApproved(n int) string {
 	return fmt.Sprintf("Stop couldn't withdraw tool requests you had already approved: %d of them may already have run. Check their results in this chat.", n)
 }
 
-// stopLineSubtype is the TranscriptEntry.SystemSubtype of a saved system
-// line (notifications spec §7.5).
-const stopLineSubtype = "system_line"
-
 // publishStopLine reports a Stop outcome as one warning system line in the
 // chat where Stop was pressed (notifications spec §7.5, §11.2; FR-L2-1…3).
-// The line is saved to that chat's transcript first, then published through
-// the chat's hub, so every tab on the chat sees it in order and a reload
-// shows it. A save failure leaves one ERROR naming the session, the line and
-// the outcome class, and the live line still goes out (FR-L2-2). The line
-// belongs to the chat, not to a person: it is sent with or without a
-// signed-in user. A Stop with no session has no chat to tell: nothing is
-// stored or sent, and one ERROR names who pressed Stop and the class.
+// The line is created once and saved to that chat's transcript first, then
+// that same line is published through the chat's hub, so every tab on the
+// chat sees it in order and a reload shows it. Only the line waits for its
+// own save; the Stop has already acted. A save failure leaves one ERROR
+// naming the session, the line and the outcome class, and the live line
+// still goes out (FR-L2-2). The line belongs to the chat, not to a person:
+// it is sent with or without a signed-in user. A Stop with no session has
+// no chat to tell: nothing is stored or sent, and one ERROR names who
+// pressed Stop and the class.
 func (h *WSHandler) publishStopLine(wc *wsConn, sessionID, class, text string) {
 	recipient := ""
 	if wc != nil {
@@ -49,14 +45,21 @@ func (h *WSHandler) publishStopLine(wc *wsConn, sessionID, class, text string) {
 			"recipient", recipient, "class", class)
 		return
 	}
-	line := generated.SystemLine{
-		LineId:    uuid.New().String(),
-		LineType:  "warning",
-		Text:      text,
-		MinLevel:  "normal",
-		CreatedAt: time.Now().UTC().Format(time.RFC3339Nano),
+	line := agent.NewSystemLine("warning", "normal", text)
+	var store *session.UnifiedStore
+	if h.agentLoop != nil {
+		store = h.agentLoop.ResolveSessionStore(sessionID)
 	}
-	h.saveStopLine(sessionID, class, line)
+	if err := agent.SaveSystemLine(store, sessionID, line); err != nil {
+		logsafeError("ws: Stop line not saved to the chat transcript",
+			"session_id", sessionID, "line_id", line.LineId, "line_type", line.LineType, "class", class, "error", err)
+	}
+	h.publishSystemLineFrame(sessionID, line)
+}
+
+// publishSystemLineFrame sends line live to the chat sessionID through its
+// hub, which numbers the frame.
+func (h *WSHandler) publishSystemLineFrame(sessionID string, line generated.SystemLine) {
 	h.hubPublishFrame(sessionID, string(generated.WsFrameTypeSystemLine), generated.SystemLineFrame{
 		Type:      string(generated.WsFrameTypeSystemLine),
 		SessionId: sessionID,
@@ -64,43 +67,34 @@ func (h *WSHandler) publishStopLine(wc *wsConn, sessionID, class, text string) {
 	}, nil)
 }
 
-// saveStopLine appends line to the chat's transcript. A missing store or a
-// failed append is logged once at ERROR; it never withholds the live line.
-func (h *WSHandler) saveStopLine(sessionID, class string, line generated.SystemLine) {
-	var store *session.UnifiedStore
-	if h.agentLoop != nil {
-		store = h.agentLoop.ResolveSessionStore(sessionID)
-	}
-	if store == nil {
-		logsafeError("ws: Stop line not saved: no transcript for the chat",
-			"session_id", sessionID, "line_id", line.LineId, "class", class)
+// hubSystemLine sends a line the agent created and saved
+// (agent.EventKindSystemLine) to its chat.
+func (h *WSHandler) hubSystemLine(evt agent.Event) {
+	p, ok := evt.Payload.(agent.SystemLinePayload)
+	if !ok {
+		logsafeWarn("ws: system_line dropped: unexpected payload type",
+			"payload_type", fmt.Sprintf("%T", evt.Payload), "turn_id", evt.Meta.TurnID, "session_key", evt.Meta.SessionKey)
 		return
 	}
-	saved := line
-	if err := store.AppendTranscriptStrict(sessionID, session.TranscriptEntry{
-		ID:            line.LineId,
-		Type:          session.EntryTypeSystem,
-		SystemSubtype: stopLineSubtype,
-		Role:          "system",
-		Content:       line.Text,
-		Timestamp:     time.Now().UTC(),
-		SystemLine:    &saved,
-	}); err != nil {
-		logsafeError("ws: Stop line not saved to the chat transcript",
-			"session_id", sessionID, "line_id", line.LineId, "class", class, "error", err)
+	if p.SessionID == "" {
+		logsafeWarn("ws: system_line dropped: no chat for the line",
+			"line_id", p.Line.LineId, "line_type", p.Line.LineType, "turn_id", evt.Meta.TurnID)
+		return
 	}
+	h.publishSystemLineFrame(p.SessionID, p.Line)
 }
 
 // savedSystemLineFrame turns a saved system line back into the frame that
 // was sent live, with the same line_id and content, so history and a reload
 // show the line once with its live content (notifications spec §7.5, S-55).
 func savedSystemLineFrame(sessionID string, entry session.TranscriptEntry) (generated.SystemLineFrame, bool) {
-	if entry.Type != session.EntryTypeSystem || entry.SystemSubtype != stopLineSubtype || entry.SystemLine == nil {
+	line, ok := agent.SystemLineFromEntry(entry)
+	if !ok {
 		return generated.SystemLineFrame{}, false
 	}
 	return generated.SystemLineFrame{
 		Type:      string(generated.WsFrameTypeSystemLine),
 		SessionId: sessionID,
-		Line:      *entry.SystemLine,
+		Line:      line,
 	}, true
 }

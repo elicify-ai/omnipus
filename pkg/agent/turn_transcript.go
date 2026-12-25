@@ -550,7 +550,7 @@ func (ts *turnState) writeErrorTranscriptCore(
 	// would stamp unknown and reload would say we cannot tell why.
 	if code != "" {
 		llm.Code = code
-		llm.Retryable = isRetryable(code)
+		llm.Retryable = retryableFor(code, providerErr)
 		if allowAbandoned || trustedMessage {
 			llm.Message = message
 		} else {

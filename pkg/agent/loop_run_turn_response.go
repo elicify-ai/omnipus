@@ -757,6 +757,8 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 				"model":     rr.rq.ri.rf.rt.llmModel,
 				"error":     rr.rq.ri.rf.err.Error(),
 				"code":      string(llm.Code),
+				// §14.2: the final failure names its class too.
+				"failure_class": llm.FailureClass,
 			})
 		// ADR-087 D6.8: exhausted retries make no further provider call —
 		// runTurn's deferred preserveTruncatedAccumulator keeps a D6

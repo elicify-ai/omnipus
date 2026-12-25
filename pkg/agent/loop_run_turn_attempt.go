@@ -52,7 +52,7 @@ func (rt *agentLoopRunTurn) runProviderAttempt(
 		// reader sees the masked text.
 		providers.MaskProviderErrorText(err)
 		if dispatched {
-			rt.reportProviderAttempt(providerName, err)
+			rt.reportProviderAttempt(ctx, providerName, model, err)
 		}
 		rt.accountProviderAttempt(providerName, model, response, err)
 		rt.recordPDFAttempt(providerName, model, sentPDF, err)
