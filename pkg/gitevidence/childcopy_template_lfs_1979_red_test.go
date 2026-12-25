@@ -101,6 +101,12 @@ func TestCopyKeepsLargeFilePointers(t *testing.T) {
 	if err = os.WriteFile(projectConfig, append(raw, []byte(section)...), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// The test's own git calls from here skip the machine's system settings:
+	// a machine-wide Git LFS install sets filter.lfs.process, which git would
+	// use instead of the filters above, and it tries to download the file.
+	// The copy's git gets a closed environment without GIT_* variables
+	// (childenv), so this does not reach the product.
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 	copyDir, branch := ccCopy(t, dir, base, "s-lfs")
 	assertPointer := func(when string) {
