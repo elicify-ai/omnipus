@@ -88,6 +88,26 @@ func resolveGitPathValue(raw, base string) (string, bool) {
 	return walkGitPath(raw, base, true)
 }
 
+// resolveGitPathValueMissingOK is resolveGitPathValue for a value whose
+// target may not exist yet: a value that fails only because a part of it
+// is missing resolves through its existing part and reports exists false.
+// Every other refusal of the one path rule (a control character, a
+// leading or trailing blank, /proc, a special entry, a link loop, a
+// Windows root-relative value) still reports ok false.
+func resolveGitPathValueMissingOK(raw, base string) (resolved string, exists, ok bool) {
+	if p, ok := resolveGitPathValue(raw, base); ok {
+		return p, true, true
+	}
+	if raw == "" || strings.TrimSpace(raw) != raw || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
+		return "", false, false
+	}
+	p, ok := walkGitPath(raw, base, false)
+	if !ok {
+		return "", false, false
+	}
+	return p, false, true
+}
+
 // walkGitPath resolves raw step by step on the real file system, as git does
 // when it changes into a folder: a link is followed before a later "..", and
 // ".." goes to the parent of the folder actually reached. Nothing is cleaned

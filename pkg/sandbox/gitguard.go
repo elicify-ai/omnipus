@@ -1287,9 +1287,10 @@ func (g *GitGuard) scriptNamesProtectedWorkdir(script, cwd string) bool {
 	if len(g.resolvedWorkdirs()) == 0 {
 		return false
 	}
-	// A quoted word keeps its blanks (a folder name with a space is one
-	// word to the shell), so its pieces are not judged as paths of their own.
-	script = maskQuotedBlanks(script)
+	// A quoted word that is an absolute path naming a folder or file that
+	// exists is judged whole (a folder name with a space); any other quoted
+	// word is judged by its pieces (maskExistingQuotedPaths).
+	script = maskExistingQuotedPaths(script, cwd)
 	fields := strings.FieldsFunc(script, func(r rune) bool {
 		switch r {
 		case ' ', '\t', '\n', '\r', ';', '&', '|', '(', ')', '"', '\'', '=':
@@ -1328,45 +1329,6 @@ func (g *GitGuard) scriptNamesProtectedWorkdir(script, cwd string) bool {
 		}
 	}
 	return false
-}
-
-// Placeholders for a space and a tab inside a quoted word while a script is
-// split into words.
-const (
-	quotedSpaceMark = "\x00"
-	quotedTabMark   = "\x01"
-)
-
-// maskQuotedBlanks replaces each space and tab inside a balanced pair of
-// single or double quotes with a placeholder, so a split on blanks keeps the
-// quoted word whole. An unbalanced quote leaves the rest of the script as it
-// is. unmaskQuotedBlanks undoes it for one word.
-func maskQuotedBlanks(script string) string {
-	var b strings.Builder
-	for i := 0; i < len(script); i++ {
-		c := script[i]
-		if c != '\'' && c != '"' {
-			b.WriteByte(c)
-			continue
-		}
-		end := strings.IndexByte(script[i+1:], c)
-		if end < 0 {
-			b.WriteString(script[i:])
-			break
-		}
-		inner := script[i+1 : i+1+end]
-		inner = strings.ReplaceAll(inner, " ", quotedSpaceMark)
-		inner = strings.ReplaceAll(inner, "\t", quotedTabMark)
-		b.WriteByte(c)
-		b.WriteString(inner)
-		b.WriteByte(c)
-		i += end + 1
-	}
-	return b.String()
-}
-
-func unmaskQuotedBlanks(w string) string {
-	return strings.NewReplacer(quotedSpaceMark, " ", quotedTabMark, "\t").Replace(w)
 }
 
 // ---- Package-level default guard ------------------------------------------
