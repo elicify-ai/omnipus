@@ -78,8 +78,8 @@ var ErrEmptyStream = errors.New("provider ended the stream without sending anyth
 const StreamCodeEmptyStream = "empty_stream"
 
 // StreamCodeSchemaEnforcementFailed is the StreamProviderError code of a reply
-// the provider ended because its output broke the tool's schema (Anthropic's
-// stop reason of the same name, issue #2333).
+// the provider ended because its output did not match a required format
+// (Anthropic's stop reason of the same name, issue #2333).
 const StreamCodeSchemaEnforcementFailed = "schema_enforcement_failed"
 
 // StreamProviderError carries the provider's code and message and the usage the

@@ -49,7 +49,7 @@ func (e *StreamProviderError) Kind() StreamErrorKind {
 		code = "" // a JSON null that reached here as text, or a numeric 0, is an absent code
 	}
 	// The request was valid, so another attempt can succeed. Decided by code
-	// alone: the message names tools, and a tool name can hold any word.
+	// alone: the message can quote another error, which can hold any word.
 	if code == StreamCodeSchemaEnforcementFailed {
 		return StreamErrorTransient
 	}

@@ -88,9 +88,17 @@ func TestClaude56_SamplingSettingsLeftOut(t *testing.T) {
 	}
 }
 
+const (
+	// schemaFailureCache is the cached part of the fixtures' usage. With 9 input
+	// and 7 output tokens the billed total is 9 + 20 + 5 + 7 = 41.
+	schemaFailureCache = `"cache_read_input_tokens":20,"cache_creation_input_tokens":5,"cache_creation":{"ephemeral_5m_input_tokens":2,"ephemeral_1h_input_tokens":3}`
+	// privateArgument stands for private text in a tool call's arguments.
+	privateArgument = "DUMMY_PRIVATE_ARGUMENT"
+)
+
 // requireSchemaFailure asserts the one outcome of the stop reason: an error
-// that names it and keeps the billed usage, and no response whose tool calls
-// could run.
+// that names it, keeps the whole billed usage and never shows a tool argument,
+// and no response whose tool calls could run.
 func requireSchemaFailure(t *testing.T, resp *LLMResponse, err error) {
 	t.Helper()
 	require.Nil(t, resp, "the response must be discarded with its tool calls")
@@ -98,46 +106,71 @@ func requireSchemaFailure(t *testing.T, resp *LLMResponse, err error) {
 	require.True(t, errors.As(err, &streamErr), "err = %v", err)
 	assert.Equal(t, "schema_enforcement_failed", streamErr.Code)
 	assert.Contains(t, streamErr.Message, "none of its tool calls ran")
+	assert.NotContains(t, err.Error(), privateArgument, "tool arguments are private")
 	require.NotNil(t, streamErr.Usage, "the failed response is billed")
-	assert.Equal(t, 9, streamErr.Usage.PromptTokens)
-	assert.Equal(t, 7, streamErr.Usage.CompletionTokens)
+	assert.Equal(t, UsageInfo{
+		PromptTokens: 9, CompletionTokens: 7, TotalTokens: 41,
+		CacheReadTokens: 20, CacheWriteTokens: 5, CacheWrite5mTokens: 2, CacheWrite1hTokens: 3,
+	}, *streamErr.Usage)
 }
 
+// Outside a stream the API leaves out the call that did not match, so a call
+// still in the reply is an earlier one: the error must not name it.
 func TestSchemaEnforcementFailed_ChatDiscardsTheResponse(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-6",
-			"content":[{"type":"tool_use","id":"toolu_1","name":"answer_request","input":{"text":"x"}}],
-			"stop_reason":"schema_enforcement_failed","stop_details":null,"usage":{"input_tokens":9,"output_tokens":7}}`))
-	}))
-	t.Cleanup(srv.Close)
-	resp, err := NewProviderWithBaseURL("test-token", srv.URL).Chat(context.Background(),
-		[]Message{{Role: "user", Content: "hi"}}, bindingTools(), "claude-opus-5-6", map[string]any{"max_tokens": 256})
-	requireSchemaFailure(t, resp, err)
-	assert.Contains(t, err.Error(), "tools: answer_request")
+	for name, content := range map[string]string{
+		"earlier tool call stays": `{"type":"tool_use","id":"toolu_1","name":"answer_request","input":{"text":"` + privateArgument + `"}}`,
+		"no content":              ``,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-6",
+					"content":[` + content + `],
+					"stop_reason":"schema_enforcement_failed","stop_details":null,"usage":{"input_tokens":9,"output_tokens":7,` + schemaFailureCache + `}}`))
+			}))
+			t.Cleanup(srv.Close)
+			resp, err := NewProviderWithBaseURL("test-token", srv.URL).Chat(context.Background(),
+				[]Message{{Role: "user", Content: "hi"}}, bindingTools(), "claude-opus-5-6", map[string]any{"max_tokens": 256})
+			requireSchemaFailure(t, resp, err)
+			assert.EqualError(t, err, "provider ended the response with an error (schema_enforcement_failed: "+
+				"the reply did not match the required format, so it was discarded; none of its tool calls ran)")
+		})
+	}
 }
 
 func TestSchemaEnforcementFailed_StreamDiscardsTheResponse(t *testing.T) {
 	const (
-		toolStart = "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"answer_request\",\"input\":{}}}\n\n"
-		blockStop = "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
-		end       = "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"schema_enforcement_failed\"},\"usage\":{\"output_tokens\":7}}\n\n" +
-			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+		start      = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"claude-opus-5-6\",\"stop_reason\":null,\"usage\":{\"input_tokens\":9,\"output_tokens\":0," + schemaFailureCache + "}}}\n\n"
+		toolStart  = "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"answer_request\",\"input\":{}}}\n\n"
+		blockStop  = "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+		stopReason = "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"schema_enforcement_failed\"},\"usage\":{\"output_tokens\":7}}\n\n"
+		end        = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+		badIndex   = "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":99,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
 	)
 	args := func(partial string) string {
 		return "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"" + partial + "\"}}\n\n"
 	}
-	for name, events := range map[string][]string{
-		"complete tool call stays":           {toolStart, args(`{\"text\":\"x\"}`), blockStop},
-		"tool call cut short and left open":  {toolStart, args(`{\"text\":`)},
-		"no content":                         {},
-		"text shown before the check failed": {evBlockStart, evTextDelta, blockStop},
+	for name, tc := range map[string]struct {
+		events    []string
+		keepsText string // the original read error the message must keep
+	}{
+		"complete tool call stays":           {[]string{toolStart, args(`{\"text\":\"` + privateArgument + `\"}`), blockStop, stopReason, end}, ""},
+		"tool call cut short and left open":  {[]string{toolStart, args(`{\"text\":\"` + privateArgument), stopReason, end}, "error converting accumulated message to JSON"},
+		"no content":                         {[]string{stopReason, end}, ""},
+		"text shown before the check failed": {[]string{evBlockStart, evTextDelta, blockStop, stopReason, end}, ""},
+		"unrelated read error afterwards":    {[]string{stopReason, badIndex, end}, "content block at index 99"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := anthropicScriptedStream(t, append(append([]string{evMessageStart}, events...), end)...)
+			p := anthropicScriptedStream(t, append([]string{start}, tc.events...)...)
 			resp, err := p.ChatStream(context.Background(), []Message{{Role: "user", Content: "hi"}},
 				bindingTools(), "claude-opus-5-6", map[string]any{"max_tokens": 256}, nil, nil)
 			requireSchemaFailure(t, resp, err)
+			assert.NotContains(t, err.Error(), "answer_request", "a call in the reply is not named as the cause")
+			if tc.keepsText == "" {
+				assert.NotContains(t, err.Error(), "reading the reply also failed")
+			} else {
+				assert.Contains(t, err.Error(), tc.keepsText)
+			}
 		})
 	}
 }

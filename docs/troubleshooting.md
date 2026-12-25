@@ -148,7 +148,7 @@ A provider can also report an error after it has already started streaming a rep
 | What the provider reported | What you see | Retried? |
 |---|---|---|
 | A temporary fault (server error, overloaded, timeout) | The connection-failure message | Yes, when nothing of the reply was shown yet — see the next section |
-| The model's tool call did not match the tool's required format (Anthropic's `schema_enforcement_failed`) | The message that the model filled in a tool's arguments incorrectly | Yes, when nothing of the reply was shown yet |
+| The model's reply did not match a required format (Anthropic's `schema_enforcement_failed`) | The generic unknown-failure message; **Verbose chat** adds Anthropic's stop reason and that the reply was discarded and none of its tool calls ran | Yes, when nothing of the reply was shown yet |
 | Rate limit (429) | The rate-limit message | Yes — see the next section |
 | Billing or credit (402) | The billing message | No |
 | Bad or missing key (401, 403) | The provider-rejected-your-key message | No |

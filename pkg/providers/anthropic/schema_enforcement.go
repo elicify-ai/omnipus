@@ -1,8 +1,6 @@
 package anthropicprovider
 
 import (
-	"strings"
-
 	"github.com/anthropics/anthropic-sdk-go"
 
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
@@ -17,19 +15,14 @@ import (
 // (fetched 2026-12-25).
 const stopReasonSchemaEnforcementFailed anthropic.StopReason = common.StreamCodeSchemaEnforcementFailed
 
-// schemaEnforcementError is the failed attempt for that stop reason. It names
-// the tools the reply was calling, never their arguments; outside a stream the
-// call that did not match is already left out by the API.
-func schemaEnforcementError(resp *anthropic.Message, usage *UsageInfo) error {
-	var tools []string
-	for _, block := range resp.Content {
-		if block.Type == "tool_use" {
-			tools = append(tools, block.Name)
-		}
-	}
+// schemaEnforcementError is the failed attempt for that stop reason. It names no
+// tool: the API leaves out the call that did not match, so a call still in the
+// reply is not the one at fault. readErr, when set, is why the rest of the
+// reply could not be read; it is kept because it can have another cause.
+func schemaEnforcementError(usage *UsageInfo, readErr error) error {
 	message := "the reply did not match the required format, so it was discarded; none of its tool calls ran"
-	if len(tools) > 0 {
-		message += " (tools: " + strings.Join(tools, ", ") + ")"
+	if readErr != nil {
+		message += "; reading the reply also failed: " + readErr.Error()
 	}
 	return &common.StreamProviderError{
 		Code: common.StreamCodeSchemaEnforcementFailed, Message: message, Usage: usage,

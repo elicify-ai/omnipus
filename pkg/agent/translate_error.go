@@ -1077,10 +1077,11 @@ func TranslateTurnError(err error) LLMError {
 			// failure, named at this terminal presentation only.
 			code = CodeProviderError
 		}
-		// Retried like a transient failure, but the connection was fine: the
-		// model's tool call broke the tool's schema (issue #2333).
+		// Retried like a transient failure, but the connection was fine. The
+		// stop reason does not say which tool or output was wrong, or whether
+		// a tool was involved, so the sentence names no cause (issue #2333).
 		if streamErr.Code == common.StreamCodeSchemaEnforcementFailed {
-			code = CodeToolArgs
+			code = CodeProviderError
 		}
 		return LLMError{
 			Code:      code,
