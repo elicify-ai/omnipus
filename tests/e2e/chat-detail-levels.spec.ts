@@ -66,12 +66,29 @@ test('T-35: the Detail level replaces the Verbose chat switch and shows each lev
     await expect(page.locator('body')).not.toContainText(SECRET);
     await expect(page.locator('body')).toContainText(failed.session_id);
     await expect(page.locator('body')).toContainText(failed.turn_id);
+    // S-64: the failed reply's Technical details name both ids.
+    const failedDetails = page.getByTestId('error-detail-disclosure');
+    const chatIdLine = new RegExp(`Chat ID\\W+${failed.session_id}`, 'i');
+    const turnIdLine = new RegExp(`Turn ID\\W+${failed.turn_id}`, 'i');
+    await expect(failedDetails).toContainText(chatIdLine);
+    await expect(failedDetails).toContainText(turnIdLine);
 
     // S-64: a successful call's raw exchange is never shown.
     await chatInput(page).fill('Say hello again.');
     await chatInput(page).press('Enter');
     await expect(page.getByText(ANSWER)).toBeVisible({ timeout: 60_000 });
     await expect(page.locator('body')).not.toContainText(SCRIPTED_ANSWER_ID);
+
+    // S-64: after a reload the failed reply has no stored details. At Debug its
+    // Technical details still show the chat ID and the turn ID; at Verbose,
+    // with no ids to show, the part stays away.
+    await page.reload();
+    await expect(page.getByText(ANSWER)).toBeVisible({ timeout: 30_000 });
+    await expect(failedDetails).toContainText(chatIdLine, { timeout: 30_000 });
+    await expect(failedDetails).toContainText(turnIdLine);
+    await chooseLevel(page, gateway, 'Verbose');
+    await expect(page.getByText(ANSWER)).toBeVisible({ timeout: 30_000 });
+    await expect(failedDetails).toHaveCount(0);
   } finally {
     if (gateway) await gateway.stop();
     await model.close();
