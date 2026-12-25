@@ -876,3 +876,78 @@ func TestTypeClear_E2E_FocusRestoredEmptyOptionIsAnError(t *testing.T) {
 			"the page restored one selection; the error must not fight it")
 	})
 }
+
+// typeClearSecretFixtureHTML — a password field and a plain text field, each
+// with a page handler that puts the old value back: the password one during
+// the clear's own input event, the text one during SendKeys' focus. Both
+// paths end in "the clear did not hold" — and what the field holds must not
+// appear anywhere in the answer (fix round 5, P1).
+var typeClearSecretFixtureHTML = `<!doctype html>
+<html><body>
+  <input id="secretfield" type="password" value="s3cret-pw"
+         oninput="if (this.value === '') { this.value = 's3cret-pw'; }">
+  <input id="plainfield" value="plain-restored"
+         onfocus="if (this.value === '') { this.value = 'plain-restored'; }">
+</body></html>`
+
+func typeClearSecretPage(t *testing.T) (*tools.ToolRegistry, *BrowserManager) {
+	t.Helper()
+	skipIfNoBrowser(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(typeClearSecretFixtureHTML))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	registry, mgr := newPermissiveRegistry(t, testBrowserCfg(t))
+	mgr.memoryPressureFn = func(int) (bool, bool) { return false, true }
+
+	res := mustGetTool(t, registry, "browser_navigate").Execute(context.Background(), map[string]any{"url": srv.URL})
+	require.False(t, res.IsError, "navigate must succeed; got: %s", res.ForLLM)
+	return registry, mgr
+}
+
+// TestTypeClear_E2E_RestoredValueNeverReappears — whatever a field holds
+// after a refused clear stays out of the answer: the error, the text for the
+// model and the text for the person must name the refused clear without
+// repeating the field's content. RED before the round-5 trim: the error
+// carried the restored content in %q — for the password field, the secret
+// itself.
+func TestTypeClear_E2E_RestoredValueNeverReappears(t *testing.T) {
+	registry, _ := typeClearSecretPage(t)
+	typeTool := mustGetTool(t, registry, "browser_type")
+
+	t.Run("password field", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#secretfield", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "a clear the page put back must be an error; got success: %s", res.ForLLM)
+		assert.Contains(t, res.ForLLM, "put the old value back",
+			"the error must still name what happened to the clear; got: %s", res.ForLLM)
+		if res.Err != nil {
+			assert.NotContains(t, res.Err.Error(), "s3cret-pw",
+				"the field's content must not appear in the error")
+		}
+		assert.NotContains(t, res.ForLLM, "s3cret-pw",
+			"the field's content must not appear in the text for the model")
+		assert.NotContains(t, res.ForUser, "s3cret-pw",
+			"the field's content must not appear in the text for the person")
+	})
+
+	t.Run("text field", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#plainfield", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "a clear the page put back on focus must be an error; got success: %s", res.ForLLM)
+		assert.Contains(t, res.ForLLM, "put the old value back",
+			"the error must still name what happened to the clear; got: %s", res.ForLLM)
+		if res.Err != nil {
+			assert.NotContains(t, res.Err.Error(), "plain-restored",
+				"the field's content must not appear in the error")
+		}
+		assert.NotContains(t, res.ForLLM, "plain-restored",
+			"the field's content must not appear in the text for the model")
+		assert.NotContains(t, res.ForUser, "plain-restored",
+			"the field's content must not appear in the text for the person")
+	})
+}
