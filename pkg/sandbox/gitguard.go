@@ -580,7 +580,9 @@ func (g *GitGuard) verdictForGitDir(gitDir string) (repoVerdict, string) {
 			}
 		}
 	}
-	return repoOther, ""
+	// A core.worktree that points into a protected .git makes git write that
+	// folder on checkout; an unreadable config fails closed.
+	return g.worktreeConfigVerdict(gitDir, common)
 }
 
 // validGitDir approximates git's is_git_directory, at least as strictly as
