@@ -3,6 +3,7 @@ package agent
 import (
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
@@ -13,9 +14,17 @@ import (
 // still becomes the general sentence of the `unknown` entry, so the exception
 // cannot carry other text onto the record.
 
-// unknownGeneralSentence is the `unknown` entry's message in
-// contracts/components/schemas/LLMError.yaml (the WORDING §1 sentence).
-const unknownGeneralSentence = "This reply failed with an error. Retry, or switch model if it repeats."
+// unknownGeneralSentence returns the `unknown` entry's message from the
+// generated catalogue (contracts/components/schemas/LLMError.yaml), so the
+// test holds no hand copy of the sentence.
+func unknownGeneralSentence(t *testing.T) string {
+	t.Helper()
+	sentence := generated.LLMErrorUserMessages[string(CodeUnknown)]
+	if sentence == "" {
+		t.Fatal("instrument: the catalogue has no message for the unknown code")
+	}
+	return sentence
+}
 
 func newNotSavedRecordTurn(t *testing.T) (*turnState, *session.UnifiedStore, string) {
 	t.Helper()
@@ -67,8 +76,9 @@ func TestFailedReplyRecord_OrdinaryUnknownTextGetsTheGeneralSentence(t *testing.
 			if len(got) != 1 {
 				t.Fatalf("saved unknown error rows = %d (%q), want 1", len(got), got)
 			}
-			if got[0] != unknownGeneralSentence {
-				t.Fatalf("reloaded record = %q, want the general sentence %q", got[0], unknownGeneralSentence)
+			want := unknownGeneralSentence(t)
+			if got[0] != want {
+				t.Fatalf("reloaded record = %q, want the general sentence %q", got[0], want)
 			}
 		})
 	}
