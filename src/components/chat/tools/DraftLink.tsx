@@ -12,6 +12,7 @@ import { makeAssistantToolUI } from '@/lib/assistant-tool-status'
 import { Button } from '@/components/ui/button'
 import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
 import { openMailDeepLink } from '@/components/workspaces/mail/mailDeepLink'
@@ -81,7 +82,7 @@ export function DraftLinkBlock({
   isCancelled?: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   if (
     !shouldRenderToolCall(toolName, args as unknown as Record<string, unknown>, verboseChatEnabled, !!isError)
   ) {

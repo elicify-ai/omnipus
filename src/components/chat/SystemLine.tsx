@@ -1,0 +1,317 @@
+/**
+ * SystemLine — notifications spec §11.1 (R-SL-1…7): the one renderer for a
+ * system message in a chat, live and replayed, server- or browser-originated.
+ * One compact message unit, not a card (R-SL-2): it wraps and never scrolls
+ * sideways. A chat domain component, not published to the design-system
+ * catalogue; it composes catalogued primitives only (`Button`,
+ * `DisclosureRow`).
+ *
+ * Props: `line` — every §7.5 field (`SystemLineContent`, filled by
+ * src/lib/system-line-adapter.ts) — and `provenance`. The detail level is
+ * read from the chat preferences store (§12.1), never passed in.
+ */
+import { useEffect, useRef, useState } from 'react'
+import { useRouter, type RegisteredRouter } from '@tanstack/react-router'
+import { CheckCircle, HandPalm, Info, Warning, XCircle, type Icon } from '@phosphor-icons/react'
+import { Button } from '@/components/ui/button'
+import { DisclosureRow } from '@/components/ui/disclosure-row'
+import { cn } from '@/lib/utils'
+import { cutProviderSays } from '@/lib/llm-error'
+import { lineMeetsLevel } from '@/lib/detail-level'
+import { failedReplyToSystemLine, type SystemLineAction, type SystemLineContent, type SystemLineType } from '@/lib/system-line-adapter'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { useChatStore } from '@/store/chat'
+import type { ChatMessage } from '@/store/chat/types'
+import { useSessionStore } from '@/store/session'
+import { useSystemLines, type SystemLineEntry } from '@/store/chat/system-lines'
+import { openNotificationTarget } from '@/components/notifications/notificationTargets'
+import { ChatColumn } from './ChatColumn'
+
+export interface SystemLineProps {
+  line: SystemLineContent
+  /** `live` lines announce once when they appear; `history` copies never announce (§11.1). */
+  provenance: 'live' | 'history'
+  /**
+   * Called for a navigating action (§7.6). `retry_reply` is handled here,
+   * through the existing regenerate path, and never reaches this callback.
+   */
+  onAction?: (action: SystemLineAction) => void
+  /**
+   * The text of the live region, when the caller decides when a line counts
+   * as new (the retry line announces once per attempt, §11.1). Without it the
+   * line's own text is announced once, frozen at first render.
+   */
+  announcement?: string
+  /**
+   * False when a surrounding area owns the one live region (the named helper
+   * rows, #1537 FR-010). Defaults to true.
+   */
+  liveRegion?: boolean
+  /** Test id of the line element; defaults to "system-line". */
+  testId?: string
+  /** `data-state` of the line element, for lines with a lifecycle (the retry line). */
+  state?: string
+  /**
+   * How the text lays out: `fold` keeps one line until the surrounding
+   * disclosure opens (helper and goal rows); `wrap` breaks long unbroken
+   * words so nothing is cut off (the backup-model note). Default: wraps.
+   */
+  textLayout?: 'fold' | 'wrap'
+}
+
+interface LineTypeStyle {
+  icon: Icon
+  iconName: string
+  colorClass: string
+  weightClass: string
+}
+
+// §11.1 type table, accessible prefix column (visually hidden). Kept apart
+// from the style table so the announcement reads it without the styles.
+const LINE_PREFIX: Record<SystemLineType, string> = {
+  info: 'Info:',
+  warning: 'Warning:',
+  error: 'Error:',
+  resolved: 'Resolved:',
+  needs_you: 'Needs you:',
+}
+
+// §11.1 type table: icon, colour token, text weight.
+const LINE_TYPE_STYLE: Record<SystemLineType, LineTypeStyle> = {
+  info: { icon: Info, iconName: 'Info', colorClass: 'text-[var(--color-info)]', weightClass: 'font-[var(--font-weight-regular)]' },
+  warning: { icon: Warning, iconName: 'Warning', colorClass: 'text-[var(--color-warning)]', weightClass: 'font-[var(--font-weight-medium)]' },
+  error: { icon: XCircle, iconName: 'XCircle', colorClass: 'text-[var(--color-error)]', weightClass: 'font-[var(--font-weight-semibold)]' },
+  resolved: { icon: CheckCircle, iconName: 'CheckCircle', colorClass: 'text-[var(--color-success)]', weightClass: 'font-[var(--font-weight-regular)]' },
+  needs_you: { icon: HandPalm, iconName: 'HandPalm', colorClass: 'text-[var(--color-accent)]', weightClass: 'font-[var(--font-weight-semibold)]' },
+}
+
+/** §7.6 retry_reply: shown instead of acting when the turn is no longer the latest. */
+export const RETRY_STALE_TEXT = 'This reply can no longer be retried.'
+
+function readReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+// The pulse and the ellipsis animation are switched in script, not with a
+// `motion-reduce:` utility, so a reduced-motion reader gets no animation
+// class at all (§11.1: prefers-reduced-motion makes both static).
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(readReducedMotion)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
+    const query = window.matchMedia('(prefers-reduced-motion: reduce)')
+    const onChange = () => setReduced(query.matches)
+    query.addEventListener?.('change', onChange)
+    return () => query.removeEventListener?.('change', onChange)
+  }, [])
+  return reduced
+}
+
+/** What a live line says once when it appears: its hidden prefix, its text and the provider's quoted words (§11.1). */
+export function systemLineAnnouncement(line: SystemLineContent): string {
+  const prefix = LINE_PREFIX[line.line_type] ?? LINE_PREFIX.info
+  const providerSays = typeof line.provider_says === 'string' && line.provider_says.trim().length > 0
+    ? cutProviderSays(line.provider_says)
+    : null
+  return `${prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`
+}
+
+/**
+ * §7.6 retry_reply: the user message the reply of `turnId` answered, while
+ * that turn is still the chat's latest; null when it no longer is.
+ */
+function retryableUserMessageId(sessionId: string, turnId: string): string | null {
+  const bucket = useChatStore.getState().sessionsById[sessionId]
+  if (!bucket || bucket.activeTurnId !== turnId) return null
+  for (let i = bucket.messageOrder.length - 1; i >= 0; i--) {
+    const message = bucket.messagesById[bucket.messageOrder[i]]
+    if (message?.role === 'user') return message.id
+  }
+  return null
+}
+
+export function SystemLine({ line, provenance, onAction, announcement: announcementOverride, liveRegion = true, testId = 'system-line', state, textLayout }: SystemLineProps) {
+  const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
+  const reducedMotion = usePrefersReducedMotion()
+  const style = LINE_TYPE_STYLE[line.line_type] ?? LINE_TYPE_STYLE.info
+  const IconComponent = style.icon
+  const inProgress = line.in_progress === true
+  const animate = inProgress && !reducedMotion
+  const [retryStale, setRetryStale] = useState(false)
+
+  // L9: technical details only at Verbose (collapsed) and Debug (open). The
+  // details stay in the line whatever the level, so raising the level later
+  // shows them (§11.1).
+  const hasDetails = typeof line.details === 'string' && line.details.trim().length > 0
+  const showDetails = hasDetails && detailLevel !== 'normal'
+  const [detailsOpen, setDetailsOpen] = useState(detailLevel === 'debug')
+  useEffect(() => {
+    setDetailsOpen(detailLevel === 'debug')
+  }, [detailLevel])
+
+  // §11.1 / §13.3: the provider's own words on the main line, in quotes,
+  // plain text, cut at 300 code points.
+  const providerSays = typeof line.provider_says === 'string' && line.provider_says.trim().length > 0
+    ? cutProviderSays(line.provider_says)
+    : null
+
+  // §11.1: a live line is announced once when it appears; the text is frozen
+  // at first render so a re-render never re-announces. History never announces.
+  const ownAnnouncement = useRef(systemLineAnnouncement(line))
+  const announcement = announcementOverride ?? ownAnnouncement.current
+
+  const action = line.action
+  const handleAction = () => {
+    if (!action) return
+    if (action.kind === 'retry_reply') {
+      const messageId = action.session_id && action.turn_id ? retryableUserMessageId(action.session_id, action.turn_id) : null
+      if (messageId === null) {
+        setRetryStale(true)
+        return
+      }
+      useChatStore.getState().resendMessage(messageId)
+      return
+    }
+    onAction?.(action)
+  }
+
+  return (
+    <div className="min-w-0" data-testid="system-line-root">
+      <div
+        data-testid={testId}
+        data-state={state}
+        data-line-type={line.line_type}
+        data-line-id={line.line_id}
+        data-in-progress={inProgress ? 'true' : undefined}
+        className="flex min-w-0 flex-wrap items-center gap-x-[var(--space-1)] gap-y-[var(--space-0-5)] px-[var(--space-3)] py-[var(--space-0-5)] text-[length:var(--type-caption-size)] text-[var(--color-secondary)]"
+      >
+        <IconComponent
+          data-phosphor-icon={style.iconName}
+          size={15}
+          aria-hidden="true"
+          className={cn('shrink-0', style.colorClass, animate && 'animate-pulse')}
+        />
+        {provenance === 'live' && liveRegion && (
+          <div role="status" aria-live="polite" className="sr-only">
+            {announcement}
+          </div>
+        )}
+        {/* The hidden prefix sits beside the text, not inside it, so the
+            text element holds exactly what a sighted person reads. */}
+        <div className="sr-only">{LINE_PREFIX[line.line_type] ?? LINE_PREFIX.info} </div>
+        <span
+          className={cn(
+            'min-w-0 break-words',
+            style.weightClass,
+            textLayout === 'fold' && 'flex-1 truncate group-open:whitespace-pre-wrap group-open:break-words',
+            textLayout === 'wrap' && 'wrap-break-word',
+          )}
+        >
+          {line.text}
+          {providerSays !== null && (
+            <>
+              {' '}
+              <q className="whitespace-pre-wrap">{providerSays}</q>
+            </>
+          )}
+          {inProgress && (
+            <span aria-hidden="true" className={cn(animate && 'animate-pulse')}>…</span>
+          )}
+          {retryStale && <span>{' '}{RETRY_STALE_TEXT}</span>}
+        </span>
+        {action && (
+          <Button variant="link" size="sm" onClick={handleAction} className="px-[var(--space-1)] text-[length:var(--type-caption-size)]">
+            {action.label}
+          </Button>
+        )}
+      </div>
+      {showDetails && (
+        <div className="px-[var(--space-3)]">
+          <DisclosureRow expanded={detailsOpen} onExpandedChange={setDetailsOpen} expandable>
+            <span>Technical details</span>
+          </DisclosureRow>
+          {detailsOpen && (
+            <pre className="whitespace-pre-wrap break-words font-mono text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
+              {line.details}
+            </pre>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── ChatSystemLines: the chat's server-authored lines (§7.5) ──────────────
+
+/**
+ * §7.6 navigating actions. The destination screen loads its own object and
+ * says when it is gone (openNotificationTarget). `switch_model` opens the
+ * chat; opening its model picker needs a hook the composer does not offer
+ * yet, so the chat is where the person picks the model.
+ */
+type TargetNavigate = Parameters<typeof openNotificationTarget>[1]
+
+export function useSystemLineNavigation(): (action: SystemLineAction) => void {
+  // Guarded like the other chat-side callers: outside a router (isolated
+  // renders) an action does nothing instead of throwing.
+  const router = useRouter({ warn: false }) as RegisteredRouter | undefined
+  return (action) => {
+    if (!router) return
+    const navigate = ((options: Parameters<RegisteredRouter['navigate']>[0]) => router.navigate(options)) as unknown as TargetNavigate
+    switch (action.kind) {
+      case 'open_provider_settings':
+        openNotificationTarget({ screen: 'providers_settings', ...(action.provider_id ? { provider_id: action.provider_id } : {}) }, navigate)
+        return
+      case 'open_performance_settings':
+        openNotificationTarget({ screen: 'performance_settings' }, navigate)
+        return
+      case 'open_task':
+        if (action.workspace_id && action.task_id) {
+          openNotificationTarget({ screen: 'task', workspace_id: action.workspace_id, task_id: action.task_id }, navigate)
+        }
+        return
+      case 'review':
+      case 'switch_model':
+        if (action.session_id) openNotificationTarget({ screen: 'chat', session_id: action.session_id }, navigate)
+        return
+      case 'retry_reply':
+        return // handled inside SystemLine
+    }
+  }
+}
+
+function NavigableSystemLine({ entry }: { entry: SystemLineEntry }) {
+  const navigate = useSystemLineNavigation()
+  return <SystemLine line={entry} provenance={entry.provenance} onAction={navigate} />
+}
+
+/** The system lines of `sessionId` that meet the current detail level, in arrival order. */
+export function ChatSystemLines({ sessionId }: { sessionId: string | null }) {
+  const lines = useSystemLines(sessionId)
+  const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
+  const visible = lines.filter((line) => lineMeetsLevel(line.min_level, detailLevel))
+  if (visible.length === 0) return null
+  return (
+    <ChatColumn spacing="stack" data-testid="chat-system-lines">
+      {visible.map((entry) => (
+        <NavigableSystemLine key={entry.line_id} entry={entry} />
+      ))}
+    </ChatColumn>
+  )
+}
+
+// ── FailedReplyLine: a reply that ended in failure (§11.2 row 1) ──────────
+
+/**
+ * The failed reply's line: sign, hidden prefix, the error sentence and the
+ * action for its code, drawn by `SystemLine`. Drawn as history: a list row
+ * remounts when it scrolls back into view, so it holds no live region; the
+ * chat's own reply announcer (ChatScreen) says it once when it arrives.
+ */
+export function FailedReplyLine({ message }: { message: Pick<ChatMessage, 'id' | 'content' | 'errorCode' | 'session_id'> }) {
+  const activeSessionId = useSessionStore((s) => s.activeSessionId)
+  const navigate = useSystemLineNavigation()
+  const line = failedReplyToSystemLine(message, message.session_id ?? activeSessionId ?? undefined)
+  return <SystemLine line={line} provenance="history" onAction={navigate} testId="failed-reply-line" />
+}

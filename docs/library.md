@@ -53,7 +53,7 @@ An agent can ask to show you a file in its own workspace while it is answering.
 - **This tab is not watching the chat, or there are unsaved edits.** A tab is watching when the browser reports it visible and this chat is the active chat view on screen. If the tab is hidden, you are on another page or in another chat, the outgoing Library or Mail panel has unsaved edits, or a discard decision is already pending, the request does not open the Library. A notice at the top of that chat reads **The agent wants to show you &lt;name&gt;** with **Open** and **Dismiss**. **Open** uses the usual unsaved-edit check before opening the Library; cancelling that check keeps the current editor. **Escape** dismisses the notice while your focus is inside it. Each chat shows at most one notice; a newer one replaces the older. Switching keyboard focus to another application is not itself a check: a browser tab that still reports itself visible can still auto-open.
 - **Never later, never on reload.** Notices are not saved: reloading the page clears them, and reloading or reconnecting never opens the Library by itself. A tab that was offline when the agent asked does nothing when it reconnects. A request for another chat leaves its notice in that chat, where you see it when you return.
 
-The tool call behind this is hidden in the conversation when it succeeds; a refusal stays visible, and **Verbose chat** shows every call.
+The tool call behind this is hidden in the conversation when it succeeds; a refusal stays visible. At the **Normal** detail level every call also shows as a short line; **Verbose** and **Debug** add each call's result (see [Detail levels](using-omnipus-ui.md#detail-levels)).
 
 ## Open in Library on sent files
 

@@ -37,7 +37,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
 beforeEach(() => {
   mockNavigate.mockClear()
   act(() => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
     useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
   })
 })
@@ -217,6 +217,7 @@ describe('ActivityPanel — 3rd-party agent row', () => {
     expect(button).toBeDisabled()
     fireEvent.click(button as HTMLButtonElement)
     expect(screen.queryByTestId('tool-call-badge')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('tool-call-compact-line')).not.toBeInTheDocument()
   })
 })
 

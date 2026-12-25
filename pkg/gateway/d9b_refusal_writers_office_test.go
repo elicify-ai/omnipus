@@ -135,22 +135,32 @@ func d9bWriterRows() []d9bWriterRow {
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal
 		}},
 		{"22_logout", func(t *testing.T) (d9Outcome, string) {
-			api, _ := newTestRestAPIWithUser(t, "d9bout", "Pass1111")
-			// A real login first: it writes the session hash (the write the
-			// logout will later refuse is the same browser-session branch).
+			api, tmpDir := newTestRestAPIWithUser(t, "d9bout", "Pass1111")
+			// A real sign-in first (FR-100, spec line 287: the sign-in lives
+			// in browser_sessions.json). Sign-in creates no bearer token
+			// (issue #2229), so the presented bearer comes from a row
+			// planted AFTER the sign-in — a saved sign-in removes the
+			// account's older rows. The bearer is what makes the logout a
+			// config writer at all: the cookie sign-out is a store write —
+			// the no-bearer branch of rest_auth.go::HandleLogout clears the
+			// cookies and answers 204 without touching config.json — so the
+			// write this row refuses is the presented bearer token's
+			// revocation (the safeUpdateConfigJSON branch).
 			wl := httptest.NewRecorder()
 			rl := httptest.NewRequest(http.MethodPost, "/api/v1/auth/login",
 				strings.NewReader(`{"username":"d9bout","password":"Pass1111"}`))
 			rl.Header.Set("Content-Type", "application/json")
 			api.HandleLogin(wl, rl)
-			require.Equal(t, http.StatusOK, wl.Code, "instrument: the seed login must succeed; body=%s", wl.Body.String())
+			require.Equal(t, http.StatusOK, wl.Code, "instrument: the seed sign-in must succeed; body=%s", wl.Body.String())
 			cookies := parseCookiesFromRecorder(wl)
 			session, ok := cookies[middleware.SessionCookieName]
-			require.True(t, ok, "instrument: the seed login set the session cookie")
+			require.True(t, ok, "instrument: the seed sign-in set the session cookie")
+			plantedToken := plantTokenRow2229R2(t, tmpDir, "d9bout")
 			refusal, before := d9SeedOverlap(t, api)
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
 			r.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: session.Value})
+			r.Header.Set("Authorization", "Bearer "+plantedToken)
 			r = injectUser(r, "d9bout")
 			api.HandleLogout(w, r)
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal
@@ -351,8 +361,13 @@ func TestD9bWritersRefuseProgramFolderOverlap(t *testing.T) {
 	})
 
 	// Row 21's first half, the session side: no session cookie is set and no
-	// token is stored when the login's config write is refused.
-	t.Run("21_login/no_session_token_or_cookie", func(t *testing.T) {
+	// sign-in of the user remains in browser_sessions.json when the login's
+	// config write is refused (FR-100 — the sign-in lives in the store, spec
+	// line 287; the old single-slot session_token_hash on config.json is
+	// removed, spec line 289). The prepare's own file write is rewritten from
+	// the unchanged in-memory set by the abort (rest_auth.go::loginConfigUpdate,
+	// C-1 item 2 / FR-078), so the file holds no list for the user.
+	t.Run("21_login/no_sign_in_entry_or_cookie", func(t *testing.T) {
 		api, tmpDir := newTestRestAPIWithUser(t, "d9buser", "Pass1111")
 		_, before := d9SeedOverlap(t, api)
 		w := httptest.NewRecorder()
@@ -365,8 +380,8 @@ func TestD9bWritersRefuseProgramFolderOverlap(t *testing.T) {
 			"D9b 21: a refused login sets no session cookie")
 		users := loadDiskUsers(t, tmpDir)
 		require.Len(t, users, 1)
-		require.Empty(t, users[0]["session_token_hash"],
-			"D9b 21: a refused login stores no session token on disk")
+		require.Empty(t, browserSessionEntriesOnDisk(t, tmpDir, "d9buser"),
+			"D9b 21: a refused login stores no sign-in in browser_sessions.json (FR-100)")
 		after, err := os.ReadFile(api.configPath())
 		require.NoError(t, err)
 		require.Equal(t, before, after, "the refused login writes no config byte")

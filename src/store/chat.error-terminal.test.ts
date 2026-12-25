@@ -35,7 +35,10 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest'
-import { act } from 'react'
+import { act, createElement } from 'react'
+import { render } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MessageItem } from '@/components/chat/MessageItem'
 import { useChatStore, getMessages, makeBucketMessages, type ChatMessage } from './chat'
 import { useSessionStore } from './session'
 import { emptyHistoryFixture } from '../../tests/chat-history-paging/empty-history'
@@ -66,7 +69,7 @@ function resetStores(): void {
     })
     useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'mia', activeAgentType: null })
     useConnectionStore.setState({ connection: null, isConnected: false, connectionError: null })
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 }
 
@@ -124,6 +127,12 @@ function streamingPlaceholder(): ChatMessage {
 function bucketMessages(): ChatMessage[] {
   const b = useChatStore.getState().sessionsById[SID]
   return b ? getMessages(b) : []
+}
+
+/** The chat's own message row, drawn from the store's message. */
+function renderMessageRow(message: ChatMessage) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(createElement(QueryClientProvider, { client }, createElement(MessageItem, { message })))
 }
 
 /** Feed the exact captured server sequence for a provider-refused turn. */
@@ -217,7 +226,7 @@ describe('an error bubble is terminal across the frames a failed turn really sen
   })
 
   it('keeps errorDetail reachable when verbose is on, through the done frame', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedBucket([streamingPlaceholder()])
     playRefusedTurnFrames({ includeOutboundDuplicate: true })
 
@@ -433,7 +442,7 @@ describe('#1081 RC2 — narration cannot hide a terminal error', () => {
     const placeholder = streamingPlaceholder()
     const turnId = `rc2-context-turn-${verbose}-${afterDone}`
     seedBucket([placeholder])
-    useChatPreferencesStore.setState({ verboseChatEnabled: verbose })
+    useChatPreferencesStore.setState({ detailLevel: verbose ? 'verbose' : 'normal' })
 
     // Narration must come through the production token reducer, not a seed.
     act(() => {
@@ -495,7 +504,14 @@ describe('#1081 RC2 — narration cannot hide a terminal error', () => {
     expect(bubble.isStreaming).toBe(false)
     expect(useChatStore.getState().sessionsById[SID]?.isStreaming).toBe(false)
     expect(useChatStore.getState().isStreaming).toBe(false)
-    expect(bubble.errorDetail).toBe(verbose ? DETAIL : undefined)
+    // Spec §11 and FR-040: details received are kept at every level;
+    // the screen hides them at Normal (FR-041).
+    expect(bubble.errorDetail).toBe(DETAIL)
+    // The message row draws them only from Verbose (FR-041); the verbose
+    // cases are the control that it can draw them at all.
+    const row = renderMessageRow(bubble)
+    expect(row.queryByTestId('error-detail-disclosure') !== null, 'details on screen only from Verbose').toBe(verbose)
+    expect(row.container.textContent?.includes(DETAIL), 'detail text on screen only from Verbose').toBe(verbose)
     // Stamping status/errorCode alone is not enough: the default-visible text
     // must say that the turn failed, even when Verbose chat is disabled.
     expect(bubble.content, '#1081 RC2: terminal copy must replace stale narration').toBe(CONTEXT_ERROR_COPY)

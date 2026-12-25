@@ -5,6 +5,7 @@ import type { ChatMessage } from '@/store/chat'
 import type { DelegationEvent } from '@/lib/delegationEvents.types'
 import { useChatStore } from '@/store/chat'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { showsDetailRow } from '@/lib/detail-level'
 import { shouldRenderJudgeVerdictInThread } from '@/lib/toolVisibility'
 import { ROOMS_ENABLED } from '@/lib/featureSwitches'
 import { collectPairedReplyToIds } from './participantLabel'
@@ -138,7 +139,7 @@ function PlainMessageList({ messages, liteMode, agentName, openFailed, room }: {
   const { skills, commandLabels } = useSkillChipData()
   // ADR-049 SD-C10: judge-verdict thread visibility (panel-only by default,
   // verbose-only inline) — same store read as every other verbose-gated row.
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L2.verdict'))
   // A group has no session: no delegation events and no tool-call owners (FR-005).
   const sessionId = source.sessionId
   const delegationEvents = useChatDelegationEvents(sessionId)
@@ -272,7 +273,7 @@ function VirtualizedMessageListInner({
   const viewport = useHistoryViewport(scrollContainerRef, messages, virtualAnchorOffset)
   const { skills, commandLabels } = useSkillChipData()
   // ADR-049 SD-C10: judge-verdict thread visibility (panel-only by default, verbose-only inline).
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
   const sessionId = source.sessionId
   const delegationEvents = useChatDelegationEvents(sessionId)
   const textAtToolCallStart = useChatStore((s) => s.textAtToolCallStart)

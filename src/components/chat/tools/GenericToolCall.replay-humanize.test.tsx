@@ -17,8 +17,9 @@
 //   (b) the EXPANDED chip still shows the RAW id (power-user parity with the
 //       live path).
 
-import { describe, it, expect } from 'vitest'
-import { render, screen, fireEvent, within } from '@testing-library/react'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { render, screen, fireEvent, within, act } from '@testing-library/react'
 import { GenericToolCall } from './GenericToolCall'
 import type { MessagePartStatus } from '@assistant-ui/react'
 
@@ -32,6 +33,12 @@ const REPRO_TOOLS: ReadonlyArray<readonly [rawTool: string, humanLabel: string]>
   ['browser.navigate', 'Navigate browser'],
   ['browser.screenshot', 'Take screenshot'],
 ]
+
+// Notifications spec §12.2 row L6 (D75 a): at Normal a
+// tool row is a name-only line, so the checks of the full row run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+})
 
 describe('baked/replay tool chips — humanized label, raw id preserved', () => {
   it.each(REPRO_TOOLS)(
@@ -80,4 +87,35 @@ describe('baked/replay tool chips — humanized label, raw id preserved', () => 
       expect(within(badge).getByText(humanLabel)).toBeInTheDocument()
     },
   )
+})
+
+// Notifications spec §12.2 row L6: the name only at Normal, line + result at
+// Verbose, line + result + raw at Debug.
+describe('what a replayed chip shows at each detail level (notifications spec §12.2 row L6)', () => {
+  const chip = () => (
+    <GenericToolCall toolName="recall_memory" args={{ probe: 'raw-probe-marker' }} status={COMPLETE} />
+  )
+
+  afterEach(() => act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' })))
+
+  it('at Normal the chip shows the humanized name only: no raw id, parameters, control or raw form', () => {
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' }))
+    const { container } = render(chip())
+    expect(container.textContent?.trim()).toBe('Recall memory')
+    expect(container.querySelectorAll('button, pre, svg, [role="img"], .animate-spin, [class*="rounded-full"]')).toHaveLength(0)
+    expect(screen.queryByTestId('tool-call-raw')).toBeNull()
+  })
+
+  it('the raw form is missing at Verbose and present at Debug', () => {
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
+    render(chip())
+    expect(screen.queryByTestId('tool-call-raw')).toBeNull()
+
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'debug' }))
+    const raw = screen.getByTestId('tool-call-raw')
+    const closed = within(raw).queryByRole('button', { expanded: false })
+    if (closed) fireEvent.click(closed)
+    expect(raw).toHaveTextContent('recall_memory')
+    expect(raw).toHaveTextContent('raw-probe-marker')
+  })
 })

@@ -20,12 +20,19 @@ type ConfigurationMutationFailureState = {
   error_stage: string;
   message: string;
 };
-type LoginResponse = {
-  token: BearerToken;
-  username: string;
-  warning?: string | undefined;
+type BrowserSessionList = {
+  sessions: Array<BrowserSession>;
+  max_sessions: number;
 };
-type BearerToken = string;
+type BrowserSession = {
+  id: string;
+  label: string;
+  device_kind: "desktop" | "phone" | "tablet" | "unknown";
+  signed_in_at: string;
+  last_used_at?: string | undefined;
+  expires_at: string;
+  current: boolean;
+};
 type OnboardingCompleteRequest = {
   provider: OnboardingProviderApiKey | OnboardingProviderSignIn;
   admin?:
@@ -66,11 +73,6 @@ type SignInStartResponseDeviceCode = {
   device_auth_id: string;
   expires_at: string;
   interval_seconds: number;
-};
-type OnboardingCompleteResponse = {
-  username: string;
-  token?: BearerToken | undefined;
-  warning?: string | undefined;
 };
 type ProbeProviderResponse = {
   success: boolean;
@@ -3208,6 +3210,7 @@ type ActivityEvent = {
 type RotateTokenResponse = {
   token: BearerToken;
 };
+type BearerToken = string;
 type WorkspaceInstructionsRequest = {
   content: string;
   revision: ConfigurationRevision;
@@ -4349,11 +4352,7 @@ export const LoginRequest = z.object({
   username: z.string().min(1),
   password: z.string().min(1).max(72),
 });
-export const BearerToken = z.string();
-export const LoginResponse: z.ZodType<LoginResponse> = z.object({
-  token: BearerToken.min(72)
-    .max(81)
-    .regex(/^omnipus_([a-f0-9]{8}_)?[a-f0-9]{64}$/),
+export const LoginResponse = z.object({
   username: z.string(),
   warning: z.string().optional(),
 });
@@ -4369,6 +4368,22 @@ export const BrowserInspectResponse = z.object({
   text: z.string().max(8192).optional(),
   html: z.string().max(16384).optional(),
   reason: z.string().max(256).optional(),
+});
+export const BrowserSession: z.ZodType<BrowserSession> = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{16}$/),
+  label: z.string().min(1).max(64),
+  device_kind: z.enum(["desktop", "phone", "tablet", "unknown"]),
+  signed_in_at: z.string().datetime({ offset: true }),
+  last_used_at: z.string().datetime({ offset: true }).optional(),
+  expires_at: z.string().datetime({ offset: true }),
+  current: z.boolean(),
+});
+export const BrowserSessionList: z.ZodType<BrowserSessionList> = z.object({
+  sessions: z.array(BrowserSession).max(10),
+  max_sessions: z.number().int().gte(10).lte(10),
+});
+export const BrowserSessionsSignOutOthersResponse = z.object({
+  ended: z.number().int().gte(0).lte(9),
 });
 export const ValidateTokenResponse = z
   .object({ username: z.string() })
@@ -4510,15 +4525,10 @@ export const OnboardingCompleteRequest =
       .optional(),
     preferences: OnboardingPreferences.optional(),
   }) satisfies z.ZodType<OnboardingCompleteRequest>;
-export const OnboardingCompleteResponse: z.ZodType<OnboardingCompleteResponse> =
-  z.object({
-    username: z.string(),
-    token: BearerToken.min(72)
-      .max(81)
-      .regex(/^omnipus_([a-f0-9]{8}_)?[a-f0-9]{64}$/)
-      .optional(),
-    warning: z.string().optional(),
-  });
+export const OnboardingCompleteResponse = z.object({
+  username: z.string(),
+  warning: z.string().optional(),
+});
 export const ProbeProviderRequest = z.object({
   id: z.string().min(1).max(64),
   auth: z.enum(["api_key", "sign_in"]),
@@ -6490,6 +6500,7 @@ export const ConfigView: z.ZodType<ConfigView> = z
   .object({ gateway: ConfigViewGateway })
   .partial()
   .passthrough();
+export const BearerToken = z.string();
 export const RotateTokenResponse: z.ZodType<RotateTokenResponse> = z.object({
   token: BearerToken.min(72)
     .max(81)
@@ -11212,10 +11223,110 @@ Includes session_start events from all agent stores and task lifecycle events.
     ],
   },
   {
+    method: "get",
+    path: "/auth/browser-sessions",
+    alias: "listBrowserSessions",
+    description: `Every live browser sign-in of the caller&#x27;s account, the current one first (C-1). Behind withAuth and RequirePersonSession: CLI token, dev bypass and the legacy env token get 403 person_session_required. A session cookie on a cross-site subresource request is ignored (401). No rate limiter.
+`,
+    requestFormat: "json",
+    response: BrowserSessionList,
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "delete",
+    path: "/auth/browser-sessions/:id",
+    alias: "endBrowserSession",
+    description: `Ends another browser&#x27;s sign-in of the caller&#x27;s account. 404 browser_session_not_found with body exactly {&quot;error&quot;:&quot;no signed-in browser with this id&quot;,&quot;code&quot;:&quot;browser_session_not_found&quot;} for an unknown, malformed, removed or expired id (one fixed body). 409 browser_session_is_current with body exactly {&quot;error&quot;:&quot;this is the browser you are using; use sign out instead&quot;,&quot;code&quot;:&quot;browser_session_is_current&quot;} for the caller&#x27;s own sign-in (use POST /auth/logout). A cookie-authenticated call needs the double-submit X-CSRF-Token (403 otherwise). When the removal could not be saved, the sign-in is still ended and refused and the answer is an uncoded 500 with body exactly {&quot;error&quot;:&quot;Signed out, but the change could not be saved&quot;}.
+`,
+    requestFormat: "json",
+    parameters: [
+      {
+        name: "id",
+        type: "Path",
+        schema: z.string(),
+      },
+    ],
+    response: z.void(),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 404,
+        description: `Resource not found.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
+    method: "post",
+    path: "/auth/browser-sessions/sign-out-others",
+    alias: "signOutOtherBrowsers",
+    description: `Needs a browser sign-in: a bearer-authenticated request (also one that carries a cookie) answers 409 browser_session_required with body exactly {&quot;error&quot;:&quot;only a signed-in browser can sign out other browsers&quot;,&quot;code&quot;:&quot;browser_session_required&quot;}. A cookie-authenticated call needs the double-submit X-CSRF-Token (403 otherwise). When the removals could not be saved, the sign-ins are still ended and refused and the answer is an uncoded 500 with body exactly {&quot;error&quot;:&quot;Signed out, but the change could not be saved&quot;}.
+`,
+    requestFormat: "json",
+    response: z.object({ ended: z.number().int().gte(0).lte(9) }),
+    errors: [
+      {
+        status: 401,
+        description: `Authentication required or credentials invalid.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 403,
+        description: `Insufficient permissions or CSRF validation failed.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 409,
+        description: `Conflict — e.g. resource already exists.`,
+        schema: ErrorResponse,
+      },
+      {
+        status: 500,
+        description: `Internal server error.`,
+        schema: ErrorResponse,
+      },
+    ],
+  },
+  {
     method: "post",
     path: "/auth/change-password",
     alias: "changePassword",
-    description: `Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification. Requires authentication. Not registered at all in platform mode.
+    description: `Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification; a wrong current password answers 401 and changes nothing. On success every browser sign-in of the account ends (its requests, live connections and preview links stop working) and every app token ends (#1096 FR-083). Requires authentication. Not registered at all in platform mode.
 `,
     requestFormat: "json",
     parameters: [
@@ -11253,7 +11364,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "post",
     path: "/auth/login",
     alias: "login",
-    description: `Local-mode sign-in (core edition; ADR-0010 WP2 auth-mode seam). Validates credentials against the bcrypt hashes in config.json. On success, issues a bearer token, an HttpOnly session cookie (omnipus-session), and a __Host-csrf cookie. CSRF-exempt (cookie cannot pre-exist before login). Rate-limited: 5 failures per IP+username per 15 minutes → 429. Not registered at all in platform mode (desktop, hosted) — see /auth/platform/start.
+    description: `Local-mode sign-in (core edition; ADR-0010 WP2 auth-mode seam). Validates credentials against the bcrypt hashes in config.json. On success, issues an HttpOnly session cookie (omnipus-session) and a __Host-csrf cookie; no bearer token is returned or stored (issue #2229). CSRF-exempt (cookie cannot pre-exist before login). Rate-limited: 5 failures per IP+username per 15 minutes → 429. Not registered at all in platform mode (desktop, hosted) — see /auth/platform/start.
 `,
     requestFormat: "json",
     parameters: [
@@ -11291,7 +11402,7 @@ Includes session_start events from all agent stores and task lifecycle events.
     method: "post",
     path: "/auth/logout",
     alias: "logout",
-    description: `Clears the user&#x27;s token_hash and session_token_hash in config.json, then revokes the omnipus-session and __Host-csrf browser cookies. Requires authentication.
+    description: `Ends only this browser&#x27;s sign-in (#1096, founder Q2 A): its requests, live connections and the preview links it opened stop working, and the omnipus-session and CSRF cookies are cleared. Other browsers stay signed in. A presented bearer token is revoked as before. Requires authentication. When this browser&#x27;s removal could not be saved, the answer is an uncoded 500 with body exactly {&quot;error&quot;:&quot;Signed out, but the change could not be saved&quot;}; the cookies are still cleared and the sign-in is still refused.
 `,
     requestFormat: "json",
     response: z.void(),

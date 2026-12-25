@@ -185,7 +185,11 @@ func TestCheckBearerAuth_LogsInvalidSessionCookie(t *testing.T) {
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
 			Users: []config.UserConfig{
-				{Username: "real-user", SessionTokenHash: mustBcryptHash(t, "the-real-session-token")},
+				// The old single-slot session_token_hash seeding is removed
+				// (signed-in-browsers-spec.md line 289, P3-B): the log rows
+				// present an invalid cookie, which matches no sign-in in the
+				// store (FR-100, line 287) either way.
+				{Username: "real-user"},
 			},
 			AuthMismatchLogLevel: "warn",
 		},
@@ -213,7 +217,11 @@ func TestCheckBearerAuth_NoLogWhenNoCookieAtAll(t *testing.T) {
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
 			Users: []config.UserConfig{
-				{Username: "real-user", SessionTokenHash: mustBcryptHash(t, "the-real-session-token")},
+				// The old single-slot session_token_hash seeding is removed
+				// (signed-in-browsers-spec.md line 289, P3-B): the log rows
+				// present an invalid cookie, which matches no sign-in in the
+				// store (FR-100, line 287) either way.
+				{Username: "real-user"},
 			},
 			AuthMismatchLogLevel: "warn",
 		},

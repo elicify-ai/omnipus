@@ -10,7 +10,8 @@ import type { MessagePartStatus } from '@assistant-ui/react'
 import { isClientTruncatedResult, isToolResultRef } from '@/store/chat'
 import { humanizeToolName } from '@/lib/humanizeToolName'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
-import { shouldRenderToolCall } from '@/lib/toolVisibility'
+import { showsDetailRow } from '@/lib/detail-level'
+import { rendersCompactToolLine, shouldRenderToolCall } from '@/lib/toolVisibility'
 import {
   getToolBadgeStatusConfig,
   isCancelledStatus,
@@ -59,6 +60,61 @@ interface GenericToolCallProps {
   sessionId?: string
 }
 
+/**
+ * Notifications spec §12.2 row L6 at Normal: one compact line per tool call
+ * that names the tool and nothing else ("name only", D75) — no outcome text,
+ * no status icon, no command, no result, nothing to expand. A failure that
+ * stops or changes the reply is row L3 and the running step is row L4, so
+ * neither is repeated here. Shared by GenericToolCall, ToolCallBadge and
+ * BashOutputBlock so the line looks the same live, after a reload and in
+ * every list.
+ */
+export function ToolCallCompactLine({
+  toolName,
+  label,
+}: {
+  /** Wire tool name, kept on data-tool for tests and diagnostics. */
+  toolName: string
+  /** The readable tool name shown on the line. */
+  label: string
+}) {
+  return (
+    <div
+      data-testid="tool-call-compact-line"
+      data-tool={toolName}
+      className="mt-[var(--space-2)] flex items-center gap-[var(--space-2)] text-[length:var(--type-utility-xs-size)] font-mono"
+    >
+      <span className="text-[var(--color-secondary)] font-medium">{label}</span>
+    </div>
+  )
+}
+
+/**
+ * Notifications spec §12.2 row L6 at Debug: "line + result + raw". The raw
+ * form is the call record as the chat received it — tool id, status, timing,
+ * parameters, result and error, plus the call id where the caller has one
+ * (an internal id, row L11) — as JSON. Not rendered below Debug; open by
+ * default like every Debug detail (L9.open). It shows nothing that the
+ * Verbose card does not already show apart from those ids.
+ */
+export function ToolCallRawDetails({ record }: { record: Record<string, unknown> }) {
+  const showRaw = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.raw'))
+  const [open, setOpen] = useState(true)
+  if (!showRaw) return null
+  return (
+    <div data-testid="tool-call-raw" className="mt-[var(--space-1)]">
+      <DisclosureRow expanded={open} onExpandedChange={setOpen} expandable>
+        <span className="text-[var(--color-muted)]">Raw call</span>
+      </DisclosureRow>
+      {open && (
+        <pre className="ml-[var(--space-1)] max-h-48 overflow-auto whitespace-pre-wrap break-all border-l-2 border-[var(--color-border)] pl-[var(--space-2-5)] text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+          {safeJson(record)}
+        </pre>
+      )}
+    </div>
+  )
+}
+
 // F1 (second review wave on branch fix/615-617-618-hardening): the
 // isDelegationFailure / isFileExistsRefusal / isPermissionDenied detectors
 // and policyAxisLabel used to be defined here, byte-identical to a second
@@ -88,7 +144,8 @@ export function GenericToolCall({
   sessionId = '',
 }: GenericToolCallProps) {
   const [expanded, setExpanded] = useState(false)
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
+  const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L6.result'))
+  const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
 
   const isRunning = status.type === 'running'
   // Issue #617: the caller's resolved outcome wins when supplied — see
@@ -104,7 +161,7 @@ export function GenericToolCall({
   // without expanding. The full detail stays in each sentinel's own expanded
   // Display component below. Computed here (rather than after the gate
   // below) because the gate below also consults `sentinels.any` — though
-  // (revised 2026-07-16) it is only actually HONORED there for ToolSearch;
+  // (revised 2026-07-16) it is only actually HONORED there for show_to_user;
   // see the gate comment below and toolVisibility.ts's doc comment for the
   // per-tool-class rule. detectToolResultSentinels (./toolResultSentinels)
   // is the ONE place that detects all three; it does NOT decide precedence
@@ -121,24 +178,18 @@ export function GenericToolCall({
   // this can happen even when the tool call itself succeeded, so neither
   // `status` nor `error` reflects it. Computed here (before the gate below,
   // alongside delegationFailure) because the gate needs it too — but only
-  // for ToolSearch: shouldRenderToolCall's outcome override is per-tool-class
-  // (see that function's doc comment, toolVisibility.ts), so a ToolSearch
-  // call whose args match the "hide by default" shape still surfaces on a
-  // marshal failure, while a delegate/background-bash call does NOT get
-  // that exception (the failure is left to the calling agent's own response
-  // text; the raw result stays inspectable in the ActivityPanel).
+  // for show_to_user: shouldRenderToolCall's outcome override is
+  // per-tool-class (see that function's doc comment, toolVisibility.ts), so
+  // a show_to_user call still surfaces on a marshal failure, while a
+  // delegate call does NOT get that exception.
   const marshalErr = isMarshalErrorResult(result) ? result : null
 
-  // Client-side render gate (verbose-chat off by default): hides noisy
-  // background infra calls (ToolSearch, background delegate/bash dispatch,
-  // status polls) unless the user has opted into verbose chat. The
+  // Client-side render gate (verbose-chat off by default): hides the calls
+  // another surface already covers (delegate, a successful show_to_user,
+  // the raw set_goal chip) unless the user has opted into verbose chat. The
   // isError/sentinels.any/marshalErr outcome signal passed below is only
-  // honored by shouldRenderToolCall's ToolSearch case (toolVisibility.ts doc
-  // comment) — a ToolSearch call still forces visible on error/denial/
-  // marshal-failure, but delegate and background-bash do NOT get that
-  // exception: that failure is left to the calling agent's own response
-  // text, with the raw result staying inspectable in the ActivityPanel
-  // slide-out. Must sit after every hook above and before the JSX return
+  // honored by shouldRenderToolCall's show_to_user case (toolVisibility.ts
+  // doc comment). Must sit after every hook above and before the JSX return
   // (Rules of Hooks).
   if (
     !shouldRenderToolCall(
@@ -189,6 +240,12 @@ export function GenericToolCall({
     statusConfig = getToolBadgeStatusConfig('error', { size: 12 })
   } else {
     statusConfig = getToolBadgeStatusConfig('success', { size: 12, durationMs })
+  }
+
+  // §12.2 L6 at Normal: one compact line naming the tool. The duration is
+  // left out (timings are row L10, Verbose and Debug only).
+  if (rendersCompactToolLine(toolName, detailLevel, args as Record<string, unknown> | undefined)) {
+    return <ToolCallCompactLine toolName={toolName} label={humanizeToolName(toolName)} />
   }
 
   const hasDetail = !!(!isRunning && (args !== undefined || result !== undefined || error))
@@ -351,6 +408,9 @@ export function GenericToolCall({
           ))}
         </div>
       )}
+      <ToolCallRawDetails
+        record={{ tool: toolName, status: isRunning ? 'running' : isCancelled ? 'cancelled' : isError ? 'error' : 'success', duration_ms: durationMs, params: args, result, error }}
+      />
     </div>
   )
 }

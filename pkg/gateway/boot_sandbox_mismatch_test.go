@@ -38,6 +38,19 @@ import (
 // pipeline is the mechanism that prevents a misconfigured mode from silently
 // running an under-protected process.
 func TestApplySandbox_FallbackBackend_LogsDegradedWhenEnforceRequested(t *testing.T) {
+	// Issue #2236: the applySandbox call below takes the degrade path, which
+	// unregisters the process-wide sandbox turn-policy base, and nothing
+	// restores it. Save the previous base and put it back at cleanup so tests
+	// running after this one see the state they would have seen running alone.
+	prevBase, prevOK := sandbox.RegisteredTurnPolicyBase()
+	t.Cleanup(func() {
+		if prevOK {
+			sandbox.RegisterTurnPolicyBase(&prevBase)
+		} else {
+			sandbox.RegisterTurnPolicyBase(nil)
+		}
+	})
+
 	var stderrBuf bytes.Buffer
 	fb := sandbox.NewFallbackBackend()
 

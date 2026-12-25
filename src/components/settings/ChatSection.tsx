@@ -1,10 +1,9 @@
 /**
  * ChatSection — Settings → Chat tab.
  *
- * Local, per-device chat display preferences. Currently a single toggle:
- * "Verbose chat", which reveals every tool call in the transcript, including
- * background dispatches, status polls, and internal tool-loading calls that
- * are hidden by default.
+ * Local, per-device chat display preferences. One setting: the chat detail
+ * level (notifications spec §12.1) — Normal · Verbose · Debug — which decides
+ * how much of the agent's work the chat shows (src/lib/detail-level.ts).
  *
  * This is a pure client-side display preference (backed by
  * useChatPreferencesStore, persisted to localStorage). It does not cross the
@@ -15,12 +14,19 @@
 
 import { ChatCircleText } from '@phosphor-icons/react'
 import { Card } from '@/components/ui/card'
-import { Switch } from '@/components/ui/switch'
+import { SegmentedControl, SegmentedControlItem } from '@/components/ui/segmented-control'
+import { isDetailLevel, type DetailLevel } from '@/lib/detail-level'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 
+const DETAIL_LEVEL_OPTIONS: ReadonlyArray<{ value: DetailLevel; label: string }> = [
+  { value: 'normal', label: 'Normal' },
+  { value: 'verbose', label: 'Verbose' },
+  { value: 'debug', label: 'Debug' },
+]
+
 export function ChatSection(): React.ReactElement {
-  const verboseChatEnabled = useChatPreferencesStore((s) => s.verboseChatEnabled)
-  const setVerboseChatEnabled = useChatPreferencesStore((s) => s.setVerboseChatEnabled)
+  const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
+  const setDetailLevel = useChatPreferencesStore((s) => s.setDetailLevel)
 
   return (
     <div className="space-y-[var(--space-3)]">
@@ -30,25 +36,34 @@ export function ChatSection(): React.ReactElement {
         <h2 className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">Chat display</h2>
       </div>
 
-      {/* Verbose chat card */}
+      {/* Detail level card */}
       <Card className="p-[var(--space-3)] space-y-[var(--space-2-5)]">
-        {/* Toggle row */}
         <div className="flex items-start justify-between gap-[var(--space-3)]">
           <div className="flex-1 min-w-0">
-            <p className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">Verbose chat</p>
+            <p id="chat-detail-level-label" className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">
+              Detail level
+            </p>
             <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-0-5)]">
-              Show every tool call in the transcript, including background dispatches,
-              status polls, and internal tool-loading calls that are hidden by default.
-              This is also the only way to see delegation cards and Judge verdicts
-              inline in the thread, rather than in the Activity panel alone.
+              How much of the agent's work the chat shows. Normal shows the conversation, results,
+              requests that need you and a short line for each tool call. Verbose adds tool results,
+              every delegation step, timings and cost, and technical details on problems. Debug also
+              shows internal IDs and the full failure details.
             </p>
           </div>
-          <Switch
-            checked={verboseChatEnabled}
-            onCheckedChange={setVerboseChatEnabled}
-            aria-label="Verbose chat"
-            data-testid="chat-verbose-switch"
-          />
+          <SegmentedControl
+            aria-labelledby="chat-detail-level-label"
+            value={detailLevel}
+            onValueChange={(value) => {
+              if (isDetailLevel(value)) setDetailLevel(value)
+            }}
+            data-testid="chat-detail-level"
+          >
+            {DETAIL_LEVEL_OPTIONS.map((option) => (
+              <SegmentedControlItem key={option.value} value={option.value}>
+                {option.label}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
         </div>
 
         {/* Helper text */}

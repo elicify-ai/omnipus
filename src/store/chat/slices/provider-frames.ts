@@ -9,6 +9,7 @@
 import type { StoreApi } from 'zustand'
 import { generateId } from '@/lib/constants'
 import { logDiagnostic } from '@/lib/telemetry'
+import { serverFrameText } from '@/lib/system-line-adapter'
 import type {
   ProviderFallbackFrame,
   ProviderFallbackNote,
@@ -100,6 +101,9 @@ export function buildFallbackNoteMessage(params: {
   timestamp: string
   message: string
   pickNewModelHint?: boolean
+  providerSays?: string
+  /** The reply the note belongs to (§12.2 L8: shown at Normal only while it runs). */
+  turnId?: string
 }): ChatMessage {
   return {
     id: params.id,
@@ -108,9 +112,11 @@ export function buildFallbackNoteMessage(params: {
     timestamp: params.timestamp,
     status: 'done',
     isStreaming: false,
+    ...(params.turnId ? { turnId: params.turnId } : {}),
     providerFallbackNote: {
       message: params.message,
       ...(params.pickNewModelHint ? { pickNewModelHint: true } : {}),
+      ...(params.providerSays ? { providerSays: params.providerSays } : {}),
     },
   }
 }
@@ -184,9 +190,9 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
         }))
         return true
       }
-      // The store manages the notice slot only; the recovered note and the
-      // stale retry-line clear are handled here so the reducer stays the one
-      // place that owns these slots' invariants.
+      // The store manages the notice slots only; the stale retry-line clear
+      // is handled here so the reducer stays the one place that owns these
+      // slots' invariants.
       if (statusFrame.state === 'waiting') {
         // C-11 — the receipt anchor, captured at reducer entry (same rule as
         // the provider_retry case above).
@@ -217,31 +223,11 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
       }
       if (statusFrame.state === 'recovered') {
         // The call succeeded after automatic retries (#1280). The notice
-        // goes, a stale "Retrying now…" line cannot survive a success, and
-        // the chat gets the short recovered note (docs/troubleshooting.md:
-        // "the chat notes that the connection came back and after how many
-        // retries").
-        const retries = statusFrame.retries
-        if (typeof retries !== 'number' || !Number.isFinite(retries) || retries < 1) {
-          // Contract violation (retries is what the note exists to say).
-          // Render nothing rather than invented copy.
-          logDiagnostic('chatProviderStatusSkipped', { sessionId: targetSid, frameState: statusFrame.state })
-          withBucket(targetSid, () => ({ providerStatusEvent: null, providerRetryEvent: null }))
-          return true
-        }
-        const note: ChatMessage = {
-          id: generateId(),
-          role: 'system',
-          content: `Connection came back — the model answered after ${retries} ${retries === 1 ? 'retry' : 'retries'}.`,
-          timestamp: new Date().toISOString(),
-          status: 'done',
-          isStreaming: false,
-        }
-        withBucket(targetSid, (b) => ({
-          providerStatusEvent: null,
-          providerRetryEvent: null,
-          ...applyMessageArray([...getMessages(b), note], b),
-        }))
+        // goes and a stale "Retrying now..." line cannot survive a success.
+        // No browser note: the server saves the one recovered record line
+        // (shown from the Verbose detail level), so a note here would
+        // repeat it.
+        withBucket(targetSid, () => ({ providerStatusEvent: null, providerRetryEvent: null }))
         return true
       }
       // Unknown state (forward compat: a newer backend, or a corrupted
@@ -253,7 +239,8 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
     case 'provider_fallback': {
       if (!targetSid) return true
       const fallbackFrame = frame as ProviderFallbackFrame
-      const message = assembleFallbackNoteMessage(
+      // Notifications spec §7.4: the server's sentence when the frame carries one.
+      const message = serverFrameText(fallbackFrame) ?? assembleFallbackNoteMessage(
         fallbackFrame.answered_model,
         fallbackFrame.unavailable_model,
         fallbackFrame.unavailable_code,
@@ -271,6 +258,8 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
         timestamp: new Date().toISOString(),
         message,
         ...(pickNewModelHint ? { pickNewModelHint } : {}),
+        ...(fallbackFrame.provider_says ? { providerSays: fallbackFrame.provider_says } : {}),
+        ...(fallbackFrame.turn_id ? { turnId: fallbackFrame.turn_id } : {}),
       })
       const pairKey = fallbackPairKey(fallbackFrame.unavailable_model, fallbackFrame.answered_model)
       withBucket(targetSid, (b) => {

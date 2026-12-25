@@ -135,12 +135,17 @@ test.describe('Programs — private real gateway', () => {
     // Next-command no-token is a separate named runtime BLOCKED row (R19).
   });
 
-  test('S81: configured own bearer, no cookie, exact person refusal and unchanged state', async ({ programsS1: f }) => {
+  test('S81: CLI token (no cookie) is refused by the person gate — exact refusal and unchanged state', async ({ programsS1: f }) => {
     const before = await f.gateway.apiFetch('GET', '/api/v1/programs');
     const agentBefore = await f.gateway.apiFetch('GET', `/api/v1/agents/${f.devId}`);
     const starts = f.starts();
-    // Node fetch has no browser cookie jar and keeps the ephemeral bearer out
-    // of Playwright traces (GatewayProcess.reloadBearer's documented contract).
+    // reloadBearer() is the gateway's CLI token — a machine credential, not a
+    // signed-in person. Node fetch has no browser cookie jar and keeps the
+    // token out of Playwright traces (GatewayProcess.reloadBearer's documented
+    // contract). The person gate must REFUSE this token: no cookie, no
+    // session — "a CLI token is not a person" (programs_person_gate_test.go
+    // D8_row2) — with the exact refusal text, while the ordinary agent route
+    // still accepts it as the machine identity.
     const headers = { Authorization: `Bearer ${f.gateway.reloadBearer()}` };
     const ordinary = new Request(`${f.gateway.baseURL}/api/v1/agents/${f.devId}`, { headers });
     expect(ordinary.headers.has('Cookie')).toBe(false);
@@ -164,10 +169,12 @@ test.describe('Programs — private real gateway', () => {
 const WEB_CHAT = 'Agents may use connected programs for work that comes from the web chat';
 const SECTION_NAMES = [
   'Providers', 'Memory & recaps', 'System agents', 'Third-party agents', 'Limits',
-  'Protection', 'Sandbox & network', 'Keys & secrets', 'Programs',
+  'Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in',
   'Gateway', 'Data & retention', 'About',
 ];
-const SECURITY_NAMES = ['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs'];
+// #1096 FR-103, spec :460: 13 sections; the Security group is Protection,
+// Sandbox & network, Keys & secrets, Programs, Sign-in.
+const SECURITY_NAMES = ['Protection', 'Sandbox & network', 'Keys & secrets', 'Programs', 'Sign-in'];
 const PROGRAMS_READ = '**/api/v1/programs';
 // Settings C-6 corrected by 5cfdb112d: the switch saves through S1's
 // /programs/settings endpoint. The exact browser request-path assertion
@@ -216,19 +223,19 @@ for (const layout of [
 ]) {
   test.describe(`Settings Programs placement — ${layout.name}`, () => {
     test.use({ viewport: { width: layout.width, height: layout.height }, isMobile: layout.phone, hasTouch: layout.phone });
-    test('FR-001: exactly twelve sections, Programs last in Security after Keys & secrets', async ({ page, programsS1: f }, info) => {
+    test('FR-001: exactly thirteen sections, Sign-in after Programs at the end of Security', async ({ page, programsS1: f }, info) => {
       await page.goto(`${f.gateway.baseURL}/#/settings`);
       const nav = page.getByRole('navigation', { name: 'Settings sections' });
       await expect(nav.getByRole('group')).toHaveCount(3);
-      await expect(nav.getByRole('link')).toHaveCount(12);
+      await expect(nav.getByRole('link')).toHaveCount(13);
       await expect(nav.getByRole('link')).toHaveText(SECTION_NAMES);
       for (const [name, labels] of [
-        ['AI & agents', SECTION_NAMES.slice(0, 5)], ['Security', SECURITY_NAMES], ['System', SECTION_NAMES.slice(9)],
+        ['AI & agents', SECTION_NAMES.slice(0, 5)], ['Security', SECURITY_NAMES], ['System', SECTION_NAMES.slice(10)],
       ] as const) {
         await expect(nav.getByRole('group', { name, exact: true }).getByRole('link')).toHaveText(labels);
       }
       const security = nav.getByRole('group', { name: 'Security', exact: true });
-      await expect(security.getByRole('link')).toHaveCount(4);
+      await expect(security.getByRole('link')).toHaveCount(5);
       await expect(security.getByRole('link', { name: 'Programs', exact: true })).toBeVisible();
       await programsEvidence(page, info, `${layout.name}-security-list`);
       await security.getByRole('link', { name: 'Programs', exact: true }).click();

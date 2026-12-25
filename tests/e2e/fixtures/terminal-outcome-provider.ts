@@ -19,9 +19,16 @@ export interface TerminalOutcomeProvider {
  * its real socket). No turn-engine, gateway, transcript or rendering stubs.
  * ToolSearch is real infrastructure; loading read_file is harmless and does
  * not actually read a file. Assertions in the caller prove it executed.
+ * finalAnswer (additive, G-22 running-turn row): after the released tool
+ * round the gateway calls the model AGAIN with the tool result; with
+ * finalAnswer set that second call is answered with a plain assistant text
+ * (no tool calls) so the turn completes. Unset (the default), the refusal
+ * branch is byte-identical to before — every other spec's behaviour is
+ * unchanged.
  */
-export async function startTerminalOutcomeProvider(opts?: { narration?: string }): Promise<TerminalOutcomeProvider> {
+export async function startTerminalOutcomeProvider(opts?: { narration?: string; finalAnswer?: string }): Promise<TerminalOutcomeProvider> {
   let narration = opts?.narration && opts.narration.length > 0 ? opts.narration : TERMINAL_NARRATION;
+  const finalAnswer = opts?.finalAnswer ?? '';
   let calls = 0;
   const failures: string[] = [];
   let release!: () => void;
@@ -66,6 +73,16 @@ export async function startTerminalOutcomeProvider(opts?: { narration?: string }
       const offered = Array.isArray(body.tools) && body.tools.some((tool: Record<string, unknown>) =>
         (tool.function as Record<string, unknown> | undefined)?.name === 'ToolSearch');
       if (calls !== 1 || !offered) {
+        if (finalAnswer !== '' && calls === 2) {
+          // Additive (G-22 running-turn row, #1096): the released tool
+          // round makes the gateway call the model a second time with the
+          // tool result; answer it with the plain final text so the turn
+          // completes. The default (finalAnswer unset) still refuses this
+          // call — unchanged for every other spec.
+          res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+          res.end(chunk({ role: 'assistant', content: finalAnswer }, 'stop') + 'data: [DONE]\n\n');
+          return;
+        }
         failures.push(`expected one streaming call with ToolSearch offered; calls=${calls}, offered=${offered}`);
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: { message: failures.at(-1) } }));

@@ -139,6 +139,7 @@ describe('case (f) — history replay renders the same readable card', () => {
     expect((card.textContent ?? '')).toContain('Weekly report')
     // The raw-JSON generic badge must be GONE for a task tool on replay.
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it.each([
@@ -150,6 +151,7 @@ describe('case (f) — history replay renders the same readable card', () => {
     const card = screen.getByTestId('task-tool-card')
     expect(within(card).getByTestId('task-tool-schedule')).toBeTruthy()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('replay card links carry the same route-truth targets as live, at the workspace the RESULT carries', async () => {
@@ -297,6 +299,7 @@ describe('Round 5 / D8 — a replayed failed call with a known reason', () => {
     // D5: a call that has a reason never claims it has none.
     expect(screen.queryByText(NO_REASON_RE)).toBeNull()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     expect(screen.queryByTestId('task-tool-schedule')).toBeNull()
     expect(screen.queryByText(SUCCESS_HEADING_RE)).toBeNull()
   }
@@ -419,6 +422,7 @@ describe('RE-AIMED — a replayed call whose result names no workspace draws no 
       await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ tool, params, status: 'error', error: reason, result: undefined })} />)
       expect(screen.getByRole('alert').textContent ?? '').toContain(reason)
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
       expectNoTaskLinks()
     },
   )
@@ -429,6 +433,7 @@ describe('RE-AIMED — a replayed call whose result names no workspace draws no 
       await renderWithTaskRouter(<ToolCallBadge toolCall={makeTaskCall({ tool, params, status: 'error', result: undefined })} />)
       expect((screen.getByRole('alert').textContent ?? '').trim()).toBe(noReason)
       expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+      expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
       expectNoTaskLinks()
     },
   )
@@ -466,6 +471,7 @@ describe('RE-AIMED — a replayed failed call whose result carries no workspace 
     expect(screen.queryByTestId('task-tool-link-calendar'), 'a failed call has no calendar link').toBeNull()
     expect(screen.queryByText(/open calendar/i), 'a failed call says nothing about opening the calendar').toBeNull()
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
     // RE-AIMED-36 fix (lead 06:20Z): the removed `actions toEqual(['Open tasks'])`
     // was the only pin of the card's whole action list — restore it for the
     // workspace-less failure card. Oracle (never the implementation): the ruling

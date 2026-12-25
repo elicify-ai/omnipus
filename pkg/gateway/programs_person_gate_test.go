@@ -211,9 +211,9 @@ func pgNewGateway(t *testing.T, recordRoutes bool) (*pgGateFixture, []string) {
 	} else {
 		require.Equal(t, http.StatusOK, login.Code, "real person login: %s", login.Body.String())
 		f.cookies = login.Result().Cookies()
-		var out map[string]any
-		require.NoError(t, json.Unmarshal(login.Body.Bytes(), &out))
-		f.token, _ = out["token"].(string)
+		// The login answer carries no bearer (issue #2229): the person's own
+		// API bearer is minted into the account's token set, as above.
+		f.token = pgMintUserToken(t, api)
 		found := false
 		for _, c := range f.cookies {
 			if c.Name == middleware.SessionCookieName {
@@ -267,9 +267,10 @@ func pgNewGateway(t *testing.T, recordRoutes bool) (*pgGateFixture, []string) {
 }
 
 // pgMintUserToken appends an ID-tagged bearer token to the person account's
-// token set (the SEC-1 set login itself appends to) and returns the raw
-// token. Generation mirrors generateUserToken + login's hashing: the bcrypt
-// input is config.TokenSecret(raw), the ID prefix is non-secret routing data.
+// token set (the SEC-1 set; since #2229 sign-in no longer appends to it) and
+// returns the raw token. It uses the existing omnipus_<id>_<body> format and
+// hashing: the bcrypt input is config.TokenSecret(raw), the ID prefix is
+// non-secret routing data.
 func pgMintUserToken(t *testing.T, api *restAPI) string {
 	t.Helper()
 	idBytes := make([]byte, 4)

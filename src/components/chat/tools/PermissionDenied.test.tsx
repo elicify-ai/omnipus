@@ -9,15 +9,21 @@
 // per this task's SPA test-ownership split (a sibling agent owns the
 // existing GenericToolCall.test.tsx / ToolCallBadge.test.tsx files).
 
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { GenericToolCall } from './GenericToolCall'
 import { isPermissionDenied } from './toolResultSentinels'
 import { ToolCallBadge } from '../ToolCallBadge'
 import type { MessagePartStatus } from '@assistant-ui/react'
 import type { ToolCall } from '@/lib/api'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 
 const COMPLETE_STATUS: MessagePartStatus = { type: 'complete' }
+
+// Each test starts at the default level again; a test that needs Verbose sets it.
+afterEach(() => {
+  useChatPreferencesStore.setState(useChatPreferencesStore.getInitialState(), true)
+})
 
 type ToolCallWithId = ToolCall & { call_id: string }
 
@@ -114,6 +120,9 @@ describe('GenericToolCall — permission-denied sentinel (issue #618)', () => {
   })
 
   it('shows "May succeed later this turn" for a retryable ("saturated") denial', () => {
+    // Notifications spec §12.2 row L6 (D75 a): at Normal a bash call is one
+    // name-only line, so the check of the full row runs at Verbose.
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     render(
       <GenericToolCall
         toolName="bash"

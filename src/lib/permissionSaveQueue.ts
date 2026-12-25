@@ -131,6 +131,9 @@ export class PermissionSaveQueue {
   private checking = false
   private timer: ReturnType<typeof setTimeout> | undefined
   private writes = 0
+  /** Number of the newest load() started, and of the newest whose map was taken. */
+  private lastRead = 0
+  private takenRead = 0
   private pages = 0
   private openPage: (() => void) | undefined
   private listeners = new Set<() => void>()
@@ -185,18 +188,24 @@ export class PermissionSaveQueue {
 
   /** Reads what is stored (on every page mount and on a load Retry). */
   async load(): Promise<void> {
+    const read = ++this.lastRead
     const writesBefore = this.writes
     this.loading = true
     this.emit()
     try {
       const stored = await fetchPermissionSettings()
       // A save answered meanwhile carries newer state than this read.
-      if (this.writes === writesBefore) this.stored = stored
-      this.loadError = undefined
+      // So does a newer read that was already taken; one that failed does not count.
+      if (this.writes === writesBefore && read > this.takenRead) {
+        this.stored = stored
+        this.takenRead = read
+      }
+      if (read === this.lastRead) this.loadError = undefined
     } catch (err) {
-      this.loadError = err
+      // An overtaken read's error is not shown: the newest read reports the outcome.
+      if (read === this.lastRead) this.loadError = err
     } finally {
-      this.loading = false
+      if (read === this.lastRead) this.loading = false
       this.emit()
     }
   }

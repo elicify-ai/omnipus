@@ -15,7 +15,10 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest'
-import { act } from 'react'
+import { act, createElement } from 'react'
+import { render } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MessageItem } from '@/components/chat/MessageItem'
 import { useChatStore, getMessages, makeBucketMessages, type ChatMessage } from './chat'
 import { useSessionStore } from './session'
 import { emptyHistoryFixture } from '../../tests/chat-history-paging/empty-history'
@@ -76,7 +79,7 @@ function resetStores(): void {
       connectionError: null,
     })
     // Verbose preference is per-device persisted; ensure deterministic start.
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 }
 
@@ -116,6 +119,12 @@ function seedEmptyBucket(opts: { isReplaying?: boolean; isStreaming?: boolean } 
 function bucketMessages(): ChatMessage[] {
   const b = useChatStore.getState().sessionsById[SID]
   return b ? getMessages(b) : []
+}
+
+/** The chat's own message row, drawn from the store's message. */
+function renderMessageRow(message: ChatMessage) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(createElement(QueryClientProvider, { client }, createElement(MessageItem, { message })))
 }
 
 // ---------------------------------------------------------------------------
@@ -186,7 +195,7 @@ describe("ADR-051 live 'error' — typed payload translation", () => {
   })
 
   it('stamps errorDetail when verbose is on AND payload carries detail', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedEmptyBucket()
     act(() => {
       useChatStore.getState().handleFrame({
@@ -209,8 +218,8 @@ describe("ADR-051 live 'error' — typed payload translation", () => {
     expect(m.errorDetail).toBe('provider returned 400: bad_request')
   })
 
-  it('omits errorDetail when verbose is off, even if payload carries detail', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+  it('keeps errorDetail at Normal and does not draw it (FR-040, FR-041)', () => {
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
     seedEmptyBucket()
     act(() => {
       useChatStore.getState().handleFrame({
@@ -230,7 +239,17 @@ describe("ADR-051 live 'error' — typed payload translation", () => {
 
     const m = bucketMessages()[0]
     expect(m.errorCode).toBe('provider_rejected')
-    expect(m.errorDetail).toBeUndefined()
+    expect(m.errorDetail).toBe('should not be surfaced')
+
+    // Not drawn at Normal (FR-041). At Verbose the same row draws it, so the
+    // absence above is not a blind check.
+    const row = renderMessageRow(m)
+    expect(row.queryByTestId('error-detail-disclosure')).toBeNull()
+    expect(row.container.textContent).not.toContain('should not be surfaced')
+    act(() => {
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+    })
+    expect(row.getByTestId('error-detail-disclosure').textContent).toContain('should not be surfaced')
   })
 
   it('stamps errorEntryId when the frame carries entry_id', () => {

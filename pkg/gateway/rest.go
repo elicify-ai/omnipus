@@ -575,6 +575,7 @@ func (a *restAPI) withAuthAndBodyLimit(handler http.HandlerFunc, bodyLimit int64
 			slog.Warn("configFromContext returned nil — configSnapshotMiddleware may not be applied")
 			cfg = a.agentLoop.GetConfig()
 		}
+		r = r.WithContext(withSignInStore(r.Context(), a.signInStore()))
 		result := checkBearerAuth(r.Context(), w, r, cfg)
 		if !result.Authenticated {
 			return
@@ -582,6 +583,11 @@ func (a *restAPI) withAuthAndBodyLimit(handler http.HandlerFunc, bodyLimit int64
 		a.setCORSHeaders(w, r)
 		r.Body = http.MaxBytesReader(w, r.Body, bodyLimit)
 		ctx := r.Context()
+		if result.BrowserSignIn != nil {
+			ctx = middleware.WithBrowserSignIn(ctx, result.BrowserSignIn)
+		} else if result.browserSignInLookup != nil {
+			ctx = middleware.WithBrowserSignInLookup(ctx, result.browserSignInLookup)
+		}
 		if result.User != nil {
 			ctx = context.WithValue(ctx, UserContextKey{}, result.User)
 		}
@@ -735,6 +741,7 @@ type restAPIRegisterAdditionalEndpoints struct {
 // preventing "Unexpected token '<'" errors from the SPA catch-all.
 func (a *restAPI) registerAdditionalEndpoints(cm httpHandlerRegistrar) {
 	rae := &restAPIRegisterAdditionalEndpoints{a: a, cm: cm}
+	a.initBrowserSignIns() // #1096: the sign-in hub exists before any request
 
 	rae.registerCoreRoutes()
 
@@ -1044,6 +1051,11 @@ func (rae *restAPIRegisterAdditionalEndpoints) registerSettingsAndAccountRoutes(
 	// on how the caller signed in.
 	rae.cm.RegisterHTTPHandler("/api/v1/auth/validate", rae.a.withFailedValidateLimit(validateLimiter, rae.a.HandleValidateToken))
 	rae.cm.RegisterHTTPHandler("/api/v1/auth/logout", rae.a.withAuth(rae.a.HandleLogout))
+	// Signed-in browsers (#1096 FR-080): both auth modes, person sessions only.
+	rae.cm.RegisterHTTPHandler(browserSessionsPath,
+		rae.a.ensureConfigSnapshot(rae.a.withAuth(middleware.RequirePersonSession(rae.a.HandleBrowserSessions))))
+	rae.cm.RegisterHTTPHandler(browserSessionsPath+"/",
+		rae.a.ensureConfigSnapshot(rae.a.withAuth(middleware.RequirePersonSession(rae.a.HandleBrowserSessionsSub))))
 
 	// Integrations provider-picker — search + voice-input providers (Spec-6
 	// FR-12.1). GET lists; PUT configures.

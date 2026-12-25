@@ -7,7 +7,10 @@
 import { useRouter, type ErrorComponentProps } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { QueryErrorState } from '@/components/ui/query-error-state'
+import { Spinner } from '@/components/ui/spinner'
 import { IdentityCheckError } from '@/lib/accountEpoch'
+import { isForceLoggingOut } from '@/lib/authLogout'
+import { useCheckingSignIn } from '@/lib/signInCheck'
 
 // Both props are optional: RootErrorBoundary (src/main.tsx) renders this
 // outside the router with neither; the router passes both for a route error.
@@ -15,6 +18,18 @@ export function RouteErrorFallback({ error, reset }: Partial<ErrorComponentProps
   // warn:false — outside RouterProvider there is no router; Try again then
   // only resets (or is hidden when there is no reset to call).
   const router = useRouter({ warn: false })
+  const checkingSignIn = useCheckingSignIn()
+  // signed-in-browsers-spec.md FR-097: while a forced sign-out is under way,
+  // or the validity check after a 401 is still open, an ended browser must
+  // reach the sign-in screen with no error page in between; show the
+  // loading presentation instead.
+  if (isForceLoggingOut() || checkingSignIn) {
+    return (
+      <div className="flex h-full items-center justify-center" data-testid="route-error-checking">
+        <Spinner size="lg" label="Loading" />
+      </div>
+    )
+  }
   const message = error instanceof Error ? error.message : error ? String(error) : ''
   const tryAgain = () => {
     // Re-run the route's loaders, then clear the error boundary in place.

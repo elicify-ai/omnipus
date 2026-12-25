@@ -365,7 +365,8 @@ describe('attach replay is one visible transaction', () => {
     render(<ChatConnectionNotice />)
     expect(screen.queryByTestId('connection-status-line')).toBeNull() // Existing brief-drop quiet period.
     act(() => vi.advanceTimersByTime(120_001)) // Existing two-minute chat notice threshold.
-    expect(screen.getByTestId('connection-status-line').textContent).toBe("Can't reach Omnipus right now. Your agents keep working. · Try again")
+    // Notifications spec §11.3 (D84): the exact new sentence.
+    expect(screen.getByTestId('connection-status-line').textContent).toBe("Can't reach the server right now. This page reconnects on its own when it's back. · Try again")
     expect(useChatStore.getState().isReplaying).toBe(false)
   })
 

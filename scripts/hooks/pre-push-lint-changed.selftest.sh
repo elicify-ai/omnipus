@@ -119,9 +119,24 @@ case "$tool" in
       printf '%s\n' "$normalized" >> "$SELFTEST_TRACE/run-targets"
       if [[ -z "$first" ]]; then first="$normalized"; fi
     done
-    if [[ "$SELFTEST_GOLANGCI_EXIT" -ne 0 ]]; then
+    # SELFTEST_GOLANGCI_PKG_EXIT: per-package exit overrides for this run
+    # call, as comma-separated 'package=code' entries matched against the
+    # first normalized package of the call (e.g. 'pkg/beta=1,pkg/gamma=137').
+    # An unset variable or no matching entry leaves SELFTEST_GOLANGCI_EXIT
+    # in force. heavy propagates the code, so a non-zero code here is
+    # indistinguishable from a runner failure at the hook, by design.
+    run_exit="$SELFTEST_GOLANGCI_EXIT"
+    if [[ -n "${SELFTEST_GOLANGCI_PKG_EXIT:-}" ]]; then
+      entry=''
+      for entry in ${SELFTEST_GOLANGCI_PKG_EXIT//,/ }; do
+        if [[ "$first" == "${entry%%=*}" ]]; then
+          run_exit="${entry#*=}"
+        fi
+      done
+    fi
+    if [[ "$run_exit" -ne 0 ]]; then
       printf '%s/fixture.go:1: SELFTEST_GOLANGCI_FINDING\n' "$first" >&2
-      exit "$SELFTEST_GOLANGCI_EXIT"
+      exit "$run_exit"
     fi
     printf 'SELFTEST_GOLANGCI_OK\n'
     ;;
@@ -188,7 +203,7 @@ init_case() {
   OUTPUT="$CASE_DIR/hook.out"
   export SELFTEST_TRACE="$CASE_DIR/trace" SELFTEST_WORK="$WORK"
   export SELFTEST_VERSION=2.15.0 SELFTEST_HEAVY_EXIT=0 SELFTEST_GOLANGCI_EXIT=0 SELFTEST_MAKE_EXIT=0
-  unset SELFTEST_IN_HEAVY GOLANGCI_LINT OMNIPUS_SKIP_LINT_HOOK
+  unset SELFTEST_IN_HEAVY SELFTEST_GOLANGCI_PKG_EXIT GOLANGCI_LINT OMNIPUS_SKIP_LINT_HOOK
   mkdir -p "$SELFTEST_TRACE"
   "$GIT_BIN" init --bare -q --template="$TMP/empty-template" "$REMOTE"
   "$GIT_BIN" init -q --template="$TMP/empty-template" --initial-branch=release/v0.1.1 "$WORK"
@@ -1123,6 +1138,83 @@ ta4_ignored_source_fixture() {
 case_ta4_underscore_only() { ta4_ignored_source_fixture pkg/underscoreonly _only.go; }
 case_ta4_dot_only() { ta4_ignored_source_fixture pkg/dotonly .only.go; }
 
+# Round 5: the lint block runs ONE heavy golangci-lint call per changed
+# package, one after another in collected order; the first failing package
+# stops the hook, and the BLOCKED message names that package and its code.
+assert_targets_sequence() {
+  printf '%s\n' "$@" > "$CASE_DIR/seq.expected"
+  if [[ -f "$SELFTEST_TRACE/run-targets" ]]; then
+    cp "$SELFTEST_TRACE/run-targets" "$CASE_DIR/seq.actual"
+  else
+    : > "$CASE_DIR/seq.actual"
+  fi
+  cmp -s "$CASE_DIR/seq.expected" "$CASE_DIR/seq.actual" ||
+    fail_assert "lint call targets differ from the expected sequence ($*); see $SELFTEST_TRACE/run-targets"
+}
+
+assert_block_message() {
+  # The BLOCKED line must end with the failing package, so a message that
+  # lists every package can never satisfy this assertion.
+  grep -Eq "heavy golangci-lint run exited $1 \(lint findings above, or a heavy runner failure\) for: $2\$" "$OUTPUT" ||
+    fail_assert "BLOCKED message must name exit code $1 and end with the failing package $2; see $OUTPUT"
+}
+
+two_changed_packages() {
+  printf 'package alpha\nconst Other = 2\n' > "$WORK/pkg/alpha/two.go"
+  printf 'package beta\nconst Other = 2\n' > "$WORK/pkg/beta/two.go"
+  commit_fixture two-packages; existing_input
+  require_source "$LINT_SRC"
+}
+
+case_split_two_calls() {
+  two_changed_packages
+  capture_hook "$LINT_SRC"
+  assert_exit allow; assert_checks pkg/alpha pkg/beta
+  # Exactly two heavy lint calls, one package each, in collection order.
+  assert_lines "$SELFTEST_TRACE/run-argv" 2
+  assert_targets_sequence pkg/alpha pkg/beta
+  [[ "$(grep -c '^heavy' "$SELFTEST_TRACE/calls.tsv")" -eq 2 ]] ||
+    fail_assert "expected exactly 2 heavy calls, got $(grep -c '^heavy' "$SELFTEST_TRACE/calls.tsv")"
+  grep -Fxq 'run --build-tags=goolm,stdjson,s1seams ./pkg/alpha' "$SELFTEST_TRACE/run-argv" ||
+    fail_assert 'first lint call was not exactly one package (pkg/alpha)'
+  grep -Fxq 'run --build-tags=goolm,stdjson,s1seams ./pkg/beta' "$SELFTEST_TRACE/run-argv" ||
+    fail_assert 'second lint call was not exactly one package (pkg/beta)'
+}
+
+case_split_first_fails() {
+  two_changed_packages
+  export SELFTEST_GOLANGCI_EXIT=1
+  capture_hook "$LINT_SRC"
+  assert_exit block; assert_message pkg/alpha
+  assert_block_message 1 '\./pkg/alpha'
+  # The first package failed, so the second was never linted.
+  assert_lines "$SELFTEST_TRACE/run-targets" 1
+  assert_targets_sequence pkg/alpha
+}
+
+case_split_last_fails() {
+  two_changed_packages
+  export SELFTEST_GOLANGCI_PKG_EXIT='pkg/beta=1'
+  capture_hook "$LINT_SRC"
+  assert_exit block; assert_message pkg/beta
+  assert_message 'SELFTEST_GOLANGCI_FINDING'
+  assert_block_message 1 '\./pkg/beta'
+  assert_lines "$SELFTEST_TRACE/run-targets" 2
+  assert_targets_sequence pkg/alpha pkg/beta
+}
+
+case_split_137() {
+  # A lint call ended by the runner (137) is reported like a finding: the
+  # hook cannot and must not distinguish the two causes.
+  two_changed_packages
+  export SELFTEST_GOLANGCI_PKG_EXIT='pkg/beta=137'
+  capture_hook "$LINT_SRC"
+  assert_exit block; assert_message 137; assert_message pkg/beta
+  assert_block_message 137 '\./pkg/beta'
+  assert_lines "$SELFTEST_TRACE/run-targets" 2
+  assert_targets_sequence pkg/alpha pkg/beta
+}
+
 run_case a nonzero pkg/alpha case_a
 run_case b 0 '(no success wording specified; exact check receipts)' case_b
 run_case c 0 'nothing to lint' case_c
@@ -1181,6 +1273,14 @@ run_case ta4-readme-in-package 0 'nothing to lint; README-only inside a Go packa
 run_case ta4-underscore-only 0 'nothing to lint; Go ignores _only.go' case_ta4_underscore_only
 run_case ta4-dot-only 0 'nothing to lint; Go ignores .only.go' case_ta4_dot_only
 printf '[selftest] round-4 combined: %s passed, %s failed, %s harness errors; 48 product rows (41 previous + 7 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
+# All 48 earlier rows and their summaries above remain unchanged. These four
+# rows pin the per-package lint loop: one heavy call per package, first
+# failure stops, message names the failing package and its exit code.
+run_case split-two-calls 0 '(exactly two single-package lint calls, in order)' case_split_two_calls
+run_case split-first-fails nonzero 'names pkg/alpha + exit 1; pkg/beta never linted' case_split_first_fails
+run_case split-last-fails nonzero 'names pkg/beta; finding above; both linted' case_split_last_fails
+run_case split-137 nonzero 'names pkg/beta and exit 137' case_split_137
+printf '[selftest] round-5 combined: %s passed, %s failed, %s harness errors; 52 product rows (48 previous + 4 additional)\n' "$PASS_COUNT" "$FAIL_COUNT" "$HARNESS_ERRORS"
 if [[ "$HARNESS_ERRORS" -ne 0 ]]; then exit 99; fi
 if [[ "$FAIL_COUNT" -ne 0 ]]; then exit 1; fi
 exit 0

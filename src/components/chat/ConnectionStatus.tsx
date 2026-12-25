@@ -18,6 +18,8 @@ import { useChatStore } from '@/store/chat'
 import type { FirstSendStatus } from '@/store/chat/types'
 import { useSessionStore } from '@/store/session'
 import { cn } from '@/lib/utils'
+import { isForceLoggingOut } from '@/lib/authLogout'
+import { useCheckingSignIn } from '@/lib/signInCheck'
 import type { UserDeliveryState } from '@/lib/userDeliveryState'
 import { dismissRestartNotice, useRestartInterrupted, useRestartNoticeDismissal } from './useRestartInterrupted'
 
@@ -471,6 +473,60 @@ function useConnectionNow(active: boolean): number {
   return now
 }
 
+/**
+ * Notifications spec §11.3 (D84, R2-MAJ-013): the browser↔server loss
+ * sentences, shared by the chat line and the app-wide banner. The browser
+ * cannot tell a dropped connection from a stopped server, so neither sentence
+ * says what the server or the agents are doing ("Your agents keep working."
+ * is not used). The offline form is VOICE samples §18.
+ */
+export const CONNECTION_LOSS_TEXT = {
+  unreachable: "Can't reach the server right now. This page reconnects on its own when it's back.",
+  offline: "Your device isn't connected to the internet. This page reconnects on its own when it's back — your messages and your agents' work are kept.",
+} as const
+
+/** Which loss sentence applies now, or null while connected or before the first reconnect phase. */
+export function connectionLossKind(
+  isConnected: boolean,
+  reconnectPhase: 'reconnecting' | 'slow' | 'gave_up' | null,
+  deviceOnline: boolean,
+): keyof typeof CONNECTION_LOSS_TEXT | null {
+  if (isConnected || reconnectPhase === null) return null
+  return deviceOnline ? 'unreachable' : 'offline'
+}
+
+/**
+ * §11.3: the one app-wide browser↔server loss indicator, shown in every
+ * reconnecting phase (not only after giving up), with the same sentence as
+ * the chat line. Client-only; nothing is saved. A polite status, not an
+ * alert. Mounted once in the app shell's banner area.
+ */
+export function AppConnectionBanner() {
+  const loss = useConnectionStore((state) => connectionLossKind(
+    state.isConnected,
+    state.reconnectPhase,
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+  ))
+  // Signed-in browsers FR-097: while the sign-in is being checked after a 401,
+  // or a forced sign-out is under way, the socket may drop because the sign-in
+  // ended. "Can't reach the server" would then contradict the sign-in notice,
+  // so the banner stays hidden; the sign-in screen explains what happened.
+  const checkingSignIn = useCheckingSignIn()
+  if (loss === null || checkingSignIn || isForceLoggingOut()) return null
+  return (
+    <div
+      data-testid="connection-loss-banner"
+      data-loss={loss}
+      role="status"
+      aria-live="polite"
+      className="flex shrink-0 flex-wrap items-center justify-center gap-[var(--space-1)] border-b border-[var(--color-border)] px-[var(--space-3)] py-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]"
+    >
+      {loss === 'offline' ? <WifiSlash size={14} aria-hidden="true" /> : <CloudSlash size={14} aria-hidden="true" />}
+      <span>{CONNECTION_LOSS_TEXT[loss]}</span>
+    </div>
+  )
+}
+
 export function ChatConnectionStatusLine({ state, onRetry }: { state: ChatConnectionState; onRetry?: () => void }) {
   if (state === 'back') {
     return (
@@ -482,19 +538,13 @@ export function ChatConnectionStatusLine({ state, onRetry }: { state: ChatConnec
   }
 
   const offline = state === 'offline'
-  const copy = offline
-    ? 'No internet connection. Your agents keep working.'
-    : "Can't reach Omnipus right now. Your agents keep working."
-  const tooltip = offline
-    ? "Your device isn't connected to the internet. Omnipus reconnects on its own when it's back — your messages and your agents' work are kept."
-    : "Omnipus isn't responding at the moment. It will keep trying on its own — your messages and your agents' work are kept."
-  const label = offline ? 'No internet connection. Your agents keep working.' : "Can't reach Omnipus right now. Your agents keep working."
+  // §11.3: the whole sentence is on the line itself; no tooltip adds a
+  // second, different claim.
+  const copy = CONNECTION_LOSS_TEXT[state]
 
   return (
-    <div role="status" aria-live="polite" data-testid="connection-status-line" className="flex min-h-8 items-center justify-center gap-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-secondary)]">
-      <StatusTooltip label={label} tooltip={tooltip}>
-        {offline ? <WifiSlash size={15} aria-hidden="true" /> : <CloudSlash size={15} aria-hidden="true" />}
-      </StatusTooltip>
+    <div role="status" aria-live="polite" data-testid="connection-status-line" className="flex min-h-8 flex-wrap items-center justify-center gap-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-secondary)]">
+      {offline ? <WifiSlash size={15} aria-hidden="true" /> : <CloudSlash size={15} aria-hidden="true" />}
       <span>{copy}</span>
       <span aria-hidden="true">{' · '}</span>
       <Button variant="ghost" size="sm" onClick={onRetry} className="h-8 px-[var(--space-2)] text-[var(--color-secondary)]">

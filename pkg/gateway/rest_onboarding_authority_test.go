@@ -51,36 +51,33 @@ import (
 // address is the gateway.users username.
 const platformAccountEmail = "operator@example.com"
 
-// platformSessionToken is the plaintext value of the omnipus-session cookie
-// the fixture's account holds. Only its bcrypt hash is on disk, exactly as a
-// real sign-in leaves it.
-const platformSessionToken = "test-platform-session-token-value"
-
 // onboardAuthEnv is one fully wired instance under test: a real restAPI, the
 // temp $OMNIPUS_HOME its config.json lives in, and the loopback provider
 // stand-in the api_key probe talks to.
 type onboardAuthEnv struct {
-	api      *restAPI
-	home     string
-	upstream string
-	cfg      *config.Config
-	auditDir string
+	api           *restAPI
+	home          string
+	upstream      string
+	cfg           *config.Config
+	auditDir      string
+	sessionCookie string // the seeded sign-in's plaintext cookie "<id>.<secret>" (FR-077)
 }
 
 // newSignedInOnboardEnv builds a fresh instance whose config.json already
 // holds the SIGNED-IN account — username = the account email, password_hash
-// EMPTY, session_token_hash matching platformSessionToken — and nothing else.
+// EMPTY — and whose browser sign-in store holds the platform sign-in
+// (FR-100 seeding, spec line 287, P3-B ruling 1). The old single-slot
+// session_token_hash row is removed (spec line 289).
 //
-// That row is the state a platform sign-in leaves behind: an account with no
-// local password, and a session issued against it. It is what every request in
-// this file authenticates as, and what every assertion here checks is still
-// untouched afterwards.
+// That pair is the state a platform sign-in leaves behind: an account with no
+// local password, and a sign-in in browser_sessions.json issued against it.
+// It is what every request in this file authenticates as, and what every
+// assertion here checks is still untouched afterwards.
 func newSignedInOnboardEnv(t *testing.T) *onboardAuthEnv {
 	t.Helper()
 	return newOnboardEnvWithUsers(t, []onboardEnvUser{{
-		username:    platformAccountEmail,
-		sessionHash: mustBcryptHash(t, platformSessionToken),
-	}})
+		username: platformAccountEmail,
+	}}, true)
 }
 
 // newOnboardAuthEnv builds an instance whose config.json holds the named
@@ -97,16 +94,15 @@ func newOnboardAuthEnv(t *testing.T, existingUsers ...string) *onboardAuthEnv {
 			passwordHash: mustBcryptHash(t, name+"-original-password"),
 		})
 	}
-	return newOnboardEnvWithUsers(t, users)
+	return newOnboardEnvWithUsers(t, users, false)
 }
 
-// onboardEnvUser is one gateway.users row the fixture seeds. Either hash may
-// be empty: a platform account has no password, and an account nobody has
-// signed in as yet has no session.
+// onboardEnvUser is one gateway.users row the fixture seeds. The password
+// hash may be empty: a platform account has no password. A sign-in nobody
+// has made yet is the absence of a browser_sessions.json entry (FR-100).
 type onboardEnvUser struct {
 	username     string
 	passwordHash config.BcryptHash
-	sessionHash  config.BcryptHash
 }
 
 // newOnboardEnvWithUsers is the shared body of both fixtures above.
@@ -116,8 +112,10 @@ type onboardEnvUser struct {
 // would read) and the in-memory *config.Config the agent loop serves, because
 // that is what a running gateway actually looks like: boot loads config.json
 // into memory, and configSnapshotMiddleware injects that same snapshot into
-// every request.
-func newOnboardEnvWithUsers(t *testing.T, seedUsers []onboardEnvUser) *onboardAuthEnv {
+// every request. seedSignIn also writes the first account's browser sign-in
+// to the store under home (FR-100) and puts its plaintext cookie
+// "<id>.<secret>" (FR-077) on the env.
+func newOnboardEnvWithUsers(t *testing.T, seedUsers []onboardEnvUser, seedSignIn bool) *onboardAuthEnv {
 	t.Helper()
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
 	home := t.TempDir()
@@ -126,14 +124,12 @@ func newOnboardEnvWithUsers(t *testing.T, seedUsers []onboardEnvUser) *onboardAu
 	cfgUsers := make([]config.UserConfig, 0, len(seedUsers))
 	for _, u := range seedUsers {
 		diskUsers = append(diskUsers, map[string]any{
-			"username":           u.username,
-			"password_hash":      string(u.passwordHash),
-			"session_token_hash": string(u.sessionHash),
+			"username":      u.username,
+			"password_hash": string(u.passwordHash),
 		})
 		cfgUsers = append(cfgUsers, config.UserConfig{
-			Username:         u.username,
-			PasswordHash:     string(u.passwordHash),
-			SessionTokenHash: u.sessionHash,
+			Username:     u.username,
+			PasswordHash: string(u.passwordHash),
 		})
 	}
 
@@ -174,13 +170,17 @@ func newOnboardEnvWithUsers(t *testing.T, seedUsers []onboardEnvUser) *onboardAu
 	require.False(t, api.onboardingMgr.IsComplete(),
 		"the fixture must leave onboarding INCOMPLETE — every test here starts from a fresh instance")
 
-	return &onboardAuthEnv{
+	env := &onboardAuthEnv{
 		api:      api,
 		home:     home,
 		upstream: startFakeProviderUpstream(t),
 		cfg:      cfg,
 		auditDir: auditDir,
 	}
+	if seedSignIn && len(seedUsers) > 0 {
+		env.sessionCookie, _ = laneCSeedStoreUser(t, home, seedUsers[0].username)
+	}
+	return env
 }
 
 // completeBody is the new wire shape: a provider and nothing else. No account
@@ -208,7 +208,7 @@ func (e *onboardAuthEnv) postComplete(
 	req.Header.Set("Content-Type", "application/json")
 	req.RemoteAddr = sourceIP + ":54321"
 	if authenticated {
-		req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: platformSessionToken})
+		req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: e.sessionCookie})
 	}
 
 	w := httptest.NewRecorder()

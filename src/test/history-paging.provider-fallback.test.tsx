@@ -15,6 +15,7 @@ import { getApiSchemaErrorCount, resetApiSchemaErrorCount } from '@/lib/api/http
 import { useOmnipusRuntime } from '@/lib/omnipus-runtime'
 import { parseFrameSafe } from '@/lib/ws'
 import { useChatStore, getMessages } from '@/store/chat'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
 import { queryClient } from '@/lib/queryClient'
@@ -179,6 +180,15 @@ afterEach(() => {
   cleanup()
   act(() => { for (const id of Object.keys(useChatStore.getState().sessionsById)) useChatStore.getState().releaseSessionHistory(id) })
   queryClient.clear(); vi.unstubAllGlobals(); sessionStorage.clear()
+})
+
+// Notifications spec §12.2 row L8 (D75 b): the backup-model note of a reply that
+// has ended draws from Verbose, so these checks of the note run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+})
+afterEach(() => {
+  useChatPreferencesStore.setState(useChatPreferencesStore.getInitialState(), true)
 })
 
 describe.each(VIEWS)('PF=A real paged history -> %s system renderer', view => {
