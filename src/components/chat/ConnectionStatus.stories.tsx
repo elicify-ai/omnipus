@@ -1,9 +1,26 @@
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import {
   AssistantConnectionStatus,
-  ChatConnectionStatusLine,
+  CHAT_CONNECTION_TEXT,
+  type ChatConnectionState,
   UserMessageDeliveryStatus,
 } from './ConnectionStatus'
+import { SystemLine } from './SystemLine'
+import { carrierToSystemLine } from '@/lib/system-line-adapter'
+
+// The chat's connection line is one SystemLine per state (ChatNoticeLines).
+function ConnectionLine({ state }: { state: ChatConnectionState }) {
+  const line = carrierToSystemLine({ type: 'connection_line', state, text: CHAT_CONNECTION_TEXT[state] })
+  if (!line) return null
+  return (
+    <SystemLine
+      line={line}
+      provenance="history"
+      button={state === 'back' ? undefined : { label: 'Try again', onClick: () => {} }}
+      testId="connection-status-line"
+    />
+  )
+}
 
 const meta = {
   title: 'Chat/Connection status',
@@ -29,13 +46,21 @@ export const UnfinishedAnswer: Story = {
 }
 
 export const DeviceOffline: Story = {
-  render: () => <ChatConnectionStatusLine state="offline" />,
+  render: () => <ConnectionLine state="offline" />,
 }
 
 export const OmnipusUnreachable: Story = {
-  render: () => <ChatConnectionStatusLine state="unreachable" />,
+  render: () => <ConnectionLine state="unreachable" />,
+}
+
+export const StoppedTrying: Story = {
+  render: () => <ConnectionLine state="gave_up" />,
+}
+
+export const StoppedTryingOffline: Story = {
+  render: () => <ConnectionLine state="gave_up_offline" />,
 }
 
 export const CaughtUp: Story = {
-  render: () => <ChatConnectionStatusLine state="back" />,
+  render: () => <ConnectionLine state="back" />,
 }

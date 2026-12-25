@@ -74,7 +74,7 @@ export type StoreSystemCarrier = // not-wire-format: in-browser carrier descript
   | { type: 'delegation_line'; line_id: string; text: string; kind: DelegationEventKind }
   | { type: 'goal_acknowledgement'; line_id: string; text: string }
   | { type: 'clear_context_divider'; line_id: string; text: string }
-  | { type: 'connection_line'; state: 'unreachable' | 'offline' | 'back'; text: string }
+  | { type: 'connection_line'; state: 'unreachable' | 'offline' | 'gave_up' | 'gave_up_offline' | 'back'; text: string }
   | { type: 'working_step'; session_id: string; text: string }
 
 export type SystemLineCarrier =
@@ -201,9 +201,10 @@ function fromWireSystemLine(frame: SystemLineFrame): SystemLineContent {
 function fromStoreCarrier(carrier: StoreSystemCarrier): SystemLineContent {
   switch (carrier.type) {
     case 'restart_interrupted':
+      // Blocked: nothing continues until the person sends a message.
       return {
         line_id: `restart:${carrier.session_id}`,
-        line_type: 'warning',
+        line_type: 'error',
         text: carrier.text,
         min_level: 'normal',
       }
@@ -221,15 +222,20 @@ function fromStoreCarrier(carrier: StoreSystemCarrier): SystemLineContent {
     case 'goal_acknowledgement':
     case 'clear_context_divider':
       return { line_id: carrier.line_id, line_type: 'info', text: carrier.text, min_level: 'normal' }
-    case 'connection_line':
-      // R-SL-6: client-only, never persisted; resolved "Up to date" when back.
+    case 'connection_line': {
+      // R-SL-6: client-only, never persisted. Amber and in progress while the
+      // page still tries; red once it has stopped trying; resolved "Up to
+      // date" when back.
+      const gaveUp = carrier.state === 'gave_up' || carrier.state === 'gave_up_offline'
+      const trying = carrier.state === 'unreachable' || carrier.state === 'offline'
       return {
         line_id: 'connection',
-        line_type: carrier.state === 'back' ? 'resolved' : 'warning',
-        in_progress: carrier.state !== 'back',
+        line_type: carrier.state === 'back' ? 'resolved' : gaveUp ? 'error' : 'warning',
+        in_progress: trying,
         text: carrier.text,
         min_level: 'normal',
       }
+    }
     case 'working_step':
       return { line_id: `working:${carrier.session_id}`, line_type: 'info', in_progress: true, text: carrier.text, min_level: 'normal' }
   }

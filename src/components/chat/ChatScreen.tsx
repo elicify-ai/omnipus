@@ -87,8 +87,7 @@ import { PreviewAnnouncer } from './PreviewAnnouncer'
 import {
   AssistantMessageConnectionStatus,
   UnansweredUserMessageStatus,
-  ChatConnectionNotice,
-  RestartInterruptedNotice,
+  ChatNoticeLines,
 } from './ConnectionStatus'
 import { RowDeliveryStatus } from './RowDeliveryStatus'
 import { useChatHistory, HistoryOpenState } from './useChatHistory'
@@ -1124,7 +1123,7 @@ export const VirtualAssistantMessageRow = React.memo(function VirtualAssistantMe
   // showed). A settled row paints only a still-pending approval/question:
   // no "Idle" word and no "Unavailable/reconnecting" word on a finished
   // reply — connection state has its own surfaces
-  // (ChatConnectionStatusLine / UnavailableChatNotice).
+  // (the connection line in ChatNoticeLines / UnavailableChatNotice).
   const showMark = showsFeedMark(replyPhase) && (replyPhase.kind === 'waiting' || replyStreaming)
 
   const row = (
@@ -1767,8 +1766,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
               the composer's own centred column (ChatColumn), so its edges line
               up with the composer card instead of the whole chat pane. */}
           <ChatColumn>
-            <ChatConnectionNotice />
-            <RestartInterruptedNotice />
+            <ChatNoticeLines />
           </ChatColumn>
 
           {/* Notifications spec §7.5/§11.1: this chat's server-authored system
