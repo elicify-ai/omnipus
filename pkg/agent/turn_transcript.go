@@ -550,7 +550,7 @@ func (ts *turnState) writeErrorTranscriptCore(
 	// would stamp unknown and reload would say we cannot tell why.
 	if code != "" {
 		llm.Code = code
-		llm.Retryable = isRetryable(code)
+		llm.Retryable = retryableFor(code, providerErr)
 		if allowAbandoned || trustedMessage {
 			llm.Message = message
 		} else {
@@ -647,7 +647,9 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 		// MEANS "this message is the assembled provider sentence", never
 		// "the write happened to use the provider stage". The replay path
 		// round-trips it.
-		ProviderMessage: providerMessage,
+		ProviderMessage:   providerMessage,
+		ErrorHost:         llm.Host,
+		ErrorFailureClass: llm.FailureClass,
 		// Status="error" lets the replay path distinguish error entries from
 		// informational system entries (e.g. compaction summaries) without
 		// parsing the free-text Content.

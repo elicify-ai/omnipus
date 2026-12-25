@@ -102,6 +102,66 @@ func providerMessageFor(code LLMErrorCode, providerID, modelID string) string {
 	).Replace(tmpl)
 }
 
+// quotedProviderMessageKey is the catalogue variant that quotes the
+// provider's own words (notifications spec §13.2, DS-FACT).
+const quotedProviderMessageKey = "provider_message_quoted"
+
+// quotedProviderMessageFor fills code's quoted variant with the provider's
+// display name, the failing model and the provider's words (already
+// extracted and masked). It is "" when the code has no quoted variant or a
+// slot's fact is missing; words carrying a brace are never quoted, so the
+// sentence can always be proved a catalogue rendering.
+func quotedProviderMessageFor(code LLMErrorCode, providerID, modelID, says string) string {
+	if providerID == "" || says == "" || strings.ContainsAny(says, "{}") {
+		return ""
+	}
+	tmpl := generated.LLMErrorMessageVariants[string(code)][quotedProviderMessageKey]
+	if tmpl == "" || (strings.Contains(tmpl, "{model}") && modelID == "") {
+		return ""
+	}
+	return strings.NewReplacer(
+		"{provider}", scrubSlotLabel(providers.DisplayName(providerID)),
+		"{model}", scrubSlotLabel(modelID),
+		"{provider_says}", says,
+	).Replace(tmpl)
+}
+
+// unquotedProviderMessageKey is the catalogue variant for a known provider
+// and model with no provider words (notifications spec §13.2: the quoted
+// line without its "{provider} said" sentence).
+const unquotedProviderMessageKey = "provider_message"
+
+// unquotedProviderMessageFor fills code's no-quote variant with the
+// provider's display name and the failing model; "" when the code has no
+// such variant or a slot's fact is missing.
+func unquotedProviderMessageFor(code LLMErrorCode, providerID, modelID string) string {
+	if providerID == "" {
+		return ""
+	}
+	tmpl := generated.LLMErrorMessageVariants[string(code)][unquotedProviderMessageKey]
+	if tmpl == "" || (strings.Contains(tmpl, "{model}") && modelID == "") {
+		return ""
+	}
+	return strings.NewReplacer(
+		"{provider}", scrubSlotLabel(providers.DisplayName(providerID)),
+		"{model}", scrubSlotLabel(modelID),
+	).Replace(tmpl)
+}
+
+// applyQuotedProviderMessage replaces llm's line with its code's quoted
+// form when the failing attempt's provider, model and words are known, or
+// with its no-quote variant when only the provider and model are.
+func applyQuotedProviderMessage(llm *LLMError) {
+	sentence := quotedProviderMessageFor(llm.Code, llm.Provider, llm.Model, llm.ProviderSays)
+	if sentence == "" {
+		sentence = unquotedProviderMessageFor(llm.Code, llm.Provider, llm.Model)
+	}
+	if sentence != "" {
+		llm.Message = sentence
+		llm.ProviderMessage = true
+	}
+}
+
 // WireLLMError is the ONE assembly point from an ErrorPayload to the
 // contract's LLMError (MAJ-001): sentence, facts, and provider_message flag
 // are assembled HERE, in the agent, and the gateway hub forwards them
@@ -134,7 +194,7 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 	if p.Code != "" {
 		code = LLMErrorCode(p.Code)
 		message = p.Message
-		retryable = IsRetryableCode(code)
+		retryable = retryableFor(code, p.ProviderError)
 		detail = BuildDetail(p.ProviderError, message)
 		if p.Detail != "" {
 			detail = boundWireDetail(BuildDetail(p.ProviderError, p.Detail))
@@ -147,7 +207,6 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 		modelID = pe.Model
 		requestID = pe.RequestID
 	}
-
 	message, assembled := assembledCatalogueSentence(code, message)
 	out := generated.LLMError{
 		Code:      string(code),
@@ -155,11 +214,26 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 		Retryable: retryable,
 		Detail:    &detail,
 	}
+	// Notifications spec §11.4 item 4: message_assembled replaces
+	// provider_message (no alias); the server's assembly alone sets it.
 	if assembled || providerMessageFor(code, providerID, modelID) != "" {
 		flag := true
 		out.MessageAssembled = &flag
 	}
-	if providerID != "" || modelID != "" || requestID != "" {
+	// §7.4 facts of the failing attempt: the fresh classification's host,
+	// status and provider words (host without port or credentials).
+	host, status, says := "", 0, ""
+	if p.ProviderError != nil {
+		host, status, says = translated.Host, translated.HTTPStatus, translated.ProviderSays
+	}
+	if says != "" {
+		out.ProviderSays = &says
+	}
+	if p.ProviderError != nil && translated.FailureClass != "" {
+		class := translated.FailureClass
+		out.FailureClass = &class
+	}
+	if providerID != "" || modelID != "" || requestID != "" || host != "" || status > 0 {
 		out.Facts = &struct {
 			Host       *string `json:"host,omitempty"`
 			HttpStatus *int    `json:"http_status,omitempty"`
@@ -167,9 +241,13 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 			Provider   *string `json:"provider,omitempty"`
 			RequestId  *string `json:"request_id,omitempty"`
 		}{
+			Host:      stringPtr(host),
 			Model:     stringPtr(modelID),
 			Provider:  stringPtr(providerID),
 			RequestId: stringPtr(requestID),
+		}
+		if status > 0 {
+			out.Facts.HttpStatus = &status
 		}
 	}
 	return out

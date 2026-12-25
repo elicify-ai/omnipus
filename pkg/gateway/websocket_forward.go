@@ -146,7 +146,7 @@ func (h *WSHandler) eventForwarder(wc *wsConn, _ string, sub agent.EventSubscrip
 			agent.EventKindError, agent.EventKindGoalStatusChanged, agent.EventKindGoalOutcome, agent.EventKindHelperEvent,
 			agent.EventKindLLMRetry,
 			agent.EventKindJudgeVerdict, agent.EventKindLoopStatusChanged, agent.EventKindToolResultProjection,
-			agent.EventKindUserMessagePersisted:
+			agent.EventKindUserMessagePersisted, agent.EventKindSystemLine:
 			// #823 catch-up redesign (BE-DESIGN.md §1.2): these kinds are
 			// now translated and delivered EXACTLY ONCE per event by the
 			// EventBus sync tap (websocket_forward_hub.go's hubSyncTap

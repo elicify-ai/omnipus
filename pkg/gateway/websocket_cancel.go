@@ -12,7 +12,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
-	"github.com/elicify-ai/omnipus/pkg/notifications"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -192,7 +191,7 @@ func (h *WSHandler) sendCancelPartialNotice(wc *wsConn, sessionID string, report
 	if message == "" {
 		return
 	}
-	h.publishStopNotice(wc, sessionID, "partial", "Stop was incomplete", message, notifications.SeverityWarning)
+	h.publishStopLine(wc, sessionID, "partial", stopLinePartial)
 }
 
 func (h *WSHandler) sendExternalCancelPartialNotice(ctx context.Context, sessionID string, report steer.CancelReport) {
@@ -326,8 +325,7 @@ func (h *WSHandler) buildCancelHooksWithReport(wc *wsConn, report *steer.CancelR
 		// recipient-scoped notification path so a later reply stays intact.
 		OnStopSettled: func(sid string, err error) {
 			if err != nil && wc != nil {
-				h.publishStopNotice(wc, sid, "settled", "Stop could not finish",
-					"Stop could not finish; required storage or notice publication failed. Retry after storage is repaired.", notifications.SeverityError)
+				h.publishStopLine(wc, sid, "settled", stopLineSettled)
 			}
 		},
 		OnLatchExpired: func(scope agent.CancelScope, canceller agent.CancelCanceller) {
@@ -348,8 +346,7 @@ func (h *WSHandler) buildCancelHooksWithReport(wc *wsConn, report *steer.CancelR
 				)
 				return
 			}
-			h.publishStopNotice(wc, scope.SessionID, "latch", "Stop did not take effect",
-				"Cancel request did not take effect: no matching operation was found before the request timed out. If something is still running, try Stop again.", notifications.SeverityWarning)
+			h.publishStopLine(wc, scope.SessionID, "latch", stopLineLatch)
 		},
 	}
 }
@@ -441,8 +438,7 @@ func (h *WSHandler) handleCancelShown(wc *wsConn, sessionID string, stopAll bool
 	if err != nil {
 		slog.Warn("ws: handleCancel: RequestCancel error",
 			"session_id", sessionID, "error", err)
-		h.publishStopNotice(wc, sessionID, "failed", "Stop could not be completed",
-			"cancel failed: the Stop request could not be completed. Details are in the server log.", notifications.SeverityError)
+		h.publishStopLine(wc, sessionID, "failed", stopLineFailed)
 		return
 	}
 	if !outcome.Fired {

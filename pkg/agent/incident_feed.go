@@ -15,6 +15,7 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -58,13 +59,16 @@ func (al *AgentLoop) SetIncidentFeed(attempts func(notifications.ProviderAttempt
 	al.incidentFeed.memoryGen.Store(installMemoryFeed(memory))
 }
 
-// reportProviderAttempt hands one finished attempt to the attempt feed. err
-// is the attempt's error, already masked (runProviderAttempt). A cancelled
-// attempt (Stop, shutdown) is not an observation and is not sent.
-func (rt *agentLoopRunTurn) reportProviderAttempt(providerName string, err error) {
+// reportProviderAttempt observes one finished, dispatched attempt: its log
+// line first (provider_attempt_log.go, written with or without a feed or a
+// provider id), then the attempt feed. err is the attempt's error, already
+// masked (runProviderAttempt). A cancelled attempt (Stop, shutdown) is not
+// an observation and is not sent.
+func (rt *agentLoopRunTurn) reportProviderAttempt(ctx context.Context, providerName, model string, err error) {
 	if rt == nil || rt.al == nil {
 		return
 	}
+	rt.logProviderAttempt(ctx, providerName, model, err)
 	feed := rt.al.incidentFeed.attempts.Load()
 	if feed == nil {
 		return

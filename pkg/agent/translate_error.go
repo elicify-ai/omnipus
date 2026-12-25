@@ -174,7 +174,9 @@ const (
 	// settings.
 	CodeModelRetired LLMErrorCode = "model_retired"
 
-	// CodeNetwork: 408 / 5xx / timeout / connection drop. Retryable.
+	// CodeNetwork: no answer from the provider — a timeout, a refused or
+	// dropped connection, DNS or TLS. Retryable. (408 and 5xx answers are
+	// CodeProviderError since notifications spec §7.4.)
 	CodeNetwork LLMErrorCode = "network"
 
 	// CodeProviderStalled (founder decision 2026-09-14, UAT E-15c): a
@@ -396,6 +398,18 @@ type LLMError struct {
 	Model           string
 	RequestID       string
 	ProviderMessage bool
+
+	// Notifications spec §7.4 facts of the failing attempt: Host is the
+	// endpoint's host name (no port, user name or password; persisted),
+	// HTTPStatus the answer's status (live-only, technical details), and
+	// ProviderSays the provider's own words, extracted and masked (§13.3).
+	Host         string
+	HTTPStatus   int
+	ProviderSays string
+	// FailureClass is the §7.4/§14.1 class of the provider failure,
+	// "network" or "api"; "" for a failure that did not come from a
+	// provider call and for the unknown class. Persisted.
+	FailureClass string
 
 	// NeutralMessage is Message in the neutral voice (#1857 design note
 	// D-B B1), Go-only and never on the wire: set by a known-cause producer
@@ -720,7 +734,10 @@ func isSchemaMessage(body string) bool {
 //     CodeMediaUnsupported, regardless of the 4xx status code (the xAI
 //     incident: 400 with "valid JPG, PNG, WebP, or ICO image" body).
 //
-// 408 / 5xx / timeout / transient → CodeNetwork.
+// 408 / 5xx (529 included) → CodeProviderError: the provider answered, so
+// it is an API failure, not a network one (notifications spec §7.4; network
+// keeps only failures with no answer — a timeout, a refused or dropped
+// connection, DNS or TLS).
 // 429 / quota → CodeRateLimited.
 // 413 → CodeRequestTooLarge (NOT context_too_long — the model never got as
 // far as the conversation; the request payload itself is oversized, and we
@@ -757,10 +774,8 @@ func classifyByHTTPStatus(pe *ProviderError) LLMErrorCode {
 		// C-5: status-first — an explicit 402 is billing whatever the body
 		// says (dataset D2: "402 any body").
 		return CodeQuotaBilling
-	case status == 408:
-		return CodeNetwork
-	case status >= 500 && status <= 599:
-		return CodeNetwork
+	case status == 408, status >= 500 && status <= 599:
+		return CodeProviderError
 	case status == 413:
 		// Issue #1435: a 413 whose body names an image is an image-size
 		// rejection, not a generic oversized request — the honest cause is
@@ -910,7 +925,15 @@ func classifyByMessage(body string) LLMErrorCode {
 // isNetworkMessage reports a transport failure by the one shared vocabulary
 // (providers.IsTransportFailure).
 func isNetworkMessage(body string) bool {
-	return providers.IsTransportFailure(errors.New(body))
+	err := errors.New(body)
+	if providers.IsTransportFailure(err) {
+		return true
+	}
+	// A TLS handshake or certificate failure is a network failure too
+	// (notifications spec §14.1 row "TLS handshake or certificate failure").
+	// It stays out of the retry vocabulary: only the chat code reads it.
+	_, reason, _ := providers.ClassifyFailure(err)
+	return reason == providers.FailureReasonTLS
 }
 
 // classifyByProviderError is the top-level dispatch: prefer
@@ -929,6 +952,22 @@ func classifyByProviderError(pe *ProviderError, message string) LLMErrorCode {
 	return classifyByMessage(message)
 }
 
+// transientProviderAnswer reports a provider answer that is worth retrying
+// as it is: 408 or 5xx. Before the §7.4 split these were network failures
+// and retryable; as provider_error they stay retryable.
+func transientProviderAnswer(pe *ProviderError) bool {
+	return pe != nil && (pe.Status == 408 || pe.Status >= 500 && pe.Status <= 599)
+}
+
+// retryableFor is the one retryable decision for an error with code and the
+// failing attempt pe (nil when there is none): the rule of the code, or a
+// temporary provider answer. The live frame, the saved record and the
+// classifier all use it, so a final 503 is retryable live and after a
+// reload alike.
+func retryableFor(code LLMErrorCode, pe *ProviderError) bool {
+	return isRetryable(code) || transientProviderAnswer(pe)
+}
+
 // TranslateLLMError classifies a provider/LLM error into an LLMError.
 // Called at both choke points (appendErrorTranscript write + WS-forwarder
 // EventKindError live). Input is the *ProviderError threaded via ErrorPayload
@@ -943,7 +982,7 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 	llm := LLMError{
 		Code:      code,
 		Message:   defaultUserMessage(code),
-		Retryable: isRetryable(code),
+		Retryable: retryableFor(code, pe),
 		Detail:    buildDetail(pe, message),
 	}
 	// provider-messages spec §7.3 (MAJ-001/C-16): assemble the §6 sentence
@@ -959,6 +998,11 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 			llm.Message = sentence
 			llm.ProviderMessage = true
 		}
+		// Notifications spec §13.2 N2: the final network and API lines are
+		// picked and filled from the attempt's facts.
+		applyN2Final(&llm, pe, pe.Err)
+		applyQuotedProviderMessage(&llm)
+		llm.FailureClass = providerFailureClass(pe, pe.Err)
 	}
 	return llm
 }
@@ -990,7 +1034,17 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 //
 // Anything else falls through to the substring classifier, preserving the
 // previous behaviour for every other error shape.
+//
+// Notifications spec §13.7: the line is then filled from the facts err
+// carries (applyErrorFacts), for the codes whose line names them.
 func TranslateTurnError(err error) LLMError {
+	llm := translateTurnErrorCode(err)
+	applyErrorFacts(&llm, err)
+	return llm
+}
+
+// translateTurnErrorCode is TranslateTurnError before the fact lines.
+func translateTurnErrorCode(err error) LLMError {
 	if err == nil {
 		return TranslateLLMError(nil, "")
 	}
@@ -1030,13 +1084,25 @@ func TranslateTurnError(err error) LLMError {
 		if errors.As(err, &se) && se.SilentFor > 0 {
 			// The curated copy names the shipped default; the Detail carries
 			// the operator's actual limit for Verbose chat.
-			return LLMError{
+			llm := LLMError{
 				Code:      code,
 				Message:   defaultUserMessage(code),
 				Retryable: isRetryable(code),
 				Detail: buildDetail(nil, fmt.Sprintf(
 					"the model provider stopped responding for %s", se.SilentFor)),
 			}
+			// Notifications spec §13.2 N2 stalled final, when the provider
+			// of the stalled attempt is known.
+			llm.Provider, llm.Model, llm.Host = attemptIdentity(err)
+			// §14.1: a stalled provider is the network class.
+			llm.FailureClass = string(providers.FailureClassNetwork)
+			if sentence, ok := n2FinalMessage(code, n2Facts{
+				Provider: llm.Provider, Host: llm.Host, Minutes: stallMinutes(err),
+			}); ok {
+				llm.Message = sentence
+				llm.ProviderMessage = true
+			}
+			return llm
 		}
 		return typedExitError(code, err)
 	}
@@ -1247,6 +1313,14 @@ func TranslateTurnError(err error) LLMError {
 			llm.ProviderMessage = true
 		}
 	}
+	// Notifications spec §13.2 N2: re-pick the final network and API lines
+	// for the presented code, with err's own reason (the text classifier
+	// above saw only its message).
+	applyN2Final(&llm, pe, err)
+	applyQuotedProviderMessage(&llm)
+	if llm.FailureClass == "" {
+		llm.FailureClass = providerFailureClass(pe, err)
+	}
 	return llm
 }
 
@@ -1362,8 +1436,9 @@ func withDeadlineCause(ctx context.Context, err error) error {
 	if ctx == nil || err == nil || !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrJudgeTimeLimit) {
 		return err
 	}
-	if errors.Is(context.Cause(ctx), ErrJudgeTimeLimit) {
-		return fmt.Errorf("%w: %w", ErrJudgeTimeLimit, err)
+	if cause := context.Cause(ctx); errors.Is(cause, ErrJudgeTimeLimit) {
+		// The cause itself, so the limit in effect travels with it.
+		return fmt.Errorf("%w: %w", cause, err)
 	}
 	return err
 }
@@ -1397,12 +1472,15 @@ func typedExitError(code LLMErrorCode, cause error) LLMError {
 	if cause != nil {
 		detail = cause.Error()
 	}
-	return LLMError{
+	llm := LLMError{
 		Code:      code,
 		Message:   defaultUserMessage(code),
 		Retryable: isRetryable(code),
 		Detail:    buildDetail(nil, detail),
 	}
+	// §13.7: the Judge's limit or the provider that did not answer.
+	applyErrorFacts(&llm, cause)
+	return llm
 }
 
 // isRetryable reports whether code's user-facing condition is one the
@@ -1508,6 +1586,9 @@ type ProviderError struct {
 	Provider  string
 	Model     string
 	RequestID string
+	// Host is the host name of the failing attempt's endpoint
+	// (notifications spec §7.4 facts.host): no port, user name or password.
+	Host string
 }
 
 // Error implements error so *ProviderError can participate in the
@@ -1573,6 +1654,7 @@ func ProviderErrorFromFailover(fe *providers.FailoverError) *ProviderError {
 			// replacing with pp keeps the wrapping context visible.
 			pe.RequestID = pp.RequestID
 		}
+		pe.Host = common.FailureHost(fe.Wrapped)
 	}
 	// Provider-messages spec §7.2 (MAJ-110): the identity of the attempt
 	// that failed, carried by the FailoverError the chain stamped.
@@ -1658,6 +1740,7 @@ func errorToProviderError(err error) *ProviderError {
 		Status: 0,
 		Body:   "",
 		Err:    err,
+		Host:   common.FailureHost(err),
 	}
 }
 
@@ -1703,6 +1786,7 @@ func providerErrorFromChain(err error) *ProviderError {
 			Body:      pp.Body,
 			Err:       pp,
 			RequestID: pp.RequestID,
+			Host:      common.FailureHost(err),
 		}
 		var fe *providers.FailoverError
 		if errors.As(err, &fe) {

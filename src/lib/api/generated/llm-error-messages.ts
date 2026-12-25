@@ -153,7 +153,7 @@ export const llmErrorProviderMessages: Partial<Record<LLMErrorCode, string>> = {
   model_retired: "This model is no longer offered by {provider}. Pick a new model in the agent's settings.",
   bad_model: "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings.",
   provider_request_rejected: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details.",
-  model_route_unavailable: "{provider} cannot serve model {model}: no usable connection could be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings.",
+  model_route_unavailable: "I couldn't connect to {provider} with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.",
   model_list_unavailable: "PDF not sent: the model list is not loaded, so there is no way to check whether {model} reads PDFs. Restart the server; if this persists, check the \"catalog\" error in the log.",
 }
 
@@ -165,6 +165,24 @@ export const llmErrorProviderMessages: Partial<Record<LLMErrorCode, string>> = {
  * LLMErrorMessageVariants in llm_error_messages.gen.go.
  */
 export const llmErrorMessageVariants: Partial<Record<LLMErrorCode, Record<string, string>>> = {
+  media_unsupported: {
+    provider_message_quoted: "{model} can't read this attachment. {provider} said: \"{provider_says}\". Send the file in another format, or switch to a model that reads it.",
+  },
+  provider_rejected: {
+    provider_message_quoted: "{model} declined to answer: \"{provider_says}\". Rephrase the request, or switch model.",
+  },
+  request_too_large: {
+    provider_message_quoted: "The request was too large for {model}. {provider} said: \"{provider_says}\". Shorten the message or attachments, or switch to a model with a larger limit.",
+  },
+  provider_auth_failed: {
+    provider_message_quoted: "{provider} rejected the API key: \"{provider_says}\". Update the key in Settings → Providers.",
+  },
+  rate_limited: {
+    provider_message_quoted: "{provider} is limiting requests: \"{provider_says}\". Retry in a moment, or switch model.",
+  },
+  quota_billing: {
+    provider_message_quoted: "{provider} says your account is out of credit: \"{provider_says}\". Top up your {provider} account, or switch to another provider.",
+  },
   network: {
     final: "I couldn't reach {provider} ({host}): {reason}. Fix: check your network or proxy.",
     final_dns: "I couldn't reach {provider} ({host}): {reason}. Fix: check your network or the provider's address in Settings → Providers.",
@@ -175,6 +193,63 @@ export const llmErrorMessageVariants: Partial<Record<LLMErrorCode, Record<string
   },
   provider_stalled: {
     final: "{provider} ({host}) stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model.",
+  },
+  content_policy: {
+    provider_message_quoted: "{provider} blocked this request under its content policy: \"{provider_says}\". Rephrase the request.",
+  },
+  context_too_long: {
+    provider_message: "This conversation is too long for {model}, even after I trimmed older turns. Start a new chat, or switch to a model that can hold more text.",
+    provider_message_quoted: "This conversation is too long for {model}, even after I trimmed older turns. {provider} said: \"{provider_says}\". Start a new chat, or switch to a model that can hold more text.",
+  },
+  tool_args: {
+    tool: "{model} sent invalid input to the tool {tool}: {reason}. Retry — if it repeats, try another model.",
+  },
+  tool_call_truncated: {
+    tool: "{model} ran out of output space while writing a call to {tool}, so the call was cut off. Ask for the work in smaller steps.",
+  },
+  schema: {
+    provider_message_quoted: "I sent {provider} a request it could not process — a bug on my side, not your input. {provider} said: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team.",
+  },
+  agent_not_configured: {
+    agent: "{agent} isn't on any workspace team yet, so it has nowhere to work. Add it to a workspace team.",
+  },
+  workspace_unavailable: {
+    path: "I couldn't open my working folder ({path}): {reason}. Check disk space and folder permissions.",
+  },
+  model_unavailable: {
+    not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick another model and send your message again.",
+    switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings.",
+  },
+  model_retired: {
+    provider_message_quoted: "{provider} no longer offers {model}: \"{provider_says}\". Pick a new model in the agent's settings.",
+  },
+  needs_provider: {
+    not_configured: "My provider {provider} isn't set up, so I can't answer. Set it up under Settings → Providers, or pick another model in the agent's settings.",
+    provider: "Your sign-in to {provider} expired. Sign in again under Settings → Providers.",
+  },
+  model_unassigned: {
+    agent: "{agent} has no model. Pick one in the agent's settings.",
+  },
+  turn_timed_out: {
+    provider: "{provider} didn't answer in time, so I ended the call. Retry; if it repeats, try another model.",
+  },
+  judge_time_limit: {
+    seconds: "The Judge ran out of time ({seconds} s) before it finished checking this work. Raise judge.timeout_sec in config.json, then check again.",
+  },
+  judge_conclusion_failed: {
+    reason: "I couldn't save the Judge's conclusion: {reason}. Reload the chat; if it repeats, check disk space.",
+  },
+  delegated_task_limit: {
+    task: "The delegated task \"{task}\" stopped at its {limit_name} limit ({value}). Open the task to raise the limit or continue.",
+  },
+  context_window_unknown: {
+    provider: "{provider} didn't report how much context {model} can hold. Set it under Settings → Limits → Model overrides → Context length.",
+  },
+  bad_model: {
+    provider_message_quoted: "{provider} doesn't offer the model {model}: \"{provider_says}\". Pick a new model in the agent's settings.",
+  },
+  provider_request_rejected: {
+    provider_message_quoted: "{provider} rejected the request for {model}: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team.",
   },
   external_cli_failed: {
     start: "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings.",
@@ -195,5 +270,8 @@ export const llmErrorMessageVariants: Partial<Record<LLMErrorCode, Record<string
   },
   delegation_not_resumable: {
     no_cli: "I couldn't continue this delegation: its previous conversation can't be resumed. Start a new delegation.",
+  },
+  unknown: {
+    provider_message_quoted: "This reply failed with an error. {provider} said: \"{provider_says}\". Retry, or switch model if it repeats.",
   },
 }

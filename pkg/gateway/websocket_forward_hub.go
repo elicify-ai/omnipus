@@ -88,6 +88,8 @@ func (h *WSHandler) hubSyncTap(evt agent.Event) {
 		h.hubProviderFallback(evt)
 	case agent.EventKindUserMessagePersisted:
 		h.hubUserMessagePersisted(evt)
+	case agent.EventKindSystemLine:
+		h.hubSystemLine(evt)
 	case agent.EventKindWhatsAppPairing:
 		h.hubWhatsAppPairing(evt)
 	}
@@ -507,6 +509,8 @@ func (h *WSHandler) hubProviderRetry(evt agent.Event) {
 		Attempt:           p.Attempt,
 		MaxAttempts:       p.MaxAttempts,
 		ErrorCode:         providerRetryErrorCode(p.Reason),
+		// Notifications spec §7.4: the cause sentence the agent assembled.
+		Text: p.FrameText(),
 	}
 	// Gate finding F3 / spec section 2 (MAJ-108): the retry frame registers
 	// as a projection item under a stable per-turn key - a newer retry for
@@ -577,6 +581,8 @@ func (h *WSHandler) hubProviderFallback(evt agent.Event) {
 		AnsweredModel:    p.AnsweredModel,
 		UnavailableModel: p.UnavailableModel,
 		UnavailableCode:  p.UnavailableCode,
+		// Notifications spec §11.4 item 3: byte-identical to the saved note.
+		Text: p.Text,
 	}
 	data, err := json.Marshal(frame)
 	if err != nil {

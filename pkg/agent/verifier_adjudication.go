@@ -1682,7 +1682,8 @@ func (va *agentLoopRunVerifierAdjudication) dispatchTurn() {
 	// The Judge keeps its own check time limit (founder, issue #1306), tagged
 	// with ErrJudgeTimeLimit so its expiry is reported as exactly that —
 	// never as "the model provider didn't answer".
-	callCtx, cancel := context.WithTimeoutCause(va.ctx, va.al.judgeTurnTimeout(), ErrJudgeTimeLimit)
+	judgeLimit := va.al.judgeTurnTimeout()
+	callCtx, cancel := context.WithTimeoutCause(va.ctx, judgeLimit, newJudgeTimeLimitCause(int(judgeLimit/time.Second)))
 	// FR-033/R3-10/R3-11 (F2 half): plumb the engine-set inspect_session
 	// target scope onto the verifier's own turn ctx BEFORE dispatch — the
 	// ctx propagates through processTaskDirect's own derivation

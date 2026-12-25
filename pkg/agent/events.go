@@ -180,6 +180,12 @@ const (
 	// so no turn is echoed twice. Payload: UserMessagePersistedPayload.
 	EventKindUserMessagePersisted
 
+	// EventKindSystemLine carries one server-written chat line that was
+	// created and saved once (system_line.go, notifications spec §7.5); the
+	// hub sends it as a system_line frame with its seq. Any system line uses
+	// it. Payload: SystemLinePayload.
+	EventKindSystemLine
+
 	eventKindCount
 )
 
@@ -227,6 +233,7 @@ var eventKindNames = [...]string{
 	"helper_event",
 	"provider_status",
 	"user_message_persisted",
+	"system_line",
 }
 
 // String returns the stable string form of an EventKind.
@@ -412,6 +419,11 @@ type LLMRetryPayload struct {
 	// then publishes the retry twice: to this chat without identity fields,
 	// and to SessionID as the named copy. Empty for a chat's own turn.
 	ChildSessionID string
+
+	// Text is the retry line's cause sentence without the retry clause
+	// (notifications spec §7.4 ProviderRetryFrame.text), assembled by the
+	// emitter from the failure it observed; read through FrameText.
+	Text string
 
 	// ContextWindowNotice is the already-persisted context diagnostic. The hub
 	// publishes this generated frame once; no ordinary chat message is produced.
@@ -1096,6 +1108,9 @@ type ProviderFallbackPayload struct {
 	AnsweredModel    string
 	UnavailableModel string
 	UnavailableCode  string
+	// Text is the note sentence, byte-identical to the note saved for the
+	// turn (notifications spec §11.4 item 3); the frame's `text`.
+	Text string
 }
 
 // SubagentStatePayload is EventKindSubagentState's payload: one lifecycle

@@ -457,6 +457,8 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 	rp.rc.rx.rr.rq.ri.wsDir, wsErr = resolveTurnWorkDirOrRefuse(rp.rc.rx.rr.rq.ri.rf.rt.turnCtx, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Home, rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.WorkspaceID)
 	if wsErr != nil {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
+		// §13.7: the refusal names the agent.
+		wsErr = withAgentNameFact(wsErr, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name)
 		llm := TranslateTurnError(wsErr)
 		rp.rc.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindError,
@@ -544,7 +546,7 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 				)
 				switchLLM := LLMError{
 					Code:      CodeModelUnavailable,
-					Message:   defaultUserMessage(CodeModelUnavailable),
+					Message:   modelSwitchedMessage(requested, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model),
 					Retryable: isRetryable(CodeModelUnavailable),
 					Detail:    buildDetail(nil, switchFailMsg),
 				}
@@ -683,8 +685,9 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	// (SC-010).
 	if needsProvider, unknownProviderID := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.needsProviderSnapshot(); needsProvider {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
-		providerErr := fmt.Errorf("%w: agent_id=%s provider=%s",
-			ErrAgentNeedsProvider, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, unknownProviderID)
+		providerErr := withErrorFacts(fmt.Errorf("%w: agent_id=%s provider=%s",
+			ErrAgentNeedsProvider, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, unknownProviderID),
+			rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name, unknownProviderID, "")
 		llm := TranslateTurnError(providerErr)
 		logger.WarnCF("agent", "Turn refused: the agent's provider is unknown",
 			map[string]any{"agent_id": rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, "provider": unknownProviderID})
@@ -716,7 +719,8 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	// (US-3.AC4).
 	if rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.needsModelSnapshot() {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
-		modelErr := fmt.Errorf("%w: agent_id=%s", ErrAgentModelUnassigned, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID)
+		modelErr := withErrorFacts(fmt.Errorf("%w: agent_id=%s", ErrAgentModelUnassigned, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID),
+			rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name, "", "")
 		llm := TranslateTurnError(modelErr)
 		logger.WarnCF("agent", "Turn refused: the agent has no model assigned",
 			map[string]any{"agent_id": rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID})
@@ -748,7 +752,9 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	// EventKindError is what the SPA renders.
 	if _, windowExempt, windowUnknown := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.windowSnapshot(); windowUnknown && !windowExempt {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
-		windowErr := fmt.Errorf("%w: agent_id=%s model=%s", ErrContextWindowUnknown, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model)
+		windowProvider, windowModel := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.primaryModelPair()
+		windowErr := withErrorFacts(fmt.Errorf("%w: agent_id=%s model=%s", ErrContextWindowUnknown, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model),
+			rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Name, windowProvider, windowModel)
 		llm := TranslateTurnError(windowErr)
 		rp.rc.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindError,
@@ -1598,6 +1604,7 @@ func (rt *agentLoopRunTurn) callProviderOnce(messagesForCall []providers.Message
 	// request holding a PDF is refused before any provider call when no model
 	// list is loaded to decide whether a model reads PDFs (FR-3).
 	rt.pdfAttempts = nil
+	rt.providerFirstFailedAt.Store(0) // a new provider round waits afresh
 	if refusal := rt.refuseUncheckablePDFs(messagesForCall); refusal != nil {
 		return nil, refusal
 	}

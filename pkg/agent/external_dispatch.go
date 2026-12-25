@@ -297,6 +297,7 @@ func runExternalCLISubTurn(
 	//    outside their root, not merely guarded against.
 	workDir, workWsID, wsErr := resolveTurnWorkDirAndWorkspaceOrRefuse(ctx, ed.agent.ID, ed.agent.Home, ed.childTS.opts.WorkspaceID)
 	if wsErr != nil {
+		wsErr = withAgentNameFact(wsErr, ed.agent.Name)
 		return nil, ed.reportWorkspaceRefusal(wsErr)
 	}
 
