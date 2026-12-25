@@ -106,8 +106,11 @@ function SystemRow({
   const savedMarks = !live && message ? { 'data-message-role': 'system', 'data-message-id': message.id } : {}
   if (message?.goalOutcome) {
     return (
-      <Frame {...savedMarks} className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
-        <OutcomeMessageContent message={message} />
+      <Frame {...savedMarks} className="py-[var(--space-2)]">
+        {/* In the message column like every other system line, no centred wrapper. */}
+        <ChatColumn inset={false}>
+          <OutcomeMessageContent message={message} />
+        </ChatColumn>
       </Frame>
     )
   }
@@ -157,11 +160,14 @@ function SystemRow({
   // A system row whose record says 'error' renders as the failed-reply line
   // (§11.2 row 1: sign, hidden prefix, text) on both paths, never as the
   // neutral grey pill, which would read as an ordinary completed line and
-  // hide the failure at idle (fix rounds 2 and 3).
+  // hide the failure at idle (fix rounds 2 and 3). It sits in the message
+  // column like every other system line, with no centred wrapper.
   if (message?.status === 'error') {
     return (
       <Frame className="py-[var(--space-2)]" data-message-role="system" data-message-id={message.id}>
-        <FailedReplyLine message={message} />
+        <ChatColumn inset={false}>
+          <FailedReplyLine message={message} />
+        </ChatColumn>
       </Frame>
     )
   }
