@@ -152,8 +152,8 @@ export const SKIP_ALLOWLIST: { test: string; issue: string; until: string; note?
   {
     test: '(D) real backend: pairing WS frame delivered after channel enable',
     issue: 'https://github.com/elicify-ai/omnipus/issues/299',
-    until: '2026-12-31',
-    note: 'Genuine configuration precondition, not a defect: a -tags lite build deliberately omits whatsmeow (WhatsApp native unavailable by design — issue #299, the lite-build capability-gating issue this spec\'s own header already traces to), so this backend can never emit the pairing QR the test waits on. Converted 2026-09-16 from a raw test.skip() to softSkip() so the skip is counted in every skip-manifest.json instead of bypassing governance. The until date is a forced re-look, not a resolution promise — lite builds will not gain whatsmeow; if no better mechanism exists by then (e.g. a shard-level lite profile), extend the date with justification rather than silently.',
+    until: '2027-01-16',
+    note: 'Genuine configuration precondition, not a defect: a -tags lite build deliberately omits whatsmeow (WhatsApp native unavailable by design — issue #299, the lite-build capability-gating issue this spec\'s own header already traces to), so this backend can never emit the pairing QR the test waits on. Converted 2026-09-16 from a raw test.skip() to softSkip() so the skip is counted in every skip-manifest.json instead of bypassing governance. The until date is a forced re-look, not a resolution promise — lite builds will not gain whatsmeow; if no better mechanism exists by then (e.g. a shard-level lite profile), extend the date with justification rather than silently. Extended 2026-12-31 -> 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager).',
   },
 
   // browser-live-video.spec.ts's one test is a raw test.fixme() (added
@@ -166,8 +166,8 @@ export const SKIP_ALLOWLIST: { test: string; issue: string; until: string; note?
   {
     test: 'live browser view streams genuinely playing video with real audio and realtime input',
     issue: 'https://github.com/elicify-ai/omnipus/issues/1015',
-    until: '2026-12-31',
-    note: 'Intermittent CI hang, root cause not found: a real Playwright failure captured on a related run was "locator.click: Test timeout of 720000ms exceeded" (the test\'s own 720s test.setTimeout firing while stuck inside a click call). Founder-ruled 2026-09-28 to stop investigating and disable instead, rather than leave the suite red/flaky. Unrelated to #613 (see the note above this array). The until date is a forced re-look, not a resolution promise, matching this file\'s convention for the other entry above — extend with justification if #1015 is still open by then.',
+    until: '2027-01-16',
+    note: 'Intermittent CI hang, root cause not found: a real Playwright failure captured on a related run was "locator.click: Test timeout of 720000ms exceeded" (the test\'s own 720s test.setTimeout firing while stuck inside a click call). Founder-ruled 2026-09-28 to stop investigating and disable instead, rather than leave the suite red/flaky. Unrelated to #613 (see the note above this array). The until date is a forced re-look, not a resolution promise, matching this file\'s convention for the other entry above — extend with justification if #1015 is still open by then. Extended 2026-12-31 -> 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager).',
   },
   {
     test: 'W7 — a manually opened Library tab is not duplicated; the switch affordance shows',
@@ -230,7 +230,8 @@ export const SKIP_ALLOWLIST: { test: string; issue: string; until: string; note?
 // Extended 2026-10-24 -> 2026-11-14 by founder ruling (Q80, 'extend 3 weeks'): the same six entries reached their 2026-10-24 re-look date and reddened every CI run (seen on #1266 CI run 40066452208); #1142, #1180 and #1181 remain open and are the tracked issues. This is a forced re-look, not a resolution.
 // Extended 2026-11-14 -> 2026-12-05 by founder decision A (2026-11-15): the same six entries reached their 2026-11-14 re-look date and reddened every E2E shard that runs those specs (#1828 run 43529667058); #1142, #1180 and #1181 remain open and are the tracked issues. This is a forced re-look, not a resolution.
 // Extended 2026-12-12 -> 2026-12-26 by founder decision (10 Dec 2026, relayed by the Project Manager): the same six entries; #1142, #1180 and #1181 remain open and are the tracked issues. This is a forced re-look, not a resolution.
-// Extended 2026-12-26 -> 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager): the five #1142 and #1180 entries and the four #1719 per-engine entries. The two entries that expire on 2026-12-31 (#299, #1015) are unchanged. This is a forced re-look, not a resolution.
+// Extended 2026-12-26 -> 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager): the five #1142 and #1180 entries and the four #1719 per-engine entries. This is a forced re-look, not a resolution.
+// Extended 2026-12-31 -> 2027-01-16 by founder decision (25 Dec 2026, relayed by the Project Manager): the #299 and #1015 entries. This is a forced re-look, not a resolution.
 // ── Validation ──────────────────────────────────────────────────────────────────
 //
 // Runs at module load time. Any malformed SKIP_ALLOWLIST entry causes an
