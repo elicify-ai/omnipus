@@ -663,6 +663,8 @@ A server-authored, persisted chat line for messages that **have no structured ca
 
 **2026-12-02, Chief Architect landing-2 spec check:** the wire `SystemLine` carries only `line_id`, `line_type`, `text`, `min_level` and `created_at`, plus `details` only if a producer fills it. `in_progress`, `replaces_line_id`, `action` and `provider_says` are added to the wire when a first producer needs them. The frontend `SystemLine` component props keep every field below; the §11.2 adapters fill them from the existing carriers, which is not wire. History items 1 to 4 and the parity rule below stay.
 
+**2026-12-25:** `replaces_line_id` is removed from the frontend `SystemLine` content as well, because no producer sends it. It comes back only together with a first producer that sends it; until then a later line never replaces an earlier one.
+
 | Field | Meaning |
 |---|---|
 | `line_id` | stable id; a later line with `replaces_line_id` updates it in place; the client de-duplicates live and history copies by `line_id` |
