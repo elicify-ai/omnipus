@@ -441,3 +441,32 @@ func TestElementTimeout_E2E_MidWaitTabSwitchReportsTheRightTab(t *testing.T) {
 	assert.NotContains(t, res.ForLLM, "not found",
 		"the diagnosis must not describe the tab switched to mid-wait; got: %s", res.ForLLM)
 }
+
+// TestElementTimeout_E2E_ProbeSeesRenderedElementAsVisible — the POSITIVE
+// half of the real measurement (CHECK of the round-5 head, F3): the probe
+// answers from the page's own rendering, so a rendered element is FOUND and
+// VISIBLE, a display:none element is FOUND and measured NOT visible, and a
+// selector nothing matches is NOT FOUND. Every expectation here comes from
+// the fixture's own markup — #probe is a plain rendered div, #ghost is
+// display:none, and nothing on the page matches .absent-1995 — never from
+// the probe's code.
+func TestElementTimeout_E2E_ProbeSeesRenderedElementAsVisible(t *testing.T) {
+	_, mgr := elementTimeoutPage(t)
+	tabCtx, err := mgr.Session(testSessionID)
+	require.NoError(t, err)
+
+	look, err := probeLocatorPresent(tabCtx, "#probe")
+	require.NoError(t, err)
+	require.True(t, look.Found, "#probe is on the page")
+	require.True(t, look.Visible, "#probe is a plain rendered div, so the page shows it")
+
+	look, err = probeLocatorPresent(tabCtx, "#ghost")
+	require.NoError(t, err)
+	require.True(t, look.Found, "#ghost is on the page")
+	require.False(t, look.Visible, "#ghost is display:none, so the page hides it")
+
+	look, err = probeLocatorPresent(tabCtx, ".absent-1995")
+	require.NoError(t, err)
+	require.False(t, look.Found, "nothing on the page matches .absent-1995")
+	require.False(t, look.Visible, "nothing is there to be visible")
+}
