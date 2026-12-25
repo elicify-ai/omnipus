@@ -28,7 +28,6 @@ import { withdrawMessage } from './withdraw-message'
 import { createHistorySlice, emptyHistoryState } from './history'
 import { createHistoryFrameOwner } from './history-replay'
 import { applyHistoryPageToBucket } from './history-merge'
-import { ingestHistorySystemLines } from './system-lines'
 import { advanceHistoryEntryGenerations } from '@/lib/historyEntryReads'
 import { mergeRecordedSessionTokens } from './session-usage'
 import { currentHistoryState, withLiveHistoryBucket } from './history-live'
@@ -314,7 +313,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
       // #1452 D2 A2.4: an authoritative commit voids older full-content reads.
       if (committed) {
         advanceHistoryEntryGenerations(sid, page.entries.map(entry => entry.historyPosition))
-        ingestHistorySystemLines(sid, page.entries) // Notifications spec §7.5: saved system lines, de-duplicated by line_id
       }
     },
 
