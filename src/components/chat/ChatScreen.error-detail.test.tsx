@@ -18,6 +18,7 @@ import { render, act } from '@testing-library/react'
 import * as React from 'react'
 import { useChatStore, makeBucketMessages } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat'
+import { emptySessionState } from '@/store/chat/session'
 import type { ServerFrame } from '@/lib/api/generated/asyncapi-types'
 import { parseFrameSafe, type WsConnection } from '@/lib/ws'
 import { useSessionStore } from '@/store/session'
@@ -287,6 +288,8 @@ describe('Debug "Technical details" — chat ID and turn ID (S-64)', () => {
   // reply arrives. The error frame itself names no turn.
   it('names the turn of a reply that failed before its first word', async () => {
     useChatPreferencesStore.setState({ detailLevel: 'debug' })
+    // A chat as the store opens it: the composer's send path reads its history state.
+    act(() => useChatStore.setState((s) => ({ sessionsById: { ...s.sessionsById, [SID]: emptySessionState() } })))
     seedBucket([])
     const sender = { send: vi.fn<WsConnection['send']>().mockReturnValue(true) }
     act(() => {
