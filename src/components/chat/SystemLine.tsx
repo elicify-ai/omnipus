@@ -20,7 +20,6 @@ import { cutProviderSays } from '@/lib/llm-error'
 import { lineMeetsLevel } from '@/lib/detail-level'
 import { failedReplyToSystemLine, type SystemLineAction, type SystemLineContent, type SystemLineType } from '@/lib/system-line-adapter'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
-import { useChatStore } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat/types'
 import { useSessionStore } from '@/store/session'
 import { useSystemLines, type SystemLineEntry } from '@/store/chat/system-lines'
@@ -31,10 +30,7 @@ export interface SystemLineProps {
   line: SystemLineContent
   /** `live` lines announce once when they appear; `history` copies never announce (§11.1). */
   provenance: 'live' | 'history'
-  /**
-   * Called for a navigating action (§7.6). `retry_reply` is handled here,
-   * through the existing regenerate path, and never reaches this callback.
-   */
+  /** Called for a navigating action (§7.6). */
   onAction?: (action: SystemLineAction) => void
   /**
    * The text of the live region, when the caller decides when a line counts
@@ -85,9 +81,6 @@ const LINE_TYPE_STYLE: Record<SystemLineType, LineTypeStyle> = {
   needs_you: { icon: HandPalm, iconName: 'HandPalm', colorClass: 'text-[var(--color-accent)]', weightClass: 'font-[var(--font-weight-semibold)]' },
 }
 
-/** §7.6 retry_reply: shown instead of acting when the turn is no longer the latest. */
-export const RETRY_STALE_TEXT = 'This reply can no longer be retried.'
-
 function readReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -117,20 +110,6 @@ export function systemLineAnnouncement(line: SystemLineContent): string {
   return `${prefix} ${line.text}${providerSays !== null ? ` "${providerSays}"` : ''}`
 }
 
-/**
- * §7.6 retry_reply: the user message the reply of `turnId` answered, while
- * that turn is still the chat's latest; null when it no longer is.
- */
-function retryableUserMessageId(sessionId: string, turnId: string): string | null {
-  const bucket = useChatStore.getState().sessionsById[sessionId]
-  if (!bucket || bucket.activeTurnId !== turnId) return null
-  for (let i = bucket.messageOrder.length - 1; i >= 0; i--) {
-    const message = bucket.messagesById[bucket.messageOrder[i]]
-    if (message?.role === 'user') return message.id
-  }
-  return null
-}
-
 export function SystemLine({ line, provenance, onAction, announcement: announcementOverride, liveRegion = true, testId = 'system-line', state, textLayout }: SystemLineProps) {
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const reducedMotion = usePrefersReducedMotion()
@@ -138,7 +117,6 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
   const IconComponent = style.icon
   const inProgress = line.in_progress === true
   const animate = inProgress && !reducedMotion
-  const [retryStale, setRetryStale] = useState(false)
 
   // L9: technical details only at Verbose (collapsed) and Debug (open). The
   // details stay in the line whatever the level, so raising the level later
@@ -164,15 +142,6 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
   const action = line.action
   const handleAction = () => {
     if (!action) return
-    if (action.kind === 'retry_reply') {
-      const messageId = action.session_id && action.turn_id ? retryableUserMessageId(action.session_id, action.turn_id) : null
-      if (messageId === null) {
-        setRetryStale(true)
-        return
-      }
-      useChatStore.getState().resendMessage(messageId)
-      return
-    }
     onAction?.(action)
   }
 
@@ -218,7 +187,6 @@ export function SystemLine({ line, provenance, onAction, announcement: announcem
           {inProgress && (
             <span aria-hidden="true" className={cn(animate && 'animate-pulse')}>…</span>
           )}
-          {retryStale && <span>{' '}{RETRY_STALE_TEXT}</span>}
         </span>
         {action && (
           <Button variant="link" size="sm" onClick={handleAction} className="px-[var(--space-1)] text-[length:var(--type-caption-size)]">
@@ -275,8 +243,6 @@ export function useSystemLineNavigation(): (action: SystemLineAction) => void {
       case 'switch_model':
         if (action.session_id) openNotificationTarget({ screen: 'chat', session_id: action.session_id }, navigate)
         return
-      case 'retry_reply':
-        return // handled inside SystemLine
     }
   }
 }

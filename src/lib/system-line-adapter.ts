@@ -38,7 +38,7 @@ export type SystemLineMinLevel = WireSystemLine['min_level']
 
 /** §7.5 `SystemLineAction` — required ids per kind in §7.6. */
 export interface SystemLineAction { // not-wire-format: the §7.5 action joins the wire with its first producer (FR-L2-1); until then the adapter fills it from existing carriers
-  kind: 'switch_model' | 'open_provider_settings' | 'open_task' | 'open_performance_settings' | 'retry_reply' | 'review'
+  kind: 'switch_model' | 'open_provider_settings' | 'open_task' | 'open_performance_settings' | 'review'
   label: string
   session_id?: string
   turn_id?: string
@@ -73,7 +73,7 @@ export interface SystemLineAdapterContext { // not-wire-format: in-browser rende
 
 /** Store-internal carriers (§11.2 rows whose renderer reads store state, not a frame). */
 export type StoreSystemCarrier = // not-wire-format: in-browser carrier descriptors for the store-internal §11.2 rows
-  | { type: 'restart_interrupted'; session_id: string; text: string; retry_turn_id?: string }
+  | { type: 'restart_interrupted'; session_id: string; text: string }
   | { type: 'unavailable_chat'; session_id: string; text: string }
   | { type: 'delegation_line'; line_id: string; text: string; running: boolean }
   | { type: 'goal_acknowledgement'; line_id: string; text: string }
@@ -246,9 +246,6 @@ function fromStoreCarrier(carrier: StoreSystemCarrier): SystemLineContent {
         line_type: 'warning',
         text: carrier.text,
         min_level: 'normal',
-        ...(carrier.retry_turn_id
-          ? { action: { kind: 'retry_reply', label: 'Retry reply', session_id: carrier.session_id, turn_id: carrier.retry_turn_id } satisfies SystemLineAction }
-          : {}),
       }
     case 'unavailable_chat':
       return { line_id: `unavailable:${carrier.session_id}`, line_type: 'error', text: carrier.text, min_level: 'normal' }
