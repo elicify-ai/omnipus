@@ -391,7 +391,8 @@ func (g *GitGuard) classifyWorkingDir(dir string) (repoVerdict, string) {
 				return verdict, gitDir
 			}
 			if validGitDir(d) {
-				if v, gd := g.verdictForGitDir(d); v == repoEvidence {
+				// An unreadable setting in this git dir fails closed too.
+				if v, gd := g.verdictForGitDir(d); v == repoEvidence || v == repoUnknown {
 					return v, gd
 				}
 			}
@@ -459,10 +460,13 @@ func (g *GitGuard) classifyGitEntry(p string, explicit bool) (repoVerdict, strin
 	if err != nil {
 		return repoUnknown, ""
 	}
-	if v, gd := g.verdictForGitDir(pointedReal); v == repoEvidence {
+	v, gd := g.verdictForGitDir(pointedReal)
+	if v == repoEvidence {
 		return v, gd
 	}
-	if !validGitDir(pointedReal) {
+	// A pointed git dir that is invalid, or whose settings cannot be read,
+	// fails closed (FR-020).
+	if !validGitDir(pointedReal) || v == repoUnknown {
 		return repoUnknown, ""
 	}
 	return repoOther, ""
