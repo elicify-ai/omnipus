@@ -31,11 +31,7 @@ func (f *isoLate1979) assertCopyUntouched(t *testing.T) *session.LifecycleRecord
 	if rec.Isolation == nil || !rec.Isolation.Bound() || rec.IsolationCopyRemoved != nil {
 		t.Errorf("record: isolation %+v, copy removed %+v; want the copy still bound", rec.Isolation, rec.IsolationCopyRemoved)
 	}
-	msgs, _, _, err := f.al.GetMessageInboxStore().Drain(rec.SteeringSessionID(), f.childID, "", 20)
-	if err != nil {
-		t.Fatalf("read the parent's inbox: %v", err)
-	}
-	for _, m := range msgs {
+	for _, m := range parentInbox1979(t, f.al, rec.SteeringSessionID(), f.childID) {
 		if text := deliverySummary(m); strings.Contains(text, "isolated copy") {
 			t.Errorf("the parent was told about the copy by a replaced run: %q", text)
 		}
