@@ -81,15 +81,11 @@ export type WorkspacePreferenceValue = NotificationPreferences['workspaces'][str
 
 // ═══ 2. §6 catalogue defaults (fixture data) ═════════════════════════════════
 
-/** The kinds of the §6 catalogue. The Stop outcome is a chat line (D68), so
- * `stop_notice` is not one, even while the generated enum still lists it. */
-type CatalogueKind = Exclude<NotificationKind, 'stop_notice'>
-
 // Severity / notify / pop-up per §6's catalogue table; the three Needs-you
 // kinds are locked on (D69, D67); `knowledge_drift` notifies but does NOT pop
 // up. `workspace_overridable` is §9.1's rule: Tasks & plans and Needs-you
 // kinds only. Default target screens are §6's "Target screen" column.
-const KIND_CATALOGUE: Record<CatalogueKind, {
+const KIND_CATALOGUE: Record<NotificationKind, {
   category: Notification['category']
   severity: Notification['severity']
   notify: boolean
@@ -121,7 +117,7 @@ const KIND_CATALOGUE: Record<CatalogueKind, {
   concurrency_reduced: { category: 'system_wide', severity: 'warning', notify: true, popup: true, locked: false, screen: 'performance_settings', landing1: false },
 }
 
-const CATALOGUE_KINDS = Object.keys(KIND_CATALOGUE) as CatalogueKind[]
+const CATALOGUE_KINDS = Object.keys(KIND_CATALOGUE) as NotificationKind[]
 
 /** The 11 kinds of landing 1 (§1.6), in §6 table order. */
 export const LANDING1_KINDS: NotificationKind[] = CATALOGUE_KINDS.filter((k) => KIND_CATALOGUE[k].landing1)
@@ -160,7 +156,7 @@ const SCREEN_DEFAULT_TARGET: Record<Notification['target']['screen'], Notificati
  * field at a time. Founder N2 = A: there is no `persisted`/`live_seq` to seed. */
 export function makeNotification(overrides: Partial<Notification> = {}): Notification {
   const kind = overrides.type ?? 'task_failed'
-  const row = KIND_CATALOGUE[kind as CatalogueKind]
+  const row = KIND_CATALOGUE[kind]
   if (!row) throw new Error(`notifications harness: ${kind} is not a kind of the §6 catalogue`)
   return {
     id: 'notif-fixture',
