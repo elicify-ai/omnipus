@@ -21298,7 +21298,7 @@ export interface components {
         };
         /**
          * SystemLine
-         * @description A server-authored, persisted chat line for a message that has no structured carrier (notifications spec §7.5, D79). The persisted content, shared by the live SystemLineFrame and by history (Message.system_line). Exactly the five fields of FR-L2-1 (Chief Architect landing-2 spec check, 2026-12-02): `details`, `in_progress`, `replaces_line_id`, `action` and `provider_says` are added only together with their first producer.
+         * @description A server-authored, persisted chat line for a message that has no structured carrier (notifications spec §7.5, D79). The persisted content, shared by the live SystemLineFrame and by history (Message.system_line). Exactly the five fields of FR-L2-1: `details`, `in_progress`, `replaces_line_id`, `action` and `provider_says` are added only together with their first producer.
          *
          *     Hand-kept inline copy: contracts/asyncapi.yaml carries this schema at components.schemas.SystemLine (the generating copy for the Go and WS types) — keep both copies in sync by hand.
          */
