@@ -503,11 +503,25 @@ type clearTargetOutcome struct {
 	// Found is false when the resolved element was no longer in the page —
 	// possible if it was removed between the actionability gate and the clear.
 	Found bool `json:"found"`
-	// Value is the post-clear read-back, typed by the script itself.
+	// Editable is false when the resolved element is not an editable field at
+	// all (a button, a link, a plain div) — the script refuses it rather than
+	// inventing a `value` property on it.
+	Editable bool `json:"editable"`
+	// Locked is true when the field is read-only or disabled — refused,
+	// never silently erased.
+	Locked bool `json:"locked"`
+	// Gone is true when the page removed or replaced the field while the
+	// clear's own events ran.
+	Gone bool `json:"gone"`
+	// Cleared reports what the field holds AFTER both events ran: the page's
+	// own listeners had their chance to accept or put the old value back.
+	Cleared bool `json:"cleared"`
+	// Value is the field's content after the events — what the page kept.
 	Value string `json:"value"`
 }
 
-// clearFieldValueJS clears the resolved element and returns what it now holds.
+// clearFieldValueJS clears the resolved element and returns what the page
+// KEPT.
 //
 // The selector arrives as an embedded, json.Marshal'd string literal
 // (jsString) and NOTHING else is parameterised — deliberately, because of why
@@ -520,7 +534,16 @@ type clearTargetOutcome struct {
 // to the literal string "undefined", and chromedp's own read-back check fails
 // with "could not set value on node". Embedding the (always non-empty)
 // selector in the source and passing NO arguments at all keeps the empty
-// value away from that marshaller entirely.
+// value away from that marshaller entirely. The selector is embedded twice:
+// once to find the field, once to prove after the events that the same node
+// is still the one the selector resolves to.
+//
+// Only editable fields are cleared: a contenteditable element, a select, a
+// textarea, or an input whose type is not button-like (button, submit,
+// reset, image, file, hidden). Anything else is REFUSED (Editable false) —
+// a script-invented `value` property on a div or button reads back empty and
+// would report a fictitious clear over unchanged content. A read-only or
+// disabled field is refused too (Locked), never silently erased.
 //
 // The clearing itself: textContent for a contenteditable; for SELECT,
 // deselecting everything (selectedIndex -1, because a select has no empty
@@ -538,17 +561,38 @@ type clearTargetOutcome struct {
 // a real change. The two bubbled events are the SAME ones chromedp's
 // setAttribute page function dispatches for a value write; the real
 // keystrokes from SendKeys follow after.
+//
+// The read-back is taken AFTER both events, for exactly the reason the
+// pre-round-2 shape was wrong: the page's own listeners run DURING those
+// dispatches and can put the old value back (form validation, a controlled
+// select with no empty option). Only what the field holds after them is the
+// truth. For a select, "cleared" means NO option is selected (checked on
+// selectedOptions, not on .value) — a selected empty-valued option also has
+// an empty .value but is not "deselect everything".
 const clearFieldValueJS = `(function(){
   var el = document.querySelector(%s);
-  if (!el) { return {found: false, value: ""}; }
-  var v;
+  if (!el) { return {found: false, editable: false, locked: false, gone: false, cleared: false, value: ""}; }
   var tag = String(el.tagName).toUpperCase();
-  if (el.isContentEditable) {
-    el.textContent = '';
-    v = el.textContent;
-  } else if (tag === 'SELECT') {
+  var editable = !!el.isContentEditable;
+  var inputType = tag === 'INPUT' && typeof el.type === 'string' ? String(el.type).toLowerCase() : '';
+  var buttonish = inputType === 'button' || inputType === 'submit' || inputType === 'reset' ||
+    inputType === 'image' || inputType === 'file' || inputType === 'hidden';
+  if (!editable) {
+    if (tag === 'TEXTAREA' || tag === 'SELECT') { editable = true; }
+    else if (tag === 'INPUT' && inputType !== '' && !buttonish) { editable = true; }
+  }
+  if (!editable) {
+    return {found: true, editable: false, locked: false, gone: false, cleared: false, value: ""};
+  }
+  var locked = !!(el.readOnly) || !!(el.disabled) || el.getAttribute('aria-disabled') === 'true';
+  if (locked) {
+    var kept = el.isContentEditable ? el.textContent : String(el.value);
+    return {found: true, editable: true, locked: true, gone: false, cleared: false, value: kept};
+  }
+  if (tag === 'SELECT') {
     el.selectedIndex = -1;
-    v = el.value;
+  } else if (el.isContentEditable) {
+    el.textContent = '';
   } else {
     var win = el.ownerDocument && el.ownerDocument.defaultView;
     var iface = null;
@@ -560,11 +604,26 @@ const clearFieldValueJS = `(function(){
     } else {
       el.value = '';
     }
-    v = el.value;
   }
   el.dispatchEvent(new Event('input', {bubbles: true}));
   el.dispatchEvent(new Event('change', {bubbles: true}));
-  return {found: true, value: String(v)};
+  var still = el.isConnected && document.querySelector(%s) === el;
+  if (!still) {
+    return {found: true, editable: true, locked: false, gone: true, cleared: false, value: ""};
+  }
+  var value;
+  var cleared;
+  if (tag === 'SELECT') {
+    cleared = el.selectedOptions.length === 0;
+    value = String(el.value);
+  } else if (el.isContentEditable) {
+    value = el.textContent;
+    cleared = value === '';
+  } else {
+    value = String(el.value);
+    cleared = value === '';
+  }
+  return {found: true, editable: true, locked: false, gone: false, cleared: cleared, value: value};
 })()`
 
 // clearTargetValue is browser_type's clear:true primitive (#2306).
@@ -573,18 +632,31 @@ const clearFieldValueJS = `(function(){
 // read-back is compared against the value that was written, so a clear that
 // did not land is an ERROR, never a silent success — exactly the check that
 // turned the dropped empty string into a visible failure instead of a field
-// quietly holding "undefined".
+// quietly holding "undefined". Since the round-2 script re-reads the field
+// AFTER its events, that check also catches a page that puts the old value
+// back during its own listeners; and because the error fires here, the
+// SendKeys that follows in the same Run never starts — the tool never types
+// behind a restored old value.
 func clearTargetValue(target string) chromedp.Action {
 	return chromedp.ActionFunc(func(ctx context.Context) error {
 		var out clearTargetOutcome
-		if err := chromedp.Evaluate(fmt.Sprintf(clearFieldValueJS, jsString(target)), &out).Do(ctx); err != nil {
+		if err := chromedp.Evaluate(fmt.Sprintf(clearFieldValueJS, jsString(target), jsString(target)), &out).Do(ctx); err != nil {
 			return err
 		}
 		if !out.Found {
 			return fmt.Errorf("the resolved element is no longer in the page, so there is nothing to clear")
 		}
-		if out.Value != "" {
-			return fmt.Errorf("the clear did not land: the field still holds %q", out.Value)
+		if !out.Editable {
+			return fmt.Errorf("this element is not an editable field — browser_type with clear:true targets an input, a text area, a select or a contenteditable element")
+		}
+		if out.Locked {
+			return fmt.Errorf("the field cannot be edited right now (it is read-only or disabled), so it was not cleared")
+		}
+		if out.Gone {
+			return fmt.Errorf("the page removed or replaced the field while the clear ran — check the page and retry")
+		}
+		if !out.Cleared {
+			return fmt.Errorf("the clear did not hold: the page put the old value back — the field now holds %q", out.Value)
 		}
 		return nil
 	})

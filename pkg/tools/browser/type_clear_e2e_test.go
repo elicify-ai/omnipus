@@ -378,3 +378,328 @@ func TestTypeClear_E2E_ReactControlledModel_InputAndTextarea(t *testing.T) {
 		assert.Equal(t, "fresh-ta", fieldValue(t, mgr, "#ta"))
 	})
 }
+
+// ---------------------------------------------------------------------------
+// Fix round 2 — the clear must be HONEST about what the page did with it.
+//
+// Three faults the pre-round-2 script had (review of 007217355, F1/F4 and
+// the test review's F1/F4):
+//
+//   - the read-back was captured BEFORE the input/change events were
+//     dispatched, so a listener that synchronously restores the old value
+//     ("validation") turned a REJECTED clear into a reported success;
+//   - a target that is not an editable field at all (a button, a plain div)
+//     got a JavaScript `value` property INVENTED on it, which then read back
+//     empty — a fictitious clear on stale content;
+//   - read-only fields were silently erased.
+//
+// The contract under test here: the field is re-read AFTER both events; a
+// clear the page did not keep is an ERROR naming what happened; elements that
+// cannot be edited are refused, never mutated; read-only and disabled fields
+// are refused and preserved. The select cases double as the regression pins
+// for deselection semantics (selectedIndex -1, never "select the empty
+// option") and for the page receiving BOTH bubbled events — the two faults
+// the review round proved could be deleted without any test failing.
+// ---------------------------------------------------------------------------
+
+const typeClearHonestFixtureHTML = `<!DOCTYPE html>
+<html>
+<head><title>Type Clear Honesty Fixture</title></head>
+<body>
+  <input id="reject" value="old">
+  <select id="rejectsel"><option value="a" selected>A</option><option value="b">B</option></select>
+  <input id="readonly" value="old" readonly>
+  <input id="disabledel" value="old" disabled>
+  <button id="btn" type="button">Click me</button>
+  <div id="plain">just a div</div>
+  <select id="sel1"><option value="a" selected>A</option><option value="b">B</option></select>
+  <select id="selwithempty"><option value="a" selected>A</option><option value="">None</option></select>
+  <select id="selmulti" multiple><option value="a" selected>A</option><option value="b" selected>B</option></select>
+  <input id="refusesetter" value="old">
+  <script>
+    window.__events = [];
+    function record(id, el) {
+      ["input", "change"].forEach(function (t) {
+        el.addEventListener(t, function () {
+          var v = el.isContentEditable ? el.textContent : el.value;
+          window.__events.push({id: id, type: t, value: v});
+        });
+      });
+    }
+    ["reject", "rejectsel", "sel1", "selwithempty", "selmulti", "refusesetter"].forEach(function (id) {
+      record(id, document.getElementById(id));
+    });
+    // Synchronous validation rejection: the handler runs DURING the clear
+    // script's dispatched events and puts the old value back.
+    document.getElementById("reject").addEventListener("input", function () {
+      if (this.value === "") { this.value = "old"; }
+    });
+    document.getElementById("rejectsel").addEventListener("change", function () {
+      if (this.selectedIndex < 0) { this.selectedIndex = 0; }
+    });
+    // An own "value" property that refuses every write while reporting the
+    // old value — a field-level guard the read-back must catch.
+    var guard = document.getElementById("refusesetter");
+    Object.defineProperty(guard, "value", {
+      configurable: true,
+      get: function () { return "old"; },
+      set: function () {}
+    });
+  </script>
+</body>
+</html>`
+
+func typeClearHonestPage(t *testing.T) (*tools.ToolRegistry, *BrowserManager) {
+	t.Helper()
+	skipIfNoBrowser(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(typeClearHonestFixtureHTML))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	registry, mgr := newPermissiveRegistry(t, testBrowserCfg(t))
+	mgr.memoryPressureFn = func(int) (bool, bool) { return false, true }
+
+	res := mustGetTool(t, registry, "browser_navigate").Execute(context.Background(), map[string]any{"url": srv.URL})
+	require.False(t, res.IsError, "navigate must succeed; got: %s", res.ForLLM)
+	return registry, mgr
+}
+
+func selectedIndex(t *testing.T, mgr *BrowserManager, selector string) int {
+	t.Helper()
+	tabCtx, err := mgr.Session(testSessionID)
+	require.NoError(t, err)
+	var idx int
+	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(
+		`document.querySelector(`+jsString(selector)+`).selectedIndex`, &idx)))
+	return idx
+}
+
+func selectedCount(t *testing.T, mgr *BrowserManager, selector string) int {
+	t.Helper()
+	tabCtx, err := mgr.Session(testSessionID)
+	require.NoError(t, err)
+	var n int
+	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(
+		`document.querySelector(`+jsString(selector)+`).selectedOptions.length`, &n)))
+	return n
+}
+
+// countEvents counts the recorded listener events of one type whose value is
+// the empty string — the page saw the cleared state through that event.
+func countEvents(t *testing.T, mgr *BrowserManager, id, eventType string) int {
+	t.Helper()
+	var n int
+	for _, e := range recordedEvents(t, mgr) {
+		if e["id"] == id && e["type"] == eventType && e["value"] == "" {
+			n++
+		}
+	}
+	return n
+}
+
+// TestTypeClear_E2E_RejectedClearIsAnError — a clear the page puts back is an
+// ERROR naming it, never a success; and with text to type, the tool must
+// refuse BEFORE typing, so it never types behind the restored old text.
+//
+// RED on the pre-round-2 script: the read-back was captured before the
+// events, the listener's restore was invisible, and the tool reported a
+// successful clear (and typed behind the restored value).
+func TestTypeClear_E2E_RejectedClearIsAnError(t *testing.T) {
+	registry, mgr := typeClearHonestPage(t)
+	typeTool := mustGetTool(t, registry, "browser_type")
+
+	t.Run("input listener restores the value, clear-only", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#reject", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "a clear the page put back must be an error; got success: %s", res.ForLLM)
+		assert.Contains(t, res.ForLLM, "put the old value back",
+			"the error must name what happened to the clear; got: %s", res.ForLLM)
+		assert.Equal(t, "old", fieldValue(t, mgr, "#reject"),
+			"the field must hold the value the page restored")
+	})
+
+	t.Run("input listener restores the value, with text to type", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#reject", "text": "typed", "clear": true})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "the clear failed, so the call must fail before typing; got success: %s", res.ForLLM)
+		assert.Equal(t, "old", fieldValue(t, mgr, "#reject"),
+			"the tool must never type behind the restored old text — the field must hold exactly what the page restored")
+	})
+
+	t.Run("select listener restores the selection, clear-only", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#rejectsel", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "a deselect the page reversed must be an error; got success: %s", res.ForLLM)
+		assert.Contains(t, res.ForLLM, "put the old value back",
+			"the error must name what happened to the clear; got: %s", res.ForLLM)
+		assert.Equal(t, 0, selectedIndex(t, mgr, "#rejectsel"),
+			"the page restored the first option; the select must show it")
+	})
+
+	t.Run("select listener restores the selection, with text to type", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#rejectsel", "text": "typed", "clear": true})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "the clear failed, so the call must fail before typing; got success: %s", res.ForLLM)
+		assert.Equal(t, 0, selectedIndex(t, mgr, "#rejectsel"),
+			"nothing may be typed into a select whose clear the page reversed")
+	})
+}
+
+// TestTypeClear_E2E_RefusesNonEditable — a button and a plain div are not
+// editable fields: the call must refuse with a clear message and must not
+// invent a `value` property on them (which would read back empty and report a
+// fictitious clear over unchanged content).
+//
+// RED on the pre-round-2 script: the fallback wrote el.value = ” on both,
+// read back the invented empty property, and reported success.
+func TestTypeClear_E2E_RefusesNonEditable(t *testing.T) {
+	registry, mgr := typeClearHonestPage(t)
+	typeTool := mustGetTool(t, registry, "browser_type")
+
+	for _, tc := range []struct {
+		name, selector, content string
+		// hasNativeValue: a button carries a NATIVE value property
+		// (HTMLButtonElement.value), so "no invented value" can only be
+		// asserted on elements that have none (the div).
+		hasNativeValue bool
+	}{
+		{"button", "#btn", "Click me", true},
+		{"plain div", "#plain", "just a div", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := typeTool.Execute(context.Background(), map[string]any{"selector": tc.selector, "text": "", "clear": true})
+			require.NotNil(t, res)
+			require.True(t, res.IsError, "a %s is not an editable field; the call must refuse; got success: %s", tc.name, res.ForLLM)
+			assert.Contains(t, res.ForLLM, "not an editable field",
+				"the refusal must say the element is not editable; got: %s", res.ForLLM)
+			tabCtx, err := mgr.Session(testSessionID)
+			require.NoError(t, err)
+			var text string
+			require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(
+				`document.querySelector(`+jsString(tc.selector)+`).textContent`, &text)))
+			assert.Equal(t, tc.content, text, "the element's content must be untouched")
+			if tc.hasNativeValue {
+				var nativeValue string
+				require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(
+					`String(document.querySelector(`+jsString(tc.selector)+`).value)`, &nativeValue)))
+				assert.Equal(t, "", nativeValue,
+					"the button's native value must be left at its default — the refusal must not write it")
+				return
+			}
+			var invented bool
+			require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(
+				`"value" in document.querySelector(`+jsString(tc.selector)+`)`, &invented)))
+			assert.False(t, invented, "the script must not invent a value property on a %s", tc.name)
+		})
+	}
+}
+
+// TestTypeClear_E2E_RefusesLockedFields — read-only and disabled fields are
+// refused and preserved, never silently erased. The actionability gate
+// already stops a disabled field before the clear runs; a read-only field
+// passes that gate, so the clear itself must refuse it.
+//
+// RED on the pre-round-2 script for the readonly case: the native setter
+// erased a read-only field and reported success.
+func TestTypeClear_E2E_RefusesLockedFields(t *testing.T) {
+	registry, mgr := typeClearHonestPage(t)
+	typeTool := mustGetTool(t, registry, "browser_type")
+
+	t.Run("readonly input is refused and preserved", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#readonly", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "a read-only field must not be cleared; got success: %s", res.ForLLM)
+		assert.Contains(t, res.ForLLM, "read-only",
+			"the refusal must name the read-only state; got: %s", res.ForLLM)
+		assert.Equal(t, "old", fieldValue(t, mgr, "#readonly"),
+			"the read-only field's value must be preserved")
+	})
+
+	t.Run("disabled input is refused and preserved", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#disabledel", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "a disabled field must not be cleared; got success: %s", res.ForLLM)
+		assert.Equal(t, "old", fieldValue(t, mgr, "#disabledel"),
+			"the disabled field's value must be preserved")
+	})
+}
+
+// TestTypeClear_E2E_SelectDeselectsEverything — the select half of the clear
+// contract, pinned end to end: clear deselects EVERYTHING (a single select
+// with an empty-valued option must end at selectedIndex -1, NOT at that
+// option; a multi-select ends with no selected options), and the page
+// receives BOTH bubbled events — input and change — while the selection is
+// empty, so framework state learns of the clear.
+//
+// These are regression pins for behavior that was already correct on the
+// base commit: nothing was broken to make them red. Their failability is
+// proven by mutation instead — with the change dispatch or the
+// selectedIndex write deleted, these tests fail (see the report's mutation
+// table; both faults survived every pre-round-2 test).
+func TestTypeClear_E2E_SelectDeselectsEverything(t *testing.T) {
+	registry, mgr := typeClearHonestPage(t)
+	typeTool := mustGetTool(t, registry, "browser_type")
+
+	t.Run("plain single select ends with nothing selected", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#sel1", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.False(t, res.IsError, "clearing a plain select must succeed; got: %s", res.ForLLM)
+		assert.Equal(t, -1, selectedIndex(t, mgr, "#sel1"),
+			"clear must deselect the select, not select any option")
+		assert.Equal(t, "", fieldValue(t, mgr, "#sel1"))
+		assert.Equal(t, 1, countEvents(t, mgr, "sel1", "input"),
+			"the page must see the input event with the empty selection")
+		assert.Equal(t, 1, countEvents(t, mgr, "sel1", "change"),
+			"the page must see the change event with the empty selection")
+	})
+
+	t.Run("single select with an empty-valued option deselects, never selects it", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#selwithempty", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.False(t, res.IsError, "clearing the select must succeed; got: %s", res.ForLLM)
+		assert.Equal(t, -1, selectedIndex(t, mgr, "#selwithempty"),
+			"clear must deselect everything — the empty-VALUED option must not become selected")
+		assert.Equal(t, 1, countEvents(t, mgr, "selwithempty", "change"),
+			"the page must see the change event while nothing is selected")
+	})
+
+	t.Run("multi-select ends with no selected options", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#selmulti", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.False(t, res.IsError, "clearing a multi-select must succeed; got: %s", res.ForLLM)
+		assert.Equal(t, 0, selectedCount(t, mgr, "#selmulti"),
+			"clear must deselect every option of a multi-select")
+		assert.Equal(t, "", fieldValue(t, mgr, "#selmulti"))
+		assert.Equal(t, 1, countEvents(t, mgr, "selmulti", "input"),
+			"the page must see the input event with nothing selected")
+		assert.Equal(t, 1, countEvents(t, mgr, "selmulti", "change"),
+			"the page must see the change event with nothing selected")
+	})
+}
+
+// TestTypeClear_E2E_ReadBackGuardRefusingSetter — the read-back guard itself:
+// an editable field whose own `value` property refuses every write (and keeps
+// reporting the old value) must surface as an ERROR naming the old value,
+// never as a successful clear.
+//
+// On the pre-round-2 script this case already errored, but with a generic
+// "the clear did not land" message; the round-2 contract is the specific,
+// actionable wording asserted here, produced by the after-the-events re-read
+// (the same guard that catches a page-side restore). RED for this test is the
+// message assertion failing on the old wording.
+func TestTypeClear_E2E_ReadBackGuardRefusingSetter(t *testing.T) {
+	registry, mgr := typeClearHonestPage(t)
+	typeTool := mustGetTool(t, registry, "browser_type")
+
+	res := typeTool.Execute(context.Background(), map[string]any{"selector": "#refusesetter", "text": "", "clear": true})
+	require.NotNil(t, res)
+	require.True(t, res.IsError, "a field that refuses the setter must not report a clear; got success: %s", res.ForLLM)
+	assert.Contains(t, res.ForLLM, "put the old value back",
+		"the error must name the value the field kept; got: %s", res.ForLLM)
+	assert.Equal(t, "old", fieldValue(t, mgr, "#refusesetter"),
+		"the refusing field must still hold its old value")
+}
