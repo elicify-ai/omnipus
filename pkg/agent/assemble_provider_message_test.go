@@ -241,7 +241,7 @@ func TestTranscript_ProviderMessageSubtypePersisted_MAJ104(t *testing.T) {
 		// is the friendly own-limiter copy, never an assembled sentence.
 		limiterMsg := "rate_limit: policyRule (retry after 30s)"
 		ts.appendClassifiedError(EventKindRateLimit.String(), "rate_limit", LLMError{
-			Code:    CodeRateLimited,
+			Code:    CodeAgentRequestLimit,
 			Message: limiterMsg,
 		})
 
@@ -251,7 +251,7 @@ func TestTranscript_ProviderMessageSubtypePersisted_MAJ104(t *testing.T) {
 		}
 		found := false
 		for _, e := range entries {
-			if e.Type == session.EntryTypeSystem && e.Status == "error" && e.ErrorCode == string(CodeRateLimited) {
+			if e.Type == session.EntryTypeSystem && e.Status == "error" && e.ErrorCode == string(CodeAgentRequestLimit) {
 				found = true
 				if e.Content != limiterMsg {
 					t.Fatalf("content = %q, want %q (RG-2 oracle)", e.Content, limiterMsg)
@@ -262,7 +262,7 @@ func TestTranscript_ProviderMessageSubtypePersisted_MAJ104(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatal("no persisted rate_limited entry found")
+			t.Fatal("no persisted agent_request_limit entry found")
 		}
 	})
 
