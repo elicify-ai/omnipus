@@ -1150,9 +1150,10 @@ A separate instance with a fresh data folder, onboarded with an approved Anthrop
 - **Given** a reply of signed reasoning, text and a tool call, default effort, and `<extension>`
 - **When** the reply is stored and the next request is sent
 - **Then** the stored text and tool calls are `<visible>`, and the signed reasoning and ordered list are `<private>`
+- **And** the tool runs with the name and arguments that are stored
 - **And** the next request carries the same, and `reasoning_lost_extension` is `<count>`
 
-**Examples**: rows 1 to 5 of the dataset "Extensions".
+**Examples**: rows 1 to 5 and 10 to 12 of the dataset "Extensions".
 
 #### Scenario Outline S-56: An extension sees or changes a request
 **Traces to**: User Story 4, Acceptance Scenario 1
@@ -1162,7 +1163,7 @@ A separate instance with a fresh data folder, onboarded with an approved Anthrop
 - **Then** the messages the extension left alone still have their stamp, note mark, block labels and ordered list
 - **And** the reasoning sent and the lines logged are `<result>`
 
-**Examples**: rows 6 to 9 of the dataset "Extensions".
+**Examples**: rows 6 to 9 and 13 of the dataset "Extensions".
 
 #### Scenario S-57: A note is not the user's message on Bedrock
 **Traces to**: User Story 2, Acceptance Scenario 1
@@ -1178,6 +1179,7 @@ A separate instance with a fresh data folder, onboarded with an approved Anthrop
 - **When** the turn ends
 - **Then** the summary line shows 1 for each of the four causes
 - **And** no `replay_boundary` line is logged
+- **And** in another turn, one reply with two signed reasoning blocks has its text changed by an extension and two values in its arguments redacted: the summary line shows `reasoning_lost_extension` 1 and `reasoning_lost_redacted` 1, the other two 0, and no `replay_boundary` line is logged
 
 #### Scenario Outline S-45: Goal-authoring rubric lifecycle
 **Traces to**: User Story 2, Acceptance Scenario 6
@@ -1247,7 +1249,7 @@ Tests that assert note or instruction content compare bytes **between requests**
 | 20 | `agent/TestReplayIntegration_RefusalFallback` | Integration | S-21, S-22, S-23, S-24, S-25 | Chain, frame (`request_rejected`), note, effort untouched, Stop |
 | 21 | `agent/TestReplayIntegration_Transitions` (table) | Integration | S-26, S-27, S-41 | Model and route switches; non-native reply holding the open call, both efforts |
 | 22 | `agent/TestReplayIntegration_Restart` | Integration | S-05, S-09 | New series after restart; no notes persisted |
-| 23 | `agent/TestReplayIntegration_LogsAndCounters` | Integration | S-14, S-31, S-32, S-58 | Lines per actual send, correlation fields, note counts, no content leaks, two concurrent sessions, lost reasoning by cause |
+| 23 | `agent/TestReplayIntegration_LogsAndCounters` | Integration | S-14, S-31, S-32, S-58 | Lines per actual send, correlation fields, note counts, no content leaks, two concurrent sessions, lost reasoning by cause. One reply with two causes: each count exactly 1, although several blocks and values are affected; no boundary |
 | 24 | `agent/TestReplayMutants` | Integration | S-01, S-16, S-40 | Always-strip, per-request system timestamp, no admission rule, reordered blocks, re-sent left-out block, guard scanning all tool calls, undeclared logged as declared, a declared cause excusing an unrelated part, a failed attempt used as baseline, a measurement counted as a send: each makes a named test fail |
 | 25 | `src/store/chat/slices/provider-frames.binding-fallback.test.ts` | Unit (Vitest) | S-33, S-34 | Frame → note message, one per turn and pair |
 | 26 | `src/components/chat/SystemMessageRows.provider-fallback-binding.test.tsx` | Unit (Vitest) | S-33, S-36 | Live and replay rows render the line once |
@@ -1269,8 +1271,8 @@ Tests that assert note or instruction content compare bytes **between requests**
 | 42 | `agent/TestReliefNotice_LabelledBlock` | Unit | S-53 | One block of kind `relief_notice` after adding, refreshing and normalizing; no undeclared change; request text as today |
 | 43 | `effortdialect/TestApplyExtraBody_KeepsLeftOutCount` | Unit | S-54 | Count kept with and without an override; value and reason as today |
 | 44 | `bedrock/TestTurnNote_IsNotTheUsersMessage` | Unit | S-57 | Same body and report with and without the note |
-| 45 | `agent/TestExtensionReply_PrivateData` (table) | Integration | S-55 | Rows 1 to 5 of "Extensions", with a built-in and a process hook where the row says so. Checks the stored reply, the next real request body and the count. Fails if an unchanged reply loses its reasoning, or if signed blocks are sent with changed text |
-| 46 | `agent/TestExtensionRequest_PrivateData` (table) | Integration | S-56 | Rows 6 to 9 of "Extensions". Fails if a note becomes a user message, if a label is lost, if an added message inherits a stamp, or if `extension_changed` is not `true` in rows 7 to 9. Control: an undeclared change without an extension logs `false` |
+| 45 | `agent/TestExtensionReply_PrivateData` (table) | Integration | S-55 | Rows 1 to 5 and 10 to 12 of "Extensions", with a built-in and a process hook where the row says so. Checks the arguments the tool really gets, the stored reply, the next real request body and the count. Fails if an unchanged reply loses its reasoning, if signed blocks are sent with changed text, or if a changed argument is lost in running, storing or sending |
+| 46 | `agent/TestExtensionRequest_PrivateData` (table) | Integration | S-56 | Rows 6 to 9 and 13 of "Extensions". Fails if a note becomes a user message, if a label is lost, if an added message inherits a stamp, or if `extension_changed` is not `true` in rows 7 to 9 and 13. Control: an undeclared change without an extension logs `false` |
 
 ### Test datasets
 
@@ -1412,6 +1414,10 @@ Tests that assert note or instruction content compare bytes **between requests**
 | 7 | Before the request, process: adds one message in front of reply 1, in this request only | Added | As sent, plus the message | Not sent | One undeclared change, `messages`, `extension_changed=true` | S-56 |
 | 8 | Before the request, process: changes the text of a message in front of reply 1 | Changed | As sent, with the change | Not sent | One undeclared change, `messages`, `extension_changed=true` | S-56 |
 | 9 | Before the request, process: swaps two messages in front of reply 1 | Reordered | As sent, in the new order | Not sent | One undeclared change, `messages`, `extension_changed=true` | S-56 |
+| 10 | After the reply, two in a row: a built-in changes only the map `Arguments`, with `Function` filled; then a process hook returns everything unchanged | Changed call, two forms | The new arguments; the tool runs with them | None | Count 1 | S-55 |
+| 11 | After the reply, process: returns the reply unchanged; the reply has the form of the Anthropic adapter (`Name` and `Arguments` filled, no `Function`) | Happy, one form | As received, with the provider's argument text; the tool runs with its name and arguments | Kept | Count 0 | S-55 |
+| 12 | After the reply, built-in: changes `Arguments` and the `Function` text to different values | Changed call, conflict | The arguments of the map; the tool runs with them | None | Count 1 | S-55 |
+| 13 | Before the request, process: adds one message in front of reply 1 in request 2 only, and returns request 3 unchanged | Earlier request changed | Request 3 as sent, without that message | Not sent | For request 3: one undeclared change, `messages`, `extension_changed=true` | S-56 |
 
 #### Dataset: Request preparation and actual sends
 
@@ -1518,7 +1524,7 @@ Tests that assert note or instruction content compare bytes **between requests**
 | FR-039 | Only assistant replies and turn notes MUST carry a replay stamp; tool results, user messages and recalled messages MUST NOT. | D2, A10 |
 | FR-040 | The relief notice MUST be a system message with one block of kind `relief_notice`. | D4, A10 |
 | FR-041 | The count of left-out reasoning MUST survive when an operator's extra settings override the effort report. | D8, A10 |
-| FR-042 | Extensions (`before_llm`, `after_llm`) MUST NOT be able to lose or misuse private replay data. Omnipus MUST keep that data on its own side and put it back on every message, and on a reply, whose visible content came back unchanged. A reply whose text or tool calls an extension changed MUST be stored as a changed reply (FR-038), with the extension's change and without an ordered list. A message that an extension changed, added or moved MUST be treated as an ordinary message, and the check of FR-015 applies; its `replay_undeclared_change` line MUST say with `extension_changed` whether an extension changed the request. | D5, D6, A10 |
+| FR-042 | Extensions (`before_llm`, `after_llm`) MUST NOT be able to lose or misuse private replay data. Omnipus MUST keep that data on its own side and put it back on every message, and on a reply, whose visible content came back unchanged. A reply whose text or tool calls an extension changed MUST be stored as a changed reply (FR-038), with the extension's change and without an ordered list. A tool call has two forms: `Name` with `Arguments`, and `Function` with its JSON text. Both MUST be filled and equal before the first extension. After each extension, for the name and for the arguments, the form that this extension changed MUST count; if it changed both, `Name` and `Arguments` MUST count; a form missing from what comes back counts as not changed. The other form MUST then be brought in line, before the next extension, before storing and before running. Whether the reply was changed MUST be decided once, after the last extension. A message that an extension changed, added or moved MUST be treated as an ordinary message, and the check of FR-015 applies; its `replay_undeclared_change` line MUST say with `extension_changed` whether an extension changed the request. | D5, D6, A10 |
 | FR-043 | A reply that had signed reasoning and lost it when it was stored MUST be counted in `replay_turn_summary` under its cause: redacted, shortened, markup removed or extension. This count MUST NOT create a boundary. | D13, A10 |
 
 ## Success Criteria
@@ -1748,3 +1754,13 @@ Review of the update at the top of this document. Verdict: revise; two major fin
 | F6 (minor): an ordinary text block without text | A rule was missing. **The simplest safe one:** the reply gets no ordered list, so its text and tool calls are sent without its reasoning. Neither sending the block back nor leaving it out is confirmed by the documentation. Open for the live check (#2274). | FR-037; test 39; dataset "Reply conversion" row 8; Ambiguity 8 |
 | O1: the loss was not counted | Four counts in the existing summary line, one for each cause. No new boundary. Only signed reasoning is meant; the visible thinking text stays. | FR-043; "Log lines"; S-58; test 23 |
 | Remarks on the tests | Model names: `@` forms, malformed dates, and a provider that is really not Anthropic's. "Transitions" row 4 named a thinking budget, which the adapter no longer sends. The Bedrock note test got its number. | Datasets "Model classes" rows 7 and 9 to 11, "Transitions" row 4; S-57; test 44 |
+
+### Second check of FR-037, FR-038, FR-042 and FR-043
+
+F2 is closed. One major and two minor findings, all checked and accepted.
+
+| Finding | Change | Section(s) |
+|---|---|---|
+| N1 (major): a tool call has two forms, and FR-042 did not say which counts | Confirmed in the code: a filled map wins when a tool runs, a process hook sees only the JSON form, and the Anthropic adapter fills only the other one. So a change by one extension could be lost at the next. The form the extension changed counts, `Name` and `Arguments` if it changed both, and the other one is brought in line after each extension. No new type; FR-038 is unchanged. | FR-042; ADR A10; S-55; test 45; dataset "Extensions" rows 10 to 12 |
+| N2 (minor): no test where only the earlier request was changed | Row added. | S-56; test 46; dataset "Extensions" row 13 |
+| N3 (minor): no test for one reply with two causes | Case added: one per reply and cause, never per block or value. | S-58; test 23 |
