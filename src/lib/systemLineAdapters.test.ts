@@ -44,11 +44,6 @@ const adapterModules = import.meta.glob<{
   ) => Line | null
 }>('./system-line-adapter.ts', { eager: true })
 
-const storeModules = import.meta.glob<{
-  handleSystemLineFrame?: (frame: { type: string }) => boolean
-  getSystemLines?: (sessionId: string) => readonly Line[]
-}>('/src/store/chat/system-lines.ts', { eager: true })
-
 function mapped(carrier: unknown, context?: { turnRunning?: boolean }): Line {
   const adapt = adapterModules['./system-line-adapter.ts']?.carrierToSystemLine
   if (!adapt) {
@@ -311,10 +306,6 @@ describe('new lines that only the server writes (SystemLineFrame)', () => {
   })
 
   it('shows one line when the same record arrives live and again from history (S-55)', () => {
-    const store = storeModules['/src/store/chat/system-lines.ts']
-    if (!store?.handleSystemLineFrame || !store.getSystemLines) {
-      throw new Error('BLOCKED: the chat line store is not implemented — required by notifications spec §7.5')
-    }
     const record = {
       line_id: 'sl-dedupe',
       line_type: 'resolved',
@@ -323,16 +314,21 @@ describe('new lines that only the server writes (SystemLineFrame)', () => {
       created_at: '2026-01-05T09:00:20Z',
     }
 
-    store.handleSystemLineFrame({ type: 'system_line', session_id: 's-dedupe', seq: 9, line: record } as { type: string })
-    store.handleSystemLineFrame({
+    useChatStore.getState().handleFrame({ type: 'system_line', session_id: 's-dedupe', seq: 9, line: record } as never)
+    useChatStore.getState().handleFrame({
       type: 'system_line',
       session_id: 's-dedupe',
       history_origin: { position: '9', entry_id: 'e-9' },
       line: record,
-    } as { type: string })
+    } as never)
 
-    expect(store.getSystemLines('s-dedupe')).toHaveLength(1)
-    expect(store.getSystemLines('s-dedupe')[0]).toMatchObject({ line_id: 'sl-dedupe', text: record.text })
+    // The rows of the chat's message list that hold the line, or draw its words again.
+    const bucket = useChatStore.getState().sessionsById['s-dedupe']
+    const rows = (bucket ? getMessages(bucket) : []).filter(
+      (row) => row.id === record.line_id || row.systemLine?.line_id === record.line_id || row.content === record.text,
+    )
+    expect(rows).toHaveLength(1)
+    expect(rows[0]!.systemLine).toMatchObject({ line_id: 'sl-dedupe', text: record.text })
   })
 })
 

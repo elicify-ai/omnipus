@@ -16,7 +16,6 @@ import { emptySessionState } from '@/store/chat/session'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
-import { useSystemLinesStore } from '@/store/chat/system-lines'
 import { LIVE_REGIONS, watchSpoken } from '@/test/errorLine'
 import { emptyHistoryPage, queryDataWithEmptyHistory, type HistoryReadPort } from '../../../tests/chat-history-paging/legacy-fixtures'
 
@@ -72,7 +71,6 @@ vi.mock('@/lib/memory-observer', () => ({
 import { ChatScreen } from './ChatScreen'
 import { AppConnectionBanner, ChatNoticeLines } from './ConnectionStatus'
 import { RateLimitIndicator } from './RateLimitIndicator'
-import { ChatSystemLines } from './SystemLine'
 
 const SID = 'look-chat'
 const AT = '2026-12-25T09:00:00Z'
@@ -142,7 +140,6 @@ beforeEach(() => {
   useChatStore.setState(useChatStore.getInitialState(), true)
   useSessionStore.setState(useSessionStore.getInitialState(), true)
   useChatPreferencesStore.setState(useChatPreferencesStore.getInitialState(), true)
-  useSystemLinesStore.setState({ bySession: {} })
   useConnectionStore.setState({ isConnected: true, liteMode: false, reconnectPhase: null, reconnectAttempt: 0, connectionError: null, connection: null })
   vi.stubGlobal('ResizeObserver', undefined)
   openEmptyChat()
@@ -286,9 +283,11 @@ describe("the server's own lines (LK-3, LK-4)", () => {
     line: { line_id: `line-${line_type}`, line_type, text, min_level: 'normal', created_at: AT },
   })
 
-  it('the Stop-did-not-fully-work line has an amber sign and brighter text', () => {
+  it('the Stop-did-not-fully-work line has an amber sign and brighter text', async () => {
     const text = 'Stop did not fully work: one tool is still running.'
-    render(<ChatSystemLines sessionId={SID} />)
+    await act(async () => {
+      render(<ChatScreen />)
+    })
 
     receive(systemLine('warning', text))
 
@@ -298,9 +297,11 @@ describe("the server's own lines (LK-3, LK-4)", () => {
     expect(framed(line)).toEqual([])
   })
 
-  it('an information line has a muted sign and muted text', () => {
+  it('an information line has a muted sign and muted text', async () => {
     const text = 'Your request is being handled.'
-    render(<ChatSystemLines sessionId={SID} />)
+    await act(async () => {
+      render(<ChatScreen />)
+    })
 
     receive(systemLine('info', text))
 
