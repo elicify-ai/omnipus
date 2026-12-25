@@ -704,7 +704,7 @@ Parity is semantic: live, reload and paged history render the same `SystemLine` 
 
 | Line action `kind` | Required ids | Behaviour |
 |---|---|---|
-| `switch_model` | `session_id` | opens that chat's model picker (existing) |
+| `switch_model` | `session_id` | opens that chat's model picker (existing). **25 Dec 2026:** the labels **Switch model** and **Pick a new model** both use this action: in the open chat it opens the model picker directly; from another chat it first navigates to that chat, then opens its picker. A group chat line shows no such link |
 | `open_provider_settings` | `provider_id` optional | navigates |
 | `open_task` | `workspace_id`, `task_id` | navigates |
 | `open_performance_settings` | — | navigates |
@@ -954,7 +954,7 @@ One frontend component, **`SystemLine`** (a chat domain component in `src/compon
 | resolved | `CheckCircle` | `--color-success` | regular | "Resolved:" | "Connection to OpenRouter restored after 2 retries (14 s)." (Verbose record line) |
 | needs_you | `HandPalm` | `--color-accent` | semibold | "Needs you:" | "Waiting for your approval to run `git push`." |
 
-- **In progress** (R-SL-4): any type; the icon pulses and the line ends with an animated ellipsis; `prefers-reduced-motion` makes both static.
+- **In progress** (R-SL-4): any type; the icon pulses and the line ends with an animated ellipsis; `prefers-reduced-motion` makes both static. **25 Dec 2026:** only the sign pulses; no dots are added after the sentence (a sentence's own "…" stays as written); with `prefers-reduced-motion` the sign is static.
 - **Announcements**: a live line is announced once when it appears and once per new retry attempt (the existing `ProviderRetryIndicator` once-per-attempt live region is kept); the countdown is never announced; replayed and paged history is never announced. **25 Dec 2026:** the hidden announcement of an error line uses an alert (assertive) role, every other line a status (polite) role; the visible line itself carries no role, so it is read once. Each state is announced once; nothing is announced after a reload or when a line settles.
 - **Provider message**: on the main line in quotes, plain text (no Markdown/HTML), cut at 300 code points with "…" (§13.3).
 - **Action** (R-SL-7): at most one, as a small text `button` at the end of the line with its required ids (§7.6); a stale action says so instead of acting. **25 Dec 2026:** for the restart notice the stale case is met by removing the button once a newer turn exists; the other actions still say when their target is gone.
@@ -3113,7 +3113,7 @@ Setup for every row: the exact candidate commit built and installed per the stan
 | U2 | Approve from chat A in tab 2 | Pop-up gone and entry "Handled" in tab 1 within ~2 s | screenshot pair with timestamps |
 | U3 | Agent asks a question (ask-user card) in chat C; answer it from the centre's **Open** | Card answered, entry handled, pop-up gone | screenshots |
 | U4 | Calendar task due in the next minute that succeeds; then a Calendar task whose agent has an invalid model; then **Run now** on the failing one | `schedule_finished` pop-up (5 s) and entry; `schedule_failed` sticky pop-up and entry; **Open** opens the task on its run; body has no raw error text; Run now gives a `task_failed` entry, not a schedule entry | screenshots + centre |
-| U5 | Add a custom OpenAI-compatible provider with base URL `http://127.0.0.1:9/v1`; send a message with it | Animated amber line "I can't reach …: connection refused. Retrying in … s (attempt 2 of …)…"; one `provider_unreachable` entry + pop-up; after retries an Error line naming the host `127.0.0.1` and "Fix: check your network or proxy." with **Switch model** | screenshots; gateway log lines with `failure_class=network`, one per attempt |
+| U5 | Add a custom OpenAI-compatible provider with base URL `http://127.0.0.1:9/v1`; send a message with it | Animated amber line "I can't reach …: connection refused. Retrying in … s (attempt 2 of …)…"; one `provider_unreachable` entry + pop-up; after retries an Error line naming the host `127.0.0.1` and "Fix: check your network or proxy." with **Switch model**; **25 Dec 2026:** pressing **Switch model** opens this chat's model picker | screenshots (including the open picker); gateway log lines with `failure_class=network`, one per attempt |
 | U6 | Edit that same custom provider's base URL to OpenRouter's API address with a valid key; send again in the same chat | "reachable again" entry for that provider (pop-up 5 s); the unreachable entry shows Handled; at Normal the old retry line is gone; at Verbose one resolved record line | screenshots at Normal and Verbose |
 | U7 | Copy the OpenRouter provider with an invalid key `sk-or-v1-0000000000000000invalid`; send | Error line `OpenRouter rejected the API key: "…"` with the key masked; **Open provider settings** (chat code `provider_auth_failed`); one `provider_error` centre entry for OpenRouter (the account-level incident kind, §14.1); Debug shows ids and details with the key masked | screenshots at Normal/Verbose/Debug; log line `failure_class=api` with masked text |
 | U8 | Profile → Notifications: turn **Task or plan failed** Notify off; make a task fail | No entry, no pop-up; the task chat still shows the failure | screenshots |
