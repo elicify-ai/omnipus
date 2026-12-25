@@ -27,6 +27,9 @@ if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
 }
 
 const routerNavigate = vi.hoisted(() => vi.fn().mockResolvedValue(undefined))
+const CONNECTED_PROVIDERS = vi.hoisted(() => [
+  { id: 'openrouter', name: 'openrouter', display_name: 'OpenRouter', status: 'connected', models: ['z-ai/glm-5.2', 'openai/gpt-4o'] },
+])
 
 vi.mock('@assistant-ui/react', async () => (await import('@/test/assistantUiMock')).createAssistantUiMock())
 
@@ -34,7 +37,11 @@ vi.mock('@tanstack/react-query', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-query')>()
   return {
     ...actual,
-    useQuery: (opts: { queryKey?: readonly unknown[] }) => ({ data: queryDataWithEmptyHistory(opts?.queryKey), isError: false, refetch: vi.fn() }),
+    useQuery: (opts: { queryKey?: readonly unknown[] }) => ({
+      data: opts?.queryKey?.[0] === 'providers' ? CONNECTED_PROVIDERS : queryDataWithEmptyHistory(opts?.queryKey),
+      isError: false,
+      refetch: vi.fn(),
+    }),
     useMutation: () => ({ mutate: vi.fn(), isPending: false }),
     useQueryClient: () => ({ invalidateQueries: vi.fn(), removeQueries: vi.fn() }),
   }
@@ -71,10 +78,11 @@ vi.mock('./composer/TokenCounter', () => ({ TokenCounter: () => null }))
 import { OmnipusComposer } from './ChatScreen'
 import { FailedReplyLine } from './SystemLine'
 import { ConversationKindContext } from './conversationSource'
+import type { ChatMessage } from '@/store/chat/types'
 
 const OPEN_CHAT = 'switch-open-chat'
 
-function failed(sessionId: string) {
+function failed(sessionId: string): Pick<ChatMessage, 'id' | 'content' | 'errorCode' | 'session_id'> {
   return { id: `failed-${sessionId}`, content: 'This model is no longer available.', errorCode: 'model_retired', session_id: sessionId }
 }
 
