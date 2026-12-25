@@ -26,7 +26,7 @@ Two `Dockerfile`s ship in `docker/`. They are not two flavours of the same build
 
 | Image | Dockerfile | How it is built | Browser tools | Python / Node MCP |
 |---|---|---|---|---|
-| **Published release** — `ghcr.io/elicify-ai/omnipus:latest` | [`docker/Dockerfile.goreleaser`](../docker/Dockerfile.goreleaser) | goreleaser hands it a prebuilt per-architecture binary; the Dockerfile copies it onto `debian:trixie-slim` together with the release's own Chrome-for-Testing (x86-64 only) and the PDF renderer for document previews, the system libraries Chrome needs, and a basic font set | x86-64: yes — the release's bundled Chrome-for-Testing. ARM64: no | No |
+| **Published release** — `ghcr.io/elicify-ai/omnipus:latest` | [`docker/Dockerfile.goreleaser`](../docker/Dockerfile.goreleaser) | goreleaser hands it a prebuilt per-architecture binary; the Dockerfile copies it onto `debian:trixie-slim` together with the release's own Chrome-for-Testing (x86-64 only) and the PDF renderer for document previews, the system libraries Chrome needs, a basic font set, and `git`, so a helper started with `isolation` can work in its own copy of a project's repository (see [agents.md](agents.md#workers-and-delegation)) | x86-64: yes — the release's bundled Chrome-for-Testing. ARM64: no | No |
 | **Heavy** — build it yourself | [`docker/Dockerfile.heavy`](../docker/Dockerfile.heavy) | Builds the SPA and the Go binary from source, then layers a full browser and scripting runtime | Yes — bundled Chrome-for-Testing | Yes — Node 24, Python 3, `uv`/`uvx`, `git`, `jq` |
 
 ### One image is the intent, not yet the reality
