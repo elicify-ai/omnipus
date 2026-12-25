@@ -95,14 +95,14 @@ func resolveGitPathValue(raw, base string) (string, bool) {
 // leading or trailing blank, /proc, a special entry, a link loop, a
 // Windows root-relative value) still reports ok false.
 func resolveGitPathValueMissingOK(raw, base string) (resolved string, exists, ok bool) {
-	if p, ok := resolveGitPathValue(raw, base); ok {
+	if p, found := resolveGitPathValue(raw, base); found {
 		return p, true, true
 	}
 	if raw == "" || strings.TrimSpace(raw) != raw || strings.IndexFunc(raw, unicode.IsControl) >= 0 {
 		return "", false, false
 	}
-	p, ok := walkGitPath(raw, base, false)
-	if !ok {
+	p, walked := walkGitPath(raw, base, false)
+	if !walked {
 		return "", false, false
 	}
 	return p, false, true
