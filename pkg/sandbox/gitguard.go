@@ -56,7 +56,6 @@ package sandbox
 
 import (
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -362,8 +361,8 @@ const (
 	repoUnknown
 )
 
-// maxGitFileSize bounds the read of a ".git" file or a "commondir" file; real
-// ones hold one path line.
+// maxGitFileSize bounds the read of a ".git" file, a "commondir" file or
+// "HEAD"; real ones hold one line. A larger file fails closed.
 const maxGitFileSize = 4096
 
 // classifyWorkingDir resolves the repository a git command started in dir
@@ -493,25 +492,23 @@ func readGitdirFile(path, base string) (string, bool) {
 	return filepath.Clean(pointed), true
 }
 
-// readSmallFile reads at most maxGitFileSize bytes of path.
+// readSmallFile reads path, a ".git" file, "commondir" or "HEAD", when it is
+// a regular file of at most maxGitFileSize bytes. It opens without blocking
+// and checks the opened file, so a named pipe in its place, also one swapped
+// in after an earlier check, cannot hang the guard; a larger file is not read
+// whole and returns ok false, which callers treat as unresolvable.
 func readSmallFile(path string) (string, bool) {
-	// #nosec G304 -- reading git metadata at the path under inspection is
-	// this function's purpose; it only reads, and at most maxGitFileSize bytes.
-	f, err := os.Open(path)
+	f, err := openGitFileNoBlock(path)
 	if err != nil {
 		return "", false
 	}
-	buf := make([]byte, maxGitFileSize)
-	n, err := io.ReadFull(f, buf)
+	data, readOK := readRegularBounded(f, maxGitFileSize)
 	// A failed close counts as a failed read: callers then treat the target
 	// as unresolvable, which fails closed.
-	if closeErr := f.Close(); closeErr != nil {
+	if closeErr := f.Close(); closeErr != nil || !readOK {
 		return "", false
 	}
-	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return "", false
-	}
-	return string(buf[:n]), true
+	return string(data), true
 }
 
 // gitCommonDir returns the resolved common dir of the git dir gitDir: the

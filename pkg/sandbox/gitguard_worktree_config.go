@@ -150,7 +150,7 @@ func readCoreWorktree(p string) ([]string, bool) {
 		}
 		return nil, false
 	}
-	f, err := openConfigNoBlock(p)
+	f, err := openGitFileNoBlock(p)
 	if err != nil {
 		return nil, false
 	}
