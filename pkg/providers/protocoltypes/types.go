@@ -41,6 +41,10 @@ type LLMResponse struct {
 	// ThinkingBlocks carries opaque signed provider blocks for model replay,
 	// separate from display reasoning and every public wire projection.
 	ThinkingBlocks []string `json:"-"`
+	// ReplyBlocks is the whole reply in received order, for the agent to store
+	// on the message (Message.ReplyBlocks). In-process only: never serialized.
+	// nil when the provider does not record the order.
+	ReplyBlocks []ReplyBlock `json:"-"`
 	// Diagnostics is a content-free summary of what the provider's stream
 	// delivered, for the agent loop's empty-answer warning (provider hotfix
 	// H5). In-process only: never serialised, never shown to a user. nil
@@ -125,6 +129,105 @@ type ContentBlock struct {
 	Type         string        `json:"type"` // "text"
 	Text         string        `json:"text"`
 	CacheControl *CacheControl `json:"cache_control,omitempty"`
+	// Kind says which part of the system prompt this block is. In-process
+	// only: never serialized, never archived.
+	Kind SystemBlockKind `json:"-"`
+}
+
+// SystemBlockKind names what a system block holds. The code that renders the
+// block sets it; no reader infers it from the text. The empty kind means "not
+// labeled" and must be compared as strictly as SystemBlockInstructions, so a
+// forgotten label can never excuse a change.
+type SystemBlockKind string
+
+const (
+	// SystemBlockInstructions is content rendered once per request series.
+	SystemBlockInstructions SystemBlockKind = "instructions"
+	// SystemBlockBreadcrumb is the relief breadcrumb, a history projection.
+	SystemBlockBreadcrumb SystemBlockKind = "breadcrumb"
+	// SystemBlockReliefNotice is the relief notice, a history projection.
+	SystemBlockReliefNotice SystemBlockKind = "relief_notice"
+)
+
+// ReplayStamp ties a message to the request series that produced it: all
+// provider attempts of one turn in one process. The zero value means "not
+// stamped"; a message from an earlier turn or rebuilt from the archive has it,
+// and its reasoning is never sent again. A stamp is set once, when the message
+// joins the series, and never rewritten.
+type ReplayStamp struct { // not-wire-format: in-process replay state only
+	// Series identifies the request series; "" only on an unstamped message.
+	// A turn note carries its series too, and leaves the other fields zero.
+	Series string
+	// Generation counts the series' boundaries, from 1. Reasoning may be sent
+	// only while its generation is the current one.
+	Generation int
+	// NotReplayable marks a reply whose content was changed when it was
+	// stored (redacted or shortened arguments): none of its reasoning may be
+	// sent, in any generation.
+	NotReplayable bool
+}
+
+// ReplyBlockKind names what a ReplyBlock holds.
+type ReplyBlockKind string
+
+const (
+	ReplyBlockText ReplyBlockKind = "text"
+	// ReplyBlockReasoning covers readable and redacted reasoning alike; the
+	// payload itself says which one it is.
+	ReplyBlockReasoning ReplyBlockKind = "reasoning"
+	ReplyBlockToolCall  ReplyBlockKind = "tool_call"
+)
+
+// ReplyBlock is one content block of an assistant reply, at its position in
+// the order the provider sent it. It holds only strings, so copying a slice of
+// blocks copies them completely.
+type ReplyBlock struct { // not-wire-format: in-process replay state only
+	Kind ReplyBlockKind
+	// Text is the text of a ReplyBlockText block.
+	Text string
+	// Reasoning is the opaque signed payload of a ReplyBlockReasoning block,
+	// in the same encoding as an element of Message.ThinkingBlocks.
+	Reasoning string
+	// ToolCallID, ToolName and ToolArguments (JSON text) describe a
+	// ReplyBlockToolCall block. Redacted or shortened arguments replace the
+	// original here as well; the original is not kept.
+	ToolCallID    string
+	ToolName      string
+	ToolArguments string
+}
+
+// TurnNoteKind names a note the agent adds to a turn's messages as a
+// user-role message. "" means the message is not a turn note. A note is never
+// treated as the user's own message.
+type TurnNoteKind string
+
+const (
+	TurnNoteClock      TurnNoteKind = "clock"
+	TurnNoteScratchpad TurnNoteKind = "scratchpad"
+	TurnNoteGoalRubric TurnNoteKind = "goal_rubric"
+	TurnNoteManifest   TurnNoteKind = "manifest"
+)
+
+// ReasoningBindingError reports that a provider refused a request because a
+// replayed reasoning block is bound to a different conversation. It wraps the
+// provider's own error, so status, failover reason and message stay those of
+// Err. Find it with errors.As.
+type ReasoningBindingError struct {
+	Err error
+}
+
+func (e *ReasoningBindingError) Error() string {
+	if e == nil || e.Err == nil {
+		return "replayed reasoning refused by the provider"
+	}
+	return e.Err.Error()
+}
+
+func (e *ReasoningBindingError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
 }
 
 type Message struct {
@@ -143,6 +246,16 @@ type Message struct {
 	SystemParts      []ContentBlock    `json:"system_parts,omitempty"` // structured system blocks for cache-aware adapters
 	ToolCalls        []ToolCall        `json:"tool_calls,omitempty"`
 	ToolCallID       string            `json:"tool_call_id,omitempty"`
+	// Replay, ReplyBlocks and TurnNote are in-process state of the running
+	// turn: never serialized, never archived, never part of a request as such.
+	Replay ReplayStamp `json:"-"`
+	// ReplyBlocks is an assistant reply as stored, in received order: the one
+	// source for sending that reply back. Content, ToolCalls and
+	// ThinkingBlocks are views of it. nil = no ordered reply is known, and the
+	// message is sent as text and tool calls without reasoning. Never edit the
+	// blocks of a stored message; replace the slice on a copy.
+	ReplyBlocks []ReplyBlock `json:"-"`
+	TurnNote    TurnNoteKind `json:"-"`
 }
 
 type ToolDefinition struct {

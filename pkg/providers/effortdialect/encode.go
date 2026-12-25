@@ -35,6 +35,9 @@ type Sent struct {
 	// (a single native client): the record then still names the answering
 	// pair (FR-058). "" = not reported.
 	Provider string
+	// ReasoningLeftOut counts the replayed reasoning blocks the adapter was
+	// given but left out of the final body. 0 = none left out.
+	ReasoningLeftOut int
 }
 
 // Requested returns the resolved effort value the loop asked the adapter to
