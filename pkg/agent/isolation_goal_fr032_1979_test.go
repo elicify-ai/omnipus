@@ -344,6 +344,13 @@ func TestIsolationGoal1979_CheckedBeforeTheUnchangedCopyIsRemoved(t *testing.T) 
 	}
 	// Both checks pass only at the copy's root: readme.txt with "one" is the
 	// project's file, and the shared work folder has no such file at its root.
+	// The goal check runs in its own goroutine, which can still be writing the
+	// parent's session when the record is final; AgentLoop.Close does not wait
+	// for it, so the test does.
+	judged := make(chan string, 4)
+	oldDone := goalDeferredAdjudicationDoneFn
+	goalDeferredAdjudicationDoneFn = func(sessionID string) { judged <- sessionID }
+	t.Cleanup(func() { goalDeferredAdjudicationDoneFn = oldDone })
 	res, err := f.l.Launch(context.Background(), steer.LaunchRequest{
 		SteeringSessionID: f.steerer,
 		TargetAgentID:     testDefaultAgentID,
@@ -368,6 +375,11 @@ func TestIsolationGoal1979_CheckedBeforeTheUnchangedCopyIsRemoved(t *testing.T) 
 	case <-claimed:
 	case <-time.After(30 * time.Second):
 		t.Fatal("PRECONDITION: the helper never claimed its goal")
+	}
+	select {
+	case <-judged:
+	case <-time.After(60 * time.Second):
+		t.Fatal("the goal check never finished")
 	}
 	var rec *session.LifecycleRecord
 	deadline := time.Now().Add(60 * time.Second)
