@@ -248,6 +248,31 @@ func (m *BrowserManager) Session(sessionID string) (context.Context, error) {
 	return m.sessionUnderGate(context.Background(), sessionID)
 }
 
+// activeTabContext returns the active tab's OWN context — the context the
+// tab's CDP work runs on — without Session()'s side effects: no legacy-tab
+// command gate, no crash-recovery tab creation. elementAwareTimeout's
+// diagnosis probe derives its budget from this context, which is the whole
+// point: the caller's wait context may already be expired when the diagnosis
+// runs (a page limit that ended before the tool's own wait), and a probe
+// created from it would be born dead and misreport a healthy tab as stuck
+// (review of 007217355, silent-failure F2). Derived from the tab itself, the
+// look still ends at once when the tab closes or a Stop cancels it — and an
+// already-dead tab is reported as gone instead of silently probed, exactly
+// because Session() here would CREATE a fresh tab and probe the wrong page.
+func (m *BrowserManager) activeTabContext(sessionID string) (context.Context, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	se, ok := m.sessions[sessionID]
+	if !ok {
+		return nil, fmt.Errorf("no browser session %q", sessionID)
+	}
+	tab := se.active()
+	if tab == nil || tab.ctx == nil || tab.ctx.Err() != nil {
+		return nil, fmt.Errorf("the tab is no longer alive")
+	}
+	return tab.ctx, nil
+}
+
 func (m *BrowserManager) sessionWithContext(ctx context.Context, sessionID string) (context.Context, error) {
 	// Cancels collected under m.mu and run after it is dropped (see the
 	// crash-recovery branch below). Declared out here so the retry loop reuses

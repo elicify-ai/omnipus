@@ -33,6 +33,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -219,4 +220,190 @@ func TestElementTimeout_E2E_UnrecordedWedgeStillReportsStuckTab(t *testing.T) {
 	// Unwedge, so the deferred cleanups are not fighting a blocked renderer.
 	unwedge := dialogTool.Execute(context.Background(), map[string]any{"accept": false})
 	require.False(t, unwedge.IsError, "dismissing the alert must succeed; got: %s", unwedge.ForLLM)
+}
+
+// ---------------------------------------------------------------------------
+// Fix round 2 — the diagnosis must stay honest about its OWN conditions.
+//
+// Review of 007217355, silent-failure F2 and test-review F2/F3, code review
+// F2/F3:
+//
+//   - the diagnosis probe derived its budget from the caller's ALREADY
+//     EXPIRED context, so whenever the page limit ended before the wait
+//     (browser_wait with timeout_ms above the page limit; get_text's 8s
+//     wait under a page limit below 8s), the probe was born dead and a
+//     HEALTHY tab got the stuck-tab message. The probe now derives its
+//     budget from the tab's own context — never born dead, still ended at
+//     once by a closed tab or a Stop.
+//   - a temporary marker (text= and role= locators) that lost its element
+//     because the page replaced it was reported as the CALLER's locator
+//     matching nothing. Marker absence now says the page changed; the
+//     locator may still match.
+// ---------------------------------------------------------------------------
+
+// elementPageLimitFixtureHTML — the same shape as elementTimeoutFixtureHTML;
+// nothing on the page matches .absent-1995.
+const elementPageLimitFixtureHTML = `<!DOCTYPE html>
+<html>
+<head><title>Element Page Limit Fixture</title></head>
+<body>
+  <div id="probe">alive</div>
+</body>
+</html>`
+
+// elementPageLimitPage boots real Chrome with a PageTimeout the test chooses
+// — the point of these cases is a page limit SHORTER than the tool's own
+// wait, the shape where the diagnosis used to be born dead.
+func elementPageLimitPage(t *testing.T, pageLimit time.Duration) (*tools.ToolRegistry, *BrowserManager) {
+	t.Helper()
+	skipIfNoBrowser(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(elementPageLimitFixtureHTML))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	cfg := testBrowserCfg(t)
+	cfg.PageTimeout = pageLimit
+	registry, mgr := newPermissiveRegistry(t, cfg)
+	mgr.memoryPressureFn = func(int) (bool, bool) { return false, true }
+
+	res := mustGetTool(t, registry, "browser_navigate").Execute(context.Background(), map[string]any{"url": srv.URL})
+	require.False(t, res.IsError, "navigate must succeed; got: %s", res.ForLLM)
+	return registry, mgr
+}
+
+// rendererStillAnswers proves the tab was HEALTHY when the tool gave up: a
+// fresh evaluate on the same tab must return. A tab that answers is not a
+// tab that "stopped answering".
+func rendererStillAnswers(t *testing.T, mgr *BrowserManager) {
+	t.Helper()
+	tabCtx, err := mgr.Session(testSessionID)
+	require.NoError(t, err)
+	var sum int
+	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(`1+1`, &sum)),
+		"the renderer must still answer after the failure — the diagnosis must not have killed the tab")
+	require.Equal(t, 2, sum)
+}
+
+// TestElementTimeout_E2E_PageLimitExpiresBeforeTheWait — G3: when the page
+// limit ends before the tool's own wait (browser_wait with timeout_ms above
+// the page limit; get_text's 8s presence wait under a 3s page limit), the tab
+// is healthy and the locator is simply absent: the answer must be NOT FOUND,
+// never the stuck-tab text. The diagnosis's extra look may take at most three
+// seconds beyond the page limit — pinned here as a NUMBER (page limit + 4s
+// hard ceiling), not read from the program's constant.
+//
+// RED on the pre-round-2 code: the probe derived its budget from the expired
+// context, got no answer, and both tools reported the tab as stuck.
+func TestElementTimeout_E2E_PageLimitExpiresBeforeTheWait(t *testing.T) {
+	const pageLimit = 3 * time.Second
+
+	t.Run("browser_get_text with an 8s wait under a 3s page limit", func(t *testing.T) {
+		registry, mgr := elementPageLimitPage(t, pageLimit)
+
+		start := time.Now()
+		res := mustGetTool(t, registry, "browser_get_text").
+			Execute(context.Background(), map[string]any{"selector": ".absent-1995"})
+		elapsed := time.Since(start)
+
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "a selector matching nothing must error; got: %s", res.ForLLM)
+		assert.Contains(t, res.ForLLM, `element ".absent-1995" not found`,
+			"the page limit ended before the wait — the locator is still simply absent; got: %s", res.ForLLM)
+		assert.NotContains(t, res.ForLLM, "stopped answering",
+			"a healthy tab whose page limit expired is not a tab that stopped answering; got: %s", res.ForLLM)
+		assert.NotContains(t, res.ForLLM, "browser_handle_dialog",
+			"the stuck-tab dialog advice must not appear for an absent element; got: %s", res.ForLLM)
+		rendererStillAnswers(t, mgr)
+		// The look may run at most three seconds beyond the page limit
+		// (pinned as a number: +4s hard ceiling leaves one second of
+		// scheduling tolerance).
+		assert.Less(t, elapsed, pageLimit+(4*time.Second),
+			"the diagnosis may add at most three seconds beyond the page limit; took %s", elapsed)
+	})
+
+	t.Run("browser_wait with timeout_ms above the page limit", func(t *testing.T) {
+		registry, mgr := elementPageLimitPage(t, pageLimit)
+
+		start := time.Now()
+		res := mustGetTool(t, registry, "browser_wait").
+			Execute(context.Background(), map[string]any{"selector": ".absent-1995", "timeout_ms": float64(10000)})
+		elapsed := time.Since(start)
+
+		require.NotNil(t, res)
+		require.True(t, res.IsError, "a selector matching nothing must error; got: %s", res.ForLLM)
+		assert.Contains(t, res.ForLLM, `element ".absent-1995" not found`,
+			"the requested wait outlived the page limit — the answer is still not found; got: %s", res.ForLLM)
+		assert.NotContains(t, res.ForLLM, "stopped answering",
+			"a healthy tab whose page limit expired is not a tab that stopped answering; got: %s", res.ForLLM)
+		rendererStillAnswers(t, mgr)
+		assert.Less(t, elapsed, pageLimit+(4*time.Second),
+			"the diagnosis may add at most three seconds beyond the page limit; took %s", elapsed)
+	})
+}
+
+// elementReplaceFixtureHTML — one element matching text=hello, and a
+// MutationObserver that replaces ANY node the resolver marks with an equal
+// twin the moment the marker attribute lands. This is the "page replaces the
+// element with an equal one" case: the locator still matches something, but
+// the temporary marker is gone.
+const elementReplaceFixtureHTML = `<!DOCTYPE html>
+<html>
+<head><title>Element Replace Fixture</title></head>
+<body>
+  <span id="first">hello</span>
+  <script>
+    new MutationObserver(function (muts) {
+      muts.forEach(function (m) {
+        if (m.type === "attributes" && m.target.hasAttribute("data-omnipus-tsel")) {
+          var el = m.target;
+          var twin = document.createElement("span");
+          twin.textContent = el.textContent;
+          el.parentNode.replaceChild(twin, el);
+        }
+      });
+    }).observe(document.documentElement, {attributes: true, attributeFilter: ["data-omnipus-tsel"], subtree: true});
+  </script>
+</body>
+</html>`
+
+// TestElementTimeout_E2E_ReplacedElementReportsPageChanged — G6: a lost
+// temporary marker is NOT "the locator matches nothing". The page replaced
+// the element the resolver had picked (the equal twin still matches
+// text=hello), so the honest answer is that the element found first is gone
+// because the page changed — try again — never a not-found claim about the
+// caller's locator.
+//
+// RED on the pre-round-2 code: the probe confirmed the marker absent and the
+// tool answered "element ... not found — nothing matching it is on the page".
+func TestElementTimeout_E2E_ReplacedElementReportsPageChanged(t *testing.T) {
+	skipIfNoBrowser(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(elementReplaceFixtureHTML))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	registry, mgr := newPermissiveRegistry(t, testBrowserCfg(t))
+	mgr.memoryPressureFn = func(int) (bool, bool) { return false, true }
+	res := mustGetTool(t, registry, "browser_navigate").Execute(context.Background(), map[string]any{"url": srv.URL})
+	require.False(t, res.IsError, "navigate must succeed; got: %s", res.ForLLM)
+
+	got := mustGetTool(t, registry, "browser_get_text").
+		Execute(context.Background(), map[string]any{"text": "hello"})
+	require.NotNil(t, got)
+	require.True(t, got.IsError, "the read must fail — the element it resolved was replaced mid-call; got: %s", got.ForLLM)
+	assert.Contains(t, got.ForLLM, "matched first is gone",
+		"the honest answer names the replaced element, not the caller's locator; got: %s", got.ForLLM)
+	assert.Contains(t, got.ForLLM, "try the same",
+		"the answer must point at retrying the locator on the current page; got: %s", got.ForLLM)
+	assert.NotContains(t, got.ForLLM, "not found",
+		"the twin still matches text=hello — the locator does NOT match nothing; got: %s", got.ForLLM)
+	assert.NotContains(t, got.ForLLM, "stopped answering",
+		"the page answered; the tab is not stuck; got: %s", got.ForLLM)
 }

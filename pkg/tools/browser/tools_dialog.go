@@ -467,40 +467,74 @@ func isCDPTimeout(err error) bool {
 // wait + 3s.
 const elementProbeTimeout = 3 * time.Second
 
+// locatorLook is what the page check answers: whether anything matches the
+// selector in the live document right now and, when something does, whether
+// that element is MEASURED visible (nonzero rendered box, not
+// display:none/visibility:hidden). Both answers come from one live-DOM
+// evaluate. Presence alone must never be promoted into a visibility claim —
+// that exact promotion misdiagnosed a now-visible element as permanently
+// hidden (review of 007217355, silent-failure F3): if the look did not
+// measure hiddenness, the message may not claim it.
+type locatorLook struct {
+	Found   bool `json:"found"`
+	Visible bool `json:"visible"`
+}
+
 // probeLocatorFn is the CDP seam for elementAwareTimeout's page check,
 // swappable for the same reason handleJavaScriptDialogFn is: the diagnosis
 // logic is assertable without Chrome (element_timeout_test.go asserts each
 // branch at this seam), while element_timeout_e2e_test.go drives the real
 // page check against real Chrome.
-var probeLocatorFn = func(ctx context.Context, selector string) (bool, error) {
+var probeLocatorFn = func(ctx context.Context, selector string) (locatorLook, error) {
 	return probeLocatorPresent(ctx, selector)
 }
 
 // probeLocatorPresent asks the PAGE — one Runtime.evaluate, no chromedp
-// cached node state — whether selector matches any element right now.
+// cached node state — whether selector matches any element right now, and
+// whether that element is measured visible.
 //
 // Why the page and not the tab's own CDP bookkeeping: a tab can be alive
 // while its cached element numbers are stale (see dialogAwareTimeout's
 // OBSERVED 2026-09-02 note — fixed in f8f28a020, but staleness of that kind
 // is not a bug you delete once), and in exactly that state a wait runs into
-// its deadline although the element EXISTS. document.querySelector consults
-// the live DOM and cannot inherit that staleness, so a clean "nothing
-// matches" from here is page evidence, not a cached guess.
+// its deadline although the element EXISTS. document.querySelector and
+// getBoundingClientRect consult the live document and cannot inherit that
+// staleness, so a clean answer from here is page evidence, not a cached
+// guess.
 //
 // The selector is embedded via json.Marshal — inert string data, never
 // raw-concatenated — the same injection-safety discipline buildTextSelectorScript
 // documents; it must not be weakened, because the selector is model-supplied.
-func probeLocatorPresent(ctx context.Context, selector string) (bool, error) {
+func probeLocatorPresent(ctx context.Context, selector string) (locatorLook, error) {
 	selJSON, err := json.Marshal(selector)
 	if err != nil {
-		return false, err
+		return locatorLook{}, err
 	}
-	script := fmt.Sprintf(`(function(){ return document.querySelector(%s) !== null; })()`, selJSON)
-	var present bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(script, &present)); err != nil {
-		return false, err
+	script := fmt.Sprintf(`(function(){
+  var el = document.querySelector(%s);
+  if (!el) { return {found: false, visible: false}; }
+  var box = el.getBoundingClientRect();
+  var style = window.getComputedStyle(el);
+  var visible = box.width > 0 && box.height > 0 &&
+    style.display !== 'none' && style.visibility !== 'hidden';
+  return {found: true, visible: visible};
+})()`, selJSON)
+	var look locatorLook
+	if err := chromedp.Run(ctx, chromedp.Evaluate(script, &look)); err != nil {
+		return locatorLook{}, err
 	}
-	return present, nil
+	return look, nil
+}
+
+// isMarkerSelector reports whether the selector is one of the temporary
+// markers the resolvers stamp on a node they picked
+// (resolveTextTarget/stampAXWinner: [data-omnipus-tsel="<token>"]). A marker
+// can vanish because the page replaced the element AFTER it was resolved —
+// its absence is page evidence about the MARKER, never about the agent's
+// original locator, which may still match something (review of 007217355,
+// code review F3).
+func isMarkerSelector(selector string) bool {
+	return strings.HasPrefix(selector, "[") && strings.Contains(selector, textMarkerAttr)
 }
 
 // elementAwareTimeout is the locator-tool counterpart of dialogAwareTimeout —
@@ -516,40 +550,57 @@ func probeLocatorPresent(ctx context.Context, selector string) (bool, error) {
 // why "the tab answered something recently" would NOT do: a tab can be alive
 // while its cached element numbers are stale, and then the wait also runs
 // into its deadline although the element EXISTS. So the decision is made from
-// the page itself — one separately bounded querySelector probe
-// (probeLocatorPresent, elementProbeTimeout) — split five ways:
+// the page itself — one separately bounded look (probeLocatorPresent,
+// elementProbeTimeout) — split seven ways:
 //
 //   - A dialog IS recorded: dialogAwareTimeout's confirmed-dialog message,
-//     and the probe never runs — the wedged renderer cannot answer it, and
+//     and the look never runs — the wedged renderer cannot answer it, and
 //     the dialog IS the answer.
-//   - The probe answers and nothing matches: "element %q not found", naming
-//     the locator the agent used — never the stuck-tab text.
-//   - The probe answers and the element is there, but the caller awaited
-//     VISIBILITY (browser_wait): "did not become visible within the wait
-//     budget" — the truthful answer for an element that exists but is hidden.
-//   - The probe answers and the element is there where only PRESENCE was
-//     awaited (browser_get_text): the deadline is stale tab state, not a
-//     missing element — today's stuck-tab recovery advice stands verbatim
-//     (suspectedDialogAdvice), now prefixed with the evidence that the
+//   - The look gets no answer within its own budget (a deadline on a tab
+//     that is still alive): the tab really is not answering — exactly
+//     today's hedged stuck-tab message, byte for byte (stuckTabError). This
+//     is the ONLY path to the stuck-tab text.
+//   - The look got no answer for another reason (a JavaScript error, a
+//     protocol failure, the page changed under the check): the cause is
+//     named, never converted into stuck-tab or not-found wording. A page
+//     that answers with an error has ANSWERED.
+//   - The tab went away (closed, crashed, stopped) before or during the
+//     look: say so — nothing is left to check. (The look derives its budget
+//     from the tab's own context — mgr.activeTabContext — so it is never
+//     born dead when the caller's wait context expired first, and a closed
+//     tab or a Stop still ends it at once.)
+//   - The look answers and nothing matches: if the failed call addressed a
+//     TEMPORARY MARKER (text=/role= resolution), the marker's element was
+//     resolved and then lost — the page changed; the original locator may
+//     still match, so the answer says that, never "not found". A plain CSS
+//     locator matching nothing IS a missing element: "element %q not
+//     found", naming the locator the agent used — never the stuck-tab text.
+//   - The look answers, the element is there and MEASURED hidden, and the
+//     caller awaited VISIBILITY (browser_wait): "did not become visible",
+//     with the measured state named — the truthful answer, and only ever
+//     from a look that measured it.
+//   - The look answers, the element is there and VISIBLE now (wait case):
+//     the wait ended without finishing — trying the same wait again is the
+//     right step, with the stale-tab advice as the second step. Where only
+//     PRESENCE was awaited (browser_get_text), the deadline is stale tab
+//     state, not a missing element — today's recovery advice stands
+//     verbatim (suspectedDialogAdvice), prefixed with the evidence that the
 //     element is on the page.
-//   - The probe itself gets no answer within its own budget: the tab really
-//     is not answering — exactly today's hedged stuck-tab message, byte for
-//     byte (stuckTabError).
 //
 // Returns (rewritten, true) / (nil, false) under the same contract as
-// dialogAwareTimeout. The caller passes the same tab context its failed CDP
-// call ran on (minus its own shorter wait deadline, which has already been
-// cancelled by the time this runs), the INTERNAL selector the failed call
-// addressed (marker or plain CSS — both are ordinary CSS the page can
-// resolve), and the locator as the AGENT wrote it (displayTarget) for the
-// message. Never call this from a tool that does not act on an element:
-// without a locator the probe has nothing to ask the page, and
-// dialogAwareTimeout is already the right answer there.
+// dialogAwareTimeout. The caller passes the INTERNAL selector the failed
+// call addressed (marker or plain CSS — both are ordinary CSS the page can
+// resolve) and the locator as the AGENT wrote it (displayTarget) for the
+// message. The caller's wait context is deliberately NOT passed: the look's
+// budget derives from the tab's own context, so a page limit that ended
+// before the wait cannot make the look dead on arrival. Never call this from
+// a tool that does not act on an element: without a locator the look has
+// nothing to ask the page, and dialogAwareTimeout is already the right
+// answer there.
 func elementAwareTimeout(
 	mgr *BrowserManager,
 	sessionID, toolName string,
 	err error,
-	tabCtx context.Context,
 	targetSelector, displayTarget string,
 	awaitVisibility bool,
 ) (error, bool) {
@@ -561,31 +612,82 @@ func elementAwareTimeout(
 		return dialogBlockedError(toolName, dlg), true
 	}
 
-	probeCtx, probeCancel := context.WithTimeout(tabCtx, elementProbeTimeout)
-	present, perr := probeLocatorFn(probeCtx, targetSelector)
+	// The look's budget derives from the TAB's own context — never from the
+	// caller's wait context, which may already be expired (a page limit that
+	// ended before the tool's own wait). A look created from an expired
+	// context cannot answer anything, and converting that into a stuck-tab
+	// claim misdiagnosed healthy tabs (review of 007217355, silent-failure
+	// F2). Deriving from the tab keeps the other property too: a closed tab
+	// or a Stop cancels the tab context and ends the look at once.
+	liveCtx, liveErr := mgr.activeTabContext(sessionID)
+	if liveErr != nil {
+		return fmt.Errorf("%s: the tab went away (closed or crashed), so there is nothing left to check — "+
+			"re-open the page and retry", toolName), true
+	}
+	probeCtx, probeCancel := context.WithTimeout(liveCtx, elementProbeTimeout)
+	look, perr := probeLocatorFn(probeCtx, targetSelector)
 	probeCancel()
 
 	switch {
 	case perr != nil:
-		// The page would not answer even the tiny probe: a genuinely stuck
-		// tab, and today's advice is the right answer. This is also the
-		// degrade path for an expired tab context (a wait that outlived
-		// PageTimeout): the probe fails immediately and the message is what
-		// the agent always got.
-		return stuckTabError(mgr, sessionID, toolName), true
-	case !present:
+		// A dialog recorded while the look ran IS the answer (it wedged the
+		// renderer between the wait's deadline and the look).
+		if dlg := mgr.PendingDialogOn(sessionID); dlg != nil {
+			return dialogBlockedError(toolName, dlg), true
+		}
+		if isCDPTimeout(perr) {
+			if liveCtx.Err() != nil {
+				// The tab's own context ended during the look: the tab went
+				// away — that is a different answer from a tab that sits
+				// there and does not answer.
+				return fmt.Errorf("%s: the tab went away (closed or crashed) while the final check ran — "+
+					"re-open the page and retry", toolName), true
+			}
+			// The page would not answer even the tiny, freshly-budgeted
+			// look: a genuinely stuck tab, and today's advice is the right
+			// answer. This is the ONLY path to the stuck-tab text.
+			return stuckTabError(mgr, sessionID, toolName), true
+		}
+		// The page ANSWERED — with a script error, a protocol failure, or an
+		// execution context that changed under the check. Say what came
+		// back; never swallow it into stuck-tab or not-found wording.
+		return fmt.Errorf("%s: the final check on element %q failed before it could answer: %v — "+
+			"the page may have changed during the check; retry the %s",
+			toolName, displayTarget, perr, toolName), true
+	case !look.Found:
+		if isMarkerSelector(targetSelector) {
+			// The resolver had picked an element and stamped it; the marker
+			// is gone now. That is page evidence about the MARKER, not about
+			// the agent's locator — the page may have replaced the element
+			// with an equal one that still matches (review of 007217355,
+			// code review F3). Say the page changed; never "not found".
+			return fmt.Errorf("%s: the element that %q matched first is gone — the page replaced or removed "+
+				"it while the %s ran. The page changed; try the same %s again on the current page",
+				toolName, displayTarget, toolName, toolName), true
+		}
 		// Page evidence: nothing matching the locator is on the page. The
 		// issue #1995 answer — and never the stuck-tab text.
 		return fmt.Errorf("%s: element %q not found — nothing matching it is on the page",
 			toolName, displayTarget), true
-	case awaitVisibility:
-		// The element exists but never satisfied a visibility wait: browser_wait's
-		// truthful answer, pointing at the tool that reads presence instead.
+	case awaitVisibility && !look.Visible:
+		// Measured hidden: the look observed the element's rendered state,
+		// so the visibility answer is EARNED. It stays bounded to what was
+		// observed — no claim that a future wait can never succeed (the
+		// element may simply become visible).
 		return fmt.Errorf("%s: element %q is on the page but did not become visible within the wait "+
-			"budget — it exists but is hidden (display:none, visibility:hidden, opacity:0, or zero-size), "+
-			"so a visibility wait can never satisfy it; use browser_get_text, which reads DOM presence "+
-			"rather than visibility, when you only need the element's content or to confirm it exists",
+			"budget — the check measured it hidden right now (no rendered box, display:none, "+
+			"visibility:hidden, or equivalent), so a visibility wait cannot succeed while it stays hidden; "+
+			"use browser_get_text, which reads DOM presence rather than visibility, when you only need "+
+			"the element's content or to confirm it exists",
 			toolName, displayTarget), true
+	case awaitVisibility:
+		// The element is there and VISIBLE right now — the wait failed
+		// anyway. Retrying is the honest next step (the state may have been
+		// stale or mid-change); the stale-tab advice is the second step.
+		return fmt.Errorf("%s: element %q is on the page and visible right now, so the wait ended without "+
+			"finishing — trying the same wait again is the right step; if it fails again, the tab is likely "+
+			"holding stale element state — %s",
+			toolName, displayTarget, suspectedDialogAdvice(mgr, sessionID)), true
 	default:
 		// The element IS on the page and the caller only awaited presence:
 		// the deadline is stale tab state, not a missing element. Keep the
