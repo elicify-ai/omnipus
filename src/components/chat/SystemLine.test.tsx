@@ -11,6 +11,7 @@ import { type ComponentProps, type ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Check, Clock, Info, Warning, XCircle, type Icon, type IconWeight } from '@phosphor-icons/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { ProviderRetryIndicator } from './ProviderRetryIndicator'
 
@@ -261,7 +262,7 @@ describe('the line action (R-SL-7)', () => {
 
   it('is one button at the end of the line that hands its action back', () => {
     const onAction = vi.fn()
-    const text = 'This model is no longer offered.'
+    const text = llmErrorUserMessages.model_retired
     const { container } = renderLine({ line: line({ line_type: 'error', text, action }), provenance: 'history', onAction })
 
     const buttons = screen.getAllByRole('button')

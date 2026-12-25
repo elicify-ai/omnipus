@@ -30,6 +30,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// judgeConclusionPlain is the plain judge sentence of §13.2.
+const judgeConclusionPlain = "The Judge's conclusion could not be fully saved or delivered. " +
+	"Check disk space, file permissions and the chat's channel connection, then reload the chat. " +
+	"Set Detail level to Verbose in chat settings for details."
+
 // wordingBaseline lists, per code, sentences the catalogue must hold.
 var wordingBaseline = map[string][]string{
 	"media_unsupported":    {`{model} can't read this attachment. {provider} said: "{provider_says}". Send the file in another format, or switch to a model that reads it.`},
@@ -210,6 +215,18 @@ func TestCatalogueMatchesWordingBaseline(t *testing.T) {
 		entry := catalogueEntries(t)["judge_conclusion_failed"]
 		assert.Equal(t, judgeConclusionPlain, catalogueText(entry, "message"))
 		assert.Empty(t, catalogueText(entry, "neutral"), "no separate outside-chat form")
+	})
+
+	// S-132: the reader sees these two catalogue sentences whenever other text
+	// reaches the line; per_code_facts_1604_test.go reads them from the catalogue.
+	t.Run("the plain sentences of a busy and a failing provider are the catalogue messages", func(t *testing.T) {
+		entries := catalogueEntries(t)
+		for code, sentence := range map[string]string{
+			"rate_limited":   `The model provider is temporarily overloaded. Wait a moment, then retry.`,
+			"provider_error": `The model provider answered with an error. Retry in a moment; if it repeats, switch model.`,
+		} {
+			assert.Equal(t, sentence, catalogueText(entries[code], "message"), "%s: plain sentence", code)
+		}
 	})
 
 	t.Run("no status code on a main line (VS-2)", func(t *testing.T) {

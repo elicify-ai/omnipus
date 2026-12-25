@@ -29,11 +29,13 @@ var pmTemplatedCodes = []string{"provider_auth_failed", "rate_limited", "quota_b
 // pmClosedSlots is OBS-002's closed slot vocabulary.
 var pmClosedSlots = map[string]bool{"provider": true, "model": true, "attempt": true, "max": true, "countdown": true, "answered_model": true, "unavailable_model": true}
 
-// pmModelListUnavailable is notice C1 of docs/specs/read-file-native-pdf.md
-// section 5.6 with the contract's {model} slot in place of the spec's <model>.
-// This file is on the explicit spec-wording allowlist of
-// TestLLMErrorMessages_NoHandCopiesOutsideTheCatalogue.
-const pmModelListUnavailable = "PDF not sent: the model list is not loaded, so Omnipus cannot check whether {model} reads PDFs. Restart Omnipus; if this persists, check the \"catalog\" error in the log."
+// pmModelListUnavailable is notice C1 (catalogue key model_list_unavailable):
+// notice C1 of docs/specs/read-file-native-pdf.md section 5.6 with the
+// contract's {model} slot in place of the spec's <model>, and with the product
+// no longer named as the actor, which notifications spec §13.4 (voice guard)
+// does not allow in a chat sentence. This file is on the explicit spec-wording
+// allowlist of TestLLMErrorMessages_NoHandCopiesOutsideTheCatalogue.
+const pmModelListUnavailable = "PDF not sent: the model list is not loaded, so there is no way to check whether {model} reads PDFs. Restart the server; if this persists, check the \"catalog\" error in the log."
 
 // pmSlotRe extracts {slot} tokens from a template string.
 var pmSlotRe = regexp.MustCompile(`\{([a-z_]+)\}`)

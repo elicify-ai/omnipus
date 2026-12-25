@@ -46,27 +46,43 @@ func TestLLMErrorMessages_NoHandCopiesOutsideTheCatalogue(t *testing.T) {
 		filepath.Join("src", "lib", "api", "generated", "llm-error-messages.ts"): true,
 	}
 
-	// Files that deliberately carry the SPEC wording of ONE message (C1) as an oracle
-	// independent of the generated output (#1968 notice C1, spec
-	// docs/specs/read-file-native-pdf.md section 5.6). Exact repo-relative
-	// paths only, one reason each: no directory, glob or suffix match, so any
-	// other file holding the sentence still fails this test.
-	specWordingOracles := map[string]string{
-		filepath.Join("pkg", "api", "generated", "provider_messages_catalogue_test.go"): "spec C1 wording oracle, independent of generated output",
-		filepath.Join("src", "lib", "llm-error.test.ts"):                                "spec C1 wording oracle, independent of generated output",
-		filepath.Join("src", "store", "chat.llm-error.test.ts"):                         "spec C1 wording oracle, independent of generated output",
-		filepath.Join("src", "store", "chat.pdf-fix5-error.test.ts"):                    "spec C1 wording oracle, independent of generated output",
+	// Files that deliberately write a catalogue sentence out, to check its
+	// wording independently of the generated output. Exact repo-relative paths
+	// and exact codes only, one reason each: no directory, glob or suffix
+	// match, so any other file, and any other sentence in these files, still
+	// fails this test. The C1 entries carry the SPEC wording of notice C1
+	// (#1968, docs/specs/read-file-native-pdf.md section 5.6).
+	const c1Reason = "spec C1 wording oracle, independent of generated output"
+	const wordingReason = "checks the catalogue wording itself"
+	listed := map[string]map[string]string{
+		filepath.Join("pkg", "api", "generated", "provider_messages_catalogue_test.go"): {"model_list_unavailable": c1Reason},
+		filepath.Join("src", "lib", "llm-error.test.ts"):                                {"model_list_unavailable": c1Reason},
+		filepath.Join("src", "store", "chat.llm-error.test.ts"):                         {"model_list_unavailable": c1Reason},
+		filepath.Join("src", "store", "chat.pdf-fix5-error.test.ts"):                    {"model_list_unavailable": c1Reason},
+		filepath.Join("pkg", "agent", "catalogue_wording_baseline_1604_test.go"): {
+			"judge_conclusion_failed": wordingReason,
+			"network":                 wordingReason,
+			"provider_error":          wordingReason,
+			"rate_limited":            wordingReason,
+			"request_too_large":       wordingReason,
+			"turn_canceled":           wordingReason,
+			"unknown":                 wordingReason,
+		},
+		filepath.Join("pkg", "agent", "translate_error_test.go"): {"network": wordingReason},
 	}
-
-	// The one message those files may carry. Any other catalogue sentence in
-	// them still fails.
-	const specWordingOracleCode = "model_list_unavailable"
 
 	// A short prefix is enough to identify a hand-copy and keeps the scan cheap.
 	// Full sentences would also match, but a truncated paste would slip through.
+	// The Judge sentence takes one word more: other messages about the same
+	// failure open with the same six words and are not copies of it.
+	needleWords := map[string]int{"judge_conclusion_failed": 7}
 	needles := make(map[string]string, len(gen.LLMErrorUserMessages))
 	for code, msg := range gen.LLMErrorUserMessages {
-		if n := firstNWords(msg, 6); n != "" {
+		words := 6
+		if n, ok := needleWords[code]; ok {
+			words = n
+		}
+		if n := firstNWords(msg, words); n != "" {
 			needles[code] = n
 		}
 	}
@@ -95,7 +111,7 @@ func TestLLMErrorMessages_NoHandCopiesOutsideTheCatalogue(t *testing.T) {
 			if allowed[rel] {
 				return nil
 			}
-			_, isOracleFile := specWordingOracles[rel]
+			listedCodes := listed[rel]
 			// This test file names none of the messages itself, but skip it
 			// anyway so a future edit that quotes one cannot self-trigger.
 			if strings.HasSuffix(rel, "llm_error_no_hardcopy_test.go") {
@@ -107,9 +123,9 @@ func TestLLMErrorMessages_NoHandCopiesOutsideTheCatalogue(t *testing.T) {
 			}
 			text := string(body)
 			for code, needle := range needles {
-				// An oracle file may carry the C1 sentence and nothing else:
+				// A listed file may carry its listed sentences and nothing else:
 				// every other catalogue message is still scanned there.
-				if isOracleFile && code == specWordingOracleCode {
+				if listedCodes[code] != "" {
 					continue
 				}
 				if strings.Contains(text, needle) {

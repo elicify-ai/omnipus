@@ -33,8 +33,10 @@ func TestTranslateTurnError_TransportFailuresAreNamedNotUnknown(t *testing.T) {
 			got := TranslateTurnError(errors.New(prefix + tail))
 			assert.Equal(t, CodeNetwork, got.Code, "a transport failure must be named, not 'we can't tell why'")
 			// Notifications spec §13.2: a network failure with no known host
-			// reads the no-facts sentence and never mentions the internet.
-			assert.Equal(t, "I couldn't reach the model provider. Check your network or proxy, then retry.", got.Message)
+			// reads the no-facts sentence (its wording is pinned in
+			// catalogue_wording_baseline_1604_test.go) and never mentions the
+			// internet.
+			assert.Equal(t, UserMessageForCode(CodeNetwork), got.Message)
 			assert.NotContains(t, strings.ToLower(got.Message), "internet")
 			assert.NotContains(t, got.Message, "can’t tell why")
 			for _, internal := range []string{"openrouter.ai", "lookup", "dial", "http2", "deepseek", "stream ID"} {

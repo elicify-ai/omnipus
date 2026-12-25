@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import * as React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LLMError, ServerFrame } from '@/lib/api/generated/asyncapi-types'
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { parseFrameSafe } from '@/lib/ws'
 import { makeBucketMessages, useChatStore } from '@/store/chat'
 import { emptySessionState } from '@/store/chat/session'
@@ -154,7 +155,7 @@ afterEach(() => {
 
 describe("Omnipus's own limits (LK-7)", () => {
   it('the hourly model-request limit shows exactly one line: the failed reply', async () => {
-    const sentence = "I've reached my limit of model requests for this hour. I can continue in 30 minutes, or you can raise the limit in Settings."
+    const sentence = llmErrorUserMessages.agent_request_limit.replace('{minutes}', '30')
     await act(async () => {
       render(<ChatScreen />)
     })

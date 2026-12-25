@@ -9,7 +9,7 @@
 // FailedReply.system-line.test.tsx, and which sentence a failed reply may show
 // (S-132) in llm-error.test.ts.
 import { describe, expect, it } from 'vitest'
-import { llmErrorCodes } from '@/lib/api/generated/llm-error-messages'
+import { llmErrorCodes, llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { getMessages, useChatStore } from '@/store/chat'
 import type { DelegationEventKind } from './delegationEvents.types'
 
@@ -135,9 +135,10 @@ describe('a turn that ended in a failure (the failed reply)', () => {
   })
 
   it('reads a stopped turn as a plain note (§11.2, 2026-12-24)', () => {
-    const line = failedReply('turn_canceled', 'This turn was stopped before it finished.')
+    const stopped = llmErrorUserMessages.turn_canceled
+    const line = failedReply('turn_canceled', stopped)
 
-    expect(line).toMatchObject({ line_type: 'info', min_level: 'normal', text: 'This turn was stopped before it finished.' })
+    expect(line).toMatchObject({ line_type: 'info', min_level: 'normal', text: stopped })
     expect(line.action).toBeUndefined()
   })
 })
