@@ -145,8 +145,8 @@ x-user-messages:
     # Kept in lockstep with contracts/components/schemas/LLMError.yaml.
     message: "The model provider stopped responding: nothing arrived for 5 minutes (or the silence limit set for this provider), so the call was ended. Retry — if it keeps happening, set Detail level to Verbose in chat settings for details."
     attribution: provider
-    # Notifications spec §13.2 N2 stalled final; with no known host the
-    # server drops " ({host})".
+    # Notifications spec §13.2 N2 stalled final; the server picks
+    # final_no_host when the host is not known.
     variants:
       final: "{provider} ({host}) stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model."
       final_no_host: "{provider} stopped sending data for {minutes} min, so I ended the call. Fix: retry; if it happens again, switch model."
@@ -344,19 +344,24 @@ x-user-messages:
     # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W12 provider/host forms are the N2 variants below (notifications spec §13.2); the no-facts sentence is the §13.2 API form.
     message: "The model provider answered with an error. Retry in a moment; if it repeats, switch model."
     attribution: provider
-    # Notifications spec §13.2 N2 lines. Without the provider's words the
-    # server drops the quote (: "{provider_says}"); with no provider or no
+    # Notifications spec §13.2 N2 lines. The server picks the variant key
+    # from the known facts: _no_quote without the provider's words,
+    # _no_host without the host; with no provider or no
     # cause yet it uses network.retrying_no_provider or retrying_no_cause.
     variants:
       retrying: "{provider} answered with an error: \"{provider_says}\"."
       final: "{provider} ({host}) answered with an error: \"{provider_says}\". Fix: retry in a moment; if it repeats, switch model."
       retrying_no_quote: "{provider} answered with an error."
       final_no_quote: "{provider} ({host}) answered with an error. Fix: retry in a moment; if it repeats, switch model."
+      final_no_host: "{provider} answered with an error: \"{provider_says}\". Fix: retry in a moment; if it repeats, switch model."
+      final_no_host_no_quote: "{provider} answered with an error. Fix: retry in a moment; if it repeats, switch model."
     neutral_variants:
       retrying: "{provider} returned an error"
       final: "{provider} returned an error"
       retrying_no_quote: "{provider} returned an error"
       final_no_quote: "{provider} returned an error"
+      final_no_host: "{provider} returned an error"
+      final_no_host_no_quote: "{provider} returned an error"
   agent_request_limit:
     # #1857 (§13.8): founder-approved 2026-11-18 — see docs/internal/specs/notifications-1857-pending-wording.md. W11 (B3, founder E2; W11 A).
     message: "I've reached my limit of model requests for this hour. I can continue in {minutes} minutes, or you can raise the limit in Settings."

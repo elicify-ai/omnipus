@@ -312,10 +312,12 @@ var LLMErrorMessageVariants = map[string]map[string]string{
 		"out_of_credit": "{cli}'s model provider account is out of credit. Top up that account to run tasks with {cli}.",
 	},
 	"provider_error": {
-		"final":             "{provider} ({host}) answered with an error: \"{provider_says}\". Fix: retry in a moment; if it repeats, switch model.",
-		"final_no_quote":    "{provider} ({host}) answered with an error. Fix: retry in a moment; if it repeats, switch model.",
-		"retrying":          "{provider} answered with an error: \"{provider_says}\".",
-		"retrying_no_quote": "{provider} answered with an error.",
+		"final":                  "{provider} ({host}) answered with an error: \"{provider_says}\". Fix: retry in a moment; if it repeats, switch model.",
+		"final_no_host":          "{provider} answered with an error: \"{provider_says}\". Fix: retry in a moment; if it repeats, switch model.",
+		"final_no_host_no_quote": "{provider} answered with an error. Fix: retry in a moment; if it repeats, switch model.",
+		"final_no_quote":         "{provider} ({host}) answered with an error. Fix: retry in a moment; if it repeats, switch model.",
+		"retrying":               "{provider} answered with an error: \"{provider_says}\".",
+		"retrying_no_quote":      "{provider} answered with an error.",
 	},
 	"tool_assembly_duplicate": {
 		"mcp": "I couldn't get my tools ready: two tools have the same name, and one comes from a connected MCP server. Check this agent's tools and MCP servers.",
@@ -397,10 +399,12 @@ var LLMErrorNeutralVariants = map[string]map[string]string{
 		"stream_read": "The run in {cli} ended because reading its output failed. Retry the task; if it keeps happening, check that {cli} works on its own.",
 	},
 	"provider_error": {
-		"final":             "{provider} returned an error",
-		"final_no_quote":    "{provider} returned an error",
-		"retrying":          "{provider} returned an error",
-		"retrying_no_quote": "{provider} returned an error",
+		"final":                  "{provider} returned an error",
+		"final_no_host":          "{provider} returned an error",
+		"final_no_host_no_quote": "{provider} returned an error",
+		"final_no_quote":         "{provider} returned an error",
+		"retrying":               "{provider} returned an error",
+		"retrying_no_quote":      "{provider} returned an error",
 	},
 	"tool_assembly_duplicate": {
 		"mcp": "The agent's tools could not be made ready: two tools have the same name, and one comes from a connected MCP server. Check the agent's tools and MCP servers.",
