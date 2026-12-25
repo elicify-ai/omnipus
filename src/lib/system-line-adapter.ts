@@ -242,7 +242,8 @@ function fromStoreCarrier(carrier: StoreSystemCarrier): SystemLineContent {
       return { line_id: `working:${carrier.session_id}`, line_type: 'info', in_progress: true, text: carrier.text, min_level: 'normal' }
     case 'room_member_line': {
       // One line per group member. The text passes through unchanged; the
-      // caller supplies "Ask again" on a failed or interrupted member.
+      // caller supplies "Ask again" on an interrupted member only (a failed
+      // member has no action).
       const waiting = ROOM_MEMBER_WAITING_STATES.has(carrier.state)
       const needsYou = waiting && carrier.attention
       const running = ROOM_MEMBER_RUNNING_STATES.has(carrier.state) || (waiting && !carrier.attention)
