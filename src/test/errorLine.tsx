@@ -37,26 +37,24 @@ export function watchSpoken(text: string): { heard: () => string[]; stop: () => 
     const region = element?.closest(LIVE_REGIONS) ?? null
     return region?.getAttribute('aria-live') === 'off' ? null : region
   }
-  const add = (node: Node) => {
-    const value = node.textContent ?? ''
-    if (seen.has(node) || !compactText(value).includes(wanted)) return
-    seen.add(node)
-    heard.push(value)
-  }
-  // `place` is where the content was put; it still tells the region when the
-  // content has since been removed.
-  const put = (node: Node, place: Node) => {
-    if (liveRegionOf(place)) add(node)
-    else if (node instanceof Element) {
-      for (const region of [node, ...Array.from(node.querySelectorAll(LIVE_REGIONS))]) {
-        if (liveRegionOf(region) === region) add(region)
-      }
-    }
+  // What a screen reader is given when `node` is put at `place`. The place still
+  // tells the region when the content has since been removed.
+  const given = (node: Node, place: Node): Node[] => {
+    if (liveRegionOf(place)) return [node]
+    if (!(node instanceof Element)) return []
+    return [node, ...Array.from(node.querySelectorAll(LIVE_REGIONS))].filter((region) => liveRegionOf(region) === region)
   }
   const collect = (records: MutationRecord[]) => {
-    for (const record of records) {
-      if (record.type === 'characterData') put(record.target, record.target.parentNode ?? record.target)
-      else for (const node of Array.from(record.addedNodes)) put(node, record.target)
+    const found = records
+      .flatMap((record) => record.type === 'characterData'
+        ? given(record.target, record.target.parentNode ?? record.target)
+        : Array.from(record.addedNodes).flatMap((node) => given(node, record.target)))
+      .filter((node) => compactText(node.textContent ?? '').includes(wanted))
+    for (const node of found) {
+      // A region that arrives together with the content put into it is heard once, as that content.
+      if (seen.has(node) || found.some((other) => other !== node && node.contains(other))) continue
+      seen.add(node)
+      heard.push(node.textContent ?? '')
     }
   }
   const observer = new MutationObserver(collect)
