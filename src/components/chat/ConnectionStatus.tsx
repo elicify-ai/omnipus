@@ -2,7 +2,6 @@ import React, { useEffect, useId, useState } from 'react'
 import {
   ArrowClockwise,
   Check,
-  CheckCircle,
   Checks,
   Clock,
   CloudSlash,
@@ -22,6 +21,8 @@ import { isForceLoggingOut } from '@/lib/authLogout'
 import { useCheckingSignIn } from '@/lib/signInCheck'
 import type { UserDeliveryState } from '@/lib/userDeliveryState'
 import { dismissRestartNotice, useRestartInterrupted, useRestartNoticeDismissal } from './useRestartInterrupted'
+import { carrierToSystemLine, type SystemLineContent } from '@/lib/system-line-adapter'
+import { SystemLine, type SystemLineButton } from './SystemLine'
 
 
 const FIRST_SEND_COPY: Record<FirstSendStatus, { label: string; action?: 'Retry' | 'Generate again' }> = {
@@ -36,7 +37,11 @@ const FIRST_SEND_COPY: Record<FirstSendStatus, { label: string; action?: 'Retry'
   unfinished: { label: "Couldn't finish", action: 'Generate again' },
 }
 export type AssistantConnectionState = 'paused' | 'unfinished'
-export type ChatConnectionState = 'offline' | 'unreachable' | 'back'
+/**
+ * The chat's connection line: still trying (`unreachable`, `offline`), the
+ * page has stopped trying (`gave_up`, `gave_up_offline`), or back (`back`).
+ */
+export type ChatConnectionState = 'offline' | 'unreachable' | 'gave_up' | 'gave_up_offline' | 'back'
 
 const QUIET_DROP_MS = 15_000
 const CHAT_NOTICE_MS = 120_000
@@ -457,9 +462,14 @@ export function deriveConnectionDisplay(input: ConnectionDisplayInput): {
   // honest state is the same quiet "still working" continuation as any
   // other drop — NEVER 'unfinished', which this client cannot yet know.
   const answer = input.hasInterruptedAnswer && (terminal || elapsed >= QUIET_DROP_MS) ? 'paused' : 'hidden'
-  const chat = terminal || elapsed >= CHAT_NOTICE_MS
-    ? (input.deviceOnline ? 'unreachable' : 'offline')
-    : 'hidden'
+  // After the page has stopped trying (about 20 minutes, ws.ts), the line says
+  // so; an offline device keeps its own sentence, because the page reconnects
+  // by itself when the device comes back online (ws.ts::_onOnline).
+  const chat = terminal
+    ? (input.deviceOnline ? 'gave_up' : 'gave_up_offline')
+    : elapsed >= CHAT_NOTICE_MS
+      ? (input.deviceOnline ? 'unreachable' : 'offline')
+      : 'hidden'
   return { answer, chat }
 }
 
@@ -482,8 +492,18 @@ function useConnectionNow(active: boolean): number {
  */
 export const CONNECTION_LOSS_TEXT = {
   unreachable: "Can't reach the server right now. This page reconnects on its own when it's back.",
+  gave_up: "Can't reach the server, and this page has stopped trying. Check that Omnipus is running, then try again.",
   offline: "Your device isn't connected to the internet. This page reconnects on its own when it's back — your messages and your agents' work are kept.",
 } as const
+
+/** The sentence of the chat's connection line, per state. */
+export const CHAT_CONNECTION_TEXT: Record<ChatConnectionState, string> = {
+  unreachable: CONNECTION_LOSS_TEXT.unreachable,
+  offline: CONNECTION_LOSS_TEXT.offline,
+  gave_up: CONNECTION_LOSS_TEXT.gave_up,
+  gave_up_offline: CONNECTION_LOSS_TEXT.offline,
+  back: 'Up to date',
+}
 
 /** Which loss sentence applies now, or null while connected or before the first reconnect phase. */
 export function connectionLossKind(
@@ -492,7 +512,10 @@ export function connectionLossKind(
   deviceOnline: boolean,
 ): keyof typeof CONNECTION_LOSS_TEXT | null {
   if (isConnected || reconnectPhase === null) return null
-  return deviceOnline ? 'unreachable' : 'offline'
+  // FR-034: once the page has stopped trying, an online device says so; an
+  // offline device keeps its sentence (it reconnects when it is back online).
+  if (!deviceOnline) return 'offline'
+  return reconnectPhase === 'gave_up' ? 'gave_up' : 'unreachable'
 }
 
 /**
@@ -527,33 +550,6 @@ export function AppConnectionBanner() {
   )
 }
 
-export function ChatConnectionStatusLine({ state, onRetry }: { state: ChatConnectionState; onRetry?: () => void }) {
-  if (state === 'back') {
-    return (
-      <div role="status" aria-live="polite" data-testid="connection-status-line" className="flex min-h-8 items-center justify-center gap-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-secondary)]">
-        <CheckCircle size={15} aria-hidden="true" />
-        <span>Up to date</span>
-      </div>
-    )
-  }
-
-  const offline = state === 'offline'
-  // §11.3: the whole sentence is on the line itself; no tooltip adds a
-  // second, different claim.
-  const copy = CONNECTION_LOSS_TEXT[state]
-
-  return (
-    <div role="status" aria-live="polite" data-testid="connection-status-line" className="flex min-h-8 flex-wrap items-center justify-center gap-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-secondary)]">
-      {offline ? <WifiSlash size={15} aria-hidden="true" /> : <CloudSlash size={15} aria-hidden="true" />}
-      <span>{copy}</span>
-      <span aria-hidden="true">{' · '}</span>
-      <Button variant="ghost" size="sm" onClick={onRetry} className="h-8 px-[var(--space-2)] text-[var(--color-secondary)]">
-        Try again
-      </Button>
-    </div>
-  )
-}
-
 /**
  * The user message that still has no answer and may be regenerated: the saved
  * unanswered marker, while it is still the last message and nothing runs for the
@@ -576,41 +572,42 @@ function useUnansweredQuestionId(): string | null {
  * chat's turn off; the partial text above stays, nothing resumes by itself, and
  * the next message the user sends continues the same chat.
  */
-export function RestartInterruptedNotice() {
+/** What a chat line hook gives the screen: the line and its one button. */
+export interface ChatNoticeLine {
+  line: SystemLineContent
+  button?: SystemLineButton
+}
+
+export const RESTART_INTERRUPTED_TEXT = 'Interrupted · The restart cut this answer off. Send a message to continue.'
+
+/** The restart notice line, while the restart cut this chat's answer off; null otherwise. */
+export function useRestartInterruptedLine(): ChatNoticeLine | null {
   useRestartNoticeDismissal()
   const interrupted = useRestartInterrupted()
   const sessionId = useSessionStore((s) => s.activeSessionId)
   const unansweredId = useUnansweredQuestionId()
-  if (!interrupted) return null
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      data-testid="restart-interrupted-notice"
-      className="flex min-h-8 items-center justify-center gap-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-secondary)]"
-    >
-      <PauseCircle size={15} aria-hidden="true" />
-      <span>Interrupted</span>
-      <span aria-hidden="true">{' · '}</span>
-      <span>The restart cut this answer off. Send a message to continue.</span>
-      {unansweredId && (
-        <StatusActionButton
-          onClick={() => {
-            if (sessionId) dismissRestartNotice(sessionId)
-            useChatStore.getState().resendMessage(unansweredId)
-          }}
-          label="Generate again"
-          tooltip="Start a new answer to your last question in this saved chat. This may repeat work or tool actions."
-        >
-          <ArrowClockwise size={14} aria-hidden="true" />
-          <span>Generate again</span>
-        </StatusActionButton>
-      )}
-    </div>
-  )
+  if (!interrupted || !sessionId) return null
+  const line = carrierToSystemLine({ type: 'restart_interrupted', session_id: sessionId, text: RESTART_INTERRUPTED_TEXT })
+  if (!line) return null
+  return {
+    line,
+    ...(unansweredId
+      ? {
+          button: {
+            label: 'Generate again',
+            tooltip: 'Start a new answer to your last question in this saved chat. This may repeat work or tool actions.',
+            onClick: () => {
+              dismissRestartNotice(sessionId)
+              useChatStore.getState().resendMessage(unansweredId)
+            },
+          },
+        }
+      : {}),
+  }
 }
 
-export function ChatConnectionNotice() {
+/** The chat's connection line and its state, or null while there is nothing to say. */
+export function useChatConnectionLine(): (ChatNoticeLine & { state: ChatConnectionState }) | null {
   const connection = useConnectionStore((state) => state)
   const active = !connection.isConnected || connection.reconnectedAt !== null
   const now = useConnectionNow(active)
@@ -640,7 +637,42 @@ export function ChatConnectionNotice() {
     now,
   })
   if (display.chat === 'hidden') return null
-  return <ChatConnectionStatusLine state={display.chat} onRetry={connection.reconnect} />
+  const state = display.chat
+  const line = carrierToSystemLine({ type: 'connection_line', state, text: CHAT_CONNECTION_TEXT[state] })
+  if (!line) return null
+  return {
+    state,
+    line,
+    ...(state !== 'back' ? { button: { label: 'Try again', onClick: connection.reconnect } } : {}),
+  }
+}
+
+/**
+ * The connection line and the restart notice under the chat list, each one
+ * SystemLine. Kept as its own component so the connection clock (one tick a
+ * second while the server is away) re-renders only these lines, not the
+ * whole chat screen. Each connection state is a new line (key), so a screen
+ * reader hears every state once and the countdown never.
+ */
+export function ChatNoticeLines() {
+  const connection = useChatConnectionLine()
+  const restart = useRestartInterruptedLine()
+  return (
+    <>
+      {connection && (
+        <SystemLine
+          key={connection.state}
+          line={connection.line}
+          provenance="live"
+          button={connection.button}
+          testId="connection-status-line"
+        />
+      )}
+      {restart && (
+        <SystemLine line={restart.line} provenance="live" button={restart.button} testId="restart-interrupted-notice" />
+      )}
+    </>
+  )
 }
 
 // Review finding 13: this renders once PER assistant message row in the
