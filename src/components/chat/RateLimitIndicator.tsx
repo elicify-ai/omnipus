@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { X } from '@phosphor-icons/react'
 import { IconButton } from '@/components/ui/icon-button'
-import { carrierToSystemLine, rateLimitLabel, type SystemLineContent } from '@/lib/system-line-adapter'
+import { carrierToSystemLine, type SystemLineContent } from '@/lib/system-line-adapter'
 import { SystemLine, systemLineAnnouncement } from './SystemLine'
 
 export interface RateLimitIndicatorProps {
@@ -26,7 +26,7 @@ function formatSeconds(raw: number): string {
 
 /** Omnipus's own model-request limit ends the reply; its failed reply is the one line (§11.2, agent_request_limit). */
 function isModelRequestLimit(resource: string, tool?: string): boolean {
-  return rateLimitLabel(resource, tool) === rateLimitLabel('llm_call')
+  return resource === 'llm_call' && !tool
 }
 
 export const RATE_LIMIT_CLEARED_TEXT = 'Retry available — rate limit cleared'

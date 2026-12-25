@@ -19,6 +19,7 @@ import type {
   HelperEventFrame,
   ProviderRetryFrame,
   RateLimitFrame,
+  RoomDeliveryState,
   SystemLine as WireSystemLine,
   SystemLineFrame,
 } from '@/lib/api/generated/asyncapi-types'
@@ -76,6 +77,7 @@ export type StoreSystemCarrier = // not-wire-format: in-browser carrier descript
   | { type: 'clear_context_divider'; line_id: string; text: string }
   | { type: 'connection_line'; state: 'unreachable' | 'offline' | 'gave_up' | 'gave_up_offline' | 'back'; text: string }
   | { type: 'working_step'; session_id: string; text: string }
+  | { type: 'room_member_line'; room_id: string; agent_id: string; state: RoomDeliveryState['state']; text: string; attention: boolean }
 
 export type SystemLineCarrier =
   | RateLimitFrame
@@ -238,8 +240,27 @@ function fromStoreCarrier(carrier: StoreSystemCarrier): SystemLineContent {
     }
     case 'working_step':
       return { line_id: `working:${carrier.session_id}`, line_type: 'info', in_progress: true, text: carrier.text, min_level: 'normal' }
+    case 'room_member_line': {
+      // One line per group member. The text passes through unchanged; the
+      // caller supplies "Ask again" on a failed or interrupted member.
+      const waiting = ROOM_MEMBER_WAITING_STATES.has(carrier.state)
+      const needsYou = waiting && carrier.attention
+      const running = ROOM_MEMBER_RUNNING_STATES.has(carrier.state) || (waiting && !carrier.attention)
+      return {
+        line_id: `room-member:${carrier.room_id}:${carrier.agent_id}`,
+        line_type: needsYou ? 'needs_you' : ROOM_MEMBER_ERROR_STATES.has(carrier.state) ? 'error' : 'info',
+        in_progress: running,
+        text: carrier.text,
+        min_level: 'normal',
+      }
+    }
   }
 }
+
+type RoomMemberState = RoomDeliveryState['state']
+const ROOM_MEMBER_RUNNING_STATES: ReadonlySet<RoomMemberState> = new Set<RoomMemberState>(['working', 'admitted'])
+const ROOM_MEMBER_WAITING_STATES: ReadonlySet<RoomMemberState> = new Set<RoomMemberState>(['waiting_on_user', 'awaiting_approval'])
+const ROOM_MEMBER_ERROR_STATES: ReadonlySet<RoomMemberState> = new Set<RoomMemberState>(['failed', 'interrupted'])
 
 /** The sentence saved notes of a retired model end with; the line shows it as its action instead. */
 export const PICK_NEW_MODEL_HINT = "Pick a new model in the agent's settings."

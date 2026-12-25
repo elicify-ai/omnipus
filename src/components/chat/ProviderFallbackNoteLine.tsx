@@ -22,6 +22,7 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useSessionStore } from '@/store/session'
 import { ChatColumn } from './ChatColumn'
 import { SystemLine, useSystemLineNavigation } from './SystemLine'
+import { useConversationKind } from './conversationSource'
 
 export function ProviderFallbackNoteLine({
   messageId,
@@ -47,8 +48,10 @@ export function ProviderFallbackNoteLine({
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const navigate = useSystemLineNavigation()
+  // A group chat has no model picker: no Pick a new model link, the saved sentence stays.
+  const inRoom = useConversationKind() === 'room'
   if (replyRunning === false && !showsDetailRow(detailLevel, 'L8', { inProgress: false })) return null
-  const line = fallbackNoteToSystemLine(messageId, { message, pickNewModelHint, providerSays }, sessionId ?? activeSessionId ?? undefined, replyRunning !== false)
+  const line = fallbackNoteToSystemLine(messageId, { message, pickNewModelHint, providerSays }, inRoom ? undefined : (sessionId ?? activeSessionId ?? undefined), replyRunning !== false)
   if (line === null) return null
   // #2059 F07: the note sits in the composer's centred column (ChatColumn),
   // not the wider message column, on the live and the history path alike.

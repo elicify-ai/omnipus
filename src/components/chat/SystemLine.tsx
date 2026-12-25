@@ -24,9 +24,11 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useChatStore } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat/types'
 import { useSessionStore } from '@/store/session'
+import { useUiStore } from '@/store/ui'
 import { useSystemLines, type SystemLineEntry } from '@/store/chat/system-lines'
 import { openNotificationTarget } from '@/components/notifications/notificationTargets'
 import { ChatColumn } from './ChatColumn'
+import { useConversationKind } from './conversationSource'
 
 /**
  * A browser-side button on the line that calls an existing function of the
@@ -239,9 +241,6 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
               <q className="whitespace-pre-wrap">{providerSays}</q>
             </>
           )}
-          {inProgress && (
-            <span aria-hidden="true" className={cn(animate && 'animate-pulse')}>…</span>
-          )}
         </span>
         {action && (
           <Button variant="link" size="sm" onClick={handleAction} className="px-[var(--space-1)] text-[length:var(--type-caption-size)]">
@@ -292,8 +291,8 @@ function SystemLineButtonControl({ button }: { button: SystemLineButton }) {
 /**
  * §7.6 navigating actions. The destination screen loads its own object and
  * says when it is gone (openNotificationTarget). `switch_model` opens the
- * chat; opening its model picker needs a hook the composer does not offer
- * yet, so the chat is where the person picks the model.
+ * composer's model picker: at once in the open chat, otherwise after the
+ * chat has opened.
  */
 type TargetNavigate = Parameters<typeof openNotificationTarget>[1]
 
@@ -316,8 +315,19 @@ export function useSystemLineNavigation(): (action: SystemLineAction) => void {
           openNotificationTarget({ screen: 'task', workspace_id: action.workspace_id, task_id: action.task_id }, navigate)
         }
         return
+      case 'switch_model': {
+        if (!action.session_id) return
+        const openPicker = () => useUiStore.getState().setModelSelectorOpen(true)
+        if (action.session_id === useSessionStore.getState().activeSessionId) {
+          openPicker()
+          return
+        }
+        const navigateThenOpen = ((options: Parameters<RegisteredRouter['navigate']>[0]) =>
+          router.navigate(options).then(openPicker)) as unknown as TargetNavigate
+        openNotificationTarget({ screen: 'chat', session_id: action.session_id }, navigateThenOpen)
+        return
+      }
       case 'review':
-      case 'switch_model':
         if (action.session_id) openNotificationTarget({ screen: 'chat', session_id: action.session_id }, navigate)
         return
     }
@@ -358,7 +368,9 @@ export function FailedReplyLine({ message }: { message: Pick<ChatMessage, 'id' |
   const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const navigate = useSystemLineNavigation()
   const sessionId = message.session_id ?? activeSessionId ?? undefined
-  const line = failedReplyToSystemLine(message, sessionId)
+  // A group chat has no model picker, so its failed replies get no Switch model link.
+  const inRoom = useConversationKind() === 'room'
+  const line = failedReplyToSystemLine(message, inRoom ? undefined : sessionId)
   // Once the person has sent a newer message, the failure is no longer
   // blocking: the line settles to grey (sign and text).
   const carriedOn = useChatStore((s) => {

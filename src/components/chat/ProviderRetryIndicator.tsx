@@ -283,16 +283,15 @@ export function ProviderRetryIndicator(props: ProviderRetryIndicatorProps) {
   const visibleText = waiting ? buildWaitingLine(props, remaining) : 'Retrying now…'
 
   // §11.1 / §11.2: the retry line is a warning line drawn by the one
-  // renderer, in progress while it waits. The animated ellipsis is the
-  // renderer's, so the sentence's own closing "…" is handed over as the
-  // in-progress mark instead of being drawn twice.
+  // renderer, in progress while it waits (the renderer shows a clock). The
+  // sentence keeps its own closing "…"; the renderer adds none.
   const shown = `${label !== undefined ? `${label}: ` : ''}${visibleText}`
   const inProgress = shown.endsWith('…')
   const content: SystemLineContent = {
     line_id: `provider-retry:${provider}:${model}:${attempt}`,
     line_type: 'warning',
     in_progress: inProgress,
-    text: inProgress ? shown.slice(0, -1) : shown,
+    text: shown,
     min_level: 'normal',
     ...(details !== undefined ? { details } : {}),
   }
