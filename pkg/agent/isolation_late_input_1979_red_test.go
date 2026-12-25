@@ -145,8 +145,9 @@ func isoInput1979Folder(t *testing.T, dir string) []string {
 	return left
 }
 
-// isoInput1979SavedOnce checks that the helper's chat has one row with the
-// result and that its input is saved once: waiting, or placed in its history.
+// isoInput1979SavedOnce checks that the helper's chat, as a person sees it, has
+// one row with the result, and that its input is saved once: waiting, or placed
+// in its history. The waiting input is private and not a row of that chat.
 func isoInput1979SavedOnce(t *testing.T, al *AgentLoop, childID, when string) {
 	t.Helper()
 	store := al.GetSessionStore()
@@ -154,13 +155,13 @@ func isoInput1979SavedOnce(t *testing.T, al *AgentLoop, childID, when string) {
 	if err != nil {
 		t.Fatalf("%s: read the waiting inputs: %v", when, err)
 	}
-	entries, err := store.ReadTranscript(childID)
+	view, err := store.ReadTranscriptView(childID)
 	if err != nil {
-		t.Fatalf("%s: read the helper's conversation: %v", when, err)
+		t.Fatalf("%s: read the helper's chat: %v", when, err)
 	}
 	var rows []string
 	waiting, placed := 0, 0
-	for _, e := range entries {
+	for _, e := range view.Entries {
 		if strings.Contains(e.Content, isoInput1979Result) {
 			rows = append(rows, e.ID)
 		}
