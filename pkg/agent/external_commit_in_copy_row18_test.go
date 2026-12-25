@@ -13,7 +13,7 @@ package agent
 //     (testdata/isolation1979_fake_responses.py, localhost only, empty
 //     CODEX_HOME). No login, no model. The resume continues the thread id the
 //     driver captured from the first run.
-//   - claude-code / opencode: stay open, skipped with a clear message.
+//   - claude-code / opencode: the proof with the real programs is hands-on row H4 of the #1979 spec.
 //
 // Live-gated: skipped unless OMNIPUS_1979_LIVE_EXTERNAL=1 and codex and python3
 // are on PATH.
@@ -117,12 +117,6 @@ func (s e18Server) outputs(t *testing.T) []string {
 
 // TestExternalCommitInCopy is the spec-named row 18 pack.
 func TestExternalCommitInCopy(t *testing.T) {
-	t.Run("claude-code", func(t *testing.T) {
-		t.Skip("row 18: the claude-code commit-inside-the-copy proof stays open")
-	})
-	t.Run("opencode", func(t *testing.T) {
-		t.Skip("row 18: the opencode commit-inside-the-copy proof stays open")
-	})
 	t.Run("codex", func(t *testing.T) {
 		if os.Getenv(extCommitLiveVar) != "1" {
 			t.Skipf("row 18 codex proof is live-gated: set %s=1 to run it", extCommitLiveVar)
