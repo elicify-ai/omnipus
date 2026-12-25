@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 )
@@ -17,7 +18,7 @@ import (
 // internet connection", never a tool named as the cause. What is known stays in
 // the Verbose chat detail.
 func TestTranslateTurnError_SchemaEnforcementFailedNamesNoCause(t *testing.T) {
-	cause := &common.StreamProviderError{Code: "schema_enforcement_failed", Message: "the reply was discarded; none of its tool calls ran"}
+	cause := &common.StreamProviderError{Code: "schema_enforcement_failed", Message: "none of its tool calls ran and it is not used for the next request"}
 	for name, err := range map[string]error{
 		"one model": fmt.Errorf("LLM call failed: %w", cause),
 		"fallback chain exhausted": fmt.Errorf("LLM call failed: %w", &providers.FallbackExhaustedError{
@@ -26,10 +27,11 @@ func TestTranslateTurnError_SchemaEnforcementFailedNamesNoCause(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := TranslateTurnError(err)
-			assert.Equal(t, CodeProviderError, got.Code)
-			assert.Equal(t, "This turn didn’t finish, and we can’t tell why. Retry — if it keeps happening, open Verbose chat for details, or try a different model.", got.Message)
+			assert.Equal(t, "provider_error", string(got.Code))
+			require.NotEmpty(t, got.Message)
+			assert.Equal(t, generated.LLMErrorUserMessages["provider_error"], got.Message)
 			assert.Contains(t, got.Detail, "schema_enforcement_failed")
-			assert.Contains(t, got.Detail, "the reply was discarded; none of its tool calls ran")
+			assert.Contains(t, got.Detail, "none of its tool calls ran and it is not used for the next request")
 
 			// The saved record keeps got.Retryable; the live frame derives it
 			// from the code. Both must say the same.

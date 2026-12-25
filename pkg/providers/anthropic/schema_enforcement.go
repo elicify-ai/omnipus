@@ -18,9 +18,10 @@ const stopReasonSchemaEnforcementFailed anthropic.StopReason = common.StreamCode
 // schemaEnforcementError is the failed attempt for that stop reason. It names no
 // tool: the API leaves out the call that did not match, so a call still in the
 // reply is not the one at fault. readErr, when set, is why the rest of the
-// reply could not be read; it is kept because it can have another cause.
+// reply could not be read; it is kept because it can have another cause. Text
+// that was already streamed is not taken back: the chat can keep it.
 func schemaEnforcementError(usage *UsageInfo, readErr error) error {
-	message := "the reply did not match the required format, so it was discarded; none of its tool calls ran"
+	message := "the reply did not match the required format; none of its tool calls ran and it is not used for the next request, but text already shown can stay in the chat"
 	if readErr != nil {
 		message += "; reading the reply also failed: " + readErr.Error()
 	}

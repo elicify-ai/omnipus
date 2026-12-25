@@ -133,7 +133,7 @@ func TestSchemaEnforcementFailed_ChatDiscardsTheResponse(t *testing.T) {
 				[]Message{{Role: "user", Content: "hi"}}, bindingTools(), "claude-opus-5-6", map[string]any{"max_tokens": 256})
 			requireSchemaFailure(t, resp, err)
 			assert.EqualError(t, err, "provider ended the response with an error (schema_enforcement_failed: "+
-				"the reply did not match the required format, so it was discarded; none of its tool calls ran)")
+				"the reply did not match the required format; none of its tool calls ran and it is not used for the next request, but text already shown can stay in the chat)")
 		})
 	}
 }
@@ -173,4 +173,23 @@ func TestSchemaEnforcementFailed_StreamDiscardsTheResponse(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The same broken event after an ordinary stop is a plain read error: only the
+// stop reason itself makes a reply a schema failure.
+func TestSchemaEnforcementFailed_NotAfterAnOrdinaryStop(t *testing.T) {
+	const (
+		ordinaryStop = "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":7}}\n\n"
+		badIndex     = "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":99,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+	)
+	resp, err := anthropicScriptedStream(t, evMessageStart, ordinaryStop, badIndex).ChatStream(context.Background(),
+		[]Message{{Role: "user", Content: "hi"}}, nil, "claude-opus-5-6", map[string]any{"max_tokens": 256}, nil, nil)
+	require.Nil(t, resp)
+	require.ErrorContains(t, err, "content block at index 99")
+	assert.NotContains(t, err.Error(), "schema_enforcement_failed")
+	var streamErr *common.StreamProviderError
+	require.True(t, errors.As(err, &streamErr), "err = %v", err)
+	assert.NotEqual(t, "schema_enforcement_failed", streamErr.Code)
+	require.NotNil(t, streamErr.Usage)
+	assert.Equal(t, UsageInfo{PromptTokens: 9, CompletionTokens: 7, TotalTokens: 16}, *streamErr.Usage)
 }

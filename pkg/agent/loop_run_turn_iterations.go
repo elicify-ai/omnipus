@@ -651,16 +651,7 @@ func (cn *agentLoopRunTurnConductorRunIterations) surfaceEmptyRetryOutcome() age
 		// path uses, so a truncated tool call refused here reports
 		// CodeToolCallTruncated identically to every other site.
 		pe := errorToProviderError(cn.rc.rx.rr.rq.ri.rf.err)
-		llm := TranslateTurnError(cn.rc.rx.rr.rq.ri.rf.err)
-
-		// FR-017a: label an inconclusive residual 4xx after a
-		// successful strip-retry. A later distinct classified
-		// failure keeps its own code so live and persist agree.
-		if outcomeRelabelApplies(llm.Code, cn.rc.rx.rr.rq.ri.rf.rt.ts.outcomeRelabel) {
-			llm.Code = cn.rc.rx.rr.rq.ri.rf.rt.ts.outcomeRelabel
-			llm.Message = UserMessageForCode(cn.rc.rx.rr.rq.ri.rf.rt.ts.outcomeRelabel)
-			llm.ProviderMessage = false
-		}
+		llm := cn.rc.rx.rr.rq.ri.rf.rt.ts.translateFinalFailure(cn.rc.rx.rr.rq.ri.rf.err)
 
 		cn.rc.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindError,

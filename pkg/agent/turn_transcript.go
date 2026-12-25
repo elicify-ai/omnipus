@@ -3,11 +3,15 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/providers/common"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/google/uuid"
 )
@@ -60,6 +64,41 @@ func outcomeRelabelApplies(current, relabel LLMErrorCode) bool {
 	// relabel still wins over it.
 	return relabel != "" && (current == "" || current == CodeUnknown ||
 		current == CodeProviderRequestRejected || current == CodeProviderError)
+}
+
+// translateFinalFailure names the provider failure that ends the turn. It alone
+// decides whether an earlier successful retry without the image (FR-017a) may
+// name it. A reply that started and then failed was not a refusal of the
+// request, so the image stamp is dropped here, before the live error and the
+// saved entry both read it (issue #2333).
+func (ts *turnState) translateFinalFailure(err error) LLMError {
+	if lastReplyFailed(err) {
+		ts.outcomeRelabel = ""
+	}
+	llm := TranslateTurnError(err)
+	if outcomeRelabelApplies(llm.Code, ts.outcomeRelabel) {
+		llm.Code = ts.outcomeRelabel
+		llm.Message = UserMessageForCode(ts.outcomeRelabel)
+		llm.ProviderMessage = false
+	}
+	return llm
+}
+
+// lastReplyFailed reports whether the last provider call was accepted and its
+// reply then ended in an error. After a fallback chain only the last model that
+// was called counts; one skipped in cooldown received no call.
+func lastReplyFailed(err error) bool {
+	var exhausted *providers.FallbackExhaustedError
+	if errors.As(err, &exhausted) {
+		for _, attempt := range slices.Backward(exhausted.Attempts) {
+			if attempt.Calls > 0 {
+				err = attempt.Error
+				break
+			}
+		}
+	}
+	var streamErr *common.StreamProviderError
+	return errors.As(err, &streamErr)
 }
 
 // warnAbandonedTranscriptWrite emits the ADR-057 FR-003/BDD-04 WARN record

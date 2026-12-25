@@ -1050,9 +1050,10 @@ func TranslateTurnError(err error) LLMError {
 			Detail:    buildDetail(nil, err.Error()),
 		}
 	}
-	// The provider ended its response with an error after the 200 (#1278): the
-	// partial text was discarded and nothing ran. Named for the person as a
-	// provider connection failure; the provider's own text stays in Detail.
+	// The provider ended its response with an error after the 200 (#1278): none
+	// of its tool calls ran and its text is not in the model's history, but text
+	// already shown can stay in the chat. Named for the person as a provider
+	// connection failure; the provider's own text stays in Detail.
 	var streamErr *common.StreamProviderError
 	if errors.As(err, &streamErr) {
 		code := CodeUnknown

@@ -720,16 +720,7 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 		// path this used to call directly — so a 401/413 buried in err
 		// still classifies correctly (Codex C6).
 		pe := errorToProviderError(rr.rq.ri.rf.err)
-		llm := TranslateTurnError(rr.rq.ri.rf.err)
-
-		// FR-017a: label an inconclusive residual 4xx after a
-		// successful strip-retry. A later distinct classified
-		// failure keeps its own code so live and persist agree.
-		if outcomeRelabelApplies(llm.Code, rr.rq.ri.rf.rt.ts.outcomeRelabel) {
-			llm.Code = rr.rq.ri.rf.rt.ts.outcomeRelabel
-			llm.Message = UserMessageForCode(rr.rq.ri.rf.rt.ts.outcomeRelabel)
-			llm.ProviderMessage = false
-		}
+		llm := rr.rq.ri.rf.rt.ts.translateFinalFailure(rr.rq.ri.rf.err)
 
 		rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindError,
