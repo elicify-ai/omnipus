@@ -53,6 +53,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/storage"
 
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
@@ -75,6 +76,9 @@ var (
 	// link, a gitdir file, a commondir pointer, alternates, or a link inside
 	// its object store), so Omnipus neither fetches from it nor deletes it.
 	ErrCopyUnsafe = errors.New("gitevidence: isolated copy's git folder is not a plain folder of its own")
+	// ErrCopyUnreadable: the copy check could not read the copy's git data,
+	// so it could not decide (FR-029, D-A5).
+	ErrCopyUnreadable = errors.New("gitevidence: isolated copy's git data could not be read")
 	// ErrCopyFolderExists: the copy folder is already there, so a new copy
 	// is not created in it and the folder is left untouched.
 	ErrCopyFolderExists = errors.New("gitevidence: isolated copy folder already exists")
@@ -395,11 +399,26 @@ type CopyProblemError struct {
 	Kind   error
 	Plain  string
 	Detail string
+	// Cause is the error the check met when it could not read the copy
+	// (Kind ErrCopyUnreadable); nil otherwise.
+	Cause error
 }
 
 func (e *CopyProblemError) Error() string { return e.Kind.Error() + ": " + e.Detail }
 
-func (e *CopyProblemError) Unwrap() error { return e.Kind }
+// Unwrap reports Kind and, when the check could not read the copy, the
+// error it met.
+func (e *CopyProblemError) Unwrap() []error {
+	if e.Cause == nil {
+		return []error{e.Kind}
+	}
+	return []error{e.Kind, e.Cause}
+}
+
+// CopyUnreadablePlain is the reason a person reads for every copy check
+// error that is neither "missing" nor "unsafe" (FR-029, D-A5): one
+// sentence for all of them, with no system text.
+const CopyUnreadablePlain = "Omnipus could not read all of its git data"
 
 func copyProblem(kind error, plain, detail string) error {
 	return &CopyProblemError{Kind: kind, Plain: plain, Detail: detail}
@@ -426,9 +445,27 @@ func PlainCopyProblem(err error) string {
 // not a gitdir file, with no commondir pointer, no objects/info/alternates,
 // and no link or special file anywhere inside objects/. Only then may the
 // source fetch from it (FR-029), and only then may a turn run in it. A
-// missing folder is ErrCopyMissing, a failed rule ErrCopyUnsafe (both as a
-// *CopyProblemError), and a state that could not be read another error.
+// missing folder is ErrCopyMissing, a failed rule ErrCopyUnsafe, and a
+// state that could not be read ErrCopyUnreadable, all as a
+// *CopyProblemError. For ErrCopyUnreadable the path and the error met go to
+// the log, and the reason a person reads is CopyUnreadablePlain.
 func VerifyCopyGitDir(copyDir string) error {
+	err := verifyCopyGitDir(copyDir)
+	if err == nil {
+		return nil
+	}
+	var problem *CopyProblemError
+	if errors.As(err, &problem) {
+		return err
+	}
+	logger.WarnCF("gitevidence", "isolated copy check could not read the git data", map[string]any{
+		"copy":  copyDir,
+		"error": err.Error(),
+	})
+	return &CopyProblemError{Kind: ErrCopyUnreadable, Plain: CopyUnreadablePlain, Detail: err.Error(), Cause: err}
+}
+
+func verifyCopyGitDir(copyDir string) error {
 	info, err := os.Lstat(copyDir)
 	if errors.Is(err, os.ErrNotExist) {
 		return copyProblem(ErrCopyMissing, "the folder is missing", copyDir)

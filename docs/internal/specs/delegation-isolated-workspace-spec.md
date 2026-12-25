@@ -288,6 +288,8 @@ At admission, after a new copy exists and before the helper starts, Omnipus chec
 
 The admission text and the first turn text name the kept folder, not a branch; `<reason>` is the observed failure, never a guessed cause. The refusal is returned through the existing admission or turn-failure path and reported to the parent. It is not a clean end-of-copy verdict and must not trigger disposal. This check is an engine entry check, **not** a new shell-command guard or a per-helper sandbox for third-party programs (S6; FR-011; ADR-032 — External-Agent Workspace Execution & Identity).
 
+**2026-12-25, the reason when the check cannot read the git data (FR-029, D-A5).** For every error of the copy check that is neither "missing" nor "unsafe", `<reason>` is exactly `Omnipus could not read all of its git data`, one sentence for all such errors, with no list by error type. The person then reads, for example: `The helper's turn was refused: its isolated copy at <path> could not be checked safely (Omnipus could not read all of its git data). The copy stays at <path>. Delegate new work instead.` The path and the system error go to the log. The unsafe reasons, such as "borrows objects", stay as they are.
+
 ### Run-end order and the recorded all-work-on-branch result
 
 The accepted round's end mark is written **before** the end-of-copy check. The final record does not change within that round: folder, handed-over branch, `changed`, the all-work-on-branch result and any removal marker are recorded in a **separate later isolation update line of the same run generation**, like the final delivery update, never by rewriting the final record (FR-038; 2026-12-24). The admission binding still supplies the known copy folder before that update exists.
