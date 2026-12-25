@@ -115,6 +115,12 @@ jobs:
           # This proof runs the amd64 image only, so the arm64 folders stay
           # empty placeholders; that image is never started.
           mkdir -p src/build/components/linux_arm64/pdfium src/build/components/linux_arm64/documents
+          # The checksum step wants every platform's download file to exist.
+          # None of them goes into the image, so empty placeholders do.
+          mkdir -p src/build/components/release
+          grep -oE 'build/components/release/[A-Za-z0-9_.]+' src/.goreleaser.yaml | sort -u |
+            while read -r f; do [ -e "src/$f" ] || : > "src/$f"; done
+          ls src/build/components/release
 
       - name: Build the release image (goreleaser snapshot)
         uses: goreleaser/goreleaser-action@v7
@@ -201,6 +207,12 @@ jobs:
           cp -a "$RUNNER_TEMP/components/stage/pdfium" src/build/components/linux_amd64/pdfium
           cp -a "$RUNNER_TEMP/components/stage/documents" src/build/components/linux_amd64/documents
           mkdir -p src/build/components/linux_arm64/pdfium src/build/components/linux_arm64/documents
+          # The checksum step wants every platform's download file to exist.
+          # None of them goes into the image, so empty placeholders do.
+          mkdir -p src/build/components/release
+          grep -oE 'build/components/release/[A-Za-z0-9_.]+' src/.goreleaser.yaml | sort -u |
+            while read -r f; do [ -e "src/$f" ] || : > "src/$f"; done
+          ls src/build/components/release
 
       - name: Build the release image (goreleaser snapshot)
         uses: goreleaser/goreleaser-action@v7
