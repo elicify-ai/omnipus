@@ -231,7 +231,7 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
           className={cn(
             'min-w-0 break-words',
             textLayout === 'fold' && 'flex-1 truncate group-open:whitespace-pre-wrap group-open:break-words',
-            textLayout === 'wrap' && 'wrap-break-word',
+            textLayout === 'wrap' && 'wrap-break-word whitespace-pre-line',
           )}
         >
           {line.text}
