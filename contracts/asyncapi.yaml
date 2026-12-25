@@ -6931,6 +6931,11 @@ components:
         timestamp:
           type: string
           format: date-time
+        turn_id:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Turn the note belongs to; missing on notes saved without one.
         answered_model:
           type: string
           minLength: 1

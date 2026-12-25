@@ -1228,9 +1228,11 @@ type ProviderFallbackNote struct {
 	HistoryOrigin *HistoryEntryOrigin `json:"history_origin,omitempty"`
 	Message       string              `json:"message"`
 	// The provider's own error message, extracted and masked (notifications spec §7.4, §13.3, §15.1). Spec bound 2,000 bytes; enforced by the server.
-	ProviderSays     *string `json:"provider_says,omitempty"`
-	SessionId        string  `json:"session_id"`
-	Timestamp        string  `json:"timestamp"`
+	ProviderSays *string `json:"provider_says,omitempty"`
+	SessionId    string  `json:"session_id"`
+	Timestamp    string  `json:"timestamp"`
+	// Turn the note belongs to; missing on notes saved without one.
+	TurnId           *string `json:"turn_id,omitempty"`
 	Type             string  `json:"type"`
 	UnavailableCode  *string `json:"unavailable_code,omitempty"`
 	UnavailableModel *string `json:"unavailable_model,omitempty"`

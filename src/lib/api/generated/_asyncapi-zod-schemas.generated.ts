@@ -906,6 +906,7 @@ export const ProviderFallbackNote = z
     session_id: z.string().min(1).max(255),
     entry_id: z.string().min(1).max(128),
     timestamp: z.string(),
+    turn_id: z.string().min(1).max(128).optional(),
     answered_model: z.string().min(1).max(256).optional(),
     unavailable_model: z.string().min(1).max(256).optional(),
     unavailable_code: z.enum(["rate_limited", "model_retired", "model_not_found"]).optional(),

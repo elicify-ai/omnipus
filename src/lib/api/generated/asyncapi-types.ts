@@ -837,6 +837,7 @@ export interface ProviderFallbackNote {
   session_id: string;
   entry_id: string;
   timestamp: string;
+  turn_id?: string;
   answered_model?: string;
   unavailable_model?: string;
   unavailable_code?: "rate_limited" | "model_retired" | "model_not_found";
