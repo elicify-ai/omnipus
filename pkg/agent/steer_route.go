@@ -11,6 +11,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -149,8 +150,9 @@ func (al *AgentLoop) enqueueHelperSteeringFromMessage(msg bus.InboundMessage, ag
 	}
 	if is3P {
 		if derr := al.deliverHumanExternalCLIInput(msg, agentID); derr != nil {
-			if refusal := personSteeringRefusal(derr); refusal != derr {
-				return refusal
+			var removing *isolationCopyRemovingError
+			if errors.As(derr, &removing) {
+				return personSteeringRefusal(derr)
 			}
 			return fmt.Errorf("deliver message to external-CLI helper %q: %w", msg.SessionID, derr)
 		}
