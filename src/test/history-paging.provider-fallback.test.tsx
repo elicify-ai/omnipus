@@ -52,11 +52,25 @@ function ordinary(rank: number, content: string, role: WireMessage['role'] = 'sy
   return { raw, carrier: replay(raw, sid), id: raw.id, position: pos(rank), content }
 }
 
-// The saved note's turn, on the REST entry and on the replay carrier's own
-// turn_id (spec §11.4 item 5); `turn: null` is a note saved without one.
+// The replay carrier of a saved note. With `turn` it names the saved turn as the
+// server does: history_origin.turn_id (as for any saved entry) and the note's own
+// optional turn_id (spec §11.4 item 5, S-107). Rows that do not test the turn
+// rule send neither.
+function noteCarrier(rank: number, facts: Facts, content: string, turn?: string): ProviderFallbackNote & { turn_id?: string } {
+  const id = `fallback-${rank}`
+  const turnField = turn === undefined ? {} : { turn_id: turn }
+  // not-wire-format: the generated note type gains turn_id with the contract change.
+  return {
+    type: 'replay_provider_fallback', session_id: sid, entry_id: id,
+    timestamp: STAMP, message: content,
+    history_origin: { position: pos(rank), entry_id: id, ...turnField }, ...facts, ...turnField,
+  }
+}
+
+// `turn` is the saved note's turn on the REST entry; `turn: null` is a note saved
+// without one.
 function fallback(rank = 1, facts: Facts = KNOWN, content = BASE, omitRole = false, turn: string | null = 'saved-turn'): Source {
-  const turnField = turn === null ? {} : { turn_id: turn }
-  const seed = entry(rank, { id: `fallback-${rank}`, role: 'system', content, ...turnField })
+  const seed = entry(rank, { id: `fallback-${rank}`, role: 'system', content, ...(turn === null ? {} : { turn_id: turn }) })
   const { role, ...withoutRole } = seed
   // Future canonical raw JSON per Q2. Not cast into the pre-fix generated enum,
   // not aliased to system/message, and never delivered as a fake live frame.
@@ -66,13 +80,7 @@ function fallback(rank = 1, facts: Facts = KNOWN, content = BASE, omitRole = fal
     ...(facts.unavailable_model === undefined ? {} : { unavailable_model: facts.unavailable_model }),
     ...(facts.unavailable_code === undefined ? {} : { unavailable_code: facts.unavailable_code }),
   }
-  // not-wire-format: the generated note type gains turn_id with the contract change.
-  const carrier: ProviderFallbackNote & { turn_id?: string } = {
-    type: 'replay_provider_fallback', session_id: sid, entry_id: seed.id,
-    timestamp: STAMP, message: content,
-    history_origin: { position: pos(rank), entry_id: seed.id }, ...facts, ...turnField,
-  }
-  return { raw, carrier, id: seed.id, position: pos(rank), content }
+  return { raw, carrier: noteCarrier(rank, facts, content), id: seed.id, position: pos(rank), content }
 }
 
 function packet(sources: Source[]) {
@@ -331,7 +339,8 @@ it('S-107: after a reconnect, the live note and a later fallback of the same tur
   const source = fallback()
   const { entries, ...metadata } = packet([source])
   void entries
-  deliver({ type: 'session_snapshot', seq: 100, boot_id: 'pf-history-boot', reason: 'unknown_position', ...metadata }, source.carrier,
+  deliver({ type: 'session_snapshot', seq: 100, boot_id: 'pf-history-boot', reason: 'unknown_position', ...metadata },
+    noteCarrier(1, KNOWN, BASE, 'saved-turn'),
     { type: 'catch_up_complete', session_id: sid, boot_id: 'pf-history-boot', seq: 100, mode: 'snapshot' })
   deliver({ ...live(), turn_id: 'saved-turn' })
   show('historical')
