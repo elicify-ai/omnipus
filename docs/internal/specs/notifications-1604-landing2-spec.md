@@ -258,7 +258,7 @@ Every step runs on Fly (`uat-b-1604`) with the real model OpenRouter `deepseek/d
 
 | Row | Step | Source |
 |---|---|---|
-| U5, U6, U7 | 1 | main spec §24 |
+| U5, U6, U7 | 1 | main spec §24. **25 Dec 2026, U5:** also press **Switch model** on the failed-reply line of a chat that is not open; that chat opens and its model list is really open (screenshot) |
 | U12 | 1 | main spec §24 |
 | U13 | 1 | main spec §24, run on Fly with the browser set offline for 15 s (Chief Architect 23 Dec 03:00Z) |
 | U17, U18 | 1 | main spec §24 |
