@@ -150,6 +150,7 @@ func TestLibraryFilesSearch_CreatedRealFiles(t *testing.T) {
 	req := `{"query":"new","created_after":"` + todayStart.Format(time.RFC3339) + `"}`
 	w := libPostJSON(t, api, "/api/v1/library/"+ws+"/files/search", req)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	searchEnd := time.Now()
 	resp := decodeJSON[gen.FileSearchResponse](t, w)
 
 	if !supported {
@@ -167,11 +168,30 @@ func TestLibraryFilesSearch_CreatedRealFiles(t *testing.T) {
 	require.Len(t, resp.Hits, 6, "BS-11: all three created-today files, name hit + content hit each")
 	for _, h := range resp.Hits {
 		require.NotNil(t, h.CreatedAt, "BS-11: each hit shows its creation date")
-		assert.True(t, h.CreatedAt.After(todayStart.Add(-24*time.Hour)) && h.CreatedAt.Before(time.Now().Add(24*time.Hour)),
-			"BS-11: created_at %v is today's date", h.CreatedAt)
+		assert.True(t, createdAtIsToday2205F7(*h.CreatedAt, todayStart, searchEnd),
+			"BS-11: created_at %v is not within today (%v to %v)", h.CreatedAt, todayStart, searchEnd)
 	}
 	require.NotNil(t, resp.Stats.FilesWithoutCreatedDate)
 	assert.Equal(t, 0, *resp.Stats.FilesWithoutCreatedDate, "BS-14: every creation date known -> count 0")
+}
+
+// createdAtIsToday2205F7 is the exact "created today" check (CA ruling 24 Dec
+// 2026, F7): not before today's start and not after the end of the search. The
+// earlier check accepted the neighbouring days on both sides.
+func createdAtIsToday2205F7(created, todayStart, searchEnd time.Time) bool {
+	return !created.Before(todayStart) && !created.After(searchEnd)
+}
+
+// TestCreatedAtIsToday2205F7 pins the helper: a date one day off, either way,
+// is refused.
+func TestCreatedAtIsToday2205F7(t *testing.T) {
+	start := time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 12, 24, 13, 0, 0, 0, time.UTC)
+	assert.True(t, createdAtIsToday2205F7(start, start, end), "start of the day is today")
+	assert.True(t, createdAtIsToday2205F7(end, start, end), "the end of the search is today")
+	assert.False(t, createdAtIsToday2205F7(start.Add(-24*time.Hour), start, end), "yesterday is not today")
+	assert.False(t, createdAtIsToday2205F7(start.Add(-time.Second), start, end), "one second before the start is not today")
+	assert.False(t, createdAtIsToday2205F7(end.Add(24*time.Hour), start, end), "tomorrow is not today")
 }
 
 // TestFilesSearch_ProtectedAliasMetadata is T-I-12 (BS-39, SEC-2): a second
