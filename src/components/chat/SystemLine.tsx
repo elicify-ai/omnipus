@@ -110,12 +110,11 @@ const LINE_PREFIX: Record<SystemLineType, string> = {
 // only while the problem is open (red: blocked; amber: a problem that does
 // not block yet); everything else has a grey sign. A waiting-for-you line
 // looks like a warning.
-const MUTED_SIGN = 'text-[var(--color-muted)]'
 const LINE_TYPE_STYLE: Record<SystemLineType, LineTypeStyle> = {
-  info: { icon: Info, iconName: 'Info', colorClass: MUTED_SIGN },
+  info: { icon: Info, iconName: 'Info', colorClass: 'text-[var(--color-muted)]' },
   warning: { icon: Warning, iconName: 'Warning', colorClass: 'text-[var(--color-warning)]' },
   error: { icon: XCircle, iconName: 'XCircle', colorClass: 'text-[var(--color-error)]' },
-  resolved: { icon: Check, iconName: 'Check', colorClass: MUTED_SIGN },
+  resolved: { icon: Check, iconName: 'Check', colorClass: 'text-[var(--color-muted)]' },
   needs_you: { icon: Warning, iconName: 'Warning', colorClass: 'text-[var(--color-warning)]' },
 }
 
@@ -160,7 +159,6 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
   // A line still in progress shows a clock; the colour stays the type's.
   const IconComponent = inProgress ? Clock : style.icon
   const iconName = inProgress ? 'Clock' : style.iconName
-  const signClass = settled ? MUTED_SIGN : style.colorClass
   const bright = !settled && (emphasis || EMPHASIS_TYPES.has(line.line_type))
   const animate = inProgress && !reducedMotion
 
@@ -209,7 +207,7 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
           data-phosphor-icon={iconName}
           size={15}
           aria-hidden="true"
-          className={cn('shrink-0', signClass, animate && 'animate-pulse')}
+          className={cn('shrink-0', settled ? 'text-[var(--color-muted)]' : style.colorClass, animate && 'animate-pulse')}
         />
         {provenance === 'live' && liveRegion && (
           <div role="status" aria-live="polite" className="sr-only">
