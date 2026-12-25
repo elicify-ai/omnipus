@@ -1,5 +1,7 @@
 Status: Approved
 
+**25 Dec 2026:** the copy is a complete copy of the repository with its own `.git` folder, not a linked git worktree. Where this spec says "worktree" or "linked worktree" further down, that is the older design; the branch name `worktree-<child-session-id>` stays.
+
 `ADR: none, decisions recorded in the CA rulings listed below` (Binding inputs 1–3: `decisions/2026-12-18-ca-1979-map-answers.md`; the settled list S1–S10 in `PARALLEL-MAP-draft.md` section (a); `decisions/2026-12-10-ca-2181-brief-and-1979-combine.md`; `delegation-2181/1979-DESIGN-QUESTION-2026-12-10.md`. Plus the CA pre-ruling of 18 Dec 2026, 14:53Z (#cross-team), applied throughout: **a Stop never removes a copy; a copy is removed only when the child run reaches a final end (done or failed) and has no changes; the run end step owns removal.** Plus the CA rulings of 18 Dec 2026, 15:27Z (#cross-team 1583504597568458865), applied in round 3: **Q1 — resume after a clean final end is refused with a fixed text; a clean final end is final, continuing means a new child, no re-creation. Q2 — only the engine's own record repository is refused, decided by resolved real paths (repository top level and git common dir, symlinks followed), never by a name or prefix; separate project repositories under `work/` are allowed. Q3, narrowly — the admission step removes only the commit-free copy of its own admission; anything else stays a reported kept copy (CA-9 B).** Plus the CA ruling of 18 Dec 2026, 15:57Z (#cross-team 1583513676898500619), applied in round 4: **the clean-final refusal lives at the one shared point, `ReviveStoppedSession` — a cleanly-finished isolated child whose copy was removed refuses every revival (`delegate resume`, `delegate steer`, a person direct message), each surface with a visible text; the run end step writes the copy-removed marker with the record it already writes; no new wire field; non-isolated revival is unchanged.** Plus the Chief Architect's final parallel map of 23 Dec 2026 (omnipus-coordination: `decisions/2026-12-23-ca-1979-parallel-map.md`, section 4), applied on 23 Dec: **the clean-final check sits one level deeper, in `pkg/agent/steering.go::reviveStoppedSessionWith`, the one body every revival path reaches; `delegate respond` and the waiting redirect refuse through it, and `delegate redirect` on a cleanly-finished helper returns the C-1 text with its own prefix; an accepted late message keeps the copy and starts the next round, so the copy is removed only after that decision; the copy's place needs no git-guard change, and the guard narrows only as founder Q4 (FR-020) says.**)
 
 # Feature Specification: Delegation — isolated workspace per child (worktree)
@@ -28,7 +30,7 @@ Server-only fields follow the established not-wire-format pattern of `pkg/sessio
 
 Today, every helper an agent delegates to works in the same folder. Two helpers asked to change the same project can overwrite each other's files, and third-party helpers (Claude Code, Codex, OpenCode) queue up one at a time because they share one folder.
 
-This feature gives a helper its own **copy** of one git repository when the parent asks for it on the `delegate` call. The copy is a git "worktree": a real folder with its own branch that shares the repository's history. The helper reads, edits and commits inside its copy. When it finishes, Omnipus checks the copy: if the helper changed nothing, the copy and its branch are removed; if it changed anything, the copy is kept and its folder path and branch name are given back to the parent. Nothing is ever merged automatically — the parent agent or a person merges the kept branch with ordinary git commands in the project repository (no merge step, no approval card — founder Q4, 21 Dec 2026).
+This feature gives a helper its own **copy** of one git repository when the parent asks for it on the `delegate` call. ~~The copy is a git "worktree": a real folder with its own branch that shares the repository's history.~~ **25 Dec 2026:** The copy is a complete copy of the repository: a real folder with its own `.git` and its own branch, made from the repository's history up to the base commit. The helper reads, edits and commits inside its copy. When it finishes, Omnipus checks the copy: if the helper changed nothing, the copy and its branch are removed; if it changed anything, the copy is kept and its folder path and branch name are given back to the parent. Nothing is ever merged automatically — the parent agent or a person merges the kept branch with ordinary git commands in the project repository (no merge step, no approval card — founder Q4, 21 Dec 2026).
 
 The default does not change. A `delegate` call without the new `isolation` field behaves exactly as today, for native and third-party helpers alike. The work is owned by Team B, and the #2181 delegation-control fixes land before it starts (founder order, 10 Dec 2026).
 
@@ -116,7 +118,8 @@ Add to `contracts/components/schemas/DelegateRunAction.yaml` (which keeps `addit
       - repo
     description: >
       Optional (action="run" only). When present, the child works in its own
-      linked git worktree copy of the named repository instead of the shared
+      complete copy (own .git; 25 Dec 2026, was "linked git worktree copy")
+      of the named repository instead of the shared
       workspace folder. When absent, today's behaviour applies unchanged
       (ADR-032): the child works in the shared workspace folder — or in the
       parent's isolated copy when the parent has one and the child inherits
@@ -441,7 +444,7 @@ This feature touches `pkg/sandbox`, `pkg/gitevidence` and the shell's per-turn r
 
 Against `docs/security.md` and `docs/tools.md`: the feature widens what a delegated child may write (the one `.git` grant) and adds git to the image; both pages get matching updates (DOC-002, DOC-003). No approval flow changes: who is asked for an approval during an isolated child follows the #2181 B4 rule unchanged.
 
-Also documented, not prevented (same minimalism as CA-8): a child that runs `git stash` in its copy touches the stash ref shared by all worktrees of that repository, and a child could create or move refs in the shared `.git`. These are known consequences of S6, recorded here and in the docs update; no new shell rule is added by this feature.
+~~Also documented, not prevented (same minimalism as CA-8): a child that runs `git stash` in its copy touches the stash ref shared by all worktrees of that repository, and a child could create or move refs in the shared `.git`. These are known consequences of S6, recorded here and in the docs update; no new shell rule is added by this feature.~~ **25 Dec 2026:** no longer applies: the copy has its own `.git`, so a stash or a ref change in the copy stays in the copy.
 
 ---
 

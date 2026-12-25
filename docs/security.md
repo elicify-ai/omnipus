@@ -920,7 +920,7 @@ A helper started by `delegate` with `isolation` works in its own copy of one pro
 - **Omnipus's own git work reads no repository settings.** When Omnipus makes the copy, checks it at the end, or brings the helper's branch into the project, it runs none of the project's or the copy's settings, hooks or filters, and no git transfer runs between the two.
 - **Only the branch comes back, and nothing is merged.** At a run end, if the helper changed something, only its branch is brought into the project, and the message names it. Nothing is merged into your branches. Merge the branch in the project yourself; don't run git in the helper's folder.
 - **Some folders cannot be a source.** `delegate` refuses Omnipus's own record-keeping area, any folder inside the copies folder, and a repository that keeps its git data outside the workspace. The exact refusals are listed in [Agents](agents.md).
-- **Omnipus's own record-keeping repository stays protected.** A git command that would change it is refused, whether or not a helper works in a copy.
+- **Omnipus's own record-keeping repository is guarded.** Omnipus checks agents' git commands and refuses those it recognises as changing it, whether or not a helper works in a copy.
 
 ## Limits and things to watch
 
