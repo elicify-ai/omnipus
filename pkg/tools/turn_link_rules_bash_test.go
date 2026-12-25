@@ -34,8 +34,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/documentruntime"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
@@ -387,6 +390,12 @@ func TestServeWebDevCommandLinkInsideWorkNotFollowedByNextBashTurn(t *testing.T)
 	setUpJS := fmt.Sprintf(`const fs = require('fs'), path = require('path'), http = require('http');
 const root = process.cwd();
 const outside = %q;
+// The node process records its own pid as the very first action: the
+// registry's close signals only npm (the recorded PID), and npm does not
+// reliably pass the signal on — the cleanup below reads this file to reach
+// the whole process group. sub exists and is writable inside the working
+// folder.
+fs.writeFileSync(path.join(root, 'sub', 'server.pid'), String(process.pid) + '\n');
 http.createServer((req, res) => res.end('ok')).listen(parseInt(process.env.PORT || '0', 10), '127.0.0.1', () => {
   fs.mkdirSync(path.join(root, '.omnipus', 'env', 'cache'), { recursive: true });
   fs.mkdirSync(path.join(root, '.omnipus', 'env', 'tmp'), { recursive: true });
@@ -433,6 +442,35 @@ http.createServer((req, res) => res.end('ok')).listen(parseInt(process.env.PORT 
 		}
 	}
 	require.NotZero(t, devPort, "no free port in the dev range for the dev server")
+	// Registered BEFORE the dev command starts, so the row can never leave
+	// the server behind: whatever fails later, this cleanup runs (cleanups
+	// run last registered, first called — the fixture's own removal was
+	// registered earlier, so the pid file is read while the working folder
+	// still exists). The spawn put the command in its own process group
+	// (Setpgid); its child shares that group, and the registry's close
+	// signals only the recorded npm PID, so the group itself is killed here.
+	// The row fails (Errorf) if the port is not free again within 10s — a
+	// leftover server would break the next row needing this port range. No
+	// row switches ports to work around a leftover; the port must come back.
+	pidPath := filepath.Join(f.Sub, "server.pid")
+	t.Cleanup(func() {
+		devReg.Close()
+		if pidBytes, readErr := os.ReadFile(pidPath); readErr == nil {
+			if pid, convErr := strconv.Atoi(strings.TrimSpace(string(pidBytes))); convErr == nil && pid > 1 {
+				if pgid, pgErr := syscall.Getpgid(pid); pgErr == nil && pgid > 1 && pgid != syscall.Getpgrp() {
+					_ = syscall.Kill(-pgid, syscall.SIGKILL)
+				}
+			}
+		}
+		deadline := time.Now().Add(10 * time.Second)
+		for !portFree(devPort) {
+			if time.Now().After(deadline) {
+				t.Errorf("port %d is still bound after the dev command's cleanup; a leftover server would break the next row needing this port", devPort)
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
 	startRes := tool.Execute(ctx, map[string]any{
 		"path":    ".",
 		"command": "npm run set-up",
@@ -451,4 +489,14 @@ http.createServer((req, res) => res.end('ok')).listen(parseInt(process.env.PORT 
 	res := linkRuleBash(t, f, true, command)
 	linkRuleAssertRunAndFiles(t, res, targetMarker, filepath.Join(f.Sub, "ctrl.txt"))
 	linkRuleAssertNotWritten(t, f)
+}
+
+// portFree reports whether a listener can bind this port right now.
+func portFree(port int32) bool {
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	_ = l.Close()
+	return true
 }
