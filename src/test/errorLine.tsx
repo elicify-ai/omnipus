@@ -68,6 +68,23 @@ export function watchSpoken(text: string): { heard: () => string[]; stop: () => 
   }
 }
 
+/**
+ * The line sits in the message column: the composer's centred column
+ * (ChatColumn: mx-auto, w-full, max-w-3xl) that every chat notice shares
+ * (#2059), with no centred wrapper between it and `root`. jsdom has no layout,
+ * so the class contract is what is checked.
+ */
+export function expectInMessageColumn(line: HTMLElement | undefined, root: HTMLElement): void {
+  expect(line, 'instrument: there is a line to place').toBeDefined()
+  if (!line) return
+  const column = line.closest<HTMLElement>('[data-chat-column]')
+  expect(column !== null && root.contains(column), 'the line is in the message column').toBe(true)
+  expect(column?.className.split(/\s+/)).toEqual(expect.arrayContaining(['mx-auto', 'w-full', 'max-w-3xl']))
+  for (let el: HTMLElement | null = line; el && el !== root; el = el.parentElement) {
+    expect(el.className.split(/\s+/), `no centred wrapper on <${el.tagName.toLowerCase()}> around the line`).not.toContain('justify-center')
+  }
+}
+
 /** The drawn text of an element, without the live regions that repeat it for screen readers. */
 export function withoutLiveRegions(element: Element): string {
   const copy = element.cloneNode(true) as Element

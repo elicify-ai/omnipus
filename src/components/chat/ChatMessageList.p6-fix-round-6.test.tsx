@@ -23,7 +23,7 @@ import { seedCanonicalSession } from '../../../tests/unit/fixtures/canonical-ses
 import pages from '../../../tests/p6-fix-round-6/task-refusal-rest-pages.json'
 import { VirtualizedMessageList } from './ChatMessageList'
 import { ReplyStatusFallbackProvider } from './AgentStatusIndicator'
-import { compactText, expectErrorLines, withoutLiveRegions } from '@/test/errorLine'
+import { compactText, expectErrorLines, expectInMessageColumn, withoutLiveRegions } from '@/test/errorLine'
 
 // Directory HTTP only. Never replace the parser, history client, runtime,
 // message list, markdown or any row renderer.
@@ -166,8 +166,8 @@ describe('DV-R6-02: a saved task-chat refusal loaded through REST, bytes capture
     expect(compact(list.textContent ?? ''), 'instrument: the refusal text is drawn').toContain(compact(text))
     const notices = [...list.querySelectorAll<HTMLElement>('[data-message-role="system"]')]
     expect(notices, 'DV-R6-02: exactly one centred system notice').toHaveLength(1)
-    expectErrorLines(list, text) // §11.1: one error line, with no "Error" word
-    expect(notices[0]).toHaveClass('flex', 'justify-center')
+    const [line] = expectErrorLines(list, text) // §11.1: one error line, with no "Error" word
+    expectInMessageColumn(line, list)
     expect(withoutLiveRegions(notices[0]), 'DV-R6-02: the full text plus Error, no agent header').toBe(compactText(`Error:${text}`))
     expect(within(list).queryAllByTestId('assistant-message').map((n) => n.textContent), 'DV-R6-02: no assistant bubble carries the refusal').toEqual([])
   })
