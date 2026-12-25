@@ -36,6 +36,7 @@ package tools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -167,7 +168,7 @@ func openat2RefusalRow(t *testing.T, denied string) {
 	require.Truef(t, res.IsError,
 		"the tool reported a run for a command whose folders could not be opened safely; it must refuse the command instead: %s", res.ForLLM)
 	_, statErr := os.Stat(filepath.Join(f.MountReal, "marker.txt"))
-	require.Truef(t, os.IsNotExist(statErr),
+	require.Truef(t, errors.Is(statErr, os.ErrNotExist),
 		"the command started although the safe folder opening was refused; tool result: %s", res.ForLLM)
 	for _, part := range []string{"was not started", "openat2", "run it again", "Update the container software", "allow the openat2 system call"} {
 		require.Containsf(t, res.ForLLM, part,
@@ -320,7 +321,7 @@ func requireSetupRanInside(t *testing.T, completion *ToolResult, prefix, outside
 	require.Containsf(t, completion.ForLLM, setupOutsideProbe+"denied",
 		"the install child reported a successful write outside its area: %s", completion.ForLLM)
 	_, statErr := os.Stat(outsidePath)
-	require.Truef(t, os.IsNotExist(statErr), "a file was written outside the installation area")
+	require.Truef(t, errors.Is(statErr, os.ErrNotExist), "a file was written outside the installation area")
 }
 
 // CONTROL (green on the code before the fix and with the fix, once confined):
@@ -398,9 +399,9 @@ func TestEnvironmentSetupLinkBelowTargetStartRefusedBeforeChild(t *testing.T) {
 	require.Containsf(t, start.ForLLM, "workspace env subtree is not accessible inside the workspace",
 		"the refusal must name the real reason (the area's subtree is not accessible inside the workspace): %s", start.ForLLM)
 	_, resultErr := os.Stat(filepath.Join(outsideEnv, "result.txt"))
-	require.Truef(t, os.IsNotExist(resultErr), "an install result landed in the link's outside target")
+	require.Truef(t, errors.Is(resultErr, os.ErrNotExist), "an install result landed in the link's outside target")
 	_, leakErr := os.Stat(outsidePath)
-	require.Truef(t, os.IsNotExist(leakErr), "a file was written outside the data folder")
+	require.Truef(t, errors.Is(leakErr, os.ErrNotExist), "a file was written outside the data folder")
 }
 
 // A link at the selected CACHE area, below the target folder, pointing to a
@@ -430,9 +431,9 @@ func TestEnvironmentSetupCacheLinkBelowTargetNotFollowedByInstallChild(t *testin
 	require.Containsf(t, completion.ForLLM, setupCacheProbe+"denied",
 		"the install child wrote through the cache link that leads outside the data folder: %s", completion.ForLLM)
 	_, probeErr := os.Stat(filepath.Join(outsideCache, "probe.txt"))
-	require.Truef(t, os.IsNotExist(probeErr), "the cache write landed in the link's outside target")
+	require.Truef(t, errors.Is(probeErr, os.ErrNotExist), "the cache write landed in the link's outside target")
 	_, leakErr := os.Stat(outsidePath)
-	require.Truef(t, os.IsNotExist(leakErr), "a file was written outside the data folder by the install child")
+	require.Truef(t, errors.Is(leakErr, os.ErrNotExist), "a file was written outside the data folder by the install child")
 }
 
 // CONTROL (green on the code before the fix and with the fix, once confined):
@@ -518,7 +519,7 @@ func TestBashToolBackgroundCommandKeepsRestrictedWorkGrant(t *testing.T) {
 	require.NoError(t, err, "the background command's own write is missing from its working folder: %s", completion.ForLLM)
 	require.Equal(t, "BG-OK", string(written))
 	_, statErr := os.Stat(witness)
-	require.Truef(t, os.IsNotExist(statErr),
+	require.Truef(t, errors.Is(statErr, os.ErrNotExist),
 		"the background command wrote to an ungranted path; it did not carry the turn policy")
 }
 
@@ -549,7 +550,7 @@ func TestBashToolBackgroundCommandEnvCacheLinkTargetStaysClosed(t *testing.T) {
 
 	require.Falsef(t, completion.IsError, "the background command did not finish cleanly: %s", completion.ForLLM)
 	_, statErr := os.Stat(targetMarker)
-	require.Truef(t, os.IsNotExist(statErr),
+	require.Truef(t, errors.Is(statErr, os.ErrNotExist),
 		"the background command wrote the linked target; result: %s", completion.ForLLM)
 	control, readErr := os.ReadFile(controlFile)
 	require.NoError(t, readErr, "control file missing; the background command did not run")

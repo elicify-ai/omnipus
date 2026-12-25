@@ -17,6 +17,7 @@ package sandbox
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -428,7 +429,7 @@ func TestDeriveKernelPolicy_UnrestrictedDataFolderKeepsSingleWorkDirRule(t *test
 func TestDeriveKernelPolicy_UnresolvableWorkDirKeepsReadOnly(t *testing.T) {
 	_, home := restrictedPrefixFixture(t)
 	work := filepath.Join(home, "agents", "self", "work") // agents/ deliberately not created
-	if _, err := os.Stat(work); !os.IsNotExist(err) {
+	if _, err := os.Stat(work); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("fixture: %q must not exist for this case", work)
 	}
 

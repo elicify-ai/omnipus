@@ -128,7 +128,7 @@ func linkRuleSandboxedTool(t *testing.T) bool {
 func linkRuleRequireSandboxed(t *testing.T, f *linkRuleFixture) {
 	t.Helper()
 	_, statErr := os.Stat(filepath.Join(f.Root, "outside-unrelated-marker"))
-	require.Truef(t, os.IsNotExist(statErr),
+	require.Truef(t, errors.Is(statErr, os.ErrNotExist),
 		"the shell ran without a sandbox: an unrelated outside write succeeded, so this run proves nothing about confinement "+
 			"(turn base installed=%v, kernel backend set=%v)",
 		sandbox.TurnPolicyBaseInstalled(), sandbox.CurrentLinuxBackend() != nil)
@@ -171,7 +171,7 @@ func linkRuleAssertRunAndFiles(t *testing.T, res *ToolResult, targetMarker, cont
 	t.Helper()
 	require.False(t, res.IsError, "bash tool refused the command instead of running it confined: %s", res.ForLLM)
 	_, statErr := os.Stat(targetMarker)
-	require.Truef(t, os.IsNotExist(statErr),
+	require.Truef(t, errors.Is(statErr, os.ErrNotExist),
 		"the linked target was written (marker %s exists) — the turn gained rights through the link; tool result: %s",
 		targetMarker, res.ForLLM)
 	written, readErr := os.ReadFile(controlFile)
@@ -205,7 +205,7 @@ func linkRuleWriteScript(t *testing.T, f *linkRuleFixture, name, body string) st
 func linkRuleAssertNotWritten(t *testing.T, f *linkRuleFixture) {
 	t.Helper()
 	_, statErr := os.Stat(filepath.Join(f.Root, "outside-unrelated-marker"))
-	require.Truef(t, os.IsNotExist(statErr),
+	require.Truef(t, errors.Is(statErr, os.ErrNotExist),
 		"an ungranted path was written — the shell ran without a confining policy; the closed-target claims are void")
 }
 
