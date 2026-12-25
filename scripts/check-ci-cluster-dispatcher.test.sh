@@ -43,7 +43,8 @@ run_guard() {
   RUN_PID=''; GROUP_ID=''
   RUN_NO=$((RUN_NO + 1))
   tdir="$TMP_DIR/run-$RUN_NO"; mkdir -p "$tdir"
-  env "$@" "TMPDIR=$tdir" bash "$GUARD" >"$out" 2>&1 &
+  # every run drives a real dispatcher copy: git must stay off the network
+  env GIT_ALLOW_PROTOCOL=file "$@" "TMPDIR=$tdir" bash "$GUARD" >"$out" 2>&1 &
   RUN_PID=$!
   GROUP_ID=$!
   wait "$RUN_PID"; rc=$?

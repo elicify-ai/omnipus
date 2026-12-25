@@ -222,8 +222,11 @@ new_case() {
 # run_cluster <tiers-spec>: sets RC and OUT
 run_cluster() {
   OUT="$TMP/out.txt"
+  # the self-test resolves a local commit; git may not open a network
+  # connection, so no fetch can outlive a case (#2256)
   PATH="$TMP/bin:$PATH" CI_CLUSTER_APP=selfcheck CI_CLUSTER_START_TIMEOUT=20 CI_CLUSTER_LOG_DIR="$FAKE_DIR/logs" \
-    CI_CLUSTER_TIERS="$1" GIT_TERMINAL_PROMPT=0 bash "$CLUSTER" "$FULL" >"$OUT" 2>&1
+    CI_CLUSTER_TIERS="$1" GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
+    bash "$CLUSTER" "$FULL" >"$OUT" 2>&1
   RC=$?
 }
 TIERS=$'go|mA|gofmt\nxplat|mB|cli-verb-guard'
@@ -277,9 +280,12 @@ grep -q 'STOP mA' "$FAKE_DIR/stops.log" || fail "(5) control: the idle machine (
 # variables UNSET (the default map), then the given assignments applied.
 run_default() {
   OUT="$TMP/out.txt"
+  # the self-test resolves a local commit; git may not open a network
+  # connection, so no fetch can outlive a case (#2256)
   env -u CI_CLUSTER_TIERS -u CI_CLUSTER_GO_MACHINE -u CI_CLUSTER_NODE_MACHINE -u CI_CLUSTER_XPLAT_MACHINE "$@" \
     PATH="$TMP/bin:$PATH" CI_CLUSTER_APP=selfcheck CI_CLUSTER_START_TIMEOUT=20 CI_CLUSTER_LOG_DIR="$FAKE_DIR/logs" \
-    GIT_TERMINAL_PROMPT=0 bash "$CLUSTER" "$FULL" >"$OUT" 2>&1
+    GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
+    bash "$CLUSTER" "$FULL" >"$OUT" 2>&1
   RC=$?
 }
 ran_gate() { grep -q -- "--machine $1 -C /cache/runci.sh $FULL $2 [^ ]*\$" "$FAKE_DIR/calls.log"; } # machine gate
@@ -362,13 +368,12 @@ HANG_CAP="${SELFCHECK_HANG_CAP:-40}"
 run_cluster_bounded() { # $1 tiers-spec
   OUT="$TMP/out.txt"
   : > "$FAKE_RUN"
-  # a stalled git fetch ends by itself within about 20 seconds (git obeys the
-  # low-speed and ssh timeouts) instead of outliving the cap
+  # the self-test resolves a local commit; git may not open a network
+  # connection, so no fetch can outlive a case (#2256)
   PATH="$TMP/bin:$PATH" CI_CLUSTER_APP=selfcheck CI_CLUSTER_START_TIMEOUT=20 CI_CLUSTER_LOG_DIR="$FAKE_DIR/logs" \
     CI_CLUSTER_TIERS="$1" CI_CLUSTER_WATCH_INTERVAL=1 CI_CLUSTER_DEAD_STRIKES=2 \
     CI_CLUSTER_CONTROL_TIMEOUT=2 CI_CLUSTER_REAP_GRACE=2 GIT_TERMINAL_PROMPT=0 \
-    GIT_HTTP_LOW_SPEED_LIMIT=1 GIT_HTTP_LOW_SPEED_TIME=20 \
-    GIT_SSH_COMMAND="ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=3" \
+    GIT_ALLOW_PROTOCOL=file \
     bash "$CLUSTER" "$FULL" >"$OUT" 2>&1 &
   local p=$! i=0
   while running "$p" && [ "$i" -lt "$HANG_CAP" ]; do sleep 1; i=$((i + 1)); done
