@@ -87,7 +87,8 @@ async function settle() {
 async function openMainChat(
   { reload, older, level = 'normal' }: { reload?: ServerFrame[]; older?: Message[]; level?: 'normal' | 'verbose' } = {},
 ) {
-  layout = installHistoryLayout({ virtual: true })
+  // The arrival rows depend on the order of the scroll event and the chat's own code.
+  layout = installHistoryLayout({ virtual: true, scrollEventNextFrame: true })
   resetStage1App()
   act(() => {
     emptyOldLineStore()
