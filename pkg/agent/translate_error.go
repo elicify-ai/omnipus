@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -990,7 +991,48 @@ func TranslateLLMError(pe *ProviderError, message string) LLMError {
 //
 // Anything else falls through to the substring classifier, preserving the
 // previous behaviour for every other error shape.
+//
+// After a chain of models, the person reads why the last model that was called
+// failed; Detail also keeps the whole chain (issues #2333 and #2350). Omnipus's
+// own causes, such as a stop, are read from all of err.
 func TranslateTurnError(err error) LLMError {
+	failed, fromChain := lastCalledFailure(err)
+	llm := translateTurnFailure(err, failed)
+	if fromChain && llm.Detail != "" {
+		// The last failure comes first, so a cut never removes it.
+		if chain := buildDetail(nil, err.Error()); !strings.Contains(llm.Detail, chain) {
+			llm.Detail += "\n" + chain
+		}
+	}
+	return llm
+}
+
+// lastCalledFailure returns the error of the last model that was called when
+// err ends a chain of several models. Otherwise it returns err itself: one
+// model, no model called, or calls that were not counted. A model given up
+// before its next retry (Skipped) was called; one in cooldown was not.
+func lastCalledFailure(err error) (failed error, fromChain bool) {
+	var exhausted *providers.FallbackExhaustedError
+	if errors.As(err, &exhausted) && len(exhausted.Attempts) > 1 {
+		for _, attempt := range slices.Backward(exhausted.Attempts) {
+			if attempt.Calls > 0 && attempt.Error != nil {
+				return attempt.Error, true
+			}
+		}
+	}
+	return err, false
+}
+
+// finalProviderError is errorToProviderError for the failure that ends a turn:
+// its provider, model and status belong to the same call as the sentence.
+func finalProviderError(err error) *ProviderError {
+	failed, _ := lastCalledFailure(err)
+	return errorToProviderError(failed)
+}
+
+// translateTurnFailure is TranslateTurnError's classification. failed is the
+// model failure to name; err is the whole turn error.
+func translateTurnFailure(err, failed error) LLMError {
 	if err == nil {
 		return TranslateLLMError(nil, "")
 	}
@@ -1012,11 +1054,11 @@ func TranslateTurnError(err error) LLMError {
 		return llm
 	}
 	var route *providers.ModelRouteUnavailableError
-	if errors.As(err, &route) {
+	if errors.As(failed, &route) {
 		return translateModelRouteUnavailable(route)
 	}
 	var modelList *pdfModelListUnavailableError
-	if errors.As(err, &modelList) {
+	if errors.As(failed, &modelList) {
 		return modelList.llmError()
 	}
 	// Founder decision 2026-09-14: a streaming call aborted for total
@@ -1024,10 +1066,10 @@ func TranslateTurnError(err error) LLMError {
 	// substring classifier can misread the sentinel's wording. Checked early
 	// for the same reason as the ToolArgumentsError branch below: the typed
 	// value carries information a string match cannot.
-	if errors.Is(err, common.ErrStreamStalled) {
+	if errors.Is(failed, common.ErrStreamStalled) {
 		code := CodeProviderStalled
 		var se *common.StallError
-		if errors.As(err, &se) && se.SilentFor > 0 {
+		if errors.As(failed, &se) && se.SilentFor > 0 {
 			// The curated copy names the shipped default; the Detail carries
 			// the operator's actual limit for Verbose chat.
 			return LLMError{
@@ -1038,16 +1080,16 @@ func TranslateTurnError(err error) LLMError {
 					"the model provider stopped responding for %s", se.SilentFor)),
 			}
 		}
-		return typedExitError(code, err)
+		return typedExitError(code, failed)
 	}
 	// Issue #1664: an empty stream is its own typed code, checked before the
 	// StreamProviderError branch that carries it.
-	if errors.Is(err, common.ErrEmptyStream) {
+	if errors.Is(failed, common.ErrEmptyStream) {
 		return LLMError{
 			Code:      CodeProviderEmptyReply,
 			Message:   defaultUserMessage(CodeProviderEmptyReply),
 			Retryable: isRetryable(CodeProviderEmptyReply),
-			Detail:    buildDetail(nil, err.Error()),
+			Detail:    buildDetail(nil, failed.Error()),
 		}
 	}
 	// The provider ended its response with an error after the 200 (#1278): none
@@ -1055,7 +1097,7 @@ func TranslateTurnError(err error) LLMError {
 	// already shown can stay in the chat. Named for the person as a provider
 	// connection failure; the provider's own text stays in Detail.
 	var streamErr *common.StreamProviderError
-	if errors.As(err, &streamErr) {
+	if errors.As(failed, &streamErr) {
 		code := CodeUnknown
 		switch streamErr.Kind() {
 		case common.StreamErrorTransient:
@@ -1088,7 +1130,7 @@ func TranslateTurnError(err error) LLMError {
 			Code:      code,
 			Message:   defaultUserMessage(code),
 			Retryable: isRetryable(code),
-			Detail:    buildDetail(nil, err.Error()),
+			Detail:    buildDetail(nil, failed.Error()),
 		}
 	}
 	// The sender's own message could not be saved (founder ruling 2026-10-11):
@@ -1143,7 +1185,7 @@ func TranslateTurnError(err error) LLMError {
 	// sign-in that can no longer be refreshed (ADR-068 §8b FR-046,
 	// providers.ErrProviderNeedsSignIn). Both are the user's to resolve in
 	// Settings -> Providers, so they share the code; keep BOTH checks.
-	if errors.Is(err, ErrAgentNeedsProvider) || errors.Is(err, providers.ErrProviderNeedsSignIn) {
+	if errors.Is(err, ErrAgentNeedsProvider) || errors.Is(failed, providers.ErrProviderNeedsSignIn) {
 		return LLMError{
 			Code:      CodeNeedsProvider,
 			Message:   defaultUserMessage(CodeNeedsProvider),
@@ -1179,7 +1221,7 @@ func TranslateTurnError(err error) LLMError {
 	// distinguishable even when this error reached us as a Go value rather
 	// than as a *ProviderError.
 	var tae *common.ToolArgumentsError
-	if errors.As(err, &tae) {
+	if errors.As(failed, &tae) {
 		code := CodeToolArgs
 		if tae.Truncated {
 			code = CodeToolCallTruncated
@@ -1188,16 +1230,16 @@ func TranslateTurnError(err error) LLMError {
 			Code:      code,
 			Message:   defaultUserMessage(code),
 			Retryable: isRetryable(code),
-			Detail:    buildDetail(nil, err.Error()),
+			Detail:    buildDetail(nil, failed.Error()),
 		}
 	}
 	// Fallback: classify by whatever structured provider data (status/body)
-	// is reachable in err's chain, not just its stringified message.
+	// is reachable in failed's chain, not just its stringified message.
 	// errorToProviderError walks the chain for a *ProviderError/FailoverError
-	// so a 401/413 buried in err still classifies as auth/too-large instead
+	// so a 401/413 buried in it still classifies as auth/too-large instead
 	// of falling through to CodeUnknown (ADR-087 Codex C6) — the prior
 	// TranslateLLMError(nil, err.Error()) here discarded that structure.
-	pe := errorToProviderError(err)
+	pe := errorToProviderError(failed)
 	if pe != nil && pe.Status == 0 && pe.Body == "" {
 		// errorToProviderError's synthetic "nothing structured found" pe
 		// (Status 0, Body ""). classifyByProviderError prefers a non-nil
@@ -1209,13 +1251,13 @@ func TranslateTurnError(err error) LLMError {
 		// before this fallback started threading pe through.
 		pe = nil
 	}
-	llm := TranslateLLMError(pe, err.Error())
-	// 6b F1: the text classifier sees only err's message, and a dropped send
+	llm := TranslateLLMError(pe, failed.Error())
+	// 6b F1: the text classifier sees only the message, and a dropped send
 	// reads just `Post "...": EOF`. Its typed cause (*url.Error wrapping
 	// io.EOF) is still on THIS chain, so ask the shared transport check on
 	// the original error rather than its re-wrapped text. Only an otherwise
 	// unknown verdict is named network; every more specific code stands.
-	if llm.Code == CodeUnknown && providers.IsTransportFailure(err) {
+	if llm.Code == CodeUnknown && providers.IsTransportFailure(failed) {
 		llm.Code = CodeNetwork
 		llm.Message = defaultUserMessage(CodeNetwork)
 		llm.Retryable = isRetryable(CodeNetwork)
@@ -1233,7 +1275,7 @@ func TranslateTurnError(err error) LLMError {
 	// promote an inconclusive verdict, never overwrite genuine billing/policy.
 	badModelEvidence := pe != nil && providers.IsBadModelError(pe.Status, pe.Body, pe.Model) &&
 		(code == CodeUnknown || common.StructuredErrorCode(pe.Body) == "model_not_found")
-	if (errors.As(err, &fe) && fe.Reason == providers.FailoverBadModel) || badModelEvidence {
+	if (errors.As(failed, &fe) && fe.Reason == providers.FailoverBadModel) || badModelEvidence {
 		code = CodeBadModel
 	} else if code == CodeUnknown && pe != nil && pe.Status == 400 {
 		code = CodeProviderRequestRejected
@@ -1380,7 +1422,11 @@ func withDeadlineCause(ctx context.Context, err error) error {
 // that see only the unwrapped context error (e.g. a provider returning
 // context.Canceled directly) classify identically to callers that see the
 // wrapped runTurn return.
+//
+// A model that did not answer in time ends the turn only when it was the last
+// one called; a stop and the Judge's own limit count wherever they are.
 func typedExitCode(err error) (LLMErrorCode, bool) {
+	failed, _ := lastCalledFailure(err)
 	switch {
 	case err == nil:
 		return "", false
@@ -1390,7 +1436,7 @@ func typedExitCode(err error) (LLMErrorCode, bool) {
 		return CodeJudgeTimeLimit, true
 	case errors.Is(err, ErrTurnCanceled), errors.Is(err, context.Canceled):
 		return CodeTurnCanceled, true
-	case errors.Is(err, ErrTurnTimedOut), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, ErrTurnTimedOut), errors.Is(failed, context.DeadlineExceeded):
 		return CodeTurnTimedOut, true
 	}
 	return "", false

@@ -3,7 +3,6 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -633,7 +632,7 @@ func (cn *agentLoopRunTurnConductorRunIterations) handleInitialResponse() agentL
 func (cn *agentLoopRunTurnConductorRunIterations) surfaceEmptyRetryOutcome() agentLoopRunTurnConductorRunIterationsFlow {
 	if cn.rc.rx.rr.rq.ri.rf.err != nil {
 		// ADR-066 D7: typed, never silent — see typedTurnExit.
-		if errors.Is(cn.rc.rx.rr.rq.ri.rf.err, context.Canceled) || errors.Is(cn.rc.rx.rr.rq.ri.rf.err, context.DeadlineExceeded) {
+		if cn.rc.rx.rr.rq.ri.rf.rt.ts.endsAsTypedExit(cn.rc.rx.rr.rq.ri.rf.err) {
 			var res turnResult
 			var exitErr error
 			res, cn.rc.rx.rr.rq.ri.turnStatus, exitErr = cn.rc.rx.rr.rq.ri.rf.rt.al.typedTurnExit(cn.rc.rx.rr.rq.ri.rf.rt.ts, cn.rc.rx.rr.rq.ri.rf.rt.iteration, cn.rc.rx.rr.rq.ri.rf.rt.llmModel, cn.rc.rx.rr.rq.ri.rf.err)
@@ -650,7 +649,7 @@ func (cn *agentLoopRunTurnConductorRunIterations) surfaceEmptyRetryOutcome() age
 		// same TranslateTurnError classification the main terminal
 		// path uses, so a truncated tool call refused here reports
 		// CodeToolCallTruncated identically to every other site.
-		pe := errorToProviderError(cn.rc.rx.rr.rq.ri.rf.err)
+		pe := finalProviderError(cn.rc.rx.rr.rq.ri.rf.err)
 		llm := cn.rc.rx.rr.rq.ri.rf.rt.ts.translateFinalFailure(cn.rc.rx.rr.rq.ri.rf.err)
 
 		cn.rc.rx.rr.rq.ri.rf.rt.al.emitEvent(
