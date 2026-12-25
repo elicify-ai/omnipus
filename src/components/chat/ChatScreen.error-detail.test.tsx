@@ -240,3 +240,43 @@ describe('VirtualAssistantMessageRow — ADR-051 "Technical details" disclosure 
     expect(pre!.textContent!.length).toBe(512)
   })
 })
+
+// Notifications spec FR-042 / S-64: at Debug, the Technical details of a failed
+// reply show the chat ID and the turn ID when they are known; a line is left out
+// when its value is not known.
+describe('Debug "Technical details" — chat ID and turn ID (S-64)', () => {
+  const debugDetails = async (message: ChatMessage) => {
+    useChatPreferencesStore.setState({ detailLevel: 'debug' })
+    seedBucket([message])
+    let view!: ReturnType<typeof render>
+    await act(async () => {
+      view = render(<ChatScreen />)
+    })
+    return view.container.querySelector('[data-testid="error-detail-disclosure"]')
+  }
+  const CHAT_ID_LINE = new RegExp(`chat id\\W+${SID}`, 'i')
+
+  it('shows the chat ID and the turn ID of a failed reply', async () => {
+    const details = await debugDetails(errMsg({ errorCode: 'provider_rejected', errorDetail: '400 bad_request', turnId: 'turn-77' }))
+
+    expect(details, 'Debug shows the Technical details of a failed reply').not.toBeNull()
+    expect(details!.textContent).toMatch(CHAT_ID_LINE)
+    expect(details!.textContent).toMatch(/turn id\W+turn-77/i)
+  })
+
+  it('leaves the turn ID line out when the turn is not known', async () => {
+    const details = await debugDetails(errMsg({ errorCode: 'provider_rejected', errorDetail: '400 bad_request' }))
+
+    expect(details, 'Debug shows the Technical details of a failed reply').not.toBeNull()
+    expect(details!.textContent).toMatch(CHAT_ID_LINE)
+    expect(details!.textContent).not.toMatch(/turn id/i)
+  })
+
+  it('shows the ids of a failed reply that carries no error detail (as after a reload)', async () => {
+    const details = await debugDetails(errMsg({ errorCode: 'provider_rejected', turnId: 'turn-78' }))
+
+    expect(details, 'the ids exist, so Debug shows them').not.toBeNull()
+    expect(details!.textContent).toMatch(CHAT_ID_LINE)
+    expect(details!.textContent).toMatch(/turn id\W+turn-78/i)
+  })
+})
