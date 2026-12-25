@@ -224,6 +224,7 @@ describe('a line in progress (R-SL-4)', () => {
     expect(visibleText(container)).toBe(TEXT)
     const sign = container.querySelector('svg')
     expect(sign, 'the line has its sign').not.toBeNull()
+    expect(shapesOf(Clock), 'the sign of a line in progress is the clock').toContain(sign!.innerHTML)
     const animated = animatedElements(container)
     expect(animated.length, 'the sign pulses').toBeGreaterThan(0)
     expect(

@@ -8,12 +8,13 @@
 //
 // Real RoomScreen; only the socket and fetch are doubled.
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { Clock, Warning, XCircle } from '@phosphor-icons/react'
 import { iconsOf, LIVE_REGIONS } from '@/test/errorLine'
 import type { RoomDeliveryState } from '@/lib/api/generated/asyncapi-types'
 import type { WsConnection } from '@/lib/ws'
-import { Network, ROOM_ID, delivery, loadRoomScreen, openRoom, resetRealStores, snapshot, stopHarness } from '../../../tests/l1-room-ui/harness'
+import { useToolApprovalStore } from '@/store/toolApproval'
+import { MAIN_ID, Network, ROOM_ID, delivery, loadRoomScreen, openRoom, resetRealStores, snapshot, stopHarness, workspace } from '../../../tests/l1-room-ui/harness'
 
 let net: Network
 let connection: WsConnection | undefined
@@ -23,6 +24,7 @@ beforeAll(async () => { await loadRoomScreen() })
 
 beforeEach(() => {
   resetRealStores()
+  act(() => { useToolApprovalStore.setState(useToolApprovalStore.getInitialState(), true) })
   net = new Network()
   connection = undefined
 })
@@ -140,19 +142,6 @@ describe('the other group member lines (LK-3, LK-4)', () => {
     expect(within(line).queryAllByRole('button')).toEqual([])
   })
 
-  it('draws a member waiting for the person with an amber sign, brighter text and the main chat link', async () => {
-    const row = await showMember('waiting_on_user')
-    const line = lineOf(row)
-
-    const signs = iconsOf(line, Warning)
-    expect(signs, 'the warning sign').toHaveLength(1)
-    expect(colourOf(signs[0]!, line)).toBe('--color-warning')
-    const text = Array.from(line.querySelectorAll('span')).find((span) => span.textContent?.startsWith('Jim '))
-    expect(text, 'the member sentence').toBeDefined()
-    expect(colourOf(text!, line)).toBe('--color-secondary')
-    expect(within(row).getByRole('link', { name: "Open Jim's main chat" })).toBeInTheDocument()
-  })
-
   it('draws a working member with a muted clock sign and its sentence unchanged', async () => {
     const line = lineOf(await showMember('working'))
 
@@ -163,5 +152,62 @@ describe('the other group member lines (LK-3, LK-4)', () => {
     expect(colourOf(within(line).getByText('Jim is working...'), line)).toBe('--color-muted')
     expect(framed(line), 'no frame or background').toEqual([])
     expect(announcedBy('Jim is working...'), 'announced once').toHaveLength(1)
+  })
+})
+
+// §11.2 row "Group member waiting for the person outside this group": a
+// warning line with brighter text that says where to answer, with a link to
+// the member's main chat. With its card in this group the member still reads
+// as working.
+describe('a member waiting for the person outside this group (§11.2)', () => {
+  const SENTENCE = 'Jim is waiting for you in its main chat.'
+
+  it('says so on a warning line with brighter text and a link to its main chat', async () => {
+    const row = await showMember('waiting_on_user')
+    const line = lineOf(row)
+
+    const signs = iconsOf(line, Warning)
+    expect(signs, 'the warning sign').toHaveLength(1)
+    expect(colourOf(signs[0]!, line)).toBe('--color-warning')
+    expect(visibleSentence(line)).toBe(SENTENCE)
+    expect(colourOf(within(line).getByText(SENTENCE), line)).toBe('--color-secondary')
+    const link = within(row).getByRole('link', { name: "Open Jim's main chat" })
+    expect(link.getAttribute('href')).toContain('/sessions/main-jim-sales')
+    expect(framed(line), 'no frame or background').toEqual([])
+    expect(announcedBy(SENTENCE), 'announced once').toHaveLength(1)
+  })
+
+  it('says the same with no link when its main chat is not known', async () => {
+    net.workspaces = [workspace({
+      member_configs: { mia: { main_session_id: MAIN_ID }, jim: {}, researcher2: { main_session_id: 'main-researcher2-sales' } },
+    })]
+
+    const line = lineOf(await showMember('waiting_on_user'))
+
+    expect(visibleSentence(line)).toBe(SENTENCE)
+    expect(colourOf(iconsOf(line, Warning)[0]!, line)).toBe('--color-warning')
+    expect(within(line).queryByRole('link')).not.toBeInTheDocument()
+    expect(within(line).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('stays "Jim is working..." with a muted clock when its card is in this group', async () => {
+    await showMember('waiting_on_user')
+    act(() => {
+      useToolApprovalStore.getState().enqueue({
+        type: 'tool_approval_required', approval_id: 'approval-1', tool_call_id: 'call-1', tool_name: 'bash',
+        args: { command: 'ls' }, agent_id: 'jim', session_id: 'main-jim-sales', turn_id: 'turn-1',
+        expires_in_ms: 600_000, offered_actions: ['allow_once', 'deny'], allow_durations: [],
+        room_ref: { room_id: ROOM_ID, room_name: 'Launch', request_id: 'jim-1', role: 'request' },
+      })
+    })
+
+    const row = screen.getByTestId('room-working-line-jim')
+    const line = lineOf(row)
+    const signs = iconsOf(line, Clock)
+    expect(signs, 'the clock sign').toHaveLength(1)
+    expect(colourOf(signs[0]!, line)).toBe('--color-muted')
+    expect(visibleSentence(line)).toBe('Jim is working...')
+    expect(colourOf(within(line).getByText('Jim is working...'), line)).toBe('--color-muted')
+    expect(within(row).queryByRole('link', { name: "Open Jim's main chat" })).not.toBeInTheDocument()
   })
 })
