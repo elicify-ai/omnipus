@@ -384,6 +384,11 @@ func (p *Provider) streamWithCallbacks(
 			sawStop = true
 		}
 		if err := msg.Accumulate(event); err != nil {
+			// message_stop re-encodes the whole message, which fails on a tool
+			// call this stop reason left half-written. Usage is added on exit.
+			if msg.StopReason == stopReasonSchemaEnforcementFailed {
+				return nil, schemaEnforcementError(&msg, nil)
+			}
 			return nil, fmt.Errorf("claude streaming accumulate: %w", err)
 		}
 		if event.Type == "message_start" {
@@ -835,6 +840,11 @@ func parseResponse(resp *anthropic.Message) (*LLMResponse, error) {
 	}
 
 	logDroppedThinking(resp)
+	// Before the blocks are read: a call cut short here is this failure, not a
+	// tool-arguments one.
+	if resp.StopReason == stopReasonSchemaEnforcementFailed {
+		return nil, schemaEnforcementError(resp, usage)
+	}
 	for _, block := range resp.Content {
 		switch block.Type {
 		case "thinking":
