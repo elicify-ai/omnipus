@@ -999,10 +999,7 @@ func TranslateTurnError(err error) LLMError {
 	failed, fromChain := lastCalledFailure(err)
 	llm := translateTurnFailure(err, failed)
 	if fromChain && llm.Detail != "" {
-		// The last failure comes first, so a cut never removes it.
-		if chain := buildDetail(nil, err.Error()); !strings.Contains(llm.Detail, chain) {
-			llm.Detail += "\n" + chain
-		}
+		llm.Detail = turnErrorDetail(err)
 	}
 	return llm
 }
@@ -1089,7 +1086,7 @@ func translateTurnFailure(err, failed error) LLMError {
 			Code:      CodeProviderEmptyReply,
 			Message:   defaultUserMessage(CodeProviderEmptyReply),
 			Retryable: isRetryable(CodeProviderEmptyReply),
-			Detail:    buildDetail(nil, failed.Error()),
+			Detail:    turnErrorDetail(failed),
 		}
 	}
 	// The provider ended its response with an error after the 200 (#1278): none
@@ -1130,7 +1127,7 @@ func translateTurnFailure(err, failed error) LLMError {
 			Code:      code,
 			Message:   defaultUserMessage(code),
 			Retryable: isRetryable(code),
-			Detail:    buildDetail(nil, failed.Error()),
+			Detail:    turnErrorDetail(failed),
 		}
 	}
 	// The sender's own message could not be saved (founder ruling 2026-10-11):
@@ -1193,7 +1190,7 @@ func translateTurnFailure(err, failed error) LLMError {
 			// The token source's own error text may name the provider id;
 			// safe as a Verbose-Chat detail (never the refresh/access token
 			// itself — the sentinel error never carries either).
-			Detail: buildDetail(nil, err.Error()),
+			Detail: turnErrorDetail(err),
 		}
 	}
 	if errors.Is(err, ErrAgentModelUnassigned) {
@@ -1230,7 +1227,7 @@ func translateTurnFailure(err, failed error) LLMError {
 			Code:      code,
 			Message:   defaultUserMessage(code),
 			Retryable: isRetryable(code),
-			Detail:    buildDetail(nil, failed.Error()),
+			Detail:    turnErrorDetail(failed),
 		}
 	}
 	// Fallback: classify by whatever structured provider data (status/body)
@@ -1252,6 +1249,9 @@ func translateTurnFailure(err, failed error) LLMError {
 		pe = nil
 	}
 	llm := TranslateLLMError(pe, failed.Error())
+	if pe == nil {
+		llm.Detail = turnErrorDetail(failed)
+	}
 	// 6b F1: the text classifier sees only the message, and a dropped send
 	// reads just `Post "...": EOF`. Its typed cause (*url.Error wrapping
 	// io.EOF) is still on THIS chain, so ask the shared transport check on
@@ -1446,15 +1446,11 @@ func typedExitCode(err error) (LLMErrorCode, bool) {
 // code, contract retryability, and the raw cause confined to the
 // Verbose-Chat-only Detail (never the Message, never persisted).
 func typedExitError(code LLMErrorCode, cause error) LLMError {
-	detail := ""
-	if cause != nil {
-		detail = cause.Error()
-	}
 	return LLMError{
 		Code:      code,
 		Message:   defaultUserMessage(code),
 		Retryable: isRetryable(code),
-		Detail:    buildDetail(nil, detail),
+		Detail:    turnErrorDetail(cause),
 	}
 }
 
@@ -1510,6 +1506,29 @@ func buildDetail(pe *ProviderError, message string) string {
 		parts = append(parts, scrubDetailText(message))
 	}
 	return strings.Join(parts, " ")
+}
+
+// turnErrorDetail is the detail of a turn-level error. A chain of models gets
+// one line per model, each built by buildDetail: the last failure first, so a
+// cut never removes it, and models in cooldown at the end.
+func turnErrorDetail(err error) string {
+	if err == nil {
+		return ""
+	}
+	var exhausted *providers.FallbackExhaustedError
+	if !errors.As(err, &exhausted) || len(exhausted.Attempts) == 0 {
+		return buildDetail(providerErrorFromChain(err), err.Error())
+	}
+	var lines, notCalled []string
+	for _, attempt := range slices.Backward(exhausted.Attempts) {
+		name := attempt.Provider + "/" + attempt.Model + ": "
+		if attempt.Skipped && attempt.Calls == 0 {
+			notCalled = append(notCalled, name+"skipped (cooldown)")
+			continue
+		}
+		lines = append(lines, name+turnErrorDetail(attempt.Error))
+	}
+	return strings.Join(append(lines, notCalled...), "\n")
 }
 
 // itoa avoids pulling in strconv for a single digit-path use. Avoids an

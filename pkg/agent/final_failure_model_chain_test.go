@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 )
@@ -262,4 +263,95 @@ func TestFinalFailure_ModelChainWithoutCountedCalls(t *testing.T) {
 			assert.Equal(t, generated.LLMErrorUserMessages[string(tc.want)], got.Message)
 		})
 	}
+}
+
+// longBodyAttempt is a rejection whose body is longer than its preview.
+func longBodyAttempt(provider, model string, calls int, body string) providers.FallbackAttempt {
+	return providers.FallbackAttempt{Provider: provider, Model: model, Calls: calls, Error: &providers.FailoverError{
+		Reason: providers.FailoverAuth, Provider: provider, Model: model, Status: 401,
+		Wrapped: &common.ProviderError{Status: 401, Body: body, BodyPreview: common.ResponsePreview([]byte(body), 512)},
+	}}
+}
+
+// The chain part is cleaned before it is cut, wherever a chain reaches the detail.
+func TestFinalFailure_ModelChainPartIsCleanedBeforeItIsCut(t *testing.T) {
+	timedOut := &providers.FailoverError{Reason: providers.FailoverTimeout, Provider: "openrouter", Model: "last", Wrapped: context.DeadlineExceeded}
+	plain := &providers.FailoverError{Reason: providers.FailoverUnknown, Provider: "openrouter", Model: "last", Wrapped: errors.New("chain-last-plain")}
+	overload := &common.ProviderError{Status: 529, Body: "chain-last-529"}
+	for valueName, value := range map[string]string{
+		"plain value":        "made-up-value-" + strings.Repeat("Q7", 20),
+		"value with a quote": `made-up-va"lue"-` + strings.Repeat("Q7", 20),
+	} {
+		for _, offset := range []int{100, 490} {
+			for _, tc := range []struct {
+				name     string
+				last     error
+				calls    int
+				lastText string
+			}{
+				{"last model rejected", overload, 1, "chain-last-529"},
+				{"last reply broken off", errChainOverload, 1, "chain-overload"},
+				{"last model did not answer in time", timedOut, 1, "deadline exceeded"},
+				{"last model unreachable", plain, 1, "chain-last-plain"},
+				{"last reply broken off, calls not counted", errChainOverload, 0, "chain-overload"},
+				{"last model unreachable, calls not counted", plain, 0, "chain-last-plain"},
+				{"sign-in needed last, calls not counted", providers.ErrProviderNeedsSignIn, 0, providers.ErrProviderNeedsSignIn.Error()},
+			} {
+				t.Run(fmt.Sprintf("%s/%s at %d", tc.name, valueName, offset), func(t *testing.T) {
+					t.Cleanup(logger.SetSensitiveValueReplacer(strings.NewReplacer(value, "[x]")))
+					body := "chain-first" + strings.Repeat("a", offset-len("chain-first")) + value + strings.Repeat("b", 100)
+					err := &providers.FallbackExhaustedError{Attempts: []providers.FallbackAttempt{
+						longBodyAttempt("anthropic", "first", tc.calls, body),
+						{Provider: "openrouter", Model: "last", Calls: tc.calls, Error: tc.last},
+					}}
+					f := newRouting1340ReviewFixture(t, nil, &AgentInstance{ID: "chain-clean"})
+					f.rf.err = err
+					endTurn(t, f, false)
+					wire := WireLLMError(f.errorPayload(t))
+					require.NotNil(t, wire.Detail)
+					details := map[string]string{"live": *wire.Detail, "turn error": TranslateTurnError(err).Detail}
+					if errors.Is(tc.last, context.DeadlineExceeded) {
+						// The live frame of a time limit carries no detail of its own.
+						assert.Equal(t, generated.LLMErrorUserMessages[string(CodeTurnTimedOut)], details["live"])
+						delete(details, "live")
+					}
+					for surface, detail := range details {
+						assert.NotContains(t, detail, value[:10], surface)
+						assert.Contains(t, detail, tc.lastText, surface)
+						assert.Contains(t, detail, "anthropic/first: status=401 body=chain-first", surface)
+						assert.Contains(t, detail, "[x]", surface)
+					}
+				})
+			}
+		}
+	}
+}
+
+// Long failures still leave both named inside the limit, the last one first and
+// once; a model in cooldown is marked.
+func TestFinalFailure_ModelChainDetailKeepsTheLastFailureInTheLimit(t *testing.T) {
+	long := strings.Repeat("z", 700)
+	first := longBodyAttempt("anthropic", "first", 1, "chain-first"+long)
+	last := longBodyAttempt("openrouter", "last", 1, "chain-last"+long)
+	cooled := providers.FallbackAttempt{Provider: "openrouter", Model: "cooled", Skipped: true, Error: errors.New("in cooldown")}
+	detailOf := func(attempts ...providers.FallbackAttempt) string {
+		f := newRouting1340ReviewFixture(t, nil, &AgentInstance{ID: "chain-limit"})
+		f.rf.err = &providers.FallbackExhaustedError{Attempts: attempts}
+		endTurn(t, f, false)
+		wire := WireLLMError(f.errorPayload(t))
+		require.NotNil(t, wire.Detail)
+		return *wire.Detail
+	}
+	detail := detailOf(first, last, cooled)
+	assert.True(t, strings.HasPrefix(detail, "openrouter/last: status=401 body=chain-last"), detail)
+	assert.Equal(t, 1, strings.Count(detail, "chain-last"), "the last failure is shown once")
+	assert.Contains(t, detail, "\nanthropic/first: status=401 body=chain-first")
+	assert.Contains(t, detail, "\nopenrouter/cooled: skipped (cooldown)")
+	assert.LessOrEqual(t, len(detail), wireDetailMaxBytes)
+
+	detail = detailOf(first, first, first, first, last)
+	assert.True(t, strings.HasPrefix(detail, "openrouter/last: status=401 body=chain-last"), detail)
+	assert.Contains(t, detail, "\nanthropic/first: status=401 body=chain-first")
+	assert.Contains(t, detail, "[truncated]")
+	assert.LessOrEqual(t, len(detail), 2048, "the limit of the contract")
 }
