@@ -14,20 +14,15 @@
 
 import type {
   BrowserHandoverNoticeFrame,
-  CancelStageFrame,
   ContextWindowNoticeFrame,
-  ErrorFrame,
   GoalOutcomeFrame,
   HelperEventFrame,
-  ProviderFallbackFrame,
-  ProviderFallbackNote,
   ProviderRetryFrame,
   RateLimitFrame,
-  ReplayErrorFrame,
   SystemLine as WireSystemLine,
   SystemLineFrame,
 } from '@/lib/api/generated/asyncapi-types'
-import { failureClassDetail, getLLMErrorDisplay, llmErrorTechnicalDetails, providerSaysForMainLine } from '@/lib/llm-error'
+import { failureClassDetail, providerSaysForMainLine } from '@/lib/llm-error'
 import { goalOutcomeHeadline } from '@/lib/goalOutcome'
 
 /** §7.5 `line_type` (R-SL-3). */
@@ -82,14 +77,8 @@ export type StoreSystemCarrier = // not-wire-format: in-browser carrier descript
   | { type: 'working_step'; session_id: string; text: string }
 
 export type SystemLineCarrier =
-  | ErrorFrame
-  | ReplayErrorFrame
-  | ProviderRetryFrame
-  | ProviderFallbackFrame
-  | ProviderFallbackNote
   | RateLimitFrame
   | ContextWindowNoticeFrame
-  | CancelStageFrame
   | GoalOutcomeFrame
   | HelperEventFrame
   | BrowserHandoverNoticeFrame
@@ -171,46 +160,11 @@ function errorAction(code: string, sessionId: string | undefined): SystemLineAct
   return undefined
 }
 
-function fromErrorCarrier(frame: ErrorFrame | ReplayErrorFrame): SystemLineContent {
-  const sessionId = frame.session_id
-  const le = frame.payload?.llm_error
-  const idBase = frame.type === 'replay_error' ? frame.entry_id : `${sessionId ?? 'unknown'}:${frame.seq !== undefined ? frame.seq : 'live'}`
-  const lineId = `error:${idBase}`
-  const createdAt = frame.type === 'replay_error' ? { created_at: frame.timestamp } : {}
-  if (!le) {
-    // A frame without the typed payload: its own message is the only text
-    // there is (sanitised upstream, as before).
-    return { line_id: lineId, line_type: 'error', text: frame.message, min_level: 'normal', ...createdAt }
-  }
-  if (le.code === 'turn_canceled') {
-    // A stopped turn is an info line with the catalogue sentence, not an error.
-    return { line_id: lineId, line_type: 'info', text: getLLMErrorDisplay(le, false).message, min_level: 'normal', ...createdAt }
-  }
-  // Details are always carried; the renderer decides by level (L9, FR-040).
-  const display = getLLMErrorDisplay(le, false)
-  const details = llmErrorTechnicalDetails({
-    failure_class: le.failure_class,
-    detail: 'detail' in le ? le.detail : undefined,
-    facts: 'facts' in le ? le.facts : undefined,
-  })
-  const action = errorAction(le.code, sessionId)
-  return {
-    line_id: lineId,
-    line_type: 'error',
-    text: display.message,
-    min_level: 'normal',
-    ...(display.providerSays !== undefined ? { provider_says: display.providerSays } : {}),
-    ...(action ? { action } : {}),
-    ...(details ? { details } : {}),
-    ...createdAt,
-  }
-}
-
 /**
  * §11.2 row 1 for a failed reply the store already holds (live or
  * replayed). The store keeps the sentence and the code, not the frame, so
- * the line is built from those: same type, level and action as
- * `fromErrorCarrier`. Technical details stay with `ErrorDetailDisclosure`.
+ * the line is built from those, with the action for its code. Technical
+ * details stay with `ErrorDetailDisclosure`.
  */
 export function failedReplyToSystemLine(
   message: { id: string; content?: string; errorCode?: string },
@@ -268,33 +222,13 @@ function fromStoreCarrier(carrier: StoreSystemCarrier): SystemLineContent {
   }
 }
 
-function fromRetryCarrier(frame: ProviderRetryFrame): SystemLineContent | null {
-  // §7.4: the line is the server's cause sentence plus the one fixed retry
-  // clause, which the renderer fills from the typed facts. Without the
-  // server's sentence there is no line for this table to give; the
-  // indicator keeps rendering the frame itself.
-  const text = serverFrameText(frame)
-  if (text === undefined) return null
-  const details = retryTechnicalDetails(frame)
-  const providerSays = providerSaysForMainLine(frame.provider_says, text)
-  return {
-    line_id: `retry:${frame.turn_id}`,
-    line_type: 'warning',
-    in_progress: true,
-    text,
-    // L8: every level while the turn waits.
-    min_level: 'normal',
-    ...(providerSays !== undefined ? { provider_says: providerSays } : {}),
-    ...(details ? { details } : {}),
-  }
-}
-
 /** The sentence saved notes of a retired model end with; the line shows it as its action instead. */
 export const PICK_NEW_MODEL_HINT = "Pick a new model in the agent's settings."
 
 /**
  * §11.2 fallback row for a note the store already holds (live, replayed or
- * loaded from history): same type, level and action as `fromFallbackCarrier`.
+ * loaded from history): Normal while the reply runs, Verbose once it has
+ * ended (D75 b / L8), with Pick a new model for a retired first model.
  * A retired model's saved note ends with the pick-a-new-model sentence; the
  * line drops it from the text because the action says it.
  */
@@ -323,31 +257,6 @@ export function fallbackNoteToSystemLine(
   }
 }
 
-function fromFallbackCarrier(carrier: ProviderFallbackFrame | ProviderFallbackNote, turnRunning: boolean): SystemLineContent | null {
-  // Live: the frame's `text`; after reload: the persisted `message` — the
-  // same bytes (§7.4). A live frame without `text` gives no line here.
-  const text = carrier.type === 'provider_fallback' ? serverFrameText(carrier) : carrier.message
-  if (text === undefined || text.trim().length === 0) return null
-  const sessionId = carrier.session_id
-  const action: SystemLineAction | undefined =
-    carrier.unavailable_code === 'model_retired' && sessionId
-      ? { kind: 'switch_model', label: 'Pick a new model', session_id: sessionId }
-      : undefined
-  const providerSays = providerSaysForMainLine(carrier.provider_says, text)
-  const details = failureClassDetail(carrier.failure_class)
-  return {
-    line_id: carrier.type === 'provider_fallback' ? `fallback:${carrier.turn_id}` : `fallback:${carrier.entry_id}`,
-    line_type: 'info',
-    text,
-    // D75 b / L8: Normal while the reply runs, Verbose once it has ended.
-    min_level: turnRunning ? 'normal' : 'verbose',
-    ...(providerSays !== undefined ? { provider_says: providerSays } : {}),
-    ...(action ? { action } : {}),
-    ...(details ? { details } : {}),
-    ...(carrier.type === 'replay_provider_fallback' ? { created_at: carrier.timestamp } : {}),
-  }
-}
-
 /**
  * §11.2: map one carrier to the `SystemLine` component's `line` props.
  * Returns null for a carrier that renders no line.
@@ -355,14 +264,6 @@ function fromFallbackCarrier(carrier: ProviderFallbackFrame | ProviderFallbackNo
 export function carrierToSystemLine(carrier: SystemLineCarrier, ctx: SystemLineAdapterContext = {}): SystemLineContent | null {
   const turnRunning = ctx.turnRunning !== false
   switch (carrier.type) {
-    case 'error':
-    case 'replay_error':
-      return fromErrorCarrier(carrier)
-    case 'provider_retry':
-      return fromRetryCarrier(carrier)
-    case 'provider_fallback':
-    case 'replay_provider_fallback':
-      return fromFallbackCarrier(carrier, turnRunning)
     case 'rate_limit':
       return {
         line_id: `rate-limit:${carrier.session_id}`,
@@ -379,16 +280,6 @@ export function carrierToSystemLine(carrier: SystemLineCarrier, ctx: SystemLineA
         text: carrier.notice.message,
         min_level: turnRunning ? 'normal' : 'verbose',
         created_at: carrier.timestamp,
-      }
-    case 'cancel_stage':
-      return {
-        line_id: `cancel:${carrier.session_id}`,
-        line_type: 'info',
-        in_progress: true,
-        // The stop control's own word; the renderer adds the animated
-        // ellipsis of an in-progress line.
-        text: 'Stopping',
-        min_level: 'normal',
       }
     case 'goal_outcome': {
       const ending = carrier.outcome.ending
