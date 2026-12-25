@@ -209,3 +209,172 @@ func TestTypeClear_E2E_ClearWithEmptyTextEmptiesOnly(t *testing.T) {
 	assertSawClearedState(t, events, "f")
 	assertSawClearedState(t, events, "ce")
 }
+
+// ---------------------------------------------------------------------------
+// The React controlled-input model — the fix-round-1 contract.
+//
+// A real controlled input survives the plain `el.value = ''` clear in the
+// TOOL's own read-back but breaks a render later: react-dom installs an OWN
+// `value` property on the element whose setter records what script writes,
+// and its change-event system drops an `input` event whose value equals that
+// last recorded value ("no change"). The clear event is therefore never
+// delivered to the page's state, the state keeps the old text, and the NEXT
+// render writes the old text back into the field — proved against the repo's
+// React 19 (react-trial/result.log: as-built clear-only → state "old", field
+// after re-render "old"; native setter → state "", field "").
+//
+// typeClearReactFixtureHTML models that machinery in a few lines instead of
+// bundling React:
+//
+//   - trackValue() IS react-dom's inputValueTracking: an own `value`
+//     property whose setter delegates to the prototype setter and records
+//     the value JS wrote.
+//   - the input listener IS react-dom's ChangeEventPlugin dedupe: it runs
+//     the state update ONLY when the current (prototype-read) value differs
+//     from the last tracked value.
+//   - render() IS the controlled re-render: it writes the state back into
+//     the field through the wrapped property, exactly as react-dom does.
+//
+// The oracle is the MODELLED STATE plus the field AFTER a forced re-render —
+// not the tool's own read-back, which passes in both worlds and is what hid
+// the fault.
+// ---------------------------------------------------------------------------
+
+const typeClearReactFixtureHTML = `<!DOCTYPE html>
+<html>
+<head><title>Type Clear React Model Fixture</title></head>
+<body>
+  <input id="f" value="old">
+  <textarea id="ta">old-ta</textarea>
+  <script>
+    window.__state = {f: "old", ta: "old-ta"};
+
+    function trackValue(el) {
+      var desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value");
+      var lastValue = desc.get.call(el);
+      Object.defineProperty(el, "value", {
+        configurable: true,
+        get: function () { return desc.get.call(el); },
+        set: function (v) { lastValue = "" + v; desc.set.call(el, v); }
+      });
+      el.__lastTracked = function () { return lastValue; };
+      el.__current = function () { return desc.get.call(el); };
+      el.__acceptCurrent = function () { lastValue = desc.get.call(el); };
+    }
+
+    function render(id) {
+      var el = document.getElementById(id);
+      el.value = window.__state[id];
+    }
+    window.__render = render;
+
+    ["f", "ta"].forEach(function (id) {
+      var el = document.getElementById(id);
+      trackValue(el);
+      el.addEventListener("input", function () {
+        if (el.__lastTracked() !== el.__current()) {
+          el.__acceptCurrent();
+          window.__state[id] = el.value;
+          render(id);
+        }
+      });
+    });
+  </script>
+</body>
+</html>`
+
+func typeClearReactPage(t *testing.T) (*tools.ToolRegistry, *BrowserManager) {
+	t.Helper()
+	skipIfNoBrowser(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(typeClearReactFixtureHTML))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	registry, mgr := newPermissiveRegistry(t, testBrowserCfg(t))
+	mgr.memoryPressureFn = func(int) (bool, bool) { return false, true }
+
+	res := mustGetTool(t, registry, "browser_navigate").Execute(context.Background(), map[string]any{"url": srv.URL})
+	require.False(t, res.IsError, "navigate must succeed; got: %s", res.ForLLM)
+	return registry, mgr
+}
+
+// readModelState reads the modelled React state for an element id.
+func readModelState(t *testing.T, mgr *BrowserManager, id string) string {
+	t.Helper()
+	tabCtx, err := mgr.Session(testSessionID)
+	require.NoError(t, err)
+	var raw string
+	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(`JSON.stringify(window.__state)`, &raw)))
+	var state map[string]any
+	require.NoError(t, json.Unmarshal([]byte(raw), &state), "state must unmarshal; got %s", raw)
+	v, _ := state[id].(string)
+	return v
+}
+
+// forceRerender runs the page's controlled re-render for an element id — the
+// "next render" that writes the state back into the field.
+func forceRerender(t *testing.T, mgr *BrowserManager, id string) {
+	t.Helper()
+	tabCtx, err := mgr.Session(testSessionID)
+	require.NoError(t, err)
+	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(`window.__render(`+jsString(id)+`)`, nil)))
+}
+
+// TestTypeClear_E2E_ReactControlledModel_InputAndTextarea — fix-round-1's
+// contract: a clear must behave on a controlled field the way a person's
+// clear does. The clear must reach the page's state (the modelled onChange
+// must run), and the field must still hold the cleared/typed value AFTER the
+// next render. Clear-only and clear-plus-text, on input and textarea.
+//
+// On the plain el.value assignment clear the CLEAR-ONLY cases fail here: the
+// tracker records the scripted write, the modelled dedupe drops the event,
+// the state keeps the old text, and the forced re-render puts the old text
+// back — while the tool reported success and an empty read-back.
+func TestTypeClear_E2E_ReactControlledModel_InputAndTextarea(t *testing.T) {
+	registry, mgr := typeClearReactPage(t)
+	typeTool := mustGetTool(t, registry, "browser_type")
+
+	t.Run("input clear-only reaches state and survives re-render", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#f", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.False(t, res.IsError, "clear-only must succeed; got: %s", res.ForLLM)
+		assert.Equal(t, "", readModelState(t, mgr, "f"),
+			"the cleared state must reach the modelled React state — a dedupe that drops the clear "+
+				"event leaves the old state and the next render restores the old text")
+		forceRerender(t, mgr, "f")
+		assert.Equal(t, "", fieldValue(t, mgr, "#f"),
+			"the field must still be empty after the next render — the state must not write the old text back")
+	})
+
+	t.Run("input clear-plus-text reaches state and survives re-render", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#f", "text": "fresh", "clear": true})
+		require.NotNil(t, res)
+		require.False(t, res.IsError, "clear:true must succeed; got: %s", res.ForLLM)
+		assert.Equal(t, "fresh", readModelState(t, mgr, "f"),
+			"the modelled React state must end at the typed text")
+		forceRerender(t, mgr, "f")
+		assert.Equal(t, "fresh", fieldValue(t, mgr, "#f"))
+	})
+
+	t.Run("textarea clear-only reaches state and survives re-render", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#ta", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.False(t, res.IsError, "clear-only must succeed on a textarea; got: %s", res.ForLLM)
+		assert.Equal(t, "", readModelState(t, mgr, "ta"))
+		forceRerender(t, mgr, "ta")
+		assert.Equal(t, "", fieldValue(t, mgr, "#ta"))
+	})
+
+	t.Run("textarea clear-plus-text reaches state and survives re-render", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#ta", "text": "fresh-ta", "clear": true})
+		require.NotNil(t, res)
+		require.False(t, res.IsError, "clear:true must succeed on a textarea; got: %s", res.ForLLM)
+		assert.Equal(t, "fresh-ta", readModelState(t, mgr, "ta"))
+		forceRerender(t, mgr, "ta")
+		assert.Equal(t, "fresh-ta", fieldValue(t, mgr, "#ta"))
+	})
+}

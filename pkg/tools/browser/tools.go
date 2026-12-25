@@ -522,22 +522,44 @@ type clearTargetOutcome struct {
 // selector in the source and passing NO arguments at all keeps the empty
 // value away from that marshaller entirely.
 //
-// The clearing itself mirrors what chromedp's own SetValue would have done,
-// plus the half it never did for contenteditable: the native .value property
-// for INPUT/TEXTAREA/SELECT (a plain property for anything else without one),
-// textContent for a contenteditable. The two bubbled events are the SAME ones
-// chromedp's setAttribute page function dispatches for a value write, so
-// framework listeners (React and friends) observe the emptied field and not
-// only the DOM mutation; the real keystrokes from SendKeys follow after.
+// The clearing itself: textContent for a contenteditable; for SELECT,
+// deselecting everything (selectedIndex -1, because a select has no empty
+// value to write — the empty string would select whichever option carries
+// it); for INPUT/TEXTAREA, the empty write goes through the NATIVE value
+// setter on the interface prototype, taken from the element's own window so
+// it is right in any document. That indirection is not cosmetic (proved on
+// this repository's React 19): a page framework puts its own value property
+// ON the element, and its setter records every scripted write as the last
+// value the framework has seen. A plain el.value assignment therefore makes
+// the framework see "no change", the input event dispatched below is deduped
+// away, the framework keeps its old state, and its next render writes the
+// old text back over the cleared field. Calling the prototype's native
+// setter bypasses the element-level wrapper, so the dispatched events report
+// a real change. The two bubbled events are the SAME ones chromedp's
+// setAttribute page function dispatches for a value write; the real
+// keystrokes from SendKeys follow after.
 const clearFieldValueJS = `(function(){
   var el = document.querySelector(%s);
   if (!el) { return {found: false, value: ""}; }
   var v;
+  var tag = String(el.tagName).toUpperCase();
   if (el.isContentEditable) {
     el.textContent = '';
     v = el.textContent;
+  } else if (tag === 'SELECT') {
+    el.selectedIndex = -1;
+    v = el.value;
   } else {
-    el.value = '';
+    var win = el.ownerDocument && el.ownerDocument.defaultView;
+    var iface = null;
+    if (win && tag === 'TEXTAREA') { iface = win.HTMLTextAreaElement; }
+    else if (win) { iface = win.HTMLInputElement; }
+    var desc = iface ? Object.getOwnPropertyDescriptor(iface.prototype, 'value') : null;
+    if (desc && desc.set && iface.prototype.isPrototypeOf(el)) {
+      desc.set.call(el, '');
+    } else {
+      el.value = '';
+    }
     v = el.value;
   }
   el.dispatchEvent(new Event('input', {bubbles: true}));
