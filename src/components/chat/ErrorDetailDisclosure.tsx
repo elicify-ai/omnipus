@@ -1,16 +1,13 @@
 // ErrorDetailDisclosure — the verbose-only "Technical details" disclosure for
-// typed LLM errors (ADR-051). Extracted verbatim from ChatScreen.tsx's
-// VirtualAssistantMessageRow (the historical/replay render path) so the U8
-// participant-label work could keep that grandfathered file from growing; the
-// JSX is unchanged. Mounted ONLY when (status==='error' && errorCode &&
-// verbose && (errorDetail || a live fact || a Debug ID row)), ABSENT from the
-// DOM otherwise; so a reloaded error shows only at Debug, with its IDs. Replay frames carry
-// no errorDetail (the gateway strips it before persisting), so on the
-// historical path this effectively fires only when a live error bubble with
-// detail set is still in the ring buffer after a reload. MessageItem.tsx
-// (live render path) keeps its own near-identical block — it additionally
-// renders the provider/model/request-id facts disclosure, which the replay
-// payload never carries.
+// typed LLM errors (ADR-051). Extracted from ChatScreen.tsx's
+// VirtualAssistantMessageRow, which draws every failed reply in the product,
+// live and after a reload, so the U8 participant-label work could keep that
+// grandfathered file from growing. Mounted ONLY when (status==='error' &&
+// errorCode && verbose && (errorDetail || a live fact || a Debug ID row)),
+// ABSENT from the DOM otherwise. Replay frames carry no errorDetail or facts
+// (the gateway strips them before persisting), so a reloaded failed reply
+// shows Technical details only at Debug, with its IDs. MessageItem.tsx has a
+// near-identical block, but only ChatThread and tests render MessageItem.
 
 import { cn } from '@/lib/utils'
 import { formatErrorDetail, llmErrorTechnicalDetails, type LLMError } from '@/lib/llm-error'

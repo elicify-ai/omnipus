@@ -15,7 +15,6 @@ import { formatErrorDetail } from '@/lib/llm-error'
 import { getMessageStatusSuffix } from '@/lib/truncation'
 import { OutcomeMessageContent } from './SystemMessageRows'
 import { FailedReplyLine } from './SystemLine'
-import { DebugIdRows, useDebugIdRows } from './ErrorDetailDisclosure'
 import { AgentReplyLabel, ParticipantMessageRow, usePairedReplyToIds, useParticipantLabelParts } from './ParticipantLabels'
 import { isSendChipHiddenByReply, replyHeaderParts } from './participantLabel'
 import { assistantRowCorrelationAttributes } from './assistantRowAttributes'
@@ -128,8 +127,6 @@ export function MessageItem({ message }: MessageItemProps) {
   const verboseChatEnabled = useChatPreferencesStore((s) => showsDetailRow(s.detailLevel, 'L9'))
   // §12.2 L3/L9 (FR-041): Technical details are collapsed at Verbose and open at Debug.
   const technicalDetailsOpen = useChatPreferencesStore((s) => s.detailLevel === 'debug')
-  // §12.2 L11 (S-64): the chat and turn IDs at Debug, read before any early return.
-  const debugIdRows = useDebugIdRows(message)
   const isUser = message.role === 'user'
   const isSystem = message.role === 'system'
 
@@ -306,7 +303,7 @@ export function MessageItem({ message }: MessageItemProps) {
         {message.status === 'error'
           && message.errorCode
           && verboseChatEnabled
-          && ((message.errorDetail && message.errorDetail.trim().length > 0) || hasErrorFacts || debugIdRows.length > 0) && (
+          && ((message.errorDetail && message.errorDetail.trim().length > 0) || hasErrorFacts) && (
           <details open={technicalDetailsOpen} className="px-[var(--space-1)] mt-[var(--space-1)] group/error-detail" data-testid="error-detail-disclosure">
             <summary
               tabIndex={0}
@@ -317,7 +314,6 @@ export function MessageItem({ message }: MessageItemProps) {
             >
               Technical details
             </summary>
-            <DebugIdRows rows={debugIdRows} />
             {hasErrorFacts && (
               <div
                 data-testid="error-facts"
