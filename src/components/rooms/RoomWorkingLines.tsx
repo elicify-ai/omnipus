@@ -15,7 +15,7 @@
 // D15, D23, D28), the line says so with a warning sign and links to its
 // main chat when that chat is known.
 
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useRouter } from '@tanstack/react-router'
 import type { RoomDeliveryState } from '@/lib/api/generated/asyncapi-types'
 import type { Workspace } from '@/lib/api'
 import { SystemLine } from '@/components/chat/SystemLine'
@@ -46,6 +46,7 @@ export function RoomWorkingLines({
   groupCards: ReadonlySet<string>
 }) {
   const navigate = useNavigate()
+  const router = useRouter()
   const lines = Object.entries(memberStates)
     .filter(([, delivery]) => WORKING_STATES.has(delivery.state) || LABELLED_STATES.has(delivery.state))
   return (
@@ -66,7 +67,12 @@ export function RoomWorkingLines({
         if (!line) return null
         const mainChat = attention ? memberMainSessionId(workspace, agentId) : undefined
         const button = mainChat
-          ? { label: `Open ${name}'s main chat`, onClick: () => void navigate({ to: '/sessions/$sessionId', params: { sessionId: mainChat } }) }
+          ? {
+              // Spec U37: a real link to the member's main chat.
+              label: `Open ${name}'s main chat`,
+              href: router.buildLocation({ to: '/sessions/$sessionId', params: { sessionId: mainChat } }).href,
+              onClick: () => void navigate({ to: '/sessions/$sessionId', params: { sessionId: mainChat } }),
+            }
           : delivery.state === 'interrupted'
             ? {
                 label: 'Ask again',
