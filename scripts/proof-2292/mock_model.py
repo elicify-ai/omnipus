@@ -22,6 +22,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PROOF_COMMAND_MARKER = "PROOF2292-COMMAND:"
+PROOF_SELF_CHECK_MARKER = "PROOF2292-SELFCHECK:"
+SELF_CHECK_COMMAND = "echo proof-2292-selfcheck"
 SHELL_TOOL_NAME = "bash"
 TOOL_CALL_ID = "call_proof2292"
 DONE_TEXT = "done"
@@ -68,7 +70,11 @@ def _decide_reply(messages):
     for msg in reversed(messages or []):
         if not isinstance(msg, dict) or msg.get("role") != "user":
             continue
-        match = re.search(re.escape(PROOF_COMMAND_MARKER) + r"\s*(.+)$", _message_text(msg.get("content")))
+        text = _message_text(msg.get("content"))
+        if PROOF_SELF_CHECK_MARKER in text:
+            command = SELF_CHECK_COMMAND
+            break
+        match = re.search(re.escape(PROOF_COMMAND_MARKER) + r"\s*(.+)$", text)
         if match:
             command = match.group(1).strip()
             break
@@ -145,6 +151,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         model = body.get("model") or self.server.proof_model_id
         command = _decide_reply(body.get("messages"))
+        counters = getattr(self.server, "proof_counters", None)
+        if counters is not None:
+            with counters["lock"]:
+                counters["requests"] += 1
+                if command is not None:
+                    counters["commands"] += 1
         if body.get("stream") is True:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -198,19 +210,32 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 class ProofModelServer:
-    """The scripted model. start() returns the bound port; stop() shuts down."""
+    """The scripted model. start() returns the bound port; stop() shuts down.
+
+    snapshot() exposes only counters: how many chat requests arrived and how
+    many of them carried a recognisable proof command. The proof's self-check
+    turn reads them to tell a dead run apart from an unrecognised prompt.
+    """
 
     def __init__(self, model_id):
         self.model_id = model_id
         self._httpd = None
         self._thread = None
+        self._counters = {"requests": 0, "commands": 0, "lock": threading.Lock()}
 
     def start(self):
         self._httpd = ThreadingHTTPServer(("0.0.0.0", 0), _Handler)
         self._httpd.proof_model_id = self.model_id
+        self._httpd.proof_counters = self._counters
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
         self._thread.start()
         return self._httpd.server_address[1]
+
+    def snapshot(self):
+        """Fixed counter dict: requests received, commands recognised."""
+        with self._counters["lock"]:
+            return {"requests": self._counters["requests"],
+                    "commands": self._counters["commands"]}
 
     def stop(self):
         if self._httpd is not None:

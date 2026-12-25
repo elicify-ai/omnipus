@@ -44,6 +44,13 @@ What it does, in order:
      commands with its bash tool (at most 3 tries per turn when the tool is
      not called) and judges every turn from the recorded tool results, the
      mounted data folder and docker exec - never from the model's words.
+     Before the six steps, each scripted pass sends one self-check turn: if
+     no chat request reached the scripted model the pass stops with
+     REASON code=model-not-reached; if requests arrived but none carried a
+     recognisable command it stops with REASON code=prompt-not-recognised;
+     if the model made the bash call but the transcript reader cannot see
+     it, REASON code=transcript-not-found. Only counters and fixed words
+     are printed.
 
 Output discipline (public repository): this script prints only fixed
 pass/fail lines, the sandbox status fields, the commit label and SHA, and
@@ -477,13 +484,18 @@ def parse_context_file(path):
 
 
 def find_turn_records(sessions_dir, since_ts):
-    """Poll the sessions folder for a transcript newer than the turn start."""
+    """Poll the sessions folder for a transcript newer than the turn start.
+
+    The product writes sessions/<id>/transcript.jsonl (verified live against
+    the release binary; the file carries the model-view records this reader
+    parses).
+    """
     deadline = time.time() + TRANSCRIPT_WAIT_S
     while time.time() < deadline:
         newest = None
         try:
             candidates = sorted(
-                sessions_dir.glob("*/context.jsonl"),
+                sessions_dir.glob("*/transcript.jsonl"),
                 key=lambda p: p.stat().st_mtime,
                 reverse=True,
             )
@@ -794,7 +806,40 @@ def run_steps(pass_name, judged, is_base, container, sessions_dir, model_mode, d
     return passed, observed, seen_by_name
 
 
-def run_pass(pass_name, judged, args, is_base, provider, model, key_ref, api_base):
+def self_check_turn(pass_name, container, sessions_dir, mock):
+    """One probe turn before the six steps: a dead run stops the pass here.
+
+    Reads only the mock's counters and the transcript reader, so the public
+    log carries fixed words and counters. model-not-reached: no chat request
+    ever hit the scripted model. prompt-not-recognised: requests arrived but
+    none carried a recognisable proof command. transcript-not-found: the
+    model made the bash call but the transcript reader cannot see it - the
+    round-6 failure class, caught in seconds instead of six steps times
+    three tries.
+    """
+    if mock is None:
+        return True
+    before = mock.snapshot()
+    prompt = ("Proof self-check: use your bash tool to run exactly this command. "
+              + mock_model.PROOF_SELF_CHECK_MARKER + " " + mock_model.SELF_CHECK_COMMAND)
+    step = {"name": "selfcheck", "command": mock_model.SELF_CHECK_COMMAND}
+    tries, call, result_text, last_rc = run_step(step, container, sessions_dir, prompt)
+    after = mock.snapshot()
+    if after["requests"] <= before["requests"]:
+        fail_reason("model-not-reached", sandbox=pass_name)
+        return False
+    if after["commands"] <= before["commands"]:
+        fail_reason("prompt-not-recognised", sandbox=pass_name)
+        return False
+    if call is None:
+        fail_reason("transcript-not-found", sandbox=pass_name)
+        return False
+    out(f"selfcheck=ok sandbox={pass_name} requests={after['requests'] - before['requests']} "
+        f"commands={after['commands'] - before['commands']}")
+    return True
+
+
+def run_pass(pass_name, judged, args, is_base, provider, model, key_ref, api_base, mock=None):
     """Run one pass from scratch: own data folder, own container.
 
     sandbox=default starts exactly as documented (no mode set) and only
@@ -860,6 +905,9 @@ def run_pass(pass_name, judged, args, is_base, provider, model, key_ref, api_bas
             out(f"sandbox={pass_name} mode={status.get('mode')} backend={status.get('backend')} "
                 f"filesystem_model={status.get('filesystem_model')} "
                 f"kernel_sandbox_active={status.get('kernel_sandbox_active')}")
+        if args.mode == "scripted":
+            if not self_check_turn(pass_name, container, data_dir / "sessions", mock):
+                return "selfcheck-failed"
         passed, observed, seen_by_name = run_steps(pass_name, judged, is_base, container,
                                                    data_dir / "sessions", args.mode, data_dir)
         total = len(STEPS)
@@ -929,7 +977,7 @@ def main():
             statuses[pass_name] = run_pass(pass_name, judged=(pass_name == PASS_ENFORCE),
                                            args=args, is_base=is_base,
                                            provider=provider, model=model, key_ref=key_ref,
-                                           api_base=api_base)
+                                           api_base=api_base, mock=mock)
     finally:
         if mock is not None:
             mock.stop()
