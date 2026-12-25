@@ -116,7 +116,7 @@ vi.mock('@/components/calendar/FullCalendarView', () => ({
                 date: new Date(2026, 5, 24),
                 allDay: true,
                 jsEvent: { target: e.currentTarget },
-              } as DateClickArg)
+              } as unknown as DateClickArg)
             }
           >
             Jun 24
@@ -704,6 +704,39 @@ describe('CalendarScreen — a day click opens the create editor and a normal cl
     await waitFor(() => expect(sheetDialogCount()).toBe(0))
     // The focus goes back to the day cell that opened the editor.
     await waitFor(() => expect(dayTrigger).toHaveFocus())
+  })
+
+  it('a workspace change closes the create editor and the focus lands on the calendar area; switching back leaves it closed', async () => {
+    seedStore([makeTask({ id: 'task-open', title: 'Calendar task' })])
+    const { client, view } = renderScreen(WORKSPACE_ID)
+
+    await waitForCalendarListLoaded(client, WORKSPACE_ID)
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('fc-day-trigger'))
+    })
+    // Create mode: the editor's title field starts empty.
+    await waitFor(() => expect(titleInput()).toHaveValue(''))
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <CalendarScreen workspaceId={OTHER_WORKSPACE_ID} />
+      </QueryClientProvider>,
+    )
+
+    // The create editor does not survive a workspace change…
+    await waitFor(() => expect(sheetDialogCount()).toBe(0))
+    // …and the focus lands on the calendar area, not lost to the page body.
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Calendar' })).toHaveFocus())
+
+    view.rerender(
+      <QueryClientProvider client={client}>
+        <CalendarScreen workspaceId={WORKSPACE_ID} />
+      </QueryClientProvider>,
+    )
+    await act(async () => {})
+    // Returning to the original workspace must not reopen the editor on its
+    // own — the user never asked for it again.
+    expect(sheetDialogCount()).toBe(0)
   })
 })
 
