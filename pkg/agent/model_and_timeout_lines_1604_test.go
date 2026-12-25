@@ -130,7 +130,7 @@ func TestModelUnavailableRefusedPairSaysNothingWasSent(t *testing.T) {
 		assert.True(t, strings.HasPrefix(line, "refused-model-1604 from "), "%s: %s", where, line)
 		assert.Contains(t, strings.ToLower(line), "anthropic", "%s names the provider", where)
 		assert.True(t, strings.HasSuffix(line,
-			" isn't available, so I didn't answer. Pick another model and send your message again."),
+			" isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."),
 			"%s: %s", where, line)
 		assert.NotContains(t, line, "this reply used", "%s: there is no reply", where)
 		assert.NotContains(t, line, "{", "%s has no unfilled slot", where)

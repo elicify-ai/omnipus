@@ -304,10 +304,10 @@ func TestCatalogueMatchesWordingBaseline(t *testing.T) {
 	t.Run("a refused provider and model pair has its own not_sent form (§13.7)", func(t *testing.T) {
 		entry := catalogueEntries(t)["model_unavailable"]
 		assert.Equal(t,
-			`{model} from {provider} isn't available, so I didn't answer. Pick another model and send your message again.`,
+			`{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again.`,
 			catalogueText(entry, "variants", "not_sent"))
 		assert.Equal(t,
-			`{model} from {provider} isn't available, so there is no reply. Pick another model and send the message again.`,
+			`{model} from {provider} isn't available, so there is no reply. Pick a new model in the agent's settings and send the message again.`,
 			catalogueText(entry, "neutral_variants", "not_sent"))
 	})
 
