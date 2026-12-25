@@ -342,3 +342,31 @@ func TestGitGuard_1979_ProjectWorktreeSetting_OrdinaryValuesAllowed(t *testing.T
 		})
 	})
 }
+
+// TestGitGuard_1979_ProjectWorktree_FromProjectShellRefused: from a shell in
+// the project folder, a command that writes into the record folder is refused
+// when it is part of a longer script, and when an option names the folder.
+func TestGitGuard_1979_ProjectWorktree_FromProjectShellRefused(t *testing.T) {
+	t.Run("joined_script_with_the_setting", func(t *testing.T) {
+		f := newSettingFixture1979(t)
+		git1979(t, f.project, "config", "core.worktree", filepath.ToSlash(filepath.Join(f.work, ".git")))
+		f.wantRefused(t, []commandForm1979{
+			{"from_project", []string{"sh", "-c", "git checkout -f HEAD; true"}, f.project},
+		})
+		requireCheckoutWrites(t, f.project, filepath.Join(f.work, ".git", trackedFile1979))
+	})
+
+	t.Run("work_tree_option", func(t *testing.T) {
+		f := newSettingFixture1979(t)
+		f.wantRefused(t, []commandForm1979{
+			{"from_project", []string{"sh", "-c", "git --work-tree=../.git checkout -f HEAD"}, f.project},
+		})
+		// Instrument: the same command really writes into the record folder.
+		if out, err := realGit1979(f.project, "--work-tree=../.git", "checkout", "-f", "HEAD"); err != nil {
+			t.Fatalf("instrument: real checkout failed: %v: %s", err, out)
+		}
+		if _, err := os.Stat(filepath.Join(f.work, ".git", trackedFile1979)); err != nil {
+			t.Fatalf("instrument: the option did not move the working tree: %v", err)
+		}
+	})
+}
