@@ -1,0 +1,246 @@
+name: Proof 2292 docker
+
+# Throwaway proof workflow for issue #2292 (running as root, e.g. in Docker,
+# the agent cannot run any shell command).
+#
+# For every commit listed in scripts/proof-2292/commits.txt it:
+#   1. builds that commit's linux/amd64 release image from its own unchanged
+#      docker/Dockerfile.goreleaser, via goreleaser in snapshot mode - the
+#      same path the office packaging dry run uses. Nothing is pulled from a
+#      registry; the image is consumed by its local id only.
+#   2. starts it the way docs/docker.md documents: a host ./data folder
+#      mounted at /root/.omnipus, default user (root), no extra privileges,
+#      no added capabilities, no changed seccomp profile.
+#   3. drives four shell-tool turns through the product's one-shot CLI
+#      against a scripted OpenAI-compatible model server on the runner
+#      (scripts/proof-2292/mock_model.py), so the first proof needs no model
+#      key and no retries.
+#   4. judges every turn from the recorded tool results, the mounted data
+#      folder and docker exec - never from the model's words - and prints
+#      only fixed pass/fail lines. This repository and its logs are public:
+#      NO artifact is uploaded and no raw output is printed.
+#
+# A second, separate job reruns the same proof against the real model when
+# scripts/proof-2292/real-model.txt contains "on" (default: off). It runs
+# once, at the end. The key reaches only that job's run step as an
+# environment variable of that step, is never printed and never lands in an
+# artifact (there are none).
+#
+# Push trigger isolation: no other workflow in this repository starts on a
+# push to this branch name - every other push trigger in .github/workflows/
+# lists explicit branch filters (main, release/v0.1.1, packaging/office-dryrun,
+# feat/macos-seatbelt-enablement) and none matches teama/2292-docker-proof.
+
+on:
+  push:
+    branches:
+      - teama/2292-docker-proof
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Read the commit list
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_commits: ${{ steps.plan.outputs.has_commits }}
+      real_mode: ${{ steps.plan.outputs.real_mode }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Plan the proof runs
+        id: plan
+        run: python3 scripts/proof-2292/plan.py scripts/proof-2292 >> "$GITHUB_OUTPUT"
+
+  proof:
+    name: Proof (${{ matrix.label }}, scripted model)
+    needs: plan
+    if: needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+
+      - name: Setup Go from go.mod
+        id: setup-go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: src/go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build the PDF renderer and document runtime components
+        # The same builder the packaging dry run uses, for the linux/amd64
+        # components the release image carries. They stay in: the documents
+        # runtime and the shared programs ride the sandbox's derived rules,
+        # so the proof must exercise a image that carries them.
+        run: bash src/scripts/office-pack/build-components.sh linux-amd64 "$RUNNER_TEMP/components" "$RUNNER_TEMP/components-dl"
+
+      - name: Lay out the components for the image build
+        run: |
+          set -euo pipefail
+          mkdir -p src/build/components/linux_amd64
+          cp -a "$RUNNER_TEMP/components/stage/pdfium" src/build/components/linux_amd64/pdfium
+          cp -a "$RUNNER_TEMP/components/stage/documents" src/build/components/linux_amd64/documents
+          # The unchanged goreleaser config lists both platforms' component
+          # folders as docker build context and builds the arm64 image too.
+          # This proof runs the amd64 image only, so the arm64 folders stay
+          # empty placeholders; that image is never started.
+          mkdir -p src/build/components/linux_arm64/pdfium src/build/components/linux_arm64/documents
+
+      - name: Build the release image (goreleaser snapshot)
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: ~> v2
+          args: release --snapshot --clean
+          workdir: src
+        env:
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          GOVERSION: ${{ steps.setup-go.outputs.go-version }}
+
+      - name: Find the built amd64 image
+        run: |
+          set -euo pipefail
+          image_id="$(docker image ls --format '{{.ID}} {{.Repository}}:{{.Tag}}' | awk '$2 ~ /omnipus:.*-amd64$/ {print $1; exit}' | head -n 1)"
+          if [ -z "$image_id" ]; then
+            echo "::error::no locally built omnipus amd64 image was found (nothing is pulled from a registry)"
+            exit 1
+          fi
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+
+      # The driver runs as root: the container is root and writes the mounted
+      # ./data with owner-only permissions, so the runner user could not read
+      # cli.token or the session transcripts. Everything the driver needs is
+      # passed on the command line except the job-summary path, which sudo
+      # must keep in the environment. Arguments are expanded in the runner's
+      # shell before sudo runs, so no other variable is preserved.
+      - name: Run the proof (scripted model)
+        run: |
+          set -euo pipefail
+          sudo --preserve-env=GITHUB_STEP_SUMMARY \
+            python3 scripts/proof-2292/run.py \
+            --mode scripted \
+            --label "${{ matrix.label }}" \
+            --sha "${{ matrix.sha }}" \
+            --repo src \
+            --image "$IMAGE_ID"
+
+  proof-real-model:
+    name: Proof (${{ matrix.label }}, real model)
+    needs: [plan, proof]
+    if: needs.plan.outputs.real_mode == 'on' && needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+
+      - name: Setup Go from go.mod
+        id: setup-go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: src/go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build the PDF renderer and document runtime components
+        run: bash src/scripts/office-pack/build-components.sh linux-amd64 "$RUNNER_TEMP/components" "$RUNNER_TEMP/components-dl"
+
+      - name: Lay out the components for the image build
+        run: |
+          set -euo pipefail
+          mkdir -p src/build/components/linux_amd64
+          cp -a "$RUNNER_TEMP/components/stage/pdfium" src/build/components/linux_amd64/pdfium
+          cp -a "$RUNNER_TEMP/components/stage/documents" src/build/components/linux_amd64/documents
+          mkdir -p src/build/components/linux_arm64/pdfium src/build/components/linux_arm64/documents
+
+      - name: Build the release image (goreleaser snapshot)
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: ~> v2
+          args: release --snapshot --clean
+          workdir: src
+        env:
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          GOVERSION: ${{ steps.setup-go.outputs.go-version }}
+
+      - name: Find the built amd64 image
+        run: |
+          set -euo pipefail
+          image_id="$(docker image ls --format '{{.ID}} {{.Repository}}:{{.Tag}}' | awk '$2 ~ /omnipus:.*-amd64$/ {print $1; exit}' | head -n 1)"
+          if [ -z "$image_id" ]; then
+            echo "::error::no locally built omnipus amd64 image was found (nothing is pulled from a registry)"
+            exit 1
+          fi
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+
+      # Same root-user reasoning as the scripted pass; the model key reaches
+      # root's environment only through --preserve-env, only in this step,
+      # and is never printed or echoed anywhere (no set -x anywhere).
+      - name: Run the proof (real model)
+        env:
+          OPENROUTER_API_KEY_CI: ${{ secrets.OPENROUTER_API_KEY_CI }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENROUTER_API_KEY_CI:-}" ]; then
+            echo "::error::the real-model pass is switched on but the OPENROUTER_API_KEY_CI secret is not set"
+            exit 1
+          fi
+          sudo --preserve-env=GITHUB_STEP_SUMMARY,OPENROUTER_API_KEY_CI \
+            python3 scripts/proof-2292/run.py \
+            --mode real \
+            --label "${{ matrix.label }}" \
+            --sha "${{ matrix.sha }}" \
+            --repo src \
+            --image "$IMAGE_ID"

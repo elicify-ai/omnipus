@@ -1,0 +1,4 @@
+# One "label full-sha" pair per line: the commits the proof runs against.
+# The proof builds each commit's own release image and states, per commit,
+# what the shell-tool turns must show on it.
+base 65a37d7907bebced0d39cd271ace8874b69e7ee7
