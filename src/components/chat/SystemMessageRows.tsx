@@ -1,10 +1,11 @@
+import type { ReactNode } from 'react'
 import { MessagePrimitive, useMessage } from '@assistant-ui/react'
+import { Separator } from '@/components/ui/separator'
 import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import type { ChatMessage } from '@/store/chat/types'
 import { runningTurnId } from '@/lib/running-turn-id'
 import { isClearContextMarker } from '@/lib/clearMarker'
-import { ClearContextDivider } from './ClearContextDivider'
 import { ProviderFallbackNoteLine } from './ProviderFallbackNoteLine'
 import { GoalOutcomeRow } from './GoalOutcomeRow'
 import { HelperEventRow } from './HelperEventRow'
@@ -44,97 +45,44 @@ function useFallbackNoteReplyRunning(note: ChatMessage | undefined): boolean {
   })
 }
 
-/** Live AssistantUI path; structured payloads remain in the session store. */
-export function SystemMessage() {
-  const message = useMessage()
-  const storeMsg = useChatStore((s) => s.messagesById[message.id])
-  // §12.2 L8: the fallback note hides at Normal once its reply has ended.
-  const replyRunning = useFallbackNoteReplyRunning(storeMsg?.providerFallbackNote ? storeMsg : undefined)
-  if (storeMsg?.goalOutcome) {
+/**
+ * One system row, drawn once for the live and the saved path. The two paths
+ * differ only in their outer frame: the live path's frame is the AssistantUI
+ * message root, the saved path's a plain element that always carries the
+ * `data-message-*` marks (the live frame carries them only on the
+ * failed-reply line, as before).
+ */
+function SystemRow({
+  message,
+  live,
+  replyRunning,
+  pillText,
+}: {
+  message: ChatMessage | undefined
+  live: boolean
+  replyRunning: boolean
+  pillText: ReactNode
+}) {
+  const Frame = live ? MessagePrimitive.Root : 'div'
+  const savedMarks = !live && message ? { 'data-message-role': 'system', 'data-message-id': message.id } : {}
+  if (message?.goalOutcome) {
     return (
-      <MessagePrimitive.Root className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
-        <OutcomeMessageContent message={storeMsg} />
-      </MessagePrimitive.Root>
+      <Frame {...savedMarks} className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
+        <OutcomeMessageContent message={message} />
+      </Frame>
     )
   }
-  if (storeMsg?.helperEvent) {
+  if (message?.helperEvent) {
     // HelperEventRow places itself in the composer column (#2059).
     return (
-      <MessagePrimitive.Root>
-        <OutcomeMessageContent message={storeMsg} />
-      </MessagePrimitive.Root>
-    )
-  }
-  if (storeMsg?.providerFallbackNote) {
-    return (
-      <MessagePrimitive.Root>
-        <ProviderFallbackNoteLine
-          messageId={storeMsg.id}
-          sessionId={storeMsg.session_id}
-          message={storeMsg.providerFallbackNote.message}
-          pickNewModelHint={storeMsg.providerFallbackNote.pickNewModelHint}
-          providerSays={storeMsg.providerFallbackNote.providerSays}
-          replyRunning={replyRunning}
-        />
-      </MessagePrimitive.Root>
-    )
-  }
-  if (storeMsg && isClearContextMarker(storeMsg)) {
-    return (
-      <MessagePrimitive.Root className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
-        <ClearContextDivider messageId={storeMsg.id} content={storeMsg.content ?? ''} />
-      </MessagePrimitive.Root>
-    )
-  }
-  // N4 (fix round 3): same rule as VirtualSystemMessageRow's R5 branch — a
-  // system row whose record says 'error' renders as the failed-reply line (§11.2 row 1)
-  // on this live AssistantUI path too, never as the neutral grey pill.
-  if (storeMsg?.status === 'error') {
-    return (
-      <MessagePrimitive.Root
-        className="py-[var(--space-2)]"
-        data-message-role="system"
-        data-message-id={storeMsg.id}
-      >
-        <FailedReplyLine message={storeMsg} />
-      </MessagePrimitive.Root>
-    )
-  }
-  return (
-    <MessagePrimitive.Root
-      className="flex justify-center py-[var(--space-2)]"
-      data-testid={storeMsg?.goalAckGoalId ? 'goal-ack-line' : storeMsg?.browserHandoverNoticeId ? 'browser-handover-notice' : undefined}
-    >
-      <div className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] rounded-full">
-        <MessagePrimitive.Parts>
-          {({ part }) => part.type === 'text' ? <span>{part.text}</span> : null}
-        </MessagePrimitive.Parts>
-      </div>
-    </MessagePrimitive.Root>
-  )
-}
-
-/** Historical/virtualized path, also used when ResizeObserver is unavailable. */
-export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
-  const replyRunning = useFallbackNoteReplyRunning(message.providerFallbackNote ? message : undefined)
-  if (message.goalOutcome) {
-    return (
-      <div data-message-role="system" data-message-id={message.id} className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">
+      <Frame {...savedMarks}>
         <OutcomeMessageContent message={message} />
-      </div>
+      </Frame>
     )
   }
-  if (message.helperEvent) {
-    // HelperEventRow places itself in the composer column (#2059).
+  if (message?.providerFallbackNote) {
     return (
-      <div data-message-role="system" data-message-id={message.id}>
-        <OutcomeMessageContent message={message} />
-      </div>
-    )
-  }
-  if (message.providerFallbackNote) {
-    return (
-      <div data-message-role="system" data-message-id={message.id}>
+      <Frame {...savedMarks}>
         <ProviderFallbackNoteLine
           messageId={message.id}
           sessionId={message.session_id}
@@ -143,35 +91,72 @@ export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
           providerSays={message.providerFallbackNote.providerSays}
           replyRunning={replyRunning}
         />
-      </div>
+      </Frame>
     )
   }
-  if (isClearContextMarker(message)) {
-    return <ClearContextDivider messageId={message.id} content={message.content ?? ''} />
-  }
-  // R5 (fix round 2): a saved system row whose record says 'error' renders
-  // as the failed-reply line (§11.2 row 1: sign, hidden prefix, text) — the
-  // same presentation a live error row gets — never as the
-  // neutral grey pill, which would read as an ordinary completed line and
-  // hide the failure at idle. Round 1 B1 made the REST adapter preserve the
-  // saved status; this is its presentation half.
-  if (message.status === 'error') {
-    return (
-      <div data-message-role="system" data-message-id={message.id} className="py-[var(--space-2)]">
-        <FailedReplyLine message={message} />
+  if (message && isClearContextMarker(message)) {
+    // A saved /clear marker separates context segments. The reached
+    // boundary's Show earlier messages action belongs to HistoryBoundary,
+    // not to every marker. The divider carries its own marks, so the saved
+    // path draws it with no frame.
+    const divider = (
+      <div data-message-role="system" data-message-id={message.id}>
+        <div data-testid="clear-context-divider" className="flex items-center gap-[var(--space-2)] px-[var(--space-3)] py-[var(--space-2)]">
+          <div className="min-w-0 flex-1"><Separator /></div>
+          <span className="whitespace-nowrap text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">{message.content ?? ''}</span>
+          <div className="min-w-0 flex-1"><Separator /></div>
+        </div>
       </div>
+    )
+    if (!live) return divider
+    return <Frame className="flex justify-center px-[var(--space-3)] py-[var(--space-2)]">{divider}</Frame>
+  }
+  // A system row whose record says 'error' renders as the failed-reply line
+  // (§11.2 row 1: sign, hidden prefix, text) on both paths, never as the
+  // neutral grey pill, which would read as an ordinary completed line and
+  // hide the failure at idle (fix rounds 2 and 3).
+  if (message?.status === 'error') {
+    return (
+      <Frame className="py-[var(--space-2)]" data-message-role="system" data-message-id={message.id}>
+        <FailedReplyLine message={message} />
+      </Frame>
     )
   }
   return (
-    <div
-      data-message-role="system"
-      data-message-id={message.id}
-      data-testid={message.goalAckGoalId ? 'goal-ack-line' : message.browserHandoverNoticeId ? 'browser-handover-notice' : undefined}
+    <Frame
+      {...savedMarks}
+      data-testid={message?.goalAckGoalId ? 'goal-ack-line' : message?.browserHandoverNoticeId ? 'browser-handover-notice' : undefined}
       className="flex justify-center py-[var(--space-2)]"
     >
       <div className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] bg-[var(--color-surface-2)] px-[var(--space-2-5)] py-[var(--space-1)] rounded-full">
-        <span>{message.content}</span>
+        {pillText}
       </div>
-    </div>
+    </Frame>
   )
+}
+
+/** Live AssistantUI path; structured payloads remain in the session store. */
+export function SystemMessage() {
+  const message = useMessage()
+  const storeMsg = useChatStore((s) => s.messagesById[message.id])
+  // §12.2 L8: the fallback note hides at Normal once its reply has ended.
+  const replyRunning = useFallbackNoteReplyRunning(storeMsg?.providerFallbackNote ? storeMsg : undefined)
+  return (
+    <SystemRow
+      message={storeMsg}
+      live
+      replyRunning={replyRunning}
+      pillText={
+        <MessagePrimitive.Parts>
+          {({ part }) => part.type === 'text' ? <span>{part.text}</span> : null}
+        </MessagePrimitive.Parts>
+      }
+    />
+  )
+}
+
+/** Historical/virtualized path, also used when ResizeObserver is unavailable. */
+export function VirtualSystemMessageRow({ message }: { message: ChatMessage }) {
+  const replyRunning = useFallbackNoteReplyRunning(message.providerFallbackNote ? message : undefined)
+  return <SystemRow message={message} live={false} replyRunning={replyRunning} pillText={<span>{message.content}</span>} />
 }
