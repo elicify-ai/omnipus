@@ -58,10 +58,14 @@ declare global {
     __store: typeof useChatStore
     __page?: FixturePage | undefined
     __ready: boolean
+    __buildId: string
   }
 }
 
 const SID = 'reduced-scroll-settle'
+// Compiled in by the fixture's vite config from the run's HARNESS_BUILD_ID (the
+// spec asserts the page it drives is the build its own run produced).
+declare const __HARNESS_BUILD_ID__: string
 // rows: "0" silent saved record | "u<n>" user message, n lines | "a<n>" assistant text, n paragraphs | "c<n>" assistant, n paragraphs + ONE one-line code block
 const spec = JSON.parse(decodeURIComponent(location.hash.slice(1))) as { rows: string[]; h: number; w: number }
 const text = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n\n')
@@ -75,16 +79,51 @@ const sheet = new CSSStyleSheet()
 sheet.replaceSync(spec.rows.map((r, i) => r === '0' ? '' : r[0] === 'k' ? `[data-index="${i}"]{box-sizing:border-box;padding-bottom:${parseFloat(r.slice(1))}px}` : `[data-index="${i}"]{box-sizing:border-box;height:${parseFloat(r.slice(1))}px;overflow:hidden}`).join(''))
 document.adoptedStyleSheets = [sheet]
 const page: FixturePage = window.__page ?? { session_id: SID, entries, has_earlier: false, has_later: false, page_info: { mode: 'latest', limit: 100, min_rows: 20, row_count: entries.length + spec.rows.filter(r => r.endsWith('t')).length, source_group_count: entries.length, soft_byte_budget: 4194304, byte_ceiling: 8388608, projected_bytes: 1000, byte_budget_exceeded: false, stop_reason: 'end', retention_generation: 'g1', context: { spans: [], duplicate_ids: [] }, first_position: entries[0].history_position, last_position: entries.at(-1)!.history_position } }
-window.fetch = async (input) => { const url = String(input instanceof Request ? input.url : input)
-  return new Response(JSON.stringify(url.includes('/messages') ? page : []), { status: 200, headers: { 'Content-Type': 'application/json' } }) }
+// Every address this page really asks for gets a schema-valid answer; anything
+// else fails loudly (console.error plus a rejected promise) instead of being
+// answered with a bare [] whose schema-validation noise the old oracle ignored.
+// The session list is the paged SessionPage object; skills, commands, agents and
+// workspaces are bare arrays in the contract, so an empty array is their valid
+// empty answer (the page renders and settles with empty data everywhere).
+const SESSIONS_PAGE = { sessions: [] } // not-wire-format: generated schema SessionPage — an empty first page, no cursor, no partial errors
+const EMPTY_LISTS = new Set(['/api/v1/skills', '/api/v1/commands', '/api/v1/agents', '/api/v1/workspaces'])
+window.fetch = async (input) => {
+  const url = new URL(String(input instanceof Request ? input.url : input), location.origin)
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+  if (url.pathname === `/api/v1/sessions/${SID}/messages`) return json(page)
+  if (url.pathname === '/api/v1/sessions') return json(SESSIONS_PAGE)
+  if (EMPTY_LISTS.has(url.pathname)) return json([])
+  const fault = `HARNESS unexpected request: ${url.pathname}${url.search}`
+  console.error(fault)
+  throw new Error(fault)
+}
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> { state = { failed: false }; static getDerivedStateFromError() { return { failed: true } }
   componentDidCatch(e: Error) { console.error(e.stack || String(e)) } render() { return this.state.failed ? <p>FAILED</p> : this.props.children } }
 function App() { const runtime = useOmnipusRuntime(); const messages = useChatStore(s => s.messages)
   return <AssistantRuntimeProvider runtime={runtime}><ThreadPrimitive.Root className="flex flex-col" style={{ height: spec.h, width: spec.w }}><VirtualizedMessageList messages={messages} liteMode={false} agentName="Mia" /></ThreadPrimitive.Root></AssistantRuntimeProvider> }
+// A startup error must never be only a console line: the page shows a fatal state
+// carrying the ORIGINAL error (stack included), and the error is rethrown so it also
+// surfaces as an unhandled rejection for the spec's page-error oracle. The spec
+// fails on the fatal element itself — it never reaches the store-driven setup.
+function renderHarnessFatal(e: unknown): void {
+  const root = document.getElementById('root')
+  if (!root) return
+  const pre = document.createElement('pre')
+  pre.setAttribute('data-harness-fatal', '')
+  pre.setAttribute('role', 'alert')
+  pre.style.cssText = 'white-space:pre-wrap;color:#b00;padding:12px'
+  pre.textContent = `HARNESS FATAL: ${e instanceof Error ? (e.stack || e.message) : String(e)}`
+  root.replaceChildren(pre)
+}
 void (async () => {
+  ;window.__buildId = __HARNESS_BUILD_ID__
   useSessionStore.getState().setActiveSession(SID, 'mia')
   await useChatStore.getState().loadLatestHistory(SID, { limit: 100, min_rows: 20 })
   ;window.__store = useChatStore
   createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><Boundary><App /></Boundary></QueryClientProvider>)
   ;window.__ready = true
-})().catch(e => console.error('HARNESS', e))
+})().catch(e => {
+  console.error('HARNESS', e)
+  renderHarnessFatal(e)
+  throw e
+})

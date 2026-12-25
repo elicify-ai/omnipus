@@ -18,16 +18,21 @@
 //
 // At rest, asserted here as: after the single scroll, and once the code block's
 // highlighting has landed (13-row case; the 29-row case draws no code row in range,
-// so its rest check starts from the quiet gate), the list first shows one full second
-// with zero childList DOM mutations ("reaches rest"), then for 3 consecutive 1 s
-// intervals shows zero childList mutations and an identical layout signature —
-// scrollTop, total height, the set of drawn row indexes and each drawn row's offset
-// from the list top ("stays at rest").
+// so its rest check starts immediately), the list is watched on EVERY animation
+// frame against the signature captured when the quiet stretch began — scrollTop,
+// total canvas height, the set of drawn row indexes and each drawn row's real
+// on-screen offset (getBoundingClientRect, so style-only transforms count). Any
+// movement restarts the stretch. Rest is 3 consecutive 1 s intervals with zero
+// childList DOM mutations AND no movement against the anchor — a row that moves
+// 8 -> 88 -> 8 px inside the window with matching endpoints and zero mutations
+// (pure style) restarts the stretch and is never called rest again.
 // Numbers: a 1 s interval cannot be quiet while the runaway update loop runs — it
 // emits 65–330 childList changes per second in every observed second — and three
 // consecutive quiet seconds leave margin over a single quiet second while keeping
-// each test well under a minute. Pre-window bounders: colouring wait ≤ 12 s, quiet
-// gate ≤ 8 s; a hit bounder is a loud failure, never a settle verdict.
+// each test well under a minute. Bounders: colouring wait ≤ 12 s, quiet stretch
+// ≤ 8 s (window deadline 8 s + 2 windows); a hit bounder is a loud failure, never
+// a settle verdict. The requested scroll is verified to really move the list, and
+// the page is verified to be this run's own harness build.
 import { test, expect, type Page } from '@playwright/test'
 import type http from 'node:http'
 // Type-only: the harness page's window.__store (set by
@@ -38,11 +43,13 @@ import type { useChatStore } from '@/store/chat'
 // Globals on the harness page. __store is set by the fixture's main.tsx, which
 // declares the same type (both files typecheck in one program, so the two
 // declarations must stay identical); __scrollSettle is injected by this spec's
-// addInitScript before navigation.
+// addInitScript before navigation; __buildId is compiled into the harness page
+// from this run's HARNESS_BUILD_ID.
 declare global {
   interface Window {
     __store: typeof useChatStore
     __scrollSettle: (request: SettleRequest) => Promise<SettleResult>
+    __buildId: string
   }
 }
 
@@ -72,6 +79,10 @@ const CASE_29 = { rows: CASE_29_ROWS, anchorRow: 15, targetY: 40, down: 120, cod
 // ── Harness build and static server (once per spec file) ──────────────────────
 let server: http.Server | undefined
 let harnessUrl = ''
+// This run's identity, compiled into the harness page it builds. Two concurrent
+// runs must never share an output folder or a build id — each page then carries
+// the marker of the run that built it, and the spec asserts its own marker below.
+let runBuildId = ''
 
 test.beforeAll(async () => {
   // The hook builds the harness page with a production Vite build of the real
@@ -82,8 +93,13 @@ test.beforeAll(async () => {
   const http = await import('node:http')
   const fs = await import('node:fs')
   const { fileURLToPath } = await import('node:url')
-  const outDir = path.join(os.tmpdir(), 'harness-scroll-settle-out')
+  // One output folder per run: pid, clock and a random suffix — two concurrent
+  // runs (the F4 proof drives two at once) never build into, or serve from, the
+  // same folder.
+  const outDir = path.join(os.tmpdir(), `harness-scroll-settle-out-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
   process.env.HARNESS_SCROLL_SETTLE_OUT = outDir
+  runBuildId = `run-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  process.env.HARNESS_BUILD_ID = runBuildId
   const { build } = await import('vite')
   await build({
     // tests/e2e/fixtures/chat-scroll-settle-harness/vite.config.ts
@@ -130,6 +146,8 @@ type SettleResult = {
   signatureStable?: boolean
   listPresentAtEnd?: boolean
   failedTextPresent?: boolean
+  movementCount?: number
+  lastMovement?: string | null
 }
 const SETTLE_PAGE_FN = `
   (req) => new Promise(resolve => {
@@ -149,18 +167,42 @@ const SETTLE_PAGE_FN = `
       }
       poll()
     })
-    const snapshot = () => {
+    // One frame's real on-screen view of the list — not DOM bookkeeping.
+    // getBoundingClientRect() includes style-only transforms, so a row moved purely
+    // by CSS shows up here even though no childList mutation ever fires: the blind
+    // spot of the earlier check, which compared snapshots only at the window's two
+    // 1 s boundaries and called a row oscillating 8 -> 88 -> 8 px inside the window
+    // "rest" because its endpoints matched and its mutations were zero.
+    const signature = () => {
       const el = getList()
       if (!el) return null
       const elTop = el.getBoundingClientRect().top
       return {
-        scrollTop: el.scrollTop,
+        scrollTop: Math.round(el.scrollTop * 10) / 10,
         totalHeight: el.scrollHeight,
         rows: Array.from(el.querySelectorAll('[data-index]')).map(e => ({
-          index: e.dataset.index || '',
-          top: Math.round((e.getBoundingClientRect().top - elTop) * 100) / 100,
-        })).sort((a, b) => Number(a.index) - Number(b.index)),
+          i: e.dataset.index || '',
+          top: Math.round(e.getBoundingClientRect().top - elTop),
+        })).sort((a, b) => Number(a.i) - Number(b.i)),
       }
+    }
+    // Movement is judged against the STRETCH ANCHOR (the signature captured when
+    // the quiet stretch began), not against the previous frame — a slow drift
+    // under 1 px per frame still accumulates against the anchor. Tolerance is
+    // 1 px: a virtualized list at rest does not drift by more than a pixel
+    // without DOM work, while the style-only fault this check exists for moves a
+    // row by 80 px (8 -> 88 -> 8). Returns a string describing the movement, or
+    // null when the frame matches the anchor.
+    const moved = (anchor, sig) => {
+      if (!anchor || !sig) return 'no signature'
+      if (Math.abs(anchor.scrollTop - sig.scrollTop) > 1) return 'scrollTop ' + anchor.scrollTop + ' -> ' + sig.scrollTop
+      if (Math.abs(anchor.totalHeight - sig.totalHeight) > 1) return 'totalHeight ' + anchor.totalHeight + ' -> ' + sig.totalHeight
+      if (anchor.rows.length !== sig.rows.length) return 'drawn rows ' + anchor.rows.length + ' -> ' + sig.rows.length
+      for (let k = 0; k < anchor.rows.length; k++) {
+        if (anchor.rows[k].i !== sig.rows[k].i) return 'row set changed at drawn slot ' + k
+        if (Math.abs(anchor.rows[k].top - sig.rows[k].top) > 1) return 'row ' + anchor.rows[k].i + ' top ' + anchor.rows[k].top + ' -> ' + sig.rows[k].top
+      }
+      return null
     }
     waitForColouring().then(colouringMs => {
       if (colouringMs === null) { resolve({ phase: 'list-gone' }); return }
@@ -168,48 +210,77 @@ const SETTLE_PAGE_FN = `
       const list = getList()
       if (!list) { resolve({ phase: 'list-gone' }); return }
       let count = 0
+      let tickTimer = 0
+      let windowMutations = []
+      let anchor = null
+      let quietStart = performance.now()
+      let movementCount = 0
+      let lastMovement = null
       const observer = new MutationObserver(records => { count += records.filter(r => r.type === 'childList').length })
       observer.observe(list, { childList: true, subtree: true })
-      const gateStart = performance.now()
-      const observedRates = []
-      const startWindow = () => {
-        const sig0 = snapshot()
-        if (!sig0) { observer.disconnect(); resolve({ phase: 'list-gone', colouringMs }); return }
-        const windowMutations = []
-        let interval = 0
-        const step = () => {
-          windowMutations.push(count); count = 0
-          interval++
-          if (interval < req.intervals) { setTimeout(step, req.intervalsMs); return }
-          const sig3 = snapshot()
-          observer.disconnect()
-          if (!sig3) { resolve({ phase: 'list-gone', colouringMs, windowMutations }); return }
-          const stable = JSON.stringify(sig0) === JSON.stringify(sig3)
-          const list = getList()
-          resolve({
-            phase: windowMutations.every(c => c === 0) && stable ? 'rest' : 'never-quiet',
-            colouringMs,
-            quietMs: Math.round(performance.now() - gateStart),
-            observedRates,
-            windowMutations,
-            signatureStable: stable,
-            listPresentAtEnd: !!list,
-            failedTextPresent: (document.querySelector('#root > p') || {}).textContent === 'FAILED',
-          })
+      const windowDeadline = performance.now() + req.quietTimeoutMs + 2 * req.intervals * req.intervalsMs
+      // A quiet stretch begins (or restarts, on movement or on a mutated second)
+      // here: the anchor and the per-second childList buckets reset with it, so a
+      // verdict is always earned inside ONE uninterrupted stretch and a restart
+      // can never inherit a stale bucket or a stale anchor. A second with
+      // childList mutations restarts the stretch exactly like the old quiet gate
+      // did — a quiet stretch is mutation-free by definition, and DOM work with
+      // or without movement is the thing being waited out.
+      const startStretch = sig => {
+        quietStart = performance.now()
+        count = 0
+        windowMutations = []
+        anchor = sig || signature()
+        clearTimeout(tickTimer)
+        const tick = () => {
+          const bucket = count
+          if (bucket > 0) { startStretch(signature()); return }
+          windowMutations.push(bucket)
+          tickTimer = setTimeout(tick, req.intervalsMs)
         }
-        setTimeout(step, req.intervalsMs)
+        tickTimer = setTimeout(tick, req.intervalsMs)
       }
-      const pollGate = () => {
-        observedRates.push(count); count = 0
-        if (observedRates[observedRates.length - 1] === 0) { startWindow(); return }
-        if (performance.now() - gateStart > req.quietTimeoutMs) {
-          observer.disconnect()
-          resolve({ phase: 'never-quiet', colouringMs, quietMs: Math.round(performance.now() - gateStart), observedRates })
+      startStretch(signature())
+      const finish = phase => {
+        observer.disconnect()
+        clearTimeout(tickTimer)
+        const sig = signature()
+        resolve({
+          phase,
+          colouringMs,
+          quietMs: Math.round(performance.now() - quietStart),
+          observedRates: windowMutations.slice(-req.intervals),
+          windowMutations: windowMutations.slice(-req.intervals),
+          signatureStable: sig ? !moved(anchor, sig) : false,
+          listPresentAtEnd: !!getList(),
+          failedTextPresent: (document.querySelector('#root > p') || {}).textContent === 'FAILED',
+          movementCount,
+          lastMovement,
+        })
+      }
+      // Watch EVERY frame of the whole window. Movement of any kind restarts the
+      // stretch; rest is 3 consecutive seconds with no movement against the
+      // anchor and zero childList mutations in every one of those seconds.
+      const frame = () => {
+        const sig = signature()
+        if (!sig) { finish('list-gone'); return }
+        const movement = moved(anchor, sig)
+        if (movement) {
+          movementCount++
+          lastMovement = movement
+          startStretch(sig)
+          if (performance.now() > windowDeadline) { finish('never-quiet'); return }
+          requestAnimationFrame(frame)
           return
         }
-        setTimeout(pollGate, req.intervalsMs)
+        if (windowMutations.length >= req.intervals && windowMutations.every(c => c === 0) && performance.now() - quietStart >= req.intervals * req.intervalsMs) { finish('rest'); return }
+        if (performance.now() - quietStart > req.quietTimeoutMs || performance.now() > windowDeadline) {
+          finish('never-quiet')
+          return
+        }
+        requestAnimationFrame(frame)
       }
-      setTimeout(pollGate, req.intervalsMs)
+      requestAnimationFrame(frame)
     })
   })
 `
@@ -242,14 +313,35 @@ async function runScrollCase(page: Page, oneCase: { rows: string; anchorRow: num
   await page.addInitScript(`window.__scrollSettle = ${SETTLE_PAGE_FN}`)
   const hash = encodeURIComponent(JSON.stringify({ rows: oneCase.rows.split(','), h: LIST_H, w: LIST_W }))
   await page.goto(`${harnessUrl}#${hash}`)
-  // Setup guard: rows must attach; a setup failure below is never a settle verdict.
-  await page.waitForSelector(`${LIST_SEL} [data-index]`, { state: 'attached', timeout: 15000 })
+  // Setup guard: either the rows attach or the harness shows its fatal startup
+  // state — a startup failure fails HERE, carrying the ORIGINAL error text; it is
+  // never swallowed into a log line, a timeout or a settle verdict.
+  await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
+  if (await page.locator('[data-harness-fatal]').count()) {
+    const fatalText = await page.locator('[data-harness-fatal]').first().textContent()
+    throw new Error(`harness startup failed before the list could render — the fatal state carries the original error: ${fatalText}`)
+  }
+  // F4 guard: the page this test drives must be the build THIS run produced — a
+  // shared output folder or a stale build shows up here as a marker mismatch.
+  const servedBuildId = await page.evaluate(() => window.__buildId)
+  expect(servedBuildId, `the page under test is not the build of this run (its marker is ${servedBuildId}, this run is ${runBuildId}) — the harness output folder or build id collided with another run`).toBe(runBuildId)
   await page.waitForTimeout(400)
   await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
   const landed = await scrollToAnchorRowTop(page, oneCase.anchorRow, oneCase.targetY)
   expect(landed, `setup: anchor row ${oneCase.anchorRow} never landed at +${oneCase.targetY} px within the walk limit — a geometry problem, not a settle verdict`).toBe(true)
   await page.waitForTimeout(300)
-  await page.evaluate(({ sel, d }) => { const list = document.querySelector(sel); if (list) list.scrollTop += d }, { sel: LIST_SEL, d: oneCase.down })
+  // The requested scroll must really move the list: read scrollTop synchronously
+  // around the assignment, so a clamped or swallowed scroll fails HERE instead of
+  // earning a "rest" verdict for a scroll that never happened.
+  const scrolled = await page.evaluate(({ sel, d }) => {
+    const list = document.querySelector(sel)
+    if (!list) return null
+    const before = list.scrollTop
+    list.scrollTop += d
+    return { before, after: list.scrollTop }
+  }, { sel: LIST_SEL, d: oneCase.down })
+  expect(scrolled, 'message list disappeared at the settle scroll').not.toBeNull()
+  expect(scrolled!.after - scrolled!.before, `the requested ${oneCase.down} px scroll did not move the list by ${oneCase.down} px (moved ${scrolled!.after - scrolled!.before}) — the settle verdict below would describe a scroll that never happened`).toBe(oneCase.down)
   const settle = await page.evaluate((req: SettleRequest) => window.__scrollSettle(req), {
     listSel: LIST_SEL,
     codeIndex: oneCase.codeIndex,
@@ -261,11 +353,20 @@ async function runScrollCase(page: Page, oneCase: { rows: string; anchorRow: num
   return { errors, settle }
 }
 
+// Console errors and page errors that reach the page during a healthy run.
+// Everything else fails the test. Every entry names its EXACT text prefix and
+// why it is harmless; with the fixture answering every real address with a
+// schema-valid response this list is empty — the harness fails loudly on any
+// undeclared request, so a new address must be given a real answer here, not
+// silenced on this list.
+const ALLOWED_ERRORS: { prefix: string; why: string }[] = []
+
 function expectAtRest(errors: string[], settle: SettleResult): void {
   const crash = errors.filter(e => /#185|Maximum update depth/i.test(e))
   expect(crash, `React maximum-update-depth crash observed (${crash.length} report(s)); first: ${crash[0] ?? '(none captured)'}`).toEqual([])
-  const other = errors.filter(e => !/#185|Maximum update depth/i.test(e))
-  expect(settle.phase, `list did not come to rest after one scroll: phase=${settle.phase}, childList changes per 1 s interval=${JSON.stringify(settle.observedRates ?? settle.windowMutations ?? [])}, other page errors=${JSON.stringify(other.slice(0, 3))}`).toBe('rest')
+  const unexpected = errors.filter(e => !ALLOWED_ERRORS.some(a => e.startsWith(a.prefix)))
+  expect(unexpected, `unexpected browser error(s) during the run (every console error and page error must be declared in ALLOWED_ERRORS with a reason, or fixed); first: ${unexpected[0] ?? '(none)'}${unexpected.length > 1 ? ` … and ${unexpected.length - 1} more` : ''}`).toEqual([])
+  expect(settle.phase, `list did not come to rest after one scroll: phase=${settle.phase}, childList changes per 1 s interval=${JSON.stringify(settle.observedRates ?? settle.windowMutations ?? [])}, movements detected=${settle.movementCount ?? 0}${settle.lastMovement ? `, last movement: ${settle.lastMovement}` : ''}`).toBe('rest')
   expect(settle.windowMutations, 'childList changes per 1 s interval inside the at-rest window must be exactly zero').toEqual([0, 0, 0])
   expect(settle.signatureStable, 'row positions, drawn rows or total height changed inside the at-rest window').toBe(true)
   expect(settle.listPresentAtEnd, 'message list unmounted by the end of the run (error boundary tripped?)').toBe(true)

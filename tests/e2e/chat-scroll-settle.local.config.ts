@@ -17,6 +17,9 @@ export default defineConfig({
   workers: 1,
   fullyParallel: false,
   reporter: [['list']],
+  // Two concurrent proof runs (the one-folder-per-run check) point this at two
+  // different folders so their result bookkeeping never collides either.
+  outputDir: process.env.HARNESS_RESULTS_DIR || 'test-results',
   use: {
     browserName: 'chromium',
     headless: true,
