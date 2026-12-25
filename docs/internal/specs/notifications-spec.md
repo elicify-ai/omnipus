@@ -670,7 +670,7 @@ A server-authored, persisted chat line for messages that **have no structured ca
 | `in_progress` | bool (R-SL-4) |
 | `text` | final wording, server-authored, written with the voice skill |
 | `provider_says` | optional, masked |
-| `action` | optional `SystemLineAction` `{ kind: switch_model · open_provider_settings · open_task · open_performance_settings · retry_reply · review, label, session_id?, turn_id?, task_id?, workspace_id?, provider_id? }` — required ids per kind in §7.6 (R-SL-7) |
+| `action` | optional `SystemLineAction` `{ kind: switch_model · open_provider_settings · open_task · open_performance_settings · review, label, session_id?, turn_id?, task_id?, workspace_id?, provider_id? }` — required ids per kind in §7.6 (R-SL-7). **25 Dec 2026:** the `retry_reply` kind is dropped; the restart notice passes today's action (§7.6) |
 | `details` | optional masked technical text — rendered only at Verbose (collapsed) / Debug (open) (L9) |
 | `min_level` | `normal` · `verbose` — the lowest detail level that shows the line (record lines are `verbose`, R-SL-5) |
 | `replaces_line_id` | optional |
@@ -708,7 +708,7 @@ Parity is semantic: live, reload and paged history render the same `SystemLine` 
 | `open_provider_settings` | `provider_id` optional | navigates |
 | `open_task` | `workspace_id`, `task_id` | navigates |
 | `open_performance_settings` | — | navigates |
-| `retry_reply` | `session_id`, `turn_id` | re-sends through the existing regenerate path; if that turn is no longer the latest, the line says "This reply can no longer be retried." and does nothing |
+| ~~`retry_reply`~~ | ~~`session_id`, `turn_id`~~ | **Dropped 25 Dec 2026**, with its sentence "This reply can no longer be retried.": the restart notice passes today's action (**Generate again**), and its button disappears as soon as a newer turn exists (FR-035) |
 | `review` | `session_id` | opens the chat with the pending card |
 
 Navigation never trusts a carried id: the destination screen loads its object through the normal authenticated REST call and shows the "no longer exists" text on 404. Ids are never parsed from text and no session id is fabricated.
@@ -2098,11 +2098,12 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 | `https://p.example/v1` | `p.example` |
 | `https://user:secret@p.example:8443/v1` | `p.example` |
 
-#### S-59: A stale line action says so
+#### S-59: A stale line action is not offered
 **Traces to**: US-6 AC-5 · **Category**: Error Path
-- **Given** a Restart-interrupted line with **Generate again** for turn T, and a newer turn after T
-- **When** the user activates **Generate again**
-- **Then** the line says "This reply can no longer be retried." and nothing is sent
+- **Given** a Restart-interrupted line with **Generate again** for turn T
+- **When** a newer turn after T exists
+- **Then** the notice and its button are gone and nothing can be sent
+- **25 Dec 2026:** the earlier Then (the line says "This reply can no longer be retried.") and the title "A stale line action says so" are replaced; FR-035 is met by removing the button
 - **25 Dec 2026:** the button keeps today's label **Generate again**; this scenario earlier named it **Retry reply**
 
 #### S-106: A system line lives in the prepared history page
@@ -2874,7 +2875,7 @@ Every code of §13.7 × variants {no facts, provider/model known, `provider_says
 
 #### DS-TARGET — targets and actions (T-43)
 
-One row per `screen` and per action `kind` of §7.6: required ids present → navigates to that object; one required id missing → contract invalid (DS-FRAME); object deleted → the "no longer exists" text; `retry_reply` for a turn that is no longer the latest → "This reply can no longer be retried." Knowledge drift (round-2 R2-MAJ-012), driven from a real `DriftReport.Root`: one mount → that mount; two mounts in `ws_b` and `ws_a` → `ws_a`'s; mount removed after the entry → "This knowledge base is no longer available here."; no mount at report time → no entry, WARN (S-128).
+One row per `screen` and per action `kind` of §7.6: required ids present → navigates to that object; one required id missing → contract invalid (DS-FRAME); object deleted → the "no longer exists" text; the restart notice once a newer turn exists → the notice and its button are gone and nothing can be sent (**25 Dec 2026:** replaces the dropped `retry_reply` row and its sentence) Knowledge drift (round-2 R2-MAJ-012), driven from a real `DriftReport.Root`: one mount → that mount; two mounts in `ws_b` and `ws_a` → `ws_a`'s; mount removed after the entry → "This knowledge base is no longer available here."; no mount at report time → no entry, WARN (S-128).
 
 ### 20.2 Regression requirements
 
