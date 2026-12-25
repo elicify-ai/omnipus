@@ -711,7 +711,9 @@ const verifyClearHeldJS = `(function(){
   var still = document.querySelector(%s) === el;
   if (!still) { return {found: false, gone: true, cleared: false, value: ""}; }
   var value = el.isContentEditable ? el.textContent : String(el.value);
-  return {found: true, gone: false, cleared: value === "", value: value};
+  var isSelect = String(el.tagName).toUpperCase() === 'SELECT';
+  var cleared = isSelect ? el.selectedOptions.length === 0 : value === '';
+  return {found: true, gone: false, cleared: cleared, value: value};
 })()`
 
 // verifyClearHeld is the second half of browser_type's clear:true sequence
@@ -724,8 +726,10 @@ const verifyClearHeldJS = `(function(){
 // A restored field is an ERROR naming it, and because the error fires here,
 // the SendKeys of new text — when there is any — never starts: the tool
 // never types behind focus-restored old text and never reports success over
-// a field the page filled back in. For a select the same read checks the
-// options (nothing selected), not .value.
+// a field the page filled back in. For a select the same read applies the
+// SELECT rule — nothing selected — and never the value rule: focus can
+// re-select an option whose value is empty, and a select whose value is ""
+// is not "cleared" (fix round 4, K1).
 func verifyClearHeld(target string) chromedp.Action {
 	return chromedp.ActionFunc(func(ctx context.Context) error {
 		var out clearTargetOutcome

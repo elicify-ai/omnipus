@@ -810,3 +810,69 @@ func TestTypeClear_E2E_LockedFieldRefusesPlainTyping(t *testing.T) {
 			"the disabled field must keep its value")
 	})
 }
+
+// typeClearFocusSelectFixtureHTML — the K1 window: a select whose FOCUS
+// handler brings a selection back, and the option it brings back carries an
+// EMPTY value. After the clear (nothing selected), the focus restores option
+// 0, and a read-back that only checks value === "" would call that "cleared"
+// — a select whose value is "" can still HAVE a selection, so the select rule
+// is the one the clear itself uses: nothing selected.
+var typeClearFocusSelectFixtureHTML = `<!doctype html>
+<html><body>
+  <select id="focusselect" onfocus="if (this.selectedIndex === -1) { this.selectedIndex = 0; }">
+    <option value="">Keep</option>
+    <option value="a" selected>A</option>
+  </select>
+  <select id="focusmulti" multiple onfocus="if (this.selectedIndex === -1) { this.selectedIndex = 0; }">
+    <option value="">Keep</option>
+    <option value="a" selected>A</option>
+    <option value="b">B</option>
+  </select>
+</body></html>`
+
+func typeClearFocusSelectPage(t *testing.T) (*tools.ToolRegistry, *BrowserManager) {
+	t.Helper()
+	skipIfNoBrowser(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(typeClearFocusSelectFixtureHTML))
+	})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	registry, mgr := newPermissiveRegistry(t, testBrowserCfg(t))
+	mgr.memoryPressureFn = func(int) (bool, bool) { return false, true }
+
+	res := mustGetTool(t, registry, "browser_navigate").Execute(context.Background(), map[string]any{"url": srv.URL})
+	require.False(t, res.IsError, "navigate must succeed; got: %s", res.ForLLM)
+	return registry, mgr
+}
+
+// TestTypeClear_E2E_FocusRestoredEmptyOptionIsAnError — the post-focus
+// read-back must apply the SELECT rule (nothing selected), not the value
+// rule: an option whose value is empty can be selected, and focus can put it
+// back. RED before the select rule: both subtests report success while the
+// page's focus handler has re-selected the empty-valued option.
+func TestTypeClear_E2E_FocusRestoredEmptyOptionIsAnError(t *testing.T) {
+	registry, mgr := typeClearFocusSelectPage(t)
+	typeTool := mustGetTool(t, registry, "browser_type")
+
+	t.Run("single select", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#focusselect", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.True(t, res.IsError,
+			"a clear whose selection the page's focus handler restored must be an error, even though the restored option's value is empty; got success: %s", res.ForLLM)
+		assert.Equal(t, 1, selectedCount(t, mgr, "#focusselect"),
+			"the page restored one selection; the error must not fight it")
+	})
+
+	t.Run("multiple select", func(t *testing.T) {
+		res := typeTool.Execute(context.Background(), map[string]any{"selector": "#focusmulti", "text": "", "clear": true})
+		require.NotNil(t, res)
+		require.True(t, res.IsError,
+			"the same restore on a multiple select must be an error; got success: %s", res.ForLLM)
+		assert.Equal(t, 1, selectedCount(t, mgr, "#focusmulti"),
+			"the page restored one selection; the error must not fight it")
+	})
+}
