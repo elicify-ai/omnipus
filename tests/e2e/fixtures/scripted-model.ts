@@ -13,8 +13,14 @@ export type ScriptedReply =
 
 export interface ScriptedCall {
   model: string;
-  /** The text of the latest user message, so a spec can script per chat. */
+  /** The text of the latest user message. */
   prompt: string;
+  /**
+   * The text of every user message, joined. A spec that picks a reply by the
+   * question uses this: the request ends with a short note the product adds,
+   * so the latest user message is not the question.
+   */
+  asked: string;
 }
 
 export interface ScriptedModel {
@@ -36,6 +42,17 @@ function lastUserText(messages: unknown): string {
   if (!user) return '';
   if (typeof user.content === 'string') return user.content;
   return JSON.stringify(user.content);
+}
+
+function allUserText(messages: unknown): string {
+  if (!Array.isArray(messages)) return '';
+  return messages
+    .filter((m) => (m as { role?: string }).role === 'user')
+    .map((m) => {
+      const content = (m as { content?: unknown }).content;
+      return typeof content === 'string' ? content : JSON.stringify(content);
+    })
+    .join('\n');
 }
 
 function sse(model: string, delta: Record<string, unknown>, finish: string | null): string {
@@ -78,7 +95,7 @@ export async function startScriptedModel(
         }));
         return;
       }
-      const call = { model, prompt: lastUserText(body.messages) };
+      const call = { model, prompt: lastUserText(body.messages), asked: allUserText(body.messages) };
       calls.push(call);
       const reply = script(call, calls.length - 1);
       if ('status' in reply) {
