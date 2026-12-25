@@ -15,7 +15,7 @@
 // D15, D23, D28), the line says so with a warning sign and links to its
 // main chat when that chat is known.
 
-import { useNavigate, useRouter } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import type { RoomDeliveryState } from '@/lib/api/generated/asyncapi-types'
 import type { Workspace } from '@/lib/api'
 import { SystemLine } from '@/components/chat/SystemLine'
@@ -46,7 +46,6 @@ export function RoomWorkingLines({
   groupCards: ReadonlySet<string>
 }) {
   const navigate = useNavigate()
-  const router = useRouter()
   const lines = Object.entries(memberStates)
     .filter(([, delivery]) => WORKING_STATES.has(delivery.state) || LABELLED_STATES.has(delivery.state))
   return (
@@ -68,9 +67,11 @@ export function RoomWorkingLines({
         const mainChat = attention ? memberMainSessionId(workspace, agentId) : undefined
         const button = mainChat
           ? {
-              // Spec U37: a real link to the member's main chat.
+              // Spec U37: a real link to the member's main chat. The app uses
+              // hash routing, so the address is the "#/" form other in-app
+              // links use; a plain click still navigates through the router.
               label: `Open ${name}'s main chat`,
-              href: router.buildLocation({ to: '/sessions/$sessionId', params: { sessionId: mainChat } }).href,
+              href: `#/sessions/${encodeURIComponent(mainChat)}`,
               onClick: () => void navigate({ to: '/sessions/$sessionId', params: { sessionId: mainChat } }),
             }
           : delivery.state === 'interrupted'
