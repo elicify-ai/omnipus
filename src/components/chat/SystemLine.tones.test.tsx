@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { FailedReplyLine, SystemLine } from './SystemLine'
 import type { SystemLineContent, SystemLineType } from '@/lib/system-line-adapter'
 import { useChatStore } from '@/store/chat'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { emptySessionState } from '@/store/chat/session'
 import { makeBucketMessages } from '@/store/chat/messages'
 import type { ChatMessage } from '@/store/chat/types'
@@ -81,6 +82,34 @@ describe('SystemLine tones', () => {
       />,
     )
     expect(screen.getByRole('button', { name: 'Switch model' })).toBeInTheDocument()
+  })
+
+  it('drops the action and the button of a settled red line, keeping text, hidden prefix and technical details', () => {
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' } as never)
+    try {
+      const withAction = line('error', { action: { kind: 'switch_model', label: 'Switch model', session_id: 's1' }, details: 'status 502' })
+      const button = { label: 'Generate again', onClick: () => {} }
+      const open = render(<SystemLine line={withAction} provenance="history" testId="open-line" />)
+      expect(screen.getByRole('button', { name: 'Switch model' })).toBeInTheDocument()
+      open.unmount()
+
+      const settledAction = render(<SystemLine line={withAction} provenance="history" testId="settled-line" settled />)
+      expect(screen.queryByRole('button', { name: 'Switch model' })).toBeNull()
+      expect(screen.getByTestId('settled-line')).toHaveTextContent('A error line.')
+      expect(screen.getByText('Error:')).toBeInTheDocument()
+      expect(screen.getByText('Technical details')).toBeInTheDocument()
+      settledAction.unmount()
+
+      const settledButton = render(<SystemLine line={line('error')} provenance="history" button={button} settled />)
+      expect(screen.queryByRole('button', { name: 'Generate again' })).toBeNull()
+      settledButton.unmount()
+
+      // Only red lines lose it: a settled grey line keeps its button.
+      render(<SystemLine line={line('info')} provenance="history" button={{ label: '[open]', onClick: () => {} }} settled />)
+      expect(screen.getByRole('button', { name: '[open]' })).toBeInTheDocument()
+    } finally {
+      useChatPreferencesStore.setState({ detailLevel: 'normal' } as never)
+    }
   })
 })
 

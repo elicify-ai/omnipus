@@ -84,7 +84,8 @@ export interface SystemLineProps {
   /**
    * The problem the line reports is over (a finished outcome, or a failure
    * the person has carried on from): grey sign and grey text, whatever the
-   * type. The hidden prefix keeps the type.
+   * type. The hidden prefix keeps the type. A settled red line also drops
+   * its action and button.
    */
   settled?: boolean
 }
@@ -183,7 +184,10 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
   const ownAnnouncement = useRef(systemLineAnnouncement(line))
   const announcement = announcementOverride ?? ownAnnouncement.current
 
-  const action = line.action
+  // A settled red line loses its action with its colour (Switch model,
+  // Generate again, Ask again); text, hidden prefix and technical details stay.
+  const actionGone = settled && line.line_type === 'error'
+  const action = actionGone ? undefined : line.action
   const handleAction = () => {
     if (!action) return
     onAction?.(action)
@@ -241,7 +245,7 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
             {action.label}
           </Button>
         )}
-        {!action && button && <SystemLineButtonControl button={button} />}
+        {!action && !actionGone && button && <SystemLineButtonControl button={button} />}
       </div>
       {showDetails && (
         <div className="px-[var(--space-3)]">
