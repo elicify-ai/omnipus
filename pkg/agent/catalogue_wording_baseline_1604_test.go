@@ -312,7 +312,7 @@ func TestCatalogueMatchesWordingBaseline(t *testing.T) {
 	t.Run("the Judge time limit sentence names the config key, not a settings screen (§11.2)", func(t *testing.T) {
 		entry := catalogueEntries(t)["judge_time_limit"]
 		variants, _ := entry["variants"].(map[string]any)
-		var held []string
+		held := make([]string, 0, len(variants))
 		for key := range variants {
 			held = append(held, catalogueText(entry, "variants", key))
 		}
