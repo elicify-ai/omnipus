@@ -977,13 +977,15 @@ Existing typed frames and transcript entries stay; each maps through **one adapt
 | Helper event entry (`helper_event`) | `HelperEventRow` | by kind (2026-12-24): warning for `verdict_unmet`, `not_verified`, `resume_refused`, `timed_out`, `blocker`, `failed`; info for `stopped`, `restarted`, `finished`, `question` | per event | normal | — |
 | Browser handover notice, goal acknowledgement, clear-context divider | system pill | info | no | normal | — |
 | Delegation line | `DelegationEventLine` | info | yes while running | normal (L7 summary) | — |
-| Restart-interrupted notice | `RestartInterruptedNotice` | warning | no | normal | Retry reply |
+| Restart-interrupted notice | `RestartInterruptedNotice` | warning | no | normal | Generate again (**25 Dec 2026:** the button keeps today's label; this cell earlier read "Retry reply") |
 | Unavailable linked chat | `UnavailableChatNotice` | error | no | normal | Retry |
 | Browser↔server loss (client-only) | `ChatConnectionStatusLine` | warning ("Can't reach the server right now. This page reconnects on its own when it's back." / offline form, §11.3) → resolved ("Up to date", then removed) | yes | normal; never persisted (R-SL-6, D84) | Try again |
 | **New** network/API retry outcome record | — (`SystemLineFrame`) | resolved | no | **verbose** (R-SL-5 record line) | — |
 | **New** Stop outcome (D68; `publishStopNotice` today feeds the centre) — text: the §13.2 Stop-line sentences, one per outcome class (2026-12-02) | — (`SystemLineFrame`) | warning | no | normal | — |
-| **New** `system_overload` (w4-087, if a producer exists — §10.2) | toast today | warning | no | normal | — |
+| **New** `system_overload` (w4-087, if a producer exists — §10.2) | toast today | warning | no | normal | — **25 Dec 2026:** the condition "if a producer exists" is not met (no producer, §3.2 N4), so nothing is built for this row |
 | **New** "working on …" step line | `AgentStatusIndicator` | info | yes | normal (L4) | — |
+
+**The eight existing-carrier rows (25 Dec 2026).** For `RateLimitFrame`, `ContextWindowNoticeFrame`, the browser handover notice / goal acknowledgement / clear-context divider, the delegation line, the restart-interrupted notice, the unavailable linked chat, the browser↔server loss line and the "working on …" step line, only the look changes: each maps through the existing adapter into the shared `SystemLine`. Today's sentences, buttons, countdowns, close buttons, test ids and screen-reader announcements stay, and "Retry" and "Try again" call today's actions.
 
 **Stop line delivery (2026-12-24).** A Stop outcome whose session is empty still logs exactly one ERROR naming the recipient and the outcome class, and its test checks for that ERROR. A Stop pressed with no signed-in user still gets its line in the chat where Stop was pressed.
 
@@ -2098,9 +2100,10 @@ Motion: every animation (pop-up slide, in-progress pulse, ellipsis) is static un
 
 #### S-59: A stale line action says so
 **Traces to**: US-6 AC-5 · **Category**: Error Path
-- **Given** a Restart-interrupted line with **Retry reply** for turn T, and a newer turn after T
-- **When** the user activates **Retry reply**
+- **Given** a Restart-interrupted line with **Generate again** for turn T, and a newer turn after T
+- **When** the user activates **Generate again**
 - **Then** the line says "This reply can no longer be retried." and nothing is sent
+- **25 Dec 2026:** the button keeps today's label **Generate again**; this scenario earlier named it **Retry reply**
 
 #### S-106: A system line lives in the prepared history page
 **Traces to**: US-6 AC-6 · **Category**: Edge Case
