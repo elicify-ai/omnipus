@@ -203,27 +203,30 @@ func TestElementTimeout_ProbeSeesVisible_SaysVisibleNowAndRetries(t *testing.T) 
 	if !strings.Contains(msg, "trying the same wait again") {
 		t.Errorf("the message must point at retrying the same wait; got %q", msg)
 	}
-	for _, want := range []string{"browser_handle_dialog", "re-navigate"} {
+	for _, want := range []string{"browser_handle_dialog", "opening the page again"} {
 		if !strings.Contains(msg, want) {
-			t.Errorf("the stale-tab advice must survive as the second step (%q); got %q", want, msg)
+			t.Errorf("the hedged stale-state advice must survive as the second step (%q); got %q", want, msg)
 		}
 	}
 	// The main diagnosis clause must never call the element hidden or
-	// missing. ("Stopped answering" appears only inside the deliberately
-	// appended stale-tab ADVICE, whose presence the wants above pin.)
-	for _, banned := range []string{"hidden", "did not become visible", "not found"} {
+	// missing — and since the look SUCCEEDED here, the page answered, so the
+	// message must not claim the tab stopped answering anywhere (recheck of
+	// 88b1beb8e, silent-failure F3).
+	for _, banned := range []string{"hidden", "did not become visible", "not found", "stopped answering", "wedged"} {
 		if strings.Contains(msg, banned) {
-			t.Errorf("a visible element must never be called %q; got %q", banned, msg)
+			t.Errorf("a visible element on an answering page must never be told %q; got %q", banned, msg)
 		}
 	}
 }
 
-// TestElementTimeout_ProbePresentPresenceAwait_KeepsStuckTabAdvice — the
-// stale-state case the R3 note describes: the element IS on the page, only
-// presence was awaited, so the deadline is stale tab state. Today's recovery
-// advice stands verbatim (verb, wedge wording, re-navigate, the last-action
-// note), prefixed with the evidence that the element is there.
-func TestElementTimeout_ProbePresentPresenceAwait_KeepsStuckTabAdvice(t *testing.T) {
+// TestElementTimeout_ProbePresentPresenceAwait_TriesAgainFirst — the healthy
+// page an element appears on just after the deadline: the look ANSWERED, so
+// what is known is said first (the element is on the page right now; try the
+// same call again) and the stale state is only a hedged second possibility
+// (recheck of 88b1beb8e, silent-failure F3). The pre-H3 message appended
+// "the tab stopped answering …" as fact — a false claim on exactly this
+// healthy page.
+func TestElementTimeout_ProbePresentPresenceAwait_TriesAgainFirst(t *testing.T) {
 	mgr := newElementTimeoutManager(t)
 	mgr.NoteActivation(testSessionID, "a click")
 	restore := swapProbeSeam(t, func(context.Context, string) (locatorLook, error) {
@@ -234,17 +237,55 @@ func TestElementTimeout_ProbePresentPresenceAwait_KeepsStuckTabAdvice(t *testing
 	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
 		"#probe", "#probe", false)
 	if !ok || err == nil {
-		t.Fatal("a present element under a failed presence wait must be rewritten with the stale-state advice")
+		t.Fatal("a present element under a failed presence wait must be rewritten")
 	}
 	msg := err.Error()
-	if !strings.Contains(msg, `element "#probe" IS on the page`) {
-		t.Errorf("the message must say the element is present — the deadline is stale state, not a "+
-			"missing element; got %q", msg)
+	if !strings.Contains(msg, `is on the page right now`) {
+		t.Errorf("the message must say the element is present NOW — the known fact first; got %q", msg)
 	}
-	for _, want := range []string{"browser_handle_dialog", "wedged", "re-navigate", "after a click"} {
-		if !strings.Contains(msg, want) {
-			t.Errorf("the recovery advice must survive verbatim (%q); got %q", want, msg)
+	if !strings.Contains(msg, "try the same browser_get_text again") {
+		t.Errorf("the message must point at retrying the same call; got %q", msg)
+	}
+	for _, banned := range []string{"stopped answering", "wedged"} {
+		if strings.Contains(msg, banned) {
+			t.Errorf("a page the look just answered must never be called %q; got %q", banned, msg)
 		}
+	}
+	if !strings.Contains(msg, "may be holding out-of-date page state") {
+		t.Errorf("the stale state must survive only as a hedged second possibility; got %q", msg)
+	}
+	if !strings.Contains(msg, "browser_handle_dialog") {
+		t.Errorf("the dialog verb must survive as part of the hedged advice; got %q", msg)
+	}
+}
+
+// TestElementTimeout_ProbeDeadlineTextWithoutDeadline_KeepsCause — the H2
+// distinction: a page that answers with an exception whose TEXT contains
+// "context deadline exceeded" has ANSWERED. Only a look whose OWN context
+// really ran out may become the stuck-tab answer; this probe's context is
+// still alive when the error returns, so the cause must stay in the message.
+func TestElementTimeout_ProbeDeadlineTextWithoutDeadline_KeepsCause(t *testing.T) {
+	mgr := newElementTimeoutManager(t)
+	probeErr := errors.New("cdp: Runtime.evaluate: Error: context deadline exceeded while running the page's own script")
+	restore := swapProbeSeam(t, func(context.Context, string) (locatorLook, error) {
+		return locatorLook{}, probeErr
+	})
+	defer restore()
+
+	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
+		"#probe", "#probe", false)
+	if !ok || err == nil {
+		t.Fatal("a deadline-text page error must be rewritten with its cause named")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "the final check") {
+		t.Errorf("the message must say the FINAL CHECK failed, not the tab; got %q", msg)
+	}
+	if !strings.Contains(msg, probeErr.Error()) {
+		t.Errorf("the cause must be in the message verbatim; got %q", msg)
+	}
+	if strings.Contains(msg, "stopped answering") {
+		t.Errorf("a page that answered — even with a deadline-text error — must never become stuck-tab wording; got %q", msg)
 	}
 }
 
@@ -253,11 +294,18 @@ func TestElementTimeout_ProbePresentPresenceAwait_KeepsStuckTabAdvice(t *testing
 // that is still alive, the tab really is stuck, and the message must be
 // EXACTLY what dialogAwareTimeout has always returned — the non-locator
 // tools' contract, unchanged.
+//
+// The fake simulates a REAL budget exhaustion: it blocks until its own probe
+// context is done, then returns that error. (Returning a deadline-shaped
+// error immediately would now be classified as a page that answered — that
+// distinction is H2 of the recheck of 88b1beb8e.) The cost is one probe
+// budget (~3s) of wall time.
 func TestElementTimeout_ProbeUnavailable_MatchesDialogAwareTimeoutByteForByte(t *testing.T) {
 	mgr := newElementTimeoutManager(t)
 	mgr.NoteActivation(testSessionID, "a click")
-	restore := swapProbeSeam(t, func(context.Context, string) (locatorLook, error) {
-		return locatorLook{}, context.DeadlineExceeded
+	restore := swapProbeSeam(t, func(ctx context.Context, _ string) (locatorLook, error) {
+		<-ctx.Done()
+		return locatorLook{}, ctx.Err()
 	})
 	defer restore()
 

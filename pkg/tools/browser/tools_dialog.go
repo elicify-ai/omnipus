@@ -432,6 +432,18 @@ func suspectedDialogAdvice(mgr *BrowserManager, sessionID string) string {
 		"closed, or holding stale CDP state) and a re-navigate is what recovers it", after)
 }
 
+// staleStateAdvice is the advice body for the branches where the page
+// ANSWERED the look (element present, or present and visible): there, "the
+// tab stopped answering" would be a false claim, so the stale state is
+// offered only as a hedged second possibility (recheck of 88b1beb8e,
+// silent-failure F3). The strong wording above stays reserved for the one
+// path where the tab truly gave no answer (stuckTabError).
+func staleStateAdvice() string {
+	return "the tab may be holding out-of-date page state or an open dialog that predates this session's " +
+		"listener — try browser_handle_dialog{accept:false}; if that reports no dialog, opening the page again " +
+		"is what recovers it"
+}
+
 // stuckTabError is the full hedged message for "this tab did not answer its
 // deadline and there is no better evidence about why".
 func stuckTabError(mgr *BrowserManager, sessionID, toolName string) error {
@@ -559,7 +571,10 @@ func isMarkerSelector(selector string) bool {
 //   - The look gets no answer within its own budget (a deadline on a tab
 //     that is still alive): the tab really is not answering — exactly
 //     today's hedged stuck-tab message, byte for byte (stuckTabError). This
-//     is the ONLY path to the stuck-tab text.
+//     is the ONLY path to the stuck-tab text, and the look's own context —
+//     not the error text — decides it (recheck of 88b1beb8e, silent-failure
+//     F2): a page that answers with an exception containing "context
+//     deadline exceeded" keeps its cause in the message.
 //   - The look got no answer for another reason (a JavaScript error, a
 //     protocol failure, the page changed under the check): the cause is
 //     named, never converted into stuck-tab or not-found wording. A page
@@ -581,11 +596,12 @@ func isMarkerSelector(selector string) bool {
 //     from a look that measured it.
 //   - The look answers, the element is there and VISIBLE now (wait case):
 //     the wait ended without finishing — trying the same wait again is the
-//     right step, with the stale-tab advice as the second step. Where only
-//     PRESENCE was awaited (browser_get_text), the deadline is stale tab
-//     state, not a missing element — today's recovery advice stands
-//     verbatim (suspectedDialogAdvice), prefixed with the evidence that the
-//     element is on the page.
+//     right step, with the stale state only as a hedged second possibility
+//     (staleStateAdvice). Where only PRESENCE was awaited (browser_get_text),
+//     the same shape: the element is on the page, try the same call again,
+//     and the stale state hedged — never "the tab stopped answering", which
+//     the look's own success just disproved (recheck of 88b1beb8e,
+//     silent-failure F3).
 //
 // Returns (rewritten, true) / (nil, false) under the same contract as
 // dialogAwareTimeout. The caller passes the INTERNAL selector the failed
@@ -626,6 +642,13 @@ func elementAwareTimeout(
 	}
 	probeCtx, probeCancel := context.WithTimeout(liveCtx, elementProbeTimeout)
 	look, perr := probeLocatorFn(probeCtx, targetSelector)
+	// The probe's OWN deadline is read here, before the look's context is
+	// torn down (recheck of 88b1beb8e, silent-failure F2): only a look whose
+	// own budget really ran out may become the stuck-tab answer. isCDPTimeout
+	// also matches the error TEXT, so a page that answers with an exception
+	// containing "context deadline exceeded" must never be classified by it
+	// alone — its cause stays in the message.
+	deadlineOver := probeCtx.Err() != nil
 	probeCancel()
 
 	switch {
@@ -635,7 +658,7 @@ func elementAwareTimeout(
 		if dlg := mgr.PendingDialogOn(sessionID); dlg != nil {
 			return dialogBlockedError(toolName, dlg), true
 		}
-		if isCDPTimeout(perr) {
+		if deadlineOver && isCDPTimeout(perr) {
 			if liveCtx.Err() != nil {
 				// The tab's own context ended during the look: the tab went
 				// away — that is a different answer from a tab that sits
@@ -682,17 +705,23 @@ func elementAwareTimeout(
 			toolName, displayTarget), true
 	case awaitVisibility:
 		// The element is there and VISIBLE right now — the wait failed
-		// anyway. Retrying is the honest next step (the state may have been
-		// stale or mid-change); the stale-tab advice is the second step.
+		// anyway. What is KNOWN is said first (it is there and visible; try
+		// the same wait again); the stale state is only a hedged second
+		// possibility, because a healthy page whose element appeared just
+		// after the deadline reaches this branch too (recheck of 88b1beb8e,
+		// silent-failure F3) — nothing here may claim the tab stopped
+		// answering, when the look just proved the page answers.
 		return fmt.Errorf("%s: element %q is on the page and visible right now, so the wait ended without "+
-			"finishing — trying the same wait again is the right step; if it fails again, the tab is likely "+
-			"holding stale element state — %s",
-			toolName, displayTarget, suspectedDialogAdvice(mgr, sessionID)), true
+			"finishing — trying the same wait again is the right step; if it keeps failing, %s",
+			toolName, displayTarget, staleStateAdvice()), true
 	default:
 		// The element IS on the page and the caller only awaited presence:
-		// the deadline is stale tab state, not a missing element. Keep the
-		// recovery advice verbatim, with the evidence named.
-		return fmt.Errorf("%s: element %q IS on the page, so this is not a missing element — %s",
-			toolName, displayTarget, suspectedDialogAdvice(mgr, sessionID)), true
+		// the call ended without finishing, on a page the look just proved
+		// answers. Same shape as the visible branch: the known facts first
+		// (it is there now; try again), the stale state hedged as the second
+		// possibility — never "the tab stopped answering".
+		return fmt.Errorf("%s: element %q is on the page right now, so this was not a missing element — "+
+			"the call ended without finishing; try the same %s again. If it keeps failing, %s",
+			toolName, displayTarget, toolName, staleStateAdvice()), true
 	}
 }
