@@ -76,12 +76,12 @@ func (rt *agentLoopRunTurn) logProviderAttempt(ctx context.Context, providerName
 	logger.WarnCF("agent", "provider attempt failed", fields)
 }
 
-// boundedUTF8 cuts s to at most max bytes without splitting a character.
-func boundedUTF8(s string, max int) string {
-	if len(s) <= max {
+// boundedUTF8 cuts s to at most limit bytes without splitting a character.
+func boundedUTF8(s string, limit int) string {
+	if len(s) <= limit {
 		return s
 	}
-	cut := max
+	cut := limit
 	for cut > 0 && !utf8.RuneStart(s[cut]) {
 		cut--
 	}
