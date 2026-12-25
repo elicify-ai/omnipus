@@ -322,19 +322,30 @@ function VirtualizedMessageListInner({
 
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => !viewport.historical
   useLayoutEffect(() => {
+    // A new row average re-estimates only the rows that were never measured.
+    // measure() is what makes the virtualizer read the estimates again, but it
+    // also drops every measured size, so put those back. Without them a measured
+    // row outside the drawn range falls back to its estimate and moves the
+    // range; a code block that grows after each mount then changes the average
+    // again, without end (React error #185).
+    const measured = new Map(virtualizer.itemSizeCache)
     virtualizer.measure()
-    // measure() drops EVERY cached size, including mounted rows whose size did
-    // not change: their ResizeObserver never reports again, so they would fall
-    // back to a full-row estimate. A silent saved row (helper lifecycle) draws
-    // nothing, so that estimate became blank canvas and the live-end pin showed
-    // empty space (final-campaign blank history). Re-measure what is mounted,
-    // after recomputing the (now estimated) offsets resizeItem compares against.
+    for (const [key, size] of measured) virtualizer.itemSizeCache.set(key, size)
+  }, [virtualizer, viewport.average])
+  useLayoutEffect(() => {
+    // A new width or the verbose switch can change the height of every row, so
+    // here all measured sizes are dropped. The ResizeObserver does not report a
+    // mounted row whose size stayed the same, so that row would keep a full-row
+    // estimate: blank canvas for a silent saved row, which draws nothing.
+    // Re-measure what is mounted, after recomputing the (now estimated) offsets
+    // resizeItem compares against.
+    virtualizer.measure()
     virtualizer.getTotalSize()
     for (const element of scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-index]') ?? []) {
       const index = Number(element.dataset.index)
       if (Number.isInteger(index)) virtualizer.resizeItem(index, historyLayoutHeight(element))
     }
-  }, [virtualizer, viewport.average, viewport.widthGeneration, verboseChatEnabled])
+  }, [virtualizer, viewport.widthGeneration, verboseChatEnabled])
   useLayoutEffect(() => {
     const kept = new Set(historicalMessages.map(historyRowKey))
     for (const key of virtualizer.itemSizeCache.keys()) if (!kept.has(String(key))) virtualizer.itemSizeCache.delete(key)
