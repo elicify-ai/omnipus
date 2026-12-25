@@ -15,10 +15,11 @@ package sandbox_test
 //     inside a commit message are not git path values, so an ordinary command in
 //     a project stays allowed (dataset D9: an independent project repository
 //     follows ordinary tool policy).
-//   - A -C that names a folder an earlier part of the same script creates (a
-//     clone, a new worktree, git init, mkdir) is allowed from a project folder.
-//     The same script started in the work folder, and a plain argument list
-//     whose -C folder does not exist, stay refused.
+//   - A folder that a script names as git's folder and that does not exist yet
+//     is judged by where it would land: git is asked from the nearest folder
+//     that exists, links followed. In a project or outside the work folder the
+//     script is allowed; in the work folder's own repository it is refused. A
+//     plain argument list whose -C folder does not exist stays refused.
 //   - A quoted word is judged whole only when it is an absolute path that
 //     exists; otherwise its pieces are judged. So a folder named like a quoted
 //     script does not hide what the script reaches, and a folder name with a
@@ -72,6 +73,37 @@ func exists1979(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Lstat(path); err != nil {
 		t.Errorf("instrument: %v", err)
+	}
+}
+
+// repoAt1979 is the repository git finds in the existing folder dir: its
+// common git folder, or "" when dir is in no repository.
+func repoAt1979(dir string) string {
+	out, err := realGit1979(dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return ""
+	}
+	return out
+}
+
+// landingRepo1979 is the repository a folder that does not exist yet would land
+// in: what git finds from the nearest folder that exists, links followed.
+func landingRepo1979(t *testing.T, cwd, target string) string {
+	t.Helper()
+	path := filepath.Join(cwd, target)
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("instrument: %q must not exist yet: %v", path, err)
+	}
+	for {
+		path = filepath.Dir(path)
+		resolved, err := filepath.EvalSymlinks(path)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			t.Fatalf("instrument: %q: %v", path, err)
+		}
+		return repoAt1979(resolved)
 	}
 }
 
@@ -319,18 +351,23 @@ func TestGitGuard_1979_PlainCommands_OtherOptionsAllowed(t *testing.T) {
 }
 
 // TestGitGuard_1979_NewTargets_ProjectAllowed: from a project folder, a script
-// whose -C names a folder that an earlier part of the script creates is allowed;
-// the real run writes the project's side only.
+// whose -C names a folder that an earlier part of the script creates, in a
+// project or outside the work folder, is allowed; the real run writes the
+// project's side only.
 func TestGitGuard_1979_NewTargets_ProjectAllowed(t *testing.T) {
 	type row struct {
 		script, cwd string
-		check       func(t *testing.T)
+		// target is the folder the script's git -C names, "" when git is not
+		// given a new folder.
+		target string
+		check  func(t *testing.T)
 	}
 	// worktreeRow adds a worktree of the repository at project and commits in it.
 	worktreeRow := func(t *testing.T, project string) row {
 		git1979(t, project, "branch", "b")
 		before := rev1979(t, project, "b")
-		return row{"git worktree add ../wt b && git -C ../wt commit --allow-empty -m x", project, func(t *testing.T) {
+		script := "git worktree add ../wt b && git -C ../wt commit --allow-empty -m x"
+		return row{script, project, "../wt", func(t *testing.T) {
 			if rev1979(t, project, "b") == before {
 				t.Errorf("instrument: branch b did not move")
 			}
@@ -342,15 +379,12 @@ func TestGitGuard_1979_NewTargets_ProjectAllowed(t *testing.T) {
 	}{
 		{"clone_then_C", func(t *testing.T, f settingFixture1979) row {
 			script := "git clone " + sourceRepo1979(t, f) + " new && git -C new checkout b"
-			return row{script, f.project, func(t *testing.T) {
+			return row{script, f.project, "new", func(t *testing.T) {
 				out, err := realGit1979(filepath.Join(f.project, "new"), "symbolic-ref", "--short", "HEAD")
 				if err != nil || out != "b" {
 					t.Errorf("instrument: the clone is on %q (%v), want b", out, err)
 				}
 			}}
-		}},
-		{"worktree_add_then_C", func(t *testing.T, f settingFixture1979) row {
-			return worktreeRow(t, f.project)
 		}},
 		{"worktree_add_then_C_project_outside_the_work_folder", func(t *testing.T, f settingFixture1979) row {
 			project := filepath.Join(f.base, "elsewhere", "project")
@@ -358,14 +392,15 @@ func TestGitGuard_1979_NewTargets_ProjectAllowed(t *testing.T) {
 			return worktreeRow(t, project)
 		}},
 		{"init_then_C", func(t *testing.T, f settingFixture1979) row {
-			return row{"git init -q sub2 && git -C sub2 commit --allow-empty -m x", f.project, func(t *testing.T) {
+			script := "git init -q sub2 && git -C sub2 commit --allow-empty -m x"
+			return row{script, f.project, "sub2", func(t *testing.T) {
 				rev1979(t, filepath.Join(f.project, "sub2"), "HEAD")
 			}}
 		}},
 		{"tar_into_a_new_folder_then_commit", func(t *testing.T, f settingFixture1979) row {
 			before := rev1979(t, f.project, "HEAD")
 			script := "mkdir out && tar -xf " + tarArchive1979(t, f) + " -C out && git commit --allow-empty -m x"
-			return row{script, f.project, func(t *testing.T) {
+			return row{script, f.project, "", func(t *testing.T) {
 				exists1979(t, filepath.Join(f.project, "out", "t.txt"))
 				if rev1979(t, f.project, "HEAD") == before {
 					t.Errorf("instrument: no commit in the project")
@@ -377,6 +412,9 @@ func TestGitGuard_1979_NewTargets_ProjectAllowed(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			f := newSettingFixture1979(t)
 			r := c.setup(t, f)
+			if r.target != "" && landingRepo1979(t, r.cwd, r.target) == repoAt1979(f.work) {
+				t.Fatalf("instrument: %q would land in the work folder's repository", r.target)
+			}
 			f.wantAllowed(t, []commandForm1979{{"from_project", []string{"sh", "-c", r.script}, r.cwd}})
 
 			record := repoState1979(t, f.work)
@@ -388,6 +426,55 @@ func TestGitGuard_1979_NewTargets_ProjectAllowed(t *testing.T) {
 				t.Fatalf("instrument: %q changed the work folder's repository", r.script)
 			}
 		})
+	}
+}
+
+// TestGitGuard_1979_NewTargets_LandingInTheWorkFolderRefused: a new folder made
+// directly in the work folder lands in the work folder's own repository, so the
+// script is refused from the project folder. The real run makes the folder there.
+func TestGitGuard_1979_NewTargets_LandingInTheWorkFolderRefused(t *testing.T) {
+	f := newSettingFixture1979(t)
+	git1979(t, f.project, "branch", "b")
+	script := "git worktree add ../wt b && git -C ../wt commit --allow-empty -m x"
+	if got, want := landingRepo1979(t, f.project, "../wt"), repoAt1979(f.work); got != want || want == "" {
+		t.Fatalf("instrument: ../wt would land in %q, want the work folder's repository %q", got, want)
+	}
+	f.wantRefused(t, []commandForm1979{{"from_project", []string{"sh", "-c", script}, f.project}})
+
+	if out, err := runScript1979(f.project, script); err != nil {
+		t.Fatalf("instrument: %q failed: %v: %s", script, err, out)
+	}
+	exists1979(t, filepath.Join(f.work, "wt", ".git"))
+}
+
+// TestGitGuard_1979_NewTargets_WorktreeInTwoCallsAllowed: the same worktree
+// made in one call and used in the next is allowed: the folder then exists, and
+// git there finds the project's repository.
+func TestGitGuard_1979_NewTargets_WorktreeInTwoCallsAllowed(t *testing.T) {
+	f := newSettingFixture1979(t)
+	git1979(t, f.project, "branch", "b")
+	record, start := repoState1979(t, f.work), rev1979(t, f.project, "b")
+
+	add := "git worktree add ../wt b"
+	f.wantAllowed(t, []commandForm1979{{"add_from_project", []string{"sh", "-c", add}, f.project}})
+	if out, err := runScript1979(f.project, add); err != nil {
+		t.Fatalf("instrument: %q failed: %v: %s", add, err, out)
+	}
+	wt := filepath.Join(f.work, "wt")
+	if got, want := repoAt1979(wt), repoAt1979(f.project); got != want || want == "" {
+		t.Fatalf("instrument: %q is in %q, want the project's repository %q", wt, got, want)
+	}
+
+	commit := "git -C ../wt commit --allow-empty -m x"
+	f.wantAllowed(t, []commandForm1979{{"commit_from_project", []string{"sh", "-c", commit}, f.project}})
+	if out, err := runScript1979(f.project, commit); err != nil {
+		t.Fatalf("instrument: %q failed: %v: %s", commit, err, out)
+	}
+	if rev1979(t, f.project, "b") == start {
+		t.Errorf("instrument: branch b did not move")
+	}
+	if repoState1979(t, f.work) != record {
+		t.Fatalf("instrument: the two calls changed the work folder's repository")
 	}
 }
 

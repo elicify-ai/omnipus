@@ -10,10 +10,12 @@ package sandbox_test
 // input; a space inside a name and one ordinary link are allowed in every
 // input. A new input added here without the rule fails its rows.
 //
-// One exception: a script may create a folder before git reads it, so a shell
-// script naming a folder that does not exist yet is allowed from a project
-// folder. The same script from the work folder, an argument list naming it, and
-// a file that names it stay refused.
+// One exception: a script may create a folder before git reads it, so a folder
+// that a shell script names and that does not exist yet is judged by where it
+// would land. Here that is inside the project, so the script is allowed from a
+// project folder. The same script from the work folder, where it would land in
+// the work folder's repository, an argument list naming it, and a file naming it
+// stay refused.
 
 import (
 	"errors"
@@ -329,6 +331,9 @@ func pathCell1979(t *testing.T, shape valueShape1979, input pathInput1979, refus
 			t.Fatalf("instrument: %q must name nothing (%v)", value, err)
 		}
 		if len(scripts) > 0 {
+			if landingRepo1979(t, base, value) == repoAt1979(f.work) {
+				t.Fatalf("instrument: %q would land in the work folder's repository", value)
+			}
 			f.scriptNamingNothing1979(t, scripts)
 		}
 		return
