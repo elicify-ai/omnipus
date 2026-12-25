@@ -6,91 +6,82 @@
 # the wrapper goes RED on a dispatcher with the 2026-10-11 bug (the machine
 # state read through a flag flyctl does not have), GREEN on the real one, and
 # exits 2 when the selfcheck it wraps is missing. Since #2256 it also proves
-# neither the real run (Test 1) nor the watchdog mutant (Test 4) leaves any
-# process behind: every observed run is scoped to its own TMPDIR and its new
-# process ids must all be gone afterwards.
+# every guard run leaves nothing behind: each run is one process group, and
+# after the wait every member of that group must be gone within 5 s. The check
+# observes group membership only — it never signals and never matches by name.
 
-set -m   # every background job becomes its own process group — run_guard relies on it (#2256)
+set -m   # each background job (every guard run) becomes its own process group (#2256)
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$SCRIPT_DIR/.." && pwd)"
 GUARD="$SCRIPT_DIR/check-ci-cluster-dispatcher.sh"
 TMP_DIR="$(mktemp -d /tmp/ci-cluster-dispatcher-test.XXXXXX)"
+# every guard run is verified against the real repo's git dir (unset when the
+# selfcheck is missing — that is Test 3's case)
+GIT_DIR_ABS="$(git -C "$REPO" rev-parse --absolute-git-dir)"
 
-# #2256: the fake console never ends by itself, so a mutant selfcheck run that
-# leaks (or an interrupted run) leaves processes behind forever. Every observed
-# run below is scoped to its own tmp tree: LEAK_SCOPES lists the tmp prefixes
-# handed to the guard, so only processes THIS run created are ever matched —
-# never the leftovers of another session or an earlier run of this test.
-LEAK_SCOPES=''
-leak_pids() {
-  local s
-  for s in $LEAK_SCOPES; do pgrep -f "$s" 2>/dev/null || true; done | sort -u
-}
-show_pids() { ps -o pid=,args= -p "$(printf '%s\n' "$1" | paste -sd, -)" 2>/dev/null | sed 's/^/    | /'; }
-# assert_no_new_leaks <label> <before-pids>: after the run, a grace for
-# sub-second strays, then every scoped pid this run added must be gone.
-# Anything left is printed, killed (this run's own leftovers) and fails.
-assert_no_new_leaks() {
-  local label="$1" before="$2" new count
-  sleep 3
-  new="$(comm -13 <(printf '%s\n' "$before") <(leak_pids))"
-  if [ -n "$new" ]; then
-    count="$(printf '%s\n' "$new" | wc -l | tr -d ' ')"
-    echo "  FAIL [$label-leaks]: this run left $count process(es) behind:"
-    show_pids "$new"
-    printf '%s\n' "$new" | xargs kill -9 2>/dev/null || true
-    FAIL=$((FAIL + 1))
-  else
-    echo "  PASS [$label-leaks]: no process left behind"; PASS=$((PASS + 1))
-  fi
-}
-# run_guard <outfile> [ENV=value]...: the guard as a background job — its own
-# process group under set -m, its pid recorded for stop_guards — then waited:
-# a trapped signal interrupts wait, so the INT/TERM cleanup below runs without
-# waiting the guard out, and rc is still the guard's real exit.
-GUARD_PIDS=''
+# run_guard <outfile> [ENV=value]...: one guard run, with its own TMPDIR below
+# $TMP_DIR. Under set -m the run is its own process group. RUN_PID is that
+# group's leader — our own child, not yet waited for, so its number is ours;
+# only the INT/TERM traps use it, and it is forgotten the moment the wait
+# returns (a completed run's number is never kept: it could belong to someone
+# else). GROUP_ID is the same number kept only for the observation below — it
+# is never signalled, and gone before the next run starts.
+RUN_PID=''
+GROUP_ID=''
+RUN_NO=0
 rc=0
 run_guard() {
-  local out="$1"; shift
-  env "$@" bash "$GUARD" >"$out" 2>&1 &
-  local p=$!
-  GUARD_PIDS="$GUARD_PIDS $p"
-  wait "$p"; rc=$?
+  local out="$1" tdir; shift
+  RUN_PID=''; GROUP_ID=''
+  RUN_NO=$((RUN_NO + 1))
+  tdir="$TMP_DIR/run-$RUN_NO"; mkdir -p "$tdir"
+  env "$@" "TMPDIR=$tdir" bash "$GUARD" >"$out" 2>&1 &
+  RUN_PID=$!
+  GROUP_ID=$!
+  wait "$RUN_PID"; rc=$?
+  RUN_PID=''
 }
-# stop_guards: KILL each recorded guard's whole group outright (by pgid —
-# never by a name pattern). The machines here are fake and the requirement
-# (#2256) is that nothing survives an interrupted run.
-# shellcheck disable=SC2329  # invoked indirectly, via `trap ... EXIT`
-stop_guards() {
-  local g
-  for g in $GUARD_PIDS; do
-    [ -n "$g" ] || continue
-    kill -0 -- "-$g" 2>/dev/null && kill -KILL -- "-$g" 2>/dev/null
+# group_members <pgid>: who is still in that process group (ps by pgid — works
+# on macOS and Linux alike).
+group_members() { ps -ax -o pgid=,pid=,args= 2>/dev/null | awk -v g="$1" '$1 + 0 == g + 0'; }
+# assert_group_ends <label> <pgid>: directly after the run, wait up to 5 s for
+# every member of the run's process group to end, then PASS or FAIL. This
+# observes membership; it reports and never signals (#2256) — so it also sees
+# children with no marker on their command line.
+assert_group_ends() { # $1 label $2 group id (the run leader's pid)
+  local label="$1" g="$2" left='' i
+  for i in 1 2 3 4 5; do
+    left="$(group_members "$g")"
+    [ -z "$left" ] && break
+    [ "$i" -eq 5 ] || sleep 1
   done
+  if [ -n "$left" ]; then
+    echo "  FAIL [$label-leaks]: still in the run's process group after 5s:"
+    printf '%s\n' "$left" | sed 's/^/    | /'
+    FAIL=$((FAIL + 1))
+  else
+    echo "  PASS [$label-leaks]: nothing left in the run's process group"; PASS=$((PASS + 1))
+  fi
 }
-# Hygiene net for a red or interrupted run: reap whatever the scopes still hold.
+# INT/TERM: KILL the group of the run going NOW — its leader is our own child,
+# not yet waited for, so the number is ours — wait for it, remove the folder,
+# and exit (130/143) through the EXIT trap. Between runs there is no RUN_PID
+# and only the folder is removed. (A shell started plainly in the background
+# has SIGINT ignored and cannot trap it; TERM works either way.)
+cleanup_running() {
+  if [ -n "$RUN_PID" ]; then
+    kill -KILL -- "-$RUN_PID" 2>/dev/null
+    wait "$RUN_PID" 2>/dev/null
+    RUN_PID=''
+  fi
+  rm -rf "$TMP_DIR"
+}
 # shellcheck disable=SC2329  # invoked indirectly, via `trap ... EXIT`
-reap_leaks() {
-  local pids
-  pids="$(leak_pids)"
-  [ -z "$pids" ] && return 0
-  echo "  NOTE: reaping processes this run left behind:"
-  show_pids "$pids"
-  printf '%s\n' "$pids" | xargs kill -9 2>/dev/null || true
-}
-# One trap per signal (bash keeps only the last): clean the guard trees, the
-# scoped leftovers, and this run's tmp dir — on success, failure and interrupt.
-# Signal caveat (verified on bash 5.3 and 3.2 with the lead-sigint harness in
-# this job's workspace): a shell started with & plainly has SIGINT IGNORED and
-# can never trap it — a SIGINT reaches these traps only when this test is
-# started with the default INT disposition restored (or from a pty); TERM
-# works either way. A group signal (harness group-kill, terminal Ctrl-C into
-# an ungrouped chain) reaches the guard trees directly regardless.
-trap 'stop_guards; reap_leaks; rm -rf "$TMP_DIR"' EXIT
-trap 'stop_guards; reap_leaks; exit 130' INT
-trap 'stop_guards; reap_leaks; exit 143' TERM
+trap 'cleanup_running' EXIT
+trap 'cleanup_running; exit 130' INT
+trap 'cleanup_running; exit 143' TERM
 
 PASS=0
 FAIL=0
@@ -107,14 +98,15 @@ check() { # label expected actual
 
 echo "=== check-ci-cluster-dispatcher self-test ==="
 
+if want 1; then
 echo "Test 1: the real dispatcher passes — and leaves no process behind (#2256)"
-LEAK_SCOPES="$TMP_DIR/real-fake"; mkdir -p "$LEAK_SCOPES"
-before_real="$(leak_pids)"
-run_guard "$TMP_DIR/real.out" "TMPDIR=$LEAK_SCOPES"
+run_guard "$TMP_DIR/real.out"
 [ "$rc" -eq 0 ] || sed 's/^/    | /' "$TMP_DIR/real.out"
 check "real-dispatcher" 0 "$rc"
-assert_no_new_leaks "real-dispatcher" "$before_real"
+assert_group_ends "real-dispatcher" "$GROUP_ID"
+fi
 
+if want 2; then
 echo "Test 2: a dispatcher that reads the machine state with --json is caught, for the intended reason"
 # The mutant must live in a tree shaped like the repo (deploy/ci-worker/ci-cluster.sh next to
 # runci.sh, two levels under a root git can resolve refs in), or ci-cluster.sh dies with exit 2
@@ -127,7 +119,6 @@ cp "$REPO/deploy/ci-worker/ci-cluster.sh" "$TMP_DIR/control/deploy/ci-worker/ci-
 # shellcheck disable=SC2016 # the pattern is a literal sed regex, not a shell expansion
 sed 's|fly machine status "\$1" --app "\$APP" 2>/dev/null|fly machine status "$1" --app "$APP" --json 2>/dev/null|' \
   "$REPO/deploy/ci-worker/ci-cluster.sh" > "$MUT_DIR/ci-cluster.sh"
-GIT_DIR_ABS="$(git -C "$REPO" rev-parse --absolute-git-dir)"
 if cmp -s "$REPO/deploy/ci-worker/ci-cluster.sh" "$MUT_DIR/ci-cluster.sh"; then
   echo "  FAIL [mutant-built]: the mutation did not change ci-cluster.sh, so this test proves nothing"
   FAIL=$((FAIL + 1))
@@ -136,8 +127,10 @@ else
   run_guard "$TMP_DIR/control.out" "GIT_DIR=$GIT_DIR_ABS" "CI_CLUSTER_UNDER_TEST=$TMP_DIR/control/deploy/ci-worker/ci-cluster.sh"
   [ "$rc" -eq 0 ] || sed 's/^/    | /' "$TMP_DIR/control.out"
   check "unmutated-copy-in-mutant-layout" 0 "$rc"
+  assert_group_ends "control" "$GROUP_ID"
   run_guard "$TMP_DIR/mutant.out" "GIT_DIR=$GIT_DIR_ABS" "CI_CLUSTER_UNDER_TEST=$MUT_DIR/ci-cluster.sh"
   check "mutant-dispatcher" 1 "$rc"
+  assert_group_ends "mutant" "$GROUP_ID"
   # The reason, not just the exit code: the dispatcher reached the mutated state read, got no
   # state back (the fake flyctl rejects --json), and refused the machine.
   if grep -q 'selfcheck FAIL: (1) expected exit 0, got 2: .*cannot read the state of machine' "$TMP_DIR/mutant.out" \
@@ -149,9 +142,14 @@ else
   fi
 fi
 
+fi
+
+if want 3; then
 echo "Test 3: a tree without the selfcheck exits 2 (never a silent green)"
 mkdir -p "$TMP_DIR/empty"
 run_guard /dev/null "REPO_ROOT=$TMP_DIR/empty"; check "missing-selfcheck" 2 "$rc"
+assert_group_ends "missing-selfcheck" "$GROUP_ID"
+fi
 
 if want 4; then
 echo "Test 4: a dispatcher whose watchdog never probes is caught by selfcheck case 8, for the intended reason"
@@ -168,19 +166,12 @@ if cmp -s "$REPO/deploy/ci-worker/ci-cluster.sh" "$MUT4_DIR/ci-cluster.sh"; then
   echo "  FAIL [mutant4-built]: the mutation did not change ci-cluster.sh, so this test proves nothing"
   FAIL=$((FAIL + 1))
 else
-  # #2256: the same run is observed for leftover processes, scoped to this
-  # run's tree — with a broken watchdog the console never ends by itself, so
-  # the old cap (which killed only the dispatcher pid) left the console AND an
-  # orphaned tier job waiting on it forever. The scope is the mutant4 prefix,
-  # so both surfaces match: the console/stand-ins carry
-  # $TMP_DIR/mutant4-fake/... (the TMPDIR handed to the guard) and the tier
-  # job carries $TMP_DIR/mutant4/... (its mutant tree). On the fixed selfcheck
-  # the cap reaps the whole tree.
-  LEAK_SCOPES="$LEAK_SCOPES $TMP_DIR/mutant4"; mkdir -p "$TMP_DIR/mutant4-fake"
-  before_mut4="$(leak_pids)"
-  run_guard "$TMP_DIR/mutant4.out" "SELFCHECK_HANG_CAP=20" "TMPDIR=$TMP_DIR/mutant4-fake" "GIT_DIR=$GIT_DIR_ABS" "CI_CLUSTER_UNDER_TEST=$MUT4_DIR/ci-cluster.sh"
+  # #2256: with a broken watchdog the console never ends while the run file
+  # exists, so the whole group is observed here — the cap must leave nothing
+  # behind (the selfcheck removes the run file and waits its own child out).
+  run_guard "$TMP_DIR/mutant4.out" "SELFCHECK_HANG_CAP=20" "GIT_DIR=$GIT_DIR_ABS" "CI_CLUSTER_UNDER_TEST=$MUT4_DIR/ci-cluster.sh"
   check "mutant4-no-watchdog" 1 "$rc"
-  assert_no_new_leaks "mutant4" "$before_mut4"
+  assert_group_ends "mutant4" "$GROUP_ID"
   if grep -q 'selfcheck FAIL: (8) expected STALLED exit 1 within the cap, got 143' "$TMP_DIR/mutant4.out" \
     && ! grep -q -e 'missing' -e 'cannot resolve ref' -e 'syntax error' "$TMP_DIR/mutant4.out"; then
     echo "  PASS [mutant4-reason]: failed on case 8's hang assertion, as intended"; PASS=$((PASS + 1))
@@ -206,6 +197,7 @@ if cmp -s "$REPO/deploy/ci-worker/runci.sh" "$MUT5_DIR/runci.sh"; then
 else
   run_guard "$TMP_DIR/mutant5.out" "GIT_DIR=$GIT_DIR_ABS" "REPO_ROOT=$TMP_DIR/mutant5"
   check "mutant5-no-traps" 1 "$rc"
+  assert_group_ends "mutant5" "$GROUP_ID"
   if grep -q 'selfcheck FAIL: (11) runci.sh does not carry exactly the three HUP/INT/TERM trap statements' "$TMP_DIR/mutant5.out" \
     && grep -q 'selfcheck FAIL: (11) the real runci.sh wrote no KILLED trailer for SIGHUP' "$TMP_DIR/mutant5.out" \
     && ! grep -v '^selfcheck FAIL: (18)' "$TMP_DIR/mutant5.out" | grep -q -e 'missing' -e 'cannot resolve ref' -e 'syntax error'; then
@@ -231,6 +223,7 @@ mutant_tree() {
     FAIL=$((FAIL + 1)); return 1
   fi
   run_guard "$TMP_DIR/mutant$n.out" "GIT_DIR=$GIT_DIR_ABS" "REPO_ROOT=$TMP_DIR/mutant$n"
+  assert_group_ends "mutant$n" "$GROUP_ID"
   return 0
 }
 # expect_named <n> <label> <fixed-string>...: the mutant exited 1 and printed every named line
@@ -260,7 +253,6 @@ if want 6 && mutant_tree 6 runci.sh $'/^trap \'.*\' TERM$/a\\\ntrap - HUP INT TE
     echo "  PASS [mutant6-case11-blind]: case 11 alone does not see the reset; case 18 does"; PASS=$((PASS + 1))
   fi
 fi
-echo "Test 7: the original shared run-log behaviour (no attempt or pid in the name, no noclobber create) is caught by case 19"
 echo "Test 7: a runner log name that omits the attempt and pid (the same-second collision) is caught by case 19"
 if want 7 && mutant_tree 7 runci.sh 's/-\$\{safe_attempt\}-\$\$\.log/.log/;/^\( set -C; : > /d'; then
   expect_named 7 mutant7-shared-log "selfcheck FAIL: (19) two attempts in the same second share one run-log path"
@@ -276,6 +268,7 @@ echo "Test 9: the whole selfcheck passes when it inherits RUNCI_AS_CI=1 (as insi
 if want 9; then
   run_guard "$TMP_DIR/inherit.out" "RUNCI_AS_CI=1" "GIT_DIR=$GIT_DIR_ABS"
   check "inherited-RUNCI_AS_CI" 0 "$rc"
+  assert_group_ends "inherited-RUNCI_AS_CI" "$GROUP_ID"
 fi
 
 echo "Test 10: a selfcheck that does not clear RUNCI_AS_CI is caught when the variable is inherited"
