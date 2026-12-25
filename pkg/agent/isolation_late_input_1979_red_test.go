@@ -74,6 +74,12 @@ func TestIsolationPersonMessageOnEachHelperBranchReadsTheRemovalLine(t *testing.
 		}
 	})
 
+	// What this row proves: the line a person reads once the removal mark is
+	// set, not how often a person meets it. On this branch the check that the
+	// program is still running comes first and, when it is not, refuses as
+	// having no live conversation before anything is queued. The C-3 line here
+	// is a safety net for the short window between that check and the queueing;
+	// the mark set while the program runs stands for that window.
 	t.Run("a helper running an external program", func(t *testing.T) {
 		f := newExtLockFixture(t)
 		wireSteerCompletionDeps(t, f.al)
