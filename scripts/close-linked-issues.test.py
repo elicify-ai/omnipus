@@ -4,16 +4,28 @@
 The script is taken from the workflow file, so what is tested is what runs.
 The closing part runs as its own process against a local fake of the GitHub
 API; no real issue is read or closed.
+
+GitHub's own rendering of every description used here is recorded in
+close-linked-issues.rendered.json, so the tests run offline. After adding or
+changing a description, record again and look at the diff (needs `gh`, logged
+in; it only calls POST /markdown, about once a second):
+
+    python3 scripts/close-linked-issues.test.py --record
 """
+import copy
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import yaml
 
@@ -25,6 +37,28 @@ WORKFLOW = yaml.load(
 JOB = WORKFLOW['jobs']['close']
 SCRIPT = JOB['steps'][0]['run']
 
+# The repository the descriptions are rendered for.
+REPO = 'elicify-ai/omnipus'
+os.environ.update(GITHUB_SERVER_URL='https://github.com', GITHUB_REPOSITORY=REPO)
+
+FIXTURE = ROOT / 'scripts/close-linked-issues.rendered.json'
+RECORD = '--record' in sys.argv
+RENDERED = {} if RECORD else json.loads(FIXTURE.read_text(encoding='utf-8'))
+
+
+def render(text):
+    """Return GitHub's rendering of a description."""
+    if RECORD and text not in RENDERED:
+        time.sleep(1)
+        RENDERED[text] = subprocess.run(
+            ['gh', 'api', '-X', 'POST', '/markdown', '--input', '-'], check=True, text=True,
+            input=json.dumps({'text': text, 'mode': 'gfm', 'context': REPO}),
+            stdout=subprocess.PIPE).stdout
+    if text not in RENDERED:
+        raise AssertionError(f'no recorded rendering, run with --record: {text!r}')
+    return RENDERED[text]
+
+
 parser = {'__name__': 'parser'}
 exec(compile(SCRIPT, 'close-linked-issues.yml', 'exec'), parser)
 issues_to_close = parser['issues_to_close']
@@ -34,7 +68,7 @@ class RuleTest(unittest.TestCase):
     def check(self, cases):
         for text, expected in cases:
             with self.subTest(text=text):
-                self.assertEqual(issues_to_close(text), expected)
+                self.assertEqual(issues_to_close(text, render(text)), expected)
 
     def test_issue_lines_close(self):
         self.check([
@@ -172,35 +206,176 @@ class RuleTest(unittest.TestCase):
             ('<details>\n<details>\n\nx\n\n</details>\n\nCloses #5\n\n</details>', []),
         ])
 
+    def test_code_stays_code_whatever_its_fence_looks_like(self):
+        self.check([
+            ('```text\n    ```\n\nCloses #5\n\n```', []),
+            ('~~~text\n\t~~~\n\nCloses #5\n\n~~~', []),
+            ('```text\n\xa0```\n\nCloses #5\n\n```', []),
+            ('    ```\n\ntext\n\n```\n\nCloses #5\n\n```', []),
+            ('```\n   ```\n\nCloses #5', [5]),
+            ('````\n```\n\nCloses #5\n\n````', []),
+            ('The literal `\nCloses #5\n` is an example, not an instruction.', []),
+            ('Do not use ``example\nCloses #5\nexample`` yet.', []),
+        ])
+
+    def test_a_list_item_counts_whole(self):
+        self.check([
+            ('- Closes #5\n\n  only after #6 lands; do not close this yet.', []),
+            ('- Closes #5\n\n  - example only, not a closing instruction', []),
+            ('- Closes #5\n\n  ```text\n  only an example, do not close\n  ```', []),
+            ('- Closes #5\n\n  > only after #6 lands', []),
+            ('- Closes #5\n\n\tonly after #6 lands', []),
+            ('- Closes #5\n\n  only after #6 lands\n- Closes #7', [7]),
+            ('- Closes #5\n\n- Closes #6', [5, 6]),
+            ('- Closes #5\n\n  Part of #6', [5]),
+            ('- Closes #5\n* Closes #6', [5, 6]),
+            ('- Parent\n  - Closes #5', []),
+        ])
+
+    def test_text_a_reader_cannot_see_closes_nothing(self):
+        self.check([
+            ('<![CDATA[\n\nCloses #5\n\n]]>', []),
+            ('<?example\n\nCloses #5\n\n?>', []),
+            ('<?\n\nCloses #5\n\n?>', []),
+            ('<!DOCTYPE\n\nCloses #5\n>', []),
+            ('<!DOCTYPE\n\nCloses #5\n\n>', []),
+            ('<script>\n\nCloses #5\n\n</script>', []),
+            ('<style>\n\nCloses #5\n\n</style>', []),
+            ('[example]: /relative "Closes #5"\n\n[example]', []),
+            ('[example]: /relative "a literal\nCloses #5\nnot an instruction"\n\n[example]', []),
+            ('<details>\n\n`</details>`\n\nCloses #5\n\n</details>', []),
+            # GitHub shows these as ordinary paragraphs.
+            ('<iframe>\n\nCloses #5\n\n</iframe>', [5]),
+            ('[example]: https://example.invalid/ "\n# Sample only\nCloses #5\n# End sample\n"\n\n[example]', [5]),
+            ("[example]: /relative '\n# Sample only\nCloses #5\n# End sample\n'\n\n[example]", [5]),
+        ])
+
+    def test_unusual_spaces_and_characters(self):
+        self.check([
+            ('Closes #5\n\xa0\nonly after #6 lands; do not close yet.', []),
+            ('Closes #5\n\x0b\nonly after #6 lands; do not close yet.', []),
+            ('Closes #5\n#\xa0only after #6 lands; do not close yet.', []),
+            ('Closes #5\n#\tonly after #6 lands', [5]),  # a tab does make a heading
+            ('This does not\u2028Closes #5', []),
+            ('Closes\xa0#5', []),
+            ('Closes\t#5', []),
+            ('Closes #\uff15', []),
+            ('Clo\u017fes #5', []),
+            ('\u200bCloses #5', []),
+            ('Closes #5\u200b', []),
+            ('Closes #5\t', [5]),
+            ('Closes #5\rCloses #6\r', [5, 6]),
+            ('- Closes #5\r\n- Closes #6\r\n', [5, 6]),
+        ])
+
+    def test_only_plain_issue_lines_count(self):
+        self.check([
+            ('close #1, closes #2. closed #3, fix #4. fixes #5, fixed #6. resolve #7, resolves #8. resolved #9.',
+             [1, 2, 3, 4, 5, 6, 7, 8, 9]),
+            ('Closes #5. Refs #6 (closes #7). Part of #8 (fixes #9).', [5]),
+            ('Part of #1125 (stays open)\nCloses #5', [5]),
+            # Doubt or formatting in the reference next to it.
+            ('Closes #5\nRefs #6 and only after it lands', []),
+            ('Closes #5\nRefs #6 (~~done~~)', []),
+            ('- Closes #5\n\n  ---', []),
+            ('Closes #5\n===', []),
+            ('Closes #5\n---', []),
+            ('Example | Meaning\n--- | ---\nCloses #5', []),
+            ('| Example |\n| --- |\n| Closes #5 |', []),
+            ('> Literal example, not instructions:\nCloses #5', []),
+            ('> [!NOTE]\n> Closes #5', []),
+            ('Closes **#5**', []),
+            ('Closes #5 @octocat', []),
+            ('Closes #5[^1]\n\n[^1]: Not yet.', []),
+            ('Closes #5 ![not yet](x.png)', []),
+            ('<div>\n\nCloses #5\n\n</div>', []),
+            # A number GitHub does not link: the API answers for it later.
+            ('Closes #99999', [99999]),
+        ])
+
+    def test_a_closing_line_must_be_written_out_in_the_text(self):
+        # GitHub renders each of these exactly like "Closes #5".
+        self.check([
+            ('Closes &#35;5', []),
+            ('Closes \\#5', []),
+            ('Closes https://github.com/elicify-ai/omnipus/issues/5', []),
+            ('<p align="center">Closes #5</p>', []),
+            ('+ Closes #5', []),
+            ('- Closes #5\n\n  Closes #6', []),
+        ])
+
+    def test_a_link_must_lead_to_that_issue_in_this_repository(self):
+        text = 'Closes #5'
+        for href, expected in (('elicify-ai/omnipus/issues/5', [5]),
+                               ('Elicify-AI/Omnipus/issues/5', [5]),
+                               ('elicify-ai/omnipus/pull/5', [5]),  # the API tells it is one
+                               ('elicify-ai/omnipus/issues/6', []),
+                               ('elicify-ai/omnipus/discussions/5', []),
+                               ('elicify-ai/moved/issues/5', [])):
+            with self.subTest(href=href):
+                html = f'<p dir="auto">Closes <a href="https://github.com/{href}">#5</a></p>'
+                self.assertEqual(issues_to_close(text, html), expected)
+
+    def test_html_that_is_no_rendered_description_is_an_error(self):
+        for html in ('<!DOCTYPE html><html><body><p>Closes #5</p></body></html>',
+                     '<p>Closes #5', '<p>Closes #5</li></p>', '</p><p>Closes #5</p>'):
+            with self.subTest(html=html), self.assertRaises(ValueError):
+                issues_to_close('Closes #5', html)
+
+
+BOT = {'login': 'github-actions[bot]'}
+MERGED = '2026-12-25T10:00:00Z'
+AFTER = '2026-12-25T10:00:05Z'
+COMMENT = 'Closed by the merge of #77 into `release/v0.1.1`.'
+
 
 class FakeGitHub:
-    """Answers the three calls the script makes and records the writes."""
+    """Answers the calls the script makes, records the writes and keeps the
+    state of the issues, so that a second run sees what the first one did.
 
-    def __init__(self, issues, refuse):
-        self.issues, self.refuse = issues, refuse
-        self.writes, self.headers = [], []
+    refuse: calls that fail and change nothing. lost: calls that do their work
+    but whose answer never arrives. rendering: replaces the recorded one.
+    """
+
+    def __init__(self, issues, refuse=None):
+        self.issues = {number: copy.deepcopy(issue) for number, issue in issues.items()}
+        self.refuse, self.lost = refuse or {}, set()
+        self.comments, self.rendering = {}, None
+        self.writes, self.headers, self.rendered = [], [], []
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
             def answer(self):
                 size = int(self.headers.get('Content-Length') or 0)
                 body = json.loads(self.rfile.read(size)) if size else None
+                if self.path == '/markdown':
+                    fake.rendered.append(body)
+                    self.send(*(fake.rendering or (200, 'text/html;charset=utf-8', render(body['text']))))
+                    return
                 fake.headers.append(dict(self.headers))
                 if self.command != 'GET':
                     fake.writes.append((self.command, self.path, body))
-                prefix = '/repos/owner/repo/issues/'
-                assert self.path.startswith(prefix), self.path
-                number, _, rest = self.path[len(prefix):].partition('/')
-                reply = fake.issues.get(int(number), 404)
-                reply = fake.refuse.get((self.command, int(number)), reply)
+                url = urlsplit(self.path)
+                prefix = f'/repos/{REPO}/issues/'
+                assert url.path.startswith(prefix), self.path
+                number, _, rest = url.path[len(prefix):].partition('/')
+                number = int(number)
+                reply = fake.issues.get(number, 404)
+                reply = fake.refuse.get((self.command, number), reply)
                 if isinstance(reply, dict):
-                    status = 201 if rest else 200
+                    status, reply = fake.act(self.command, number, rest, parse_qs(url.query), body)
                 else:
                     status, reply = reply, {'message': 'refused'}
-                data = json.dumps(reply).encode()
+                if (self.command, number) in fake.lost:
+                    status = 502
+                self.send(status, 'application/json; charset=utf-8', json.dumps(reply))
+
+            def send(self, status, kind, text):
+                data = text.encode()
                 self.send_response(status)
                 if status == 301:
-                    self.send_header('Location', '/repos/owner/repo/issues/1')
+                    self.send_header('Location', f'/repos/{REPO}/issues/1')
+                self.send_header('Content-Type', kind)
                 self.send_header('Content-Length', str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
@@ -213,6 +388,19 @@ class FakeGitHub:
         self.server = HTTPServer(('127.0.0.1', 0), Handler)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
+    def act(self, command, number, rest, query, body):
+        issue, comments = self.issues[number], self.comments.setdefault(number, [])
+        if command == 'PATCH':
+            issue.update(body, closed_by=BOT, closed_at=AFTER)
+        elif command == 'POST':
+            comments.append({'user': BOT, 'body': body['body'], 'updated_at': AFTER})
+            return 201, comments[-1]
+        elif rest:
+            recent = [c for c in comments if c['updated_at'] >= query['since'][0]]
+            size, page = int(query['per_page'][0]), int(query['page'][0])
+            return 200, recent[size * (page - 1):size * page]
+        return 200, issue
+
     def stop(self):
         self.server.shutdown()
         self.server.server_close()
@@ -221,35 +409,50 @@ class FakeGitHub:
 OPEN = {'state': 'open'}
 
 
-class ClosingTest(unittest.TestCase):
-    def run_script(self, body, issues, refuse=None):
-        fake = FakeGitHub(issues, refuse or {})
+class ScriptCase(unittest.TestCase):
+    """Runs the script as its own process against the fake."""
+
+    def start_fake(self, issues, refuse=None):
+        fake = FakeGitHub(issues, refuse)
         self.addCleanup(fake.stop)
+        return fake
+
+    def run_script(self, body, issues, refuse=None):
+        fake = self.start_fake(issues, refuse)
+        return self.run_against(fake, body), fake
+
+    def run_against(self, fake, body, attempt=1):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         script, event = Path(folder.name, 'step.py'), Path(folder.name, 'event.json')
         script.write_text(SCRIPT, encoding='utf-8')
         event.write_text(json.dumps({'pull_request': {
-            'number': 77, 'body': body, 'base': {'ref': 'release/v0.1.1'}}}), encoding='utf-8')
-        done = subprocess.run(
-            [sys.executable, '-I', str(script)], capture_output=True, text=True, timeout=60,
+            'number': 77, 'body': body, 'base': {'ref': 'release/v0.1.1'},
+            'merged_at': MERGED}}), encoding='utf-8')
+        # The same command line GitHub makes of the step's `shell`.
+        command = [str(script) if part == '{0}' else part
+                   for part in shlex.split(JOB['steps'][0]['shell'])]
+        return subprocess.run(
+            command, capture_output=True, text=True, timeout=60,
             env={**os.environ, 'GH_TOKEN': 'test-token', 'GITHUB_EVENT_PATH': str(event),
-                 'GITHUB_REPOSITORY': 'owner/repo',
+                 'GITHUB_RUN_ATTEMPT': str(attempt),
                  'GITHUB_API_URL': f'http://127.0.0.1:{fake.server.server_port}'})
-        return done, fake
 
     def writes_for(self, *numbers):
         return [write for number in numbers for write in (
-            ('PATCH', f'/repos/owner/repo/issues/{number}',
+            ('PATCH', f'/repos/{REPO}/issues/{number}',
              {'state': 'closed', 'state_reason': 'completed'}),
-            ('POST', f'/repos/owner/repo/issues/{number}/comments',
-             {'body': 'Closed by the merge of #77 into `release/v0.1.1`.'}))]
+            ('POST', f'/repos/{REPO}/issues/{number}/comments', {'body': COMMENT}))]
 
+
+class ClosingTest(ScriptCase):
     def test_closes_each_issue_once_and_comments(self):
         done, fake = self.run_script('Closes #5\nPart of #6\nCloses #5', {5: OPEN, 6: OPEN})
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(fake.writes, self.writes_for(5))
         self.assertEqual({h['Authorization'] for h in fake.headers}, {'Bearer test-token'})
+        self.assertEqual(fake.rendered, [
+            {'text': 'Closes #5\nPart of #6\nCloses #5', 'mode': 'gfm', 'context': REPO}])
 
     def test_nothing_to_close_is_green_and_calls_nothing(self):
         for body in (None, '', 'Part of #5'):
@@ -257,6 +460,20 @@ class ClosingTest(unittest.TestCase):
                 done, fake = self.run_script(body, {5: OPEN})
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertIn('Issues to close: none', done.stdout)
+                self.assertEqual(fake.headers + fake.rendered, [])
+
+    def test_a_description_that_cannot_be_rendered_closes_nothing_and_is_red(self):
+        good = '<p>Closes #5</p>'
+        for rendering in ((500, 'text/html', good), (403, 'application/json', '{}'),
+                          (200, 'application/json', json.dumps(good)),
+                          (200, 'text/html', '<!DOCTYPE html>' + good),
+                          (200, 'text/html', good + '<p>cut off')):
+            with self.subTest(rendering=rendering):
+                fake = self.start_fake({5: OPEN})
+                fake.rendering = rendering
+                done = self.run_against(fake, 'Closes #5')
+                self.assertEqual(done.returncode, 1, done.stdout)
+                self.assertIn('::error::Could not read the description', done.stdout)
                 self.assertEqual(fake.headers, [])
 
     def test_skips_closed_pull_request_missing_moved_and_deleted(self):
@@ -308,7 +525,112 @@ class ClosingTest(unittest.TestCase):
         self.assertEqual(fake.writes, self.writes_for(5))
 
 
+class RerunTest(ScriptCase):
+    """The same merge processed again. Every run uses the state the last one left."""
+
+    def rerun(self, fake, body, attempt=2):
+        """Run again; return the exit code and what this run wrote."""
+        before = len(fake.writes)
+        done = self.run_against(fake, body, attempt)
+        return done.returncode, fake.writes[before:]
+
+    def test_a_finished_run_is_not_repeated(self):
+        done, fake = self.run_script('Closes #5', {5: OPEN})
+        self.assertEqual((done.returncode, fake.writes), (0, self.writes_for(5)))
+        self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
+
+    def test_an_issue_reopened_afterwards_stays_open(self):
+        _, fake = self.run_script('Closes #5', {5: OPEN})
+        fake.issues[5]['state'] = 'open'
+        self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
+        self.assertEqual(fake.issues[5]['state'], 'open')
+
+    def test_the_own_comment_is_found_behind_many_others(self):
+        _, fake = self.run_script('Closes #5', {5: OPEN})
+        fake.issues[5]['state'] = 'open'
+        other = {'user': {'login': 'someone'}, 'body': 'text', 'updated_at': AFTER}
+        fake.comments[5][:0] = [other] * 100
+        self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
+
+    def test_only_the_own_account_and_this_pull_request_count(self):
+        for login, body in (('someone', COMMENT), (BOT['login'], COMMENT.replace('#77', '#7'))):
+            with self.subTest(login=login, body=body):
+                fake = self.start_fake({5: OPEN})
+                fake.comments[5] = [{'user': {'login': login}, 'body': body, 'updated_at': AFTER}]
+                self.assertEqual(self.rerun(fake, 'Closes #5'), (0, self.writes_for(5)))
+
+    def test_a_missing_comment_is_added_once(self):
+        body = 'Closes #5\nCloses #6'
+        for fault in ('refused comment', 'lost answer to the close'):
+            with self.subTest(fault=fault):
+                fake = self.start_fake({5: OPEN, 6: OPEN})
+                if fault == 'refused comment':
+                    fake.refuse = {('POST', 5): 500}
+                else:
+                    fake.lost = {('PATCH', 5)}
+                self.assertEqual(self.run_against(fake, body).returncode, 1)
+                self.assertEqual(fake.comments[5], [])
+                fake.refuse, fake.lost = {}, set()
+                self.assertEqual(self.rerun(fake, body), (0, self.writes_for(5)[1:]))
+                self.assertEqual(self.rerun(fake, body, attempt=3), (0, []))
+
+    def test_a_comment_whose_answer_was_lost_is_not_repeated(self):
+        fake = self.start_fake({5: OPEN})
+        fake.lost = {('POST', 5)}
+        self.assertEqual(self.run_against(fake, 'Closes #5').returncode, 1)
+        fake.lost = set()
+        self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
+
+    def test_an_issue_closed_for_another_reason_gets_no_comment(self):
+        def closed(by, at):
+            return {'state': 'closed', 'closed_by': by, 'closed_at': at}
+
+        cases = {
+            'by a person': (closed({'login': 'someone'}, AFTER), []),
+            'by a deleted account': (closed(None, AFTER), []),
+            'before this merge': (closed(BOT, '2026-12-25T09:59:59Z'), []),
+            'by another merge': (closed(BOT, AFTER), [COMMENT.replace('#77', '#78')]),
+        }
+        for name, (issue, comments) in cases.items():
+            with self.subTest(name):
+                fake = self.start_fake({5: issue})
+                fake.comments[5] = [{'user': BOT, 'body': c, 'updated_at': AFTER} for c in comments]
+                self.assertEqual(self.rerun(fake, 'Closes #5'), (0, []))
+        with self.subTest('by another merge that is still running'):
+            fake = self.start_fake({5: closed(BOT, AFTER)})
+            self.assertEqual(self.rerun(fake, 'Closes #5', attempt=1), (0, []))
+
+
+class CallTest(unittest.TestCase):
+    def test_time_limit_pause_between_writes_and_size(self):
+        events, sizes = [], []
+
+        class Answer:
+            headers = mock.Mock(get_content_type=lambda: 'application/json')
+            read = staticmethod(lambda: b'{}')
+            __enter__ = lambda self: self
+            __exit__ = lambda *args: None
+
+        def fake_open(request, timeout=None):
+            events.append((request.method, timeout))
+            sizes.append(len(request.data or b''))
+            return Answer()
+
+        with mock.patch.dict(os.environ, GITHUB_API_URL='http://unused', GH_TOKEN='x'), \
+                mock.patch.object(parser['OPENER'], 'open', fake_open), \
+                mock.patch('time.sleep', lambda seconds: events.append(('wait', seconds))):
+            for method in ('GET', 'PATCH', 'POST'):
+                # The longest description, in characters of four bytes each.
+                parser['call'](method, '/x', None if method == 'GET' else {'text': '\U0001f600' * 65536})
+        self.assertEqual(events, [
+            ('GET', 30), ('wait', 1), ('PATCH', 30), ('wait', 1), ('POST', 30)])
+        self.assertLess(max(sizes), 400_000)
+
+
 class WorkflowTest(unittest.TestCase):
+    def test_the_step_runs_with_isolated_python(self):
+        self.assertEqual(JOB['steps'][0]['shell'], 'python3 -I {0}')
+
     def test_runs_only_for_merges_into_release_branches_of_this_repository(self):
         self.assertEqual(WORKFLOW['on'],
                          {'pull_request': {'types': ['closed'], 'branches': ['release/**']}})
@@ -317,7 +639,8 @@ class WorkflowTest(unittest.TestCase):
                          'github.event.pull_request.head.repo.full_name == github.repository')
 
     def test_token_and_steps_stay_minimal(self):
-        self.assertEqual(WORKFLOW['permissions'], {'issues': 'write', 'pull-requests': 'read'})
+        self.assertEqual(WORKFLOW['permissions'], {
+            'issues': 'write', 'pull-requests': 'read', 'contents': 'read'})
         self.assertNotIn('permissions', JOB)
         # One step, no checkout, and nothing pasted into the script by GitHub.
         self.assertEqual(len(JOB['steps']), 1)
@@ -327,4 +650,8 @@ class WorkflowTest(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    unittest.main(verbosity=2)
+    result = unittest.main(argv=[a for a in sys.argv if a != '--record'], verbosity=2, exit=False).result
+    if RECORD:
+        FIXTURE.write_text(json.dumps(RENDERED, indent=1, sort_keys=True, ensure_ascii=False) + '\n',
+                           encoding='utf-8')
+    sys.exit(not result.wasSuccessful())

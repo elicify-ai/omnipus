@@ -29,14 +29,8 @@ The existing path/language filters and paid `run-e2e` label selection still appl
 | Manual full-workflow dispatch | Any branch | — | Removed from the four workflows that had it |
 | Weekly scheduled CodeQL scan | Default `main` | — | Retained |
 
-One small workflow outside that table runs on a merge: `close-linked-issues.yml`.
-When a pull request from this repository merges into a `release/**` branch, it
-closes the issues named in the description and comments with the pull request
-number. A paragraph closes issues only if it holds nothing but `Closes #N`,
-`Refs #N` or `Part of #N` lines; any other word in it closes nothing. A
-top-level `- ` or `* ` list item counts as its own paragraph. Pull requests
-from forks are skipped (their token is read-only), so close those issues by hand.
-Its test, `scripts/close-linked-issues.test.py`, runs in the Shellcheck workflow.
+One small workflow outside that table runs on a merge: `close-linked-issues.yml`
+(see "Closing linked issues" below).
 
 PR events include `opened`, `synchronize`, `reopened`, `ready_for_review`, and
 `converted_to_draft`. Draft status never disables a job. Unrestricted manual
@@ -56,6 +50,53 @@ the team leads say the train is ready, is the chief's draft PR from the landing
 branch to `release/v0.1.1`: it starts the single full CI run, on exactly the cut
 commit, and regressions are found there. Add the `run-e2e` label to the cut PR
 before its next push or reopen when the paid LLM shards must run.
+
+## Closing linked issues
+
+GitHub closes `Closes #N` issues only on a merge into `main`. For a merge into a
+`release/**` branch, `.github/workflows/close-linked-issues.yml` closes them and
+comments with the pull request number. This section is the exact rule.
+
+GitHub renders the description, and the workflow judges the result. It looks at
+each top-level paragraph, and at each item of a top-level `-` or `*` list as a
+whole. All text in it must be issue lines; then its closing lines count.
+
+An issue line is one or more of these, separated by a comma or a dot and a
+space, with an optional comma or dot at the end:
+
+- `Closes #N`, or another GitHub closing keyword (`close`, `closed`, `fix`,
+  `fixes`, `fixed`, `resolve`, `resolves`, `resolved`), in upper or lower case,
+  with an optional colon after it.
+- `Refs #N`, `Ref #N` or `Part of #N`, with an optional remark in round brackets.
+  These never close, whatever the remark says.
+
+A line that closes must start at the beginning of its line in the text, or right
+after `- ` or `* `. Examples:
+
+| Description | Closes |
+|---|---|
+| `Closes #1, closes #2` or `Closes #1. Fixes #2.` | 1 and 2 |
+| `Closes #1. Refs #2 (stays open).` | 1 |
+| `- Closes #1` next to `- Closes #2 by hand` | 1 |
+| `Later, by hand:` followed by `- Closes #1` | 1: each item is judged alone. Write `Part of #1` |
+| `Closes #1, #2` or `Closes #1 (after landing)` | nothing |
+
+These never count: any other word or formatting in the paragraph or item;
+headings, tables, code, quotes, numbered lists, nested lists and task boxes;
+collapsed sections and text hidden from the reader; an issue written with a
+repository name or as a web address.
+
+- **More than 50 issues** in one description: none is closed and the job fails.
+- **Rendering fails or returns something unexpected:** none is closed and the
+  job fails.
+- **Already closed, missing, moved, or a pull request:** left alone.
+- **Rerun:** an issue that already has the comment for this pull request is left
+  alone, so one reopened on purpose stays open. If the issue was closed but the
+  comment is missing, the rerun adds it.
+- **Forks:** skipped, because their token is read-only. Close those issues by hand.
+
+The test, `scripts/close-linked-issues.test.py`, runs in the Shellcheck workflow
+on recorded GitHub renderings; its first lines say how to record new ones.
 
 ## Default CI model
 
