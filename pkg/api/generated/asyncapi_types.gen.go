@@ -1100,7 +1100,7 @@ type Notification struct {
 	Severity string             `json:"severity"`
 	Target   NotificationTarget `json:"target"`
 	Title    string             `json:"title"`
-	// NotificationKind — the closed catalogue of §6 (19 Part-1 kinds, plus stop_notice until landing 2).
+	// NotificationKind — the closed catalogue of §6 (the 19 Part-1 kinds).
 	Type        string  `json:"type"`
 	UpdatedAtMs *int64  `json:"updated_at_ms,omitempty"`
 	WorkspaceId *string `json:"workspace_id,omitempty"`
@@ -1906,7 +1906,7 @@ type SubagentStateFrame struct {
 	Type      string `json:"type"`
 }
 
-// SystemLine — A server-authored, persisted chat line for a message that has no structured carrier (notifications spec §7.5, D79). The persisted content, shared by the live SystemLineFrame and by history (Message.system_line). Exactly the five fields of FR-L2-1 (Chief Architect landing-2 spec check, 2026-12-02): `details`, `in_progress`, `replaces_line_id`, `action` and `provider_says` are added only together with their first producer. Keep in sync by hand with contracts/components/schemas/SystemLine.yaml.
+// SystemLine — A server-authored, persisted chat line for a message that has no structured carrier (notifications spec §7.5, D79). The persisted content, shared by the live SystemLineFrame and by history (Message.system_line). Exactly the five fields of FR-L2-1: `details`, `in_progress`, `replaces_line_id`, `action` and `provider_says` are added only together with their first producer. Keep in sync by hand with contracts/components/schemas/SystemLine.yaml.
 type SystemLine struct {
 	// RFC 3339 time the line was created.
 	CreatedAt string `json:"created_at"`

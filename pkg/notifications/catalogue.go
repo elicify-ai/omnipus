@@ -116,8 +116,8 @@ func Catalogue() []KindInfo {
 }
 
 // LookupKind returns the catalogue row of a kind. ok is false for a string
-// outside the contract enum and for a member that is no centre kind
-// (stop_notice, §6 "Removed").
+// outside the contract enum, including the removed stop_notice (§6
+// "Removed", D68).
 func LookupKind(kind string) (KindInfo, bool) {
 	if !gen.NotificationKind(kind).Valid() {
 		return KindInfo{}, false

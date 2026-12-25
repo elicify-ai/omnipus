@@ -482,6 +482,37 @@ func isTrustedInternalStage(stage, kind string) bool {
 	return ok
 }
 
+// serverWrittenStageSet is the part of trustedInternalStageSet whose text
+// is never a catalogue sentence: a hook's own reason (HookInterceptor
+// decision.Reason, through hookAbortError and abortTurn) and the agent's own
+// request limiter. The persisted record keeps that text as written instead
+// of running the catalogue assembly check over it, which would replace it
+// once the code it is filed under has a sentence with slots.
+var serverWrittenStageSet = map[internalStage]struct{}{
+	{"rate_limit", "rate_limit"}: {},
+	{"hooks", "error"}:           {},
+	{"before_llm", "error"}:      {},
+	{"after_llm", "error"}:       {},
+	{"before_tool", "error"}:     {},
+	{"after_tool", "error"}:      {},
+}
+
+func isServerWrittenStage(stage, kind string) bool {
+	_, ok := serverWrittenStageSet[internalStage{stage: stage, kind: kind}]
+	return ok
+}
+
+// keepsServerWrittenText reports whether the record keeps content as written:
+// text from a server-written stage, or the fixed reply sent when the
+// sender's own message could not be saved (messageNotSavedReply, filed as
+// unknown), which a reload must show exactly as the live notice did.
+func keepsServerWrittenText(stage, kind string, code LLMErrorCode, content string) bool {
+	if isServerWrittenStage(stage, kind) {
+		return true
+	}
+	return code == CodeUnknown && content == messageNotSavedReply
+}
+
 func (ts *turnState) appendErrorTranscript(kind, stage, message string, pe ...*ProviderError) {
 	ts.writeErrorTranscript(kind, stage, message, "", pe...)
 }
@@ -629,9 +660,14 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 	// #1857 design note D-A option 1 (server layer, persisted record): the
 	// same trust decision as the live frame (WireLLMError), so a reload
 	// shows the same text and flag. A slotted code keeps only its filled
-	// catalogue sentence; anything else becomes the generic sentence.
-	content, assembled := assembledCatalogueSentence(llm.Code, content)
-	providerMessage = providerMessage || assembled
+	// catalogue sentence; anything else becomes the generic sentence. A hook
+	// reason, the own limiter's text and the not-saved reply are not
+	// catalogue text and are kept.
+	if !keepsServerWrittenText(stage, kind, llm.Code, content) {
+		var assembled bool
+		content, assembled = assembledCatalogueSentence(llm.Code, content)
+		providerMessage = providerMessage || assembled
+	}
 	entry := session.TranscriptEntry{
 		ID:             uuid.New().String(),
 		Type:           session.EntryTypeSystem,
@@ -639,6 +675,7 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 		Content:        content,
 		Timestamp:      time.Now().UTC(),
 		GoalID:         ts.goalID,
+		TurnID:         ts.turnID, // S-64: history and replay name the failed turn
 		ErrorCode:      string(llm.Code),
 		ErrorRetryable: llm.Retryable,
 		// MAJ-104/C-14: the persisted entry carries the provider_message

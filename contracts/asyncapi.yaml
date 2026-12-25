@@ -4156,10 +4156,10 @@ components:
           # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
           variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
-            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick another model and send your message again."
+            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
           neutral_variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
-            not_sent: "{model} from {provider} isn't available, so there is no reply. Pick another model and send the message again."
+            not_sent: "{model} from {provider} isn't available, so there is no reply. Pick a new model in the agent's settings and send the message again."
         model_retired:
           # provider-messages spec D9/D11: a provider retired or refused the configured
           # model DURING a real call (C-24 trigger). Never shares model_unavailable's
@@ -4240,7 +4240,7 @@ components:
         provider_request_rejected:
           message: "The model provider rejected the request as badly formed. Retry; if it repeats, please report it to the Omnipus.ai team."
           attribution: product
-          provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
+          provider_message: "{provider} rejected the request for {model}. Retry; if it repeats, please report it to the Omnipus.ai team."
           # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
           variants:
             provider_message_quoted: "{provider} rejected the request for {model}: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team."
@@ -4701,10 +4701,10 @@ components:
           # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
           variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
-            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick another model and send your message again."
+            not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
           neutral_variants:
             switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
-            not_sent: "{model} from {provider} isn't available, so there is no reply. Pick another model and send the message again."
+            not_sent: "{model} from {provider} isn't available, so there is no reply. Pick a new model in the agent's settings and send the message again."
         model_retired:
           # provider-messages spec D9/D11: a provider retired or refused the configured
           # model DURING a real call (C-24 trigger). Never shares model_unavailable's
@@ -4785,7 +4785,7 @@ components:
         provider_request_rejected:
           message: "The model provider rejected the request as badly formed. Retry; if it repeats, please report it to the Omnipus.ai team."
           attribution: product
-          provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
+          provider_message: "{provider} rejected the request for {model}. Retry; if it repeats, please report it to the Omnipus.ai team."
           # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
           variants:
             provider_message_quoted: "{provider} rejected the request for {model}: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team."
@@ -8550,7 +8550,7 @@ components:
           description: Minted by the router before any branch (FR-005).
         type:
           type: string
-          description: NotificationKind — the closed catalogue of §6 (19 Part-1 kinds, plus stop_notice until landing 2).
+          description: NotificationKind — the closed catalogue of §6 (the 19 Part-1 kinds).
           enum:
             - approval_requested
             - question_asked
@@ -8571,7 +8571,6 @@ components:
             - resources_low
             - concurrency_reduced
             - knowledge_drift
-            - stop_notice
         category:
           type: string
           enum:
@@ -10476,8 +10475,8 @@ components:
         A server-authored, persisted chat line for a message that has no
         structured carrier (notifications spec §7.5, D79). The persisted content,
         shared by the live SystemLineFrame and by history (Message.system_line).
-        Exactly the five fields of FR-L2-1 (Chief Architect landing-2 spec check,
-        2026-12-02): `details`, `in_progress`, `replaces_line_id`, `action` and
+        Exactly the five fields of FR-L2-1: `details`, `in_progress`,
+        `replaces_line_id`, `action` and
         `provider_says` are added only together with their first producer.
         Keep in sync by hand with contracts/components/schemas/SystemLine.yaml.
       type: object
