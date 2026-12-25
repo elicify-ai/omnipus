@@ -9,7 +9,7 @@ A tool is one capability an agent can call while it works. When an agent uses a 
 Tools come from two places:
 
 - **Built-in tools** ship with Omnipus — a large catalog; the **Omnipus tools** tab of **Skills & Tools** lists the current set.
-- **Tools from connected servers.** Omnipus speaks MCP (Model Context Protocol), an open standard many services publish tools to. Connect a server and its tools appear next to the built-in ones.
+- **Tools from connected servers.** Omnipus speaks MCP (Model Context Protocol), an open standard many services publish tools to. Connect a server and its tools appear next to the built-in ones. When an agent calls a tool that needs no input, the server receives an empty set of arguments; you never have to invent a value.
 
 Every tool, built-in or from a server, has a policy with three values: **Allow**, **Ask** or **Deny**. Policies have two layers — one for the whole installation and one per agent. The installation-wide value is set on **Skills & Tools**; an agent's own panel can only tighten its access.
 
