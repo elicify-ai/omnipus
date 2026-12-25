@@ -1,4 +1,5 @@
-// PF=A / seams Q2-Q5; provider-messages D7/D12/D17, section 6, FB-2/FB-4.
+// PF=A / seams Q2-Q5; provider-messages D7/D12, section 6, FB-2/FB-4; one note
+// per turn and model pair: notifications spec §11.4 item 5, S-107.
 // Only fetch is doubled. The real HTTP/generated validators, latest-history
 // action/merge, runtime and both actual system-row renderers remain real.
 // Baseline: normal merge of GREEN baaca6ff8 at87726619ec1c3f91a2ae3f313fcd6c8eb82511cb.
@@ -31,7 +32,6 @@ const ANSWERED = 'fallback-x'
 const BASE = 'Answered by the Fallback model (fallback-x) because primary-y was unavailable.'
 const HINT = "Pick a new model in the agent's settings."
 const RETIRED = `${BASE} ${HINT}`
-const PAIR = 'primary-y\u0000fallback-x' // D17 ordered pair: unavailable, NUL, answering.
 const KNOWN = { answered_model: ANSWERED, unavailable_model: PRIMARY, unavailable_code: 'rate_limited' } as const
 // not-wire-format: fixture options derived from the existing generated replay carrier.
 type Facts = Pick<ProviderFallbackNote, 'answered_model' | 'unavailable_model' | 'unavailable_code'>
@@ -52,8 +52,11 @@ function ordinary(rank: number, content: string, role: WireMessage['role'] = 'sy
   return { raw, carrier: replay(raw, sid), id: raw.id, position: pos(rank), content }
 }
 
-function fallback(rank = 1, facts: Facts = KNOWN, content = BASE, omitRole = false): Source {
-  const seed = entry(rank, { id: `fallback-${rank}`, role: 'system', content, turn_id: 'saved-turn' })
+// The saved note's turn, on the REST entry and on the replay carrier's own
+// turn_id (spec §11.4 item 5); `turn: null` is a note saved without one.
+function fallback(rank = 1, facts: Facts = KNOWN, content = BASE, omitRole = false, turn: string | null = 'saved-turn'): Source {
+  const turnField = turn === null ? {} : { turn_id: turn }
+  const seed = entry(rank, { id: `fallback-${rank}`, role: 'system', content, ...turnField })
   const { role, ...withoutRole } = seed
   // Future canonical raw JSON per Q2. Not cast into the pre-fix generated enum,
   // not aliased to system/message, and never delivered as a fake live frame.
@@ -63,10 +66,11 @@ function fallback(rank = 1, facts: Facts = KNOWN, content = BASE, omitRole = fal
     ...(facts.unavailable_model === undefined ? {} : { unavailable_model: facts.unavailable_model }),
     ...(facts.unavailable_code === undefined ? {} : { unavailable_code: facts.unavailable_code }),
   }
-  const carrier: ProviderFallbackNote = {
+  // not-wire-format: the generated note type gains turn_id with the contract change.
+  const carrier: ProviderFallbackNote & { turn_id?: string } = {
     type: 'replay_provider_fallback', session_id: sid, entry_id: seed.id,
     timestamp: STAMP, message: content,
-    history_origin: { position: pos(rank), entry_id: seed.id }, ...facts,
+    history_origin: { position: pos(rank), entry_id: seed.id }, ...facts, ...turnField,
   }
   return { raw, carrier, id: seed.id, position: pos(rank), content }
 }
@@ -103,7 +107,9 @@ function deliver(...frames: ServerFrame[]) {
     // The server writes a live note's text from the frame's own facts (spec §7.4).
     const frame = sent.type === 'provider_fallback' ? { ...sent, text: noteText(sent) } : sent
     const parsed = parseFrameSafe(frame)
-    expect(parsed, 'fixture: genuine generated-valid live/replay carrier').not.toBeNull()
+    expect(parsed, frame.type === 'replay_provider_fallback' && 'turn_id' in frame
+      ? 'BLOCKED: the contract does not accept turn_id on the saved note yet (spec §11.4 item 5, S-107)'
+      : 'fixture: genuine generated-valid live/replay carrier').not.toBeNull()
     if (!parsed) throw new Error('Fixture instrument: generated frame validation failed')
     // WsFrame is a wider TS union; prove the genuine ServerFrame round-trips,
     // then hand the SAME typed fixture to the reducer, without a narrowing cast.
@@ -275,33 +281,70 @@ it.each(unknownCases)('missing optional facts remain unknown: $name', async ({ f
   const source = fallback(1, facts, retired ? RETIRED : BASE, true)
   await load([source]); show('historical')
   expectNote(source, retired)
-  const bucket = useChatStore.getState().sessionsById[sid]
-  expect.soft(new Set(bucket.providerFallbackPairsSeen),
-    'Q4: ENTIRE pair set contains only both recorded model facts; never any pair invented from prose/config')
-    .toStrictEqual(paired ? new Set([PAIR]) : new Set())
+  // One note per turn and model pair (notifications spec §11.4 item 5, S-107).
+  deliver({ ...live(), turn_id: 'saved-turn' })
+  expect.soft(useChatStore.getState().sessionsById[sid].messageOrder,
+    'unknown pair must not suppress a live note; a known pair suppresses it in the same turn')
+    .toHaveLength(paired ? 1 : 2)
   deliver(live())
   expect.soft(useChatStore.getState().sessionsById[sid].messageOrder,
-    'unknown pair must not suppress a legitimate subsequent live note; known pair must suppress it')
-    .toHaveLength(paired ? 1 : 2)
+    'a later turn always gets its own note, even for the same pair')
+    .toHaveLength(paired ? 2 : 3)
 })
 
-it('seeds the existing per-chat pair guard from REST without suppressing a changed pair', async () => {
+it('a saved note guards its own turn only: another pair or a later turn adds a note (S-107)', async () => {
   const source = fallback()
   await load([source]); show('historical')
   observeItem(source)
-  expect.soft(useChatStore.getState().sessionsById[sid].providerFallbackPairsSeen,
-    'Q4: accepted REST ingestion seeds the existing guard, not a second guard').toStrictEqual(new Set([PAIR]))
   // C-8: this announces call2 of3, after a60s honored retry (not a timing oracle).
-  deliver({ type: 'provider_retry', session_id: sid, turn_id: 'later-live-turn', provider: 'openrouter', model: PRIMARY,
+  deliver({ type: 'provider_retry', session_id: sid, turn_id: 'saved-turn', provider: 'openrouter', model: PRIMARY,
     retry_at: '2026-10-21T10:01:00Z', retry_after_seconds: 60, sent_at: STAMP, attempt: 2, max_attempts: 3, error_code: 'rate_limited',
     text: 'openrouter is limiting requests right now.' })
-  expect(useChatStore.getState().sessionsById[sid].providerRetryEvent?.turnId).toBe('later-live-turn')
-  deliver(live())
-  expect.soft(useChatStore.getState().sessionsById[sid].providerRetryEvent, 'pair suppression still clears the live retry slot').toBeNull()
-  expect.soft(useChatStore.getState().sessionsById[sid].messageOrder, 'same recorded pair adds no new synthetic note').toStrictEqual([source.id])
-  deliver({ ...live(), answered_model: 'fallback-z' })
+  expect(useChatStore.getState().sessionsById[sid].providerRetryEvent?.turnId).toBe('saved-turn')
+  deliver({ ...live(), turn_id: 'saved-turn' })
+  expect.soft(useChatStore.getState().sessionsById[sid].providerRetryEvent, 'a suppressed note still clears the live retry slot').toBeNull()
+  expect.soft(useChatStore.getState().sessionsById[sid].messageOrder, 'the same turn and pair adds no new note').toStrictEqual([source.id])
+  deliver({ ...live(), turn_id: 'saved-turn', answered_model: 'fallback-z' })
   expect.soft(useChatStore.getState().sessionsById[sid].messageOrder, 'a genuinely different pair gets one new note').toHaveLength(2)
-  expect.soft(screen.queryAllByTestId('provider-fallback-note')).toHaveLength(2)
+  deliver(live())
+  expect.soft(useChatStore.getState().sessionsById[sid].messageOrder, 'the same pair in a later turn gets its own note').toHaveLength(3)
+  expect.soft(screen.queryAllByTestId('provider-fallback-note')).toHaveLength(3)
+})
+
+it('S-107: two saved notes of the same pair from different turns both show from history', async () => {
+  const first = fallback(1, KNOWN, 'First note quoting "overloaded".', false, 'turn-a')
+  const second = fallback(2, KNOWN, 'Second note quoting "rate limit exceeded".', false, 'turn-b')
+  const bucket = await load([first, second]); show('historical')
+  expect(bucket.messageOrder).toStrictEqual([first.id, second.id])
+  expect(screen.queryAllByTestId('provider-fallback-note')).toHaveLength(2)
+})
+
+it('S-107: a history page holding the note already shown live adds no second note', async () => {
+  deliver({ ...live(), turn_id: 'saved-turn' })
+  const source = fallback()
+  await load([source]); show('historical')
+  expect(screen.queryAllByTestId('provider-fallback-note')).toHaveLength(1)
+})
+
+it('S-107: after a reconnect, the live note and a later fallback of the same turn show one note', async () => {
+  await load([]); deliver({ ...live(), turn_id: 'saved-turn' })
+  const source = fallback()
+  const { entries, ...metadata } = packet([source])
+  void entries
+  deliver({ type: 'session_snapshot', seq: 100, boot_id: 'pf-history-boot', reason: 'unknown_position', ...metadata }, source.carrier,
+    { type: 'catch_up_complete', session_id: sid, boot_id: 'pf-history-boot', seq: 100, mode: 'snapshot' })
+  deliver({ ...live(), turn_id: 'saved-turn' })
+  show('historical')
+  expect(screen.queryAllByTestId('provider-fallback-note')).toHaveLength(1)
+})
+
+it('S-107: a note saved without a turn shows once, and never hides another note by its model pair', async () => {
+  const source = fallback(1, KNOWN, BASE, false, null)
+  await load([source]); show('historical')
+  deliver(source.carrier)
+  expect.soft(useChatStore.getState().sessionsById[sid].messageOrder, 'the saved entry stays one note').toStrictEqual([source.id])
+  deliver(live())
+  expect.soft(useChatStore.getState().sessionsById[sid].messageOrder, 'a live note of an unknown turn is not guessed to be it').toHaveLength(2)
 })
 
 it('CONTROL: the same pair is still announced in a different chat, never guarded globally', async () => {
@@ -313,7 +356,8 @@ it('CONTROL: the same pair is still announced in a different chat, never guarded
   await load([]); deliver(live())
   expect(useChatStore.getState().sessionsById[firstSid].messageOrder).toHaveLength(1)
   expect(useChatStore.getState().sessionsById[sid].messageOrder).toHaveLength(1)
-  expect(useChatStore.getState().sessionsById[sid].providerFallbackPairsSeen).toStrictEqual(new Set([PAIR]))
+  deliver(live())
+  expect(useChatStore.getState().sessionsById[sid].messageOrder, 'the second chat guards its own turn').toHaveLength(1)
 })
 
 it('does not erase or duplicate a genuine replay occurrence when the same REST history overlaps', async () => {
@@ -330,6 +374,8 @@ it('does not erase or duplicate a genuine replay occurrence when the same REST h
   expectNote(source)
   deliver(source.carrier)
   expect.soft(useChatStore.getState().sessionsById[sid].messageOrder, 'same saved ID/position replay stays one occurrence').toStrictEqual([source.id])
+  deliver({ ...live(), turn_id: 'saved-turn' })
+  expect.soft(useChatStore.getState().sessionsById[sid].messageOrder, 'the same turn and pair after replay/REST overlap stays one note').toStrictEqual([source.id])
   deliver(live())
-  expect.soft(useChatStore.getState().sessionsById[sid].messageOrder, 'same pair after replay/REST overlap stays one note').toStrictEqual([source.id])
+  expect.soft(useChatStore.getState().sessionsById[sid].messageOrder, 'a later turn with the same pair gets its own note').toHaveLength(2)
 })
