@@ -451,6 +451,17 @@ describe('provider-messages — subtype trust gate (rows 12, 30)', () => {
     }
   })
 
+  // S-132 (notifications spec §11.4 item 4): the flag trusts the server's
+  // assembled sentence for any code, not only the templated ones.
+  it('shows the assembled sentence for a flagged code without a provider template', () => {
+    const sentence = "Omnipus couldn't save the Judge's conclusion: the disk is full."
+    const display = getLLMErrorDisplay(
+      { code: 'judge_conclusion_failed', message: sentence, retryable: false, message_assembled: true },
+      false,
+    )
+    expect(display.message).toBe(sentence)
+  })
+
   it('row 30/RG-2/MIN-007: every code without the flag keeps byte-identical catalogue copy, even with a message set', () => {
     for (const code of ALL_CODES) {
       const le: LLMError = {

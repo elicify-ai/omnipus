@@ -250,7 +250,7 @@ describe('a stopped turn', () => {
     expect(lines, 'one info line').toHaveLength(1)
     const line = lines[0]!
     expect(iconsOf(line, Info), 'the Info icon').toHaveLength(1)
-    expect(line.querySelector('svg')?.getAttribute('class'), 'the info colour').toContain('var(--color-info)')
+    expect(line.querySelector('svg')?.getAttribute('class'), 'a muted sign (§11.1 LK-3)').toContain('var(--color-muted)')
     expect(hiddenTexts(line), 'one visually hidden "Info:" prefix').toEqual(['Info:'])
     expect(buttonsOf(line), 'a stop offers no action').toEqual([])
     expect(withoutLiveRegions(line)).toBe(compactText(`Info:${STOPPED}`))

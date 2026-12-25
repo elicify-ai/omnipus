@@ -4,11 +4,12 @@
 // Scenarios S-50, S-51, S-56, S-57, S-62, S-63, S-120 and S-131. Test plan T-18.
 //
 // Every expected word, colour, weight, icon and prefix is taken from the §11.1
-// table and the scenarios. The 320 px wrap and the 24 px action target (S-121)
-// need a real browser and are not covered here.
+// table, its look rules LK-1 to LK-10 (which replace the table's colour and
+// weight columns and its hand sign) and the scenarios. The 320 px wrap and the
+// 24 px action target (S-121) need a real browser and are not covered here.
 import { type ComponentProps, type ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { CheckCircle, HandPalm, Info, Warning, XCircle, type Icon, type IconWeight } from '@phosphor-icons/react'
+import { CheckCircle, Clock, Info, Warning, XCircle, type Icon, type IconWeight } from '@phosphor-icons/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { ProviderRetryIndicator } from './ProviderRetryIndicator'
@@ -38,10 +39,9 @@ interface LineProps {
 type Level = 'normal' | 'verbose' | 'debug'
 
 const lineModules = import.meta.glob<{ SystemLine?: (props: LineProps) => ReactNode }>('./SystemLine.tsx', { eager: true })
-const adapterModules = import.meta.glob<{ carrierToSystemLine?: (carrier: unknown) => Line | null }>(
-  '/src/lib/system-line-adapter.ts',
-  { eager: true },
-)
+const adapterModules = import.meta.glob<{
+  failedReplyToSystemLine?: (message: { id: string; content?: string; errorCode?: string }, sessionId: string | undefined) => Line
+}>('/src/lib/system-line-adapter.ts', { eager: true })
 
 function lineComponent() {
   const Component = lineModules['./SystemLine.tsx']?.SystemLine
@@ -121,11 +121,24 @@ function movingUnderReducedMotion(root: Element): Element[] {
   })
 }
 
-const TYPE_COLOURS = ['--color-info', '--color-warning', '--color-error', '--color-success', '--color-accent']
+// LK-3: no line uses blue, green or gold any more.
+const DROPPED_COLOURS = ['--color-info', '--color-success', '--color-accent']
 
-function coloursUsed(root: Element): string[] {
+function droppedColoursUsed(root: Element): string[] {
   const classes = everyElement(root).flatMap(classTokens).join(' ')
-  return TYPE_COLOURS.filter((token) => classes.includes(`var(${token})`))
+  return DROPPED_COLOURS.filter((token) => classes.includes(`var(${token})`))
+}
+
+/** The colour `node` is drawn in: its own text colour class, else the nearest one up to `root`. */
+function colourOf(node: Element, root: Element): string | undefined {
+  for (let current: Element | null = node; current; current = current.parentElement) {
+    for (const token of classTokens(current)) {
+      const match = /^text-\[var\((--color-[a-z-]+)\)\]$/.exec(token)
+      if (match) return match[1]
+    }
+    if (current === root) break
+  }
+  return undefined
 }
 
 function weightsUsed(root: Element): string[] {
@@ -159,17 +172,20 @@ afterEach(() => {
   setLevel('normal')
 })
 
-describe('the five line types (§11.1 table)', () => {
+describe('the five line types (§11.1 table and look rules LK-3, LK-4)', () => {
+  // LK-3: only the sign carries colour, red for errors and amber for warnings;
+  // a needs_you line is drawn like a warning line; every other sign is muted.
+  // LK-4: the text is muted, secondary only on error lines. No line is bold.
   const TYPES = [
-    { type: 'info', Glyph: Info, colour: '--color-info', weights: [], prefix: 'Info:', text: 'Working — reading the CRM export' },
-    { type: 'warning', Glyph: Warning, colour: '--color-warning', weights: ['medium'], prefix: 'Warning:', text: "I can't reach OpenRouter: connection refused." },
-    { type: 'error', Glyph: XCircle, colour: '--color-error', weights: ['semibold'], prefix: 'Error:', text: 'OpenRouter says your account is out of credit.' },
-    { type: 'resolved', Glyph: CheckCircle, colour: '--color-success', weights: [], prefix: 'Resolved:', text: 'Connection to OpenRouter restored after 2 retries (14 s).' },
-    { type: 'needs_you', Glyph: HandPalm, colour: '--color-accent', weights: ['semibold'], prefix: 'Needs you:', text: 'Waiting for your approval to run `git push`.' },
+    { type: 'info', Glyph: Info, sign: '--color-muted', textColour: '--color-muted', prefix: 'Info:', text: 'Working — reading the CRM export' },
+    { type: 'warning', Glyph: Warning, sign: '--color-warning', textColour: '--color-muted', prefix: 'Warning:', text: "I can't reach OpenRouter: connection refused." },
+    { type: 'error', Glyph: XCircle, sign: '--color-error', textColour: '--color-secondary', prefix: 'Error:', text: 'OpenRouter says your account is out of credit.' },
+    { type: 'resolved', Glyph: CheckCircle, sign: '--color-muted', textColour: '--color-muted', prefix: 'Resolved:', text: 'Connection to OpenRouter restored after 2 retries (14 s).' },
+    { type: 'needs_you', Glyph: Warning, sign: '--color-warning', textColour: '--color-muted', prefix: 'Needs you:', text: 'Waiting for your approval to run `git push`.' },
   ] as const
 
   it('can tell the five icons apart, so the icon checks below can fail', () => {
-    const shapes = [Info, Warning, XCircle, CheckCircle, HandPalm].map((glyph) => shapesOf(glyph))
+    const shapes = [Info, Warning, XCircle, CheckCircle, Clock].map((glyph) => shapesOf(glyph))
     for (let first = 0; first < shapes.length; first += 1) {
       expect(shapes[first].every((shape) => shape.length > 0), 'every icon draws a shape').toBe(true)
       for (let second = first + 1; second < shapes.length; second += 1) {
@@ -179,7 +195,7 @@ describe('the five line types (§11.1 table)', () => {
   })
 
   for (const row of TYPES) {
-    it(`draws the ${row.type} line with its own icon, colour, weight and hidden "${row.prefix}" prefix`, () => {
+    it(`draws the ${row.type} line with its sign, colours and hidden "${row.prefix}" prefix`, () => {
       const shapes = shapesOf(row.Glyph)
       const { container } = renderLine({ line: line({ line_type: row.type, text: row.text }), provenance: 'history' })
 
@@ -189,8 +205,10 @@ describe('the five line types (§11.1 table)', () => {
       const icons = container.querySelectorAll('svg')
       expect(icons, 'one icon for a line with no action or details').toHaveLength(1)
       expect(shapes, `the icon of the ${row.type} line`).toContain(icons[0]?.innerHTML)
-      expect(coloursUsed(container), `the colour token of the ${row.type} line`).toEqual([row.colour])
-      expect(weightsUsed(container), `the text weight of the ${row.type} line`).toEqual([...row.weights])
+      expect(colourOf(icons[0] as Element, container), `the sign colour of the ${row.type} line`).toBe(row.sign)
+      expect(colourOf(screen.getByText(row.text), container), `the text colour of the ${row.type} line`).toBe(row.textColour)
+      expect(droppedColoursUsed(container), 'no blue, green or gold').toEqual([])
+      expect(weightsUsed(container), `the ${row.type} line is not bold`).toEqual([])
     })
   }
 })
@@ -198,22 +216,33 @@ describe('the five line types (§11.1 table)', () => {
 describe('a line in progress (R-SL-4)', () => {
   const TEXT = 'Working — reading the CRM export'
 
-  it('pulses its icon and ends with an animated ellipsis', () => {
+  // §11.1 (2026-12-25): only the sign pulses and no dots are added after the
+  // sentence; a sentence's own "…" stays as written.
+  it('pulses only its sign and adds no dots after the sentence', () => {
     const { container } = renderLine({ line: line({ in_progress: true, text: TEXT }), provenance: 'live' })
 
-    expect(visibleText(container)).toBe(`${TEXT}…`)
-    const icon = container.querySelector('svg')
-    expect(icon, 'the line has its type icon').not.toBeNull()
-    const animated = animatedElements(container).filter((element) => !(element.textContent ?? '').includes(TEXT))
-    expect(animated.some((element) => element === icon || element.contains(icon)), 'the icon pulses').toBe(true)
-    expect(animated.some((element) => /^[\s.…]+$/.test(element.textContent ?? '')), 'the ellipsis is animated').toBe(true)
+    expect(visibleText(container)).toBe(TEXT)
+    const sign = container.querySelector('svg')
+    expect(sign, 'the line has its sign').not.toBeNull()
+    const animated = animatedElements(container)
+    expect(animated.length, 'the sign pulses').toBeGreaterThan(0)
+    expect(
+      animated.every((element) => element === sign || (element.contains(sign) && (element.textContent ?? '').trim() === '')),
+      'nothing but the sign moves',
+    ).toBe(true)
   })
 
-  it('holds still for a person who asked for reduced motion and keeps the ellipsis', () => {
+  it("keeps a sentence's own ellipsis and adds nothing to it", () => {
+    const { container } = renderLine({ line: line({ line_type: 'warning', in_progress: true, text: 'Retrying now…' }), provenance: 'live' })
+
+    expect(visibleText(container)).toBe('Retrying now…')
+  })
+
+  it('holds its sign still and adds no dots for a person who asked for reduced motion', () => {
     stubMotion(true)
     const { container } = renderLine({ line: line({ in_progress: true, text: TEXT }), provenance: 'live' })
 
-    expect(visibleText(container)).toBe(`${TEXT}…`)
+    expect(visibleText(container)).toBe(TEXT)
     expect(movingUnderReducedMotion(container)).toEqual([])
   })
 
@@ -363,28 +392,15 @@ describe("the provider's words on the main line (§13.3, S-56)", () => {
   })
 
   it('shows a rejected key as one line with the provider words once (S-50)', () => {
-    const toLine = adapterModules['/src/lib/system-line-adapter.ts']?.carrierToSystemLine
+    const toLine = adapterModules['/src/lib/system-line-adapter.ts']?.failedReplyToSystemLine
     if (!toLine) {
-      throw new Error('BLOCKED: the carrier-to-line adapter is not implemented — required by notifications spec §11.2')
+      throw new Error('BLOCKED: the failed-reply line is not implemented — required by notifications spec §11.2')
     }
     const words = 'Incorrect API key provided: [redacted]'
     const sentence = `OpenRouter rejected the API key: "${words}". Update the key in Settings → Providers.`
-    const adapted = toLine({
-      type: 'error',
-      session_id: 's-1',
-      message: 'turn failed',
-      payload: {
-        llm_error: {
-          code: 'provider_auth_failed',
-          message: sentence,
-          message_assembled: true,
-          provider_says: words,
-          retryable: false,
-        },
-      },
-    })
-    expect(adapted, 'a failed reply is a chat line').not.toBeNull()
-    const { container } = renderLine({ line: adapted as Line, provenance: 'history' })
+    // What the chat keeps for a failed reply: the server's sentence and its code.
+    const adapted = toLine({ id: 'm-1', content: sentence, errorCode: 'provider_auth_failed' }, 's-1')
+    const { container } = renderLine({ line: adapted, provenance: 'history' })
 
     expect(visibleText(container)).toContain(sentence)
     expect(visibleText(container).split(words)).toHaveLength(2)
@@ -458,13 +474,18 @@ describe('the retry line: server sentence plus the one countdown clause (§7.4, 
   })
 
   it('is a warning line from the one renderer (R-SL-1)', () => {
-    const shapes = shapesOf(Warning)
+    // While it waits the sign is a clock, coloured amber (LK-3); the text stays
+    // muted (LK-4) and the hidden prefix keeps the type.
+    const shapes = shapesOf(Clock)
     const { container } = render(<Indicator {...retry()} />)
 
     const hidden = Array.from(container.querySelectorAll('.sr-only')).map((element) => element.textContent?.trim() ?? '')
     expect(hidden.some((value) => value.startsWith('Warning:'))).toBe(true)
-    const icons = Array.from(container.querySelectorAll('svg')).map((icon) => icon.innerHTML)
-    expect(icons.some((shape) => shapes.includes(shape)), 'the warning icon').toBe(true)
+    const sign = Array.from(container.querySelectorAll('svg')).find((icon) => shapes.includes(icon.innerHTML))
+    expect(sign, 'the clock sign of a line in progress').toBeDefined()
+    expect(colourOf(sign as Element, container), 'an amber sign').toBe('--color-warning')
+    const sentence = screen.getByText((_, element) => element?.tagName === 'SPAN' && (element.textContent ?? '').startsWith(SENTENCE))
+    expect(colourOf(sentence, container), 'muted text').toBe('--color-muted')
   })
 
   it('announces each attempt once and never the ticking countdown (S-120)', () => {

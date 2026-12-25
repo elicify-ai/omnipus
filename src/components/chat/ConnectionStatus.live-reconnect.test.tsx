@@ -10,7 +10,7 @@ import { useChatStore } from '@/store/chat'
 import { useConnectionStore } from '@/store/connection'
 import { useSessionStore } from '@/store/session'
 import { OmnipusRuntimeProvider } from './OmnipusRuntimeProvider'
-import { ChatConnectionNotice } from './ConnectionStatus'
+import { ChatNoticeLines } from './ConnectionStatus'
 import { fixtureHistoryPosition, wireHistoryPage, wireHistorySnapshot } from '../../../tests/chat-history-paging/legacy-wire'
 
 // Founder decision 2026-10-06 (keeps issue #823): connection drops shorter
@@ -76,7 +76,7 @@ afterEach(() => { cleanup(); queryClient.clear(); vi.useRealTimers(); vi.unstubA
 
 async function connect(streaming = false) {
   await act(async () => {
-    render(<QueryClientProvider client={queryClient}><OmnipusRuntimeProvider><ChatConnectionNotice /></OmnipusRuntimeProvider></QueryClientProvider>)
+    render(<QueryClientProvider client={queryClient}><OmnipusRuntimeProvider><ChatNoticeLines /></OmnipusRuntimeProvider></QueryClientProvider>)
     await import('./tools/DraftLink')
   })
   act(() => latest().open())

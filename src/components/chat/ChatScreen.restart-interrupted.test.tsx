@@ -691,3 +691,93 @@ describe('Restart observation — witnessed cut, lifecycle freshness, and boot s
   })
 
 })
+
+// Notifications spec S-59 (FR-035): once a newer turn exists after the cut one,
+// the restart notice and its Generate again button are gone, and nothing can be
+// sent from them. The newer turn here does not come from this tab's composer.
+describe('S-59 — a newer turn removes the restart notice and its button', () => {
+  async function noticeWithButton() {
+    feed(unansweredAttach())
+    await mount()
+    const notice = await screen.findByTestId('restart-interrupted-notice')
+    expect(within(notice).getByRole('button', { name: 'Generate again' })).toBeInTheDocument()
+  }
+
+  function expectNoticeAndButtonGone() {
+    expect(screen.queryByTestId('restart-interrupted-notice')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Generate again/ })).not.toBeInTheDocument()
+    expect(sender.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'message' }))
+  }
+
+  // §11.1 LK-3 to LK-5: a restart cut the answer off, so the sign is red and the
+  // text brighter; Generate again is the link-style action, with no frame.
+  it('draws the notice with a red sign, brighter text and Generate again as a link', async () => {
+    await noticeWithButton()
+    const notice = screen.getByTestId('restart-interrupted-notice')
+    const colourOf = (node: Element): string | undefined => {
+      for (let current: Element | null = node; current; current = current.parentElement) {
+        const colour = /(?:^|\s)text-\[var\((--color-[a-z-]+)\)\](?=\s|$)/.exec(current.getAttribute('class') ?? '')?.[1]
+        if (colour) return colour
+        if (current === notice) break
+      }
+      return undefined
+    }
+
+    expect(colourOf(notice.querySelector('svg')!)).toBe('--color-error')
+    expect(colourOf(within(notice).getByText('The restart cut this answer off.'))).toBe('--color-secondary')
+    const link = within(notice).getByRole('button', { name: 'Generate again' })
+    expect(link.className).toContain('underline-offset-4')
+    expect(link.className).toContain('hover:underline')
+    expect(link.className).not.toMatch(/hover:bg-|(^|\s)border/)
+  })
+
+  // §11.1, announcements: the notice is said once, from a hidden region; the
+  // visible line has no role. Whether it is an alert or a status follows the
+  // line type, which is not asserted here.
+  it('announces the notice once, and not again when the session list is read again', async () => {
+    await noticeWithButton()
+    const announced = () => Array.from(document.querySelectorAll('[role="status"], [role="alert"]'))
+      .filter((region) => region.textContent?.includes('The restart cut this answer off.'))
+
+    expect(announced()).toHaveLength(1)
+    const [region] = announced()
+    expect(screen.getByTestId('restart-interrupted-notice')).not.toHaveAttribute('role')
+
+    await act(async () => { await queryClient.invalidateQueries({ queryKey: ['sessions'] }) })
+
+    expect(announced()).toEqual([region])
+  })
+
+  it('an answer for a newer turn streams in from another tab or device', async () => {
+    await noticeWithButton()
+    feed(answerFrames)
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ['sessions'] })).toBe(0))
+    expect(screen.getByText('Fresh answer')).toBeInTheDocument()
+    expectNoticeAndButtonGone()
+  })
+
+  it('the session reports a newer turn as running', async () => {
+    await noticeWithButton()
+    feed([{ type: 'session_state', session_id: SID, user_id: 'u1', pending_approvals: [], emitted_at: '2026-10-07T06:02:00Z',
+      history_state: { status: 'available' },
+      active_turn: { turn_id: 't-2', agent_id: 'jim', started_at: '2026-10-07T06:02:00Z' } }])
+    await act(async () => { await Promise.resolve() })
+    expectNoticeAndButtonGone()
+  })
+
+  it('a reload finds a newer turn in the history while the saved list still says interrupted', async () => {
+    feed([
+      { ...makeSnapshotHistory(3), type: 'session_snapshot', session_id: SID, seq: 9, boot_id: 'boot-2', reason: 'boot_mismatch' },
+      { type: 'session_state', session_id: SID, user_id: 'u1', pending_approvals: [], emitted_at: '2026-10-07T06:02:00Z' },
+      { type: 'replay_message', session_id: SID, id: 'u-1', role: 'user', content: 'Write the long report' },
+      { type: 'replay_message', session_id: SID, id: 'u-2', role: 'user', content: 'Please continue' },
+      { type: 'replay_message', session_id: SID, id: 'a-2', role: 'assistant', content: 'Continued answer', turn_id: 't-2' },
+      { type: 'catch_up_complete', session_id: SID, seq: 9, boot_id: 'boot-2', mode: 'snapshot' },
+    ])
+    await mount()
+    await waitFor(() => expect(queryClient.getQueryState(['sessions'])?.status).toBe('success'))
+    await waitFor(() => expect(queryClient.isFetching({ queryKey: ['sessions'] })).toBe(0))
+    expect(screen.getByText('Continued answer')).toBeInTheDocument()
+    expectNoticeAndButtonGone()
+  })
+})

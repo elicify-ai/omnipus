@@ -1,0 +1,167 @@
+// Notifications spec §11.1 look rules LK-1 to LK-5 for a group chat's member
+// lines, #1604. A member line is drawn by the one system-line component: one
+// line with a small sign and grey text, no frame or background. Only the sign
+// carries colour while the problem is open; the text is brighter only for a
+// member who could not answer or who waits for the person. The existing test
+// ids and sentences stay; Ask again on an interrupted member only fills the
+// message box, and the person sends.
+//
+// Real RoomScreen; only the socket and fetch are doubled.
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { Clock, Warning, XCircle } from '@phosphor-icons/react'
+import { iconsOf, LIVE_REGIONS } from '@/test/errorLine'
+import type { RoomDeliveryState } from '@/lib/api/generated/asyncapi-types'
+import type { WsConnection } from '@/lib/ws'
+import { Network, ROOM_ID, delivery, loadRoomScreen, openRoom, resetRealStores, snapshot, stopHarness } from '../../../tests/l1-room-ui/harness'
+
+let net: Network
+let connection: WsConnection | undefined
+
+// As in the other room suites: the RoomScreen import uses the hook budget.
+beforeAll(async () => { await loadRoomScreen() })
+
+beforeEach(() => {
+  resetRealStores()
+  net = new Network()
+  connection = undefined
+})
+afterEach(() => stopHarness(connection))
+
+async function showMember(state: RoomDeliveryState['state']) {
+  const harness = await openRoom(net, snapshot({
+    seq: 2,
+    member_states: [delivery(state, { agent_id: 'jim', request_id: 'jim-1' })],
+  }))
+  connection = harness.connection
+  return screen.getByTestId('room-working-line-jim')
+}
+
+/** The shared system line of a member row: the row itself, or the line inside it. */
+function lineOf(row: HTMLElement): HTMLElement {
+  const line = row.matches('[data-line-type]') ? row : row.querySelector<HTMLElement>('[data-line-type]')
+  expect(line, 'the member line is drawn by the shared chat line (LK-1)').not.toBeNull()
+  return line!
+}
+
+/** The text colour class that applies to `node`: its own, else the nearest one up to `root`. */
+function colourOf(node: Element, root: Element): string | undefined {
+  for (let current: Element | null = node; current; current = current.parentElement) {
+    const colour = /(?:^|\s)text-\[var\((--color-[a-z-]+)\)\](?=\s|$)/.exec(current.getAttribute('class') ?? '')?.[1]
+    if (colour) return colour
+    if (current === root) break
+  }
+  return undefined
+}
+
+/** The visually hidden type prefixes, outside any live region. */
+function hiddenPrefixes(line: Element): string[] {
+  return Array.from(line.querySelectorAll('.sr-only'))
+    .filter((node) => !node.matches(LIVE_REGIONS))
+    .map((node) => node.textContent?.trim() ?? '')
+}
+
+/** What a sighted person reads on the line, without hidden parts and buttons. */
+function visibleSentence(line: Element): string {
+  const copy = line.cloneNode(true) as Element
+  copy.querySelectorAll('.sr-only, button, a').forEach((node) => node.remove())
+  return (copy.textContent ?? '').trim()
+}
+
+const framed = (line: Element) =>
+  [line, ...line.querySelectorAll('*')]
+    .filter((element) => !element.closest('button'))
+    .filter((element) => /(^|\s)(border|bg)(-|\[|\s|$)/.test(element.getAttribute('class') ?? ''))
+
+/** Every live region that holds `text`: more than one means it is read twice. */
+const announcedBy = (text: string) =>
+  Array.from(document.body.querySelectorAll(LIVE_REGIONS)).filter((region) => region.textContent?.includes(text))
+
+describe('a group member who could not answer (LK-3, LK-4)', () => {
+  it.each([['failed', 'Jim — failed'], ['interrupted', 'Jim — interrupted']] as const)(
+    'draws a %s member as a red error line with brighter text',
+    async (state, sentence) => {
+      const line = lineOf(await showMember(state))
+
+      expect(line).toHaveAttribute('data-line-type', 'error')
+      const signs = iconsOf(line, XCircle)
+      expect(signs, 'the error sign').toHaveLength(1)
+      expect(colourOf(signs[0]!, line)).toBe('--color-error')
+      expect(visibleSentence(line)).toBe(sentence)
+      expect(colourOf(within(line).getByText(sentence), line)).toBe('--color-secondary')
+      expect(hiddenPrefixes(line)).toEqual(['Error:'])
+      expect(framed(line), 'no frame or background').toEqual([])
+      expect(announcedBy(sentence), 'announced once').toHaveLength(1)
+    },
+  )
+
+  it('offers Ask again on an interrupted member as a link right after the text', async () => {
+    const line = lineOf(await showMember('interrupted'))
+
+    const buttons = within(line).getAllByRole('button')
+    expect(buttons.map((button) => button.textContent)).toEqual(['Ask again'])
+    const link = buttons[0]!
+    // LK-5: the existing link-style button, not a framed or filled one.
+    expect(link.className).toContain('underline-offset-4')
+    expect(link.className).toContain('hover:underline')
+    expect(link.className).not.toMatch(/hover:bg-|(^|\s)border/)
+    const sentence = within(line).getByText('Jim — interrupted')
+    expect(sentence.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING, 'after the text').toBeTruthy()
+  })
+
+  it('Ask again only fills the message box; nothing is sent', async () => {
+    const row = await showMember('interrupted')
+    const box = screen.getByRole<HTMLTextAreaElement>('combobox', { name: 'Message the group' })
+    expect(box).toHaveValue('')
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Ask again' }))
+
+    await waitFor(() => expect(box.value).toContain('@Jim'))
+    expect(net.writes().filter((request) => request.path.includes(`/rooms/${ROOM_ID}/messages`))).toEqual([])
+  })
+
+  it('offers no action on a failed member: no Ask again and no model link', async () => {
+    const line = lineOf(await showMember('failed'))
+
+    expect(within(line).queryAllByRole('button')).toEqual([])
+  })
+})
+
+describe('the other group member lines (LK-3, LK-4)', () => {
+  it.each(['refused', 'unavailable', 'held', 'cancelled'] as const)('draws a %s member muted', async (state) => {
+    const line = lineOf(await showMember(state))
+
+    const signs = Array.from(line.querySelectorAll('svg'))
+    expect(signs.length, 'the line has a sign').toBeGreaterThan(0)
+    expect(signs.map((sign) => colourOf(sign, line))).toEqual(signs.map(() => '--color-muted'))
+    const text = Array.from(line.querySelectorAll('span')).find((span) => span.textContent?.startsWith('Jim — '))
+    expect(text, 'the member sentence').toBeDefined()
+    expect(colourOf(text!, line)).toBe('--color-muted')
+    expect(within(line).queryAllByRole('button')).toEqual([])
+  })
+
+  it('draws a member waiting for the person with an amber sign, brighter text and the main chat link', async () => {
+    const row = await showMember('waiting_on_user')
+    const line = lineOf(row)
+
+    const signs = iconsOf(line, Warning)
+    expect(signs, 'the warning sign').toHaveLength(1)
+    expect(colourOf(signs[0]!, line)).toBe('--color-warning')
+    const text = Array.from(line.querySelectorAll('span')).find((span) => span.textContent?.startsWith('Jim '))
+    expect(text, 'the member sentence').toBeDefined()
+    expect(colourOf(text!, line)).toBe('--color-secondary')
+    expect(within(row).getByRole('link', { name: "Open Jim's main chat" })).toBeInTheDocument()
+  })
+
+  it('draws a working member with a muted clock sign and its sentence unchanged', async () => {
+    const line = lineOf(await showMember('working'))
+
+    const signs = iconsOf(line, Clock)
+    expect(signs, 'the clock sign').toHaveLength(1)
+    expect(colourOf(signs[0]!, line)).toBe('--color-muted')
+    expect(visibleSentence(line)).toBe('Jim is working...')
+    expect(colourOf(within(line).getByText('Jim is working...'), line)).toBe('--color-muted')
+    expect(framed(line), 'no frame or background').toEqual([])
+    expect(announcedBy('Jim is working...'), 'announced once').toHaveLength(1)
+  })
+})

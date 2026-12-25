@@ -1,10 +1,17 @@
 // Notifications spec §11.2 (one adapter table maps every existing carrier onto a
-// chat line), §11.4 item 4 (which sentence is trusted), §7.6 (ids per action),
-// §12.2 rows L8 and L9 (minimum level), S-54, S-55, S-107, S-117 and S-132.
+// chat line), §11.4 (which sentence is trusted, the saved backup note), §7.6 (ids
+// per action), §12.2 rows L8 and L9 (minimum level), S-54, S-55, S-107 and S-117.
 // Test plan T-19: one row per carrier. The `system_overload` row belongs to the
 // second step (landing spec §3.1) and is not here.
+//
+// Where the other §11.2 rows are tested: the retry line in
+// ProviderRetryIndicator.test.tsx, the failed reply's live and reloaded routes in
+// FailedReply.system-line.test.tsx, and which sentence a failed reply may show
+// (S-132) in llm-error.test.ts.
 import { describe, expect, it } from 'vitest'
-import { llmErrorCodes, llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
+import { llmErrorCodes } from '@/lib/api/generated/llm-error-messages'
+import { getMessages, useChatStore } from '@/store/chat'
+import type { DelegationEventKind } from './delegationEvents.types'
 
 interface LineAction {
   kind: string
@@ -25,6 +32,16 @@ interface Line {
 
 const adapterModules = import.meta.glob<{
   carrierToSystemLine?: (carrier: unknown, context?: { turnRunning?: boolean }) => Line | null
+  failedReplyToSystemLine?: (
+    message: { id: string; content?: string; errorCode?: string },
+    sessionId: string | undefined,
+  ) => Line
+  fallbackNoteToSystemLine?: (
+    messageId: string,
+    note: { message: string; pickNewModelHint?: boolean; providerSays?: string },
+    sessionId: string | undefined,
+    turnRunning: boolean,
+  ) => Line | null
 }>('./system-line-adapter.ts', { eager: true })
 
 const storeModules = import.meta.glob<{
@@ -42,17 +59,42 @@ function mapped(carrier: unknown, context?: { turnRunning?: boolean }): Line {
   return result as Line
 }
 
+/** The line of a failed reply the chat already holds (live or reloaded), in chat s-1. */
+function failedReply(errorCode: string, content = 'The server sentence.'): Line {
+  const adapt = adapterModules['./system-line-adapter.ts']?.failedReplyToSystemLine
+  if (!adapt) {
+    throw new Error('BLOCKED: the failed-reply line is not implemented — required by notifications spec §11.2')
+  }
+  return adapt({ id: 'm-err', content, errorCode }, 's-1')
+}
+
+/** The line of a saved backup-model note, in chat s-1. */
+function fallbackNote(
+  note: { message: string; pickNewModelHint?: boolean; providerSays?: string },
+  turnRunning: boolean,
+): Line {
+  const adapt = adapterModules['./system-line-adapter.ts']?.fallbackNoteToSystemLine
+  if (!adapt) {
+    throw new Error('BLOCKED: the backup-model note line is not implemented — required by notifications spec §11.2')
+  }
+  const result = adapt('n-1', note, 's-1', turnRunning)
+  expect(result, 'the note becomes a chat line').not.toBeNull()
+  return result as Line
+}
+
+/** Feeds one server frame about a backup model into the chat store and returns the note it saved. */
+function noteFromStore(sessionId: string, frame: Record<string, unknown>) {
+  useChatStore.getState().handleFrame({ ...frame, session_id: sessionId } as never)
+  const bucket = useChatStore.getState().sessionsById[sessionId]
+  const note = bucket ? getMessages(bucket).find((message) => message.providerFallbackNote) : undefined
+  if (!note?.providerFallbackNote) throw new Error('the chat store keeps no backup-model note for this frame')
+  return note.providerFallbackNote
+}
+
 /** Everything a reader sees on the main line: the sentence plus any quoted provider words. */
 const mainLine = (line: Line) => `${line.text} ${line.provider_says ?? ''}`
 
-describe('a turn that ended in a failure (ErrorFrame, ReplayErrorFrame)', () => {
-  const failed = (code: string, extra: Record<string, unknown> = {}) => ({
-    type: 'error',
-    session_id: 's-1',
-    message: 'turn failed',
-    payload: { llm_error: { code, message: 'The server sentence.', retryable: false, ...extra } },
-  })
-
+describe('a turn that ended in a failure (the failed reply)', () => {
   const SWITCH_MODEL = [
     'provider_rejected', 'rate_limited', 'model_retired', 'bad_model', 'media_unsupported', 'request_too_large',
     'context_too_long', 'content_policy', 'network', 'provider_error', 'unknown',
@@ -72,7 +114,7 @@ describe('a turn that ended in a failure (ErrorFrame, ReplayErrorFrame)', () => 
   })
 
   it.each(SWITCH_MODEL)('offers Switch model for %s', (code) => {
-    const line = mapped(failed(code))
+    const line = failedReply(code)
 
     expect(line).toMatchObject({ line_type: 'error', min_level: 'normal' })
     expect(line.in_progress ?? false).toBe(false)
@@ -80,104 +122,44 @@ describe('a turn that ended in a failure (ErrorFrame, ReplayErrorFrame)', () => 
   })
 
   it.each(PROVIDER_SETTINGS)('offers the provider settings for %s', (code) => {
-    const line = mapped(failed(code))
+    const line = failedReply(code)
 
     expect(line).toMatchObject({ line_type: 'error', min_level: 'normal' })
     expect(line.action?.kind).toBe('open_provider_settings')
   })
 
   it('names the button Open provider settings for a rejected key (§11.2)', () => {
-    expect(mapped(failed('provider_auth_failed')).action?.label).toBe('Open provider settings')
+    expect(failedReply('provider_auth_failed').action?.label).toBe('Open provider settings')
   })
 
   it.each(NO_ACTION.filter((code) => code !== 'turn_canceled'))('offers nothing for %s', (code) => {
-    const line = mapped(failed(code))
+    const line = failedReply(code)
 
     expect(line).toMatchObject({ line_type: 'error', min_level: 'normal' })
     expect(line.action).toBeUndefined()
   })
 
   it('reads a stopped turn as a plain note (§11.2, 2026-12-24)', () => {
-    const line = mapped(failed('turn_canceled', { message: 'This turn was stopped before it finished.', message_assembled: true }))
+    const line = failedReply('turn_canceled', 'This turn was stopped before it finished.')
 
     expect(line).toMatchObject({ line_type: 'info', min_level: 'normal', text: 'This turn was stopped before it finished.' })
     expect(line.action).toBeUndefined()
   })
-
-  it('maps the replayed copy the same way', () => {
-    const line = mapped({
-      type: 'replay_error',
-      session_id: 's-1',
-      entry_id: 'e-1',
-      timestamp: '2026-01-05T09:00:00Z',
-      kind: 'error',
-      message: 'turn failed',
-      payload: { llm_error: { code: 'provider_auth_failed', message: 'The server sentence.', retryable: false } },
-    })
-
-    expect(line).toMatchObject({ line_type: 'error', min_level: 'normal' })
-    expect(line.action?.kind).toBe('open_provider_settings')
-  })
-
-  it('shows the sentence the server assembled (S-132)', () => {
-    const sentence = "Omnipus couldn't save the Judge's conclusion: the disk is full."
-    const line = mapped(failed('judge_conclusion_failed', { message: sentence, message_assembled: true }))
-
-    expect(line.text).toBe(sentence)
-  })
-
-  it('never shows internal text that the server did not assemble (S-132)', () => {
-    const internal = 'tool call blocked: policy_rule=agent.max_llm_calls_per_hour scope=agent'
-    const line = mapped(failed('rate_limited', { message: internal }))
-
-    expect(line.text).not.toContain('policy_rule')
-    expect(line.text).toBe(llmErrorUserMessages.rate_limited)
-  })
 })
 
-describe('the server waits for a provider (ProviderRetryFrame)', () => {
-  const frame = {
-    type: 'provider_retry',
-    session_id: 's-1',
-    turn_id: 't-1',
-    provider: 'P',
-    model: 'model-a',
-    retry_at: '2026-01-05T09:00:08Z',
-    retry_after_seconds: 8,
-    sent_at: '2026-01-05T09:00:00Z',
-    attempt: 2,
-    max_attempts: 5,
-    error_code: 'network',
-    reason: 'connection_refused',
-    text: "I can't reach P: connection refused.",
-  }
-
-  it('is a warning in progress at every level, with no action', () => {
-    const line = mapped(frame, { turnRunning: true })
-
-    expect(line).toMatchObject({ line_type: 'warning', in_progress: true, min_level: 'normal' })
-    expect(line.text.startsWith(frame.text), 'the server sentence is shown as sent').toBe(true)
-    expect(line.action).toBeUndefined()
-  })
-})
-
-describe('a backup model answered (ProviderFallbackFrame, replayed note)', () => {
+describe('a backup model answered (the saved note)', () => {
   const SENTENCE = 'model-a was busy, so model-b answered this reply.'
-  const live = (extra: Record<string, unknown> = {}) => ({
+  const fallback = {
     type: 'provider_fallback',
-    session_id: 's-1',
     turn_id: 't-1',
     answered_model: 'model-b',
     unavailable_model: 'model-a',
     unavailable_code: 'rate_limited',
-    provider_says: 'overloaded',
     failure_class: 'api',
-    text: SENTENCE,
-    ...extra,
-  })
+  }
 
   it('shows at Normal while the reply runs and quotes why the first model failed (S-107)', () => {
-    const line = mapped(live(), { turnRunning: true })
+    const line = fallbackNote({ message: SENTENCE, providerSays: 'overloaded' }, true)
 
     expect(line).toMatchObject({ line_type: 'info', min_level: 'normal', text: SENTENCE })
     expect(line.in_progress ?? false).toBe(false)
@@ -186,33 +168,33 @@ describe('a backup model answered (ProviderFallbackFrame, replayed note)', () =>
   })
 
   it('moves to Verbose once the reply has ended', () => {
-    expect(mapped(live(), { turnRunning: false }).min_level).toBe('verbose')
+    expect(fallbackNote({ message: SENTENCE }, false).min_level).toBe('verbose')
   })
 
   it('offers Pick a new model when the first model was retired', () => {
-    const line = mapped(live({ unavailable_code: 'model_retired' }), { turnRunning: true })
+    const note = noteFromStore('s-retired', { ...fallback, unavailable_code: 'model_retired', text: SENTENCE })
+
+    const line = fallbackNote(note, true)
 
     expect(line.action).toMatchObject({ kind: 'switch_model', label: 'Pick a new model' })
   })
 
   it('shows the persisted note word for word after a reload', () => {
-    const line = mapped(
-      {
-        type: 'replay_provider_fallback',
-        session_id: 's-1',
-        entry_id: 'e-2',
-        timestamp: '2026-01-05T09:00:01Z',
-        answered_model: 'model-b',
-        unavailable_model: 'model-a',
-        unavailable_code: 'rate_limited',
-        provider_says: 'rate limit exceeded',
-        failure_class: 'api',
-        message: SENTENCE,
-      },
-      { turnRunning: false },
-    )
+    // The saved message is the server's finished sentence, quoting the first
+    // model's error (§11.4 items 3 and 5).
+    const saved = 'Answered by the Fallback model (model-b) because model-a was unavailable: "rate limit exceeded".'
+    const note = noteFromStore('s-reload', {
+      ...fallback,
+      type: 'replay_provider_fallback',
+      entry_id: 'e-2',
+      timestamp: '2026-01-05T09:00:01Z',
+      provider_says: 'rate limit exceeded',
+      message: saved,
+    })
 
-    expect(line).toMatchObject({ line_type: 'info', min_level: 'verbose', text: SENTENCE })
+    const line = fallbackNote(note, false)
+
+    expect(line).toMatchObject({ line_type: 'info', min_level: 'verbose', text: saved })
     expect(mainLine(line)).toContain('rate limit exceeded')
   })
 })
@@ -243,11 +225,14 @@ describe('other live notices', () => {
     notice: { kind: 'mid_turn', message: 'Older messages were shortened to fit this model.' },
   }
 
-  it('shows a context window notice at Normal while the reply runs', () => {
+  it('shows a context window notice at Normal while the reply runs, not in progress', () => {
     const line = mapped(contextNotice, { turnRunning: true })
 
     expect(line).toMatchObject({ line_type: 'info', min_level: 'normal' })
     expect(line.text).toContain(contextNotice.notice.message)
+    // §11.2 ContextWindowNoticeFrame row: there is no start or end signal, so
+    // the line never shows as running.
+    expect(line.in_progress ?? false).toBe(false)
   })
 
   it('keeps a context window notice for Verbose once the reply has ended', () => {
@@ -257,10 +242,13 @@ describe('other live notices', () => {
     expect(line.in_progress ?? false).toBe(false)
   })
 
-  it('shows a Stop in progress', () => {
-    const line = mapped({ type: 'cancel_stage', session_id: 's-1', stage: 'graceful' })
+  it('makes no line for a Stop stage: the stop button shows it (§11.2, row struck 2026-12-24)', () => {
+    const adapt = adapterModules['./system-line-adapter.ts']?.carrierToSystemLine
+    if (!adapt) {
+      throw new Error('BLOCKED: the carrier-to-line adapter is not implemented — required by notifications spec §11.2')
+    }
 
-    expect(line).toMatchObject({ line_type: 'info', in_progress: true, min_level: 'normal' })
+    expect(adapt({ type: 'cancel_stage', session_id: 's-1', stage: 'graceful' }) ?? null).toBeNull()
   })
 
   it.each([
@@ -349,16 +337,21 @@ describe('new lines that only the server writes (SystemLineFrame)', () => {
 })
 
 describe('lines the browser makes from what it already has', () => {
-  it('offers Retry reply for a reply the restart interrupted', () => {
-    const line = mapped({
-      type: 'restart_interrupted',
-      session_id: 's-1',
-      text: 'Omnipus restarted while this reply was running.',
-      retry_turn_id: 't-9',
-    })
+  const restartNotice = { type: 'restart_interrupted', session_id: 's-1', text: 'Omnipus restarted while this reply was running.' }
 
-    expect(line).toMatchObject({ line_type: 'warning', min_level: 'normal' })
-    expect(line.action).toMatchObject({ kind: 'retry_reply', label: 'Retry reply', session_id: 's-1', turn_id: 't-9' })
+  it('gives the restart-interrupted notice no action of its own: the notice keeps its own button (§11.2)', () => {
+    const line = mapped(restartNotice)
+
+    expect(line.action).toBeUndefined()
+    expect(line).toMatchObject({ min_level: 'normal', text: restartNotice.text })
+    expect(line.in_progress ?? false).toBe(false)
+  })
+
+  // §11.2 lists this row as a warning line, while §11.1 LK-3 gives a restart
+  // cut-off the error sign. This case follows the §11.2 table until the spec
+  // settles the two.
+  it('draws the restart-interrupted notice as a warning line (§11.2 row "Restart-interrupted notice")', () => {
+    expect(mapped(restartNotice)).toMatchObject({ line_type: 'warning', min_level: 'normal' })
   })
 
   it('shows an unavailable linked chat as an error', () => {
@@ -367,11 +360,21 @@ describe('lines the browser makes from what it already has', () => {
     expect(line).toMatchObject({ line_type: 'error', min_level: 'normal', text: 'This chat is not available.' })
   })
 
-  it.each([[true], [false]])('shows delegation as an information line, in progress while it runs (%s)', (running) => {
-    const line = mapped({ type: 'delegation_line', line_id: 'd-1', text: 'Delegated to Researcher.', running })
+  // §11.2 delegation line: the line type follows the event kind, and each line
+  // reports one event, so it is never in progress.
+  const DELEGATION_LINE_TYPES: Record<DelegationEventKind, 'warning' | 'resolved' | 'info'> = {
+    stopped: 'warning', refused: 'warning', bash_failed: 'warning',
+    finished: 'resolved', bash_finished: 'resolved',
+    delegated: 'info', started: 'info', steered: 'info', answered: 'info', cancelled: 'info',
+    follow_up: 'info', bash_launched: 'info', bash_stopped: 'info',
+  }
 
-    expect(line).toMatchObject({ line_type: 'info', min_level: 'normal' })
-    expect(line.in_progress ?? false).toBe(running)
+  it.each(Object.entries(DELEGATION_LINE_TYPES))('shows a %s delegation event as a %s line, not in progress', (kind, lineType) => {
+    const line = mapped({ type: 'delegation_line', line_id: 'd-1', text: 'Delegated to Researcher.', kind })
+
+    expect(line).toMatchObject({ line_type: lineType, min_level: 'normal', text: 'Delegated to Researcher.' })
+    expect(line.in_progress ?? false).toBe(false)
+    expect(line.action).toBeUndefined()
   })
 
   it.each([
@@ -393,6 +396,23 @@ describe('lines the browser makes from what it already has', () => {
 
     expect(line).toMatchObject({ line_type: lineType, min_level: 'normal', text })
     expect(line.in_progress ?? false).toBe(inProgress)
+  })
+
+  // §11.1 LK-8: once the page has stopped trying, the line carries the error
+  // sign; a device that is offline keeps the offline sentence.
+  it('shows the connection as an error line once the page has stopped trying', () => {
+    const text = "Can't reach the server, and this page has stopped trying. Check that Omnipus is running, then try again."
+    const line = mapped({ type: 'connection_line', state: 'gave_up', text })
+
+    expect(line).toMatchObject({ line_type: 'error', min_level: 'normal', text })
+    expect(line.in_progress ?? false).toBe(false)
+  })
+
+  it('keeps the offline sentence on an error line when the device is offline after the page stopped trying', () => {
+    const text = "Your device isn't connected to the internet. This page reconnects on its own when it's back — your messages and your agents' work are kept."
+    const line = mapped({ type: 'connection_line', state: 'gave_up_offline', text })
+
+    expect(line).toMatchObject({ line_type: 'error', min_level: 'normal', text })
   })
 
   it('shows the step the agent is working on in progress', () => {

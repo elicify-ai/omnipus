@@ -1,14 +1,19 @@
 /**
  * GoalOutcomeRow.test.tsx — the rendered goal outcome line (founder decision
- * 2026-09-14): the three founder-specified variants, the icon tone (green
- * only for met, notifications spec §11.1), and the one-line truncation with
- * expand.
+ * 2026-09-14): the three specified variants, the grey sign of a finished
+ * outcome (notifications spec §11.1, LK-3), and the one-line truncation
+ * with expand.
  */
 
 import { describe, it, expect } from 'vitest'
 import { fireEvent, render, screen } from '@testing-library/react'
+import { Warning } from '@phosphor-icons/react'
+import { iconsOf } from '@/test/errorLine'
 import { GoalOutcomeRow } from './GoalOutcomeRow'
 import type { GoalOutcome } from '@/lib/goalOutcome'
+
+/** The class of the sign at the start of the headline line. */
+const signClass = () => screen.getByTestId('goal-outcome-headline').querySelector('svg')?.getAttribute('class')
 
 const GOAL_TEXT = 'write e8-impossible.txt at the workspace root'
 const UNMET_REASON = 'The file is 5 bytes; the criterion also requires exactly 500 bytes, which cannot both hold.'
@@ -32,9 +37,11 @@ describe('GoalOutcomeRow', () => {
     expect(row).toHaveAttribute('data-goal-tone', 'met')
     expect(screen.getByTestId('goal-outcome-headline')).toHaveTextContent(`Goal met — ${GOAL_TEXT}`)
     expect(screen.getByTestId('goal-outcome-summary')).toHaveTextContent('The Judge confirmed all 3 criteria.')
-    // Notifications spec §11.1: a reached goal is a resolved line, green.
-    // Forge Gold means "Needs you" there.
-    expect(row.querySelector('svg')?.getAttribute('class')).toContain('var(--color-success)')
+    // Notifications spec §11.1 LK-3: a finished outcome is settled, so its sign
+    // is muted, not green.
+    expect(signClass()).toContain('var(--color-muted)')
+    expect(signClass()).not.toContain('var(--color-success)')
+    expect(iconsOf(screen.getByTestId('goal-outcome-headline'), Warning)).toHaveLength(0)
   })
 
   it("not met: renders the tries count from the data and the Judge's last reason, truncated to one line", () => {
@@ -47,10 +54,13 @@ describe('GoalOutcomeRow', () => {
     const summary = screen.getByTestId('goal-outcome-summary')
     expect(summary).toHaveTextContent(`Judge: ${UNMET_REASON}`)
     expect(summary).toHaveClass('truncate')
-    expect(row.querySelector('svg')?.getAttribute('class')).toContain('var(--color-warning)')
-    expect(row.querySelector('svg')?.getAttribute('class')).not.toContain('var(--color-accent)')
-    // A missed goal must never look reached (§11.1 resolved is green).
-    expect(row.querySelector('svg')?.getAttribute('class')).not.toContain('var(--color-success)')
+    // LK-3: a finished outcome has a muted sign. A missed goal must never look
+    // reached, so it keeps the warning sign (§11.2 goal row) and no colour.
+    expect(iconsOf(screen.getByTestId('goal-outcome-headline'), Warning)).toHaveLength(1)
+    expect(signClass()).toContain('var(--color-muted)')
+    expect(signClass()).not.toContain('var(--color-warning)')
+    expect(signClass()).not.toContain('var(--color-accent)')
+    expect(signClass()).not.toContain('var(--color-success)')
   })
 
   it('stopped: renders "Goal stopped by you — <goal text>" with no Judge line', () => {

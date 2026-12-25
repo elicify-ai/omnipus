@@ -1,7 +1,7 @@
 // Oracle: chat replay quick-fix brief R2/R4/R5; AsyncAPI CatchUpCompleteFrame.
 // Only the browser's socket and clock are fakes. Transport validation, store
 // reduction and React subscriptions are real. Frames cross distinct paints.
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WsConnection, type ServerFrame } from './ws'
 import { useChatStore } from '@/store/chat'
@@ -9,7 +9,7 @@ import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
 import { useSecretRequestStore } from '@/store/secretRequests'
 import { useToolApprovalStore } from '@/store/toolApproval'
-import { ChatConnectionNotice } from '@/components/chat/ConnectionStatus'
+import { ChatNoticeLines } from '@/components/chat/ConnectionStatus'
 import { ToolApprovalModal } from '@/components/agents/ToolApprovalModal'
 import { approvalPosts, installApprovalNetwork, renderWithClient } from '../../tests/l1-ui-red-u23/support'
 import type { ClientFrame } from '@/lib/api/generated/asyncapi-types'
@@ -362,11 +362,16 @@ describe('attach replay is one visible transaction', () => {
     attach()
     receive(snapshot)
     act(() => Socket.latest.onclose?.({ code: 1006, reason: 'connection lost' }))
-    render(<ChatConnectionNotice />)
+    render(<ChatNoticeLines />)
     expect(screen.queryByTestId('connection-status-line')).toBeNull() // Existing brief-drop quiet period.
     act(() => vi.advanceTimersByTime(120_001)) // Existing two-minute chat notice threshold.
-    // Notifications spec §11.3 (D84): the exact new sentence.
-    expect(screen.getByTestId('connection-status-line').textContent).toBe("Can't reach the server right now. This page reconnects on its own when it's back. · Try again")
+    // Notifications spec §11.3 (D84): the exact new sentence, shown by the
+    // line's text element with no dots added after it (§11.1: only the sign
+    // pulses); Try again is the link after it.
+    const sentence = "Can't reach the server right now. This page reconnects on its own when it's back."
+    const line = screen.getByTestId('connection-status-line')
+    expect(within(line).getByText(sentence).textContent).toBe(sentence)
+    expect(within(line).getByRole('button', { name: 'Try again' })).toBeInTheDocument()
     expect(useChatStore.getState().isReplaying).toBe(false)
   })
 

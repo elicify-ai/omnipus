@@ -1,7 +1,8 @@
-// Notifications spec §11.1, the error row of the line type table: the XCircle
-// icon, the --color-error token, semibold text and the visually hidden prefix
-// "Error:" before the text, with no visible "Error" word. §11.2 draws a failed
-// reply or a saved failed entry this way. #1604.
+// Notifications spec §11.1, the error row of the line type table and its look
+// rules LK-3 and LK-4: the XCircle icon in the --color-error token, secondary
+// text that is not bold, and the visually hidden prefix "Error:" before the
+// text, with no visible "Error" word. §11.2 draws a failed reply or a saved
+// failed entry this way. #1604.
 //
 // The icon is recognised by its drawn shapes and the prefix by the hidden text,
 // so only the line type attribute of the implementation is relied on.
@@ -12,7 +13,8 @@ import { expect } from 'vitest'
 export const LIVE_REGIONS = '[aria-live]:not([aria-live="off"]), [role="status"], [role="alert"], [role="log"]'
 
 const ICON_WEIGHTS: IconWeight[] = ['thin', 'light', 'regular', 'bold', 'fill', 'duotone']
-const SEMIBOLD = /(^|\s)(font-semibold|font-\[var\(--font-weight-semibold\)\])(\s|$)/
+const BOLD = /(^|\s)(font-(medium|semibold|bold)|font-\[var\(--font-weight-(medium|semibold|bold)\)\])(\s|$)/
+const TEXT_COLOUR = /(?:^|\s)text-\[var\((--color-[a-z-]+)\)\](?=\s|$)/
 const ERROR_COLOUR = 'text-[var(--color-error)]'
 
 export function compactText(value: string): string {
@@ -78,12 +80,27 @@ function textElement(line: HTMLElement, text: string): Element | undefined {
   return Array.from(line.querySelectorAll('*')).find((node) => holds(node) && !Array.from(node.children).some(holds))
 }
 
-function isSemibold(node: Element, line: Element): boolean {
+/** `node` and its ancestors up to and including `line`. */
+function upTo(node: Element, line: Element): Element[] {
+  const chain: Element[] = []
   for (let current: Element | null = node; current; current = current.parentElement) {
-    if (SEMIBOLD.test(current.getAttribute('class') ?? '')) return true
-    if (current === line) return false
+    chain.push(current)
+    if (current === line) break
   }
-  return false
+  return chain
+}
+
+function isBold(node: Element, line: Element): boolean {
+  return upTo(node, line).some((element) => BOLD.test(element.getAttribute('class') ?? ''))
+}
+
+/** The text colour that applies to `node`: its own, else the nearest one up to the line. */
+function textColour(node: Element, line: Element): string | undefined {
+  for (const element of upTo(node, line)) {
+    const colour = TEXT_COLOUR.exec(element.getAttribute('class') ?? '')?.[1]
+    if (colour) return colour
+  }
+  return undefined
 }
 
 /** Every error line of `root` that carries `text`. */
@@ -112,7 +129,8 @@ export function expectErrorLines(root: HTMLElement, text: string, count = 1, { s
     check(errorIcons(line), 'the XCircle icon').toHaveLength(1)
     check([line, ...line.querySelectorAll('*')].some((node) => node.classList.contains(ERROR_COLOUR)), 'the error colour token').toBe(true)
     const holder = textElement(line, text)
-    check(holder !== undefined && isSemibold(holder, line), 'semibold text').toBe(true)
+    check(holder && textColour(holder, line), 'secondary text').toBe('--color-secondary')
+    check(holder !== undefined && !isBold(holder, line), 'text that is not bold').toBe(true)
   }
   return lines
 }
