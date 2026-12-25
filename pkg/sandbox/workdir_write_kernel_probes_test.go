@@ -256,16 +256,16 @@ func workdirProbeCommand(t *testing.T, policy *SandboxPolicy, script string) *ex
 	return cmd
 }
 
-// runWorkdirProbe spawns the confined child and returns its output. Exit 90 —
-// a host without kernel sandbox support — is the ONLY skip; every other child
-// exit is a hard failure of the row, with the child's output.
+// runWorkdirProbe spawns the confined child and returns its output. No child
+// exit is a skip: exit 90 — a host without kernel sandbox support — fails the
+// row like any other child exit, with the child's output.
 func runWorkdirProbe(t *testing.T, cmd *exec.Cmd) string {
 	t.Helper()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 90 {
-			t.Skipf("kernel sandbox unavailable in probe child:\n%s", out)
+			t.Fatalf("the probe child could not switch the kernel sandbox on:\n%s", out)
 		}
 		t.Fatalf("probe child failed to run: %v\n%s", err, out)
 	}
