@@ -141,6 +141,23 @@ HOME_TARGET_DEFAULT = "/root/.omnipus"
 HOME_TARGET_OTHER = "/data"
 # Steps that carry a must-run expectation in pass a on a fixed commit.
 CHECKED_IN_PASS_A = ("echo", "write-read-file", "mkdir")
+# The openat2 case (fixed commit only, scripted mode): one extra container
+# whose seccomp profile is Docker's default with openat2 taken out of every
+# names list. Proves the fixed build's own not-started error naming openat2,
+# that restarting the old container keeps the old profile, and that the
+# documented remedy lets a new container with the same data folder run the
+# command. Informational: it never gates the job verdict.
+CASE_OPENAT2 = "openat2"
+CASE_TARGET_FILE = "proof-2292-openat2.txt"
+CASE_TARGET_MARKER = "proof-2292-openat2"
+CASE_WRITE_COMMAND = ("printf '" + CASE_TARGET_MARKER + "\\n' > " + CASE_TARGET_FILE
+                      + " && cat " + CASE_TARGET_FILE)
+CASE_PROFILE_FILE = "openat2-profile.json"
+# Docker's default seccomp profile lives at profiles/seccomp/default.json in
+# the moby repository (verified at tags v20.10.0 and v27.3.1; the earlier
+# profiles/seccomp.json path no longer exists at these tags).
+MOBY_PROFILE_URL = ("https://raw.githubusercontent.com/moby/moby/v{version}"
+                    "/profiles/seccomp/default.json")
 
 STEPS = [
     {
@@ -226,18 +243,110 @@ def docker(args, timeout=90):
         return subprocess.CompletedProcess(["docker"], 124, "", "")
 
 
+def docker_server_version():
+    """The Docker server version string, or "unknown"."""
+    try:
+        result = docker(["version", "--format", "{{.Server.Version}}"])
+        if result.returncode == 0 and (result.stdout or "").strip():
+            return result.stdout.strip()
+    except (subprocess.TimeoutExpired, OSError):
+        pass
+    return "unknown"
+
+
+def fetch_default_seccomp_profile(version, dest):
+    """Fetch Docker's default seccomp profile from the moby repository at the
+    tag of the runner's own Docker version. Nothing is stored in the
+    repository. Returns True when the file was fetched."""
+    url = MOBY_PROFILE_URL.format(version=version)
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            if response.status != 200:
+                return False
+            dest.write_bytes(response.read())
+        return True
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+def profile_openat2_name_occurrences(profile):
+    """Count how often openat2 appears in any names list of the profile."""
+    count = 0
+    for entry in profile.get("syscalls", []):
+        if isinstance(entry, dict) and "openat2" in (entry.get("names") or []):
+            count += 1
+    return count
+
+
+def remove_openat2_from_names(profile):
+    """Take openat2 out of every names list; returns how many lists lost it."""
+    touched = 0
+    for entry in profile.get("syscalls", []):
+        if isinstance(entry, dict) and "openat2" in (entry.get("names") or []):
+            entry["names"] = [n for n in entry["names"] if n != "openat2"]
+            touched += 1
+    return touched
+
+
+def add_openat2_to_allow(profile):
+    """The documented remedy: add "openat2" to the names list of an
+    SCMP_ACT_ALLOW entry that has no args, includes or excludes. Returns
+    False when the profile has no such entry."""
+    for entry in profile.get("syscalls", []):
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("action") != "SCMP_ACT_ALLOW":
+            continue
+        if entry.get("args") or entry.get("includes") or entry.get("excludes"):
+            continue
+        names = entry.get("names")
+        if not isinstance(names, list):
+            continue
+        if "openat2" not in names:
+            names.append("openat2")
+        return True
+    return False
+
+
+OPENAT2_REFUSAL_TEXT = "was not started"
+OPENAT2_NAME_TEXT = "openat2"
+
+
+def openat2_refusal_label(result_text):
+    """Fixed label for what the refusal step's tool result shows."""
+    text = result_text or ""
+    if all(t in text for t in FORKEXEC_TEXTS):
+        return "forkexec-denied"
+    if POLICY_ERROR_TEXT in text:
+        return "policy-error"
+    if BLOCKED_TEXT in text:
+        return "refused-approval"
+    if OPENAT2_REFUSAL_TEXT in text and OPENAT2_NAME_TEXT in text:
+        return "not-started-openat2"
+    return "unknown"
+
+
+def judge_openat2_refusal(result_text, file_absent):
+    """The refusal step passes only with the product's own not-started error
+    that names openat2 and the target file left absent."""
+    label = openat2_refusal_label(result_text)
+    return (label == "not-started-openat2" and file_absent is True), label
+
+
+def judge_openat2_success(result_text, file_ok):
+    """The post-remedy step passes only when the command really ran and the
+    host shows the written file."""
+    text = result_text or ""
+    ran = CASE_TARGET_MARKER in text
+    return ran and bool(file_ok), ("ran" if ran else openat2_refusal_label(text))
+
+
 def collect_env_line():
     """One fixed ENV line before the first pass: Docker server version,
     host kernel release (the container uses the host kernel), Docker
     storage driver. Fields only - nothing else about the environment."""
-    version = "unknown"
+    version = docker_server_version()
     driver = "unknown"
-    try:
-        result = docker(["version", "--format", "{{.Server.Version}}"])
-        if result.returncode == 0 and (result.stdout or "").strip():
-            version = result.stdout.strip()
-    except (subprocess.TimeoutExpired, OSError):
-        pass
     try:
         result = docker(["info", "--format", "{{.Driver}}"])
         if result.returncode == 0 and (result.stdout or "").strip():
@@ -376,7 +485,7 @@ def seed_credential(image, data_dir, master_key, key_ref, value, container,
 
 
 def start_gateway(image, data_dir, master_key, host_port, container, enforce,
-                  home_target=HOME_TARGET_DEFAULT, extra_env=()):
+                  home_target=HOME_TARGET_DEFAULT, extra_env=(), extra_args=()):
     """Start the image exactly as docs/docker.md documents the release run.
 
     Bind-mounted host data folder at the container's Omnipus home, default
@@ -389,7 +498,9 @@ def start_gateway(image, data_dir, master_key, host_port, container, enforce,
     OMNIPUS_SANDBOX_MODE=enforce environment override (docs/docker.md
     "Sandbox configuration"); the enforce-other-home pass adds only the
     documented OMNIPUS_HOME override (docs/docker.md: the data home is the
-    path set by OMNIPUS_HOME) with the data mounted at /data.
+    path set by OMNIPUS_HOME) with the data mounted at /data. The openat2
+    case adds only --security-opt seccomp=<file> (a documented Docker
+    option) via extra_args; the existing passes pass none.
     """
     env_args = ["-e", "OMNIPUS_GATEWAY_HOST=0.0.0.0", "-e", f"OMNIPUS_MASTER_KEY={master_key}"]
     if enforce:
@@ -399,7 +510,7 @@ def start_gateway(image, data_dir, master_key, host_port, container, enforce,
         [
             "run", "-d", "--name", container,
             "-p", f"127.0.0.1:{host_port}:5000",
-        ] + env_args + [
+        ] + env_args + list(extra_args) + [
             "--add-host", "host.docker.internal:host-gateway",
             "-v", f"{data_dir}:{home_target}",
             image,
@@ -839,6 +950,239 @@ def self_check_turn(pass_name, container, sessions_dir, mock):
     return True
 
 
+def docker_exec_seccomp_mode(container):
+    """The kernel's seccomp state inside the container, from /proc: "2"
+    means a seccomp filter is active, "0"/"1" not, "?" unknown."""
+    result = docker(
+        ["exec", container, "/bin/sh", "-c",
+         "grep -E '^Seccomp:' /proc/self/status | tr -d '\\t' | cut -d: -f2"],
+        timeout=30,
+    )
+    output = (result.stdout or "").strip()
+    return output if output in ("0", "1", "2") else "?"
+
+
+def applied_seccomp_names_openat2(container):
+    """True/False/None: whether the seccomp profile Docker recorded for the
+    container still names openat2. None when Docker does not expose the
+    profile text (the runtime refusal stays the decisive proof)."""
+    result = docker(
+        ["inspect", "--format", "{{json .HostConfig.SecurityOpt}}", container],
+        timeout=30,
+    )
+    if result.returncode != 0:
+        return None
+    text = (result.stdout or "").strip()
+    if not text or text == "null" or "seccomp" not in text:
+        return None
+    return "openat2" in text
+
+
+def run_openat2_case(args, is_base, provider, model, key_ref, api_base, mock):
+    """The openat2 case, for the fixed commit only, in scripted mode.
+
+    One extra container whose seccomp profile is the runner's own Docker
+    default with openat2 removed (--security-opt seccomp=<file>), started
+    exactly like the enforce pass otherwise. Proves three things: (1) with
+    openat2 refused, a shell command ends with the product's own not-started
+    error that names openat2 and the file the command would have written
+    never appears on the host; (2) restarting the old container keeps the
+    old profile, as docs/troubleshooting.md says, so the command is still
+    refused; (3) after the documented remedy - "openat2" back into the
+    names list of an SCMP_ACT_ALLOW entry that has no args, includes or
+    excludes - a NEW container with the SAME data folder runs the same
+    command and the file appears on the host.
+
+    Never gates the job verdict. Anything short of the full chain reports
+    not-run, open or skipped with a fixed reason, never a pass.
+    """
+    if is_base:
+        out("case=openat2 result=skipped reason=base-commit")
+        return "skipped"
+    version = docker_server_version()
+    if version == "unknown":
+        out("case=openat2 result=not-run reason=docker-version-unknown")
+        return "not-run"
+    out(f"case=openat2 docker_server={version}")
+    data_dir = Path(f"{DATA_DIR_NAME}-{CASE_OPENAT2}").resolve()
+    if data_dir.exists() and any(data_dir.iterdir()):
+        out("case=openat2 result=not-run reason=data-dir-exists")
+        return "not-run"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    profile_path = Path(CASE_PROFILE_FILE).resolve()
+    if not fetch_default_seccomp_profile(version, profile_path):
+        out("case=openat2 result=not-run reason=profile-fetch-failed")
+        return "not-run"
+    try:
+        profile = json.loads(profile_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        out("case=openat2 result=not-run reason=profile-parse-failed")
+        return "not-run"
+    had = profile_openat2_name_occurrences(profile)
+    removed = remove_openat2_from_names(profile)
+    remaining = profile_openat2_name_occurrences(profile)
+    out(f"case=openat2 default_profile_openat2={'yes' if had else 'no'} "
+        f"removed_lists={removed} remaining={remaining}")
+    if remaining:
+        out("case=openat2 result=not-run reason=profile-removal-incomplete")
+        return "not-run"
+    try:
+        profile_path.write_text(json.dumps(profile), encoding="utf-8")
+    except OSError:
+        out("case=openat2 result=not-run reason=profile-write-failed")
+        return "not-run"
+
+    container = f"{CONTAINER_NAME}-{CASE_OPENAT2}"
+    container_fixed = container + "-fixed"
+    host_port = free_localhost_port()
+    master_key = secrets.token_hex(32)
+    seccomp_args = ("--security-opt", f"seccomp={profile_path}")
+    sessions_dir = data_dir / "sessions"
+    step = {"name": "openat2-write", "command": CASE_WRITE_COMMAND}
+    prompt = scripted_prompt(CASE_WRITE_COMMAND)
+
+    if not write_config(data_dir, provider, model, key_ref, api_base):
+        out("case=openat2 result=not-run reason=config-write-failed")
+        return "not-run"
+    if not seed_credential(args.image, data_dir, master_key, key_ref,
+                           "proof2292-scripted-placeholder-" + secrets.token_hex(8),
+                           container):
+        out("case=openat2 result=not-run reason=credential-seed-failed")
+        return "not-run"
+    if not start_gateway(args.image, data_dir, master_key, host_port, container,
+                         enforce=True, extra_args=seccomp_args):
+        out("case=openat2 result=not-run reason=container-start-failed")
+        return "not-run"
+    try:
+        if not wait_health(host_port):
+            out("case=openat2 result=not-run reason=gateway-not-ready")
+            return "not-run"
+        token = read_cli_token(data_dir)
+        status = fetch_sandbox_status(host_port, token)
+        if not isinstance(status, dict):
+            out("case=openat2 result=not-run reason=sandbox-status-failed")
+            return "not-run"
+        enforcing = (status.get("mode") == "enforce"
+                     and status.get("kernel_sandbox_active") is True)
+        out(f"case=openat2 sandbox mode={status.get('mode')} "
+            f"kernel_sandbox_active={status.get('kernel_sandbox_active')}")
+        if not enforcing:
+            # The default profile must not stop the sandbox from enforcing;
+            # if it does, the case is OPEN - it is not bent to pass.
+            out("case=openat2 result=open reason=sandbox-not-enforcing")
+            return "open"
+        applied = applied_seccomp_names_openat2(container)
+        label = {True: "yes", False: "no", None: "unknown"}[applied]
+        out(f"case=openat2 applied_profile_openat2={label}")
+        if applied is True:
+            out("case=openat2 result=open reason=profile-not-applied")
+            return "open"
+        seccomp_mode = docker_exec_seccomp_mode(container)
+        out(f"case=openat2 seccomp_mode={seccomp_mode}")
+        if seccomp_mode != "2":
+            out("case=openat2 result=open reason=seccomp-not-active")
+            return "open"
+        if mock is not None and not self_check_turn(CASE_OPENAT2, container,
+                                                    sessions_dir, mock):
+            out("case=openat2 result=not-run reason=selfcheck-failed")
+            return "not-run"
+
+        # 1) The refusal: the command ends with the product's own
+        # not-started error naming openat2; its file never appears.
+        tries, call, result_text, _ = run_step(step, container, sessions_dir, prompt)
+        workdir = resolve_workspace_workdir(data_dir, wait_s=30)
+        if workdir is None:
+            out("case=openat2 result=not-run reason=workspace-workdir-missing")
+            return "not-run"
+        target = workdir / CASE_TARGET_FILE
+        if call is None:
+            out("case=openat2 result=not-run reason=no-bash-call")
+            return "not-run"
+        if result_text is None:
+            out("case=openat2 result=not-run reason=no-tool-result")
+            return "not-run"
+        file_absent = not target.exists()
+        ok, seen = judge_openat2_refusal(result_text, file_absent)
+        out(f"case=openat2 step=refuse seen={seen} "
+            f"file_present={'no' if file_absent else 'yes'} tries={tries} "
+            f"{'PASS' if ok else 'FAIL'}")
+        if not ok:
+            out("case=openat2 result=FAIL reason=refusal-not-shown")
+            return "FAIL"
+
+        # 2) Restart the OLD container only: the docs say restarting keeps
+        # the old profile, so the command must still be refused.
+        docker(["restart", container], timeout=120)
+        if not wait_health(host_port):
+            out("case=openat2 result=not-run reason=gateway-not-ready-after-restart")
+            return "not-run"
+        tries, call, result_text, _ = run_step(step, container, sessions_dir, prompt)
+        if call is None:
+            out("case=openat2 result=not-run reason=no-bash-call step=restart")
+            return "not-run"
+        if result_text is None:
+            out("case=openat2 result=not-run reason=no-tool-result step=restart")
+            return "not-run"
+        file_absent = not target.exists()
+        ok, seen = judge_openat2_refusal(result_text, file_absent)
+        out(f"case=openat2 step=restart-keeps-profile seen={seen} "
+            f"file_present={'no' if file_absent else 'yes'} tries={tries} "
+            f"{'PASS' if ok else 'FAIL'}")
+        if not ok:
+            out("case=openat2 result=FAIL reason=restart-changed-profile")
+            return "FAIL"
+
+        # 3) The remedy: openat2 back into the names list of an
+        # SCMP_ACT_ALLOW entry with no args, includes or excludes; then a
+        # NEW container with the SAME data folder runs the command.
+        if not add_openat2_to_allow(profile):
+            out("case=openat2 result=FAIL reason=no-plain-allow-entry")
+            return "FAIL"
+        try:
+            profile_path.write_text(json.dumps(profile), encoding="utf-8")
+        except OSError:
+            out("case=openat2 result=not-run reason=profile-write-failed")
+            return "not-run"
+        docker(["rm", "-f", container], timeout=60)
+        if not start_gateway(args.image, data_dir, master_key, host_port, container_fixed,
+                             enforce=True, extra_args=seccomp_args):
+            out("case=openat2 result=not-run reason=container-start-failed step=remedy")
+            return "not-run"
+        if not wait_health(host_port):
+            out("case=openat2 result=not-run reason=gateway-not-ready step=remedy")
+            return "not-run"
+        status = fetch_sandbox_status(host_port, token)
+        if not (isinstance(status, dict) and status.get("mode") == "enforce"
+                and status.get("kernel_sandbox_active") is True):
+            out("case=openat2 result=open reason=sandbox-not-enforcing step=remedy")
+            return "open"
+        tries, call, result_text, _ = run_step(step, container_fixed, sessions_dir, prompt)
+        if call is None:
+            out("case=openat2 result=not-run reason=no-bash-call step=remedy")
+            return "not-run"
+        if result_text is None:
+            out("case=openat2 result=not-run reason=no-tool-result step=remedy")
+            return "not-run"
+        file_ok = False
+        try:
+            file_ok = target.is_file() and CASE_TARGET_MARKER in target.read_text(
+                encoding="utf-8", errors="replace")
+        except OSError:
+            file_ok = False
+        ok, seen = judge_openat2_success(result_text, file_ok)
+        out(f"case=openat2 step=new-container-runs seen={seen} "
+            f"file_present={'yes' if file_ok else 'no'} tries={tries} "
+            f"{'PASS' if ok else 'FAIL'}")
+        if not ok:
+            out("case=openat2 result=FAIL reason=remedy-did-not-run")
+            return "FAIL"
+        out("case=openat2 result=PASS")
+        return "PASS"
+    finally:
+        docker(["rm", "-f", container], timeout=60)
+        docker(["rm", "-f", container_fixed], timeout=60)
+
+
 def run_pass(pass_name, judged, args, is_base, provider, model, key_ref, api_base, mock=None):
     """Run one pass from scratch: own data folder, own container.
 
@@ -978,6 +1322,12 @@ def main():
                                            args=args, is_base=is_base,
                                            provider=provider, model=model, key_ref=key_ref,
                                            api_base=api_base, mock=mock)
+        # The openat2 case runs after the passes (the mock must still be up
+        # in scripted mode), on its own container, and never changes the job
+        # verdict below: its result line is informational evidence only.
+        if args.passes == "a+b" and args.mode == "scripted":
+            statuses[CASE_OPENAT2] = run_openat2_case(args, is_base, provider, model,
+                                                      key_ref, api_base, mock)
     finally:
         if mock is not None:
             mock.stop()
