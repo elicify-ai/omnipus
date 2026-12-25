@@ -184,7 +184,10 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
   // that the clamp already compensated is not corrected a second time).
   if (refs.settledTop.current !== null) {
     const moved = scroller.scrollTop - refs.settledTop.current
-    if (moved < 0 && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1) held.offset += moved
+    if (moved < 0 && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1) {
+      held.offset += moved
+      if (held.part) held.part.offset += moved
+    }
   }
   const observedTop = scroller.scrollTop
   // Listing every drawn row is only needed when the held part is not drawn
