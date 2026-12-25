@@ -1,5 +1,7 @@
 Status: Approved
 
+**25 Dec 2026:** the copy is a complete copy of the repository with its own `.git` folder, not a linked git worktree. Where this spec says "worktree" or "linked worktree" further down, that is the older design; the branch name `worktree-<child-session-id>` stays.
+
 `ADR: none, decisions recorded in the CA rulings listed below` (Binding inputs 1–3: `decisions/2026-12-18-ca-1979-map-answers.md`; the settled list S1–S10 in `PARALLEL-MAP-draft.md` section (a); `decisions/2026-12-10-ca-2181-brief-and-1979-combine.md`; `delegation-2181/1979-DESIGN-QUESTION-2026-12-10.md`. Plus the CA pre-ruling of 18 Dec 2026, 14:53Z (#cross-team), applied throughout: **a Stop never removes a copy; a copy is removed only when the child run reaches a final end (done or failed) and has no changes; the run end step owns removal.** Plus the CA rulings of 18 Dec 2026, 15:27Z (#cross-team 1583504597568458865), applied in round 3: **Q1 — resume after a clean final end is refused with a fixed text; a clean final end is final, continuing means a new child, no re-creation. Q2 — only the engine's own record repository is refused, decided by resolved real paths (repository top level and git common dir, symlinks followed), never by a name or prefix; separate project repositories under `work/` are allowed. Q3, narrowly — the admission step removes only the commit-free copy of its own admission; anything else stays a reported kept copy (CA-9 B).** Plus the CA ruling of 18 Dec 2026, 15:57Z (#cross-team 1583513676898500619), applied in round 4: **the clean-final refusal lives at the one shared point, `ReviveStoppedSession` — a cleanly-finished isolated child whose copy was removed refuses every revival (`delegate resume`, `delegate steer`, a person direct message), each surface with a visible text; the run end step writes the copy-removed marker with the record it already writes; no new wire field; non-isolated revival is unchanged.** Plus the Chief Architect's final parallel map of 23 Dec 2026 (omnipus-coordination: `decisions/2026-12-23-ca-1979-parallel-map.md`, section 4), applied on 23 Dec: **the clean-final check sits one level deeper, in `pkg/agent/steering.go::reviveStoppedSessionWith`, the one body every revival path reaches; `delegate respond` and the waiting redirect refuse through it, and `delegate redirect` on a cleanly-finished helper returns the C-1 text with its own prefix; an accepted late message keeps the copy and starts the next round, so the copy is removed only after that decision; the copy's place needs no git-guard change, and the guard narrows only as founder Q4 (FR-020) says.**)
 
 # Feature Specification: Delegation — isolated workspace per child (worktree)
@@ -28,7 +30,7 @@ Server-only fields follow the established not-wire-format pattern of `pkg/sessio
 
 Today, every helper an agent delegates to works in the same folder. Two helpers asked to change the same project can overwrite each other's files, and third-party helpers (Claude Code, Codex, OpenCode) queue up one at a time because they share one folder.
 
-This feature gives a helper its own **copy** of one git repository when the parent asks for it on the `delegate` call. The copy is a git "worktree": a real folder with its own branch that shares the repository's history. The helper reads, edits and commits inside its copy. When it finishes, Omnipus checks the copy: if the helper changed nothing, the copy and its branch are removed; if it changed anything, the copy is kept and its folder path and branch name are given back to the parent. Nothing is ever merged automatically — the parent agent or a person merges the kept branch with ordinary git commands in the project repository (no merge step, no approval card — founder Q4, 21 Dec 2026).
+This feature gives a helper its own **copy** of one git repository when the parent asks for it on the `delegate` call. ~~The copy is a git "worktree": a real folder with its own branch that shares the repository's history.~~ **25 Dec 2026:** The copy is a complete copy of the repository: a real folder with its own `.git` and its own branch, made from the repository's history up to the base commit. The helper reads, edits and commits inside its copy. When it finishes, Omnipus checks the copy: if the helper changed nothing, the copy and its branch are removed; if it changed anything, the copy is kept and its folder path and branch name are given back to the parent. Nothing is ever merged automatically — the parent agent or a person merges the kept branch with ordinary git commands in the project repository (no merge step, no approval card — founder Q4, 21 Dec 2026).
 
 The default does not change. A `delegate` call without the new `isolation` field behaves exactly as today, for native and third-party helpers alike. The work is owned by Team B, and the #2181 delegation-control fixes land before it starts (founder order, 10 Dec 2026).
 
@@ -116,7 +118,8 @@ Add to `contracts/components/schemas/DelegateRunAction.yaml` (which keeps `addit
       - repo
     description: >
       Optional (action="run" only). When present, the child works in its own
-      linked git worktree copy of the named repository instead of the shared
+      complete copy (own .git; 25 Dec 2026, was "linked git worktree copy")
+      of the named repository instead of the shared
       workspace folder. When absent, today's behaviour applies unchanged
       (ADR-032): the child works in the shared workspace folder — or in the
       parent's isolated copy when the parent has one and the child inherits
@@ -257,11 +260,24 @@ Appended to the child's final hand-back and to stop notices, assembled by Omnipu
 
 | Situation | Exact text |
 |---|---|
-| Copy kept (final end, changes found) | `<helper> finished in its own copy of <repo>. Its changes are kept, not merged: folder <path>, branch <branch>, based on <repo> at commit <base>. Your own uncommitted edits in <repo> were not part of the copy. Merge the branch when you are ready, or remove the copy afterwards.` |
-| Copy removed (final end, clean) | `<helper> left <repo> unchanged, so its isolated copy and branch were removed.` |
+| Copy kept (final end, changes found) | `<helper> finished in its own copy of <repo>. Its changes are kept, not merged: folder <path>, branch <branch> in <repo>, based on <repo> at commit <base>. Your own uncommitted edits in <repo> were not part of the copy.<work-on-branch> Please merge the branch in the project; don't run git in the helper's folder.` |
+| Copy removed (final end, clean) | `<helper> left <repo> unchanged, so its isolated copy was removed.` |
 | Removal deferred or failed (visible, copy stays) | `Its isolated copy was not removed (<reason>). It stays at folder <path>.` |
 | Partial removal (visible, remains named) | `Its isolated copy was only partly removed (<what remains>). Nothing else was deleted.` |
-| Stop notice (every stop; copy kept) | `Its isolated copy is kept for when it resumes: folder <path>, branch <branch>. Nothing was merged.` |
+| Stop notice (every stop; copy kept; the branch is not in the project yet) | `Its isolated copy is kept for when it resumes: folder <path>. Nothing was merged.` |
+| Stop notice (copy kept; an earlier round already brought the branch into the project) | `Its isolated copy is kept for when it resumes: folder <path>, branch <branch> in <repo>. Nothing was merged.` |
+| Stop notice (copy kept; an earlier round could not bring the branch into the project) | `Its isolated copy is kept for when it resumes: folder <path>. Its work could not be brought into the project: <reason>. Nothing was merged.` |
+
+25 Dec 2026: the copy-kept, copy-removed and stop-notice sentences above now follow the product word for word (hands-on rows H2, H3 and H6 found the older spec text). `<work-on-branch>` is empty when all the helper's work is on the branch, else a space and one of `Some of its work is only in that folder, not on the branch: uncommitted files or commits on another branch.` or `It could not be checked whether all its work is on the branch, so please look in that folder too.` While the helper runs, its branch exists only inside its copy; the branch is named once it has been brought into the project at a run end. Earlier text: ~~`… folder <path>, branch <branch>, based on <repo> at commit <base>. Your own uncommitted edits in <repo> were not part of the copy. Merge the branch when you are ready, or remove the copy afterwards.`~~ ~~`<helper> left <repo> unchanged, so its isolated copy and branch were removed.`~~ ~~`Its isolated copy is kept for when it resumes: folder <path>, branch <branch>. Nothing was merged.`~~ Product source at commit 675e12bcf:
+
+| Sentence | Product source |
+|---|---|
+| Copy kept | `pkg/agent/isolation_end.go:422` (`isolationEndLine`, case `res.fetched`) |
+| `<work-on-branch>` | `pkg/tools/delegate_status.go:736` (`IsolationOutsideBranchSentence`), `:741` (`IsolationOutsideUncheckedSentence`), chosen by `IsolationWorkOnBranchSentence` at `:747` |
+| Copy removed | `pkg/agent/isolation_end.go:412` (`isolationEndLine`, case `res.removed`) |
+| Stop notice, branch not in the project yet | `pkg/agent/isolation_copy.go:820` and `:828` (`isolationStopNoticeLine`) |
+| Stop notice, branch already in the project | `pkg/agent/isolation_copy.go:822` |
+| Stop notice, branch could not be brought in | `pkg/agent/isolation_copy.go:825` |
 
 ## API and Data
 
@@ -428,7 +444,7 @@ This feature touches `pkg/sandbox`, `pkg/gitevidence` and the shell's per-turn r
 
 Against `docs/security.md` and `docs/tools.md`: the feature widens what a delegated child may write (the one `.git` grant) and adds git to the image; both pages get matching updates (DOC-002, DOC-003). No approval flow changes: who is asked for an approval during an isolated child follows the #2181 B4 rule unchanged.
 
-Also documented, not prevented (same minimalism as CA-8): a child that runs `git stash` in its copy touches the stash ref shared by all worktrees of that repository, and a child could create or move refs in the shared `.git`. These are known consequences of S6, recorded here and in the docs update; no new shell rule is added by this feature.
+~~Also documented, not prevented (same minimalism as CA-8): a child that runs `git stash` in its copy touches the stash ref shared by all worktrees of that repository, and a child could create or move refs in the shared `.git`. These are known consequences of S6, recorded here and in the docs update; no new shell rule is added by this feature.~~ **25 Dec 2026:** no longer applies: the copy has its own `.git`, so a stash or a ref change in the copy stays in the copy.
 
 ---
 
@@ -587,7 +603,7 @@ None. Every point this spec needs is settled by the binding inputs, and the two 
 - **Given** a child finishing its isolated run with no tracked change, no untracked file and no new commit
 - **When** the run reaches its final end and the run end step applies the check
 - **Then** the copy folder is gone and the branch is gone
-- **And** the hand-back contains the exact clean line `…left <repo> unchanged, so its isolated copy and branch were removed.`
+- **And** the hand-back contains the exact clean line `…left <repo> unchanged, so its isolated copy was removed.` (25 Dec 2026: was ~~`…so its isolated copy and branch were removed.`~~, see "Hand-back and stop-notice texts")
 
 #### Scenario: Stop never removes a child's copy
 
@@ -597,7 +613,7 @@ None. Every point this spec needs is settled by the binding inputs, and the two 
 - **Given** a running isolated child whose copy has no changes
 - **When** its parent stops it
 - **Then** the copy folder and branch still exist on disk
-- **And** the stop notice contains the exact line `Its isolated copy is kept for when it resumes: folder <path>, branch <branch>. Nothing was merged.` with the real values
+- **And** the stop notice contains the exact line `Its isolated copy is kept for when it resumes: folder <path>. Nothing was merged.` with the real values (25 Dec 2026: was ~~`…folder <path>, branch <branch>. Nothing was merged.`~~; the branch is named only once it is in the project, see "Hand-back and stop-notice texts")
 - **But** no branch or folder was deleted by the stop
 
 #### Scenario: Changed helper's copy is kept and named in the hand-back
@@ -1248,6 +1264,9 @@ Integration assertions must observe the real outcomes — the folder on disk, th
 | H8 | US-5 AS1 | Delegate without isolation; run the pre-change regression set | Behaviour identical to today; no `children/` folder | Default path | Re-drive a plain delegation | Yes — permanent regression row |
 | H9 | US-8 AS1 | In a real Docker install of the release image, ask an agent to delegate with isolation | The image's git works; the copy is created; no missing-git refusal | Release image (FR-019) | Validator re-drives on its own Docker install | Partially — needs the built image |
 | H10 | US-7 AS1 | In two isolated sibling sessions, run an `environment_setup` install of the same tool | Two separate install folders, one per copy; neither sees the other's | `environment_setup` under a copy | Re-drive one sibling's install and inspect both folders | Yes |
+| H11 | US-1 AS2, then US-3 AS1 (FR-010, FR-011) | With the kernel sandbox on (Process Sandbox set to Enforce), delegate a helper with isolation that creates a new file at the top level of its copy and commits it there; let it finish | The file and the commit are made without a sandbox refusal; the commit is on the branch `worktree-<child-session-id>` in the copy; after the run end that branch, with the commit, is in the project repository; the project's `main` branch and working folder are unchanged; the hand-back names the folder and the branch | Sandbox rules under a copy + run end hand-over | Re-drive on its own instance with the sandbox on; check the commit with `git log worktree-<child-session-id>` in the project and that `main` did not move | Yes |
+
+25 Dec 2026: row H11 added (a new file at the top of the copy, committed with the kernel sandbox on, arrives in the project on its branch, not on `main`). Rows H7 and H9, and the setup step that creates a new project under `work/` (first commit included), are also run with the kernel sandbox on (Process Sandbox set to Enforce); a run with the sandbox off is recorded as such and does not stand in for these rows.
 
 ### Test Implementation Order
 
@@ -1448,7 +1467,7 @@ Deciding fact: which `.git` the target resolves to, not whether the path starts 
 - **FR-005**: The system MUST refuse an isolation request with the S5 text verbatim when git is not installed: `<helper> was not started: an isolated copy needs git, which is not installed here.` (S5).
 - **FR-006**: The system MUST refuse re-isolation from a session that already works in an isolated copy (R5); its non-isolated helpers inherit the copy (S8).
 - **FR-007**: The system MUST create every copy at `workspaces/<workspace-id>/children/<child-session-id>/`, outside `work/`; the copy's place needs no change to `pkg/sandbox/gitguard.go` (CA-2 A). The guard is narrowed only as FR-020 states (founder Q4, 21 Dec 2026).
-- **FR-008**: The system MUST create the copy as a linked git worktree on a new branch `worktree-<child-session-id>`, based on the repository's cached `origin/HEAD` commit when one exists — which takes precedence over any local HEAD state, including a detached HEAD — else on its current HEAD commit, with no network fetch (CA-7 A).
+- **FR-008**: The system MUST create the copy as a complete copy with its own `.git`, on a new branch (25 Dec 2026: was ~~as a linked git worktree on a new branch~~) `worktree-<child-session-id>`, based on the repository's cached `origin/HEAD` commit when one exists — which takes precedence over any local HEAD state, including a detached HEAD — else on its current HEAD commit, with no network fetch (CA-7 A).
 - **FR-009**: The system MUST create the copy at admission — never at queue time — whether admission runs immediately after launch or after the request leaves the concurrency queue, and record it on the child session in a server-only field; admission MUST distinguish three cases (MAJ-007): first creation repeats all pre-launch checks (R1–R7 + R9, including the branch-collision rule); continuation of an existing binding creates no copy and checks no collision; recovery of an unbound same-session creation repeats the path/source/authority checks, verifies the recovery candidate, and does **not** apply the collision rule — and resolves and saves the base commit once, at admission — before creating the copy, on the session record (a recovery adopts the base that record already holds; FR-037) (D4 table, D6, the admission-cases table, CA-5 A, FR-030, FR-037).
 - **FR-010**: The system MUST root an isolated child's turn in its copy through the shared work-folder resolver, so file tools, shell, sandbox rules and installs follow the copy (CA-4 A). The copy override rides the resolver's existing dir-override slot — the same precedence point as the plan-resume tree (`pkg/agent/workspace_reroot.go::resumeWorkDirOverrideFromContext`, set by `::WithResumeWorkDirOverride`): it roots the turn after the two agent-home branch points (the System-Agent `::WithSystemAgentAgentHomeOverride` request and `coreagent.IDOmnipus`'s unconditional agent-home rooting, both inside `pkg/agent/workspace_reroot.go::resolveTurnWorkDirAndWorkspaceOrRefuse`) and before workspace resolution (`workspace.FindForAgentPreferring`); the two dir overrides are mutually exclusive by session kind — a delegated isolated helper is never a Play-resumed plan member — and the defensive tiebreak if both were ever set is today's code order, the resume tree first (CA spec check 16:31Z, FR-010 ranking).
 - **FR-011**: The system MUST grant an isolated child read-write access to exactly the one named repository's `.git` directory — nothing wider — so the child can commit; this sandbox rule change gets the security review (HARD-RULES R9) before build and the result goes to the founder as a security note (S6).
@@ -1519,8 +1538,8 @@ No other user-visible behaviour changes; `docs/tasks.md` and the delegation page
 | FR-007 | US-1 | Isolated helper works in its own copy… | isolation_turn_root | DOC-002 |
 | FR-008 | US-1 | Base is the cached remote default…; Child commits inside its copy | isolation_branch_and_base; isolation_turn_root | DOC-001 |
 | FR-009 | US-6 | A queued isolated child creates no copy; Copy creation failure settles the session at admission; A crash recovery keeps the original base; A foreign branch with the recovery name is refused (three admission cases: first creation, continuation, recovery) | isolation_lifecycle; TestIsolationDeferredAdmission; TestIsolationCrashBeforeBinding | none — server bookkeeping, no user-facing effect |
-| FR-010 | US-1 | Isolated helper works in its own copy…; Child commits inside its copy | isolation_turn_root; TestIsolationTurnRootOverrideRanking (override ranking) | DOC-001 |
-| FR-011 | US-1 | Child commits inside its copy | isolation_turn_root; security review receipt | DOC-002 |
+| FR-010 | US-1 | Isolated helper works in its own copy…; Child commits inside its copy | isolation_turn_root; TestIsolationTurnRootOverrideRanking (override ranking); H11 | DOC-001 |
+| FR-011 | US-1 | Child commits inside its copy | isolation_turn_root; security review receipt; H11 | DOC-002 |
 | FR-012 | US-2 | Clean helper's copy… | isolation_clean_vs_changed | DOC-001 |
 | FR-013 | US-3 | Changed helper's copy is kept and named… | isolation_clean_vs_changed | DOC-001 |
 | FR-014 | US-3 | Status and peek report a kept copy; Resume of a stopped child queues and reuses its copy; A partial removal keeps the surviving artifact named; Status reports recorded facts, not a live disk probe; Recorded disposition values survive continuation; A partial survivor without its checkout is refused truthfully | isolation_lifecycle; TestDelegateIsolationToolParity (retention transitions + survivor) | DOC-001 |
@@ -1741,3 +1760,5 @@ Applied from the Chief Architect's final parallel map, section 4 (omnipus-coordi
 23 Dec 2026: final parallel map corrections (items 1–5), status Approved; architect, Claude Opus 5.5.
 
 23 Dec 2026: the "redirect not delivered" report drops its closing resume advice when the cause is the final-end refusal (Chief Architect, spec check of the corrections); status line written bare.
+
+25 Dec 2026: hand-back, clean and stop-notice sentences follow the product word for word ("Hand-back and stop-notice texts" and the two scenarios quoting them); hands-on row H11 added and rows H7, H9 and the new-project setup step run with the kernel sandbox on ("Hands-on UAT rows"; Traceability FR-010, FR-011).

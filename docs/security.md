@@ -910,6 +910,18 @@ Text that is shortened for a notification, such as a long command in an approval
 
 Each account's notifications are stored in a file named from a one-way hash of the username, inside the `notifications` folder of your Omnipus data folder.
 
+## Helpers that work in an isolated copy
+
+A helper started by `delegate` with `isolation` works in its own copy of one project repository, not in the shared project folder. When to use one, and what the parent agent is told at the end, is in [Agents](agents.md). This section is about what keeps the copy apart from your project and from Omnipus's own files.
+
+- **A complete copy with its own git data.** The copy is a separate repository in a folder Omnipus keeps for the workspace's copies, outside the project folder. It has its own `.git` folder and shares nothing with the project's: no links, no shared store of file contents (git calls it the object store), no objects borrowed from the project. Your uncommitted changes are not copied.
+- **The helper works in the copy.** Its file tools, shell commands and installs use the copy as their working folder, under the same tool policy, approvals and kernel sandbox as any other helper. It can commit there, on its own branch `worktree-<session id>`.
+- **The copy is checked before every turn.** Before the helper starts, and before each new turn, Omnipus checks that the copy is still a plain copy of its own. The copy folder must be a real folder, not a link or a file. Its `.git` must be a real folder, not a link or a file that points somewhere else. That `.git` folder must not point to another repository's data or borrow objects from another repository, and its objects folder must hold no link or special file. If a rule fails, or the check cannot run, the helper does not work in the copy, nothing is brought into the project and the copy is not removed. The message names the reason, for example "its .git folder is a link".
+- **Omnipus's own git work reads no repository settings.** When Omnipus makes the copy, checks it at the end, or brings the helper's branch into the project, it runs none of the project's or the copy's settings, hooks or filters, and no git transfer runs between the two.
+- **Only the branch comes back, and nothing is merged.** At a run end, if the helper changed something, only its branch is brought into the project, and the message names it. Nothing is merged into your branches. Merge the branch in the project yourself; don't run git in the helper's folder.
+- **Some folders cannot be a source.** `delegate` refuses Omnipus's own record-keeping area, any folder inside the copies folder, and a repository that keeps its git data outside the workspace. The exact refusals are listed in [Agents](agents.md).
+- **Omnipus's own record-keeping repository is guarded.** Omnipus checks agents' git commands and refuses those it recognises as changing it, whether or not a helper works in a copy.
+
 ## Limits and things to watch
 
 - Security controls reduce risk but do not make every agent action safe. Read approval details before allowing a request.
