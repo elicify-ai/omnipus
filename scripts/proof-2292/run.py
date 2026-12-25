@@ -154,9 +154,14 @@ def fail_reason(code, step="setup"):
 
 def docker(args, timeout=90):
     """Run one docker command, capturing everything; nothing reaches stdout."""
-    return subprocess.run(
-        ["docker"] + args, capture_output=True, text=True, timeout=timeout, check=False
-    )
+    try:
+        return subprocess.run(
+            ["docker"] + args, capture_output=True, text=True, timeout=timeout, check=False
+        )
+    except subprocess.TimeoutExpired:
+        # The exception text carries the full argument list, keys included.
+        # Return a plain failure so it can never reach the public log.
+        return subprocess.CompletedProcess(["docker"], 124, "", "")
 
 
 def free_localhost_port():
