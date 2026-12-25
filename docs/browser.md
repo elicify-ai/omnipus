@@ -94,6 +94,25 @@ Other things to watch:
 - Your input pauses while the picture is not safe to click on — while the panel reconnects, resizes, or waits for the page to settle. A notice at the bottom says so, and input has its own Retry button when its connection drops.
 - Watching or closing the panel never stops the agent's run. Only the chat Stop button cancels a turn.
 
+## What the agent's browser tools say when a step fails
+
+The agent's browser tools (read an element's text, wait for an element, type into a field) answer a failed step with one clear reason and the step that helps next.
+
+| The tool says | What it means | What to do next |
+|---|---|---|
+| `element "..." not found — nothing matching it is on the page` | The page has no element matching the locator | Fix the locator or check the page. Answering dialogs or reloading does not help here |
+| `the element that ... matched first is gone — the page changed` | The page replaced the element the tool had picked, with one the locator may still match | Try the same locator again on the current page |
+| `did not become visible ... the check measured it hidden` | The element is on the page but hidden right now | Read it with `browser_get_text`, or retry the wait once it should be visible |
+| `on the page and visible right now` | The wait ended without finishing, although the element is there and visible | Try the same wait again; if it keeps failing, the tab is holding stale state |
+| a dialog is named, with `browser_handle_dialog` | A dialog is blocking the tab | Dismiss the dialog the message names, then retry |
+| `the tab stopped answering` | The tab did not answer even a small, freshly-started check | Handle the dialog if there is one, otherwise re-navigate |
+| `the final check ... failed: (reason)` | The page answered the check with an error, or changed under it | Retry; the reason is in the message |
+| `the tab went away (closed or crashed)` | Nothing is left to check | Re-open the page and retry |
+
+A failed wait can take up to three seconds longer than the requested budget: after the wait ends, the tool makes one small check on the page (up to three seconds) so it can name the real cause instead of guessing. Closing the tab or pressing Stop ends that check immediately. The workspace's browser page-timeout setting still caps the whole call.
+
+Typing with "clear first" turned on empties the field and then types. On a dropdown (a select), clearing means nothing is selected any more — every option is deselected, including on a list that allows several choices. A page that refuses the clear — form validation that puts the old value back, or a read-only or disabled field — gets an error that says so, and nothing is typed behind the refused clear. A button, a link or a plain div is refused with "not an editable field": they are not fields that can be typed into.
+
 ## Related pages
 
 - [previews](previews.md) — sites an agent serves for you open in this panel
