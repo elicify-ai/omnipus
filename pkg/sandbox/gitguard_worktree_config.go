@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -194,4 +195,24 @@ func readRegularBounded(f *os.File, limit int64) ([]byte, bool) {
 		return nil, false
 	}
 	return data, true
+}
+
+// readDirNoBlock lists the folder p like os.ReadDir, sorted by name, but opens
+// it without blocking, so a named pipe swapped in for the folder after an
+// earlier check fails at once instead of hanging the guard.
+func readDirNoBlock(p string) ([]fs.DirEntry, error) {
+	f, err := openGitFileNoBlock(p)
+	if err != nil {
+		return nil, err
+	}
+	entries, readErr := f.ReadDir(-1)
+	// A failed close counts as a failed read, which fails closed.
+	if closeErr := f.Close(); readErr == nil && closeErr != nil {
+		readErr = closeErr
+	}
+	if readErr != nil {
+		return nil, readErr
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries, nil
 }

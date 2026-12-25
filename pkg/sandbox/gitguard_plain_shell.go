@@ -295,7 +295,7 @@ func (g *GitGuard) plainGitInit(args []string, effCwd string) ExecDecision {
 	case err != nil || !info.IsDir():
 		return refuse(where)
 	default:
-		entries, rerr := os.ReadDir(target)
+		entries, rerr := readDirNoBlock(target)
 		if rerr != nil || len(entries) > 0 {
 			return refuse(where)
 		}

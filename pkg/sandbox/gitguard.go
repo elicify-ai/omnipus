@@ -434,7 +434,7 @@ func (g *GitGuard) classifyGitEntry(p string, explicit bool) (repoVerdict, strin
 		// A git folder whose metadata cannot be read is a route that cannot
 		// be resolved: fail closed (FR-020, D9 row 6d). Only a readable but
 		// invalid folder is skipped, as git skips it.
-		if _, readErr := os.ReadDir(target); readErr != nil {
+		if _, readErr := readDirNoBlock(target); readErr != nil {
 			return repoUnknown, ""
 		}
 		if !validGitDir(target) {
@@ -564,7 +564,7 @@ func (g *GitGuard) verdictForGitDir(gitDir string) (repoVerdict, string) {
 		}
 	}
 	for _, d := range []string{gitDir, common} {
-		entries, err := os.ReadDir(d)
+		entries, err := readDirNoBlock(d)
 		if err != nil {
 			return repoUnknown, ""
 		}
