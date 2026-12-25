@@ -257,11 +257,24 @@ Appended to the child's final hand-back and to stop notices, assembled by Omnipu
 
 | Situation | Exact text |
 |---|---|
-| Copy kept (final end, changes found) | `<helper> finished in its own copy of <repo>. Its changes are kept, not merged: folder <path>, branch <branch>, based on <repo> at commit <base>. Your own uncommitted edits in <repo> were not part of the copy. Merge the branch when you are ready, or remove the copy afterwards.` |
-| Copy removed (final end, clean) | `<helper> left <repo> unchanged, so its isolated copy and branch were removed.` |
+| Copy kept (final end, changes found) | `<helper> finished in its own copy of <repo>. Its changes are kept, not merged: folder <path>, branch <branch> in <repo>, based on <repo> at commit <base>. Your own uncommitted edits in <repo> were not part of the copy.<work-on-branch> Please merge the branch in the project; don't run git in the helper's folder.` |
+| Copy removed (final end, clean) | `<helper> left <repo> unchanged, so its isolated copy was removed.` |
 | Removal deferred or failed (visible, copy stays) | `Its isolated copy was not removed (<reason>). It stays at folder <path>.` |
 | Partial removal (visible, remains named) | `Its isolated copy was only partly removed (<what remains>). Nothing else was deleted.` |
-| Stop notice (every stop; copy kept) | `Its isolated copy is kept for when it resumes: folder <path>, branch <branch>. Nothing was merged.` |
+| Stop notice (every stop; copy kept; the branch is not in the project yet) | `Its isolated copy is kept for when it resumes: folder <path>. Nothing was merged.` |
+| Stop notice (copy kept; an earlier round already brought the branch into the project) | `Its isolated copy is kept for when it resumes: folder <path>, branch <branch> in <repo>. Nothing was merged.` |
+| Stop notice (copy kept; an earlier round could not bring the branch into the project) | `Its isolated copy is kept for when it resumes: folder <path>. Its work could not be brought into the project: <reason>. Nothing was merged.` |
+
+25 Dec 2026: the copy-kept, copy-removed and stop-notice sentences above now follow the product word for word (hands-on rows H2, H3 and H6 found the older spec text). `<work-on-branch>` is empty when all the helper's work is on the branch, else a space and one of `Some of its work is only in that folder, not on the branch: uncommitted files or commits on another branch.` or `It could not be checked whether all its work is on the branch, so please look in that folder too.` While the helper runs, its branch exists only inside its copy; the branch is named once it has been brought into the project at a run end. Earlier text: ~~`… folder <path>, branch <branch>, based on <repo> at commit <base>. Your own uncommitted edits in <repo> were not part of the copy. Merge the branch when you are ready, or remove the copy afterwards.`~~ ~~`<helper> left <repo> unchanged, so its isolated copy and branch were removed.`~~ ~~`Its isolated copy is kept for when it resumes: folder <path>, branch <branch>. Nothing was merged.`~~ Product source at commit 675e12bcf:
+
+| Sentence | Product source |
+|---|---|
+| Copy kept | `pkg/agent/isolation_end.go:422` (`isolationEndLine`, case `res.fetched`) |
+| `<work-on-branch>` | `pkg/tools/delegate_status.go:736` (`IsolationOutsideBranchSentence`), `:741` (`IsolationOutsideUncheckedSentence`), chosen by `IsolationWorkOnBranchSentence` at `:747` |
+| Copy removed | `pkg/agent/isolation_end.go:412` (`isolationEndLine`, case `res.removed`) |
+| Stop notice, branch not in the project yet | `pkg/agent/isolation_copy.go:820` and `:828` (`isolationStopNoticeLine`) |
+| Stop notice, branch already in the project | `pkg/agent/isolation_copy.go:822` |
+| Stop notice, branch could not be brought in | `pkg/agent/isolation_copy.go:825` |
 
 ## API and Data
 
@@ -587,7 +600,7 @@ None. Every point this spec needs is settled by the binding inputs, and the two 
 - **Given** a child finishing its isolated run with no tracked change, no untracked file and no new commit
 - **When** the run reaches its final end and the run end step applies the check
 - **Then** the copy folder is gone and the branch is gone
-- **And** the hand-back contains the exact clean line `…left <repo> unchanged, so its isolated copy and branch were removed.`
+- **And** the hand-back contains the exact clean line `…left <repo> unchanged, so its isolated copy was removed.` (25 Dec 2026: was ~~`…so its isolated copy and branch were removed.`~~, see "Hand-back and stop-notice texts")
 
 #### Scenario: Stop never removes a child's copy
 
@@ -597,7 +610,7 @@ None. Every point this spec needs is settled by the binding inputs, and the two 
 - **Given** a running isolated child whose copy has no changes
 - **When** its parent stops it
 - **Then** the copy folder and branch still exist on disk
-- **And** the stop notice contains the exact line `Its isolated copy is kept for when it resumes: folder <path>, branch <branch>. Nothing was merged.` with the real values
+- **And** the stop notice contains the exact line `Its isolated copy is kept for when it resumes: folder <path>. Nothing was merged.` with the real values (25 Dec 2026: was ~~`…folder <path>, branch <branch>. Nothing was merged.`~~; the branch is named only once it is in the project, see "Hand-back and stop-notice texts")
 - **But** no branch or folder was deleted by the stop
 
 #### Scenario: Changed helper's copy is kept and named in the hand-back
@@ -1248,6 +1261,9 @@ Integration assertions must observe the real outcomes — the folder on disk, th
 | H8 | US-5 AS1 | Delegate without isolation; run the pre-change regression set | Behaviour identical to today; no `children/` folder | Default path | Re-drive a plain delegation | Yes — permanent regression row |
 | H9 | US-8 AS1 | In a real Docker install of the release image, ask an agent to delegate with isolation | The image's git works; the copy is created; no missing-git refusal | Release image (FR-019) | Validator re-drives on its own Docker install | Partially — needs the built image |
 | H10 | US-7 AS1 | In two isolated sibling sessions, run an `environment_setup` install of the same tool | Two separate install folders, one per copy; neither sees the other's | `environment_setup` under a copy | Re-drive one sibling's install and inspect both folders | Yes |
+| H11 | US-1 AS2, then US-3 AS1 (FR-010, FR-011) | With the kernel sandbox on (Process Sandbox set to Enforce), delegate a helper with isolation that creates a new file at the top level of its copy and commits it there; let it finish | The file and the commit are made without a sandbox refusal; the commit is on the branch `worktree-<child-session-id>` in the copy; after the run end that branch, with the commit, is in the project repository; the project's `main` branch and working folder are unchanged; the hand-back names the folder and the branch | Sandbox rules under a copy + run end hand-over | Re-drive on its own instance with the sandbox on; check the commit with `git log worktree-<child-session-id>` in the project and that `main` did not move | Yes |
+
+25 Dec 2026: row H11 added (a new file at the top of the copy, committed with the kernel sandbox on, arrives in the project on its branch, not on `main`). Rows H7 and H9, and the setup step that creates a new project under `work/` (first commit included), are also run with the kernel sandbox on (Process Sandbox set to Enforce); a run with the sandbox off is recorded as such and does not stand in for these rows.
 
 ### Test Implementation Order
 
@@ -1519,8 +1535,8 @@ No other user-visible behaviour changes; `docs/tasks.md` and the delegation page
 | FR-007 | US-1 | Isolated helper works in its own copy… | isolation_turn_root | DOC-002 |
 | FR-008 | US-1 | Base is the cached remote default…; Child commits inside its copy | isolation_branch_and_base; isolation_turn_root | DOC-001 |
 | FR-009 | US-6 | A queued isolated child creates no copy; Copy creation failure settles the session at admission; A crash recovery keeps the original base; A foreign branch with the recovery name is refused (three admission cases: first creation, continuation, recovery) | isolation_lifecycle; TestIsolationDeferredAdmission; TestIsolationCrashBeforeBinding | none — server bookkeeping, no user-facing effect |
-| FR-010 | US-1 | Isolated helper works in its own copy…; Child commits inside its copy | isolation_turn_root; TestIsolationTurnRootOverrideRanking (override ranking) | DOC-001 |
-| FR-011 | US-1 | Child commits inside its copy | isolation_turn_root; security review receipt | DOC-002 |
+| FR-010 | US-1 | Isolated helper works in its own copy…; Child commits inside its copy | isolation_turn_root; TestIsolationTurnRootOverrideRanking (override ranking); H11 | DOC-001 |
+| FR-011 | US-1 | Child commits inside its copy | isolation_turn_root; security review receipt; H11 | DOC-002 |
 | FR-012 | US-2 | Clean helper's copy… | isolation_clean_vs_changed | DOC-001 |
 | FR-013 | US-3 | Changed helper's copy is kept and named… | isolation_clean_vs_changed | DOC-001 |
 | FR-014 | US-3 | Status and peek report a kept copy; Resume of a stopped child queues and reuses its copy; A partial removal keeps the surviving artifact named; Status reports recorded facts, not a live disk probe; Recorded disposition values survive continuation; A partial survivor without its checkout is refused truthfully | isolation_lifecycle; TestDelegateIsolationToolParity (retention transitions + survivor) | DOC-001 |
@@ -1741,3 +1757,5 @@ Applied from the Chief Architect's final parallel map, section 4 (omnipus-coordi
 23 Dec 2026: final parallel map corrections (items 1–5), status Approved; architect, Claude Opus 5.5.
 
 23 Dec 2026: the "redirect not delivered" report drops its closing resume advice when the cause is the final-end refusal (Chief Architect, spec check of the corrections); status line written bare.
+
+25 Dec 2026: hand-back, clean and stop-notice sentences follow the product word for word ("Hand-back and stop-notice texts" and the two scenarios quoting them); hands-on row H11 added and rows H7, H9 and the new-project setup step run with the kernel sandbox on ("Hands-on UAT rows"; Traceability FR-010, FR-011).
