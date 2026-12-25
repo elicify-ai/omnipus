@@ -165,20 +165,25 @@ function failure(code: LLMErrorCode, message: string, extra: Partial<LLMError> =
   return { code, message, retryable: false, message_assembled: true, ...extra }
 }
 
-/** A failed reply as it arrives while the chat is open, or as a reload replays it. */
-function arrive(route: Route, llmError: LLMError): void {
+/**
+ * A failed reply as it arrives while the chat is open, or as a reload replays
+ * it. A saved turn ID, when given, travels as the server sends it: on the saved
+ * entry and on the replayed frame's history origin.
+ */
+function arrive(route: Route, llmError: LLMError, turnId?: string): void {
   if (route === 'live') {
     receive({ type: 'error', session_id: SID, message: llmError.message, payload: { llm_error: llmError } })
     return
   }
-  const saved = entry(1, { id: ENTRY, type: 'system', role: 'system', status: 'error', content: llmError.message, timestamp: AT })
+  const turn = turnId === undefined ? {} : { turn_id: turnId }
+  const saved = entry(1, { id: ENTRY, type: 'system', role: 'system', status: 'error', content: llmError.message, timestamp: AT, ...turn })
   // A reload carries only what is saved (§7.4, §13.7): never the raw detail,
   // the HTTP status or the request ID.
   const { code, message, retryable, provider_says: said } = llmError
   const host = llmError.facts?.host
   const replayed: ReplayErrorFrame = {
     type: 'replay_error', session_id: SID, entry_id: ENTRY, timestamp: AT, kind: 'error', message,
-    history_origin: { position: saved.history_position!, entry_id: ENTRY, timestamp: AT },
+    history_origin: { position: saved.history_position!, entry_id: ENTRY, timestamp: AT, ...turn },
     payload: { llm_error: { code, message, retryable, message_assembled: true, ...(said ? { provider_says: said } : {}), ...(host ? { facts: { host } } : {}) } },
   }
   receive(
@@ -295,10 +300,10 @@ describe('the technical details of a failed reply', () => {
   const failed = (facts: LLMError['facts'], raw?: string) =>
     failure('provider_error', SENTENCE, { failure_class: 'api', facts, ...(raw ? { detail: raw } : {}) })
 
-  async function arriveAt(level: 'normal' | 'verbose' | 'debug', route: Route, llmError: LLMError): Promise<void> {
+  async function arriveAt(level: 'normal' | 'verbose' | 'debug', route: Route, llmError: LLMError, turnId?: string): Promise<void> {
     act(() => { useChatPreferencesStore.getState().setDetailLevel(level) })
     await renderScreen()
-    arrive(route, llmError)
+    arrive(route, llmError, turnId)
   }
   const blocks = () => within(history()).queryAllByTestId('error-detail-disclosure') as HTMLDetailsElement[]
   const bodyOf = (block: HTMLDetailsElement) => {
@@ -354,10 +359,35 @@ describe('the technical details of a failed reply', () => {
     expect(outsideDetails()).not.toContain('503')
   })
 
-  it.each(['verbose', 'debug'] as const)('%s: a reload has no live facts, so there is no empty block', async (level) => {
-    await arriveAt(level, 'after a reload', failed({ ...BOTH, host: 'openrouter.ai' }, RAW))
+  // S-64: a reloaded failed reply has no stored details. At Verbose the part
+  // stays away; at Debug it holds the chat ID and the turn ID, and no live fact.
+  const TURN = 'turn-63'
+  async function reloaded(level: 'verbose' | 'debug'): Promise<void> {
+    await arriveAt(level, 'after a reload', failed({ ...BOTH, host: 'openrouter.ai' }, RAW), TURN)
     expectFailedReplyDrawn()
+    const row = getMessages(useChatStore.getState().sessionsById[SID]).find((message) => message.status === 'error')
+    expect(row?.turnId, 'instrument: the saved turn reached the reloaded row').toBe(TURN)
+  }
+
+  it('verbose: after a reload there are no live facts, so no block', async () => {
+    await reloaded('verbose')
     expect(blocks()).toHaveLength(0)
+    expect(outsideDetails()).not.toContain('503')
+  })
+
+  it('debug: after a reload the block holds the chat ID and the turn ID, and nothing else', async () => {
+    await reloaded('debug')
+    expect(blocks(), 'one technical details block').toHaveLength(1)
+    const block = blocks()[0]!
+    const body = bodyOf(block)
+    const chatLine = new RegExp(`Chat ID\\W+${SID}`, 'i')
+    const turnLine = new RegExp(`Turn ID\\W+${TURN}`, 'i')
+    expect(body).toMatch(chatLine)
+    expect(body).toMatch(turnLine)
+    expect(body.replace(chatLine, '').replace(turnLine, '').trim(), 'nothing besides the two ids').toBe('')
+    for (const liveFact of ['503', 'HTTP status', 'Request ID', 'req-503-fixture', RAW]) {
+      expect(block.textContent, `no live fact after a reload: ${liveFact}`).not.toContain(liveFact)
+    }
     expect(outsideDetails()).not.toContain('503')
   })
 })

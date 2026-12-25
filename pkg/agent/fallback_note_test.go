@@ -279,6 +279,39 @@ func TestFallbackNote_MultiHopChain_NamesPrimary_MIN103(t *testing.T) {
 		"the intermediate candidate must not appear anywhere in the note")
 }
 
+// ── S-107 control: no provider words, the plain sentence ──────────────────
+//
+// Notifications spec §11.4 item 3: the note quotes the provider's own words
+// only when the first model's answer carried some. A 429 with an empty body
+// carries none, so the sentence ends at "was unavailable." with no quote.
+func TestFallbackNote_NoProviderWords_PlainSentence(t *testing.T) {
+	store, sid := fbNoteStore(t)
+	ts := fbNoteTurnState(store, sid, "turn-fb-no-words")
+
+	candidates := []providers.FallbackCandidate{
+		{Provider: "prov", Model: fbNotePrimary},
+		{Provider: "prov", Model: fbNoteFinal},
+	}
+	chain := providers.NewFallbackChain(providers.NewCooldownTracker())
+	fbResult, err := chain.Execute(context.Background(), candidates, func(_ context.Context, _, model string) (*providers.LLMResponse, error) {
+		if model == fbNotePrimary {
+			return nil, &common.ProviderError{Status: 429, RetryAfterSeconds: 3600}
+		}
+		return &providers.LLMResponse{Content: "answered by " + model, FinishReason: "stop"}, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, fbNoteFinal, fbResult.Model, "the chain must answer from the fallback")
+
+	ts.queueProviderFallbackNote(fbResult.Model, fbResult.Attempts)
+	ts.writePendingFallbackNotes()
+
+	notes := fbNoteEntries(t, store, sid)
+	require.Len(t, notes, 1)
+	require.Equal(t, "Answered by the Fallback model (final-x2) because primary-y was unavailable.", notes[0].Content)
+	require.Equal(t, fbNotePrimary, notes[0].UnavailableModel)
+	require.Equal(t, "rate_limited", notes[0].UnavailableCode)
+}
+
 // ── Row 33(d) / FB-4/MIN-103: once per turn and pair survives a restart ───
 //
 // Turn 1 persists the (primary-y, final-x2) note. The store is then closed

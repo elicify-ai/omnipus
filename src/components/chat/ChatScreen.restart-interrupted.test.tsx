@@ -766,7 +766,11 @@ describe('S-59 — a newer turn removes the restart notice and its button', () =
     expectNoticeAndButtonGone()
   })
 
-  it('a reload finds a newer turn in the history while the saved list still says interrupted', async () => {
+  // The server side of this case is pinned by pkg/gateway
+  // i1_restart_new_turn_projection_test.go: once the newer turn ended, the
+  // session list says "done" and carries no stop note.
+  it('a reload finds a newer turn in the history and the saved list says done', async () => {
+    savedLifecycle = 'done'
     feed([
       { ...makeSnapshotHistory(3), type: 'session_snapshot', session_id: SID, seq: 9, boot_id: 'boot-2', reason: 'boot_mismatch' },
       { type: 'session_state', session_id: SID, user_id: 'u1', pending_approvals: [], emitted_at: '2026-10-07T06:02:00Z' },

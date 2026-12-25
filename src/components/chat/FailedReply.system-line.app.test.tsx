@@ -14,7 +14,7 @@ import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { pendingRedirectSids } from '@/store/chat/runtime-state'
 import { useSessionStore } from '@/store/session'
-import { compactText, LIVE_REGIONS } from '@/test/errorLine'
+import { compactText, LIVE_REGIONS, watchSpoken } from '@/test/errorLine'
 import { json, MAIN_ID } from '../../../tests/l1-room-ui/harness'
 import {
   emitFromGateway, mountStage1App, resetStage1App, settledMainChat, Stage1Network, stopStage1App,
@@ -35,10 +35,10 @@ const PROVIDERS: Provider[] = [{
 let layout: ReturnType<typeof installHistoryLayout> | undefined
 let network: Stage1Network | undefined
 let checkRequests = true
-const observers: MutationObserver[] = []
+const watchers: Array<() => void> = []
 
 afterEach(async () => {
-  observers.splice(0).forEach((observer) => observer.disconnect())
+  watchers.splice(0).forEach((stop) => stop())
   await stopStage1App()
   await drainVirtualScrollTimer()
   layout?.restore()
@@ -79,23 +79,17 @@ const failureFrame = (llm_error: LLMError): ServerFrame =>
 const failed = (code: LLMError['code'], message: string = SENTENCE): LLMError =>
   ({ code, message, retryable: false, message_assembled: true })
 
-/** Counts each time a live region starts to hold `text` (one announcement). */
+/**
+ * Counts the announcements of `text`: what a live region already holds, plus each
+ * piece of text put into one afterwards, even when it is removed again at once.
+ */
 function watchAnnouncements(text: string): () => number {
   const wanted = compactText(text)
-  const holding = new Set<Element>()
-  let count = 0
-  const check = () => {
-    const now = new Set(Array.from(document.body.querySelectorAll(LIVE_REGIONS))
-      .filter((region) => compactText(region.textContent ?? '').includes(wanted)))
-    for (const region of now) if (!holding.has(region)) count += 1
-    holding.clear()
-    for (const region of now) holding.add(region)
-  }
-  const observer = new MutationObserver(check)
-  observer.observe(document.body, { subtree: true, childList: true, characterData: true })
-  observers.push(observer)
-  check()
-  return () => { check(); return count }
+  const already = Array.from(document.body.querySelectorAll(LIVE_REGIONS))
+    .filter((region) => compactText(region.textContent ?? '').includes(wanted)).length
+  const watch = watchSpoken(text)
+  watchers.push(watch.stop)
+  return () => already + watch.heard().length
 }
 
 /** The elements of the message list that draw `text` themselves, outside any live region. */

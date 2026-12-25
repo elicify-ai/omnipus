@@ -21,6 +21,70 @@ export function compactText(value: string): string {
   return value.replace(/\s/g, '')
 }
 
+/**
+ * Watches for text holding `text` being put into a live region from now on,
+ * which is what a screen reader speaks. It reads the mutation records, so a
+ * sentence that appears and is removed again before the watcher runs is still
+ * seen. Each piece of page content is heard once; text that only leaves a region
+ * is not spoken. `heard` gives what was put in, in order.
+ */
+export function watchSpoken(text: string): { heard: () => string[]; stop: () => void } {
+  const wanted = compactText(text)
+  const seen = new Set<Node>()
+  const heard: string[] = []
+  const liveRegionOf = (node: Node) => {
+    const element = node instanceof Element ? node : node.parentElement
+    const region = element?.closest(LIVE_REGIONS) ?? null
+    return region?.getAttribute('aria-live') === 'off' ? null : region
+  }
+  // What a screen reader is given when `node` is put at `place`. The place still
+  // tells the region when the content has since been removed.
+  const given = (node: Node, place: Node): Node[] => {
+    if (liveRegionOf(place)) return [node]
+    if (!(node instanceof Element)) return []
+    return [node, ...Array.from(node.querySelectorAll(LIVE_REGIONS))].filter((region) => liveRegionOf(region) === region)
+  }
+  const collect = (records: MutationRecord[]) => {
+    const found = records
+      .flatMap((record) => record.type === 'characterData'
+        ? given(record.target, record.target.parentNode ?? record.target)
+        : Array.from(record.addedNodes).flatMap((node) => given(node, record.target)))
+      .filter((node) => compactText(node.textContent ?? '').includes(wanted))
+    for (const node of found) {
+      // A region that arrives together with the content put into it is heard once, as that content.
+      if (seen.has(node) || found.some((other) => other !== node && node.contains(other))) continue
+      seen.add(node)
+      heard.push(node.textContent ?? '')
+    }
+  }
+  const observer = new MutationObserver(collect)
+  observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+  return {
+    heard: () => {
+      collect(observer.takeRecords())
+      return heard
+    },
+    stop: () => observer.disconnect(),
+  }
+}
+
+/**
+ * The line sits in the message column: the composer's centred column
+ * (ChatColumn: mx-auto, w-full, max-w-3xl) that every chat notice shares
+ * (#2059), with no centred wrapper between it and `root`. jsdom has no layout,
+ * so the class contract is what is checked.
+ */
+export function expectInMessageColumn(line: HTMLElement | undefined, root: HTMLElement): void {
+  expect(line, 'instrument: there is a line to place').toBeDefined()
+  if (!line) return
+  const column = line.closest<HTMLElement>('[data-chat-column]')
+  expect(column !== null && root.contains(column), 'the line is in the message column').toBe(true)
+  expect(column?.className.split(/\s+/)).toEqual(expect.arrayContaining(['mx-auto', 'w-full', 'max-w-3xl']))
+  for (let el: HTMLElement | null = line; el && el !== root; el = el.parentElement) {
+    expect(el.className.split(/\s+/), `no centred wrapper on <${el.tagName.toLowerCase()}> around the line`).not.toContain('justify-center')
+  }
+}
+
 /** The drawn text of an element, without the live regions that repeat it for screen readers. */
 export function withoutLiveRegions(element: Element): string {
   const copy = element.cloneNode(true) as Element

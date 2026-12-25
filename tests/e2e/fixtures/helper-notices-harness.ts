@@ -209,7 +209,7 @@ export async function createNoticeScene(page: Page, info: TestInfo, options: Not
 export async function visibleNamed(page: Page, name: string, clause: string) {
   return (await visibleNamedRows(page, name, clause)).map(row => row.text);
 }
-export async function expectNamed(scene: NoticeScene, name = 'Researcher', clause = 'Retrying automatically', receivedAt = performance.now()) {
+export async function expectNamed(scene: NoticeScene, name = 'Researcher', clause = 'Retrying in', receivedAt = performance.now()) {
   // Timing/FR-005: a prerequisite wait never grants a new display budget. For
   // recovery, callers supply the actual relevant main-copy receipt time.
   await expect.poll(() => visibleNamed(scene.page, name, clause), {

@@ -23,7 +23,7 @@ import { installHistoryLayout } from '../../../tests/chat-history-paging/measure
 import { seedCanonicalSession } from '../../../tests/unit/fixtures/canonical-session'
 import { VirtualizedMessageList } from './ChatMessageList'
 import { ReplyStatusFallbackProvider } from './AgentStatusIndicator'
-import { compactText, expectErrorLines, withoutLiveRegions } from '@/test/errorLine'
+import { compactText, expectErrorLines, expectInMessageColumn, withoutLiveRegions } from '@/test/errorLine'
 
 // Directory HTTP only. Never replace the parser, history client, runtime,
 // message list, markdown or any row renderer.
@@ -139,7 +139,7 @@ function expectSameErrorNotice(sid: string, text: string) {
   for (const line of lines) expect(line).toBeVisible()
   for (const notice of notices) {
     expect(notice).toBeVisible()
-    expect(notice, 'N4: centred notice layout on every path').toHaveClass('flex', 'justify-center')
+    expectInMessageColumn(lines[0], list)
     expect(notice).toContainElement(lines[0] ?? null)
     const red = [...notice.querySelectorAll<HTMLElement>('*')].filter((node) => node.classList.contains('text-[var(--color-error)]'))
     expect(red, 'N4: the notice is error-coloured, not a neutral pill').toHaveLength(1)
