@@ -1,6 +1,6 @@
 // #2287 — screen level: the real ChatScreen shows the agent NAME on a pending
 // question card, never the opaque id. Kills the mutant "ChatScreen no longer
-// passes its agent list to AskUserQuestionThreadTail" (found by the R5 audit).
+// passes its agent list to AskUserQuestionThreadTail".
 // Harness copied from ChatScreen.reply-label.test.tsx (same mocks and seeding).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'

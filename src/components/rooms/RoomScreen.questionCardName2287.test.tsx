@@ -8,7 +8,7 @@
  * Harness: tests/l1-room-ui/harness (real screen, stores, router, HTTP client).
  * The asking agent's id and name share nothing ('agent-7f3' / 'Rosalind'), so
  * no name built from the id can satisfy the exact strings asserted below (the
- * auditor's capitalise mutant survived the old case-only 'mia'/'Mia' pair).
+ * capitalise mutant survived the old case-only 'mia'/'Mia' pair).
  * The harness roster constant does not carry that agent; this file adds it
  * through the Network's public `roster` field before the screen mounts, built
  * with makeAgent exactly like the harness builds its own entries — the harness
