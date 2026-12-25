@@ -990,14 +990,30 @@ func (g *GitGuard) inspectShell(args []string, cwd string) ExecDecision {
 	}
 
 	// (a) mutating git verbs anywhere in the script, when cwd is a protected
-	//     repo or the script names a path inside one.
+	//     repo or the script names a path inside one. A script that is exactly
+	//     one plain git command with a listed subcommand is decided instead by
+	//     the exact check (decidePlainGitScript, #1979); the push checks above
+	//     and check (b) below still apply to it. Every refusal here says how to
+	//     work in a project.
 	if cwdProtected {
-		for _, pat := range gitMutatingScriptPatterns() {
-			if strings.Contains(lower, pat) {
-				return ExecDecision{
-					Allowed:    false,
-					Reason:     "shell script runs a mutating git command in the protected evidence repo",
-					PolicyRule: "git.sandbox.deny: shell wrapper mutates protected repo (pattern '" + pat + "')",
+		decided := false
+		if words, ok := splitPlainGitScript(strings.Trim(script, " \t")); ok {
+			if d, handled := g.decidePlainGitScript(words, cwd); handled {
+				if !d.Allowed {
+					d.Reason += ". " + plainGitCommandHint
+					return d
+				}
+				decided = true
+			}
+		}
+		if !decided {
+			for _, pat := range gitMutatingScriptPatterns() {
+				if strings.Contains(lower, pat) {
+					return ExecDecision{
+						Allowed:    false,
+						Reason:     "shell script runs a mutating git command in the protected evidence repo. " + plainGitCommandHint,
+						PolicyRule: "git.sandbox.deny: shell wrapper mutates protected repo (pattern '" + pat + "')",
+					}
 				}
 			}
 		}
