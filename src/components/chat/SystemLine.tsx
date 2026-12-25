@@ -183,6 +183,9 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
   // at first render so a re-render never re-announces. History never announces.
   const ownAnnouncement = useRef(systemLineAnnouncement(line))
   const announcement = announcementOverride ?? ownAnnouncement.current
+  // An open red line is announced as an alert, every other line as a status.
+  // Frozen with the text, so settling later never re-announces it.
+  const alertRegion = useRef(line.line_type === 'error' && !settled).current
 
   // A settled red line loses its action with its colour (Switch model,
   // Generate again, Ask again); text, hidden prefix and technical details stay.
@@ -214,7 +217,7 @@ export function SystemLine({ line, provenance, onAction, button, announcement: a
           className={cn('shrink-0', settled ? 'text-[var(--color-muted)]' : style.colorClass, animate && 'animate-pulse')}
         />
         {provenance === 'live' && liveRegion && (
-          <div role="status" aria-live="polite" className="sr-only">
+          <div role={alertRegion ? 'alert' : 'status'} aria-live={alertRegion ? 'assertive' : 'polite'} className="sr-only">
             {announcement}
           </div>
         )}
