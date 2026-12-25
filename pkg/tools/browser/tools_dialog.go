@@ -315,6 +315,29 @@ func (m *BrowserManager) PendingDialogOn(sessionID string) *PendingDialog {
 	return se.pendingDialogs[te.targetID]
 }
 
+// PendingDialogOnTab reports the dialog recorded against ONE tab — identified
+// by the tab's own context, as the call captured it at its start — WITHOUT
+// removing it. The diagnosis uses this instead of PendingDialogOn because the
+// session's active tab can change while a call waits (a person or another
+// call switching tabs): the dialog evidence must then describe the tab the
+// failed call ran on, not whichever tab is active by the time the diagnosis
+// runs (recheck of 88b1beb8e, code review N1). The identity comparison is the
+// established one (see capture_frame_prepare.go's active().ctx == targetCtx).
+func (m *BrowserManager) PendingDialogOnTab(sessionID string, tabCtx context.Context) *PendingDialog {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	se, ok := m.sessions[sessionID]
+	if !ok || se == nil || tabCtx == nil {
+		return nil
+	}
+	for _, te := range se.tabs {
+		if te != nil && te.ctx == tabCtx {
+			return se.pendingDialogs[te.targetID]
+		}
+	}
+	return nil
+}
+
 // NoteActivation records that a tool just completed an action on the session's
 // active tab. Advisory wording only — nothing branches on it.
 func (m *BrowserManager) NoteActivation(sessionID, action string) {
@@ -579,11 +602,11 @@ func isMarkerSelector(selector string) bool {
 //     protocol failure, the page changed under the check): the cause is
 //     named, never converted into stuck-tab or not-found wording. A page
 //     that answers with an error has ANSWERED.
-//   - The tab went away (closed, crashed, stopped) before or during the
-//     look: say so — nothing is left to check. (The look derives its budget
-//     from the tab's own context — mgr.activeTabContext — so it is never
-//     born dead when the caller's wait context expired first, and a closed
-//     tab or a Stop still ends it at once.)
+//   - The tab went away (closed, crashed) before or during the look: say so
+//     — nothing is left to check. (The look derives its budget from the
+//     caller's start-of-call tab context, so it is never born dead when the
+//     caller's wait context expired first; a closed tab or a Stop — via
+//     stopCtx — still ends it at once.)
 //   - The look answers and nothing matches: if the failed call addressed a
 //     TEMPORARY MARKER (text=/role= resolution), the marker's element was
 //     resolved and then lost — the page changed; the original locator may
@@ -607,40 +630,77 @@ func isMarkerSelector(selector string) bool {
 // dialogAwareTimeout. The caller passes the INTERNAL selector the failed
 // call addressed (marker or plain CSS — both are ordinary CSS the page can
 // resolve) and the locator as the AGENT wrote it (displayTarget) for the
-// message. The caller's wait context is deliberately NOT passed: the look's
-// budget derives from the tab's own context, so a page limit that ended
-// before the wait cannot make the look dead on arrival. Never call this from
-// a tool that does not act on an element: without a locator the look has
-// nothing to ask the page, and dialogAwareTimeout is already the right
-// answer there.
+// message. Two contexts are passed, with strictly separate roles (recheck of
+// 88b1beb8e, code review N1): tabCtx is the TAB's own long-living context
+// captured at the START of the failed call, before its page deadline was
+// layered on — the look's budget derives from it, the dialog evidence and
+// the probe all answer THAT tab, and a mid-wait tab switch cannot redirect
+// them. stopCtx is the caller's TURN context, used ONLY as a stop signal: a
+// Stop cancels the look at once instead of letting it run to its budget, but
+// it never bounds the look, because a page limit may already have expired
+// that context. Never call this from a tool that does not act on an element:
+// without a locator the look has nothing to ask the page, and
+// dialogAwareTimeout is already the right answer there.
 func elementAwareTimeout(
 	mgr *BrowserManager,
 	sessionID, toolName string,
 	err error,
 	targetSelector, displayTarget string,
 	awaitVisibility bool,
+	tabCtx, stopCtx context.Context,
 ) (error, bool) {
 	if err == nil || mgr == nil || !isCDPTimeout(err) {
 		return nil, false
 	}
 
-	if dlg := mgr.PendingDialogOn(sessionID); dlg != nil {
+	// The dialog evidence is bound to THIS tab — the one the failed call
+	// captured at its start — not to whichever tab is active by the time the
+	// diagnosis runs: a person or another call can switch tabs during the
+	// wait, and the answer must still describe the tab the call ran on
+	// (recheck of 88b1beb8e, code review N1).
+	if dlg := mgr.PendingDialogOnTab(sessionID, tabCtx); dlg != nil {
 		return dialogBlockedError(toolName, dlg), true
 	}
 
-	// The look's budget derives from the TAB's own context — never from the
-	// caller's wait context, which may already be expired (a page limit that
-	// ended before the tool's own wait). A look created from an expired
-	// context cannot answer anything, and converting that into a stuck-tab
-	// claim misdiagnosed healthy tabs (review of 007217355, silent-failure
-	// F2). Deriving from the tab keeps the other property too: a closed tab
-	// or a Stop cancels the tab context and ends the look at once.
-	liveCtx, liveErr := mgr.activeTabContext(sessionID)
-	if liveErr != nil {
+	// The look's budget derives from the TAB's own context the caller
+	// captured at the START of the call, before its page deadline was layered
+	// on — never from the caller's wait context, which may already be expired
+	// (a page limit that ended before the tool's own wait; review of
+	// 007217355, silent-failure F2), and never from a FRESH active-tab lookup
+	// here, which after a mid-wait switch would probe the wrong tab and
+	// report it (recheck of 88b1beb8e, code review N1). Deriving from the
+	// captured tab keeps the other property too: a closed tab cancels this
+	// context and ends the look at once. A nil tabCtx means the caller never
+	// had a tab at all — nothing is left to check.
+	if tabCtx == nil {
 		return fmt.Errorf("%s: the tab went away (closed or crashed), so there is nothing left to check — "+
 			"re-open the page and retry", toolName), true
 	}
+	liveCtx := tabCtx
 	probeCtx, probeCancel := context.WithTimeout(liveCtx, elementProbeTimeout)
+	if stopCtx != nil {
+		// A Stop — the caller's turn context being cancelled — ends the look
+		// at once instead of letting it run to its full budget after the
+		// person pressed Stop (docs check of 88b1beb8e, F5). The caller's
+		// context is ONLY a stop signal here, never the look's budget: it
+		// may already be expired by the page limit, and a look created from
+		// it would be born dead.
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			select {
+			case <-stopCtx.Done():
+				probeCancel()
+			case <-probeCtx.Done():
+			}
+		}()
+		defer func() {
+			probeCancel()
+			<-watchDone
+		}()
+	} else {
+		defer probeCancel()
+	}
 	look, perr := probeLocatorFn(probeCtx, targetSelector)
 	// The probe's OWN deadline is read here, before the look's context is
 	// torn down (recheck of 88b1beb8e, silent-failure F2): only a look whose
@@ -655,7 +715,7 @@ func elementAwareTimeout(
 	case perr != nil:
 		// A dialog recorded while the look ran IS the answer (it wedged the
 		// renderer between the wait's deadline and the look).
-		if dlg := mgr.PendingDialogOn(sessionID); dlg != nil {
+		if dlg := mgr.PendingDialogOnTab(sessionID, tabCtx); dlg != nil {
 			return dialogBlockedError(toolName, dlg), true
 		}
 		if deadlineOver && isCDPTimeout(perr) {

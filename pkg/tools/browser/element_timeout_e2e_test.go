@@ -407,3 +407,37 @@ func TestElementTimeout_E2E_ReplacedElementReportsPageChanged(t *testing.T) {
 	assert.NotContains(t, got.ForLLM, "stopped answering",
 		"the page answered; the tab is not stuck; got: %s", got.ForLLM)
 }
+
+// TestElementTimeout_E2E_MidWaitTabSwitchReportsTheRightTab — the diagnosis
+// must describe the tab the failed call ran on (recheck of 88b1beb8e, code
+// review N1). Tab A holds #ghost, present but never visible; DURING the wait
+// a second tab is opened and becomes the session's active tab, and that tab's
+// page has no #ghost at all. A diagnosis that resolves the tab AFTER the
+// switch probes the new tab and reports "not found"; the correct diagnosis
+// answers from the tab captured at the call's start.
+//
+// RED before the start-of-call binding: the answer says "not found" — tab B's
+// truth about a call that never touched tab B.
+func TestElementTimeout_E2E_MidWaitTabSwitchReportsTheRightTab(t *testing.T) {
+	registry, mgr := elementTimeoutPage(t)
+	waitTool := mustGetTool(t, registry, "browser_wait")
+
+	done := make(chan *tools.ToolResult, 1)
+	go func() {
+		done <- waitTool.Execute(context.Background(), map[string]any{"selector": "#ghost", "timeout_ms": float64(1500)})
+	}()
+
+	// Mid-wait: the second tab opens and becomes the active one.
+	time.Sleep(300 * time.Millisecond)
+	if _, err := mgr.OpenTab(testSessionID); err != nil {
+		t.Fatalf("opening the second tab must succeed: %v", err)
+	}
+
+	res := <-done
+	require.NotNil(t, res)
+	require.True(t, res.IsError, "a wait on a hidden element must fail; got: %s", res.ForLLM)
+	assert.Contains(t, res.ForLLM, "did not become visible",
+		"the diagnosis must describe the call's own tab, where #ghost exists but is hidden; got: %s", res.ForLLM)
+	assert.NotContains(t, res.ForLLM, "not found",
+		"the diagnosis must not describe the tab switched to mid-wait; got: %s", res.ForLLM)
+}

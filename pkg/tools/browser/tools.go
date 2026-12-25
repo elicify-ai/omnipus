@@ -1209,12 +1209,20 @@ func (t *GetTextTool) Execute(ctx context.Context, args map[string]any) *tools.T
 	// release; a leaked count is a browser that can never be reclaimed.
 	defer mgr.EnterCall()()
 
-	tabCtx, err := mgr.Session(sid)
+	// The tab's OWN long-living context, captured at the START of the call —
+	// before the page deadline is layered on below. The diagnosis after a
+	// failed wait derives its look, its dialog evidence and its answers from
+	// THIS context: resolving the tab again after the wait would probe
+	// whichever tab is active by then, and a mid-wait switch (a person or
+	// another call changing tabs) would make the answer describe the wrong
+	// tab (recheck of 88b1beb8e, code review N1). The turn context is passed
+	// separately as the stop signal.
+	startTabCtx, err := mgr.Session(sid)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("browser_get_text: %s", err))
 	}
 
-	tabCtx, timeoutCancel := context.WithTimeout(tabCtx, mgr.PageTimeout())
+	tabCtx, timeoutCancel := context.WithTimeout(startTabCtx, mgr.PageTimeout())
 	defer timeoutCancel()
 
 	// The ORIGINAL user-facing locator — never the internal marker selector
@@ -1249,7 +1257,7 @@ func (t *GetTextTool) Execute(ctx context.Context, args map[string]any) *tools.T
 		// elementAwareTimeout (issue #1995): a deadline here usually means the
 		// element never appeared — decide that from the page, not from the
 		// stuck-tab guess. Awaits presence, not visibility.
-		if routed, ok := elementAwareTimeout(mgr, sid, "browser_get_text", err, target, displayTarget, false); ok {
+		if routed, ok := elementAwareTimeout(mgr, sid, "browser_get_text", err, target, displayTarget, false, startTabCtx, ctx); ok {
 			return tools.ErrorResult(routed.Error())
 		}
 		return tools.ErrorResult(fmt.Sprintf("browser_get_text: element %q not found: %s",
@@ -1264,7 +1272,7 @@ func (t *GetTextTool) Execute(ctx context.Context, args map[string]any) *tools.T
 		// diagnosis derives its own look budget from the tab's context, so a
 		// healthy tab still gets the honest answer instead of the stuck-tab
 		// text.
-		if routed, ok := elementAwareTimeout(mgr, sid, "browser_get_text", err, target, displayTarget, false); ok {
+		if routed, ok := elementAwareTimeout(mgr, sid, "browser_get_text", err, target, displayTarget, false, startTabCtx, ctx); ok {
 			return tools.ErrorResult(routed.Error())
 		}
 		return tools.ErrorResult(fmt.Sprintf("browser_get_text: element %q not found: %s",
@@ -1364,12 +1372,17 @@ func (t *WaitTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 	// release; a leaked count is a browser that can never be reclaimed.
 	defer mgr.EnterCall()()
 
-	tabCtx, err := mgr.Session(sid)
+	// The tab's OWN long-living context, captured at the START of the call —
+	// same contract as browser_get_text's: the diagnosis after a failed wait
+	// answers THIS tab, never whichever tab is active by then (recheck of
+	// 88b1beb8e, code review N1). The turn context is passed separately as
+	// the stop signal.
+	startTabCtx, err := mgr.Session(sid)
 	if err != nil {
 		return tools.ErrorResult(fmt.Sprintf("browser_wait: %s", err))
 	}
 
-	tabCtx, timeoutCancel := context.WithTimeout(tabCtx, mgr.PageTimeout())
+	tabCtx, timeoutCancel := context.WithTimeout(startTabCtx, mgr.PageTimeout())
 	defer timeoutCancel()
 
 	// Used for the timeout error message below: prefer echoing the CSS
@@ -1407,7 +1420,7 @@ func (t *WaitTool) Execute(ctx context.Context, args map[string]any) *tools.Tool
 		// "never appeared" OR "exists but is hidden" — the page probe tells
 		// those apart from the stuck-tab guess. browser_wait's contract IS
 		// visibility, so the probe's answer is judged as a VISIBILITY await.
-		if routed, ok := elementAwareTimeout(mgr, sid, "browser_wait", err, target, displayTarget, true); ok {
+		if routed, ok := elementAwareTimeout(mgr, sid, "browser_wait", err, target, displayTarget, true, startTabCtx, ctx); ok {
 			return tools.ErrorResult(routed.Error())
 		}
 		return tools.ErrorResult(fmt.Sprintf("browser_wait: timeout waiting for %q: %s",

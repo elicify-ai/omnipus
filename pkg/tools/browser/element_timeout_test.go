@@ -39,6 +39,19 @@ func swapProbeSeam(t *testing.T, fn func(context.Context, string) (locatorLook, 
 	return restore
 }
 
+// timeoutTabCtx is the tab context the diagnosis tests pass as tabCtx: the
+// fake session's own stored context, so the start-of-call tab binding (and
+// PendingDialogOnTab's identity match) behaves exactly as it does for a real
+// call. The stop context is nil in these tests — no Stop is being simulated.
+func timeoutTabCtx(t *testing.T, mgr *BrowserManager) context.Context {
+	t.Helper()
+	tabCtx, err := mgr.Session(testSessionID)
+	if err != nil {
+		t.Fatalf("the diagnosis tests need the fake session's tab context: %v", err)
+	}
+	return tabCtx
+}
+
 // TestElementTimeout_DialogRecorded_NamesDialogAndSkipsProbe — a RECORDED
 // dialog is the answer; the probe must never run against a renderer that
 // dialog has wedged, because the probe could only burn its own budget getting
@@ -55,7 +68,7 @@ func TestElementTimeout_DialogRecorded_NamesDialogAndSkipsProbe(t *testing.T) {
 	defer restore()
 
 	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
-		"#probe", "#probe", false)
+		"#probe", "#probe", false, timeoutTabCtx(t, mgr), nil)
 	if !ok || err == nil {
 		t.Fatal("a recorded dialog must be rewritten, not passed through")
 	}
@@ -88,7 +101,7 @@ func TestElementTimeout_ProbeAbsent_ReportsNotFound(t *testing.T) {
 	defer restore()
 
 	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
-		".absent-1995", ".absent-1995", false)
+		".absent-1995", ".absent-1995", false, timeoutTabCtx(t, mgr), nil)
 	if !ok || err == nil {
 		t.Fatal("a probe-confirmed absent element must be rewritten as not found")
 	}
@@ -116,7 +129,7 @@ func TestElementTimeout_MarkerGone_SaysPageChanged(t *testing.T) {
 	defer restore()
 
 	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
-		`[data-omnipus-tsel="tok-123"]`, `text="hello"`, false)
+		`[data-omnipus-tsel="tok-123"]`, `text="hello"`, false, timeoutTabCtx(t, mgr), nil)
 	if !ok || err == nil {
 		t.Fatal("a lost marker must be rewritten with the page-changed answer")
 	}
@@ -150,7 +163,7 @@ func TestElementTimeout_ProbePresentVisibilityAwait_ReportsNotVisible(t *testing
 	defer restore()
 
 	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_wait", context.DeadlineExceeded,
-		"#ghost", "#ghost", true)
+		"#ghost", "#ghost", true, timeoutTabCtx(t, mgr), nil)
 	if !ok || err == nil {
 		t.Fatal("a present-but-measured-hidden element must be rewritten as not visible")
 	}
@@ -192,7 +205,7 @@ func TestElementTimeout_ProbeSeesVisible_SaysVisibleNowAndRetries(t *testing.T) 
 	defer restore()
 
 	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_wait", context.DeadlineExceeded,
-		"#late", "#late", true)
+		"#late", "#late", true, timeoutTabCtx(t, mgr), nil)
 	if !ok || err == nil {
 		t.Fatal("a present-and-visible element must be rewritten with the retry answer")
 	}
@@ -235,7 +248,7 @@ func TestElementTimeout_ProbePresentPresenceAwait_TriesAgainFirst(t *testing.T) 
 	defer restore()
 
 	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
-		"#probe", "#probe", false)
+		"#probe", "#probe", false, timeoutTabCtx(t, mgr), nil)
 	if !ok || err == nil {
 		t.Fatal("a present element under a failed presence wait must be rewritten")
 	}
@@ -273,7 +286,7 @@ func TestElementTimeout_ProbeDeadlineTextWithoutDeadline_KeepsCause(t *testing.T
 	defer restore()
 
 	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
-		"#probe", "#probe", false)
+		"#probe", "#probe", false, timeoutTabCtx(t, mgr), nil)
 	if !ok || err == nil {
 		t.Fatal("a deadline-text page error must be rewritten with its cause named")
 	}
@@ -310,7 +323,7 @@ func TestElementTimeout_ProbeUnavailable_MatchesDialogAwareTimeoutByteForByte(t 
 	defer restore()
 
 	got, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
-		"#probe", "#probe", false)
+		"#probe", "#probe", false, timeoutTabCtx(t, mgr), nil)
 	if !ok || got == nil {
 		t.Fatal("a probe that gets no answer must still be rewritten as a stuck tab")
 	}
@@ -334,7 +347,7 @@ func TestElementTimeout_ProbeScriptError_NamesTheCause(t *testing.T) {
 	defer restore()
 
 	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
-		"#probe", "#probe", false)
+		"#probe", "#probe", false, timeoutTabCtx(t, mgr), nil)
 	if !ok || err == nil {
 		t.Fatal("a probe script error must be rewritten with the cause named")
 	}
@@ -370,8 +383,10 @@ func TestElementTimeout_TabGone_SaysSo(t *testing.T) {
 	})
 	defer restore()
 
+	// tabCtx nil: the call never had a tab — the same shape as a real caller
+	// whose Session failed before the wait could run.
 	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
-		"#probe", "#probe", false)
+		"#probe", "#probe", false, nil, nil)
 	if !ok || err == nil {
 		t.Fatal("a gone tab must be rewritten with the tab-gone answer")
 	}
@@ -399,7 +414,7 @@ func TestElementTimeout_NonTimeout_PassesThroughWithoutProbe(t *testing.T) {
 	defer restore()
 
 	if err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.Canceled,
-		"#probe", "#probe", false); ok || err != nil {
+		"#probe", "#probe", false, timeoutTabCtx(t, mgr), nil); ok || err != nil {
 		t.Errorf("a non-timeout error must pass through untouched; got (%v, %v)", err, ok)
 	}
 	if probeCalls != 0 {
@@ -428,7 +443,7 @@ func TestElementTimeout_ProbeBudgetIsItsOwn(t *testing.T) {
 	defer restore()
 
 	_, _ = elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
-		"#probe", "#probe", false)
+		"#probe", "#probe", false, timeoutTabCtx(t, mgr), nil)
 
 	if !budgetSeen {
 		t.Fatal("the probe must run with a bounded context")
@@ -438,5 +453,52 @@ func TestElementTimeout_ProbeBudgetIsItsOwn(t *testing.T) {
 	if gotBudget > 3100*time.Millisecond || gotBudget < 2900*time.Millisecond {
 		t.Errorf("the look must carry its own three-second budget (literal pin), got %s — "+
 			"a caller-sized budget would double a dead tab's wait", gotBudget)
+	}
+}
+
+// TestElementTimeout_StopEndsTheLook — a Stop (the caller's turn context
+// cancelled) ends the look AT ONCE instead of letting it run to its full
+// budget after the person pressed Stop (docs check of 88b1beb8e, F5). The
+// stop context is only a signal: the look's budget still derives from the
+// tab's context, so a page limit that expired the caller's budget earlier
+// cannot make the look dead on arrival.
+//
+// The pre-change red is structural, not behavioral: before the stop watcher
+// there was NO parameter through which a Stop could reach the look at all,
+// so no test could observe the fault — what existed is exactly what this
+// test's elapsed bound forbids, a no-answer look that always costs its full
+// budget (visible as the 3.0s ProbeUnavailable run in the same file). The
+// green run's ~0.1s elapsed IS the evidence the watcher works.
+func TestElementTimeout_StopEndsTheLook(t *testing.T) {
+	mgr := newElementTimeoutManager(t)
+	stopCtx, stopCancel := context.WithCancel(context.Background())
+	defer stopCancel()
+	restore := swapProbeSeam(t, func(ctx context.Context, _ string) (locatorLook, error) {
+		<-ctx.Done() // a tab that gives no answer at all
+		return locatorLook{}, ctx.Err()
+	})
+	defer restore()
+
+	go func() {
+		time.Sleep(100 * time.Millisecond) // the Stop lands mid-look
+		stopCancel()
+	}()
+
+	start := time.Now()
+	err, ok := elementAwareTimeout(mgr, testSessionID, "browser_get_text", context.DeadlineExceeded,
+		"#probe", "#probe", false, timeoutTabCtx(t, mgr), stopCtx)
+	elapsed := time.Since(start)
+	if !ok || err == nil {
+		t.Fatal("a stopped look must still be rewritten")
+	}
+	if elapsed >= 2*time.Second {
+		t.Fatalf("Stop must end the look well before its %s budget; took %v", "3s", elapsed)
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "stopped answering") {
+		t.Errorf("a look the person stopped must not be reported as a tab that stopped answering; got %q", msg)
+	}
+	if !strings.Contains(msg, "the final check") {
+		t.Errorf("the cause must stay in the message — the look was cancelled, it never answered; got %q", msg)
 	}
 }
