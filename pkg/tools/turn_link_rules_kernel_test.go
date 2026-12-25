@@ -225,9 +225,9 @@ func linkRuleChild() bool {
 	if i < 0 {
 		return false
 	}
-	// Exit codes: 90 is reserved for a host without kernel sandbox support —
-	// the ONLY case the parent may treat as a skip. Every other failure of
-	// this harness carries its own exit code and is a hard failure in the
+	// Exit codes: 90 is what a host without kernel sandbox support produces;
+	// the parent fails the row on it like on every other exit. Every failure
+	// of this harness carries its own exit code and is a hard failure in the
 	// parent, so a broken fixture can never read as a platform limit.
 	encoded, decodeErr := base64.RawStdEncoding.DecodeString(os.Args[i+1])
 	if decodeErr != nil {

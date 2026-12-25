@@ -23,8 +23,8 @@ package sandbox
 //   - the same with an installed workspace program folder in place of the cache;
 //   - the same on the God floor;
 //   - the same with the data folder under /root, as root (root-only cases skip
-//     with a clear message when not root; every case skips when the kernel
-//     sandbox is unavailable in the child);
+//     with a clear message when not root; a kernel sandbox unavailable in the
+//     child fails the row);
 //   - the refusal matrix: the data folder, config.json, master.key,
 //     workspaces/, the workspace folder above the working folder, another
 //     workspace, the working folder itself (rename) and a shared program
@@ -199,9 +199,9 @@ func workdirProbeChild() bool {
 	if i < 0 {
 		return false
 	}
-	// Exit codes: 90 is reserved for a host without kernel sandbox support —
-	// the ONLY case the parent may treat as a skip. Every other failure of
-	// this harness carries its own exit code and is a hard failure in the
+	// Exit codes: 90 is what a host without kernel sandbox support produces;
+	// the parent fails the row on it like on every other exit. Every failure
+	// of this harness carries its own exit code and is a hard failure in the
 	// parent, so a broken fixture can never read as a platform limit.
 	encoded, decodeErr := base64.RawStdEncoding.DecodeString(os.Args[i+1])
 	if decodeErr != nil {
