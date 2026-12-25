@@ -206,7 +206,7 @@ var LLMErrorProviderMessages = map[string]string{
 	"quota_billing":             "{provider} says your account is out of credit.",
 	"model_retired":             "This model is no longer offered by {provider}. Pick a new model in the agent's settings.",
 	"bad_model":                 "Model {model} is not offered by provider {provider} (bad_model). Pick a new model in the agent's settings.",
-	"provider_request_rejected": "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details.",
+	"provider_request_rejected": "{provider} rejected the request for {model}. Retry; if it repeats, please report it to the Omnipus.ai team.",
 	"model_route_unavailable":   "I couldn't connect to {provider} with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers.",
 	"model_list_unavailable":    "PDF not sent: the model list is not loaded, so there is no way to check whether {model} reads PDFs. Restart the server; if this persists, check the \"catalog\" error in the log.",
 }
@@ -269,7 +269,7 @@ var LLMErrorMessageVariants = map[string]map[string]string{
 		"path": "I couldn't open my working folder ({path}): {reason}. Check disk space and folder permissions.",
 	},
 	"model_unavailable": {
-		"not_sent": "{model} from {provider} isn't available, so I didn't answer. Pick another model and send your message again.",
+		"not_sent": "{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again.",
 		"switched": "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings.",
 	},
 	"model_retired": {
@@ -375,7 +375,7 @@ var LLMErrorNeutralVariants = map[string]map[string]string{
 		"path": "{agent}'s working folder ({path}) could not be opened: {reason}.",
 	},
 	"model_unavailable": {
-		"not_sent": "{model} from {provider} isn't available, so there is no reply. Pick another model and send the message again.",
+		"not_sent": "{model} from {provider} isn't available, so there is no reply. Pick a new model in the agent's settings and send the message again.",
 		"switched": "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings.",
 	},
 	"needs_provider": {

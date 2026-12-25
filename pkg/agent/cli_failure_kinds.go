@@ -666,12 +666,19 @@ func isSlotFreeCatalogueSentence(code LLMErrorCode, message string) bool {
 }
 
 // matchesCatalogueSentence reports whether message is one of the code's chat
-// sentences with every slot filled.
+// sentences with every slot filled. The code's provider sentence
+// (provider_message, the §6 sentence the provider-error handler assembles
+// with the failing attempt's identity) counts as filled catalogue text too.
+// It is accepted here only, so it does not change which codes count as
+// slotted (catalogueCodeHasSlots).
 func matchesCatalogueSentence(code LLMErrorCode, message string) bool {
 	for _, candidate := range catalogueSentences(code) {
 		if renderedFromTemplate(message, candidate) {
 			return true
 		}
+	}
+	if provider := generated.LLMErrorProviderMessages[string(code)]; provider != "" {
+		return renderedFromTemplate(message, provider)
 	}
 	return false
 }

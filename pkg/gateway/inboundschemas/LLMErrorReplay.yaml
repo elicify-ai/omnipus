@@ -213,10 +213,10 @@ x-user-messages:
     # Notifications spec §13.2 and §13.7: the line filled from facts known where the error arose; without them the plain message.
     variants:
       switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
-      not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick another model and send your message again."
+      not_sent: "{model} from {provider} isn't available, so I didn't answer. Pick a new model in the agent's settings and send your message again."
     neutral_variants:
       switched: "{model_requested} isn't available right now, so this reply used {model_used}. Check the model in the agent's settings."
-      not_sent: "{model} from {provider} isn't available, so there is no reply. Pick another model and send the message again."
+      not_sent: "{model} from {provider} isn't available, so there is no reply. Pick a new model in the agent's settings and send the message again."
   model_retired:
     # Kept in lockstep with contracts/components/schemas/LLMError.yaml (D9/D11:
     # provider retired the configured model DURING a real call, C-24 trigger).
@@ -294,7 +294,7 @@ x-user-messages:
   provider_request_rejected:
     message: "The model provider rejected the request as badly formed. Retry; if it repeats, please report it to the Omnipus.ai team."
     attribution: product
-    provider_message: "Provider {provider} rejected the request for model {model} (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
+    provider_message: "{provider} rejected the request for {model}. Retry; if it repeats, please report it to the Omnipus.ai team."
     # Notifications spec §13.2 and DS-FACT: the WORDING §1 form when the provider's words are known.
     variants:
       provider_message_quoted: "{provider} rejected the request for {model}: \"{provider_says}\". Retry; if it repeats, please report it to the Omnipus.ai team."
