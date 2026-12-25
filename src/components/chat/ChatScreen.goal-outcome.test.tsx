@@ -19,10 +19,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, act } from '@testing-library/react'
+import { render, within, act } from '@testing-library/react'
 import * as React from 'react'
 import { Check, Info, Warning } from '@phosphor-icons/react'
-import { iconsOf } from '@/test/errorLine'
+import { expectInMessageColumn, iconsOf } from '@/test/errorLine'
 import { useChatStore, makeBucketMessages } from '@/store/chat'
 import { emptySessionState } from '@/store/chat/session'
 import type { ChatMessage } from '@/store/chat'
@@ -281,6 +281,28 @@ describe('ChatScreen — goal outcome line (Verbose chat OFF)', () => {
     const rows = container.querySelectorAll('[data-testid="goal-outcome-line"]')
     expect(rows).toHaveLength(1)
     expectHeadline(rows[0], 'warning', 'Warning:', `Goal not met after 5 tries — ${GOAL_TEXT}`)
+  })
+
+  // §11.1/§11.2 goal row: the outcome line is a system line, so it sits in the
+  // message column like the other system lines, with no centred wrapper.
+  it('places the outcome line in the message column, with no centred wrapper', async () => {
+    seedBucket([
+      userMessage('u1', `/goal ${GOAL_TEXT}`),
+      coldLoadedOutcome('goal-outcome-goal_C-1', {
+        goal_id: 'goal_C',
+        goal_text: GOAL_TEXT,
+        ending: 'met',
+        rounds_used: 1,
+        max_rounds: 5,
+        ended_at: '2026-09-14T06:29:31Z',
+      }),
+    ])
+
+    const container = await renderScreen()
+
+    const rows = container.querySelectorAll<HTMLElement>('[data-testid="goal-outcome-line"]')
+    expect(rows, 'instrument: the outcome line is drawn once').toHaveLength(1)
+    expectInMessageColumn(rows[0], within(container).getByRole('region', { name: 'Conversation history' }))
   })
 
   it('does not render an outcome line for an ordinary system banner', async () => {

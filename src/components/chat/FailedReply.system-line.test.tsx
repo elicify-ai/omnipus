@@ -390,6 +390,19 @@ describe('the technical details of a failed reply', () => {
     }
     expect(outsideDetails()).not.toContain('503')
   })
+
+  // S-64: a line whose ID is not known is left out, never shown empty. A failed
+  // reply saved without a turn ID shows the chat ID alone.
+  it('debug: a failed reply saved without a turn ID shows the chat ID and no turn line', async () => {
+    await arriveAt('debug', 'after a reload', failed({ ...BOTH, host: 'openrouter.ai' }, RAW))
+    expectFailedReplyDrawn()
+    const row = getMessages(useChatStore.getState().sessionsById[SID]).find((message) => message.status === 'error')
+    expect(row?.turnId, 'instrument: the saved reply names no turn').toBeUndefined()
+    expect(blocks(), 'one technical details block').toHaveLength(1)
+    const block = blocks()[0]!
+    expect(within(block).getByTestId('error-detail-ids').textContent).toBe(`Chat ID: ${SID}`)
+    expect(block.textContent, 'no turn line, empty or filled').not.toMatch(/turn id/i)
+  })
 })
 
 describe('a failed reply read from a history page', () => {
