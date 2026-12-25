@@ -129,7 +129,7 @@ func walkGitPath(raw, base string, strict bool) (string, bool) {
 		}
 		info, err := os.Lstat(next)
 		if err != nil {
-			if strict || !(errors.Is(err, fs.ErrNotExist) || isNotDirErr(err)) {
+			if strict || (!errors.Is(err, fs.ErrNotExist) && !isNotDirErr(err)) {
 				return "", false
 			}
 			return filepath.Join(append([]string{next}, pending...)...), true

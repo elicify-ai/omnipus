@@ -22,11 +22,13 @@ type scriptPathValue struct{ kind, word string }
 // in script order, then its GIT_DIR, GIT_WORK_TREE and GIT_COMMON_DIR
 // assignments.
 func scriptPathValues(script string) []scriptPathValue {
-	var out []scriptPathValue
-	for _, m := range gitPathOption.FindAllStringSubmatch(script, -1) {
+	options := gitPathOption.FindAllStringSubmatch(script, -1)
+	assignments := gitPathAssignment.FindAllStringSubmatch(script, -1)
+	out := make([]scriptPathValue, 0, len(options)+len(assignments))
+	for _, m := range options {
 		out = append(out, scriptPathValue{m[1], m[2]})
 	}
-	for _, m := range gitPathAssignment.FindAllStringSubmatch(script, -1) {
+	for _, m := range assignments {
 		out = append(out, scriptPathValue{m[1], m[2]})
 	}
 	return out
