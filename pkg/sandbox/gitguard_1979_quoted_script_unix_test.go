@@ -21,6 +21,9 @@ package sandbox_test
 //     script is allowed; in the work folder's own repository it is refused. A
 //     script that runs ln is refused. A plain argument list whose -C folder does
 //     not exist stays refused.
+//   - A folder beside the project with no .git of its own belongs to the work
+//     folder's repository, so a commit in it from the project is refused; with
+//     its own .git leading to the project it is allowed.
 //   - A quoted word is judged whole only when it is an absolute path that
 //     exists; otherwise its pieces are judged. So a folder named like a quoted
 //     script does not hide what the script reaches, and a folder name with a
@@ -479,6 +482,36 @@ func TestGitGuard_1979_NewTargets_AddRefusedExistingFolderAllowed(t *testing.T) 
 	}
 	if repoState1979(t, f.work) != record {
 		t.Fatalf("instrument: the two calls changed the work folder's repository")
+	}
+}
+
+// TestGitGuard_1979_NewTargets_ExistingFolderWithoutGitRefused: an existing
+// folder beside the project with no .git of its own is part of the work folder's
+// repository, so a commit in it is refused from the project folder. The real run
+// shows that the commit changes the work folder's repository.
+func TestGitGuard_1979_NewTargets_ExistingFolderWithoutGitRefused(t *testing.T) {
+	f := newSettingFixture1979(t)
+	wt := filepath.Join(f.work, "wt")
+	if err := os.Mkdir(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := repoAt1979(wt), repoAt1979(f.work); got != want || want == "" {
+		t.Fatalf("instrument: %q is in %q, want the work folder's repository %q", wt, got, want)
+	}
+
+	commit := "git -C ../wt commit --allow-empty -m x"
+	f.wantRefused(t, []commandForm1979{
+		{"script_from_project", []string{"sh", "-c", commit}, f.project},
+		{"argument_list_from_project", []string{"git", "-C", "../wt", "commit", "--allow-empty", "-m", "x"}, f.project},
+		{"cd_then_commit_from_project", []string{"sh", "-c", "cd ../wt && git commit --allow-empty -m x"}, f.project},
+	})
+
+	record := repoState1979(t, f.work)
+	if out, err := runScript1979(f.project, commit); err != nil {
+		t.Fatalf("instrument: %q failed: %v: %s", commit, err, out)
+	}
+	if repoState1979(t, f.work) == record {
+		t.Fatalf("instrument: %q did not change the work folder's repository", commit)
 	}
 }
 
