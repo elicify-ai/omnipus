@@ -347,11 +347,9 @@ describe('lines the browser makes from what it already has', () => {
     expect(line.in_progress ?? false).toBe(false)
   })
 
-  // §11.2 lists this row as a warning line, while §11.1 LK-3 gives a restart
-  // cut-off the error sign. This case follows the §11.2 table until the spec
-  // settles the two.
-  it('draws the restart-interrupted notice as a warning line (§11.2 row "Restart-interrupted notice")', () => {
-    expect(mapped(restartNotice)).toMatchObject({ line_type: 'warning', min_level: 'normal' })
+  // §11.1 LK-3: a restart that cut the answer off blocks, so it is an error line.
+  it('draws the restart-interrupted notice as an error line (§11.1 LK-3)', () => {
+    expect(mapped(restartNotice)).toMatchObject({ line_type: 'error', min_level: 'normal' })
   })
 
   it('shows an unavailable linked chat as an error', () => {

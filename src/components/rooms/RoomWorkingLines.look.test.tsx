@@ -209,5 +209,6 @@ describe('a member waiting for the person outside this group (§11.2)', () => {
     expect(visibleSentence(line)).toBe('Jim is working...')
     expect(colourOf(within(line).getByText('Jim is working...'), line)).toBe('--color-muted')
     expect(within(row).queryByRole('link', { name: "Open Jim's main chat" })).not.toBeInTheDocument()
+    expect(within(row).queryByRole('button', { name: "Open Jim's main chat" })).not.toBeInTheDocument()
   })
 })

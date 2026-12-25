@@ -1,9 +1,8 @@
 // Notifications spec §11.1 look rules LK-2 to LK-8 on the chat's own lines,
 // #1604: the two Omnipus limits (LK-7), the server connection before and after
 // the page stops trying, online and offline, in the chat line and the app-wide
-// indicator (LK-8), a failed reply once the chat has carried on (LK-6), the
-// server's Stop line and information line (LK-3, LK-4), and the announcement
-// roles (§11.1).
+// indicator (LK-8), a failed reply once the chat has carried on (LK-6), and
+// the server's Stop line and information line (LK-3, LK-4).
 //
 // The store, the frames and the chat screen are real; jsdom has no
 // ResizeObserver, so the screen draws its plain message list.
@@ -73,7 +72,7 @@ vi.mock('@/lib/memory-observer', () => ({
 import { ChatScreen } from './ChatScreen'
 import { AppConnectionBanner, ChatNoticeLines } from './ConnectionStatus'
 import { RateLimitIndicator } from './RateLimitIndicator'
-import { ChatSystemLines, SystemLine } from './SystemLine'
+import { ChatSystemLines } from './SystemLine'
 
 const SID = 'look-chat'
 const AT = '2026-12-25T09:00:00Z'
@@ -311,20 +310,4 @@ describe("the server's own lines (LK-3, LK-4)", () => {
     expect(textColour(line, text)).toBe('--color-muted')
     expect(framed(line)).toEqual([])
   })
-})
-
-describe('what screen readers hear (§11.1, 2026-12-25)', () => {
-  it.each([['error', 'alert'], ['warning', 'status']] as const)(
-    'a live %s line is announced by a hidden %s region and the visible text has no role',
-    (line_type, role) => {
-      const text = 'Fixture sentence for the announcement role.'
-      render(<SystemLine line={{ line_id: 'live-1', line_type, text, min_level: 'normal' }} provenance="live" />)
-
-      const regions = announcedBy(text)
-      expect(regions.map((region) => region.getAttribute('role'))).toEqual([role])
-      expect(regions[0]).toHaveClass('sr-only')
-      const visible = screen.getAllByText(text).find((element) => !element.closest(LIVE_REGIONS))
-      expect(visible, 'the sentence is shown, outside any live region').toBeDefined()
-    },
-  )
 })

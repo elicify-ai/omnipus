@@ -21,7 +21,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, act } from '@testing-library/react'
 import * as React from 'react'
-import { CheckCircle, Info, Warning } from '@phosphor-icons/react'
+import { Check, Info, Warning } from '@phosphor-icons/react'
 import { iconsOf } from '@/test/errorLine'
 import { useChatStore, makeBucketMessages } from '@/store/chat'
 import { emptySessionState } from '@/store/chat/session'
@@ -148,7 +148,7 @@ async function renderScreen(): Promise<HTMLElement> {
 }
 
 // §11.1 line type table: the icon of each line type.
-const TYPE_ICON = { resolved: CheckCircle, warning: Warning, info: Info }
+const TYPE_ICON = { resolved: Check, warning: Warning, info: Info }
 
 /**
  * Notifications spec §11.1/§11.2 goal row: the headline is a system line of the

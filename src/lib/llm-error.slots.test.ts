@@ -55,6 +55,15 @@ const FACTS: Record<string, string> = {
   host: 'provider.example',
   reason: 'connection refused',
   provider_says: 'Upstream is overloaded',
+  agent: 'Test Agent',
+  limit_name: 'tool calls per turn',
+  model_requested: 'test-requested-1857',
+  model_used: 'test-used-1857',
+  path: 'reports/summary.md',
+  seconds: '30',
+  task: 'Quarterly report',
+  tool: 'bash',
+  value: '50',
 }
 
 /** Fill every slot of a catalogue template from FACTS; an unknown slot is a test setup error. */
@@ -269,10 +278,13 @@ describe('#1857 C3 / R6 — copy rules on the chat form of every new variant', (
     for (const code of llmErrorCodes as readonly LLMErrorCode[]) {
       const attribution = codeToAttribution[code]
       if (attribution !== 'config' && attribution !== 'product') continue
+      // The one approved exception: an unavailable model whose message was not
+      // sent asks the person to pick another model and send it again.
+      const notSent = code === 'model_unavailable' ? llmErrorMessageVariants[code]?.not_sent : undefined
       for (const sentence of templatesOf(code)) {
         const lower = sentence.toLowerCase()
         checked++
-        for (const phrase of banned) {
+        for (const phrase of sentence === notSent ? [] : banned) {
           expect(lower.includes(phrase), `C3: "${code}" (${attribution}) tells the user to shop for a model: ${sentence}`).toBe(false)
         }
         if (attribution === 'config') {

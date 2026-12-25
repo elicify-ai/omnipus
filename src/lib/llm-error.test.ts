@@ -246,7 +246,8 @@ describe('llm-error — codeToDisplay map', () => {
 
   it('ambiguous codes (network) name where to look instead of assigning blame', () => {
     expect(codeToAttribution.network).toBe('ambiguous')
-    expect(codeToDisplay.network.toLowerCase()).toContain('internet connection')
+    expect(codeToDisplay.network.toLowerCase()).toContain('network or proxy')
+    expect(codeToDisplay.network.toLowerCase()).not.toContain('internet connection')
   })
 })
 

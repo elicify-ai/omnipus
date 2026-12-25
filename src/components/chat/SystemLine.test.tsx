@@ -9,7 +9,7 @@
 // 24 px action target (S-121) need a real browser and are not covered here.
 import { type ComponentProps, type ReactNode } from 'react'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { CheckCircle, Clock, Info, Warning, XCircle, type Icon, type IconWeight } from '@phosphor-icons/react'
+import { Check, Clock, Info, Warning, XCircle, type Icon, type IconWeight } from '@phosphor-icons/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { ProviderRetryIndicator } from './ProviderRetryIndicator'
@@ -175,17 +175,18 @@ afterEach(() => {
 describe('the five line types (§11.1 table and look rules LK-3, LK-4)', () => {
   // LK-3: only the sign carries colour, red for errors and amber for warnings;
   // a needs_you line is drawn like a warning line; every other sign is muted.
-  // LK-4: the text is muted, secondary only on error lines. No line is bold.
+  // LK-4: the text is muted, secondary on error lines and on a line that waits
+  // for the person. No line is bold.
   const TYPES = [
     { type: 'info', Glyph: Info, sign: '--color-muted', textColour: '--color-muted', prefix: 'Info:', text: 'Working — reading the CRM export' },
     { type: 'warning', Glyph: Warning, sign: '--color-warning', textColour: '--color-muted', prefix: 'Warning:', text: "I can't reach OpenRouter: connection refused." },
     { type: 'error', Glyph: XCircle, sign: '--color-error', textColour: '--color-secondary', prefix: 'Error:', text: 'OpenRouter says your account is out of credit.' },
-    { type: 'resolved', Glyph: CheckCircle, sign: '--color-muted', textColour: '--color-muted', prefix: 'Resolved:', text: 'Connection to OpenRouter restored after 2 retries (14 s).' },
-    { type: 'needs_you', Glyph: Warning, sign: '--color-warning', textColour: '--color-muted', prefix: 'Needs you:', text: 'Waiting for your approval to run `git push`.' },
+    { type: 'resolved', Glyph: Check, sign: '--color-muted', textColour: '--color-muted', prefix: 'Resolved:', text: 'Connection to OpenRouter restored after 2 retries (14 s).' },
+    { type: 'needs_you', Glyph: Warning, sign: '--color-warning', textColour: '--color-secondary', prefix: 'Needs you:', text: 'Waiting for your approval to run `git push`.' },
   ] as const
 
   it('can tell the five icons apart, so the icon checks below can fail', () => {
-    const shapes = [Info, Warning, XCircle, CheckCircle, Clock].map((glyph) => shapesOf(glyph))
+    const shapes = [Info, Warning, XCircle, Check, Clock].map((glyph) => shapesOf(glyph))
     for (let first = 0; first < shapes.length; first += 1) {
       expect(shapes[first].every((shape) => shape.length > 0), 'every icon draws a shape').toBe(true)
       for (let second = first + 1; second < shapes.length; second += 1) {
