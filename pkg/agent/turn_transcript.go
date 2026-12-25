@@ -639,6 +639,7 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 		Content:        content,
 		Timestamp:      time.Now().UTC(),
 		GoalID:         ts.goalID,
+		TurnID:         ts.turnID, // S-64: history and replay name the failed turn
 		ErrorCode:      string(llm.Code),
 		ErrorRetryable: llm.Retryable,
 		// MAJ-104/C-14: the persisted entry carries the provider_message
