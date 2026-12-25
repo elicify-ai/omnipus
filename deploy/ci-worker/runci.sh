@@ -1241,9 +1241,16 @@ EOF
   # pair in its fallback_models. Not on a legacy ref (no fallback) and not when the job
   # already runs on the fallback.
   if [ "$E2E_LEGACY" != 1 ] && [ "$E2E_ROUTE" != fallback ]; then
-    local onboard_tok
-    onboard_tok="$(jq -r '.token // empty' "$home/onboard.json" 2>/dev/null)"
-    bash scripts/e2e-model.sh seed-agent-fallbacks "http://localhost:$port" "${onboard_tok:-dev-mode-bypass}" \
+    # The bearer is the gateway's CLI token, written to $home/cli.token at start: no
+    # sign-in answer carries a token (issue #2229). GET/PUT /api/v1/agents accept it.
+    # A missing or empty file stops the shard: no silent fallback.
+    if [ ! -s "$home/cli.token" ]; then
+      echo "[$name] $home/cli.token is missing or empty: the gateway writes its CLI token there at start, so the agent fallbacks cannot be seeded" >&2
+      return 1
+    fi
+    local cli_tok
+    cli_tok="$(tr -d '\r\n' < "$home/cli.token")"
+    bash scripts/e2e-model.sh seed-agent-fallbacks "http://localhost:$port" "$cli_tok" \
       || { echo "[$name] seeding the agent fallbacks failed" >&2; cat "$logf" >&2; return 1; }
   fi
 

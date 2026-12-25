@@ -52,6 +52,7 @@ After you select **Retry**:
 | "The file changed — ask the agent to preview again." | The file was changed after the preview, so the old preview cannot be retried. Ask the agent to preview the current file |
 | "Retry failed: …" | The retry could not start, with the reason. For example "Retry failed: the PDF renderer is not available." You can try again unless you no longer have access to the chat or the file |
 | "This file is outside the workspace Library, so its previews can't be retried here. Ask the agent to preview it again." | Retry works only for files in the chat's workspace Library (its work folder and mounted folders). The card then hides its Retry button |
+| "This preview cannot be retried here. Ask the agent to preview the file again." | This chat holds more than one saved record with this preview's call id, so the saved pages cannot be safely attributed to one preview. This is rare and not a fault of your file. The card then hides its Retry button; a new preview from the agent gets its own group with its own Retry button |
 | "This preview is no longer available." | The chat or this preview could not be found, for example because the chat was deleted. The card then hides its Retry button |
 | The new page images, together with the card "Page previews could not be saved" | The retry rendered the pages and shows them now, but they could not be saved to the chat, so they will not be there after you reload the page. Select **Retry** again later to save them |
 
@@ -171,7 +172,7 @@ Refusals, each starting with `preview_document:`:
 | `file exceeds the 50 MiB preview limit` | Larger files are not previewed |
 | `password-protected documents cannot be previewed` | Encrypted documents are refused |
 | `the document has N pages` | The requested pages are all past the end. A range that runs past the end is shortened instead, for example "pages 25–30 of 30 (requested 25–40)" |
-| `timed out after 120 s` or `stopped` | One preview may take at most 120 seconds, including waiting for its turn; Stop ends it at once |
+| `timed out after 120 s` or `stopped` | One preview may take at most 120 seconds, including waiting for its turn; Stop ends it at once. Ask the agent to preview the file again; asking for fewer pages (a page range) can keep the preview inside the limit |
 
 The agent reads the file with exactly the access `read_file` has: a file the
 agent may not read is refused with the same answer `read_file` gives.

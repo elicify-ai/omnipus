@@ -25,13 +25,21 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
+	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 )
-
-const officePdfGoneToken = "office-pdf-gone-test-bearer"
 
 func TestLibraryOfficePdfRoute_IsGoneOnTheRealRouter(t *testing.T) {
 	api, id := buildLibraryTestAPI(t)
-	t.Setenv("OMNIPUS_BEARER_TOKEN", officePdfGoneToken)
+
+	// buildLibraryTestAPI declares an account (the mint helper's cookie auth),
+	// so the legacy env bearer is refused by the unchanged
+	// bearerAccountsConfigured rule (auth.go) — the fixture authenticates as
+	// the declared account's browser sign-in instead: the seeded
+	// `<id>.<secret>` cookie (FR-077; spec line 265, the credential that
+	// authenticated). The pinned assertion is unchanged: the office-pdf path
+	// answers 404 on the real router, and the control route serves with the
+	// same credentials.
+	cookie, _ := laneCSeedStoreUser(t, api.homePath, "library-preview-user")
 
 	dir := workDir(api, id)
 	require.NoError(t, os.MkdirAll(dir, 0o700))
@@ -44,7 +52,7 @@ func TestLibraryOfficePdfRoute_IsGoneOnTheRealRouter(t *testing.T) {
 	do := func(method, sub string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(method, "/api/v1/library/"+id+"/"+sub+q, nil)
 		req.RemoteAddr = uniqueTestSourceIP()
-		req.Header.Set("Authorization", "Bearer "+officePdfGoneToken)
+		req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: cookie})
 		req = req.WithContext(context.WithValue(req.Context(), ctxkey.ConfigContextKey{}, api.agentLoop.GetConfig()))
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)

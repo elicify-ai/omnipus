@@ -12,11 +12,21 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { FilterMenu } from '@/components/ui/filter-menu'
+import { SearchField, SearchToolbar } from '@/components/ui/search-field'
 import { ViewSwitch } from '@/components/ui/view-switch'
 import { useActiveWorkspace } from './WorkspaceTabContainer'
 import { AddAgentPicker, type PickerListState } from './team/AddAgentPicker'
 import { TeamGraphView } from './team/TeamGraphView'
-import { TeamListView, type TeamListLoad } from './team/TeamListView'
+import {
+  TeamListView,
+  isTeamFilterActive,
+  teamListMembers,
+  teamMemberMatches,
+  type TeamKindFilter,
+  type TeamListLoad,
+  type TeamMemberFilter,
+} from './team/TeamListView'
 import { useTeamMembership } from './team/useTeamMembership'
 import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 
@@ -29,6 +39,12 @@ import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 // agent" (the eligibility picker). Membership writes from the list are
 // explicit and truthful (useTeamMembership); the graph view keeps its own
 // delegation autosave.
+//
+// Epic #2063 (docs/internal/specs/team-list-2063-spec.md, CA-1): this
+// component renders both views, so it owns the ONE search text and the ONE
+// Kind choice they share (US-8) and the one search row above them — search
+// field, Kind filter, count line and Clear filters. Screen state only:
+// nothing is stored, sent or put in the URL, and closing the panel resets it.
 // ─────────────────────────────────────────────────────────────────────────────
 
 type TeamView = 'list' | 'graph' // not-wire-format: which Team view is shown
@@ -44,6 +60,9 @@ export function WorkspaceTeamTab(props: WorkspaceTeamTabProps) {
   void props
   const workspace = useActiveWorkspace()
   const [view, setView] = useState<TeamView>('list')
+  const [search, setSearch] = useState('')
+  const [kind, setKind] = useState<TeamKindFilter>('all')
+  const searchFieldRef = useRef<HTMLInputElement>(null)
   const openOmnipus = useOpenOmnipus()
   const membership = useTeamMembership(workspace)
 
@@ -74,6 +93,31 @@ export function WorkspaceTeamTab(props: WorkspaceTeamTabProps) {
   const agents = agentsQuery.data ?? []
   const memberIds = new Set(workspace.core_team ?? [])
   const busy = membership.status.kind === 'saving'
+
+  // FR-004: the search row shows while the team has members and the agents
+  // list is loaded or cached — never while loading, after a failed first
+  // load, or for an empty team. FR-009: the counts cover team-list members
+  // only (not the Verifier, not Omnipus).
+  const filter: TeamMemberFilter = { search, kind }
+  const listMembers = load === 'ready' || load === 'stale' ? teamListMembers(workspace, agents) : []
+  const shownCount = listMembers.filter((m) => teamMemberMatches(m.id, m.agent, filter)).length
+  const clearFilters = () => {
+    setSearch('')
+    setKind('all')
+    searchFieldRef.current?.focus()
+  }
+  const searchRow = listMembers.length > 0 ? (
+    <TeamSearchRow
+      search={search}
+      onSearchChange={setSearch}
+      kind={kind}
+      onKindChange={setKind}
+      shown={shownCount}
+      total={listMembers.length}
+      onClearFilters={clearFilters}
+      searchFieldRef={searchFieldRef}
+    />
+  ) : null
 
   const startWorkflow = (workflow: 'W1' | 'W18') =>
     openOmnipus({ workflow, workspaceId: workspace.id, workspaceName: workspace.name })
@@ -144,17 +188,97 @@ export function WorkspaceTeamTab(props: WorkspaceTeamTabProps) {
             onRemove={(agentId, name) => void membership.remove(agentId, name)}
             onSetUpTeam={() => startWorkflow('W18')}
             addAgent={addAgent}
+            search={search}
+            kind={kind}
+            onClearFilters={clearFilters}
+            searchRow={searchRow}
           />
         ) : (
-          <TeamGraphView
-            renderSaveStatus={(state) => <AutoSaveIndicator {...state} />}
-            onCreateWithOmnipus={() => startWorkflow('W1')}
-            workspaces={workspacesQuery.data}
-          />
+          <div className="absolute inset-0 flex flex-col">
+            {searchRow}
+            <div className="relative min-h-0 flex-1">
+              <TeamGraphView
+                renderSaveStatus={(state) => <AutoSaveIndicator {...state} />}
+                onCreateWithOmnipus={() => startWorkflow('W1')}
+                workspaces={workspacesQuery.data}
+                filter={filter}
+              />
+            </div>
+          </div>
         )}
       </div>
       {/* The unified global-agent editor is NOT mounted here: it is
           store-driven (reads editAgentId) and hosted ONCE in the app shell. */}
+    </div>
+  )
+}
+
+const KIND_LABEL: Record<Exclude<TeamKindFilter, 'all'>, string> = {
+  conversation: 'Conversation agents',
+  worker: 'Workers',
+}
+
+/**
+ * The one search row above both views (#2063 FR-004, FR-007–FR-010): the kit
+ * SearchField (Escape and × clear and keep focus), the Kind FilterMenu, a
+ * polite count line and Clear filters while a search or Kind is active.
+ */
+function TeamSearchRow({
+  search,
+  onSearchChange,
+  kind,
+  onKindChange,
+  shown,
+  total,
+  onClearFilters,
+  searchFieldRef,
+}: {
+  search: string
+  onSearchChange: (search: string) => void
+  kind: TeamKindFilter
+  onKindChange: (kind: TeamKindFilter) => void
+  shown: number
+  total: number
+  onClearFilters: () => void
+  searchFieldRef: React.Ref<HTMLInputElement>
+}) {
+  const query = search.trim()
+  const count = query === '' ? `${shown} of ${total} agents` : `${shown} of ${total} agents matching “${query}”`
+  return (
+    <div className="flex flex-col gap-[var(--space-1)] border-b border-[var(--color-border)] px-[var(--space-3)] py-[var(--space-2)]" data-testid="team-search-row">
+      <SearchToolbar>
+        <SearchField
+          ref={searchFieldRef}
+          value={search}
+          onValueChange={onSearchChange}
+          placeholder="Search agents…"
+          aria-label="Search agents"
+          data-testid="team-search"
+        />
+        <FilterMenu
+          mode="single"
+          label={kind === 'all' ? 'Kind' : KIND_LABEL[kind]}
+          aria-label="Filter by kind"
+          clearLabel="All kinds"
+          value={kind === 'all' ? null : kind}
+          onChange={(value) => onKindChange(value === 'conversation' || value === 'worker' ? value : 'all')}
+          options={[
+            { value: 'conversation', label: KIND_LABEL.conversation },
+            { value: 'worker', label: KIND_LABEL.worker },
+          ]}
+          data-testid="team-kind-filter"
+        />
+      </SearchToolbar>
+      <div className="flex flex-wrap items-center gap-x-[var(--space-2)]">
+        <p role="status" aria-live="polite" className="min-w-0 wrap-anywhere text-[length:var(--type-caption-size)] text-[var(--color-muted)]" data-testid="team-filter-count">
+          {count}
+        </p>
+        {isTeamFilterActive({ search, kind }) && (
+          <Button variant="link" size="sm" onClick={onClearFilters} data-testid="team-clear-filters">
+            Clear filters
+          </Button>
+        )}
+      </div>
     </div>
   )
 }

@@ -923,9 +923,10 @@ describe('request() with Zod schema — validation errors', () => {
   })
 
   it('login: throws ApiSchemaError when body fails LoginResponse schema', async () => {
-    // Return a body missing the required `token` field
+    // Return a body missing the required `username` field (the answer has no
+    // token field since issue #2229; username is its required field)
     fetchSpy.mockResolvedValueOnce(
-      new Response(JSON.stringify({ role: 'admin', username: 'alice' }), {
+      new Response(JSON.stringify({ role: 'admin' }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       })
@@ -936,10 +937,9 @@ describe('request() with Zod schema — validation errors', () => {
   })
 
   it('login: returns valid data when schema passes', async () => {
-    // LoginResponse.token enforces exact-72-char `omnipus_<hex64>` format.
-    const validToken = 'omnipus_' + 'a'.repeat(64)
+    // The LoginResponse shape since issue #2229: username only, no token.
     fetchSpy.mockResolvedValueOnce(
-      new Response(JSON.stringify({ token: validToken, role: 'admin', username: 'alice' }), {
+      new Response(JSON.stringify({ username: 'alice' }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       })
@@ -947,7 +947,7 @@ describe('request() with Zod schema — validation errors', () => {
 
     const { login, getApiSchemaErrorCount: count } = await import('./api')
     const result = await login('alice', 'pass')
-    expect(result.token).toBe(validToken)
+    expect(result.username).toBe('alice')
     expect(count()).toBe(0)
   })
 

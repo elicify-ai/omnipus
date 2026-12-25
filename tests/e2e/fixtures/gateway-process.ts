@@ -88,6 +88,22 @@ export interface GatewayProcessOptions {
    */
   env?: Record<string, string>;
   /**
+   * Pre-seeded gateway.users[] rows written into config.json at create —
+   * before the first spawn, so the boot load reads them (bearer auth reads
+   * the in-memory snapshot; a post-boot disk edit would sit unseen). Used
+   * for the G-24 OLD-style app-token row ("omnipus_" + 64 hex, whole-token
+   * bcrypt, no embedded id — the #2229 leftover-row shape; UserConfig /
+   * TokenEntry wire keys, pkg/config/config.go:1515-1547). With an admin
+   * row present, onboarding is refused 409 and onboardAndLogin tolerates
+   * that; login works against the seeded password_hash. Omitted →
+   * behaviour identical to before (no users key, onboarding runs).
+   */
+  seedUsers?: Array<{
+    username: string;
+    password_hash: string;
+    tokens?: Array<{ id: string; hash: string; created_at?: string }>;
+  }>;
+  /**
    * Boot with gateway.public_url set to this process's own loopback origin
    * (http://localhost:<port>, via OMNIPUS_GATEWAY_PUBLIC_URL; an explicit
    * `env` entry still wins). The port is only known inside start(), so a
@@ -289,8 +305,6 @@ export class GatewayProcess {
   private proc: ChildProcess | null = null;
   private ctx: APIRequestContext | null = null;
   private csrfToken = '';
-  /** Bearer from this process's own most recent login (see reloadBearer()). */
-  private loginBearer = '';
   /** This process's stdout+stderr (last OUTPUT_KEEP_BYTES), for boot-failure reports. */
   private output = '';
   /** Whether `output` lost its beginning to the OUTPUT_KEEP_BYTES bound. */
@@ -595,7 +609,22 @@ export class GatewayProcess {
       : {};
     fs.writeFileSync(
       path.join(homeDir, 'config.json'),
-      JSON.stringify({ version: 1, gateway: { port }, ...sandbox }, null, 2),
+      JSON.stringify(
+        {
+          version: 1,
+          gateway: {
+            port,
+            // The pre-start users[] rows land in THIS first write, so the
+            // gateway's boot load reads them — a row appended after spawn
+            // would sit on disk unseen (bearer auth reads the in-memory
+            // snapshot).
+            ...(opts.seedUsers ? { users: opts.seedUsers } : {}),
+          },
+          ...sandbox,
+        },
+        null,
+        2,
+      ),
       { mode: 0o600 },
     );
 
@@ -760,12 +789,6 @@ export class GatewayProcess {
     if (!res.ok()) {
       throw new Error(`GatewayProcess: login failed ${res.status()}: ${await res.text()}`);
     }
-    // Keep the bearer this SAME login returned (LoginResponse.token) for
-    // reloadBearer(): no second login is ever made for it, so the session
-    // cookie handed to the browser is not rotated.
-    // A login reply without a token (a stub gateway in a boot-failure test)
-    // is tolerated here; reloadBearer() refuses loudly if it is then asked.
-    const body = (await res.json()) as { token?: string };
     const state = await ctx.storageState();
     const csrf = state.cookies.find((c) => c.name === '__Host-csrf' || c.name === 'csrf');
     if (!csrf) {
@@ -776,23 +799,29 @@ export class GatewayProcess {
     }
     this.ctx = ctx;
     this.csrfToken = csrf.value;
-    this.loginBearer = body.token ?? '';
   }
 
   /**
-   * The admin bearer from this process's own login, for POST /reload — which
-   * accepts ONLY a Gateway.Users/CLIToken bearer (issues #276/#640), never
-   * the session cookie. HandleLogin appends account bearers, so it stays
-   * valid across later logins. Send it with fixtures/reload-bearer.ts::
-   * postReloadWithBearer (Node fetch), never a traced Playwright request.
+   * The CLI bearer this process's gateway wrote to <homeDir>/cli.token at
+   * start, for POST /reload — which accepts ONLY a Gateway.Users/CLIToken
+   * bearer (issues #276/#640), never the session cookie. The login answer
+   * carries no token (issue #2229), so the file is read each time it is
+   * asked for; a missing or empty file throws. Send it with
+   * fixtures/reload-bearer.ts::postReloadWithBearer (Node fetch), never a
+   * traced Playwright request.
    */
   reloadBearer(): string {
-    if (!this.loginBearer) {
+    const file = path.join(this.homeDir, 'cli.token');
+    if (!fs.existsSync(file)) {
       throw new Error(
-        'GatewayProcess.reloadBearer: no bearer — not started, or the login response carried no token field',
+        `GatewayProcess.reloadBearer: no bearer — ${file} does not exist (not started, or the gateway did not write its CLI token)`,
       );
     }
-    return this.loginBearer;
+    const token = fs.readFileSync(file, 'utf8').trim();
+    if (!token) {
+      throw new Error(`GatewayProcess.reloadBearer: no bearer — ${file} is empty`);
+    }
+    return token;
   }
 
   /** Storage state for a browser aimed at THIS gateway only. Cookies are for

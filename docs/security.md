@@ -67,8 +67,9 @@ The chat switch is the one place that can turn Auto-approve **on** when the glob
 
 - **The program and its standard parameters are person-only.** They are set in **Settings → Third-party agents** (see [settings](settings.md#third-party-agents)). An agent that sends a `cli_path` is refused, and a worker's kind and command-line tool cannot change after it is created.
 - **Environment values are always masked.** A worker's stored environment values are shown as `••••••` when they are read back, in the web app or through `get_agent`.
-- **Standard parameters are shown in clear and the argument filter does not touch them, with one exception.** A model option (`--model`, or `-m` for Codex and opencode) is dropped when Omnipus passes the worker's own model, and the command preview and the audit name it. Everything else is passed to the tool exactly as typed, so keys and passwords belong in the worker's masked environment, never in the standard parameters.
-- **Agents can look, not change.** An agent can read a worker's saved program and parameters, read-only, and whether a run would start.
+- **In Settings, standard parameters are shown in clear, and the argument filter does not touch them, with one exception.** A model option (`--model`, or `-m` for Codex and opencode) is dropped when Omnipus passes the worker's own model, and the command preview and the audit name it. Everything else is passed to the tool exactly as typed, so keys and passwords belong in the worker's masked environment, never in the standard parameters.
+- **Agents can read these settings, not change them.** An agent that may use `get_agent` can read a worker's saved program, flags and standard parameters, and whether a run would start. Put keys and passwords in the environment values: those are never shown. Only a person can change the program and the standard parameters. An agent that may use `update_agent` can change a worker's own flags and environment values, but the stored environment values are never shown to it.
+- **Reading another agent.** Any agent that may call `get_agent` can read any agent's full definition, including its instructions. By default, that is every agent that runs on Omnipus itself. What an agent reads is normally kept in its saved chat and sent to the model provider it uses. Provider keys, connected-server credentials and program sign-ins are never part of it. Text that people write, such as the description and the instructions, comes back exactly as stored: Omnipus cannot recognise a password in ordinary text, so never write one there. In a chat, secrets that Omnipus itself stores are normally masked, but it cannot recognise any other password.
 
 ### Third-party agent programs and parameters
 
@@ -755,13 +756,56 @@ Logs written before this redaction was switched on (issue #914) are not rewritte
 
 Every `grep` search that runs adds one `path.search_roots` entry, however many files it matched. Expanded, it lists the folders searched and the folder the agent asked for. It never contains the search term or any file content. A `grep` refused because of the folder it named adds a `path.access_denied` entry with the tool, the path and the reason, the same as a refused `read_file`.
 
+## Signed-in browsers
+
+You can be signed in on several browsers at once: a laptop, a phone and a tablet, for example. **Settings → Sign-in** lists them (see [settings](settings.md#sign-in)), with this browser first.
+
+| Rule | What it means |
+|---|---|
+| Up to 10 browsers | Up to 10 browsers stay signed in at once. Signing in on an 11th ends the one used longest ago. Omnipus remembers the last use only while the server runs, so after the server restarts, browsers not used since then are ended first, earliest sign-in first. |
+| 24 hours | A sign-in lasts exactly 24 hours from the moment you signed in. Using it does not extend it. |
+| Sign out ends this browser only | **Sign out** in the account menu ends the browser you are using. Your other browsers stay signed in. |
+| App tokens are separate | Ending a browser never touches app tokens. A sign-in through the API (`POST /auth/login`) still makes an app token; up to 10 are kept and the oldest is dropped. |
+| After an update | A browser that was signed in before this release signs in once more. Old sign-ins are not carried over. |
+
+### End a browser you no longer use
+
+Open **Settings → Sign-in** and press **End** on that browser's row, or **Sign out other browsers…** to end every browser except this one. Both act at once after a confirmation.
+
+When a browser is ended:
+
+- Its next request and its live connections lead it to the sign-in screen. Its live connections close within 15 seconds.
+- Its temporary preview links (Library documents, mail, attachments) stop working. What it already downloaded stays on that device; ending it cannot take that back.
+- Messages it had not sent are not kept, because the ended browser may be the one that was lost. The sign-in screen says "You were signed out of this browser." and how many messages were not kept, or may not have been sent; check the chat before sending one of those again. After signing in, the browser returns to the place it was on.
+
+If that browser's page is reloaded by hand and the browser keeps no site storage (for example a private window with storage blocked), it forgets those counts and its place, and the sign-in screen opens on the home page with no notice.
+
+### If you lost a device or someone else has a sign-in
+
+| How you sign in | What to do |
+|---|---|
+| A local account (username and password on this server) | Sign in, choose **Sign out other browsers** in Settings → Sign-in, then change your password. Changing the password ends every sign-in and every app token, and stops the old password from signing in again. |
+| Through omnipus.ai (desktop app, hosted) | Sign in, choose **Sign out other browsers**, and secure your omnipus.ai account with its own settings. Changing the omnipus.ai password is not known to end sign-ins on this server, so do not rely on it. |
+
+### When an answer does not arrive or the server cannot save
+
+The section, and the account menu's **Sign out**, wait at most 15 seconds for the server. When no answer arrives, the screen does not know whether the action happened and says so; the Sign-in list then reloads and shows the current state.
+
+When the account menu's **Sign out** gets an error answer or no answer, the sign-in screen says that this browser's sign-in may still work. To end it for sure, sign in and choose **Sign out other browsers** in Settings → Sign-in.
+
+If the server cannot save that a browser was ended, it answers with an error, but the ended browser is refused at once and is no longer listed. The next successful save of any sign-in change removes it for good. If saving keeps failing and the server restarts before any save succeeds, that browser can sign in again until its 24 hours have passed.
+
+### Where sign-ins are kept
+
+Sign-ins are kept in their own file, `browser_sessions.json` in the Omnipus home folder, not in `config.json`. Agents cannot read it, and no tool can read or change sign-ins. Deleting the file signs every browser out; they all have to sign in again. The supported ways to end sign-ins are **Sign out other browsers** and changing the password.
+
 ## Mail metadata and temporary previews
 
 When you add an [email mailbox](connectors.md#how-to-add-an-email-mailbox), Omnipus keeps a small private cache so the mail panel opens quickly. What it holds is narrow: folder names, roles, and counters — encrypted at rest inside Omnipus's data directory, in a storage area named after a random identifier that never contains your address or folder names. Message lists, senders, subjects, and bodies are never written to disk; they live in memory only while you are viewing them. A **cache unavailable** warning means Omnipus could not prove that its own protections hold on your install (for example a disk or permission failure) — it is not a prompt to configure anything external, and mail keeps working live while the warning shows.
 
 The application refuses to write the mail cache if it cannot protect that private storage from being captured by version control in the data directory. Deleting a mailbox (or disabling it) erases that cache and the watching state; if a delete step fails, the removal reports **cleanup pending** with a retry key rather than claiming success, and the cleanup operation can finish the job afterwards. Removing the cache never deletes mail on your mail server, and it never touches files you saved from mail into a workspace — those are ordinary workspace files. Cache loss does not delete server mail; losing the credential master key can still make credentials unrecoverable, per ["How to manage saved secrets"](#how-to-manage-saved-secrets).
 
-Message previews are metadata-only: opening a preview issues a permission token that stores no message content. Every time a preview renders — the message view, each inline image — Omnipus fetches that piece fresh from your mail server within that one request, through the same shared connection pool and rate budget as the rest of the panel; nothing is kept after the request, the response is marked no-store, and remote images load only from the addresses that fetch recorded, only when you chose **Load images**. Attachments you open are fetched piece-by-piece rather than as whole messages, previews are capped at 25 MiB (use **Download** for larger files), and the preview controls — session limits, logout revocation, identical "not found" answers — apply throughout. Files you explicitly **Save** from mail become ordinary workspace files under the normal workspace rules; the temporary-preview restrictions end at the save.
+Message previews are metadata-only: opening a preview issues a permission token that stores no message content. Every time a preview renders — the message view, each inline image — Omnipus fetches that piece fresh from your mail server within that one request, through the same shared connection pool and rate budget as the rest of the panel; nothing is kept after the request, the response is marked no-store, and remote images load only from the addresses that fetch recorded, only when you chose **Load images**. Attachments you open are fetched piece-by-piece rather than as whole messages, previews are capped at 25 MiB (use **Download** for larger files), and the preview controls — session limits, revocation whenever a browser's sign-in ends (Sign out, End, Sign out other browsers, a password change, the 11th sign-in or the 24 hours running out; see [Signed-in browsers](#signed-in-browsers)), identical "not found" answers — apply throughout. Files you explicitly **Save** from mail become ordinary workspace files under the normal workspace rules; the temporary-preview restrictions end at the save.
 
 ## What child programs can see
 

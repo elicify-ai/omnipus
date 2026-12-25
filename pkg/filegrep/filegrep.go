@@ -143,6 +143,9 @@ const (
 	DefaultMaxDepth             = 32
 	DefaultDeadline             = 10 * time.Second
 	DefaultOutputBytes          = 1 << 20
+	// MaxContextLines is the most context lines one hit carries on each
+	// side; a larger request is clamped to it and a negative one to 0.
+	MaxContextLines = 5
 	// PerFileContentCap is the per-file scan cap (4 MiB). Exceeding it is a
 	// per-file remainder skip counted in Stats, NOT a request truncation.
 	PerFileContentCap int64 = 4 << 20
@@ -218,6 +221,14 @@ type Root struct {
 	// Both zero-valued (the default) means FS already IS the true root.
 	ScopePrefix    string
 	AncestorIgnore []AncestorIgnoreLayer
+	// OpenRegular is the caller's safe-open capability for this root (see
+	// RegularOpener). It is a field rather than an optional method on FS
+	// because fs.Sub, which callers use to scope a root to a folder, does
+	// not pass extra methods through. The engine also reads the root's
+	// .gitignore/.ignore files through it. Nil means the root cannot open
+	// files safely: creation times on it are unknown and ignore files are
+	// read with a plain open, which only an in-memory file system may rely on.
+	OpenRegular RegularOpener
 }
 
 // Options is one search request.
@@ -228,7 +239,7 @@ type Options struct {
 	IncludeHidden bool
 	IncludeGlobs  []string
 	ExcludeGlobs  []string
-	ContextLines  int // 0..5
+	ContextLines  int // 0..MaxContextLines
 	Limits        Limits
 	// MatchAllWords activates KB-7b's document-level AND: Query is split on
 	// whitespace into words and a FILE is a hit when every word is present
@@ -254,7 +265,35 @@ type Options struct {
 	// is a human-literal-query feature; regex mode keeps its existing
 	// single-pattern, line-scoped semantics unconditionally.
 	MatchAllWords bool
+
+	// FileTypes (#2205) keeps only files whose type (FileTypeOf) is one of
+	// these ids (FileTypeIDs); several ids are a union. Callers validate the
+	// ids; an unknown id matches nothing.
+	FileTypes []string
+	// Date and size bounds (#2205). Each bound has its own presence flag, so
+	// a zero value (the instant 0001-01-01T00:00:00Z, or 0 bytes) is a real
+	// bound. Date starts are inclusive, date ends exclusive; both size
+	// bounds are inclusive. Creation times are read only while a created
+	// bound is set.
+	ModifiedAfter     time.Time
+	HasModifiedAfter  bool
+	ModifiedBefore    time.Time
+	HasModifiedBefore bool
+	CreatedAfter      time.Time
+	HasCreatedAfter   bool
+	CreatedBefore     time.Time
+	HasCreatedBefore  bool
+	MinSizeBytes      int64
+	HasMinSizeBytes   bool
+	MaxSizeBytes      int64
+	HasMaxSizeBytes   bool
 }
+
+// An empty Query is list mode (#2205): no matcher is compiled and every
+// admitted regular file is one KindName hit, with no content scan. While
+// any filter is set, or in list mode, only files are hits — directories are
+// still walked and charged, never listed. Callers decide when an empty
+// Query is allowed (only together with a filter).
 
 // Hit is one result row (MV-14: one matching line = one hit; a name match is
 // one hit with KindName and Line 0).
@@ -279,6 +318,14 @@ type Hit struct {
 	// match" rather than as "zero matches". Only ever >1 on a collapsed
 	// MatchAllWords hit with more than one matching line.
 	MatchCount int
+	// Size and ModTime (#2205) are set on every file hit and never on a
+	// directory hit; Created only while a created bound is set. All three
+	// come from a metadata read that passed the root's protected-file check
+	// for this name (or, for a content hit with no filter, from the handle
+	// that check admitted for the content scan).
+	Size    int64
+	ModTime time.Time
+	Created time.Time
 }
 
 // Stats is the walk accounting (observable, never silent).
@@ -348,6 +395,17 @@ type Stats struct {
 	// invisible skip is this package's own definition of a defect (see
 	// FilesSkippedBinary's and IgnoreFilesUnreadable's comments above).
 	FilesSkippedLongLine int
+	// FilesFilteredType (#2205) counts candidates rejected by FileTypes.
+	FilesFilteredType int
+	// FilesFilteredMetadata (#2205) counts candidates rejected by a date or
+	// size bound, including an unknown creation time under a created bound.
+	// A file is counted once, at the first check it fails.
+	FilesFilteredMetadata int
+	// FilesWithoutCreatedDate (#2205) counts candidates that passed every
+	// earlier check and whose creation time is unknown, while a created
+	// bound is set. They are also in FilesFilteredMetadata. A creation time
+	// that could not be read is a per-file problem instead.
+	FilesWithoutCreatedDate int
 }
 
 // Result is one search answer.
@@ -565,13 +623,19 @@ type state struct {
 	output  int // accumulated output bytes (MV-3a engine budget)
 	include []string
 	exclude []string
+	// listMode: empty Query, so m is nil and every admitted regular file is
+	// one name hit (#2205). filesOnly: list mode or any filter set, so no
+	// directory is listed. types is the FileTypes set (nil when unset).
+	listMode  bool
+	filesOnly bool
+	types     map[string]bool
 }
 
 // chargeOutput enforces the accumulated output-byte budget and the total
 // match cap (MV-3/MV-3a). Safe for concurrent callers (the walker for name
 // hits, worker-pool goroutines for content hits).
 func (s *state) chargeOutput(h Hit) error {
-	n := len(h.Path) + len(h.Excerpt)
+	n := len(h.Path) + len(h.Excerpt) + metaBytes(h)
 	for _, c := range h.ContextBefore {
 		n += len(c)
 	}
@@ -743,9 +807,12 @@ func workerCount() int {
 func Search(ctx context.Context, roots []Root, opts Options) (Result, error) {
 	lim := opts.Limits.Normalize()
 	res := Result{Hits: []Hit{}, LimitsApplied: lim}
-	m, err := compile(opts)
-	if err != nil {
-		return res, err
+	var m *matcher
+	if opts.Query != "" {
+		var err error
+		if m, err = compile(opts); err != nil {
+			return res, err
+		}
 	}
 	// Finding F-B: a malformed glob was previously discovered only as a
 	// SYMPTOM — doublestar.Match's error was dropped at every call site
@@ -768,7 +835,14 @@ func Search(ctx context.Context, roots []Root, opts Options) (Result, error) {
 	defer cancel()
 
 	s := &state{m: m, opts: opts, lim: lim, res: &res,
-		include: opts.IncludeGlobs, exclude: opts.ExcludeGlobs}
+		include: opts.IncludeGlobs, exclude: opts.ExcludeGlobs,
+		listMode: m == nil, filesOnly: m == nil || opts.HasFilter()}
+	if len(opts.FileTypes) > 0 {
+		s.types = make(map[string]bool, len(opts.FileTypes))
+		for _, id := range opts.FileTypes {
+			s.types[id] = true
+		}
+	}
 
 	for _, root := range roots {
 		if err := s.walkRoot(ctx, root); err != nil {
@@ -827,6 +901,10 @@ type scanJob struct {
 	root     Root
 	rel      string
 	reported string
+	// meta is the candidate's metadata when the filters (or its name hit)
+	// already read it; otherwise the scanner reads it from the handle it
+	// opened.
+	meta fileMeta
 }
 
 func (s *state) walkRoot(ctx context.Context, root Root) error {
@@ -860,7 +938,7 @@ func (s *state) walkRoot(ctx context.Context, root Root) error {
 	}
 	ancestor := ancestorContext{prefix: root.ScopePrefix, layers: ancestorLayers}
 
-	layers, unreadable := loadIgnoreLayer(root.FS, "")
+	layers, unreadable := loadIgnoreLayer(root.FS, root.OpenRegular, "")
 	s.countIgnoreFileUnreadable(unreadable)
 	walkErr := s.walkDir(ctx, scanCtx, root, "", 1, layers, ancestor, jobs)
 	walkerFoundGenuineStop := walkErr != nil && !errors.Is(walkErr, errStopped)
@@ -950,145 +1028,189 @@ func (s *state) walkDir(ctx, scanCtx context.Context, root Root, dir string, dep
 		if dir != "" {
 			rel = dir + "/" + name
 		}
+		var err error
 		if e.IsDir() {
-			if _, bad := alwaysPruned[name]; bad {
-				s.res.Stats.FilesPrunedIgnored++
-				continue
-			}
-			if !s.opts.IncludeHidden && strings.HasPrefix(name, ".") {
-				s.res.Stats.FilesPrunedIgnored++
-				continue
-			}
-			if ignoredByFrom(ancestor.seed(rel, true), layers, rel, true) {
-				s.res.Stats.FilesPrunedIgnored++
-				continue
-			}
-			reported := rel
-			if root.Name != "" {
-				reported = root.Name + "/" + rel
-			}
-			// Review finding F2: a directory's own hit is glob-filtered
-			// exactly like a file's — FileSearchRequest.yaml describes
-			// include_globs/exclude_globs in terms of "paths" ("only
-			// matching paths are considered" / "removed from
-			// consideration"), never singling out files, so a directory
-			// path is filtered the same way. This gates the HIT only, never
-			// TRAVERSAL: pruning the subtree on an include_globs miss here
-			// would be an outright bug, not a stricter reading of the
-			// contract — an include glob like "**/*.md" legitimately
-			// matches a descendant file (docs/report.md) whose parent
-			// directory name ("docs") does not itself match "**/*.md";
-			// pruning at the directory would silently lose that file's hit
-			// too. Subtree pruning already has a purpose-built, directory-
-			// aware mechanism — the .gitignore/.ignore layers just above
-			// (ignoredByFrom) — and this per-path filter does not take on a
-			// second, conflicting role.
-			// Review finding F3, and its own follow-up finding F-D: a
-			// directory the walk reaches counts toward the SAME Files
-			// budget files do (checked against the COMBINED
-			// FilesVisited+DirsVisited total, not either counter alone —
-			// checking them separately would let a tree split across both
-			// categories evade the budget entirely, e.g. 999 files + 999
-			// dirs, neither counter over a limit of 1000, yet 1998 entries
-			// actually visited), closing the gap where an unbounded-
-			// directory tree had no budget protection at all. DirsVisited
-			// keeps its own tally (rather than folding into FilesVisited)
-			// so a truncation's accounting stays honest either way: a
-			// directory-heavy search that hits ReasonMaxMatches no longer
-			// reports "0 files searched" while DirsVisited silently
-			// explains where the work actually went.
-			//
-			// F-D: this charge happens BEFORE the glob check below, not
-			// inside its true branch. The recursive walkDir call at the
-			// bottom of this block is UNCONDITIONAL — a directory whose own
-			// path fails include_globs is still descended into, because a
-			// descendant file can legitimately match where the directory
-			// itself does not (F2's own reasoning) — so gating the budget
-			// charge on the SAME glob check the traversal ignores meant an
-			// include-glob-heavy search (where most directory paths do NOT
-			// themselves match, e.g. "**/*.md") walked a directory-heavy
-			// tree with the Files budget never actually enforced, even
-			// though limits_applied.files echoed a bound that was silently
-			// not being counted against.
-			s.res.Stats.DirsVisited++
-			if s.res.Stats.FilesVisited+s.res.Stats.DirsVisited > s.lim.Files {
-				return budgetError{ReasonMaxFiles}
-			}
-			if s.globAllowed(reported) {
-				// NAME match on the directory itself (one hit, KindName —
-				// F7), IsDir true so the wire can tell it apart from a file
-				// hit (review finding F1 — FileSearchHit.is_dir).
-				if s.m.nameMatch(name) {
-					if err := s.chargeOutput(Hit{Path: reported, Kind: KindName, IsDir: true}); err != nil {
-						return err
-					}
-				}
-			} else {
-				// Review finding F4: a glob rejection is a walk skip like
-				// any other and must be counted, not silently dropped.
-				// Distinct from FilesPrunedIgnored — see Stats.
-				// FilesFilteredGlob's doc comment for why the two reasons
-				// are not conflated.
-				s.res.Stats.FilesFilteredGlob++
-			}
-			subLayers, subUnreadable := loadIgnoreLayer(root.FS, rel)
-			s.countIgnoreFileUnreadable(subUnreadable)
-			sub := append(layers, subLayers...)
-			if err := s.walkDir(ctx, scanCtx, root, rel, depth+1, sub, ancestor, jobs); err != nil {
-				return err
-			}
-			continue
+			err = s.visitDir(ctx, scanCtx, root, name, rel, depth, layers, ancestor, jobs)
+		} else {
+			err = s.visitFile(ctx, scanCtx, root, e, rel, layers, ancestor, jobs)
 		}
-		if !s.opts.IncludeHidden && strings.HasPrefix(name, ".") {
-			s.res.Stats.FilesPrunedIgnored++
-			continue
-		}
-		if ignoredByFrom(ancestor.seed(rel, false), layers, rel, false) {
-			s.res.Stats.FilesPrunedIgnored++
-			continue
-		}
-		reported := rel
-		if root.Name != "" {
-			reported = root.Name + "/" + rel
-		}
-		if !s.globAllowed(reported) {
-			// Review finding F4: previously an uncounted, silent skip —
-			// every other rejection branch in this walk (always-pruned,
-			// hidden, .gitignore/.ignore, per-file byte cap, per-file
-			// match cap) increments a Stats counter; this one alone left
-			// the response's own numbers unable to account for the tree.
-			s.res.Stats.FilesFilteredGlob++
-			continue
-		}
-		s.res.Stats.FilesVisited++
-		// Review finding F3: checked against the combined files+directories
-		// total — see the directory branch's own comment above for why a
-		// per-counter check alone isn't enough.
-		if s.res.Stats.FilesVisited+s.res.Stats.DirsVisited > s.lim.Files {
-			return budgetError{ReasonMaxFiles}
-		}
-		// NAME match (one hit, KindName — MV-14).
-		if s.m.nameMatch(name) {
-			if err := s.chargeOutput(Hit{Path: reported, Kind: KindName}); err != nil {
-				return err
-			}
-		}
-		// CONTENT scan (regular files only; symlinks are entries the
-		// confined FS refuses to traverse — their name may match above).
-		if !e.Type().IsRegular() {
-			continue
-		}
-		job := scanJob{root: root, rel: rel, reported: reported}
-		select {
-		case jobs <- job:
-		case <-scanCtx.Done():
-			if err := ctx.Err(); err != nil {
-				return budgetError{ctxStopReason(err)}
-			}
-			return errStopped
+		if err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// reportedPath is rel as a caller sees it: prefixed with the root's name for
+// a named root.
+func reportedPath(root Root, rel string) string {
+	if root.Name != "" {
+		return root.Name + "/" + rel
+	}
+	return rel
+}
+
+// visitDir handles one directory entry of walkDir: the structural prunes,
+// the shared Files budget, the directory's own name hit, then the recursive
+// walk. While any filter is set, or in list mode, a directory is walked and
+// charged but never listed (#2205).
+func (s *state) visitDir(ctx, scanCtx context.Context, root Root, name, rel string, depth int, layers []ignoreLayer, ancestor ancestorContext, jobs chan<- scanJob) error {
+	if _, bad := alwaysPruned[name]; bad {
+		s.res.Stats.FilesPrunedIgnored++
+		return nil
+	}
+	if !s.opts.IncludeHidden && strings.HasPrefix(name, ".") {
+		s.res.Stats.FilesPrunedIgnored++
+		return nil
+	}
+	if ignoredByFrom(ancestor.seed(rel, true), layers, rel, true) {
+		s.res.Stats.FilesPrunedIgnored++
+		return nil
+	}
+	reported := reportedPath(root, rel)
+	// Review finding F2: a directory's own hit is glob-filtered
+	// exactly like a file's — FileSearchRequest.yaml describes
+	// include_globs/exclude_globs in terms of "paths" ("only
+	// matching paths are considered" / "removed from
+	// consideration"), never singling out files, so a directory
+	// path is filtered the same way. This gates the HIT only, never
+	// TRAVERSAL: pruning the subtree on an include_globs miss here
+	// would be an outright bug, not a stricter reading of the
+	// contract — an include glob like "**/*.md" legitimately
+	// matches a descendant file (docs/report.md) whose parent
+	// directory name ("docs") does not itself match "**/*.md";
+	// pruning at the directory would silently lose that file's hit
+	// too. Subtree pruning already has a purpose-built, directory-
+	// aware mechanism — the .gitignore/.ignore layers just above
+	// (ignoredByFrom) — and this per-path filter does not take on a
+	// second, conflicting role.
+	// Review finding F3, and its own follow-up finding F-D: a
+	// directory the walk reaches counts toward the SAME Files
+	// budget files do (checked against the COMBINED
+	// FilesVisited+DirsVisited total, not either counter alone —
+	// checking them separately would let a tree split across both
+	// categories evade the budget entirely, e.g. 999 files + 999
+	// dirs, neither counter over a limit of 1000, yet 1998 entries
+	// actually visited), closing the gap where an unbounded-
+	// directory tree had no budget protection at all. DirsVisited
+	// keeps its own tally (rather than folding into FilesVisited)
+	// so a truncation's accounting stays honest either way: a
+	// directory-heavy search that hits ReasonMaxMatches no longer
+	// reports "0 files searched" while DirsVisited silently
+	// explains where the work actually went.
+	//
+	// F-D: this charge happens BEFORE the glob check below, not
+	// inside its true branch. The recursive walkDir call at the
+	// bottom of this block is UNCONDITIONAL — a directory whose own
+	// path fails include_globs is still descended into, because a
+	// descendant file can legitimately match where the directory
+	// itself does not (F2's own reasoning) — so gating the budget
+	// charge on the SAME glob check the traversal ignores meant an
+	// include-glob-heavy search (where most directory paths do NOT
+	// themselves match, e.g. "**/*.md") walked a directory-heavy
+	// tree with the Files budget never actually enforced, even
+	// though limits_applied.files echoed a bound that was silently
+	// not being counted against.
+	s.res.Stats.DirsVisited++
+	if s.res.Stats.FilesVisited+s.res.Stats.DirsVisited > s.lim.Files {
+		return budgetError{ReasonMaxFiles}
+	}
+	if s.globAllowed(reported) {
+		// NAME match on the directory itself (one hit, KindName — F7),
+		// IsDir true so the wire can tell it apart from a file hit (review
+		// finding F1 — FileSearchHit.is_dir).
+		if !s.filesOnly && s.m.nameMatch(name) {
+			if err := s.chargeOutput(Hit{Path: reported, Kind: KindName, IsDir: true}); err != nil {
+				return err
+			}
+		}
+	} else {
+		// Review finding F4: a glob rejection is a walk skip like any other
+		// and must be counted, not silently dropped. Distinct from
+		// FilesPrunedIgnored — see Stats.FilesFilteredGlob's doc comment for
+		// why the two reasons are not conflated.
+		s.res.Stats.FilesFilteredGlob++
+	}
+	subLayers, subUnreadable := loadIgnoreLayer(root.FS, root.OpenRegular, rel)
+	s.countIgnoreFileUnreadable(subUnreadable)
+	sub := append(layers, subLayers...)
+	return s.walkDir(ctx, scanCtx, root, rel, depth+1, sub, ancestor, jobs)
+}
+
+// visitFile handles one non-directory entry of walkDir, in the order the
+// filters require (#2205): hidden, ignore rules, globs, the Files budget,
+// then the type/date/size checks (admitCandidate), then the name hit and the
+// content job. A file rejected by a filter gets neither.
+func (s *state) visitFile(ctx, scanCtx context.Context, root Root, e fs.DirEntry, rel string, layers []ignoreLayer, ancestor ancestorContext, jobs chan<- scanJob) error {
+	name := e.Name()
+	if !s.opts.IncludeHidden && strings.HasPrefix(name, ".") {
+		s.res.Stats.FilesPrunedIgnored++
+		return nil
+	}
+	if ignoredByFrom(ancestor.seed(rel, false), layers, rel, false) {
+		s.res.Stats.FilesPrunedIgnored++
+		return nil
+	}
+	reported := reportedPath(root, rel)
+	if !s.globAllowed(reported) {
+		// Review finding F4: previously an uncounted, silent skip — every
+		// other rejection branch in this walk increments a Stats counter.
+		s.res.Stats.FilesFilteredGlob++
+		return nil
+	}
+	s.res.Stats.FilesVisited++
+	// Review finding F3: checked against the combined files+directories
+	// total — see visitDir's comment for why a per-counter check alone isn't
+	// enough.
+	if s.res.Stats.FilesVisited+s.res.Stats.DirsVisited > s.lim.Files {
+		return budgetError{ReasonMaxFiles}
+	}
+	meta, admitted, err := s.admitCandidate(root, e, name, rel)
+	if err != nil || !admitted {
+		return err
+	}
+	regular := e.Type().IsRegular()
+	if !regular {
+		// A symbolic link or other special entry: never content-scanned
+		// (the confined FS refuses to traverse it). Without a filter its
+		// name may still match, as before; with a filter or in list mode
+		// it is not listed, having no file type, size or dates to judge.
+		if s.filesOnly || !s.m.nameMatch(name) {
+			return nil
+		}
+		return s.chargeOutput(Hit{Path: reported, Kind: KindName})
+	}
+	if s.listMode || s.m.nameMatch(name) {
+		// NAME match (one hit, KindName — MV-14), or list mode's one hit
+		// per admitted file. Its size and dates come from an authorised
+		// read of this name; a refused read skips the file entirely.
+		var ok bool
+		meta, ok, err = s.fileHitMeta(root, rel, meta)
+		if err != nil || !ok {
+			return err
+		}
+		if err := s.chargeOutput(meta.stamp(Hit{Path: reported, Kind: KindName})); err != nil {
+			return err
+		}
+	}
+	if s.listMode {
+		return nil
+	}
+	return s.dispatch(ctx, scanCtx, jobs, scanJob{root: root, rel: rel, reported: reported, meta: meta})
+}
+
+// dispatch hands one content-scan job to the worker pool, or reports why the
+// walk is stopping.
+func (s *state) dispatch(ctx, scanCtx context.Context, jobs chan<- scanJob, job scanJob) error {
+	select {
+	case jobs <- job:
+		return nil
+	case <-scanCtx.Done():
+		if err := ctx.Err(); err != nil {
+			return budgetError{ctxStopReason(err)}
+		}
+		return errStopped
+	}
 }
 
 func pathOrDot(p string) string {
@@ -1212,6 +1334,11 @@ func (s *state) scanFile(ctx, scanCtx context.Context, job scanJob) error {
 	}
 	defer f.Close()
 
+	meta, ok, err := s.scanMeta(job, f)
+	if err != nil || !ok {
+		return err
+	}
+
 	br := bufio.NewReaderSize(f, 64<<10)
 	head, _ := br.Peek(binarySniffBytes)
 	if bytes.IndexByte(head, 0) >= 0 {
@@ -1265,12 +1392,7 @@ func (s *state) scanFile(ctx, scanCtx context.Context, job scanJob) error {
 			}
 			fileHits[0].MatchCount = matchLines
 		}
-		for _, h := range fileHits {
-			if err := s.chargeOutput(h); err != nil {
-				return err
-			}
-		}
-		return nil
+		return s.chargeFileHits(fileHits, meta)
 	}
 
 	// appendAfter records line as the next ContextAfter entry for every hit

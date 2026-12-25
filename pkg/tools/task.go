@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -685,6 +686,37 @@ func (t *TaskCreateTool) SetGoalMaxRoundsFn(fn func() int) {
 	t.goalMaxRoundsFn = fn
 }
 
+// criterionJudgmentParam is the `judgment` property of a create_task and
+// update_task criteria/dod item: the enum of
+// contracts/components/schemas/AcceptanceCriterionInput.yaml (ADR-080
+// D-TYPES), optional, as parseCriteriaArgs reads it (#2084 P4).
+func criterionJudgmentParam() map[string]any {
+	return map[string]any{
+		"type": "string",
+		"enum": []string{
+			string(task.JudgmentBoolean), string(task.JudgmentQuantitative), string(task.JudgmentArtifact),
+		},
+		"description": "What shape of claim this item is. boolean: a yes/no fact. quantitative: a value " +
+			"against a threshold. artifact: a named produced, changed or sent thing whose existence is " +
+			"checkable. Optional: when omitted it is inferred from kind (check => boolean, behavior => " +
+			"quantitative, prose => boolean). A judgment that conflicts with kind check or behavior is refused.",
+	}
+}
+
+// dodProvenanceParam is the `provenance` property of a dod item, shared by
+// set_goal, create_task and update_task (#2084 F1). Whether it is mandatory is
+// each schema's own `required` list: set_goal's has it, the task tools' do not.
+func dodProvenanceParam() map[string]any {
+	return map[string]any{
+		"type": "string",
+		"enum": task.CriterionProvenanceValues(),
+		"description": "stated: you are naming this quality gate explicitly. workspace: derived " +
+			"from workspace/project instructions. floor: a built-in universal gate — do not use " +
+			"this value yourself. " +
+			"inferred: bounded inference you are proposing, shown for approval.",
+	}
+}
+
 // parseCriteriaArgs converts the create_task tool's raw "criteria" argument
 // (a []any of map[string]any — the shape LLM tool-call arguments always
 // decode into) into []task.AcceptanceCriterion. Every criterion is
@@ -749,6 +781,29 @@ func parseCriteriaArgs(raw []any, authorAgentID string) ([]task.AcceptanceCriter
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// setDoDProvenance copies the optional provenance of each raw dod item onto
+// its parsed entry; dod is parseCriteriaArgs' result for the same raw list.
+// Only create_task and update_task call it, for dod only: criteria and the plan
+// tools take no provenance (#2084 F1). Absent (or null) stays empty; anything
+// else must be one of the known layers.
+func setDoDProvenance(dod []task.AcceptanceCriterion, raw []any) error {
+	allowed := task.CriterionProvenanceValues()
+	for i, item := range raw {
+		m, _ := item.(map[string]any) // parseCriteriaArgs refused every non-object
+		value, present := m["provenance"]
+		if !present || value == nil {
+			continue
+		}
+		provenance, isString := value.(string)
+		if !isString || !slices.Contains(allowed, provenance) {
+			return fmt.Errorf("dod[%d]: invalid provenance %q (must be one of: %s)",
+				i, fmt.Sprint(value), strings.Join(allowed, ", "))
+		}
+		dod[i].Provenance = task.CriterionProvenance(provenance)
+	}
+	return nil
 }
 
 // allCheckCriteria reports whether criteria is non-empty and EVERY entry is
@@ -848,7 +903,12 @@ func (t *TaskCreateTool) Parameters() map[string]any {
 				"type":        "string",
 				"description": "Due date/time in RFC 3339 format (optional)",
 			},
-			"trigger": triggerParameter("When the task runs (optional; omit or manual to run it now)."),
+			"trigger": triggerParameter("When the task runs (optional). Omit it, or send manual, for no schedule: " +
+				"in your current workspace the task begins in Next and the task executor starts it automatically, with no one " +
+				"starting it, once its blocked_by tasks are done, its plan, if any, is running, and the assignee's run_task " +
+				"policy is not ask. For a different workspace " +
+				"it begins in that workspace's Inbox, not started, and waits for its team. " +
+				"A once or recurring schedule makes the task begin in Inbox and wait there for its first occurrence."),
 			"parent_task_id": map[string]any{
 				"type":        "string",
 				"description": "ID of the parent task (optional) — set when this is a subtask of another task",
@@ -903,6 +963,7 @@ func (t *TaskCreateTool) Parameters() map[string]any {
 							"description": "Required when kind is \"check\"; must be omitted for other kinds",
 						},
 						"behavior": task.BehaviorCriterionParamSchema(),
+						"judgment": criterionJudgmentParam(),
 					},
 					"required": []string{"text"},
 				},
@@ -936,7 +997,9 @@ func (t *TaskCreateTool) Parameters() map[string]any {
 							},
 							"description": "Required when kind is \"check\"; must be omitted for other kinds",
 						},
-						"behavior": task.BehaviorCriterionParamSchema(),
+						"behavior":   task.BehaviorCriterionParamSchema(),
+						"judgment":   criterionJudgmentParam(),
+						"provenance": dodProvenanceParam(),
 					},
 					"required": []string{"text"},
 				},
@@ -1374,6 +1437,9 @@ func (tc *taskCreateToolExecute) prepareContract() (*ToolResult, bool) {
 	}
 	var dErr error
 	tc.dod, dErr = parseCriteriaArgs(rawDoD, tc.callerID)
+	if dErr == nil {
+		dErr = setDoDProvenance(tc.dod, rawDoD)
+	}
 	if dErr != nil {
 		return ErrorResult(fmt.Sprintf("task_create failed: dod: %v", dErr)), true
 	}
@@ -1602,14 +1668,17 @@ func (tc *taskCreateToolExecute) persistAndRespond() *ToolResult {
 	// pair (task_id, status=inbox, resolved workspace_id/agent_id) plus
 	// guidance — no run_id/session_id/started claim, because a foreign
 	// delivery starts nothing (FR-048). The own-workspace path keeps its
-	// historical two-field envelope verbatim.
+	// task_id/status envelope plus the task's workspace_id (#2084). Both add
+	// next_run_at_ms when the task has a schedule (taskResultNextRunField).
+	cardFields := taskResultNextRunField(tc.entity.Trigger, time.Now())
 	if tc.foreign {
 		return NewToolResult(fmt.Sprintf(
-			`{"task_id":%q,"status":%q,"workspace_id":%q,"agent_id":%q,`+
+			`{"task_id":%q,"status":%q,"workspace_id":%q%s,"agent_id":%q,`+
 				`"note":"delivered as not-started work on the target workspace board; its team picks it up locally"}`,
-			tc.entity.ID, tc.entity.Status, tc.entity.WorkspaceID, tc.entity.AgentID))
+			tc.entity.ID, tc.entity.Status, tc.entity.WorkspaceID, cardFields, tc.entity.AgentID))
 	}
-	return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q}`, tc.entity.ID, tc.entity.Status))
+	return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q%s%s}`,
+		tc.entity.ID, tc.entity.Status, taskResultWorkspaceField(tc.entity.WorkspaceID), cardFields))
 }
 
 // TaskUpdateTool allows an agent to update status of its own task.
@@ -1892,6 +1961,7 @@ func (t *TaskUpdateTool) Parameters() map[string]any {
 							"description": "Required when kind is \"check\"; must be omitted for other kinds",
 						},
 						"behavior": task.BehaviorCriterionParamSchema(),
+						"judgment": criterionJudgmentParam(),
 					},
 					"required": []string{"text"},
 				},
@@ -1935,7 +2005,9 @@ func (t *TaskUpdateTool) Parameters() map[string]any {
 							},
 							"description": "Required when kind is \"check\"; must be omitted for other kinds",
 						},
-						"behavior": task.BehaviorCriterionParamSchema(),
+						"behavior":   task.BehaviorCriterionParamSchema(),
+						"judgment":   criterionJudgmentParam(),
+						"provenance": dodProvenanceParam(),
 					},
 					"required": []string{"text"},
 				},
@@ -2304,6 +2376,9 @@ func (tu *taskUpdateToolExecute) buildJudgedContract() (*ToolResult, bool) {
 			return ErrorResult("An update that changes the Definition of Done must leave at least one item."), true
 		}
 		parsed, dErr := parseCriteriaArgs(rawDoD, tu.callerID)
+		if dErr == nil {
+			dErr = setDoDProvenance(parsed, rawDoD)
+		}
 		if dErr != nil {
 			return ErrorResult(fmt.Sprintf("task_update failed: dod: %v", dErr)), true
 		}
@@ -2484,6 +2559,13 @@ func (tu *taskUpdateToolExecute) respond() *ToolResult {
 		"status":         tu.updated.Status,
 		"updated_fields": tu.updatedFields,
 	}
+	if tu.updated.WorkspaceID != "" {
+		resultPayload["workspace_id"] = tu.updated.WorkspaceID // #2084: the task's own workspace
+	}
+	// #2084 TL-05: the task's next scheduled run, for the card's calendar link.
+	if next, ok := task.TriggerNextOccurrence(tu.updated.Trigger, time.Now().UnixMilli()); ok {
+		resultPayload["next_run_at_ms"] = next
+	}
 	if advanceWarning != "" {
 		resultPayload["advance_warning"] = advanceWarning
 	}
@@ -2508,7 +2590,9 @@ func (tu *taskUpdateToolExecute) respond() *ToolResult {
 		// Every field above is a concrete string/slice — Marshal cannot
 		// fail on this shape in practice; fall back to the minimal payload
 		// rather than dropping a successful update's response entirely.
-		return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q}`, tu.updated.ID, tu.updated.Status))
+		return NewToolResult(fmt.Sprintf(`{"task_id":%q,"status":%q%s%s}`,
+			tu.updated.ID, tu.updated.Status, taskResultWorkspaceField(tu.updated.WorkspaceID),
+			taskResultNextRunField(tu.updated.Trigger, time.Now())))
 	}
 	return NewToolResult(string(encoded))
 }
@@ -2643,7 +2727,7 @@ func (t *TaskDeleteTool) Execute(ctx context.Context, args map[string]any) *Tool
 	// No goal_cleanup_warning field any more: the cleanup ran before the
 	// delete and a failure returned above, so reaching here means both the
 	// goal record and the task are gone.
-	return NewToolResult(fmt.Sprintf(`{"deleted":%q}`, taskID))
+	return NewToolResult(fmt.Sprintf(`{"deleted":%q%s}`, taskID, taskResultWorkspaceField(existing.WorkspaceID)))
 }
 
 // provenanceStrings is the stored form of a provenance (its origin strings;

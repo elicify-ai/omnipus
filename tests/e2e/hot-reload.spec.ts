@@ -34,6 +34,8 @@
 // verifies GET returns the DIFFERENT corresponding value — ruling out both
 // hardcoded responses and stale cache.
 
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { test, expect } from '@playwright/test';
 import {
   startGateway,
@@ -57,8 +59,21 @@ test.beforeAll(async () => {
   const port = await getFreePort();
   handle = await startGateway({ port });
 
-  // Login via API to get the bearer token and CSRF cookie.
-  // We use a raw fetch so we can capture the Set-Cookie header.
+  // The bearer is the gateway's CLI token: `omnipus gateway` writes it to
+  // <home>/cli.token before it serves, and no sign-in answer carries a token
+  // (issue #2229). GET/PUT /api/v1/security/* are withAuth + RequireNotBypass
+  // (pkg/gateway/rest.go adminWrap), which accept the CLI token.
+  const cliTokenFile = path.join(handle.homeDir, 'cli.token');
+  if (!fs.existsSync(cliTokenFile)) {
+    throw new Error(`hot-reload setup: ${cliTokenFile} is missing; the gateway writes its CLI token there at start`);
+  }
+  adminToken = fs.readFileSync(cliTokenFile, 'utf8').trim();
+  if (!adminToken) {
+    throw new Error(`hot-reload setup: ${cliTokenFile} is empty`);
+  }
+
+  // Sign in via API as well, to prove the admin can sign in and to capture the
+  // CSRF cookie. We use a raw fetch so we can capture the Set-Cookie header.
   const loginRes = await fetch(`${handle.baseURL}/api/v1/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -67,8 +82,6 @@ test.beforeAll(async () => {
   if (!loginRes.ok) {
     throw new Error(`hot-reload setup: login failed ${loginRes.status}`);
   }
-  const loginBody = (await loginRes.json()) as { token: string };
-  adminToken = loginBody.token;
 
   // Extract the CSRF cookie from Set-Cookie. The gateway names this cookie
   // `__Host-csrf` over TLS and `csrf` over plain HTTP (requestIsSecure in

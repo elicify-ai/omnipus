@@ -12,8 +12,11 @@
 // store drops the old marker). Retry is hidden for `renderer_missing`, which
 // shows how to install the renderer instead, for `browser_missing` (no
 // built-in Chrome for Office page pictures): a Retry cannot succeed until a
-// browser is available, and for `platform_unsupported` (no Office page
-// pictures on Windows in this version): a Retry cannot succeed there.
+// browser is available, for `platform_unsupported` (no Office page
+// pictures on Windows in this version): a Retry cannot succeed there, and
+// after a 409 `preview_call_id_not_unique` refusal (#1610: the chat holds
+// more than one record with this call id, so only a fresh preview from the
+// agent can help).
 
 import { useState } from 'react'
 import { ArrowsClockwise, FileX } from '@phosphor-icons/react'
@@ -44,6 +47,18 @@ export interface PreviewUnavailableCardProps {
 function retryErrorState(err: unknown): RetryState {
   if (isApiError(err)) {
     if (err.status === 409 && err.code === 'preview_source_changed') return { kind: 'source_changed' }
+    // A duplicate call id (#1610): the chat holds more than one record with
+    // this id, so no Retry from this card can succeed — the refusal is final
+    // and the approved sentence is shown verbatim (ApiError.fromResponse
+    // replaces the server's message for known statuses like 409, so the
+    // branch cannot take it from err.userMessage).
+    if (err.status === 409 && err.code === 'preview_call_id_not_unique') {
+      return {
+        kind: 'error',
+        message: 'This preview cannot be retried here. Ask the agent to preview the file again.',
+        canRetry: false,
+      }
+    }
     if (err.status === 503 && err.code === 'preview_renderer_unavailable') {
       return { kind: 'error', message: 'Retry failed: the PDF renderer is not available.', canRetry: true }
     }

@@ -14,6 +14,7 @@ import { discardSkillInstallReview, fetchSkillInstallStatus, installReviewedSkil
 import { serverErrorText } from '@/lib/api/permissions'
 import { isApiError } from '@/lib/api-error'
 import { generateId } from '@/lib/constants'
+import { permissionQueueFor } from '@/lib/permissionSaveQueue'
 import { useUiStore } from '@/store/ui'
 import type { InstallOutcome } from './InstallReview'
 
@@ -69,6 +70,9 @@ export function useSkillInstall(currentRevision: (name: string) => string | unde
           setOutcome({ kind: 'installed' })
           addToast({ message: installedToast(reviewed.name), variant: 'success' })
           void client.invalidateQueries({ queryKey: ['skills'] })
+          // The new skill's permission is stored by the server: read it again,
+          // so its row shows Ask without a page reload (#2166).
+          void permissionQueueFor(client).load()
         } else {
           // Installed, but not what was reviewed: never call it success.
           setOutcome({ kind: 'unknown' })
@@ -251,5 +255,8 @@ export function useSkillInstall(currentRevision: (name: string) => string | unde
     }
   }, [review])
 
-  return { review, outcome, busy, staging, cancelling, cancelNotice, stageError, upload, stageCatalog, install, retry, cancel, cancelStaging, close }
+  /** True when the open review is of an uploaded file, not a catalog skill. */
+  const fromUpload = source?.upload_id !== undefined
+
+  return { review, fromUpload, outcome, busy, staging, cancelling, cancelNotice, stageError, upload, stageCatalog, install, retry, cancel, cancelStaging, close }
 }

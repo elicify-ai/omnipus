@@ -136,7 +136,11 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 				reloadErr = loadErr
 				return false
 			}
-			return again.Generation == commit.Generation
+			ok := again.Generation == commit.Generation
+			if ok && isolationCopyRemovingTestHook != nil {
+				isolationCopyRemovingTestHook(rec.SessionID)
+			}
+			return ok
 		}
 		// The mark goes only after the result below is recorded, on every
 		// path; the recorded marker refuses from then on. A copy that is
@@ -175,6 +179,13 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 	}
 	return errors.Join(recordErr, deliverIsolationNotice(ctx, al.getUpwardDeliverer(), cur, line))
 }
+
+// isolationCopyRemovingTestHook is a test-only seam fired once the run end
+// step has set the removal mark and found the generation unchanged, right
+// before the copy is removed; no queue lock is held. Nil in production. It
+// lets a test land a message or a revival in exactly the window the mark
+// closes (#1979 FR-038).
+var isolationCopyRemovingTestHook func(sessionID string)
 
 // settledIsolationCopy is c with res recorded and its end mark settled. An
 // unchecked end records no check result, never an earlier round's.

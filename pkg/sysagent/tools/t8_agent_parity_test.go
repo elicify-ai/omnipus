@@ -148,7 +148,7 @@ func TestGetAgent_FieldValidation_ThroughRegistry(t *testing.T) {
 	// contract-first file contracts/components/schemas/AgentDetail.yaml, committed
 	// before any code in 61a4364fb, lists skill_permissions directly after
 	// tool_permissions and before stored_overrides, so that is the oracle here.
-	const valid = "name, description, type, locked, figure, role, color, voice, model, provider, reasoning_effort, fallback_models, model_chain, model_params, max_tool_iterations, context_window_override, memory_enabled, soul, agent_md, skills, stale_skill_grants, tool_permissions, skill_permissions, stored_overrides, connectors, executor, runnable, program_warning, programs, activation_status, editable_fields, has_main_chat"
+	const valid = "name, description, type, locked, figure, role, color, voice, model, provider, reasoning_effort, fallback_models, model_chain, model_params, max_tool_iterations, context_window_override, memory_enabled, soul, agent_md, skills, stale_skill_grants, tool_permissions, skill_permissions, stored_overrides, connectors, executor, runnable, program_warning, programs, activation_status, editable_fields, has_main_chat, legacy_fallbacks, skill_grants, stored_skill_overrides, subagents, created_at, updated_at"
 	for _, tc := range []struct {
 		name    string
 		fields  any

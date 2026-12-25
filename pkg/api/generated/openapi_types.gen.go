@@ -842,6 +842,27 @@ func (e AgentDetailStoredOverrides) Valid() bool {
 	}
 }
 
+// Defines values for AgentDetailStoredSkillOverrides.
+const (
+	AgentDetailStoredSkillOverridesAllow AgentDetailStoredSkillOverrides = "allow"
+	AgentDetailStoredSkillOverridesAsk   AgentDetailStoredSkillOverrides = "ask"
+	AgentDetailStoredSkillOverridesDeny  AgentDetailStoredSkillOverrides = "deny"
+)
+
+// Valid indicates whether the value is a known member of the AgentDetailStoredSkillOverrides enum.
+func (e AgentDetailStoredSkillOverrides) Valid() bool {
+	switch e {
+	case AgentDetailStoredSkillOverridesAllow:
+		return true
+	case AgentDetailStoredSkillOverridesAsk:
+		return true
+	case AgentDetailStoredSkillOverridesDeny:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for AgentDetailToolPermissionsEffective.
 const (
 	AgentDetailToolPermissionsEffectiveAllow AgentDetailToolPermissionsEffective = "allow"
@@ -1703,6 +1724,30 @@ func (e AuditLogResponseEntriesDecision) Valid() bool {
 	case AuditLogResponseEntriesDecisionDeny:
 		return true
 	case AuditLogResponseEntriesDecisionError:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BrowserSessionDeviceKind.
+const (
+	BrowserSessionDeviceKindDesktop BrowserSessionDeviceKind = "desktop"
+	BrowserSessionDeviceKindPhone   BrowserSessionDeviceKind = "phone"
+	BrowserSessionDeviceKindTablet  BrowserSessionDeviceKind = "tablet"
+	BrowserSessionDeviceKindUnknown BrowserSessionDeviceKind = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the BrowserSessionDeviceKind enum.
+func (e BrowserSessionDeviceKind) Valid() bool {
+	switch e {
+	case BrowserSessionDeviceKindDesktop:
+		return true
+	case BrowserSessionDeviceKindPhone:
+		return true
+	case BrowserSessionDeviceKindTablet:
+		return true
+	case BrowserSessionDeviceKindUnknown:
 		return true
 	default:
 		return false
@@ -4271,6 +4316,39 @@ func (e FileSearchRequestCase) Valid() bool {
 	case FileSearchRequestCaseSensitive:
 		return true
 	case FileSearchRequestCaseSmart:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for FileSearchRequestFileTypes.
+const (
+	FileSearchRequestFileTypesCode         FileSearchRequestFileTypes = "code"
+	FileSearchRequestFileTypesDocuments    FileSearchRequestFileTypes = "documents"
+	FileSearchRequestFileTypesImages       FileSearchRequestFileTypes = "images"
+	FileSearchRequestFileTypesOther        FileSearchRequestFileTypes = "other"
+	FileSearchRequestFileTypesPdfs         FileSearchRequestFileTypes = "pdfs"
+	FileSearchRequestFileTypesSlides       FileSearchRequestFileTypes = "slides"
+	FileSearchRequestFileTypesSpreadsheets FileSearchRequestFileTypes = "spreadsheets"
+)
+
+// Valid indicates whether the value is a known member of the FileSearchRequestFileTypes enum.
+func (e FileSearchRequestFileTypes) Valid() bool {
+	switch e {
+	case FileSearchRequestFileTypesCode:
+		return true
+	case FileSearchRequestFileTypesDocuments:
+		return true
+	case FileSearchRequestFileTypesImages:
+		return true
+	case FileSearchRequestFileTypesOther:
+		return true
+	case FileSearchRequestFileTypesPdfs:
+		return true
+	case FileSearchRequestFileTypesSlides:
+		return true
+	case FileSearchRequestFileTypesSpreadsheets:
 		return true
 	default:
 		return false
@@ -16453,9 +16531,12 @@ type AgentDetail struct {
 	} `json:"connectors,omitempty"`
 
 	// ContextWindowOverride The stored per-agent context-window override; null when none.
-	ContextWindowOverride *int                    `json:"context_window_override,omitempty"`
-	Description           *string                 `json:"description,omitempty"`
-	EditableFields        *[]AgentFieldDescriptor `json:"editable_fields,omitempty"`
+	ContextWindowOverride *int `json:"context_window_override,omitempty"`
+
+	// CreatedAt The stored creation time of the agent record (created_at); null when not set.
+	CreatedAt      *time.Time              `json:"created_at,omitempty"`
+	Description    *string                 `json:"description,omitempty"`
+	EditableFields *[]AgentFieldDescriptor `json:"editable_fields,omitempty"`
 
 	// Executor Executor configuration for a sub-agent (READ model: returned by REST GET, the agent list, create and update echoes, and get_agent). Controls which runtime is used to execute the sub-agent's tasks. Write models are ExecutorConfigCreate (create) and ExecutorConfigUpdate (update). There is no per-agent program path: the program for each CLI is set by a person in Settings -> Third-party agents (effective_cli_path, effective_preset_args and program_warning report it here, read-only).
 	// "native" (default) runs the task inside the Omnipus agent loop — the existing behaviour, always available.
@@ -16496,6 +16577,9 @@ type AgentDetail struct {
 	// HasMainChat True when the agent has a main chat.
 	HasMainChat *bool  `json:"has_main_chat,omitempty"`
 	Id          string `json:"id"`
+
+	// LegacyFallbacks The stored legacy model-only fallbacks (model.fallbacks), exactly as stored, as unpaired entries: no provider, reported, never routed. The paired fallback_models list replaces this list at run time; the two are never merged. Empty when none.
+	LegacyFallbacks *[]string `json:"legacy_fallbacks,omitempty"`
 
 	// Locked As Agent.locked — identity is fixed on built-ins.
 	Locked *bool `json:"locked,omitempty"`
@@ -16565,6 +16649,9 @@ type AgentDetail struct {
 	// Runnable True when a run of this agent would start now (no program_warning applies).
 	Runnable *bool `json:"runnable,omitempty"`
 
+	// SkillGrants The stored skill grants: each granted skill name to the folder generation token it is bound to. Names and generation tokens only. Empty when none.
+	SkillGrants *map[string]string `json:"skill_grants,omitempty"`
+
 	// SkillPermissions Skills & Tools spec C-9, C-21: per-skill effective permission and the agent's own stored override, for the skills this agent can use (its granted installed skills and the project skills of its mounts). Returned for get_agent fields ["skill_permissions"].
 	SkillPermissions *[]AgentSkillPermission `json:"skill_permissions,omitempty"`
 	Skills           *[]string               `json:"skills,omitempty"`
@@ -16577,6 +16664,27 @@ type AgentDetail struct {
 
 	// StoredOverrides The agent's raw stored per-agent policy map, exactly as stored: MCP wildcards and stale keys included.
 	StoredOverrides *map[string]AgentDetailStoredOverrides `json:"stored_overrides,omitempty"`
+
+	// StoredSkillOverrides The agent's raw stored per-agent skill permission map (tools.skills.policies), exactly as stored: entries for skills that are not installed or not granted included. A different value from skill_grants; skill_permissions stays the computed view. Empty when none.
+	StoredSkillOverrides *map[string]AgentDetailStoredSkillOverrides `json:"stored_skill_overrides,omitempty"`
+
+	// Subagents The stored subagent settings. Always present when selected, even when the agent has no subagent settings: allow_agents is [] when none. The executor of an external worker is returned masked under executor, not here.
+	Subagents *struct {
+		// AllowAgents The stored agent ids this agent may delegate to; [] when none.
+		AllowAgents []string `json:"allow_agents"`
+
+		// Model The stored model for this agent's subagents, as stored; absent when not set.
+		Model *struct {
+			// Fallbacks The stored fallback model slugs, as stored. Empty when none.
+			Fallbacks []string `json:"fallbacks"`
+
+			// Primary The stored primary model slug ("" when not set).
+			Primary string `json:"primary"`
+
+			// Provider The stored provider key ("" when not pinned); the key only, never the provider's credentials.
+			Provider string `json:"provider"`
+		} `json:"model,omitempty"`
+	} `json:"subagents,omitempty"`
 
 	// ToolPermissions Per-tool effective policy and the agent's own stored override.
 	ToolPermissions *[]struct {
@@ -16597,8 +16705,11 @@ type AgentDetail struct {
 	TruncatedFields *[]string `json:"truncated_fields,omitempty"`
 
 	// Type Agent type, as in Agent.type.
-	Type  *AgentDetailType `json:"type,omitempty"`
-	Voice *string          `json:"voice,omitempty"`
+	Type *AgentDetailType `json:"type,omitempty"`
+
+	// UpdatedAt The stored last-update time of the agent record (updated_at); null when not set.
+	UpdatedAt *time.Time `json:"updated_at,omitempty"`
+	Voice     *string    `json:"voice,omitempty"`
 }
 
 // AgentDetailActivationStatus Whether the saved configuration is active. A saved but inactive configuration is not completed work.
@@ -16609,6 +16720,9 @@ type AgentDetailExecutorKind string
 
 // AgentDetailStoredOverrides defines model for AgentDetail.StoredOverrides.
 type AgentDetailStoredOverrides string
+
+// AgentDetailStoredSkillOverrides defines model for AgentDetail.StoredSkillOverrides.
+type AgentDetailStoredSkillOverrides string
 
 // AgentDetailToolPermissionsEffective The policy that applies to this agent's calls of the tool.
 type AgentDetailToolPermissionsEffective string
@@ -16674,7 +16788,7 @@ type AgentMCPBinding struct {
 	Tools *[]string `json:"tools,omitempty"`
 }
 
-// AgentModelChainEntry One entry of an agent's EFFECTIVE model chain as reported by get_agent (AgentDetail.model_chain): the primary first, then each fallback in order. Derived through the real resolver (ResolveModelPairCfg and the agent's fallback selection), never guessed: a value that is not known is null.
+// AgentModelChainEntry One entry of an agent's EFFECTIVE model chain as reported by get_agent (AgentDetail.model_chain): the primary first, then each fallback in order. Derived through the real resolver (ResolveModelPairCfg and the agent's fallback selection), never guessed: a value that is not known is null. Also returned in the update_agent read-back: after a change to model, provider, fallback_models or reasoning_effort, the update_agent result carries model_chain as an array of these entries.
 type AgentModelChainEntry struct {
 	// AcceptsImages The resolved model's image-input capability; null when not known.
 	AcceptsImages *bool `json:"accepts_images"`
@@ -17517,6 +17631,46 @@ type BrowserInspectResponse struct {
 
 	// Text Trimmed innerText of the resolved element (truncated), when ok.
 	Text *string `json:"text,omitempty"`
+}
+
+// BrowserSession One browser signed in to the caller's account (#1096). Carries no secret: the id is the non-secret routing prefix of the session cookie, never the cookie value or its hash. label and device_kind are derived from the User-Agent header and are informational only — a client can send any User-Agent.
+type BrowserSession struct {
+	// Current True only for the browser sign-in the request itself was authenticated with. Always false for a bearer-authenticated request.
+	Current bool `json:"current"`
+
+	// DeviceKind Picks the row icon only.
+	DeviceKind BrowserSessionDeviceKind `json:"device_kind"`
+
+	// ExpiresAt signed_in_at plus the sign-in lifetime (24 hours, SessionCookieMaxAge; founder Q112 A).
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// Id Non-secret sign-in id (96 bits, base64url). Stable for the life of the sign-in. Not proof of anything on its own.
+	Id string `json:"id"`
+
+	// Label Browser and operating system, e.g. "Chrome on macOS". "Unknown browser" when not recognised (Dataset D-16).
+	Label string `json:"label"`
+
+	// LastUsedAt Last use of this sign-in since the gateway last started: its creation (a sign-in made since the start counts as used at that moment) or its latest authenticated request. Kept in memory only (founder Q113 B). Absent when the sign-in was made before the gateway started and has not been used since; such sign-ins are ended first by an 11th sign-in, earliest signed_in_at first (FR-091).
+	LastUsedAt *time.Time `json:"last_used_at,omitempty"`
+	SignedInAt time.Time  `json:"signed_in_at"`
+}
+
+// BrowserSessionDeviceKind Picks the row icon only.
+type BrowserSessionDeviceKind string
+
+// BrowserSessionList Response of GET /auth/browser-sessions (#1096).
+type BrowserSessionList struct {
+	// MaxSessions How many browsers may be signed in at once (founder #1096 Q1 A).
+	MaxSessions int `json:"max_sessions"`
+
+	// Sessions Every live sign-in. Ended and expired ones are never listed, also when the removal of an ended one could not be saved yet. Order: the current sign-in first; then the rest by last_used_at, newest first, rows without last_used_at after rows with it; ties by signed_in_at, newest first; full ties by id.
+	Sessions []BrowserSession `json:"sessions"`
+}
+
+// BrowserSessionsSignOutOthersResponse Response of POST /auth/browser-sessions/sign-out-others (#1096).
+type BrowserSessionsSignOutOthersResponse struct {
+	// Ended Number of other browser sign-ins whose removal this call saved, including ones ended earlier whose removal had not been saved.
+	Ended int `json:"ended"`
 }
 
 // CatalogModel One model of a catalog provider (ADR-067 schema 2.0.0). Looked up by the exact (provider id, model id) pair — never by model id alone and never with prefix stripping. Limits are authored upstream; a 0 means unknown and is reported as such to consumers (ADR-066's ladder decides what to do). window_source and window_unknown are ADR-066-owned projection fields added by the gateway when it serves the document (X-08); they are never part of the published asset.
@@ -19753,7 +19907,7 @@ type EnumValueDefGroup string
 
 // ErrorResponse Standard error envelope returned by all non-2xx responses.
 type ErrorResponse struct {
-	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet).
+	// Code Machine-readable error code for programmatic branching (e.g. "csrf_missing", "rate_limited"). PUT /settings/third-party-agents uses "cli_path_invalid" (field clis.<cli>.path; details.cli, details.check one of not_absolute, not_found, not_regular_file, not_executable, agent_writable_location, location_unverifiable, windows_extension, windows_short_name, windows_stream; the response never carries the path, which goes to the server log only; location_unverifiable means the list of folders agents can write to (the Omnipus home, agent homes, workspace folders, workspace mounts, the extra folders the sandbox lets agents write and the per-user temporary folder) could not be read in full, so the location cannot be checked) and "cli_preset_invalid" (field clis.<cli>.preset_args; details.cli, details.check one of too_long, contains_nul, contains_line_break). "saved_not_refreshed" is a 500 whose write reached disk but whose running settings could not be refreshed; the settings endpoint that answers it is named here: PUT /settings/third-party-agents (existing), PUT /config, PUT /settings/context and PUT /settings/retention (Settings redesign #1519, C-6 outcome table). A 500 with this code means saved, not in use — never "not saved". The package routes (/packages/export, /packages/import, /packages/import/{staging_id}/apply) use: export_selection_invalid (no ID, more than 500 or a repeated ID), agent_not_found, core_agent_not_exportable, agent_prompt_missing, agent_file_unreadable (details.file, details.check one of link, not_regular, unreadable, too_large); a refusal about one agent of the selection names it in details.agent_id; export_too_large (the bundle would be over the bundle size limit, details.limit_bytes), audit_failed, not_a_package, package_too_new, element_schema_too_new, package_too_large (details.limit one of window, decoded, entries, manifest, agent_file, body), checksum_mismatch (details.file), manifest_mismatch (details.file or details.element), unsafe_path (details.file), unsafe_entry_type (details.file), no_supported_element, too_many_agents (more than 500 agents; details.count, details.limit "500"), element_type_not_supported, invalid_element, element_not_creatable (field, details.reason), external_worker_not_supported_yet, too_many_staged_imports, import_mode_not_available, staging_not_found, import_in_progress, workspace_not_found, default_workspace_missing, name_suffix_exhausted, import_rolled_back and import_rollback_incomplete (details as PackageImportUndoneDetails: details.staging_id, details.removed_with_work, details.failed_step, details.leftovers, details.agent_id, details.removed_items, details.failed_ref, details.reason). Export and import of every kind (epic #1094 landing 1) add: export_selection_invalid details.reason no_roots, too_many_agents, duplicate_root, too_many_roots, scope_roots_mismatch, root_type_not_exportable, exclude_not_in_selection, owner_missing, built_in_skill (400); skill_not_found (404, details.skill); connector_not_found (404, details.connector); workspace_not_found (404); skill_not_exportable (422, details.skill, details.file, details.reason one of link, special_file, file_name, too_large); workspace_not_exportable (422, details.reason one of instructions_too_large, instructions_unreadable (a link or not a regular file; never followed), record_unreadable, delegation_unreadable, file_name, file_changed; details.file); too_many_connectors (422, details.count, details.limit); too_many_elements (422, details.type, details.count, details.limit); export_too_large (422, details.limit size or entries, details.count, details.limit_bytes); invalid_element (details.element_type, details.element, details.file; details.reason may be builtin_claim, delegation_cycle, owner_prefix or marker; the workspace kinds name the element in details.ref with details.reason and a details.detail text; details.reason overwrite_path_too_long with details.ref: a Replace item whose colliding path is over 512 characters, refused before any write, at preview and at apply, never naming the path); element_not_creatable (details.type, details.element; details.reason may be name_not_rewritable; a kind's write that answers this code wrote nothing); manifest_mismatch details.reason ref_mismatch, duplicate_ref, dangling_owner, dangling_requires, owner_not_allowed, owner_mismatch; memory_not_exportable (422, details.owner, details.file, details.reason one of changed_while_reading, folder_unreadable); element_type_not_supported (details.type, details.element); name_suffix_exhausted (409, details.type, details.name); target_ambiguous (422, details.ref, details.reason no_pick or picked_twice); target_not_allowed (422, details.ref, details.target_id); target_changed (409, undone details and details.target); plan_digest_required (400); plan_digest_mismatch (409); plan_stale (409, the export no longer matches its review); payload_changed (422, details.file: a staged file no longer matches its manifest size or checksum); import_not_found (404, POST /packages/import/{staging_id}/undo: no committed import with this ID); import_already_undone (409); insufficient_disk (507, details.needed_bytes, details.free_bytes; on review, export, upload and apply); import_rollback_incomplete with details.deferred true (the journal could not be written when the undo had to start, so nothing was undone yet: the import did not finish and Omnipus undoes it the next time it starts); staging_not_found (404) also on GET /packages/import/{staging_id}; not_built (501, an operation of this build that is not built yet). The signed-in browsers routes (/auth/browser-sessions, #1096) use browser_session_not_found (404: unknown, malformed, removed or expired id), browser_session_is_current (409: the caller's own sign-in; use POST /auth/logout) and browser_session_required (409: sign-out-others called without a browser sign-in, e.g. with a bearer token).
 	Code *string `json:"code,omitempty"`
 
 	// Details Optional structured details about the error. For `cli_path_invalid` and `cli_preset_invalid`: `cli` (`claude-code`, `codex` or `opencode`) and `check` (the failed check's name). No path is returned; path-check diagnostics are recorded in the server log. For `saved_not_refreshed`: `keys`, an array of the dotted config keys the body changed (for example ["gateway.log_level", "context.mcp_result_cap"]), which are also recorded as apply_failed entries in GET /config/pending-restart.
@@ -20005,6 +20159,9 @@ type FileSearchHit struct {
 	// ContextBefore Up to context_lines lines preceding the match, in file order.
 	ContextBefore *[]string `json:"context_before,omitempty"`
 
+	// CreatedAt #2205. The file's creation time (UTC). Present on a file hit only when the request set created_after or created_before — then always known, because a file of unknown creation time never matches a created bound. Never null; absent on directory hits and whenever the request had no created bound.
+	CreatedAt *time.Time `json:"created_at,omitempty"`
+
 	// Excerpt Bounded window of the matching line around the first match — at most 512 BYTES (MV-6; maxLength here is a character-level outer guard), always valid UTF-8 (runes never split). Omitted when unavailable.
 	Excerpt *string `json:"excerpt,omitempty"`
 
@@ -20020,8 +20177,14 @@ type FileSearchHit struct {
 	// MatchKind Whether the file matched by its name/path or by a content line.
 	MatchKind FileSearchHitMatchKind `json:"match_kind"`
 
+	// ModifiedAt #2205. The file's modification time (UTC). Present on every file hit; absent on directory hits. Comes only from a metadata read that passed the protected-file check for that name.
+	ModifiedAt *time.Time `json:"modified_at,omitempty"`
+
 	// Path Workspace-relative path of the matched file or directory (see is_dir).
 	Path string `json:"path"`
+
+	// SizeBytes #2205. The file's size in bytes. Present on every file hit; absent on directory hits. Comes only from a metadata read that passed the protected-file check for that name.
+	SizeBytes *int64 `json:"size_bytes,omitempty"`
 }
 
 // FileSearchHitMatchKind Whether the file matched by its name/path or by a content line.
@@ -20037,8 +20200,17 @@ type FileSearchRequest struct {
 	// ContextLines Lines of context to attach before and after each content hit. KB-6c SUPERSEDES the earlier v1 decision (spec R2-MIN-005) to leave this at 0 from the SPA: one bare line is rarely enough to judge a hit, and raising it to 1 needed no backend, contract or engine change — the engine already fills context_before/context_after, the SPA simply was not asking. The SPA bar now sends 1.
 	ContextLines *int `json:"context_lines,omitempty"`
 
+	// CreatedAfter #2205. Creation time on or after this instant (inclusive). A file whose creation time is not reported never matches a created bound and is counted in stats.files_without_created_date. Creation times are read only when a created bound is set. Must be earlier than created_before, else 400 ("created_after must be earlier than created_before"). Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+	CreatedAfter *time.Time `json:"created_after,omitempty"`
+
+	// CreatedBefore #2205. Creation time strictly before this instant (same unknown rule as created_after). Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+	CreatedBefore *time.Time `json:"created_before,omitempty"`
+
 	// ExcludeGlobs doublestar patterns removed from consideration.
 	ExcludeGlobs *[]string `json:"exclude_globs,omitempty"`
+
+	// FileTypes #2205. Only files whose extension (text after the last dot, letter case ignored) is in one of the named sets match; "other" = in none of the six named sets, or no extension. Multiple values are a union, ANDed with the globs. While any filter is set, only files are hits. Sets are defined once, in pkg/filegrep. Duplicates, unknown values and more than 7 entries are refused (400), checked in that order: more than 7 entries ("file_types must have at most 7 entries"), then an unknown value ("unknown file type: <name>"), then a repeat ("file_types must not repeat a type: <name>"). Null means the same as omitted.
+	FileTypes *[]FileSearchRequestFileTypes `json:"file_types,omitempty"`
 
 	// IncludeGlobs doublestar patterns (e.g. "**/*.md"); when non-empty, only matching paths are considered.
 	IncludeGlobs *[]string `json:"include_globs,omitempty"`
@@ -20073,10 +20245,23 @@ type FileSearchRequest struct {
 	// MatchAllWords KB-7b: split query on whitespace into words and require every word to be present somewhere in the file — not necessarily on the same line — collapsing a matching file to ONE hit (FileSearchHit.match_count carries how many lines actually matched) instead of one hit per matching line. The SPA bar always sets this true, so "quarterly report" finds a file that discusses both words in different paragraphs, matching how a person reads the query. Ignored when regex is true — a regex pattern is one expression written on purpose, never split on whitespace. Default false so an API caller that wants today's literal-substring, one-hit-per-line behavior (e.g. the agent grep tool's own semantics) gets it without asking.
 	MatchAllWords *bool `json:"match_all_words,omitempty"`
 
+	// MaxSizeBytes #2205. At most this many bytes (inclusive); must be >= min_size_bytes. Negative → 400 ("max_size_bytes must not be negative"). Null means the same as omitted.
+	MaxSizeBytes *int64 `json:"max_size_bytes,omitempty"`
+
+	// MinSizeBytes #2205. At least this many bytes (inclusive). Negative → 400 ("min_size_bytes must not be negative"). Greater than max_size_bytes → 400 ("min_size_bytes must not be greater than max_size_bytes"). Null means the same as omitted.
+	MinSizeBytes *int64 `json:"min_size_bytes,omitempty"`
+
+	// ModifiedAfter #2205. Modification time on or after this instant (inclusive). Must be earlier than modified_before, else 400 ("modified_after must be earlier than modified_before"). Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+	ModifiedAfter *time.Time `json:"modified_after,omitempty"`
+
+	// ModifiedBefore #2205. Modification time strictly before this instant. Any valid RFC 3339 instant is a real bound, including 0001-01-01T00:00:00Z. Null means the same as omitted.
+	ModifiedBefore *time.Time `json:"modified_before,omitempty"`
+
 	// Path Workspace-relative folder to scope the search to. Omitted or empty means the workspace root. Must resolve inside the confined root; a path outside it is refused with the Library's standard taxonomy.
 	Path *string `json:"path,omitempty"`
 
 	// Query The search text. With regex:false (default) it is matched literally under the selected case mode against file names/paths and text-file content. With regex:true it is an RE2 pattern (linear-time; no backreferences/lookaround — which is what makes agent-supplied patterns safe).
+	// #2205: required and never null — omitted or null is refused with 400 ("query is required; send an empty string to list files by filters alone"). May be empty only when at least one filter is set (`file_types`, `include_globs`, or any date or size bound); then every file passing the filters is one hit with match_kind `name` and no content scan. Empty with no filter → 400 ("query is required unless a filter is set"). Empty or whitespace-only words count as empty.
 	Query string `json:"query"`
 
 	// Regex Treat query as an RE2 pattern. The SPA bar never sets this.
@@ -20085,6 +20270,9 @@ type FileSearchRequest struct {
 
 // FileSearchRequestCase Case mode for BOTH name and content matching. smart (default) derives the mode from the pattern: any uppercase letter makes it sensitive, otherwise insensitive.
 type FileSearchRequestCase string
+
+// FileSearchRequestFileTypes defines model for FileSearchRequest.FileTypes.
+type FileSearchRequestFileTypes string
 
 // FileSearchResponse Response from POST /api/v1/library/{workspace_id}/files/search (ADR-081).
 // HONESTY CONTRACT: a bounded result is never presented as complete. Whenever any request-level bound stopped the walk, `truncated` is true and `truncated_reason` names which bound (MV-3). Layering rule (MV-3a): the ENGINE enforces the accumulated output-byte budget (reason "max_output"); the agent grep tool's 64,000-char serialization cap is applied after and only overrides the reason when the engine set none. The per-file content cap is a per-file skip counted in stats, NOT a request-level truncation.
@@ -20097,6 +20285,9 @@ type FileSearchResponse struct {
 
 		// ContextBefore Up to context_lines lines preceding the match, in file order.
 		ContextBefore *[]string `json:"context_before,omitempty"`
+
+		// CreatedAt #2205. The file's creation time (UTC). Present on a file hit only when the request set created_after or created_before — then always known, because a file of unknown creation time never matches a created bound. Never null; absent on directory hits and whenever the request had no created bound.
+		CreatedAt *time.Time `json:"created_at,omitempty"`
 
 		// Excerpt Bounded window of the matching line around the first match — at most 512 BYTES (MV-6; maxLength here is a character-level outer guard), always valid UTF-8 (runes never split). Omitted when unavailable.
 		Excerpt *string `json:"excerpt,omitempty"`
@@ -20113,8 +20304,14 @@ type FileSearchResponse struct {
 		// MatchKind Whether the file matched by its name/path or by a content line.
 		MatchKind FileSearchResponseHitsMatchKind `json:"match_kind"`
 
+		// ModifiedAt #2205. The file's modification time (UTC). Present on every file hit; absent on directory hits. Comes only from a metadata read that passed the protected-file check for that name.
+		ModifiedAt *time.Time `json:"modified_at,omitempty"`
+
 		// Path Workspace-relative path of the matched file or directory (see is_dir).
 		Path string `json:"path"`
+
+		// SizeBytes #2205. The file's size in bytes. Present on every file hit; absent on directory hits. Comes only from a metadata read that passed the protected-file check for that name.
+		SizeBytes *int64 `json:"size_bytes,omitempty"`
 	} `json:"hits"`
 
 	// LimitsApplied Echo of the EFFECTIVE limits after clamping (R2-MIN-007) — the clamp disclosure that keeps this surface as honest as the vault search's limit_clamped. Compare against what you requested to detect a clamp.
@@ -20139,6 +20336,12 @@ type FileSearchResponse struct {
 		// FilesFilteredGlob Files or directories the walk reached but rejected via include_globs/exclude_globs. Distinct from files_pruned_ignored: a request-scoped glob filter is a different reason than a repository-level .gitignore/.ignore/always-pruned/hidden rule, and conflating the two would hide which one actually explains a given search's shape. Left optional for the same backward-compatibility reason as dirs_visited above.
 		FilesFilteredGlob *int `json:"files_filtered_glob,omitempty"`
 
+		// FilesFilteredMetadata #2205. Candidates rejected by a date or size bound, including a file whose creation time is unknown under a created bound. A file is counted once, at the first check it fails. Left optional for the same backward-compatibility reason as dirs_visited above.
+		FilesFilteredMetadata *int `json:"files_filtered_metadata,omitempty"`
+
+		// FilesFilteredType #2205. Candidates rejected by the request's file_types. A file is counted once, at the first check it fails. Left optional for the same backward-compatibility reason as dirs_visited above.
+		FilesFilteredType *int `json:"files_filtered_type,omitempty"`
+
 		// FilesPrunedIgnored Entries pruned by .gitignore/.ignore or the always-pruned set — hidden-by-ignore is observable.
 		FilesPrunedIgnored int `json:"files_pruned_ignored"`
 
@@ -20154,13 +20357,16 @@ type FileSearchResponse struct {
 		// FilesSkippedProblems Files skipped because unreadable/vanished mid-walk (per-file failures; a lost ROOT is truncated_reason root_lost instead).
 		FilesSkippedProblems int `json:"files_skipped_problems"`
 
-		// FilesVisited Files the walk reached (name-checked).
+		// FilesVisited Files that passed the hidden, ignore and glob checks (candidates), including those then rejected by type or a date/size bound (#2205). Every candidate is charged to the Files budget before any type or metadata check. Unchanged in meaning when no filter is set: the files the walk reached (name-checked).
 		FilesVisited int `json:"files_visited"`
+
+		// FilesWithoutCreatedDate #2205. Present (possibly 0) exactly when the request had a created bound (created_after or created_before); absent otherwise. Candidates that passed every earlier check (type, size, modified) and whose creation time is unknown — whether or not they contain the search words, because the creation check runs before name and content matching. Such files are also counted in files_filtered_metadata. A creation time that could not be read for a single file under a healthy root is counted in files_skipped_problems instead; a lost root is truncated_reason root_lost.
+		FilesWithoutCreatedDate *int `json:"files_without_created_date,omitempty"`
 
 		// HitsCappedPerFile Files whose hits were cut at the per-file match cap.
 		HitsCappedPerFile int `json:"hits_capped_per_file"`
 
-		// IgnoreFilesUnreadable Finding F-E: a .gitignore/.ignore file the walk found but could NOT read (permission denied, an I/O error) — as opposed to one simply not existing, which is the routine, uncounted case. When nonzero, at least one directory's filtering did not apply the rules that file would have added (it degrades to "no additional rules from this file", same as a missing one). Left optional for the same backward-compatibility reason as dirs_visited above.
+		// IgnoreFilesUnreadable Finding F-E: a .gitignore/.ignore file the walk found but could NOT read (permission denied, an I/O error, or not a regular file, for example a pipe) — as opposed to one simply not existing, which is the routine, uncounted case. When nonzero, at least one directory's filtering did not apply the rules that file would have added (it degrades to "no additional rules from this file", same as a missing one). Left optional for the same backward-compatibility reason as dirs_visited above.
 		IgnoreFilesUnreadable *int `json:"ignore_files_unreadable,omitempty"`
 	} `json:"stats"`
 
@@ -21753,11 +21959,8 @@ type LoginRequest struct {
 	Username string `json:"username"`
 }
 
-// LoginResponse Returned on successful login or onboarding/complete. Contains the bearer token to use in subsequent Authorization headers and the username.
+// LoginResponse Returned on a successful POST /auth/login. Carries the signed-in username only: the sign-in itself is the HttpOnly session cookie set on the same answer. No bearer token is returned or stored (issue #2229); tools that need one read the gateway's cli.token file.
 type LoginResponse struct {
-	// Token Canonical opaque bearer token format used by Omnipus. Two forms are accepted: the current id-tagged form "omnipus_" + 8 hex (token id) + "_" + 64 hex (32 random bytes) = 81 characters, and the legacy form "omnipus_" + 64 hex = 72 characters (still honored for tokens minted before the multi-token model). The id segment routes verification to the right hash in the user's token set; only the 64-hex secret is bcrypt-hashed (kept under bcrypt's 72-byte limit). Used in Authorization headers, WS AuthFrame, and rotate-token responses.
-	Token string `json:"token"`
-
 	// Username The authenticated user's login name.
 	Username string `json:"username"`
 
@@ -24214,11 +24417,8 @@ type OnboardingCompleteRequest_Provider struct {
 	union json.RawMessage
 }
 
-// OnboardingCompleteResponse Returned on a successful POST /onboarding/complete. WP5 (ADR-0010) composes this by auth mode: `token` is present ONLY in local mode — the caller had no session before this call, so completion bootstraps one via a one-shot bearer token, upstream's behaviour restored. In platform mode the caller already held a session (ADR-0008 ruling 2 — the omnipus.ai account is the login, and completion runs behind that session), so no token is issued and the field is absent. `username` is always present: the account the instance was set up for (the admin username just minted, in local mode; the authenticated account, in platform mode) — echoed back so the SPA does not have to re-read it.
+// OnboardingCompleteResponse Returned on a successful POST /onboarding/complete. No bearer token is returned or stored in either auth mode (issue #2229): in local mode the session cookie set on this answer is the new admin's sign-in; in platform mode the caller already held a session (ADR-0008 ruling 2 — the omnipus.ai account is the login, and completion runs behind that session). Tools that need a bearer read the gateway's cli.token file. `username` is always present: the account the instance was set up for (the admin username just minted, in local mode; the authenticated account, in platform mode) — echoed back so the SPA does not have to re-read it.
 type OnboardingCompleteResponse struct {
-	// Token Canonical opaque bearer token format used by Omnipus. Two forms are accepted: the current id-tagged form "omnipus_" + 8 hex (token id) + "_" + 64 hex (32 random bytes) = 81 characters, and the legacy form "omnipus_" + 64 hex = 72 characters (still honored for tokens minted before the multi-token model). The id segment routes verification to the right hash in the user's token set; only the 64-hex secret is bcrypt-hashed (kept under bcrypt's 72-byte limit). Used in Authorization headers, WS AuthFrame, and rotate-token responses.
-	Token *string `json:"token,omitempty"`
-
 	// Username The account the instance was set up for.
 	Username string `json:"username"`
 

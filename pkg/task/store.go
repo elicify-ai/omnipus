@@ -744,7 +744,8 @@ func validateRRULE(cfg TriggerConfig) error {
 
 	// §1: dtstart_ms and tz are required siblings of rrule.
 	if cfg.DtstartMs == nil {
-		return verr("trigger config.rrule requires config.dtstart_ms")
+		return verr("trigger config.rrule requires config.dtstart_ms: add the first occurrence as a " +
+			"Unix time in milliseconds (13 digits), for example 1794816000000 for 16 November 2026, 08:00 UTC")
 	}
 	if cfg.Tz == nil || *cfg.Tz == "" {
 		return verr("trigger config.rrule requires config.tz")

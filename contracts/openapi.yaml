@@ -143,6 +143,12 @@ components:
       $ref: ./components/schemas/PlatformAuthClaimRequest.yaml
     AuthSessionResponse:
       $ref: ./components/schemas/AuthSessionResponse.yaml
+    BrowserSession:
+      $ref: ./components/schemas/BrowserSession.yaml
+    BrowserSessionList:
+      $ref: ./components/schemas/BrowserSessionList.yaml
+    BrowserSessionsSignOutOthersResponse:
+      $ref: ./components/schemas/BrowserSessionsSignOutOthersResponse.yaml
     BrowserInspectRequest:
       $ref: ./components/schemas/BrowserInspectRequest.yaml
     BrowserInspectResponse:
@@ -2610,7 +2616,7 @@ paths:
     post:
       operationId: login
       summary: Authenticate with username and password (local mode)
-      description: "Local-mode sign-in (core edition; ADR-0010 WP2 auth-mode seam). Validates credentials against the bcrypt hashes in config.json. On success, issues a bearer token, an HttpOnly session cookie (omnipus-session), and a __Host-csrf cookie. CSRF-exempt (cookie cannot pre-exist before login). Rate-limited: 5 failures per IP+username per 15 minutes → 429. Not registered at all in platform mode (desktop, hosted) — see /auth/platform/start.\n"
+      description: "Local-mode sign-in (core edition; ADR-0010 WP2 auth-mode seam). Validates credentials against the bcrypt hashes in config.json. On success, issues an HttpOnly session cookie (omnipus-session) and a __Host-csrf cookie; no bearer token is returned or stored (issue #2229). CSRF-exempt (cookie cannot pre-exist before login). Rate-limited: 5 failures per IP+username per 15 minutes → 429. Not registered at all in platform mode (desktop, hosted) — see /auth/platform/start.\n"
       tags:
       - auth
       security: []
@@ -2670,8 +2676,8 @@ paths:
   /auth/logout:
     post:
       operationId: logout
-      summary: Revoke the authenticated user's session
-      description: 'Clears the user''s token_hash and session_token_hash in config.json, then revokes the omnipus-session and __Host-csrf browser cookies. Requires authentication.
+      summary: Sign this browser out
+      description: 'Ends only this browser''s sign-in (#1096, founder Q2 A): its requests, live connections and the preview links it opened stop working, and the omnipus-session and CSRF cookies are cleared. Other browsers stay signed in. A presented bearer token is revoked as before. Requires authentication. When this browser''s removal could not be saved, the answer is an uncoded 500 with body exactly {"error":"Signed out, but the change could not be saved"}; the cookies are still cleared and the sign-in is still refused.
 
         '
       tags:
@@ -2680,11 +2686,92 @@ paths:
       - BearerAuth: []
       responses:
         '204':
-          description: Session revoked successfully. No response body.
+          description: Signed out and the removal saved. No response body.
         '400':
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+  /auth/browser-sessions:
+    get:
+      operationId: listBrowserSessions
+      summary: List the browsers signed in to this account (#1096)
+      description: 'Every live browser sign-in of the caller''s account, the current one first (C-1). Behind withAuth and RequirePersonSession: CLI token, dev bypass and the legacy env token get 403 person_session_required. A session cookie on a cross-site subresource request is ignored (401). No rate limiter.
+
+        '
+      tags:
+      - auth
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: The signed-in browsers.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserSessionList'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+  /auth/browser-sessions/sign-out-others:
+    post:
+      operationId: signOutOtherBrowsers
+      summary: End every browser sign-in except the caller's own (#1096)
+      description: 'Needs a browser sign-in: a bearer-authenticated request (also one that carries a cookie) answers 409 browser_session_required with body exactly {"error":"only a signed-in browser can sign out other browsers","code":"browser_session_required"}. A cookie-authenticated call needs the double-submit X-CSRF-Token (403 otherwise). When the removals could not be saved, the sign-ins are still ended and refused and the answer is an uncoded 500 with body exactly {"error":"Signed out, but the change could not be saved"}.
+
+        '
+      tags:
+      - auth
+      security:
+      - BearerAuth: []
+      responses:
+        '200':
+          description: The other sign-ins ended and their removal saved.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserSessionsSignOutOthersResponse'
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '409':
+          $ref: '#/components/responses/409Conflict'
+        '500':
+          $ref: '#/components/responses/500InternalServerError'
+  /auth/browser-sessions/{id}:
+    delete:
+      operationId: endBrowserSession
+      summary: End one other browser's sign-in (#1096)
+      description: 'Ends another browser''s sign-in of the caller''s account. 404 browser_session_not_found with body exactly {"error":"no signed-in browser with this id","code":"browser_session_not_found"} for an unknown, malformed, removed or expired id (one fixed body). 409 browser_session_is_current with body exactly {"error":"this is the browser you are using; use sign out instead","code":"browser_session_is_current"} for the caller''s own sign-in (use POST /auth/logout). A cookie-authenticated call needs the double-submit X-CSRF-Token (403 otherwise). When the removal could not be saved, the sign-in is still ended and refused and the answer is an uncoded 500 with body exactly {"error":"Signed out, but the change could not be saved"}.
+
+        '
+      tags:
+      - auth
+      security:
+      - BearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: The sign-in id. No pattern here, so a malformed id reaches the handler and gets the same 404.
+        schema:
+          type: string
+      responses:
+        '204':
+          description: Ended and its removal saved. Its requests, live connections and preview links stop working.
+        '401':
+          $ref: '#/components/responses/401Unauthorized'
+        '403':
+          $ref: '#/components/responses/403Forbidden'
+        '404':
+          $ref: '#/components/responses/404NotFound'
+        '409':
+          $ref: '#/components/responses/409Conflict'
         '500':
           $ref: '#/components/responses/500InternalServerError'
   /auth/validate:
@@ -2712,7 +2799,7 @@ paths:
     post:
       operationId: changePassword
       summary: Change the authenticated user's own password (local mode)
-      description: "Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification. Requires authentication. Not registered at all in platform mode.\n"
+      description: "Local-mode self-service password change (core edition; ADR-0010 WP2 auth-mode seam). Requires the current password for verification; a wrong current password answers 401 and changes nothing. On success every browser sign-in of the account ends (its requests, live connections and preview links stop working) and every app token ends (#1096 FR-083). Requires authentication. Not registered at all in platform mode.\n"
       tags:
       - auth
       security:
@@ -3791,6 +3878,10 @@ paths:
           description: >
             The source file changed since the preview: ErrorResponse.code is exactly
             "preview_source_changed" (current digest differs from source_version).
+            Or the requested tool_call_id is carried by more than one record in the
+            chat (#1610): ErrorResponse.code is exactly "preview_call_id_not_unique" —
+            the retry cannot resolve one occurrence, and it is refused before any
+            source is read.
           content:
             application/json:
               schema:
@@ -12573,6 +12664,38 @@ paths:
         grep tool); excess requests receive 429 with Retry-After. A client
         disconnect cancels the server-side walk. POST rather than GET because
         a free-text query does not belong in a URL that lands in request logs.
+
+
+        Filters (#2205): file_types (seven named sets), modified_after /
+        modified_before, created_after / created_before (on or after the
+        start, strictly before the end) and min_size_bytes / max_size_bytes
+        (both inclusive). Filters combine with AND, with each other and with
+        the words and globs. While any filter is set, or the query is empty,
+        only files are hits — folders are still searched through but never
+        listed; an empty query with at least one filter lists every matching
+        file, sorted by path, possibly cut off with a stated reason. Creation
+        times are read only when a created bound is set; a file of unknown
+        creation time never matches one and is counted in
+        stats.files_without_created_date. Decoding is strict: an unknown body
+        member is refused with 400 and runs no search. Every invalid input is
+        refused with 400 and runs no search, whatever the gateway's inbound
+        schema validation setting; with that setting off (the default) the
+        error text is exactly one of "modified_after must be earlier than
+        modified_before", "created_after must be earlier than
+        created_before", "min_size_bytes must not be negative",
+        "max_size_bytes must not be negative", "min_size_bytes must not be
+        greater than max_size_bytes", "unknown file type: <name>",
+        "file_types must not repeat a type: <name>", "file_types must have at
+        most 7 entries", "query is required; send an empty string to list
+        files by filters alone", "query is required unless a filter is set",
+        or "invalid JSON body" (unknown member, malformed date, wrong value
+        type, integer beyond 64 bits); with it on, the schema check may refuse
+        first with its own 400 text. Checks run in this order: decoding,
+        query present and a string, the existing words/path/glob bounds,
+        file_types (count, then unknown, then repeat), sizes (negative, then
+        min greater than max), modified range, created range, the empty-words
+        rule. An explicit null in a filter field means the same as omitting
+        it; query stays required and non-null.
       tags:
       - Library
       security:
