@@ -86,19 +86,25 @@ function keepFocusedRow(range: Range, scroller: HTMLElement | null, keys: readon
 /**
  * Make the virtualizer read every estimate again and keep the drawn rows drawn.
  * Rows above the reader can all change by a few pixels at once, which moves the
- * drawn rows by thousands of pixels in a long list, while the scroll position
- * follows one layout pass later. Drawing in between would throw those rows out
- * and mount them again; a code block starts small after every mount, so that
- * changes the row average again, without end (#1772). Move the virtualizer's own
- * scroll offset along with the first visible row, as it does itself for a prepend.
+ * drawn rows by thousands of pixels in a long list. The scroll position follows
+ * one layout pass later, once the list has its new height; before that the
+ * browser would cut it off at the old end. Drawing in between would throw the
+ * rows out and mount them again. So the virtualizer's own offset goes ahead by
+ * exactly the distance the scroll position is going to move: that of the place
+ * the viewport holds. With no place held the scroll position stays, and the rows
+ * are drawn where it is (#1772).
  */
-function reestimateRows(virtualizer: Virtualizer<HTMLDivElement, Element>): void {
+function reestimateRows(virtualizer: Virtualizer<HTMLDivElement, Element>, heldOffset: () => number | 'end' | undefined): void {
+  const place = () => {
+    const total = virtualizer.getTotalSize() // Also rebuilds measurementsCache after measure().
+    const offset = heldOffset()
+    return offset === 'end' ? total : offset
+  }
   const top = virtualizer.scrollOffset ?? 0
-  const held = virtualizer.getVirtualItems().find(item => item.end > top)
+  const before = place()
   virtualizer.measure()
-  if (!held) return
-  virtualizer.getTotalSize() // Rebuilds measurementsCache from the new estimates.
-  virtualizer.scrollOffset = top + (virtualizer.measurementsCache[held.index]?.start ?? held.start) - held.start
+  const after = place()
+  if (before !== undefined && after !== undefined) virtualizer.scrollOffset = top + after - before
 }
 
 /** The message ids that own a tool call — the owner half of the store record. */
@@ -347,7 +353,7 @@ function VirtualizedMessageListInner({
     },
   })
 
-  const averageRow = viewport.average
+  const { average: averageRow, heldOffset } = viewport
   const rowsDrawn = virtualizer.getVirtualItems().length > 0
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => !viewport.historical
   useLayoutEffect(() => {
@@ -358,8 +364,8 @@ function VirtualizedMessageListInner({
     for (const element of scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-index]') ?? [])
       measuredHeights.set(virtualizer.options.getItemKey(Number(element.dataset.index)), historyLayoutHeight(element))
     estimatedWith.current = averageRow()
-    reestimateRows(virtualizer)
-  }, [virtualizer, measuredHeights, averageRow, viewport.widthGeneration, verboseChatEnabled])
+    reestimateRows(virtualizer, heldOffset)
+  }, [virtualizer, measuredHeights, averageRow, heldOffset, viewport.widthGeneration, verboseChatEnabled])
   useLayoutEffect(() => {
     const kept = new Set<React.Key>(rowKeys)
     for (const key of measuredHeights.keys()) if (!kept.has(key)) measuredHeights.delete(key)
@@ -371,8 +377,8 @@ function VirtualizedMessageListInner({
     const average = averageRow()
     if (average === estimatedWith.current) return
     estimatedWith.current = average
-    reestimateRows(virtualizer)
-  }, [virtualizer, measuredHeights, averageRow, rowKeys, rowsDrawn])
+    reestimateRows(virtualizer, heldOffset)
+  }, [virtualizer, measuredHeights, averageRow, heldOffset, rowKeys, rowsDrawn])
   const virtualItems = virtualizer.getVirtualItems()
 
   function virtualAnchorOffset(position: string): number | undefined {

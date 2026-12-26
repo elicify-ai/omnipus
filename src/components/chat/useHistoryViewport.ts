@@ -689,5 +689,11 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
    * measurement that redraws the list is measured again, without end (#1772).
    */
   const average = useCallback(() => samples.current.average, [])
-  return { average, prefix, widthGeneration, onScroll, claimScroll, busy, historical: history.viewMode === 'historical' }
+  /** Where the held place is now: the row a person reads, or the live end the list is pinned to. Undefined holds nothing. */
+  const heldOffset = useCallback((): number | 'end' | undefined => {
+    const { history, source, anchorOffset } = current.current
+    if (history.viewMode === 'historical') return anchor.current ? anchorOffset?.(anchor.current.position) : undefined
+    return history.historyLoaded && !source?.catchingUp ? 'end' : undefined
+  }, [])
+  return { average, heldOffset, prefix, widthGeneration, onScroll, claimScroll, busy, historical: history.viewMode === 'historical' }
 }
