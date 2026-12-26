@@ -181,7 +181,7 @@ export function failedReplyToSystemLine(
 ): SystemLineContent {
   const lineId = `error:${message.id}`
   if (message.errorCode === 'turn_canceled') {
-    // The stored sentence is the catalogue's "This turn was stopped before it finished."
+    // The stored sentence is the catalogue's turn_canceled message, shown as it was saved.
     return { line_id: lineId, line_type: 'info', text: message.content ?? '', min_level: 'normal' }
   }
   const action = message.errorCode !== undefined ? errorAction(message.errorCode, sessionId) : undefined
