@@ -345,7 +345,7 @@ func TestWriteFileAtomicRoot_WrittenFileKeepsOwnerOnlyPermission(t *testing.T) {
 		t.Fatalf("atomic write setup: chmod error=%v, close error=%v", chmodErr, closeErr)
 	}
 	const replacement = "replacement keeps the atomic writer's owner-only mode"
-	if err := writeFileAtomicRoot(root, target, []byte(replacement)); err != nil {
+	if err = writeFileAtomicRoot(root, target, []byte(replacement)); err != nil {
 		t.Fatalf("atomic write broken: replacement write failed; failed writes=1 of 1, first error: %v", err)
 	}
 	info, err = root.Stat(target)
