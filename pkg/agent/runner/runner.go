@@ -177,6 +177,10 @@ type RunOptions struct {
 	// isolated git-worktree/temp-dir copy) — see
 	// docs/internal/architecture/ADR-032-external-agent-workspace-execution.md.
 	WorkDir string
+	// IsolatedCopyDir is the helper's own isolated copy folder when the run
+	// works in one (FR-011, #1979); empty otherwise. The Codex driver opens
+	// exactly that copy's ".git" for writing; other drivers ignore it.
+	IsolatedCopyDir string
 	// Input is the initial prompt/task text delivered to the external agent.
 	Input string
 	// Env is the environment variable set for the external process. The driver

@@ -216,7 +216,7 @@ func stoppedChildNoticeMessage(rec *session.LifecycleRecord, parentID, id string
 		Generation:      &generation,
 		Kind:            generated.SessionMessageErrorKindError,
 		Fatal:           false,
-		Text:            stoppedChildNoticeText(tr),
+		Text:            stoppedChildNoticeText(tr) + isolationStopNoticeLine(rec),
 		SenderIdentity:  noticeSender(rec),
 		UntrustedOrigin: false,
 	})

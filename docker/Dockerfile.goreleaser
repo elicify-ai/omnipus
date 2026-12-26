@@ -9,7 +9,8 @@ ARG TARGETARCH
 # ca-certificates and tzdata as before; the System Library list, the host
 # libraries Chrome-for-Testing needs plus the Liberation fonts
 # (scripts/office-pack/chrome-host-libs.env, also used by install.sh and
-# the deb/rpm packages); fontconfig, so documents have fonts to render with.
+# the deb/rpm packages); fontconfig, so documents have fonts to render with;
+# git, so a helper can work in its own copy of a repository (FR-019, #1979).
 # For an "a|b" entry the first package apt knows is installed.
 COPY scripts/office-pack/chrome-host-libs.env /tmp/chrome-host-libs.env
 RUN . /tmp/chrome-host-libs.env \
@@ -23,7 +24,7 @@ RUN . /tmp/chrome-host-libs.env \
          [ -n "$pick" ] || { echo "none of $entry is available" >&2; exit 1; }; \
          set -- "$@" "$pick"; \
        done \
-    && apt-get install -y --no-install-recommends ca-certificates tzdata fontconfig "$@" \
+    && apt-get install -y --no-install-recommends ca-certificates tzdata fontconfig git "$@" \
     && rm -rf /var/lib/apt/lists/* /tmp/chrome-host-libs.env
 
 COPY $TARGETPLATFORM/omnipus /usr/local/bin/omnipus

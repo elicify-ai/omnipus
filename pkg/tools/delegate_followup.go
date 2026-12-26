@@ -30,6 +30,11 @@ func (e *followupRefusalError) Error() string { return e.text }
 // sentence.
 type refusalTexter interface{ RefusalText() string }
 
+// actionRefusalTexter is a curated revival refusal whose text depends on the
+// action that tried the revival (#1979 C-1/C-2/S-1: resume and steer advise
+// differently). It wins over refusalTexter.
+type actionRefusalTexter interface{ RefusalTextFor(action string) string }
+
 // controlFailure is the curated refusal for a store or revival failure whose
 // own text can carry filesystem paths or session-file detail: the calling agent
 // reads a fixed sentence, the gateway log keeps the cause, and the cause stays
@@ -70,6 +75,10 @@ func lifecycleLoadFailure(action, sessionID string, cause error) *ToolResult {
 // reviveFailure is controlFailure for a failed revival: a curated refusal is
 // shown as written, anything else as a fixed sentence.
 func reviveFailure(action, sessionID string, cause error) *ToolResult {
+	var perAction actionRefusalTexter
+	if errors.As(cause, &perAction) {
+		return ErrorResult("delegate: " + action + ": " + perAction.RefusalTextFor(action)).WithError(cause)
+	}
 	var curated refusalTexter
 	if errors.As(cause, &curated) {
 		return ErrorResult("delegate: " + action + ": " + curated.RefusalText()).WithError(cause)

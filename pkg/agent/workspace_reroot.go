@@ -141,6 +141,17 @@ func resolveTurnWorkDirAndWorkspaceOrRefuse(ctx context.Context, agentID, agentH
 		return resumeDir, "", nil
 	}
 
+	// #1979 FR-010: an isolated delegated child roots in its own copy of the
+	// project, in the same dir-override slot as the resume tree and for the
+	// same reason: the copy was bound at admission, after that admission's
+	// checks, so re-deriving work/ here would discard it. The two overrides
+	// are exclusive by session kind (a delegated isolated child is never a
+	// Play-resumed plan member); if both were ever set, the resume tree above
+	// wins. Both agent-home branches above still win over the copy.
+	if copyDir := isolationCopyWorkDirOverrideFromContext(ctx); copyDir != "" {
+		return copyDir, "", nil
+	}
+
 	// The verifier turn's work-under-review workspace (ADR-052
 	// JudgeCriteriaInput.WorkspaceID) has no other channel into this
 	// function — processTaskDirect's fixed signature carries no
@@ -270,6 +281,34 @@ func WithResumeWorkDirOverride(ctx context.Context, dir string) context.Context 
 // WithResumeWorkDirOverride set, or "" if none was set.
 func resumeWorkDirOverrideFromContext(ctx context.Context) string {
 	v, _ := ctx.Value(resumeWorkDirOverrideCtxKey{}).(string)
+	return v
+}
+
+// --- Isolated child copy (#1979 FR-010) --------------------------------------
+
+// isolationCopyWorkDirOverrideCtxKey is the unexported ctx key backing
+// WithIsolationCopyWorkDirOverride/isolationCopyWorkDirOverrideFromContext.
+type isolationCopyWorkDirOverrideCtxKey struct{}
+
+// WithIsolationCopyWorkDirOverride carries an isolated child's bound copy
+// folder (session.IsolationCopy.Path of its lifecycle record) into its turn
+// ctx, so the turn's file tools, shell, sandbox rules and installs follow the
+// copy instead of the workspace's shared work/ dir. Consumed inside
+// resolveTurnWorkDirAndWorkspaceOrRefuse, the gate the native and external-cli
+// dispatch paths share. An empty dir is a no-op, the same "empty is unset"
+// contract as WithResumeWorkDirOverride: a child without a bound copy keeps
+// the existing resolution (FR-035).
+func WithIsolationCopyWorkDirOverride(ctx context.Context, dir string) context.Context {
+	if strings.TrimSpace(dir) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, isolationCopyWorkDirOverrideCtxKey{}, dir)
+}
+
+// isolationCopyWorkDirOverrideFromContext reads back the value
+// WithIsolationCopyWorkDirOverride set, or "" if none was set.
+func isolationCopyWorkDirOverrideFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(isolationCopyWorkDirOverrideCtxKey{}).(string)
 	return v
 }
 

@@ -281,6 +281,9 @@ func (al *AgentLoop) commitSteeredCompletion(
 		if nextState == session.LifecycleFailed {
 			cur.FailedReason = failureReason
 		}
+		// #1979: the round's end mark rides the final record, before any
+		// check of the copy (isolation_end.go).
+		stampIsolationEndMark(cur, commitID)
 		cur.FinalDelivery = &session.FinalDeliveryCommit{
 			Generation:      cur.Generation,
 			CommitID:        commitID,
@@ -414,6 +417,11 @@ func (al *AgentLoop) publishCommittedFinal(ctx context.Context, rec *session.Lif
 	if deliverer == nil {
 		return false, errSteerUpwardDelivererNotWired
 	}
+	// #1979: the run end step of an isolated helper's own copy, the one
+	// place for every helper kind (isolation_end.go). It runs after the
+	// final record and before the hand-back is published, so its notice
+	// reaches the parent first. Its failure never holds the hand-back back.
+	endErr := al.runIsolationEnd(ctx, rec, res.commit)
 	event := steer.UpwardEvent{
 		ChildSessionID: rec.SessionID,
 		Generation:     rec.Generation,
@@ -425,7 +433,7 @@ func (al *AgentLoop) publishCommittedFinal(ctx context.Context, rec *session.Lif
 	// child's own message_parent is held to (withSystemFinal).
 	delivery, err := deliverer.Deliver(withSystemFinal(ctx), event)
 	if err != nil {
-		return false, fmt.Errorf("steer: complete: publish committed final %q: %w", res.messageID, err)
+		return false, errors.Join(fmt.Errorf("steer: complete: publish committed final %q: %w", res.messageID, err), endErr)
 	}
 	reportUndeliveredWake("steer: complete", event, steerParentSessionID(rec), rec.Generation, delivery)
 	woke := deliveryWokeRecipient(delivery.Outcome)
@@ -436,15 +444,15 @@ func (al *AgentLoop) publishCommittedFinal(ctx context.Context, rec *session.Lif
 		// (Deliver's dedup short-circuit). Acknowledgement is a durable fact
 		// of the inbox; record it as one when the Drain-based check proves it.
 		if acked, ackErr := al.finalDeliveryAckObserved(rec, res.messageID); ackErr != nil {
-			return woke, errors.Join(fmt.Errorf("steer: complete: inspect committed final acknowledgement %q: %w", res.messageID, ackErr))
+			return woke, errors.Join(fmt.Errorf("steer: complete: inspect committed final acknowledgement %q: %w", res.messageID, ackErr), endErr)
 		} else if acked {
 			facts.AckObserved = true
 		}
 	}
 	if err := al.recordFinalDeliveryProgress(rec, res.commit.CommitID, facts); err != nil {
-		return woke, errors.Join(fmt.Errorf("steer: complete: record delivery progress %q: %w", res.messageID, err))
+		return woke, errors.Join(fmt.Errorf("steer: complete: record delivery progress %q: %w", res.messageID, err), endErr)
 	}
-	return woke, nil
+	return woke, endErr
 }
 
 // finalDeliveryAckObserved reports whether the committed final's inbox id is

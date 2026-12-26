@@ -483,6 +483,8 @@ func (ed *runExternalCLISubTurnState) startAndDrain(
 		// CLI invocation. Each driver's buildArgs guards so an unmapped/empty
 		// model string is simply omitted rather than passed as garbage.
 		Model: ed.agentModel,
+		// FR-011 (#1979): the helper's own copy, when it works in one.
+		IsolatedCopyDir: isolationCopyWorkDirOverrideFromContext(runCtx),
 	}
 
 	var (

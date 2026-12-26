@@ -383,8 +383,20 @@ func WorkTreeRootFor(home, path string) string {
 		return path
 	}
 	parts := strings.Split(filepath.ToSlash(filepath.Clean(rel)), "/")
+	// FR-010/FR-011 (#1979): inside a helper's isolated copy,
+	// workspaces/<id>/children/<child>/..., the widening stops at that one
+	// copy folder. The project's work tree, children/ itself and every
+	// sibling copy stay on the denied side.
+	if len(parts) >= 4 && strings.EqualFold(parts[0], "workspaces") && parts[1] != "" &&
+		parts[2] == isolationCopiesDirName && parts[3] != "" {
+		return filepath.Join(cleanHome, "workspaces", parts[1], parts[2], parts[3])
+	}
 	if len(parts) >= 3 && strings.EqualFold(parts[0], "workspaces") && parts[1] != "" {
 		return filepath.Join(cleanHome, "workspaces", parts[1], workspaceWorkDirName)
 	}
 	return path
 }
+
+// isolationCopiesDirName is the workspace folder that holds helpers'
+// isolated copies (pkg/agent isolation_copy.go isolationCopiesFolder).
+const isolationCopiesDirName = "children"
