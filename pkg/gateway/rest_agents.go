@@ -759,6 +759,8 @@ func (a *restAPI) listAgents(w http.ResponseWriter) {
 
 	defaults := buildAgentDefaults(cfg)
 	defaultModel := cfg.Agents.Defaults.DefaultModel.Model
+	// One request reads each skill folder once, however many agents hold it.
+	skillReads := skills.NewSharedReads()
 	for _, ac := range cfg.Agents.List {
 		model := defaultModel
 		if ac.Model != nil && ac.Model.Primary != "" {
@@ -793,7 +795,7 @@ func (a *restAPI) listAgents(w http.ResponseWriter) {
 		// ADR-066 D2/D9: the persisted rung-1 override plus the three derived
 		// read-only window fields the Advanced panel renders.
 		applyAgentContextWindow(&ag, cfg, &ac)
-		a.applyAgentFullSkillsTokens(&ag, ac.ID)
+		a.applyAgentFullSkillsTokens(&ag, ac.ID, skillReads)
 		ag.Model = &model
 		setAgentModelProvider(&ag, ac.Model)
 		ag.Status = gen.AgentStatus(computeAgentStatus(ac.ID, activeIDs, soul, ac.Locked))
@@ -861,7 +863,7 @@ func (a *restAPI) getAgent(w http.ResponseWriter, id string) {
 			applyAgentOverrides(&ag, &cfg.Agents.Defaults, &ac)
 			// ADR-066 D2/D9 — see listAgents.
 			applyAgentContextWindow(&ag, cfg, &ac)
-			a.applyAgentFullSkillsTokens(&ag, ac.ID)
+			a.applyAgentFullSkillsTokens(&ag, ac.ID, nil)
 			ag.Model = &model
 			setAgentModelProvider(&ag, ac.Model)
 			ag.Status = gen.AgentStatus(computeAgentStatus(ac.ID, activeIDs, soul, ac.Locked))
