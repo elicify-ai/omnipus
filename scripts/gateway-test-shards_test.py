@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -35,6 +36,13 @@ _spec = importlib.util.spec_from_file_location(
 )
 shards = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(shards)
+_spec = importlib.util.spec_from_file_location(
+    "bounded_process", Path(__file__).resolve().with_name("bounded_process.py")
+)
+bounded = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bounded)
+# For one call of a runner or planner script; a slow machine needs a few seconds.
+RUNNER_SECONDS = 60
 
 
 class PartitionTests(unittest.TestCase):
@@ -153,6 +161,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from pathlib import Path
 
 if Path(sys.argv[0]).name == "go":
@@ -162,7 +171,7 @@ if Path(sys.argv[0]).name == "go":
     binary = Path(sys.argv[sys.argv.index("-o") + 1])
     shutil.copyfile(sys.argv[0], binary)
     binary.chmod(0o755)
-    sys.exit(0)
+    sys.exit(int(os.environ.get("FAKE_COMPILE_EXIT", "0")))
 
 names = json.loads(Path(os.environ["FAKE_NAMES"]).read_text())
 if "-test.list" in sys.argv:
@@ -172,9 +181,11 @@ if "-test.list" in sys.argv:
 regex = sys.argv[sys.argv.index("-test.run") + 1]
 pattern = re.compile(regex)
 selected = [n for n in names if pattern.fullmatch(n)]
+start = time.monotonic()
+time.sleep(float(os.environ.get("FAKE_SECONDS", "0")))
 Path(os.environ["FAKE_AUDIT"], f"{os.getpid()}.json").write_text(json.dumps({
     "names": selected, "bytes": len(regex.encode("utf-8")),
-    "argv": sys.argv[1:], "cwd": os.getcwd(),
+    "argv": sys.argv[1:], "cwd": os.getcwd(), "start": start, "end": time.monotonic(),
 }))
 if len(regex.encode("utf-8")) > 100000:
     print("FAKE EXEC: -test.run exceeds 100000 byte safe limit", file=sys.stderr)
@@ -202,7 +213,7 @@ print("PASS")
 ''').lstrip()
 
 
-class ShardedRunnerTests(unittest.TestCase):
+class ShardedRunnerCase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="shard-selftest-")
         self.addCleanup(self.temp.cleanup)
@@ -213,8 +224,9 @@ class ShardedRunnerTests(unittest.TestCase):
         for package in ("agent", "gateway"):
             (self.root / "pkg" / package).mkdir(parents=True)
         source = Path(__file__).resolve().parent
-        for name in ("gateway-test-shards.py", "run-gateway-sharded.sh", "run-agent-sharded.sh"):
-            shutil.copyfile(source / name, self.root / "scripts" / name)
+        for name in ("gateway-test-shards.py", "run-gateway-sharded.sh", "run-agent-sharded.sh", "run-package-sharded.sh"):
+            if (source / name).exists():
+                shutil.copyfile(source / name, self.root / "scripts" / name)
         fake_go = self.root / "bin" / "go"
         fake_go.write_text(_FAKE_GO)
         fake_go.chmod(0o755)
@@ -226,7 +238,7 @@ class ShardedRunnerTests(unittest.TestCase):
         })
         self.run_number = 0
 
-    def run_runner(self, package, names, *, race=False, count=1, mode="pass"):
+    def run_runner(self, package, names, *, race=False, count=1, mode="pass", part=None, serial=False):
         self.run_number += 1
         audit = self.root / f"audit-{self.run_number}"
         audit.mkdir()
@@ -239,7 +251,11 @@ class ShardedRunnerTests(unittest.TestCase):
         ]
         if race:
             argv.append("--race")
-        result = subprocess.run(argv, env=self.env, stdin=subprocess.DEVNULL, text=True, capture_output=True, check=False)
+        if part is not None:
+            argv += ["--part", part]
+        if serial:
+            argv.append("--serial")
+        result = bounded.run(argv, RUNNER_SECONDS, f"run-{package}-sharded.sh", env=self.env, stdin=subprocess.DEVNULL)
         calls = [json.loads(p.read_text()) for p in audit.glob("*.json")]
         return result, calls, out
 
@@ -253,6 +269,8 @@ class ShardedRunnerTests(unittest.TestCase):
             self.assertEqual(Path(call["cwd"]), self.root / "pkg" / package)
             self.assertEqual(call["argv"][:5], ["-test.v", "-test.timeout", "17s", "-test.parallel", "1"])
 
+
+class ShardedRunnerTests(ShardedRunnerCase):
     def test_large_shards_run_every_name_once_plain_and_race(self):
         names = [f"TestSynthetic{i:05d}_" + "x" * 140 for i in range(3600)]
         names += ["FuzzSynthetic", "Example_synthetic", "BenchmarkNotRun"]
@@ -310,6 +328,36 @@ class ShardedRunnerTests(unittest.TestCase):
                 self.assert_every_name_once(calls, ["TestOnly"], package)
                 self.assertIn("completeness: OK — 1/1", result.stdout)
 
+    def test_defaults_when_nothing_is_overridden(self):
+        names = [f"TestDefault{i:03d}" for i in range(40)]
+        Path(self.env["FAKE_NAMES"]).write_text(json.dumps(names))
+        for package, timeout in (("gateway", "75m"), ("agent", "10m")):
+            with self.subTest(package=package):
+                audit = self.root / f"audit-default-{package}"
+                audit.mkdir()
+                result = bounded.run(
+                    ["bash", str(self.root / "scripts" / f"run-{package}-sharded.sh")],
+                    RUNNER_SECONDS, f"run-{package}-sharded.sh",
+                    env=dict(self.env, FAKE_AUDIT=str(audit)), stdin=subprocess.DEVNULL)
+                self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+                calls = [json.loads(path.read_text()) for path in audit.glob("*.json")]
+                self.assertEqual(len(calls), 4)
+                self.assertEqual({call["argv"][call["argv"].index("-test.timeout") + 1] for call in calls}, {timeout})
+                compiled = json.loads(Path(self.env["FAKE_COMPILE"]).read_text())
+                self.assertEqual(compiled["argv"][compiled["argv"].index("-tags") + 1], "goolm,stdjson")
+                self.assertNotIn("-race", compiled["argv"])
+
+    def test_failed_compile_is_red_although_it_left_a_program(self):
+        self.env["FAKE_COMPILE_EXIT"] = "23"
+        for package in ("gateway", "agent"):
+            for race in (False, True):
+                with self.subTest(package=package, race=race):
+                    Path(self.env["FAKE_COMPILE"]).unlink(missing_ok=True)
+                    result, calls, _ = self.run_runner(package, ["TestA", "TestB"], race=race)
+                    self.assertTrue(Path(self.env["FAKE_COMPILE"]).exists())
+                    self.assertEqual(result.returncode, 23, result.stderr)
+                    self.assertEqual(calls, [])
+
     def test_missing_result_still_fails_completeness(self):
         for package in ("gateway", "agent"):
             with self.subTest(package=package):
@@ -359,13 +407,263 @@ class ShardedRunnerTests(unittest.TestCase):
         binary = self.root / "bin" / "go-test-fixture"
         shutil.copyfile(self.root / "bin" / "go", binary)
         binary.chmod(0o755)
-        result = subprocess.run(
+        result = bounded.run(
             [sys.executable, str(self.root / "scripts" / "gateway-test-shards.py"), "list", "1", "--binary", str(binary)],
-            env=self.env, text=True, capture_output=True, check=False,
+            RUNNER_SECONDS, "gateway-test-shards.py list", env=self.env,
         )
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
         self.assertIn("-test.run regex is 120013 UTF-8 bytes; limit is 100000 bytes", result.stderr)
+
+
+class GatewayPartTests(ShardedRunnerCase):
+    """--part K/P: the race job on two machines (#1125)."""
+
+    package = "gateway"
+
+    def executed(self, calls):
+        return [name for call in calls for name in call["names"]]
+
+    def test_two_halves_run_every_name_exactly_once(self):
+        names = [f"TestHalf{i:03d}" for i in range(200)] + ["FuzzHalf", "BenchmarkNotRun"]
+        halves = []
+        for part, ids in (("1/2", "0 2"), ("2/2", "1 3")):
+            result, calls, out = self.run_runner(self.package, names, race=True, count=4, part=part)
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            ran = self.executed(calls)
+            self.assertEqual(len(calls), 2, "a half runs two of the four race programs")
+            self.assertIn(f"this run is part {part}: {len(ran)} of 201 runnable tests, shards {ids} of 4", result.stderr)
+            self.assertIn(f"completeness: OK — {len(ran)}/{len(ran)} runnable listed tests of part {part}", result.stdout)
+            for shard in ids.split():
+                self.assertIn(f"=== SHARD {shard} START ===", out.read_text())
+            halves.append(ran)
+        self.assertTrue(all(halves))
+        self.assertEqual(set(halves[0]) & set(halves[1]), set())
+        self.assertEqual(Counter(halves[0] + halves[1]), Counter(n for n in names if n != "BenchmarkNotRun"))
+
+    def test_isolated_repeat_selects_the_same_half(self):
+        # After a hang the workflow repeats a half as --shards 2 (one program
+        # at a time). That must select the very tests of the --shards 4 run.
+        names = [f"TestRepeat{i:03d}" for i in range(200)]
+        for part in ("1/2", "2/2"):
+            _, first, _ = self.run_runner(self.package, names, count=4, part=part)
+            _, repeat, _ = self.run_runner(self.package, names, count=2, part=part)
+            self.assertEqual(len(repeat), 1)
+            self.assertEqual(sorted(self.executed(first)), sorted(self.executed(repeat)))
+
+    def test_wrong_part_is_refused_before_compile(self):
+        for part in ("", "/2", "0/2", "3/2", "2", "a/2", "1/0", "1/3", "01/2", "1/2/2", "-1/2"):
+            with self.subTest(part=part):
+                Path(self.env["FAKE_COMPILE"]).unlink(missing_ok=True)
+                result, calls, _ = self.run_runner(self.package, ["TestA", "TestB"], count=4, part=part)
+                self.assertEqual(result.returncode, 64, result.stderr)
+                self.assertIn("invalid --part", result.stderr)
+                self.assertEqual(calls, [])
+                self.assertFalse(Path(self.env["FAKE_COMPILE"]).exists())
+
+    def test_half_with_zero_tests_is_red(self):
+        # One test can only live in one half; the other must not turn green.
+        codes = []
+        for part in ("1/2", "2/2"):
+            result, calls, _ = self.run_runner(self.package, ["TestOnly"], count=4, part=part)
+            codes.append(result.returncode)
+            if result.returncode:
+                self.assertIn(f"part {part} has no tests", result.stderr)
+                self.assertEqual(calls, [])
+        self.assertEqual(sorted(codes), [0, 1])
+
+    def test_half_still_fails_on_its_own_missing_result(self):
+        names = [f"TestGone{i:03d}" for i in range(40)]
+        codes = []
+        for part in ("1/2", "2/2"):
+            result, _, _ = self.run_runner(self.package, names, count=4, part=part, mode="missing")
+            codes.append(result.returncode)
+            if result.returncode:
+                self.assertIn("MISSING RESULT: TestGone000", result.stderr)
+        self.assertEqual(sorted(codes), [0, 1])
+
+    def test_partition_that_loses_or_doubles_a_test_is_red_in_both_halves(self):
+        script = self.root / "scripts" / "gateway-test-shards.py"
+        original = script.read_text()
+        names = [f"TestPlant{i:03d}" for i in range(40)]
+        anchor = "    shards: List[List[str]] = [[] for _ in range(n)]\n"
+        self.assertEqual(original.count(anchor), 1)
+        for label, plant in (("lost", "names = names[1:]"), ("doubled", "names = names + names[:1]")):
+            script.write_text(original.replace(anchor, f"    {plant}\n" + anchor))
+            for part in ("1/2", "2/2"):
+                with self.subTest(plant=label, part=part):
+                    result, calls, _ = self.run_runner(self.package, names, count=4, part=part)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("not in exactly one part: ['TestPlant000']", result.stderr)
+                    self.assertEqual(calls, [])
+
+    def test_serial_never_runs_two_programs_at_once(self):
+        self.env["FAKE_SECONDS"] = "0.5"
+        names = [f"TestSerial{i:03d}" for i in range(40)]
+        result, calls, _ = self.run_runner(self.package, names, count=4, part="1/2", serial=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertIn("completeness: OK", result.stdout)
+        first, second = sorted(calls, key=lambda call: call["start"])
+        self.assertLessEqual(first["end"], second["start"])
+
+
+class AgentPartTests(GatewayPartTests):
+    package = "agent"
+
+
+class RacePlanTests(unittest.TestCase):
+    """scripts/go-test-shards.py: only the race matrix has two gateway and two agent jobs."""
+
+    def matrix(self, mode):
+        script = Path(__file__).resolve().with_name("go-test-shards.py")
+        result = bounded.run([sys.executable, str(script), mode, "matrix"], RUNNER_SECONDS, "go-test-shards.py matrix")
+        sys.stderr.write(result.stderr)
+        result.check_returncode()
+        return json.loads(result.stdout)
+
+    def test_race_matrix_has_two_halves_each(self):
+        self.assertEqual(self.matrix("race"), ["gateway-1", "gateway-2", "agent-1", "agent-2", "group-1", "group-2"])
+
+    def test_unit_matrix_is_unchanged(self):
+        self.assertEqual(self.matrix("test"), ["gateway", "agent", "group-1", "group-2"])
+
+
+class MemoryWatchTests(unittest.TestCase):
+    """scripts/ci-memory-watch.py, against a changing fake meminfo file."""
+
+    script = Path(__file__).resolve().with_name("ci-memory-watch.py")
+    # One deadline for everything a test waits for: the watch is killed then,
+    # so that no read of its output can wait longer.
+    DEADLINE = 60
+
+    def start_watch(self, *options):
+        process = subprocess.Popen([sys.executable, str(self.script), "--meminfo", str(self.path), *options],
+                                   stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.kill)
+        self.expired = expired = threading.Event()
+
+        def end():
+            expired.set()
+            process.kill()
+
+        timer = threading.Timer(self.DEADLINE, end)
+        timer.daemon = True
+        self.addCleanup(timer.cancel)
+        timer.start()
+        return process
+
+    def output(self, read):
+        text = read()
+        self.assertFalse(self.expired.is_set(), f"the memory watch was not finished after {self.DEADLINE} s, "
+                         "so the test ended it: it did not print what the test waits for, or did not stop")
+        return text
+
+    def meminfo(self, available, swap_free):
+        text = (f"MemTotal: {16000 * 1024} kB\nMemAvailable: {available * 1024} kB\n"
+                f"SwapTotal: {4000 * 1024} kB\nSwapFree: {swap_free * 1024} kB\n")
+        fresh = self.path.with_suffix(".new")
+        fresh.write_text(text)
+        fresh.replace(self.path)
+
+    def test_lines_appear_while_running_and_extremes_survive(self):
+        temp = tempfile.TemporaryDirectory(prefix="memory-watch-")
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "meminfo"
+        self.meminfo(9000, 4000)
+        process = self.start_watch("--sample-seconds", "0.02", "--report-seconds", "0.1")
+        self.assertIn("machine has 16000 MiB memory, 4000 MiB swap", self.output(process.stdout.readline))
+
+        def read_until(text):
+            for _ in range(200):
+                if text in self.output(process.stdout.readline):
+                    return
+            self.fail(f"no line with {text!r}")
+
+        # Read from the pipe while the process is alive: nothing is held back.
+        self.meminfo(300, 1500)
+        read_until("lowest free 300 MiB")
+        self.meminfo(8000, 3900)
+        read_until("free now 8000 MiB, lowest free 300 MiB, swap used now 100 MiB, highest swap used 2500 MiB")
+        self.assertIsNone(process.poll())
+        process.terminate()
+        rest = self.output(process.stdout.read)
+        self.assertEqual(process.wait(timeout=10), 0)
+        self.assertRegex(rest, r"memory watch: end after .*lowest free 300 MiB.*highest swap used 2500 MiB")
+
+    def warnings_for(self, *free):
+        """The warning lines and the exit code of a run that sees these values of free memory."""
+        temp = tempfile.TemporaryDirectory(prefix="memory-watch-")
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "meminfo"
+        self.meminfo(free[0], 4000)
+        process = self.start_watch("--sample-seconds", "0.02", "--report-seconds", "0.1")
+        lines = []
+        for value in free:
+            self.meminfo(value, 4000)
+            for _ in range(200):
+                lines.append(self.output(process.stdout.readline))
+                if f"min: free now {value} MiB" in lines[-1]:
+                    break
+            else:
+                self.fail(f"no report with {value} MiB")
+        process.terminate()
+        lines += self.output(process.stdout.read).splitlines(True)
+        return [line for line in lines if "::warning" in line], process.wait(timeout=10)
+
+    def test_low_memory_warns_exactly_once_and_stays_green(self):
+        for free in ((9000, 2047, 1500, 9000, 300), (2047, 2047)):
+            with self.subTest(free=free):
+                warnings, code = self.warnings_for(*free)
+                self.assertEqual(code, 0)
+                self.assertEqual(len(warnings), 1, warnings)
+                self.assertTrue(warnings[0].startswith("::warning::"), warnings)
+                self.assertIn("free memory is 2047 MiB, below 2048 MiB", warnings[0])
+                self.assertIn("run fewer tests on it", warnings[0])
+
+    def test_memory_at_the_limit_or_above_does_not_warn(self):
+        self.assertEqual(self.warnings_for(9000, 2048, 2049), ([], 0))
+
+    def test_first_reading_counts_when_the_watch_stops_before_the_next(self):
+        for free, count in ((2047, 1), (2048, 0)):
+            with self.subTest(free=free):
+                temp = tempfile.TemporaryDirectory(prefix="memory-watch-")
+                self.addCleanup(temp.cleanup)
+                self.path = Path(temp.name) / "meminfo"
+                self.meminfo(free, 4000)
+                process = self.start_watch("--sample-seconds", "600")
+                self.assertIn("machine has", self.output(process.stdout.readline))
+                process.terminate()
+                rest = self.output(process.stdout.read)
+                self.assertEqual(process.wait(timeout=10), 0)
+                self.assertEqual(rest.count("::warning::Low memory: lowest free memory is 2047 MiB"), count, rest)
+                self.assertEqual(rest.count("::warning"), count, rest)
+                self.assertIn("memory watch: end after", rest)
+
+    def test_low_first_reading_still_warns_after_recovery(self):
+        temp = tempfile.TemporaryDirectory(prefix="memory-watch-")
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "meminfo"
+        self.meminfo(2047, 4000)
+        process = self.start_watch("--sample-seconds", "2", "--report-seconds", "0.1")
+        lines = [self.output(process.stdout.readline)]
+        self.assertIn("free now 2047 MiB", lines[0])
+        self.meminfo(9000, 4000)  # before the second reading, 2 s later
+        while lines[-1] and "min: free now 9000 MiB" not in lines[-1]:
+            lines.append(self.output(process.stdout.readline))
+        self.assertIn("min: free now 9000 MiB, lowest free 2047 MiB", lines[-1])
+        process.terminate()
+        lines += self.output(process.stdout.read).splitlines(True)
+        self.assertEqual(process.wait(timeout=10), 0)
+        warnings = [line for line in lines if "::warning" in line]
+        self.assertEqual(len(warnings), 1, lines)
+        self.assertIn("lowest free memory is 2047 MiB", warnings[0])
+
+    def test_unreadable_meminfo_is_an_error(self):
+        result = subprocess.run([sys.executable, str(self.script), "--meminfo", "/nonexistent/meminfo"],
+                                text=True, capture_output=True, check=False, timeout=self.DEADLINE)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("/nonexistent/meminfo", result.stderr)
 
 
 class RunnableNameRuleTests(unittest.TestCase):
