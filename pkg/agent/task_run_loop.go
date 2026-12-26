@@ -289,6 +289,7 @@ func (te *TaskExecutor) finishRunTurn(
 		if errors.Is(turnErr, ErrTaskRunNotDispatched) {
 			te.appendRunErrorTranscript(t, taskSessionID, sessStore, fmt.Sprintf("Task execution failed: %v", turnErr))
 			te.transitionTaskLifecycle(taskSessionID, session.LifecycleFailed, "not_dispatched", nil)
+			run.recordFailure(turnErr)
 			te.endTaskWithoutAttempt(t, taskSessionID, fmt.Sprintf("The task could not be started: %v", turnErr), run)
 			return runStepEnded, "", ""
 		}
@@ -331,6 +332,7 @@ func (te *TaskExecutor) finishRunTurn(
 				map[string]any{"task_id": t.ID, "agent_id": t.AgentID, "code": string(code)})
 			te.appendRunErrorTranscript(t, taskSessionID, sessStore, reason)
 			te.transitionTaskLifecycle(taskSessionID, session.LifecycleFailed, "operator_action_required", nil)
+			run.recordFailure(turnErr)
 			te.endTaskWithoutAttempt(t, taskSessionID, reason, run)
 			return runStepEnded, "", ""
 		}
@@ -359,6 +361,7 @@ func (te *TaskExecutor) finishRunTurn(
 		te.appendRunErrorTranscript(t, taskSessionID, sessStore, "Task execution failed: "+plain)
 		te.transitionTaskLifecycle(taskSessionID, session.LifecycleFailed, "execution_error", nil)
 		cause := string(TranslateTurnError(turnErr).Code) + ": " + plain
+		run.recordFailure(turnErr)
 		return te.failedRunStep(ctx, t, taskSessionID, cause, run)
 	}
 

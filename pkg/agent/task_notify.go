@@ -131,6 +131,14 @@ func (te *TaskExecutor) captureTaskOrigin(t *task.Task, sessionID string, kind t
 // that never passed an entry, e.g. a recovered run after a restart) publishes
 // nothing and says so.
 func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string) {
+	te.publishTaskOutcomeForRun(final, result, nil)
+}
+
+// publishTaskOutcomeForRun is publishTaskOutcome for the run that ended the
+// task: a failed outcome's cause is the catalogue sentence of the typed turn
+// error the run kept (taskOutcomeCause), so the centre entry names the same
+// failure kind as the task card (#2358).
+func (te *TaskExecutor) publishTaskOutcomeForRun(final *task.Task, result string, run *activeRun) {
 	if te == nil || final == nil {
 		return
 	}
@@ -153,13 +161,24 @@ func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string) {
 	case final.Status == task.StatusDone:
 		kind = generated.NotificationKindTaskFinished
 	case final.Status == task.StatusFailed && o.calendar():
-		kind, cause = generated.NotificationKindScheduleFailed, NotificationCauseSentence(errors.New(result))
+		kind, cause = generated.NotificationKindScheduleFailed, taskOutcomeCause(result, run)
 	case final.Status == task.StatusFailed:
-		kind, cause = generated.NotificationKindTaskFailed, NotificationCauseSentence(errors.New(result))
+		kind, cause = generated.NotificationKindTaskFailed, taskOutcomeCause(result, run)
 	default:
 		return
 	}
 	te.agentLoop.notifyTask(o.event(kind, final.ID, cause))
+}
+
+// taskOutcomeCause is the cause sentence of a failed task's centre entry: the
+// catalogue sentence of the typed turn error the run kept, or, when no turn
+// error ended the run (no run tracked, another writer, a verdict), the
+// sentence read from the result text as before.
+func taskOutcomeCause(result string, run *activeRun) string {
+	if run != nil && run.failureErr != nil {
+		return NotificationCauseSentence(run.failureErr)
+	}
+	return NotificationCauseSentence(errors.New(result))
 }
 
 // publishOtherWriterOutcome is the one call for a run that finds another
