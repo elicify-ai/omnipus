@@ -342,11 +342,11 @@ func TestR5_F1_MCPConnectionTestMessageIsFixedText(t *testing.T) {
 	wPost := httptest.NewRecorder()
 	rPost := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	rPost.Header.Set("Content-Type", "application/json")
-	api.HandleMCPServers(wPost, rPost)
+	serveMCPServersWithSnapshot(api, wPost, rPost)
 	require.Equal(t, http.StatusCreated, wPost.Code)
 
 	w := httptest.NewRecorder()
-	api.HandleMCPServers(w, httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/r5-srv/test", nil))
+	serveMCPServersWithSnapshot(api, w, httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers/r5-srv/test", nil))
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var resp gen.McpServerTestResponse

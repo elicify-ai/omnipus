@@ -64,6 +64,7 @@ beforeEach(() => {
     seen.push(request)
     if (request === 'GET /api/v1/skills') return json(SKILLS)
     if (request === 'GET /api/v1/security/permissions') return json(PERMISSIONS)
+    if (request === 'GET /api/v1/state') return json({ onboarding_complete: true, dev_mode_bypass: false, identity: currentIdentityMode() === 'platform' ? { mode: 'platform', edition: 'hosted', signed_in: true } : { mode: 'local', edition: 'core', signed_in: false } })
     if (['GET /api/v1/tools', 'GET /api/v1/mcp-servers', 'GET /api/v1/agents'].includes(request)) return json([])
     unexpected.push(request)
     throw new Error(`Unexpected fetch: ${request}`)
