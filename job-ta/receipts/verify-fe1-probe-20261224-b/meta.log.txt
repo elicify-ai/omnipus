@@ -1,0 +1,10 @@
+slot=remote
+pwd=/workspace/scratch/1604-ta-verify-fe1
+v22.24.0
+Filesystem      Size  Used Avail Use% Mounted on
+tmpfs           3.9G     0  3.9G   0% /tmp
+/dev/vdc         49G   44G  3.3G  93% /workspace
+f7ddc2eb7b92b300165ae66abe7ad45d26707797e4f0da19df809b92679b84e1  src/components/chat/SystemLine.test.tsx
+a5d87f0443609a833180bf8d9b0bb681df7918188882a0d31ce9e2bd8da269b4  src/lib/systemLineAdapters.test.ts
+a863cfb67bd118e2ee5da6ec0d4fbec48791b7209bb0ed2f7edb327a77782253  src/lib/outageReport.probe.test.ts
+command per file: npx --no-install vitest run <file>

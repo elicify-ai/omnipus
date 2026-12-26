@@ -1,0 +1,69 @@
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/skillsRoute.toolFocus.r8.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/-skillsRoute.toolFocus.r8.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/scratch/1604-ta-verify-fe1
+
+stderr | src/store/chat.judge-conclusion-failed.test.tsx > G5 — judge_conclusion_failed is a visible non-terminal notice > renders the exact catalogue copy with Verbose off, separate from the newer response
+[chat] ResizeObserver unavailable — rendering full message list without virtualization
+
+ ❯ src/store/chat.judge-conclusion-failed.test.tsx (3 tests | 1 failed) 362ms
+     × renders the exact catalogue copy with Verbose off, separate from the newer response 202ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/store/chat.judge-conclusion-failed.test.tsx > G5 — judge_conclusion_failed is a visible non-terminal notice > renders the exact catalogue copy with Verbose off, separate from the newer response
+AssertionError: G5 missing or wrong catalogue copy: expected 'Omnipus could not fully save or deliv…' to be 'Omnipus could not fully save or deliv…' // Object.is equality
+
+Expected: "Omnipus could not fully save or deliver the Judge's conclusion. Check disk space, file permissions and the chat's channel connection, then reload the chat. Set Detail level to Verbose in chat settings for details."
+Received: "Omnipus could not fully save or deliver the Judge's conclusion. Check disk space, file permissions and the chat's channel connection, then reload the chat. Open Verbose chat for details."
+
+ ❯ src/store/chat.judge-conclusion-failed.test.tsx:145:71
+    143|     render(<ChatScreen />)
+    144|     emitConclusionNotice()
+    145|     expect(codeToMessage(CODE), 'G5 missing or wrong catalogue copy').…
+       |                                                                       ^
+    146|     expect(codeToAttribution[CODE], 'G5 catalogue attribution').toBe('…
+    147|     const messages = getMessages(useChatStore.getState().sessionsById[…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 2 passed (3)
+   Start at  11:58:41
+   Duration  6.78s (transform 2.32s, setup 174ms, import 5.29s, tests 362ms, environment 786ms)
+

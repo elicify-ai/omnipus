@@ -1,0 +1,106 @@
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/skillsRoute.toolFocus.r8.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/-skillsRoute.toolFocus.r8.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/scratch/1604-ta-verify-fe1
+
+ ❯ src/lib/systemLineAdapters.test.ts (88 tests | 3 failed) 149ms
+     × names the button Open settings for a rejected key (S-50) 9ms
+     × offers Open task for a delegated task limit 4ms
+     × shows the sentence the server assembled (S-132) 4ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/lib/systemLineAdapters.test.ts > a turn that ended in a failure (ErrorFrame, ReplayErrorFrame) > names the button Open settings for a rejected key (S-50)
+AssertionError: expected 'Open provider settings' to be 'Open settings' // Object.is equality
+
+Expected: "Open settings"
+Received: "Open provider settings"
+
+ ❯ src/lib/systemLineAdapters.test.ts:87:66
+     85|
+     86|   it('names the button Open settings for a rejected key (S-50)', () =>…
+     87|     expect(mapped(failed('provider_auth_failed')).action?.label).toBe(…
+       |                                                                  ^
+     88|   })
+     89|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  src/lib/systemLineAdapters.test.ts > a turn that ended in a failure (ErrorFrame, ReplayErrorFrame) > offers Open task for a delegated task limit
+AssertionError: expected undefined to match object { kind: 'open_task', …(1) }
+
+- Expected:
+{
+  "kind": "open_task",
+  "label": "Open task",
+}
+
++ Received:
+undefined
+
+ ❯ src/lib/systemLineAdapters.test.ts:101:25
+     99|
+    100|     expect(line.line_type).toBe('error')
+    101|     expect(line.action).toMatchObject({ kind: 'open_task', label: 'Ope…
+       |                         ^
+    102|   })
+    103|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  src/lib/systemLineAdapters.test.ts > a turn that ended in a failure (ErrorFrame, ReplayErrorFrame) > shows the sentence the server assembled (S-132)
+AssertionError: expected 'Omnipus could not fully save or deliv…' to be 'Omnipus couldn\'t save the Judge\'s c…' // Object.is equality
+
+Expected: "Omnipus couldn't save the Judge's conclusion: the disk is full."
+Received: "Omnipus could not fully save or deliver the Judge's conclusion. Check disk space, file permissions and the chat's channel connection, then reload the chat. Open Verbose chat for details."
+
+ ❯ src/lib/systemLineAdapters.test.ts:137:23
+    135|     const line = mapped(failed('judge_conclusion_failed', { message: s…
+    136|
+    137|     expect(line.text).toBe(sentence)
+       |                       ^
+    138|   })
+    139|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  3 failed | 85 passed (88)
+   Start at  11:58:16
+   Duration  1.85s (transform 456ms, setup 168ms, import 592ms, tests 149ms, environment 770ms)
+

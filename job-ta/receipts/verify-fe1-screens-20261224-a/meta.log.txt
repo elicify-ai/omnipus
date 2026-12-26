@@ -1,0 +1,16 @@
+slot=remote
+pwd=/workspace/scratch/1604-ta-verify-fe1
+v22.24.0
+Filesystem      Size  Used Avail Use% Mounted on
+tmpfs           3.9G     0  3.9G   0% /tmp
+/dev/vdc         49G   41G  6.2G  87% /workspace
+64309294a71651814ccf10aba9b3d786ed17af24730de92c71dfc096e6ff56e2  src/components/chat/SystemLine.test.tsx
+a5aca132f49b8275f04bed54b23484460a2a1d7a642720d8858ea7ab0eca6af4  src/lib/systemLineAdapters.test.ts
+4fda3268d4de074fcd9e5054f22bb006569a71f93872d719417b74bda4560408  src/lib/outageReport.test.ts
+bfcc426401a73c04fa0e2deed279150a454be356ef6a46bafb5442825b7af18a  src/lib/detail-level.test.ts
+0d2de8eff06055af1de9c176dd4645c110063e760fa071071527f57a89f3f985  src/components/ui/popupHost.test.tsx
+40fde598b5ed34c20643c9753e6ca087d0c7ddd2e9f866d53a4a2eaa032605f3  tests/e2e/fixtures/stop-notice-frames.test.ts
+019bda1b83331c5fd86addb17b3c6f00c2a984e50f9af4a9bfc1b036a6430bbd  src/store/chat.judge-conclusion-failed.test.tsx
+afb1e90cbea6f2aef3f54c4cca23b6bf58231aa2783bd0e8f23adf427643b6f5  tests/e2e/fixtures/stop-notice-frames.json
+98f4e8289dadb251e9184f136be806e0e06502cfd8888a3ff2282846fcdb9a25  tests/fixtures/no-time-limits-r3/judge-conclusion-failed-copy.txt
+command per file: npx --no-install vitest run <file>

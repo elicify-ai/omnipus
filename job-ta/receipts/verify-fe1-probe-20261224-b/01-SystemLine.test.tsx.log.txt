@@ -1,0 +1,86 @@
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/skillsRoute.toolFocus.r8.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/-skillsRoute.toolFocus.r8.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/scratch/1604-ta-verify-fe1
+
+ ❯ src/components/chat/SystemLine.test.tsx (33 tests | 2 failed) 677ms
+     × shows a rejected key as one line with the provider words once (S-50) 14ms
+     × is a warning line from the one renderer (R-SL-1) 12ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/components/chat/SystemLine.test.tsx > the provider's words on the main line (§13.3, S-56) > shows a rejected key as one line with the provider words once (S-50)
+AssertionError: expected 'The model provider rejected our crede…' to contain 'OpenRouter rejected the API key: "Inc…'
+
+Expected: "OpenRouter rejected the API key: "Incorrect API key provided: [redacted]". Update the key in Settings → Providers."
+Received: "The model provider rejected our credentials. Check this provider’s API key in Settings. “Incorrect API key provided: [redacted]”Open provider settings"
+
+ ❯ src/components/chat/SystemLine.test.tsx:389:36
+    387|     const { container } = renderLine({ line: adapted as Line, provenan…
+    388|
+    389|     expect(visibleText(container)).toContain(sentence)
+       |                                    ^
+    390|     expect(visibleText(container).split(words)).toHaveLength(2)
+    391|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/2]⎯
+
+ FAIL  src/components/chat/SystemLine.test.tsx > the retry line: server sentence plus the one countdown clause (§7.4, §11.2) > is a warning line from the one renderer (R-SL-1)
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ src/components/chat/SystemLine.test.tsx:465:66
+    463|
+    464|     const hidden = Array.from(container.querySelectorAll('.sr-only')).…
+    465|     expect(hidden.some((value) => value.startsWith('Warning:'))).toBe(…
+       |                                                                  ^
+    466|     const icons = Array.from(container.querySelectorAll('svg')).map((i…
+    467|     expect(icons.some((shape) => shapes.includes(shape)), 'the warning…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/2]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  2 failed | 31 passed (33)
+   Start at  12:07:47
+   Duration  6.25s (transform 1.81s, setup 206ms, import 4.38s, tests 677ms, environment 802ms)
+

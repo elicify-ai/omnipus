@@ -1,0 +1,7 @@
+src/components/chat/SystemLine.test.tsx exit=1
+src/lib/systemLineAdapters.test.ts exit=1
+src/lib/outageReport.test.ts exit=1
+src/lib/detail-level.test.ts exit=0
+src/components/ui/popupHost.test.tsx exit=0
+tests/e2e/fixtures/stop-notice-frames.test.ts exit=0
+src/store/chat.judge-conclusion-failed.test.tsx exit=1

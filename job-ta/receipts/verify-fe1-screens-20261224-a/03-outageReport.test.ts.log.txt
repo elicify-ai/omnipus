@@ -1,0 +1,364 @@
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/skillsRoute.toolFocus.r8.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/-skillsRoute.toolFocus.r8.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/scratch/1604-ta-verify-fe1
+
+stderr | src/lib/outageReport.test.ts > one outage, one report > sends one report once the server is back and then forgets it (row 1, S-81)
+[ws] Web Worker construction failed — WS frame parsing will run inline on the main thread; this is a performance regression under burst input ReferenceError: Worker is not defined
+    at WsConnection._startWorker (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:582:26)
+    at WsConnection.connect (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:532:10)
+    at openPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:120:14)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at connectedPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:185:16)
+    at /workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:195:5
+    at async file:///workspace/scratch/1604-ta-verify-fe1/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+stderr | src/lib/outageReport.test.ts > one outage, one report > keeps the time of the last contact when the laptop slept (S-113)
+[ws] Web Worker construction failed — WS frame parsing will run inline on the main thread; this is a performance regression under burst input ReferenceError: Worker is not defined
+    at WsConnection._startWorker (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:582:26)
+    at WsConnection.connect (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:532:10)
+    at openPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:120:14)
+    at connectedPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:185:16)
+    at /workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:214:5
+    at async file:///workspace/scratch/1604-ta-verify-fe1/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+stderr | src/lib/outageReport.test.ts > one outage, one report > names an outage while the browser is offline (row 9)
+[ws] Web Worker construction failed — WS frame parsing will run inline on the main thread; this is a performance regression under burst input ReferenceError: Worker is not defined
+    at WsConnection._startWorker (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:582:26)
+    at WsConnection.connect (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:532:10)
+    at openPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:120:14)
+    at connectedPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:185:16)
+    at /workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:227:5
+    at async file:///workspace/scratch/1604-ta-verify-fe1/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+stderr | src/lib/outageReport.test.ts > a reload keeps the report > marks a reload during the outage and sends one report (row 2, S-114)
+[ws] Web Worker construction failed — WS frame parsing will run inline on the main thread; this is a performance regression under burst input ReferenceError: Worker is not defined
+    at WsConnection._startWorker (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:582:26)
+    at WsConnection.connect (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:532:10)
+    at openPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:120:14)
+    at connectedPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:185:16)
+    at /workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:261:18
+    at async file:///workspace/scratch/1604-ta-verify-fe1/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+stderr | src/lib/outageReport.test.ts > a reload keeps the report > marks a reload during the outage and sends one report (row 2, S-114)
+[ws] Web Worker construction failed — WS frame parsing will run inline on the main thread; this is a performance regression under burst input ReferenceError: Worker is not defined
+    at WsConnection._startWorker (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:582:26)
+    at WsConnection.connect (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:532:10)
+    at openPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:120:14)
+    at connectedPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:185:16)
+    at /workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:269:5
+    at async file:///workspace/scratch/1604-ta-verify-fe1/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+stderr | src/lib/outageReport.test.ts > a reload keeps the report > sends the same report again when the page reloads before the answer (row 10, S-114)
+[ws] Web Worker construction failed — WS frame parsing will run inline on the main thread; this is a performance regression under burst input ReferenceError: Worker is not defined
+    at WsConnection._startWorker (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:582:26)
+    at WsConnection.connect (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:532:10)
+    at openPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:120:14)
+    at connectedPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:185:16)
+    at /workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:277:18
+    at async file:///workspace/scratch/1604-ta-verify-fe1/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+stderr | src/lib/outageReport.test.ts > sending and retrying (§14.4 client rule 4) > sends the same report again after 5 s when the answer is lost (row 3, S-112)
+[ws] Web Worker construction failed — WS frame parsing will run inline on the main thread; this is a performance regression under burst input ReferenceError: Worker is not defined
+    at WsConnection._startWorker (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:582:26)
+    at WsConnection.connect (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:532:10)
+    at openPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:120:14)
+    at connectedPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:185:16)
+    at lostReport (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:294:5)
+    at /workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:301:5
+    at async file:///workspace/scratch/1604-ta-verify-fe1/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+stderr | src/lib/outageReport.test.ts > sending and retrying (§14.4 client rule 4) > backs off after 5 s, 30 s, 2 min and then every 10 min
+[ws] Web Worker construction failed — WS frame parsing will run inline on the main thread; this is a performance regression under burst input ReferenceError: Worker is not defined
+    at WsConnection._startWorker (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:582:26)
+    at WsConnection.connect (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:532:10)
+    at openPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:120:14)
+    at connectedPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:185:16)
+    at lostReport (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:294:5)
+    at /workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:314:5
+    at async file:///workspace/scratch/1604-ta-verify-fe1/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+stderr | src/lib/outageReport.test.ts > sending and retrying (§14.4 client rule 4) > waits as long as Retry-After says on 429 (row 4, S-115)
+[ws] Web Worker construction failed — WS frame parsing will run inline on the main thread; this is a performance regression under burst input ReferenceError: Worker is not defined
+    at WsConnection._startWorker (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:582:26)
+    at WsConnection.connect (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:532:10)
+    at openPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:120:14)
+    at connectedPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:185:16)
+    at lostReport (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:294:5)
+    at /workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:326:5
+    at async file:///workspace/scratch/1604-ta-verify-fe1/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+stderr | src/lib/outageReport.test.ts > sending and retrying (§14.4 client rule 4) > gives up on a report older than 24 hours (row 7)
+[ws] Web Worker construction failed — WS frame parsing will run inline on the main thread; this is a performance regression under burst input ReferenceError: Worker is not defined
+    at WsConnection._startWorker (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:582:26)
+    at WsConnection.connect (/workspace/scratch/1604-ta-verify-fe1/src/lib/ws.ts:532:10)
+    at openPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:120:14)
+    at connectedPage (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:185:16)
+    at lostReport (/workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:294:5)
+    at /workspace/scratch/1604-ta-verify-fe1/src/lib/outageReport.test.ts:377:5
+    at async file:///workspace/scratch/1604-ta-verify-fe1/node_modules/@vitest/runner/dist/chunk-artifact.js:1903:20
+
+ ❯ src/lib/outageReport.test.ts (13 tests | 11 failed) 1710ms
+     × sends one report once the server is back and then forgets it (row 1, S-81) 881ms
+     × keeps the time of the last contact when the laptop slept (S-113) 66ms
+     × names an outage while the browser is offline (row 9) 65ms
+     × marks a reload during the outage and sends one report (row 2, S-114) 101ms
+     × sends the same report again when the page reloads before the answer (row 10, S-114) 53ms
+     × sends the same report again after 5 s when the answer is lost (row 3, S-112) 58ms
+     × backs off after 5 s, 30 s, 2 min and then every 10 min 61ms
+     × waits as long as Retry-After says on 429 (row 4, S-115) 57ms
+     × drops a report the server calls invalid and says so in the console (row 5, S-82) 57ms
+     × keeps the newest five reports and names the one it drops (row 6) 60ms
+     × gives up on a report older than 24 hours (row 7) 56ms
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 11 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/lib/outageReport.test.ts > one outage, one report > sends one report once the server is back and then forgets it (row 1, S-81)
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ src/lib/outageReport.test.ts:199:19
+    197|     await outage({ heardAt: T0, lostAt: T0 + 1000, backAt: T0 + 41_000…
+    198|
+    199|     expect(posts).toHaveLength(1)
+       |                   ^
+    200|     const report = posts[0].body
+    201|     expect(Object.keys(report).sort()).toEqual(FIELDS)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/11]⎯
+
+ FAIL  src/lib/outageReport.test.ts > one outage, one report > keeps the time of the last contact when the laptop slept (S-113)
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ src/lib/outageReport.test.ts:220:19
+    218|     await outage({ heardAt: lastContact, lostAt: noticed, backAt: noti…
+    219|
+    220|     expect(posts).toHaveLength(1)
+       |                   ^
+    221|     expect(ms(posts[0].body.last_confirmed_at)).toBe(lastContact)
+    222|     expect(ms(posts[0].body.started_at)).toBe(noticed)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/11]⎯
+
+ FAIL  src/lib/outageReport.test.ts > one outage, one report > names an outage while the browser is offline (row 9)
+AssertionError: expected [] to deeply equal [ 'offline' ]
+
+- Expected
++ Received
+
+- [
+-   "offline",
+- ]
++ []
+
+ ❯ src/lib/outageReport.test.ts:232:49
+    230|     await outage({ heardAt: T0, lostAt: T0 + 1000, backAt: T0 + 5000 })
+    231|
+    232|     expect(posts.map((post) => post.body.kind)).toEqual(['offline'])
+       |                                                 ^
+    233|   })
+    234|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/11]⎯
+
+ FAIL  src/lib/outageReport.test.ts > a reload keeps the report > marks a reload during the outage and sends one report (row 2, S-114)
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ src/lib/outageReport.test.ts:271:19
+    269|     await connectedPage()
+    270|
+    271|     expect(posts).toHaveLength(1)
+       |                   ^
+    272|     expect(posts[0].body.page_reloaded).toBe(true)
+    273|     expect(ms(posts[0].body.started_at)).toBe(T0 + 1000)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/11]⎯
+
+ FAIL  src/lib/outageReport.test.ts > a reload keeps the report > sends the same report again when the page reloads before the answer (row 10, S-114)
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ src/lib/outageReport.test.ts:280:19
+    278|     answers = [neverAnswered]
+    279|     await outage({ heardAt: T0, lostAt: T0 + 1000, backAt: T0 + 5000 })
+    280|     expect(posts).toHaveLength(1)
+       |                   ^
+    281|     page.close()
+    282|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/11]⎯
+
+ FAIL  src/lib/outageReport.test.ts > sending and retrying (§14.4 client rule 4) > sends the same report again after 5 s when the answer is lost (row 3, S-112)
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ lostReport src/lib/outageReport.test.ts:296:19
+    294|     await connectedPage()
+    295|     await outage({ heardAt: T0, lostAt: T0 + 1000, backAt: T0 + 5000 })
+    296|     expect(posts).toHaveLength(1)
+       |                   ^
+    297|   }
+    298|
+ ❯ src/lib/outageReport.test.ts:301:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/11]⎯
+
+ FAIL  src/lib/outageReport.test.ts > sending and retrying (§14.4 client rule 4) > backs off after 5 s, 30 s, 2 min and then every 10 min
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ lostReport src/lib/outageReport.test.ts:296:19
+    294|     await connectedPage()
+    295|     await outage({ heardAt: T0, lostAt: T0 + 1000, backAt: T0 + 5000 })
+    296|     expect(posts).toHaveLength(1)
+       |                   ^
+    297|   }
+    298|
+ ❯ src/lib/outageReport.test.ts:314:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/11]⎯
+
+ FAIL  src/lib/outageReport.test.ts > sending and retrying (§14.4 client rule 4) > waits as long as Retry-After says on 429 (row 4, S-115)
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ lostReport src/lib/outageReport.test.ts:296:19
+    294|     await connectedPage()
+    295|     await outage({ heardAt: T0, lostAt: T0 + 1000, backAt: T0 + 5000 })
+    296|     expect(posts).toHaveLength(1)
+       |                   ^
+    297|   }
+    298|
+ ❯ src/lib/outageReport.test.ts:326:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/11]⎯
+
+ FAIL  src/lib/outageReport.test.ts > sending and retrying (§14.4 client rule 4) > drops a report the server calls invalid and says so in the console (row 5, S-82)
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ lostReport src/lib/outageReport.test.ts:296:19
+    294|     await connectedPage()
+    295|     await outage({ heardAt: T0, lostAt: T0 + 1000, backAt: T0 + 5000 })
+    296|     expect(posts).toHaveLength(1)
+       |                   ^
+    297|   }
+    298|
+ ❯ src/lib/outageReport.test.ts:342:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/11]⎯
+
+ FAIL  src/lib/outageReport.test.ts > sending and retrying (§14.4 client rule 4) > keeps the newest five reports and names the one it drops (row 6)
+TypeError: Cannot read properties of undefined (reading 'body')
+ ❯ src/lib/outageReport.test.ts:363:29
+    361|       await outage({ heardAt: start, lostAt: start + 1000, backAt: sta…
+    362|     }
+    363|     const oldest = posts[0].body.report_id
+       |                             ^
+    364|     const failed = posts.length
+    365|     fallbackAnswer = ok
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/11]⎯
+
+ FAIL  src/lib/outageReport.test.ts > sending and retrying (§14.4 client rule 4) > gives up on a report older than 24 hours (row 7)
+AssertionError: expected [] to have a length of 1 but got +0
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ lostReport src/lib/outageReport.test.ts:296:19
+    294|     await connectedPage()
+    295|     await outage({ heardAt: T0, lostAt: T0 + 1000, backAt: T0 + 5000 })
+    296|     expect(posts).toHaveLength(1)
+       |                   ^
+    297|   }
+    298|
+ ❯ src/lib/outageReport.test.ts:377:5
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/11]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  11 failed | 2 passed (13)
+   Start at  11:58:20
+   Duration  2.87s (transform 687ms, setup 183ms, import 34ms, tests 1.71s, environment 767ms)
+

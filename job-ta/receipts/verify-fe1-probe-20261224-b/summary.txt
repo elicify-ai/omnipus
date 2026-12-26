@@ -1,0 +1,3 @@
+src/components/chat/SystemLine.test.tsx exit=1
+src/lib/systemLineAdapters.test.ts exit=1
+src/lib/outageReport.probe.test.ts exit=0

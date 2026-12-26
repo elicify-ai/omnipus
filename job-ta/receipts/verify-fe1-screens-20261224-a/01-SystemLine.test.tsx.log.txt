@@ -1,0 +1,166 @@
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/skillsRoute.toolFocus.r8.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-verify-fe1/src/routes/_app/-skillsRoute.toolFocus.r8.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/scratch/1604-ta-verify-fe1
+
+ ❯ src/components/chat/SystemLine.test.tsx (33 tests | 6 failed) 522ms
+     × quotes them 8ms
+     × shows exactly 300 code points whole 4ms
+     × cuts after 300 code points with an ellipsis and never splits a character 4ms
+     × cuts a 301 code point message to 300 4ms
+     × shows a rejected key as one line with the provider words once (S-50) 8ms
+     × is a warning line from the one renderer (R-SL-1) 8ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 6 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/components/chat/SystemLine.test.tsx > the provider's words on the main line (§13.3, S-56) > quotes them
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ src/components/chat/SystemLine.test.tsx:318:86
+    316|     const { container } = rejected('Incorrect API key provided: [redac…
+    317|
+    318|     expect(quoted(visibleText(container), 'Incorrect API key provided:…
+       |                                                                                      ^
+    319|   })
+    320|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯
+
+ FAIL  src/components/chat/SystemLine.test.tsx > the provider's words on the main line (§13.3, S-56) > shows exactly 300 code points whole
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ src/components/chat/SystemLine.test.tsx:333:51
+    331|     const { container } = rejected(words)
+    332|
+    333|     expect(quoted(visibleText(container), words)).toBe(true)
+       |                                                   ^
+    334|   })
+    335|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯
+
+ FAIL  src/components/chat/SystemLine.test.tsx > the provider's words on the main line (§13.3, S-56) > cuts after 300 code points with an ellipsis and never splits a character
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ src/components/chat/SystemLine.test.tsx:340:48
+    338|     const { container } = rejected(`${shown}${'b'.repeat(40)}`)
+    339|
+    340|     expect(cut(visibleText(container), shown)).toBe(true)
+       |                                                ^
+    341|     expect(visibleText(container)).not.toContain('😀b')
+    342|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯
+
+ FAIL  src/components/chat/SystemLine.test.tsx > the provider's words on the main line (§13.3, S-56) > cuts a 301 code point message to 300
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ src/components/chat/SystemLine.test.tsx:347:58
+    345|     const { container } = rejected('c'.repeat(301))
+    346|
+    347|     expect(cut(visibleText(container), 'c'.repeat(300))).toBe(true)
+       |                                                          ^
+    348|     expect(visibleText(container)).not.toContain('c'.repeat(301))
+    349|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯
+
+ FAIL  src/components/chat/SystemLine.test.tsx > the provider's words on the main line (§13.3, S-56) > shows a rejected key as one line with the provider words once (S-50)
+AssertionError: expected 'The model provider rejected our crede…' to contain 'OpenRouter rejected the API key: "Inc…'
+
+Expected: "OpenRouter rejected the API key: "Incorrect API key provided: [redacted]". Update the key in Settings → Providers."
+Received: "The model provider rejected our credentials. Check this provider’s API key in Settings. Incorrect API key provided: [redacted]Open provider settings"
+
+ ❯ src/components/chat/SystemLine.test.tsx:381:36
+    379|     const { container } = renderLine({ line: adapted as Line, provenan…
+    380|
+    381|     expect(visibleText(container)).toContain(sentence)
+       |                                    ^
+    382|     expect(visibleText(container).split(words)).toHaveLength(2)
+    383|   })
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯
+
+ FAIL  src/components/chat/SystemLine.test.tsx > the retry line: server sentence plus the one countdown clause (§7.4, §11.2) > is a warning line from the one renderer (R-SL-1)
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ src/components/chat/SystemLine.test.tsx:457:66
+    455|
+    456|     const hidden = Array.from(container.querySelectorAll('.sr-only')).…
+    457|     expect(hidden.some((value) => value.startsWith('Warning:'))).toBe(…
+       |                                                                  ^
+    458|     const icons = Array.from(container.querySelectorAll('svg')).map((i…
+    459|     expect(icons.some((shape) => shapes.includes(shape)), 'the warning…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯
+
+
+ Test Files  1 failed (1)
+      Tests  6 failed | 27 passed (33)
+   Start at  11:58:09
+   Duration  5.38s (transform 1.45s, setup 191ms, import 3.70s, tests 522ms, environment 790ms)
+
