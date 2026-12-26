@@ -138,13 +138,30 @@ func setToolSourceForTest(t *testing.T, source ToolSource) {
 }
 
 func newToolSourceTestLoop(t *testing.T) (*AgentLoop, *mockProvider) {
+	return newToolSourceTestLoopN(t, 2)
+}
+
+// newToolSourceTestLoopSingleAgent creates a 1-agent tool-source test loop.
+// Avoids a test-only priority inversion: cloneAgents shares non-upserted
+// agents' *ToolRegistry pointers, and a blockingNameTool that parks inside
+// RegisterMCP holds one of those locks indefinitely. With only the upserted
+// agent present, every ToolRegistry in the cloned registry is fresh.
+// See TestToolSource_ForeignRefreshDoesNotRepublishNamesForStaleRegistry's
+// lock-order comment.
+func newToolSourceTestLoopSingleAgent(t *testing.T) (*AgentLoop, *mockProvider) {
+	return newToolSourceTestLoopN(t, 1)
+}
+
+func newToolSourceTestLoopN(t *testing.T, agents int) (*AgentLoop, *mockProvider) {
 	t.Helper()
 	al, cfg, _, provider, cleanup := newTestAgentLoop(t)
 	t.Cleanup(cleanup)
 	next := cloneCfg(t, cfg)
-	next.Agents.List = append(next.Agents.List, config.AgentConfig{
-		ID: "second", Name: "Second", Type: config.AgentTypeCustom,
-	})
+	if agents >= 2 {
+		next.Agents.List = append(next.Agents.List, config.AgentConfig{
+			ID: "second", Name: "Second", Type: config.AgentTypeCustom,
+		})
+	}
 	// The setup reload must not register the source's tools: every test
 	// starts from registries that hold none of them.
 	source := toolSource
@@ -152,7 +169,7 @@ func newToolSourceTestLoop(t *testing.T) (*AgentLoop, *mockProvider) {
 	err := al.ReloadProviderAndConfig(context.Background(), provider, next)
 	toolSource = source
 	require.NoError(t, err)
-	require.Len(t, al.GetRegistry().ListAgentIDs(), 2)
+	require.Len(t, al.GetRegistry().ListAgentIDs(), agents)
 	return al, provider
 }
 

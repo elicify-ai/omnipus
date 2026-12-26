@@ -223,8 +223,8 @@ for i in $(seq 60); do curl -fsS "http://127.0.0.1:$PORT/health" >/dev/null && b
 
 ## Security model
 
-- Tool policy is two layers, no third, with structural self-healing and no fail-closed
-  backfill — the full model lives in `CLAUDE.md` Hard Constraint #6. This skill states
+- Tool policy is two stored layers, no third in the open build (one dated exception for a
+  build's tool source), with structural self-healing and no fail-closed backfill — the full model lives in `CLAUDE.md` Hard Constraint #6. This skill states
   only the pointer; implementation symbols (`config.ReconcileToolPolicyCeiling`,
   `pkg/tools/compositor.go::resolveEffectivePolicyWith`) are in `omnipus-backend-rules`,
   which only backend-lead implements against.
