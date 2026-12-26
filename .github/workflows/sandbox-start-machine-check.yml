@@ -1,0 +1,85 @@
+name: Sandbox start tests on both machine types
+
+# Trial branch only, never merged: runs the sandbox start tests (#2357) on the
+# two GitHub machine types before the full CI.
+on:
+  push:
+    branches: [teama/2357-machine-check]
+
+permissions:
+  contents: read
+
+jobs:
+  sandbox-start:
+    name: sandbox start (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    env:
+      CGO_ENABLED: "0"
+      TAGS: goolm,stdjson,s1seams
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+      - name: Prepare
+        run: |
+          mkdir -p pkg/gateway/spa/assets && echo '<!doctype html>' > pkg/gateway/spa/index.html && touch pkg/gateway/spa/assets/.keep
+          uname -a
+          cat /proc/sys/net/mptcp/enabled || true
+      - name: Run each test five times
+        run: |
+          set +e -uo pipefail
+          bad=0
+          check() {
+            local user="$1" pkg="$2" times="$3" name n bin="$RUNNER_TEMP/$2.test" log="$RUNNER_TEMP/$1-$2.log" run=()
+            shift 3
+            [ -e "$bin" ] || go test -c -tags "$TAGS" -o "$bin" "./pkg/$pkg" || { bad=1; return; }
+            [ "$user" = root ] && run=(sudo)
+            (cd "pkg/$pkg" && "${run[@]}" "$bin" -test.v -test.count="$times" -test.timeout 15m \
+              -test.run "^($(IFS='|'; echo "$*"))\$") > "$log" 2>&1 || bad=1
+            grep -A14 -- '^--- FAIL' "$log" || true
+            for name in "$@"; do
+              n=$(grep -c "^--- PASS: $name " "$log" || true)
+              echo "$user $pkg $name: $n of $times passed"
+              [ "$n" = "$times" ] || { echo "::error::$name passed $n of $times times ($user)"; bad=1; }
+            done
+          }
+          check user gateway 5 \
+            TestIssue2357_RulesetRejectedStillFallsBack \
+            TestIssue2357_OtherApplyErrorStillStopsTheStart \
+            TestApplySandbox_SecretSetLog_FallbackBackend_UNPROTECTED \
+            TestApplySandbox_SecretSetLog_Linux_Enforce_Protected \
+            TestApplySandbox_SecretSetLog_Linux_Permissive_UNPROTECTED \
+            TestApplySandbox_SecretSetLog_ModelIncludedInBothVariants \
+            TestGatewaySandboxStartRealStartHoldsBothChildKinds \
+            TestGatewaySandboxStartChildrenRefuseBlockedSyscall \
+            TestGatewaySandboxStartConfinedModelLeavesNoRestrictedWorkingThread \
+            TestGatewaySandboxStartBindOutsideRulesWorksOnWorkingThreads \
+            TestGatewaySandboxStartMatrix_EnforcePermissive_AsInvokingUser \
+            TestGatewaySandboxStartMatrix_EnforcePermissive_ConfinedModel \
+            TestGatewaySandboxStartLeavesNoRestrictedWorkingThread \
+            TestGatewaySandboxStartConnectToUnlistedLocalPortWorks \
+            TestGatewaySandboxStartModelCallOnUnlistedLocalPortWorks \
+            TestGatewaySandboxStartWriteFileIntoConnectedProjectWorks
+          check user sandbox 5 \
+            TestSandboxStartRules_HoldMCPStyleAndShellChildren \
+            TestSeccompInstall_ReportsFailureAsFailure
+          check user tools 5 \
+            TestBashToolEnvSymlinkOutTargetStaysClosed \
+            TestBashToolDotOmnipusSymlinkOutTargetStaysClosed \
+            TestBashToolDocCacheLinkTargetStaysClosed \
+            TestBashToolEnvTmpLinkTargetStaysClosedEndToEnd \
+            TestBashToolRealRuntimeFoldersKeepWriteAccess \
+            TestServeWebDevCommandLinkInsideWorkNotFollowedByNextBashTurn
+          check root gateway 5 \
+            TestGatewaySandboxStartMatrix_EnforcePermissive_AsRoot \
+            TestGatewaySandboxStartMatrix_EnforcePermissive_AsRootWithoutCapSysAdmin
+          exit $bad
