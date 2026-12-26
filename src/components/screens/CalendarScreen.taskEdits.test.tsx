@@ -62,13 +62,24 @@ beforeAll(() => {
 
 // ── Grid stub — the calendar grid itself is not under test ───────────────────
 
-const calendarGrid: { onEventClick: ((arg: EventClickArg) => void) | null } = {
+const calendarGrid: {
+  onEventClick: ((arg: EventClickArg) => void) | null
+  renderedEvents: Array<{ id: string }>
+} = {
   onEventClick: null,
+  renderedEvents: [],
 }
 
 vi.mock('@/components/calendar/FullCalendarView', () => ({
-  FullCalendarView: (props: { onEventClick?: (arg: EventClickArg) => void }) => {
+  FullCalendarView: (props: {
+    onEventClick?: (arg: EventClickArg) => void
+    events?: Array<{ id: string }>
+  }) => {
     calendarGrid.onEventClick = props.onEventClick ?? null
+    // The events the screen handed the grid for this render. The delete-flow
+    // row waits on them: a chip for the restored record proves the render
+    // consumed the restored list, not merely that some render happened.
+    calendarGrid.renderedEvents = props.events ?? []
     return <div data-testid="fullcalendar-stub" />
   },
 }))
@@ -118,6 +129,63 @@ function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
+// ── Server-side rules the fake store mirrors ─────────────────────────────────
+// The real service does not store these fields verbatim; the rules below are
+// the service's own, kept to what this file's rows exercise:
+//   Tags: lowercased and trimmed, case-fold duplicates collapse to the first
+//   spelling, and an empty list stores as absent. (The length and count
+//   limits are enforced by the tag editor before a request is sent, so they
+//   cannot reach this store through the panel.)
+//   Dependencies: a set that targets the task itself, names an unknown task,
+//   or closes a loop through the already-saved blocked_by edges is refused
+//   whole; an empty set stores as absent. A saved set also derives the
+//   blocked side-state: a "next" task with an unmet blocker becomes
+//   "blocked", a "blocked" task whose blockers are all done returns to
+//   "next"; every other status is left alone.
+function normalizeTags(tags: string[]): string[] | undefined {
+  const normalized = tags.map((tag) => tag.toLowerCase().trim())
+  const unique: string[] = []
+  for (const tag of normalized) {
+    if (!unique.includes(tag)) unique.push(tag)
+  }
+  return unique.length > 0 ? unique : undefined
+}
+
+function validateDependencies(
+  taskId: string,
+  blockedBy: string[],
+  all: Map<string, Task>,
+): string | null {
+  for (const dep of blockedBy) {
+    if (dep === taskId) return 'a task cannot depend on itself'
+    if (!all.has(dep)) return `no task with ID "${dep}" was found`
+  }
+  // The task being edited must not be reachable from any of its proposed
+  // dependencies through the already-saved blocked_by edges — that would
+  // close a loop.
+  const reaches = (start: string, target: string, seen: Set<string>): boolean => {
+    if (seen.has(start)) return false
+    seen.add(start)
+    const task = all.get(start)
+    if (!task) return false
+    return (task.blocked_by ?? []).some((dep) => dep === target || reaches(dep, target, seen))
+  }
+  for (const dep of blockedBy) {
+    if (reaches(dep, taskId, new Set())) {
+      return `"${taskId}" can't depend on "${dep}": it would create a loop`
+    }
+  }
+  return null
+}
+
+function deriveBlockedState(task: Task, all: Map<string, Task>): Task {
+  if (task.status !== 'next' && task.status !== 'blocked') return task
+  const anyUnmet = (task.blocked_by ?? []).some((dep) => all.get(dep)?.status !== 'done')
+  if (anyUnmet && task.status === 'next') return { ...task, status: 'blocked' }
+  if (!anyUnmet && task.status === 'blocked') return { ...task, status: 'next' }
+  return task
+}
+
 vi.mock('@/lib/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/api')>()
   return {
@@ -131,6 +199,8 @@ vi.mock('@/lib/api', async (importOriginal) => {
       for (const [key, value] of Object.entries(data)) {
         if (key !== 'clear_due') next[key] = value
       }
+      // Tags follow the service's stored shape, not the request's raw text.
+      if (Array.isArray(next.tags)) next.tags = normalizeTags(next.tags as string[])
       next.updated_at = new Date().toISOString()
       // Persisted-criterion normalization: a criterion stored without an id
       // gets a deterministic minted one, the way the real service mints a
@@ -140,15 +210,25 @@ vi.mock('@/lib/api', async (importOriginal) => {
           c.id ? c : { ...c, id: `crit-stored-${(criteriaSeq += 1)}` },
         )
       }
-      store.set(taskId, next as Task)
-      return clone(next)
+      const saved = deriveBlockedState(next as Task, store)
+      store.set(taskId, saved)
+      return clone(saved)
     }),
     setTaskDependencies: vi.fn(async (taskId: string, blockedBy: string[]) => {
       const current = store.get(taskId)
       if (!current) throw new Error(`task ${taskId} not found`)
-      const next = { ...current, blocked_by: [...blockedBy] }
-      store.set(taskId, next as Task)
-      return clone(next)
+      // The service returns an empty dependency set as absent, and refuses a
+      // self-edge, an unknown task or a loop before saving anything.
+      if (blockedBy.length === 0) {
+        const emptied = { ...current, blocked_by: undefined }
+        store.set(taskId, emptied as Task)
+        return clone(emptied)
+      }
+      const refusal = validateDependencies(taskId, blockedBy, store)
+      if (refusal) throw new Error(refusal)
+      const saved = deriveBlockedState({ ...current, blocked_by: [...blockedBy] }, store)
+      store.set(taskId, saved)
+      return clone(saved)
     }),
     fetchAgents: vi.fn().mockResolvedValue([]),
     fetchPlans: vi.fn().mockResolvedValue([]),
@@ -481,32 +561,61 @@ describe('CalendarScreen — a task opened from the calendar keeps following the
       expect(tasks.find((t) => t.id === 'task-open')?.criteria).toHaveLength(3)
     })
 
+    // Exact saved shape: the kept seed round-trips verbatim with its id; a
+    // just-typed criterion carries no id yet (the server mints it on
+    // persist) and is authored by the signed-in user — these tests leave the
+    // auth store empty, so the author falls back to the operator id.
     expect(vi.mocked(updateTask).mock.calls[0]).toEqual([
       'task-open',
       {
         criteria: [
-          expect.objectContaining({ text: 'Ships the report' }),
-          expect.objectContaining({ text: 'First new behaviour' }),
+          makeCriterion('crit-seed-1', 'Ships the report'),
+          {
+            kind: 'prose',
+            judgment: 'boolean',
+            text: 'First new behaviour',
+            author: { kind: 'user', id: 'operator' },
+            status: 'pending',
+          },
         ],
       },
     ])
     // With a frozen copy this sends [seed, 'Second new behaviour'] alone —
     // 'First new behaviour' is silently erased (criteria is a full
-    // replacement).
+    // replacement). 'First new behaviour' carries the id the server minted
+    // for it on the first save, which the refetched list handed back to the
+    // editor before the second edit; 'Second new behaviour' is still
+    // unpersisted, so it carries none yet.
     expect(vi.mocked(updateTask).mock.calls[1]).toEqual([
       'task-open',
       {
         criteria: [
-          expect.objectContaining({ text: 'Ships the report' }),
-          expect.objectContaining({ text: 'First new behaviour' }),
-          expect.objectContaining({ text: 'Second new behaviour' }),
+          makeCriterion('crit-seed-1', 'Ships the report'),
+          {
+            id: 'crit-stored-1',
+            kind: 'prose',
+            judgment: 'boolean',
+            text: 'First new behaviour',
+            author: { kind: 'user', id: 'operator' },
+            status: 'pending',
+          },
+          {
+            kind: 'prose',
+            judgment: 'boolean',
+            text: 'Second new behaviour',
+            author: { kind: 'user', id: 'operator' },
+            status: 'pending',
+          },
         ],
       },
     ])
 
     const dialog = sheetDialog()
-    expect(within(dialog).getAllByText('First new behaviour').length).toBeGreaterThanOrEqual(1)
-    expect(within(dialog).getAllByText('Second new behaviour').length).toBeGreaterThanOrEqual(1)
+    // The text renders exactly twice in the panel: once in the criteria
+    // editor row and once in the verdict list below it — a duplicated or a
+    // lost render must both fail here.
+    expect(within(dialog).getAllByText('First new behaviour')).toHaveLength(2)
+    expect(within(dialog).getAllByText('Second new behaviour')).toHaveLength(2)
   })
 
   it('two tasks with the same title: opening the second edits the SECOND task, and the first stays untouched', async () => {
@@ -593,8 +702,31 @@ describe('CalendarScreen — a task opened from the calendar keeps following the
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      // The page-wide title check is kept exactly as it was: on this grid
+      // stub nothing outside the panel renders the title, so once the panel
+      // is gone the title is gone with it. What that check cannot cover —
+      // the closed panel coming back — is the resurrection check below.
       expect(screen.queryByText('Calendar task')).not.toBeInTheDocument()
     })
+    // The real risk after the close is a resurrection: closing must clear
+    // the selection, not merely hide the sheet while the id stays set — a
+    // stale replica that answers the next refetch with the pre-delete
+    // snapshot must not bring the panel back.
+    store.set('task-open', makeTask({ id: 'task-open', title: 'Calendar task' }))
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: tasksQueryKeys.list() })
+    })
+    // One observable signal stands in for a timed wait: the grid has rendered
+    // the restored record's own chip again. That render consumed the restored
+    // list, so the screen's selection logic has already run on it — a
+    // resurrection that is going to happen has happened, and the panel must
+    // have stayed closed through it.
+    await waitFor(() => {
+      expect(
+        calendarGrid.renderedEvents.some((e) => e.id === 'task:task-open:due'),
+      ).toBe(true)
+    })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
   it('opening an occurrence opens the calendar event editor, unchanged', async () => {
@@ -749,25 +881,114 @@ describe('WorkspaceTasksTab — the same sequential edits keep both changes (ref
     addCriterion('Second new behaviour')
     await waitFor(() => expect(vi.mocked(updateTask)).toHaveBeenCalledTimes(2))
 
+    // Exact saved shape — same contract as the calendar variant above: the
+    // kept seed round-trips verbatim with its id, a just-typed criterion
+    // carries no id yet and is authored by the signed-in user (the auth
+    // store is left empty here, so the author falls back to the operator
+    // id).
     expect(vi.mocked(updateTask).mock.calls[0]).toEqual([
       'task-open',
       {
         criteria: [
-          expect.objectContaining({ text: 'Ships the report' }),
-          expect.objectContaining({ text: 'First new behaviour' }),
+          makeCriterion('crit-seed-1', 'Ships the report'),
+          {
+            kind: 'prose',
+            judgment: 'boolean',
+            text: 'First new behaviour',
+            author: { kind: 'user', id: 'operator' },
+            status: 'pending',
+          },
         ],
       },
     ])
+    // 'First new behaviour' carries the id the server minted on the first
+    // save (handed back by the refetched list); 'Second new behaviour' is
+    // still unpersisted and carries none.
     expect(vi.mocked(updateTask).mock.calls[1]).toEqual([
       'task-open',
       {
         criteria: [
-          expect.objectContaining({ text: 'Ships the report' }),
-          expect.objectContaining({ text: 'First new behaviour' }),
-          expect.objectContaining({ text: 'Second new behaviour' }),
+          makeCriterion('crit-seed-1', 'Ships the report'),
+          {
+            id: 'crit-stored-1',
+            kind: 'prose',
+            judgment: 'boolean',
+            text: 'First new behaviour',
+            author: { kind: 'user', id: 'operator' },
+            status: 'pending',
+          },
+          {
+            kind: 'prose',
+            judgment: 'boolean',
+            text: 'Second new behaviour',
+            author: { kind: 'user', id: 'operator' },
+            status: 'pending',
+          },
         ],
       },
     ])
+  })
+
+  it('a dependency set that would close a circle is refused: the error reaches the panel and nothing is saved', async () => {
+    // The service is the authority on dependency validity — a set that would
+    // close a loop is refused whole, and the panel must carry that refusal
+    // to the user while the saved state stays untouched. The row drives the
+    // whole exchange through the panel: task-open is first saved with a
+    // dependency on task-schema, then task-schema is made to depend back on
+    // task-open.
+    seedStore([
+      makeTask({ id: 'task-open', title: 'Calendar task' }),
+      makeTask({ id: 'task-schema', title: 'Schema task' }),
+    ])
+    const client = renderScreen(<WorkspaceTasksTab workspaceId={WORKSPACE_ID} />)
+
+    await openTaskFromList('Calendar task')
+    await openDependencyPicker()
+    await clickDependencyRow('Schema task')
+    await waitFor(() => expect(vi.mocked(setTaskDependencies)).toHaveBeenCalledTimes(1))
+    expect(vi.mocked(setTaskDependencies).mock.calls[0]).toEqual([
+      'task-open',
+      ['task-schema'],
+    ])
+    // The saved set derives the blocked side-state: with task-schema not
+    // done, task-open is blocked now.
+    await waitForSavedStateInCache(client, TAB_LIST_PARAMS, (tasks) => {
+      const open = tasks.find((t) => t.id === 'task-open')
+      expect(open?.blocked_by).toEqual(['task-schema'])
+      expect(open?.status).toBe('blocked')
+    })
+
+    // Close the dependency popover (the trigger toggles it), then the panel
+    // itself: while the detail sheet is open it hides the rest of the screen
+    // from role queries.
+    await openDependencyPicker()
+    fireEvent.click(within(sheetDialog()).getByRole('button', { name: 'Close' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+    await openTaskFromList('Schema task')
+    await openDependencyPicker()
+    await clickDependencyRow('Calendar task')
+    await waitFor(() => expect(vi.mocked(setTaskDependencies)).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(setTaskDependencies).mock.calls[1]).toEqual([
+      'task-schema',
+      ['task-open'],
+    ])
+    // The refusal reaches the user as an error toast …
+    await waitFor(() => {
+      expect(mockAddToast).toHaveBeenCalledWith(
+        expect.objectContaining({ variant: 'error' }),
+      )
+    })
+    // … and nothing was saved: task-schema keeps no dependency and stays
+    // next, and task-open's saved state is exactly what it was before.
+    await waitForSavedStateInCache(client, TAB_LIST_PARAMS, (tasks) => {
+      const schema = tasks.find((t) => t.id === 'task-schema')
+      expect(schema?.blocked_by).toBeUndefined()
+      expect(schema?.status).toBe('next')
+      const open = tasks.find((t) => t.id === 'task-open')
+      expect(open?.blocked_by).toEqual(['task-schema'])
+      expect(open?.status).toBe('blocked')
+    })
   })
 })
 
