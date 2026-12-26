@@ -21,7 +21,8 @@
 // are uniform on purpose: with every drawn row sampling the same height the
 // new average is exactly that height, so an off-screen row's estimate equals
 // its real height and the expected total is the sum of the file's own heights.
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Profiler } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react'
@@ -32,7 +33,7 @@ import { useChatStore } from '@/store/chat'
 import { VirtualizedMessageList } from './ChatMessageList'
 import { MAIN_ID, json } from '../../../tests/l1-room-ui/harness'
 import { resetStage1App, Stage1Network, stopStage1App } from '../../../tests/l1-room-ui/stage1-harness'
-import { entry, expectValidPage, page, pos } from '../../../tests/chat-history-paging/fixtures'
+import { drainVirtualScrollTimer, entry, expectValidPage, page, pos } from '../../../tests/chat-history-paging/fixtures'
 import { installHistoryLayout } from '../../../tests/chat-history-paging/measurement-layout'
 
 let network: Stage1Network
@@ -54,7 +55,11 @@ function RealRows() {
   const runtime = useOmnipusRuntime()
   const messages = useChatStore(state => state.messages)
   return <AssistantRuntimeProvider runtime={runtime}><ThreadPrimitive.Root>
-    <VirtualizedMessageList messages={messages} liteMode={false} agentName="Mia" />
+    {/* C3: the commit counter wraps the real list; on the healthy path the
+        guard's limit stays Infinity and this is pure bookkeeping. */}
+    <Profiler id="history-list" onRender={onGuardedRender}>
+      <VirtualizedMessageList messages={messages} liteMode={false} agentName="Mia" />
+    </Profiler>
   </ThreadPrimitive.Root></AssistantRuntimeProvider>
 }
 async function observeLayout() {
@@ -64,6 +69,47 @@ async function observeLayout() {
   })
 }
 const totalOf = (heights: Map<string, number>) => [...heights.values()].reduce((sum, height) => sum + height, 0)
+
+// C3 (CHECK round 4): with the endless-re-render faults planted, the verbose
+// test used to spin the loop for minutes and die in the runner's heap before
+// any assertion could report. Two independent signals fail it fast, and both
+// are observations the blocked thread still performs — unlike a timer, which a
+// blocked thread can never fire:
+//   1. React reports the runaway as "Maximum update depth exceeded" (error
+//      #185) on console.error while the loop is still spinning; the FIRST
+//      report is turned into a thrown failure, breaking out of the act() that
+//      started the loop.
+//   2. React's Profiler fires onRender for every commit; past the ceiling the
+//      test throws, so a loop variant that spins without ever reporting the
+//      abort still cannot run on.
+// Healthy runs stay far below the ceiling (the switch settles in a handful of
+// commits; round-3 green runs never reported the abort), so neither signal can
+// fire on the path the geometry checks below verify.
+const rerenderGuard = { limit: Number.POSITIVE_INFINITY, count: 0 }
+function onGuardedRender(): void {
+  rerenderGuard.count++
+  const limit = rerenderGuard.limit
+  if (rerenderGuard.count > limit) {
+    rerenderGuard.limit = Number.POSITIVE_INFINITY
+    throw new Error('the endless re-render came back: more than ' + limit + ' commits after the verbose switch — the switch must settle, not loop')
+  }
+}
+async function failFastOnEndlessRerender(run: () => Promise<unknown>): Promise<void> {
+  const original = console.error
+  const spy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+    if (args.some(arg => typeof arg === 'string' && /Maximum update depth/.test(arg))) {
+      spy.mockRestore()
+      throw new Error('the endless re-render came back: React reported "Maximum update depth exceeded" during the verbose switch — the switch must settle, not loop')
+    }
+    original(...(args as Parameters<typeof console.error>))
+  })
+  try {
+    await run()
+  } finally {
+    spy.mockRestore()
+    rerenderGuard.limit = Number.POSITIVE_INFINITY
+  }
+}
 
 /**
  * Loads `heights` (keyed by history position, in drawn order) as a page of
@@ -184,13 +230,25 @@ it('the verbose switch re-measures the drawn rows and drops the stored heights, 
 
   const heightsAfter = new Map([...heights].map(([position, height]) => [position, height === 0 ? 0 : 170]))
   for (const [position, height] of heightsAfter) layout.state.rowHeights.set(position, height)
-  await act(async () => {
-    useChatPreferencesStore.getState().setVerboseChatEnabled(true)
+  // C3: armed only around the switch and its re-measure; a healthy switch
+  // settles in a handful of commits, far below the ceiling.
+  rerenderGuard.count = 0
+  rerenderGuard.limit = 300
+  await failFastOnEndlessRerender(async () => {
+    await act(async () => {
+      useChatPreferencesStore.getState().setVerboseChatEnabled(true)
+    })
+    await observeLayout()
+    await observeLayout()
   })
-  await observeLayout()
-  await observeLayout()
   const drawnAfterVerbose = mounted().map(row => Number(row.dataset.index))
   for (const index of [0, 1, 2, 3, 4, 5]) expect(drawnAfterVerbose, `row ${index} stays out of the drawn range, so its stored height is still the only record of it`).not.toContain(index)
   expect(content.style.height, 'the canvas equals the new heights after the verbose switch: drawn rows re-measured, out-of-range rows riding an estimate equal to their new real height, silent row zero').toBe(`${totalOf(heightsAfter)}px`)
   expectGeometry('after the verbose switch', heightsAfter)
+})
+
+// The file scrolled a virtual list: wait out virtual-core's scrolling-reset
+// timer so no timer outlives the file and dies on the torn-down window.
+afterAll(async () => {
+  await drainVirtualScrollTimer()
 })
