@@ -30,6 +30,12 @@ name: Proof 2338 docker
 # from the recorded tool results, the mounted data folder and docker exec,
 # never from the model's words, and the log is only fixed pass/fail lines.
 #
+# A third job runs the same temp rows on the GitHub machine itself, with no
+# container: once with TMPDIR unset for the app, and once with TMPDIR set to
+# a private folder. That job records what happened. It is not a sandbox pass,
+# and the combiner does not read it. A kernel refusal there stays in the log
+# and does not by itself fail the job.
+#
 # This repository and its logs are public: NO artifact is uploaded, and no
 # raw output is printed.
 #
@@ -249,6 +255,52 @@ jobs:
           line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
           echo "result_line=${line}" >> "$GITHUB_OUTPUT"
           exit "$rc"
+
+  proof-host:
+    name: Temp rows on the machine (${{ matrix.label }})
+    needs: plan
+    if: needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+
+      - name: Setup Go from go.mod
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: src/go.mod
+
+      - name: Stub the embedded page
+        run: |
+          set -euo pipefail
+          mkdir -p src/pkg/gateway/spa/assets
+          echo '<!doctype html>' > src/pkg/gateway/spa/index.html
+          touch src/pkg/gateway/spa/assets/.keep
+
+      - name: Build the program
+        working-directory: src
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go build -tags goolm,stdjson -o "$RUNNER_TEMP/omnipus" ./cmd/omnipus
+
+      - name: Record the temp rows
+        run: |
+          set -euo pipefail
+          python3 scripts/proof-2338/run.py --host-tmp \
+            --binary "$RUNNER_TEMP/omnipus" \
+            --home "$RUNNER_TEMP/host-tmp" \
+            --repo src
 
   verdict:
     name: Both images

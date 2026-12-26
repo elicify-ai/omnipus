@@ -42,6 +42,7 @@ PROOF_PREVIEW_MARKER = "PROOF2338-PREVIEW:"
 PROOF_HELPER_MARKER = "PROOF2338-HELPER:"
 PROOF_WORKER_TASK_MARKER = "PROOF2338-WORKERTASK:"
 PROOF_SELF_CHECK_MARKER = "PROOF2338-SELFCHECK:"
+PROOF_PLAIN_MARKER = "PROOF2338-PLAIN:"
 SELF_CHECK_COMMAND = "echo proof-2338-selfcheck"
 WORKER_SYSTEM_SNIPPET = "You are General Purpose"
 PROOF_PAGE_PATH = "/proof2338.html"
@@ -231,9 +232,28 @@ def _decide_reply(messages):
 
     last_user = marked
 
-    match = re.search(re.escape(PROOF_COMMAND_MARKER) + r"\s*([\s\S]+)$", last_user)
+    command_text = last_user
+    plain_command = ""
+    if PROOF_PLAIN_MARKER in command_text:
+        command_text, _, plain_tail = command_text.partition(PROOF_PLAIN_MARKER)
+        plain_command = plain_tail.strip()
+    match = re.search(re.escape(PROOF_COMMAND_MARKER) + r"\s*([\s\S]+)$", command_text)
     if match:
         command = match.group(1).strip()
+        primary = _call_with_result(
+            calls, results, lambda c: c["name"] == "bash" and c["args"].get("command") == command)
+        if primary is not None and plain_command:
+            primary_text = ""
+            for msg in messages or []:
+                if isinstance(msg, dict) and msg.get("role") == "tool" and msg.get("tool_call_id") == primary.get("id"):
+                    primary_text = _message_text(msg.get("content"))
+            if ("Command blocked by safety guard" in primary_text
+                    and "command substitution" in primary_text
+                    and _call_with_result(
+                        calls, results,
+                        lambda c: c["name"] == "bash"
+                        and c["args"].get("command") == plain_command) is None):
+                return finish("tool-bash-plain", ("bash", {"command": plain_command}))
         args = {"command": command}
         cwd_match = re.search(re.escape(PROOF_CWD_MARKER) + r"\s*(\S+)", last_user)
         if cwd_match:

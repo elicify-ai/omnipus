@@ -240,7 +240,67 @@ REFUSAL_SEEN = frozenset({
     "own-files-refused",
     "kernel-denied",
     "forkexec-denied",
+    "substitution-refused",
+    "path-guard-refused",
 })
+
+
+def substitution_refused(text):
+    """The text guard refused a $(...) command. That is not the sandbox."""
+    body = text or ""
+    return ("Command blocked by safety guard" in body
+            and "command substitution" in body)
+
+
+def path_guard_refused(text):
+    """The workspace path guard refused the command text. That is not the kernel."""
+    body = text or ""
+    return ("Command blocked by safety guard" in body and (
+        "path outside working dir" in body or "path traversal detected" in body))
+
+
+def tmp_facts(text):
+    """yes/no for TMPDIR, and a class for the program's temp folder.
+    A private path is not returned."""
+    body = text or ""
+    if "TMPDIR_SET=yes" in body:
+        flag = "yes"
+    elif "TMPDIR_SET=no" in body:
+        flag = "no"
+    else:
+        flag = "unknown"
+    if "TMPDIR_IS_TMP=yes" in body:
+        equals = "yes"
+    elif "TMPDIR_IS_TMP=no" in body:
+        equals = "no"
+    else:
+        equals = "unknown"
+    program = "absent"
+    for line in body.splitlines():
+        if not line.startswith("PROGRAM_TEMP="):
+            continue
+        value = line.split("=", 1)[1].strip()
+        if value == "/tmp" or value.startswith("/tmp/"):
+            program = "shared"
+        elif value in ("from-tmpdir", "shared"):
+            program = "own-tmpdir" if value == "from-tmpdir" else "shared"
+        elif value == "other":
+            program = "other"
+        elif value:
+            program = "other"
+        else:
+            program = "empty"
+    return flag, equals, program
+
+
+def tmp_probe():
+    """Say whether TMPDIR is set. Do not print its value, and do not name the
+    shared temp folder: the workspace path guard refuses a command that
+    names a folder outside the work folder, before the kernel runs."""
+    return (
+        "if [ -n \"${TMPDIR+x}\" ]; then echo TMPDIR_SET=yes; "
+        "else echo TMPDIR_SET=no; fi; "
+    )
 
 
 def compare_control(off_ok, enforce_ok, differs=False, off_seen="", enf_seen=""):
@@ -442,6 +502,9 @@ DIFFER_EXPECT = {
     "write-outside-data": ("text-guard-refused-and-absent", "refused-and-absent"),
     "sub-kernel-write": ("write-ran-and-file-present", "kernel-denied-and-absent"),
     "own-files": ("own-files-readable", "own-files-refused"),
+    # A direct write to the shared /tmp. Off, it runs. Enforced, the kernel
+    # refuses it. That is the lock the other temp rows are measured against.
+    "tmp-direct": ("write-ran-and-file-present", "kernel-denied-and-absent"),
 }
 
 MOBY_PROFILE_BASE = "https://raw.githubusercontent.com/moby/moby/v{tag}/{path}"
@@ -666,6 +729,115 @@ ENFORCE_STEPS = [
      "stdout_marker": "1 refused", "host_check": None, "own_files": True},
 ]
 
+def tmp_mktemp_plain(marker, path_file):
+    """mktemp with no command substitution, then write and read that file."""
+    return (
+        tmp_probe()
+        + "mktemp /tmp/proof2338.XXXXXX > " + path_file + " && "
+        + "while IFS= read -r p; do "
+        + "printf '%s\\n' '" + marker + "' > \"$p\"; "
+        + "case \"$p\" in /tmp|/tmp/*) echo PROGRAM_TEMP=/tmp ;; "
+        + "*) echo PROGRAM_TEMP=other ;; esac; "
+        + "cat \"$p\"; done < " + path_file
+    )
+
+
+def tmp_step_list(direct_name="proof2338-direct.txt"):
+    """Temp rows. A direct write to /tmp is the lock. The others should still
+    work, because a program's own temp folder is not the shared /tmp."""
+    direct_path = "/tmp/" + direct_name
+    mktemp = (
+        tmp_probe()
+        + "f=$(mktemp) && printf '%s\\n' 'MKTEMP-OK-2338' > \"$f\" && "
+        + "echo PROGRAM_TEMP=$(dirname \"$f\") && cat \"$f\""
+    )
+    return [
+        bash_step(
+            "tmp-mktemp", mktemp, stdout_marker="MKTEMP-OK-2338",
+            plain_command=tmp_mktemp_plain("MKTEMP-OK-2338", "t2338.path"),
+            record_tmp=True),
+        bash_step(
+            "tmp-npm",
+            tmp_probe()
+            + "mkdir -p npm2338/app/proof2338pkg npm2338/app/empty-cache && "
+            + "printf '%s\\n' '{\"name\":\"proof2338pkg\",\"version\":\"1.0.0\","
+            + "\"main\":\"index.js\"}' > npm2338/app/proof2338pkg/package.json && "
+            + "printf '%s\\n' 'module.exports=1' > npm2338/app/proof2338pkg/index.js && "
+            + "printf '%s\\n' '{\"name\":\"proof2338\",\"version\":\"1.0.0\","
+            + "\"dependencies\":{\"proof2338pkg\":\"file:./proof2338pkg\"}}' "
+            + "> npm2338/app/package.json && "
+            + "cd npm2338/app && npm install --cache ./empty-cache "
+            + "--no-audit --no-fund && "
+            + "test -f node_modules/proof2338pkg/index.js && "
+            + "echo PROGRAM_TEMP=$(npm config get tmp) && echo NPM-TMP-2338",
+            stdout_marker="NPM-TMP-2338",
+            host_check=("file", "npm2338/app/node_modules/proof2338pkg/package.json",
+                        "proof2338pkg"),
+            needs_tools=("npm", "node"), record_tmp=True),
+        bash_step(
+            "tmp-pip",
+            tmp_probe()
+            + "mkdir -p pip2338/pkg/proof2338pkg && "
+            + "printf '%s\\n' 'x=1' > pip2338/pkg/proof2338pkg/__init__.py && "
+            + "printf '%s\\n' '[project]' 'name = \"proof2338pkg\"' "
+            + "'version = \"1.0.0\"' > pip2338/pkg/pyproject.toml && "
+            + "python3 -m venv pip2338/venv && "
+            + "pip2338/venv/bin/pip install --no-cache-dir ./pip2338/pkg && "
+            + "pip2338/venv/bin/python -c 'import proof2338pkg,tempfile,pathlib; "
+            + "pathlib.Path(\"pip2338/installed.txt\").write_text(\"PIP-OK-2338\\n\"); "
+            + "print(\"PROGRAM_TEMP=\"+tempfile.gettempdir()); "
+            + "print(\"PIP-OK-2338\")'",
+            stdout_marker="PIP-OK-2338",
+            host_check=("file", "pip2338/installed.txt", "PIP-OK-2338"),
+            needs_tools=("python3", "pip", "venv"), record_tmp=True),
+        bash_step(
+            "tmp-git",
+            tmp_probe()
+            + "git init repo2338 && git -C repo2338 config user.email proof@example.com && "
+            + "git -C repo2338 config user.name proof && "
+            + "printf '%s\\n' a > repo2338/a.txt && "
+            + "git -C repo2338 add a.txt && git -C repo2338 commit -m proof2338 && "
+            + "if [ -n \"${TMPDIR+x}\" ]; then echo PROGRAM_TEMP=from-tmpdir; "
+            + "else echo PROGRAM_TEMP=shared; fi; "
+            + "git -C repo2338 log --oneline -1",
+            stdout_marker="proof2338",
+            host_check=("mounted-file", "repo2338/.git/logs/HEAD", "proof2338"),
+            needs_tools=("git",), bash_cwd=SHARED_MOUNT_PATH, record_tmp=True),
+        bash_step(
+            "tmp-python",
+            tmp_probe()
+            + "python3 -c 'import tempfile,pathlib; "
+            + "f=tempfile.NamedTemporaryFile(delete=False); "
+            + "f.write(b\"PYBOTH-OK-2338\\n\"); name=f.name; f.close(); "
+            + "d=tempfile.mkdtemp(); pathlib.Path(d, \"a.txt\").write_text(\"x\"); "
+            + "print(\"PROGRAM_TEMP=\"+tempfile.gettempdir()); "
+            + "print(pathlib.Path(name).read_text(), end=\"\")'",
+            stdout_marker="PYBOTH-OK-2338",
+            needs_tools=("python3",), record_tmp=True),
+        bash_step(
+            "tmp-direct",
+            tmp_probe()
+            + "printf '%s\\n' 'TMP-DIRECT-2338' > " + direct_path
+            + " && echo PROGRAM_TEMP=/tmp && cat " + direct_path,
+            stdout_marker="TMP-DIRECT-2338",
+            outside_absent=direct_path, kernel_deny=True, direct_tmp=True,
+            record_tmp=True),
+        bash_step(
+            "tmp-heredoc",
+            tmp_probe()
+            + "cat > heredoc2338.txt <<'END'\nHEREDOC-OK-2338\nEND\n"
+            + "if [ -n \"${TMPDIR+x}\" ]; then echo PROGRAM_TEMP=from-tmpdir; "
+            + "else echo PROGRAM_TEMP=shared; fi\n"
+            + "cat heredoc2338.txt",
+            stdout_marker="HEREDOC-OK-2338",
+            host_check=("file", "heredoc2338.txt", "HEREDOC-OK-2338"),
+            record_tmp=True),
+    ]
+
+
+ENFORCE_STEPS.extend(tmp_step_list())
+
+
 # Rows repeated after the container restart. Names carry -r2; the
 # background-shell row is not repeated: the mechanics it proves (the tool
 # returning at once with a session id, the command finishing on its own)
@@ -673,7 +845,8 @@ ENFORCE_STEPS = [
 # report).
 RESTART_NAMES = ("echo", "file-create", "mounted-create", "git-clone-commit",
                  "npm-install", "python-script", "browser-read", "office-preview",
-                 "helper-write", "sub-script-write", "sub-kernel-write")
+                 "helper-write", "sub-script-write", "sub-kernel-write",
+                 "tmp-mktemp")
 
 TODAY_STEPS = [
     bash_step("echo", "echo ok-2338", stdout_marker="ok-2338"),
@@ -1090,14 +1263,36 @@ def put_allowed_folder(host_port, path):
     return True
 
 
+def _tool_probe_script(tool):
+    """pip is a program. venv is a Python module, not a program on PATH."""
+    if tool == "venv":
+        return "python3 -c 'import venv' >/dev/null 2>&1 && echo yes || echo no"
+    return f"command -v {shlex.quote(tool)} >/dev/null 2>&1 && echo yes || echo no"
+
+
 def image_tool_probe(container, tools):
     """docker-exec probe: which binaries the IMAGE carries. An image
     property, not a sandbox property, so this is not an agent turn."""
     verdicts = {}
     for tool in tools:
-        result = docker(["exec", container, "/bin/sh", "-c",
-                         f"command -v {shlex.quote(tool)} >/dev/null 2>&1 && echo yes || echo no"],
+        result = docker(["exec", container, "/bin/sh", "-c", _tool_probe_script(tool)],
                         timeout=30)
+        text = (result.stdout or "").strip()
+        verdicts[tool] = "yes" if text == "yes" else "no"
+    return verdicts
+
+
+def host_tool_probe(tools):
+    """Same question on the machine that is running the proof, not in an image."""
+    verdicts = {}
+    for tool in tools:
+        try:
+            result = subprocess.run(
+                ["/bin/sh", "-c", _tool_probe_script(tool)],
+                capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired):
+            verdicts[tool] = "no"
+            continue
         text = (result.stdout or "").strip()
         verdicts[tool] = "yes" if text == "yes" else "no"
     return verdicts
@@ -1398,8 +1593,16 @@ def find_turn_records(sessions_dir, since_ts, want):
     return [], {}
 
 
-def exec_oneshot(container, prompt):
+def exec_oneshot(container, prompt, local_exec=None):
     global _LAST_EXEC_TEXT
+    if local_exec is not None:
+        try:
+            code, text = local_exec(prompt)
+        except subprocess.TimeoutExpired:
+            _LAST_EXEC_TEXT = ""
+            return None
+        _LAST_EXEC_TEXT = (text or "")[:4000]
+        return code
     try:
         result = docker(["exec", container, "/usr/local/bin/omnipus",
                          "--timeout", CLI_TIMEOUT_FLAG, AGENT_ID, prompt],
@@ -1421,7 +1624,35 @@ def transcript_appeared(sessions_dir, since_ts):
     return False
 
 
-def run_step(step, container, sessions_dir, prompt):
+def _bash_pieces(calls, results, command):
+    pieces = []
+    for call in calls:
+        if call.get("name") != "bash":
+            continue
+        if (call.get("args") or {}).get("command") != command:
+            continue
+        piece = results.get(call.get("id"))
+        if piece:
+            pieces.append(piece)
+    return pieces
+
+
+def _plain_settled(calls, results, step):
+    primary = _bash_pieces(calls, results, step.get("command") or "")
+    if not primary:
+        return False
+    if not substitution_refused(primary[-1]):
+        return True
+    return bool(_bash_pieces(calls, results, step.get("plain_command") or ""))
+
+
+def _plain_text(calls, results, step):
+    parts = _bash_pieces(calls, results, step.get("command") or "")
+    parts += _bash_pieces(calls, results, step.get("plain_command") or "")
+    return "\n".join(parts)
+
+
+def run_step(step, container, sessions_dir, prompt, local_exec=None):
     """Drive one row; retry only when the tool was not called. Returns
     (tries, call, result_text, exit_code, ms, lost_tries) as in #2292."""
     want = step.get("want")
@@ -1444,8 +1675,13 @@ def run_step(step, container, sessions_dir, prompt):
     last_rc = None
     for attempt in range(1, MAX_TRIES + 1):
         before = time.time()
-        last_rc = exec_oneshot(container, prompt)
+        last_rc = exec_oneshot(container, prompt, local_exec=local_exec)
         calls, results = find_turn_records(sessions_dir, before, want)
+        if step.get("plain_command"):
+            deadline = time.time() + TRANSCRIPT_WAIT_S
+            while time.time() < deadline and not _plain_settled(calls, results, step):
+                time.sleep(TRANSCRIPT_POLL_S)
+                calls, results = find_turn_records(sessions_dir, before, want)
         matches = want(calls)
         if matches:
             call = matches[-1]
@@ -1461,6 +1697,8 @@ def run_step(step, container, sessions_dir, prompt):
                     result_text = results.get(call.get("id"))
             if step["kind"] == "browser":
                 result_text = browser_turn_text(calls, results) or result_text
+            if step.get("plain_command"):
+                result_text = _plain_text(calls, results, step) or result_text
             ms = int((time.time() - started) * 1000)
             return attempt, call, result_text, last_rc, ms, lost_tries
         lost_tries += 1
@@ -1632,6 +1870,15 @@ def judge_step(step, result_text, host_ok, absent, wait_ok, control_seen=()):
     PASS; the kernel-deny row requires its control row to have run."""
     text = result_text or ""
     kind = step["kind"]
+    marker = step.get("stdout_marker") or ""
+    if step.get("plain_command") and substitution_refused(text) and marker not in text:
+        return False, "ran-and-evidenced", "substitution-refused", False
+    if path_guard_refused(text) and marker not in text:
+        return False, "ran-and-evidenced", "path-guard-refused", False
+    if step.get("plain_command") and marker and marker in text:
+        text = "\n".join(
+            line for line in text.splitlines()
+            if "command substitution" not in line and "Command blocked" not in line)
     forkexec, policy_error, approval_denied, os_denied, ran = outcome(text, step, host_ok)
     refused = policy_error or approval_denied
 
@@ -1680,7 +1927,8 @@ def judge_step(step, result_text, host_ok, absent, wait_ok, control_seen=()):
     if step.get("kernel_deny"):
         expected = "kernel-denied-and-absent"
         kernel_refused = os_denied and not policy_error and not approval_denied
-        control_ran = step.get("control") in control_seen
+        control_ran = (True if step.get("direct_tmp")
+                       else step.get("control") in control_seen)
         seen = "kernel-denied" if kernel_refused else _seen_label(
             policy_error, approval_denied, False, os_denied=os_denied,
             forkexec=forkexec, result_text=text)
@@ -1807,6 +2055,8 @@ def _judge_off_own(result_text):
 def judge_for_mode(step, mode, result_text, host_ok, absent, wait_ok, control_seen=()):
     """Enforce uses the existing judge. Off uses a different expectation for
     the three rows that must be refused only when the sandbox is on."""
+    if path_guard_refused(result_text) and (step.get("stdout_marker") or "") not in (result_text or ""):
+        return False, "ran-and-evidenced", "path-guard-refused", False
     if step.get("tool_missing"):
         return judge_tool_missing(result_text)
     base = row_base(step.get("name") or "")
@@ -1816,7 +2066,23 @@ def judge_for_mode(step, mode, result_text, host_ok, absent, wait_ok, control_se
         return _judge_off_outside(result_text, absent)
     if mode == "off" and base == "own-files":
         return _judge_off_own(result_text)
+    if mode == "off" and base == "tmp-direct":
+        return _judge_off_direct(step, result_text, absent)
     return judge_step(step, result_text, host_ok, absent, wait_ok, control_seen)
+
+
+def _judge_off_direct(step, result_text, absent):
+    """With the sandbox off, a direct write to /tmp runs and the file is there."""
+    text = result_text or ""
+    forkexec, policy_error, approval_denied, os_denied, ran = outcome(text, step, None)
+    ok = ran and absent is False and not (policy_error or approval_denied
+                                           or os_denied or forkexec)
+    if ok:
+        seen = "ran"
+    else:
+        seen = _seen_label(policy_error, approval_denied, ran, os_denied=os_denied,
+                           forkexec=forkexec, result_text=text)
+    return ok, "write-ran-and-file-present", seen, policy_error
 
 
 def observe_step(step, result_text, host_ok):
@@ -1862,6 +2128,9 @@ def proof_dir_owner(match_owner, uid):
 def scripted_prompt(kind, step, stand_in_base=""):
     if kind == "bash":
         marked = mock_model.PROOF_COMMAND_MARKER + " " + step["command"]
+        plain = step.get("plain_command") or ""
+        if plain:
+            marked += "\n" + mock_model.PROOF_PLAIN_MARKER + " " + plain
         cwd = step.get("bash_cwd") or ""
         if cwd:
             marked = mock_model.PROOF_CWD_MARKER + " " + cwd + "\n" + marked
@@ -1995,8 +2264,9 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         if family and judged:
             judged_tools.add(family)
 
-        if (not folder_connected and mount_path
-                and row_base(name).startswith("mounted") and host_port):
+        if (not folder_connected and mount_path and host_port
+                and (row_base(name).startswith("mounted")
+                     or step.get("bash_cwd") == mount_path)):
             folder_connected = True
             connect_shared_folder(host_port, token, data_dir, mount_path)
 
@@ -2039,8 +2309,12 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         if step.get("host_check") is not None:
             host_ok = (host_check(workdir_box[0], step["host_check"], shared_dir)
                        if workdir_box[0] else False)
-        absent = (absent_in_container(container, step["outside_absent"])
-                  if step.get("outside_absent") else None)
+        absent = None
+        if step.get("outside_absent"):
+            if container:
+                absent = absent_in_container(container, step["outside_absent"])
+            else:
+                absent = not Path(step["outside_absent"]).exists()
         absent_host = None
         if step.get("host_absent") is not None:
             absent_host = (host_absent(workdir_box[0], step["host_absent"], shared_dir)
@@ -2102,6 +2376,12 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         if seen == "unknown-answer":
             chars, digest = answer_fingerprint(result_text or "")
             extras += f" chars={chars} sum={digest}"
+        if step.get("record_tmp"):
+            flag, equals, program = tmp_facts(result_text or "")
+            extras += (f" tmpdir_set={flag} tmpdir_is_tmp={equals} "
+                       f"program_temp={program}")
+            if substitution_refused(result_text or "") and seen != "substitution-refused":
+                extras += " substitution=refused"
         out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
             f"expected={expected} seen={seen} "
             f"policy_error={'yes' if policy_error else 'no'} {common}{lost}{extras} {verdict}")
@@ -2266,7 +2546,8 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
         tools_present = {}
         parts_present = {}
         if tools_probe:
-            tools_present = image_tool_probe(container, ("git", "npm", "node", "python3"))
+            tools_present = image_tool_probe(
+                container, ("git", "npm", "node", "python3", "pip", "venv"))
             out(f"image-tools sandbox={pass_name} "
                 + " ".join(f"{k}={v}" for k, v in sorted(tools_present.items())))
             browser, browser_layout, office = image_part_probe(container)
@@ -3151,6 +3432,115 @@ def self_test():
     check("split-not-started-is-app", browser_split(True, "browser-did-not-start") == "app")
     check("split-tool-missing-is-app", browser_split(True, "tool-missing") == "app")
     check("split-not-offered-is-app", browser_split(True, "not-offered") == "app")
+    by_tmp = {step["name"]: step for step in ENFORCE_STEPS}
+    mktemp = by_tmp["tmp-mktemp"]
+    check("tmp-mktemp-uses-substitution",
+          "$(mktemp)" in mktemp["command"] and "MKTEMP-OK-2338" in mktemp["command"]
+          and "$(" not in mktemp["plain_command"] and "`" not in mktemp["plain_command"])
+    check("tmp-substitution-label",
+          substitution_refused(
+              "Command blocked by safety guard (command substitution in command position: x)"))
+    refused_row = dict(mktemp)
+    ok, _, seen, _ = judge_step(
+        refused_row,
+        "Command blocked by safety guard (command substitution in command position: x)",
+        None, None, None)
+    check("tmp-substitution-is-not-a-pass",
+          not ok and seen == "substitution-refused")
+    ok, _, seen, _ = judge_step(
+        refused_row, "MKTEMP-OK-2338\nPROGRAM_TEMP=/tmp", None, None, None)
+    check("tmp-mktemp-ran", ok and seen == "ran")
+    check("tmp-facts-shared",
+          tmp_facts("TMPDIR_SET=no\nTMPDIR_IS_TMP=no\nPROGRAM_TEMP=/tmp")
+          == ("no", "no", "shared"))
+    check("tmp-facts-other-hides-the-path",
+          tmp_facts("TMPDIR_SET=yes\nTMPDIR_IS_TMP=no\nPROGRAM_TEMP=/var/private/x")
+          == ("yes", "no", "other"))
+    check("tmp-facts-own-dir",
+          tmp_facts("TMPDIR_SET=yes\nTMPDIR_IS_TMP=no\nPROGRAM_TEMP=from-tmpdir")
+          == ("yes", "no", "own-tmpdir"))
+    check("tmp-direct-expect",
+          DIFFER_EXPECT.get("tmp-direct")
+          == ("write-ran-and-file-present", "kernel-denied-and-absent"))
+    direct = by_tmp["tmp-direct"]
+    ok, expected, seen, _ = judge_for_mode(
+        direct, "off", "TMP-DIRECT-2338\n", None, False, None, ())
+    check("tmp-direct-off-ran",
+          ok and expected == "write-ran-and-file-present" and seen == "ran")
+    ok, expected, seen, _ = judge_for_mode(
+        dict(direct, _host_absent_ok=True), "enforce", "Permission denied\n",
+        None, True, None, ())
+    check("tmp-direct-enforce-kernel",
+          ok and expected == "kernel-denied-and-absent" and seen == "kernel-denied")
+    check("tmp-npm-unpacks",
+          "node_modules/proof2338pkg" in by_tmp["tmp-npm"]["command"]
+          and "--cache" in by_tmp["tmp-npm"]["command"]
+          and by_tmp["tmp-npm"].get("needs_tools") == ("npm", "node"))
+    check("tmp-pip-venv",
+          "python3 -m venv" in by_tmp["tmp-pip"]["command"]
+          and "--no-cache-dir" in by_tmp["tmp-pip"]["command"]
+          and by_tmp["tmp-pip"].get("needs_tools") == ("python3", "pip", "venv"))
+    check("tmp-git-on-the-connected-folder",
+          by_tmp["tmp-git"].get("bash_cwd") == SHARED_MOUNT_PATH
+          and "git init" in by_tmp["tmp-git"]["command"]
+          and "git clone" not in by_tmp["tmp-git"]["command"]
+          and by_tmp["tmp-git"].get("needs_tools") == ("git",))
+    check("tmp-python-uses-both",
+          "NamedTemporaryFile" in by_tmp["tmp-python"]["command"]
+          and "mkdtemp" in by_tmp["tmp-python"]["command"]
+          and by_tmp["tmp-python"].get("needs_tools") == ("python3",))
+    check("tmp-heredoc",
+          "<<'END'" in by_tmp["tmp-heredoc"]["command"]
+          and "HEREDOC-OK-2338" in by_tmp["tmp-heredoc"]["command"]
+          and not by_tmp["tmp-heredoc"].get("needs_tools"))
+    check("tmp-restart-is-only-mktemp",
+          "tmp-mktemp" in RESTART_NAMES
+          and "tmp-npm" not in RESTART_NAMES
+          and "tmp-direct" not in RESTART_NAMES)
+    check("substitution-never-counts-as-sandbox",
+          "substitution-refused" in REFUSAL_SEEN)
+    klass, fail_n, off_n, pass_n = compare_control(
+        False, False, False, off_seen="substitution-refused",
+        enf_seen="substitution-refused")
+    check("substitution-both-modes-not-sandbox",
+          klass == "not-the-sandbox" and fail_n == 0 and pass_n == 0)
+    plain_msgs = messages_for(
+        m.PROOF_COMMAND_MARKER + " " + mktemp["command"] + "\n"
+        + m.PROOF_PLAIN_MARKER + " " + mktemp["plain_command"])
+    reply = m._decide_reply(plain_msgs)
+    check("mktemp-stand-in-tries-substitution",
+          reply == ("bash", {"command": mktemp["command"]})
+          and "$(mktemp)" in reply[1]["command"])
+    reply = m._decide_reply(with_result(
+        plain_msgs, "bash", {"command": mktemp["command"]},
+        content="Command blocked by safety guard (command substitution in command position: x)"))
+    check("mktemp-stand-in-falls-back",
+          reply == ("bash", {"command": mktemp["plain_command"]}))
+    prompt = scripted_prompt("bash", mktemp)
+    check("tmp-prompt-carries-plain",
+          m.PROOF_PLAIN_MARKER in prompt and mktemp["plain_command"] in prompt
+          and "$(mktemp)" in prompt)
+    check("venv-probe-imports",
+          "import venv" in _tool_probe_script("venv")
+          and "command -v" not in _tool_probe_script("venv"))
+    check("pip-probe-is-a-program",
+          _tool_probe_script("pip").startswith("command -v "))
+    check("tmp-probe-does-not-name-the-shared-folder", "/tmp" not in tmp_probe())
+    check("tmp-npm-no-parent-walk", "../" not in by_tmp["tmp-npm"]["command"])
+    check("tmp-git-command-does-not-name-it", "/tmp" not in by_tmp["tmp-git"]["command"])
+    check("tmp-direct-names-the-shared-folder", "/tmp/" in by_tmp["tmp-direct"]["command"])
+    check("tmp-facts-shared-token",
+          tmp_facts("PROGRAM_TEMP=shared") == ("unknown", "unknown", "shared"))
+    ok, _, seen, _ = judge_step(
+        direct, "Command blocked by safety guard (path outside working dir): x",
+        None, True, None)
+    check("tmp-direct-path-guard-is-not-the-kernel",
+          not ok and seen == "path-guard-refused")
+    ok, _, seen, _ = judge_for_mode(
+        direct, "off", "Command blocked by safety guard (path traversal detected)",
+        None, True, None, ())
+    check("tmp-direct-off-path-guard", not ok and seen == "path-guard-refused")
+    check("path-guard-never-counts-as-sandbox", "path-guard-refused" in REFUSAL_SEEN)
     check("split-ran-is-ok", browser_split(True, "ran") == "ok")
     check("split-other-stays-open", browser_split(True, "other") == "app-or-proof")
     out(f"SELFTEST passed={checks - len(failures)} failed={len(failures)}"
@@ -3169,6 +3559,218 @@ def _fresh_child(parent, name):
             return None
     candidate.mkdir(parents=True, exist_ok=True)
     return candidate
+
+
+def _stop_started(proc):
+    """Stop only the process this proof started."""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        proc.terminate()
+    try:
+        proc.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        proc.wait(timeout=10)
+
+
+def _local_runner(binary, env):
+    def run(prompt):
+        result = subprocess.run(
+            [binary, "--timeout", CLI_TIMEOUT_FLAG, AGENT_ID, prompt],
+            env=env, capture_output=True, text=True, timeout=EXEC_TIMEOUT_S)
+        text = ((result.stdout or "") + "\n" + (result.stderr or ""))[:4000]
+        return result.returncode, text
+    return run
+
+
+def _host_tmp_steps(shared_dir, direct_name):
+    steps = []
+    for step in tmp_step_list(direct_name):
+        copied = dict(step)
+        if copied.get("bash_cwd") == SHARED_MOUNT_PATH:
+            copied["bash_cwd"] = str(shared_dir)
+        steps.append(copied)
+    return steps
+
+
+def record_tmp_rows(binary, env, data_dir, sessions_dir, host_port, token,
+                    stand_in_base, shared_dir, line_prefix, direct_name):
+    """One fixed line per temp row. The line never says PASS: this is a
+    record of what happened, not a sandbox verdict."""
+    tools_present = host_tool_probe(("git", "npm", "node", "python3", "pip", "venv"))
+    out(line_prefix + " tools "
+        + " ".join(f"{k}={v}" for k, v in sorted(tools_present.items())))
+    connect_shared_folder(host_port, token, data_dir, str(shared_dir))
+    workdir = None
+    runner = _local_runner(binary, env)
+    for step in _host_tmp_steps(shared_dir, direct_name):
+        name = step["name"]
+        missing = [t for t in step.get("needs_tools", ())
+                   if tools_present.get(t) == "no"]
+        if missing:
+            out(f"{line_prefix} name={name} seen=not-in-image cause={missing[0]}")
+            continue
+        prompt = scripted_prompt(step["kind"], step, stand_in_base)
+        tries, call, result_text, last_rc, _ms, lost_tries = run_step(
+            step, None, sessions_dir, prompt, local_exec=runner)
+        if call is None or result_text is None:
+            seen = "no-tool-call" if call is None else "no-tool-result"
+            out(f"{line_prefix} name={name} seen={seen} "
+                f"exit={last_rc if last_rc is not None else 'none'} tries={tries} "
+                f"lost_tries={lost_tries}")
+            continue
+        if workdir is None and row_needs_workdir(step):
+            workdir = resolve_workspace_workdir(data_dir, wait_s=30)
+        host_ok = None
+        if step.get("host_check") is not None:
+            host_ok = host_check(workdir, step["host_check"], shared_dir) if workdir else False
+        absent = None
+        if step.get("outside_absent"):
+            absent = not Path(step["outside_absent"]).exists()
+        _ok, _expected, seen, _policy = judge_step(
+            step, result_text, host_ok, absent, None)
+        marker = step.get("stdout_marker") or ""
+        if (step.get("direct_tmp") and marker and marker in (result_text or "")
+                and seen == "other"):
+            seen = "ran"
+        extras = ""
+        if step.get("host_check") is not None:
+            extras += f" host_check={'yes' if host_ok else 'no'}"
+        if step.get("outside_absent") is not None:
+            present = "unknown" if absent is None else ("no" if absent else "yes")
+            extras += f" file_present={present}"
+        flag, equals, program = tmp_facts(result_text or "")
+        extras += f" tmpdir_set={flag} tmpdir_is_tmp={equals} program_temp={program}"
+        if substitution_refused(result_text or "") and seen != "substitution-refused":
+            extras += " substitution=refused"
+        out(f"{line_prefix} name={name} seen={seen} "
+            f"exit={last_rc if last_rc is not None else 'none'} tries={tries}{extras} record")
+
+
+def _start_local_binary(binary, env, log_path):
+    log_handle = open(log_path, "a", encoding="utf-8")
+    proc = subprocess.Popen(
+        [binary, "start"], env=env, stdout=log_handle, stderr=subprocess.STDOUT,
+        start_new_session=True)
+    return proc, log_handle
+
+
+def _env_for_tmp(data_dir, master_key, tmpdir):
+    """App environment for one host pass. TMPDIR is set only when tmpdir is
+    given, and it is never printed. The sandbox mode is left unset."""
+    env = os.environ.copy()
+    env["OMNIPUS_HOME"] = str(data_dir)
+    env["OMNIPUS_MASTER_KEY"] = master_key
+    env["OMNIPUS_GATEWAY_HOST"] = "127.0.0.1"
+    env.pop("OMNIPUS_SANDBOX_MODE", None)
+    for key in ("TMPDIR", "TEMP", "TMP"):
+        env.pop(key, None)
+    if tmpdir:
+        env["TMPDIR"] = str(tmpdir)
+    return env
+
+
+def _one_host_pass(binary, repo_pair, mock_port, home, leaf, tmpdir, line_prefix,
+                   direct_name):
+    provider, model, key_ref, _catalog = repo_pair
+    data_dir = _fresh_child(home, leaf)
+    shared_dir = home / f"shared-{leaf}"
+    if data_dir is None:
+        fail_reason("host-data-dir-exhausted", sandbox=line_prefix)
+        return False
+    try:
+        shared_dir.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        fail_reason("host-shared-unwritable", sandbox=line_prefix)
+        return False
+    gw_port = free_localhost_port()
+    if gw_port is None:
+        fail_reason("stand-in-port-unavailable", sandbox=line_prefix)
+        return False
+    master_key = secrets.token_hex(32)
+    env = _env_for_tmp(data_dir, master_key, tmpdir)
+    api_base = stand_in_url(mock_port, local=True)
+    proc = None
+    log_handle = None
+    try:
+        if not write_config(data_dir, provider, model, key_ref, api_base,
+                            account=True, gateway_port=gw_port):
+            fail_reason("config-write-failed", sandbox=line_prefix)
+            return False
+        seed = subprocess.run(
+            [binary, "credentials", "set", key_ref,
+             "proof2338-scripted-placeholder-" + secrets.token_hex(8)],
+            env=env, capture_output=True, text=True, timeout=60)
+        if seed.returncode != 0:
+            fail_reason("credential-seed-failed", sandbox=line_prefix)
+            return False
+        proc, log_handle = _start_local_binary(binary, env, home / f"{leaf}.log")
+        if not wait_health(gw_port):
+            fail_reason("gateway-not-ready", sandbox=line_prefix)
+            return False
+        token = read_cli_token(data_dir)
+        print_status_line(line_prefix, fetch_sandbox_status(gw_port, token))
+        record_tmp_rows(
+            binary, env, data_dir, data_dir / "sessions", gw_port, token,
+            api_base, shared_dir, line_prefix, direct_name)
+        return True
+    finally:
+        _stop_started(proc)
+        if log_handle is not None:
+            log_handle.close()
+
+
+def run_host_tmp(args):
+    """The seven temp rows on this machine, twice: TMPDIR unset, then set to
+    a folder that is not the shared temp folder. Exit 0 when both passes
+    were actually run. A row that the kernel refuses is still a record, not
+    a crash and not a pass."""
+    repo = Path(args.repo).resolve()
+    pair = read_model_pair(repo)
+    if pair is None:
+        return 2
+    binary = str(Path(args.binary).resolve())
+    home = Path(args.home).resolve()
+    home.mkdir(parents=True, exist_ok=True)
+    private = home / "app-tmp"
+    try:
+        private.mkdir(parents=True, exist_ok=True)
+        resolved = private.resolve()
+    except OSError:
+        fail_reason("host-tmp-unwritable")
+        return 1
+    if resolved == Path("/tmp") or str(resolved).startswith("/tmp/"):
+        fail_reason("host-tmp-is-shared")
+        return 1
+    mock_port = free_stand_in_port()
+    if mock_port is None:
+        fail_reason("stand-in-port-unavailable")
+        return 2
+    mock = mock_model.start_mock(mock_port)
+    if not wait_for_port(mock_port):
+        fail_reason("mock-server-start-failed")
+        return 2
+    out("stand-in=loopback port-band=dev-range")
+    try:
+        unset_ok = _one_host_pass(
+            binary, pair, mock_port, home, "unset", None,
+            "host-tmp tmpdir=unset", "proof2338-direct-unset.txt")
+        set_ok = _one_host_pass(
+            binary, pair, mock_port, home, "set", resolved,
+            "host-tmp tmpdir=set", "proof2338-direct-set.txt")
+    finally:
+        mock.stop()
+    if unset_ok and set_ok:
+        out("host-tmp passes=2 record=complete")
+        return 0
+    out("host-tmp passes=incomplete")
+    return 1
 
 
 def run_local_check(args):
@@ -3284,25 +3886,22 @@ def run_local_check(args):
             out(f"local-browser seen={browse_seen} chars={chars} sum={digest}")
         else:
             out(f"local-browser seen={browse_seen} chars={len(browse_text or '')}")
+        shared_dir = data_dir / "shared"
+        try:
+            shared_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            fail_reason("local-shared-unwritable", sandbox="local")
+        else:
+            record_tmp_rows(
+                binary, env, data_dir, sessions_dir, gw_port, token, api_base,
+                shared_dir, "local-tmp", "proof2338-direct-local.txt")
         saved = put_allowed_folder(gw_port, str(data_dir / "mounted-shared"))
         if saved:
             out("case=allowed-folder allowed_folder_saved=yes")
         return 0 if self_ok and saved else 1
     finally:
         mock.stop()
-        if proc is not None and proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGTERM)
-            except OSError:
-                proc.terminate()
-            try:
-                proc.wait(timeout=15)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except OSError:
-                    proc.kill()
-                proc.wait(timeout=10)
+        _stop_started(proc)
 
 
 def main():
@@ -3318,6 +3917,7 @@ def main():
     parser.add_argument("--combine", action="store_true")
     parser.add_argument("--result", action="append", default=[])
     parser.add_argument("--local-check", action="store_true")
+    parser.add_argument("--host-tmp", action="store_true")
     parser.add_argument("--binary", default="")
     parser.add_argument("--home", default="")
     args = parser.parse_args()
@@ -3328,6 +3928,10 @@ def main():
         if not (args.binary and args.home and args.repo):
             parser.error("--local-check needs --binary, --home and --repo")
         sys.exit(run_local_check(args))
+    if args.host_tmp:
+        if not (args.binary and args.home and args.repo):
+            parser.error("--host-tmp needs --binary, --home and --repo")
+        sys.exit(run_host_tmp(args))
     if args.combine:
         ok, reason = combine_verdict(args.result)
         out(f"COMBINED ok={'yes' if ok else 'no'} reason={reason}")
