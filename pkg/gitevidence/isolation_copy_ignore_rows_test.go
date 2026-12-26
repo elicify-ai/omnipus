@@ -15,6 +15,7 @@ package gitevidence
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -117,7 +118,7 @@ func TestIsolationCopyIgnoreRules_CountOnlyBaseRules(t *testing.T) {
 		if err != nil || res.PartlyRemoved {
 			t.Fatalf("removal of the clean copy = %+v, %v; want the folder removed", res, err)
 		}
-		if _, statErr := os.Lstat(rig.copy); !os.IsNotExist(statErr) {
+		if _, statErr := os.Lstat(rig.copy); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("the clean copy folder is still there: %v", statErr)
 		}
 	})
@@ -204,7 +205,7 @@ func TestIsolationCopyCheck_CleanCopyNeedsNoBranchInTheProject(t *testing.T) {
 	if err != nil {
 		t.Fatalf("removal of an untouched copy that was never fetched: %v (result %+v); want it decided clean and removed", err, res)
 	}
-	if _, statErr := os.Lstat(rig.copy); !os.IsNotExist(statErr) {
+	if _, statErr := os.Lstat(rig.copy); !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("the clean copy folder is still there: %v", statErr)
 	}
 	if rigCPSourceHasBranch(t, rig.src, rig.branch) {

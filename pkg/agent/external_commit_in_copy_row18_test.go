@@ -26,6 +26,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -90,7 +91,7 @@ func (s e18Server) command(t *testing.T, command string) {
 func (s e18Server) outputs(t *testing.T) []string {
 	t.Helper()
 	data, err := os.ReadFile(s.log)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
@@ -262,7 +263,7 @@ func TestExternalCommitInCopy(t *testing.T) {
 			headBefore := geRow17Git(t, src, "rev-parse", "HEAD")
 			marker := filepath.Join(src, ".git", "row18-closed.txt")
 			out := turn(t, "touch "+marker+" && echo E18-OK || echo E18-REFUSED", run)
-			if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) || !strings.Contains(out, "E18-REFUSED") {
+			if _, statErr := os.Stat(marker); !errors.Is(statErr, os.ErrNotExist) || !strings.Contains(out, "E18-REFUSED") {
 				t.Errorf("the source repository's .git must stay closed: %v: %s", statErr, out)
 			}
 			out = turn(t, "git -C "+src+" commit -q --allow-empty -m row18-escape && echo E18-OK || echo E18-REFUSED", run)

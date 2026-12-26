@@ -19,6 +19,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -64,7 +65,7 @@ func TestIsolationCopy_SourceGitWritesRefusedFromHelperShell(t *testing.T) {
 		if res == nil || !res.IsError {
 			t.Fatalf("write into the source repository's .git was not refused (result=%+v); FR-011: any write there from the helper's shell must be refused", res)
 		}
-		if _, statErr := os.Stat(sourceMarker); !os.IsNotExist(statErr) {
+		if _, statErr := os.Stat(sourceMarker); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("marker file appeared inside the source's .git: the helper wrote the source repository (%v)", statErr)
 		}
 	})

@@ -12,6 +12,7 @@ package sandbox_test
 // submodule's own checkout folder, or the work folder itself stays allowed.
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -310,7 +311,7 @@ func TestGitGuard_1979_ProjectWorktreeSetting_OrdinaryValuesAllowed(t *testing.T
 		git1979(t, f.project, "config", "core.worktree", "../..")
 		f.wantAllowed(t, f.checkoutForms())
 		requireCheckoutWrites(t, f.project, filepath.Join(f.work, trackedFile1979))
-		if _, err := os.Stat(filepath.Join(f.work, ".git", trackedFile1979)); !os.IsNotExist(err) {
+		if _, err := os.Stat(filepath.Join(f.work, ".git", trackedFile1979)); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("instrument: nothing may be written into the record folder (%v)", err)
 		}
 	})

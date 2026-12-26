@@ -45,7 +45,7 @@ func retainedWork1979OlderProjectTag(t *testing.T) {
 	if rec.IsolationCopyRemoved == nil {
 		t.Error("FR-012: the record has no copy-removed marker after a clean removal")
 	}
-	if _, statErr := os.Stat(f.folder); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(f.folder); !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("FR-012: unchanged copy still exists after run end: stat error = %v", statErr)
 		if statErr == nil {
 			retainedWork1979Unchanged(t, before, f.folder)
@@ -93,7 +93,7 @@ func retainedWork1979AwaitCopyRemoved(t *testing.T, al *AgentLoop, childID, fold
 			t.Fatalf("FR-012: record of the finished helper = %+v, error = %v", rec, err)
 		}
 		_, statErr := os.Stat(folder)
-		if rec.Isolation == nil && rec.IsolationCopyRemoved != nil && os.IsNotExist(statErr) {
+		if rec.Isolation == nil && rec.IsolationCopyRemoved != nil && errors.Is(statErr, os.ErrNotExist) {
 			return rec
 		}
 		select {

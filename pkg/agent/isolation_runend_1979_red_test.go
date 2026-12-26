@@ -145,7 +145,7 @@ func runEnd1979PipeRows(t *testing.T) {
 	}{
 		{"in_place_of_packed_refs", true, false, func(t *testing.T, copyDir string) string {
 			p := filepath.Join(copyDir, ".git", "packed-refs")
-			if err := os.Rename(p, p+".moved"); err != nil && !os.IsNotExist(err) {
+			if err := os.Rename(p, p+".moved"); err != nil && !errors.Is(err, os.ErrNotExist) {
 				t.Fatal(err)
 			}
 			return runEnd1979Pipe(t, p)

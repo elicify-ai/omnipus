@@ -14,6 +14,7 @@ package gitevidence
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -100,7 +101,7 @@ func newRules1979ObjectFilesRow(t *testing.T) {
 	if err != nil || res.PartlyRemoved {
 		t.Fatalf("removal = %+v, error = %v; want the copy folder removed", res, err)
 	}
-	if _, statErr := os.Stat(x.copyDir); !os.IsNotExist(statErr) {
+	if _, statErr := os.Stat(x.copyDir); !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("the clean copy still exists after the removal: stat error = %v", statErr)
 	}
 	if got := x.run(t, x.source, "rev-parse", "HEAD"); got != x.base {

@@ -80,7 +80,7 @@ func rigCPMarkerLines(t *testing.T, markerFile string) int {
 	t.Helper()
 	body, err := os.ReadFile(markerFile)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return 0
 		}
 		t.Fatalf("read marker %s: %v", markerFile, err)

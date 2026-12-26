@@ -17,6 +17,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"strings"
 	"sync"
@@ -216,7 +217,7 @@ func TestIsolationRunEnd_LiveHelperBelowAStoppedHelperBlocksRemovalAndHandover(t
 				}
 				return
 			}
-			if _, err := os.Lstat(r.copyDir); !os.IsNotExist(err) {
+			if _, err := os.Lstat(r.copyDir); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("the clean copy was not removed (%v): %s", err, text)
 			}
 			// The count of zero above means something only if this count is not.

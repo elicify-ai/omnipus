@@ -16,6 +16,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -227,7 +228,7 @@ func TestIsolationGoal1979_UnusableCopyIsNotChecked(t *testing.T) {
 		r.finish(t)
 		deadline := time.Now().Add(20 * time.Second)
 		for {
-			if _, err := os.Lstat(r.copyDir); os.IsNotExist(err) && r.record(t).IsolationCopyRemoved != nil {
+			if _, err := os.Lstat(r.copyDir); errors.Is(err, os.ErrNotExist) && r.record(t).IsolationCopyRemoved != nil {
 				break
 			}
 			if time.Now().After(deadline) {

@@ -14,6 +14,7 @@ package sandbox
 // while the same kind of write inside the copy succeeds.
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -57,7 +58,7 @@ func TestIsolationSandbox1979_RelativeEscapeIntoSourceGitRefused(t *testing.T) {
 			if !strings.Contains(string(out), "REL-ESCAPE-CLOSED\n") {
 				t.Errorf("a relative path out of the copy wrote into the source repository's .git:\n%s", out)
 			}
-			if _, err := os.Lstat(filepath.Join(p.projGit, "relesc-1979.txt")); !os.IsNotExist(err) {
+			if _, err := os.Lstat(filepath.Join(p.projGit, "relesc-1979.txt")); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("the marker exists in the source repository's .git (%v)", err)
 			}
 		})

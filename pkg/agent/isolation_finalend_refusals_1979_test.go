@@ -151,7 +151,7 @@ func fe1979Removed(t *testing.T) *efRun {
 	efWait(t, "PRECONDITION: the removal marker", 20*time.Second, func() bool {
 		return r.record(t).IsolationCopyRemoved != nil
 	})
-	if _, err := os.Lstat(r.copyDir); !os.IsNotExist(err) {
+	if _, err := os.Lstat(r.copyDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("PRECONDITION: the copy folder is still there (%v)", err)
 	}
 	return r
@@ -248,7 +248,7 @@ func fe1979RemovedAfterFailure(t *testing.T) *efRun {
 		t.Fatalf("PRECONDITION: the helper ended %s, want failed", rec.State)
 	}
 	r.copyDir = isolationCopyDir(f.home, geRow17WSID, r.childID)
-	if _, err := os.Lstat(r.copyDir); !os.IsNotExist(err) {
+	if _, err := os.Lstat(r.copyDir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("PRECONDITION: the copy folder is still there (%v)", err)
 	}
 	return r

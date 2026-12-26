@@ -27,6 +27,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -244,7 +245,7 @@ func TestIsolationRunEnd_CleanCopyRemovedWithoutAnyBranch(t *testing.T) {
 	if !strings.Contains(inbox, "unchanged, so its isolated copy was removed.") {
 		t.Errorf("the hand-back does not say the unchanged copy was removed: %s", inbox)
 	}
-	if _, err := os.Lstat(r.copyDir); !os.IsNotExist(err) {
+	if _, err := os.Lstat(r.copyDir); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the clean copy folder %s is still there after the final end (%v)", r.copyDir, err)
 	}
 	if efSourceHasBranch(t, f.proj, r.branch()) {

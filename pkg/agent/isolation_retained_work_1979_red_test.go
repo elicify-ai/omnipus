@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -107,7 +108,7 @@ func retainedWork1979CleanRows(t *testing.T) {
 				if removeErr != nil || removed.PartlyRemoved {
 					t.Errorf("FR-012: base-only removal = %+v, error = %v; want the folder removed", removed, removeErr)
 				}
-				if _, statErr := os.Stat(f.folder); !os.IsNotExist(statErr) {
+				if _, statErr := os.Stat(f.folder); !errors.Is(statErr, os.ErrNotExist) {
 					t.Errorf("FR-012: base-only folder stat = %v, want not found", statErr)
 				}
 				// A clean end is a folder deletion only: the project's branch
@@ -364,7 +365,7 @@ func retainedWork1979Snapshot(t *testing.T, folder string) map[string]string {
 	walk(folder, true)
 	for _, name := range []string{"HEAD", "refs", "packed-refs", "logs", "objects"} {
 		path := filepath.Join(folder, ".git", name)
-		if _, err := os.Stat(path); os.IsNotExist(err) {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			continue
 		} else if err != nil {
 			t.Fatalf("snapshot git data: %v", err)

@@ -32,6 +32,7 @@ package sandbox_test
 // Real runs show what each command does.
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -95,13 +96,13 @@ func repoAt1979(dir string) string {
 func landingRepo1979(t *testing.T, cwd, target string) string {
 	t.Helper()
 	path := filepath.Join(cwd, target)
-	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("instrument: %q must not exist yet: %v", path, err)
 	}
 	for {
 		path = filepath.Dir(path)
 		resolved, err := filepath.EvalSymlinks(path)
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
@@ -615,7 +616,7 @@ func TestGitGuard_1979_NewTargets_FromWorkFolderRefused(t *testing.T) {
 // -C folder does not exist is refused.
 func TestGitGuard_1979_NewTarget_ArgumentListRefused(t *testing.T) {
 	f := newSettingFixture1979(t)
-	if _, err := os.Lstat(filepath.Join(f.project, "sub2")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(f.project, "sub2")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("instrument: sub2 must not exist: %v", err)
 	}
 	f.wantRefused(t, []commandForm1979{

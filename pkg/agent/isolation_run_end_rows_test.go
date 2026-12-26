@@ -25,6 +25,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -103,7 +104,7 @@ func (g efGit) open() { _ = os.WriteFile(g.gate, nil, 0o644) }
 func (g efGit) count(t *testing.T) int {
 	t.Helper()
 	data, err := os.ReadFile(g.hits)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return 0
 	}
 	if err != nil {
@@ -1135,7 +1136,7 @@ func TestIsolationRunEnd_ExternalPrograms(t *testing.T) {
 					if !strings.Contains(text, efRemovedClaim) {
 						t.Errorf("the hand-back does not say the unchanged copy was removed: %s", text)
 					}
-					if _, err := os.Lstat(copyDir); !os.IsNotExist(err) {
+					if _, err := os.Lstat(copyDir); !errors.Is(err, os.ErrNotExist) {
 						t.Errorf("the clean copy is still there (%v)", err)
 					}
 					if efSourceHasBranch(t, f.proj, branch) {

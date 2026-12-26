@@ -9,6 +9,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -226,7 +227,7 @@ func TestIsolationRetryGetsAFreshCopy1979(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(newDir, "newer.txt")); err != nil {
 		t.Errorf("the retry's copy lacks the current base's file: %v", err)
 	}
-	if _, err := os.Lstat(filepath.Join(newDir, "first-work.txt")); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(newDir, "first-work.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the retry's copy holds the first helper's work (%v)", err)
 	}
 	if during := oldState(); !reflect.DeepEqual(during, before) {

@@ -16,6 +16,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,7 +60,7 @@ func (h look1979Hang) open() { _ = os.WriteFile(h.gate, nil, 0o644) }
 func (h look1979Hang) seen(t *testing.T) string {
 	t.Helper()
 	data, err := os.ReadFile(h.hits)
-	if err != nil && !os.IsNotExist(err) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
 	return string(data)

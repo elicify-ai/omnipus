@@ -18,6 +18,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,7 +211,7 @@ func TestExternalCopyGitDirSwapDuringRunLeavesProjectUnchanged(t *testing.T) {
 			}
 
 			for _, marker := range []string{"gs-direct", "gs-through-link", "gs-direct-after"} {
-				if _, err := os.Lstat(filepath.Join(sourceGit, marker)); !os.IsNotExist(err) {
+				if _, err := os.Lstat(filepath.Join(sourceGit, marker)); !errors.Is(err, os.ErrNotExist) {
 					t.Errorf("a file written by the run is in the project's git folder: %s (%v)", marker, err)
 				}
 			}

@@ -336,7 +336,7 @@ func gitdir1979AwaitHandBack(t *testing.T, c gitdir1979Child) {
 func gitdir1979Entries(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
 	if err != nil {
