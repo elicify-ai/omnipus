@@ -224,9 +224,10 @@ func (al *AgentLoop) preparePostFinishWake(sessionID, messageID string) (*bus.In
 }
 
 // logPostFinishWakeCopyGone records why a saved result was not used: the
-// helper's isolated copy is gone, so the helper is not revived and the result
-// stays saved. The parent is not told here.
+// helper's isolated copy is not usable (removed, being removed or only partly
+// left), so the helper is not revived and the result stays saved. The parent
+// is not told here.
 func logPostFinishWakeCopyGone(sessionID, messageID string) {
-	logger.InfoCF("agent", "steer: post-finish wake: copy removed, result kept, not used",
+	logger.InfoCF("agent", "steer: post-finish wake: copy not usable (removed, being removed or partly left), result kept, not used",
 		map[string]any{"session_id": sessionID, "message_id": messageID})
 }
