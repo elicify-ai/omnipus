@@ -146,7 +146,9 @@ func (al *AgentLoop) preparePostFinishWake(sessionID, messageID string) (*bus.In
 	// exist, and an unwinding completion could release the driver underneath the
 	// woken turn. A recipient with no retained conversation refuses here, with the
 	// entry left unacknowledged. The hold is the turn's to retire (beginExternalRun
-	// or the end of that generation's turn); it is cancelled only on failure.
+	// or the end of that generation's turn); it is cancelled only on failure, or
+	// when the copy turns out to be gone after the hold was taken: the deferred
+	// cancel below runs on every return that does not hand the wake on.
 	var externalHold *externalConversationReservation
 	handed := false
 	defer func() {
@@ -167,6 +169,7 @@ func (al *AgentLoop) preparePostFinishWake(sessionID, messageID string) (*bus.In
 			release, refused := al.steering.registerRevival(sessionID)
 			defer release()
 			if refused != nil {
+				logPostFinishWakeCopyGone(sessionID, messageID)
 				return nil, nil, nil
 			}
 		}
@@ -179,6 +182,7 @@ func (al *AgentLoop) preparePostFinishWake(sessionID, messageID string) (*bus.In
 		if _, reviveErr := al.steerCanceller().reviveWithExecution(context.Background(), sessionID,
 			steer.Principal{Kind: steer.PrincipalKindAgent, ID: rec.AgentID}, nil, nil, copyStillThere); reviveErr != nil {
 			if errors.Is(reviveErr, errHelperFinalEnd) {
+				logPostFinishWakeCopyGone(sessionID, messageID)
 				return nil, nil, nil
 			}
 			return nil, nil, fmt.Errorf("steer: post-finish wake: revive recipient %q: %w", sessionID, reviveErr)
@@ -217,4 +221,12 @@ func (al *AgentLoop) preparePostFinishWake(sessionID, messageID string) (*bus.In
 	}
 	handed = true
 	return &message, externalHold, nil
+}
+
+// logPostFinishWakeCopyGone records why a saved result was not used: the
+// helper's isolated copy is gone, so the helper is not revived and the result
+// stays saved. The parent is not told here.
+func logPostFinishWakeCopyGone(sessionID, messageID string) {
+	logger.InfoCF("agent", "steer: post-finish wake: copy removed, result kept, not used",
+		map[string]any{"session_id": sessionID, "message_id": messageID})
 }
