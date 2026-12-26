@@ -81,7 +81,7 @@ func TestGatewaySandboxStartMatrix_EnforcePermissive_AsInvokingUser(t *testing.T
 
 // TestGatewaySandboxStartMatrix_EnforcePermissive_AsRoot is the root case.
 // Root-only: it skips in every run that is not root and is meant for the
-// root-only step of .github/workflows/pr.yml (name listed in the report).
+// root-only step of .github/workflows/pr.yml.
 func TestGatewaySandboxStartMatrix_EnforcePermissive_AsRoot(t *testing.T) {
 	if os.Getenv(omni2357MatrixChildEnv) == "1" {
 		runStartMatrixChild()

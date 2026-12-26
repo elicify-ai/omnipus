@@ -41,7 +41,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -552,8 +551,10 @@ const omni2357ModelReplyBody = `{"object":"chat.completion","choices":[{"index":
 // real provider client, many calls at once from ordinary threads: every
 // call must succeed on its first attempt, under the first rung of the
 // 2s/5s/10s/20s/40s retry ladder, with exactly one server request per
-// call. Expected values: the issue, plus the retry ladder from
-// pkg/providers/retry_plan.go.
+// call. The counts catch a repeat that reached the server; a first
+// attempt the kernel refuses never reaches it, so the 2-second first rung
+// is what catches that case being retried. Expected values: the issue,
+// plus the retry ladder from pkg/providers/retry_plan.go.
 func TestGatewaySandboxStartModelCallOnUnlistedLocalPortWorks(t *testing.T) {
 	if os.Getenv(omni2357ModelCallChildEnv) == "1" {
 		runStartModelCallChild()
@@ -637,8 +638,11 @@ func runStartModelCallChild() {
 
 		// Real model calls, many at once, from ordinary threads: every call
 		// gets its own provider client, so its TCP connection to the local
-		// server is its own — a retried or repeated call shows up as an
-		// extra accepted connection, a number, not a stopwatch guess. This
+		// server is its own — a repeat that reached the server shows up as
+		// an extra accepted connection, a number, not a stopwatch guess. A
+		// first attempt the kernel refuses never reaches the server and
+		// adds nothing here; the 2-second limit is what catches that case.
+		// This
 		// leg is a regression guard, and on the unfixed code it was not
 		// refused even once: 0 of 160 calls over twenty runs, because the
 		// provider client's connects run on ordinary threads, which the
@@ -677,9 +681,11 @@ func runStartModelCallChild() {
 
 		// The server-side counts, read once after every call is done: one
 		// request per call, and one accepted connection per call plus the
-		// own dial when it worked. A count above that means a refused
-		// first attempt was retried into a later success, which this row
-		// does not accept.
+		// own dial when it worked. A count above that means a repeat
+		// reached the server — a retry after something short of a kernel
+		// refusal, which this row does not accept; a refused first attempt
+		// never reaches the server, and the 2-second limit is what catches
+		// that case.
 		mu.Lock()
 		saw := requestCount
 		acc := acceptCount
@@ -708,7 +714,7 @@ func runStartModelCallChild() {
 			}
 		}
 		if saw != omni2357ModelCallsAtOnce {
-			reasons = append(reasons, fmt.Sprintf("the local model server saw %d requests, want exactly %d (one per call, no retry after a refusal)", saw, omni2357ModelCallsAtOnce))
+			reasons = append(reasons, fmt.Sprintf("the local model server saw %d requests, want exactly %d (one per call)", saw, omni2357ModelCallsAtOnce))
 		}
 		if acc != wantConns {
 			reasons = append(reasons, fmt.Sprintf("the local model server accepted %d connections, want exactly %d (one per call, plus the own dial when it worked)", acc, wantConns))

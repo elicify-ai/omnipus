@@ -19,10 +19,12 @@ import (
 )
 
 // omni2357CountingListener wraps the local model server's listener and
-// counts the connections it really accepts. A call that succeeded on its
+// counts the connections it really accepts. A call that succeeds on its
 // first attempt consumes exactly one accepted connection when every call
-// gets its own client, so a hidden repeat shows up here as a number, not
-// as a stopwatch guess.
+// gets its own client. The counts catch a repeat that reached the server —
+// it shows up as a number, not as a stopwatch guess; a first attempt the
+// kernel refuses never reaches the server and adds nothing here (the
+// 2-second limit is what catches that case).
 type omni2357CountingListener struct {
 	net.Listener
 	mu *sync.Mutex
