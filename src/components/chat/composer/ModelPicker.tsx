@@ -82,7 +82,7 @@ export function ModelPicker({
       providerId: p.id,
       models: p.models ?? [],
     }))
-  // H6 R2 (review round 1 — F3): display-provider resolution for SEEDED
+  // Display-provider resolution for SEEDED
   // values resolves a provider only when EXACTLY ONE usable provider serves
   // the slug. First-wins (the old lookup) presented list order as if it were
   // a recorded choice — the wrong row showed the check whenever two
@@ -109,7 +109,7 @@ export function ModelPicker({
     return trimmed.length > 0 ? trimmed : null
   }, [agents, activeAgentId])
 
-  // H6 R2 (review round 1 — F3): the agent's own provider routing key. The
+  // The agent's own provider routing key. The
   // Agent response carries an explicit `provider` field; an agent-default
   // seed must carry it through instead of dropping it and letting the
   // display guess.
@@ -214,11 +214,13 @@ export function ModelPicker({
     // agent-only change is allowed to overwrite it.
     modelOpening.current.source = model ? 'user' : 'auto'
     // #1436: persist the session's latest explicit choice at pick time — no
-    // send or assistant response required. An empty pick hands the session
-    // back to auto-follow, so its stored choice (if any) is cleared and the
-    // transcript/agent-default seed applies again.
+    // send or assistant response required. An empty pick clears the stored
+    // choice and keeps the field empty, using the agent default on send.
+    // History and late agents must not refill it during this opening.
     warnModelChoiceStorageFailure(writeSessionModelChoice(activeSessionId, model ? { model, provider: null } : null))
     if (model === '') {
+      modelOpening.current.historyComplete = true
+      modelOpening.current.modelFilled = true
       setNextEffort('', false)
       addToast({ message: 'Reverted to agent default for next message', variant: 'default' })
     }
