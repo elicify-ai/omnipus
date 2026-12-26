@@ -7,7 +7,9 @@
 # NO-DELETE on failure: every scratch repo, fixture and receipt is retained on
 # any non-zero exit and the folder's path is printed, so a failure can be examined.
 # A run that exits 0 removes the one temporary folder it created itself.
-# Set TMPDIR to place the temporary folder (and retained failure evidence) elsewhere.
+# Set TMPDIR to place the temporary folder (and retained failure evidence)
+# elsewhere; any shape works — slash-terminated (the macOS default), symlinked
+# or plain (#2256).
 set -u
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -17,6 +19,13 @@ WRAPPER_SRC="$HERE/pre-push"
 LEDGER_SRC="$HERE/pre-push-ledger-check"
 GIT_BIN="$(command -v git)"
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/omnipus-lint-hook-selftest.XXXXXX")" || exit 99
+# The default macOS TMPDIR ends in a slash and /var is a symlink, so the raw
+# mktemp path ('/var/…/T//omnipus-lint-hook-selftest.XXXX') is NOT the path the
+# fake linter's `cd … && pwd -P` returns ('/private/var/…/T/omnipus-…'): the
+# controls' SELFTEST_WORK comparison mismatched and failed every control with
+# exit 99 (#2256). Canonicalize once, here, so every path below compares equal
+# — with a slash-terminated, symlinked or plain TMPDIR alike.
+TMP="$(cd "$TMP" && pwd -P)" || exit 99
 ZERO=0000000000000000000000000000000000000000
 PASS_COUNT=0
 FAIL_COUNT=0

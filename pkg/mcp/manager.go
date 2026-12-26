@@ -917,6 +917,13 @@ func (m *Manager) CallTool(
 	}
 	defer m.wg.Done()
 
+	// A nil arguments map would put JSON null on the wire ("arguments":null):
+	// the SDK's Arguments field is an `any`, so a nil map marshals as null, and
+	// strict servers reject null where their input schema requires an object
+	// (#2339). An empty object is the MCP-correct "no arguments".
+	if arguments == nil {
+		arguments = map[string]any{}
+	}
 	params := &mcp.CallToolParams{
 		Name:      toolName,
 		Arguments: arguments,
