@@ -101,19 +101,29 @@ const CASE_29 = { rows: CASE_29_ROWS, anchorRow: 15, targetY: 40, down: 120, cod
 // cannot pass.
 function longListRows(lastCodeIndex: number): string {
   // Compact directive, expanded by the harness (tests/e2e/fixtures/
-  // chat-scroll-settle-harness/main.tsx): 2,000 rows, a k0 code row at 12 and
+  // chat-scroll-settle-harness/main.tsx): 2,000 rows, a code row at 12 and
   // every 37th row after it and at lastCodeIndex, a delegate row every 4th
-  // row, u24 otherwise. The 2,000 spelled-out tokens encode to an ~18-20 KB
+  // row, u24 otherwise; the ":kt" tail makes the code row at lastCodeIndex a
+  // kt row (code PLUS one successful tool call), so the asserted code row is
+  // itself re-wrapped by the verbose switch and the growth proof below can
+  // watch THAT row grow. The 2,000 spelled-out tokens encode to an ~18-20 KB
   // URL hash — past Node's default 16 KB request-line limit, so the harness
   // server refused the navigation and every long case died before first paint.
-  return `@long:2000:37:12:${lastCodeIndex}`
+  return `@long:2000:37:12:${lastCodeIndex}:kt`
 }
 // The virtualizer numbers rows by window index (0..499 for the 500-row reader
 // window holding entries 1500..1999), so the code-block positions and the tail
 // assertions below are window indices: window 499 = entry 1999 (last),
 // window 489 = entry 1989 (11th-last).
-const CASE_2000_END = { rows: longListRows(1999), codeIndex: 499 }
-const CASE_2000_11TH_LAST = { rows: longListRows(1989), codeIndex: 489 }
+const CASE_2000_END = { rows: longListRows(1999), codeIndex: 499, growthProof: 'highlight' as const }
+const CASE_2000_11TH_LAST = { rows: longListRows(1989), codeIndex: 489, growthProof: 'unclipped' as const }
+// The mid-list reader case never switches the verbose preference, so it needs
+// no kt row of its own: it grows a plain row directly through the harness pin.
+// It reuses the same 2,000-row composition WITHOUT the kt tail — the kt row's
+// hidden tool call is verbose-case machinery and must not ride along (the
+// 49p3 run: with the kt tail shared, this case failed its 1 px hold; the kt
+// isolation here is part of the bisect evidence).
+const CASE_2000_MIDLIST = { rows: '@long:2000:37:12:1999', codeIndex: null }
 
 // ── Harness build and static server (once per spec file) ──────────────────────
 let server: http.Server | undefined
@@ -419,7 +429,7 @@ async function runScrollCase(page: Page, oneCase: { rows: string; anchorRow: num
  * verbose preference, then run the same rest check. The scroll and every tail
  * precondition fail HERE — never as a settle verdict.
  */
-async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: number }) {
+async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: number; growthProof: 'highlight' | 'unclipped' }) {
   const errors: string[] = []
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
   page.on('pageerror', e => errors.push(e.stack || String(e)))
@@ -433,6 +443,38 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
   }
   const servedBuildId = await page.evaluate(() => window.__buildId)
   expect(servedBuildId, `the page under test is not the build of this run (its marker is ${servedBuildId}, this run is ${runBuildId}) — the harness output folder or build id collided with another run`).toBe(runBuildId)
+  // Growth proof (CHECK3 finding T1), part 1 — the 'highlight' variant only,
+  // captured at the earliest moment, BEFORE the older fills: the directive's
+  // kt tail row (the last code row, with its tool card) exists from the latest
+  // page on, and its code block is still unhighlighted. Its data-index SHIFTS
+  // while the fills grow the reader window (the newest-100 slice renders it at
+  // index 99; the full 500-row window at 499), so the row is tracked by its
+  // stable data-history-position instead. Part 2 (after measure + growth
+  // assert) runs after the tail asserts below. The real growth mechanism is
+  // the highlight: a code block is empty until shiki lands, then it grows —
+  // the same height change the crash mechanism turns into the update loop.
+  // (The verbose switch is NOT a growth mechanism for this row: read_file is
+  // not in toolVisibility's hide-by-default list, so its card renders with
+  // verbose off too — an earlier draft asserted switch growth and measured
+  // 223.078125 px on both sides, 49p4.) Under the T1 defect the windowed row
+  // wears another entry's fixed height:overflow:hidden pin and cannot grow.
+  let growthBefore: { position: string; height: number; highlighted: boolean } | null = null
+  if (oneCase.growthProof === 'highlight') {
+    for (let attempt = 0; attempt < 20; attempt++) {
+      growthBefore = await page.evaluate(() => {
+        const last = window.__store.getState().messages.at(-1)
+        const pos = last?.historyPosition
+        if (!pos) return null
+        const row = document.querySelector(`[data-testid="virtualized-message-list"] [data-history-position="${pos}"]`)
+        if (!row) return null
+        return { position: pos, height: row.getBoundingClientRect().height, highlighted: !!row.querySelector('pre.shiki') }
+      })
+      if (growthBefore) break
+      await page.waitForTimeout(100)
+    }
+    expect(growthBefore, 'setup: the latest page never rendered its last (kt) row before the older fills — the highlight growth proof cannot run').not.toBeNull()
+    expect(growthBefore!.highlighted, 'setup: the kt row was already highlighted before the growth proof could measure it — the row grew before the proof started (fixture timing), so the growth assert below would compare two finished states').toBe(false)
+  }
   await page.waitForTimeout(400)
   await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
   // The session is served in legal 100-row pages. The reader itself holds the
@@ -491,7 +533,48 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
   expect(tail!.codeDrawn, 'the last code row is drawn').toBe(true)
   expect(tail!.codeVisible, 'the last code row is inside the viewport').toBe(true)
   expect(tail!.codeHighlighted, 'the last code row finished highlighting (pre.shiki present)').toBe(true)
+  // Growth proof (CHECK3 finding T1), part 2 — the harness pins must map to
+  // the window index so THIS code row carries its own kt shape. Two variants:
+  // 'highlight' (the last-row case): the row tracked by its stable
+  // data-history-position must have GROWN across its highlight (part 1
+  // measured it unhighlighted, before the fills). Under the T1 defect the
+  // windowed row wears another entry's fixed 24 px height:overflow:hidden pin
+  // and cannot grow at all. 'unclipped' (the 11th-last case): the row mounts
+  // mid-fill, so its unhighlighted state cannot be captured honestly; instead
+  // the row must carry its own natural shape — no overflow:hidden clip
+  // (rect.height ≥ scrollHeight − 2), a real code row's height (the u24-style
+  // clip pins 24 px), and its highlighted code fully inside the row box.
+  if (oneCase.growthProof === 'highlight') {
+    const growthAfter = await page.evaluate(pos => {
+      const row = document.querySelector(`[data-testid="virtualized-message-list"] [data-history-position="${pos}"]`)
+      if (!row) return null
+      return { height: row.getBoundingClientRect().height, highlighted: !!row.querySelector('pre.shiki') }
+    }, growthBefore!.position)
+    expect(growthAfter, 'the kt row left the drawn set before the growth proof finished').not.toBeNull()
+    expect(growthAfter!.highlighted, 'the kt row never finished highlighting — the growth assert would compare two unhighlighted states').toBe(true)
+    expect(growthAfter!.height - growthBefore!.height, `the last code row must really grow across its highlight (before ${growthBefore!.height} px, after ${growthAfter!.height} px) — a row that cannot grow is wearing another entry's fixed height:overflow:hidden pin (the T1 defect: entry 1989 got entry 489's height), and the rest verdict below would not describe a list whose code rows re-wrap`).toBeGreaterThan(10)
+  } else {
+    const own = await page.evaluate(({ sel, codeIdx }) => {
+      const row = document.querySelector(`${sel} [data-index="${codeIdx}"]`)
+      if (!row) return null
+      const rect = row.getBoundingClientRect()
+      const pre = row.querySelector('pre.shiki')
+      const listRect = document.querySelector(sel)?.getBoundingClientRect()
+      return {
+        height: rect.height,
+        scrollHeight: row.scrollHeight,
+        highlighted: !!pre,
+        preInsideRow: !!pre && !!listRect && pre.getBoundingClientRect().bottom <= rect.bottom + 1 && rect.height >= 180,
+      }
+    }, { sel: LIST_SEL, codeIdx: oneCase.codeIndex })
+    expect(own, 'the asserted code row (window index) is not drawn — the growth proof cannot run').not.toBeNull()
+    expect(own!.highlighted, 'the asserted code row never finished highlighting — the unclipped proof would describe an unfinished row').toBe(true)
+    expect(own!.height, `the asserted code row (window ${oneCase.codeIndex}) must be a real code row, not a 24 px clip (the T1 defect: the windowed row wears another entry's fixed height) — measured ${own!.height} px`).toBeGreaterThanOrEqual(180)
+    expect(own!.height, `the asserted code row (window ${oneCase.codeIndex}) must not be clipped by overflow:hidden: its box (${own!.height} px) must show its whole content (${own!.scrollHeight} px) — under the T1 defect the row wears another entry's fixed height:overflow:hidden pin and its code cannot grow or render`).toBeGreaterThanOrEqual(own!.scrollHeight - 2)
+    expect(own!.preInsideRow, `the asserted code row's highlighted code must sit fully inside the row's own box (window ${oneCase.codeIndex}) — a clipped row hides its code`).toBe(true)
+  }
   await page.evaluate(() => window.__prefs.getState().setVerboseChatEnabled(true))
+  await page.waitForTimeout(400)
   const settle = await page.evaluate((req: SettleRequest) => window.__scrollSettle(req), {
     listSel: LIST_SEL,
     codeIndex: null, // The last code row's highlighting was proven before the switch.
@@ -578,7 +661,7 @@ test.describe('chat history scroll settle', () => {
       const errors: string[] = []
       page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
       page.on('pageerror', e => errors.push(e.stack || String(e)))
-      const hash = encodeURIComponent(JSON.stringify({ rows: CASE_2000_END.rows, h: LIST_H, w: LIST_W }))
+      const hash = encodeURIComponent(JSON.stringify({ rows: CASE_2000_MIDLIST.rows, h: LIST_H, w: LIST_W }))
       await page.goto(`${harnessUrl}#${hash}`)
       await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
       if (await page.locator('[data-harness-fatal]').count()) {
@@ -675,6 +758,13 @@ test.describe('chat history scroll settle', () => {
       expect(Math.abs(topAfterShrink! - topBefore!), `while reading row ${READER_ROW}, the row above shrinking 400 -> 120 px must leave the read row within 1 px of where it was (moved ${topAfterShrink! - topBefore!} px) — the reader must not be thrown far up`).toBeLessThanOrEqual(1)
       const crash = errors.filter(e => /#185|Maximum update depth/i.test(e))
       expect(crash, `React maximum-update-depth crash observed during the height changes (${crash.length} report(s)); first: ${crash[0] ?? '(none captured)'}`).toEqual([])
+      // CHECK3 finding T4: not only the #185 diagnostic — EVERY console error
+      // and page error fails this case unless it is declared in
+      // ALLOWED_ERRORS with a reason. The list is empty: the harness answers
+      // every real address with a schema-valid response, so a healthy run
+      // emits nothing, and an unexpected error must never pass silently.
+      const unexpected = errors.filter(e => !ALLOWED_ERRORS.some(a => e.startsWith(a.prefix)))
+      expect(unexpected, `unexpected browser error(s) during the height changes (every console error and page error must be declared in ALLOWED_ERRORS with a reason, or fixed); first: ${unexpected[0] ?? '(none)'}${unexpected.length > 1 ? ` … and ${unexpected.length - 1} more` : ''}`).toEqual([])
     } finally {
       await context.close()
     }

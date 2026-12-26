@@ -10,6 +10,10 @@
 //   "k<n>" assistant one-paragraph message with ONE one-line code block (renders at
 //          its natural height, ~176 px unhighlighted, ~196 px once highlighted);
 //          n is extra padding-bottom; "t" suffix adds one successful tool call
+//          (the card renders with verbose off too — read_file is not in
+//          toolVisibility's hide-by-default list — so a kt row grows across its
+//          HIGHLIGHT, not across the verbose switch; an earlier draft claimed
+//          switch growth and measured identical heights on both sides, 49p4)
 //   "d"    assistant one-paragraph message with ONE delegate tool call, natural
 //          height (never pinned: the delegate badge the verbose switch reveals
 //          must change the row's real height — the one row type the verbose
@@ -79,18 +83,23 @@ declare const __HARNESS_BUILD_ID__: string
 // A 2,000-row list spelled out as tokens makes the URL hash ~18-20 KB after
 // encoding — past Node's default 16 KB request-line limit, so the harness
 // server itself refuses the navigation. Long lists therefore travel as one
-// compact directive and are expanded here: "@long:<count>:<codeEvery>:<firstCode>:<lastCode>"
-// yields count rows — a k0 code row at firstCode and every codeEvery-th row
+// compact directive and are expanded here: "@long:<count>:<codeEvery>:<firstCode>:<lastCode>[:kt]"
+// yields count rows — a code row at firstCode and every codeEvery-th row
 // after it and at lastCode, a delegate row ("d") every 4th row, u24 otherwise —
-// exactly the composition the specs' long cases document.
+// exactly the composition the specs' long cases document. The optional "kt"
+// tail marks the LAST code row (the one at lastCodeIndex) as a "kt" row —
+// code PLUS one successful tool call — so the row the specs assert
+// drawn/highlighted/visible is itself re-wrapped by the verbose switch and
+// the spec can prove that row really grows.
 const spec = JSON.parse(decodeURIComponent(location.hash.slice(1))) as { rows: string | string[]; h: number; w: number }
 const expandLongRows = (directive: string): string[] => {
-  const [tag, countS, everyS, firstS, lastS] = directive.split(':')
+  const [tag, countS, everyS, firstS, lastS, growS] = directive.split(':')
   if (tag !== '@long') throw new Error(`HARNESS: unknown rows directive ${directive}`)
   const count = Number(countS), every = Number(everyS), first = Number(firstS), last = Number(lastS)
+  if (growS !== undefined && growS !== 'kt') throw new Error(`HARNESS: unknown directive tail ${growS}`)
   const codeIndices = new Set<number>([last])
   for (let i = first; i < count; i += every) codeIndices.add(i)
-  return Array.from({ length: count }, (_, i) => (codeIndices.has(i) ? 'k0' : i % 4 === 3 ? 'd' : 'u24'))
+  return Array.from({ length: count }, (_, i) => (codeIndices.has(i) ? (growS === 'kt' && i === last ? 'kt' : 'k0') : i % 4 === 3 ? 'd' : 'u24'))
 }
 const rowTokens: string[] = typeof spec.rows === 'string'
   ? (spec.rows.startsWith('@long') ? expandLongRows(spec.rows) : spec.rows.split(','))
@@ -106,15 +115,30 @@ const entries = rowTokens.map((r, i) => {
 // Row height overrides: the shrink/reader-anchor case changes a drawn row's
 // real height mid-test (grow to 400 px, then shrink to 120 px) through the
 // same stylesheet the initial pins use, so the ResizeObserver and the real
-// layout see it exactly as a user-visible re-wrap.
+// layout see it exactly as a user-visible re-wrap. Override indices are
+// window indices — the same coordinate every rendered row carries.
 const rowHeightOverrides = new Map<number, number>()
-const ruleFor = (r: string, i: number) => {
-  const override = rowHeightOverrides.get(i)
+// The session store's reader window holds the newest min(500, count) rows
+// (#1452 D1 trim + reading-position protection), so a rendered row's
+// data-index is its index INSIDE that window (0..499 for a 500-row window),
+// never its absolute entry index. The pins must be written against that
+// window index: entry 1989 of a 2,000-entry list is window row 489 and must
+// carry ITS OWN token's rule. The original token-index selectors
+// ([data-index="0..1999"]) matched the rows at window indices 0..499 and
+// pinned real code rows (e.g. window 489, the 11th-last code row) with
+// another row's fixed 24 px height + overflow:hidden — clipping their code
+// and hiding the growth the verbose switch causes (CHECK3 finding T1).
+const READER_WINDOW_ROWS = 500
+const windowOffset = Math.max(0, rowTokens.length - READER_WINDOW_ROWS)
+const ruleFor = (r: string, tokenIndex: number) => {
+  const windowIndex = tokenIndex - windowOffset
+  if (windowIndex < 0) return '' // Below the reader window: never rendered, never pinned.
+  const override = rowHeightOverrides.get(windowIndex)
   if (r === '0') return ''
-  if (override !== undefined) return `[data-index="${i}"]{box-sizing:border-box;height:${override}px;overflow:hidden}`
-  if (r[0] === 'k') return `[data-index="${i}"]{box-sizing:border-box;padding-bottom:${parseFloat(r.slice(1))}px}`
+  if (override !== undefined) return `[data-index="${windowIndex}"]{box-sizing:border-box;height:${override}px;overflow:hidden}`
+  if (r[0] === 'k') return `[data-index="${windowIndex}"]{box-sizing:border-box;padding-bottom:${parseFloat(r.slice(1))}px}`
   if (r[0] === 'd') return ''
-  return `[data-index="${i}"]{box-sizing:border-box;height:${parseFloat(r.slice(1))}px;overflow:hidden}`
+  return `[data-index="${windowIndex}"]{box-sizing:border-box;height:${parseFloat(r.slice(1))}px;overflow:hidden}`
 }
 const sheet = new CSSStyleSheet()
 // Chrome's native scroll anchoring (overflow-anchor: auto) silently compensates
