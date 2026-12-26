@@ -917,6 +917,11 @@ func (al *AgentLoop) settleSteeredWake(ctx context.Context, msg bus.InboundMessa
 	var hold *externalConversationReservation
 	defer func() { hold.cancel() }()
 	var waitedDone <-chan struct{}
+	// missedOnce: the previous look matched no state. The record is read
+	// before the live turn and the slot, so a turn that ends in between shows
+	// as a "running" record with neither; the refusal stands only when two
+	// looks in a row match nothing.
+	missedOnce := false
 	for {
 		rec, err := lifecycle.Load(sessionID)
 		if err != nil {
@@ -944,9 +949,13 @@ func (al *AgentLoop) settleSteeredWake(ctx context.Context, msg bus.InboundMessa
 		if genErr != nil {
 			return resp, runErr
 		}
+		if steeredWakeSettleLoadedTestHook != nil {
+			steeredWakeSettleLoadedTestHook(sessionID, messageID)
+		}
 		var held *admissionReservedError
 		ts := al.getActiveTurnState(sessionID)
 		heldEntry := al.steeredAdmissionHeld(sessionID)
+		matched := true
 		switch {
 		case errors.As(runErr, &held):
 			// The previous turn is over and its execution still holds the
@@ -1007,8 +1016,14 @@ func (al *AgentLoop) settleSteeredWake(ctx context.Context, msg bus.InboundMessa
 			if next == nil {
 				return "", nil
 			}
-			hold.cancel()
-			hold = nextHold
+			if nextHold != nil {
+				// A round that revived the helper brings its own hold; one
+				// that found it already revived brings none and the earlier
+				// round's hold stays, so an idle release cannot let go of the
+				// external conversation while another wake is queued.
+				hold.cancel()
+				hold = nextHold
+			}
 			if next.Metadata["steer_generation"] == inboundMetadata(msg, "steer_generation") &&
 				rec.State != session.LifecycleCompleted {
 				// Nothing was revived: give the other turn time to move.
@@ -1018,7 +1033,17 @@ func (al *AgentLoop) settleSteeredWake(ctx context.Context, msg bus.InboundMessa
 			}
 			msg = *next
 		default:
-			return resp, runErr
+			if missedOnce {
+				return resp, runErr
+			}
+			matched = false
+		}
+		missedOnce = !matched
+		if !matched {
+			if waitErr := waitSteeredWake(ctx, nil, deadline); waitErr != nil {
+				return "", errors.Join(runErr, waitErr)
+			}
+			continue
 		}
 		var attempt steeredWakeAttempt
 		resp, runErr = al.processSteeredSystemWakeOnce(ctx, msg, &attempt)
@@ -1179,6 +1204,11 @@ var steeredWakeAwaitTestHook func(sessionID string)
 // steeredWakeBeforeAdmissionTestHook is a test-only seam fired in a helper
 // wake's pass right before it takes the admission lock. Nil in production.
 var steeredWakeBeforeAdmissionTestHook func(sessionID, messageID string)
+
+// steeredWakeSettleLoadedTestHook is a test-only seam fired on each look of
+// settleSteeredWake after the record (and the result's state) was read and
+// before the live turn and the admission slot are read. Nil in production.
+var steeredWakeSettleLoadedTestHook func(sessionID, messageID string)
 
 // processSteeredSystemWakeOnce is one pass of processSteeredSystemWake: it
 // reads the record and runs every check and the admission from the top.
