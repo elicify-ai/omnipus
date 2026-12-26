@@ -10,6 +10,7 @@
 // another helper's row (FR-007, the #1850 fix).
 
 import { logDiagnostic } from '@/lib/telemetry'
+import { serverFrameText } from '@/lib/system-line-adapter'
 import type { ProviderRetryFrame, ProviderStatusFrame } from '@/lib/api/generated/asyncapi-types'
 import type {
   ProviderHelperNotice,
@@ -118,6 +119,11 @@ export function buildRetryEventData(
     ...(typeof retryFrame.error_code === 'string' && retryFrame.error_code.length > 0
       ? { errorCode: retryFrame.error_code }
       : {}),
+    // Notifications spec §7.4: the server's sentence and the provider facts.
+    ...(serverFrameText(retryFrame) !== undefined ? { text: serverFrameText(retryFrame) } : {}),
+    ...(retryFrame.reason ? { reason: retryFrame.reason } : {}),
+    ...(typeof retryFrame.http_status === 'number' ? { httpStatus: retryFrame.http_status } : {}),
+    ...(retryFrame.provider_says ? { providerSays: retryFrame.provider_says } : {}),
     ...(movedWithinProvider && !movedAcrossProviders
       ? { previousProvider: prev.provider, previousModel: prev.model }
       : {}),

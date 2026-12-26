@@ -9,6 +9,7 @@
 import type { StoreApi } from 'zustand'
 import { generateId } from '@/lib/constants'
 import { logDiagnostic } from '@/lib/telemetry'
+import { serverFrameText } from '@/lib/system-line-adapter'
 import type {
   ProviderFallbackFrame,
   ProviderFallbackNote,
@@ -100,6 +101,7 @@ export function buildFallbackNoteMessage(params: {
   timestamp: string
   message: string
   pickNewModelHint?: boolean
+  providerSays?: string
 }): ChatMessage {
   return {
     id: params.id,
@@ -111,6 +113,7 @@ export function buildFallbackNoteMessage(params: {
     providerFallbackNote: {
       message: params.message,
       ...(params.pickNewModelHint ? { pickNewModelHint: true } : {}),
+      ...(params.providerSays ? { providerSays: params.providerSays } : {}),
     },
   }
 }
@@ -253,7 +256,8 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
     case 'provider_fallback': {
       if (!targetSid) return true
       const fallbackFrame = frame as ProviderFallbackFrame
-      const message = assembleFallbackNoteMessage(
+      // Notifications spec §7.4: the server's sentence when the frame carries one.
+      const message = serverFrameText(fallbackFrame) ?? assembleFallbackNoteMessage(
         fallbackFrame.answered_model,
         fallbackFrame.unavailable_model,
         fallbackFrame.unavailable_code,
@@ -271,6 +275,7 @@ export function handleProviderFrame({ frame, targetSid, get, withBucket }: Provi
         timestamp: new Date().toISOString(),
         message,
         ...(pickNewModelHint ? { pickNewModelHint } : {}),
+        ...(fallbackFrame.provider_says ? { providerSays: fallbackFrame.provider_says } : {}),
       })
       const pairKey = fallbackPairKey(fallbackFrame.unavailable_model, fallbackFrame.answered_model)
       withBucket(targetSid, (b) => {

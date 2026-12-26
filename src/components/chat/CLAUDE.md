@@ -41,9 +41,12 @@ the script or test for each.
   the child's own session), not a gated list of the child's own tool-call
   steps — see `src/hooks/useRunningActivity.ts` and its
   `RECENTLY_FINISHED_CAP`.
-- "Verbose chat" (Settings → Chat, `chat-verbose-switch` in
-  `src/components/settings/ChatSection.tsx`) reveals everything in the
-  thread, every delegate badge included.
+- The chat **Detail level** (Profile → Chat display, `chat-detail-level`
+  in `src/components/settings/ChatSection.tsx`; rules in
+  `src/lib/detail-level.ts`) replaces the old Verbose chat switch. At Normal
+  every other tool call shows as one compact line
+  (`toolVisibility.ts::rendersCompactToolLine`); Verbose and Debug show every
+  card, every delegate badge included.
 
 ## Register
 

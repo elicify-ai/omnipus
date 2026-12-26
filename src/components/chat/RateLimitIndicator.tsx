@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Warning, Clock, X } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 import { IconButton } from '@/components/ui/icon-button'
+import { rateLimitLabel } from '@/lib/system-line-adapter'
 
 export interface RateLimitIndicatorProps {
   scope: 'agent' | 'channel' | 'global'
@@ -50,10 +51,8 @@ export function RateLimitIndicator({
     return () => clearInterval(id)
   }, [remaining])
 
-  const isToolCall = resource === 'tool_call' || !!tool
-  const label = isToolCall
-    ? `Tool call rate limited${tool ? ` (${tool})` : ''}`
-    : 'LLM call rate limited'
+  // §11.2: the same words as the system-line adapter's own-limiter row.
+  const label = rateLimitLabel(resource, tool)
 
   const canRetry = remaining <= 0
 

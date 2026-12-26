@@ -19,7 +19,7 @@
 
 import { create } from 'zustand'
 import type { SystemLineFrame } from '@/lib/api/generated/asyncapi-types'
-import type { Message } from '@/lib/api/generated/openapi-types'
+import { SystemLine as SystemLineSchema } from '@/lib/api/generated/schemas'
 import { carrierToSystemLine, type SystemLineContent } from '@/lib/system-line-adapter'
 
 /** One stored system line: the §7.5 content plus where this copy came from. */
@@ -91,14 +91,27 @@ export function handleSystemLineFrame(frame: { type: string }, targetSid?: strin
 }
 
 /**
- * §7.5 history item 4: REST history projects a saved line to
- * `Message.system_line`. Adds every such line of `messages` to `sessionId`,
- * as history copies, de-duplicated by `line_id` against live copies.
+ * §7.5 history item 4: REST history projects a saved line to the wire
+ * `Message.system_line`, which the history reader keeps on the browser entry
+ * as `systemLine`. Adds every such line of `entries` to `sessionId`, as
+ * history copies, de-duplicated by `line_id` against live copies.
+ *
+ * Read structurally: the browser entry type gains `systemLine` in the history
+ * reader's own change. Each line is checked against the generated
+ * `SystemLine` schema; a line that fails is skipped with one warning naming
+ * only the reason, never its text.
  */
-export function ingestHistorySystemLines(sessionId: string, messages: readonly Message[]): void {
-  const lines = messages.flatMap((message) =>
-    message.system_subtype === 'system_line' && message.system_line !== undefined ? [message.system_line] : [],
-  )
+export function ingestHistorySystemLines(sessionId: string, entries: readonly object[]): void {
+  const lines = entries.flatMap((entry) => {
+    const raw = (entry as { systemLine?: unknown }).systemLine
+    if (raw === undefined) return []
+    const parsed = SystemLineSchema.safeParse(raw)
+    if (!parsed.success) {
+      console.warn('system_line.history_rejected', { sessionId, reason: 'schema' })
+      return []
+    }
+    return [parsed.data]
+  })
   if (lines.length === 0) return
   updateSession(sessionId, (current) => {
     let next = current

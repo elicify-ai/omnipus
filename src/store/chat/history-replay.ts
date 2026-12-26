@@ -24,6 +24,7 @@ import { advanceHistoryEntryGenerations } from '@/lib/historyEntryReads'
 import { logDiagnostic } from '@/lib/telemetry'
 import { validateHistoryMetadata, historyPosition } from '@/lib/api/history-validation'
 import { SessionHistoryResponse as PageSchema } from '@/lib/api/generated/schemas'
+import { ingestHistorySystemLines } from './system-lines'
 
 type Stage = { frame: SessionSnapshotFrame; groups: Map<string, SessionChatState>; generation: number; baseline: Record<string, ChatMessage>; invalid: boolean; progressive: boolean; published: boolean; priorOrder: string[]; priorHistory: SessionChatState['history']; publishedRows: Record<string, ChatMessage>; cancellations: Set<string>; priorBootId: string | undefined; malformed: Set<string>; turns?: Map<string, string> } // not-wire-format: transient projection ownership
 
@@ -448,6 +449,7 @@ export function createHistoryFrameOwner(context: HistorySliceContext) {
         return { ...applyHistoryPageToBucket(live, completedPage, 'latest', baseline), ...completion, ...(live !== b ? { isStreaming: live.isStreaming } : {}) }
       })
       advanceHistoryEntryGenerations(sid, page.entries.map(entry => entry.historyPosition)) // #1452 D2 A2.4 generation rule
+      ingestHistorySystemLines(sid, page.entries) // Notifications spec §7.5: saved system lines, de-duplicated by line_id
       return 'committed'
     } catch (error) {
       const kind = error instanceof SnapshotProtocolError ? error.kind
