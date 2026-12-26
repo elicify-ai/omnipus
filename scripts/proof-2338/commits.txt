@@ -1,0 +1,4 @@
+# One "label full-sha" pair per line: the commits the #2338 proof runs
+# against. The proof builds each commit's own release image and judges the
+# enforce pass on it. "today" is the state that lands next on this branch.
+today bcc0259b87cdf4fa257b0c9066188e2a4c232dbe

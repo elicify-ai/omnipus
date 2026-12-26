@@ -1,0 +1,178 @@
+name: Proof 2338 docker
+
+# Throwaway proof workflow for issue #2338 (run the published image with the
+# sandbox on enforce, started exactly as docs/docker.md documents) and the
+# #2343 saved-allowed-folder case. A scripted model stand-in (as in #2292)
+# drives the turns; no model key is needed and none is read.
+#
+# For the commit listed in scripts/proof-2338/commits.txt it:
+#   1. builds that commit's linux/amd64 release image from its own unchanged
+#      docker/Dockerfile.goreleaser via goreleaser in snapshot mode - the
+#      same path the office packaging dry run uses. Nothing is pulled from a
+#      registry; the image is consumed by its local id only.
+#   2. runs the driver scripts/proof-2338/run.py, which starts the image the
+#      way docs/docker.md documents (bind-mounted host data folder, default
+#      user, no extra privileges) once with nothing set, once with ONLY
+#      OMNIPUS_SANDBOX_MODE=enforce (the judged pass, the full
+#      row set plus a container restart), once and twice with the
+#      Docker default seccomp profile minus openat2 (the #2292 case: the
+#      kernel or profile cannot do it - Omnipus still starts and says so),
+#      and once more for the #2343 saved-allowed-folder case. It judges
+#      every row from the recorded tool results, the mounted data folder and
+#      docker exec - never from the model's words - and prints only fixed
+#      pass/fail lines.
+#
+# This repository and its logs are public: NO artifact is uploaded, and no
+# raw output is printed.
+#
+# Trigger isolation: by hand (workflow_dispatch) or on push to this branch
+# name only, never on pull requests. Every other push trigger in
+# .github/workflows/ lists explicit branch filters (main, release/v0.1.1,
+# feat/macos-seatbelt-enablement, packaging/office-dryrun) and none matches
+# teama/2338-docker-proof, so no other workflow starts through the push.
+
+on:
+  push:
+    branches:
+      - teama/2338-docker-proof
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Read the commit list
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      has_commits: ${{ steps.plan.outputs.has_commits }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Plan the proof run
+        id: plan
+        run: python3 scripts/proof-2338/plan.py scripts/proof-2338 >> "$GITHUB_OUTPUT"
+
+  proof:
+    name: Proof (${{ matrix.label }}, scripted model)
+    needs: plan
+    if: needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+
+      - name: Setup Go from go.mod
+        id: setup-go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: src/go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build the PDF renderer and document runtime components
+        # The same builder the packaging dry run uses, for the linux/amd64
+        # components the release image carries: the office-preview row needs
+        # the packaged PDF renderer inside the image.
+        run: bash src/scripts/office-pack/build-components.sh linux-amd64 "$RUNNER_TEMP/components" "$RUNNER_TEMP/components-dl"
+
+      - name: Lay out the components for the image build
+        run: |
+          set -euo pipefail
+          mkdir -p src/build/components/linux_amd64
+          cp -a "$RUNNER_TEMP/components/stage/pdfium" src/build/components/linux_amd64/pdfium
+          cp -a "$RUNNER_TEMP/components/stage/documents" src/build/components/linux_amd64/documents
+          # The unchanged goreleaser config lists both platforms' component
+          # folders as docker build context and builds the arm64 image too.
+          # This proof runs the amd64 image only, so the arm64 folders stay
+          # empty placeholders; that image is never started.
+          mkdir -p src/build/components/linux_arm64/pdfium src/build/components/linux_arm64/documents
+          # The checksum step wants every platform's download file to exist.
+          # None of them goes into the image, so empty placeholders do.
+          mkdir -p src/build/components/release
+          grep -oE 'build/components/release/[A-Za-z0-9_.]+' src/.goreleaser.yaml | sort -u |
+            while read -r f; do [ -e "src/$f" ] || : > "src/$f"; done
+          ls src/build/components/release
+
+      - name: Build the release image (goreleaser snapshot)
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: ~> v2
+          args: release --snapshot --clean
+          workdir: src
+        env:
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          GOVERSION: ${{ steps.setup-go.outputs.go-version }}
+
+      - name: Find the built amd64 image
+        run: |
+          set -euo pipefail
+          image_id="$(docker image ls --format '{{.ID}} {{.Repository}}:{{.Tag}}' | awk '$2 ~ /omnipus:.*-amd64$/ {print $1; exit}' | head -n 1)"
+          if [ -z "$image_id" ]; then
+            echo "::error::no locally built omnipus amd64 image was found (nothing is pulled from a registry)"
+            exit 1
+          fi
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+
+      - name: Record what is in the image
+        run: |
+          set -euo pipefail
+          built="$(sha256sum src/dist/omnipus_linux_amd64*/omnipus | cut -d' ' -f1)"
+          inside="$(docker run --rm --entrypoint sha256sum "$IMAGE_ID" /usr/local/bin/omnipus | cut -d' ' -f1)"
+          echo "program built=$built in-image=$inside"
+          [ "$built" = "$inside" ] || { echo "::error::the program in the image is not the one built here"; exit 1; }
+          files="$RUNNER_TEMP/image-files.txt"
+          docker run --rm --entrypoint find "$IMAGE_ID" / -xdev -type f -not -path '/proc/*' -not -path '/sys/*' > "$files"
+          echo "files in image: $(wc -l < "$files")"
+          echo "packaged files by folder:"
+          grep '^/usr/local/' "$files" | cut -d/ -f1-7 | sort | uniq -c | awk "NR<=60"
+          if grep -E '/(pdfium|documents)_(linux|darwin|windows)_(amd64|arm64)\.(tar\.gz|zip)$' "$files"; then
+            echo "::error::a placeholder download file is in the image"
+            exit 1
+          fi
+          echo "placeholder download files in image: 0"
+
+      # The driver runs as root: the container is root and writes the mounted
+      # ./data with owner-only permissions, so the runner user could not read
+      # cli.token or the session transcripts. Everything the driver needs is
+      # passed on the command line; the job summary path is the only variable
+      # sudo must keep. No key exists in this proof (scripted model), so none
+      # can leak.
+      - name: Run the proof (scripted model)
+        run: |
+          set -euo pipefail
+          sudo --preserve-env=GITHUB_STEP_SUMMARY \
+            python3 scripts/proof-2338/run.py \
+            --mode scripted \
+            --label "${{ matrix.label }}" \
+            --sha "${{ matrix.sha }}" \
+            --repo src \
+            --image "$IMAGE_ID"
