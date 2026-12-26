@@ -51,6 +51,82 @@ func mountNearVault(t *testing.T) (string, string) {
 	return home, ws
 }
 
+// renderedRowPaths reads the row identities out of the compact text the tool
+// hands the model. Each row line starts with its identity (for a plain note,
+// its path), padded, then two spaces and the title; the QUERY line above and
+// any note text are not rows. Reading the rows this way — rather than searching
+// the whole answer for a path — is the point: the near path echoed in QUERY
+// would otherwise count as a hit even when no row came back.
+func renderedRowPaths(t *testing.T, text string) []string {
+	t.Helper()
+	lines := strings.Split(text, "\n")
+	// render.go's writeHeader writes non-empty lines, then writeRows opens the
+	// row block with one blank line.
+	start := 0
+	for start < len(lines) && lines[start] != "" {
+		start++
+	}
+	if start == len(lines) {
+		t.Fatalf("no blank line separates the header from a row block in:\n%s", text)
+	}
+	var paths []string
+	for _, line := range lines[start+1:] {
+		if line == "" || strings.HasPrefix(line, "TOTALS: ") || line == "GROUPS" ||
+			strings.HasPrefix(line, "PLAN ") || strings.HasPrefix(line, "PROBLEMS (") ||
+			line == "NEXT" || strings.HasPrefix(line, "… ") {
+			break
+		}
+		end := strings.Index(line, "  ")
+		if end < 0 {
+			paths = append(paths, strings.TrimRight(line, " "))
+			continue
+		}
+		paths = append(paths, line[:end])
+	}
+	return paths
+}
+
+// requireCompleteRows demands that the answer reports itself complete and that
+// its row set is EXACTLY want — every wanted path once, and no extra row. A
+// path that appears only in QUERY or in a note's text is not a row.
+func requireCompleteRows(t *testing.T, text string, want []string) {
+	t.Helper()
+	verdict, _, _ := strings.Cut(text, "\n")
+	if !strings.HasPrefix(verdict, "COMPLETE: yes") {
+		t.Fatalf("the answer does not report itself complete (first line = %q):\n%s", verdict, text)
+	}
+	if strings.Contains(verdict, "more: cursor") {
+		t.Fatalf("the complete verdict still carries a cursor — the answer is only partial: %q", verdict)
+	}
+	got := renderedRowPaths(t, text)
+	seen := make(map[string]int, len(got))
+	for _, p := range got {
+		seen[p]++
+	}
+	inWant := make(map[string]bool, len(want))
+	for _, w := range want {
+		inWant[w] = true
+		if seen[w] == 0 {
+			t.Fatalf("the row set does not name %q as a row path — one hop from the anchor must reach the "+
+				"body link, the header-field link and the neighbour folder alike; rows seen: %v\nfull answer:\n%s",
+				w, got, text)
+		}
+	}
+	for p, n := range seen {
+		if !inWant[p] {
+			t.Fatalf("the row set carries %q, which is not one of the %d expected rows %v — a path in the "+
+				"QUERY text or in a note is not a hit; rows seen: %v\nfull answer:\n%s",
+				p, len(want), want, got, text)
+		}
+		if n != 1 {
+			t.Fatalf("row path %q appears %d times, want once; rows seen: %v\nfull answer:\n%s", p, n, got, text)
+		}
+	}
+	if len(got) != len(want) {
+		t.Fatalf("the row set has %d rows %v, want exactly %d %v\nfull answer:\n%s", len(got), got, len(want), want, text)
+	}
+}
+
 func TestFindTool_NearWalksAMountedVaultEndToEnd(t *testing.T) {
 	home, ws := mountNearVault(t)
 	findTool := NewFindTool(home)
@@ -61,14 +137,12 @@ func TestFindTool_NearWalksAMountedVaultEndToEnd(t *testing.T) {
 		if res.IsError {
 			t.Fatalf("a near over a mounted vault refused; the agent's own question must answer:\n%s", res.ForLLM)
 		}
-		for _, want := range []string{
+		// Exactly the anchor and its three one-hop neighbours. The zero-byte
+		// sub/Empty [draft].md note is linked from nowhere, so it must not be a
+		// row, and sub/Anchor.md echoed in the QUERY line alone is not enough.
+		requireCompleteRows(t, res.ForLLM, []string{
 			"sub/Anchor.md", "sub/Sub Neighbour.md", "sub/Sub Header.md", "other/Far Neighbour.md",
-		} {
-			if !strings.Contains(res.ForLLM, want) {
-				t.Fatalf("the near answer does not name %s — one hop from the anchor must reach the body "+
-					"link, the header-field link and the neighbour folder alike; got:\n%s", want, res.ForLLM)
-			}
-		}
+		})
 	})
 
 	t.Run("a zero-byte note is a legal near anchor", func(t *testing.T) {
@@ -78,11 +152,9 @@ func TestFindTool_NearWalksAMountedVaultEndToEnd(t *testing.T) {
 			t.Fatalf("a zero-byte note refused as a near anchor — a note with no bytes is still a real "+
 				"note the walk must answer by name; got:\n%s", res.ForLLM)
 		}
-		if !strings.Contains(res.ForLLM, "sub/Empty [draft].md") {
-			t.Fatalf("the near answer does not name the zero-byte start note itself (hop 0):\n%s", res.ForLLM)
-		}
-		if strings.Contains(res.ForLLM, "sub/Anchor.md") {
-			t.Fatalf("the zero-byte note carries no links, yet the answer names other notes:\n%s", res.ForLLM)
-		}
+		// Exactly the zero-byte start note itself (hop 0) — the anchor has no
+		// links, so no other note is a row, and the path echoed in QUERY does
+		// not by itself count as the row.
+		requireCompleteRows(t, res.ForLLM, []string{"sub/Empty [draft].md"})
 	})
 }

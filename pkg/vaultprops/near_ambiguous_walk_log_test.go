@@ -89,6 +89,19 @@ func ambiguityLines(lines []string) []string {
 	return out
 }
 
+// lineCarriesAttr reports whether the captured line carries key=value as one
+// whole space-delimited attribute. The handler renders each attribute as
+// key=value, so a whole-token match demands the attribute's own value — not a
+// digit that happens to appear inside another number or name on the line.
+func lineCarriesAttr(line, key, value string) bool {
+	for _, field := range strings.Fields(line) {
+		if field == key+"="+value {
+			return true
+		}
+	}
+	return false
+}
+
 // ambiguousWalkCorpus builds a plain-note corpus with an anchor whose body
 // links to FIVE differently named targets, each of which is ambiguous (two
 // notes share its basename), plus a second Anchor note that makes the start
@@ -168,8 +181,9 @@ func TestNearWalk_AmbiguousTargetsWriteOneLineForTheWholeWalk(t *testing.T) {
 			"for the whole walk; lines seen:\n%s", len(lines), strings.Join(lines, "\n"))
 	}
 	line := lines[0]
-	if !strings.Contains(line, "5") {
-		t.Fatalf("the walk's one line does not quote the number of ambiguous targets (5): %q", line)
+	if !lineCarriesAttr(line, "ambiguous_names", "5") {
+		t.Fatalf("the walk's one line does not carry the attribute ambiguous_names=5 for the five ambiguous "+
+			"targets (a mere digit 5 somewhere on the line is not the count): %q", line)
 	}
 	examples := 0
 	for _, n := range []string{"Harbour", "Quay", "Pier", "Beacon", "Cove"} {
