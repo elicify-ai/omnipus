@@ -38,6 +38,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -280,8 +281,18 @@ func workdirTopInner(t *testing.T) {
 		return
 	}
 	home0 := mkdirTempUnderRoot(t, os.Getenv(workdirTopRootAreaEnv))
-	require.NoError(t, backend.Apply(
-		sandbox.DefaultPolicyForModel(sandbox.FilesystemModelOpen, filepath.Join(home0, "boot"), nil, nil, nil, nil)))
+	// Landlock restricts only the OS thread that applied the rules, and Go
+	// moves goroutines between threads, so this run's later set-up and
+	// clean-up would sometimes land on the restricted thread and fail. The
+	// goroutine below locks its thread and never unlocks it: when it ends,
+	// Go retires the thread, and the restriction cannot reach later work.
+	applyErr := make(chan error, 1)
+	go func() {
+		runtime.LockOSThread()
+		applyErr <- backend.Apply(
+			sandbox.DefaultPolicyForModel(sandbox.FilesystemModelOpen, filepath.Join(home0, "boot"), nil, nil, nil, nil))
+	}()
+	require.NoError(t, <-applyErr)
 	rep.Supported = true
 
 	variant := func(name string, docRuntime, withInstall bool) {
