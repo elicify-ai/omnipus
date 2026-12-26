@@ -526,7 +526,8 @@ python3 -m venv --system-site-packages "$OMNIPUS_ENV_PREFIX/venv" && "$OMNIPUS_E
 ```
 
 The environment lives inside the run's own install folder
-(`$OMNIPUS_ENV_PREFIX`, the only place a setup run may write), and
+(`$OMNIPUS_ENV_PREFIX`, outside God Mode the only place a setup run may
+write), and
 `--system-site-packages` keeps the five document libraries visible in it. The
 run prints that environment's interpreter; the agent then calls that printed
 path in full for the steps that need the new package. Installing from PyPI

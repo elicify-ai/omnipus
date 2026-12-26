@@ -48,7 +48,7 @@ func postMcpServer(t *testing.T, api *restAPI, name string) *httptest.ResponseRe
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
-	api.HandleMCPServers(w, r)
+	serveMCPServersWithSnapshot(api, w, r)
 	return w
 }
 

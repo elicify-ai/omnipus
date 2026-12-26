@@ -109,10 +109,10 @@ func SpawnBackgroundChild(
 
 	// Stdio: bind stdin to an empty reader, and route stdout/stderr to a
 	// log file inside the workspace so operators can debug a silently-dying
-	// dev server. os/exec opens /dev/null for nil streams, which is blocked
-	// by the gateway's Landlock policy (no /dev access), so leaving them nil
-	// is not an option. Falls back to io.Discard when the workspace is
-	// unwritable (god-mode without a workspaceDir).
+	// dev server. os/exec opens /dev/null for nil streams on the thread that
+	// starts the child, which already carries the child's Landlock rules, so
+	// leaving them nil would depend on those rules allowing it. Falls back to
+	// io.Discard when the workspace is unwritable (god-mode without a workspaceDir).
 	//
 	// B1.4-e: Open with O_APPEND only (no O_TRUNC) so that successive spawns
 	// accumulate log output rather than silently discarding the previous run's

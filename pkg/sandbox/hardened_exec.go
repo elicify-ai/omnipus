@@ -26,13 +26,12 @@
 //     gateway exits). No DACL / Restricted Token / AppContainer.
 //
 // Landlock + seccomp are NOT applied by this package's per-child hardening.
-// They are process-wide state established once by the gateway at boot (Linux
-// >= 5.13, enforce/permissive mode only) and are inherited by fork()ed
-// children of any thread that carries the Landlock domain. Because Go's M:N
-// scheduler may run the spawning goroutine on a worker thread that never had
-// restrict_self applied, the Run and StartLocked entry points lock a fresh OS
-// thread and call restrictCurrentThreadIfNeeded BEFORE forking so the child
-// reliably inherits the kernel sandbox. Callers that build their own *exec.Cmd
+// The gateway sets both up once at boot (Linux >= 5.13, enforce/permissive
+// mode only). The seccomp filter covers every thread of the process, so every
+// child inherits it. Landlock rules belong to one thread and the gateway's own
+// threads carry none, so the Run and StartLocked entry points lock a fresh OS
+// thread and call restrictCurrentThreadIfNeeded BEFORE forking; the child
+// inherits the rules from that thread. Callers that build their own *exec.Cmd
 // and use ApplyChildHardening directly (instead of Run/StartLocked) do NOT get
 // that per-thread re-apply and must perform the spawn on an already-restricted
 // thread themselves (bash's background-session path routes through StartLocked

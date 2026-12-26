@@ -808,7 +808,7 @@ export function ComposerBody({ conversation, composerRuntime }: { conversation: 
           vertical breathing room the focus ring on the controls was cut off
           at the top. Compact h-7 controls + py-0.5 keeps the ring visible. */}
       {profile.contextRow && <div
-        className="flex items-center gap-[var(--space-1)] min-w-0 overflow-x-auto px-[var(--space-1)] py-[var(--space-1)]"
+        className="flex flex-wrap items-center gap-[var(--space-1)] min-w-0 overflow-x-auto px-[var(--space-1)] py-[var(--space-1)]"
         style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' } as React.CSSProperties}
       >
         {/* Model. The agent picker is gone (FR-007). Attach lives INSIDE the

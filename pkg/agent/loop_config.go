@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -172,7 +173,7 @@ func (al *AgentLoop) ReloadProviderAndConfig(
 	al.mu.Unlock()
 	unlockPairing()
 
-	al.endAllowancesOnReload(oldCfg, cfg)
+	al.endAllowancesOnReload(ctx, oldCfg, cfg)
 
 	al.hookRuntime.reset(al)
 	configureHookManagerFromConfig(al.hooks, cfg)
@@ -287,11 +288,22 @@ func (al *AgentLoop) SwapConfig(newCfg *config.Config) {
 // allowances of every tool or skill permission the mutation changed are
 // ended (the same rule as a reload), outside al.mu.
 func (al *AgentLoop) MutateConfig(fn func(*config.Config) error) error {
+	return al.MutateConfigContext(context.Background(), fn)
+}
+
+// MutateConfigContext is MutateConfig with the conversation's recorded owner
+// as the audit name. An empty owner records "system". Screen writers do not
+// use this function; they pass their signed-in user's context separately.
+func (al *AgentLoop) MutateConfigContext(ctx context.Context, fn func(*config.Config) error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx = context.WithValue(ctx, ctxkey.UserContextKey{}, tools.ToolSessionOwner(ctx))
 	oldCfg, newCfg, err := al.mutateConfigLocked(fn)
 	if err != nil {
 		return err
 	}
-	al.endAllowancesOnReload(oldCfg, newCfg)
+	al.endAllowancesOnReload(ctx, oldCfg, newCfg)
 	return nil
 }
 

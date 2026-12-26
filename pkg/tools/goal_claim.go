@@ -122,7 +122,7 @@ func (t *GoalClaimTool) Category() ToolCategory { return CategoryTasks }
 
 // Description implements Tool.
 func (t *GoalClaimTool) Description() string {
-	return "Claim THIS session's active goal as done, blocked, or waiting on the operator (ADR-084). " +
+	return "Claim THIS session's active goal as done, blocked, or waiting on the operator. " +
 		"status:met means you believe the goal's acceptance criteria are satisfied. If any direct child " +
 		"sub-agent is queued or actively running, the met claim is rejected immediately; wait for them to finish " +
 		"or cancel them, then claim again. With no queued or actively running direct child, a valid met claim " +

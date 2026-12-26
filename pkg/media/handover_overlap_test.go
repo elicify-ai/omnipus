@@ -149,7 +149,7 @@ func TestReview6b_QueuedOldSaveCannotOverwriteLiveRegistry(t *testing.T) {
 		unblock()
 	}
 	live.SaveRegistry()
-	before, err := readPersistedRefs(registryPath())
+	before, err := readPersistedRefs(registryPath(TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func TestReview6b_QueuedOldSaveCannotOverwriteLiveRegistry(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("old callback never returned")
 	}
-	after, err := readPersistedRefs(registryPath())
+	after, err := readPersistedRefs(registryPath(TempDir()))
 	if err != nil {
 		t.Fatal(err)
 	}

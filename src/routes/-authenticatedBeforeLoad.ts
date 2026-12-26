@@ -12,8 +12,10 @@ import { captureLoginReturn } from './-loginReturn'
 // websocket, polling), the server says who is signed in and that identity is
 // recorded. Every sign-in ends in a reload, so this runs after each one. The
 // page never reloads by itself: a failed check throws IdentityCheckError,
-// whose error page offers Retry (src/components/shared/RouteErrorFallback.tsx).
+// whose error page retries automatically and offers Retry
+// (src/components/shared/RouteErrorFallback.tsx).
 let identityRecorded = false
+let identityCheckRetryDelayMs = 1_000
 
 type AuthenticatedRouteContext = {
   location?: { href?: string }
@@ -82,8 +84,16 @@ async function checkSignedIn(routeContext: AuthenticatedRouteContext): Promise<v
   }
   if (identityRecorded) return
   // The first check asked the server, so no answer here means it failed
-  // (network, server error): start nothing.
-  if (signedInAs === undefined) throw new IdentityCheckError()
+  // (network, server error): start nothing. Keep the retry rhythm here, not
+  // in the error component, so remounting that component cannot reset it.
+  if (signedInAs === undefined) {
+    const retryDelayMs = identityCheckRetryDelayMs
+    identityCheckRetryDelayMs = Math.min(identityCheckRetryDelayMs * 2, 30_000)
+    throw new IdentityCheckError(retryDelayMs, () => {
+      identityCheckRetryDelayMs = 1_000
+    })
+  }
+  identityCheckRetryDelayMs = 1_000
   const auth = useAuthStore.getState()
   if (auth.username !== signedInAs) auth.setUsername(signedInAs)
   identityRecorded = true

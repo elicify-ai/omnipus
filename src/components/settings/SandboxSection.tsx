@@ -927,7 +927,7 @@ export function SandboxSection(): React.ReactElement {
   function resolveDescription(): string | null {
     if (!statusData) return null
     if (kernelSandboxOn) {
-      return 'Child processes are restricted at the kernel level using Linux Landlock and seccomp-BPF. This provides strong isolation.'
+      return "The kernel sandbox is on. It limits which files agents' shell commands and environment setup can use."
     }
     if (statusData.kernel_level) {
       if (statusData.mode === 'permissive') {

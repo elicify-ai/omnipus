@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // hardlinkScanBudget caps how many directory entries one IsCarveOut call may
@@ -179,11 +180,15 @@ func aliasesSecretDirectory(candidate string, policy FSPolicy) bool {
 			if homeDev, haveHomeDev := deviceID(homeInfo); haveDev && haveHomeDev && homeDev != candidateDev {
 				return false
 			}
+			// The turn's own places are its own files like the work dir:
+			// installers link files from their cache into the environment.
+			// Everything else under the home is still scanned, so a link
+			// whose other end is a protected file is still found.
 			skip := cleanWorkDir
 			if !isProperDescendant(cleanWorkDir, cleanHome) {
 				skip = ""
 			}
-			found, decided := scanForSameFile(cleanHome, skip, info, &budget)
+			found, decided := scanForSameFile(cleanHome, skip, info, &budget, ownPlacePaths(policy)...)
 			if !decided || found {
 				return true
 			}
@@ -192,8 +197,20 @@ func aliasesSecretDirectory(candidate string, policy FSPolicy) bool {
 	return false
 }
 
+// ownPlacePaths returns the cleaned paths of the turn's own places.
+func ownPlacePaths(policy FSPolicy) []string {
+	paths := make([]string, 0, len(policy.HomeGuard.OwnPlaces))
+	for _, place := range policy.HomeGuard.OwnPlaces {
+		if place.Path != "" {
+			paths = append(paths, filepath.Clean(place.Path))
+		}
+	}
+	return paths
+}
+
 // scanForSameFile walks root looking for a regular file that is the same file
-// as target, skipping the subtree at skip (empty means skip nothing).
+// as target, skipping the subtree at skip (empty means skip nothing) and
+// the subtrees at alsoSkip.
 //
 // Returns (found, decided). decided=false means the walk could not be
 // completed — a listing error or an exhausted budget — and the caller must
@@ -202,12 +219,12 @@ func aliasesSecretDirectory(candidate string, policy FSPolicy) bool {
 // Lstat semantics (WalkDir's default) rather than Stat: a hard link shares an
 // inode, a symlink does not, so following symlinks would add cost and cycle
 // risk while finding nothing this is looking for.
-func scanForSameFile(root, skip string, target os.FileInfo, budget *int) (found, decided bool) {
+func scanForSameFile(root, skip string, target os.FileInfo, budget *int, alsoSkip ...string) (found, decided bool) {
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		if skip != "" && p == skip {
+		if (skip != "" && p == skip) || slices.Contains(alsoSkip, p) {
 			return fs.SkipDir
 		}
 		if *budget <= 0 {

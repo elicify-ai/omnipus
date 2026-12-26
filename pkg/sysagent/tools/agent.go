@@ -21,6 +21,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/datamodel"
 	"github.com/elicify-ai/omnipus/pkg/entity"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/memrooms"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -1337,7 +1338,8 @@ func RunAgentDeleteCascade(omnipusHome, agentID, revision string, sessions Agent
 
 // runAgentDeleteCleanup runs the cleanup steps of the delete cascade, in
 // order, into res: the agent's own sessions (stopped first), its task
-// assignments, its workspace references and its end-of-chat summary files.
+// assignments, its workspace references, its end-of-chat summary files and its
+// installed programs with their document cache.
 // A failed step is a warning in res.Warnings; it never touches the record.
 // RunAgentDeleteCascade and RunAgentDeleteCascadeGuarded share it, so the two
 // cannot drift on the order. verifySessions (guarded cascade only) checks the
@@ -1382,6 +1384,19 @@ func runAgentDeleteCleanup(omnipusHome, agentID string, sessions AgentSessionSto
 	// directory and never a claimed success.
 	w = cascadeDeleteAgentCarryForwardFiles(omnipusHome, agentID)
 	res.Warnings = append(res.Warnings, w...)
+
+	// Step 2c: the programs installed for the agent's own folder and its
+	// document cache. They live beside that folder in the data folder.
+	if err := environmentsetup.RemoveWorkdirPlaces(omnipusHome, environmentsetup.AgentKey(agentID)); err != nil {
+		// The warnings reach the answer to the caller; the paths stay in the log.
+		slog.Warn("sysagent: agent delete: failed to remove installed programs and document cache",
+			"agent_id", agentID, "error", err)
+		reason := ""
+		if errors.Is(err, environmentsetup.ErrInstallRunning) {
+			reason = " because an installation is still running for this agent"
+		}
+		res.Warnings = append(res.Warnings, "installed programs or document cache could not be removed"+reason+"; see server logs")
+	}
 	return nil
 }
 

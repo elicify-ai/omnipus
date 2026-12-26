@@ -61,6 +61,9 @@ func RegisterTurnPolicyBase(in *TurnPolicyInput) {
 		return
 	}
 	cp := *in
+	if cp.HomeRealPath == "" {
+		_, cp.HomeRealPath = dataFolderAnchor(cp)
+	}
 	cp.AllowedPaths = append([]string(nil), in.AllowedPaths...)
 	cp.AllowedExecPaths = append([]string(nil), in.AllowedExecPaths...)
 	cp.BindPorts = append([]uint16(nil), in.BindPorts...)

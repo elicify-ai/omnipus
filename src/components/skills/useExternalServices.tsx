@@ -4,7 +4,7 @@
 // cannot connect shows its reason with Retry and Edit. Adding and editing use
 // McpServerModal, whose local-program confirm is the S-63 dialog.
 
-import { useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CircleNotch, PencilSimple, PlugsConnected, Plus, Trash } from '@phosphor-icons/react'
 import { deleteMcpServer, fetchMcpServers, isApiError, testMcpServer, updateMcpServer, type McpServer } from '@/lib/api'
@@ -13,6 +13,7 @@ import { Callout, CalloutActions, CalloutDescription } from '@/components/ui/cal
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { IconButton } from '@/components/ui/icon-button'
 import { Switch } from '@/components/ui/switch'
+import { useDevModeBypassKnown } from '@/hooks/useDevModeBypassKnown'
 import { useUiStore } from '@/store/ui'
 import { McpServerModal } from './McpServerModal'
 
@@ -43,6 +44,10 @@ function reasonOf(err: unknown): string {
 export function useExternalServices(disabled: boolean) {
   const client = useQueryClient()
   const addToast = useUiStore((s) => s.addToast)
+  const { known } = useDevModeBypassKnown()
+  const bypassNoteId = useId()
+  const writesDisabled = disabled || known
+  const describedBy = known ? bypassNoteId : undefined
   const serversQuery = useQuery({ queryKey: ['mcp-servers'], queryFn: fetchMcpServers })
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<McpServer | null>(null)
@@ -117,19 +122,26 @@ export function useExternalServices(disabled: boolean) {
         )}
         <Switch
           checked={on}
-          disabled={disabled || toggle.isPending}
+          disabled={writesDisabled || toggle.isPending}
           onCheckedChange={(checked) => toggle.mutate({ id: server.id, enabled: checked })}
           aria-label={`${server.name} on`}
+          aria-describedby={describedBy}
           data-testid={`service-switch-${server.id}`}
           className={SWITCH_CLASS}
         />
-        <IconButton aria-label={`Test ${server.name}`} disabled={disabled || testing === server.id} onClick={() => void test(server)} className={ICON_CLASS}>
+        <IconButton
+          aria-label={`Test ${server.name}`}
+          aria-describedby={describedBy}
+          disabled={writesDisabled || testing === server.id}
+          onClick={() => void test(server)}
+          className={ICON_CLASS}
+        >
           {testing === server.id ? <CircleNotch size={14} className="animate-spin" /> : <PlugsConnected size={14} />}
         </IconButton>
-        <IconButton aria-label={`Edit ${server.name}`} disabled={disabled} onClick={() => edit(server)} className={ICON_CLASS}>
+        <IconButton aria-label={`Edit ${server.name}`} aria-describedby={describedBy} disabled={writesDisabled} onClick={() => edit(server)} className={ICON_CLASS}>
           <PencilSimple size={14} />
         </IconButton>
-        <IconButton aria-label={`Remove ${server.name}`} disabled={disabled} onClick={() => setRemoving(server)} className={ICON_CLASS}>
+        <IconButton aria-label={`Remove ${server.name}`} aria-describedby={describedBy} disabled={writesDisabled} onClick={() => setRemoving(server)} className={ICON_CLASS}>
           <Trash size={14} />
         </IconButton>
       </div>
@@ -143,18 +155,31 @@ export function useExternalServices(disabled: boolean) {
       <Callout variant="error" className="my-[var(--space-2)]">
         <CalloutDescription>{server.status_reason ?? `${server.name} cannot connect.`}</CalloutDescription>
         <CalloutActions>
-          <Button size="sm" variant="outline" disabled={disabled || testing === server.id} onClick={() => void test(server)}>Retry</Button>
-          <Button size="sm" variant="ghost" disabled={disabled} onClick={() => edit(server)}>Edit</Button>
+          <Button size="sm" variant="outline" aria-describedby={describedBy} disabled={writesDisabled || testing === server.id} onClick={() => void test(server)}>Retry</Button>
+          <Button size="sm" variant="ghost" aria-describedby={describedBy} disabled={writesDisabled} onClick={() => edit(server)}>Edit</Button>
         </CalloutActions>
       </Callout>
     )
   }
 
   const addButton = (
-    <Button size="sm" variant="outline" disabled={disabled} className="gap-[var(--space-1)] pointer-coarse:min-h-[var(--target-touch-minimum)]" onClick={() => edit(null)}>
+    <Button size="sm" variant="outline" aria-describedby={describedBy} disabled={writesDisabled} className="gap-[var(--space-1)] pointer-coarse:min-h-[var(--target-touch-minimum)]" onClick={() => edit(null)}>
       <Plus size={13} aria-hidden="true" />
       Add service
     </Button>
+  )
+
+  const bypassNote = (
+    <div id={bypassNoteId} aria-live="polite" className="empty:absolute">
+      {known && (
+        <p
+          data-testid="mcp-bypass-unavailable-note"
+          className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] italic"
+        >
+          Not available while development-mode bypass is active.
+        </p>
+      )}
+    </div>
   )
 
   const dialogs = (
@@ -183,5 +208,5 @@ export function useExternalServices(disabled: boolean) {
     </>
   )
 
-  return { serversQuery, extraGroups, controls, notice, addButton, dialogs }
+  return { serversQuery, extraGroups, controls, notice, addButton, bypassNote, dialogs }
 }

@@ -68,6 +68,9 @@ func newFixWaveHandlerWithAudit(
 		},
 	}
 	cfg.Tools.Browser.LiveViewEnabled = true
+	// The shipped default (#1302): a bare struct carries false, which switches
+	// the whole browser family off.
+	cfg.Tools.Browser.Enabled = config.DefaultConfig().Tools.Browser.Enabled
 	cfg.Tools.Browser.TakeControlEnabled = true
 	if mutate != nil {
 		mutate(cfg)

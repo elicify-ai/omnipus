@@ -3,7 +3,7 @@ name: connect-channel
 description: Use when the person asks to connect a channel platform to an agent's workspace; one call configures, binds, enables and live-tests, and the result always separates proven facts from not-tested ones.
 metadata:
   category: tools
-  display_name: Connect Channel (W13)
+  display_name: Connect Channel
 ---
 # Connect a channel (W13)
 

@@ -40,14 +40,17 @@ const thinkingBindingBeta = "thinking-binding-controls-2026-08-01"
 
 // preservedThinkingModels are the models that run the conversation check on
 // replayed thinking blocks (Anthropic preserved-thinking documentation: Claude
-// Fable 5.1 / 5.2, Claude Mythos 5.1 / 5.2, Claude Opus 5.5, Claude Sonnet
-// 5.5, Claude Haiku 5.5). Each runs adaptive thinking when the request names
+// Fable 5.1 / 5.2, Claude Mythos 5.1 / 5.2, Claude Opus 5.5 / 5.6, Claude
+// Sonnet 5.5 / 5.6, Claude Haiku 5.5;
+// https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks,
+// fetched 2026-12-25). Each runs adaptive thinking when the request names
 // no thinking configuration, which is what lets a provider-default request
 // state adaptive thinking for block_binding.
 var preservedThinkingModels = []string{
 	"claude-fable-5-1", "claude-fable-5-2",
 	"claude-mythos-5-1", "claude-mythos-5-2",
 	"claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5",
+	"claude-opus-5-6", "claude-sonnet-5-6",
 }
 
 // preservedThinkingModel reports whether model is one of
@@ -68,13 +71,16 @@ func preservedThinkingModel(model string) bool {
 // temperature, top_p, or top_k values return a 400 error on every request".
 // The Haiku 5.5 migration guide says to omit the fields:
 // https://platform.claude.com/docs/en/models/haiku-5-5/migration-guide
+// So do the Opus 5.6 and Sonnet 5.6 guides (fetched 2026-12-25):
+// https://platform.claude.com/docs/en/models/opus-5-6/migration-guide
+// https://platform.claude.com/docs/en/models/sonnet-5-6/migration-guide
 var samplingRejectedModels = []string{
 	"claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
 	"claude-mythos-5", "claude-mythos-5-1", "claude-mythos-5-2",
 	"claude-mythos-preview",
-	"claude-opus-5", "claude-opus-5-5",
+	"claude-opus-5", "claude-opus-5-5", "claude-opus-5-6",
 	"claude-opus-4-8", "claude-opus-4-7",
-	"claude-sonnet-5", "claude-sonnet-5-5",
+	"claude-sonnet-5", "claude-sonnet-5-5", "claude-sonnet-5-6",
 	"claude-haiku-5-5",
 }
 

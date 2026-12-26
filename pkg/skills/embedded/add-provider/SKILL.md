@@ -1,9 +1,9 @@
 ---
 name: add-provider
-description: Use when the user wants to add or change an AI provider or its key (W12).
+description: Use when the user wants to add or change an AI provider or its key.
 metadata:
   category: tools
-  display_name: Add or Change Provider (W12)
+  display_name: Add or Change Provider
 ---
 # Add or change an AI provider (W12)
 

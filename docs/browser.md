@@ -14,6 +14,10 @@ If the video cannot connect, you get an error with a reason and a Retry button �
 
 On a fresh install, Mia and Jim have browser tools. Omnipus and the shipped workers do not. Operators can change supported capability settings — see [agents](agents.md) and [tools](tools.md).
 
+An operator can also switch the whole browser off in the server settings (`tools.browser.enabled: false`). When it is off, no agent is offered browser tools and the managed browser used for browsing is closed. An open live browser panel stays open with "The browser is switched off in the settings (tools.browser.enabled) — an operator can turn it back on." and a Retry button. After an operator sets the switch back to `true` and the change has been applied, select Retry to reconnect. Retry does not change the setting; while browsing is off, it shows the same notice again. Setting it back to `true` brings the browser back with the same tool rules as before. While the browser is off, **Skills & Tools** and an agent's **Tools** tab still list the browser tools with their saved permission; that is the permission kept for later, not a sign that agents can use them. Agents' Word, Excel and PowerPoint previews keep working — they use their own hidden Chrome (see [previewing documents](documents.md)).
+
+**Updating an existing installation:** before this change, `tools.browser.enabled: false` prevented browser warm-up at startup, but did not remove the browser tools or prevent browsing on first use. This version honours the switch, so an installation that already has `false` saved loses the browser for its agents when it updates, until an operator sets `tools.browser.enabled` back to `true`. The switch is not on the Settings screens: it is edited in the configuration file the gateway uses. By default, that file is named `config.json` in the Omnipus data folder; `OMNIPUS_HOME` selects another data folder, and `OMNIPUS_CONFIG` can select a different configuration file. Saving applies the switch without a gateway restart when hot reload was enabled at startup (`gateway.hot_reload: true`, the default) and the reload succeeds. Otherwise, restart the gateway to load the change. If `OMNIPUS_TOOLS_BROWSER_ENABLED` is set, its value overrides the value in the configuration file.
+
 ## When you would use it
 
 - Watching work as it happens: see what a search returns before the agent finishes.
@@ -93,6 +97,25 @@ Other things to watch:
 - Before the address bar opens an address, Omnipus checks where it leads, which needs a name lookup. It waits up to about 5 seconds for that check. The page is not opened, and the panel shows the reason as an error, when the lookup takes longer than that, when the address leads to a private or internal network address that an operator has not allowed, or when it is not an `http://` or `https://` address. While that check is running, pressing Enter on a new address replaces the one being checked, and if the browser switches to another tab before the check finishes, the address is not opened on the new tab; enter it again if you still want it there.
 - Your input pauses while the picture is not safe to click on — while the panel reconnects, resizes, or waits for the page to settle. A notice at the bottom says so, and input has its own Retry button when its connection drops.
 - Watching or closing the panel never stops the agent's run. Only the chat Stop button cancels a turn.
+
+## What the agent's browser tools say when a step fails
+
+The agent's browser tools (read an element's text, wait for an element, type into a field) answer a failed step with one clear reason and the step that helps next.
+
+| The tool says | What it means | What to do next |
+|---|---|---|
+| `element "..." not found — nothing matching it is on the page` | The page has no element matching how the element was identified | Check the page and how the element was identified first. This message alone does not indicate a blocked tab |
+| `the element that ... matched first is gone — the page changed` | The element the tool had picked was removed or replaced | Try finding it again on the current page |
+| `did not become visible ... the check measured it hidden` | The element exists but is hidden right now | Try the wait again when it should be visible. Reading its text while it stays hidden can come back empty |
+| `on the page and visible right now` | The wait ended without finishing, although the element is there and visible | Try the same wait again. If it keeps failing, the browser may be using out-of-date page information |
+| a dialog is named, with `browser_handle_dialog` | A dialog is blocking the tab | Dismiss the dialog the message names, then retry |
+| `the tab stopped answering` | The tab did not answer even a small, freshly-started check | Handle the dialog if there is one; if there is none, open the page again |
+| `the final check ... failed: (reason)` | The final check failed; the message gives the reason | Retry the step. The page may have changed |
+| `the tab went away (closed or crashed)` | Nothing is left to check | Re-open the page and retry |
+
+When a step on one element times out, the tool makes one small extra check on the page — up to three seconds — so it can name the real cause instead of guessing. After a timed-out read or wait, a separate check of the page can take up to three seconds more. This is not a time limit for the whole call: finding the element and waiting for it each have their own time. Closing the tab ends that check. Stop asks the agent to stop; a check that is already running may still finish first (up to three seconds).
+
+Typing with "clear first" turned on empties the field and then types. On a dropdown (a select), clearing means nothing is selected any more — every option is deselected, including on a list that allows several choices. A page that refuses the clear — form validation that puts the old value back — gets an error that says so, and nothing is typed behind the refused clear. A read-only or disabled field is refused with an error in both modes: nothing is cleared and nothing is typed into it. A button, a link or any element that is not a field is refused with "not an editable field": it is not something text can be typed into.
 
 ## Related pages
 

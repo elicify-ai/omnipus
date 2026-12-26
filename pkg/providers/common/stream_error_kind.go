@@ -48,6 +48,11 @@ func (e *StreamProviderError) Kind() StreamErrorKind {
 	if code == "null" || code == "0" {
 		code = "" // a JSON null that reached here as text, or a numeric 0, is an absent code
 	}
+	// The request was valid, so another attempt can succeed. Decided by code
+	// alone: the message can quote another error, which can hold any word.
+	if code == StreamCodeSchemaEnforcementFailed {
+		return StreamErrorTransient
+	}
 	msg := strings.ToLower(e.Message)
 	n, numErr := strconv.Atoi(code)
 	numeric := numErr == nil

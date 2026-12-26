@@ -229,6 +229,14 @@ type BrowserPool struct {
 	retiring map[string]*poolRetirement
 	deleted  map[string]struct{}
 
+	// browsingEnabled is the #1302 family off switch (tools.browser.enabled),
+	// flipped live by the loop's registration pass. It gates Acquire — the
+	// ONLY constructor of a chromeInstance — so while the family is off
+	// nothing starts a Chrome and no running Chrome is handed out either.
+	// NewBrowserPool seeds it true: a pool that never hears about the switch
+	// behaves exactly as before.
+	browsingEnabled bool
+
 	// --- seams. Production leaves every one of these nil/default. ---
 
 	// newCoordinator builds the per-key coordinator. A test replaces it to
@@ -292,6 +300,7 @@ func NewBrowserPool(homeDir string, cfg BrowserConfig) *BrowserPool {
 		launching:         make(map[string]*startupCohort),
 		reopens:           make(map[string][]time.Time),
 		thrashWarned:      make(map[string]bool),
+		browsingEnabled:   true,
 		idleCloseTTL:      cfg.IdleCloseTTL,
 		cacheTrimInterval: cfg.CacheTrimInterval,
 	}
@@ -307,6 +316,20 @@ func NewBrowserPool(homeDir string, cfg BrowserConfig) *BrowserPool {
 		"launch_floor":   fmt.Sprintf("%d MB (assumed, macOS idle non-capturing — see PerBrowserCostBytes)", PerBrowserCostBytes>>20),
 	})
 	return p
+}
+
+// SetBrowsingEnabled opens and closes the family's launch gate (#1302). The
+// loop's registration pass calls it OUTSIDE any loop lock — after it clears
+// the manager factory when switching off (the factory going nil is the off
+// fact every lookup reads), after building the pool when switching on — so
+// admission state and factory state can never disagree in a way that matters:
+// with the gate shut no Acquire succeeds, and no manager can be minted or
+// handed out behind the shut gate either (the lookup refuses on the nil
+// factory). No new lock order: this takes only the pool's own mutex.
+func (p *BrowserPool) SetBrowsingEnabled(on bool) {
+	p.mu.Lock()
+	p.browsingEnabled = on
+	p.mu.Unlock()
 }
 
 // ApplyRuntimeConfig applies a reloaded config to the pool and to every live
@@ -713,6 +736,21 @@ func (p *BrowserPool) Acquire(ctx context.Context, key BrowsingKey) (*chromeInst
 		if p.closed {
 			p.mu.Unlock()
 			return nil, errPoolClosed
+		}
+		// #1302 "off means off": the ONE gate every Chrome start passes.
+		// Acquire is the only constructor of a chromeInstance and Register
+		// funnels into it, so a shut gate covers a lookup that is mid-flight,
+		// a manager handed out before the switch-off, the boot warm start,
+		// and the reuse of an instance that is already running alike. The
+		// check sits at the top of the ladder and re-runs on every iteration,
+		// so a caller that re-enters the loop after waiting re-checks here
+		// and refuses. Residual, kept honest: a launch ADMITTED moments
+		// before the gate shut still completes — that workspace's manager is
+		// then shut down and its pool entry closed by the same off pass, so
+		// the Chrome it managed to start does not survive the switch.
+		if !p.browsingEnabled {
+			p.mu.Unlock()
+			return nil, ErrBrowsingDisabled
 		}
 		if _, deleted := p.deleted[id]; deleted {
 			p.mu.Unlock()

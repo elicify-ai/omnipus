@@ -238,12 +238,26 @@ export async function missingContext7(native: SkillsToolsNative) {
   fs.writeFileSync(configFile, JSON.stringify(cfg), { mode: 0o600 })
   const reloaded = await postReloadWithBearer(native.gateway.baseURL, native.gateway.reloadBearer())
   expect(reloaded.status, 'native reload preserves degraded missing-ref service').toBe(200)
-  const servers = await nativeGet(native, '/api/v1/mcp-servers', wire.McpServer.array())
+  // POST /reload answers 200 once the reload is queued, not applied
+  // (newReloadTrigger signals manualReloadChan; runReloadCycle applies it),
+  // so poll the list until the service reports "error" — the way github()
+  // does — instead of reading once; on timeout, name the last status seen.
+  let lastStatus = 'missing'
+  try {
+    await expect.poll(async () => {
+      const status = (await nativeGet(native, '/api/v1/mcp-servers', wire.McpServer.array())).find((s) => s.id === 'context7')?.status
+      if (status !== undefined) lastStatus = status
+      return status
+    }).toBe('error')
+  } catch (error) {
+    throw new Error(`context7 never reached status "error" after the reload (last status seen: ${lastStatus})`, { cause: error })
+  }
   // S-61 (spec lines 1852-1855): the notice shows the service's reason. The
   // reason TEXT is the server's own (release behaviour, pkg/mcp/manager.go
   // credential-resolution chain; the contract's status_reason description says
   // "for example the missing secret reference" — illustrative, not literal),
   // and for this Given state it names the missing ref.
+  const servers = await nativeGet(native, '/api/v1/mcp-servers', wire.McpServer.array())
   const reason = servers.find((s) => s.id === 'context7')?.status_reason
   expect(reason, 'S-61: the degraded service reports a reason').toBeTruthy()
   expect(reason, 'S-61: the reason names the missing secret reference').toContain('CONTEXT7_KEY')

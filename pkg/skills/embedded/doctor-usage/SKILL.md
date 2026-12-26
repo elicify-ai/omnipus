@@ -1,9 +1,9 @@
 ---
 name: doctor-usage
-description: Use when the user asks for a health check, diagnosis of what is broken, or a usage and cost report (W16).
+description: Use when the user asks for a health check, diagnosis of what is broken, or a usage and cost report.
 metadata:
   category: tools
-  display_name: Doctor and Usage (W16)
+  display_name: Doctor and Usage
 ---
 # Doctor and usage (W16)
 

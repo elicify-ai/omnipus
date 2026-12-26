@@ -11,19 +11,19 @@
  *   When the operator clicks "Add Server"
  *   Then a slide-out Sheet opens (focus-trapped, ESC dismisses, focus restored on close)
  *
- * Approach for Sheet UI tests (first three): deterministic, empty list stub.
+ * Approach for Sheet UI tests: deterministic, empty list stub.
  *   - page.route() stubs GET /api/v1/mcp-servers so the component renders without
  *     existing server entries. This keeps the Sheet-open/close/content tests
  *     independent of gateway state left by earlier suite runs.
  *   - Auth is provided via the global storageState (playwright.config.ts).
  *
- * Approach for 409 duplicate-name test (fourth test): deterministic mock.
+ * Approach for 409 duplicate-name test: deterministic mock.
  *   - The MCP config write now triggers a synchronous live-reconcile pass on the
  *     backend (connect the new server, ≤15s per server, ≤20s total — see the
  *     MCP live-reconciliation fix) before POST /api/v1/mcp-servers responds. A
  *     real, unstubbed POST would make this test's timing depend on that live
  *     connect (and on network reachability of the test URL), so — like the
- *     first three tests — GET and POST are stubbed for determinism.
+ *     Sheet UI tests — GET is stubbed for determinism, as is POST in this case.
  *   - The stub tracks names added within the test run and returns a 409 for a
  *     repeat name, reproducing the backend's own uniqueness check (rest.go:
  *     "mcp server %q already exists") without depending on its live-connect
@@ -46,7 +46,7 @@
  *     test proves that role/name selector actually detects the dialog once triggered.
  *
  * Why we use the base @playwright/test rather than the console-errors fixture:
- *   REST stubs in the first three tests are fully deterministic; no WS is involved.
+ *   REST stubs in the Sheet UI tests are fully deterministic; no WS is involved.
  *   The base test keeps the assertion boundary tight and avoids coupling to the
  *   console-errors allowlist for any incidental warnings from the stubbed API paths.
  *
@@ -56,6 +56,7 @@
 
 import type { Route } from '@playwright/test'
 import { expect, test } from '@playwright/test'
+import { stubAppStateWithoutDevModeBypass } from './fixtures/app-state'
 
 const BASE_URL = process.env.OMNIPUS_URL || 'http://localhost:6060'
 
@@ -67,10 +68,15 @@ const EMPTY_MCP_SERVERS: unknown[] = []
 // ── REST stub helper ──────────────────────────────────────────────────────────
 
 /**
- * Register page.route() stubs for REST calls the MCP servers tab makes.
+ * Keep service writes enabled for tests that exercise the add flow.
  * Stubs must be registered before page.goto().
  */
 async function stubMcpServersRest(page: import('@playwright/test').Page): Promise<void> {
+  await stubAppStateWithoutDevModeBypass(page)
+  await stubEmptyMcpServerList(page)
+}
+
+async function stubEmptyMcpServerList(page: import('@playwright/test').Page): Promise<void> {
   // GET /api/v1/mcp-servers — server list
   await page.route('**/api/v1/mcp-servers', async (route: Route) => {
     if (route.request().method() === 'GET') {
@@ -115,6 +121,16 @@ async function gotoMcpServersTab(page: import('@playwright/test').Page) {
 
   return addServerBtn
 }
+
+test('Add service is disabled while development-mode bypass is active', async ({ page }) => {
+  // Read bypass mode from the shared gateway's app state.
+  await stubEmptyMcpServerList(page)
+
+  const addServerBtn = await gotoMcpServersTab(page)
+
+  await expect(addServerBtn).toBeDisabled()
+  await expect(page.getByTestId('mcp-bypass-unavailable-note')).toBeVisible()
+})
 
 // ── E2E-7: Add Server opens a slide-out Sheet ─────────────────────────────────
 // BDD: Given the MCP servers view
@@ -285,19 +301,12 @@ test(
 test(
   'adding a duplicate MCP server name triggers a 409 and the conflict toast',
   async ({ page }) => {
-    // ── Deterministic stub: GET returns an empty list; POST simulates the
-    // backend's uniqueness check without a live connect attempt.
+    await stubMcpServersRest(page)
+
+    // POST simulates the backend's uniqueness check without a live connect attempt.
     const addedNames = new Set<string>()
     await page.route('**/api/v1/mcp-servers', async (route: Route) => {
       const req = route.request()
-      if (req.method() === 'GET') {
-        await route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify(EMPTY_MCP_SERVERS),
-        })
-        return
-      }
       if (req.method() === 'POST') {
         const payload = JSON.parse(req.postData() || '{}') as { name?: string }
         const name = payload.name ?? ''
@@ -327,21 +336,11 @@ test(
         })
         return
       }
-      await route.continue()
+      await route.fallback()
     })
 
     // ── Step 1: Navigate to /#/skills.
-    await page.goto(`${BASE_URL}/#/skills`)
-    await expect(page).toHaveURL(/skills/, { timeout: 10_000 })
-
-    // Click the "External tools (MCP)" tab (Skills & Tools #1963 re-aim; see
-    // gotoMcpServersTab above for the naming rationale).
-    const mcpTab = page.locator('button[role="tab"]', { hasText: /External tools \(MCP\)/i })
-    await expect(mcpTab).toBeVisible({ timeout: 15_000 })
-    await mcpTab.click()
-
-    const addServerBtn = page.getByRole('button', { name: /Add service/i })
-    await expect(addServerBtn).toBeVisible({ timeout: 10_000 })
+    const addServerBtn = await gotoMcpServersTab(page)
 
     // ── Unique server name for this test run.
     const serverName = `test-dedup-${Date.now()}`

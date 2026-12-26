@@ -1,9 +1,9 @@
 ---
 name: write-skill
-description: Use when the user wants a skill written or edited (W5).
+description: Use when the user wants a skill written or edited.
 metadata:
   category: tools
-  display_name: Write or Edit Skill (W5)
+  display_name: Write or Edit Skill
 ---
 # Write or edit a skill (W5)
 
