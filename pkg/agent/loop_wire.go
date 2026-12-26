@@ -353,6 +353,10 @@ type registerSharedToolsWire3 struct {
 	rs              *registerSharedToolsState
 	allowReadPaths  []*regexp.Regexp
 	seenBrowserKeys map[string]bool
+	// browserOffLogged keeps the #1302 disabled-pass INFO line at one per
+	// registerSharedTools pass instead of one per agent. Pass-scoped like
+	// seenBrowserKeys, so every reload says it again — once.
+	browserOffLogged bool
 }
 
 // registerSharedTools registers tools that are shared across all agents.
@@ -414,7 +418,9 @@ func registerSharedTools(
 		rw.registerTaskAndPlanTools(agentID, agent)
 
 		// Browser automation tools (US-4/US-6/US-7).
-		// Tools are always registered; whether an agent can actually invoke them
+		// With the family's one operator switch ON (tools.browser.enabled,
+		// #1302 "off means off" — see registerBrowserTools), the tools are
+		// always registered; whether an agent can actually invoke them
 		// is determined by the policy engine. Chromium presence/download is now
 		// preprovisioned in the background at gateway boot (BrowserManager.
 		// Preprovision, kicked off from RunContextWithOptions right after
@@ -1033,6 +1039,10 @@ func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *
 		if cfgErr != nil {
 			logger.ErrorCF("agent", "Browser tools: cannot determine defaults — skipping",
 				map[string]any{"error": cfgErr.Error()})
+			// #1302: no usable browser config means the family must be OFF for
+			// this pass — no tools, no factory, shut gate — not silently "on
+			// with nothing wired".
+			rw.disableBrowserTools(agentID)
 		} else {
 			// DefaultConfig sets Headless=true; only override if config explicitly sets fields.
 			if bw.rw.cfg.Tools.Browser.CDPURL != "" {
@@ -1243,6 +1253,28 @@ func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *
 			browser.SetSensitiveDataReplacer(bw.rw.cfg.SensitiveDataReplacer())
 			bw.pool = bw.rw.rs.al.browserPool
 			bw.rw.rs.al.mu.Unlock()
+			// #1302 "off means off": with tools.browser.enabled=false the
+			// whole family is OFF — no browser_* tool is offered to any
+			// agent, the live view is closed, and nothing starts Chrome.
+			//
+			// The branch sits AFTER the pool block on purpose (#1302): the
+			// pool exists even on a boot with the family off, because
+			// workspace-deletion disposal (FR-026) and the boot-time marker
+			// reconciliation (ADR-075 D1.8) need a pool whatever the switch
+			// says. disableBrowserTools then clears the marks and the factory
+			// (the lazy paths) and shuts the pool's launch gate. Flipping the
+			// switch back on re-runs the enabled path below; the saved tool
+			// policies were never touched, so the family comes back under
+			// exactly the posture it had.
+			if !rw.cfg.Tools.Browser.Enabled {
+				rw.disableBrowserTools(agentID)
+				return
+			}
+			// #1302: the family is ON in this pass — reopen the pool's launch
+			// gate before any manager can be minted or handed out, so a
+			// switch-on never serves a manager whose Chrome start would still
+			// be refused. Outside al.mu (pool's own mutex only).
+			bw.pool.SetBrowsingEnabled(true)
 			// fs-workspace: browser tools (browser_screenshot) get agent.Home +
 			// RestrictToWorkspace so screenshot paths resolve through the same
 			// workspace root as the other file tools (FR-009).
@@ -1287,6 +1319,53 @@ func (rw *registerSharedToolsWire3) registerBrowserTools(agentID string, agent *
 			}
 		}
 	}
+}
+
+// disableBrowserTools applies tools.browser.enabled=false for one
+// registerSharedTools pass (#1302 "off means off"): no browser tool is
+// registered on any agent, no agent carries the browser-registered mark, and
+// the manager factory is unset so no lazy path (a panel open, a direct key
+// lookup) can mint a browser.
+//
+// The order is the off pass's contract. FIRST the marks and the factory are
+// cleared under the loop lock — the factory going nil is the one off fact
+// every lookup and the gateway's attach path read, so from that instant
+// nothing is handed out or published. THEN the pool's launch gate shuts:
+// Acquire is the only constructor of a chromeInstance, so nothing — a call
+// mid-flight, a manager handed out just before, the boot warm start — can
+// start a Chrome. THEN every manager's attached live viewers are retired with
+// the refusal sentence (the gateway turns it into the terminal status frame
+// and closes their sockets). The workspace Chromes themselves are closed by
+// pruneRemovedBrowsers at the end of this same pass — no browsing key is live
+// here — which is what keeps the flip from leaving a half state (tools gone,
+// Chrome still running).
+//
+// Idempotent per pass; the INFO line fires once per pass, not once per agent.
+func (rw *registerSharedToolsWire3) disableBrowserTools(agentID string) {
+	rw.rs.al.mu.Lock()
+	pool := rw.rs.al.browserPool
+	mgrs := make([]*browser.BrowserManager, 0, len(rw.rs.al.browserMgrs))
+	for _, mgr := range rw.rs.al.browserMgrs {
+		if mgr != nil {
+			mgrs = append(mgrs, mgr)
+		}
+	}
+	rw.rs.al.browserRegisteredAgents = make(map[string]bool)
+	rw.rs.al.browserFactory = nil
+	rw.rs.al.mu.Unlock()
+	if pool != nil {
+		pool.SetBrowsingEnabled(false)
+	}
+	for _, mgr := range mgrs {
+		mgr.Live().RetireAllForDisabledBrowsing(browser.ErrBrowsingDisabled.Error())
+	}
+	if rw.browserOffLogged {
+		return
+	}
+	rw.browserOffLogged = true
+	logger.InfoCF("agent",
+		"browser tools are switched off (tools.browser.enabled=false) — no browser tool is offered to any agent, the live view is closed, and no Chrome is started for browsing; Office previews use their own hidden Chrome and are unaffected",
+		map[string]any{"agent_id": agentID})
 }
 
 // createBrowserManager creates a browser manager from the current configuration snapshot.

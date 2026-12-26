@@ -1820,11 +1820,14 @@ func (rd *restAPIHandleWorkspaceDelete) removeBrowserAndStores() {
 				"id", rd.id, "error", kerr)
 		}
 	} else {
-		// The pool is nil when this gateway booted with browser tools
-		// disabled. A profile directory written by an earlier boot that had
-		// them enabled is still on disk, with the workspace's live logins in
-		// it, and this delete does not reach it. Say so rather than letting
-		// the absence of a pool read as the absence of a profile.
+		// The pool is nil only before the browser wiring exists — the agent
+		// loop is absent, or the registration pass has not built the pool
+		// yet. It is built whatever the browser switch says, so a nil pool
+		// here is never a switched-off gateway. A profile directory written
+		// by an earlier boot is still on disk, with the workspace's live
+		// logins in it, and this delete does not reach it. Say so rather
+		// than letting the absence of a pool read as the absence of a
+		// profile.
 		logsafeWarn("rest: delete workspace: no browser pool on this gateway — a browser profile left on "+
 			"disk by an earlier boot is NOT removed by this delete",
 			"id", rd.id)
@@ -2295,9 +2298,11 @@ func deleteWorkspaceBrowserProfile(pool *browser.BrowserPool, key browser.Browsi
 }
 
 // browserPoolFor reaches the per-workspace browser pool through the agent loop,
-// tolerating both a nil loop and a pool that has not been built yet (a gateway
-// booted with browser tools disabled never builds one). Extracted so the
-// delete handler reads as one intention rather than three nil checks.
+// tolerating both a nil loop and a pool that has not been built yet (a nil
+// result means the wiring is absent, not that the browser switch is off — the
+// registration pass builds the pool whatever the switch says, because
+// workspace-deletion disposal and marker reconciliation need it). Extracted so
+// the delete handler reads as one intention rather than three nil checks.
 func browserPoolFor(a *restAPI) *browser.BrowserPool {
 	if a == nil || a.agentLoop == nil {
 		return nil

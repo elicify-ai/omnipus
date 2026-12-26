@@ -4,7 +4,6 @@ package agent
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -32,16 +31,22 @@ func (al *AgentLoop) BrowserManagerForKey(
 	if key.IsZero() {
 		return nil, browser.ErrNoBrowsingContext
 	}
+	// ONE off fact at the top (#1302): the off pass clears the factory first
+	// under the loop lock, so once it is nil the family is off and nothing —
+	// a cached manager from before the switch, a manager this call was about
+	// to mint — is handed out or published. The pool's launch gate backs this
+	// up for a manager's own later use.
 	al.mu.Lock()
+	if al.browserFactory == nil {
+		al.mu.Unlock()
+		return nil, browser.ErrBrowsingDisabled
+	}
 	if mgr, ok := al.browserMgrs[key.String()]; ok && mgr != nil {
 		al.mu.Unlock()
 		return mgr, nil
 	}
 	factory := al.browserFactory
 	al.mu.Unlock()
-	if factory == nil {
-		return nil, fmt.Errorf("browser: browser tools are not registered on this gateway")
-	}
 	mgr, err := factory(key)
 	if err != nil {
 		return nil, err
@@ -54,6 +59,16 @@ func (al *AgentLoop) BrowserManagerForKey(
 		al.mu.Unlock()
 		mgr.Shutdown()
 		return existing, nil
+	}
+	// Second look before publishing (#1302): a lookup that took its factory
+	// copy before a switch-off can finish after the off pass has cleared the
+	// factory and pruned. Publishing now would hand out a manager whose pool
+	// can still start Chrome, so the manager that was built behind the
+	// caller's back is disposed, not leaked.
+	if al.browserFactory == nil {
+		al.mu.Unlock()
+		mgr.Shutdown()
+		return nil, browser.ErrBrowsingDisabled
 	}
 	al.browserMgrs[key.String()] = mgr
 	al.mu.Unlock()
@@ -130,6 +145,18 @@ func (al *AgentLoop) BrowserPool() *browser.BrowserPool {
 	return al.browserPool
 }
 
+// BrowsingDisabled is the ONE fact "is browsing off?" reads (#1302): the off
+// pass clears browserFactory FIRST under the loop lock, ahead of the pool
+// gate, the viewer retirement and the prune, so every failure the pass causes
+// comes after this turns true. It is also true before the first registration
+// pass has wired the family, which is why the gateway answers a lookup made
+// then with the off refusal rather than building on an unwired loop.
+func (al *AgentLoop) BrowsingDisabled() bool {
+	al.mu.RLock()
+	defer al.mu.RUnlock()
+	return al.browserFactory == nil
+}
+
 // agentLoopBrowserResolver implements browser.ManagerResolver over
 // ResolveBrowsingKey + BrowserManagerForKey. The interface is declared in
 // pkg/tools/browser and implemented here because the import direction forbids
@@ -195,6 +222,12 @@ const (
 	// BrowserResolveLaunchFailed means the browser is addressable but could not
 	// be created (config or SSRF wiring failure).
 	BrowserResolveLaunchFailed
+	// BrowserResolveBrowsingDisabled means the whole browser family is switched
+	// off (tools.browser.enabled=false) — the typed refusal the panel must see
+	// instead of a launch or registration reason (#1302). The off pass clears
+	// the factory and the registered marks together, so a lookup after it must
+	// answer "the switch is off", never "your tools are not registered".
+	BrowserResolveBrowsingDisabled
 )
 
 // BrowserManagerForAgent is RETAINED for the gateway. It resolves
@@ -209,8 +242,18 @@ func (al *AgentLoop) BrowserManagerForAgent(
 	ctx context.Context, agentID, preferredWorkspaceID string,
 ) (*browser.BrowserManager, BrowserResolveOutcome) {
 	al.mu.RLock()
+	factoryGone := al.browserFactory == nil
 	registered := al.browserRegisteredAgents[agentID]
 	al.mu.RUnlock()
+	// The off state is checked FIRST (#1302): after a switch-off the factory
+	// and the registered marks are gone together, so falling through to the
+	// registered check would report "browser tools are not registered" —
+	// advice for the wrong problem. The factory is nil only when the family
+	// is off or not wired (the enabled pass installs it), the same off fact
+	// BrowsingDisabled reads.
+	if factoryGone {
+		return nil, BrowserResolveBrowsingDisabled
+	}
 	if !registered {
 		return nil, BrowserResolveNotRegistered
 	}

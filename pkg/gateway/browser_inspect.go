@@ -10,6 +10,7 @@ import (
 	"net/http"
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 )
@@ -43,6 +44,16 @@ func (a *restAPI) HandleBrowserInspect(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cfg := a.agentLoop.GetConfig()
+	// #1302 "off means off": with the browser family switched off there is no
+	// tab to inspect, so this sibling surface of the live view refuses with
+	// the same shape (403 naming the config key) and the same wording family
+	// as the live_view_enabled gate below.
+	if !cfg.Tools.Browser.Enabled {
+		// The typed refusal sentence (#1302): the same string every refused
+		// path answers with.
+		jsonErr(w, http.StatusForbidden, browser.ErrBrowsingDisabled.Error())
+		return
+	}
 	if !cfg.Tools.Browser.LiveViewEnabled {
 		jsonErr(w, http.StatusForbidden, "live browser view is disabled (tools.browser.live_view_enabled=false)")
 		return

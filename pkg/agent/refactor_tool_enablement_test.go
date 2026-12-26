@@ -31,6 +31,11 @@ import (
 func TestAllImplementedToolsRegistered_DefaultConfig(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.Agents.Defaults.Home = t.TempDir()
+	// Shipped default made explicit (#1302): tools.browser.enabled is seeded
+	// true on a fresh install — the config shape this test pins — and a bare
+	// struct carries the zero value false, which now means the browser family
+	// is off.
+	cfg.Tools.Browser.Enabled = true
 	// No "main" sentinel to fall back to anymore — a bare cfg.Agents.List
 	// now yields a registry with ZERO agents. This test only needs SOME
 	// registered agent to check tool registration against, so an ordinary

@@ -401,6 +401,45 @@ func (r *LiveViewRegistry) Detach(sessionID, viewerID string) {
 	r.mgr.ViewerDetached(sessionID)
 }
 
+// RetireAllForDisabledBrowsing is the off-pass half for attached live viewers
+// (#1302): deliver message — the ErrBrowsingDisabled sentence — to every
+// attached viewer's status sink through the SAME sink channel the generic
+// death notice uses, then detach every viewer. The gateway's sink closure
+// recognises the sentence and closes the signaling socket after the frame is
+// written, so the panel sees the off notice and its Retry makes a fresh
+// connection; because the viewers are already gone, the manager shutdown that
+// follows in the same off pass has no one left to send the generic "session
+// ended unexpectedly" message to.
+//
+// Detaches happen before any delivery, and delivery is one goroutine per
+// sink (the same discipline as broadcastStatus — a slow consumer must never
+// stall the caller, which here is the config-reload path).
+func (r *LiveViewRegistry) RetireAllForDisabledBrowsing(message string) {
+	type retiredViewer struct {
+		sessionID string
+		viewerID  string
+		sink      StatusSink
+	}
+	r.mu.Lock()
+	retired := make([]retiredViewer, 0, len(r.views))
+	for sid, lv := range r.views {
+		lv.mu.Lock()
+		for vid := range lv.viewers {
+			if sink := lv.statusSinks[vid]; sink != nil {
+				retired = append(retired, retiredViewer{sessionID: sid, viewerID: vid, sink: sink})
+			}
+		}
+		lv.mu.Unlock()
+	}
+	r.mu.Unlock()
+	for _, v := range retired {
+		r.Detach(v.sessionID, v.viewerID)
+	}
+	for _, v := range retired {
+		go v.sink(message)
+	}
+}
+
 // broadcastStatus fans a status message out to every attached viewer's
 // StatusSink, one goroutine per sink for the same reason broadcastControl uses
 // one (a slow consumer must never stall the caller — here that caller is a
