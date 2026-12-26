@@ -46,6 +46,42 @@ func turnTextUnder(root, path string) bool {
 	return root == path || strings.HasPrefix(path, root+string(filepath.Separator))
 }
 
+// turnTextRegexLiteral escapes a literal path for a regular expression, as
+// the rendered profile carries it: bytes a regex would treat specially carry
+// a backslash, plain characters stand as themselves. Built here from the
+// path itself, so the expectation does not lean on the renderer.
+func turnTextRegexLiteral(path string) string {
+	var b strings.Builder
+	b.Grow(len(path) * 2)
+	for i := 0; i < len(path); i++ {
+		c := path[i]
+		isPlain := c >= 0x80 ||
+			(c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == '/' || c == '_' || c == '-'
+		if !isPlain {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
+}
+
+// turnTextDecodeRegexLiteral folds a rendered regex term back to the literal
+// path it names: the anchor marker goes, every escape pair returns to its
+// one character.
+func turnTextDecodeRegexLiteral(expr string) string {
+	expr = strings.TrimPrefix(expr, "^")
+	var b strings.Builder
+	b.Grow(len(expr))
+	for i := 0; i < len(expr); i++ {
+		if expr[i] == '\\' && i+1 < len(expr) {
+			i++
+		}
+		b.WriteByte(expr[i])
+	}
+	return b.String()
+}
+
 // turnTextProfileVerdict reads the rendered profile text and returns the
 // verdict the text carries for probe: the last filter that governs the probe
 // decides, and a blanket allow (the open model's file-read* line) decides
@@ -138,7 +174,7 @@ func turnTextTermMatches(term turnTextTerm, probe string) bool {
 	case "literal":
 		return filepath.Clean(term.path) == filepath.Clean(probe)
 	case "regex":
-		return strings.HasPrefix(filepath.Clean(probe), strings.TrimPrefix(term.path, "^"))
+		return strings.HasPrefix(filepath.Clean(probe), turnTextDecodeRegexLiteral(term.path))
 	}
 	return false
 }
@@ -353,6 +389,7 @@ func TestTurnPlacesProfileTextListsStandInTheWalkedOrder(t *testing.T) {
 	openDir := mk("rooms/open")
 	closedDir := mk("vault")
 	prefixDir := mk("plain/pref")
+	punctDir := mk("plain/pref.2+x")
 
 	// The derivation's geometry: an open place of a closed folder always
 	// carries its own filesystem rule, so its right does not depend on the
@@ -373,12 +410,23 @@ func TestTurnPlacesProfileTextListsStandInTheWalkedOrder(t *testing.T) {
 			{DataFolder: home, Path: closedRel},
 		},
 		DeniedNodes:        []string{nodeDir},
-		DeniedPathPrefixes: []string{prefixDir},
+		DeniedPathPrefixes: []string{prefixDir, punctDir},
 	}
 
 	text, err := renderSeatbeltProfile(policy)
 	require.NoError(t, err, "the profile must render")
 	require.NotEmpty(t, text)
+
+	// The denied-prefix deny names the prefix escaped and anchored. Presence
+	// and anchor carry their own messages, so a lost rule and a lost anchor
+	// fail differently.
+	prefixDenyAt := strings.Index(text, "(deny file-read* (regex #\"")
+	require.GreaterOrEqual(t, prefixDenyAt, 0, "the denied-prefix deny must appear in the rendered text")
+	require.True(t, strings.HasPrefix(text[prefixDenyAt+len("(deny file-read* (regex #\""):],
+		"^"+turnTextRegexLiteral(prefixDir)+"\"))"),
+		"the denied-prefix rule must be anchored at the start of the path")
+	require.Contains(t, text, "(deny file-read* (regex #\"^"+turnTextRegexLiteral(punctDir)+"\"))",
+		"the denied-prefix deny for the punctuated folder must appear escaped and anchored in the rendered text")
 
 	// The final deny block's five lists stand in the walked order in the
 	// text itself.
@@ -386,7 +434,7 @@ func TestTurnPlacesProfileTextListsStandInTheWalkedOrder(t *testing.T) {
 	readOnlyBranches := strings.Index(text, ";; --- Read-only branches: write denied last")
 	foldersClosed := strings.Index(text, ";; --- Folders closed as a whole")
 	deniedNodes := strings.Index(text, "(deny file-write* (literal \""+nodeDir+"\"))")
-	deniedPrefixes := strings.Index(text, "(deny file-read* (regex #\"^"+prefixDir+"\"))")
+	deniedPrefixes := strings.Index(text, "(deny file-read* (regex #\"^"+turnTextRegexLiteral(prefixDir)+"\"))")
 	deniedPaths := strings.Index(text, "(deny file-read* (subpath \""+deniedDir+"\"))")
 	for name, at := range map[string]int{
 		"the secret-set block":   secretSet,
@@ -434,6 +482,7 @@ func TestTurnPlacesProfileTextListsStandInTheWalkedOrder(t *testing.T) {
 		{openDir + "/file", true, "allow", "an open place keeps its own right"},
 		{openParent + "/off", true, "deny", "a closed folder denies beside its open place, entries that do not exist yet included"},
 		{prefixDir + "/sub/file", true, "deny", "a denied prefix covers paths under it, after everything else"},
+		{punctDir + "/sub/file", true, "deny", "a denied prefix with punctuation covers paths under it, over the folder's allow"},
 	}
 	for _, c := range cases {
 		require.Equal(t, c.expected, turnTextStructVerdict(&policy, c.path, c.write),

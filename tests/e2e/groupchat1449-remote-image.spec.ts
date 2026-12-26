@@ -176,7 +176,8 @@ test('S-106 a group answer does not request a remote image, and the instrument s
       expect(response.status(), 'read actual persisted answer through room history').toBe(200)
       const history = RoomHistoryResponse.parse(await response.json())
       answer = history.entries.find(entry => entry.author.kind === 'agent' && entry.author.agent_id === 'mia')
-      return answer?.text
+      // The real model sometimes appends an empty line after its answer (issue #1125) — trailing whitespace must not stop this setup; start and inside stay exact.
+      return answer?.text?.trimEnd()
     }, { message: 'T-56 prerequisite: Mia actually delivers the exact markdown through answer_request', timeout: 60_000 }).toBe(answerText)
     expect(answer?.author, 'a user post cannot stand in for the agent answer').toEqual({ kind: 'agent', agent_id: 'mia' })
 

@@ -146,6 +146,23 @@ async function addLegacyAppToken(gw: GatewayProcess) {
   fs.writeFileSync(file, JSON.stringify(cfg, null, 2))
   const reload = await postReloadWithBearer(gw.baseURL, gw.reloadBearer())
   expect(reload.status, 'G-24 setup: the gateway must reload the added app token').toBe(200)
+  // POST /reload answers 200 once the reload is queued, not yet applied.
+  // GET /api/v1/config serves the loaded config (token rows survive, hashes
+  // are stripped), so wait for the admin row to carry the added token; the
+  // Bearer check that follows then runs once, as strictly as before.
+  let lastTokens = -1
+  let lastConfigStatus = 0
+  try {
+    await expect.poll(async () => {
+      const cfg = await gw.apiFetch<{ gateway?: { users?: Array<{ username?: string; tokens?: unknown[] }> } }>('GET', '/api/v1/config')
+      lastConfigStatus = cfg.status
+      const tokens = cfg.body?.gateway?.users?.find((u) => u.username === 'admin')?.tokens ?? []
+      lastTokens = tokens.length
+      return tokens.length
+    }).toBe(1)
+  } catch (error) {
+    throw new Error(`the reloaded gateway config never showed the added app token on the admin row (last token count seen: ${lastTokens}, last GET /api/v1/config status: ${lastConfigStatus})`, { cause: error })
+  }
 }
 
 /** The default workspace's MINTED id, read at runtime from this row's own
