@@ -96,6 +96,7 @@ The call counts are from `git grep "addToast("` on release `cebd684781`. Each ar
 | Raw request and response of successful provider calls at Debug | D66, issue #1546 |
 | Part 2, external delivery | §1.2, §29 |
 | A 20th kind for missed runs | Chief Architect 23 Dec 03:00Z |
+| A provider echo of a key that is already partly starred (a known key prefix, stars, then the last characters) keeps its unstarred last characters after masking: rule M5 replaces the whole token only while it still sees the prefix. Accepted as a known limit; a whole key never appears | Main spec §15.1 M4/M5 |
 
 ### 3.5 Wording: no 392-entry manifest (narrowing, Chief Architect 23 Dec 03:00Z)
 
@@ -258,7 +259,7 @@ Every step runs on Fly (`uat-b-1604`) with the real model OpenRouter `deepseek/d
 
 | Row | Step | Source |
 |---|---|---|
-| U5, U6, U7 | 1 | main spec §24 |
+| U5, U6, U7 | 1 | main spec §24. **25 Dec 2026, U5:** press **Switch model** in the open chat; its model list is really open (screenshot). The step from a chat that is not open is removed: not reachable by hand, because **Switch model** appears only inside the open chat |
 | U12 | 1 | main spec §24 |
 | U13 | 1 | main spec §24, run on Fly with the browser set offline for 15 s (Chief Architect 23 Dec 03:00Z) |
 | U17, U18 | 1 | main spec §24 |
@@ -269,6 +270,9 @@ Every step runs on Fly (`uat-b-1604`) with the real model OpenRouter `deepseek/d
 | U30 | 1 | **new**: S-L2-01 in two tabs; centre unchanged; reload shows the line once |
 | U31 | 1 | **new**: the 8 kinds in Profile → Notifications; turn off Notify for "provider unreachable", repeat U5: no entry, the chat line still shows |
 | U36 | 1 | **new**: S-L2-06 with a routine created from the web chat, on the Fly app (stop the machine for 3 minutes, start it, then restart once more). Screenshots of the centre and of the web chat after each start (exactly one entry with the §13.6 missed-run body, no chat line); log excerpt of the boot sweep |
+| U37 | 1 | **new** (25 Dec 2026): group chat on Fly with three members: a member working, a member waiting for the person, a member interrupted. Each is one line drawn like the normal chat (main spec §11.1 LK-1, LK-3, LK-4, LK-9): muted clock sign while working ("<name> is working..." in the shared line), warning sign and secondary text while waiting, its existing link action right after the text; a member waiting for the person outside this group (question and approval): warning sign, secondary text, "<name> is waiting for you in its main chat." with **Open <name>'s main chat**, which opens that chat (no link when its main chat is not known), and "<name> is working..." with the muted clock sign when the card is in this group; participants panel labels unchanged; a member who failed or was interrupted: error sign and secondary text, the interrupted line with **Ask again**, which only fills the message box; same after a reload; question tool, permission cards and ticks unchanged |
+| U38 | 1 | **new** (25 Dec 2026): own limits on Fly (main spec §11.1 LK-7): a tool-call limit shows one warning line with its countdown and dismiss button (×), its sign turns muted after the countdown, and it stays until dismissed; the hourly model-request limit shows exactly one error line (the failed reply), with no separate browser line |
+| U39 | 1 | **new** (25 Dec 2026): ordinary system banners on Fly (main spec §11.2): start a new chat ("Started a new chat.") and show a long help text; each is one line with a muted sign and muted text, no grey pill, no action; the help text is complete with its line breaks; the same after a reload; goal results and the question tool unchanged |
 | U14, U15, U19, U21 (centre and pop-up parts), U25, U26 | 2 | main spec §24, in the area that holds the screen |
 | U32 | 2 | **new**: page indicators that can be triggered on Fly (new version available, data the page could not read, re-attach keeps failing): a persistent indicator with its action, no pop-up |
 | U33 | 2 | **new**: an approval request shows only the inline card and the needs-you pop-up, never a modal |
