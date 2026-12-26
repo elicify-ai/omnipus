@@ -116,9 +116,10 @@ properties:
       aggregate off the SQL path), so it is a streaming abort in FR-064's B2
       pattern that borrows FR-065a's B1-sized ceiling of 50,000 — "the same
       ceiling ... so there is one number to reason about". No partial
-      neighbourhood is ever returned; the remedy narrows `near` or drops a hop
-      level, never "add a filter", which does not shrink the graph scan at all
-      (FR-076).
+      neighbourhood is ever returned. Another `near`, fewer `hops` or an added
+      filter does not help: none of them shrinks the graph scan (FR-076). The
+      remedy is to mount a narrower folder into the workspace, or to read the
+      neighbourhood a few knowledge_read calls at a time.
       "page_size_clamped" — the requested page size exceeded the cap and was
       reduced; the clamp is REPORTED, never silent (FR-063).
       "scope_truncated" — workspace scope resolution was itself incomplete
