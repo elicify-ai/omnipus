@@ -163,7 +163,7 @@ if Path(sys.argv[0]).name == "go":
     binary = Path(sys.argv[sys.argv.index("-o") + 1])
     shutil.copyfile(sys.argv[0], binary)
     binary.chmod(0o755)
-    sys.exit(0)
+    sys.exit(int(os.environ.get("FAKE_COMPILE_EXIT", "0")))
 
 names = json.loads(Path(os.environ["FAKE_NAMES"]).read_text())
 if "-test.list" in sys.argv:
@@ -319,6 +319,36 @@ class ShardedRunnerTests(ShardedRunnerCase):
                 self.assertEqual(len(calls), 4)
                 self.assert_every_name_once(calls, ["TestOnly"], package)
                 self.assertIn("completeness: OK — 1/1", result.stdout)
+
+    def test_defaults_when_nothing_is_overridden(self):
+        names = [f"TestDefault{i:03d}" for i in range(40)]
+        Path(self.env["FAKE_NAMES"]).write_text(json.dumps(names))
+        for package, timeout in (("gateway", "75m"), ("agent", "10m")):
+            with self.subTest(package=package):
+                audit = self.root / f"audit-default-{package}"
+                audit.mkdir()
+                result = subprocess.run(
+                    ["bash", str(self.root / "scripts" / f"run-{package}-sharded.sh")],
+                    env=dict(self.env, FAKE_AUDIT=str(audit)), stdin=subprocess.DEVNULL,
+                    text=True, capture_output=True, check=False)
+                self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+                calls = [json.loads(path.read_text()) for path in audit.glob("*.json")]
+                self.assertEqual(len(calls), 4)
+                self.assertEqual({call["argv"][call["argv"].index("-test.timeout") + 1] for call in calls}, {timeout})
+                compiled = json.loads(Path(self.env["FAKE_COMPILE"]).read_text())
+                self.assertEqual(compiled["argv"][compiled["argv"].index("-tags") + 1], "goolm,stdjson")
+                self.assertNotIn("-race", compiled["argv"])
+
+    def test_failed_compile_is_red_although_it_left_a_program(self):
+        self.env["FAKE_COMPILE_EXIT"] = "23"
+        for package in ("gateway", "agent"):
+            for race in (False, True):
+                with self.subTest(package=package, race=race):
+                    Path(self.env["FAKE_COMPILE"]).unlink(missing_ok=True)
+                    result, calls, _ = self.run_runner(package, ["TestA", "TestB"], race=race)
+                    self.assertTrue(Path(self.env["FAKE_COMPILE"]).exists())
+                    self.assertEqual(result.returncode, 23, result.stderr)
+                    self.assertEqual(calls, [])
 
     def test_missing_result_still_fails_completeness(self):
         for package in ("gateway", "agent"):
@@ -586,6 +616,30 @@ class MemoryWatchTests(unittest.TestCase):
                 self.assertEqual(rest.count("::warning::Low memory: lowest free memory is 2047 MiB"), count, rest)
                 self.assertEqual(rest.count("::warning"), count, rest)
                 self.assertIn("memory watch: end after", rest)
+
+    def test_low_first_reading_still_warns_after_recovery(self):
+        temp = tempfile.TemporaryDirectory(prefix="memory-watch-")
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "meminfo"
+        self.meminfo(2047, 4000)
+        process = subprocess.Popen(
+            [sys.executable, str(self.script), "--meminfo", str(self.path),
+             "--sample-seconds", "2", "--report-seconds", "0.1"],
+            stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.kill)
+        lines = [process.stdout.readline()]
+        self.assertIn("free now 2047 MiB", lines[0])
+        self.meminfo(9000, 4000)  # before the second reading, 2 s later
+        while "min: free now 9000 MiB, lowest free 2047 MiB" not in lines[-1]:
+            lines.append(process.stdout.readline())
+            self.assertTrue(lines[-1], "the watch ended before it saw the recovery")
+        process.terminate()
+        lines += process.stdout.read().splitlines(True)
+        self.assertEqual(process.wait(timeout=10), 0)
+        warnings = [line for line in lines if "::warning" in line]
+        self.assertEqual(len(warnings), 1, lines)
+        self.assertIn("lowest free memory is 2047 MiB", warnings[0])
 
     def test_unreadable_meminfo_is_an_error(self):
         result = subprocess.run([sys.executable, str(self.script), "--meminfo", "/nonexistent/meminfo"],

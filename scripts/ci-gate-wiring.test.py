@@ -482,6 +482,7 @@ class RaceJobTest(RaceHalvesCase):
                 ('agent-1', '1/2', 'success', True), ('agent-2', '2/2', 'success', True),
                 ('agent-2', '1/2', 'success', False), ('agent-1', '', 'success', False),
                 ('agent', '', 'success', False), ('agent-', '', 'success', False),
+                ('agent', '', 'skipped', False),
                 ('group-1', '', 'success', True), ('group-1', '', 'skipped', False)):
             with self.subTest(shard=shard, part=part, general=general):
                 self.assertEqual(self.leg_check(shard, part, general) == 0, green)
@@ -496,7 +497,10 @@ class RaceJobTest(RaceHalvesCase):
         self.assertEqual(len(without), 4)
         for shards in ('', '[]', 'not json', *without, json.dumps(['gateway', 'agent-1', 'agent-2']),
                        json.dumps(['gateway-1', 'gateway-2', 'agent']), json.dumps([*halves, 'agent-1']),
-                       json.dumps(['gateway-1', 'gateway-2', 'agent-1', 'agent-1'])):
+                       json.dumps(['gateway-1', 'gateway-2', 'agent-1', 'agent-1']),
+                       # Plans with the single agent job there was before.
+                       '["gateway-1","agent"]', '["gateway-2","agent"]', '["gateway","agent"]',
+                       '["gateway-1","gateway-1","agent"]'):
             with self.subTest(shards=shards):
                 self.assertNotEqual(self.gate(shards), 0)
         for result in ('failure', 'cancelled', 'skipped', ''):
