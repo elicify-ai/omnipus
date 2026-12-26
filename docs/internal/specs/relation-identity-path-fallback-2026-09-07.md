@@ -38,6 +38,10 @@ The resolver's `(string,bool)` adapter returns:
    the note is identified by its location, the same thing wikilinks already
    resolve by.
 
+**Changed 2026-12-26 (#2362):** an explicit id counts only together with its
+record type (`company:CO-0001`), because a number is unique only within its type;
+a note with an id but no known record type gets its path as identity (case 3).
+
 The `"path:"` prefix namespaces the fallback so it can never collide with a
 real record-id value.
 
