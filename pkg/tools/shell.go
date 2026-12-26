@@ -639,6 +639,9 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	if limErr != nil {
 		return ErrorResult(fmt.Sprintf("sandbox limits error: %v", limErr))
 	}
+	// The God Mode policy is derived without the turn's projects; name them so
+	// links inside them are not followed there either. Nil outside God Mode.
+	addNoLinkRoots(ctx, lim.KernelPolicy)
 	lim.WorkspaceDir = cwd
 	// D-13 fix (2026-09-24 security review): a D8 network escalation that
 	// widened this call's kernel port rule also (grantEgressHosts) pushed
