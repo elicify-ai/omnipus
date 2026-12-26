@@ -631,9 +631,9 @@ class MemoryWatchTests(unittest.TestCase):
         lines = [process.stdout.readline()]
         self.assertIn("free now 2047 MiB", lines[0])
         self.meminfo(9000, 4000)  # before the second reading, 2 s later
-        while "min: free now 9000 MiB, lowest free 2047 MiB" not in lines[-1]:
+        while lines[-1] and "min: free now 9000 MiB" not in lines[-1]:
             lines.append(process.stdout.readline())
-            self.assertTrue(lines[-1], "the watch ended before it saw the recovery")
+        self.assertIn("min: free now 9000 MiB, lowest free 2047 MiB", lines[-1])
         process.terminate()
         lines += process.stdout.read().splitlines(True)
         self.assertEqual(process.wait(timeout=10), 0)
