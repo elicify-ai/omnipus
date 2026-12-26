@@ -192,6 +192,20 @@ func (r *ToolRegistry) registerToolLocked(tool Tool, isCore bool, warnPrefix, de
 		logger.DebugCF("tools", warnPrefix+" replaced existing tool (expected)",
 			map[string]any{"name": name})
 	}
+	// The setters below run after the insert and may panic. Put back what the
+	// name held before, under this same lock, so no caller ever sees a tool
+	// that was only partly configured; then let the panic go on.
+	previous, hadPrevious := r.tools[name]
+	defer func() {
+		if p := recover(); p != nil {
+			if hadPrevious {
+				r.tools[name] = previous
+			} else {
+				delete(r.tools, name)
+			}
+			panic(p)
+		}
+	}()
 	r.tools[name] = &ToolEntry{
 		Tool:   tool,
 		IsCore: isCore,

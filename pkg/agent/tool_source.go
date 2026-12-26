@@ -75,16 +75,26 @@ type ToolSource interface {
 	// that deadlocks the refresh. A reload or a rebuild calls it whether or not
 	// Start has run, and the binding writers call it too, possibly at the same
 	// time, so it must be cheap and safe for concurrent use at any time after
-	// RegisterToolSource.
+	// RegisterToolSource. Each tool's Name must return the same value on every
+	// call: the engine reads it once per refresh and the registry reads it
+	// again when registering, so a tool whose name changes between the two may
+	// be registered under its later name and left untracked.
 	Tools() []tools.Tool
 	// AssignableIDs returns the ids an agent's MCP server binding may name in
 	// addition to the configured MCP servers. The binding writers call it when
-	// they check a new binding. It must not block, must be safe for concurrent
-	// use at any time after RegisterToolSource, and must not return an id that
-	// names a configured MCP server: the source keeps its ids apart from those.
-	// While a source is registered, a writer also keeps an id the agent is
-	// already bound to when it is missing right now, such as one the source
-	// cannot reach; with no source registered it refuses one as before.
+	// they check a new binding, some of them while holding the agent store's
+	// locks, so it must not call into the agent store. It must not block, must
+	// be safe for concurrent use at any time after RegisterToolSource, and must
+	// not return an id that names a configured MCP server: the source keeps
+	// its ids apart from those.
+	//
+	// While a source is registered, a writer also keeps any id the agent is
+	// already bound to when it is not assignable right now, such as one the
+	// source cannot reach. That includes a configured MCP server removed since,
+	// and the system agent does not check a kept binding's tool list, since its
+	// tools cannot be listed. This grants nothing a binding to a present id
+	// could not, as that may name every tool ("*"). With no source registered,
+	// a binding to an id that is not assignable is refused, as before.
 	AssignableIDs() []string
 }
 
@@ -127,6 +137,10 @@ type toolSourceState struct {
 	// refused holds the listed names that are refused for the name itself
 	// (reserved or a builtin), so each is logged once. Guarded by al.mcp.initMu.
 	refused map[string]struct{}
+	// panicked holds the listed names whose registration panicked in the last
+	// refresh, so each is logged once while it keeps panicking. Guarded by
+	// al.mcp.initMu.
+	panicked map[string]struct{}
 }
 
 // ToolSourceRegistered reports whether a build registered a tool source.
@@ -143,7 +157,7 @@ func ToolSourceAssignableIDs() (ids []string) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.ErrorCF("agent", "Tool source panicked in AssignableIDs; no ids assignable",
-				map[string]any{"name": toolSourceName(s), "panic": fmt.Sprint(r)})
+				map[string]any{"name": toolSourceName(s), "panic_type": fmt.Sprintf("%T", r)})
 			ids = nil
 		}
 	}()
@@ -162,7 +176,8 @@ func ToolSourceTools() []tools.Tool {
 }
 
 // toolSourceName returns the source's name for logs; a panic in Name yields
-// a placeholder.
+// a placeholder. Every recovery in this file logs the panic value's type, not
+// its text: the text is the source's data and may carry anything it held.
 func toolSourceName(s ToolSource) (name string) {
 	defer func() {
 		if recover() != nil {
@@ -184,7 +199,7 @@ func toolSourceToolName(s ToolSource, i int, tool tools.Tool) (name string) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.ErrorCF("agent", "Tool source tool panicked in Name; skipped",
-				map[string]any{"source": toolSourceName(s), "index": i, "panic": fmt.Sprint(r)})
+				map[string]any{"source": toolSourceName(s), "index": i, "panic_type": fmt.Sprintf("%T", r)})
 			name = ""
 		}
 	}()
@@ -194,7 +209,9 @@ func toolSourceToolName(s ToolSource, i int, tool tools.Tool) (name string) {
 // registerSourceTool registers tool on reg and returns the value of a panic
 // from inside RegisterMCP, or nil. RegisterMCP reads the tool's Name again and,
 // after inserting it, calls the optional setters the tool implements, so a
-// panic can come before or after the insert. The registry's lock is released
+// panic can come before or after the insert. After an insert the registry puts
+// back what the name held before, under its lock, before the panic leaves it,
+// so a panic never leaves the tool registered. The registry's lock is released
 // by RegisterMCP's own deferred unlock as the panic unwinds.
 func registerSourceTool(reg *tools.ToolRegistry, tool tools.Tool) (panicked any) {
 	defer func() { panicked = recover() }()
@@ -207,7 +224,7 @@ func toolSourceTools(s ToolSource) (list []tools.Tool, ok bool) {
 	defer func() {
 		if r := recover(); r != nil {
 			logger.ErrorCF("agent", "Tool source panicked in Tools; refresh skipped",
-				map[string]any{"name": toolSourceName(s), "panic": fmt.Sprint(r)})
+				map[string]any{"name": toolSourceName(s), "panic_type": fmt.Sprintf("%T", r)})
 			list, ok = nil, false
 		}
 	}()
@@ -226,7 +243,7 @@ func (al *AgentLoop) startToolSource(ctx context.Context) {
 			defer func() {
 				if r := recover(); r != nil {
 					logger.ErrorCF("agent", "Tool source panicked in Start; it no longer refreshes",
-						map[string]any{"name": name, "panic": fmt.Sprint(r)})
+						map[string]any{"name": name, "panic_type": fmt.Sprintf("%T", r)})
 				}
 			}()
 			s.Start(ctx, al.refreshToolSource)
@@ -280,91 +297,133 @@ func (al *AgentLoop) refreshToolSource() {
 			refused[name] = struct{}{}
 		}
 	}
-	// withdraw removes a name this source holds on reg, for a name refused only
-	// now (the builtin catalog was wired after an earlier refresh).
-	withdraw := func(reg *tools.ToolRegistry, owned map[string]tools.Tool, name string) {
-		if mine, ours := owned[name]; ours {
-			reg.UnregisterIf(name, func(got tools.Tool) bool { return sameTool(got, mine) })
-		}
+	pass := &toolSourcePass{
+		source:         s,
+		list:           list,
+		names:          names,
+		current:        current,
+		builtins:       builtins,
+		refused:        refused,
+		refusedBefore:  al.toolSrc.refused,
+		panicked:       make(map[string]struct{}),
+		panickedBefore: al.toolSrc.panicked,
 	}
-	refuse := func(name, reason string) {
-		refused[name] = struct{}{}
-		if _, logged := al.toolSrc.refused[name]; !logged {
-			logger.WarnCF("agent", "Tool source tool refused",
-				map[string]any{"name": name, "reason": reason})
-		}
-	}
-	registerPanics := make(map[int]struct{})
 	next := make(map[*tools.ToolRegistry]map[string]tools.Tool)
 	for _, id := range registry.ListAgentIDs() {
 		agent, ok := registry.GetAgent(id)
 		if !ok || agent.Tools == nil {
 			continue
 		}
-		reg := agent.Tools
-		owned := al.toolSrc.owned[reg]
-		for name, mine := range owned {
-			if _, listed := current[name]; listed {
-				continue
-			}
-			// Remove only the instance this source registered: something else
-			// may have replaced it since, even between a check and a removal.
-			reg.UnregisterIf(name, func(got tools.Tool) bool { return sameTool(got, mine) })
-		}
-		newOwned := make(map[string]tools.Tool)
-		for i, tool := range list {
-			name := names[i]
-			if name == "" {
-				continue
-			}
-			if _, no := refused[name]; no {
-				withdraw(reg, owned, name)
-				continue
-			}
-			if builtins != nil {
-				if err := builtins.ValidateMCPName(name); err != nil {
-					withdraw(reg, owned, name)
-					refuse(name, err.Error())
-					continue
-				}
-			}
-			// GetIncludingHidden, as registerServerTools uses. With Get, a
-			// hidden tool whose TTL ran out would look absent, and RegisterMCP
-			// would then refuse the name and log a warning on every refresh.
-			if got, present := reg.GetIncludingHidden(name); present {
-				if mine, ours := owned[name]; ours && sameTool(got, mine) {
-					newOwned[name] = mine
-				}
-				continue
-			}
-			if p := registerSourceTool(reg, tool); p != nil {
-				// The panic may have come after the insert, from a setter: withdraw
-				// that instance, so a tool skipped for this refresh is never left
-				// registered and untracked. Logged once per refresh.
-				reg.UnregisterIf(name, func(got tools.Tool) bool { return sameTool(got, tool) })
-				if _, logged := registerPanics[i]; !logged {
-					registerPanics[i] = struct{}{}
-					logger.ErrorCF("agent", "Tool source tool panicked while being registered; skipped",
-						map[string]any{"source": toolSourceName(s), "index": i, "panic": fmt.Sprint(p)})
-				}
-				continue
-			}
-			got, present := reg.GetIncludingHidden(name)
-			switch {
-			case present && sameTool(got, tool):
-				newOwned[name] = tool
-			case !present:
-				// RegisterMCP refuses an absent name only for the name itself.
-				refuse(name, "reserved tool name")
-			}
-		}
-		next[reg] = newOwned
+		next[agent.Tools] = pass.apply(agent.Tools, al.toolSrc.owned[agent.Tools])
 	}
 	// Note: a changed definition under an unchanged name applies at the next
 	// registry rebuild. Applying it at once would need a replace-in-place
 	// registry call.
 	al.toolSrc.owned = next
 	al.toolSrc.refused = refused
+	al.toolSrc.panicked = pass.panicked
+}
+
+// toolSourcePass is one refresh's view of the source's list, applied to each
+// agent's registry in turn. It runs under al.mcp.initMu.
+type toolSourcePass struct {
+	source         ToolSource
+	list           []tools.Tool
+	names          []string            // each tool's name, read once; "" when Name panicked
+	current        map[string]struct{} // the listed names
+	builtins       *tools.BuiltinRegistry
+	refused        map[string]struct{} // names refused for the name itself
+	refusedBefore  map[string]struct{} // the last refresh's, already logged
+	panicked       map[string]struct{} // names whose registration panicked
+	panickedBefore map[string]struct{} // the last refresh's, already logged
+}
+
+// apply registers the listed tools on reg, withdraws the ones the source no
+// longer lists or that are refused now, and returns what the source holds
+// there afterwards. owned is what it held there before.
+func (p *toolSourcePass) apply(reg *tools.ToolRegistry, owned map[string]tools.Tool) map[string]tools.Tool {
+	for name, mine := range owned {
+		if _, listed := p.current[name]; listed {
+			continue
+		}
+		// Remove only the instance this source registered: something else
+		// may have replaced it since, even between a check and a removal.
+		reg.UnregisterIf(name, func(got tools.Tool) bool { return sameTool(got, mine) })
+	}
+	newOwned := make(map[string]tools.Tool)
+	for i, tool := range p.list {
+		name := p.names[i]
+		if name == "" {
+			continue
+		}
+		if _, no := p.refused[name]; no {
+			withdrawOwned(reg, owned, name)
+			continue
+		}
+		if p.builtins != nil {
+			if err := p.builtins.ValidateMCPName(name); err != nil {
+				withdrawOwned(reg, owned, name)
+				p.refuse(name, err.Error())
+				continue
+			}
+		}
+		// GetIncludingHidden, as registerServerTools uses. With Get, a
+		// hidden tool whose TTL ran out would look absent, and RegisterMCP
+		// would then refuse the name and log a warning on every refresh.
+		if got, present := reg.GetIncludingHidden(name); present {
+			if mine, ours := owned[name]; ours && sameTool(got, mine) {
+				newOwned[name] = mine
+			}
+			continue
+		}
+		if panicked := registerSourceTool(reg, tool); panicked != nil {
+			// The registry took the tool out again under its lock, so it is
+			// skipped for this refresh and not tracked.
+			p.registerPanicked(i, name, panicked)
+			continue
+		}
+		got, present := reg.GetIncludingHidden(name)
+		switch {
+		case present && sameTool(got, tool):
+			newOwned[name] = tool
+		case !present:
+			// RegisterMCP refuses an absent name only for the name itself.
+			p.refuse(name, "reserved tool name")
+		}
+	}
+	return newOwned
+}
+
+// refuse records a name refused for the name itself, logged once while the
+// source lists it.
+func (p *toolSourcePass) refuse(name, reason string) {
+	p.refused[name] = struct{}{}
+	if _, logged := p.refusedBefore[name]; !logged {
+		logger.WarnCF("agent", "Tool source tool refused",
+			map[string]any{"name": name, "reason": reason})
+	}
+}
+
+// registerPanicked records a tool whose registration panicked, logged once
+// while it keeps panicking.
+func (p *toolSourcePass) registerPanicked(index int, name string, panicked any) {
+	if _, seen := p.panicked[name]; seen {
+		return
+	}
+	p.panicked[name] = struct{}{}
+	if _, logged := p.panickedBefore[name]; logged {
+		return
+	}
+	logger.ErrorCF("agent", "Tool source tool panicked while being registered; skipped",
+		map[string]any{"source": toolSourceName(p.source), "index": index, "name": name, "panic_type": fmt.Sprintf("%T", panicked)})
+}
+
+// withdrawOwned removes a name this source holds on reg, for a name refused
+// only now (the builtin catalog was wired after an earlier refresh).
+func withdrawOwned(reg *tools.ToolRegistry, owned map[string]tools.Tool, name string) {
+	if mine, ours := owned[name]; ours {
+		reg.UnregisterIf(name, func(got tools.Tool) bool { return sameTool(got, mine) })
+	}
 }
 
 // sameTool reports whether a and b are the same pointer instance. Any other
