@@ -1,15 +1,13 @@
 import { expect } from '@playwright/test';
 import { test } from './fixtures/console-errors';
 import { expectA11yClean } from './fixtures/a11y';
+import { stubAppStateWithoutDevModeBypass } from './fixtures/app-state';
 
 // Global storageState provides pre-authenticated session (see playwright.config.ts + global-setup.ts).
 
-test.beforeEach(async ({ page }) => {
+test('(a) Browse Skills modal opens', async ({ page }) => {
   // HashRouter: routes live in the fragment, not the pathname.
   await page.goto('/#/skills');
-});
-
-test('(a) Browse Skills modal opens', async ({ page }) => {
   await expect(page).toHaveURL(/skills/, { timeout: 10_000 });
 
   // Skills & Tools #1963 re-aim: the header button "Browse Skills" is gone.
@@ -31,6 +29,7 @@ test('(a) Browse Skills modal opens', async ({ page }) => {
 });
 
 test('(b) skill install from file: review dialog opens, and a rejected install is surfaced', async ({ page }) => {
+  await page.goto('/#/skills');
   await expect(page).toHaveURL(/skills/, { timeout: 10_000 });
 
   // Contract: installs are file-upload + revision-checked — the SPA uploads
@@ -98,6 +97,8 @@ test('(b) skill install from file: review dialog opens, and a rejected install i
 });
 
 test('(c) MCP server add with duplicate name returns 409 and inline error', async ({ page }) => {
+  await stubAppStateWithoutDevModeBypass(page);
+
   // Intercept before clicking — route must be set before the request fires.
   // The API endpoint is /api/v1/mcp-servers — use exact path pattern.
   await page.route('**/api/v1/mcp-servers', async (route) => {
@@ -111,6 +112,8 @@ test('(c) MCP server add with duplicate name returns 409 and inline error', asyn
       await route.continue();
     }
   });
+
+  await page.goto('/#/skills');
 
   // Navigate to the External tools (MCP) tab (Skills & Tools #1963 re-aim:
   // the tab was "MCP Servers"; the surface, its "Add MCP Server" modal and

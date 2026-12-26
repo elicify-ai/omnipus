@@ -127,7 +127,7 @@ The web app signs you in once, then uses a session cookie; signing in does not g
 | `unauthorized: missing Bearer token` | A script sent no token, or your browser session expired | Sign in again, or send a Bearer token |
 | `unauthorized: invalid Bearer token` | The token matches no account and no command-line token. Tokens that earlier versions created at browser sign-in usually stop working the next time that person signs in. To end all tokens of an account for certain, change its password. | Use the token in `cli.token`. |
 
-For local development only, `"dev_mode_bypass": true` under `gateway` lets requests through with no token; the gateway warns at boot and answers 503 on admin routes while it is on. Never enable it on a machine others can reach.
+For local development only, `"dev_mode_bypass": true` under `gateway` lets requests through with no token. The gateway warns at boot. While bypass is on, the REST API returns HTTP 503 on protected `/api/v1/` admin routes, including requests to add, edit, delete, or test an MCP server. The **Skills & Tools** screen disables those controls while bypass is on. Configuration saves through the REST API also return 503 if they include MCP server settings (`tools.mcp`), even if the values are unchanged, or set the whole `tools` section to `null`. Never enable it on a machine others can reach.
 
 In development mode the **Settings > Sign-in** list of signed-in browsers is refused on purpose (403) and shows "Signed-in browsers could not be loaded". It works again once `dev_mode_bypass` is off and you sign in.
 

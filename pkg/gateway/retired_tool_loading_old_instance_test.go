@@ -152,7 +152,7 @@ func TestUpdateConfig_OldInstanceHoldingRetiredKey_RoundTrips(t *testing.T) {
 			put := httptest.NewRequest(http.MethodPut, "/api/v1/config", bytes.NewReader(putBody))
 			put.Header.Set("Content-Type", "application/json")
 			pw := httptest.NewRecorder()
-			api.updateConfig(pw, put)
+			api.configSnapshotMiddleware(http.HandlerFunc(api.updateConfig)).ServeHTTP(pw, put)
 			require.Equal(t, http.StatusOK, pw.Code, "PUT of the GET body of an old-instance config (minus the always-refused sections) must succeed: %s", rtlShort(pw.Body.String()))
 		})
 	}

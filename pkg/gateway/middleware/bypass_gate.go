@@ -45,28 +45,28 @@ func writeJSONErr(w http.ResponseWriter, status int, msg string) {
 // intentionally has no audit dep.
 func RequireNotBypass(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		cfg, _ := r.Context().Value(ctxkey.ConfigContextKey{}).(*config.Config)
-		cfgMissing := cfg == nil
-		bypassOn := cfg != nil && cfg.Gateway.DevModeBypass
-		if cfgMissing || bypassOn {
-			slog.Warn("gateway.admin_route_blocked_by_bypass_gate",
-				"path", pathredact.RequestPath(r.URL.Path),
-				"remote_addr", r.RemoteAddr,
-				"reason", reasonForBypassBlock(cfgMissing, bypassOn))
-			writeJSONErr(w, http.StatusServiceUnavailable, "this action is disabled while dev_mode_bypass is active")
-			return
+		if !RejectIfBypass(w, r, "") {
+			next(w, r)
 		}
-		next(w, r)
 	}
 }
 
-func reasonForBypassBlock(cfgMissing, bypassOn bool) string {
-	switch {
-	case cfgMissing:
-		return "config_snapshot_missing"
-	case bypassOn:
-		return "dev_mode_bypass_on"
-	default:
-		return "unknown"
+// RejectIfBypass writes a 503 and returns true when bypass is on or the config
+// snapshot is missing. A handler can prefix the warning reason to identify
+// the guard when it protects only some requests on a route.
+func RejectIfBypass(w http.ResponseWriter, r *http.Request, reasonPrefix string) bool {
+	cfg, _ := r.Context().Value(ctxkey.ConfigContextKey{}).(*config.Config)
+	if cfg != nil && !cfg.Gateway.DevModeBypass {
+		return false
 	}
+	reason := "dev_mode_bypass_on"
+	if cfg == nil {
+		reason = "config_snapshot_missing"
+	}
+	slog.Warn("gateway.admin_route_blocked_by_bypass_gate",
+		"path", pathredact.RequestPath(r.URL.Path),
+		"remote_addr", r.RemoteAddr,
+		"reason", reasonPrefix+reason)
+	writeJSONErr(w, http.StatusServiceUnavailable, "this action is disabled while dev_mode_bypass is active")
+	return true
 }

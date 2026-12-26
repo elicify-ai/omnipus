@@ -69,6 +69,7 @@ export class SkillPermissionNetwork {
     const rawURL = input instanceof Request ? input.url : String(input)
     const path = new URL(rawURL, 'http://localhost').pathname
     const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
+    if (path === '/api/v1/state' && method === 'GET') return Response.json({ onboarding_complete: true, dev_mode_bypass: false, identity: { mode: 'local', edition: 'core', signed_in: false } })
     if (path !== '/api/v1/security/permissions' || !['GET', 'PATCH'].includes(method)) {
       throw new Error(`Unexpected permissions fixture request: ${method} ${path}`)
     }

@@ -330,7 +330,7 @@ func d9SettingsRouteRowsLate() []d9RouteRow {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 			r.Header.Set("Content-Type", "application/json")
-			api.HandleMCPServers(w, r)
+			serveMCPServersWithSnapshot(api, w, r)
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal
 		}},
 		{"13_mcp_delete", func(t *testing.T, refusalCase bool) (d9Outcome, string) {
@@ -345,7 +345,7 @@ func d9SettingsRouteRowsLate() []d9RouteRow {
 			}
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodDelete, "/api/v1/mcp-servers/"+created, nil)
-			api.HandleMCPServers(w, r)
+			serveMCPServersWithSnapshot(api, w, r)
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal
 		}},
 		{"14_mcp_patch", func(t *testing.T, refusalCase bool) (d9Outcome, string) {
@@ -364,7 +364,7 @@ func d9SettingsRouteRowsLate() []d9RouteRow {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/patch-env-srv", bytes.NewReader(bodyBytes))
 			r.Header.Set("Content-Type", "application/json")
-			api.HandleMCPServers(w, r)
+			serveMCPServersWithSnapshot(api, w, r)
 			return d9Outcome{w.Code, w.Body.Bytes(), api.configPath(), before}, refusal
 		}},
 		{"15_prompt_guard", func(t *testing.T, refusalCase bool) (d9Outcome, string) {
@@ -546,7 +546,7 @@ func createMCPServerForD9(t *testing.T, api *restAPI, name string) string {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(bodyBytes))
 	r.Header.Set("Content-Type", "application/json")
-	api.HandleMCPServers(w, r)
+	serveMCPServersWithSnapshot(api, w, r)
 	require.Equal(t, http.StatusCreated, w.Code, "instrument: the seed server must create cleanly; body=%s", w.Body.String())
 	var created struct {
 		ID string `json:"id"`

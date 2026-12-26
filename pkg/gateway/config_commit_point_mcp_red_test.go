@@ -86,11 +86,13 @@ func cpEnvCred(server, key string) string     { return "mcp_" + server + "_" + k
 func cpHeaderCred(server, name string) string { return "mcp_" + server + "_header_" + name }
 
 func (f *cpFix) patchMCP(body string) *httptest.ResponseRecorder {
-	return nsCall(f.st.api.HandleMCPServers, http.MethodPatch, "/api/v1/mcp-servers/"+nsServer, body)
+	handler := f.st.api.configSnapshotMiddleware(http.HandlerFunc(f.st.api.HandleMCPServers))
+	return nsCall(handler.ServeHTTP, http.MethodPatch, "/api/v1/mcp-servers/"+nsServer, body)
 }
 
 func (f *cpFix) postMCP(body string) *httptest.ResponseRecorder {
-	return nsCall(f.st.api.HandleMCPServers, http.MethodPost, "/api/v1/mcp-servers", body)
+	handler := f.st.api.configSnapshotMiddleware(http.HandlerFunc(f.st.api.HandleMCPServers))
+	return nsCall(handler.ServeHTTP, http.MethodPost, "/api/v1/mcp-servers", body)
 }
 
 func cpPostBody(name, env, header string) string {

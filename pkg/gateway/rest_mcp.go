@@ -45,24 +45,32 @@ func (a *restAPI) HandleMCPServers(w http.ResponseWriter, r *http.Request) {
 		subSuffix = parts[1]
 	}
 
+	// The mux authenticates all requests. The write cases also refuse dev-mode
+	// bypass, as does config PUT when it touches tools.mcp.
 	switch {
 	case r.Method == http.MethodGet && sub == "":
 		a.listMCPServers(w, r)
 
 	case r.Method == http.MethodPost && sub == "":
-		a.addMCPServer(w, r)
+		a.requireAdminAuthz(a.addMCPServer)(w, r)
 
 	case r.Method == http.MethodDelete && sub != "" && subSuffix == "":
-		a.deleteMCPServer(w, r, serverID)
+		a.requireAdminAuthz(func(w http.ResponseWriter, r *http.Request) {
+			a.deleteMCPServer(w, r, serverID)
+		})(w, r)
 
 	case r.Method == http.MethodGet && serverID != "" && subSuffix == "tools":
 		a.listMCPServerTools(w, serverID)
 
 	case r.Method == http.MethodPost && serverID != "" && subSuffix == "test":
-		a.testMCPServer(w, r, serverID)
+		a.requireAdminAuthz(func(w http.ResponseWriter, r *http.Request) {
+			a.testMCPServer(w, r, serverID)
+		})(w, r)
 
 	case r.Method == http.MethodPatch && serverID != "" && subSuffix == "":
-		a.patchMCPServer(w, r, serverID)
+		a.requireAdminAuthz(func(w http.ResponseWriter, r *http.Request) {
+			a.patchMCPServer(w, r, serverID)
+		})(w, r)
 
 	default:
 		jsonErr(w, http.StatusMethodNotAllowed, "method not allowed")

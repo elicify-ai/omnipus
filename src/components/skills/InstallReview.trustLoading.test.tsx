@@ -83,7 +83,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const response = await fetchEdge(input, init)
     const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
-    if (method === 'GET') {
+    if (method === 'GET' && new URL(input instanceof Request ? input.url : String(input), 'http://localhost').pathname === '/api/v1/security/permissions') {
       heldGets++
       await gate
       heldGets--

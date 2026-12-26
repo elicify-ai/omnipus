@@ -100,7 +100,7 @@ func TestAddMCPServer_AuthorizationBearer_NotInConfigJSON(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(rawBody))
 	r.Header.Set("Content-Type", "application/json")
-	api.HandleMCPServers(w, r)
+	serveMCPServersWithSnapshot(api, w, r)
 	require.Equal(t, http.StatusCreated, w.Code, "POST must still create the server; body=%s", w.Body.String())
 
 	onDisk, err := os.ReadFile(filepath.Join(api.homePath, "config.json"))
@@ -131,7 +131,7 @@ func TestPatchMCPServer_AuthorizationBearer_NotInConfigJSON(t *testing.T) {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(createdRaw))
 	r.Header.Set("Content-Type", "application/json")
-	api.HandleMCPServers(w, r)
+	serveMCPServersWithSnapshot(api, w, r)
 	require.Equal(t, http.StatusCreated, w.Code, "seed POST must return 201; body=%s", w.Body.String())
 
 	headers := mcpSecretHeaders()
@@ -141,7 +141,7 @@ func TestPatchMCPServer_AuthorizationBearer_NotInConfigJSON(t *testing.T) {
 	wp := httptest.NewRecorder()
 	rp := httptest.NewRequest(http.MethodPatch, "/api/v1/mcp-servers/remote-sec", bytes.NewReader(patchRaw))
 	rp.Header.Set("Content-Type", "application/json")
-	api.HandleMCPServers(wp, rp)
+	serveMCPServersWithSnapshot(api, wp, rp)
 	require.Equal(t, http.StatusOK, wp.Code, "PATCH must still succeed; body=%s", wp.Body.String())
 
 	onDisk, err := os.ReadFile(filepath.Join(api.homePath, "config.json"))
