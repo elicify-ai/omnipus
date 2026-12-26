@@ -97,6 +97,18 @@ export function formatLocalDate(d: Date): string {
 }
 
 /**
+ * `day`'s calendar date with the local time of day of `time`. Setting the
+ * clock fields, rather than adding a distance in hours, keeps the wall-clock
+ * time across a daylight-saving change. A time the clocks skip on that day
+ * (spring) moves forward by the skipped amount: 02:30 becomes 03:30, same day.
+ */
+export function withLocalTimeOf(day: Date, time: Date): Date {
+  const d = new Date(day)
+  d.setHours(time.getHours(), time.getMinutes(), time.getSeconds(), time.getMilliseconds())
+  return d
+}
+
+/**
  * Parse a Unix epoch-milliseconds timestamp.
  * Returns null on missing / zero / NaN input (never throws).
  */

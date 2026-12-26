@@ -1,9 +1,9 @@
 ---
 name: team-delegation
-description: Use when the user wants to change team membership links or who may delegate to whom (W7).
+description: Use when the user wants to change team membership links or who may delegate to whom.
 metadata:
   category: tools
-  display_name: Team and Delegation (W7)
+  display_name: Team and Delegation
 ---
 # Team and delegation (W7)
 

@@ -29,6 +29,8 @@ package tools
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -2029,11 +2031,9 @@ func writeFileAtomicRoot(root *os.Root, relPath string, data []byte) error {
 	// Use atomic write pattern with explicit sync for flash storage
 	// reliability. Using 0o600 (owner read/write only) for secure default
 	// permissions.
-	tmpRelPath := fmt.Sprintf(".tmp-%d-%d", os.Getpid(), time.Now().UnixNano())
-
-	tmpFile, err := root.OpenFile(tmpRelPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	tmpFile, tmpRelPath, err := openExclusiveTempInRoot(root)
 	if err != nil {
-		return fmt.Errorf("failed to open temp file: %w", err)
+		return err
 	}
 
 	if _, err := tmpFile.Write(data); err != nil {
@@ -2085,4 +2085,26 @@ func writeFileAtomicRoot(root *os.Root, relPath string, data []byte) error {
 	}
 
 	return nil
+}
+
+// A random suffix keeps two writes that start together from choosing the
+// same temporary name. A name that is already taken is tried again, up to
+// a fixed number of times; any other open error is returned at once.
+func openExclusiveTempInRoot(root *os.Root) (*os.File, string, error) {
+	const exclusiveTempAttempts = 10000
+	var buf [8]byte
+	for attempt := 0; attempt < exclusiveTempAttempts; attempt++ {
+		if _, err := rand.Read(buf[:]); err != nil {
+			return nil, "", fmt.Errorf("failed to open temp file: %w", err)
+		}
+		name := ".tmp-" + hex.EncodeToString(buf[:])
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			return f, name, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", fmt.Errorf("failed to open temp file: %w", err)
+		}
+	}
+	return nil, "", fmt.Errorf("failed to open temp file: %w", os.ErrExist)
 }

@@ -221,16 +221,23 @@ function makeTask(overrides: Record<string, unknown> = {}) {
 /**
  * Build a synthetic EventDropArg for testing.
  * The `revert` spy is returned alongside the arg so tests can assert it was called.
+ * `allDay` mirrors the flag the real library always sends (true = all-day drop,
+ * `start` values are local-midnight instants; false = timed-slot drop). It
+ * defaults to true — the all-day surface the due chips render on — and no
+ * current assertion reads it; the task-due tests that depend on all-day
+ * normalization pass it explicitly.
  */
 function makeDropArg(
   ext: CalendarEventExtProps,
   newStart: Date,
   oldStart: Date,
+  allDay: boolean = true,
 ): { arg: EventDropArg; revert: ReturnType<typeof vi.fn> } {
   const revert = vi.fn()
   const arg = {
     event: {
       start: newStart,
+      allDay,
       extendedProps: ext,
     },
     oldEvent: {
@@ -338,7 +345,14 @@ describe('CalendarScreen — eventDrop on a task-due event (spec §9 #13, #14)',
     // Then updateTask(taskId, { due }) is called with the dropped day's local-midnight
     // instant as an RFC3339 datetime (TaskUpdateRequest.due is `format: date-time`;
     // a date-only string is rejected 400). The read side maps it back to the local date.
+    // The task's due is LOCAL midnight of 20 June (same local Date constructor as
+    // the drop starts) and the drop is all-day, so the saved value is the new
+    // day's local midnight in EVERY time zone — not only where 00:00Z is local
+    // midnight.
 
+    vi.mocked(fetchTasks).mockResolvedValue([
+      makeTask({ due: new Date(2026, 5, 20, 0, 0, 0).toISOString() }),
+    ] as never)
     vi.mocked(updateTask).mockResolvedValueOnce(makeTask() as never)
     renderCalendarScreen()
 
@@ -357,6 +371,7 @@ describe('CalendarScreen — eventDrop on a task-due event (spec §9 #13, #14)',
       },
       newStart,
       oldStart,
+      true,
     )
 
     await act(async () => {
@@ -764,7 +779,14 @@ describe('CalendarScreen — Undo restores the original date (spec §9 #14 / DS-
     // BDD: Given a successful task-due drop,
     // When the user clicks Undo on the success toast,
     // Then updateTask is called a second time with the OLD start's toISOString() value.
+    // The task's due is LOCAL midnight of 20 June (same local Date constructor as
+    // the drop starts) and the drop is all-day, so the restored value is the
+    // stored local midnight in EVERY time zone — not only where 00:00Z is local
+    // midnight.
 
+    vi.mocked(fetchTasks).mockResolvedValue([
+      makeTask({ due: new Date(2026, 5, 20, 0, 0, 0).toISOString() }),
+    ] as never)
     vi.mocked(updateTask)
       .mockResolvedValueOnce(makeTask() as never) // first drop succeeds
       .mockResolvedValueOnce(makeTask() as never) // undo succeeds
@@ -779,6 +801,7 @@ describe('CalendarScreen — Undo restores the original date (spec §9 #14 / DS-
       { kind: 'task-due', taskId: 'task-1', icon: 'Circle', status: 'next' },
       newStart,
       oldStart,
+      true,
     )
 
     await act(async () => {
