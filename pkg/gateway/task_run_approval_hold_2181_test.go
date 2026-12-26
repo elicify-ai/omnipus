@@ -184,6 +184,24 @@ const holdEndBound = 5 * time.Second
 // wrongly releases the hold is inside the window.
 const holdQuietWindow = 2500 * time.Millisecond
 
+// holdMetClaimSetupBound is the one extended limit: the met-claim setup wait
+// ("the claim is accepted and its turn has ended") may take 15 s, because the
+// re-claim backoff below may legitimately spend about 12.7 s before a slow
+// helper settles; it only waits for the start of the test and goes on at once
+// once the claim is accepted. holdEndBound and holdQuietWindow stay as they
+// are everywhere else.
+const holdMetClaimSetupBound = 15 * time.Second
+
+// holdMetClaimRetryWaits is the growing wait before each NEW claim after a
+// refusal: 100 ms, 200 ms … 6.4 s. Seven waits with the delegate, the first
+// claim and the closing text fill the turn's step limit of 10 exactly, so a
+// helper that settles within about 12.7 s of the first claim is affordable.
+var holdMetClaimRetryWaits = []time.Duration{
+	100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond,
+	800 * time.Millisecond, 1600 * time.Millisecond, 3200 * time.Millisecond,
+	6400 * time.Millisecond,
+}
+
 // The met-claim test's script arithmetic, proven from the bus's own event
 // record (#1125): the parent makes ONE turn — the delegate (iteration 1), the
 // met goal_claim (iteration 2) and the plain text that ends the turn once
@@ -267,6 +285,10 @@ type holdScriptRoot struct {
 	// The baseline adds it to holdMetClaimBaseCalls: an unexplained extra
 	// call still fails there.
 	refusedClaims int
+	// usedClaimAnswers holds the tool call ids of the goal_claim answers the
+	// script has already acted on, so each answer is counted exactly once —
+	// a duplicate delivery of the same call is an error, not a second count.
+	usedClaimAnswers map[string]bool
 	// claimFailureAnswer holds the newest goal_claim answer when it was
 	// neither the refusal nor an accepted claim payload — a goal_claim error
 	// the script does not retry. Empty means every answer was understood.
@@ -289,33 +311,78 @@ func (p *holdScriptRoot) claimFailure() string {
 
 // newestMetClaimAnswer returns the NEWEST goal_claim answer in the request's
 // messages — the tool result of the last call whose id names the met claim or
-// one of its retries — not an older one still in the history.
-func (p *holdScriptRoot) newestMetClaimAnswer(msgs []providers.Message) string {
-	answer := ""
+// one of its retries — with its tool call id, not an older one still in the
+// history. A missing or empty newest answer comes back as ("", "").
+func (p *holdScriptRoot) newestMetClaimAnswer(msgs []providers.Message) (string, string) {
+	id, answer := "", ""
 	for _, msg := range msgs {
-		if msg.Role == "tool" && strings.HasPrefix(msg.ToolCallID, "approval-met") && msg.Content != "" {
-			answer = msg.Content
+		if msg.Role == "tool" && strings.HasPrefix(msg.ToolCallID, "approval-met") {
+			id, answer = msg.ToolCallID, msg.Content
 		}
 	}
-	return answer
+	return id, answer
 }
 
 // metClaimContinue decides the parent's next step from the newest goal_claim
 // answer, and returns a non-nil response when the turn must continue with a
-// re-claim. It records a claim failure for any answer that is neither the
-// refusal nor an accepted claim payload.
-func (p *holdScriptRoot) metClaimContinue(msgs []providers.Message) *providers.LLMResponse {
-	answer := p.newestMetClaimAnswer(msgs)
+// re-claim. Each answer is counted (and acted on) exactly once, by its tool
+// call id: a duplicate delivery of an already-used answer, a missing or empty
+// newest answer, and any answer that is neither the refusal nor an accepted
+// claim payload are recorded as the claim failure for the test to report at
+// once. Two different refusals stay allowed — one count per refusal answer.
+func (p *holdScriptRoot) metClaimContinue(ctx context.Context, msgs []providers.Message) *providers.LLMResponse {
+	id, answer := p.newestMetClaimAnswer(msgs)
+	p.mu.Lock()
+	if answer == "" {
+		if p.claimFailureAnswer == "" {
+			p.claimFailureAnswer = "no newest goal_claim answer found in the request (missing or empty) — the script stopped claiming"
+		}
+		p.mu.Unlock()
+		return nil
+	}
+	if p.usedClaimAnswers == nil {
+		p.usedClaimAnswers = make(map[string]bool)
+	}
+	if p.usedClaimAnswers[id] {
+		if p.claimFailureAnswer == "" {
+			p.claimFailureAnswer = fmt.Sprintf("goal_claim answer %q was already used — the same model call was delivered twice, so the newest answer is not a new call's answer", id)
+		}
+		p.mu.Unlock()
+		return nil
+	}
+	p.usedClaimAnswers[id] = true
+	p.mu.Unlock()
 	switch {
 	case strings.Contains(answer, "sub-agents are still running"):
 		p.mu.Lock()
 		p.refusedClaims++
 		retry := p.refusedClaims
 		p.mu.Unlock()
-		// As a real agent: wait a moment, then claim again. The evidence line
-		// differs per retry, so no two consecutive calls are identical.
+		if retry > len(holdMetClaimRetryWaits) {
+			// The turn's step limit is reached: say so in plain words instead
+			// of letting only "expected N, actual M" show.
+			p.mu.Lock()
+			if p.claimFailureAnswer == "" {
+				p.claimFailureAnswer = fmt.Sprintf(
+					"goal_claim step limit reached: 10 model calls in one turn are used up after %d refused claims re-claimed — this answer is refusal number %d, no closing call fits, and the middle helper did not settle within the growing backoff (100 ms … 6.4 s)",
+					len(holdMetClaimRetryWaits), retry)
+			}
+			p.mu.Unlock()
+			return nil
+		}
+		// As a real agent: wait before claiming again, the wait growing each
+		// time (100 ms … 6.4 s) so a slow helper is affordable within the
+		// step limit. The wait ends at once when the context ends.
+		timer := time.NewTimer(holdMetClaimRetryWaits[retry-1])
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, ctx.Err()
+		}
+		// The evidence line differs per retry, so no two consecutive calls
+		// are identical.
 		base, _ := p.claim.Arguments["evidence"].(string)
-		time.Sleep(100 * time.Millisecond)
 		return &providers.LLMResponse{ToolCalls: []providers.ToolCall{l11263Call(
 			fmt.Sprintf("approval-met-retry-%d", retry), "goal_claim",
 			map[string]any{"status": "met",
@@ -412,7 +479,7 @@ func (p *holdScriptRoot) Chat(ctx context.Context, msgs []providers.Message, _ [
 		// and re-claims after the engine's refusal; anything else ends the
 		// turn (accepted claims end it with text, other errors are recorded).
 		if p.awaitMetClaim {
-			if resp := p.metClaimContinue(msgs); resp != nil {
+			if resp := p.metClaimContinue(ctx, msgs); resp != nil {
 				return resp, nil
 			}
 		}
@@ -876,8 +943,8 @@ func TestTaskRunApprovalHold2181_MetClaimWhileCardWaits_JudgedOnceAfter(t *testi
 	// refuses a met claim while a DIRECT sub-agent still runs, so only this
 	// shape lets the met claim reach the run loop while the card waits. If the
 	// claim lands while the middle still runs, the engine refuses it and the
-	// script — awaitMetClaim — waits 100 ms and claims again, as a real agent
-	// does; the refusal itself has its own product test
+	// script — awaitMetClaim — claims again after a growing wait (100 ms …
+	// 6.4 s), as a real agent does; the refusal itself has its own product test
 	// (pkg/agent/goal_q2b_reject_running_children_test.go). Every refused
 	// claim adds exactly one further parent model call to the SAME turn, and
 	// the baseline below asserts base + refused, so nothing can hide there.
@@ -918,8 +985,8 @@ func TestTaskRunApprovalHold2181_MetClaimWhileCardWaits_JudgedOnceAfter(t *testi
 	// The setup waits for the script's own acceptance, not for a wall clock:
 	// the parent may claim while the middle helper still runs, and the engine
 	// then refuses the claim ("N sub-agents are still running") — the script
-	// re-claims after 100 ms until it is accepted, all inside the same turn.
-	// The baseline is taken only once the claim is really accepted AND the
+	// re-claims after a growing wait until it is accepted, all inside the same
+	// turn. The baseline is taken only once the claim is really accepted AND the
 	// parent's turn has ended, on the bus's own edges, read under one lock:
 	// every parent model call is answered (nothing in flight), every parent
 	// turn the loop started has fired its turn_end, and the turn count sits at
@@ -939,7 +1006,7 @@ func TestTaskRunApprovalHold2181_MetClaimWhileCardWaits_JudgedOnceAfter(t *testi
 		starts, ends, responses := r.turns.snapshot()
 		return holdMetClaimAccepted(t, r.h, r.runSession) &&
 			responses >= holdMetClaimBaseCalls && ends == starts && starts == holdMetClaimSetupTurns
-	}, holdEndBound, 10*time.Millisecond,
+	}, holdMetClaimSetupBound, 10*time.Millisecond,
 		"SETUP: the parent's met claim is accepted and its turn has ended (every model call answered, no turn still running, the script's one turn)")
 	// Any goal_claim answer that is neither the refusal nor an accepted claim
 	// payload ends the test here, with the answer itself — not later, and not
