@@ -149,18 +149,21 @@ class GatewayRaceHalvesTest(unittest.TestCase):
             if (ROOT / 'scripts' / name).exists():
                 shutil.copyfile(ROOT / 'scripts' / name, self.dir / 'scripts' / name)
         (self.dir / 'scripts/go-test-shards.py').write_text(
-            'print("github.com/elicify-ai/omnipus/pkg/gateway")\n'
-            'print("github.com/elicify-ai/omnipus/pkg/gateway/middleware")\n')
+            f'print("\\n".join({[self.GATEWAY, *self.SUBPACKAGES]!r}))\n')
         (self.dir / 'scripts/run-gateway-sharded.sh').write_text(
             'echo "$*" >> "$CALLS/runner"\n'
             'while [ $# -gt 0 ]; do case "$1" in --part) part=$2;; --shards) shards=$2;; esac; shift; done\n'
             'echo "this run is part $part: fake"\n'
+            'first=; if [ "$shards" = 4 ]; then first=1; fi\n'
+            'eval "${RUNNER_DOES:-}"\n'
             'if [ "$HANG" = always ]; then echo "FATAL: fake"; fi\n'
             'if [ "$HANG" = always ] || { [ "$HANG" = 1 ] && [ "$shards" = 4 ]; }; then\n'
             '  printf "FAIL\\tgithub.com/elicify-ai/omnipus/pkg/gateway\\t1s\\n"; exit 1\n'
             'fi\n')
         go = self.dir / 'bin/go'
-        go.write_text('#!/bin/bash\necho "$*" >> "$CALLS/go"\n')
+        go.write_text('#!/bin/bash\necho "$*" >> "$CALLS/go"\n'
+                      'first=1; case "$*" in *" -p 1 "*) first=;; esac\n'
+                      'eval "${GO_DOES:-}"\n')
         go.chmod(0o755)
 
     def step(self, prefix):
@@ -182,15 +185,14 @@ class GatewayRaceHalvesTest(unittest.TestCase):
         return subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', body], cwd=self.dir, text=True,
                               capture_output=True, env=dict(os.environ, **env))
 
-    def run_half(self, shard, hang='0'):
-        calls = self.dir / f'calls-{shard}-{hang}'
-        calls.mkdir()
+    def run_half(self, shard, hang='0', runner_does='', go_does=''):
+        calls = Path(tempfile.mkdtemp(prefix='calls-', dir=self.dir))
         output = calls / 'output'
         output.touch()
         step = self.step('Run go test -race ./pkg/gateway/...')
         env = {k: v.replace('${{ matrix.shard }}', shard) for k, v in step['env'].items()}
         env.update(PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}", CALLS=str(calls), HANG=hang,
-                   GITHUB_OUTPUT=str(output))
+                   GITHUB_OUTPUT=str(output), RUNNER_DOES=runner_does, GO_DOES=go_does)
         result = self.bash(step['run'], env)
         lines = {name: (calls / name).read_text().splitlines() if (calls / name).exists() else []
                  for name in ('runner', 'go')}
@@ -248,7 +250,7 @@ class GatewayRaceHalvesTest(unittest.TestCase):
             self.assertEqual(self.leg_check(shard, part), 0)
             subpackage_runs += calls['go']
         self.assertEqual(len(subpackage_runs), 1)
-        self.assertIn('pkg/gateway/middleware', subpackage_runs[0])
+        self.assertEqual([a for a in subpackage_runs[0].split() if a.startswith(self.GATEWAY)], self.SUBPACKAGES)
 
     def test_memory_lines_reach_the_log_while_the_tests_still_run(self):
         # The runner only ends once it is released, and it is released only
@@ -294,7 +296,74 @@ class GatewayRaceHalvesTest(unittest.TestCase):
         result, calls, _ = self.run_half('gateway-2', hang='always')
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(calls['runner']), 2)
-        self.assertIn('REAL FAILURE (failed twice): github.com/elicify-ai/omnipus/pkg/gateway\nFATAL: fake', result.stdout)
+        # A memory line may be printed between any two lines of the step.
+        output = ''.join(line for line in result.stdout.splitlines(True) if not line.startswith('memory watch:'))
+        self.assertIn('REAL FAILURE (failed twice): github.com/elicify-ai/omnipus/pkg/gateway\nFATAL: fake', output)
+
+    GATEWAY = 'github.com/elicify-ai/omnipus/pkg/gateway'
+    SUBPACKAGES = [GATEWAY + '/ctxkey', GATEWAY + '/inboundschemas', GATEWAY + '/middleware', GATEWAY + '/pathredact']
+    # What a fake command does. `first` is set in the first run, not in the repeat.
+    ROOT_FAILS_ONCE = f'if [ $first ]; then printf "FAIL\\t{GATEWAY}\\t1s\\n"; exit 1; fi'
+    ROOT_INCOMPLETE = 'echo "FATAL: completeness check failed"; exit 1'
+    SUB_FAILS_ONCE = f'if [ $first ]; then printf "FAIL\\t{GATEWAY}/middleware\\t1s\\n"; exit 1; fi'
+    SUB_FAILS_TWICE = f'printf "FAIL\\t{GATEWAY}/middleware\\t1s\\n"; exit 1'
+    RACE = 'echo "WARNING: DATA RACE"'
+
+    def assert_half(self, root, sub, code, root_runs, sub_runs):
+        """Run gateway-1, the half with both the root program and the sub packages."""
+        result, calls, _ = self.run_half('gateway-1', runner_does=root, go_does=sub)
+        self.assertEqual((result.returncode, len(calls['runner']), len(calls['go'])), (code, root_runs, sub_runs),
+                         result.stdout + result.stderr)
+        return result.stdout
+
+    def test_incomplete_root_run_is_not_cleared_by_a_sub_package_repeat(self):
+        output = self.assert_half(self.ROOT_INCOMPLETE, self.SUB_FAILS_ONCE, 1, 1, 1)
+        self.assertIn(f'REAL FAILURE (failed without a package FAIL line, never excused): {self.GATEWAY}\n', output)
+        # As before: the same failure alone is red and is not repeated.
+        self.assert_half(self.ROOT_INCOMPLETE, ':', 1, 1, 1)
+
+    def test_sub_package_failure_without_fail_line_is_not_cleared_by_the_root_repeat(self):
+        output = self.assert_half(self.ROOT_FAILS_ONCE, 'echo "go: cannot start"; exit 1', 1, 1, 1)
+        self.assertIn('REAL FAILURE (failed without a package FAIL line, never excused): the sub packages\n', output)
+
+    def test_each_part_is_cleared_only_by_its_own_repeat(self):
+        self.assert_half(self.ROOT_FAILS_ONCE, self.SUB_FAILS_ONCE, 0, 2, 2)
+        self.assert_half(self.ROOT_FAILS_ONCE + '; ' + self.ROOT_INCOMPLETE, self.SUB_FAILS_ONCE, 1, 2, 2)
+        self.assert_half(self.ROOT_FAILS_ONCE, self.SUB_FAILS_TWICE, 1, 2, 2)
+
+    def test_sub_package_failure_alone_is_red(self):
+        self.assert_half(':', self.SUB_FAILS_TWICE, 1, 1, 2)
+        self.assert_half(':', 'echo "go: cannot start"; exit 1', 1, 1, 1)
+
+    def test_data_race_with_exit_zero_is_red_without_a_repeat(self):
+        self.assert_half(self.RACE, ':', 1, 1, 1)
+        self.assert_half(':', self.RACE, 1, 1, 1)
+        # Together with a failure that a repeat would clear.
+        self.assert_half(self.RACE + '; ' + self.ROOT_FAILS_ONCE, ':', 1, 1, 1)
+
+    def test_data_race_in_a_repeat_with_exit_zero_is_red(self):
+        self.assert_half(self.ROOT_FAILS_ONCE + '; ' + self.RACE, ':', 1, 2, 1)
+        self.assert_half(':', self.SUB_FAILS_ONCE + '; ' + self.RACE, 1, 1, 2)
+
+    def test_memory_watch_that_ignores_the_stop_signal_does_not_hold_the_step(self):
+        ready = self.dir / 'watch-ready'
+        (self.dir / 'scripts/ci-memory-watch.py').write_text(
+            'import pathlib, signal, time\n'
+            'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+            f'pathlib.Path({str(ready)!r}).touch()\n'
+            'time.sleep(60)\n')
+        runner = self.dir / 'scripts/run-gateway-sharded.sh'
+        runner.write_text(f'until [ -e {ready} ]; do sleep 0.1; done\n' + runner.read_text())
+        env = dict(os.environ, SHARD='gateway-2', CALLS=str(self.dir), HANG='0',
+                   GITHUB_OUTPUT=str(self.dir / 'output'), PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}")
+        body = self.step('Run go test -race ./pkg/gateway/...')['run']
+        process = subprocess.Popen(['bash', '-e', '-o', 'pipefail', '-c', body], cwd=self.dir, env=env,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(self.kill_group, process)
+        try:
+            self.assertEqual(process.wait(timeout=40), 0)
+        except subprocess.TimeoutExpired:
+            self.fail('the step waits for a memory watch that does not stop')
 
     def test_shard_that_ran_nothing_or_the_wrong_part_is_red(self):
         for shard, part, general, green in (

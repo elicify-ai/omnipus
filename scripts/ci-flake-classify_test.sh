@@ -159,7 +159,7 @@ export PATH=$(printf '%q' "$stubdir"):\$PATH
 export GO_STUB_LOG=$(printf '%q' "$stublog")
 export TMPDIR=$(printf '%q' "$work")
 export TAGS=goolm,stdjson
-part=2/2
+part=2/2 root_code=1 sub_code=0
 out=\$(cat $(printf '%q' "$work/input.log"))
 code=1
 post() {
