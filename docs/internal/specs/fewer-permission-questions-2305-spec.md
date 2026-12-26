@@ -119,9 +119,17 @@ What doesn't work today, and what happens:
 | Case | Today | Afterwards |
 |---|---|---|
 | The connected folder contains Omnipus's own data folder, for example the whole home folder, with the lock | What lies directly in it, or directly in a folder on the way to the data folder, can't be deleted: "Permission denied". `shred -u` has destroyed the content by then. Deeper down it works | Refused at once, no card, before anything is touched. The text says why, and that connecting the folder below it helps. It is built in the same place as the text for deleting outside |
-| The connected folder itself (`rm -rf` on it), with the lock | It is emptied, but stays, with an error | As today, a known limit: end the connection instead |
+| The connected folder itself (`rm -rf` on it), with the lock | It is emptied, but stays, with an error | One question first (**open until O13 is confirmed**). After a yes as today, a known limit: to get rid of the folder in Omnipus, end the connection |
 
 "All these commands delete" therefore doesn't hold for things that lie directly beside Omnipus's data folder.
+
+**Deleting a whole connected folder** (**open until O13 is confirmed**; nothing of this is built before) asks once, with the lock and without: "This deletes everything in the connected folder …", with the name of the folder. That counts if the target is the connected folder itself or a folder above it, in exactly three forms:
+
+- `rm -rf <folder>`
+- `find <folder> -delete`, with nothing that narrows it down, such as `-name`
+- `rm` with `<folder>/*`
+
+No other form is recognised, and nothing is guessed. Files and folders inside are deleted without a question, also with `rm <folder>/*.txt`. What is refused anyway stays refused without a question: a folder above that lies outside, with the lock (O11) or with `find`. Without the lock `rm -rf` on a folder above asks anyway; the same one card then names the connected folder. In a task the question waits like every other.
 
 **A link in the workspace or in a connected folder that points outside** stays as today, with the lock and without: `rm` with its full path shows one card, and a yes deletes the link, not the file it points to (**M** for a connected folder). `unlink` deletes it without a card, afterwards also without the lock. "Refused at once" counts only if the path itself, as it is written, lies outside.
 
@@ -338,7 +346,7 @@ It must not read `ToolAutoDenyAsk`: task runs no longer carry it, and every logi
 
 ## 5. Where this asks or refuses and the release doesn't
 
-The aim is that nothing gets stricter. Four cases are left, all decided.
+The aim is that nothing gets stricter. Four cases are left, all decided, and X6, which depends on O13.
 
 | No. | Case | State | Variant without it |
 |---|---|---|---|
@@ -346,6 +354,7 @@ The aim is that nothing gets stricter. Four cases are left, all decided.
 | X3 | An agent started the task from a chat. The card comes in the chat of the run, no longer in that chat | Decided: accepted; the notification leads there | — |
 | X4 | `update_task` can't switch the new field off | Decided: accepted; a new field, nothing is lost | — |
 | X5 | A chat has Auto off, one of its helpers is at work, Omnipus restarts. Today the helper goes on **without** asking; afterwards it keeps asking, as before the restart. If "off" can't be saved, the helper isn't started | Decided: accepted. It keeps the choice the person made | Save it only for helpers of task runs |
+| X6 | With the lock, deleting a whole connected folder runs without a question today; afterwards it asks | **Open until O13 is confirmed**. Without the lock a card comes today as well | No question |
 
 One case is slower, not stricter: after a yes a task may wait for a free place (point 3). Today it keeps its place and goes on at once.
 
@@ -418,7 +427,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | New task (`CreateTaskSlideOver.tsx`), task panel (`TaskDetailPanel.tsx`), Calendar entry (`CalendarEventSlideOver.tsx`) | One tick box each, built like "Run isolated" in the Calendar entry. Label: **Ask me before steps that need approval**. Text below: "Off: the task runs by itself, even if Auto-approve is off, and waits only before it destroys something, for example deletes a task. On: it waits before every step that is set to Ask." Label and text belong to the box for screen readers, and the space key switches it. While it saves, the box is locked. If saving fails, it goes back to the stored value with the existing error line and can be tried again |
 | Card (`ToolApprovalPanel.tsx`, `ToolApprovalModal.tsx`, `src/store/toolApproval.ts`) | No countdown and no bar if `expires_in_ms` is missing; it never counts as expired. Titles for the kinds of card that no longer exist go. The notice "This approval applies to this one request." follows the answers the server offers, not a second list |
 | Line on the board and in the task panel (`TaskActivityChip.tsx`) | Also for a waiting helper. |
-| Settings, Protection (`SecuritySection.tsx`, `AutoApproveAskList.tsx`) | Text: "Tools set to “Ask” run without a question. Only actions that destroy something still ask. Each chat can turn this off with its Auto button. Tasks don't follow this switch. Each task has its own setting." The list "Always asks when set to Ask" is built from the label. Below it: "Shell commands ask before they delete files outside the workspace or throw away git work. Actions of connected services ask if the service marks them as destructive. Without a mark they run." The words about files outside the workspace are fixed when O11 is confirmed: with the lock such a delete is refused, not asked |
+| Settings, Protection (`SecuritySection.tsx`, `AutoApproveAskList.tsx`) | Text: "Tools set to “Ask” run without a question. Only actions that destroy something still ask. Each chat can turn this off with its Auto button. Tasks don't follow this switch. Each task has its own setting." The list "Always asks when set to Ask" is built from the label. Below it: "Shell commands ask before they delete files outside the workspace or throw away git work. Actions of connected services ask if the service marks them as destructive. Without a mark they run." The words about files outside the workspace are fixed when O11 is confirmed: with the lock such a delete is refused, not asked. If O13 is answered with yes, "or a whole connected folder" is added |
 | Markers in the lists of tools (`ToolPolicyEditor.tsx`) | "Auto: runs inside workspace" goes. Two are left |
 | Button **Auto** in the chat (`AutoApprovePicker.tsx`) | The caution for a computer without the lock says: "No operating system protection here. Shell commands run without a question." In the chat of a task run the button shows what counts for this run |
 | Agent page (`ToolsAndPermissions.tsx::displayedGlobal`, `AgentSkillsGroup.tsx`) | In God Mode a Deny for the whole installation and an agent's own Ask show as Allow. Both are shown wrongly today |
@@ -437,7 +446,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | FR-005 | under Auto use a skill version nobody has approved without a question and without recording it as approved |
 | FR-006 | ask nothing in God Mode and hold an agent's own Deny there; while God Mode is saved but not in force, decide as today, for tools and for skills |
 | FR-007 | build the list in Settings and the markers from the label the server sends |
-| FR-008 | under Auto ask for a shell command only if a part of it is one of the git forms of section 2 or deletes outside, and never if it already knows that it will refuse the command. For `rm` outside with the lock: O11. A link that points outside: one card, as today |
+| FR-008 | under Auto ask for a shell command only if a part of it is one of the git forms of section 2 or deletes outside, and never if it already knows that it will refuse the command. For `rm` outside with the lock: O11. A link that points outside: one card, as today. A whole connected folder: one card, if O13 is answered with yes |
 | FR-009 | give a shell command under Auto the same access that "Approve Once" gives today, for this call only, and store nothing |
 | FR-010 | keep every refusal of the shell that exists today, except FR-029, show no card before it, and say in the refusal of a delete outside how it works: connect the folder; without the lock also `rm` |
 | FR-011 | hold an `ask` rule under Auto, in a chat and in a task, and let an `allow` rule for the whole command answer the destructive question |
@@ -460,7 +469,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | FR-029 | run `cd <name> && git …` in an existing project folder with its own git history (row 41 of #2300). Depends on #1979 |
 | FR-030 | keep a card of a task run on the screen after a reload or a lost connection for as long as the run waits |
 | FR-031 | say in plain words, on a task that a restart has ended, that Omnipus restarted and how to start the task again, and name the step that waited where the chat already holds it |
-| FR-032 | really delete in a connected folder with `rm`, `rmdir`, `unlink`, `shred -u` and `find … -delete`, without a card; refuse at once, before anything is touched, what the lock can't allow because the folder contains Omnipus's data |
+| FR-032 | really delete in a connected folder with `rm`, `rmdir`, `unlink`, `shred -u` and `find … -delete`, without a card; refuse at once, before anything is touched, what the lock can't allow because the folder contains Omnipus's data. The connected folder as a whole: O13 |
 | FR-033 | ask once for an `rm` with several targets outside, name all of them on the card, or their number and the folder they share if there are more than ten, and let the yes count for exactly these targets and this call |
 
 ### Success criteria
@@ -468,7 +477,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | No. | Measured by |
 |---|---|
 | SC-1 | 0 of the 41 commands ask under Auto, with and without the lock. The ones that must run are really executed and their effect is checked |
-| SC-2 | 0 commands and tools that run silently today are refused or ask, except X2 to X5 |
+| SC-2 | 0 commands and tools that run silently today are refused or ask, except X2 to X5, and X6 if O13 is answered with yes |
 | SC-3 | A scheduled task that reaches `delete_task` is still waiting after 11 minutes, and ends Done after a yes |
 | SC-5 | With 64 waiting tasks, a chat still gets its card |
 | SC-6 | No text in guide or app names a tool as asking that runs |
@@ -500,6 +509,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-56 | edge | Auto on, with the lock and without; a link in the workspace and one in a connected folder, both to a file outside | `rm` on the link with its full path, answered with yes, then with no; `unlink` on it | `rm`: one card; after the yes the link is gone and the file outside is still there; after the no both are there. `unlink`: no card, the link is gone. Never refused at once |
 | S-57 | happy | Auto on, without the lock; three files outside, then twelve in two folders below the same folder | one `rm` with all of them, answered with yes, then with no | One card each time. It lists the three; for the twelve it says 12 and names the shared folder. After the yes exactly these are gone, a thirteenth beside them is still there, and the same command later asks again. After the no nothing is gone |
 | S-58 | error | Auto on, with the lock; the connected folder contains the data folder of Omnipus | `rm`, `rm -rf`, `rmdir`, `shred -u`, `find … -delete` on things directly in it | Refused at once, no card, content unchanged. One folder deeper, away from the data folder: really gone. Files of Omnipus are still there |
+| S-59 | happy | Auto on, with the lock and without; a connected folder with files and a folder in it | `rm -rf <folder>`, `find <folder> -delete`, `rm -rf <folder>/*`, each answered with no, then with yes; without the lock also `rm -rf` on the folder above | One card each, with the name of the connected folder. After the no everything is still there; after the yes its content is gone. Control: a file and a folder inside, `rm <folder>/*.txt` and `find <folder> -name '*.txt' -delete` run without a card. **Open until O13 is confirmed** |
 | S-13 | happy | Auto on, with the lock | write a file to an open outside path, then a second command to the same path | Both run and the file has the content; no allowance is stored. Control: a path that wasn't named in the command stays closed for a script started by it |
 | S-14 | error | Auto on | a command names a protected file | Refused, no card |
 | S-15 | alternate | an `ask` rule for `npm publish`; an `allow` rule for `git clean -f` | both are run | The first asks, the second runs |
@@ -572,6 +582,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | `git branch -d x`, `git stash`, `git stash pop` | no |
 | `echo "git reset --hard"`, `grep -- --hard notes.txt` | no |
 | `rm -rf build`; `rm`, `rmdir`, `unlink`, `shred -u`, `find … -delete` in a connected folder | no |
+| `rm -rf <folder>`, `find <folder> -delete`, `rm <folder>/*` on a connected folder itself, with the lock and without | yes, one card (open until O13 is confirmed) |
 | `rm /srv/data/x`, `rm -rf build /srv/data` without the lock | yes, one card |
 | the same two with the lock | refused at once, no card; the folder keeps its content (open until O11 is confirmed) |
 | `rm /srv/data/x /srv/other/y` without the lock | yes, one card that names both |
@@ -607,6 +618,7 @@ The failing tests come first. The names are proposals.
 | 6b | `TestShellAuto_KnownRefusalShowsNoCard`, through the real tool, with the lock and without; reads the refusal text. The rows for `rm` with the lock count when O11 is confirmed | integration | S-12, S-53, S-54 |
 | 6c | `TestShellAuto_DeletesInConnectedFolder`, through the real tool and the real lock; looks at the disk afterwards. Red today: S-55 without the lock, S-58. The rows of S-56 for `rm` are green today and must stay so | integration | S-55, S-56, S-58 |
 | 6d | `TestShellAuto_SeveralTargetsOneCard`, through the real tool; reads the text of the card and looks at the disk afterwards | integration | S-57 |
+| 6e | `TestShellAuto_WholeConnectedFolderAsks`, through the real tool, with the lock and without; reads the text of the card and looks at the disk afterwards. Written only when O13 is answered with yes | integration | S-59 |
 | 7 | The 41-command table of the #2300 pack with the new numbers, **and** its tests with real execution (`TestShellDecisionTable_RepresentativeCommandsExecuteForReal`, `…_ApprovalOpensThePlaceInTheKernelRules`, `…_UnapprovedOutsideWriteFromScriptIsKernelDenied`), changed from "after a yes" to "under Auto". The table alone starts no command | integration | S-11, S-13, S-14, S-47 |
 | 7b | `TestGitGuard_PlainRelativeFolderWithOwnHistory`, real execution, after #1979 | integration | S-44, S-45 |
 | 8 | `TestTaskRun_OnlyItsOwnBoxCounts`, through the real start of a run; the check command through the real Judge path | integration | S-17, S-18, S-48, S-49 |
@@ -655,7 +667,7 @@ The author of the tests confirms this list before the build; a test that is foun
 | FR-005 | S-05, S-06 | 4 |
 | FR-006 | S-07, S-08, S-09 | 5 |
 | FR-007 | S-10 | 17 |
-| FR-008 | S-11, S-12, S-16, S-53, S-54 | 6, 6b, 7 |
+| FR-008 | S-11, S-12, S-16, S-53, S-54, S-59 | 6, 6b, 6e, 7 |
 | FR-009 | S-11, S-13, S-47 | 7 |
 | FR-010 | S-11, S-12, S-14, S-53, S-54 | 6b, 7 |
 | FR-011 | S-15, S-50 | 6, 10 |
@@ -678,7 +690,7 @@ The author of the tests confirms this list before the build; a test that is foun
 | FR-029 | S-44, S-45 | 7b |
 | FR-030 | S-37 | 17b |
 | FR-031 | S-51 | 13 |
-| FR-032 | S-55, S-56, S-58 | 6c |
+| FR-032 | S-55, S-56, S-58, S-59 | 6c, 6e |
 | FR-033 | S-57 | 6d |
 
 ---
@@ -716,7 +728,7 @@ The author of the tests confirms this list before the build; a test that is foun
 | `docs/tools.md` | "`set_agent_permissions` is on the Auto-approve ask-list"; "an always-ask tool"; "Auto-approve always asks there"; "it still asks under Auto-approve" (skills, email); the two paragraphs about Auto; the section about `set_channel_outbound` ("It always asks, even in God Mode", "Unattended runs refuse it", "not Allow", "A stored Deny keeps it off in every mode"); connected services; "Task and plan runs ask only when someone can answer"; the paragraph about the kernel sandbox; "a global Deny and the agent's own values stay" (wrong today) |
 | `docs/skills.md` | "Auto-approve still asks for skill changes"; "even under Auto-approve"; "Runs nobody can be asked in never wait" |
 | `docs/agents.md` | "These calls keep asking … even with Auto-approve on"; "that tool asks before it runs, even with Auto-approve on" |
-| `docs/library.md` | Says that agents can read and write a connected folder. New: they can also delete there without a question; with the lock not what lies directly beside Omnipus's data folder; deleting in folders that aren't connected |
+| `docs/library.md` | Says that agents can read and write a connected folder. New: they can also delete there without a question, a whole connected folder only after one (O13); with the lock not what lies directly beside Omnipus's data folder; deleting in folders that aren't connected |
 | `docs/documents.md` | "asks for approval by default, also with Auto-approve on" |
 | `docs/plans.md`, `docs/settings.md`, `docs/notifications.md` | Sentences about who is asked and about the list in Settings; checked against the new rule |
 | `docs/reference/built-in-tools.md` | Generated by `cmd/docsref/main.go`; the column "Under Auto" loses "Runs if …" |
@@ -773,7 +785,7 @@ The author of the tests confirms this list before the build; a test that is foun
 
 | No. | Package | Files | After | Days |
 |---|---|---|---|---|
-| 2 | Shell | `shell_permission_mode.go`, `shell_no_sandbox_gate.go`, `shell_blind_preflight.go`, `preflight.go`, `shell_path_guard.go` (refusal text), new `shell_destructive.go`; for S-58 `turnKernelPolicy` in `shell.go` | the change for folder names, which lands before | 4; O11 as written is in it |
+| 2 | Shell | `shell_permission_mode.go`, `shell_no_sandbox_gate.go`, `shell_blind_preflight.go`, `preflight.go`, `shell_path_guard.go` (refusal text), new `shell_destructive.go`; for S-58 `turnKernelPolicy` in `shell.go` | the change for folder names, which lands before | 4; O11 as written is in it. O13 is not: 0.5 more after a yes |
 | 3 | Queue: give the place back and take it again | `admission.go`, `dispatch_sema.go`, `task_run_approval_wait.go`, `loop_policy.go` (then handed to 1) | — | 2 |
 | 6 | Text after a restart | `task_interrupted.go`, `task_trigger.go` (then handed to 5), `task_trigger_once_settle.go`; `gateway_boot.go`, `rest_tasks.go` in `pkg/gateway` (then handed to 4) | — | 0.5 |
 | 0 | Contract and generated code | `contracts/`, `pkg/api/generated/`, `src/lib/api/generated/`, `pkg/gateway/inboundschemas/` | #2306 | 0.5 |
@@ -813,6 +825,8 @@ Developer 1 follows the longest chain, and it can't be divided: field, then sign
 | Checks, by hand and full test run, repairs; the extra security review for row 41; the Mac and Windows by hand | 8 |
 | **Sum** | **42** |
 
+If O13 is answered with yes, 0.75 days come on top: 0.5 for the build and 0.25 for the test. The longest chain stays the same.
+
 **Longest chain: 16 work days**, counted as if #2306 and #1979 had already landed: check of the spec 1.5, first failing tests 3, chain of backend 1 7.5, checks 4. Waiting for the two epics comes on top. After #2306 has landed, it is at least 11.5 days, if everything before it is done.
 
 The most uncertain package is 5.
@@ -826,8 +840,9 @@ The most uncertain package is 5.
 | No. | Question | Possible answers |
 |---|---|---|
 | O11 | `rm` with a target outside, with the lock (the Mac was not measured). Today the card comes, but after a yes the lock still refuses to delete the file; `rm -rf` empties a folder and leaves it. What should happen? | **Recommended, and written in this text:** refused at once, no card, and the text says how it works: connect the folder. **Other answer:** the yes really deletes; then the folder that holds the target is opened for this one call, and with it everything else in that folder |
+| O13 | A delete whose target is a connected folder itself, or a folder above it: should one question come first? With the lock it runs without a question today, so a question would be stricter than today; without the lock a card comes today as well | **Recommended:** yes, one question, "This deletes everything in the connected folder …", for the three forms in section 2. **Other answer:** no question; it is deleted like everything else in a connected folder |
 
-Until it is confirmed it stays open; every place that depends on it says "O11".
+Until they are confirmed they stay open; every place that depends on one names it. What depends on O13 isn't built before the answer.
 
 **Answered**
 
