@@ -177,6 +177,28 @@ func driveH3aRunChatApproval(t *testing.T, answerFromRunChat bool) {
 	reg.setResolutionListener(handler.broadcastToolApprovalResolved)
 	al.SetToolApprover(newPolicyApproverAdapter(reg, handler))
 
+	// Two clients, two chats: one on the run chat, one on the main chat. Both
+	// connect BEFORE the run starts. Production raises the card itself
+	// (policyApproverAdapter.awaitOutcome) and announces it right after the
+	// entry is registered, so a client that connects in that gap misses the
+	// announcement — and a test-side re-announcement would deliver the card
+	// TWICE, leaving a stale duplicate in the queue that the resolution read
+	// then picks up. Connected first, each client receives the production
+	// announcement exactly once, and the oracle below counts frames instead
+	// of trusting first delivery. Production broadcasts fan out to every
+	// connected client, so both tabs hold the card; the chats differ in which
+	// chat the card TARGETS (the oracle below) and which client counts as
+	// the answerer.
+	wcRun := &wsConn{sendCh: make(chan []byte, 512), doneCh: make(chan struct{}), userID: "mia"}
+	wcMain := &wsConn{sendCh: make(chan []byte, 512), doneCh: make(chan struct{}), userID: "mia"}
+	handler.mu.Lock()
+	if handler.sessions == nil {
+		handler.sessions = make(map[string]*wsConn)
+	}
+	handler.sessions["mia-run-chat"] = wcRun
+	handler.sessions["mia-main-chat"] = wcMain
+	handler.mu.Unlock()
+
 	// The person's Run now (the Board's Start Task entry).
 	oneAttempt := 1
 	tk := &task.Task{
@@ -214,36 +236,14 @@ func driveH3aRunChatApproval(t *testing.T, answerFromRunChat bool) {
 	require.NotEmpty(t, runMeta.ParentSessionID,
 		"SETUP: the run session must be a child of mia's main (the chain the card walk follows)")
 
-	// Two clients, two chats (lead 09:33Z): one on the run chat, one on the
-	// main chat. Production broadcasts fan out to every connected client, so
-	// both tabs hold the card; the chats differ in which chat the card
-	// TARGETS (the oracle below) and which client counts as the answerer.
-	wcRun := &wsConn{sendCh: make(chan []byte, 8), doneCh: make(chan struct{}), userID: "mia"}
-	wcMain := &wsConn{sendCh: make(chan []byte, 8), doneCh: make(chan struct{}), userID: "mia"}
-	handler.mu.Lock()
-	if handler.sessions == nil {
-		handler.sessions = make(map[string]*wsConn)
-	}
-	handler.sessions["mia-run-chat"] = wcRun
-	handler.sessions["mia-main-chat"] = wcMain
-	handler.mu.Unlock()
-	handler.broadcastToolApprovalRequired(entry)
-
-	var raw map[string]any
-	for name, wc := range map[string]*wsConn{"the run chat": wcRun, "the main chat": wcMain} {
-		var required map[string]any
-		select {
-		case b := <-wc.sendCh:
-			require.NoError(t, json.Unmarshal(b, &required))
-		case <-time.After(5 * time.Second):
-			t.Fatalf("no tool_approval_required frame reached %s client", name)
-		}
-		require.Equal(t, entry.ApprovalID, required["approval_id"],
-			"%s client: one approval id, no duplicate card", name)
-		if wc == wcRun {
-			raw = required
-		}
-	}
+	// The card, as PRODUCTION announces it: exactly one tool_approval_required
+	// per client for this approval, then — after the answer — exactly one
+	// tool_approval_resolved. The test never announces on its own, and the
+	// client queue never drops (ws_conn_queue.go), so a missing frame can only
+	// end in the reader's timeout fatal, never in a silent pass; a second
+	// announcement of this card is a fatal too, never a skip.
+	raw := h3aReadApprovalFrame(t, wcRun, entry, "the run chat", false)
+	h3aReadApprovalFrame(t, wcMain, entry, "the main chat", false)
 	require.Equal(t, actingSession, raw["session_id"], "the acting session is the session the ask surfaced under")
 	// The two chats' ids, as the frame names them: the run chat is the run
 	// session; the main chat is the frame's current target (today the walk
@@ -315,21 +315,15 @@ func driveH3aRunChatApproval(t *testing.T, answerFromRunChat bool) {
 		answerer, other = wcMain, wcRun
 		answerName, otherName = "the main chat", "the run chat"
 	}
-	readResolved := func(wc *wsConn, label string) {
-		var resolved map[string]any
-		select {
-		case b := <-wc.sendCh:
-			require.NoError(t, json.Unmarshal(b, &resolved))
-		case <-time.After(5 * time.Second):
-			t.Fatalf("no tool_approval_resolved frame reached the %s client — an answer in one chat would leave the other chat's card pending", label)
-		}
-		require.Equal(t, "tool_approval_resolved", resolved["type"],
-			"%s: the answer's resolution must be broadcast — it is the mechanism that clears the card in the other chat", label)
-		require.Equal(t, entry.ApprovalID, resolved["approval_id"],
-			"%s: the resolution broadcast must name the answered approval", label)
-	}
-	readResolved(answerer, "answering client, "+answerName)
-	readResolved(other, "OTHER client, "+otherName)
+	h3aReadApprovalFrame(t, answerer, entry, "answering client, "+answerName, true)
+	h3aReadApprovalFrame(t, other, entry, "OTHER client, "+otherName, true)
+
+	// No second announcement for this approval may arrive after the answer
+	// either: a short quiet-window drain per client, fatal on any further
+	// tool_approval_required for this id. The queue never drops, so silence
+	// here is real silence, not a lost frame.
+	h3aAssertNoDuplicateAnnouncement(t, wcRun, entry, "the run chat")
+	h3aAssertNoDuplicateAnnouncement(t, wcMain, entry, "the main chat")
 
 	// Gone from each chat's pending list — the state a reload or a fresh
 	// fetch shows for that chat. The OTHER chat first (the lead's 09:37Z
@@ -369,4 +363,74 @@ func h3aDecodePendingList(t *testing.T, b []byte, label string) []string {
 		ids = append(ids, p.ApprovalID)
 	}
 	return ids
+}
+
+// h3aFrameWaitTimeout bounds one wanted approval frame: long enough for a
+// loaded machine, short enough that a missing broadcast fails loudly instead
+// of hanging.
+const h3aFrameWaitTimeout = 10 * time.Second
+
+// h3aReadApprovalFrame reads frames off one client's queue in arrival order
+// until the wanted approval frame for this approval arrives, and returns it.
+// Frames of every other type are skipped (the run streams conversation
+// traffic this oracle does not read). Any OTHER approval-typed frame is a
+// fatal, never a skip: a tool_approval_required where the resolution was
+// wanted is a second announcement of the same card (or a stale duplicate read
+// in place of the answer); a tool_approval_resolved before the card is an
+// impossible ordering; any approval frame naming a different id is
+// cross-card contamination.
+func h3aReadApprovalFrame(t *testing.T, wc *wsConn, entry *approvalEntry, label string, wantResolved bool) map[string]any {
+	t.Helper()
+	wantType := "tool_approval_required"
+	if wantResolved {
+		wantType = "tool_approval_resolved"
+	}
+	for {
+		var b []byte
+		select {
+		case b = <-wc.sendCh:
+		case <-time.After(h3aFrameWaitTimeout):
+			t.Fatalf("%s: no %s frame for approval %s arrived — %s",
+				label, wantType, entry.ApprovalID,
+				"the card was never announced to a connected client, or an answer in one chat left the other chat's card pending")
+		}
+		var frame map[string]any
+		require.NoError(t, json.Unmarshal(b, &frame), "%s: the queued frame must decode as JSON", label)
+		gotType, _ := frame["type"].(string)
+		switch {
+		case gotType == wantType:
+			require.Equal(t, entry.ApprovalID, frame["approval_id"],
+				"%s: the %s frame must name this approval", label, wantType)
+			return frame
+		case gotType == "tool_approval_required" || gotType == "tool_approval_resolved":
+			t.Fatalf("%s: got %q for approval %v where %q for approval %s was wanted — "+
+				"a second delivery of an approval frame must fail the test, never be skipped",
+				label, gotType, frame["approval_id"], wantType, entry.ApprovalID)
+		default:
+			// Any other frame type is outside this oracle; skip it.
+		}
+	}
+}
+
+// h3aAssertNoDuplicateAnnouncement drains one client's queue for a short
+// quiet window after the answer and fails on any further
+// tool_approval_required for this approval — a resolved card may not be
+// re-announced either.
+func h3aAssertNoDuplicateAnnouncement(t *testing.T, wc *wsConn, entry *approvalEntry, label string) {
+	t.Helper()
+	deadline := time.Now().Add(750 * time.Millisecond)
+	for {
+		var b []byte
+		select {
+		case b = <-wc.sendCh:
+		case <-time.After(time.Until(deadline)):
+			return
+		}
+		var frame map[string]any
+		require.NoError(t, json.Unmarshal(b, &frame), "%s: the queued frame must decode as JSON", label)
+		if gotType, _ := frame["type"].(string); gotType == "tool_approval_required" && frame["approval_id"] == entry.ApprovalID {
+			t.Fatalf("%s: a SECOND tool_approval_required for approval %s arrived after the answer — the card was announced twice",
+				label, entry.ApprovalID)
+		}
+	}
 }
