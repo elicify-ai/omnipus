@@ -419,7 +419,7 @@ async function portRow(): Promise<HTMLElement> {
  * active-transcriber's unavailable notice in the zero-voice-services state).
  */
 const WITNESS_PHRASES: Record<string, string[]> = {
-  'model-providers': ['Providers'], // FR-001 names the section "Providers" — the row heading is spec-named (team-lead ruling, part 25)
+  'model-providers': ['Model providers'], // The row is witnessed by its own "Model providers" block heading.
   'default-model': ['Change'],
   'active-transcriber': ['Active transcriber'],
   'voice-input': ['Voice input'],

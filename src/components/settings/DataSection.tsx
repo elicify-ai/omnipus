@@ -104,9 +104,6 @@ export function DataSection() {
       <div className="flex items-center justify-between">
         <div>
           <h3 className="font-headline font-bold text-base text-[var(--color-secondary)]">Storage</h3>
-          <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-0-5)]">
-            What Omnipus stores on this computer.
-          </p>
         </div>
       </div>
 

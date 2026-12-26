@@ -501,7 +501,10 @@ export function IntegrationsSection({ part = 'all' }: { part?: 'all' | 'voice' |
   return (
     <div className="space-y-[var(--space-4)]">
       <div>
-        <h3 className="font-headline font-bold text-base text-[var(--color-secondary)]">Integrations</h3>
+        {/* The voice part sits under the "Voice input" title of Settings, which is its only title. */}
+        {part !== 'voice' && (
+          <h3 className="font-headline font-bold text-base text-[var(--color-secondary)]">Integrations</h3>
+        )}
         <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-0-5)]">
           {part === 'voice'
             ? 'Configure the voice-input providers your agents use.'
@@ -567,10 +570,12 @@ export function IntegrationsSection({ part = 'all' }: { part?: 'all' | 'voice' |
           )}
 
           {part !== 'search' && (
-          <section className="space-y-[var(--space-2)]" {...settingsRow('Voice input')}>
-            <div className="flex items-center gap-[var(--space-2)] text-[length:var(--type-utility-xs-size)] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
-              <Microphone size={13} weight="bold" /> Voice input
-            </div>
+          <section className="space-y-[var(--space-2)]" {...(part === 'voice' ? {} : settingsRow('Voice input'))}>
+            {part !== 'voice' && (
+              <div className="flex items-center gap-[var(--space-2)] text-[length:var(--type-utility-xs-size)] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                <Microphone size={13} weight="bold" /> Voice input
+              </div>
+            )}
             {data.voice.length === 0 ? (
               // With no voice service there is no transcriber to choose: a
               // jump to Active transcriber lands on this line (FR-075).

@@ -15,6 +15,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Switch } from '@/components/ui/switch'
 import { useUiStore } from '@/store/ui'
 import { McpServerModal } from './McpServerModal'
+import { PROSE_MEASURE } from './skillsToolsModel'
 
 /** The group id the catalog gives a service's tools (skillsToolsModel::toolItems). */
 export function serviceGroupId(serverId: string): string {
@@ -141,7 +142,7 @@ export function useExternalServices(disabled: boolean) {
     if (!server || server.status !== 'error') return null
     return (
       <Callout variant="error" className="my-[var(--space-2)]">
-        <CalloutDescription>{server.status_reason ?? `${server.name} cannot connect.`}</CalloutDescription>
+        <CalloutDescription className={PROSE_MEASURE}>{server.status_reason ?? `${server.name} cannot connect.`}</CalloutDescription>
         <CalloutActions>
           <Button size="sm" variant="outline" disabled={disabled || testing === server.id} onClick={() => void test(server)}>Retry</Button>
           <Button size="sm" variant="ghost" disabled={disabled} onClick={() => edit(server)}>Edit</Button>

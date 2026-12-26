@@ -11,7 +11,7 @@ import { useQuery } from '@tanstack/react-query'
 import { fetchAgents } from '@/lib/api'
 import type { PermissionSaveQueue } from '@/lib/permissionSaveQueue'
 import { Callout, CalloutDescription } from '@/components/ui/callout'
-import { agentsOverHalf, fullSizeWarning, type AgentContextFigures } from './skillsToolsModel'
+import { PROSE_MEASURE, agentsOverHalf, fullSizeWarning, type AgentContextFigures } from './skillsToolsModel'
 
 export function useSkillsTabNotices(queue: PermissionSaveQueue): ReactNode {
   const agentsQuery = useQuery({ queryKey: ['agents'], queryFn: fetchAgents, refetchOnWindowFocus: true })
@@ -30,7 +30,7 @@ export function useSkillsTabNotices(queue: PermissionSaveQueue): ReactNode {
   if (overHalf.length === 0) return null
   return (
     <Callout variant="warning">
-      <CalloutDescription>{fullSizeWarning(overHalf)}</CalloutDescription>
+      <CalloutDescription className={PROSE_MEASURE}>{fullSizeWarning(overHalf)}</CalloutDescription>
     </Callout>
   )
 }

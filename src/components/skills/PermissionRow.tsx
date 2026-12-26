@@ -22,6 +22,7 @@ import {
   LOCKED_LEVEL_SENTENCE,
   POLICIES,
   POLICY_WORDS,
+  PROSE_MEASURE,
   SKILL_TOOL_SENTENCE,
   fullTokensText,
   levelOf,
@@ -194,10 +195,10 @@ export function PermissionRow({ item, queue, disabled, testIdPrefix, onPolicy, o
             {item.skill && <SkillFacts facts={item.skill} sizeShown={level === 'full' && !item.loadError} />}
           </div>
           {item.description && (
-            <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)] wrap-anywhere">{item.description}</p>
+            <p className={`text-[length:var(--type-caption-size)] text-[var(--color-muted)] wrap-anywhere ${PROSE_MEASURE}`}>{item.description}</p>
           )}
           {item.loadError && (
-            <p className="text-[length:var(--type-caption-size)] wrap-anywhere">
+            <p className={`text-[length:var(--type-caption-size)] wrap-anywhere ${PROSE_MEASURE}`}>
               <span className="font-medium text-[var(--color-error)]">Cannot load</span>
               <span className="text-[var(--color-muted)]">{`: ${item.loadError}`}</span>
             </p>
