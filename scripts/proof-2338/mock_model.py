@@ -89,6 +89,9 @@ DONE_TEXT = "done"
 _SERVER = None
 _COUNTER_LOCK = threading.Lock()
 _COUNTER = [0]
+_OFFERED_MCP_CALLS = set()
+_MCP_REQUESTS = [0]
+_MCP_NOT_OFFERED = [0]
 _PARENT_MARKERS = (
     PROOF_COMMAND_MARKER,
     PROOF_COMMAND_BG_MARKER,
@@ -253,7 +256,27 @@ def current_turn_messages(messages):
     return (messages or [])[start:]
 
 
-def _decide_reply(messages):
+def offered_names(tools):
+    if not isinstance(tools, list):
+        return set()
+    return {entry["function"]["name"] for entry in tools
+            if isinstance(entry, dict) and entry.get("type") == "function"
+            and isinstance(entry.get("function"), dict)
+            and isinstance(entry["function"].get("name"), str)}
+
+
+def mcp_call_offered(call_id):
+    """Only a boolean escapes; no request, schema or name is logged."""
+    with _COUNTER_LOCK:
+        return isinstance(call_id, str) and call_id in _OFFERED_MCP_CALLS
+
+
+def mcp_snapshot():
+    with _COUNTER_LOCK:
+        return {"requests": _MCP_REQUESTS[0], "not_offered": _MCP_NOT_OFFERED[0]}
+
+
+def _decide_reply(messages, request_tools=None):
     """Return (tool_name, args) for the next call, or None to finish."""
     system = _system_text(messages)
     messages = current_turn_messages(messages)
@@ -346,12 +369,19 @@ def _decide_reply(messages):
         re.escape(PROOF_MCP_MARKER) + r"\s+(\S+)\s+(\S+)\s+(\S+)", last_user)
     if match:
         tool, arg, value = match.group(1), match.group(2), match.group(3)
-        if not _search_loaded(calls, results, (tool,)):
-            return finish("tool-search-mcp", ("ToolSearch", {"names": [tool]}))
         if _call_with_result(
                 calls, results,
                 lambda c: c["name"] == tool and c["args"].get(arg) == value):
             return finish("finish-already-done", None)
+        offered = offered_names(request_tools)
+        if not _search_loaded(calls, results, (tool,)):
+            if request_tools is None or "ToolSearch" in offered:
+                return finish("tool-search-mcp", ("ToolSearch", {"names": [tool]}))
+        # A returned search is not a grant. The next actual request must offer it.
+        if request_tools is not None and tool not in offered:
+            with _COUNTER_LOCK:
+                _MCP_NOT_OFFERED[0] += 1
+            return finish("finish-mcp-not-offered", None)
         return finish("tool-mcp", (tool, {arg: value}))
 
     match = re.search(
@@ -421,14 +451,20 @@ def _sse_chunk(model, delta, finish_reason):
     return f"data: {json.dumps(payload)}\n\n"
 
 
-def _completion_payload(model, messages, stream):
-    decided = _decide_reply(messages)
+def _completion_payload(model, messages, stream, request_tools=None):
+    if request_tools is not None and PROOF_MCP_MARKER in _marked_user_text(messages):
+        with _COUNTER_LOCK:
+            _MCP_REQUESTS[0] += 1
+    decided = _decide_reply(messages, request_tools)
     if decided is None:
         message = {"role": "assistant", "content": DONE_TEXT}
         finish = "stop"
     else:
         name, args = decided
         message = {"role": "assistant", "content": "", "tool_calls": _tool_call(name, args)}
+        if name.startswith("mcp_") and name in offered_names(request_tools):
+            with _COUNTER_LOCK:
+                _OFFERED_MCP_CALLS.add(message["tool_calls"][0]["id"])
         finish = "tool_calls"
     if stream:
         parts = [_sse_chunk(model, {"role": "assistant"}, None)]
@@ -482,13 +518,14 @@ class _Handler(BaseHTTPRequestHandler):
             return
         model = request.get("model") or "proof2338"
         messages = request.get("messages") or []
+        request_tools = request.get("tools") or []
         with _COUNTER_LOCK:
             _COUNTER[0] += 1
         if request.get("stream"):
-            body = _completion_payload(model, messages, stream=True)
+            body = _completion_payload(model, messages, stream=True, request_tools=request_tools)
             self._send(200, body, "text/event-stream")
         else:
-            self._send(200, _completion_payload(model, messages, stream=False),
+            self._send(200, _completion_payload(model, messages, stream=False, request_tools=request_tools),
                        "application/json")
 
     def do_DELETE(self):

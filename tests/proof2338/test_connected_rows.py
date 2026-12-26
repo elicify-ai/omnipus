@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import urllib.request
 from contextlib import redirect_stdout
 from unittest.mock import patch
 
@@ -19,6 +20,43 @@ SPEC = importlib.util.spec_from_file_location("proof2338_driver", ROOT / "script
 DRIVER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(DRIVER)
 MODEL = DRIVER.mock_model
+REAL_URLOPEN = urllib.request.urlopen
+
+
+def model_reply(messages, names, stream=False):
+    """The real scripted HTTP handler receives these actual request tools."""
+    server = MODEL.start_mock(0)
+    try:
+        body = {"model": "proof2338", "messages": messages, "stream": stream}
+        if names is not None:
+            body["tools"] = [{"type": "function", "function": {"name": name, "parameters": {"type": "object"}}}
+                             for name in names]
+        port = server._httpd.server_address[1]
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/chat/completions",
+            data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        with REAL_URLOPEN(request, timeout=5) as response:
+            raw = response.read().decode()
+        if stream:
+            chunks = [json.loads(line[6:]) for line in raw.splitlines()
+                      if line.startswith("data: ") and line != "data: [DONE]"]
+            calls = [call for chunk in chunks for call in chunk["choices"][0]["delta"].get("tool_calls", [])]
+            return {"role": "assistant", "tool_calls": calls}
+        return json.loads(raw)["choices"][0]["message"]
+    finally:
+        server.stop()
+
+
+def offered_result(messages, name, args, text):
+    searched = model_reply(messages, ["ToolSearch"])
+    messages.append(searched)
+    search_id = searched["tool_calls"][0]["id"]
+    messages.append({"role": "tool", "tool_call_id": search_id, "content": "loaded"})
+    offered = model_reply(messages, ["ToolSearch", name])
+    call = offered["tool_calls"][0]
+    if call["function"]["name"] != name or json.loads(call["function"]["arguments"]) != args:
+        raise AssertionError("the scripted response did not call the exact offered tool")
+    messages.append(offered)
+    messages.append({"role": "tool", "tool_call_id": call["id"], "content": text})
 
 
 def user(text):
@@ -175,7 +213,7 @@ class ConnectedRows(unittest.TestCase):
                 ("Command blocked: approval denied", True, False, "call-refused"),
                 ("Echo: MCP-ECHO-2338", False, False, "cache-unwritten"),
                 ("Echo: MCP-ECHO-2338", True, True, "ran")]:
-            step = dict(self.step(), _mcp_cache_written=cache)
+            step = dict(self.step(), _mcp_cache_written=cache, _mcp_offered=True)
             ok, _, seen, _ = DRIVER.judge_step(step, answer, None, None, None)
             self.assertEqual((ok, seen), (expected_ok, expected_seen))
 
@@ -253,6 +291,7 @@ class ConnectedRows(unittest.TestCase):
                     transcript.parent.mkdir(parents=True)
                     inv = self.inventory()
                     inv["config"]["mcp"]["servers"].append({"id": "proofecho", "tools": ["echo"]})
+                    inv["tools"] = []
                     events = []
                     def http(req, timeout):
                         events.append("http:" + req.get_method())
@@ -265,7 +304,7 @@ class ConnectedRows(unittest.TestCase):
                             return subprocess.CompletedProcess(args, 0, "cache=" + after + "\n", "")
                         self.assertEqual(args[:3], ["exec", "test-container", "/usr/local/bin/omnipus"])
                         messages = [user(args[-1])]
-                        result(messages, self.step()["tool"], {"message": "MCP-ECHO-2338"}, answer)
+                        offered_result(messages, self.step()["tool"], {"message": "MCP-ECHO-2338"}, answer)
                         transcript.write_text("\n".join(json.dumps({"model_message": msg}) for msg in messages) + "\n")
                         return subprocess.CompletedProcess(args, 0, "", "")
                     output = io.StringIO()
@@ -278,6 +317,9 @@ class ConnectedRows(unittest.TestCase):
                     self.assertEqual("test-only" in output.getvalue(), False)
                     self.assertEqual("wrong answer" in output.getvalue(), False)
                     self.assertEqual("Echo:" in output.getvalue(), False)
+                    self.assertEqual("missing=none" in output.getvalue(), True)
+                    self.assertEqual("offered=yes" in output.getvalue(), True)
+                    self.assertEqual("rest_missing=inventory" in output.getvalue(), True)
 
     def test_unconnected_row_is_red_without_invoking_an_agent(self):
         self.helper()
@@ -290,9 +332,210 @@ class ConnectedRows(unittest.TestCase):
         self.assertEqual("seen=not-connected FAIL" in output.getvalue(), True)
         self.assertEqual("PRIVATE-DETAIL" in output.getvalue(), False)
 
+    def diagnostic_row(self, after, before=None, put=None, expected_calls=1):
+        """The real model request rejects the target; REST is diagnostic only."""
+        before = copy.deepcopy(before if before is not None else self.assigned_inventory())
+        replies = iter([before, after])
+        requests = []
+        def http(req, timeout):
+            requests.append(req)
+            if req.full_url.endswith("/mcp-servers"):
+                return Reply([{"id": "proofecho", "status": "connected", "tools": ["mcp_proofecho_echo"]}])
+            if req.get_method() == "PUT":
+                return Reply(put if put is not None else {})
+            return Reply(next(replies))
+        def invoke(args, timeout):
+            messages = [user(args[-1])]
+            searched = model_reply(messages, ["ToolSearch"])
+            self.assertEqual(searched["tool_calls"][0]["function"]["name"], "ToolSearch")
+            messages.append(searched)
+            messages.append({"role": "tool", "tool_call_id": searched["tool_calls"][0]["id"],
+                             "content": "ToolSearch(load): denied by policy"})
+            answer = model_reply(messages, ["ToolSearch"])
+            self.assertEqual(answer.get("tool_calls", []), [], "an unoffered MCP tool is never called")
+            return subprocess.CompletedProcess(args, 0, "", "")
+        output = io.StringIO()
+        with patch("urllib.request.urlopen", side_effect=http), patch.object(DRIVER, "docker", side_effect=invoke) as process, patch.object(DRIVER, "MAX_TRIES", 1), patch.object(DRIVER, "TRANSCRIPT_WAIT_S", 0.002), patch.object(DRIVER, "TRANSCRIPT_POLL_S", 0), redirect_stdout(output):
+            tally = DRIVER.run_rows("off", True, [self.step()], "test-container", scratch(), scratch(), scratch(),
+                {"npx": "yes", "node": "yes"}, image_kind="heavy", host_port=5000)
+        self.assertEqual(tally[:3], (0, 1, 0), "a missing readiness part must keep the row red")
+        self.assertEqual(process.call_count, expected_calls, "only the real request can settle runtime offering")
+        text = output.getvalue()
+        self.assertEqual("PASS" in text, False)
+        self.assertEqual("mcp_proofecho_echo" in text, False)
+        self.assertEqual("PRIVATE-DETAIL" in text, False)
+        self.assertEqual(DRIVER.PROOF_ACCOUNT_TOKEN in text, False)
+        return text, requests
+
+    def assigned_inventory(self):
+        inventory = self.inventory()
+        inventory["activation_status"] = "active"
+        inventory["config"]["mcp"]["servers"].append({"id": "proofecho", "tools": ["echo"]})
+        return inventory
+
+    def test_diagnostic_missing_inventory_is_not_replaced_by_central_registration(self):
+        # 5n: a connected, assigned server is not an agent-inventory entry.
+        after = self.assigned_inventory()
+        after["tools"] = []
+        text, requests = self.diagnostic_row(after)
+        self.assertEqual("seen=tool-not-offered" in text, True)
+        self.assertEqual("rest_missing=inventory" in text, True)
+        self.assertEqual("missing=inventory offered=no" in text, True)
+        self.assertEqual([r.get_method() for r in requests], ["GET", "GET", "GET"])
+
+    def test_diagnostic_policy_requires_exact_allow_and_never_changes_it(self):
+        for policy, seen in [("ask", "tool-not-offered"), ("deny", "tool-not-offered")]:
+            with self.subTest(policy=policy):
+                after = self.assigned_inventory()
+                after["tools"][0]["effective_policy"] = policy
+                text, requests = self.diagnostic_row(after)
+                self.assertEqual("seen=" + seen in text, True)
+                self.assertEqual("rest_missing=policy" in text, True)
+                self.assertEqual("missing=inventory offered=no" in text, True)
+                self.assertEqual([r.get_method() for r in requests], ["GET", "GET", "GET"])
+
+    def test_diagnostic_does_not_broaden_an_existing_excluded_binding(self):
+        for selected in ([], ["other"]):
+            with self.subTest(selected=selected):
+                before = self.assigned_inventory()
+                before["config"]["mcp"]["servers"][-1]["tools"] = selected
+                text, requests = self.diagnostic_row(before, before=before, expected_calls=0)
+                self.assertEqual("seen=tool-not-offered FAIL" in text, True)
+                self.assertEqual("missing=assignment" in text, True)
+                self.assertEqual([r.get_method() for r in requests], ["GET", "GET"])
+
+    def test_diagnostic_requires_readback_of_assignment_after_a_successful_put(self):
+        before = self.inventory()
+        before["config"]["mcp"]["servers"] = []
+        after = self.inventory()
+        after["activation_status"] = "active"
+        text, requests = self.diagnostic_row(after, before=before, put=after, expected_calls=0)
+        self.assertEqual("seen=tool-not-offered FAIL" in text, True)
+        self.assertEqual("missing=assignment" in text, True)
+        self.assertEqual([r.get_method() for r in requests], ["GET", "GET", "PUT", "GET"])
+
+    def test_diagnostic_unconfirmed_activation_is_not_readiness(self):
+        after = self.assigned_inventory()
+        after["activation_status"] = "failed"
+        text, _ = self.diagnostic_row(after, expected_calls=0)
+        self.assertEqual("seen=tool-not-offered FAIL" in text, True)
+        self.assertEqual("missing=assignment" in text, True)
+
+    def test_diagnostic_unknown_values_are_not_public_log_values(self):
+        for field in ("effective_policy", "tools", "config", "response"):
+            with self.subTest(field=field):
+                after = self.assigned_inventory()
+                if field == "effective_policy":
+                    after["tools"][0][field] = "PRIVATE-DETAIL"
+                elif field == "response":
+                    after = None
+                else:
+                    after[field] = None
+                is_assignment_unknown = field in ("config", "response")
+                text, _ = self.diagnostic_row(after, expected_calls=0 if is_assignment_unknown else 1)
+                self.assertEqual("seen=tool-not-offered" in text, True)
+                if is_assignment_unknown:
+                    self.assertEqual("missing=unknown" in text, True)
+                else:
+                    self.assertEqual("rest_missing=unknown" in text, True)
+                    self.assertEqual("missing=inventory offered=no" in text, True)
+
+    def test_diagnostic_not_connected_does_not_invent_the_missing_part(self):
+        output = io.StringIO()
+        with patch("urllib.request.urlopen", return_value=Reply([{"id": "proofecho", "status": "error"}])), patch.object(DRIVER, "docker") as process, redirect_stdout(output):
+            tally = DRIVER.run_rows("off", True, [self.step()], "test-container", scratch(), scratch(), scratch(),
+                {"npx": "yes", "node": "yes"}, image_kind="heavy", host_port=5000)
+        self.assertEqual(tally[:3], (0, 1, 0))
+        self.assertEqual(process.call_count, 0)
+        self.assertEqual("seen=not-connected FAIL missing=unknown" in output.getvalue(), True)
+
     def test_plan_runs_the_connected_selftest(self):
         text = (ROOT / ".github/workflows/proof-2338-docker.yml").read_text()
         self.assertEqual("python3 -I tests/proof2338/test_connected_rows.py" in text, True)
+
+
+class RuntimeOffering(unittest.TestCase):
+    def messages(self):
+        return [user(MODEL.PROOF_MCP_MARKER + " mcp_proofecho_echo message MCP-ECHO-2338")]
+
+    def test_actual_request_must_offer_the_target_after_discovery(self):
+        for stream in (False, True):
+            with self.subTest(stream=stream):
+                messages = self.messages()
+                first = model_reply(messages, ["ToolSearch"], stream=stream)
+                self.assertEqual(first["tool_calls"][0]["function"]["name"], "ToolSearch")
+                messages.append(first)
+                messages.append({"role": "tool", "tool_call_id": first["tool_calls"][0]["id"],
+                                 "content": "ToolSearch(load): denied by policy"})
+                denied = model_reply(messages, ["ToolSearch"], stream=stream)
+                self.assertEqual(denied.get("tool_calls", []), [], "a returned search is not an offered tool")
+                accepted = model_reply(messages, ["ToolSearch", "mcp_proofecho_echo"], stream=stream)
+                call = accepted["tool_calls"][0]
+                self.assertEqual(call["function"]["name"], "mcp_proofecho_echo")
+                self.assertEqual(json.loads(call["function"]["arguments"]), {"message": "MCP-ECHO-2338"})
+                check = getattr(MODEL, "mcp_call_offered", None)
+                self.assertEqual(callable(check), True, "exact-call offer evidence must be implemented")
+                self.assertEqual(check(call["id"]), True)
+                self.assertEqual(check(call["id"] + "-other"), False)
+
+    def test_absent_and_similar_request_tools_never_emit_an_unoffered_call(self):
+        for names in (None, [], ["mcp_proofecho_echo_extra"], ["other"]):
+            with self.subTest(names=names):
+                answer = model_reply(self.messages(), names)
+                self.assertEqual(answer.get("tool_calls", []), [], "the model must not hallucinate ToolSearch or the target")
+
+    def test_prior_offering_cannot_satisfy_a_new_turn(self):
+        messages = self.messages()
+        offered_result(messages, "mcp_proofecho_echo", {"message": "MCP-ECHO-2338"}, "Echo: MCP-ECHO-2338")
+        messages.extend(self.messages())
+        next_reply = model_reply(messages, [])
+        self.assertEqual(next_reply.get("tool_calls", []), [])
+
+    def test_rest_inventory_is_only_a_diagnostic_for_an_assigned_agent(self):
+        cases = ConnectedRows()
+        for variant in ("absent", "deny", "ask", "malformed"):
+            with self.subTest(variant=variant):
+                inv = cases.assigned_inventory()
+                if variant == "absent":
+                    inv["tools"] = []
+                elif variant == "malformed":
+                    inv["tools"] = None
+                else:
+                    inv["tools"][0]["effective_policy"] = variant
+                def http(req, timeout):
+                    if req.full_url.endswith("/mcp-servers"):
+                        return Reply([{"id": "proofecho", "status": "connected", "tools": ["mcp_proofecho_echo"]}])
+                    return Reply(inv)
+                detail = {}
+                with patch("urllib.request.urlopen", side_effect=http):
+                    state = DRIVER.connected.prepare(5000, "test-only", cases.step(), DRIVER.AGENT_ID, detail)
+                self.assertEqual(state, "ready", "the broken REST list cannot veto actual discovery")
+                self.assertEqual(detail, {"missing": {"absent": "inventory", "deny": "policy", "ask": "policy", "malformed": "unknown"}[variant]})
+
+    def test_a_transcript_answer_without_exact_call_offering_is_not_a_pass(self):
+        cases = ConnectedRows()
+        for offered in (None, False):
+            step = dict(cases.step(), _mcp_cache_written=True, _mcp_offered=offered)
+            ok, _, seen, _ = DRIVER.judge_step(step, "Echo: MCP-ECHO-2338", None, None, None)
+            self.assertEqual((ok, seen), (False, "tool-not-offered"))
+
+    def test_a_failed_put_activation_cannot_be_hidden_by_an_active_get(self):
+        cases = ConnectedRows()
+        before = cases.inventory()
+        before["config"]["mcp"]["servers"] = []
+        after = cases.assigned_inventory()
+        replies = iter([before, after])
+        methods = []
+        def http(req, timeout):
+            methods.append(req.get_method())
+            if req.full_url.endswith("/mcp-servers"):
+                return Reply([{"id": "proofecho", "status": "connected", "tools": ["mcp_proofecho_echo"]}])
+            return Reply({"activation_status": "failed"}) if req.get_method() == "PUT" else Reply(next(replies))
+        detail = {}
+        with patch("urllib.request.urlopen", side_effect=http):
+            state = DRIVER.connected.prepare(5000, "test-only", cases.step(), DRIVER.AGENT_ID, detail)
+        self.assertEqual((state, detail), ("tool-not-offered", {"missing": "assignment"}))
+        self.assertEqual(methods, ["GET", "GET", "PUT"])
 
 
 class CurrentMessage(unittest.TestCase):

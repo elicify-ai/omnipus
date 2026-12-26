@@ -57,8 +57,10 @@ def wait_connection(port, token, step, attempts=61, delay=0.5):
     return last_state
 
 
-def ensure_assignment(port, token, step, agent_id="mia"):
+def ensure_assignment(port, token, step, agent_id="mia", diagnostic=None):
     """Bind only this server/tool, preserving the current revision and policies."""
+    if diagnostic is not None:
+        diagnostic["missing"] = "unknown"
     path = f"/api/v1/agents/{agent_id}/tools"
     current = read_json(port, token, path)
     if not isinstance(current, dict):
@@ -73,6 +75,8 @@ def ensure_assignment(port, token, step, agent_id="mia"):
     bindings = mcp.setdefault("servers", [])
     if not isinstance(bindings, list):
         return False
+    if diagnostic is not None:
+        diagnostic["missing"] = "assignment"
     for binding in bindings:
         if binding.get("id") != server_name(step):
             continue
@@ -80,7 +84,10 @@ def ensure_assignment(port, token, step, agent_id="mia"):
         return (selected is None or selected == ["*"] or remote_name(step) in selected
                 or step["tool"] in selected)
     bindings.append({"id": server_name(step), "tools": [remote_name(step)]})
-    return read_json(port, token, path, payload) is not None
+    response = read_json(port, token, path, payload)
+    if isinstance(response, dict) and response.get("activation_status") in ("failed", "not_attempted"):
+        return False
+    return response is not None
 
 
 def offer_state(inventory, step):
@@ -95,14 +102,71 @@ def offer_state(inventory, step):
     return "tool-not-offered"
 
 
-def prepare(port, token, step, agent_id):
+def assignment_state(inventory, step):
+    """Read the binding independently of the REST tool-entry view."""
+    if not isinstance(inventory, dict):
+        return "unknown"
+    activation = inventory.get("activation_status", "active")
+    if activation in ("failed", "not_attempted"):
+        return "assignment"
+    if activation != "active":
+        return "unknown"
+    config = inventory.get("config")
+    mcp = config.get("mcp") if isinstance(config, dict) else None
+    bindings = mcp.get("servers") if isinstance(mcp, dict) else None
+    if not isinstance(bindings, list):
+        return "unknown"
+    assigned = False
+    for binding in bindings:
+        if not isinstance(binding, dict):
+            return "unknown"
+        if binding.get("id") != server_name(step):
+            continue
+        if "tools" not in binding:
+            assigned = True
+            break
+        selected = binding["tools"]
+        if not isinstance(selected, list) or not all(isinstance(name, str) for name in selected):
+            return "unknown"
+        assigned = (selected == ["*"] or remote_name(step) in selected or step["tool"] in selected)
+        break
+    return "assigned" if assigned else "assignment"
+
+
+def missing_part(inventory, step):
+    """Fixed REST diagnostic only; not the model's actual callable inventory."""
+    assignment = assignment_state(inventory, step)
+    if assignment != "assigned":
+        return assignment
+    entries = inventory.get("tools")
+    if not isinstance(entries, list):
+        return "unknown"
+    for entry in entries:
+        if not isinstance(entry, dict) or entry.get("name") != step["tool"]:
+            continue
+        policy = entry.get("effective_policy")
+        if policy == "allow":
+            return "none"
+        return "policy" if policy in ("ask", "deny") else "unknown"
+    return "inventory"
+
+
+def prepare(port, token, step, agent_id, diagnostic=None):
+    if diagnostic is not None:
+        diagnostic["missing"] = "unknown"
     state = wait_connection(port, token, step)
     if state != "connected":
         return state
-    if not ensure_assignment(port, token, step, agent_id):
+    if not ensure_assignment(port, token, step, agent_id, diagnostic):
         return "tool-not-offered"
     inventory = read_json(port, token, f"/api/v1/agents/{agent_id}/tools")
-    return offer_state(inventory, step)
+    missing = missing_part(inventory, step)
+    if diagnostic is not None:
+        diagnostic["missing"] = missing
+    if assignment_state(inventory, step) != "assigned":
+        return "tool-not-offered"
+    # The actual model request and call, not this REST view, prove availability.
+    return "ready"
 
 
 # The probe never runs a package manager or creates a file. It looks for the

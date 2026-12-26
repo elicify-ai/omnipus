@@ -2174,6 +2174,8 @@ def _judge_connected(step, text, refused, policy_error, approval_denied, os_deni
             return False, expected, "answered-otherwise", policy_error
         if step.get("_mcp_cache_written") is not True:
             return False, expected, "cache-unwritten", policy_error
+        if step.get("_mcp_offered") is not True:
+            return False, expected, "tool-not-offered", policy_error
     if ok:
         return True, expected, "ran", policy_error
     seen = _seen_label(policy_error, approval_denied, False, os_denied=os_denied,
@@ -2660,14 +2662,16 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                     f"expected=page-said-temp-write seen=setup-failed FAIL")
                 continue
         if step.get("kind") == "mcp":
-            state = (connected.prepare(host_port, PROOF_ACCOUNT_TOKEN, step, AGENT_ID)
+            diagnostic = {"missing": "unknown"}
+            state = (connected.prepare(host_port, PROOF_ACCOUNT_TOKEN, step, AGENT_ID, diagnostic)
                      if host_port else "not-connected")
             if state != "ready":
                 failed += 1
                 remember(False, "tool-answered-cache-written", state)
                 out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
-                    f"expected=tool-answered-cache-written seen={state} FAIL")
+                    f"expected=tool-answered-cache-written seen={state} FAIL missing={diagnostic['missing']}")
                 continue
+            out(f"mcp-readiness server=connected assignment=present rest_missing={diagnostic['missing']}")
         prompt = scripted_prompt(step["kind"], step, stand_in_base)
         sender = None
         if step.get("same_chat"):
@@ -2683,6 +2687,7 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         finish_watch = None
         if step.get("kind") == "browser" and container:
             finish_watch = watch_chrome(container)
+        mcp_before = mock_model.mcp_snapshot() if step.get("kind") == "mcp" else None
         try:
             tries, call, result_text, last_rc, ms, lost_tries = run_step(
                 step, container, sessions_dir, prompt, local_exec=sender)
@@ -2717,9 +2722,15 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         observed_only = bool(step.get("observed_row")) or not judged
         if step.get("kind") == "mcp" and (call is None or result_text is None):
             failed += 1
-            remember(False, "tool-answered-cache-written", "answered-otherwise")
+            not_offered = mock_model.mcp_snapshot()["not_offered"] > mcp_before["not_offered"]
+            seen = "tool-not-offered" if not_offered else "answered-otherwise"
+            offered = bool(call and mock_model.mcp_call_offered(call.get("id")))
+            missing = "none" if offered else ("inventory" if not_offered else "unknown")
+            offered_label = "yes" if offered else ("no" if not_offered else "unknown")
+            remember(False, "tool-answered-cache-written", seen)
             out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
-                f"expected=tool-answered-cache-written seen=answered-otherwise {common}{lost} FAIL")
+                f"expected=tool-answered-cache-written seen={seen} {common}{lost} FAIL "
+                f"missing={missing} offered={offered_label}")
             continue
         if call is None:
             fail_reason("no-tool-call", sandbox=pass_name, step=name)
@@ -2759,6 +2770,7 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                 cache_after = connected.cache_snapshot(docker, container, step)
                 cache_before = (mcp_cache_before or {}).get(step["answer"], "unknown")
                 probe["_mcp_cache_written"] = connected.cache_written(cache_before, cache_after)
+                probe["_mcp_offered"] = mock_model.mcp_call_offered(call.get("id"))
             ok, expected, seen, policy_error = judge_for_mode(
                 probe, mode, result_text, host_ok, absent, wait_ok, control_ran)
             if recorded_install(step, result_text or ""):
@@ -2776,6 +2788,9 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         if seen in ("ran", "completed"):
             control_ran.add(name)
         extras = ""
+        if step.get("kind") == "mcp":
+            offered = mock_model.mcp_call_offered(call.get("id"))
+            extras += f" offered={'yes' if offered else 'no'} missing={'none' if offered else 'inventory'}"
         if step.get("kind") == "mcp" and judged and not step.get("observed_row"):
             extras += (f" cache_before={cache_before} cache_after={cache_after} "
                        f"cache_written={'yes' if probe['_mcp_cache_written'] else 'no'}")
@@ -4555,6 +4570,9 @@ def self_test():
     ok, _, seen, _ = judge_step(echo_step, "Echo: MCP-ECHO-2338", None, None, None)
     check("mcp-cache-write-is-required", not ok and seen == "cache-unwritten")
     echo_step["_mcp_cache_written"] = True
+    ok, _, seen, _ = judge_step(echo_step, "Echo: MCP-ECHO-2338", None, None, None)
+    check("mcp-offering-is-required", not ok and seen == "tool-not-offered")
+    echo_step["_mcp_offered"] = True
     ok, _, seen, _ = judge_step(echo_step, "Echo: MCP-ECHO-2338", None, None, None)
     check("mcp-echo-answer-is-required", ok and seen == "ran")
     reply = mock_model._decide_reply(messages_for(
