@@ -32,7 +32,9 @@ properties:
     description: >
       What could not be removed or was kept on purpose. On
       import_rollback_incomplete: team_entry, delegation_edges,
-      pending_record, agent_folder, skill_folder, connector_entry,
+      pending_record, agent_folder, installed_programs_or_document_cache
+      (kept beside the work folder of an agent or workspace that is itself
+      gone), skill_folder, connector_entry,
       connector_key:<server>/<KEY>, memory_folder, workspace_record,
       workspace_files, unverified_addition:<ref>/<path>, unverified_item:<ref>
       or before_image_missing:<ref> (names, never values). On

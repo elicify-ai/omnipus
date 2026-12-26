@@ -83,12 +83,15 @@ type Deps struct {
 	// NOTE: callers must not mutate the returned config. Every config.json
 	// change goes through WithConfigOperation.
 	GetCfg func() *config.Config
-	// MutateConfig acquires the agent loop write lock and calls fn with the
-	// live *config.Config pointer. This serializes sysagent mutations with
-	// REST readers that hold the agent loop RLock via GetConfig. The gateway
-	// wires this to AgentLoop.MutateConfig. In tests without an AgentLoop,
-	// provide a simple mutex-based implementation.
+	// MutateConfig is the contextless mutation hook. The loop delegates it to
+	// MutateConfigContext with an empty context. Existing test and standalone
+	// wiring may supply only this hook.
 	MutateConfig func(fn func(*config.Config) error) error
+	// MutateConfigContext publishes a private copy under the loop write lock,
+	// carrying the tool's chat context to allowance-ending audit entries. The
+	// gateway wires AgentLoop.MutateConfigContext; permission changes prefer
+	// it and retain the contextless hook's behavior when it is not supplied.
+	MutateConfigContext func(ctx context.Context, fn func(*config.Config) error) error
 	// UpdateConfigLocked runs one config.UpdateConfigFile call on
 	// config.json (Skills & Tools C-19 one writer rule). It is called from
 	// WithConfigOperation inside MutateConfig, so the agent-loop lock is held

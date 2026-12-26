@@ -488,6 +488,11 @@ func (t *ExecTool) guardProtectedOperands(ctx context.Context, command string) (
 	}
 
 	cmd := strings.TrimSpace(command)
+	if policyOK {
+		if refusal := programsWriteRefusal(cmd, turnPolicy); refusal != "" {
+			return refusal, false
+		}
+	}
 	classifier := newPathUseClassifier(cmd)
 	for _, loc := range absolutePathPattern.FindAllStringSubmatchIndex(cmd, -1) {
 		start, end := loc[2], loc[3]
@@ -660,6 +665,14 @@ func (t *ExecTool) checkPathSegment(raw, cwdPath string, mountRoots []string, tu
 	}
 	if strings.HasPrefix(rel, "..") {
 		if programRuns {
+			return ""
+		}
+
+		// The turn's own installed programs and caches lie beside the work
+		// folder and are as reachable as it is, and so are the programs open
+		// to its setup authority (own_places.go). A visible write into
+		// programs was refused by guardProtectedOperands.
+		if readPolicyOK && insideBashPlace(p, turnPolicy) {
 			return ""
 		}
 

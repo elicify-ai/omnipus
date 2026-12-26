@@ -60,6 +60,10 @@ Week and Day use labelled chips with the meanings below. Month represents the ev
 | More not shown | The server capped how many runs it expanded for that task; the days beyond the marker are not empty. This marker does not open run details |
 | Due chip | A workspace task's deadline, including a task that also has a schedule, shown on its due date |
 
+In Week, drag a due chip along the all-day row to move the deadline to another day; its time of day stays the same. Drop a due chip on a time slot in Week or Day to set the deadline to that exact time. Month has no dragging.
+
+A one-time chip can be dragged to a time slot in Week or Day to move the task's scheduled time.
+
 An agent heartbeat is separate from scheduled task work and does not appear on the calendar. See [agents](agents.md) to configure one.
 
 ## Notifications about scheduled runs

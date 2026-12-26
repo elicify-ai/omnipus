@@ -73,9 +73,10 @@ type SandboxApplyOptions struct {
 	// agentLoop.SandboxBackend() so the /api/v1/security/sandbox-status
 	// handler observes the Apply-marked state on the same instance.
 	//
-	// Note: Landlock's restrict_self affects the whole process, so the
-	// choice of instance does not affect kernel enforcement — it only
-	// affects which instance's PolicyApplied() flag flips to true.
+	// Note: the seccomp filter and the rules given to sandboxed children are
+	// kept per process, so the choice of instance does not affect kernel
+	// enforcement — it only affects which instance's PolicyApplied() flag
+	// flips to true.
 	Backend sandbox.SandboxBackend
 	// GetEnv is os.Getenv by default; overridable for tests that need to
 	// inject OMNIPUS_ENV without mutating the real env.
@@ -766,6 +767,20 @@ func (as *applySandboxState) applyNonLinuxSandbox() (*SandboxApplyResult, bool, 
 	return nil, false, nil
 }
 
+// onDiscardedThread runs fn on an OS thread that runs nothing else afterwards,
+// and returns when fn is done. The goroutine ends without unlocking, so Go
+// ends the thread (or parks it for good if it is the main thread) and starts
+// no other thread from it meanwhile.
+func onDiscardedThread(fn func()) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		runtime.LockOSThread() // never unlocked, see above
+		fn()
+	}()
+	<-done
+}
+
 // applyLinuxSandbox hardens the gateway, applies Landlock before seccomp, and records the final Linux state.
 func (as *applySandboxState) applyLinuxSandbox() (*SandboxApplyResult, error) {
 	// Step 5.5 — process-level self-hardening (PR_SET_DUMPABLE=0). Closes
@@ -800,27 +815,40 @@ func (as *applySandboxState) applyLinuxSandbox() (*SandboxApplyResult, error) {
 	// worked, and keeps the hard-fail: it returns to SandboxBootError so
 	// the operator sees it rather than booting with silently incomplete
 	// enforcement.
-	if err := as.linuxBE.ApplyWithMode(as.policy, as.mode); err != nil {
-		if errors.Is(err, sandbox.ErrLandlockRulesetRejected) {
-			return as.degradeAfterLandlockFailure(err)
+	//
+	// Step 7 — Install seccomp. Permissive mode uses RET_LOG; enforce uses
+	// RET_ERRNO(EPERM). Gated on Apply having succeeded.
+	//
+	// Both run on a thread of their own that ends here. Landlock rules stick
+	// to the thread that applied them and pass to every thread started from
+	// it, so a thread given back to Go's pool would refuse unrelated work at
+	// random (#2357). Children get their rules at their own start
+	// (sandbox.Run, sandbox.StartLocked); the seccomp filter reaches every
+	// thread of the process whichever thread installs it.
+	seccompProg := sandbox.BuildSeccompProgramWithMode(as.mode)
+	var applyErr, installErr error
+	onDiscardedThread(func() {
+		if applyErr = as.linuxBE.ApplyWithMode(as.policy, as.mode); applyErr == nil {
+			installErr = seccompProg.Install()
+		}
+	})
+	if applyErr != nil {
+		if errors.Is(applyErr, sandbox.ErrLandlockRulesetRejected) {
+			return as.degradeAfterLandlockFailure(applyErr)
 		}
 		slog.Error("sandbox.apply_failed",
-			"error", err,
+			"error", applyErr,
 			"mode", string(as.mode),
 			"backend", as.backendName,
 			"abi_version", as.abiVersion)
-		return as.result, fmt.Errorf("sandbox: Landlock Apply failed on capable kernel: %w", err)
+		return as.result, fmt.Errorf("sandbox: Landlock Apply failed on capable kernel: %w", applyErr)
 	}
-
-	// Step 7 — Install seccomp. Permissive mode uses RET_LOG; enforce
-	// uses RET_ERRNO(EPERM). Both are gated on Apply having succeeded.
-	seccompProg := sandbox.BuildSeccompProgramWithMode(as.mode)
-	if err := seccompProg.Install(); err != nil {
+	if installErr != nil {
 		slog.Error("sandbox.install_failed",
-			"error", err,
+			"error", installErr,
 			"mode", string(as.mode),
 			"backend", as.backendName)
-		return as.result, fmt.Errorf("sandbox: seccomp Install failed on capable kernel: %w", err)
+		return as.result, fmt.Errorf("sandbox: seccomp Install failed on capable kernel: %w", installErr)
 	}
 
 	// Per-turn kernel policy is enforceable only under enforce mode: Landlock's
@@ -1018,14 +1046,9 @@ type linuxApplier interface {
 // this was a product defect on any Linux host with Landlock ABI v4+ (kernel
 // 6.7+) in enforce mode, not a CI-only artifact.
 //
-// The BIND half matters for a second, latent reason: the gateway binds its own
-// listener AFTER applySandbox runs (pkg/channels/manager.go's StartAll), so
-// cfg.Gateway.Port must be bind-allow-listed or the gateway cannot open the
-// socket it exists to serve. That it works today at all is an accident of
-// Landlock's per-thread semantics (landlock_restrict_self covers only the
-// calling thread and threads forked from it), which happens to leave most Go
-// worker threads unrestricted — see LinuxBackend.ApplyToCmd's "Landlock
-// child-process contract". Do not rely on that accident.
+// The gateway's own listeners do not depend on this list: applyLinuxSandbox
+// applies the rules on a thread that is not used again, so the gateway's own
+// sockets are not held to them. The list is for its sandboxed children.
 //
 // Deliberately NOT widened further: the point of this allow-list is that
 // lateral SSH/MySQL/Redis and custom backdoor ports stay denied in the kernel.

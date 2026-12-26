@@ -18,16 +18,16 @@ import (
 
 // errRulePathIsLink reports a rule path that leads through a link below a
 // no-link root. The path gets no rule; the command still runs.
-var errRulePathIsLink = errors.New("the path is a link or leads through one, and links inside a working folder or connected project are not followed")
+var errRulePathIsLink = errors.New("the path is a link or leads through one, and links are not followed there")
 
 // errNoLinkOpenUnavailable stops the command: without openat2 the rule could
 // only be opened by following links. The text reaches the user.
-var errNoLinkOpenUnavailable = errors.New("this command was not started: this system does not let Omnipus open folders inside the working folder safely. " +
+var errNoLinkOpenUnavailable = errors.New("this command was not started: this system does not let Omnipus open the command's folders safely. " +
 	"Update the container software or allow the openat2 system call, then run it again")
 
 // errNoLinkOpenBusy stops the command after the kernel kept reporting that a
 // folder on the way was moving. The text reaches the user.
-var errNoLinkOpenBusy = errors.New("this command was not started: a folder inside the working folder was being moved at the same moment. " +
+var errNoLinkOpenBusy = errors.New("this command was not started: a folder it needs was being moved at the same moment. " +
 	"Run the command again")
 
 // errRulePathLookup stops the command: a folder on the way to a rule path

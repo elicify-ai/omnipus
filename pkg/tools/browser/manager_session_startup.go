@@ -85,6 +85,13 @@ func (m *BrowserManager) ensureStartedContext(ctx context.Context) error {
 			return err
 		}
 		if regErr != nil {
+			if errors.Is(regErr, ErrBrowsingDisabled) {
+				// #1302: the family is off. Return the named refusal
+				// unchanged — the agent must hear the settings sentence,
+				// never a generic "shared Chrome unavailable" wrapper that
+				// reads like a browser failure.
+				return regErr
+			}
 			return fmt.Errorf("browser: shared Chrome unavailable: %w", regErr)
 		}
 		if pool != nil && m.poolRegistrationGeneration != registrationGeneration {

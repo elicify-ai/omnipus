@@ -291,8 +291,8 @@ func (t *ConfigureTool) Name() string { return "knowledge_configure" }
 // delete_record_type, which reverts every record of a type at once — not
 // create_record_type, which is the most commonly reached-for.
 func (t *ConfigureTool) Description() string {
-	return "Manage a knowledge base's OWN record types and saved views — the control plane " +
-		"(ADR-068 D15.6). Every operation here changes what EXISTING notes MEAN, not their " +
+	return "Manage a knowledge base's OWN record types and saved views — the control plane. " +
+		"Every operation here changes what EXISTING notes MEAN, not their " +
 		"bytes: deleting a record type (delete_record_type) reverts every record of that type " +
 		"to an ordinary note in one call, and declaring or changing a type " +
 		"(create_record_type / edit_record_type) can validate or revalidate every pre-existing " +
