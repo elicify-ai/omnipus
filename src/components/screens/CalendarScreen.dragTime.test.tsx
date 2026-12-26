@@ -523,6 +523,32 @@ describe.each(ZONES)(
     const expectedDue = new Date(2026, zone.dstNewDayMonth, zone.dstNewDay, 14, 0, 0, 0).toISOString() // local 14:00, winter side
     expect(calledData.due).toBe(expectedDue)
   })
+  },
+)
+
+describe.each(ZONES)(
+  'CalendarScreen drag-time (#2302) in $name: dropping a due entry keeps the local time of day, later rows',
+  (zone) => {
+    const savedTz = process.env.TZ
+
+    beforeAll(() => {
+      process.env.TZ = zone.name
+    })
+
+    afterAll(() => {
+      process.env.TZ = savedTz
+    })
+
+  it('CONTROL (instrument): the zone pin took effect with this zone\'s exact offsets', () => {
+    // Proves the pin is really in effect BEFORE any date assertion runs: a
+    // host where it does not take effect fails HERE, loudly, instead of
+    // letting every other row report wrong results. Covers winter, summer and
+    // both behaviour-5 dates of this zone.
+    expect(new Date(2026, 11, 26, 12, 0, 0, 0).getTimezoneOffset()).toBe(zone.winterOffset)
+    expect(new Date(2026, 5, 23, 12, 0, 0, 0).getTimezoneOffset()).toBe(zone.summerOffset)
+    expect(new Date(2026, 9, zone.dstStoredDay, 12, 0, 0, 0).getTimezoneOffset()).toBe(zone.dstStoredOffset)
+    expect(new Date(2026, zone.dstNewDayMonth, zone.dstNewDay, 12, 0, 0, 0).getTimezoneOffset()).toBe(zone.dstNewDayOffset)
+  })
 
   it('behaviour 6: Undo restores the exact original due value, time included', async () => {
     // Issue brief behaviour 6 / #2302 "Done when": after Undo the time is
