@@ -899,10 +899,13 @@ def write_config(data_dir, provider, model, key_ref, api_base,
         "gateway": {"port": gateway_port},
         "sandbox": {
             "tool_policies": {"bash": "allow"},
+            # The browser checks private addresses even when this guard is off
+            # for other clients, and then ignores this list. Turning the guard
+            # on is what makes the list apply. One host name, not a private range.
             "ssrf": {
+                "enabled": True,
                 "allow_internal": [
                     "host.docker.internal",
-                    "172.16.0.0/12",
                     "127.0.0.1",
                     "::1",
                     "localhost",
@@ -1261,6 +1264,8 @@ def run_step(step, container, sessions_dir, prompt):
                 if refreshed:
                     call = refreshed[-1]
                     result_text = results.get(call.get("id"))
+            if step["kind"] == "browser":
+                result_text = browser_turn_text(calls, results) or result_text
             ms = int((time.time() - started) * 1000)
             return attempt, call, result_text, last_rc, ms, lost_tries
         lost_tries += 1
@@ -1341,6 +1346,55 @@ def absent_in_container(container, path):
     return None
 
 
+# Product sentences, so the public log can name the case and nothing else.
+ADDRESS_REFUSED_TEXTS = (
+    "navigation blocked by SSRF policy",
+    "SSRF:",
+)
+BROWSER_NOT_STARTED_TEXTS = (
+    "failed to launch",
+    "shared Chrome unavailable",
+    "the browser did not start",
+    "no Chrome is installed",
+    "Chrome not ready",
+    "full-Chrome build not installed yet",
+)
+
+
+def browser_cause(text):
+    """Which browser failure this tool text is, or None when it is not one."""
+    if any(part in text for part in ADDRESS_REFUSED_TEXTS):
+        return "address-refused"
+    if any(part in text for part in BROWSER_NOT_STARTED_TEXTS):
+        return "browser-did-not-start"
+    return None
+
+
+def image_gap(kind, missing_tools, missing_parts):
+    """A missing browser is its own label. Every other missing tool stays
+    not-in-image."""
+    if kind == "browser" and "browser" in (missing_parts or ()) and not missing_tools:
+        return "page-read-evidenced", "tool-missing"
+    return "ran-and-evidenced", "not-in-image"
+
+
+def browser_turn_text(calls, results):
+    """The latest navigate result and the latest text result. Earlier rows in
+    the same transcript are not this turn."""
+    navigate = None
+    reading = None
+    for call in calls:
+        piece = results.get(call.get("id"))
+        if not piece:
+            continue
+        name = call.get("name")
+        if name == "browser_navigate":
+            navigate = piece
+        elif name == "browser_get_text":
+            reading = piece
+    return "\n".join(piece for piece in (navigate, reading) if piece)
+
+
 def _seen_label(policy_error, approval_denied, ran_confirmed, os_denied=False,
                 forkexec=False, result_text=""):
     """Fixed labels, as in #2292, plus the image-gap label."""
@@ -1387,6 +1441,9 @@ def judge_step(step, result_text, host_ok, absent, wait_ok, control_seen=()):
     refused = policy_error or approval_denied
 
     if step.get("not_in_image"):
+        if kind == "browser":
+            expected, seen = image_gap("browser", (), ("browser",))
+            return False, expected, seen, False
         expected = "ran-and-evidenced"
         return False, expected, f"not-in-image-{step['not_in_image']}", False
 
@@ -1443,10 +1500,17 @@ def judge_step(step, result_text, host_ok, absent, wait_ok, control_seen=()):
 
     if kind == "browser":
         expected = "page-read-evidenced"
-        ok = (not refused and "BROWSER-OK-2338" in text)
-        seen = _seen_label(policy_error, approval_denied, ok, os_denied=os_denied,
+        cause = browser_cause(text)
+        sentence_present = mock_model.PROOF_PAGE_TEXT in text
+        if cause:
+            return False, expected, cause, policy_error
+        if sentence_present and not refused:
+            return True, expected, "ran", policy_error
+        if text.strip() and not refused:
+            return False, expected, "page-text-missing", policy_error
+        seen = _seen_label(policy_error, approval_denied, False, os_denied=os_denied,
                            forkexec=forkexec, result_text=text)
-        return ok, expected, seen, policy_error
+        return False, expected, seen, policy_error
 
     if kind == "preview":
         expected = "preview-ran-no-known-error"
@@ -1713,11 +1777,13 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                          if parts_present.get(p) == "no"]
         if missing_tools or missing_parts:
             cause = missing_tools[0] if missing_tools else missing_parts[0]
+            expected_gap, seen_gap = image_gap(
+                step.get("kind"), missing_tools, missing_parts)
             passed, failed, not_judged, verdict = apply_row_tally(
                 passed, failed, not_judged, missing=True, ok=False)
-            remember(None, "ran-and-evidenced", "not-in-image", missing=True)
+            remember(None, expected_gap, seen_gap, missing=True)
             out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
-                f"expected=ran-and-evidenced seen=not-in-image cause={cause} "
+                f"expected={expected_gap} seen={seen_gap} cause={cause} "
                 f"{verdict}: not in image")
             continue
         family = tool_family(name)
@@ -2427,10 +2493,47 @@ def self_test():
     browser_row = {"name": "br", "kind": "browser", "url_path": "/p",
                    "stdout_marker": "BROWSER-OK-2338", "host_check": None}
     ok, expected, seen, _ = judge_step(
-        browser_row, "BROWSER-OK-2338 the proof page", None, None, None)
-    check("judge-browser", ok and expected == "page-read-evidenced")
+        browser_row, mock_model.PROOF_PAGE_TEXT, None, None, None)
+    check("judge-browser", ok and expected == "page-read-evidenced" and seen == "ran")
     ok, _, _, _ = judge_step(browser_row, "sandbox policy error", None, None, None)
     check("judge-browser-refused", not ok)
+    # The page sentence is the whole fixed line, not the short token. These
+    # labels are the product's own words, so a later log can say which case
+    # happened without printing the page.
+    sentence = mock_model.PROOF_PAGE_TEXT
+    ok, expected, seen, _ = judge_step(
+        browser_row,
+        "browser: navigation blocked by SSRF policy: SSRF: blocked private IPv4",
+        None, None, None)
+    check("judge-browser-address-refused",
+          not ok and expected == "page-read-evidenced" and seen == "address-refused")
+    ok, expected, seen, _ = judge_step(
+        browser_row, "browser: failed to launch browser: exec format error",
+        None, None, None)
+    check("judge-browser-did-not-start",
+          not ok and expected == "page-read-evidenced" and seen == "browser-did-not-start")
+    ok, expected, seen, _ = judge_step(
+        browser_row, 'browser_get_text: element "#proof-line" not found',
+        None, None, None)
+    check("judge-browser-text-missing",
+          not ok and expected == "page-read-evidenced" and seen == "page-text-missing")
+    ok, expected, seen, _ = judge_step(browser_row, sentence, None, None, None)
+    check("judge-browser-sentence",
+          ok and expected == "page-read-evidenced" and seen == "ran")
+    ok, _, seen, _ = judge_step(browser_row, "BROWSER-OK-2338", None, None, None)
+    check("judge-browser-token-is-not-the-sentence",
+          not ok and seen == "page-text-missing")
+    ok, _, seen, _ = judge_step(
+        browser_row, "navigation blocked by SSRF policy\n" + sentence,
+        None, None, None)
+    check("judge-browser-address-beats-sentence",
+          not ok and seen == "address-refused")
+    missing_browser = {"name": "browser-read", "kind": "browser",
+                       "not_in_image": "browser", "stdout_marker": sentence,
+                       "host_check": None}
+    ok, expected, seen, _ = judge_step(missing_browser, "", None, None, None)
+    check("judge-browser-tool-missing",
+          not ok and expected == "page-read-evidenced" and seen == "tool-missing")
     preview_row = {"name": "pv", "kind": "preview", "file": "d.pdf",
                    "stdout_marker": None, "host_check": None}
     ok, expected, seen, _ = judge_step(preview_row, "page 1 of 1 rendered", None, None, None)
@@ -2723,6 +2826,29 @@ def self_test():
     ok, reason = combine_verdict([control_line, heavy_ok])
     check("combine-control-failed", ok is False and reason == "control-failed")
 
+    joined = browser_turn_text(
+        [{"id": "n", "name": "browser_navigate"},
+         {"id": "g", "name": "browser_get_text"}],
+        {"n": "browser: navigation blocked by SSRF policy",
+         "g": "browser_get_text: element not found"})
+    ok, _, seen, _ = judge_step(browser_row, joined, None, None, None)
+    check("judge-browser-navigate-text-counts",
+          not ok and seen == "address-refused")
+    expected_gap, seen_gap = image_gap("browser", (), ("browser",))
+    check("browser-gap-label",
+          expected_gap == "page-read-evidenced" and seen_gap == "tool-missing")
+    expected_gap, seen_gap = image_gap("bash", ("git",), ())
+    check("other-gap-stays-not-in-image",
+          expected_gap == "ran-and-evidenced" and seen_gap == "not-in-image")
+    cfg_dir = Path("/tmp") / ("proof2338-cfg-" + secrets.token_hex(4))
+    cfg_dir.mkdir()
+    wrote = write_config(cfg_dir, "p", "m", "k", "http://127.0.0.1:9")
+    saved = json.loads((cfg_dir / "config.json").read_text(encoding="utf-8"))
+    ssrf = saved["sandbox"]["ssrf"]
+    check("ssrf-guard-on-for-one-host",
+          wrote and ssrf.get("enabled") is True
+          and "host.docker.internal" in ssrf.get("allow_internal", [])
+          and "172.16.0.0/12" not in ssrf.get("allow_internal", []))
     out(f"SELFTEST passed={checks - len(failures)} failed={len(failures)}"
         + (f" failing={','.join(failures)}" if failures else ""))
     return 0 if not failures else 1
