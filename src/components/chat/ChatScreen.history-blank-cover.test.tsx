@@ -26,6 +26,7 @@ import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react'
 import { useOmnipusRuntime } from '@/lib/omnipus-runtime'
 import { queryClient } from '@/lib/queryClient'
 import { useChatStore } from '@/store/chat'
+import { historyAttachSizing } from '@/lib/chat-history-sizing'
 import { VirtualizedMessageList } from './ChatMessageList'
 import { MAIN_ID, json } from '../../../tests/l1-room-ui/harness'
 import { resetStage1App, Stage1Network, stopStage1App } from '../../../tests/l1-room-ui/stage1-harness'
@@ -265,8 +266,43 @@ it('guard: at the end of the chat the rows cover the view when a message arrives
   assertVisibleCover(region, content, 'after the settled resizes')
 })
 
+// Learn300px from real tall rows BEFORE loading the short tail. Reading mode
+// keeps that learned estimate; it does not promise to grow the bootstrap80px
+// estimate to300. The physical heights stay20*300+80*40=9200 throughout.
+async function openTallEstimateBeforeShortTail() {
+  const sources = savedRows(300, 40)
+  const initial = page(sources.slice(0, 20), { sessionId: MAIN_ID, later: true, rows: 20, info: { limit: 20, min_rows: 20 } })
+  expectValidPage(initial, Array.from({ length: 20 }, (_, index) => pos(index + 1)), 20)
+  network.respond('GET', path, () => json(initial))
+  await act(async () => { await useChatStore.getState().loadLatestHistory(MAIN_ID, { limit: 20, min_rows: 20 }) })
+  const { emitRendered } = await renderWithRouter()
+  await observeLayout()
+  await observeLayout()
+  const region = screen.getByRole('region', { name: 'Conversation history' })
+  const content = region.querySelector<HTMLElement>('[data-history-content]')!
+  const tallRows = [...region.querySelectorAll<HTMLElement>('[data-index]')]
+  expect(tallRows.length, 'setup: real tall rows draw before the short tail is loaded').toBeGreaterThan(0)
+  expect(tallRows.map(row => row.getBoundingClientRect().height), 'setup: every initially drawn physical source is300px').toStrictEqual(Array(tallRows.length).fill(300))
+  expect(historyAttachSizing(MAIN_ID), 'setup: measured A300 gives ceil(2*800/300)=6, with limit20').toStrictEqual({ history_limit: 20, history_min_rows: 6 })
+  await act(async () => {
+    useChatStore.getState().enterHistoryReading(MAIN_ID)
+    region.scrollTop = 0
+    fireEvent.scroll(region)
+  })
+  await observeLayout()
+  const tail = page(sources.slice(20), { sessionId: MAIN_ID, earlier: true, later: true, rows: 80, info: { mode: 'newer', limit: 80, min_rows: 20, stop_reason: 'row_target' } })
+  expectValidPage(tail, Array.from({ length: 80 }, (_, index) => pos(index + 21)), 80)
+  network.respond('GET', path, () => json(tail))
+  await act(async () => { await useChatStore.getState().loadNewerHistory(MAIN_ID, { limit: 80, min_rows: 20 }) })
+  await observeLayout()
+  expect(useChatStore.getState().messages.map(message => message.historyPosition), 'setup: the real saved-page action loaded the same100 ordered sources').toStrictEqual(sources.map(source => source.history_position))
+  expect(useChatStore.getState().history.requests.newer, 'setup: the short-tail page committed without error').toMatchObject({ status: 'idle', error: null })
+  expect([...region.querySelectorAll<HTMLElement>('[data-index]')].every(row => Number(row.dataset.index) < 20), 'setup: the short tail is still undrawn before the jump').toBe(true)
+  return { region, content, emitRendered }
+}
+
 it('the browser clamps a stale position after the canvas shrinks and the drawn rows still cover the reachable end', async () => {
-  const { region, content, emitRendered } = await openReadingList(savedRows(300, 40))
+  const { region, content, emitRendered } = await openTallEstimateBeforeShortTail()
   const requestedTop = 25000
   expect(region.scrollHeight - region.clientHeight, 'setup: the initial estimate permits the requested position').toBeGreaterThan(requestedTop)
   await act(async () => {

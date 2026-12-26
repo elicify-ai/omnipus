@@ -641,13 +641,19 @@ type GestureGeometry = {
   immediate: GestureFrame; heldPosition: string | null; samples: GestureFrame[]; afterOneSecondFrames: number
 }
 
+type CoverageFrame = {
+  covered: number; expected: number; viewportCovered: number; viewportExpected: number
+  scrollTop: number; distanceToEnd: number; viewportHeight: number
+  paddingTop: number; paddingBottom: number; rows: number[]
+}
+
 async function visibleCoverageFrames(page: Page, count: number) {
   return page.evaluate(async ({ sel, count }) => {
     const list = document.querySelector<HTMLElement>(sel)
     if (!list) throw new Error('conversation list disappeared before coverage sampling')
-    const samples: { covered: number; expected: number; scrollTop: number; rows: number[] }[] = []
+    const samples: CoverageFrame[] = []
     for (let frame = 0; frame < count; frame++) {
-      samples.push(await new Promise<{ covered: number; expected: number; scrollTop: number; rows: number[] }>(resolve => requestAnimationFrame(() => {
+      samples.push(await new Promise<CoverageFrame>(resolve => requestAnimationFrame(() => {
         const drawn = [...list.querySelectorAll<HTMLElement>('[data-index]')]
         const observer = new IntersectionObserver(records => {
           const box = records.find(record => record.target === list)!.boundingClientRect
@@ -659,8 +665,21 @@ async function visibleCoverageFrames(page: Page, count: number) {
             .filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0])
           let covered = 0, end = top
           for (const [a, b] of bands) { covered += Math.max(0, b - Math.max(a, end)); end = Math.max(end, b) }
+          // Keep the original canvas-clipped oracle above. The additional band
+          // cannot excuse a short product canvas: only the real edges allow16/8px.
+          const distanceToEnd = list.scrollHeight - list.scrollTop - list.clientHeight
+          const viewportTop = box.top + (list.scrollTop <= 1 ? 16 : 0)
+          const viewportBottom = box.top + list.clientHeight - (distanceToEnd <= 1 ? 8 : 0)
+          const viewportBands = records.filter(record => record.target !== list).map(record => record.boundingClientRect)
+            .filter(rect => rect.height > 0).map(rect => [Math.max(viewportTop, rect.top), Math.min(viewportBottom, rect.bottom)] as const)
+            .filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0])
+          let viewportCovered = 0, viewportEnd = viewportTop
+          for (const [a, b] of viewportBands) { viewportCovered += Math.max(0, b - Math.max(a, viewportEnd)); viewportEnd = Math.max(viewportEnd, b) }
+          const css = getComputedStyle(list)
           observer.disconnect()
-          resolve({ covered, expected: Math.max(0, bottom - top), scrollTop: list.scrollTop, rows: drawn.map(row => Number(row.dataset.index)) })
+          resolve({ covered, expected: Math.max(0, bottom - top), viewportCovered, viewportExpected: viewportBottom - viewportTop,
+            scrollTop: list.scrollTop, distanceToEnd, viewportHeight: list.clientHeight,
+            paddingTop: Number.parseFloat(css.paddingTop), paddingBottom: Number.parseFloat(css.paddingBottom), rows: drawn.map(row => Number(row.dataset.index)) })
         })
         observer.observe(list)
         for (const row of drawn) observer.observe(row)
@@ -668,6 +687,14 @@ async function visibleCoverageFrames(page: Page, count: number) {
     }
     return samples
   }, { sel: LIST_SEL, count })
+}
+
+function expectFixedViewportCoverage(sample: CoverageFrame, phase: string): void {
+  expect(sample.viewportHeight, `${phase}: the actual viewport is800px high`).toBe(800)
+  expect(sample.paddingTop, `${phase}: only16px of genuine top padding is specified`).toBe(16)
+  expect(sample.paddingBottom, `${phase}: only8px of genuine end padding is specified`).toBe(8)
+  expect(sample.viewportExpected, `${phase}: the independent viewport band is nonempty`).toBeGreaterThan(0)
+  expect(sample.viewportCovered, `${phase}: fixed viewport coverage${sample.viewportCovered}/${sample.viewportExpected}px; original canvas coverage${sample.covered}/${sample.expected}px`).toBeGreaterThanOrEqual(sample.viewportExpected - 1)
 }
 
 async function readPhysicalRowHeights(page: Page) {
@@ -750,6 +777,39 @@ for (const shape of ['70 short rows then30 tall rows', '100 short rows'] as cons
       } finally { await context.close() }
     })
   }
+}
+
+for (const shape of ['70 short rows then30 tall rows', '100 short rows'] as const) {
+  test(`short20px rows cover784px at the genuine top edge: ${shape}`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    const page = await context.newPage()
+    try {
+      const { errors, heights, openedAt } = await openShortRows(page, shape === '70 short rows then30 tall rows')
+      await page.waitForTimeout(Math.max(0, 1000 - (Date.now() - openedAt)))
+      const moved = await page.evaluate(sel => {
+        const list = document.querySelector<HTMLElement>(sel)!
+        const before = list.scrollTop
+        list.scrollTop = 0 // An ordinary scrollbar jump; no reading flag or range is injected.
+        return { before, after: list.scrollTop }
+      }, LIST_SEL)
+      expect(moved.before, 'the top-edge journey really starts away from the top').toBeGreaterThan(100)
+      expect(moved.after, 'the ordinary scrollbar jump physically reaches the top').toBe(0)
+      const samples = await visibleCoverageFrames(page, 24)
+      console.log(`short-row ${shape} genuine top edge: ${JSON.stringify(samples)}`)
+      expectPhysicalRowHeights(await readPhysicalRowHeights(page), heights, 'top edge')
+      for (const [index, sample] of samples.entries()) {
+        if (index === 0) continue // Permit the same normal second observer/draw pass as other jumps.
+        expect(sample.scrollTop, `top-edge frame${index + 1} stays at the genuine top`).toBeLessThanOrEqual(1)
+        expect(sample.distanceToEnd, `top-edge frame${index + 1} is not also the latest end`).toBeGreaterThan(1)
+        expect(sample.rows, `top-edge frame${index + 1} draws the real oldest saved source`).toContain(0)
+        expect(sample.expected, `top-edge frame${index + 1} retains a nonempty original canvas band`).toBeGreaterThan(0)
+        expect(sample.covered, `top-edge frame${index + 1} retains the original canvas coverage${sample.covered}/${sample.expected}px`).toBeGreaterThanOrEqual(sample.expected - 1)
+        expect(sample.viewportExpected, 'the800px top view excuses exactly16px, never the end padding').toBe(784)
+        expectFixedViewportCoverage(sample, `top-edge frame${index + 1}`)
+      }
+      expect(errors.filter(error => !ALLOWED_ERRORS.some(allowed => error.startsWith(allowed.prefix))), 'every unexpected error fails the top-edge coverage journey').toEqual([])
+    } finally { await context.close() }
+  })
 }
 
 test('short20px mixed-height chat keeps a small upward scroll instead of pulling the reader back to the end', async ({ browser }) => {

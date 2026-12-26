@@ -1,26 +1,15 @@
-// Cache-invariant controls for the two measurement effects of the virtualized
-// history list (CHECK round 3, findings F2/F3), on the REAL list through the
-// same deterministic jsdom boundary as the neighbouring average tests.
+// Cache-invariant controls on the real history list through the same physical
+// jsdom boundary as the neighbouring average tests. Stored measured heights,
+// including off-screen rows, survive an average-only change. Dropping only
+// part of that record reprices earlier rows and shifts the content under a
+// reader even when nothing visible changed.
 //
-// F2 — every stored row height must survive an average-only change, including
-// rows outside the drawn range: virtual-core's resizeItem stores a height only
-// when it differs from the current estimate, and the average effect rebuilds
-// all offsets from the restored map. A partially restored map moves off-screen
-// rows onto the new average, which shifts the total and the content under the
-// reader even though nothing visible changed.
-//
-// F3 — a width change and the verbose switch may change every row's height, so
-// the stored heights must be DROPPED (not kept): drawn rows are re-measured to
-// their new real heights and rows outside the drawn range ride the estimate
-// until drawn again. A kept stale height or a skipped re-measure shows up in
-// the total and in the position of the first drawn row. A positively silent
-// saved row (draws nothing) must keep contributing exactly zero.
-//
-// Every expected value is computed from the physical heights this file sets in
-// the layout boundary, never from what the code gives. The post-change lists
-// are uniform on purpose: with every drawn row sampling the same height the
-// new average is exactly that height, so an off-screen row's estimate equals
-// its real height and the expected total is the sum of the file's own heights.
+// Width and Verbose changes can re-wrap every source, so old stored heights
+// must instead be dropped: drawn rows are measured again and undrawn rows use
+// the current estimate until drawn again. A positively silent saved source
+// still contributes exactly zero. Exact totals/prefixes come from this file's
+// independent physical inputs; post-change heights are uniformly170px so the
+// new measured average and each non-silent source's expected height agree.
 import { afterAll, afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Profiler } from 'react'
 import { act, fireEvent, render, screen } from '@testing-library/react'
@@ -55,8 +44,8 @@ function RealRows() {
   const runtime = useOmnipusRuntime()
   const messages = useChatStore(state => state.messages)
   return <AssistantRuntimeProvider runtime={runtime}><ThreadPrimitive.Root>
-    {/* C3: the commit counter wraps the real list; on the healthy path the
-        guard's limit stays Infinity and this is pure bookkeeping. */}
+    {/* The commit counter wraps the real list; outside the bounded switch
+        observation it is bookkeeping only. */}
     <Profiler id="history-list" onRender={onGuardedRender}>
       <VirtualizedMessageList messages={messages} liteMode={false} agentName="Mia" />
     </Profiler>
@@ -70,21 +59,11 @@ async function observeLayout() {
 }
 const totalOf = (heights: Map<string, number>) => [...heights.values()].reduce((sum, height) => sum + height, 0)
 
-// C3 (CHECK round 4): with the endless-re-render faults planted, the verbose
-// test used to spin the loop for minutes and die in the runner's heap before
-// any assertion could report. Two independent signals fail it fast, and both
-// are observations the blocked thread still performs — unlike a timer, which a
-// blocked thread can never fire:
-//   1. React reports the runaway as "Maximum update depth exceeded" (error
-//      #185) on console.error while the loop is still spinning; the FIRST
-//      report is turned into a thrown failure, breaking out of the act() that
-//      started the loop.
-//   2. React's Profiler fires onRender for every commit; past the ceiling the
-//      test throws, so a loop variant that spins without ever reporting the
-//      abort still cannot run on.
-// Healthy runs stay far below the ceiling (the switch settles in a handful of
-// commits; round-3 green runs never reported the abort), so neither signal can
-// fire on the path the geometry checks below verify.
+// A synchronous re-render loop can block timers and exhaust the runner before
+// geometry assertions run. Two independent observations fail it while blocked:
+// React's maximum-update-depth console error and its Profiler commit callback.
+// The error is rethrown, never suppressed; the commit ceiling is armed only
+// around the presentation switch and is reset in finally.
 const rerenderGuard = { limit: Number.POSITIVE_INFINITY, count: 0 }
 function onGuardedRender(): void {
   rerenderGuard.count++
@@ -118,7 +97,7 @@ async function failFastOnEndlessRerender(run: () => Promise<unknown>): Promise<v
  * positively silent saved row (draws nothing, 0 px). All expected geometry is
  * derived only from the `heights` map.
  */
-async function openScrolledList(heights: Map<string, number>, silentIndex: number | null, outOfRange: number) {
+async function openScrolledList(heights: Map<string, number>, silentIndex: number | null, outOfRange: number, visitAll = false) {
   const positions = [...heights.keys()]
   const sources = positions.map((_position, index) => {
     if (index === silentIndex) return entry(index + 1, { role: 'assistant', content: '' })
@@ -137,11 +116,46 @@ async function openScrolledList(heights: Map<string, number>, silentIndex: numbe
   const region = screen.getByRole('region', { name: 'Conversation history' })
   const content = region.querySelector<HTMLElement>('[data-history-content]')!
   const mounted = () => [...region.querySelectorAll<HTMLElement>('[data-index]')]
+  if (visitAll) {
+    // The longer presentation fixture first establishes every old measured
+    // height by ordinary scrolling, not an injected virtualizer/cache value.
+    const seen = new Set<string>()
+    const record = () => {
+      for (const row of mounted()) {
+        const position = row.dataset.historyPosition!
+        expect(row.getBoundingClientRect().height, 'preparation: each drawn source has its independently supplied old physical height').toBe(heights.get(position))
+        seen.add(position)
+      }
+    }
+    record()
+    for (let step = 0; step < positions.length && region.scrollTop < region.scrollHeight - region.clientHeight; step++) {
+      await act(async () => {
+        region.scrollTop += region.clientHeight / 2
+        fireEvent.scroll(region)
+      })
+      await observeLayout()
+      record()
+    }
+    expect([...seen].sort(), 'preparation: every saved source was genuinely drawn before the presentation changes').toStrictEqual([...positions].sort())
+  }
   await act(async () => {
     region.scrollTop = 999_999 // Clamped to the end: the earliest rows leave the drawn range.
     fireEvent.scroll(region)
   })
   await observeLayout()
+  if (visitAll) {
+    // Read near the middle of the longer chat. The prefix is independently
+    // summed from the physical inputs; early sources stay well outside overscan.
+    const readingPrefix = positions.slice(0, 30).reduce((sum, position) => sum + heights.get(position)!, 0)
+    await act(async () => {
+      fireEvent.wheel(region, { deltaY: -region.scrollHeight })
+      region.scrollTop = readingPrefix
+      fireEvent.scroll(region)
+      useChatStore.getState().enterHistoryReading(MAIN_ID)
+    })
+    await observeLayout()
+    expect(useChatStore.getState().history.viewMode, 'preparation: the presentation change starts during historical reading').toBe('historical')
+  }
   const drawn = mounted().map(row => Number(row.dataset.index))
   expect(drawn.length, 'setup: the scrolled list draws a window, not everything').toBeGreaterThan(0)
   expect(drawn[0], 'setup: the earliest rows are outside the drawn range').toBeGreaterThan(outOfRange - 1)
@@ -224,14 +238,16 @@ it('a width change re-measures the drawn rows and drops the stored heights, keep
 // drew no rows at all, which is a fixture surface of its own, not part of this
 // cache-invariant control.)
 it('the verbose switch re-measures the drawn rows and drops the stored heights, keeping the silent saved row at zero', async () => {
-  const heights = new Map(F3_HEIGHTS.map((height, index) => [pos(index + 1), height]))
-  const { content, mounted, expectGeometry } = await openScrolledList(heights, 3, 5)
+  // Sixty independent physical inputs leave early measured sources far outside
+  // the reader after re-estimation; only source3 is positively silent.
+  const heights = new Map([...F3_HEIGHTS, ...F2_HEIGHTS, ...F2_HEIGHTS].map((height, index) => [pos(index + 1), height]))
+  const { content, mounted, expectGeometry } = await openScrolledList(heights, 3, 5, true)
   expectGeometry('after the scroll, every drawn row measured without verbose', heights)
 
   const heightsAfter = new Map([...heights].map(([position, height]) => [position, height === 0 ? 0 : 170]))
   for (const [position, height] of heightsAfter) layout.state.rowHeights.set(position, height)
-  // C3: armed only around the switch and its re-measure; a healthy switch
-  // settles in a handful of commits, far below the ceiling.
+  // Arm the commit ceiling only around the switch and its re-measure;
+  // the geometry demands below remain the correctness checks.
   rerenderGuard.count = 0
   rerenderGuard.limit = 300
   await failFastOnEndlessRerender(async () => {
