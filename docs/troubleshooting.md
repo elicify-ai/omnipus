@@ -479,6 +479,27 @@ The shell guard reads the command's text and refuses anything that looks like a 
 
 **Fix:** have the agent write the script to a file in its workspace with `write_file`, then run the file (`python3 script.py`). The guard does not read the file's contents; this avoids only the false refusal and does not grant access to files outside the workspace. For a real folder outside the workspace, request a mount. Details: [tools](tools.md#limits-and-things-to-watch).
 
+## A shell command stops with "this command was not started"
+
+**"this system does not let Omnipus open folders inside the working folder safely. Update the container software or allow the openat2 system call, then run it again"**: the command did not run, and nothing was changed. On Linux, Omnipus limits which folders a command can use before it starts. For that it needs `openat2`, a call to the operating system, and something on this machine blocks it.
+
+The likely cause is a custom seccomp profile: a list of the system calls a container may make. Docker's own profile has allowed `openat2` since version 20.10.0, but a custom profile, or one copied from an older version, can miss it.
+
+In Docker, Omnipus normally starts in Permissive, where this message does not appear. It can appear once the sandbox is set to Enforce, or after you saved an allowed folder without choosing a mode.
+
+**Fix:**
+
+1. Look for a custom profile: `--security-opt seccomp=...` in your `docker run` command, `security_opt` in your Compose file, or `seccomp-profile` in the Docker daemon's settings.
+2. Open that profile file and add `"openat2"` to the `names` list of an entry whose `action` is `SCMP_ACT_ALLOW` and that has no `args`, `includes` or `excludes`.
+3. If you changed the daemon's settings, restart Docker. Then create the container again, with the same data folder mounted. Restarting the old container keeps the old profile.
+4. Ask the agent to run the command again.
+
+If something other than Docker limits the system calls, allow `openat2` there.
+
+If you cannot change the profile, you can set **Sandbox mode** to **Permissive** in **Settings → Sandbox & network** and restart the gateway. If the mode comes from `OMNIPUS_SANDBOX_MODE` or `--sandbox`, change it there instead. Commands then run, but the operating system no longer limits which files they can read or change, and more shell commands ask for your approval first. Use this only as a last resort.
+
+**Two similar messages** say that a folder was being moved, or that a folder could not be checked. The command did not run in either case. Run it again. If the second one keeps coming back, check that the account running Omnipus can open the working folder, the connected projects and every folder above them.
+
 ## Attachment and image size limits
 
 Omnipus shrinks images automatically before it sends them to a model, so they fit that model's limits: longest edge, file size, and — for providers that count them — vision-patch budgets such as ChatGPT's limit of 30,000 patches (32×32-pixel tiles) per image. This covers files you attach, images an agent captures itself (for example a full-page `browser_screenshot` of a very long page), and images already stored in the conversation: an oversized image in history is resized again on every send, so one large screenshot can no longer make every following reply on that model fail. When a turn falls back to another model, the image is fitted to that model's limits too.

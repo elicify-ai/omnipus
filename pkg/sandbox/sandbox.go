@@ -201,6 +201,21 @@ type SandboxPolicy struct {
 	// the branch rules themselves are ordinary FilesystemRules entries.
 	AllowedBranches []PathRule
 
+	// NoLinkRoots are the turn's working folder and connected project folders,
+	// absolute and cleaned. On Linux a rule for a path below one of them is
+	// opened from that folder without following links: a path that is a link,
+	// or leads through one, gets no rule. The folders themselves may be reached
+	// through links. The list does not depend on what this turn may write.
+	// macOS and Windows ignore the field.
+	NoLinkRoots []string
+
+	// DataFolder is $OMNIPUS_HOME as declared and DataFolderReal the same
+	// folder with links resolved, as known at start. On Linux rules inside the
+	// data folder are opened from DataFolderReal, so a connected project that
+	// contains the data folder, even as a link, does not cut it off. macOS and
+	// Windows ignore both.
+	DataFolder, DataFolderReal string
+
 	// NetworkUnhandled marks a policy that expresses NO network restriction
 	// and must not inherit the backend's default net handling (amendment §2
 	// D7, God Mode A): on Linux ABI v4+ the ruleset then declares
