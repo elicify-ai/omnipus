@@ -349,6 +349,13 @@ func (p *holdScriptRoot) Chat(ctx context.Context, msgs []providers.Message, _ [
 				return nil, ctx.Err()
 			}
 		}
+		if p.endGate != nil {
+			select {
+			case <-p.endGate:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
 		if p.ending != nil {
 			return p.ending, nil
 		}
