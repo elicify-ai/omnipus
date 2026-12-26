@@ -89,6 +89,9 @@ func newCompressedCfg(t *testing.T) *config.Config {
 			// at all instead of the real core Mia config.
 		},
 	}
+	// The shipped default (#1302): a fresh install has the browser on, while a
+	// bare struct carries false, which switches the family off.
+	cfg.Tools.Browser.Enabled = config.DefaultConfig().Tools.Browser.Enabled
 	// Ordinary roles inherit the shipped ceiling through sparse overrides.
 	cfg.Sandbox.ToolPolicies = config.DefaultConfig().Sandbox.ToolPolicies
 	coreagent.SeedConfig(cfg)

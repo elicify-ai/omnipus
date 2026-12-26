@@ -210,6 +210,19 @@ type FileMediaStore struct {
 	// SaveRegistry keeps writing the row so it is not lost. Guarded by mu.
 	failedRefs map[string]failedRegistryRef
 
+	// registryFilePath is the on-disk path of this store's persisted
+	// registry, captured ONCE here at construction (#879): SaveRegistry and
+	// LoadRegistry must never re-resolve OMNIPUS_HOME when a save happens. A
+	// debounced save fires ~saveDebounce after the mutation that scheduled
+	// it; a store that outlives that moment without Stop (an unstopped test
+	// store, a shutdown in flight) used to follow the variable to whatever
+	// home was current by then and write registry.json there. Empty means
+	// persistence is disabled. HandoverTo keeps this promise per store: the
+	// successor owns its own file, captured at its own construction — in
+	// production both stores see the same process environment, so both
+	// capture the same path.
+	registryFilePath string
+
 	// beforeSuccessorPinRegistration, when non-nil, runs in PinRef right
 	// before a successor's storeRef, with no lock held. It is a field only so
 	// a test can land a concurrent registration of the same ref in that
@@ -235,26 +248,28 @@ const saveDebounce = 200 * time.Millisecond
 // NewFileMediaStore creates a new FileMediaStore without background cleanup.
 func NewFileMediaStore() *FileMediaStore {
 	return &FileMediaStore{
-		refs:        make(map[string]mediaEntry),
-		scopeToRefs: make(map[string]map[string]struct{}),
-		refToScope:  make(map[string]string),
-		refToPath:   make(map[string]string),
-		pathStates:  make(map[string]pathRefState),
-		nowFunc:     time.Now,
+		refs:             make(map[string]mediaEntry),
+		scopeToRefs:      make(map[string]map[string]struct{}),
+		refToScope:       make(map[string]string),
+		refToPath:        make(map[string]string),
+		pathStates:       make(map[string]pathRefState),
+		registryFilePath: registryPath(TempDir()),
+		nowFunc:          time.Now,
 	}
 }
 
 // NewFileMediaStoreWithCleanup creates a FileMediaStore with TTL-based background cleanup.
 func NewFileMediaStoreWithCleanup(cfg MediaCleanerConfig) *FileMediaStore {
 	return &FileMediaStore{
-		refs:        make(map[string]mediaEntry),
-		scopeToRefs: make(map[string]map[string]struct{}),
-		refToScope:  make(map[string]string),
-		refToPath:   make(map[string]string),
-		pathStates:  make(map[string]pathRefState),
-		cleanerCfg:  cfg,
-		stop:        make(chan struct{}),
-		nowFunc:     time.Now,
+		refs:             make(map[string]mediaEntry),
+		scopeToRefs:      make(map[string]map[string]struct{}),
+		refToScope:       make(map[string]string),
+		refToPath:        make(map[string]string),
+		pathStates:       make(map[string]pathRefState),
+		registryFilePath: registryPath(TempDir()),
+		cleanerCfg:       cfg,
+		stop:             make(chan struct{}),
+		nowFunc:          time.Now,
 	}
 }
 
@@ -797,7 +812,9 @@ func (s *FileMediaStore) Stop() {
 //     the only store with saves armed, persists them.
 //
 // Only the ref-state maps (including failedRefs) are copied; dst keeps its own cleaner config,
-// cleanup goroutine, workspace-library provider and save machinery. A ref
+// cleanup goroutine, workspace-library provider, save machinery and registry
+// file path (each store captured its own at construction, so the successor
+// owns its own file). A ref
 // whose file was deleted externally stays handled exactly as before the swap
 // (it resolves to a path that fails on open) — handover preserves the old
 // store's live view rather than re-applying LoadRegistry's drop-on-missing.

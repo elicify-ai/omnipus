@@ -182,11 +182,58 @@ export function parseBrowserFrame(data: unknown): BrowserServerFrame | null {
 // already hand-written, human-readable copy, not Go-internal jargon, and the
 // auth-handshake ErrorFrame messages (pkg/gateway/websocket.go /
 // browser_ws.go's `wsAuthErr*` constants), which were fixed at the SOURCE to
-// already be human-readable rather than translated client-side.
+// already be human-readable rather than translated client-side — and, since
+// #1302, the browser-off refusal ("the browser is switched off in the settings
+// (tools.browser.enabled=false)"): it is recognised by
+// isBrowserDisabledStatus above and replaced with the panel's own plain
+// sentence, never translated here.
 //
 // Exported (moved here from BrowserLiveView.tsx, which was the sole D5
 // "Site 1" caller) so BOTH leak sites share one function — they can never
 // drift into two different translations of the identical underlying string.
+
+// #1302 "off means off" — the gateway refuses the live view when the whole
+// browser family is switched off (tools.browser.enabled=false): ONE
+// browser_status{state:'error'} frame whose message names the switch, then the
+// connection closes (pkg/gateway/browser_ws.go's config gate). Two consumers
+// share this classifier, so they can never disagree about what the frame
+// means: BrowserLiveWsConnection's onmessage (it marks the coming close
+// intentional — reconnecting would just be refused identically forever) and
+// BrowserLiveView's onStatus (it retires the attachment and shows the plain
+// sentence instead of the raw operator string).
+//
+// The classifier looks at the WHOLE frame, never at the message alone:
+//
+// - `state === 'error'` — the refusal is always an error-state frame.
+// - NOT `operation_only` and NOT `control_only` — the frame contract
+//   (contracts/components/schemas/BrowserStatusFrame.yaml) says a scoped
+//   operation error "must not assert browser death" and a control-ownership
+//   broadcast carries no lifecycle meaning at all. Without this guard, a
+//   failed navigate whose message merely QUOTES the setting text inside an
+//   echoed address (pkg/tools/browser/manager.go's ValidateURL wraps the
+//   submitted URL into its error) would read as a refusal.
+// - `message` EXACTLY equal to the refusal — never a substring. The old
+//   substring match made that same echoed-address error latch the connection
+//   into intentional-close mode, so an unrelated socket drop afterwards
+//   silently lost its reconnect. The gateway's
+//   refusal is a fixed string; equality against it is the one thing no other
+//   error can satisfy. Loose words ("switched off"/"disabled") appear in
+//   unrelated operator copy ("take-control is disabled by the operator") and
+//   in the sibling live-view gate's message
+//   ("tools.browser.live_view_enabled=false"), which must keep today's
+//   untouched behaviour (#1302 F4).
+const BROWSER_DISABLED_REFUSAL =
+  'the browser is switched off in the settings (tools.browser.enabled=false)'
+
+export function isBrowserDisabledStatus(frame: BrowserStatusFrame): boolean {
+  return (
+    frame.state === 'error' &&
+    !frame.operation_only &&
+    !frame.control_only &&
+    frame.message === BROWSER_DISABLED_REFUSAL
+  )
+}
+
 export function translateBrowserErrorMessage(raw: string): string {
   // Order matters: the backend wraps EVERY navigate failure — a Go url.Parse
   // error, an ordinary DNS/network failure, AND an actual SSRF policy block
@@ -388,6 +435,20 @@ export class BrowserLiveWsConnection {
       } else if (frame.type === 'browser_input_control_ack') {
         this.callbacks.onInputControlAck?.(frame)
       } else if (frame.type === 'browser_status') {
+        // #1302 "off means off" — a browser-off refusal is TERMINAL for this
+        // connection: the gateway sends exactly one error frame naming
+        // tools.browser.enabled and closes (pkg/gateway/browser_ws.go's
+        // config gate). Reconnecting would just be refused identically — the
+        // panel used to cycle connect → refuse → close five times before
+        // giving up with an unrelated "Lost connection…" message. Marking the
+        // close intentional stops the reconnect schedule while onclose still
+        // fires onDisconnected, so the panel lands in its honest disconnected
+        // state showing the reason BrowserLiveView renders for this frame.
+        // Retry stays available: after the operator flips the setting back on,
+        // a manual retry is a genuinely fresh attempt that the gate admits.
+        if (isBrowserDisabledStatus(frame)) {
+          this.intentionalClose = true
+        }
         this.callbacks.onStatus(frame)
       } else if (frame.type === 'browser_tabs') {
         this.callbacks.onTabs(frame)

@@ -165,6 +165,9 @@ func newE2ECfg(t *testing.T, workspaceDir string) *config.Config {
 			// cfg.Agents.List starts EMPTY.
 		},
 	}
+	// The shipped default (#1302): a fresh install has the browser on, while a
+	// bare struct carries false, which switches the family off.
+	cfg.Tools.Browser.Enabled = config.DefaultConfig().Tools.Browser.Enabled
 	// No levels stored: the fresh-install levels apply (Dataset D7 row 18).
 	// Production always boots with the reconciled global ceiling present
 	// (config.ReconcileToolPolicyCeiling at load/gateway boot). Mirror it

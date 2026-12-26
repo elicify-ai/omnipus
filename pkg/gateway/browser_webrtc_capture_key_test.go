@@ -64,6 +64,9 @@ func TestCaptureRegistry_OnePerBrowsingKey(t *testing.T) {
 		},
 	}
 	cfg.Tools.Browser.LiveViewEnabled = true
+	// The shipped default (#1302): a bare struct carries false, which switches
+	// the whole browser family off.
+	cfg.Tools.Browser.Enabled = config.DefaultConfig().Tools.Browser.Enabled
 	// Remote-CDP mode: keeps every manager construction off the
 	// launch-or-download path. Nothing here dials it — the whole test lives
 	// upstream of any CDP round trip.
