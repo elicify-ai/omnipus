@@ -23,6 +23,9 @@ ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location('quarantine_fixtures', ROOT / 'scripts/ci-quarantine.test.py')
 fixtures = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(fixtures)
+spec = importlib.util.spec_from_file_location('bounded_process', ROOT / 'scripts/bounded_process.py')
+bounded = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bounded)
 
 
 def condition(expression, outcomes, conclusions):
@@ -196,8 +199,8 @@ class RaceHalvesCase(unittest.TestCase):
 
     def bash(self, body, env):
         body = re.sub(r'/tmp/(rr\w*\.log)', lambda match: str(self.dir / match[1]), body)
-        return subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', body], cwd=self.dir, text=True,
-                              capture_output=True, env=dict(os.environ, **env))
+        return bounded.run(['bash', '-e', '-o', 'pipefail', '-c', body], 120, 'the step', cwd=self.dir,
+                           env=dict(os.environ, **env))
 
     def run_half(self, shard, hang='0', runner_does='', go_does=''):
         calls = Path(tempfile.mkdtemp(prefix='calls-', dir=self.dir))
@@ -271,23 +274,21 @@ class GatewayRaceHalvesTest(RaceHalvesCase):
         process = subprocess.Popen(['bash', '-e', '-o', 'pipefail', '-c', step['run']], cwd=self.dir, env=env,
                                    text=True, stdout=subprocess.PIPE, start_new_session=True)
         self.addCleanup(process.stdout.close)
-        self.addCleanup(self.kill_group, process)
+        self.addCleanup(bounded.kill_session, process)
         ready, _, _ = select.select([process.stdout], [], [], 30)
         self.assertTrue(ready, 'nothing in the job log while the tests run')
-        first = process.stdout.readline()
-        self.assertIn('memory watch: machine has', first)
-        self.assertIsNone(process.poll())
-        release.write_text('go\n')
-        rest = process.stdout.read()
+        with bounded.ended_after(60, 'the step', lambda: bounded.kill_session(process)):
+            first = process.stdout.readline()
+            self.assertIn('memory watch: machine has', first)
+            self.assertIsNone(process.poll())
+            # Read and write: opening it does not wait for the runner.
+            with open(os.open(release, os.O_RDWR), 'w') as gate:
+                gate.write('go\n')
+                gate.flush()
+                rest = process.stdout.read()
         self.assertEqual(process.wait(timeout=30), 0)
         self.assertIn('this run is part 2/2', rest)
         self.assertIn('memory watch: end after', rest)
-
-    @staticmethod
-    def kill_group(process):
-        if process.poll() is None:
-            os.killpg(process.pid, signal.SIGKILL)
-            process.wait()
 
     def test_repeat_after_a_hang_runs_only_that_half(self):
         for shard, part in ((f'{self.NAME}-1', '1/2'), (f'{self.NAME}-2', '2/2')):
@@ -320,7 +321,8 @@ class GatewayRaceHalvesTest(RaceHalvesCase):
                                   '--sample-seconds', '0.02'], stdout=subprocess.PIPE, text=True)
         self.addCleanup(watch.stdout.close)
         self.addCleanup(watch.kill)
-        lines = [watch.stdout.readline() for _ in range(2)]
+        with bounded.ended_after(60, 'the memory watch', watch.kill):
+            lines = [watch.stdout.readline() for _ in range(2)]
         self.assertTrue(lines[1].startswith('::warning::'), lines)
         (self.dir / 'warning').write_text(lines[1])
         grep = self.dir / 'bin/grep'
@@ -384,7 +386,7 @@ class GatewayRaceHalvesTest(RaceHalvesCase):
         body = self.step(self.STEP)['run']
         process = subprocess.Popen(['bash', '-e', '-o', 'pipefail', '-c', body], cwd=self.dir, env=env,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        self.addCleanup(self.kill_group, process)
+        self.addCleanup(bounded.kill_session, process)
         try:
             self.assertEqual(process.wait(timeout=40), 0)
         except subprocess.TimeoutExpired:

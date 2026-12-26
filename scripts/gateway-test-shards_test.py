@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import unittest
 from collections import Counter
 from pathlib import Path
@@ -35,6 +36,13 @@ _spec = importlib.util.spec_from_file_location(
 )
 shards = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(shards)
+_spec = importlib.util.spec_from_file_location(
+    "bounded_process", Path(__file__).resolve().with_name("bounded_process.py")
+)
+bounded = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bounded)
+# For one call of a runner script; a slow machine needs a few seconds.
+RUNNER_SECONDS = 60
 
 
 class PartitionTests(unittest.TestCase):
@@ -247,7 +255,7 @@ class ShardedRunnerCase(unittest.TestCase):
             argv += ["--part", part]
         if serial:
             argv.append("--serial")
-        result = subprocess.run(argv, env=self.env, stdin=subprocess.DEVNULL, text=True, capture_output=True, check=False)
+        result = bounded.run(argv, RUNNER_SECONDS, f"run-{package}-sharded.sh", env=self.env, stdin=subprocess.DEVNULL)
         calls = [json.loads(p.read_text()) for p in audit.glob("*.json")]
         return result, calls, out
 
@@ -327,10 +335,10 @@ class ShardedRunnerTests(ShardedRunnerCase):
             with self.subTest(package=package):
                 audit = self.root / f"audit-default-{package}"
                 audit.mkdir()
-                result = subprocess.run(
+                result = bounded.run(
                     ["bash", str(self.root / "scripts" / f"run-{package}-sharded.sh")],
-                    env=dict(self.env, FAKE_AUDIT=str(audit)), stdin=subprocess.DEVNULL,
-                    text=True, capture_output=True, check=False)
+                    RUNNER_SECONDS, f"run-{package}-sharded.sh",
+                    env=dict(self.env, FAKE_AUDIT=str(audit)), stdin=subprocess.DEVNULL)
                 self.assertEqual(result.returncode, 0, result.stderr[-2000:])
                 calls = [json.loads(path.read_text()) for path in audit.glob("*.json")]
                 self.assertEqual(len(calls), 4)
@@ -521,6 +529,32 @@ class MemoryWatchTests(unittest.TestCase):
     """scripts/ci-memory-watch.py, against a changing fake meminfo file."""
 
     script = Path(__file__).resolve().with_name("ci-memory-watch.py")
+    # One deadline for everything a test waits for: the watch is killed then,
+    # so that no read of its output can wait longer.
+    DEADLINE = 60
+
+    def start_watch(self, *options):
+        process = subprocess.Popen([sys.executable, str(self.script), "--meminfo", str(self.path), *options],
+                                   stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.kill)
+        self.expired = expired = threading.Event()
+
+        def end():
+            expired.set()
+            process.kill()
+
+        timer = threading.Timer(self.DEADLINE, end)
+        timer.daemon = True
+        self.addCleanup(timer.cancel)
+        timer.start()
+        return process
+
+    def output(self, read):
+        text = read()
+        self.assertFalse(self.expired.is_set(), f"the memory watch was not finished after {self.DEADLINE} s, "
+                         "so the test ended it: it did not print what the test waits for, or did not stop")
+        return text
 
     def meminfo(self, available, swap_free):
         text = (f"MemTotal: {16000 * 1024} kB\nMemAvailable: {available * 1024} kB\n"
@@ -534,17 +568,12 @@ class MemoryWatchTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "meminfo"
         self.meminfo(9000, 4000)
-        process = subprocess.Popen(
-            [sys.executable, str(self.script), "--meminfo", str(self.path),
-             "--sample-seconds", "0.02", "--report-seconds", "0.1"],
-            stdout=subprocess.PIPE, text=True)
-        self.addCleanup(process.stdout.close)
-        self.addCleanup(process.kill)
-        self.assertIn("machine has 16000 MiB memory, 4000 MiB swap", process.stdout.readline())
+        process = self.start_watch("--sample-seconds", "0.02", "--report-seconds", "0.1")
+        self.assertIn("machine has 16000 MiB memory, 4000 MiB swap", self.output(process.stdout.readline))
 
         def read_until(text):
             for _ in range(200):
-                if text in process.stdout.readline():
+                if text in self.output(process.stdout.readline):
                     return
             self.fail(f"no line with {text!r}")
 
@@ -555,7 +584,7 @@ class MemoryWatchTests(unittest.TestCase):
         read_until("free now 8000 MiB, lowest free 300 MiB, swap used now 100 MiB, highest swap used 2500 MiB")
         self.assertIsNone(process.poll())
         process.terminate()
-        rest = process.stdout.read()
+        rest = self.output(process.stdout.read)
         self.assertEqual(process.wait(timeout=10), 0)
         self.assertRegex(rest, r"memory watch: end after .*lowest free 300 MiB.*highest swap used 2500 MiB")
 
@@ -565,23 +594,18 @@ class MemoryWatchTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "meminfo"
         self.meminfo(free[0], 4000)
-        process = subprocess.Popen(
-            [sys.executable, str(self.script), "--meminfo", str(self.path),
-             "--sample-seconds", "0.02", "--report-seconds", "0.1"],
-            stdout=subprocess.PIPE, text=True)
-        self.addCleanup(process.stdout.close)
-        self.addCleanup(process.kill)
+        process = self.start_watch("--sample-seconds", "0.02", "--report-seconds", "0.1")
         lines = []
         for value in free:
             self.meminfo(value, 4000)
             for _ in range(200):
-                lines.append(process.stdout.readline())
+                lines.append(self.output(process.stdout.readline))
                 if f"min: free now {value} MiB" in lines[-1]:
                     break
             else:
                 self.fail(f"no report with {value} MiB")
         process.terminate()
-        lines += process.stdout.read().splitlines(True)
+        lines += self.output(process.stdout.read).splitlines(True)
         return [line for line in lines if "::warning" in line], process.wait(timeout=10)
 
     def test_low_memory_warns_exactly_once_and_stays_green(self):
@@ -604,14 +628,10 @@ class MemoryWatchTests(unittest.TestCase):
                 self.addCleanup(temp.cleanup)
                 self.path = Path(temp.name) / "meminfo"
                 self.meminfo(free, 4000)
-                process = subprocess.Popen(
-                    [sys.executable, str(self.script), "--meminfo", str(self.path), "--sample-seconds", "600"],
-                    stdout=subprocess.PIPE, text=True)
-                self.addCleanup(process.stdout.close)
-                self.addCleanup(process.kill)
-                self.assertIn("machine has", process.stdout.readline())
+                process = self.start_watch("--sample-seconds", "600")
+                self.assertIn("machine has", self.output(process.stdout.readline))
                 process.terminate()
-                rest = process.stdout.read()
+                rest = self.output(process.stdout.read)
                 self.assertEqual(process.wait(timeout=10), 0)
                 self.assertEqual(rest.count("::warning::Low memory: lowest free memory is 2047 MiB"), count, rest)
                 self.assertEqual(rest.count("::warning"), count, rest)
@@ -622,20 +642,15 @@ class MemoryWatchTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name) / "meminfo"
         self.meminfo(2047, 4000)
-        process = subprocess.Popen(
-            [sys.executable, str(self.script), "--meminfo", str(self.path),
-             "--sample-seconds", "2", "--report-seconds", "0.1"],
-            stdout=subprocess.PIPE, text=True)
-        self.addCleanup(process.stdout.close)
-        self.addCleanup(process.kill)
-        lines = [process.stdout.readline()]
+        process = self.start_watch("--sample-seconds", "2", "--report-seconds", "0.1")
+        lines = [self.output(process.stdout.readline)]
         self.assertIn("free now 2047 MiB", lines[0])
         self.meminfo(9000, 4000)  # before the second reading, 2 s later
         while lines[-1] and "min: free now 9000 MiB" not in lines[-1]:
-            lines.append(process.stdout.readline())
+            lines.append(self.output(process.stdout.readline))
         self.assertIn("min: free now 9000 MiB, lowest free 2047 MiB", lines[-1])
         process.terminate()
-        lines += process.stdout.read().splitlines(True)
+        lines += self.output(process.stdout.read).splitlines(True)
         self.assertEqual(process.wait(timeout=10), 0)
         warnings = [line for line in lines if "::warning" in line]
         self.assertEqual(len(warnings), 1, lines)
@@ -643,7 +658,7 @@ class MemoryWatchTests(unittest.TestCase):
 
     def test_unreadable_meminfo_is_an_error(self):
         result = subprocess.run([sys.executable, str(self.script), "--meminfo", "/nonexistent/meminfo"],
-                                text=True, capture_output=True, check=False)
+                                text=True, capture_output=True, check=False, timeout=self.DEADLINE)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("/nonexistent/meminfo", result.stderr)
 
