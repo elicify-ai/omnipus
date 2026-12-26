@@ -323,6 +323,7 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
             groupControls={services.controls}
             groupNotice={services.notice}
           >
+            {services.bypassNote}
             {services.serversQuery.isError && (
               <Callout variant="error">
                 <CalloutDescription className={PROSE_MEASURE}>{`Could not load the services: ${loadErrorText(services.serversQuery.error).replace(/\.+$/, '')}.`}</CalloutDescription>
