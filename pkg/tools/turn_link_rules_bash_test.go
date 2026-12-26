@@ -61,20 +61,31 @@ func init() {
 		os.Exit(90)
 	}
 	// Outer domain allows everything, so the effective rights are what each
-	// tool spawn's per-turn policy grants — plus the gateway's own bind
+	// tool spawn's per-turn policy grants — plus the gateway's own network
 	// allow-list: pkg/gateway/sandbox_apply.go expands the operator's
 	// dev-server port range (shipped default 18000-18999, the fallback
 	// pkg/config/validator.go applies) one rule per port and adds the
-	// gateway's listen port. The same list goes into the registered turn base.
+	// gateway's listen port. The same bind list goes into the registered
+	// turn base. The connect list mirrors how pkg/gateway/sandbox_apply.go
+	// builds it: the default connect ports (53, 80, 443) first, then the
+	// same dev-server range and listen port.
 	binds := make([]sandbox.NetPortRule, 0, len(linkRuleBindPorts()))
 	for _, port := range linkRuleBindPorts() {
 		binds = append(binds, sandbox.NetPortRule{Port: port})
+	}
+	connects := make([]sandbox.NetPortRule, 0, len(sandbox.DefaultConnectPorts)+len(linkRuleBindPorts()))
+	for _, port := range sandbox.DefaultConnectPorts {
+		connects = append(connects, sandbox.NetPortRule{Port: port})
+	}
+	for _, port := range linkRuleBindPorts() {
+		connects = append(connects, sandbox.NetPortRule{Port: port})
 	}
 	outer := sandbox.SandboxPolicy{
 		FilesystemRules: []sandbox.PathRule{
 			{Path: "/", Access: sandbox.AccessRead | sandbox.AccessWrite | sandbox.AccessExecute},
 		},
-		BindPortRules: binds,
+		BindPortRules:    binds,
+		ConnectPortRules: connects,
 	}
 	if err := backend.ApplyWithMode(outer, sandbox.ModeEnforce); err != nil {
 		fmt.Fprintf(os.Stderr, "outer apply failed in the confined tool child: %v\n", err)

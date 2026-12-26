@@ -72,7 +72,8 @@ it('S-06: available Landlock is not active protection when the kernel sandbox is
   }
   mount('sandbox')
   await screen.findByRole('radio', { name: 'Sandbox mode: Off' })
-  expect.soft(screen.queryByText(/strong isolation|Child processes are restricted at the kernel level/), 'S-06: capability is not enforcement').toBeNull()
+  // The check names the current sentence, so that it can still fail.
+  expect.soft(screen.queryByText(/kernel sandbox is on\. It limits which files agents/), 'S-06: capability is not enforcement').toBeNull()
   const label = screen.getByText('landlock-v6')
   const statusCard = label.parentElement!.parentElement!
   const green = [...statusCard.querySelectorAll<HTMLElement>('[style]')]
