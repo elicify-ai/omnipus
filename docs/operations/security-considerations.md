@@ -22,8 +22,8 @@ There is no per-token revocation endpoint in the current release. To invalidate 
 
 On Linux kernels with Landlock ABI v4 (kernel 6.8 and later; see
 `pkg/sandbox/sandbox_linux.go:67` — "Landlock ABI v4 network access rights
-(kernel 6.8+)"), the gateway and every child process it spawns are restricted
-to binding TCP ports inside `cfg.Sandbox.DevServerPortRange` (default
+(kernel 6.8+)"), programs started through the sandbox may bind TCP ports only
+inside `cfg.Sandbox.DevServerPortRange` (default
 `[18000, 18999]`) plus the gateway listener on port `5000`. Any `bind(2)` to a
 port outside that allow-list returns `EACCES` from the kernel — including
 `bind(0.0.0.0:5173)` from a shell-spawned dev server.
@@ -47,9 +47,9 @@ shell-spawned process can technically bind anywhere. Plan to upgrade to kernel
 
 ## Kernel-enforced outbound port allow-list (raw TCP egress, #155)
 
-On Linux kernels with Landlock ABI v4 (kernel 6.8 and later for the gateway's tested baseline; see `pkg/sandbox/sandbox_linux.go:67`), `connect(2)` from the gateway and every forked child is restricted to the union of the ports below. A `bash` command's own per-turn policy is narrower under Auto-approve: see the egress-proxy bullet.
+On Linux kernels with Landlock ABI v4 (kernel 6.8 and later for the gateway's tested baseline; see `pkg/sandbox/sandbox_linux.go:67`), `connect(2)` from programs started through the sandbox is restricted to the union of the ports below. A `bash` command's own per-turn policy is narrower under Auto-approve: see the egress-proxy bullet.
 
-- **`{53, 80, 443}`** — DNS, HTTP, HTTPS. The minimal set required by the gateway's outbound LLM/provider calls and the egress proxy's upstream connections. Defined as `sandbox.DefaultConnectPorts` in `pkg/sandbox/sandbox.go`.
+- **`{53, 80, 443}`** — DNS, HTTP, HTTPS. Defined as `sandbox.DefaultConnectPorts` in `pkg/sandbox/sandbox.go`.
 - **`cfg.Sandbox.DevServerPortRange`** — every port in the configured range (default `[18000, 18999]`). Lets children connect back to gateway-owned dev servers and other agents' running web_serve sessions.
 - **The egress proxy's own port** — the proxy listens on `127.0.0.1:0`, so the operating system assigns its loopback port when the gateway starts (`pkg/sandbox/egress_proxy.go::NewEgressProxy`; on Linux in enforce mode the listener is reserved at boot, before Landlock restricts binds, in `pkg/sandbox/egress_reserve_linux.go`). That port is not inside the dev-server range, and only a `bash` command's per-turn policy adds it. In Ask mode it is always added. Under Auto-approve it is added only after a network prompt was approved, and that approved command then gets exactly `{53, 80, 443}` plus the proxy port, not the dev-server range. An unapproved Auto command gets no outbound ports at all. Like every rule here it is port-level, so it also matches that port number on other hosts; because the port is random and usually high, the extra exposure is negligible (ADR-092 D8 correction, 2026-11-29).
 

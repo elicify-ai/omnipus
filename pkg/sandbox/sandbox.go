@@ -419,9 +419,9 @@ var DefaultConnectPorts = []uint16{53, 80, 443}
 // wired, this function is exercised only by the redteam tests and unit tests, which
 // apply it directly to a re-execed test child. The production sandbox-
 // apply path (pkg/gateway/sandbox_apply.go) calls DefaultPolicy at gateway
-// boot, and tool-exec children inherit that policy unchanged across
-// fork+exec. The kernel-level path-guard against C1/C2 therefore depends
-// on:
+// boot, and children started without a policy of their own get that policy
+// from Run or StartLocked. The kernel-level path-guard against C1/C2
+// therefore depends on:
 //   - The shell-guard regex in pkg/tools/shell.go (blocks `master.key` and
 //     `credentials.json` literal tokens in commands)
 //   - HardenGatewaySelf (pkg/sandbox/self_hardening_linux.go) preventing

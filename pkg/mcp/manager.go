@@ -24,17 +24,16 @@ import (
 )
 
 // sandboxedCommandTransport is an mcp.Transport that spawns a stdio MCP server
-// subprocess via sandbox.StartLocked so the child inherits the gateway's
-// Landlock domain (ADR-019). It is a drop-in replacement for mcp.CommandTransport
-// that does NOT bypass the kernel sandbox.
+// subprocess via sandbox.StartLocked so the child runs under the Landlock
+// rules the gateway set up at boot (ADR-019). It is a drop-in replacement for
+// mcp.CommandTransport that does NOT bypass the kernel sandbox.
 //
 // Why not use mcp.CommandTransport directly? CommandTransport.Connect calls
 // cmd.Start() on whatever OS thread Go's M:N scheduler happens to have routed
-// the spawning goroutine onto — almost always a worker thread that never had
-// restrict_self applied, so the child silently escapes the gateway's Landlock
-// domain. StartLocked locks a fresh OS thread, re-applies the Landlock domain
-// to it, forks the child from THAT thread, and exits without unlocking so the
-// runtime retires the (now-restricted) thread. On non-Linux platforms or when
+// the spawning goroutine onto — a thread without Landlock rules, so the child
+// would run without them too. StartLocked locks a fresh OS thread, re-applies
+// the Landlock domain to it, forks the child from THAT thread, and exits
+// without unlocking so the runtime retires the (now-restricted) thread. On non-Linux platforms or when
 // the sandbox is disabled, StartLocked is a thin wrapper around cmd.Start() —
 // graceful degradation per the "graceful degradation" hard constraint.
 //
@@ -64,8 +63,8 @@ func newSandboxedCommandTransport(cmd *exec.Cmd) *sandboxedCommandTransport {
 }
 
 // Connect implements mcp.Transport. It sets up the stdin/stdout pipes, spawns
-// the child through sandbox.StartLocked (inheriting the gateway Landlock
-// domain), and returns a Connection that reaps the process on Close.
+// the child through sandbox.StartLocked (under the gateway's Landlock
+// rules), and returns a Connection that reaps the process on Close.
 func (t *sandboxedCommandTransport) Connect(ctx context.Context) (mcp.Connection, error) {
 	// StdoutPipe / StdinPipe must be called BEFORE Start — they install the
 	// pipe FDs on cmd.Stdout / cmd.Stdin. Mirrors mcp.CommandTransport.Connect.
@@ -88,7 +87,7 @@ func (t *sandboxedCommandTransport) Connect(ctx context.Context) (mcp.Connection
 	}
 
 	// ADR-019: route the spawn through StartLocked so the forked child
-	// inherits the gateway's Landlock domain. On non-Linux / fallback
+	// runs under the gateway's Landlock rules. On non-Linux / fallback
 	// sandbox this is a thin wrapper around cmd.Start().
 	if err = sandbox.StartLocked(t.cmd); err != nil {
 		return nil, fmt.Errorf("mcp stdio: sandboxed start: %w", err)
@@ -715,7 +714,7 @@ func (m *Manager) ConnectServer(
 				"command": cfg.Command,
 			})
 		// ADR-019 / FR-5.3: spawn via sandbox.StartLocked so the child
-		// inherits the gateway's Landlock domain. The previous raw
+		// runs under the gateway's Landlock rules. The previous raw
 		// exec.CommandContext + mcp.CommandTransport path bypassed
 		// StartLocked, so the fork happened on an unrestricted worker thread
 		// and the child silently escaped the kernel sandbox.

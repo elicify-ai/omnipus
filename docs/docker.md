@@ -300,7 +300,7 @@ Do this only after onboarding is complete and a strong admin password is set.
 
 ## Sandbox under Docker
 
-Omnipus's kernel sandbox uses Landlock and seccomp on Linux 5.13+ to constrain the gateway process itself (see CLAUDE.md hard-constraint #4 and [security-considerations.md](operations/security-considerations.md)). Docker's defaults interact with this in non-obvious ways:
+Omnipus uses Landlock and seccomp on Linux 5.13+. Landlock file rules, and from kernel 6.7 TCP port rules, apply to programs started through the sandbox: agent shell commands, environment setup, preview servers, connected (MCP) servers and the helper programs of the document preview (PDF pages and text). The seccomp system-call filter applies to Omnipus and to every program it starts (see CLAUDE.md hard-constraint #4 and [security-considerations.md](operations/security-considerations.md)). Docker's defaults interact with this in non-obvious ways:
 
 | Concern | What to do |
 |---|---|
