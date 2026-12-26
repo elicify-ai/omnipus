@@ -15,6 +15,9 @@
 #     after the real prompt);
 #   - answer with the NEXT tool call of that row's fixed sequence, or with
 #     a plain final message once the sequence's calls all carry results.
+#   - a hidden tool (the browser, the document preview) is loaded first:
+#     ToolSearch with those names, then the tool. That is what the product
+#     tells a model to do. The level is not preset.
 #   - a request whose system text contains the worker sentence ("You are
 #     General Purpose") and whose marked user text is the worker task, not
 #     a parent-row marker, is the helper child: one write_file call, then
@@ -189,6 +192,18 @@ def last_decision():
         return dict(_LAST_DECISION)
 
 
+def _search_loaded(calls, results, names):
+    """True once ToolSearch has returned for every one of these names."""
+    needed = set(names)
+    for call in calls:
+        if call.get("name") != "ToolSearch" or call.get("id") not in results:
+            continue
+        got = set((call.get("args") or {}).get("names") or [])
+        if needed <= got:
+            return True
+    return False
+
+
 def _decide_reply(messages):
     """Return (tool_name, args) for the next call, or None to finish."""
     calls = _tool_calls(messages)
@@ -242,6 +257,12 @@ def _decide_reply(messages):
     match = re.search(re.escape(PROOF_BROWSE_MARKER) + r"\s*(\S+)", last_user)
     if match:
         url = match.group(1)
+        # Hidden tools are loaded on demand. The refusal says to call
+        # ToolSearch with the name, then the tool. A real model does that.
+        if not _search_loaded(calls, results, ("browser_navigate", "browser_get_text")):
+            return finish("tool-search-browser",
+                          ("ToolSearch",
+                           {"names": ["browser_navigate", "browser_get_text"]}))
         navigated = _call_with_result(
             calls, results, lambda c: c["name"] == "browser_navigate" and c["args"].get("url") == url)
         if navigated is None:
@@ -254,6 +275,9 @@ def _decide_reply(messages):
     match = re.search(re.escape(PROOF_PREVIEW_MARKER) + r"\s*(\S+)", last_user)
     if match:
         file_path = match.group(1)
+        if not _search_loaded(calls, results, ("preview_document",)):
+            return finish("tool-search-preview",
+                          ("ToolSearch", {"names": ["preview_document"]}))
         if _call_with_result(
                 calls, results,
                 lambda c: c["name"] == "preview_document" and c["args"].get("file") == file_path):

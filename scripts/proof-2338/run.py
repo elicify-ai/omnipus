@@ -891,19 +891,36 @@ def read_model_pair(repo):
 
 def write_config(data_dir, provider, model, key_ref, api_base,
                  account=False, gateway_port=5000):
-    """Seed config.json with the provider already configured and bash on an
-    explicit allow (the shipped ceiling for bash is ask, which would turn
-    every row into an approval this unattended run cannot answer; the
-    derivation itself is policy-independent). No sandbox.mode and no
-    allowed_paths are seeded: the mode question is the proof's subject."""
+    """Start from the file a fresh installation writes, then add only the
+    model, the proof-page address, and bash on Allow.
+
+    Bash is Allow because the shipped ceiling is ask, and this unattended run
+    cannot answer an approval. No tool level is written: a hidden tool is
+    loaded by ToolSearch, which is what a person does not have to preset.
+    No sandbox.mode and no allowed_paths: the mode question is the proof's
+    subject. tools.browser.enabled is left absent; a missing key stays on."""
     config = {
         "version": 1,
-        "gateway": {"port": gateway_port},
+        "agents": {
+            "defaults": {"default_model": {"provider": provider, "model": model}},
+            "list": [],
+        },
+        "providers": [
+            {
+                "provider": provider,
+                "model": model,
+                "api_base": api_base,
+                "api_key_ref": key_ref,
+            }
+        ],
+        "channels": {},
+        "gateway": {"host": "localhost", "port": gateway_port},
+        "storage": {"retention": {"session_days": 90, "archive_before_delete": True}},
         "sandbox": {
             "tool_policies": {"bash": "allow"},
             # The browser checks private addresses even when this guard is off
             # for other clients, and then ignores this list. Turning the guard
-            # on is what makes the list apply. One host name, not a private range.
+            # on is what makes the list apply. One host, not a private range.
             "ssrf": {
                 "enabled": True,
                 "allow_internal": [
@@ -913,22 +930,7 @@ def write_config(data_dir, provider, model, key_ref, api_base,
                     "localhost",
                 ]
             },
-            # A fresh install leaves the browser hidden, so the request never
-            # offers it. Full is the level a person sets in Skills & Tools.
-            "tool_visibility": {
-                "browser_navigate": "full",
-                "browser_get_text": "full",
-            },
         },
-        "agents": {"defaults": {"default_model": {"provider": provider, "model": model}}},
-        "providers": [
-            {
-                "provider": provider,
-                "model": model,
-                "api_base": api_base,
-                "api_key_ref": key_ref,
-            }
-        ],
     }
     if account:
         config["gateway"]["users"] = [{
@@ -2520,6 +2522,12 @@ def self_test():
     check("bg-marker-done-after-start", started is None)
     msgs = messages_for(f"{m.PROOF_BROWSE_MARKER} http://x/page")
     reply = m._decide_reply(msgs)
+    check("browse-search",
+          reply == ("ToolSearch",
+                    {"names": ["browser_navigate", "browser_get_text"]}))
+    reply = m._decide_reply(with_result(
+        msgs, "ToolSearch",
+        {"names": ["browser_navigate", "browser_get_text"]}, content="loaded"))
     check("browse-navigate", reply == ("browser_navigate", {"url": "http://x/page"}))
     reply = m._decide_reply(with_result(msgs, "browser_navigate", {"url": "http://x/page"}))
     check("browse-gettext", reply == ("browser_get_text",
@@ -2528,6 +2536,10 @@ def self_test():
     check("browse-done", reply is None)
     msgs = messages_for(f"{m.PROOF_PREVIEW_MARKER} doc.pdf")
     reply = m._decide_reply(msgs)
+    check("preview-search",
+          reply == ("ToolSearch", {"names": ["preview_document"]}))
+    reply = m._decide_reply(with_result(
+        msgs, "ToolSearch", {"names": ["preview_document"]}, content="loaded"))
     check("preview-call", reply == ("preview_document", {"file": "doc.pdf"}))
     reply = m._decide_reply(with_result(msgs, "preview_document", {"file": "doc.pdf"}))
     check("preview-done", reply is None)
@@ -3078,12 +3090,24 @@ def self_test():
           wrote and ssrf.get("enabled") is True
           and "host.docker.internal" in ssrf.get("allow_internal", [])
           and "172.16.0.0/12" not in ssrf.get("allow_internal", []))
-    vis = saved["sandbox"].get("tool_visibility") or {}
-    check("browser-offered-in-settings",
-          vis.get("browser_navigate") == "full"
-          and vis.get("browser_get_text") == "full")
-    check("browser-visibility-is-only-the-two",
-          set(vis) == {"browser_navigate", "browser_get_text"})
+    check("browser-visibility-unset", "tool_visibility" not in saved["sandbox"])
+    check("fresh-shape",
+          saved.get("channels") == {}
+          and saved.get("agents", {}).get("list") == []
+          and saved.get("gateway", {}).get("host") == "localhost"
+          and "tools" not in saved
+          and saved.get("storage", {}).get("retention", {}).get("session_days") == 90)
+    check("added-only-model-address-bash",
+          saved["sandbox"]["tool_policies"].get("bash") == "allow"
+          and set(saved["sandbox"]) == {"tool_policies", "ssrf"}
+          and saved["agents"]["defaults"]["default_model"]["model"] == "m")
+    today_line = ""
+    for raw in (Path(__file__).resolve().parent / "commits.txt").read_text(
+            encoding="utf-8").splitlines():
+        if raw.startswith("today "):
+            today_line = raw
+    check("proof-commit-is-release",
+          today_line == "today d6ccf4122deebc37e39c13142e68313c2712124b")
     chars, digest = answer_fingerprint("unrecognised answer")
     check("answer-fingerprint",
           chars == len("unrecognised answer") and len(digest) == 8
