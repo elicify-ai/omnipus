@@ -145,7 +145,6 @@ func (r *requestFixtureRelay) pendingCount() int {
 func newMeasuredBrowserWSTestHandler(t *testing.T, mutate func(*config.Config)) (*BrowserWSHandler, *agent.AgentLoop) {
 	t.Helper()
 	endpoint := newViewportCDPEndpointURL(t)
-	t.Cleanup(config.SetMemoryProviderForTest(func() (bool, bool) { return false, true }, func() (uint64, bool) { return 8 << 30, true }))
 	return newBrowserWSTestHandler(t, func(cfg *config.Config) {
 		if mutate != nil {
 			mutate(cfg)
@@ -163,7 +162,6 @@ func newMeasuredFixWaveHandlerWithAudit(t *testing.T, mutate func(*config.Config
 func newMeasuredFixWaveHandlerWithDiscovery(t *testing.T, mutate func(*config.Config)) (*BrowserWSHandler, *agent.AgentLoop, string, <-chan struct{}) {
 	t.Helper()
 	endpoint, _, discovered, _ := newViewportCDPEndpoint(t, false)
-	t.Cleanup(config.SetMemoryProviderForTest(func() (bool, bool) { return false, true }, func() (uint64, bool) { return 8 << 30, true }))
 	handler, loop, auditDir := newFixWaveHandlerWithAudit(t, func(cfg *config.Config) {
 		if mutate != nil {
 			mutate(cfg)
