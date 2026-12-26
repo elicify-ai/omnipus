@@ -103,7 +103,6 @@ type handlerContextFixture struct {
 
 func newHandlerContextFixture(t *testing.T, pending bool, metricsHooks ...func(int, int, float64)) handlerContextFixture {
 	t.Helper()
-	t.Cleanup(config.SetMemoryProviderForTest(func() (bool, bool) { return false, true }, func() (uint64, bool) { return 8 << 30, true }))
 	cdpURL, observeViewport, discovered, watchQueried := newViewportCDPEndpoint(t, pending, metricsHooks...)
 	dir := t.TempDir()
 	h, al := newBrowserWSTestHandler(t, func(c *config.Config) {
