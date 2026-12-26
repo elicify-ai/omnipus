@@ -696,7 +696,7 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 		// C2: check for context cancellation/timeout before reporting a generic
 		// "LLM call failed" error — these are user/system actions, not LLM failures.
 		// ADR-066 D7: typed, never silent — see typedTurnExit.
-		if errors.Is(rr.rq.ri.rf.err, context.Canceled) || errors.Is(rr.rq.ri.rf.err, context.DeadlineExceeded) {
+		if rr.rq.ri.rf.rt.ts.endsAsTypedExit(rr.rq.ri.rf.err) {
 			var res turnResult
 			var exitErr error
 			res, rr.rq.ri.turnStatus, exitErr = rr.rq.ri.rf.rt.al.typedTurnExit(rr.rq.ri.rf.rt.ts, rr.rq.ri.rf.rt.iteration, rr.rq.ri.rf.rt.llmModel, rr.rq.ri.rf.err)
@@ -719,17 +719,8 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 		// to the exact same errorToProviderError + TranslateLLMError
 		// path this used to call directly — so a 401/413 buried in err
 		// still classifies correctly (Codex C6).
-		pe := errorToProviderError(rr.rq.ri.rf.err)
-		llm := TranslateTurnError(rr.rq.ri.rf.err)
-
-		// FR-017a: label an inconclusive residual 4xx after a
-		// successful strip-retry. A later distinct classified
-		// failure keeps its own code so live and persist agree.
-		if outcomeRelabelApplies(llm.Code, rr.rq.ri.rf.rt.ts.outcomeRelabel) {
-			llm.Code = rr.rq.ri.rf.rt.ts.outcomeRelabel
-			llm.Message = UserMessageForCode(rr.rq.ri.rf.rt.ts.outcomeRelabel)
-			llm.ProviderMessage = false
-		}
+		pe := finalProviderError(rr.rq.ri.rf.err)
+		llm := rr.rq.ri.rf.rt.ts.translateFinalFailure(rr.rq.ri.rf.err)
 
 		rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindError,

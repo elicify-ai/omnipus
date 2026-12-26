@@ -14,6 +14,8 @@ func TestStreamProviderError_Kind(t *testing.T) {
 		{"0", "Insufficient credits", StreamErrorBilling},         // control: a zero code does not hide what the message says
 		{"overloaded_error", "Overloaded", StreamErrorTransient},
 		{"incomplete_stream", "the stream ended before message_stop", StreamErrorTransient},
+		{"schema_enforcement_failed", "the answer did not match the schema", StreamErrorTransient},             // issue #2333: Anthropic says to retry
+		{"schema_enforcement_failed", "none of its tool calls ran (tools: get_billing)", StreamErrorTransient}, // a tool name decides nothing
 		{"503", "unavailable", StreamErrorTransient},
 		{"402", "Insufficient credits", StreamErrorBilling},
 		{"insufficient_quota", "You exceeded your current quota", StreamErrorBilling},

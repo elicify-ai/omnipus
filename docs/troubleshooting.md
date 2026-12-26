@@ -139,15 +139,16 @@ Finish onboarding to fix it. Open `http://localhost:5000` — on a fresh install
 
 ## A chat turn stops before a finished answer
 
-If a turn fails after text starts streaming, chat shows a failure message in place of the unfinished reply, even with **Verbose chat** off. Enable **Profile → Chat display → Verbose chat** before retrying to inspect tool activity and any available technical details. A turn you stop yourself still keeps its partial reply.
+If a turn fails after text starts streaming, chat shows a failure message in place of the unfinished reply, even with **Verbose chat** off; after you reopen or reload the chat, the saved text of that reply can appear again next to the failure message. Enable **Profile → Chat display → Verbose chat** before retrying to inspect tool activity and any available technical details. A turn you stop yourself still keeps its partial reply.
 
 When you stop a turn, the stopped-turn notice appears after the partial reply, and a reopened or reloaded conversation shows the same order, with the reply and its tool cards together in one bubble. Conversations saved before this was fixed (#1775) keep their old saved order: the notice sits before the partial reply and the reply can show split in two. That is cosmetic. Nothing is lost, and new stops are saved in the corrected order. If the reload happens in the moment before the notice is saved (a slow disk or a stalled provider can delay it by about 2 seconds), the notice is shown once: the saved copy is matched to the one already on screen. If you press Stop before the assistant has written anything, you now see the stopped-turn notice straight away, the same as after a reload, instead of an empty "(interrupted)" bubble with no notice.
 
-A provider can also report an error after it has already started streaming a reply (OpenRouter does this when an upstream model fails). Omnipus discards the partial text, runs no tools, and names the failure by the provider's own error code instead of calling everything a network fault:
+A provider can also report an error after it has already started streaming a reply (OpenRouter does this when an upstream model fails). Omnipus runs none of the tool calls in that reply, does not add its text to the agent's conversation history, and names the failure by the provider's own error code instead of calling everything a network fault. Text that was already shown can stay in the chat:
 
 | What the provider reported | What you see | Retried? |
 |---|---|---|
 | A temporary fault (server error, overloaded, timeout) | The connection-failure message | Yes, when nothing of the reply was shown yet — see the next section |
+| The model's reply did not match a required format (Anthropic's `schema_enforcement_failed`) | The generic unknown-failure message; **Verbose chat** adds Anthropic's stop reason and that none of the reply's tool calls ran and that the reply is not added to the agent's conversation history | Yes, when nothing of the reply was shown yet |
 | Rate limit (429) | The rate-limit message | Yes — see the next section |
 | Billing or credit (402) | The billing message | No |
 | Bad or missing key (401, 403) | The provider-rejected-your-key message | No |
@@ -155,6 +156,8 @@ A provider can also report an error after it has already started streaming a rep
 | The conversation is too long for the model (`context_length_exceeded`, "maximum context length") | The context-window notice below, while Omnipus shortens the conversation | No — the conversation is shortened instead of asking another model |
 | Moderation or content policy: a documented refusal code or type, or a message stating that the request was blocked, flagged or refused under a policy — on any code except 402, 429 and server errors, which keep the rows above (a 403 guardrail block is a refusal) | The content-policy message | No |
 | A code Omnipus does not recognise | The generic unknown-failure message | No |
+
+When several models were tried, the message names the failure of the last model that was called; **Verbose chat** also shows why the earlier ones failed.
 
 A billing or key error is never retried, because every attempt would be billed and fail the same way. The provider's own error text appears only with **Verbose chat** on.
 
@@ -261,8 +264,8 @@ For an HTTP 400 rejection, the failure notice distinguishes a wrong model from a
 
 | Notice | Meaning and next step |
 |---|---|
-| `bad_model`, naming the provider and model | The provider specifically reported that the model was not found or is not offered. When the agent has a backup model configured, Omnipus answers from it and a fallback notice names both models; if no backup exists, or every model in the chain is rejected this way, the failure stops the chat turn or task. Choose a model offered by that provider in the agent's settings. |
-| `HTTP 400: Bad Request; format`, naming the provider and model | The provider rejected the request, but did not identify a more specific cause. This does **not** prove the model is unavailable. When the agent has a Fallback model, Omnipus asks it instead and a fallback notice names both models; you see this notice only when no Fallback model is configured or every one rejected the request too. Enable **Verbose chat** before reproducing it to inspect the available technical detail. |
+| `bad_model`, naming the provider and model | The provider specifically reported that the model was not found or is not offered. When the agent has a backup model configured, Omnipus answers from it and a fallback notice names both models; if no backup exists, or the last model called is rejected this way, the failure stops the chat turn or task. Choose a model offered by that provider in the agent's settings. |
+| `HTTP 400: Bad Request; format`, naming the provider and model | The provider rejected the request, but did not identify a more specific cause. This does **not** prove the model is unavailable. When the agent has a Fallback model, Omnipus asks it instead and a fallback notice names both models; you see this notice only when no Fallback model is configured or the last one called rejected the request too. Enable **Verbose chat** before reproducing it to inspect the available technical detail. |
 
 A confirmed wrong-model error stops all attachment recovery too: removing an image or converting a PDF cannot make a missing model exist. For availability prose, Omnipus reads the clause's **subject** — what is unavailable — rather than searching for the word “model”.
 

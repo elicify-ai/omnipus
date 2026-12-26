@@ -77,6 +77,11 @@ var ErrEmptyStream = errors.New("provider ended the stream without sending anyth
 // StreamCodeEmptyStream is the StreamProviderError code of an empty stream.
 const StreamCodeEmptyStream = "empty_stream"
 
+// StreamCodeSchemaEnforcementFailed is the StreamProviderError code of a reply
+// the provider ended because its output did not match a required format
+// (Anthropic's stop reason of the same name, issue #2333).
+const StreamCodeSchemaEnforcementFailed = "schema_enforcement_failed"
+
 // StreamProviderError carries the provider's code and message and the usage the
 // failed attempt was billed for. match with errors.Is(err, ErrStreamProviderError).
 type StreamProviderError struct {

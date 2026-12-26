@@ -1165,7 +1165,7 @@ func (te *TaskExecutor) taskOperatorFixReason(agentID string, turnErr error, cau
 			}
 		}
 	}
-	if pe := errorToProviderError(turnErr); pe != nil {
+	if pe := finalProviderError(turnErr); pe != nil {
 		if strings.TrimSpace(pe.Provider) != "" {
 			provider = pe.Provider
 		}
