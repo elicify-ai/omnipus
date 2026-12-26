@@ -60,10 +60,6 @@ const (
 	omni2357ConnectPortChildEnv = "OMNIPUS_2357_CONNECT_PORT_CHILD"
 )
 
-// omni2357OTmpFile is the Linux O_TMPFILE open(2) flag, 020000000|O_DIRECTORY
-// per linux/fcntl.h (bits/fcntl-linux.h). x/sys/unix does not export it.
-const omni2357OTmpFile = 0o20200000
-
 // omni2357DevServerPortRange is the shipped default dev-server port range
 // (pkg/config/validator.go::applyDefaults). The child's config carries it so
 // the start rules have the boot shape, with the dev ports and the gateway
@@ -79,7 +75,7 @@ const omni2357GatewayPort = 5757
 // non-EACCES/EPERM errno means the instrument cannot judge this folder and
 // the test must not read as passing.
 func omni2357ProbeThreadRestricted(outsideDir string) (restricted bool, err error) {
-	fd, oerr := unix.Open(outsideDir, omni2357OTmpFile|unix.O_RDWR, 0o600)
+	fd, oerr := unix.Open(outsideDir, unix.O_TMPFILE|unix.O_RDWR, 0o600)
 	if oerr == nil {
 		if closeErr := unix.Close(fd); closeErr != nil {
 			return false, fmt.Errorf("probe close failed: %w", closeErr)

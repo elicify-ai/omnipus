@@ -417,7 +417,7 @@ func omni2357RulesDirOutsideRules(dir, home string) bool {
 // judged as a whole process (every thread of it carries the start rules
 // through inheritance).
 func omni2357RulesProbeThreadRestricted(outsideDir string) (bool, error) {
-	fd, oerr := unix.Open(outsideDir, 0o20200000|unix.O_RDWR, 0o600) // O_TMPFILE per linux/fcntl.h
+	fd, oerr := unix.Open(outsideDir, unix.O_TMPFILE|unix.O_RDWR, 0o600)
 	if oerr == nil {
 		if closeErr := unix.Close(fd); closeErr != nil {
 			return false, fmt.Errorf("probe close failed: %w", closeErr)

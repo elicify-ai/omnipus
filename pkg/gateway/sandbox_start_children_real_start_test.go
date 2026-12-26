@@ -39,7 +39,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -263,21 +262,16 @@ func runRealChildrenGrandchild() {
 		fmt.Fprintf(os.Stderr, "GRANDCHILD VIOLATION: the MCP-way child read master.key under the start rules\n")
 		os.Exit(omni2357ExitViolation)
 	}
-	// A port outside the start rules: refused.
-	l, berr := net.Listen("tcp", "127.0.0.1:0")
+	// A port outside the start rules: refused. The probe binds a plain
+	// TCP socket through the system call: net.Listen may use another
+	// protocol than the one the rules cover.
+	granted, berr := omni2357RawTCPBindLoopback(0)
 	if berr == nil {
-		addr, aok := l.Addr().(*net.TCPAddr)
-		if !aok {
-			fmt.Fprintf(os.Stderr, "environment error: the probe listener address is not a TCP address\n")
-			os.Exit(omni2357ExitEnv)
-		}
-		port := addr.Port
-		l.Close()
-		if !omni2357PortIsListed(port) {
-			fmt.Fprintf(os.Stderr, "GRANDCHILD VIOLATION: bind(127.0.0.1:%d) outside the start rules was allowed\n", port)
+		if !omni2357PortIsListed(granted) {
+			fmt.Fprintf(os.Stderr, "GRANDCHILD VIOLATION: bind(127.0.0.1:%d) outside the start rules was allowed\n", granted)
 			os.Exit(omni2357ExitViolation)
 		}
-		fmt.Fprintf(os.Stderr, "environment error: the kernel granted port %d, which the start rules allow-list — the probe cannot judge this run\n", port)
+		fmt.Fprintf(os.Stderr, "environment error: the kernel granted port %d, which the start rules allow-list — the probe cannot judge this run\n", granted)
 		os.Exit(omni2357ExitEnv)
 	} else if !errors.Is(berr, unix.EACCES) && !errors.Is(berr, unix.EPERM) {
 		fmt.Fprintf(os.Stderr, "environment error: unexpected bind error (not EACCES/EPERM): %v\n", berr)

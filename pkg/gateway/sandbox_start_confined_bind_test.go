@@ -38,10 +38,10 @@ package gateway
 
 import (
 	"fmt"
-	"net"
 	"os"
 	"runtime"
 	"sync"
+	"syscall"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
@@ -131,24 +131,48 @@ func runConfinedChild() {
 	os.Exit(<-done)
 }
 
-// omni2357BindUnlistedOnce opens one listening TCP socket on an ephemeral
-// port and closes it again, returning the granted port. The caller checks
-// the grant against the start rules: the ephemeral range is disjoint from
-// 53/80/443 and the dev-server range, so a grant proves the thread is free
-// of the network rules.
+// omni2357RawTCPBindLoopback issues bind(2) on a fresh plain TCP socket
+// bound to 127.0.0.1:port and closes it again; port 0 lets the kernel
+// choose, and the granted port comes back. net.Listen may use another
+// protocol than the one the rules cover, so a judged bind goes through the
+// system call. Socket, address-read and close failures are environment
+// errors and stop with their own exit code; only the bind result returns.
+func omni2357RawTCPBindLoopback(port int) (granted int, err error) {
+	fd, serr := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, 0)
+	if serr != nil {
+		fmt.Fprintf(os.Stderr, "environment error: probe socket: %v\n", serr)
+		os.Exit(omni2357ExitEnv)
+	}
+	if berr := syscall.Bind(fd, &syscall.SockaddrInet4{Port: port, Addr: [4]byte{127, 0, 0, 1}}); berr != nil {
+		_ = syscall.Close(fd)
+		return 0, berr
+	}
+	sa, gerr := syscall.Getsockname(fd)
+	if gerr != nil {
+		_ = syscall.Close(fd)
+		fmt.Fprintf(os.Stderr, "environment error: probe getsockname: %v\n", gerr)
+		os.Exit(omni2357ExitEnv)
+	}
+	ipv4, aok := sa.(*syscall.SockaddrInet4)
+	if !aok {
+		_ = syscall.Close(fd)
+		fmt.Fprintf(os.Stderr, "environment error: the probe address is not an IPv4 socket address\n")
+		os.Exit(omni2357ExitEnv)
+	}
+	if cerr := syscall.Close(fd); cerr != nil {
+		fmt.Fprintf(os.Stderr, "environment error: probe close: %v\n", cerr)
+		os.Exit(omni2357ExitEnv)
+	}
+	return ipv4.Port, nil
+}
+
+// omni2357BindUnlistedOnce probes one bind on an ephemeral port and closes
+// it again, returning the granted port. The caller checks the grant
+// against the start rules: the ephemeral range is disjoint from 53/80/443
+// and the dev-server range, so a grant proves the thread is free of the
+// network rules.
 func omni2357BindUnlistedOnce() (int, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
-	}
-	ta, ok := l.Addr().(*net.TCPAddr)
-	if !ok {
-		_ = l.Close()
-		return 0, fmt.Errorf("listener address is not a TCP address: %v", l.Addr())
-	}
-	port := ta.Port
-	closeErr := l.Close()
-	return port, closeErr
+	return omni2357RawTCPBindLoopback(0)
 }
 
 func runBindChild() {
