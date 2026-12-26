@@ -203,7 +203,9 @@ func kernelFixtureInner(t *testing.T) {
 	require.NoError(t, os.MkdirAll(agentDir, 0o755))
 	wsAlpha := filepath.Join(home, "workspaces", "alpha", "work")
 
-	prefix := filepath.Join(wsAlpha, ".omnipus", "env")
+	// The install prefix moved out of the working folder: it is keyed by the
+	// work folder's real path relative to the data folder.
+	prefix := filepath.Join(home, "toolchains", "environment", "local", "workspaces", "alpha", "work", "env")
 	require.NoError(t, os.MkdirAll(prefix, 0o755))
 	target := &lifecycleTarget{
 		prefix: prefix,

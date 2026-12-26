@@ -497,7 +497,7 @@ func (u *packageUndoRun) act() {
 	for _, err := range u.loop.UndoPerson(u.ctx) {
 		var ue *omnpkg.ItemUndoError
 		if errors.As(err, &ue) {
-			u.fail(ue.Item.Kind, ue.Item.Ref, "", err, ue.Item.Kind+":"+ue.Item.Target)
+			u.fail(ue.Item.Kind, ue.Item.Ref, "", err, omnpkg.ItemLeftover(ue))
 			continue
 		}
 		// A failed mark or checkpoint write: the act pass stopped.

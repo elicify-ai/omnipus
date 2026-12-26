@@ -484,7 +484,7 @@ The shell guard reads the command's text and refuses anything that looks like a 
 
 ## A shell command stops with "this command was not started"
 
-**"this system does not let Omnipus open folders inside the working folder safely. Update the container software or allow the openat2 system call, then run it again"**: the command did not run, and nothing was changed. On Linux, Omnipus limits which folders a command can use before it starts. For that it needs `openat2`, a call to the operating system, and something on this machine blocks it.
+**"this system does not let Omnipus open the command's folders safely. Update the container software or allow the openat2 system call, then run it again"**: the command did not run, and nothing was changed. On Linux, Omnipus limits which folders a command can use before it starts. For that it needs `openat2`, a call to the operating system, and something on this machine blocks it.
 
 The likely cause is a custom seccomp profile: a list of the system calls a container may make. Docker's own profile has allowed `openat2` since version 20.10.0, but a custom profile, or one copied from an older version, can miss it.
 

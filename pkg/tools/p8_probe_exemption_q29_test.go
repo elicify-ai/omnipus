@@ -45,7 +45,7 @@ func p8Q29SelectionFixture(t *testing.T, selected, refuse bool) (*ExecTool, cont
 	t.Helper()
 	// Ask here represents the direct tool boundary's already-approved mode.
 	// The harmless lookup witness precedes the operator rule and Auto below.
-	tool, ctx, requester, work := permTestFixtureNoSandbox(t, ShellModeAsk, false)
+	tool, ctx, requester, _ := permTestFixtureNoSandbox(t, ShellModeAsk, false)
 	require.False(t, tool.godMode)
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -66,9 +66,14 @@ func p8Q29SelectionFixture(t *testing.T, selected, refuse bool) (*ExecTool, cont
 			return []component.WriteRoot{{Path: layout.Packaged.Root, Grant: "Q29 fixture live writer"}}
 		})
 	}
-	paths, err := environmentsetup.WorkspaceEnvPaths(work)
+	// The keyed places resolve against the data folder, so the work folder
+	// must sit below it; the fixture tool's working dir moves with it.
+	work := filepath.Join(home, "workspaces", "q29-selection", "work")
+	require.NoError(t, os.MkdirAll(work, 0o755))
+	tool.workingDir = work
+	places, err := environmentsetup.WorkdirPlaces(home, work)
 	require.NoError(t, err)
-	workspaceBin := filepath.Join(paths.Root, "bin")
+	workspaceBin := filepath.Join(places.Env, "bin")
 	writeFakeManagedPython(t, workspaceBin)
 	wantPython := filepath.Join(workspaceBin, "python")
 	hostBin := layout.Bin
@@ -118,7 +123,7 @@ func p8Q29WriteIdentityPython(t *testing.T, bin, identity string) {
 // before checking containment: a lexical bin/python inside Root is not enough.
 func p8Q29ResolutionFixture(t *testing.T, scenario string) (*ExecTool, context.Context, *fakeShellApprovalRequester, documentruntime.Layout, string) {
 	t.Helper()
-	tool, ctx, requester, work := permTestFixtureNoSandbox(t, ShellModeAsk, false)
+	tool, ctx, requester, _ := permTestFixtureNoSandbox(t, ShellModeAsk, false)
 	require.False(t, tool.godMode)
 	home, err := filepath.EvalSymlinks(t.TempDir())
 	require.NoError(t, err)
@@ -131,9 +136,14 @@ func p8Q29ResolutionFixture(t *testing.T, scenario string) (*ExecTool, context.C
 	layout.Packaged = documentruntime.PackagedRuntime{
 		Root: root, Bin: bin, Python: filepath.Join(bin, "python"), Fingerprint: strings.Repeat("a", 64),
 	}
-	paths, err := environmentsetup.WorkspaceEnvPaths(work)
+	// The keyed places resolve against the data folder, so the work folder
+	// must sit below it; the fixture tool's working dir moves with it.
+	work := filepath.Join(home, "workspaces", "q29-resolution", "work")
+	require.NoError(t, os.MkdirAll(work, 0o755))
+	tool.workingDir = work
+	places, err := environmentsetup.WorkdirPlaces(home, work)
 	require.NoError(t, err)
-	workspaceBin := filepath.Join(paths.Root, "bin")
+	workspaceBin := filepath.Join(places.Env, "bin")
 	p8Q29WriteIdentityPython(t, workspaceBin, "workspace")
 	gatewayBin := filepath.Join(home, "gateway-bin")
 	p8Q29WriteIdentityPython(t, gatewayBin, "gateway")
