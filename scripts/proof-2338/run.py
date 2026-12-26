@@ -94,6 +94,7 @@ The today/broken/allowed-folder passes never change the job verdict.
 
 import argparse
 import copy
+import hashlib
 import json
 import os
 import secrets
@@ -102,6 +103,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -911,6 +913,12 @@ def write_config(data_dir, provider, model, key_ref, api_base,
                     "localhost",
                 ]
             },
+            # A fresh install leaves the browser hidden, so the request never
+            # offers it. Full is the level a person sets in Skills & Tools.
+            "tool_visibility": {
+                "browser_navigate": "full",
+                "browser_get_text": "full",
+            },
         },
         "agents": {"defaults": {"default_model": {"provider": provider, "model": model}}},
         "providers": [
@@ -1223,6 +1231,54 @@ def parse_app_flag_line(line):
     return bits["flag"] == "yes", bits["process"] == "yes"
 
 
+NOT_OFFERED_TEXT = "was not among the tools offered"
+
+
+def page_was_opened(text):
+    """A navigate result names the url and the title. Anything else did not open."""
+    return '"url"' in (text or "") and '"title"' in (text or "")
+
+
+def answer_fingerprint(text):
+    """Length and a short checksum. The text itself is not returned."""
+    raw = text or ""
+    return len(raw), hashlib.sha256(raw.encode("utf-8")).hexdigest()[:8]
+
+
+def combine_chrome_samples(samples):
+    """Any look during the turn counts. A later empty look does not erase it."""
+    flag = False
+    process = False
+    for item in samples:
+        if not item:
+            continue
+        flag = flag or bool(item[0])
+        process = process or bool(item[1])
+    return flag, process
+
+
+def watch_chrome(container):
+    """Sample the process list until stop() is called, including one last look."""
+    samples = []
+    stop = threading.Event()
+
+    def poll():
+        while not stop.is_set():
+            samples.append(app_chrome_flag(container))
+            stop.wait(0.2)
+
+    thread = threading.Thread(target=poll, daemon=True)
+    thread.start()
+
+    def finish():
+        samples.append(app_chrome_flag(container))
+        stop.set()
+        thread.join(timeout=2)
+        return combine_chrome_samples(samples)
+
+    return finish
+
+
 def browser_split(direct_page, app_seen):
     """Direct failure is the image. When direct worked, the app row's cause
     label names the miss: the address and the missing sentence are the proof's
@@ -1236,6 +1292,7 @@ def browser_split(direct_page, app_seen):
         "page-text-missing": "proof",
         "browser-did-not-start": "app",
         "tool-missing": "app",
+        "not-offered": "app",
     }.get(app_seen, "app-or-proof")
 
 
@@ -1637,13 +1694,17 @@ def judge_step(step, result_text, host_ok, absent, wait_ok, control_seen=()):
     if kind == "browser":
         expected = "page-read-evidenced"
         cause = browser_cause(text)
-        sentence_present = mock_model.PROOF_PAGE_TEXT in text
         if cause:
             return False, expected, cause, policy_error
+        if NOT_OFFERED_TEXT in text and "was not run" in text:
+            return False, expected, "not-offered", policy_error
+        sentence_present = mock_model.PROOF_PAGE_TEXT in text
         if sentence_present and not refused:
             return True, expected, "ran", policy_error
-        if text.strip() and not refused:
+        if page_was_opened(text) and text.strip() and not refused:
             return False, expected, "page-text-missing", policy_error
+        if text.strip() and not refused:
+            return False, expected, "unknown-answer", policy_error
         seen = _seen_label(policy_error, approval_denied, False, os_denied=os_denied,
                            forkexec=forkexec, result_text=text)
         return False, expected, seen, policy_error
@@ -1953,8 +2014,14 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                 continue
 
         prompt = scripted_prompt(step["kind"], step, stand_in_base)
-        tries, call, result_text, last_rc, ms, lost_tries = run_step(
-            step, container, sessions_dir, prompt)
+        finish_watch = None
+        if step.get("kind") == "browser" and container:
+            finish_watch = watch_chrome(container)
+        try:
+            tries, call, result_text, last_rc, ms, lost_tries = run_step(
+                step, container, sessions_dir, prompt)
+        finally:
+            chrome_seen = finish_watch() if finish_watch is not None else None
         common = (f"ms={ms} exit={last_rc if last_rc is not None else 'none'} "
                   f"tool_ms=none tries={tries}")
         lost = (f" lost_tries={lost_tries} lost_reason=no-call-in-transcript"
@@ -2030,12 +2097,14 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         if step.get("outside_absent") is not None:
             present_label = "unknown" if absent is None else ("no" if absent else "yes")
             extras += f" file_present={present_label}"
+        if seen == "unknown-answer":
+            chars, digest = answer_fingerprint(result_text or "")
+            extras += f" chars={chars} sum={digest}"
         out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
             f"expected={expected} seen={seen} "
             f"policy_error={'yes' if policy_error else 'no'} {common}{lost}{extras} {verdict}")
         if step.get("kind") == "browser" and container:
-            parsed = app_chrome_flag(container)
-            flag_yes, process_yes = parsed if parsed is not None else (False, False)
+            flag_yes, process_yes = chrome_seen if chrome_seen is not None else (False, False)
             out(f"image={image_kind} sandbox={pass_name} name={name} "
                 f"app-no-sandbox={'yes' if flag_yes else 'no'} "
                 f"process={'yes' if process_yes else 'no'}")
@@ -2665,16 +2734,24 @@ def self_test():
     check("judge-browser-did-not-start",
           not ok and expected == "page-read-evidenced" and seen == "browser-did-not-start")
     ok, expected, seen, _ = judge_step(
-        browser_row, 'browser_get_text: element "#proof-line" not found',
+        browser_row,
+        '{"url":"http://host/p","title":"t"}\n'
+        'browser_get_text: element "#proof-line" not found',
         None, None, None)
     check("judge-browser-text-missing",
           not ok and expected == "page-read-evidenced" and seen == "page-text-missing")
+    offered = ("tool \"browser_navigate\" is not available in this request: "
+               "it was not among the tools offered to you, so it was not run.")
+    ok, _, seen, _ = judge_step(browser_row, offered, None, None, None)
+    check("judge-browser-not-offered", not ok and seen == "not-offered")
+    ok, _, seen, _ = judge_step(browser_row, "unrecognised answer", None, None, None)
+    check("judge-browser-unknown-answer", not ok and seen == "unknown-answer")
     ok, expected, seen, _ = judge_step(browser_row, sentence, None, None, None)
     check("judge-browser-sentence",
           ok and expected == "page-read-evidenced" and seen == "ran")
     ok, _, seen, _ = judge_step(browser_row, "BROWSER-OK-2338", None, None, None)
     check("judge-browser-token-is-not-the-sentence",
-          not ok and seen == "page-text-missing")
+          not ok and seen == "unknown-answer")
     ok, _, seen, _ = judge_step(
         browser_row, "navigation blocked by SSRF policy\n" + sentence,
         None, None, None)
@@ -3001,6 +3078,21 @@ def self_test():
           wrote and ssrf.get("enabled") is True
           and "host.docker.internal" in ssrf.get("allow_internal", [])
           and "172.16.0.0/12" not in ssrf.get("allow_internal", []))
+    vis = saved["sandbox"].get("tool_visibility") or {}
+    check("browser-offered-in-settings",
+          vis.get("browser_navigate") == "full"
+          and vis.get("browser_get_text") == "full")
+    check("browser-visibility-is-only-the-two",
+          set(vis) == {"browser_navigate", "browser_get_text"})
+    chars, digest = answer_fingerprint("unrecognised answer")
+    check("answer-fingerprint",
+          chars == len("unrecognised answer") and len(digest) == 8
+          and digest.isalnum() and "unrecognised" not in digest
+          and "answer" not in digest)
+    check("combine-chrome-or",
+          combine_chrome_samples([(False, False), (True, True)]) == (True, True)
+          and combine_chrome_samples([]) == (False, False)
+          and combine_chrome_samples([None, (False, True)]) == (False, True))
     check("chrome-path-flat", chrome_path("flat") == "/usr/local/chromium/chrome")
     check("chrome-path-bundled",
           chrome_path("bundled") == "/usr/local/chromium/chrome-linux64/chrome")
@@ -3034,6 +3126,7 @@ def self_test():
     check("split-text-missing-is-proof", browser_split(True, "page-text-missing") == "proof")
     check("split-not-started-is-app", browser_split(True, "browser-did-not-start") == "app")
     check("split-tool-missing-is-app", browser_split(True, "tool-missing") == "app")
+    check("split-not-offered-is-app", browser_split(True, "not-offered") == "app")
     check("split-ran-is-ok", browser_split(True, "ran") == "ok")
     check("split-other-stays-open", browser_split(True, "other") == "app-or-proof")
     out(f"SELFTEST passed={checks - len(failures)} failed={len(failures)}"
@@ -3140,6 +3233,33 @@ def run_local_check(args):
             fail_reason(code, sandbox="local")
             print_stand_in_decision()
             self_ok = False
+        browse = {"name": "browser-read", "kind": "browser",
+                  "url_path": mock_model.PROOF_PAGE_PATH}
+        browse_prompt = scripted_prompt("browser", browse, api_base)
+        browse_since = time.time()
+        try:
+            subprocess.run(
+                [binary, "--timeout", CLI_TIMEOUT_FLAG, AGENT_ID, browse_prompt],
+                env=env, capture_output=True, text=True, timeout=EXEC_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            pass
+        _calls, browse_results = find_turn_records(
+            sessions_dir, browse_since,
+            want_tool("browser_get_text", "selector", mock_model.BROWSER_SELECTOR))
+        browse_text = browser_turn_text(_calls, browse_results)
+        try:
+            (data_dir / "browser-tool-result.txt").write_text(
+                browse_text or "", encoding="utf-8")
+        except OSError:
+            fail_reason("local-browser-result-unwritable", sandbox="local")
+            return 2
+        _ok, _expected, browse_seen, _pol = judge_step(
+            browse, browse_text, None, None, None)
+        if browse_seen == "unknown-answer":
+            chars, digest = answer_fingerprint(browse_text or "")
+            out(f"local-browser seen={browse_seen} chars={chars} sum={digest}")
+        else:
+            out(f"local-browser seen={browse_seen} chars={len(browse_text or '')}")
         saved = put_allowed_folder(gw_port, str(data_dir / "mounted-shared"))
         if saved:
             out("case=allowed-folder allowed_folder_saved=yes")
