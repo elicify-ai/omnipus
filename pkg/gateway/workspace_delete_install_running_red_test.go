@@ -23,7 +23,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -47,7 +47,7 @@ func TestWorkspaceDeleteRESTNamesARunningInstall(t *testing.T) {
 	get.URL.Path = "/api/v1/workspaces/" + id
 	api.HandleWorkspaces(w, get)
 	require.Equal(t, http.StatusOK, w.Code, "read the workspace: %s", w.Body.String())
-	var cur generated.Workspace
+	var cur gen.Workspace
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &cur))
 	require.NotEmpty(t, cur.Revision, "the workspace carries a revision")
 
