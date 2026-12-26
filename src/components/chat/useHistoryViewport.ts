@@ -493,7 +493,6 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   const fills = useRef<Record<FillDirection, FillOwner | null>>({ older: null, newer: null })
   // Re-evaluates one direction's pixel trigger; assigned below, after requestFill.
   const evaluateFill = useRef<(direction: FillDirection) => void>(() => {})
-  const [average, setAverage] = useState(80)
   const [prefix, setPrefix] = useState(0)
   const [widthGeneration, bumpWidthGeneration] = useState(0)
   const current = useRef<ViewportState>({ sid, history, messages, verbose, anchorOffset, source })
@@ -527,11 +526,9 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
     const state = current.current
     if (!scroller || !state.sid) return
     if (sampleHistoryRows(scroller, rows(), state.messages, state.verbose, samples.current, heights.current, priorWidth, drawn.current)) bumpWidthGeneration(value => value + 1)
-    const next = samples.current.average
-    setAverage(value => value === next ? value : next)
     const content = scroller.querySelector('[data-history-content]')
     setPrefix(content ? offset(content) : 0)
-    state.source?.recordGeometry(scroller.clientHeight, next)
+    state.source?.recordGeometry(scroller.clientHeight, samples.current.average)
   }, [offset, rows, scrollRef])
 
   const requestFill = useCallback(async (direction: FillDirection, initial = false) => {
@@ -617,7 +614,7 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   sourceRef.current = source
   useLayoutEffect(() => {
     samples.current.reset(); heights.current.clear(); drawn.current.disconnect(); anchor.current = null; settledTop.current = null; ownedTop.current = null; opening.current = true
-    priorFocus.current = null; priorWidth.current = 0; lastTop.current = 0; leftFollowLatest.current = false; downward.current = false; setAverage(80); setPrefix(0)
+    priorFocus.current = null; priorWidth.current = 0; lastTop.current = 0; leftFollowLatest.current = false; downward.current = false; setPrefix(0)
     const opened = sourceRef.current
     return () => {
       cancelFill(); samples.current.reset(); heights.current.clear(); drawn.current.disconnect(); anchor.current = null; priorFocus.current = null
@@ -687,5 +684,10 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
     const scroller = scrollRef.current
     if (scroller) ownedTop.current = scroller.scrollTop
   }, [scrollRef])
+  /**
+   * The running row average, read when it is needed and never render state: a
+   * measurement that redraws the list is measured again, without end (#1772).
+   */
+  const average = useCallback(() => samples.current.average, [])
   return { average, prefix, widthGeneration, onScroll, claimScroll, busy, historical: history.viewMode === 'historical' }
 }

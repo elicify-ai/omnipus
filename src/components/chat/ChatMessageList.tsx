@@ -314,6 +314,9 @@ function VirtualizedMessageListInner({
   // virtualizer's own cache cannot serve: it leaves out a row whose height equals
   // its estimate, and measure() empties it (#1772).
   const [measuredHeights] = useState(() => new Map<React.Key, number>())
+  // The average the estimates of unmeasured rows are made with. It changes only
+  // together with reestimateRows, which keeps the reader's rows drawn.
+  const estimatedWith = useRef(80)
 
   const virtualizer = useVirtualizer({
     count: historicalMessages.length,
@@ -324,7 +327,7 @@ function VirtualizedMessageListInner({
     // A row that was measured keeps that height; only the others use the average.
     estimateSize: index => measuredHeights.get(getItemKey(index)) ?? (isSilentHistoryRecord(historicalMessages[index], ownerIds)
       ? 0
-      : Math.max(1, drawnHistoryRows(historicalMessages[index], verboseChatEnabled)) * viewport.average),
+      : Math.max(1, drawnHistoryRows(historicalMessages[index], verboseChatEnabled)) * estimatedWith.current),
     getItemKey,
     rangeExtractor: range => keepFocusedRow(range, scrollContainerRef.current, rowKeys),
     scrollMargin: viewport.prefix,
@@ -344,8 +347,9 @@ function VirtualizedMessageListInner({
     },
   })
 
+  const averageRow = viewport.average
+  const rowsDrawn = virtualizer.getVirtualItems().length > 0
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => !viewport.historical
-  useLayoutEffect(() => { reestimateRows(virtualizer) }, [virtualizer, viewport.average])
   useLayoutEffect(() => {
     // A new width or the verbose switch can change the height of every row:
     // forget them all and read the drawn rows again, because a row that keeps
@@ -353,13 +357,22 @@ function VirtualizedMessageListInner({
     measuredHeights.clear()
     for (const element of scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-index]') ?? [])
       measuredHeights.set(virtualizer.options.getItemKey(Number(element.dataset.index)), historyLayoutHeight(element))
+    estimatedWith.current = averageRow()
     reestimateRows(virtualizer)
-  }, [virtualizer, measuredHeights, viewport.widthGeneration, verboseChatEnabled])
+  }, [virtualizer, measuredHeights, averageRow, viewport.widthGeneration, verboseChatEnabled])
   useLayoutEffect(() => {
     const kept = new Set<React.Key>(rowKeys)
     for (const key of measuredHeights.keys()) if (!kept.has(key)) measuredHeights.delete(key)
     for (const key of virtualizer.itemSizeCache.keys()) if (!kept.has(key as React.Key)) virtualizer.itemSizeCache.delete(key)
-  }, [virtualizer, measuredHeights, rowKeys])
+    // Other rows were loaded, or the first ones are drawn: estimate the
+    // unmeasured ones with the average as it is now. Never on a new average
+    // alone: that comes from drawing rows, so it would let one measurement
+    // cause the next (#1772).
+    const average = averageRow()
+    if (average === estimatedWith.current) return
+    estimatedWith.current = average
+    reestimateRows(virtualizer)
+  }, [virtualizer, measuredHeights, averageRow, rowKeys, rowsDrawn])
   const virtualItems = virtualizer.getVirtualItems()
 
   function virtualAnchorOffset(position: string): number | undefined {
