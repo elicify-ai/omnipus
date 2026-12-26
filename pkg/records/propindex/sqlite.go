@@ -1464,6 +1464,9 @@ func (ix *Index) Links(ctx context.Context, sel Selector, visit func(LinkHit) er
 // in note_props, and this reads it from there. Which rows count is decided in Go
 // and not in the statement: `vtype` and `v_raw` are value columns (ruling R-A).
 //
+// A relation field whose value is not a valid relation, such as "see [[X]]", is
+// left out on purpose: the field is wrong, and following it would hide that.
+//
 // Link.Elem is the link's position within its own field value.
 func (ix *Index) HeaderLinks(ctx context.Context, sel Selector, visit func(LinkHit) error) (err error) {
 	where, args := narrowing("n", sel)
