@@ -107,8 +107,14 @@ func TestNearTiming_MedianOf10RunsOver1300Notes(t *testing.T) {
 	for _, tc := range cases {
 		runs := make([]time.Duration, 0, 10)
 		for run := 0; run < 10; run++ {
+			// Every run is a REAL question: the resolver is rebuilt per
+			// measurement, OUTSIDE the timed window. A resolver memoises what
+			// it resolved for the lifetime of one call, so reusing the
+			// previous run's deps would let run 2..10 measure a warmed cache
+			// and drag the median far below what a first question costs.
+			deps := env.rewire()
 			start := time.Now()
-			resp, err := knowledgefind.Find(context.Background(), env.deps, nearRequest("Timing 0001", tc.hops))
+			resp, err := knowledgefind.Find(context.Background(), deps, nearRequest("Timing 0001", tc.hops))
 			elapsed := time.Since(start)
 			if err != nil {
 				t.Fatalf("near Timing 0001 hops=%d run %d refused: %v", tc.hops, run, err)

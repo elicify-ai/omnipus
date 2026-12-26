@@ -237,6 +237,7 @@ type linkEnv struct {
 	set   *records.SchemaSet
 	text  *linkStubText
 	deps  knowledgefind.Deps
+	paths []string
 }
 
 // newLinkEnv opens one environment. Notes are added with write before deps
@@ -303,9 +304,19 @@ func (b *linkEnvBuilder) writeAttachment(path string) {
 // requirement, so an ordinary note can be an anchor and a link target.
 func (b *linkEnvBuilder) finish() *linkEnv {
 	b.env.t.Helper()
+	b.env.paths = append([]string(nil), b.paths...)
+	b.env.deps = b.env.wired()
+	return b.env
+}
+
+// wired builds one Deps value over the env's store and paths with a FRESH
+// production resolver. It is the single restatement of find_env.go's wiring
+// that both finish and rewire share, so the two cannot drift.
+func (e *linkEnv) wired() knowledgefind.Deps {
+	e.t.Helper()
 	ctx := context.Background()
-	notes := knowledge.NewNoteIndex(b.paths)
-	rr := vaultprops.NewRelationResolver(ctx, notes, b.env.store)
+	notes := knowledge.NewNoteIndex(e.paths)
+	rr := vaultprops.NewRelationResolver(ctx, notes, e.store)
 	resolveNear := func(near string) (string, bool) {
 		wl, ok := records.ParseWikilink(near)
 		if !ok {
@@ -317,16 +328,26 @@ func (b *linkEnvBuilder) finish() *linkEnv {
 		}
 		return id.Path, true
 	}
-	b.env.deps = knowledgefind.Deps{
-		Schemas:     b.env.set,
-		Store:       b.env.store,
+	return knowledgefind.Deps{
+		Schemas:     e.set,
+		Store:       e.store,
 		PathPrefix:  "",
-		Text:        b.env.text,
+		Text:        e.text,
 		Resolve:     rr.AsFunc(),
 		ResolveNear: resolveNear,
 		Epoch:       2362,
 	}
-	return b.env
+}
+
+// rewire rebuilds deps with a fresh resolver — the wiring a real question
+// starts from. A resolver memoises what it resolved for the lifetime of ONE
+// call, so a measurement that reuses the previous run's deps measures a
+// warmed cache, not a question. A timing test calls this BETWEEN its runs,
+// outside the timed window.
+func (e *linkEnv) rewire() knowledgefind.Deps {
+	e.t.Helper()
+	e.deps = e.wired()
+	return e.deps
 }
 
 // ---------------------------------------------------------------------------
