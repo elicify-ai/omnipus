@@ -8,9 +8,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"time"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/gitevidence"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -465,17 +468,48 @@ func handOverIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir s
 
 // removeIsolationCopy removes a clean copy. A removal that fails leaves the
 // copy recorded as clean and kept, or, when the folder is no longer an
-// intact copy, as a survivor naming what remains.
+// intact copy, as a survivor naming what remains. Once the copy is gone, its
+// own places in the data folder (installed programs, caches) go after it.
 func removeIsolationCopy(ctx context.Context, c session.IsolationCopy, mayRemove func() bool) isolationEndResult {
 	no := false
+	// The key of the copy's own places is read from the folder, so it is
+	// taken while the copy still exists.
+	home := omnipusHome()
+	placesKey, keyErr := environmentsetup.WorkdirKey(home, c.Path)
 	removal, err := gitevidence.RemoveChildCopyGuarded(ctx, c.SourceRepo, c.Path, c.Branch, c.BaseCommit, mayRemove)
 	if err == nil {
+		removeIsolationCopyPlaces(c, home, placesKey, keyErr)
 		return isolationEndResult{removed: true, changed: &no}
 	}
 	if errors.Is(err, gitevidence.ErrCopyRemovalWithheld) {
 		return isolationEndResult{withheld: true}
 	}
 	return isolationEndResult{changed: &no, notRemoved: isolationCheckReason(err), partlyRemoved: removal.PartlyRemoved}
+}
+
+// isolationRemoveCopyPlaces removes the places kept for a work folder key;
+// a test seam over environmentsetup.RemoveWorkdirPlaces.
+var isolationRemoveCopyPlaces = environmentsetup.RemoveWorkdirPlaces
+
+// removeIsolationCopyPlaces removes the removed copy's own places, after the
+// copy and only when its folder is really gone. A failure (an installation
+// still running included) is one log line: the hand-back stands, and the
+// workspace's deletion removes what is left.
+func removeIsolationCopyPlaces(c session.IsolationCopy, home, key string, keyErr error) {
+	if _, err := os.Lstat(c.Path); !errors.Is(err, fs.ErrNotExist) {
+		logger.WarnCF("agent", "isolated copy removed but its folder is still there; its installed programs and caches stay",
+			map[string]any{"copy": c.Path, "error": fmt.Sprint(err)})
+		return
+	}
+	if keyErr != nil {
+		logger.WarnCF("agent", "isolated copy removed; its installed programs and caches stay: their folder could not be named",
+			map[string]any{"copy": c.Path, "error": keyErr.Error()})
+		return
+	}
+	if err := isolationRemoveCopyPlaces(home, key); err != nil {
+		logger.WarnCF("agent", "isolated copy removed; its installed programs and caches stay",
+			map[string]any{"copy": c.Path, "key": key, "error": err.Error()})
+	}
 }
 
 // isolationEndCheckReason is the reason the end-of-copy check could not
