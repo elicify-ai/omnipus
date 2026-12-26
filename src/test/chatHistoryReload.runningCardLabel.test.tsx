@@ -1,3 +1,5 @@
+import { beforeEach as probeBeforeEach } from 'vitest'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 // 6c UAT Done-card regression, ta4 brief items 1–4 (2026-11-02).
 // Oracle: a started tool without a terminal result is visibly Running...,
 // regardless of whether its owner is still the streaming tail. Real list,
@@ -183,4 +185,9 @@ it('ta4 C: another turn\'s saved pending card never borrows the active turn\'s R
   expect(within(row).queryByText('Running...', { exact: true }), 'ta4 C: pending is not proof of execution in another active turn').not.toBeInTheDocument()
   expect(transport.frames.filter(frame => frame.type === 'tool_call_start')).toStrictEqual([])
   expect(transport.socket.sent.filter(frame => frame.type === 'message' || frame.type === 'cancel')).toStrictEqual([])
+})
+
+// PROBE: applied after the file's own reset hook (registration order).
+probeBeforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
 })

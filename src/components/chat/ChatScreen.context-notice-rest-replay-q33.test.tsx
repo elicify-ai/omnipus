@@ -113,11 +113,11 @@ async function renderHistoryThread() {
 
 async function expectRetainedVerboseToggle(kind: ContextWindowNotice['kind']) {
   expect.soft(screen.queryAllByText(NOTICE, { exact: true }), 'Verbose off leaves only the ordinary same-text message').toHaveLength(1)
-  await act(async () => useChatPreferencesStore.getState().setVerboseChatEnabled(true))
+  await act(async () => useChatPreferencesStore.getState().setDetailLevel('verbose'))
   expect.soft(screen.queryAllByText(NOTICE, { exact: true }), 'Verbose on reveals the retained diagnostic without a reload').toHaveLength(2)
-  await act(async () => useChatPreferencesStore.getState().setVerboseChatEnabled(false))
+  await act(async () => useChatPreferencesStore.getState().setDetailLevel('normal'))
   expect.soft(screen.queryAllByText(NOTICE, { exact: true }), 'switching off hides only the diagnostic again').toHaveLength(1)
-  await act(async () => useChatPreferencesStore.getState().setVerboseChatEnabled(true))
+  await act(async () => useChatPreferencesStore.getState().setDetailLevel('verbose'))
   expect.soft(screen.queryAllByText(NOTICE, { exact: true }), 'switching on again requires no refetch or new frame').toHaveLength(2)
 
   const retained = useChatStore.getState().messages.filter((entry) => entry.id === ENTRY_ID)
@@ -156,7 +156,7 @@ beforeEach(() => {
   useChatStore.setState(initialChat, true)
   useSessionStore.setState({ ...initialSession, activeSessionId: SID, activeAgentId: 'mia' }, true)
   useConnectionStore.setState({ ...initialConnection, isConnected: false, connection: null }, true)
-  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+  useChatPreferencesStore.getState().setDetailLevel('normal')
   resetApiSchemaErrorCount()
 })
 
@@ -166,7 +166,7 @@ afterEach(() => {
   useChatStore.setState(initialChat, true)
   useSessionStore.setState(initialSession, true)
   useConnectionStore.setState(initialConnection, true)
-  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+  useChatPreferencesStore.getState().setDetailLevel('normal')
   resetApiSchemaErrorCount()
   vi.unstubAllGlobals()
 })

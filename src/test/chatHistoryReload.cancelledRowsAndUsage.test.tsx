@@ -1,3 +1,5 @@
+import { beforeEach as probeBeforeEach } from 'vitest'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 // T39 / architect S / approved spec78b7f593 D16, B52–B56, D-P3/D-U2.
 // D16 canonical/generated be95728784 is normal-merged. All REST/WS inputs
 // use those contracts; no placeholder, wire cast, invented counter or skip.
@@ -334,4 +336,9 @@ describe('T39 generated absolute carriers and real counter ownership', () => {
     expect(useChatStore.getState().sessionsById[other].sessionTokens).toBe(0)
     expect(current.socket.sent.filter(frame => frame.type === 'message')).toStrictEqual([])
   })
+})
+
+// PROBE: applied after the file's own reset hook (registration order).
+probeBeforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
 })

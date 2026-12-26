@@ -5,7 +5,8 @@
 // AssistantUI row (SystemMessage) and the history/reload row
 // (VirtualSystemMessageRow). jsdom has no layout, so the oracle is the CSS
 // contract: no element of the note may clip or forbid wrapping.
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { cleanup, render, screen } from '@testing-library/react'
 import type { ChatMessage } from '@/store/chat/types'
 
@@ -47,6 +48,13 @@ function expectFullyReadable(container: HTMLElement, text: string) {
 
 afterEach(() => {
   cleanup()
+})
+
+// Notifications spec §12.2 row L8 (D75 b): once the reply
+// has ended the backup-model note hides at Normal, so these checks of the
+// note itself run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
 })
 
 describe('F6 — the provider-fallback note wraps instead of truncating', () => {

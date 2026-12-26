@@ -37,6 +37,11 @@ const delegationDenied = {
 }
 
 describe('GenericToolCall — isRunning/isCancelled beat sentinel detection (F1)', () => {
+  // Notifications spec §12.2 row L6: the status words show from Verbose.
+  beforeEach(() => {
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+  })
+
   it('a RUNNING call whose result already carries a delegation-denied sentinel shows "Running...", not the sentinel label', () => {
     const RUNNING_STATUS: MessagePartStatus = { type: 'running' }
     render(
@@ -85,7 +90,7 @@ describe('ToolCallBadge — sentinel detection beats every ordinary status, incl
   // assertion. (Before spec D2 a delegate badge rendered unconditionally, which
   // is why these tests originally needed no preference at all.)
   beforeEach(() => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
   })
 
   it('status:"running" with a delegation-denied result still renders the sentinel label, not "Running..."', () => {

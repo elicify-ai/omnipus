@@ -76,7 +76,7 @@ function resetStores(): void {
       connectionError: null,
     })
     // Verbose preference is per-device persisted; ensure deterministic start.
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 }
 
@@ -186,7 +186,7 @@ describe("ADR-051 live 'error' — typed payload translation", () => {
   })
 
   it('stamps errorDetail when verbose is on AND payload carries detail', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedEmptyBucket()
     act(() => {
       useChatStore.getState().handleFrame({
@@ -209,8 +209,8 @@ describe("ADR-051 live 'error' — typed payload translation", () => {
     expect(m.errorDetail).toBe('provider returned 400: bad_request')
   })
 
-  it('omits errorDetail when verbose is off, even if payload carries detail', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+  it('keeps errorDetail at Normal; the screen decides whether to draw it (FR-040)', () => {
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
     seedEmptyBucket()
     act(() => {
       useChatStore.getState().handleFrame({
@@ -230,7 +230,7 @@ describe("ADR-051 live 'error' — typed payload translation", () => {
 
     const m = bucketMessages()[0]
     expect(m.errorCode).toBe('provider_rejected')
-    expect(m.errorDetail).toBeUndefined()
+    expect(m.errorDetail).toBe('should not be surfaced')
   })
 
   it('stamps errorEntryId when the frame carries entry_id', () => {

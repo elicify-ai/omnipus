@@ -380,7 +380,8 @@ function expectSavedRow(el: HTMLElement): void {
 
 beforeEach(() => {
   useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
-  useChatPreferencesStore.getState().setVerboseChatEnabled(false)
+  // Verbose: the generic badge exists there, so its absence means something.
+  useChatPreferencesStore.getState().setDetailLevel('verbose')
   act(() => {
     useChatStore.getState().resetSession()
   })

@@ -46,7 +46,7 @@ function openAll(container: HTMLElement): void {
 }
 
 beforeEach(() => {
-  act(() => { useChatPreferencesStore.setState({ verboseChatEnabled: true }) })
+  act(() => { useChatPreferencesStore.setState({ detailLevel: 'verbose' }) })
 })
 
 afterEach(() => {

@@ -142,7 +142,7 @@ beforeEach(() => {
     connectionError: null,
     connection: null,
   })
-  useChatPreferencesStore.setState({ verboseChatEnabled: false })
+  useChatPreferencesStore.setState({ detailLevel: 'normal' })
   vi.unstubAllGlobals()
   ;(globalThis as { ResizeObserver?: unknown }).ResizeObserver = undefined
 })

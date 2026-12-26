@@ -80,7 +80,7 @@ it('recomputes unmeasured composite prefixes when only A changes80→40, with st
   const messages = useChatStore.getState().messages
   const positions = useChatStore.getState().history.readerPositions
   const generation = useChatStore.getState().history.viewGeneration
-  const verbose = useChatPreferencesStore.getState().verboseChatEnabled
+  const verbose = useChatPreferencesStore.getState().detailLevel
   const initialPrefix = content.getBoundingClientRect().top + region.scrollTop
   const initialWidth = region.getBoundingClientRect().width
 
@@ -95,7 +95,7 @@ it('recomputes unmeasured composite prefixes when only A changes80→40, with st
   expect(useChatStore.getState().history.readerPositions, 'no source order/count replacement can invalidate estimates').toBe(positions)
   expect(useChatStore.getState().history.viewGeneration).toBe(generation)
   expect(useSessionStore.getState().activeSessionId).toBe(MAIN_ID)
-  expect(useChatPreferencesStore.getState().verboseChatEnabled).toBe(verbose)
+  expect(useChatPreferencesStore.getState().detailLevel).toBe(verbose)
   expect(region.getBoundingClientRect().width).toBe(initialWidth)
   expect(content.getBoundingClientRect().top + region.scrollTop, 'no boundary-prefix change can rescue the missing dependency').toBe(initialPrefix)
   expect(mounted().map(row => row.getBoundingClientRect().height), 'no outer item-size change can invalidate the virtualizer cache').toStrictEqual(Array(mounted().length).fill(80))
@@ -169,7 +169,7 @@ it('M1 recomputes unmeasured estimates when only the drawn average changes insid
   const messages = useChatStore.getState().messages
   const positions = useChatStore.getState().history.readerPositions
   const generation = useChatStore.getState().history.viewGeneration
-  const verbose = useChatPreferencesStore.getState().verboseChatEnabled
+  const verbose = useChatPreferencesStore.getState().detailLevel
   const initialPrefix = content.getBoundingClientRect().top + region.scrollTop
   const initialWidth = region.getBoundingClientRect().width
   const initialTop = region.scrollTop
@@ -210,7 +210,7 @@ it('M1 recomputes unmeasured estimates when only the drawn average changes insid
     expect(useChatStore.getState().history.readerPositions).toBe(positions)
     expect(useChatStore.getState().history.viewGeneration).toBe(generation)
     expect(useSessionStore.getState().activeSessionId).toBe(MAIN_ID)
-    expect(useChatPreferencesStore.getState().verboseChatEnabled).toBe(verbose)
+    expect(useChatPreferencesStore.getState().detailLevel).toBe(verbose)
     expect(region.getBoundingClientRect().width).toBe(initialWidth)
     expect(region.getBoundingClientRect().height).toBe(80)
     expect(region.scrollTop).toBe(initialTop)

@@ -1,3 +1,5 @@
+import { beforeEach as probeBeforeEach } from 'vitest'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 // Founder supplemental T39 pack; spec D16/B54/B56/D-P3/D-U2.
 // Real generated adapters/history/store/runtime/native tool UI/footer. Only
 // network/browser edges doubled; controls are not called mutation-proven here.
@@ -297,4 +299,9 @@ describe.each(SURFACES)('T39 supplemental %s — confirmed terminal cancellation
     expect(screen.getByText('A separate cancelled-turn outcome.', { exact: true })).toBeVisible()
     noExecution()
   })
+})
+
+// PROBE: applied after the file's own reset hook (registration order).
+probeBeforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
 })

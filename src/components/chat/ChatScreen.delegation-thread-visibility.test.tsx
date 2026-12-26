@@ -121,7 +121,7 @@ beforeEach(() => {
     useChatStore.getState().resetSession()
   })
   act(() => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 })
 
@@ -207,7 +207,7 @@ describe('ChatScreen — synchronous delegate GenericToolCall row thread visibil
     'a FAILED delegate %s shows its badge once verbose chat is on (spec D6)',
     async (action) => {
       act(() => {
-        useChatPreferencesStore.setState({ verboseChatEnabled: true })
+        useChatPreferencesStore.setState({ detailLevel: 'verbose' })
       })
       seedSyncDelegateCall({
         status: 'error',
@@ -227,7 +227,7 @@ describe('ChatScreen — synchronous delegate GenericToolCall row thread visibil
 
   it('a FAILED synchronous delegate run stays visible once verbose chat is enabled too', async () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     seedSyncDelegateCall({ status: 'error', error: 'delegation_denied' })
 
@@ -255,7 +255,7 @@ describe('ChatScreen — synchronous delegate GenericToolCall row thread visibil
 
   it('a delegate STATUS poll becomes visible once verbose chat is enabled', async () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     seedSyncDelegateCall({ status: 'success', params: { action: 'status', call_id: 'tc_delegate_sync' } })
 

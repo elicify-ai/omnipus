@@ -1,3 +1,5 @@
+import { beforeEach as probeBeforeEach } from 'vitest'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 // PF=A / seams Q2-Q5; provider-messages D7/D12/D17, section 6, FB-2/FB-4.
 // Only fetch is doubled. The real HTTP/generated validators, latest-history
 // action/merge, runtime and both actual system-row renderers remain real.
@@ -305,4 +307,9 @@ it('does not erase or duplicate a genuine replay occurrence when the same REST h
   expect.soft(useChatStore.getState().sessionsById[sid].messageOrder, 'same saved ID/position replay stays one occurrence').toStrictEqual([source.id])
   deliver(live())
   expect.soft(useChatStore.getState().sessionsById[sid].messageOrder, 'same pair after replay/REST overlap stays one note').toStrictEqual([source.id])
+})
+
+// PROBE: applied after the file's own reset hook (registration order).
+probeBeforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
 })

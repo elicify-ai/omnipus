@@ -55,6 +55,7 @@ import { useChatStore, makeBucketMessages } from '@/store/chat'
 import type { ChatMessage, PositionedToolCall } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { useConnectionStore } from '@/store/connection'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import type { DelegationFailure } from '@/lib/api/generated/asyncapi-types'
 
 vi.mock('@assistant-ui/react', async () => (await import('@/test/assistantUiMock')).createAssistantUiMock({
@@ -259,6 +260,12 @@ function ownText(el: HTMLElement): string {
     .replace(/\s+/g, ' ')
     .trim()
 }
+
+// Notifications spec §12.2 row L6 (D75 a): at Normal a
+// tool row is a name-only line, so the checks of the full row run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+})
 
 describe('R2-4 — harness controls: the screen shows a saved row, and the generic badge is detectable in it', () => {
   it('a saved bash call renders its dedicated block (the harness can show a saved row at all)', async () => {

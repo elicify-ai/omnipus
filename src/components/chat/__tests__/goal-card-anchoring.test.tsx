@@ -209,7 +209,7 @@ beforeEach(() => {
   useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'agent-1' })
   act(() => {
     useChatStore.getState().resetSession()
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 })
 
@@ -305,7 +305,7 @@ describe('SetGoalToolUI — live path', () => {
 describe('SetGoalToolUI — failed call (review S4)', () => {
   afterEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
   })
 
@@ -334,7 +334,7 @@ describe('SetGoalToolUI — failed call (review S4)', () => {
 
   it('verbose ON: a failed call falls through to GenericToolCall (the raw call), not the quiet trace', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     const renderFn = capturedToolUIs['set_goal']!
     const { container } = render(
@@ -358,7 +358,7 @@ describe('SetGoalToolUI — failed call (review S4)', () => {
 
   it('verbose ON: a successful live call keeps the card first and adds expandable raw parameters and result', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     const args = { mode: 'register', definition: 'Ship a playable browser tetris game.' }
     const result = goalResultJSON()
@@ -383,7 +383,7 @@ describe('SetGoalToolUI — failed call (review S4)', () => {
 
   it.each([false, true])('replay path (verbose=%s): a failed set_goal keeps its existing failure display', async (verboseChatEnabled) => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled })
+      useChatPreferencesStore.setState({ detailLevel: verboseChatEnabled ? 'verbose' : 'normal' })
     })
     const assistantMsg: ChatMessage = {
       id: 'msg_failed_set_goal',
@@ -556,7 +556,7 @@ describe('parseSetGoalResult — shapes and malformed input (review S9/S12)', ()
 describe('SetGoalCardBlock — replay path (VirtualAssistantMessageRow parts loop)', () => {
   it.each([false, true])('verbose=%s: replay keeps the card at its call position and adds raw details only in verbose chat', async (verboseChatEnabled) => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled })
+      useChatPreferencesStore.setState({ detailLevel: verboseChatEnabled ? 'verbose' : 'normal' })
     })
     const before = 'Registering the goal now. '
     const after = 'Let me know if you want to steer it.'

@@ -1,0 +1,50 @@
+Warning: Route file "/workspace/scratch/1604-ta-probe-22b24/src/routes/authValidation.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-probe-22b24/src/routes/-authValidation.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-probe-22b24/src/routes/authValidation.test.ts" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-probe-22b24/src/routes/-authValidation.test.ts" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-probe-22b24/src/routes/_app/settingsRoute.legacyTabs.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-probe-22b24/src/routes/_app/-settingsRoute.legacyTabs.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+Warning: Route file "/workspace/scratch/1604-ta-probe-22b24/src/routes/_app/skillsRoute.toolFocus.r8.test.tsx" does not export a Route. This file will not be included in the route tree.
+
+If this file is not intended to be a route, you can exclude it using one of these options:
+  1. Rename the file to "/workspace/scratch/1604-ta-probe-22b24/src/routes/_app/-skillsRoute.toolFocus.r8.test.tsx" (prefix with "-")
+  2. Use 'routeFileIgnorePattern' in your config to match this file
+
+Current configuration:
+  routeFileIgnorePrefix: "-"
+  routeFileIgnorePattern: undefined
+
+ RUN  v4.1.11 /workspace/scratch/1604-ta-probe-22b24
+
+Not implemented: Window's scrollTo() method
+[teardown-guard] /workspace/scratch/1604-ta-probe-22b24/src/routes/_app/-workspaces.$workspaceId.chat.hashDeepLink.test.tsx: 3 timer(s) still pending when the file ended:
+  - setTimeout 499ms created at unknown
+  - setTimeout 4000ms created at src/store/ui.ts:258:19
+  - setTimeout 0ms created at src/routes/-loginReturn.ts:38:27
+
+ Test Files  1 passed (1)
+      Tests  1 passed (1)
+   Start at  10:28:18
+   Duration  13.06s (transform 6.94s, setup 200ms, import 11.30s, tests 543ms, environment 817ms)
+

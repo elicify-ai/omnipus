@@ -66,7 +66,7 @@ function resetStores(): void {
     })
     useSessionStore.setState({ activeSessionId: SID, activeAgentId: 'mia', activeAgentType: null })
     useConnectionStore.setState({ connection: null, isConnected: false, connectionError: null })
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
   })
 }
 
@@ -217,7 +217,7 @@ describe('an error bubble is terminal across the frames a failed turn really sen
   })
 
   it('keeps errorDetail reachable when verbose is on, through the done frame', () => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: true })
+    useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     seedBucket([streamingPlaceholder()])
     playRefusedTurnFrames({ includeOutboundDuplicate: true })
 
@@ -433,7 +433,7 @@ describe('#1081 RC2 — narration cannot hide a terminal error', () => {
     const placeholder = streamingPlaceholder()
     const turnId = `rc2-context-turn-${verbose}-${afterDone}`
     seedBucket([placeholder])
-    useChatPreferencesStore.setState({ verboseChatEnabled: verbose })
+    useChatPreferencesStore.setState({ detailLevel: verbose ? 'verbose' : 'normal' })
 
     // Narration must come through the production token reducer, not a seed.
     act(() => {
@@ -495,7 +495,9 @@ describe('#1081 RC2 — narration cannot hide a terminal error', () => {
     expect(bubble.isStreaming).toBe(false)
     expect(useChatStore.getState().sessionsById[SID]?.isStreaming).toBe(false)
     expect(useChatStore.getState().isStreaming).toBe(false)
-    expect(bubble.errorDetail).toBe(verbose ? DETAIL : undefined)
+    // Spec §11 and FR-040: details received are kept at every level;
+    // the screen hides them at Normal (FR-041).
+    expect(bubble.errorDetail).toBe(DETAIL)
     // Stamping status/errorCode alone is not enough: the default-visible text
     // must say that the turn failed, even when Verbose chat is disabled.
     expect(bubble.content, '#1081 RC2: terminal copy must replace stale narration').toBe(CONTEXT_ERROR_COPY)

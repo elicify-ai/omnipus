@@ -110,10 +110,10 @@ describe('I2 actual viewport measurement lifecycle — D5/D-G1c', () => {
     await loadRows(sources())
     const view = render(<MeasurementProbe />)
     expectAverage(40, 'positive control: stable old-presentation samples exist')
-    const previous = useChatPreferencesStore.getState().verboseChatEnabled
+    const previous = useChatPreferencesStore.getState().detailLevel
     layout.state.rowHeight = 160
     view.rerender(<MeasurementProbe mounted={[0]} />)
-    await act(async () => useChatPreferencesStore.getState().setVerboseChatEnabled(!previous))
+    await act(async () => useChatPreferencesStore.getState().setDetailLevel(previous === 'normal' ? 'verbose' : 'normal'))
     await resize()
     expectAverage(160, 'D5 presentation generation resets all99 unmounted old samples')
     expect(historyAttachSizing(MAIN_ID), '2400/160=15 clamped20;1600/160=10').toStrictEqual({ history_limit: 20, history_min_rows: 10 })

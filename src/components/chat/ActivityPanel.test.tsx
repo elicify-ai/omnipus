@@ -37,7 +37,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
 beforeEach(() => {
   mockNavigate.mockClear()
   act(() => {
-    useChatPreferencesStore.setState({ verboseChatEnabled: false })
+    useChatPreferencesStore.setState({ detailLevel: 'normal' })
     useToolApprovalStore.setState({ queue: [], resolvedIds: [] })
   })
 })

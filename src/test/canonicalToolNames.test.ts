@@ -12,7 +12,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync, readdirSync, statSync } from 'fs'
 import { join } from 'path'
 import { humanizeToolName } from '../lib/humanizeToolName'
-import { shouldRenderToolCall } from '../lib/toolVisibility'
+import { rendersCompactToolLine, shouldRenderToolCall } from '../lib/toolVisibility'
 
 // Walk a directory tree and return all .ts / .tsx file paths.
 function walkDir(dir: string, filter: (name: string) => boolean = () => true): string[] {
@@ -133,10 +133,13 @@ describe('FR-076 canonical tool names', () => {
     // generic fallback and return a different string.
     expect(humanizeToolName('ToolSearch')).toBe('Find & load tools')
 
-    // If the toolVisibility.ts `case 'ToolSearch':` arm drifted, the call
-    // would fall through to `default: return true` (always visible),
-    // reversing the documented hidden-by-default rule for this infra tool.
-    expect(shouldRenderToolCall('ToolSearch', undefined, false)).toBe(false)
+    // Notifications spec §12.2 row L6 (D75 a): ToolSearch is
+    // no longer hidden. It shows at Normal as a compact line that names it,
+    // like every other L6 call. The visibility rule therefore can no longer be
+    // told apart from the unknown-tool default; name drift is pinned by the
+    // label check above.
+    expect(shouldRenderToolCall('ToolSearch', undefined, false)).toBe(true)
+    expect(rendersCompactToolLine('ToolSearch', 'normal')).toBe(true)
   })
 
   it('legacy name search_tools_bm25 does not appear as a non-comment literal in source files', () => {

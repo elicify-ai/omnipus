@@ -1,3 +1,5 @@
+import { beforeEach as probeBeforeEach } from 'vitest'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 // U8 participant labels — MessageItem parity (the live/standalone surface).
 // F15/D4: "Live and replay must render identically for the same message id."
 // MessageItem must use the SAME label helpers and the SAME reply-pairing chip
@@ -155,4 +157,9 @@ describe('MessageItem — participant label on a left-side user message', () => 
     const revealed = await screen.findAllByText(longName + ' · Telegram')
     expect(revealed.length).toBeGreaterThan(0)
   })
+})
+
+// PROBE: applied after the file's own reset hook (registration order).
+probeBeforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
 })

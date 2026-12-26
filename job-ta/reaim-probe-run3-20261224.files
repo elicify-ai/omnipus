@@ -1,0 +1,16 @@
+src/components/chat/tools/GenericToolCall.test.tsx
+src/components/chat/ToolCallBadge.test.tsx
+src/components/chat/tools/BashOutput.edge.test.tsx
+src/components/chat/tools/FileReadPreview.pdf-notices.test.tsx
+src/components/chat/ChatScreen.tool-replay-parity.test.tsx
+src/components/chat/tools/toolResultSentinels.precedence.test.tsx
+src/components/chat/ChatScreen.f4-ghost-thinking-indicator.test.tsx
+src/components/chat/ChatScreen.task-card-live-to-saved.test.tsx
+src/components/chat/ChatScreen.reply-label.test.tsx
+src/lib/toolVisibility.registry.test.ts
+src/lib/toolVisibility.test.ts
+src/store/chat.error-terminal.test.ts
+src/store/chat.judge-conclusion-failed.test.tsx
+src/store/chat.llm-error.test.ts
+tests/e2e/fixtures/stop-notice-frames.test.ts
+src/components/ui/popupHost.test.tsx

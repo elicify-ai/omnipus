@@ -1,3 +1,5 @@
+import { beforeEach as probeBeforeEach } from 'vitest'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 // PermissionDenied sentinel rendering — issue #618.
 //
 // Before this fix, permission_denied had NO SPA detector at all: the payload
@@ -182,4 +184,9 @@ describe('ToolCallBadge — permission-denied sentinel (issue #618)', () => {
     )
     expect(screen.getByTestId('tool-call-badge')).toHaveTextContent('Permission denied')
   })
+})
+
+// PROBE: applied after the file's own reset hook (registration order).
+probeBeforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
 })

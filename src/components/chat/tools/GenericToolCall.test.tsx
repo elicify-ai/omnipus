@@ -2,16 +2,23 @@
 // Traces to: temporal-puzzling-melody.md §Wave 1 W1-4 (TS half)
 
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, within } from '@testing-library/react'
 import { act } from 'react'
 import { GenericToolCall } from './GenericToolCall'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { humanizeToolName } from '@/lib/humanizeToolName'
 import type { MessagePartStatus } from '@assistant-ui/react'
 
 const COMPLETE_STATUS: MessagePartStatus = { type: 'complete' }
 const RUNNING_STATUS: MessagePartStatus = { type: 'running' }
 
 // ── W1-4: truncated sentinel rendering ───────────────────────────────────────
+
+// Notifications spec §12.2 row L6 (D75 a): at Normal a tool row is a
+// name-only line, so the checks of the full row run at Verbose.
+beforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
+})
 
 describe('GenericToolCall — truncated result sentinel', () => {
   it('renders truncation banner with human-readable size when _truncated is true', () => {
@@ -139,13 +146,13 @@ describe('GenericToolCall — delegation-denied result sentinel', () => {
   // itself is pinned by the test at the end of this block.
   beforeEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
   })
 
   afterEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
   })
 
@@ -265,7 +272,7 @@ describe('GenericToolCall — delegation-denied result sentinel', () => {
     // Issue #617: producible pairing (result + status:complete + error) —
     // see the first test in this describe block for the full rationale.
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
     const hidden = render(
       <GenericToolCall
@@ -279,7 +286,7 @@ describe('GenericToolCall — delegation-denied result sentinel', () => {
     hidden.unmount()
 
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(
       <GenericToolCall
@@ -412,13 +419,13 @@ describe('GenericToolCall — flat text-line status dot', () => {
   describe('delegation-denied variant (verbose forced on)', () => {
     beforeEach(() => {
       act(() => {
-        useChatPreferencesStore.setState({ verboseChatEnabled: true })
+        useChatPreferencesStore.setState({ detailLevel: 'verbose' })
       })
     })
 
     afterEach(() => {
       act(() => {
-        useChatPreferencesStore.setState({ verboseChatEnabled: false })
+        useChatPreferencesStore.setState({ detailLevel: 'normal' })
       })
     })
 
@@ -565,11 +572,11 @@ describe('GenericToolCall — caret lives inside the toggle button (clickable ex
 describe('GenericToolCall — verbose chat gate', () => {
   beforeEach(() => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: false })
+      useChatPreferencesStore.setState({ detailLevel: 'normal' })
     })
   })
 
-  it('a ToolSearch call renders nothing when verboseChatEnabled is false', () => {
+  it('at Normal a ToolSearch call is a name-only line', () => {
     render(
       <GenericToolCall
         toolName="ToolSearch"
@@ -578,11 +585,14 @@ describe('GenericToolCall — verbose chat gate', () => {
       />
     )
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    const line = screen.getByTestId('tool-call-compact-line')
+    expect(line).toHaveAttribute('data-tool', 'ToolSearch')
+    expect(line.textContent).toBe(humanizeToolName('ToolSearch'))
   })
 
   it('a ToolSearch call renders normally when verboseChatEnabled is true', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(
       <GenericToolCall
@@ -606,7 +616,10 @@ describe('GenericToolCall — verbose chat gate', () => {
         status={{ type: 'incomplete', reason: 'error' } as MessagePartStatus}
       />
     )
-    expect(screen.getByTestId('tool-call-badge')).toBeInTheDocument()
+    expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    const line = screen.getByTestId('tool-call-compact-line')
+    expect(line).toHaveAttribute('data-tool', 'ToolSearch')
+    expect(line.textContent).toBe(humanizeToolName('ToolSearch'))
   })
 
   it('a ToolSearch call that succeeded but whose result is a _marshal_error sentinel is VISIBLE even when verboseChatEnabled is false', () => {
@@ -618,7 +631,10 @@ describe('GenericToolCall — verbose chat gate', () => {
         status={COMPLETE_STATUS}
       />
     )
-    expect(screen.getByTestId('tool-call-badge')).toBeInTheDocument()
+    expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    const line = screen.getByTestId('tool-call-compact-line')
+    expect(line).toHaveAttribute('data-tool', 'ToolSearch')
+    expect(line.textContent).toBe(humanizeToolName('ToolSearch'))
   })
 
   // ADR-091 D7/AC-7: the parent's chat must show exactly the one line a
@@ -635,6 +651,7 @@ describe('GenericToolCall — verbose chat gate', () => {
       />
     )
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('an explicit blocking delegate call also renders no badge when verbose is off', () => {
@@ -646,11 +663,12 @@ describe('GenericToolCall — verbose chat gate', () => {
       />
     )
     expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    expect(screen.queryByTestId('tool-call-compact-line')).toBeNull()
   })
 
   it('a delegate run renders a badge once verbose chat is on (AC-9)', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(
       <GenericToolCall
@@ -677,7 +695,7 @@ describe('GenericToolCall — verbose chat gate', () => {
 
   it('a delegate status poll renders once verbose chat is enabled', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     render(
       <GenericToolCall
@@ -697,7 +715,10 @@ describe('GenericToolCall — verbose chat gate', () => {
         status={COMPLETE_STATUS}
       />
     )
-    expect(screen.getByTestId('tool-call-badge')).toBeInTheDocument()
+    expect(screen.queryByTestId('tool-call-badge')).toBeNull()
+    const line = screen.getByTestId('tool-call-compact-line')
+    expect(line).toHaveAttribute('data-tool', 'remember')
+    expect(line.textContent).toBe(humanizeToolName('remember'))
   })
 
   // ADR-091 D7/AC-7: delegate never consults isError/marshalErr at all — a
@@ -745,7 +766,7 @@ describe('GenericToolCall — verbose chat gate', () => {
 
   it('both the hidden delegate-status-poll and background-bash _marshal_error cases above become visible once verbose chat is enabled', () => {
     act(() => {
-      useChatPreferencesStore.setState({ verboseChatEnabled: true })
+      useChatPreferencesStore.setState({ detailLevel: 'verbose' })
     })
     const { unmount } = render(
       <GenericToolCall
@@ -849,5 +870,41 @@ describe('GenericToolCall — file-exists refusal sentinel (ADR-059 W5)', () => 
       />
     )
     expect(screen.queryByTestId('result-file-exists')).not.toBeInTheDocument()
+  })
+})
+
+// Notifications spec §12.2 row L6: the name only at Normal, line + result at
+// Verbose, line + result + raw at Debug.
+describe('what a generic tool row shows at each detail level (notifications spec §12.2 row L6)', () => {
+  const row = () => (
+    <GenericToolCall
+      toolName="mcp_github_create_issue"
+      args={{ title: 'raw-param-marker' }}
+      result={{ note: 'result-marker' }}
+      status={COMPLETE_STATUS}
+    />
+  )
+
+  afterEach(() => act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' })))
+
+  it('at Normal the row names the tool only: no icon, control, result, parameters or raw form', () => {
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'normal' }))
+    const { container } = render(row())
+    expect(container.textContent?.trim()).toBe(humanizeToolName('mcp_github_create_issue'))
+    expect(container.querySelectorAll('button, pre, svg, [role="img"], .animate-spin, [class*="rounded-full"]')).toHaveLength(0)
+    expect(screen.queryByTestId('tool-call-raw')).toBeNull()
+  })
+
+  it('the raw form is missing at Verbose and present at Debug', () => {
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'verbose' }))
+    render(row())
+    expect(screen.queryByTestId('tool-call-raw')).toBeNull()
+
+    act(() => useChatPreferencesStore.setState({ detailLevel: 'debug' }))
+    const raw = screen.getByTestId('tool-call-raw')
+    const closed = within(raw).queryByRole('button', { expanded: false })
+    if (closed) fireEvent.click(closed)
+    expect(raw).toHaveTextContent('mcp_github_create_issue')
+    expect(raw).toHaveTextContent('raw-param-marker')
   })
 })

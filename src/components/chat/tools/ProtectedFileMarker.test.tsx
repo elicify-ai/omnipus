@@ -1,3 +1,5 @@
+import { beforeEach as probeBeforeEach } from 'vitest'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 // #1284 fix round 1 — the structured protected-internal-file marker.
 // Oracle: contracts/asyncapi.yaml PermissionDenied.code ("Present with
 // exactly this value when the refusal is Omnipus's protected-internal-file
@@ -63,4 +65,9 @@ describe('#1284 structured marker', () => {
     expect(resolveToolResult(text)).toEqual({ kind: 'protectedFile', message: text })
     expect(resolveToolResult(undefined, text)).toEqual({ kind: 'protectedFile', message: text })
   })
+})
+
+// PROBE: applied after the file's own reset hook (registration order).
+probeBeforeEach(() => {
+  useChatPreferencesStore.setState({ detailLevel: 'verbose' })
 })

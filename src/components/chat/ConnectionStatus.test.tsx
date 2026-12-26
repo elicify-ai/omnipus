@@ -1,5 +1,5 @@
 import { Profiler } from 'react'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   AssistantConnectionStatus,
@@ -146,25 +146,28 @@ describe('AssistantConnectionStatus', () => {
 })
 
 describe('ChatConnectionStatusLine', () => {
+  // Notifications spec §11.3 (D84): the two sentences are
+  // exact. Each is always visible on the line and announced through its live
+  // status region, so the tooltip is allowed to go.
   it.each([
-    [
-      'offline',
-      'No internet connection. Your agents keep working.',
-      'No internet connection. Your agents keep working.',
-      "Your device isn't connected to the internet. Omnipus reconnects on its own when it's back — your messages and your agents' work are kept.",
-    ],
-    [
-      'unreachable',
-      "Can't reach Omnipus right now. Your agents keep working.",
-      "Can't reach Omnipus right now. Your agents keep working.",
-      "Omnipus isn't responding at the moment. It will keep trying on its own — your messages and your agents' work are kept.",
-    ],
-  ] as const)('renders the exact %s copy, screen-reader label, and tooltip', (state, copy, label, tooltip) => {
+    ['offline', "Your device isn't connected to the internet. This page reconnects on its own when it's back — your messages and your agents' work are kept."],
+    ['unreachable', "Can't reach the server right now. This page reconnects on its own when it's back."],
+  ] as const)('renders the exact %s copy, visible and announced to screen readers (no tooltip)', (state, copy) => {
     render(<ChatConnectionStatusLine state={state} />)
-    expect(screen.getByTestId('connection-status-line')).toHaveTextContent(copy)
-    const icon = screen.getByRole('button', { name: label })
-    fireEvent.focus(icon)
-    expect(screen.getByRole('tooltip')).toHaveTextContent(tooltip)
+    const line = screen.getByTestId('connection-status-line')
+    expect(line).toHaveTextContent(copy)
+    // The sentence sits in the line's own live region. (The retry button has a
+    // second, empty announcer of its own, so the line is checked directly.)
+    expect(line).toHaveAttribute('role', 'status')
+    expect(line).toHaveAttribute('aria-live', 'polite')
+    const sentence = within(line).getByText(copy)
+    expect(sentence).toBeVisible()
+    expect(sentence.closest('.sr-only, [aria-hidden="true"]'), 'visible to everyone and announced').toBeNull()
+
+    const retry = screen.getByRole('button', { name: 'Try again' })
+    act(() => retry.focus())
+    expect(retry).toHaveFocus()
+    expect(screen.queryByRole('tooltip'), 'no tooltip adds a second claim').toBeNull()
   })
 
   it('renders the exact recovery confirmation', () => {
@@ -315,7 +318,7 @@ describe('ChatConnectionNotice timing', () => {
 
     act(() => vi.advanceTimersByTime(120_000))
     expect(screen.getByTestId('connection-status-line')).toHaveTextContent(
-      "Can't reach Omnipus right now. Your agents keep working. · Try again",
+      "Can't reach the server right now. This page reconnects on its own when it's back. · Try again",
     )
 
     act(() => {
