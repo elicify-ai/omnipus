@@ -207,8 +207,9 @@ var holdMetClaimRetryWaits = []time.Duration{
 // met goal_claim (iteration 2) and the plain text that ends the turn once
 // goal_claim's result is in (iteration 3) — all under one turn id, then
 // turn_end. The engine may refuse a met claim while a direct sub-agent still
-// runs ("N sub-agents are still running"); the script then waits 100 ms and
-// claims again, as a real agent does, so every refused claim adds exactly one
+// runs ("N sub-agents are still running"); the script then waits a growing
+// time (100 ms … 6.4 s) and claims again, as a real agent does, so every
+// refused claim adds exactly one
 // further model call to the SAME turn. The base below is the three-call
 // minimum; the baseline asserts base + refused, never a bare three. Approving
 // the card judges the held claim and ends the run with no further parent
@@ -272,7 +273,8 @@ type holdScriptRoot struct {
 	// awaitMetClaim marks the one test whose parent claims status met. Its
 	// script then behaves like a real agent at the engine's claim gate: when
 	// the newest goal_claim answer in the request it receives is the refusal
-	// "N sub-agents are still running", it waits 100 ms and claims again (the
+	// "N sub-agents are still running", it waits a growing time (100 ms … 6.4 s)
+	// and claims again (the
 	// retry's evidence line differs, so no two consecutive calls are
 	// identical), counts the refused claims, and once the claim is accepted
 	// ends its turn with plain text. ANY OTHER goal_claim error is recorded
@@ -324,15 +326,17 @@ func (p *holdScriptRoot) newestMetClaimAnswer(msgs []providers.Message) (string,
 }
 
 // metClaimContinue decides the parent's next step from the newest goal_claim
-// answer, and returns a non-nil response when the turn must continue with a
-// re-claim. It returns a non-nil error only when the context ends during a
-// retry wait, so an ended context is never taken for "no retry needed, close
-// the turn". Each answer is counted (and acted on) exactly once, by its tool
-// call id: a duplicate delivery of an already-used answer, a missing or empty
-// newest answer, and any answer that is neither the refusal nor an accepted
-// claim payload are recorded as the claim failure for the test to report at
-// once. Two different refusals stay allowed — one count per refusal answer.
-func (p *holdScriptRoot) metClaimContinue(ctx context.Context, msgs []providers.Message) (*providers.LLMResponse, error) {
+// answer. resp is non-nil only together with again=true, i.e. when the turn
+// must continue with a new claim to send; again=false with a nil error means
+// "no further claim, end the turn as before", and a non-nil error means the
+// context ended during a retry wait, so an ended context is never taken for
+// "no retry needed, close the turn". Each answer is counted (and acted on)
+// exactly once, by its tool call id: a duplicate delivery of an already-used
+// answer, a missing or empty newest answer, and any answer that is neither
+// the refusal nor an accepted claim payload are recorded as the claim failure
+// for the test to report at once. Two different refusals stay allowed — one
+// count per refusal answer.
+func (p *holdScriptRoot) metClaimContinue(ctx context.Context, msgs []providers.Message) (resp *providers.LLMResponse, again bool, err error) {
 	id, answer := p.newestMetClaimAnswer(msgs)
 	p.mu.Lock()
 	if answer == "" {
@@ -340,7 +344,7 @@ func (p *holdScriptRoot) metClaimContinue(ctx context.Context, msgs []providers.
 			p.claimFailureAnswer = "no newest goal_claim answer found in the request (missing or empty) — the script stopped claiming"
 		}
 		p.mu.Unlock()
-		return nil, nil
+		return nil, false, nil
 	}
 	if p.usedClaimAnswers == nil {
 		p.usedClaimAnswers = make(map[string]bool)
@@ -350,7 +354,7 @@ func (p *holdScriptRoot) metClaimContinue(ctx context.Context, msgs []providers.
 			p.claimFailureAnswer = fmt.Sprintf("goal_claim answer %q was already used — the same model call was delivered twice, so the newest answer is not a new call's answer", id)
 		}
 		p.mu.Unlock()
-		return nil, nil
+		return nil, false, nil
 	}
 	p.usedClaimAnswers[id] = true
 	p.mu.Unlock()
@@ -370,7 +374,7 @@ func (p *holdScriptRoot) metClaimContinue(ctx context.Context, msgs []providers.
 					len(holdMetClaimRetryWaits), retry)
 			}
 			p.mu.Unlock()
-			return nil, nil
+			return nil, false, nil
 		}
 		// As a real agent: wait before claiming again, the wait growing each
 		// time (100 ms … 6.4 s) so a slow helper is affordable within the
@@ -380,7 +384,7 @@ func (p *holdScriptRoot) metClaimContinue(ctx context.Context, msgs []providers.
 		case <-timer.C:
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
 		// The evidence line differs per retry, so no two consecutive calls
 		// are identical.
@@ -388,11 +392,11 @@ func (p *holdScriptRoot) metClaimContinue(ctx context.Context, msgs []providers.
 		return &providers.LLMResponse{ToolCalls: []providers.ToolCall{l11263Call(
 			fmt.Sprintf("approval-met-retry-%d", retry), "goal_claim",
 			map[string]any{"status": "met",
-				"evidence": fmt.Sprintf("%s (claim retry %d after the engine refused the previous claim)", base, retry)})}}, nil
+				"evidence": fmt.Sprintf("%s (claim retry %d after the engine refused the previous claim)", base, retry)})}}, true, nil
 	case strings.Contains(answer, `"status":"met"`):
 		// Accepted and recorded: end the turn with plain text (the proven
 		// shape — one turn, the text after the claim's result).
-		return nil, nil
+		return nil, false, nil
 	default:
 		// Any other goal_claim error is not retried: record it for the test
 		// to report at once and end the turn.
@@ -401,7 +405,7 @@ func (p *holdScriptRoot) metClaimContinue(ctx context.Context, msgs []providers.
 			p.claimFailureAnswer = answer
 		}
 		p.mu.Unlock()
-		return nil, nil
+		return nil, false, nil
 	}
 }
 
@@ -481,11 +485,11 @@ func (p *holdScriptRoot) Chat(ctx context.Context, msgs []providers.Message, _ [
 		// and re-claims after the engine's refusal; anything else ends the
 		// turn (accepted claims end it with text, other errors are recorded).
 		if p.awaitMetClaim {
-			resp, err := p.metClaimContinue(ctx, msgs)
+			resp, again, err := p.metClaimContinue(ctx, msgs)
 			if err != nil {
 				return nil, err
 			}
-			if resp != nil {
+			if again {
 				return resp, nil
 			}
 		}
