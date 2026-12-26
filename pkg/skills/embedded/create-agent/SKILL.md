@@ -1,9 +1,9 @@
 ---
 name: create-agent
-description: Use when the user wants a new agent created in a workspace, or an existing agent added to that workspace unchanged — the Add agent flow (W1).
+description: Use when the user wants a new agent created in a workspace, or an existing agent added to that workspace unchanged — the Add agent flow.
 metadata:
   category: tools
-  display_name: Create Agent (W1)
+  display_name: Create Agent
 ---
 # Create an agent in this workspace (W1)
 

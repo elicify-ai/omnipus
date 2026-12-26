@@ -87,7 +87,7 @@ export function RequestMountApprovalPreview({ args, agentName, sessionId }: Tool
         {agentName} will be able to change files in this folder until you remove it.
       </p>
       <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
-        Agents can already read files anywhere on this Mac that your account can read; declining
+        Agents can already read files anywhere on this computer that your account can read; declining
         keeps this folder read-only for {agentName}, it does not hide it.
       </p>
     </div>

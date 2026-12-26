@@ -1520,10 +1520,11 @@ func sysagentFastUpsert(al *agent.AgentLoop, home string, reloadTrigger func() e
 // wireSystemTools wires system-tool dependencies and refreshes the central builtin registry.
 func (rc *runContextWithOptions) wireSystemTools() {
 	sysAgentDeps := &systools.Deps{
-		Home:         rc.homePath,
-		ConfigPath:   rc.configPath,
-		GetCfg:       rc.agentLoop.GetConfig,
-		MutateConfig: rc.agentLoop.MutateConfig,
+		Home:                rc.homePath,
+		ConfigPath:          rc.configPath,
+		GetCfg:              rc.agentLoop.GetConfig,
+		MutateConfig:        rc.agentLoop.MutateConfig,
+		MutateConfigContext: rc.agentLoop.MutateConfigContext,
 		// Skills & Tools C-19: system-agent saves are named operations,
 		// each one config.UpdateConfigFile call.
 		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {

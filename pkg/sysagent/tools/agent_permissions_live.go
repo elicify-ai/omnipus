@@ -12,6 +12,7 @@ package systools
 // every permission a mutation changes.
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
@@ -19,18 +20,28 @@ import (
 )
 
 // applyStoredPermissionsLive copies the agent's stored tool and skill values
-// into its live config entry. Without a wired MutateConfig (no running agent
-// loop) there is nothing live to change. An agent with no live entry has no
-// running allowances to end.
-func applyStoredPermissionsLive(d *Deps, store *agentstore.Store, id string) error {
-	if d == nil || d.MutateConfig == nil {
+// into its live config entry. Production carries the tool's chat context to
+// the existing allowance-ending writer. An older contextless hook keeps its
+// previous behavior; without either hook there is no running loop to change.
+// An agent with no live entry has no running allowances to end.
+func applyStoredPermissionsLive(ctx context.Context, d *Deps, store *agentstore.Store, id string) error {
+	if d == nil {
+		return nil
+	}
+	mutate := d.MutateConfig
+	if d.MutateConfigContext != nil {
+		mutate = func(fn func(*config.Config) error) error {
+			return d.MutateConfigContext(ctx, fn)
+		}
+	}
+	if mutate == nil {
 		return nil
 	}
 	rec, err := store.Get(id)
 	if err != nil {
 		return fmt.Errorf("the permissions were saved, but the running agent could not be updated: %w", err)
 	}
-	err = d.MutateConfig(func(cfg *config.Config) error {
+	err = mutate(func(cfg *config.Config) error {
 		for i := range cfg.Agents.List {
 			if cfg.Agents.List[i].ID == id {
 				cfg.Agents.List[i].Tools = rec.Tools

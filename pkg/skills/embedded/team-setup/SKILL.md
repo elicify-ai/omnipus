@@ -1,9 +1,9 @@
 ---
 name: team-setup
-description: Use when the user wants a whole team set up for a workspace — the Set up a team flow or an accepted workspace offer (W18).
+description: Use when the user wants a whole team set up for a workspace — the Set up a team flow or an accepted workspace offer.
 metadata:
   category: tools
-  display_name: Set Up a Team (W18)
+  display_name: Set Up a Team
 ---
 # Set up a whole team for a workspace (W18)
 

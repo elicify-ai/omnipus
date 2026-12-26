@@ -8,7 +8,10 @@
 // lookup uses the exact concrete type, so the key type must be shared).
 package ctxkey
 
-// UserContextKey is the context key for storing the authenticated *config.UserConfig.
+// UserContextKey stores an authenticated *config.UserConfig on a request
+// context or a session-owner username string on an attribution context.
+// audit.extractActor is the shared audit reader for both forms. A username
+// string carries attribution only, not request authentication.
 type UserContextKey struct{}
 
 // CLITokenContextKey marks a request as authenticated via the machine-only
