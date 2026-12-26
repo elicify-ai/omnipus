@@ -191,6 +191,32 @@ func applyN2Final(llm *LLMError, pe *ProviderError, err error) {
 	}
 }
 
+// applyStreamProviderAnswer fills the final line of a stream that the
+// provider ended with its own error code (a server fault, or a code the kind
+// table does not know): the provider answered, so the line is
+// provider_error's API line with the provider's own words, extracted and
+// masked as for an HTTP answer, and the class is "api" (notifications spec
+// §7.4, §13.2, §13.3). A server fault stays retryable like a 408 or 5xx
+// answer; an unknown code keeps provider_error's own rule.
+func applyStreamProviderAnswer(llm *LLMError, failed error, serverFault bool) {
+	llm.Code = CodeProviderError
+	llm.Retryable = isRetryable(CodeProviderError) || serverFault
+	llm.FailureClass = string(providers.FailureClassAPI)
+	if llm.Provider == "" {
+		llm.Provider, llm.Model, llm.Host = attemptIdentity(failed)
+	}
+	if llm.ProviderSays == "" {
+		llm.ProviderSays = attemptProviderSays(failed)
+	}
+	f := n2Facts{Provider: llm.Provider, Host: llm.Host, Says: llm.ProviderSays}
+	if sentence, ok := n2FinalMessage(CodeProviderError, f); ok {
+		llm.Message = sentence
+		llm.ProviderMessage = true
+	} else {
+		llm.Message = defaultUserMessage(CodeProviderError)
+	}
+}
+
 // providerFailureClass is the §7.4/§14.1 class of a provider failure:
 // "api" when the provider answered with an error status, else the class
 // the shared classifier reads off err ("network" or "api"); "" for the

@@ -85,6 +85,7 @@ var LLMErrorCodes = []string{
 	"agent_request_limit",
 	"tool_assembly_duplicate",
 	"transcript_save_failed",
+	"reply_not_saved",
 	"goal_state_unavailable",
 	"external_cli_not_found",
 	"external_cli_invalid_config",
@@ -136,6 +137,7 @@ var LLMErrorUserMessages = map[string]string{
 	"agent_request_limit":            "I've reached my limit of model requests for this hour. I can continue in {minutes} minutes, or you can raise the limit in Settings.",
 	"tool_assembly_duplicate":        "I couldn't get my tools ready because two of them have the same name, so this turn didn't run. We don't know why this happened; if it keeps happening, please report it to the Omnipus.ai team.",
 	"transcript_save_failed":         "This turn finished, but I couldn't save its final state. Recent messages may be missing from your history; check the answer above before repeating anything.",
+	"reply_not_saved":                "I couldn't add your message to this conversation: it couldn't be saved. What ran earlier in this turn is unaffected. Try sending it again.",
 	"goal_state_unavailable":         "I couldn't read the goal for this conversation, so I didn't continue working on it. Try again in a moment.",
 	"external_cli_not_found":         "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings.",
 	"external_cli_invalid_config":    "I couldn't start {cli}: the program could not be launched. Check the CLI worker's program path in Settings.",
@@ -187,6 +189,7 @@ var LLMErrorUserAttributions = map[string]LLMErrorAttribution{
 	"agent_request_limit":            LLMErrorAttributionConfig,
 	"tool_assembly_duplicate":        LLMErrorAttributionAmbiguous,
 	"transcript_save_failed":         LLMErrorAttributionAmbiguous,
+	"reply_not_saved":                LLMErrorAttributionAmbiguous,
 	"goal_state_unavailable":         LLMErrorAttributionAmbiguous,
 	"external_cli_not_found":         LLMErrorAttributionConfig,
 	"external_cli_invalid_config":    LLMErrorAttributionConfig,
@@ -322,6 +325,12 @@ var LLMErrorMessageVariants = map[string]map[string]string{
 	"tool_assembly_duplicate": {
 		"mcp": "I couldn't get my tools ready: two tools have the same name, and one comes from a connected MCP server. Check this agent's tools and MCP servers.",
 	},
+	"transcript_save_failed": {
+		"no_final_reply": "I couldn't save the record of this turn, which ended without a final reply. Check what already ran before deciding to repeat anything.",
+	},
+	"reply_not_saved": {
+		"not_sent": "I couldn't save your message, so it wasn't sent. Try sending it again.",
+	},
 	"external_cli_invalid_config": {
 		"no_program": "I couldn't start the coding program: its settings for this agent are missing or invalid. Check the agent's coding program settings.",
 	},
@@ -348,6 +357,7 @@ var LLMErrorNeutralMessages = map[string]string{
 	"agent_request_limit":            "This agent reached its limit of model requests for this hour. It can continue in {minutes} minutes, or the limit can be raised in Settings.",
 	"tool_assembly_duplicate":        "The agent's tools could not be made ready because two of them have the same name, so the turn didn't run. Why this happened is not known; if it keeps happening, please report it to the Omnipus.ai team.",
 	"transcript_save_failed":         "The run finished, but its final state could not be saved. Recent messages may be missing from the history; check the result before repeating any part of the task.",
+	"reply_not_saved":                "The message could not be added to this conversation because it could not be saved. What ran earlier in this turn is unaffected. Try sending it again.",
 	"goal_state_unavailable":         "The goal for this conversation could not be read, so the work did not continue. Try again in a moment.",
 	"external_cli_not_found":         "{cli} could not be launched. Check the CLI worker's program path in Settings.",
 	"external_cli_invalid_config":    "{cli} could not be launched. Check the CLI worker's program path in Settings.",
@@ -408,6 +418,12 @@ var LLMErrorNeutralVariants = map[string]map[string]string{
 	},
 	"tool_assembly_duplicate": {
 		"mcp": "The agent's tools could not be made ready: two tools have the same name, and one comes from a connected MCP server. Check the agent's tools and MCP servers.",
+	},
+	"transcript_save_failed": {
+		"no_final_reply": "The record of this turn, which ended without a final reply, could not be saved. Check what already ran before deciding to repeat anything.",
+	},
+	"reply_not_saved": {
+		"not_sent": "The message could not be saved, so it was not sent. Try sending it again.",
 	},
 	"external_cli_invalid_config": {
 		"no_program": "The coding program could not start: its settings for this agent are missing or invalid. Check the agent's coding program settings.",

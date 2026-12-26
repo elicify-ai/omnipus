@@ -80,6 +80,8 @@ const (
 	// CodeTranscriptSaveFailed: a record of the conversation could not be
 	// saved (B25: the settlement after an ordinary wake).
 	CodeTranscriptSaveFailed LLMErrorCode = "transcript_save_failed"
+	// CodeReplyNotSaved: the sender's own message could not be saved (B7).
+	CodeReplyNotSaved LLMErrorCode = "reply_not_saved"
 	// CodeGoalStateUnavailable: the goal state could not be read (B26).
 	CodeGoalStateUnavailable LLMErrorCode = "goal_state_unavailable"
 	// CodeExternalCLINotFound: the configured CLI program path is missing or
@@ -1158,6 +1160,12 @@ func translateTurnFailure(err, failed error) LLMError {
 		switch streamErr.Kind() {
 		case common.StreamErrorTransient:
 			code = CodeNetwork
+			if streamErr.IsServerFault() {
+				// Notifications spec §7.4: the provider answered with a
+				// server fault, so it is an API failure, as a 408 or 5xx
+				// status is.
+				code = CodeProviderError
+			}
 		case common.StreamErrorRateLimit:
 			code = CodeRateLimited
 		case common.StreamErrorBilling:
@@ -1182,18 +1190,28 @@ func translateTurnFailure(err, failed error) LLMError {
 		if streamErr.Code == common.StreamCodeSchemaEnforcementFailed {
 			code = CodeProviderError
 		}
-		return LLMError{
+		llm := LLMError{
 			Code:      code,
 			Message:   defaultUserMessage(code),
 			Retryable: isRetryable(code),
 			Detail:    turnErrorDetail(failed),
 		}
+		// The provider answered inside the stream: name it with the
+		// provider's own words, as for an HTTP answer. A failed format check
+		// keeps its own sentence (#2333).
+		if code == CodeProviderError && streamErr.Code != common.StreamCodeSchemaEnforcementFailed {
+			applyStreamProviderAnswer(&llm, failed, streamErr.IsServerFault())
+		}
+		return llm
 	}
 	// The sender's own message could not be saved (founder ruling 2026-10-11):
 	// the turn is refused and the sender sees only the fixed reply; the store's
 	// error stays in Detail and the log.
 	var notSaved *messageNotSavedError
-	if errors.As(err, &notSaved) {
+	if errors.As(err, &notSaved) && notSaved.stage != notSavedGeneric {
+		return notSavedStageLLMError(notSaved.stage, err)
+	}
+	if notSaved != nil {
 		return LLMError{
 			Code:      CodeUnknown,
 			Message:   messageNotSavedReply,
@@ -1520,8 +1538,10 @@ func typedExitError(code LLMErrorCode, cause error) LLMError {
 		Retryable: isRetryable(code),
 		Detail:    turnErrorDetail(cause),
 	}
-	// §13.7: the Judge's limit or the provider that did not answer.
-	applyErrorFacts(&llm, cause)
+	// §13.7: the Judge's limit or the provider that did not answer. After
+	// a chain of models only the last model that was called is named.
+	failed, _ := lastCalledFailure(cause)
+	applyErrorFacts(&llm, failed)
 	return llm
 }
 
@@ -1533,6 +1553,10 @@ func typedExitError(code LLMErrorCode, cause error) LLMError {
 func isRetryable(code LLMErrorCode) bool {
 	switch code {
 	case CodeRateLimited, CodeNetwork, CodeProviderStalled, CodeProviderEmptyReply, CodeTurnTimedOut:
+		return true
+	case CodeReplyNotSaved:
+		// §13.8.5 B7: the message itself was refused; sending it again is
+		// the fix (W9), as it was for the fixed not-saved reply.
 		return true
 	case CodeAgentRequestLimit:
 		// #1857 B3: the agent's own hourly request limit clears by itself

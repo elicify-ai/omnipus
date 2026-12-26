@@ -289,15 +289,39 @@ func (s *Store) recoverBadDoc(path, username string, reason error) (recipientDoc
 
 // loadForWrite reads a recipient's document under the lock, recovering a bad
 // file (recoverBadDoc). Caller holds withFileLock.
+//
+// Entries of a kind the contract no longer has are left out of the returned
+// document, so the next write removes them from the file (§8.5).
 func (s *Store) loadForWrite(path, username string) (recipientDoc, error) {
 	doc, bad, err := readDoc(path, username)
 	if err != nil {
 		return doc, err
 	}
 	if bad != nil {
-		return s.recoverBadDoc(path, username, bad)
+		doc, err = s.recoverBadDoc(path, username, bad)
+	} else {
+		doc, err = s.catchUpLocked(path, username, doc)
 	}
-	return s.catchUpLocked(path, username, doc)
+	if err != nil {
+		return doc, err
+	}
+	doc.Items = currentKinds(doc.Items)
+	return doc, nil
+}
+
+// currentKinds returns the entries whose kind is in the contract catalogue.
+// A stored entry of a removed kind (for example stop_notice, D68) is neither
+// shown, counted nor written back (§8.5). An entry with no kind names no
+// removed kind and stays: only the storage primitive Create can write one.
+// The result is a new slice.
+func currentKinds(items []Notification) []Notification {
+	kept := make([]Notification, 0, len(items))
+	for _, it := range items {
+		if _, ok := LookupKind(it.Type); ok || it.Type == "" {
+			kept = append(kept, it)
+		}
+	}
+	return kept
 }
 
 // catchUpLocked returns doc unchanged when its revision is at or above the
@@ -397,7 +421,7 @@ func (s *Store) list(username string) ([]Notification, int64, error) {
 			return nil, 0, lockErr
 		}
 	}
-	items := append([]Notification(nil), doc.Items...)
+	items := currentKinds(doc.Items)
 	sortNewestFirst(items)
 	return items, doc.Revision, nil
 }

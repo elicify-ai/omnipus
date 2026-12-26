@@ -138,7 +138,7 @@ func (rz *agentLoopRunTurnFinalize) finalizeTurn() (turnResult, error) {
 			// The strict chat-only write failed. Do not offer its synthetic
 			// prose to the deferred assistant finalizer; keep real narration.
 			rz.rc.rx.rr.rq.ri.rf.rt.ts.SetFinalContent("")
-			notSaved := &messageNotSavedError{role: "system", cause: noticeErr}
+			notSaved := &messageNotSavedError{role: "system", cause: noticeErr, stage: notSavedNoFinalReply}
 			rz.rc.rx.rr.rq.ri.rf.rt.al.reportSessionSaveFailure(rz.rc.rx.rr.rq.ri.rf.rt.ts, notSaved)
 			rz.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
 			return turnResult{}, notSaved
@@ -851,6 +851,9 @@ func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConducto
 		}
 		if _, err := rp.rc.rx.rr.rq.ri.rf.rt.ts.appendWindowMessage(rootMsg, rp.rc.rx.rr.rq.ri.rf.rt.al.inputProducer(rp.rc.rx.rr.rq.ri.rf.rt.ts)); err != nil {
 			rt := rp.rc.rx.rr.rq.ri.rf.rt
+			// §13.8.5 B7 root: this append runs before any model call or
+			// tool of the turn, so the message was not sent and nothing ran.
+			err = markNotSavedStage(err, notSavedRootAdmission)
 			var status TurnEndStatus
 			rp.rc.ret0, status, rp.rc.ret1 = rt.al.contextWindowTurnExit(rt.ts, rt.iteration, rt.llmModel, err)
 			rp.rc.rx.rr.rq.ri.turnStatus = status

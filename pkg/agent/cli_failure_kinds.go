@@ -664,6 +664,21 @@ func isSlotFreeCatalogueSentence(code LLMErrorCode, message string) bool {
 	return false
 }
 
+// isNamedSlotFreeVariant reports whether message is exactly one of code's own
+// named chat variants and carries no slot. The code's main sentence and the
+// variants of any other code never match.
+func isNamedSlotFreeVariant(code LLMErrorCode, message string) bool {
+	if message == "" || messageHasSlots(message) {
+		return false
+	}
+	for _, variant := range generated.LLMErrorMessageVariants[string(code)] {
+		if variant == message {
+			return true
+		}
+	}
+	return false
+}
+
 // matchesCatalogueSentence reports whether message is one of the code's chat
 // sentences with every slot filled. The code's provider sentence
 // (provider_message, the §6 sentence the provider-error handler assembles
@@ -687,8 +702,13 @@ func matchesCatalogueSentence(code LLMErrorCode, message string) bool {
 // at the live frame (WireLLMError) and at the persisted record
 // (persistErrorTranscript).
 //
-//   - A code whose sentences have no slots: message unchanged, not assembled
-//     (today's behaviour; provider-message trust is decided elsewhere).
+//   - A message that is, byte for byte, one of the code's own named
+//     variants with no slot: that message, assembled. The page shows a
+//     marked text as written and otherwise falls back to the code's main
+//     sentence, so a selected variant would never reach a person
+//     (notifications spec §11.4 item 4, 2026-12-26 addition).
+//   - A code whose sentences have no slots, any other message: unchanged,
+//     not assembled (provider-message trust is decided elsewhere).
 //   - A slotted code whose message is one of its sentences with every slot
 //     filled: that message, assembled.
 //   - Foreign text on a slotted code whose own sentence has no slot: that
@@ -698,6 +718,9 @@ func matchesCatalogueSentence(code LLMErrorCode, message string) bool {
 //     safe to show as sent — and one warning naming the code and the slot
 //     names that had no fact, never their values (F7). Never a raw slot.
 func assembledCatalogueSentence(code LLMErrorCode, message string) (string, bool) {
+	if isNamedSlotFreeVariant(code, message) {
+		return message, true
+	}
 	if !catalogueCodeHasSlots(code) || isSlotFreeCatalogueSentence(code, message) {
 		// Nothing was filled in: the plain sentence is shown as written and
 		// is not marked assembled (notifications spec §11.4 item 4).

@@ -69,8 +69,13 @@ func outcomeRelabelApplies(current, relabel LLMErrorCode) bool {
 // name it. A reply that started and then failed was not a refusal of the
 // request, so the image stamp is dropped here, before the live error and the
 // saved entry both read it (issue #2333).
+//
+// A last call the provider answered with a 408 or 5xx (an overload or a
+// server fault) was not a refusal of the request either: since notifications
+// spec §7.4 that answer is provider_error, which the stamp could otherwise
+// rename, so the stamp is dropped for it too.
 func (ts *turnState) translateFinalFailure(err error) LLMError {
-	if lastReplyFailed(err) {
+	if lastReplyFailed(err) || lastCallServerFault(err) {
 		ts.outcomeRelabel = ""
 	}
 	llm := TranslateTurnError(err)
@@ -88,6 +93,14 @@ func lastReplyFailed(err error) bool {
 	failed, _ := lastCalledFailure(err)
 	var streamErr *common.StreamProviderError
 	return errors.As(failed, &streamErr)
+}
+
+// lastCallServerFault reports whether the last provider call was answered
+// with a 408 or 5xx status. After a fallback chain only the last model that
+// was called counts.
+func lastCallServerFault(err error) bool {
+	failed, _ := lastCalledFailure(err)
+	return transientProviderAnswer(errorToProviderError(failed))
 }
 
 // endsAsTypedExit reports whether the turn ends on a stop or a time limit
