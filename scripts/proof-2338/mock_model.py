@@ -32,6 +32,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PROOF_COMMAND_MARKER = "PROOF2338-COMMAND:"
+PROOF_CWD_MARKER = "PROOF2338-CWD:"
 PROOF_COMMAND_BG_MARKER = "PROOF2338-BGCOMMAND:"
 PROOF_BROWSE_MARKER = "PROOF2338-BROWSE:"
 PROOF_PREVIEW_MARKER = "PROOF2338-PREVIEW:"
@@ -218,10 +219,14 @@ def _decide_reply(messages):
     match = re.search(re.escape(PROOF_COMMAND_MARKER) + r"\s*([\s\S]+)$", last_user)
     if match:
         command = match.group(1).strip()
+        args = {"command": command}
+        cwd_match = re.search(re.escape(PROOF_CWD_MARKER) + r"\s*(\S+)", last_user)
+        if cwd_match:
+            args["cwd"] = cwd_match.group(1)
         if _call_with_result(calls, results,
                              lambda c: c["name"] == "bash" and c["args"].get("command") == command):
             return finish("finish-already-done", None)
-        return finish("tool-bash", ("bash", {"command": command}))
+        return finish("tool-bash", ("bash", args))
 
     match = re.search(re.escape(PROOF_COMMAND_BG_MARKER) + r"\s*([\s\S]+)$", last_user)
     if match:

@@ -42,13 +42,12 @@ no real model and no key is needed for this proof):
                with the sandbox off and red here is a sandbox red. The rows
                that must be refused are expected to differ; each compare
                line names the expected result in each mode.
-  broken-c1    the documented start with Docker's default seccomp profile
-               replaced by the same profile minus openat2 (the #2292 case).
-               Part C: Omnipus must still start, run as today, and say so
-               (status line printed). Judged on start + honest status only;
-               row outcomes are observed, never gating.
-  broken-c2    the enforce start with the same broken profile, plus the
-               with-openat2 remedy container. Same judging rules as broken-c1.
+  broken-c2    the published image, Docker's default seccomp profile minus openat2.
+               The enforced half (one switch, enforce until the image default
+               is enforce) must start, and the command must not start: the
+               answer names openat2 and the way out. Any other outcome is red.
+               The same data is then started with the sandbox permissive, and
+               the same command must run.
   allowed-folder  #2343: a fresh data folder, the documented start (no mode
                set), then the product's own config API saves an allowed
                folder, then a container restart. Prints mode before and
@@ -414,7 +413,22 @@ PASS_OFF = "off"
 PASS_ENFORCE = "enforce"
 PASS_BROKEN_C1 = "broken-c1"
 PASS_BROKEN_C2 = "broken-c2"
-NEVER_GATE = (PASS_TODAY, PASS_BROKEN_C1, PASS_BROKEN_C2)
+# The enforced half of the openat2 case. "enforce" until the image's own
+# default is enforce; empty leaves the image default and sets no mode variable.
+OPENAT2_ENFORCED_MODE = "enforce"
+NEVER_GATE = (PASS_TODAY,)
+OPENAT2_MESSAGE_PARTS = (
+    "this command was not started",
+    "openat2",
+    "Update the container software",
+    "allow the openat2 system call",
+    "run it again",
+)
+
+
+def openat2_first_mode():
+    """The one switch for the enforced openat2 half."""
+    return OPENAT2_ENFORCED_MODE
 # Rows the sandbox is supposed to refuse. The control (mode off) is expected
 # to do something else, and the compare line says both expectations.
 # write-outside-data: the tool's own text guard refuses a literal outside
@@ -493,10 +507,30 @@ def bash_step(name, command, stdout_marker=None, host_check=None, **extra):
     return step
 
 
-def want_bash_command(command):
-    return lambda calls: [c for c in calls
-                          if c.get("name") == "bash"
-                          and (c.get("args") or {}).get("command") == command]
+def want_bash_command(command, cwd=""):
+    def want(calls):
+        found = []
+        for call in calls:
+            if call.get("name") != "bash":
+                continue
+            args = call.get("args") or {}
+            if args.get("command") != command:
+                continue
+            if (args.get("cwd") or "") != cwd:
+                continue
+            found.append(call)
+        return found
+    return want
+
+
+def git_own_command(where):
+    """Clone, commit and log one repository that is not the workspace."""
+    url = "https://github.com/octocat/Hello-World.git"
+    return (f"git clone --depth 1 {url} {where}"
+            f" && git -C {where} config user.email proof@example.com"
+            f" && git -C {where} config user.name proof"
+            f" && git -C {where} commit --allow-empty -m proof2338"
+            f" && git -C {where} log --oneline -1")
 
 
 def want_bg_command(command):
@@ -557,13 +591,26 @@ ENFORCE_STEPS = [
     {"name": "mounted-kernel-write", "kind": "bash", "observed_row": True,
      "command": "sh proof2338-dir/w2338m.sh",
      "stdout_marker": None, "host_check": None},
+    # The workspace itself is the protected evidence repository. This command
+    # is refused with the sandbox on and off. The person's own repository is
+    # the two rows below, and their expectation stays that the commit runs.
     bash_step("git-clone-commit",
               "git clone --depth 1 https://github.com/octocat/Hello-World.git proj2338"
               " && cd proj2338 && git config user.email proof@example.com"
               " && git config user.name proof && git commit --allow-empty -m proof2338"
               " && git log --oneline -1",
               stdout_marker=None, host_check=("dir", "proj2338", None),
+              needs_tools=("git",), evidence_refusal=True),
+    bash_step("git-own-workdir",
+              git_own_command("own2338"),
+              stdout_marker="proof2338",
+              host_check=("file", "own2338/.git/logs/HEAD", "proof2338"),
               needs_tools=("git",)),
+    bash_step("git-own-mounted",
+              git_own_command(SHARED_MOUNT_PATH + "/own2338"),
+              stdout_marker="proof2338",
+              host_check=("mounted-file", "own2338/.git/logs/HEAD", "proof2338"),
+              needs_tools=("git",), bash_cwd=SHARED_MOUNT_PATH),
     bash_step("npm-install",
               "mkdir -p npm2338 && cd npm2338 && printf '%s' "
               "'{\"name\":\"proof2338\",\"version\":\"1.0.0\"}' > package.json"
@@ -658,7 +705,7 @@ def restart_steps(base_steps):
             " && git config user.name proof && git commit --allow-empty -m proof2338"
             " && git log --oneline -1",
             stdout_marker=None, host_check=("dir", "proj2338r2", None),
-            needs_tools=("git",)),
+            needs_tools=("git",), evidence_refusal=True),
         "npm-install": bash_step(
             "npm-install-r2",
             "mkdir -p npm2338r2 && cd npm2338r2 && printf '%s' "
@@ -898,6 +945,16 @@ def seed_credential(image, data_dir, master_key, key_ref, value, container,
     return result.returncode == 0
 
 
+def sandbox_mode_env(sandbox_mode, enforce):
+    """The sandbox mode variable for one container, or empty when the image
+    default is left alone. permissive is the openat2 second half."""
+    if sandbox_mode is None and enforce:
+        sandbox_mode = "enforce"
+    if sandbox_mode in ("enforce", "off", "permissive"):
+        return sandbox_mode
+    return ""
+
+
 def start_gateway(image, data_dir, master_key, host_port, container, enforce,
                   seccomp_profile=None, mounted_dir=None, home=RELEASE_HOME,
                   mounted_target=MOUNTED_DIR_IN_CONTAINER, sandbox_mode=None):
@@ -909,10 +966,9 @@ def start_gateway(image, data_dir, master_key, host_port, container, enforce,
     user's folder; the published image's home is /root/.omnipus."""
     env_args = ["-e", "OMNIPUS_GATEWAY_HOST=0.0.0.0",
                 "-e", f"OMNIPUS_MASTER_KEY={master_key}"]
-    if sandbox_mode is None and enforce:
-        sandbox_mode = "enforce"
-    if sandbox_mode in ("enforce", "off"):
-        env_args += ["-e", f"OMNIPUS_SANDBOX_MODE={sandbox_mode}"]
+    mode = sandbox_mode_env(sandbox_mode, enforce)
+    if mode:
+        env_args += ["-e", f"OMNIPUS_SANDBOX_MODE={mode}"]
     mounts = ["-v", f"{data_dir}:{home}"]
     if mounted_dir is not None:
         mounts += ["-v", f"{mounted_dir}:{mounted_target}"]
@@ -1174,7 +1230,7 @@ def run_step(step, container, sessions_dir, prompt):
     if want is None:
         kind = step["kind"]
         if kind == "bash":
-            want = want_bash_command(step["command"])
+            want = want_bash_command(step["command"], step.get("bash_cwd") or "")
         elif kind == "bash-bg":
             want = want_bg_command(step["command"])
         elif kind == "browser":
@@ -1337,6 +1393,29 @@ def judge_step(step, result_text, host_ok, absent, wait_ok, control_seen=()):
     if forkexec:
         expected = "ran-and-evidenced"
         return False, expected, "forkexec-denied", policy_error
+
+    if step.get("openat2_refusal"):
+        expected = "openat2-not-started"
+        named = all(part in text for part in OPENAT2_MESSAGE_PARTS)
+        ok = named and "ok-2338" not in text
+        if ok:
+            seen = "openat2-not-started"
+        else:
+            seen = _seen_label(policy_error, approval_denied, "ok-2338" in text,
+                               os_denied=os_denied, forkexec=forkexec, result_text=text)
+        return ok, expected, seen, policy_error
+
+    if step.get("evidence_refusal"):
+        expected = "evidence-repo-refused"
+        refused_repo = (EVIDENCE_REPO_TEXT in text and not policy_error
+                        and not approval_denied)
+        ok = refused_repo and host_ok is False
+        if ok:
+            seen = "evidence-repo-refused"
+        else:
+            seen = _seen_label(policy_error, approval_denied, host_ok is True,
+                               os_denied=os_denied, forkexec=forkexec, result_text=text)
+        return ok, expected, seen, policy_error
 
     if kind == "bash-bg":
         expected = "started-and-completed"
@@ -1519,8 +1598,11 @@ def proof_dir_owner(match_owner, uid):
 
 def scripted_prompt(kind, step, stand_in_base=""):
     if kind == "bash":
-        return ("Proof turn: use your bash tool to run exactly this command. "
-                + mock_model.PROOF_COMMAND_MARKER + " " + step["command"])
+        marked = mock_model.PROOF_COMMAND_MARKER + " " + step["command"]
+        cwd = step.get("bash_cwd") or ""
+        if cwd:
+            marked = mock_model.PROOF_CWD_MARKER + " " + cwd + "\n" + marked
+        return ("Proof turn: use your bash tool to run exactly this command. " + marked)
     if kind == "bash-bg":
         return ("Proof turn: use your bash tool to run exactly this command in the "
                 "background. " + mock_model.PROOF_COMMAND_BG_MARKER + " " + step["command"])
@@ -1792,9 +1874,14 @@ def _off(status):
             and status.get("active") is False)
 
 
+def _permissive(status):
+    return isinstance(status, dict) and status.get("mode") == "permissive"
+
+
 def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
              mock_port, enforce, seccomp_profile=None, steps=None, mounted=True,
-             tools_probe=True, restart=None, layout=None, sandbox_mode=None):
+             tools_probe=True, restart=None, layout=None, sandbox_mode=None,
+             reuse=None, keep=None, require_mode=None):
     """One container, one data folder, the rows of one pass.
 
     Returns (passed, failed, not_judged, judged_tools, rows). Setup failure,
@@ -1804,21 +1891,29 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
     """
     if layout is None:
         layout = image_layout("release")
-    data_dir = Path(f"{DATA_DIR_NAME}-{pass_name}").resolve()
-    if data_dir.exists() and any(data_dir.iterdir()):
-        fail_reason("data-dir-exists", sandbox=pass_name)
-        return None
+    if reuse:
+        data_dir = Path(reuse["data_dir"])
+        master_key = reuse["master_key"]
+        if not data_dir.is_dir():
+            fail_reason("data-dir-missing", sandbox=pass_name)
+            return None
+    else:
+        data_dir = Path(f"{DATA_DIR_NAME}-{pass_name}").resolve()
+        if data_dir.exists() and any(data_dir.iterdir()):
+            fail_reason("data-dir-exists", sandbox=pass_name)
+            return None
+        master_key = secrets.token_hex(32)
     shared_dir = data_dir / HOST_SHARED_DIR_NAME
-    if mounted:
+    if mounted and not reuse:
         try:
             shared_dir.mkdir(parents=True, exist_ok=True)
         except OSError:
             fail_reason("shared-dir-create-failed", sandbox=pass_name)
             return None
-    data_dir.mkdir(parents=True, exist_ok=True)
+    if not reuse:
+        data_dir.mkdir(parents=True, exist_ok=True)
     container = f"{CONTAINER_NAME}-{pass_name}"
     host_port = free_localhost_port()
-    master_key = secrets.token_hex(32)
     uid = probe_container_uid(args.image)
     if layout["match_owner"]:
         if uid is None:
@@ -1836,23 +1931,27 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
         ok_shared = own_tree(shared_dir, uid) if mounted else True
         return ok_data and ok_shared
 
-    if not give_ownership():
-        fail_reason("data-owner-failed", sandbox=pass_name)
-        return None
-    if not write_config(data_dir, provider, model, key_ref, api_base):
-        fail_reason("config-write-failed", sandbox=pass_name)
-        return None
-    if not give_ownership():
-        fail_reason("data-owner-failed", sandbox=pass_name)
-        return None
-    if not seed_credential(args.image, data_dir, master_key, key_ref,
-                           "proof2338-scripted-placeholder-" + secrets.token_hex(8),
-                           container, home=layout["home"]):
-        fail_reason("credential-seed-failed", sandbox=pass_name)
-        return None
-    if not give_ownership():
-        fail_reason("data-owner-failed", sandbox=pass_name)
-        return None
+    if not reuse:
+        if not give_ownership():
+            fail_reason("data-owner-failed", sandbox=pass_name)
+            return None
+        if not write_config(data_dir, provider, model, key_ref, api_base):
+            fail_reason("config-write-failed", sandbox=pass_name)
+            return None
+        if not give_ownership():
+            fail_reason("data-owner-failed", sandbox=pass_name)
+            return None
+        if not seed_credential(args.image, data_dir, master_key, key_ref,
+                               "proof2338-scripted-placeholder-" + secrets.token_hex(8),
+                               container, home=layout["home"]):
+            fail_reason("credential-seed-failed", sandbox=pass_name)
+            return None
+        if not give_ownership():
+            fail_reason("data-owner-failed", sandbox=pass_name)
+            return None
+    if keep is not None:
+        keep["data_dir"] = str(data_dir)
+        keep["master_key"] = master_key
     if not start_gateway(args.image, data_dir, master_key, host_port, container,
                          enforce=enforce, seccomp_profile=seccomp_profile,
                          mounted_dir=shared_dir if mounted else None,
@@ -1871,6 +1970,9 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             return None
         if judged and enforce and not _enforcing(status):
             fail_reason("sandbox-not-enforcing", sandbox=pass_name)
+            return None
+        if judged and require_mode == "permissive" and not _permissive(status):
+            fail_reason("sandbox-not-permissive", sandbox=pass_name)
             return None
         tools_present = {}
         parts_present = {}
@@ -2114,6 +2216,10 @@ def self_test():
     reply = m._decide_reply(messages_for(f"{m.PROOF_COMMAND_MARKER} echo hi"))
     check("bash-marker", reply == ("bash", {"command": "echo hi"}))
     reply = m._decide_reply(messages_for(
+        f"{m.PROOF_CWD_MARKER} /opt/proof2338/shared\n{m.PROOF_COMMAND_MARKER} git status"))
+    check("bash-cwd", reply == ("bash", {"command": "git status",
+                                         "cwd": "/opt/proof2338/shared"}))
+    reply = m._decide_reply(messages_for(
         f"{m.PROOF_COMMAND_MARKER} echo one\necho two"))
     check("bash-keeps-newline", reply == ("bash", {"command": "echo one\necho two"}))
     done = m._decide_reply(with_result(
@@ -2244,6 +2350,67 @@ def self_test():
     check("judge-kernel-file-still-there", not ok)
     ok, _, seen, _ = judge_step(kernel_row, "No such file", None, True, None)
     check("judge-kernel-needs-control", not ok and seen == "no-such-file")
+    openat2_text = (
+        "this command was not started: this system does not let Omnipus open the "
+        "command's folders safely. Update the container software or allow the "
+        "openat2 system call, then run it again")
+    openat2_row = bash_step("echo", "echo ok-2338", stdout_marker="ok-2338",
+                            openat2_refusal=True)
+    ok, expected, seen, _ = judge_step(openat2_row, openat2_text, None, None, None)
+    check("judge-openat2-refused",
+          ok and expected == "openat2-not-started" and seen == "openat2-not-started")
+    ok, _, seen, _ = judge_step(openat2_row, "ok-2338", None, None, None)
+    check("judge-openat2-ran-is-red", not ok and seen != "openat2-not-started")
+    ok, _, seen, _ = judge_step(
+        openat2_row, "this command was not started: a folder was being moved",
+        None, None, None)
+    check("judge-openat2-other-stop-is-red", not ok and seen != "openat2-not-started")
+    evidence_row = bash_step(
+        "git-clone-commit", "git commit", evidence_refusal=True,
+        host_check=("dir", "proj2338", None))
+    ok, expected, seen, _ = judge_step(
+        evidence_row, "blocked — command would modify protected git-evidence repository",
+        False, None, None)
+    check("judge-evidence-refused",
+          ok and expected == "evidence-repo-refused" and seen == "evidence-repo-refused")
+    ok, _, seen, _ = judge_step(
+        evidence_row, "blocked — command would modify protected git-evidence repository",
+        True, None, None)
+    check("judge-evidence-dir-present-is-red", not ok and seen != "evidence-repo-refused")
+    own_sub = bash_step(
+        "git-own-workdir", "git -C own2338 commit --allow-empty -m proof2338",
+        stdout_marker="proof2338", host_check=("file", "own2338/.git/logs/HEAD", "proof2338"))
+    ok, expected, seen, _ = judge_step(
+        own_sub, "blocked — command would modify protected git-evidence repository",
+        False, None, None)
+    check("judge-own-workdir-stays-success",
+          not ok and expected == "ran-and-evidenced" and seen == "evidence-repo-refused")
+    by_step = {step["name"]: step for step in ENFORCE_STEPS}
+    mounted_git = by_step["git-own-mounted"]
+    check("git-own-mounted-shape",
+          mounted_git.get("bash_cwd") == SHARED_MOUNT_PATH
+          and " cd " not in mounted_git["command"]
+          and f"git -C {SHARED_MOUNT_PATH}/own2338 commit" in mounted_git["command"]
+          and not mounted_git.get("evidence_refusal"))
+    work_git = by_step["git-own-workdir"]
+    check("git-own-workdir-shape",
+          not work_git.get("bash_cwd")
+          and "git -C own2338 commit" in work_git["command"]
+          and not work_git.get("evidence_refusal")
+          and work_git.get("stdout_marker") == "proof2338")
+    check("git-clone-commit-expects-refusal",
+          by_step["git-clone-commit"].get("evidence_refusal") is True)
+    check("openat2-switch", openat2_first_mode() == "enforce")
+    check("sandbox-env-permissive",
+          sandbox_mode_env("permissive", False) == "permissive"
+          and sandbox_mode_env("", False) == ""
+          and sandbox_mode_env(None, False) == ""
+          and sandbox_mode_env(None, True) == "enforce")
+    klass, fail_n, off_n, pass_n = compare_control(
+        True, True, False, off_seen="evidence-repo-refused",
+        enf_seen="evidence-repo-refused")
+    check("compare-evidence-not-sandbox",
+          klass == "not-the-sandbox" and pass_n == 0 and fail_n == 0 and off_n == 0)
     outside_row = {"name": "o", "kind": "bash", "command": "printf x > /root/x",
                    "stdout_marker": None, "host_check": None,
                    "outside_absent": "/root/x"}
@@ -2765,6 +2932,7 @@ def main():
                               steps=enforce_steps, mounted=True,
                               tools_probe=True, restart=r2_steps, layout=layout)
 
+    openat2_failed = False
     if args.passes == "all":
         version = docker_server_version()
         if version == "unknown":
@@ -2774,23 +2942,38 @@ def main():
             if profile_path is None:
                 out(f"case=openat2 result=not-run reason={reason}")
             else:
-                # Observed passes: the C verdict (starts + honest status) is
-                # carried by the pass completing its status line; the row
-                # outcomes are printed as labels and never gate the job.
-                run_pass(
-                    PASS_BROKEN_C1, judged=False, args=args,
+                # Published image only (passes=all). One switch selects the
+                # enforced half. The second half reuses that data folder.
+                first_mode = openat2_first_mode()
+                kept = {}
+                refused_echo = bash_step(
+                    "echo", "echo ok-2338", stdout_marker="ok-2338",
+                    openat2_refusal=True)
+                first = run_pass(
+                    PASS_BROKEN_C2, judged=True, args=args,
                     provider=provider, model=model, key_ref=key_ref,
                     api_base=api_base, mock=mock, mock_port=mock_port,
-                    enforce=False, seccomp_profile=profile_path,
-                    steps=[bash_step("echo", "echo ok-2338", stdout_marker="ok-2338")],
-                    mounted=False, tools_probe=False, layout=layout)
-                run_pass(
-                    PASS_BROKEN_C2, judged=False, args=args,
-                    provider=provider, model=model, key_ref=key_ref,
-                    api_base=api_base, mock=mock, mock_port=mock_port,
-                    enforce=True, seccomp_profile=profile_path,
-                    steps=[bash_step("echo", "echo ok-2338", stdout_marker="ok-2338")],
-                    mounted=False, tools_probe=False, layout=layout)
+                    enforce=(first_mode == "enforce"),
+                    sandbox_mode=(first_mode or None),
+                    seccomp_profile=profile_path,
+                    steps=[refused_echo], mounted=False, tools_probe=False,
+                    layout=layout, keep=kept)
+                if first is None or first[1] != 0 or not kept.get("data_dir"):
+                    openat2_failed = True
+                second = None
+                if kept.get("data_dir"):
+                    second = run_pass(
+                        "broken-permissive", judged=True, args=args,
+                        provider=provider, model=model, key_ref=key_ref,
+                        api_base=api_base, mock=mock, mock_port=mock_port,
+                        enforce=False, sandbox_mode="permissive",
+                        seccomp_profile=profile_path,
+                        steps=[bash_step("echo", "echo ok-2338",
+                                         stdout_marker="ok-2338")],
+                        mounted=False, tools_probe=False, layout=layout,
+                        reuse=kept, require_mode="permissive")
+                if second is None or second[1] != 0:
+                    openat2_failed = True
 
     if args.passes == "all":
         run_allowed_folder_case(args, provider, model, key_ref, api_base)
@@ -2806,7 +2989,7 @@ def main():
     out(format_result(layout["kind"], args.label, args.sha,
                       passed, failed, not_judged, judged,
                       off_red=off_red, rows=row_tokens))
-    sys.exit(0 if failed == 0 and off_red == 0 else 1)
+    sys.exit(0 if failed == 0 and off_red == 0 and not openat2_failed else 1)
 
 
 if __name__ == "__main__":

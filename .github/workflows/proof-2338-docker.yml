@@ -18,8 +18,10 @@ name: Proof 2338 docker
 #      only OMNIPUS_SANDBOX_MODE=enforce. The heavy image judges git, npm and
 #      python. A row red with the sandbox off is counted on its own, not as
 #      a sandbox failure. Each job stays under 90 minutes.
-# The published-image job also observes today's start, the openat2 profile
-# case and the saved-allowed-folder case. A row whose tool or image part is
+# The published-image job also observes today's start and the saved-folder
+# case, and judges the openat2 profile: enforced, the command is not started
+# and the answer names openat2 and the way out; the same data in permissive
+# runs that command. The enforced mode is one switch in the proof. A row whose tool or image part is
 # missing is printed "not judged: not in image" and is neither a pass nor a
 # fail. The published image also runs one row that asks for git and must
 # hear the shell's ordinary "not found", not a sandbox refusal. The combiner
