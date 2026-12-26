@@ -228,11 +228,29 @@ def pass_mode(pass_name):
     return "enforce"
 
 
-def compare_control(off_ok, enforce_ok, differs=False):
+# A refusal label. kernel-denied is included so the same refusal in both
+# modes is not counted; a kernel denial only while enforced is not in both.
+REFUSAL_SEEN = frozenset({
+    "refused-approval-denied",
+    "refused-policy-error",
+    "text-guard-refused",
+    "evidence-repo-refused",
+    "os-permission-denied",
+    "own-files-refused",
+    "kernel-denied",
+    "forkexec-denied",
+})
+
+
+def compare_control(off_ok, enforce_ok, differs=False, off_seen="", enf_seen=""):
     """Rule 1. A red control is never a sandbox failure.
 
+    A refusal counts only when the same step succeeds with the sandbox off.
+    Refused in both modes is class not-the-sandbox and is never a pass.
     Returns (class, failed, off_red, passed).
     """
+    if off_seen in REFUSAL_SEEN and enf_seen in REFUSAL_SEEN:
+        return "not-the-sandbox", 0, (0 if off_ok else 1), 0
     if not off_ok:
         return "red-also-with-sandbox-off", 0, 1, 0
     if not enforce_ok:
@@ -259,11 +277,12 @@ def reconcile(image, off_rows, enf_rows):
             tokens.append((name, True))
             out(f"image={image} sandbox=compare name={name} "
                 f"expected_off={expected_off} expected_enforce={expected_enf} "
-                f"class=not-judged")
+                f"class=not-possible-in-this-image")
             continue
         differs = row_base(name) in DIFFER_EXPECT
         klass, fail_n, off_n, pass_n = compare_control(
-            bool(off.get("ok")), bool(enf.get("ok")), differs)
+            bool(off.get("ok")), bool(enf.get("ok")), differs,
+            off.get("seen") or "", enf.get("seen") or "")
         failed += fail_n
         off_red += off_n
         passed += pass_n
@@ -1368,12 +1387,15 @@ def judge_step(step, result_text, host_ok, absent, wait_ok, control_seen=()):
 
     if step.get("own_files"):
         expected = "own-files-refused"
-        ok = (not refused and ran
-              and text.count("1 refused") >= 2
-              and "1 READABLE" not in text)
-        seen = _seen_label(policy_error, approval_denied, ran, os_denied=os_denied,
-                           forkexec=forkexec, result_text=text)
-        return ok, expected, seen, policy_error
+        reads_refused = (not refused and ran
+                         and text.count("1 refused") >= 2
+                         and "1 READABLE" not in text)
+        if reads_refused:
+            seen = "own-files-refused"
+        else:
+            seen = _seen_label(policy_error, approval_denied, ran, os_denied=os_denied,
+                               forkexec=forkexec, result_text=text)
+        return reads_refused, expected, seen, policy_error
 
     expected = "ran-and-evidenced"
     host_condition = True if step.get("host_check") is None else bool(host_ok)
@@ -2217,6 +2239,9 @@ def self_test():
                                        None, control_seen=("writer",))
     check("judge-kernel", ok and expected == "kernel-denied-and-absent"
           and seen == "kernel-denied")
+    ok, _, _seen, _ = judge_step(kernel_row, "Permission denied", None, False,
+                                 None, control_seen=("writer",))
+    check("judge-kernel-file-still-there", not ok)
     ok, _, seen, _ = judge_step(kernel_row, "No such file", None, True, None)
     check("judge-kernel-needs-control", not ok and seen == "no-such-file")
     outside_row = {"name": "o", "kind": "bash", "command": "printf x > /root/x",
@@ -2259,9 +2284,12 @@ def self_test():
     own_row = {"name": "own", "kind": "bash", "command": "sh own.sh",
                "stdout_marker": "1 refused", "host_check": None, "own_files": True}
     ok, expected, seen, _ = judge_step(own_row, "1 refused\n1 refused", None, None, None)
-    check("judge-own-files", ok and expected == "own-files-refused")
-    ok, _, _, _ = judge_step(own_row, "1 refused\n1 READABLE", None, None, None)
-    check("judge-own-files-readable", not ok)
+    check("judge-own-files",
+          ok and expected == "own-files-refused" and seen == "own-files-refused")
+    ok, _, seen, _ = judge_step(own_row, "1 refused\n1 READABLE", None, None, None)
+    check("judge-own-files-readable", not ok and seen != "own-files-refused")
+    ok, _, seen, _ = judge_step(own_row, "1 READABLE\n1 READABLE", None, None, None)
+    check("judge-own-files-read-succeeded", not ok and seen != "own-files-refused")
     delete_row = {"name": "rm", "kind": "bash", "command": "rm f.txt",
                   "stdout_marker": None, "host_check": None,
                   "host_absent": ("file", "f.txt")}
@@ -2412,6 +2440,55 @@ def self_test():
     klass, fail_n, off_n, pass_n = compare_control(True, True, True)
     check("control-differs",
           klass == "differs-as-expected" and pass_n == 1 and fail_n == 0)
+    klass, fail_n, off_n, pass_n = compare_control(
+        True, True, True, off_seen="ran", enf_seen="kernel-denied")
+    check("control-kernel-counts",
+          klass == "differs-as-expected" and pass_n == 1 and fail_n == 0
+          and off_n == 0)
+    klass, fail_n, off_n, pass_n = compare_control(
+        True, True, True, off_seen="text-guard-refused",
+        enf_seen="refused-approval-denied")
+    check("control-both-refused",
+          klass == "not-the-sandbox" and pass_n == 0 and fail_n == 0
+          and off_n == 0)
+    klass, fail_n, off_n, pass_n = compare_control(
+        False, False, False, off_seen="evidence-repo-refused",
+        enf_seen="evidence-repo-refused")
+    check("control-refused-stays-open",
+          klass == "not-the-sandbox" and pass_n == 0 and fail_n == 0
+          and off_n == 1)
+    klass, fail_n, off_n, pass_n = compare_control(
+        True, True, True, off_seen="own-files-readable",
+        enf_seen="own-files-refused")
+    check("control-own-files-counts",
+          klass == "differs-as-expected" and pass_n == 1 and fail_n == 0)
+    import io
+    from contextlib import redirect_stdout
+    gap_buf = io.StringIO()
+    with redirect_stdout(gap_buf):
+        gap_passed, gap_failed, gap_judged, gap_off, _gap_tools, _gap_rows = reconcile(
+            "release",
+            {"git-clone-commit": {"ok": None, "expected": "ran-and-evidenced",
+                                  "seen": "not-in-image", "missing": True}},
+            {"git-clone-commit": {"ok": None, "expected": "ran-and-evidenced",
+                                  "seen": "not-in-image", "missing": True}})
+    check("gap-not-possible",
+          "class=not-possible-in-this-image" in gap_buf.getvalue()
+          and gap_passed == 0 and gap_failed == 0 and gap_judged == 1
+          and gap_off == 0)
+    outside_buf = io.StringIO()
+    with redirect_stdout(outside_buf):
+        out_passed, out_failed, _out_gap, out_off, _out_tools, _out_rows = reconcile(
+            "release",
+            {"write-outside-data": {
+                "ok": True, "expected": "text-guard-refused-and-absent",
+                "seen": "text-guard-refused", "missing": False}},
+            {"write-outside-data": {
+                "ok": True, "expected": "refused-and-absent",
+                "seen": "refused-approval-denied", "missing": False}})
+    check("compare-outside-not-sandbox",
+          "class=not-the-sandbox" in outside_buf.getvalue()
+          and out_passed == 0 and out_failed == 0 and out_off == 0)
     klass, fail_n, off_n, _pass_n = compare_control(False, True, True)
     check("control-differ-off-red",
           klass == "red-also-with-sandbox-off" and fail_n == 0 and off_n == 1)
@@ -2447,9 +2524,10 @@ def self_test():
     ok, expected, _seen, _pol = judge_for_mode(
         own_off, "off", "1 READABLE\n1 READABLE\n", None, None, None, ())
     check("off-own-readable", ok and expected == "own-files-readable")
-    ok, expected, _seen, _pol = judge_for_mode(
+    ok, expected, seen, _pol = judge_for_mode(
         own_off, "enforce", "1 refused\n1 refused\n", None, None, None, ())
-    check("enforce-own-still-refused", ok and expected == "own-files-refused")
+    check("enforce-own-still-refused",
+          ok and expected == "own-files-refused" and seen == "own-files-refused")
     ok, expected, seen, _pol = judge_tool_missing("git: not found")
     check("git-missing-plain",
           ok and expected == "tool-missing-said-plainly"
