@@ -12,6 +12,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -56,7 +57,7 @@ func TestWorkspaceDelete_DisposesBrowserProfileWhileFamilyOff(t *testing.T) {
 
 	// The profile — and with it the logins — must be gone.
 	_, statErr := os.Stat(dir)
-	require.True(t, os.IsNotExist(statErr),
+	require.True(t, errors.Is(statErr, os.ErrNotExist),
 		"the deleted workspace's browser profile must be disposed of even when the gateway "+
 			"booted with the family off — these are its live logins (got Stat err: %v, dir: %s)",
 		statErr, dir)
