@@ -16,13 +16,20 @@ let widths = 800
 let heights = [80, 80, 80]
 let reads = [0, 0, 0]
 
+// The average is a value read when needed after #1772 (8fb39cba5b): the probe
+// keeps the reader function and the assertion calls it at the moment it runs.
+// Rendering the number would show a stale value, because nothing renders again
+// when only the average changes (e.g. the inner-mutation assert below runs
+// after the sampling layout effect, without a second render).
+let readAverage: (() => number) | undefined
+
 function Probe({ sample }: { sample: number }) {
   void sample // Trigger a React layout sample WITHOUT changing any DOM attribute.
   const ref = useRef<HTMLDivElement>(null)
   const messages = useChatStore(state => state.messages)
   const viewport = useHistoryViewport(ref, messages)
+  readAverage = viewport.average
   return <div ref={ref} data-testid="cache-scroller">
-    <output data-testid="cache-average">{viewport.average}</output>
     <div data-history-content data-testid="rows-wrapper">
       {messages.map(message => <article key={message.id} data-history-anchor={message.historyPosition} data-history-position={message.historyPosition}>{message.content}</article>)}
     </div>
@@ -82,7 +89,8 @@ afterEach(() => {
 
 it('PTA-1: unchanged rows stay cached; an inner mutation re-reads only its row, outer layout attribute and width re-read all', () => {
   const view = render(<Probe sample={0} />)
-  expect(screen.getByTestId('cache-average')).toHaveTextContent(/^80$/)
+  expect(readAverage, 'instrument: the probe has rendered and exposed the average reader').toBeTypeOf('function')
+  expect(readAverage!()).toBe(80)
   expect(reads.every(n => n > 0), 'instrument: initial real viewport sample reads every drawn row').toBe(true)
   reads = [0, 0, 0]
   view.rerender(<Probe sample={1} />)
@@ -96,7 +104,7 @@ it('PTA-1: unchanged rows stay cached; an inner mutation re-reads only its row, 
     view.rerender(<Probe sample={2} />)
   })
   expect(reads, 'PTA-1: mutation inside first row invalidates ONLY first row').toEqual([1, 0, 0])
-  expect(Number(screen.getByTestId('cache-average').textContent), 'D5 arithmetic: (160 + 80 + 80) / 3').toBe(320 / 3)
+  expect(readAverage!(), 'D5 arithmetic: (160 + 80 + 80) / 3').toBe(320 / 3)
 
   reads = [0, 0, 0]
   act(() => {
@@ -105,14 +113,14 @@ it('PTA-1: unchanged rows stay cached; an inner mutation re-reads only its row, 
     view.rerender(<Probe sample={3} />)
   })
   expect(reads, 'PTA-1: layout class attribute OUTSIDE any row invalidates ALL row heights').toEqual([1, 1, 1])
-  expect(screen.getByTestId('cache-average')).toHaveTextContent(/^160$/)
+  expect(readAverage!()).toBe(160)
 
   reads = [0, 0, 0]
   heights = [240, 240, 240]
   widths = 1000
   view.rerender(<Probe sample={4} />)
   expect(reads, 'PTA-1: actual scroller width change invalidates ALL row heights').toEqual([1, 1, 1])
-  expect(screen.getByTestId('cache-average')).toHaveTextContent(/^240$/)
+  expect(readAverage!()).toBe(240)
   reads = [0, 0, 0]
   view.rerender(<Probe sample={5} />)
   expect(reads, 'cache becomes reusable again after the width sample, never always-invalidating').toEqual([0, 0, 0])
@@ -121,12 +129,12 @@ it('PTA-1: unchanged rows stay cached; an inner mutation re-reads only its row, 
 it('PTA-1: without MutationObserver EVERY unchanged component sample re-reads ALL rows', () => {
   vi.stubGlobal('MutationObserver', undefined)
   const view = render(<Probe sample={0} />)
-  expect(screen.getByTestId('cache-average')).toHaveTextContent(/^80$/)
+  expect(readAverage!()).toBe(80)
   expect(reads.every(n => n > 0), 'initial sampling still sees real browser geometry without an observer').toBe(true)
   for (const sample of [1, 2]) {
     reads = [0, 0, 0]
     view.rerender(<Probe sample={sample} />)
     expect(reads, `PTA-1: observer absent, sample ${sample} cannot claim any row is unchanged`).toEqual([1, 1, 1])
-    expect(screen.getByTestId('cache-average')).toHaveTextContent(/^80$/)
+    expect(readAverage!()).toBe(80)
   }
 })

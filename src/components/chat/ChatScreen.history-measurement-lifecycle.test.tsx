@@ -51,6 +51,12 @@ async function loadRows(rows: Message[], { sid = MAIN_ID, earlier = false, drawn
   return response
 }
 
+// The average is a value read when needed after #1772 (8fb39cba5b): the probe
+// keeps the reader function and the assertion calls it at the moment it runs.
+// Rendering the number would show a stale value, because nothing renders again
+// when only the average changes.
+let readAverage: (() => number) | undefined
+
 // not-wire-format: DOM-input fixture for the viewport hook, not an alternate
 // message renderer or virtualizer. Internal isStreaming is an input argument;
 // no production store readiness/protection/measurement state is seeded.
@@ -61,8 +67,8 @@ function MeasurementProbe({ mounted, unstable = [], hiddenRows = [], ariaHiddenR
   const stored = useChatStore(state => state.messages)
   const messages = stored.map((message, index) => unstable.includes(index) ? { ...message, isStreaming: true } : message)
   const viewport = useHistoryViewport(ref, messages)
+  readAverage = viewport.average
   return <div ref={ref} role="region" aria-label="Conversation history" onScroll={viewport.onScroll}>
-    <output data-testid="measured-average">{viewport.average}</output>
     <div data-history-content>
       {controls && <><p role="status">Loading earlier messages…</p><p>History hint</p><Button>Retry</Button></>}
       {messages.map((message, index) => mounted && !mounted.includes(index) ? null : <div
@@ -89,7 +95,8 @@ async function resize() {
   })
 }
 function expectAverage(value: number, label: string) {
-  expect(screen.getByTestId('measured-average'), label).toHaveTextContent(new RegExp(`^${value}$`))
+  expect(readAverage, 'instrument: the probe has rendered and exposed the average reader').toBeTypeOf('function')
+  expect(readAverage!(), label).toBe(value)
 }
 
 describe('I2 actual viewport measurement lifecycle — D5/D-G1c', () => {
