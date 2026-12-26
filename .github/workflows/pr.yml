@@ -2183,6 +2183,8 @@ jobs:
           parallel=()
           go_timeout=10m
           if [ "$SHARD" = "agent" ]; then parallel=(-p 1); go_timeout=20m; fi
+          shard_code=0
+          rest_code=0
           if [ "$SHARD" = "agent" ]; then
             # Compile-once sharded execution for pkg/agent (#1487, part 2) —
             # the same mechanism the gateway shard uses (#1487, part 1):
@@ -2232,12 +2234,10 @@ jobs:
             # below cannot extract a package from — so the DATA RACE /
             # --- FAIL carve-outs and the flake filter keep working on this
             # step's output exactly as they did for the plain go test call.
-            # The race step below reuses the same script with --race
-            # at 2 shards.
+            # The race step below reuses the same script with --race.
             shard_out=$(bash scripts/run-agent-sharded.sh --shards 4 --timeout 10m --tags goolm,stdjson,s1seams 2>&1)
             shard_code=$?
             rest_out=""
-            rest_code=0
             other_pkgs=()
             for p in "${pkgs[@]}"; do
               if [[ $p != */pkg/agent ]]; then other_pkgs+=("$p"); fi
@@ -2307,6 +2307,17 @@ jobs:
           [ $code -eq 0 ] && exit 0
           failed=$(printf '%s\n' "$out" | grep -aE '^FAIL[[:space:]]' | awk '{print $2}' | grep -a '/' | sort -u)
           [ -z "$failed" ] && exit $code
+          # Only a part's own repeat may clear its failure. A part that failed
+          # without a FAIL line (an incomplete root run, for example) gets no
+          # repeat, so the other part's repeat must not turn the step green.
+          agent_root=github.com/elicify-ai/omnipus/pkg/agent
+          unclear=()
+          if [ "$shard_code" -ne 0 ] && ! grep -qxF "$agent_root" <<< "$failed"; then unclear+=("$agent_root"); fi
+          if [ "$rest_code" -ne 0 ] && ! grep -qvxF "$agent_root" <<< "$failed"; then unclear+=("the sub packages"); fi
+          if [ ${#unclear[@]} -gt 0 ]; then
+            printf 'REAL FAILURE (failed without a package FAIL line, never excused): %s\n' "${unclear[@]}"
+            exit 1
+          fi
           echo ""
           echo "=== FLAKE FILTER: re-running failed packages isolated (-p 1): $failed ==="
           rc=0
@@ -2626,8 +2637,9 @@ jobs:
   # existing timeout/retry logic; #687 replaces the unnecessary SPA build.
   #
   # #1125: the gateway shard is two jobs, gateway-1 and gateway-2, on two
-  # machines. Each runs two of the four gateway race programs. The job's last
-  # step and the `test-race` gate below make a missing or wrong half red.
+  # machines, and so is the agent shard (agent-1 and agent-2). Each job runs
+  # two of the four race programs of its package. The job's last step and the
+  # `test-race` gate below make a missing or wrong half red.
   test-race-shards:
     name: Go Race Tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -2836,46 +2848,57 @@ jobs:
           set +e
           # Expand the canonical race list and reject an invalid partition
           # before invoking go test; never run an empty/untargeted shard.
-          packages=$(python3 scripts/go-test-shards.py race "$SHARD") || exit 1
+          # agent-1 and agent-2 share the package list of `agent` (#1125).
+          part=""
+          list="$SHARD"
+          if [[ $SHARD == agent-* ]]; then part="${SHARD#agent-}/2"; list=agent; fi
+          packages=$(python3 scripts/go-test-shards.py race "$list") || exit 1
           mapfile -t race_pkgs <<< "$packages"
-          if [ "$SHARD" = "agent" ]; then
+          race_shard_code=0
+          rest_code=0
+          if [ -n "$part" ]; then
             # Compile-once sharded -race execution for pkg/agent — the same
             # mechanism the gateway race step uses
             # (scripts/run-gateway-sharded.sh --race), now via
             # scripts/run-agent-sharded.sh --race (CGO_ENABLED=1 + -race).
             #
-            # Why 2 shards, not the unit path's 4: race-instrumented binaries
-            # are memory-heavy, so two concurrent copies, not four.
+            # Four parts, two per machine (#1125): race-instrumented binaries
+            # are memory-heavy, so two concurrent copies, not four. With only
+            # two parts for the whole package, each ran into its 45 minutes on
+            # slower machines (run 51860525871, "test timed out after 45m0s").
             #
-            # Evidence (run 40958296852, job 123755261446): this job was the
-            # workflow's longest at 28.4 min, and pkg/agent's own execution
-            # was 1434.234s of it (~24 min); the four pkg/agent/* neighbour
-            # packages total ~13s. Two shards halve the pkg/agent execution
-            # wall; checkout/setup/compile are unchanged.
-            #
-            # --timeout 2700s is PER SHARD and UNCHANGED from the plain call
-            # it replaces: `go test -timeout` bounds each package's test
-            # binary, so pkg/agent's race binary had 2700s before and each
-            # shard binary has 2700s now — nothing raised, nothing lowered.
-            # What only CI can confirm: the true 2-shard wall time and the
-            # runner's memory headroom with two concurrent race binaries.
+            # --timeout 2700s is PER SHARD and UNCHANGED: `go test -timeout`
+            # bounds each package's test binary, and each shard binary has the
+            # 2700s that the whole package had.
             #
             # The step's carve-outs below (DATA RACE / --- FAIL, and the
-            # -p 1 flake-filter re-run at the same 2700s budget) operate on
-            # the merged $out/$code unchanged, exactly as for the plain call
+            # flake-filter re-run at the same 2700s budget) operate on
+            # the merged $out/$code, exactly as for the plain call
             # they replace: on failure the runner prints go test's
             # `FAIL <pkg import path>` summary line (a test binary run ends
             # in a bare `FAIL`, which the flake filter cannot extract a
             # package from). The agent steps carry no guard-failure
             # carve-out: pkg/agent's TestMain emits no GUARD FAILURE token.
-            race_shard_out=$(bash scripts/run-agent-sharded.sh --race --shards 2 --timeout 2700s --tags goolm,stdjson,s1seams 2>&1)
+            #
+            # Outside the $(...) captures below, so that its lines are in the
+            # job log even when the machine is cut off mid-run.
+            # -k 10: killed if it has not ended 10 s after the kill below.
+            timeout -k 10 0 python3 scripts/ci-memory-watch.py &
+            memory_watch=$!
+            trap 'kill "$memory_watch" || echo "::warning::the memory watch stopped early"; wait "$memory_watch"' EXIT
+            race_shard_out=$(bash scripts/run-agent-sharded.sh --race --shards 4 --part "$part" --timeout 2700s --tags goolm,stdjson,s1seams 2>&1)
             race_shard_code=$?
+            # What the runner says it ran, for this job's last step.
+            if [[ $race_shard_out =~ this\ run\ is\ part\ ([0-9]+/[0-9]+): ]]; then
+              echo "part=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+            fi
+            # The small packages run in the first half only (#1125).
             rest_out=""
-            rest_code=0
             other_pkgs=()
             for p in "${race_pkgs[@]}"; do
               if [[ $p != */pkg/agent ]]; then other_pkgs+=("$p"); fi
             done
+            if [ "$part" != "1/2" ]; then other_pkgs=(); fi
             if [ ${#other_pkgs[@]} -gt 0 ]; then
               rest_out=$(go test -race -tags goolm,stdjson,s1seams -count=1 -timeout 2700s -p 1 "${other_pkgs[@]}" 2>&1)
               rest_code=$?
@@ -2955,6 +2978,17 @@ jobs:
           [ $code -eq 0 ] && exit 0
           failed=$(printf '%s\n' "$out" | grep -aE '^FAIL[[:space:]]' | awk '{print $2}' | grep -a '/' | sort -u)
           [ -z "$failed" ] && exit $code
+          # Only a part's own repeat may clear its failure. A part that failed
+          # without a FAIL line (an incomplete root run, for example) gets no
+          # repeat, so the other part's repeat must not turn the step green.
+          agent_root=github.com/elicify-ai/omnipus/pkg/agent
+          unclear=()
+          if [ "$race_shard_code" -ne 0 ] && ! grep -qxF "$agent_root" <<< "$failed"; then unclear+=("$agent_root"); fi
+          if [ "$rest_code" -ne 0 ] && ! grep -qvxF "$agent_root" <<< "$failed"; then unclear+=("the sub packages"); fi
+          if [ ${#unclear[@]} -gt 0 ]; then
+            printf 'REAL FAILURE (failed without a package FAIL line, never excused): %s\n' "${unclear[@]}"
+            exit 1
+          fi
           echo ""
           echo "=== FLAKE FILTER (-race): re-running failed packages isolated (-p 1): $failed ==="
           rc=0
@@ -2968,11 +3002,20 @@ jobs:
             # THIS run, so testing only its exit code let a race reported in
             # the SECOND run be stamped "FLAKE (passed isolated)" and excused
             # — precisely what the carve-out forbids.
-            if go test -race -tags goolm,stdjson,s1seams -count=1 -timeout 2700s -p 1 "$p" >/tmp/rr_race.log 2>&1 \
+            if [ -n "$part" ] && [ "$p" = "$agent_root" ]; then
+              # Only the tests of this half, in the same two programs but one
+              # after the other: as one program the half would have to fit the
+              # 2700s that two programs have now.
+              rerun=(bash scripts/run-agent-sharded.sh --race --shards 4 --part "$part" --timeout 2700s
+                --tags "goolm,stdjson,s1seams" --serial)
+            else
+              rerun=(go test -race -tags "goolm,stdjson,s1seams" -count=1 -timeout 2700s -p 1 "$p")
+            fi
+            if "${rerun[@]}" >/tmp/rr_race.log 2>&1 \
                && ! grep -aq "DATA RACE" /tmp/rr_race.log; then
               echo "FLAKE (passed isolated): $p"
             else
-              echo "REAL FAILURE (failed twice): $p"; grep -aE '^--- FAIL|DATA RACE' /tmp/rr_race.log | head; rc=1
+              echo "REAL FAILURE (failed twice): $p"; grep -aE '^--- FAIL|DATA RACE|^FATAL|MISSING RESULT' /tmp/rr_race.log | head; rc=1
             fi
           done
           exit $rc
@@ -3177,15 +3220,15 @@ jobs:
 
       - name: Require that this shard ran its tests
         # A step condition that no longer matches a shard name would leave a
-        # green job that ran nothing; a gateway half must have run ITS part.
+        # green job that ran nothing; a gateway or agent half must have run ITS part.
         env:
           SHARD: ${{ matrix.shard }}
-          GATEWAY_PART: ${{ steps.gateway-race.outputs.part }}
+          PART: ${{ steps.gateway-race.outputs.part || steps.general-race.outputs.part }}
           GENERAL_RESULT: ${{ steps.general-race.outcome }}
         run: |
-          case "$SHARD:$GATEWAY_PART" in
-            gateway-1:1/2|gateway-2:2/2) ;;
-            gateway*) echo "::error::$SHARD ran gateway part '$GATEWAY_PART', not its own half" >&2; exit 1 ;;
+          case "$SHARD:$PART" in
+            gateway-1:1/2|gateway-2:2/2|agent-1:1/2|agent-2:2/2) ;;
+            gateway*|agent*) echo "::error::$SHARD ran part '$PART', not its own half" >&2; exit 1 ;;
             *)
               if [ "$GENERAL_RESULT" != "success" ]; then
                 echo "::error::$SHARD ran no race tests: $GENERAL_RESULT" >&2
@@ -3223,10 +3266,10 @@ jobs:
             exit 1
           fi
           # The result above covers the shards that were planned; the plan
-          # itself must hold both gateway halves, each once (#1125).
+          # itself must hold both gateway and both agent halves, each once (#1125).
           if [ "$expected" = "success" ] && ! jq -e \
-            '[.[] | select(startswith("gateway"))] | sort == ["gateway-1", "gateway-2"]' <<< "$RACE_SHARDS"; then
-            echo "::error::Race Tests needs gateway-1 and gateway-2, each once; planned: $RACE_SHARDS" >&2
+            '[.[] | select(test("^(gateway|agent)"))] | sort == ["agent-1", "agent-2", "gateway-1", "gateway-2"]' <<< "$RACE_SHARDS"; then
+            echo "::error::Race Tests needs gateway-1, gateway-2, agent-1 and agent-2, each once; planned: $RACE_SHARDS" >&2
             exit 1
           fi
           echo "Go race shards: $SHARDS_RESULT (expected $expected)."

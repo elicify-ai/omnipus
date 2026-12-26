@@ -153,6 +153,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from pathlib import Path
 
 if Path(sys.argv[0]).name == "go":
@@ -172,9 +173,11 @@ if "-test.list" in sys.argv:
 regex = sys.argv[sys.argv.index("-test.run") + 1]
 pattern = re.compile(regex)
 selected = [n for n in names if pattern.fullmatch(n)]
+start = time.monotonic()
+time.sleep(float(os.environ.get("FAKE_SECONDS", "0")))
 Path(os.environ["FAKE_AUDIT"], f"{os.getpid()}.json").write_text(json.dumps({
     "names": selected, "bytes": len(regex.encode("utf-8")),
-    "argv": sys.argv[1:], "cwd": os.getcwd(),
+    "argv": sys.argv[1:], "cwd": os.getcwd(), "start": start, "end": time.monotonic(),
 }))
 if len(regex.encode("utf-8")) > 100000:
     print("FAKE EXEC: -test.run exceeds 100000 byte safe limit", file=sys.stderr)
@@ -202,7 +205,7 @@ print("PASS")
 ''').lstrip()
 
 
-class ShardedRunnerTests(unittest.TestCase):
+class ShardedRunnerCase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="shard-selftest-")
         self.addCleanup(self.temp.cleanup)
@@ -213,8 +216,9 @@ class ShardedRunnerTests(unittest.TestCase):
         for package in ("agent", "gateway"):
             (self.root / "pkg" / package).mkdir(parents=True)
         source = Path(__file__).resolve().parent
-        for name in ("gateway-test-shards.py", "run-gateway-sharded.sh", "run-agent-sharded.sh"):
-            shutil.copyfile(source / name, self.root / "scripts" / name)
+        for name in ("gateway-test-shards.py", "run-gateway-sharded.sh", "run-agent-sharded.sh", "run-package-sharded.sh"):
+            if (source / name).exists():
+                shutil.copyfile(source / name, self.root / "scripts" / name)
         fake_go = self.root / "bin" / "go"
         fake_go.write_text(_FAKE_GO)
         fake_go.chmod(0o755)
@@ -226,7 +230,7 @@ class ShardedRunnerTests(unittest.TestCase):
         })
         self.run_number = 0
 
-    def run_runner(self, package, names, *, race=False, count=1, mode="pass", part=None):
+    def run_runner(self, package, names, *, race=False, count=1, mode="pass", part=None, serial=False):
         self.run_number += 1
         audit = self.root / f"audit-{self.run_number}"
         audit.mkdir()
@@ -241,6 +245,8 @@ class ShardedRunnerTests(unittest.TestCase):
             argv.append("--race")
         if part is not None:
             argv += ["--part", part]
+        if serial:
+            argv.append("--serial")
         result = subprocess.run(argv, env=self.env, stdin=subprocess.DEVNULL, text=True, capture_output=True, check=False)
         calls = [json.loads(p.read_text()) for p in audit.glob("*.json")]
         return result, calls, out
@@ -255,6 +261,8 @@ class ShardedRunnerTests(unittest.TestCase):
             self.assertEqual(Path(call["cwd"]), self.root / "pkg" / package)
             self.assertEqual(call["argv"][:5], ["-test.v", "-test.timeout", "17s", "-test.parallel", "1"])
 
+
+class ShardedRunnerTests(ShardedRunnerCase):
     def test_large_shards_run_every_name_once_plain_and_race(self):
         names = [f"TestSynthetic{i:05d}_" + "x" * 140 for i in range(3600)]
         names += ["FuzzSynthetic", "Example_synthetic", "BenchmarkNotRun"]
@@ -369,7 +377,11 @@ class ShardedRunnerTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("-test.run regex is 120013 UTF-8 bytes; limit is 100000 bytes", result.stderr)
 
-    # --- Race job on two machines (#1125): --part K/N ---
+
+class GatewayPartTests(ShardedRunnerCase):
+    """--part K/P: the race job on two machines (#1125)."""
+
+    package = "gateway"
 
     def executed(self, calls):
         return [name for call in calls for name in call["names"]]
@@ -378,7 +390,7 @@ class ShardedRunnerTests(unittest.TestCase):
         names = [f"TestHalf{i:03d}" for i in range(200)] + ["FuzzHalf", "BenchmarkNotRun"]
         halves = []
         for part, ids in (("1/2", "0 2"), ("2/2", "1 3")):
-            result, calls, out = self.run_runner("gateway", names, race=True, count=4, part=part)
+            result, calls, out = self.run_runner(self.package, names, race=True, count=4, part=part)
             self.assertEqual(result.returncode, 0, result.stderr[-2000:])
             ran = self.executed(calls)
             self.assertEqual(len(calls), 2, "a half runs two of the four race programs")
@@ -396,8 +408,8 @@ class ShardedRunnerTests(unittest.TestCase):
         # at a time). That must select the very tests of the --shards 4 run.
         names = [f"TestRepeat{i:03d}" for i in range(200)]
         for part in ("1/2", "2/2"):
-            _, first, _ = self.run_runner("gateway", names, count=4, part=part)
-            _, repeat, _ = self.run_runner("gateway", names, count=2, part=part)
+            _, first, _ = self.run_runner(self.package, names, count=4, part=part)
+            _, repeat, _ = self.run_runner(self.package, names, count=2, part=part)
             self.assertEqual(len(repeat), 1)
             self.assertEqual(sorted(self.executed(first)), sorted(self.executed(repeat)))
 
@@ -405,7 +417,7 @@ class ShardedRunnerTests(unittest.TestCase):
         for part in ("", "/2", "0/2", "3/2", "2", "a/2", "1/0", "1/3", "01/2", "1/2/2", "-1/2"):
             with self.subTest(part=part):
                 Path(self.env["FAKE_COMPILE"]).unlink(missing_ok=True)
-                result, calls, _ = self.run_runner("gateway", ["TestA", "TestB"], count=4, part=part)
+                result, calls, _ = self.run_runner(self.package, ["TestA", "TestB"], count=4, part=part)
                 self.assertEqual(result.returncode, 64, result.stderr)
                 self.assertIn("invalid --part", result.stderr)
                 self.assertEqual(calls, [])
@@ -415,7 +427,7 @@ class ShardedRunnerTests(unittest.TestCase):
         # One test can only live in one half; the other must not turn green.
         codes = []
         for part in ("1/2", "2/2"):
-            result, calls, _ = self.run_runner("gateway", ["TestOnly"], count=4, part=part)
+            result, calls, _ = self.run_runner(self.package, ["TestOnly"], count=4, part=part)
             codes.append(result.returncode)
             if result.returncode:
                 self.assertIn(f"part {part} has no tests", result.stderr)
@@ -426,7 +438,7 @@ class ShardedRunnerTests(unittest.TestCase):
         names = [f"TestGone{i:03d}" for i in range(40)]
         codes = []
         for part in ("1/2", "2/2"):
-            result, _, _ = self.run_runner("gateway", names, count=4, part=part, mode="missing")
+            result, _, _ = self.run_runner(self.package, names, count=4, part=part, mode="missing")
             codes.append(result.returncode)
             if result.returncode:
                 self.assertIn("MISSING RESULT: TestGone000", result.stderr)
@@ -442,21 +454,34 @@ class ShardedRunnerTests(unittest.TestCase):
             script.write_text(original.replace(anchor, f"    {plant}\n" + anchor))
             for part in ("1/2", "2/2"):
                 with self.subTest(plant=label, part=part):
-                    result, calls, _ = self.run_runner("gateway", names, count=4, part=part)
+                    result, calls, _ = self.run_runner(self.package, names, count=4, part=part)
                     self.assertEqual(result.returncode, 1)
                     self.assertIn("not in exactly one part: ['TestPlant000']", result.stderr)
                     self.assertEqual(calls, [])
 
+    def test_serial_never_runs_two_programs_at_once(self):
+        self.env["FAKE_SECONDS"] = "0.5"
+        names = [f"TestSerial{i:03d}" for i in range(40)]
+        result, calls, _ = self.run_runner(self.package, names, count=4, part="1/2", serial=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+        self.assertIn("completeness: OK", result.stdout)
+        first, second = sorted(calls, key=lambda call: call["start"])
+        self.assertLessEqual(first["end"], second["start"])
+
+
+class AgentPartTests(GatewayPartTests):
+    package = "agent"
+
 
 class RacePlanTests(unittest.TestCase):
-    """scripts/go-test-shards.py: only the race matrix has two gateway jobs."""
+    """scripts/go-test-shards.py: only the race matrix has two gateway and two agent jobs."""
 
     def matrix(self, mode):
         script = Path(__file__).resolve().with_name("go-test-shards.py")
         return json.loads(subprocess.check_output([sys.executable, str(script), mode, "matrix"], text=True))
 
-    def test_race_matrix_has_two_gateway_halves(self):
-        self.assertEqual(self.matrix("race"), ["gateway-1", "gateway-2", "agent", "group-1", "group-2"])
+    def test_race_matrix_has_two_halves_each(self):
+        self.assertEqual(self.matrix("race"), ["gateway-1", "gateway-2", "agent-1", "agent-2", "group-1", "group-2"])
 
     def test_unit_matrix_is_unchanged(self):
         self.assertEqual(self.matrix("test"), ["gateway", "agent", "group-1", "group-2"])
