@@ -47,14 +47,21 @@ export function accountChanged(signedIn: boolean): void {
 /**
  * #1604 S1-R7-2: the startup check of who is signed in
  * (src/routes/-authenticatedBeforeLoad.ts) got no answer (network or server
- * error). Nothing account-specific starts until Retry gets one; the page
- * never reloads by itself (Chief Architect condition 1, 2026-12-03). It lives
- * here, a module with no imports, so the route guard and the error page can
- * name it without loading the API layer.
+ * error). Nothing account-specific starts until a retry gets one; the page
+ * never reloads by itself. The guard supplies the next retry delay and a way
+ * to restart that backoff on reconnect, so remounting the error page does not
+ * reset the delay but a new connection does. It lives here,
+ * a module with no imports, so the guard and error page can name it without
+ * loading the API layer.
  */
 export class IdentityCheckError extends Error {
-  constructor() {
+  readonly retryDelayMs: number
+  readonly restartRetryBackoff: (() => void) | undefined
+
+  constructor(retryDelayMs = 1_000, restartRetryBackoff?: () => void) {
     super('Could not confirm who is signed in, so nothing for this account has loaded.')
     this.name = 'IdentityCheckError'
+    this.retryDelayMs = retryDelayMs
+    this.restartRetryBackoff = restartRetryBackoff
   }
 }

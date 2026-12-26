@@ -117,8 +117,9 @@ func (al *AgentLoop) revokeAgentEgress(agentID string) {
 // config reload changed (C-26 point 7, writer 4): a global tool or skill
 // value ends them for every agent, an agent's own value for that agent.
 // Writers that already ended theirs before the reload find nothing left to
-// end, so nothing is audited twice. The actor of a reload is "system".
-func (al *AgentLoop) endAllowancesOnReload(oldCfg, newCfg *config.Config) {
+// end, so nothing is audited twice. A person-driven mutation carries that
+// person's context; a background reload has no person and names "system".
+func (al *AgentLoop) endAllowancesOnReload(ctx context.Context, oldCfg, newCfg *config.Config) {
 	if oldCfg == nil || newCfg == nil {
 		return
 	}
@@ -144,7 +145,7 @@ func (al *AgentLoop) endAllowancesOnReload(oldCfg, newCfg *config.Config) {
 			security.AllowanceSubjectSkillPrefix)...)
 	}
 	for _, c := range changes {
-		if err := al.EndAllowancesFor(context.Background(), al.auditLogger, c); err != nil {
+		if err := al.EndAllowancesFor(ctx, al.auditLogger, c); err != nil {
 			logger.ErrorCF("agent", "config reload ended allowances but their audit entries were not written",
 				map[string]any{"key": c.Key, "error": err.Error()})
 		}

@@ -35,6 +35,11 @@ import (
 //     equals the stored view, nothing is installed: a refusal changes
 //     nothing, on disk or live.
 //
+// This helper saves and publishes named settings operations; it does not
+// carry a caller's audit identity. It uses the contextless MutateConfig
+// hook, not MutateConfigContext, so permission writers that need person
+// attribution must carry their context to the allowance-ending writer.
+//
 // op must be pure: it edits m only, never loads, reloads or saves the config
 // and never calls an agent-loop accessor. A credential-store read or write
 // that belongs to the change goes in a config.BeforeRename option.
