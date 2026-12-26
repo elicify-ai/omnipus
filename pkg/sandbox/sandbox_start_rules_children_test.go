@@ -17,9 +17,15 @@
 //
 // The boot rules here are the real policy builder the start step feeds
 // (DefaultBootPolicyForModel, open model, data folder + boot-shape port
-// list), applied by the real LinuxBackend in a fresh child process. The
-// thread-judgment instrument is the same unnamed-temporary-file probe as
-// the other #2357 tests.
+// list), applied by the real LinuxBackend in a fresh child process. What
+// this test shows of its own is the backend's child handling with that
+// policy — one child, and many children at once, held to rules they never
+// asked for. It deliberately does not run the gateway's start step itself:
+// the start step, its discarded-thread rule placement and its published
+// turn-policy base are covered by the gateway-side row that starts both
+// child kinds after the real start (TestGatewaySandboxStartRealStartHoldsBothChildKinds in pkg/gateway).
+// The thread-judgment instrument is the
+// same unnamed-temporary-file probe as the other #2357 tests.
 //
 // Child protocol: 0 expectation met, 1 spec violation, 2 environment error,
 // 77 kernel sandbox unavailable (NOT RUN, never a silent pass), 4 the

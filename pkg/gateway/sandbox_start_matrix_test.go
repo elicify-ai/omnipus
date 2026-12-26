@@ -1,11 +1,20 @@
 //go:build linux
 
-// Issue #2357: the start step, in Enforce and in Permissive, as an ordinary
-// user, as root, and as root without the admin capability; about five fresh
-// starts per case, none of them failing, and after every start every thread
-// of the process shows the seccomp filter (Seccomp: 2) and "no new
-// privileges" (NoNewPrivs: 1), with a Seccomp_filters count one higher than
-// before the start — including a thread created after the start.
+// Issue #2357: the start step, in Enforce and in Permissive, as whoever
+// invoked the run, as root, and as root without the admin capability; about
+// five fresh starts per case, none of them failing, and after every start
+// every thread of the process shows the seccomp filter (Seccomp: 2) and
+// "no new privileges" (NoNewPrivs: 1), with a Seccomp_filters count one
+// higher than before the start — including a thread created after the
+// start. The invoking-user row and the confined-model row skip nobody and
+// their log lines name the user id they ran as; the two root rows skip
+// outside a root run and belong to the root-only step of
+// .github/workflows/pr.yml.
+//
+// Every row names its filesystem model explicitly, hands that name to each
+// child, and the child's start line must report the same model back — no
+// row runs on a silent default, and the confined-model row runs only under
+// "confined".
 //
 // Every start is a fresh child process (the rules are a one-way ratchet per
 // process, so each start needs its own). The root cases skip with a clear
@@ -28,6 +37,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -43,9 +53,9 @@ const (
 	omni2357MatrixModeEnv  = "OMNIPUS_2357_MATRIX_MODE"
 	omni2357MatrixModelEnv = "OMNIPUS_2357_MATRIX_MODEL"
 
-	omni2357MatrixCaseOrdinary  = "ordinary"
-	omni2357MatrixCaseRoot      = "root"
-	omni2357MatrixCaseRootNoCap = "root-nocaps"
+	omni2357MatrixCaseInvokingUser = "invoking-user"
+	omni2357MatrixCaseRoot         = "root"
+	omni2357MatrixCaseRootNoCap    = "root-nocaps"
 
 	omni2357StartsPerCase = 5
 
@@ -55,19 +65,18 @@ const (
 	omni2357CapSysAdmin = 21
 )
 
-// TestGatewaySandboxStartMatrix_EnforcePermissive_AsOrdinaryUser runs the
-// start matrix as an ordinary user. Skips when invoked as root (the root
-// cases below own that side), so the ordinary run never silently stands in
-// for the root cases.
-func TestGatewaySandboxStartMatrix_EnforcePermissive_AsOrdinaryUser(t *testing.T) {
+// TestGatewaySandboxStartMatrix_EnforcePermissive_AsInvokingUser runs the
+// start matrix as whoever invoked it, without skipping anybody: the starts
+// do not depend on the user class, and the log line of every start names
+// the user id it ran as, so a receipt always shows who ran it. The root
+// cases below keep their own rows for the root-only step of
+// .github/workflows/pr.yml.
+func TestGatewaySandboxStartMatrix_EnforcePermissive_AsInvokingUser(t *testing.T) {
 	if os.Getenv(omni2357MatrixChildEnv) == "1" {
 		runStartMatrixChild()
 		return // unreachable — the child ends in os.Exit
 	}
-	if os.Getuid() == 0 {
-		t.Skipf("ordinary-user case: must run as a non-root user (uid=%d); root has its own matrix rows", os.Getuid())
-	}
-	omni2357RunMatrix(t, omni2357MatrixCaseOrdinary)
+	omni2357RunMatrix(t, omni2357MatrixCaseInvokingUser)
 }
 
 // TestGatewaySandboxStartMatrix_EnforcePermissive_AsRoot is the root case.
@@ -103,19 +112,31 @@ func TestGatewaySandboxStartMatrix_EnforcePermissive_AsRootWithoutCapSysAdmin(t 
 
 // TestGatewaySandboxStartMatrix_EnforcePermissive_ConfinedModel is the same
 // start matrix under the confined filesystem model — the operator override
-// some installs choose deliberately. Runs as the invoking user and skips
-// under root, like the ordinary-user test; the root cases keep their own
-// model. The starts do not fail and every thread shows the filter state,
-// whichever model the operator chose.
+// some installs choose deliberately. It runs as whoever invoked it, like
+// the invoking-user test, and skips nobody. The starts do not fail and
+// every thread shows the filter state, whichever model the operator chose
+// and whichever user class ran it.
 func TestGatewaySandboxStartMatrix_EnforcePermissive_ConfinedModel(t *testing.T) {
 	if os.Getenv(omni2357MatrixChildEnv) == "1" {
 		runStartMatrixChild()
 		return // unreachable — the child ends in os.Exit
 	}
-	if os.Getuid() == 0 {
-		t.Skipf("confined-model case: run as a non-root user like the ordinary row (uid=%d)", os.Getuid())
+	omni2357RunMatrixModel(t, omni2357MatrixCaseInvokingUser, sandbox.FilesystemModelConfined)
+}
+
+// omni2357StartLineRe matches the start line the child prints after every
+// matrix start ("START ran with filesystem_model=...").
+var omni2357StartLineRe = regexp.MustCompile(`START ran with filesystem_model=(\S+)`)
+
+// omni2357StartedFilesystemModel extracts the filesystem model from the
+// child's start line. An empty result means the line is missing, which the
+// caller reports as its own instrument failure.
+func omni2357StartedFilesystemModel(out string) string {
+	m := omni2357StartLineRe.FindStringSubmatch(out)
+	if m == nil {
+		return ""
 	}
-	omni2357RunMatrixModel(t, omni2357MatrixCaseOrdinary, sandbox.FilesystemModelConfined)
+	return m[1]
 }
 
 // omni2357RunMatrix drives omni2357StartsPerCase fresh starts per mode with
@@ -125,7 +146,9 @@ func omni2357RunMatrix(t *testing.T, kase string) {
 }
 
 // omni2357RunMatrixModel is omni2357RunMatrix with the filesystem model the
-// test is named for.
+// test is named for. The model is handed to every child by name, and each
+// child's start line is checked against it — on both sides the row runs
+// only with the model it asks for.
 func omni2357RunMatrixModel(t *testing.T, kase string, model sandbox.FilesystemModel) {
 	t.Helper()
 	if sandbox.ProbeLandlockABI() <= 0 {
@@ -153,12 +176,28 @@ func omni2357RunMatrixModel(t *testing.T, kase string, model sandbox.FilesystemM
 				t.Fatalf("start %d of case %s/%s exited %d — none of the starts may fail:\n%s",
 					start, kase, mode, code, out)
 			}
+			// The model reaches the child through the environment, so the
+			// parent checks the child's own start line against what it
+			// asked for: a row whose handed-over name is dropped or
+			// changed along the way would judge a different model than
+			// its own, and that must be loud, not silent. The line is
+			// also logged on success, so a green run names the model it
+			// ran.
+			started := omni2357StartedFilesystemModel(out)
+			if started != string(model) {
+				t.Fatalf("INSTRUMENT BROKEN: the parent handed over %s=%q but the start reports filesystem_model=%q — the row judges a model it did not ask for:\n%s",
+					omni2357MatrixModelEnv, string(model), started, out)
+			}
+			t.Logf("start %d of case %s/%s ran with filesystem_model=%s as uid %d", start, kase, mode, started, os.Getuid())
 		}
 	}
 }
 
-// runStartMatrixChild is the child side: one fresh start of the named case
-// and mode, then the whole-process thread sweep.
+// runStartMatrixChild is the child side: one fresh start of the named
+// case, mode and filesystem model, then the whole-process thread sweep.
+// The model travels in its own environment variable and the child refuses
+// to run without it — no matrix row may silently fall back to a default,
+// because a row named for one model that runs another judges nothing.
 func runStartMatrixChild() {
 	omni2357RequireLandlock()
 	kase := os.Getenv(omni2357MatrixCaseEnv)
@@ -167,14 +206,23 @@ func runStartMatrixChild() {
 		fmt.Fprintln(os.Stderr, "environment error: matrix case or mode missing")
 		os.Exit(omni2357ExitEnv)
 	}
+	rawModel := os.Getenv(omni2357MatrixModelEnv)
+	if rawModel == "" {
+		fmt.Fprintf(os.Stderr, "INSTRUMENT BROKEN: the parent handed over no filesystem model (%s empty) — no matrix row runs on a silent default\n", omni2357MatrixModelEnv)
+		os.Exit(omni2357ExitInstrument)
+	}
+	model, merr := sandbox.ParseFilesystemModel(rawModel, "")
+	if merr != nil {
+		fmt.Fprintf(os.Stderr, "INSTRUMENT BROKEN: %v\n", merr)
+		os.Exit(omni2357ExitInstrument)
+	}
 	home, _, outside := omni2357ChildDirsFromEnv()
 
 	switch kase {
-	case omni2357MatrixCaseOrdinary:
-		if os.Getuid() == 0 {
-			fmt.Fprintln(os.Stderr, "environment error: the ordinary-user case was started as root")
-			os.Exit(omni2357ExitEnv)
-		}
+	case omni2357MatrixCaseInvokingUser:
+		// This case runs as whoever started it — root or not. The start
+		// line below names the user id, so every receipt shows the user
+		// class it exercised.
 	case omni2357MatrixCaseRoot:
 		if os.Getuid() != 0 {
 			fmt.Fprintln(os.Stderr, "environment error: the root case was started without root")
@@ -221,7 +269,7 @@ func runStartMatrixChild() {
 		}
 		wantFilters := strconv.Itoa(beforeN + 1)
 
-		if aerr := omni2357ApplySandbox(mode, home); aerr != nil {
+		if aerr := omni2357ApplySandboxFor(model, mode, home); aerr != nil {
 			fmt.Fprintf(os.Stderr, "SPEC VIOLATION: the %s start as case %s failed: %v\n", mode, kase, aerr)
 			done <- omni2357ExitViolation
 			return

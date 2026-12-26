@@ -44,7 +44,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
@@ -91,28 +90,6 @@ func TestGatewaySandboxStartBindOutsideRulesWorksOnWorkingThreads(t *testing.T) 
 	omni2357ParentVerdict(t, code, out)
 }
 
-// omni2357ApplySandboxConfined is omni2357ApplySandbox with the confined
-// filesystem model set explicitly — the operator override posture, which
-// pkg/config/defaults.go documents as honoured ("an operator who wants the
-// old behaviour sets filesystem_model: \"confined\" explicitly"). Nothing
-// else differs from a real boot's inputs.
-func omni2357ApplySandboxConfined(mode, home string) error {
-	cfg := &config.Config{}
-	cfg.Sandbox.Mode = config.SandboxMode(mode)
-	cfg.Sandbox.FilesystemModel = string(sandbox.FilesystemModelConfined)
-	cfg.Sandbox.DevServerPortRange = omni2357DevServerPortRange
-	cfg.Gateway.Port = omni2357GatewayPort
-	_, err := applySandbox(SandboxApplyOptions{
-		CLIMode:  "",
-		Cfg:      cfg,
-		HomePath: home,
-		Backend:  nil, // SelectBackend in the child: the real LinuxBackend
-		GetEnv:   func(string) string { return "" },
-		Stderr:   os.Stderr,
-	})
-	return err
-}
-
 func runConfinedChild() {
 	omni2357RequireLandlock()
 	home, _, outside := omni2357ChildDirsFromEnv()
@@ -129,7 +106,7 @@ func runConfinedChild() {
 			done <- omni2357ExitInstrument
 			return
 		}
-		if err := omni2357ApplySandboxConfined("enforce", home); err != nil {
+		if err := omni2357ApplySandboxFor(sandbox.FilesystemModelConfined, "enforce", home); err != nil {
 			fmt.Fprintf(os.Stderr, "START FAILED on a capable kernel: %v\n", err)
 			done <- omni2357ExitViolation
 			return

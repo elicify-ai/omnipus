@@ -12,10 +12,32 @@ package gateway
 import (
 	"context"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/providers/openai_compat"
 )
+
+// omni2357CountingListener wraps the local model server's listener and
+// counts the connections it really accepts. A call that succeeded on its
+// first attempt consumes exactly one accepted connection when every call
+// gets its own client, so a hidden repeat shows up here as a number, not
+// as a stopwatch guess.
+type omni2357CountingListener struct {
+	net.Listener
+	mu *sync.Mutex
+	n  *int
+}
+
+func (l *omni2357CountingListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		l.mu.Lock()
+		*l.n++
+		l.mu.Unlock()
+	}
+	return c, err
+}
 
 // newOmni2357ModelProvider builds the program's real provider client against
 // the local model server.

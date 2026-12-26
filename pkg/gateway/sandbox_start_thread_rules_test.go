@@ -59,12 +59,6 @@ import (
 const (
 	omni2357ThreadRulesChildEnv = "OMNIPUS_2357_THREAD_RULES_CHILD"
 	omni2357ConnectPortChildEnv = "OMNIPUS_2357_CONNECT_PORT_CHILD"
-
-	omni2357ExitOK         = 0
-	omni2357ExitViolation  = 1
-	omni2357ExitEnv        = 2
-	omni2357ExitNotRun     = 77
-	omni2357ExitInstrument = 90
 )
 
 // omni2357OTmpFile is the Linux O_TMPFILE open(2) flag, 020000000|O_DIRECTORY
@@ -245,45 +239,6 @@ func omni2357RequireLandlock() {
 		fmt.Fprintf(os.Stderr, "NOT RUN: this kernel has no Landlock (ABI v%d); the row cannot be judged here\n",
 			sandbox.ProbeLandlockABI())
 		os.Exit(omni2357ExitNotRun)
-	}
-}
-
-// omni2357RunChild re-execs the test binary for one child scenario and
-// returns its exit code and combined output.
-func omni2357RunChild(t *testing.T, envVar, value string, extraEnv ...string) (int, string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$", "-test.count=1", "-test.v")
-	cmd.Env = append(os.Environ(), envVar+"="+value)
-	cmd.Env = append(cmd.Env, extraEnv...)
-	out, err := cmd.CombinedOutput()
-	code := omni2357ExitOK
-	if err != nil {
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			t.Fatalf("child failed to run: %v\n%s", err, out)
-		}
-		code = exitErr.ExitCode()
-	}
-	if ctx.Err() != nil {
-		t.Fatalf("child exceeded the 180s hard timeout; exit %d:\n%s", code, out)
-	}
-	return code, string(out)
-}
-
-// omni2357ParentVerdict maps the child protocol onto the parent's verdict.
-func omni2357ParentVerdict(t *testing.T, code int, out string) {
-	t.Helper()
-	switch code {
-	case omni2357ExitOK:
-		t.Logf("child met the expectation:\n%s", out)
-	case omni2357ExitNotRun:
-		t.Fatalf("NOT RUN — the child reports a kernel without the required feature:\n%s", out)
-	case omni2357ExitInstrument:
-		t.Fatalf("NOT RUN — the unnamed-temp-file instrument could not judge this filesystem:\n%s", out)
-	default:
-		t.Fatalf("child exited %d (0 expected):\n%s", code, out)
 	}
 }
 
@@ -626,13 +581,16 @@ func runStartModelCallChild() {
 
 	var mu sync.Mutex
 	requestCount := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	acceptCount := 0
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		requestCount++
 		mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, omni2357ModelReplyBody)
 	}))
+	srv.Listener = &omni2357CountingListener{Listener: srv.Listener, mu: &mu, n: &acceptCount}
+	srv.Start()
 	defer srv.Close()
 	modelAddr, ok := srv.Listener.Addr().(*net.TCPAddr)
 	if !ok {
@@ -661,73 +619,108 @@ func runStartModelCallChild() {
 			return
 		}
 
-		p, err := newOmni2357ModelProvider(srv.URL)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "environment error: model provider: %v\n", err)
-			done <- omni2357ExitEnv
-			return
-		}
-
 		// Fixed-order leg: the connect syscall itself runs on the thread
 		// the start step ran on — an own dial (see
-		// omni2357DialModelAddr), not the provider client. The refusal
-		// must show here as this test's failure.
+		// omni2357DialModelAddr), not the provider client. The leg reports
+		// its own count and never ends the run: the real model calls below
+		// run whatever this leg shows, and the verdict at the end lists
+		// every reason together.
 		dialCtx, cancelDial := context.WithTimeout(context.Background(), 10*time.Second)
-		if err := omni2357DialModelAddr(dialCtx, fmt.Sprintf("127.0.0.1:%d", modelPort)); err != nil {
-			cancelDial()
-			fmt.Fprintf(os.Stderr, "SPEC VIOLATION: a connect to the model server on local port %d was refused on the start thread after the start step: %v\n", modelPort, err)
-			done <- omni2357ExitViolation
-			return
-		}
+		dialErr := omni2357DialModelAddr(dialCtx, fmt.Sprintf("127.0.0.1:%d", modelPort))
 		cancelDial()
+		ownDialOK := dialErr == nil
+		if ownDialOK {
+			fmt.Fprintln(os.Stderr, "LEG own-dial: tried=1 refused=0")
+		} else {
+			fmt.Fprintf(os.Stderr, "LEG own-dial: tried=1 refused=1 (%v)\n", dialErr)
+		}
 
-		// Real model calls, many at once, from ordinary threads: every
-		// call must succeed on its first attempt, under the first rung of
-		// the retry ladder.
-		callErrs := make(chan error, omni2357ModelCallsAtOnce)
-		callLatencies := make(chan time.Duration, omni2357ModelCallsAtOnce)
+		// Real model calls, many at once, from ordinary threads: every call
+		// gets its own provider client, so its TCP connection to the local
+		// server is its own — a retried or repeated call shows up as an
+		// extra accepted connection, a number, not a stopwatch guess. This
+		// leg is a regression guard, and on the unfixed code it was not
+		// refused even once: 0 of 160 calls over twenty runs, because the
+		// provider client's connects run on ordinary threads, which the
+		// unfixed code leaves clean. The unfixed refusal of this row is the
+		// own dial above — this leg pins the calls' first-attempt success
+		// and the exact request and connection counts, and must never be
+		// read as the proof of the fix.
+		type omni2357CallOutcome struct {
+			err error
+			lat time.Duration
+		}
+		outcomes := make([]omni2357CallOutcome, omni2357ModelCallsAtOnce)
 		var wg sync.WaitGroup
 		for i := 0; i < omni2357ModelCallsAtOnce; i++ {
 			wg.Add(1)
-			go func() {
+			go func(n int) {
 				defer wg.Done()
+				p, perr := newOmni2357ModelProvider(srv.URL)
+				if perr != nil {
+					outcomes[n] = omni2357CallOutcome{err: fmt.Errorf("model provider: %w", perr)}
+					return
+				}
 				cstart := time.Now()
 				err := omni2357CallModel(p)
-				callLatencies <- time.Since(cstart)
-				callErrs <- err
-			}()
+				outcomes[n] = omni2357CallOutcome{err: err, lat: time.Since(cstart)}
+			}(i)
 		}
 		wg.Wait()
-		close(callErrs)
-		close(callLatencies)
-		for err := range callErrs {
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "SPEC VIOLATION: a parallel model call failed after the start step: %v\n", err)
-				done <- omni2357ExitViolation
-				return
+		refused := 0
+		for _, o := range outcomes {
+			if o.err != nil {
+				refused++
 			}
 		}
-		for lat := range callLatencies {
-			if lat >= omni2357FirstRetryLadderStepSeconds*time.Second {
-				fmt.Fprintf(os.Stderr, "SPEC VIOLATION: a parallel model call took %.2fs — at or past the first retry step (%ds); a first refusal may be hidden behind a retry\n",
-					lat.Seconds(), omni2357FirstRetryLadderStepSeconds)
-				done <- omni2357ExitViolation
-				return
-			}
-		}
+		fmt.Fprintf(os.Stderr, "LEG provider: tried=%d refused=%d\n", omni2357ModelCallsAtOnce, refused)
 
-		// The server must have seen exactly one request per call: a count
-		// above that means a refused first attempt was retried into a later
-		// success, which this row does not accept.
+		// The server-side counts, read once after every call is done: one
+		// request per call, and one accepted connection per call plus the
+		// own dial when it worked. A count above that means a refused
+		// first attempt was retried into a later success, which this row
+		// does not accept.
 		mu.Lock()
 		saw := requestCount
+		acc := acceptCount
 		mu.Unlock()
-		if want := omni2357ModelCallsAtOnce; saw != want {
-			fmt.Fprintf(os.Stderr, "SPEC VIOLATION: the local model server saw %d requests, want exactly %d (one per call, no retry after a refusal)\n", saw, want)
+		wantConns := omni2357ModelCallsAtOnce
+		if ownDialOK {
+			wantConns++
+		}
+		fmt.Fprintf(os.Stderr, "LEG server: requests=%d connections_accepted=%d (own dial included: %v)\n", saw, acc, ownDialOK)
+
+		// The verdict comes at the end, with every leg's reason together:
+		// no leg ends the run, so a refusal in one can never hide the
+		// others. Each reason keeps its own message.
+		var reasons []string
+		if dialErr != nil {
+			reasons = append(reasons, fmt.Sprintf("a connect to the model server on local port %d was refused on the start thread after the start step: %v", modelPort, dialErr))
+		}
+		for _, o := range outcomes {
+			if o.err != nil {
+				reasons = append(reasons, fmt.Sprintf("a parallel model call failed after the start step: %v", o.err))
+			}
+		}
+		for _, o := range outcomes {
+			if o.err == nil && o.lat >= omni2357FirstRetryLadderStepSeconds*time.Second {
+				reasons = append(reasons, fmt.Sprintf("a parallel model call took %.2fs — at or past the first retry step (%ds); a first refusal may be hidden behind a retry", o.lat.Seconds(), omni2357FirstRetryLadderStepSeconds))
+			}
+		}
+		if saw != omni2357ModelCallsAtOnce {
+			reasons = append(reasons, fmt.Sprintf("the local model server saw %d requests, want exactly %d (one per call, no retry after a refusal)", saw, omni2357ModelCallsAtOnce))
+		}
+		if acc != wantConns {
+			reasons = append(reasons, fmt.Sprintf("the local model server accepted %d connections, want exactly %d (one per call, plus the own dial when it worked)", acc, wantConns))
+		}
+		if len(reasons) > 0 {
+			for _, r := range reasons {
+				fmt.Fprintf(os.Stderr, "SPEC VIOLATION: %s\n", r)
+			}
 			done <- omni2357ExitViolation
 			return
 		}
-		fmt.Fprintf(os.Stderr, "the connect on the start thread worked and %d real model calls to local port %d all succeeded on the first attempt after the start step\n", omni2357ModelCallsAtOnce, modelPort)
+		fmt.Fprintf(os.Stderr, "all legs clean after the start step: the connect on the start thread worked and %d real model calls to local port %d all succeeded on the first attempt\n", omni2357ModelCallsAtOnce, modelPort)
 		done <- omni2357ExitOK
 	}()
 	os.Exit(<-done)

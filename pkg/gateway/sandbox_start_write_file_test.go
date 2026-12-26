@@ -12,15 +12,18 @@
 // project; unlike a shell command, an in-process write does not retire the
 // thread, so it can keep hitting restricted threads.
 //
-// The fixed-order leg performs the write on the thread the start step ran
-// on — the deterministic worst case of the thread lottery. On the unfixed
-// code that write is refused, and the test fails before the loop runs. The
-// start thread is then unlocked back to the pool on purpose, and the loop
-// leg writes from ordinary pool threads and counts refusals (a CI-sized
-// loop; a larger count belongs to a load run, not to a unit test) while a
-// 16-thread census samples the pool — so a change that hands the restricted
-// thread back for ordinary work is caught by ordinary work too. A zero
-// refusal count is logged with the census so it is interpretable.
+// The row has three legs and every one of them always runs, counts and
+// reports on its own; the verdict comes at the end and lists every reason
+// together, so no leg can hide another. The fixed-order leg performs the
+// write on the thread the start step ran on — the deterministic worst case
+// of the thread lottery. The start thread is then unlocked back to the
+// pool on purpose, and the loop leg writes from ordinary pool threads and
+// counts tried and refused (a CI-sized loop; a larger count belongs to a
+// load run, not to a unit test) while a 16-thread census samples the pool
+// — so a change that hands a restricted thread back for ordinary work is
+// caught by ordinary work too. The census count is a verdict of its own:
+// any sampled thread still carrying the start rules fails the test even
+// when every write happened to succeed.
 //
 // Expected values: the issue (the gateway's own writes come from the same
 // pool of threads, and a refusal on such a thread can repeat until the
@@ -68,7 +71,9 @@ func TestGatewaySandboxStartWriteFileIntoConnectedProjectWorks(t *testing.T) {
 }
 
 // omni2357WriteOnce performs one real write_file call into the project and
-// reports the tool's error text, if any.
+// reports a refusal reason, if any. The tool's error flag is judged
+// directly: an error result is a refusal even when the tool gave it an
+// empty text, which must never read as success.
 func omni2357WriteOnce(project string, name string) string {
 	ctx := tools.WithTurnID(
 		tools.WithTranscriptSessionID(
@@ -77,17 +82,17 @@ func omni2357WriteOnce(project string, name string) string {
 	writer := tools.NewWriteFileTool(project, false)
 	target := filepath.Join(project, name)
 	result := writer.Execute(ctx, map[string]any{"path": target, "content": "omnipus-2357-probe"})
-	if !result.IsError {
-		data, readErr := os.ReadFile(target)
-		if readErr != nil {
-			return fmt.Sprintf("tool reported success but the file is unreadable: %v", readErr)
-		}
-		if string(data) != "omnipus-2357-probe" {
-			return fmt.Sprintf("tool reported success but the file content is %q", string(data))
-		}
-		return ""
+	if result.IsError {
+		return fmt.Sprintf("write_file reported an error: %s", result.ForLLM)
 	}
-	return result.ForLLM
+	data, readErr := os.ReadFile(target)
+	if readErr != nil {
+		return fmt.Sprintf("tool reported success but the file is unreadable: %v", readErr)
+	}
+	if string(data) != "omnipus-2357-probe" {
+		return fmt.Sprintf("tool reported success but the file content is %q", string(data))
+	}
+	return ""
 }
 
 func runStartWriteFileChild() {
@@ -110,24 +115,29 @@ func runStartWriteFileChild() {
 		}
 
 		// Fixed-order leg: the write runs on the thread the start step ran
-		// on. The refusal must show here as this test's failure. On the
-		// unfixed code this leg is where the test fails — the loop below
-		// never runs there because the child exits here.
-		if errText := omni2357WriteOnce(project, "fixed-order.txt"); errText != "" {
-			fmt.Fprintf(os.Stderr, "SPEC VIOLATION: write_file into the connected project refused after the start step: %s\n", errText)
-			done <- omni2357ExitViolation
-			return
+		// on — the deterministic worst case of the thread lottery. The leg
+		// reports its own count and never ends the run: the loop and the
+		// census below run whatever this leg shows, and the verdict at the
+		// end lists every reason together.
+		fixedReason := omni2357WriteOnce(project, "fixed-order.txt")
+		if fixedReason == "" {
+			fmt.Fprintln(os.Stderr, "LEG fixed-order: tried=1 refused=0")
+		} else {
+			fmt.Fprintf(os.Stderr, "LEG fixed-order: tried=1 refused=1 (%s)\n", fixedReason)
 		}
 
 		// The start thread goes back to the pool on purpose before the loop
-		// leg: on the unfixed code nothing reaches this point, and on a
-		// fixed start the loop and the census must sample the whole pool —
-		// the thread the start used included — so a change that hands the
+		// leg: the loop and the census must sample the whole pool — the
+		// thread the start used included — so a change that hands a
 		// restricted thread back for ordinary work is caught by ordinary
 		// work, not only by the fixed order.
 		runtime.UnlockOSThread()
 
-		// Loop leg: writes from ordinary pool threads.
+		// Loop leg: writes from ordinary pool threads. On the unfixed code
+		// this leg was refused too — 392 of 800 writes over twenty runs,
+		// between 14 and 25 per run — because the restricted start thread
+		// goes back into this very pool and ordinary writes keep hitting
+		// it.
 		var refused atomic.Int32
 		var wg sync.WaitGroup
 		for i := 0; i < omni2357WriteLoopCount; i++ {
@@ -141,10 +151,15 @@ func runStartWriteFileChild() {
 			}(i)
 		}
 		wg.Wait()
+		fmt.Fprintf(os.Stderr, "LEG loop: tried=%d refused=%d\n", omni2357WriteLoopCount, refused.Load())
 
 		// Thread census, so a refusal count is interpretable: how many of
 		// the pool's threads carry the start rules right now. Counters are
-		// atomic — the census goroutines run in parallel.
+		// atomic — the census goroutines run in parallel. On the unfixed
+		// code the census found restricted threads in 14 of 20 runs (from
+		// 1 to 10 of the 16 samples) and none in the other 6 — sixteen
+		// samples can miss, which is why the census is one reason of
+		// three, not the only one.
 		var restrictedThreads atomic.Int64
 		var instrumentBroken atomic.Bool
 		var census sync.WaitGroup
@@ -165,20 +180,38 @@ func runStartWriteFileChild() {
 			}()
 		}
 		census.Wait()
+		fmt.Fprintf(os.Stderr, "LEG census: %d of 16 sampled working threads carry the start rules\n", restrictedThreads.Load())
 
-		if refused.Load() > 0 {
-			fmt.Fprintf(os.Stderr, "SPEC VIOLATION: %d of %d loop writes into the connected project were refused (census: %d of 16 sampled threads carry the start rules)\n",
-				refused.Load(), omni2357WriteLoopCount, restrictedThreads.Load())
-			done <- 3 // loop-leg violation; still fails the test
-			return
-		}
 		if instrumentBroken.Load() {
 			fmt.Fprintln(os.Stderr, "INSTRUMENT BROKEN during the thread census")
 			done <- omni2357ExitInstrument
 			return
 		}
-		fmt.Fprintf(os.Stderr, "%d writes into the connected project succeeded after the start step (census: %d of 16 sampled threads carry the start rules)\n",
-			omni2357WriteLoopCount, restrictedThreads.Load())
+
+		// The verdict comes at the end, with every leg's reason together:
+		// no leg ends the run, so a refusal in one can never hide the
+		// others. Each reason keeps its own message — the fixed-order
+		// refusal, the loop refusals and the census count are three
+		// different findings.
+		var reasons []string
+		if fixedReason != "" {
+			reasons = append(reasons, "the fixed-order write into the connected project was refused: "+fixedReason)
+		}
+		if n := refused.Load(); n > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d of %d loop writes into the connected project were refused", n, omni2357WriteLoopCount))
+		}
+		if n := restrictedThreads.Load(); n > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d of 16 sampled working threads carry the start rules — no working thread may; the pool serves the gateway's own writes", n))
+		}
+		if len(reasons) > 0 {
+			for _, r := range reasons {
+				fmt.Fprintf(os.Stderr, "SPEC VIOLATION: %s\n", r)
+			}
+			done <- omni2357ExitViolation
+			return
+		}
+		fmt.Fprintf(os.Stderr, "all legs clean after the start step: the fixed-order write worked, %d loop writes worked (0 refused), 0 of 16 sampled threads carry the start rules\n",
+			omni2357WriteLoopCount)
 		done <- omni2357ExitOK
 	}()
 	os.Exit(<-done)
