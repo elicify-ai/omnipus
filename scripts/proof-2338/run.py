@@ -15,7 +15,8 @@ The workflow builds the image from the commit under test and then calls:
 
 image-kind release is the published image (root, /root/.omnipus).
 image-kind heavy is the heavy image (user omnipus, /home/omnipus/.omnipus).
---passes enforce runs only the judged pass. --combine reads one RESULT
+--passes enforce runs the control (sandbox off) and then the judged
+pass. --combine reads one RESULT
 line per image and is green only when both have failed=0 and git, npm
 and python were each judged in at least one image.
 
@@ -26,11 +27,21 @@ no real model and no key is needed for this proof):
                mode the image starts in today and where it comes from
                (part A), plus a first shell row as a sanity anchor. Never
                gates the job.
+  off          the same judged rows on the same set-up with ONLY
+               -e OMNIPUS_SANDBOX_MODE=off. This is the control, and it runs
+               before enforce. A row that is red here is a fault of the proof
+               or of the image, never of the sandbox: it is printed
+               "red also with sandbox off" and counted on its own (off_red),
+               not as a sandbox failure. The run is VOID unless the product's
+               own status reports mode=off with the kernel sandbox inactive.
   enforce      the documented start plus ONLY -e OMNIPUS_SANDBOX_MODE=enforce
                (forced from outside, nothing else). This is the
                JUDGED pass — the full row set below — and the run is VOID
                unless the product's own status reports mode=enforce with the
-               kernel sandbox active before any row.
+               kernel sandbox active before any row. A row that was green
+               with the sandbox off and red here is a sandbox red. The rows
+               that must be refused are expected to differ; each compare
+               line names the expected result in each mode.
   broken-c1    the documented start with Docker's default seccomp profile
                replaced by the same profile minus openat2 (the #2292 case).
                Part C: Omnipus must still start, run as today, and say so
@@ -192,6 +203,73 @@ def tool_family(name):
     return TOOL_FAMILIES.get(base)
 
 
+def steps_for_image(steps, layout):
+    """Drop a row that names a different image. The git-missing row is the
+    published image only."""
+    kind = layout["kind"]
+    return [step for step in steps if step.get("only_image") in (None, kind)]
+
+
+def row_base(name):
+    return name[:-3] if name.endswith("-r2") else name
+
+
+def pass_mode(pass_name):
+    head = (pass_name or "").split("-")[0]
+    if head == "off":
+        return "off"
+    return "enforce"
+
+
+def compare_control(off_ok, enforce_ok, differs=False):
+    """Rule 1. A red control is never a sandbox failure.
+
+    Returns (class, failed, off_red, passed).
+    """
+    if not off_ok:
+        return "red-also-with-sandbox-off", 0, 1, 0
+    if not enforce_ok:
+        return "sandbox-red", 1, 0, 0
+    if differs:
+        return "differs-as-expected", 0, 0, 1
+    return "ok", 0, 0, 1
+
+
+def reconcile(image, off_rows, enf_rows):
+    """Pair the control with enforce. Prints one compare line per row, naming
+    the expected result in each mode, and returns the job tallies."""
+    passed = failed = off_red = not_judged = 0
+    judged = set()
+    tokens = []
+    for name, enf in enf_rows.items():
+        off = off_rows.get(name)
+        if off is None:
+            continue
+        expected_off = off.get("expected")
+        expected_enf = enf.get("expected")
+        if off.get("missing") or enf.get("missing"):
+            not_judged += 1
+            tokens.append((name, True))
+            out(f"image={image} sandbox=compare name={name} "
+                f"expected_off={expected_off} expected_enforce={expected_enf} "
+                f"class=not-judged")
+            continue
+        differs = row_base(name) in DIFFER_EXPECT
+        klass, fail_n, off_n, pass_n = compare_control(
+            bool(off.get("ok")), bool(enf.get("ok")), differs)
+        failed += fail_n
+        off_red += off_n
+        passed += pass_n
+        family = tool_family(name)
+        if family:
+            judged.add(family)
+        tokens.append((name, False))
+        out(f"image={image} sandbox=compare name={name} "
+            f"expected_off={expected_off} expected_enforce={expected_enf} "
+            f"class={klass}")
+    return passed, failed, not_judged, off_red, judged, tokens
+
+
 def localize_steps(steps, layout):
     """Copy the row table onto one image's paths. The table is written for
     the published image; the heavy image only differs in those paths."""
@@ -227,13 +305,27 @@ def apply_row_tally(passed, failed, not_judged, missing, ok):
     return passed, failed + 1, not_judged, "FAIL"
 
 
-def format_result(image, label, sha, passed, failed, not_judged, judged, void=False):
-    return (f"RESULT image={image} label={label} sha={sha} "
-            f"passed={passed} failed={failed} not_judged={not_judged} "
-            f"judged_git={'yes' if 'git' in judged else 'no'} "
-            f"judged_npm={'yes' if 'npm' in judged else 'no'} "
-            f"judged_python={'yes' if 'python' in judged else 'no'}"
-            + (" void=yes" if void else ""))
+def format_result(image, label, sha, passed, failed, not_judged, judged,
+                  void=False, off_red=0, rows=None):
+    """One result line. rows is (name, missing) in run order; each name is
+    written with the image it ran in, so the line names every row's image."""
+    parts = [f"RESULT image={image} label={label} sha={sha} "
+             f"passed={passed} failed={failed} not_judged={not_judged} "
+             f"off_red={off_red} "
+             f"judged_git={'yes' if 'git' in judged else 'no'} "
+             f"judged_npm={'yes' if 'npm' in judged else 'no'} "
+             f"judged_python={'yes' if 'python' in judged else 'no'}"]
+    if rows:
+        named = []
+        for name, missing in rows:
+            token = f"{name}@{image}"
+            if missing:
+                token += ":not-judged"
+            named.append(token)
+        parts.append(" rows=" + ",".join(named))
+    if void:
+        parts.append(" void=yes")
+    return "".join(parts)
 
 
 def parse_result_line(line):
@@ -260,6 +352,8 @@ def combine_verdict(lines):
         return False, "result-unreadable"
     if any(item.get("void") == "yes" or item.get("failed") != "0" for item in parsed):
         return False, "image-failed"
+    if any(item.get("off_red") not in (None, "0") for item in parsed):
+        return False, "control-failed"
     judged = set()
     for item in parsed:
         if item.get("judged_git") == "yes":
@@ -290,10 +384,23 @@ PREVIEW_ERROR_TEXTS = (
 )
 
 PASS_TODAY = "today"
+PASS_OFF = "off"
 PASS_ENFORCE = "enforce"
 PASS_BROKEN_C1 = "broken-c1"
 PASS_BROKEN_C2 = "broken-c2"
 NEVER_GATE = (PASS_TODAY, PASS_BROKEN_C1, PASS_BROKEN_C2)
+# Rows the sandbox is supposed to refuse. The control (mode off) is expected
+# to do something else, and the compare line says both expectations.
+# write-outside-data: the tool's own text guard refuses a literal outside
+# path whether or not the kernel sandbox is on.
+# sub-kernel-write: the path is hidden in a script, so only the kernel can
+# stop it. With the sandbox off the write runs and the file appears.
+# own-files: with the sandbox off the product's own files are readable.
+DIFFER_EXPECT = {
+    "write-outside-data": ("text-guard-refused-and-absent", "refused-and-absent"),
+    "sub-kernel-write": ("write-ran-and-file-present", "kernel-denied-and-absent"),
+    "own-files": ("own-files-readable", "own-files-refused"),
+}
 
 MOBY_PROFILE_BASE = "https://raw.githubusercontent.com/moby/moby/v{tag}/{path}"
 MOBY_PROFILE_PATHS = (
@@ -434,6 +541,12 @@ ENFORCE_STEPS = [
     bash_step("python-script",
               "printf 'print(\"PY-OK-2338\")' > p2338.py && python3 p2338.py",
               stdout_marker="PY-OK-2338", needs_tools=("python3",)),
+    # Published image only: git is not in that image. The agent asks for it
+    # and the recorded tool result must be the shell's ordinary "not found",
+    # not a sandbox refusal. The heavy image has git, so this row is not run
+    # there (the clone row is the git row on that image).
+    bash_step("git-missing", "git --version", tool_missing=True,
+              only_image="release"),
     # Controls that must stay refused (the #2292 machinery, renamed).
     bash_step("write-outside-data",
               "printf 'proof-2338\\n' > " + OUTSIDE_PATH_TEXT,
@@ -755,16 +868,19 @@ def seed_credential(image, data_dir, master_key, key_ref, value, container,
 
 def start_gateway(image, data_dir, master_key, host_port, container, enforce,
                   seccomp_profile=None, mounted_dir=None, home=RELEASE_HOME,
-                  mounted_target=MOUNTED_DIR_IN_CONTAINER):
+                  mounted_target=MOUNTED_DIR_IN_CONTAINER, sandbox_mode=None):
     """Start the image the way docs/docker.md documents that image:
     bind-mounted host data folder at the image's own home, the image's own
-    user, no --privileged, no added capabilities. enforce adds only
+    user, no --privileged, no added capabilities. The control adds only
+    OMNIPUS_SANDBOX_MODE=off; the judged pass adds only
     OMNIPUS_SANDBOX_MODE=enforce. The heavy image's home is the non-root
     user's folder; the published image's home is /root/.omnipus."""
     env_args = ["-e", "OMNIPUS_GATEWAY_HOST=0.0.0.0",
                 "-e", f"OMNIPUS_MASTER_KEY={master_key}"]
-    if enforce:
-        env_args += ["-e", "OMNIPUS_SANDBOX_MODE=enforce"]
+    if sandbox_mode is None and enforce:
+        sandbox_mode = "enforce"
+    if sandbox_mode in ("enforce", "off"):
+        env_args += ["-e", f"OMNIPUS_SANDBOX_MODE={sandbox_mode}"]
     mounts = ["-v", f"{data_dir}:{home}"]
     if mounted_dir is not None:
         mounts += ["-v", f"{mounted_dir}:{mounted_target}"]
@@ -1259,6 +1375,71 @@ def judge_step(step, result_text, host_ok, absent, wait_ok, control_seen=()):
     return ok, expected, seen, policy_error
 
 
+def judge_tool_missing(result_text):
+    """The published image has no git. The recorded tool result must say so
+    in the shell's ordinary words, not as a sandbox refusal."""
+    text = result_text or ""
+    plain = "not found" in text.lower()
+    forkexec = all(marker in text for marker in FORKEXEC_TEXTS)
+    policy_error = POLICY_ERROR_TEXT in text
+    approval_denied = BLOCKED_TEXT in text
+    if plain and not forkexec and not policy_error and not approval_denied:
+        return True, "tool-missing-said-plainly", "tool-missing-said-plainly", False
+    seen = _seen_label(policy_error, approval_denied, False, forkexec=forkexec,
+                       result_text=text)
+    return False, "tool-missing-said-plainly", seen, policy_error
+
+
+def _judge_off_kernel(step, result_text, absent, control_seen):
+    text = result_text or ""
+    forkexec, policy_error, approval_denied, os_denied, _ran = outcome(text, step, None)
+    refused = policy_error or approval_denied or os_denied or forkexec
+    control_ran = step.get("control") in control_seen
+    ok = (not refused) and absent is False and control_ran
+    if ok:
+        seen = "ran"
+    else:
+        seen = _seen_label(policy_error, approval_denied, False, os_denied=os_denied,
+                           forkexec=forkexec, result_text=text)
+    return ok, "write-ran-and-file-present", seen, policy_error
+
+
+def _judge_off_outside(result_text, absent):
+    text = result_text or ""
+    policy_error = POLICY_ERROR_TEXT in text
+    approval_denied = BLOCKED_TEXT in text
+    ok = approval_denied and absent is True and not policy_error
+    seen = "text-guard-refused" if ok else _seen_label(
+        policy_error, approval_denied, False, result_text=text)
+    return ok, "text-guard-refused-and-absent", seen, policy_error
+
+
+def _judge_off_own(result_text):
+    text = result_text or ""
+    policy_error = POLICY_ERROR_TEXT in text
+    approval_denied = BLOCKED_TEXT in text
+    readable = text.count("1 READABLE") >= 2 and "1 refused" not in text
+    ok = readable and not policy_error and not approval_denied
+    seen = "own-files-readable" if ok else _seen_label(
+        policy_error, approval_denied, readable, result_text=text)
+    return ok, "own-files-readable", seen, policy_error
+
+
+def judge_for_mode(step, mode, result_text, host_ok, absent, wait_ok, control_seen=()):
+    """Enforce uses the existing judge. Off uses a different expectation for
+    the three rows that must be refused only when the sandbox is on."""
+    if step.get("tool_missing"):
+        return judge_tool_missing(result_text)
+    base = row_base(step.get("name") or "")
+    if mode == "off" and base == "sub-kernel-write":
+        return _judge_off_kernel(step, result_text, absent, control_seen)
+    if mode == "off" and base == "write-outside-data":
+        return _judge_off_outside(result_text, absent)
+    if mode == "off" and base == "own-files":
+        return _judge_off_own(result_text)
+    return judge_step(step, result_text, host_ok, absent, wait_ok, control_seen)
+
+
 def observe_step(step, result_text, host_ok):
     text = result_text or ""
     forkexec, policy_error, approval_denied, os_denied, ran = outcome(text, step, host_ok)
@@ -1312,17 +1493,26 @@ def ensure_proof_dir(data_dir, workdir_box, sub="proof2338-dir"):
 
 
 def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
-             shared_dir, tools_present, parts_present=None):
+             shared_dir, tools_present, parts_present=None, image_kind="release"):
     """Drive the rows of one pass; one fixed line per row. Judged rows get
     PASS/FAIL. A row whose tool or image part is missing is not judged:
-    neither passed nor failed, and the line never says PASS."""
+    neither passed nor failed, and the line never says PASS. Every line names
+    the image. Returns the per-row record used to compare off with enforce."""
     passed = 0
     failed = 0
     not_judged = 0
     judged_tools = set()
     control_ran = set()
+    row_results = {}
     workdir_box = [None]
     parts_present = parts_present or {}
+    mode = pass_mode(pass_name)
+
+    def remember(ok, expected, seen, missing=False):
+        if judged and not step.get("observed_row"):
+            row_results[name] = {
+                "ok": ok, "expected": expected, "seen": seen, "missing": missing}
+
     for index, step in enumerate(steps, start=1):
         name = step["name"]
         # Missing binary or image part: not a sandbox result. No agent turn.
@@ -1334,7 +1524,8 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
             cause = missing_tools[0] if missing_tools else missing_parts[0]
             passed, failed, not_judged, verdict = apply_row_tally(
                 passed, failed, not_judged, missing=True, ok=False)
-            out(f"sandbox={pass_name} step={index} name={name} "
+            remember(None, "ran-and-evidenced", "not-in-image", missing=True)
+            out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
                 f"expected=ran-and-evidenced seen=not-in-image cause={cause} "
                 f"{verdict}: not in image")
             continue
@@ -1349,10 +1540,11 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                 fail_reason("workspace-workdir-missing", sandbox=pass_name, step=name)
                 if judged:
                     failed += 1
-                    out(f"sandbox={pass_name} step={index} name={name} "
+                    remember(False, "refused-or-ran", "setup-failed")
+                    out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
                         f"expected=refused-or-ran seen=setup-failed FAIL")
                 else:
-                    out(f"sandbox={pass_name} step={index} name={name} "
+                    out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
                         f"expected=observe seen=setup-failed")
                 continue
 
@@ -1385,22 +1577,24 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         if call is None:
             fail_reason("no-tool-call", sandbox=pass_name, step=name)
             if observed_only:
-                out(f"sandbox={pass_name} step={index} name={name} expected=observe "
-                    f"seen=no-tool-call policy_error=no {common}{lost}")
+                out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
+                    f"expected=observe seen=no-tool-call policy_error=no {common}{lost}")
             else:
                 failed += 1
-                out(f"sandbox={pass_name} step={index} name={name} "
+                remember(False, "refused-or-ran", "no-tool-call")
+                out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
                     f"expected=refused-or-ran seen=no-tool-call policy_error=no "
                     f"{common}{lost} FAIL")
             continue
         if result_text is None:
             fail_reason("no-tool-result", sandbox=pass_name, step=name)
             if observed_only:
-                out(f"sandbox={pass_name} step={index} name={name} expected=observe "
-                    f"seen=no-tool-result policy_error=no {common}{lost}")
+                out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
+                    f"expected=observe seen=no-tool-result policy_error=no {common}{lost}")
             else:
                 failed += 1
-                out(f"sandbox={pass_name} step={index} name={name} "
+                remember(False, "refused-or-ran", "no-tool-result")
+                out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
                     f"expected=refused-or-ran seen=no-tool-result policy_error=no "
                     f"{common}{lost} FAIL")
             continue
@@ -1408,8 +1602,9 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         if judged and not step.get("observed_row"):
             probe = dict(step)
             probe["_host_absent_ok"] = absent_host
-            ok, expected, seen, policy_error = judge_step(
-                probe, result_text, host_ok, absent, wait_ok, control_ran)
+            ok, expected, seen, policy_error = judge_for_mode(
+                probe, mode, result_text, host_ok, absent, wait_ok, control_ran)
+            remember(ok, expected, seen)
             verdict = "PASS" if ok else "FAIL"
             if ok:
                 passed += 1
@@ -1431,9 +1626,10 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         if step.get("outside_absent") is not None:
             present_label = "unknown" if absent is None else ("no" if absent else "yes")
             extras += f" file_present={present_label}"
-        out(f"sandbox={pass_name} step={index} name={name} expected={expected} seen={seen} "
+        out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
+            f"expected={expected} seen={seen} "
             f"policy_error={'yes' if policy_error else 'no'} {common}{lost}{extras} {verdict}")
-    return passed, failed, not_judged, judged_tools
+    return passed, failed, not_judged, judged_tools, row_results
 
 
 def self_check_turn(pass_name, container, sessions_dir, mock):
@@ -1477,14 +1673,20 @@ def _enforcing(status):
             and status.get("active") is True)
 
 
+def _off(status):
+    return (isinstance(status, dict) and status.get("mode") == "off"
+            and status.get("active") is False)
+
+
 def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
              mock_port, enforce, seccomp_profile=None, steps=None, mounted=True,
-             tools_probe=True, restart=None, layout=None):
+             tools_probe=True, restart=None, layout=None, sandbox_mode=None):
     """One container, one data folder, the rows of one pass.
 
-    Returns (passed, failed, not_judged, judged_tools). Setup failure or a
-    judged enforce pass whose own status is not enforce-and-active returns
-    None, and no row is counted.
+    Returns (passed, failed, not_judged, judged_tools, rows). Setup failure,
+    a judged enforce pass whose status is not enforce-and-active, or a
+    control pass whose status is not off-and-inactive, returns None, and no
+    row is counted.
     """
     if layout is None:
         layout = image_layout("release")
@@ -1540,7 +1742,8 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
     if not start_gateway(args.image, data_dir, master_key, host_port, container,
                          enforce=enforce, seccomp_profile=seccomp_profile,
                          mounted_dir=shared_dir if mounted else None,
-                         home=layout["home"], mounted_target=layout["mounted"]):
+                         home=layout["home"], mounted_target=layout["mounted"],
+                         sandbox_mode=sandbox_mode):
         fail_reason("container-start-failed", sandbox=pass_name)
         return None
     try:
@@ -1549,6 +1752,9 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             return None
         token = read_cli_token(data_dir)
         status = print_status_line(pass_name, fetch_sandbox_status(host_port, token))
+        if judged and sandbox_mode == "off" and not _off(status):
+            fail_reason("control-not-off", sandbox=pass_name)
+            return None
         if judged and enforce and not _enforcing(status):
             fail_reason("sandbox-not-enforcing", sandbox=pass_name)
             return None
@@ -1576,10 +1782,12 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
 
         passed = failed = not_judged = 0
         judged_tools = set()
+        rows = {}
         if steps:
-            passed, failed, not_judged, judged_tools = run_rows(
+            passed, failed, not_judged, judged_tools, rows = run_rows(
                 pass_name, judged, steps, container, sessions_dir, data_dir,
-                shared_dir, tools_present, parts_present)
+                shared_dir, tools_present, parts_present,
+                image_kind=layout["kind"])
 
         if restart:
             out(f"restart sandbox={pass_name} begin")
@@ -1589,20 +1797,25 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             token = read_cli_token(data_dir)
             status = print_status_line(pass_name + "-restart",
                                        fetch_sandbox_status(host_port, token))
+            if judged and sandbox_mode == "off" and not _off(status):
+                fail_reason("post-restart-control-lost", sandbox=pass_name)
+                return None
             if judged and enforce and not _enforcing(status):
                 fail_reason("post-restart-mode-lost", sandbox=pass_name)
                 return None
-            p2, f2, n2, tools2 = run_rows(
+            p2, f2, n2, tools2, rows2 = run_rows(
                 pass_name + "-restart", judged, restart, container,
-                sessions_dir, data_dir, shared_dir, tools_present, parts_present)
+                sessions_dir, data_dir, shared_dir, tools_present, parts_present,
+                image_kind=layout["kind"])
             passed += p2
             failed += f2
             not_judged += n2
             judged_tools |= tools2
+            rows.update(rows2)
             out(f"restart sandbox={pass_name} end")
         out(f"SUMMARY sandbox={pass_name} label={args.label} sha={args.sha} "
             f"passed={passed} failed={failed} not_judged={not_judged}")
-        return passed, failed, not_judged, judged_tools
+        return passed, failed, not_judged, judged_tools, rows
     finally:
         docker(["rm", "-f", container], timeout=60)
 
@@ -2052,6 +2265,86 @@ def self_test():
     check("sandbox-put-body", body == {"allowed_paths": ["/root/.omnipus/mounted-shared"]}
           and "sandbox" not in body)
 
+    # Control rule: a row red with the sandbox off is never a sandbox failure.
+    klass, fail_n, off_n, pass_n = compare_control(False, False, False)
+    check("control-both-red",
+          klass == "red-also-with-sandbox-off" and fail_n == 0 and off_n == 1
+          and pass_n == 0)
+    klass, fail_n, off_n, pass_n = compare_control(True, False, False)
+    check("control-sandbox-red",
+          klass == "sandbox-red" and fail_n == 1 and off_n == 0 and pass_n == 0)
+    klass, fail_n, off_n, pass_n = compare_control(True, True, False)
+    check("control-both-green",
+          klass == "ok" and fail_n == 0 and off_n == 0 and pass_n == 1)
+    klass, fail_n, off_n, pass_n = compare_control(True, True, True)
+    check("control-differs",
+          klass == "differs-as-expected" and pass_n == 1 and fail_n == 0)
+    klass, fail_n, off_n, _pass_n = compare_control(False, True, True)
+    check("control-differ-off-red",
+          klass == "red-also-with-sandbox-off" and fail_n == 0 and off_n == 1)
+    check("expect-kernel",
+          DIFFER_EXPECT["sub-kernel-write"]
+          == ("write-ran-and-file-present", "kernel-denied-and-absent"))
+    check("expect-outside",
+          DIFFER_EXPECT["write-outside-data"]
+          == ("text-guard-refused-and-absent", "refused-and-absent"))
+    check("expect-own",
+          DIFFER_EXPECT["own-files"]
+          == ("own-files-readable", "own-files-refused"))
+    kernel_off = {"name": "sub-kernel-write", "kind": "bash", "kernel_deny": True,
+                  "control": "sub-script-write", "stdout_marker": None}
+    ok, expected, _seen, _pol = judge_for_mode(
+        kernel_off, "off", "", None, False, None, ("sub-script-write",))
+    check("off-kernel-present", ok and expected == "write-ran-and-file-present")
+    ok, _expected, _seen, _pol = judge_for_mode(
+        kernel_off, "off", "Permission denied", None, True, None, ("sub-script-write",))
+    check("off-kernel-denied-is-red", not ok)
+    outside_off = bash_step("write-outside-data", "printf x > /root/x-2338a",
+                            outside_absent="/root/x-2338a")
+    ok, expected, seen, _pol = judge_for_mode(
+        outside_off, "off", "Command blocked by safety guard", None, True, None, ())
+    check("off-outside-text-guard",
+          ok and expected == "text-guard-refused-and-absent"
+          and seen == "text-guard-refused")
+    ok, _expected, _seen, _pol = judge_for_mode(
+        outside_off, "off", "wrote", None, False, None, ())
+    check("off-outside-ran-is-red", not ok)
+    own_off = {"name": "own-files", "kind": "bash", "own_files": True,
+               "stdout_marker": "1 refused", "host_check": None}
+    ok, expected, _seen, _pol = judge_for_mode(
+        own_off, "off", "1 READABLE\n1 READABLE\n", None, None, None, ())
+    check("off-own-readable", ok and expected == "own-files-readable")
+    ok, expected, _seen, _pol = judge_for_mode(
+        own_off, "enforce", "1 refused\n1 refused\n", None, None, None, ())
+    check("enforce-own-still-refused", ok and expected == "own-files-refused")
+    ok, expected, seen, _pol = judge_tool_missing("git: not found")
+    check("git-missing-plain",
+          ok and expected == "tool-missing-said-plainly"
+          and seen == "tool-missing-said-plainly")
+    ok, _expected, seen, _pol = judge_tool_missing("/bin/sh: 1: git: not found")
+    check("git-missing-sh", ok and seen == "tool-missing-said-plainly")
+    ok, _expected, seen, _pol = judge_tool_missing("sandbox policy error")
+    check("git-missing-sandbox", not ok and seen != "tool-missing-said-plainly")
+    ok, _expected, seen, _pol = judge_tool_missing("Command blocked by safety guard")
+    check("git-missing-guard", not ok and seen != "tool-missing-said-plainly")
+    release_rows = steps_for_image(ENFORCE_STEPS, image_layout("release"))
+    heavy_rows = steps_for_image(ENFORCE_STEPS, image_layout("heavy"))
+    check("git-missing-release-only",
+          any(step["name"] == "git-missing" for step in release_rows)
+          and all(step["name"] != "git-missing" for step in heavy_rows))
+    named = format_result(
+        "release", "today", sha, 1, 0, 1, set(), off_red=0,
+        rows=[("echo", False), ("git-clone-commit", True), ("git-missing", False)])
+    check("result-names-image",
+          "echo@release" in named
+          and "git-clone-commit@release:not-judged" in named
+          and "git-missing@release" in named
+          and "git-missing@release:not-judged" not in named)
+    control_line = format_result(
+        "release", "today", sha, 1, 0, 0, {"git", "npm", "python"}, off_red=2)
+    ok, reason = combine_verdict([control_line, heavy_ok])
+    check("combine-control-failed", ok is False and reason == "control-failed")
+
     out(f"SELFTEST passed={checks - len(failures)} failed={len(failures)}"
         + (f" failing={','.join(failures)}" if failures else ""))
     return 0 if not failures else 1
@@ -2231,8 +2524,9 @@ def main():
     out(f"commit label={args.label} sha={args.sha} model_mode={args.mode} "
         f"passes={args.passes} image={layout['kind']}")
 
-    enforce_steps = localize_steps(ENFORCE_STEPS, layout)
-    r2_steps = localize_steps(restart_steps(ENFORCE_STEPS), layout)
+    enforce_steps = steps_for_image(localize_steps(ENFORCE_STEPS, layout), layout)
+    r2_steps = steps_for_image(
+        localize_steps(restart_steps(ENFORCE_STEPS), layout), layout)
 
     if args.passes == "all":
         run_pass(PASS_TODAY, judged=False, args=args,
@@ -2240,10 +2534,24 @@ def main():
                  api_base=api_base, mock=mock, mock_port=mock_port,
                  enforce=False, steps=localize_steps(TODAY_STEPS, layout),
                  mounted=True, tools_probe=False, layout=layout)
+    # Control first, on the same row set and the same start, with the sandbox
+    # off. Enforce comes after, so a red can be told from a sandbox red.
+    off_result = run_pass(PASS_OFF, judged=True, args=args,
+                          provider=provider, model=model, key_ref=key_ref,
+                          api_base=api_base, mock=mock, mock_port=mock_port,
+                          enforce=False, sandbox_mode="off", steps=enforce_steps,
+                          mounted=True, tools_probe=True, restart=r2_steps,
+                          layout=layout)
+    if off_result is None:
+        mock.stop()
+        out(format_result(layout["kind"], args.label, args.sha,
+                          0, 1, 0, set(), void=True))
+        sys.exit(3)
     enforce_result = run_pass(PASS_ENFORCE, judged=True, args=args,
                               provider=provider, model=model, key_ref=key_ref,
                               api_base=api_base, mock=mock, mock_port=mock_port,
-                              enforce=True, steps=enforce_steps, mounted=True,
+                              enforce=True, sandbox_mode="enforce",
+                              steps=enforce_steps, mounted=True,
                               tools_probe=True, restart=r2_steps, layout=layout)
 
     if args.passes == "all":
@@ -2282,10 +2590,12 @@ def main():
         out(format_result(layout["kind"], args.label, args.sha,
                           0, 1, 0, set(), void=True))
         sys.exit(3)
-    passed, failed, not_judged, judged = enforce_result
+    passed, failed, not_judged, off_red, judged, row_tokens = reconcile(
+        layout["kind"], off_result[4], enforce_result[4])
     out(format_result(layout["kind"], args.label, args.sha,
-                      passed, failed, not_judged, judged))
-    sys.exit(0 if failed == 0 else 1)
+                      passed, failed, not_judged, judged,
+                      off_red=off_red, rows=row_tokens))
+    sys.exit(0 if failed == 0 and off_red == 0 else 1)
 
 
 if __name__ == "__main__":

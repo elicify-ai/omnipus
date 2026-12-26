@@ -13,14 +13,18 @@ name: Proof 2338 docker
 #   2. the heavy image, built from that commit's unchanged
 #      docker/Dockerfile.heavy, also consumed by its local id only. It is
 #      started as docs/docker.md documents for that image (non-root user,
-#      data folder at /home/omnipus/.omnipus) plus only
-#      OMNIPUS_SANDBOX_MODE=enforce, and it runs the judged rows, including
-#      git, npm and python, plus the restart rows.
+#      data folder at /home/omnipus/.omnipus). Each image job runs the same
+#      judged rows twice: first with only OMNIPUS_SANDBOX_MODE=off, then with
+#      only OMNIPUS_SANDBOX_MODE=enforce. The heavy image judges git, npm and
+#      python. A row red with the sandbox off is counted on its own, not as
+#      a sandbox failure. Each job stays under 90 minutes.
 # The published-image job also observes today's start, the openat2 profile
 # case and the saved-allowed-folder case. A row whose tool or image part is
 # missing is printed "not judged: not in image" and is neither a pass nor a
-# fail. The combiner is green only when both images have 0 failed and git,
-# npm and python were each judged in at least one image. Rows are judged
+# fail. The published image also runs one row that asks for git and must
+# hear the shell's ordinary "not found", not a sandbox refusal. The combiner
+# is green only when both images have 0 failed and 0 off_red, and git, npm
+# and python were each judged in at least one image. Rows are judged
 # from the recorded tool results, the mounted data folder and docker exec,
 # never from the model's words, and the log is only fixed pass/fail lines.
 #
@@ -67,7 +71,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.has_commits == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 200
+    timeout-minutes: 90
     outputs:
       result_line: ${{ steps.run.outputs.result_line }}
     strategy:
@@ -194,7 +198,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.has_commits == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 90
     outputs:
       result_line: ${{ steps.run.outputs.result_line }}
     strategy:
