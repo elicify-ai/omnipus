@@ -373,12 +373,13 @@ function VirtualizedMessageListInner({
     // Other rows were loaded, or the first ones are drawn: estimate the
     // unmeasured ones with the average as it is now. Never on a new average
     // alone: that comes from drawing rows, so it would let one measurement
-    // cause the next (#1772).
+    // cause the next (#1772). While a person reads older messages it waits:
+    // the list would change its height under a scroll bar they hold.
     const average = averageRow()
-    if (average === estimatedWith.current) return
+    if (average === estimatedWith.current || viewport.historical) return
     estimatedWith.current = average
     reestimateRows(virtualizer, heldOffset)
-  }, [virtualizer, measuredHeights, averageRow, heldOffset, rowKeys, rowsDrawn])
+  }, [virtualizer, measuredHeights, averageRow, heldOffset, viewport.historical, rowKeys, rowsDrawn])
   useLayoutEffect(() => {
     // Know the height of every drawn row before the browser paints. While the
     // list scrolls, the virtualizer leaves a newly drawn row to its resize
