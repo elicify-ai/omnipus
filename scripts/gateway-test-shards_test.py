@@ -226,7 +226,7 @@ class ShardedRunnerTests(unittest.TestCase):
         })
         self.run_number = 0
 
-    def run_runner(self, package, names, *, race=False, count=1, mode="pass"):
+    def run_runner(self, package, names, *, race=False, count=1, mode="pass", part=None):
         self.run_number += 1
         audit = self.root / f"audit-{self.run_number}"
         audit.mkdir()
@@ -239,6 +239,8 @@ class ShardedRunnerTests(unittest.TestCase):
         ]
         if race:
             argv.append("--race")
+        if part is not None:
+            argv += ["--part", part]
         result = subprocess.run(argv, env=self.env, stdin=subprocess.DEVNULL, text=True, capture_output=True, check=False)
         calls = [json.loads(p.read_text()) for p in audit.glob("*.json")]
         return result, calls, out
@@ -366,6 +368,147 @@ class ShardedRunnerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
         self.assertIn("-test.run regex is 120013 UTF-8 bytes; limit is 100000 bytes", result.stderr)
+
+    # --- Race job on two machines (#1125): --part K/N ---
+
+    def executed(self, calls):
+        return [name for call in calls for name in call["names"]]
+
+    def test_two_halves_run_every_name_exactly_once(self):
+        names = [f"TestHalf{i:03d}" for i in range(200)] + ["FuzzHalf", "BenchmarkNotRun"]
+        halves = []
+        for part, ids in (("1/2", "0 2"), ("2/2", "1 3")):
+            result, calls, out = self.run_runner("gateway", names, race=True, count=4, part=part)
+            self.assertEqual(result.returncode, 0, result.stderr[-2000:])
+            ran = self.executed(calls)
+            self.assertEqual(len(calls), 2, "a half runs two of the four race programs")
+            self.assertIn(f"this run is part {part}: {len(ran)} of 201 runnable tests, shards {ids} of 4", result.stderr)
+            self.assertIn(f"completeness: OK — {len(ran)}/{len(ran)} runnable listed tests of part {part}", result.stdout)
+            for shard in ids.split():
+                self.assertIn(f"=== SHARD {shard} START ===", out.read_text())
+            halves.append(ran)
+        self.assertTrue(all(halves))
+        self.assertEqual(set(halves[0]) & set(halves[1]), set())
+        self.assertEqual(Counter(halves[0] + halves[1]), Counter(n for n in names if n != "BenchmarkNotRun"))
+
+    def test_isolated_repeat_selects_the_same_half(self):
+        # After a hang the workflow repeats a half as --shards 2 (one program
+        # at a time). That must select the very tests of the --shards 4 run.
+        names = [f"TestRepeat{i:03d}" for i in range(200)]
+        for part in ("1/2", "2/2"):
+            _, first, _ = self.run_runner("gateway", names, count=4, part=part)
+            _, repeat, _ = self.run_runner("gateway", names, count=2, part=part)
+            self.assertEqual(len(repeat), 1)
+            self.assertEqual(sorted(self.executed(first)), sorted(self.executed(repeat)))
+
+    def test_wrong_part_is_refused_before_compile(self):
+        for part in ("", "/2", "0/2", "3/2", "2", "a/2", "1/0", "1/3", "01/2", "1/2/2", "-1/2"):
+            with self.subTest(part=part):
+                Path(self.env["FAKE_COMPILE"]).unlink(missing_ok=True)
+                result, calls, _ = self.run_runner("gateway", ["TestA", "TestB"], count=4, part=part)
+                self.assertEqual(result.returncode, 64, result.stderr)
+                self.assertIn("invalid --part", result.stderr)
+                self.assertEqual(calls, [])
+                self.assertFalse(Path(self.env["FAKE_COMPILE"]).exists())
+
+    def test_half_with_zero_tests_is_red(self):
+        # One test can only live in one half; the other must not turn green.
+        codes = []
+        for part in ("1/2", "2/2"):
+            result, calls, _ = self.run_runner("gateway", ["TestOnly"], count=4, part=part)
+            codes.append(result.returncode)
+            if result.returncode:
+                self.assertIn(f"part {part} has no tests", result.stderr)
+                self.assertEqual(calls, [])
+        self.assertEqual(sorted(codes), [0, 1])
+
+    def test_half_still_fails_on_its_own_missing_result(self):
+        names = [f"TestGone{i:03d}" for i in range(40)]
+        codes = []
+        for part in ("1/2", "2/2"):
+            result, _, _ = self.run_runner("gateway", names, count=4, part=part, mode="missing")
+            codes.append(result.returncode)
+            if result.returncode:
+                self.assertIn("MISSING RESULT: TestGone000", result.stderr)
+        self.assertEqual(sorted(codes), [0, 1])
+
+    def test_partition_that_loses_or_doubles_a_test_is_red_in_both_halves(self):
+        script = self.root / "scripts" / "gateway-test-shards.py"
+        original = script.read_text()
+        names = [f"TestPlant{i:03d}" for i in range(40)]
+        anchor = "    shards: List[List[str]] = [[] for _ in range(n)]\n"
+        self.assertEqual(original.count(anchor), 1)
+        for label, plant in (("lost", "names = names[1:]"), ("doubled", "names = names + names[:1]")):
+            script.write_text(original.replace(anchor, f"    {plant}\n" + anchor))
+            for part in ("1/2", "2/2"):
+                with self.subTest(plant=label, part=part):
+                    result, calls, _ = self.run_runner("gateway", names, count=4, part=part)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn("not in exactly one part: ['TestPlant000']", result.stderr)
+                    self.assertEqual(calls, [])
+
+
+class RacePlanTests(unittest.TestCase):
+    """scripts/go-test-shards.py: only the race matrix has two gateway jobs."""
+
+    def matrix(self, mode):
+        script = Path(__file__).resolve().with_name("go-test-shards.py")
+        return json.loads(subprocess.check_output([sys.executable, str(script), mode, "matrix"], text=True))
+
+    def test_race_matrix_has_two_gateway_halves(self):
+        self.assertEqual(self.matrix("race"), ["gateway-1", "gateway-2", "agent", "group-1", "group-2"])
+
+    def test_unit_matrix_is_unchanged(self):
+        self.assertEqual(self.matrix("test"), ["gateway", "agent", "group-1", "group-2"])
+
+
+class MemoryWatchTests(unittest.TestCase):
+    """scripts/ci-memory-watch.py, against a changing fake meminfo file."""
+
+    script = Path(__file__).resolve().with_name("ci-memory-watch.py")
+
+    def meminfo(self, available, swap_free):
+        text = (f"MemTotal: {16000 * 1024} kB\nMemAvailable: {available * 1024} kB\n"
+                f"SwapTotal: {4000 * 1024} kB\nSwapFree: {swap_free * 1024} kB\n")
+        fresh = self.path.with_suffix(".new")
+        fresh.write_text(text)
+        fresh.replace(self.path)
+
+    def test_lines_appear_while_running_and_extremes_survive(self):
+        temp = tempfile.TemporaryDirectory(prefix="memory-watch-")
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "meminfo"
+        self.meminfo(9000, 4000)
+        process = subprocess.Popen(
+            [sys.executable, str(self.script), "--meminfo", str(self.path),
+             "--sample-seconds", "0.02", "--report-seconds", "0.1"],
+            stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.kill)
+        self.assertIn("machine has 16000 MiB memory, 4000 MiB swap", process.stdout.readline())
+
+        def read_until(text):
+            for _ in range(200):
+                if text in process.stdout.readline():
+                    return
+            self.fail(f"no line with {text!r}")
+
+        # Read from the pipe while the process is alive: nothing is held back.
+        self.meminfo(300, 1500)
+        read_until("lowest free 300 MiB")
+        self.meminfo(8000, 3900)
+        read_until("free now 8000 MiB, lowest free 300 MiB, swap used now 100 MiB, highest swap used 2500 MiB")
+        self.assertIsNone(process.poll())
+        process.terminate()
+        rest = process.stdout.read()
+        self.assertEqual(process.wait(timeout=10), 0)
+        self.assertRegex(rest, r"memory watch: end after .*lowest free 300 MiB.*highest swap used 2500 MiB")
+
+    def test_unreadable_meminfo_is_an_error(self):
+        result = subprocess.run([sys.executable, str(self.script), "--meminfo", "/nonexistent/meminfo"],
+                                text=True, capture_output=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("/nonexistent/meminfo", result.stderr)
 
 
 class RunnableNameRuleTests(unittest.TestCase):

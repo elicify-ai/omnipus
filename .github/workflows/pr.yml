@@ -1881,6 +1881,7 @@ jobs:
     if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'
     outputs:
       shards: ${{ steps.plan.outputs.shards }}
+      race_shards: ${{ steps.plan.outputs.race_shards }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -1889,7 +1890,9 @@ jobs:
         run: |
           set -euo pipefail
           shards=$(python3 scripts/go-test-shards.py test matrix)
+          race_shards=$(python3 scripts/go-test-shards.py race matrix)
           echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          echo "race_shards=$race_shards" >> "$GITHUB_OUTPUT"
 
       - name: Test the sharded-runner partitioner and completeness check
         # scripts/gateway-test-shards.py is what both sharded runners
@@ -2621,6 +2624,10 @@ jobs:
   # #1122 part A: four timing-balanced shards also remove the serial wait
   # between the shared race pass and gateway. Each keeps its Go cache and
   # existing timeout/retry logic; #687 replaces the unnecessary SPA build.
+  #
+  # #1125: the gateway shard is two jobs, gateway-1 and gateway-2, on two
+  # machines. Each runs two of the four gateway race programs. The job's last
+  # step and the `test-race` gate below make a missing or wrong half red.
   test-race-shards:
     name: Go Race Tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -2634,7 +2641,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.go-test-plan.outputs.shards) }}
+        shard: ${{ fromJSON(needs.go-test-plan.outputs.race_shards) }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -2681,11 +2688,12 @@ jobs:
         run: python3 scripts/go-test-shards.py race check
 
       - name: Prepare native history fixture tools (gateway race tests)
-        if: matrix.shard == 'gateway'
+        if: startsWith(matrix.shard, 'gateway')
         run: python3 -I deploy/ci-worker/chat-history-ci.py fixtures
 
       - name: Run go test -race (concurrency-sensitive packages)
-        if: matrix.shard != 'gateway'
+        id: general-race
+        if: ${{ !startsWith(matrix.shard, 'gateway') }}
         # The PACKAGE LIST itself lives in scripts/race-packages.sh (F5,
         # #615/#617/#618 hardening review) — that is the single source both
         # this step and deploy/ci-worker/runci.sh's run_gorace consume, so
@@ -2970,7 +2978,8 @@ jobs:
           exit $rc
 
       - name: Run go test -race ./pkg/gateway/... (extended timeout)
-        if: matrix.shard == 'gateway'
+        id: gateway-race
+        if: startsWith(matrix.shard, 'gateway')
         # Squad H (race-gateway) — pkg/gateway is run in its OWN step here,
         # not as part of the shared race-packages.sh loop above, because
         # under -race it exceeds the shared step's 2700s (45m) per-binary
@@ -3012,16 +3021,32 @@ jobs:
         # 846.828s and the shared pass at ~871s: sharding removes the serial
         # wait, not the gateway package's own runtime. Keep the 3600s timeout,
         # -p 1 and the isolated retry's matching timeout/carve-outs.
+        #
+        # #1125: four race programs at once on one machine were cut off
+        # ("received a shutdown signal", lost communication). gateway-1 and
+        # gateway-2 now run two of the four each, with the same limits.
         env:
           CGO_ENABLED: "1"
+          SHARD: ${{ matrix.shard }}
         run: |
           set +e
+          # Outside the $(...) captures below, so that its lines are in the
+          # job log even when the machine is cut off mid-run.
+          python3 scripts/ci-memory-watch.py &
+          memory_watch=$!
+          trap 'kill "$memory_watch" || echo "::warning::the memory watch stopped early"; wait "$memory_watch"' EXIT
+          part="${SHARD#gateway-}/2"
           out=$(bash scripts/run-gateway-sharded.sh \
           --shards 4 \
+          --part "$part" \
           --timeout 3600s \
           --tags goolm,stdjson,s1seams \
           --race 2>&1)
           code=$?
+          # What the runner says it ran, for this job's last step.
+          if [[ $out =~ this\ run\ is\ part\ ([0-9]+/[0-9]+): ]]; then
+            echo "part=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          fi
           # Restore -race coverage for the gateway SUBPACKAGES. The sharded
           # runner builds ./pkg/gateway/ only, so when this step moved to the
           # runner (837e0582f) the subpackages the canonical race list assigns
@@ -3043,6 +3068,7 @@ jobs:
           # flake filter below cover the subpackages too (real
           # `FAIL <pkg>` lines from this plain go test call feed the filter
           # unchanged; the runner's own synthetic line covers the root).
+          # They run in the first half only (#1125).
           gw_race_pkgs=$(python3 scripts/go-test-shards.py race gateway) || exit 1
           sub_pkgs=()
           while IFS= read -r p; do
@@ -3051,6 +3077,7 @@ jobs:
           done <<< "$gw_race_pkgs"
           sub_out=""
           sub_code=0
+          if [ "$part" != "1/2" ]; then sub_pkgs=(); fi
           if [ ${#sub_pkgs[@]} -gt 0 ]; then
             sub_out=$(go test -race -tags goolm,stdjson,s1seams -count=1 -timeout 2700s "${sub_pkgs[@]}" 2>&1)
             sub_code=$?
@@ -3118,19 +3145,46 @@ jobs:
           echo "=== FLAKE FILTER (-race pkg/gateway): re-running isolated (-p 1): $failed ==="
           rc=0
           for p in $failed; do
-            if go test -race -tags goolm,stdjson,s1seams -count=1 -timeout 3600s -p 1 "$p" >/tmp/rr_gw_race.log 2>&1 \
+            if [ "$p" = github.com/elicify-ai/omnipus/pkg/gateway ]; then
+              # Only the tests of this half, one program at a time: part K/2
+              # of 2 shards holds the same tests as part K/2 of 4 shards.
+              rerun=(bash scripts/run-gateway-sharded.sh --shards 2 --part "$part" --timeout 3600s
+                --tags "goolm,stdjson,s1seams" --race)
+            else
+              rerun=(go test -race -tags "goolm,stdjson,s1seams" -count=1 -timeout 3600s -p 1 "$p")
+            fi
+            if "${rerun[@]}" >/tmp/rr_gw_race.log 2>&1 \
                && ! grep -aq "DATA RACE" /tmp/rr_gw_race.log; then
               echo "FLAKE (passed isolated): $p"
             else
-              echo "REAL FAILURE (failed twice): $p"; grep -aE '^--- FAIL|DATA RACE' /tmp/rr_gw_race.log | head; rc=1
+              echo "REAL FAILURE (failed twice): $p"; grep -aE '^--- FAIL|DATA RACE|^FATAL|MISSING RESULT' /tmp/rr_gw_race.log | head; rc=1
             fi
           done
           exit $rc
 
+      - name: Require that this shard ran its tests
+        # A step condition that no longer matches a shard name would leave a
+        # green job that ran nothing; a gateway half must have run ITS part.
+        env:
+          SHARD: ${{ matrix.shard }}
+          GATEWAY_PART: ${{ steps.gateway-race.outputs.part }}
+          GENERAL_RESULT: ${{ steps.general-race.outcome }}
+        run: |
+          case "$SHARD:$GATEWAY_PART" in
+            gateway-1:1/2|gateway-2:2/2) ;;
+            gateway*) echo "::error::$SHARD ran gateway part '$GATEWAY_PART', not its own half" >&2; exit 1 ;;
+            *)
+              if [ "$GENERAL_RESULT" != "success" ]; then
+                echo "::error::$SHARD ran no race tests: $GENERAL_RESULT" >&2
+                exit 1
+              fi ;;
+          esac
+          echo "$SHARD ran its tests."
+
   test-race:
     name: Race Tests
     runs-on: ubuntu-latest
-    needs: [changes, test-race-shards]
+    needs: [changes, go-test-plan, test-race-shards]
     if: always()
     steps:
       - name: Require every Go race shard to succeed
@@ -3139,6 +3193,7 @@ jobs:
           CODE_CHANGED: ${{ needs.changes.outputs.code }}
           GO_CHANGED: ${{ needs.changes.outputs.go }}
           SHARDS_RESULT: ${{ needs.test-race-shards.result }}
+          RACE_SHARDS: ${{ needs.go-test-plan.outputs.race_shards }}
         run: |
           set -euo pipefail
           if [ "$CHANGES_RESULT" != "success" ]; then
@@ -3152,6 +3207,13 @@ jobs:
           esac
           if [ "$SHARDS_RESULT" != "$expected" ]; then
             echo "::error::Go race shards: $SHARDS_RESULT (expected $expected). A failed, cancelled or unexpectedly skipped shard fails Race Tests." >&2
+            exit 1
+          fi
+          # The result above covers the shards that were planned; the plan
+          # itself must hold both gateway halves, each once (#1125).
+          if [ "$expected" = "success" ] && ! jq -e \
+            '[.[] | select(startswith("gateway"))] | sort == ["gateway-1", "gateway-2"]' <<< "$RACE_SHARDS"; then
+            echo "::error::Race Tests needs gateway-1 and gateway-2, each once; planned: $RACE_SHARDS" >&2
             exit 1
           fi
           echo "Go race shards: $SHARDS_RESULT (expected $expected)."

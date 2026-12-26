@@ -34,6 +34,11 @@
 # Usage:
 #   scripts/run-gateway-sharded.sh --shards 4 --timeout 75m --tags goolm,stdjson
 #   scripts/run-gateway-sharded.sh --shards 2 --timeout 3600s --tags goolm,stdjson --race
+#   scripts/run-gateway-sharded.sh --shards 4 --part 1/2 ... --race
+#
+# --part K/P runs only the K-th of P parts of the shards, for the race job on
+# two machines (#1125). The completeness check then expects the tests of that
+# part. Without --part every shard runs, as before.
 #
 # Outputs the combined test log to stdout. Exits non-zero on real failure.
 
@@ -45,6 +50,7 @@ TIMEOUT="75m"
 TAGS="goolm,stdjson"
 OUT_LOG=""
 RACE=0
+PART_ARGS=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -53,9 +59,22 @@ while [[ $# -gt 0 ]]; do
     --tags) TAGS="$2"; shift 2 ;;
     --out) OUT_LOG="$2"; shift 2 ;;
     --race) RACE=1; shift ;;
+    --part) PART_ARGS=(--part "$2"); shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 64 ;;
   esac
 done
+
+EXPECTED_FILES="$SHARDS"
+if [ "${#PART_ARGS[@]}" -gt 0 ]; then
+  # Refuse a wrong part before the long compile, never run something else.
+  PART="${PART_ARGS[1]}"
+  if ! [[ $PART =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ] ||
+    [ $((SHARDS % BASH_REMATCH[2])) -ne 0 ]; then
+    echo "invalid --part '$PART': want K/P with K from 1 to P and P dividing the $SHARDS shards" >&2
+    exit 64
+  fi
+  EXPECTED_FILES=$((SHARDS / BASH_REMATCH[2]))
+fi
 
 cd "$ROOT"
 
@@ -84,32 +103,38 @@ echo "=== gateway sharded: partition ${SHARDS} ways ===" >&2
 # HIGH 2: capture the partitioner output and CHECK it. The old process
 # substitution swallowed a failing partitioner and produced a green
 # zero-shard run.
-if ! PARTITION_OUT="$(python3 scripts/gateway-test-shards.py chunks "$SHARDS" --binary "$BINARY" --out-dir "$WORKDIR/partitions")"; then
+if ! PARTITION_OUT="$(python3 scripts/gateway-test-shards.py chunks "$SHARDS" --binary "$BINARY" --out-dir "$WORKDIR/partitions" "${PART_ARGS[@]}")"; then
   echo "FATAL: test partitioner failed; refusing to run zero shards (old behavior: green exit with no tests)" >&2
   exit 1
 fi
 mapfile -t CHUNK_FILES <<< "$PARTITION_OUT"
-if [ "${#CHUNK_FILES[@]}" -ne "$SHARDS" ]; then
-  echo "FATAL: partitioner returned ${#CHUNK_FILES[@]} shard files, expected $SHARDS" >&2
+if [ "${#CHUNK_FILES[@]}" -ne "$EXPECTED_FILES" ]; then
+  echo "FATAL: partitioner returned ${#CHUNK_FILES[@]} shard files, expected $EXPECTED_FILES" >&2
   exit 1
 fi
+# Name each shard by its own number: with --part they are not 0..n-1.
+SHARD_IDS=()
+for FILE in "${CHUNK_FILES[@]}"; do
+  FILE="${FILE##*/shard-}"
+  SHARD_IDS+=("${FILE%.regexes}")
+done
 
 # Independently check every argument BEFORE starting any shard. Count bytes,
 # not characters: Linux's per-string argv ceiling is independent of ARG_MAX.
 MAX_RUN_REGEX_BYTES=100000
 for i in "${!CHUNK_FILES[@]}"; do
   if [ ! -s "${CHUNK_FILES[$i]}" ] || [ ! -r "${CHUNK_FILES[$i]}" ]; then
-    echo "FATAL: shard $i has no readable regex chunks" >&2
+    echo "FATAL: shard ${SHARD_IDS[$i]} has no readable regex chunks" >&2
     exit 1
   fi
   while IFS= read -r REGEX || [ -n "$REGEX" ]; do
     if [ -z "$REGEX" ]; then
-      echo "FATAL: shard $i has an empty -test.run regex" >&2
+      echo "FATAL: shard ${SHARD_IDS[$i]} has an empty -test.run regex" >&2
       exit 1
     fi
     REGEX_BYTES=$(printf '%s' "$REGEX" | wc -c)
     if [ "$REGEX_BYTES" -gt "$MAX_RUN_REGEX_BYTES" ]; then
-      echo "FATAL: shard $i -test.run regex is $((REGEX_BYTES)) bytes; limit is $MAX_RUN_REGEX_BYTES bytes" >&2
+      echo "FATAL: shard ${SHARD_IDS[$i]} -test.run regex is $((REGEX_BYTES)) bytes; limit is $MAX_RUN_REGEX_BYTES bytes" >&2
       exit 1
     fi
   done < "${CHUNK_FILES[$i]}"
@@ -120,9 +145,9 @@ PIDS=()
 LOGS=()
 RUN_START=$(date +%s)
 for i in "${!CHUNK_FILES[@]}"; do
-  LOG="$WORKDIR/shard-${i}.log"
+  LOG="$WORKDIR/shard-${SHARD_IDS[$i]}.log"
   LOGS+=("$LOG")
-  echo "shard $i: starting (bounded regex chunks)" >&2
+  echo "shard ${SHARD_IDS[$i]}: starting (bounded regex chunks)" >&2
   # Chunks are sequential inside a shard; shards still run in parallel.
   # Each invocation keeps the existing timeout and -test.parallel budget.
   (
@@ -159,9 +184,9 @@ for i in "${!LOGS[@]}"; do
   if [ -f "$LOG" ]; then
     # Annotate shard boundaries for diagnostics
     {
-      echo "=== SHARD $i START ==="
+      echo "=== SHARD ${SHARD_IDS[$i]} START ==="
       cat "$LOG"
-      echo "=== SHARD $i END ==="
+      echo "=== SHARD ${SHARD_IDS[$i]} END ==="
     } >> "$COMBINED"
     # Detect shard-level failure (non-zero exit recorded at end of log)
     if grep -q '^SHARD_EXIT=[^0]' "$LOG" 2>/dev/null; then
@@ -169,12 +194,12 @@ for i in "${!LOGS[@]}"; do
     fi
     # Also surface bare FAIL lines and DATA RACE for the carve-outs
     if grep -aq 'DATA RACE' "$LOG" 2>/dev/null; then
-      echo "DATA RACE seen in shard $i" >&2
+      echo "DATA RACE seen in shard ${SHARD_IDS[$i]}" >&2
       ANY_FAIL=1
     fi
   else
     # A shard that produced no log at all is a hard failure, not silence.
-    echo "FATAL: shard $i produced no log file" >&2
+    echo "FATAL: shard ${SHARD_IDS[$i]} produced no log file" >&2
     ANY_FAIL=1
   fi
 done
@@ -207,7 +232,7 @@ fi
 # HIGH 3: completeness — every runnable listed test must have a result.
 # Runs AFTER the combined log reaches stdout/--out so a failing check still
 # leaves the full output for the workflow's carve-outs to inspect.
-if ! python3 scripts/gateway-test-shards.py verify --binary "$BINARY" --log "$COMBINED"; then
+if ! python3 scripts/gateway-test-shards.py verify "$SHARDS" --binary "$BINARY" --log "$COMBINED" "${PART_ARGS[@]}"; then
   echo "FATAL: completeness check failed — the shards did not produce a result for every runnable listed test" >&2
   exit 1
 fi

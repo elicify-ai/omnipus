@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Print how much memory the machine has left while a long CI step runs.
+
+Usage: python3 scripts/ci-memory-watch.py [--sample-seconds 5] [--report-seconds 60]
+
+Run it in the background and end it with SIGTERM: it then prints a last line.
+It samples /proc/meminfo every few seconds and prints a line once a minute, so
+that a machine that is cut off still leaves its figures in the job log. Start
+it outside any `out=$(...)` capture, or its lines are held back too.
+
+free = MemAvailable; swap used = SwapTotal - SwapFree.
+"""
+
+import argparse
+import signal
+import sys
+import time
+
+
+def read_mib(path):
+    """MemTotal, MemAvailable, SwapTotal and swap used, in MiB."""
+    values = {}
+    with open(path, encoding="ascii") as handle:
+        for line in handle:
+            key, _, rest = line.partition(":")
+            values[key] = int(rest.split()[0]) // 1024
+    return (values["MemTotal"], values["MemAvailable"], values["SwapTotal"],
+            values["SwapTotal"] - values["SwapFree"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--meminfo", default="/proc/meminfo")
+    parser.add_argument("--sample-seconds", type=float, default=5)
+    parser.add_argument("--report-seconds", type=float, default=60)
+    args = parser.parse_args()
+
+    # SIGTERM ends the loop through SystemExit, so the last line is printed.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    start = reported = time.monotonic()
+    total, free, swap_total, swap = read_mib(args.meminfo)
+    lowest, highest = free, swap
+
+    def report(label):
+        print(f"memory watch: {label} {(time.monotonic() - start) / 60:.1f} min: "
+              f"free now {free} MiB, lowest free {lowest} MiB, "
+              f"swap used now {swap} MiB, highest swap used {highest} MiB", flush=True)
+
+    print(f"memory watch: machine has {total} MiB memory, {swap_total} MiB swap; "
+          f"free now {free} MiB, swap used now {swap} MiB", flush=True)
+    try:
+        while True:
+            time.sleep(args.sample_seconds)
+            _, free, _, swap = read_mib(args.meminfo)
+            lowest, highest = min(lowest, free), max(highest, swap)
+            if time.monotonic() - reported >= args.report_seconds:
+                reported = time.monotonic()
+                report("after")
+    finally:
+        report("end after")
+
+
+if __name__ == "__main__":
+    main()

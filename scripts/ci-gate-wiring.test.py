@@ -5,9 +5,15 @@ Uses PyYAML for this local proof. The aggregate CLI is real. Only GitHub's
 process/network boundary is replaced with the quarantine fixture provider.
 """
 import importlib.util
+import json
+import os
 from pathlib import Path
 import re
+import select
+import shutil
+import signal
 import subprocess
+import tempfile
 import unittest
 
 import yaml
@@ -120,6 +126,200 @@ class WiringTest(unittest.TestCase):
         self.assertEqual(code, 1, 'failed hermetic gate was invisible to the required aggregate: ' + case.output)
         self.assertIn('hermetic-build', case.summary)
         self.assertNotIn('green except quarantined', case.summary)
+
+
+class GatewayRaceHalvesTest(unittest.TestCase):
+    """The gateway race tests run on two machines (#1125).
+
+    The checked-in step bodies are executed. Fake are only the go command, the
+    package list and the sharded runner; the runner's own --part behaviour is
+    proven in scripts/gateway-test-shards_test.py.
+    """
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='race-halves-')
+        self.addCleanup(temp.cleanup)
+        self.dir = Path(temp.name)
+        workflow = yaml.load((ROOT / '.github/workflows/pr.yml').read_text(), Loader=yaml.BaseLoader)
+        self.jobs = workflow['jobs']
+        self.steps = {s.get('name'): s for s in self.jobs['test-race-shards']['steps']}
+        (self.dir / 'scripts').mkdir()
+        (self.dir / 'bin').mkdir()
+        for name in ('ci-flake-classify.sh', 'ci-memory-watch.py'):
+            if (ROOT / 'scripts' / name).exists():
+                shutil.copyfile(ROOT / 'scripts' / name, self.dir / 'scripts' / name)
+        (self.dir / 'scripts/go-test-shards.py').write_text(
+            'print("github.com/elicify-ai/omnipus/pkg/gateway")\n'
+            'print("github.com/elicify-ai/omnipus/pkg/gateway/middleware")\n')
+        (self.dir / 'scripts/run-gateway-sharded.sh').write_text(
+            'echo "$*" >> "$CALLS/runner"\n'
+            'while [ $# -gt 0 ]; do case "$1" in --part) part=$2;; --shards) shards=$2;; esac; shift; done\n'
+            'echo "this run is part $part: fake"\n'
+            'if [ "$HANG" = always ]; then echo "FATAL: fake"; fi\n'
+            'if [ "$HANG" = always ] || { [ "$HANG" = 1 ] && [ "$shards" = 4 ]; }; then\n'
+            '  printf "FAIL\\tgithub.com/elicify-ai/omnipus/pkg/gateway\\t1s\\n"; exit 1\n'
+            'fi\n')
+        go = self.dir / 'bin/go'
+        go.write_text('#!/bin/bash\necho "$*" >> "$CALLS/go"\n')
+        go.chmod(0o755)
+
+    def step(self, prefix):
+        found = [s for name, s in self.steps.items() if name and name.startswith(prefix)]
+        self.assertEqual(len(found), 1, prefix)
+        return found[0]
+
+    def selected(self, step, shard):
+        text = step.get('if', '').removeprefix('${{').removesuffix('}}').strip()
+        if not text:
+            return True
+        match = re.fullmatch(r"(!?)startsWith\(matrix\.shard, '([a-z-]+)'\)", text)
+        if not match:
+            raise ValueError('unmodelled condition: ' + text)
+        return shard.startswith(match[2]) != bool(match[1])
+
+    def bash(self, body, env):
+        body = body.replace('/tmp/rr_gw_race.log', str(self.dir / 'rr_gw_race.log'))
+        return subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', body], cwd=self.dir, text=True,
+                              capture_output=True, env=dict(os.environ, **env))
+
+    def run_half(self, shard, hang='0'):
+        calls = self.dir / f'calls-{shard}-{hang}'
+        calls.mkdir()
+        output = calls / 'output'
+        output.touch()
+        step = self.step('Run go test -race ./pkg/gateway/...')
+        env = {k: v.replace('${{ matrix.shard }}', shard) for k, v in step['env'].items()}
+        env.update(PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}", CALLS=str(calls), HANG=hang,
+                   GITHUB_OUTPUT=str(output))
+        result = self.bash(step['run'], env)
+        lines = {name: (calls / name).read_text().splitlines() if (calls / name).exists() else []
+                 for name in ('runner', 'go')}
+        outputs = dict(line.split('=', 1) for line in output.read_text().splitlines())
+        return result, lines, outputs
+
+    def leg_check(self, shard, part='', general='skipped'):
+        step = self.step('Require that this shard ran its tests')
+        self.assertEqual(step['env'], {'SHARD': '${{ matrix.shard }}',
+                                       'GATEWAY_PART': '${{ steps.gateway-race.outputs.part }}',
+                                       'GENERAL_RESULT': '${{ steps.general-race.outcome }}'})
+        return self.bash(step['run'], {'SHARD': shard, 'GATEWAY_PART': part, 'GENERAL_RESULT': general}).returncode
+
+    def gate(self, shards, result='success', code='true', go='true'):
+        [step] = self.jobs['test-race']['steps']
+        self.assertEqual(step['env'].get('RACE_SHARDS'), '${{ needs.go-test-plan.outputs.race_shards }}')
+        return self.bash(step['run'], {'CHANGES_RESULT': 'success', 'CODE_CHANGED': code, 'GO_CHANGED': go,
+                                       'SHARDS_RESULT': result, 'RACE_SHARDS': shards}).returncode
+
+    def planned(self):
+        [plan] = [s for s in self.jobs['go-test-plan']['steps'] if s.get('id') == 'plan']
+        output = self.dir / 'plan-output'
+        output.write_text('')
+        subprocess.run(['bash', '-e', '-c', plan['run']], cwd=ROOT, check=True,
+                       env=dict(os.environ, GITHUB_OUTPUT=str(output)))
+        return dict(line.split('=', 1) for line in output.read_text().splitlines())
+
+    def test_plan_feeds_two_halves_to_the_race_job_only(self):
+        plan = self.planned()
+        self.assertEqual(json.loads(plan['shards']), ['gateway', 'agent', 'group-1', 'group-2'])
+        self.assertEqual([s for s in json.loads(plan['race_shards']) if 'gateway' in s], ['gateway-1', 'gateway-2'])
+        for job, output in (('test-race-shards', 'race_shards'), ('test-shards', 'shards')):
+            self.assertEqual(self.jobs[job]['strategy']['matrix']['shard'],
+                             '${{ fromJSON(needs.go-test-plan.outputs.%s) }}' % output)
+            self.assertEqual(self.jobs['go-test-plan']['outputs'][output], '${{ steps.plan.outputs.%s }}' % output)
+        self.assertEqual(self.jobs['test-race-shards']['name'], 'Go Race Tests (${{ matrix.shard }})')
+
+    def test_every_race_shard_selects_its_steps(self):
+        for shard in json.loads(self.planned()['race_shards']):
+            with self.subTest(shard=shard):
+                gateway = shard.startswith('gateway')
+                self.assertEqual(self.selected(self.step('Prepare native history fixture tools'), shard), gateway)
+                self.assertEqual(self.selected(self.step('Run go test -race ./pkg/gateway/...'), shard), gateway)
+                self.assertEqual(self.selected(self.step('Run go test -race (concurrency'), shard), not gateway)
+                self.assertNotIn('if', self.step('Require that this shard ran its tests'))
+
+    def test_halves_run_their_own_part_and_subpackages_once(self):
+        subpackage_runs = []
+        for shard, part in (('gateway-1', '1/2'), ('gateway-2', '2/2')):
+            result, calls, outputs = self.run_half(shard)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(calls['runner'],
+                             [f'--shards 4 --part {part} --timeout 3600s --tags goolm,stdjson,s1seams --race'])
+            self.assertEqual(outputs, {'part': part})
+            self.assertEqual(self.leg_check(shard, part), 0)
+            subpackage_runs += calls['go']
+        self.assertEqual(len(subpackage_runs), 1)
+        self.assertIn('pkg/gateway/middleware', subpackage_runs[0])
+
+    def test_memory_lines_reach_the_log_while_the_tests_still_run(self):
+        # The runner only ends once it is released, and it is released only
+        # after the memory line was read from the step's own output.
+        release = self.dir / 'release'
+        os.mkfifo(release)
+        runner = self.dir / 'scripts/run-gateway-sharded.sh'
+        runner.write_text(f'read -r _ < {release}\n' + runner.read_text())
+        step = self.step('Run go test -race ./pkg/gateway/...')
+        env = dict(os.environ, SHARD='gateway-2', CALLS=str(self.dir), HANG='0',
+                   GITHUB_OUTPUT=str(self.dir / 'output'), PATH=f"{self.dir / 'bin'}:{os.environ['PATH']}")
+        process = subprocess.Popen(['bash', '-e', '-o', 'pipefail', '-c', step['run']], cwd=self.dir, env=env,
+                                   text=True, stdout=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(self.kill_group, process)
+        ready, _, _ = select.select([process.stdout], [], [], 30)
+        self.assertTrue(ready, 'nothing in the job log while the tests run')
+        first = process.stdout.readline()
+        self.assertIn('memory watch: machine has', first)
+        self.assertIsNone(process.poll())
+        release.write_text('go\n')
+        rest = process.stdout.read()
+        self.assertEqual(process.wait(timeout=30), 0)
+        self.assertIn('this run is part 2/2', rest)
+        self.assertIn('memory watch: end after', rest)
+
+    @staticmethod
+    def kill_group(process):
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+
+    def test_repeat_after_a_hang_runs_only_that_half(self):
+        for shard, part in (('gateway-1', '1/2'), ('gateway-2', '2/2')):
+            result, calls, _ = self.run_half(shard, hang='1')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('FLAKE (passed isolated)', result.stdout)
+            self.assertEqual(calls['runner'][1:],
+                             [f'--shards 2 --part {part} --timeout 3600s --tags goolm,stdjson,s1seams --race'])
+            self.assertFalse([c for c in calls['go'] if c.endswith('pkg/gateway')], 'whole package repeated')
+
+    def test_second_failure_stays_red_and_shows_why(self):
+        result, calls, _ = self.run_half('gateway-2', hang='always')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(len(calls['runner']), 2)
+        self.assertIn('REAL FAILURE (failed twice): github.com/elicify-ai/omnipus/pkg/gateway\nFATAL: fake', result.stdout)
+
+    def test_shard_that_ran_nothing_or_the_wrong_part_is_red(self):
+        for shard, part, general, green in (
+                ('gateway-1', '1/2', 'skipped', True), ('gateway-2', '2/2', 'skipped', True),
+                ('gateway-2', '1/2', 'skipped', False), ('gateway-1', '', 'skipped', False),
+                ('gateway-1', '1/1', 'skipped', False), ('gateway-', '', 'skipped', False),
+                ('gateway-1', '', 'success', False),
+                ('agent', '', 'success', True), ('agent', '', 'skipped', False)):
+            with self.subTest(shard=shard, part=part, general=general):
+                self.assertEqual(self.leg_check(shard, part, general) == 0, green)
+
+    def test_race_gate_needs_both_halves(self):
+        self.assertIn('go-test-plan', self.jobs['test-race']['needs'])
+        self.assertIn('test-race-shards', self.jobs['test-race']['needs'])
+        both = self.planned()['race_shards']
+        self.assertEqual(self.gate(both), 0)
+        for shards in ('', '[]', '["gateway-1","agent"]', '["gateway-2","agent"]', '["gateway","agent"]',
+                       '["gateway-1","gateway-1","agent"]', 'not json'):
+            with self.subTest(shards=shards):
+                self.assertNotEqual(self.gate(shards), 0)
+        for result in ('failure', 'cancelled', 'skipped', ''):
+            with self.subTest(result=result):
+                self.assertNotEqual(self.gate(both, result), 0)
+        # No Go change: the plan and the shards are skipped on purpose.
+        self.assertEqual(self.gate('', 'skipped', go='false'), 0)
 
 
 if __name__ == '__main__':

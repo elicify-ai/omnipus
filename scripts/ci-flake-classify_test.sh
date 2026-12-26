@@ -140,6 +140,10 @@ printf '%s\n' "$*" >>"${GO_STUB_LOG:?}"
 exit 0
 EOF
 	chmod +x "$stubdir/go"
+	# The gateway race step repeats its half through the sharded runner
+	# (#1125). Record that call in the same log; the runner itself is tested in
+	# scripts/gateway-test-shards_test.py.
+	body=${body//bash scripts\/run-gateway-sharded.sh/go run-gateway-sharded.sh}
 	# Keep the workflow's retry evidence private to this extraction, too.
 	printf -v retry_path '%q' "$work/rr_gateway.log"
 	printf -v race_retry_path '%q' "$work/rr_gw_race.log"
@@ -155,6 +159,7 @@ export PATH=$(printf '%q' "$stubdir"):\$PATH
 export GO_STUB_LOG=$(printf '%q' "$stublog")
 export TMPDIR=$(printf '%q' "$work")
 export TAGS=goolm,stdjson
+part=2/2
 out=\$(cat $(printf '%q' "$work/input.log"))
 code=1
 post() {

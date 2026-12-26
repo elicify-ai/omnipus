@@ -2,7 +2,9 @@
 """Partition the existing PR Go package sets without narrowing coverage.
 
 Usage: python3 scripts/go-test-shards.py test|race matrix|check|<shard>
-`matrix` emits the shard names used by BOTH workflow matrices (no Go required).
+`matrix` emits the shard names of that mode's workflow matrix (no Go required).
+The race matrix has two gateway jobs, gateway-1 and gateway-2, that share the
+`gateway` packages (#1125, see GATEWAY_RACE_JOBS). The unit matrix has one.
 `check` prints the complete partition and rejects missing/duplicate packages.
 Other commands print only the selected shard's package arguments, one per line.
 
@@ -22,6 +24,10 @@ import sys
 
 MODULE = "github.com/elicify-ai/omnipus/"
 SHARDS = ("gateway", "agent", "group-1", "group-2")
+# Machines that ran four gateway race programs at once were cut off, so each
+# job runs half of them: run-gateway-sharded.sh --part K/2. In pr.yml the jobs
+# test-race-shards and test-race rely on these names.
+GATEWAY_RACE_JOBS = ("gateway-1", "gateway-2")
 # Small/unmeasured packages get weight 1. Gateway and agent are dedicated.
 SECONDS = {
     "test": {
@@ -118,7 +124,8 @@ def main():
     parser.add_argument("shard", choices=("matrix", "check", *SHARDS))
     args = parser.parse_args()
     if args.shard == "matrix":
-        print(json.dumps(SHARDS))
+        names = SHARDS if args.mode == "test" else (*GATEWAY_RACE_JOBS, *(s for s in SHARDS if s != "gateway"))
+        print(json.dumps(names))
         return
     packages = package_set(args.mode)
     shards = partition(packages, args.mode)
