@@ -70,7 +70,9 @@ function orderedOptions(q: Question): Question['options'] {
   return [...rec, ...rest]
 }
 
-export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
+export function AskUserQuestionCard({ card, agentName }: { card: AskUserCard; agentName?: string }) {
+  // #2287: show the agent's name; the id only when no name is known.
+  const who = agentName?.trim() ? agentName : card.agent_id
   const sendAskUserAnswer = useChatStore((s) => s.sendAskUserAnswer)
   const autoResolved = useMemo(() => new Set(card.auto_resolved ?? []), [card.auto_resolved])
 
@@ -272,7 +274,7 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
             <X size={12} weight="bold" className="text-[var(--color-muted)]" aria-hidden="true" />
           )}
           <span className="font-mono text-[length:var(--type-caption-size)] uppercase tracking-widest text-[var(--color-muted)]">
-            {card.status === 'answered' ? 'Answered' : 'Cancelled'} · {card.agent_id}&apos;s questions
+            {card.status === 'answered' ? 'Answered' : 'Cancelled'} · {who}&apos;s questions
           </span>
         </div>
         {card.status === 'answered' &&
@@ -307,13 +309,13 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
     <div
       data-testid="ask-user-question-card"
       role="group"
-      aria-label={`Questions from ${card.agent_id}`}
+      aria-label={`Questions from ${who}`}
       className="my-[var(--space-2)] border-y border-[var(--color-border)] py-[var(--space-2)] text-[length:var(--type-utility-xs-size)]"
     >
       {/* Header: label + tabs */}
       <div className="flex items-center gap-[var(--space-2)] mb-[var(--space-2-5)]">
         <span className="font-mono text-[length:var(--type-caption-size)] uppercase tracking-widest text-[var(--color-muted)]">
-          <b className="text-[var(--color-accent)] font-medium">{card.agent_id}</b> needs your input
+          <b className="text-[var(--color-accent)] font-medium">{who}</b> needs your input
         </span>
         {/* Question switcher — SegmentedControlItem, not role="tab"/"tablist":
             every item keeps its own normal Tab stop with no roving tabindex
@@ -516,7 +518,7 @@ export function AskUserQuestionCard({ card }: { card: AskUserCard }) {
  * zone, or the collapsed record right after resolution). Renders nothing
  * when the session has no card.
  */
-export function AskUserQuestionThreadTail() {
+export function AskUserQuestionThreadTail({ agents = [] }: { agents?: ReadonlyArray<{ id: string; name?: string | null }> } = {}) {
   const pendingAsk = useChatStore((s) => s.pendingAsk)
   // Dock ONLY while questions are actually pending. Once answered/cancelled the
   // card leaves no lingering summary above the composer (operator directive
@@ -526,7 +528,7 @@ export function AskUserQuestionThreadTail() {
   if (!pendingAsk || pendingAsk.status !== 'pending') return null
   return (
     <ChatColumn data-testid="ask-user-thread-tail">
-      <AskUserQuestionCard card={pendingAsk} />
+      <AskUserQuestionCard card={pendingAsk} agentName={agents.find((a) => a.id === pendingAsk.agent_id)?.name ?? undefined} />
       <p
         className="text-center font-mono text-[length:var(--type-caption-size)] text-[var(--color-muted)] mt-[var(--space-1)]"
         data-testid="ask-user-composer-note"

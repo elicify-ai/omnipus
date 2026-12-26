@@ -149,6 +149,9 @@ func onboardAdminWithCookies2229(t *testing.T, gw *testutil.TestGateway) *signIn
 			}
 			t.Logf("onboarding 429 (shared per-IP onboarding budget); retrying in %s (attempt %d)", wait, attempt)
 			time.Sleep(wait)
+			// The server closes an idle connection after 30 s and the wait can
+			// be exactly that long, so the next request must open a new one.
+			gw.HTTPClient.CloseIdleConnections()
 			continue
 		}
 		require.Fail(t, "issue #2229 precondition: onboarding must succeed",
@@ -568,7 +571,8 @@ func TestOldLoginTokenRow2229_StillWorks(t *testing.T) {
 		defer reloadResp.Body.Close()
 		require.Equal(t, http.StatusOK, reloadResp.StatusCode,
 			"issue #2229 guard setup: reload with the account bearer must succeed")
-		time.Sleep(500 * time.Millisecond) // same grace the retention test waits
+		// POST /reload only queues the reload: wait until the planted row is live.
+		waitBearerLive2229F2(t, gw, raw)
 
 		oldReq, err := gw.NewRequest(http.MethodGet, "/api/v1/agents", nil)
 		require.NoError(t, err)

@@ -131,8 +131,29 @@ func TestRetentionSweepE2E_SessionCookieSurvivesBypassFlipAndReload(t *testing.T
 	assert.Contains(t, string(reloadRaw), "reload triggered",
 		"issue #640: a valid admin bearer returns the triggered-reload status")
 
-	// Same grace period the E2E test waits for async reload propagation.
-	time.Sleep(500 * time.Millisecond)
+	// POST /reload only queues the reload and answers 200 at once, so wait until
+	// it has applied: a harmless read with no session and no bearer is admitted
+	// while dev_mode_bypass is still on and refused (401) once it is off. The
+	// sweep request below is not polled (while the bypass is on, each try would
+	// really start a clean-up) and keeps its own check exactly as it was.
+	reloadDeadline := time.Now().Add(15 * time.Second)
+	for {
+		probeReq, probeErr := gw.NewRequest(http.MethodGet, "/api/v1/agents", nil)
+		require.NoError(t, probeErr)
+		probeReq.Header.Del("Authorization")
+		probeReq.Header.Del("Cookie")
+		probeResp, probeErr := gw.Do(probeReq)
+		require.NoError(t, probeErr)
+		probeStatus := probeResp.StatusCode
+		probeResp.Body.Close()
+		if probeStatus == http.StatusUnauthorized {
+			break
+		}
+		if time.Now().After(reloadDeadline) {
+			t.Fatalf("issue #276: dev_mode_bypass was still on (last status %d) 15 s after POST /reload", probeStatus)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 
 	// Sanity: dev_mode_bypass really did flip and the CSRF gate is satisfied —
 	// a request with a VALID CSRF cookie+header but NO session cookie and NO

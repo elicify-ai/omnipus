@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/agentstore"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -48,9 +49,11 @@ func (t *AgentGetTool) Name() string           { return "get_agent" }
 func (t *AgentGetTool) Scope() tools.ToolScope { return tools.ScopeCore }
 func (t *AgentGetTool) Description() string {
 	return "Read one agent: pass `fields` with the properties you need, or [\"all\"]. Select it by exact id or exact name; " +
-		"with neither you read yourself. Covers its model and effective model chain, instructions (soul, agent_md), " +
-		"skills (granted names; stale_skill_grants lists the granted names whose skill was replaced and must be re-granted), tool permissions (effective policy per tool, plus its stored overrides), connectors, external-worker " +
-		"executor (env values masked) and state. With new_agent_type (Main, Subagent, subagent_3p) it previews the " +
+		"with neither you read yourself. Covers its model and effective model chain (what a turn would try, in order; " +
+		"an entry that cannot run carries a warning), the stored fallbacks and subagent settings, instructions (soul, agent_md), " +
+		"skills (granted names, stored grants and stored skill overrides; stale_skill_grants lists the granted names whose skill was replaced and must be re-granted), tool permissions (effective policy per tool, plus its stored overrides), connectors, external-worker " +
+		"executor (env values masked), created and updated times, and state. Instructions, " +
+		"descriptions and other free text come back exactly as stored. With new_agent_type (Main, Subagent, subagent_3p) it previews the " +
 		"tool_permissions and connectors a new agent of that type would get, without creating one."
 }
 
@@ -252,6 +255,16 @@ func (t *AgentGetTool) storedDetail(home string, state *agentstore.State, cfg *c
 		"connectors": storedMCPBindings(a), "activation_status": activation,
 		"programs":        nonNilStrings(a.Programs),
 		"editable_fields": editableDescriptors(*a), "has_main_chat": a.IsChatTarget(),
+		"model_params":     map[string]any{},
+		"legacy_fallbacks": []string{}, "skill_grants": map[string]string{},
+		"stored_skill_overrides": storedSkillOverrides(a), "subagents": storedSubagents(a),
+		"created_at": storedTime(a.CreatedAt), "updated_at": storedTime(a.UpdatedAt),
+	}
+	if a.Model != nil {
+		full["legacy_fallbacks"] = nonNilStrings(a.Model.Fallbacks)
+	}
+	if a.SkillGrants != nil {
+		full["skill_grants"] = a.SkillGrants
 	}
 	if a.MaxToolIterations > 0 {
 		full["max_tool_iterations"] = a.MaxToolIterations
@@ -279,10 +292,45 @@ func (t *AgentGetTool) storedDetail(home string, state *agentstore.State, cfg *c
 	return full
 }
 
+// storedSkillOverrides is the agent's raw stored skill permission map,
+// entries for skills it no longer has included; {} when none.
+func storedSkillOverrides(a *config.AgentConfig) map[string]config.ToolPolicy {
+	if a.Tools == nil || a.Tools.Skills == nil || a.Tools.Skills.Policies == nil {
+		return map[string]config.ToolPolicy{}
+	}
+	return a.Tools.Skills.Policies
+}
+
+// storedSubagents is the stored subagent settings. allow_agents is always
+// present; model only when one is stored. The executor is not here: it is
+// returned masked under `executor`.
+func storedSubagents(a *config.AgentConfig) map[string]any {
+	out := map[string]any{"allow_agents": []string{}}
+	if a.Subagents == nil {
+		return out
+	}
+	out["allow_agents"] = nonNilStrings(a.Subagents.AllowAgents)
+	if m := a.Subagents.Model; m != nil {
+		out["model"] = map[string]any{
+			"primary": m.Primary, "provider": m.Provider, "fallbacks": nonNilStrings(m.Fallbacks),
+		}
+	}
+	return out
+}
+
+// storedTime is a stored timestamp as RFC 3339, or null when it is not set.
+func storedTime(t *time.Time) any {
+	if t == nil || t.IsZero() {
+		return nil
+	}
+	return t.Format(time.RFC3339Nano)
+}
+
 // agentExecutorView is the ExecutorConfig read model for an agent with an
-// executor block, as REST returns it: env values masked, the Settings
-// program and preset read-only, and the text a run would be refused with
-// (r17 §3.8). nil when the agent has no executor block.
+// executor block, as REST returns it: env values masked, the worker's own
+// program arguments as stored, the Settings program and preset read-only, and
+// the text a run would be refused with (r17 §3.8). nil when the agent has no
+// executor block.
 func agentExecutorView(a *config.AgentConfig, cfg *config.Config, home string) (map[string]any, string) {
 	if a.Subagents == nil || a.Subagents.Executor == nil {
 		return nil, ""

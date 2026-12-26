@@ -58,7 +58,7 @@ For this bounded load, any of `.omnipus-vault/`, `.omnipus-vault/records/` and `
 
 Selecting a note opens it in the preview pane as a rendered document, not raw markup, with a side rail listing the outline and the linked mentions. Press **Edit** to see and change the source. Renaming or moving a note rewrites every link that pointed to it, in bodies and properties.
 
-The search bar searches whatever folder you are in. Inside a knowledge base it runs the indexed engine and groups results by **All**, **Notes**, **Records**, **Views**, and **Attachments**; elsewhere it runs a live file search by name and content. Results still indexing say plainly that they are incomplete. Name search matches any file; content search skips binaries. Agents search the same engines through the knowledge tools and a grep tool.
+The search bar searches whatever folder you are in. Inside a knowledge base it runs the indexed engine and groups results by **All**, **Notes**, **Records**, **Views**, and **Attachments**; elsewhere it runs a live file search by name and content, with **Type**, **Modified**, **Created** and **Size** filters under the box ([how to search](library.md#how-to-search)). Inside a knowledge base those filters are not shown. Results still indexing say plainly that they are incomplete. Name search matches any file; content search skips binaries. Agents search the same engines through the knowledge tools and a grep tool.
 
 **From chat.** When an agent reads a note for you, its reply can link to the note. Selecting the link opens the note in the Library with its side rail; a link to a `.base` file opens the base preview. [Links from chat](library.md#links-from-chat) explains how these links behave.
 

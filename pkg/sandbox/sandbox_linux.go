@@ -592,15 +592,18 @@ func isDirMode(mode uint32) bool {
 }
 
 func addLandlockPathRule(rulesetFd int, path string, rights, allRights uint64) error {
-	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	return addLandlockPathRuleFrom(&rulePathOpener{}, rulesetFd, path, rights, allRights)
+}
+
+// addLandlockPathRuleFrom is addLandlockPathRule with the path opened by
+// opener, which decides whether links may be followed on the way. The rule is
+// added on the opened handle itself, so what was opened is what is granted.
+func addLandlockPathRuleFrom(opener *rulePathOpener, rulesetFd int, path string, rights, allRights uint64) error {
+	fd, err := opener.open(path)
 	if err != nil {
 		return fmt.Errorf("open %q: %w", path, err)
 	}
-	defer func() {
-		if closeErr := unix.Close(fd); closeErr != nil {
-			slog.Debug("Landlock: failed to close path fd", "path", path, "error", closeErr)
-		}
-	}()
+	defer closeRuleFd(fd, path)
 
 	// Many access rights are directory-only. The kernel validates that
 	// allowed_access only contains rights valid for the FD type (file vs
@@ -835,10 +838,15 @@ func (lb *LinuxBackend) RestrictCurrentThreadWithPolicy(policy *SandboxPolicy) e
 	if err != nil {
 		return fmt.Errorf("landlock: per-spawn secret-set exclusion failed: %w", err)
 	}
+	opener, err := newRulePathOpener(effective)
+	if err != nil {
+		return fmt.Errorf("landlock: %w", err)
+	}
+	defer opener.close()
 	for _, rule := range childRules {
 		rights := lb.accessToLandlockRights(rule.Access)
-		if err := addLandlockPathRule(rulesetFdInt, rule.Path, rights, lb.allRights); err != nil {
-			if errors.Is(err, unix.ENOENT) {
+		if err := addLandlockPathRuleFrom(opener, rulesetFdInt, rule.Path, rights, lb.allRights); err != nil {
+			if opener.skipped(rule.Path, err) {
 				continue
 			}
 			return fmt.Errorf("landlock: re-add path %q: %w", rule.Path, err)

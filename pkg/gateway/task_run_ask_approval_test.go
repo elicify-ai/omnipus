@@ -316,13 +316,17 @@ func (h *askTaskHarness) requireExactlyOneApprovalEntry(t *testing.T) {
 		"B4: exactly ONE approval for the person-started run's Ask call, resolved once")
 }
 
-// requireOneApprovalFrame drains a connected tab's frame buffer, requires
-// exactly one tool_approval_required frame in it, and returns that frame.
+// requireOneApprovalFrame reads a connected tab's frames until its first
+// tool_approval_required frame (up to 10 s), keeps reading for a short settle
+// window to catch a second one, requires exactly one and returns it. The card
+// is sent after the approval is registered, so the tab may not have it yet when
+// the caller sees the pending entry.
 func requireOneApprovalFrame(t *testing.T, wc *wsConn, label string) map[string]any {
 	t.Helper()
 	var found map[string]any
 	count := 0
-	for {
+	wait := time.After(10 * time.Second)
+	for waiting := true; waiting; {
 		select {
 		case raw := <-wc.sendCh:
 			var frame map[string]any
@@ -330,12 +334,16 @@ func requireOneApprovalFrame(t *testing.T, wc *wsConn, label string) map[string]
 			if frame["type"] == "tool_approval_required" {
 				count++
 				found = frame
+				if count == 1 {
+					wait = time.After(500 * time.Millisecond) // settle window for a second card
+				}
 			}
-		default:
-			require.Equal(t, 1, count, "%s: exactly one tool_approval_required frame (B4), got %d", label, count)
-			return found
+		case <-wait:
+			waiting = false
 		}
 	}
+	require.Equal(t, 1, count, "%s: exactly one tool_approval_required frame (B4), got %d", label, count)
+	return found
 }
 
 // requireNoPendingApproval is the amendment's fail-fast guard: a pending Ask

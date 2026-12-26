@@ -6925,6 +6925,16 @@
       "reason": "Vitest test file (exact .test/.spec js|jsx|ts|tsx suffix). Test-only styling debt never ships; verified not imported by any non-test source file (proof + limits: dist/design-system-baseline/cli-lanes/glm-boundary-registry-evidence.md)."
     },
     {
+      "path": "src/components/screens/CalendarScreen.taskEdits.eventEditor.test.tsx",
+      "kind": "test",
+      "reason": "Calendar integration test with raw button mocks. No literal references to this test module were found in repository non-test JavaScript/TypeScript sources."
+    },
+    {
+      "path": "src/components/screens/CalendarScreen.taskEdits.test.tsx",
+      "kind": "test",
+      "reason": "Calendar integration test with grid and editor mocks. No literal references to this test module were found in repository non-test JavaScript/TypeScript sources."
+    },
+    {
       "path": "src/components/screens/CalendarScreen.test.tsx",
       "kind": "test",
       "reason": "Vitest test file (exact .test/.spec js|jsx|ts|tsx suffix). Test-only styling debt never ships; verified not imported by any non-test source file (proof + limits: dist/design-system-baseline/cli-lanes/glm-boundary-registry-evidence.md)."

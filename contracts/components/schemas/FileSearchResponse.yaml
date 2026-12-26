@@ -79,7 +79,12 @@ properties:
     properties:
       files_visited:
         type: integer
-        description: Files the walk reached (name-checked).
+        description: >
+          Files that passed the hidden, ignore and glob checks (candidates),
+          including those then rejected by type or a date/size bound (#2205).
+          Every candidate is charged to the Files budget before any type or
+          metadata check. Unchanged in meaning when no filter is set: the
+          files the walk reached (name-checked).
       bytes_scanned:
         type: integer
         description: Content bytes actually scanned.
@@ -134,7 +139,8 @@ properties:
         type: integer
         description: >
           Finding F-E: a .gitignore/.ignore file the walk found but could
-          NOT read (permission denied, an I/O error) — as opposed to one
+          NOT read (permission denied, an I/O error, or not a regular file,
+          for example a pipe) — as opposed to one
           simply not existing, which is the routine, uncounted case. When
           nonzero, at least one directory's filtering did not apply the
           rules that file would have added (it degrades to "no additional
@@ -154,3 +160,29 @@ properties:
           is what makes that count honest rather than silently implying the
           whole file was scanned. Left optional for the same
           backward-compatibility reason as dirs_visited above.
+      files_filtered_type:
+        type: integer
+        description: >
+          #2205. Candidates rejected by the request's file_types. A file is
+          counted once, at the first check it fails. Left optional for the
+          same backward-compatibility reason as dirs_visited above.
+      files_filtered_metadata:
+        type: integer
+        description: >
+          #2205. Candidates rejected by a date or size bound, including a
+          file whose creation time is unknown under a created bound. A file
+          is counted once, at the first check it fails. Left optional for the
+          same backward-compatibility reason as dirs_visited above.
+      files_without_created_date:
+        type: integer
+        description: >
+          #2205. Present (possibly 0) exactly when the request had a created
+          bound (created_after or created_before); absent otherwise.
+          Candidates that passed every earlier check (type, size, modified)
+          and whose creation time is unknown — whether or not they contain
+          the search words, because the creation check runs before name and
+          content matching. Such files are also counted in
+          files_filtered_metadata. A creation time that could not be read for
+          a single file under a healthy root is counted in
+          files_skipped_problems instead; a lost root is truncated_reason
+          root_lost.

@@ -192,4 +192,10 @@ func TestLogin_UsableImmediatelyWithoutRestart(t *testing.T) {
 		"a login-minted browser sign-in authenticates immediately after the login, with no restart (removed #25)")
 	m := laneCDecode(t, res)
 	require.Equal(t, float64(10), m["max_sessions"], "the response is the real list, not an error shape")
+
+	who := b.do(http.MethodGet, "/api/v1/auth/validate", nil, false)
+	defer who.Body.Close()
+	laneCRequireStatus(t, who, http.StatusOK, "GET /auth/validate with the login-minted cookie")
+	require.Equal(t, laneCUsername, laneCDecode(t, who)["username"],
+		"the login-minted cookie is signed in as the user who logged in")
 }

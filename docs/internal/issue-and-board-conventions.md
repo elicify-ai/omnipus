@@ -129,7 +129,7 @@ Sprints are tracked this way: a Sprint epic with its work items as sub-issues, a
 
 ## Closing issues via PRs (mandatory)
 
-**Under trunk-based landing (2026-10-29) the cut PR targets the release branch, so keywords only link.** The chief closes each resolved issue after the landing with a comment citing the landed commit; a verified-fixed issue found at any time is closed the same way without asking. Keep the keywords in the cut PR body anyway: they link the issues and carry through to the later `main` merge.
+**Under trunk-based landing (2026-10-29) the cut PR targets the release branch, where `close-linked-issues.yml` closes only those named on the first lines of the description, before an empty line and the text (exact rule: `ci-rules.md`, "Closing linked issues").** The chief closes any other resolved issue after the landing with a comment citing the landed commit; a verified-fixed issue found at any time is closed the same way without asking. Keep the keywords in the cut PR body anyway: they link the issues and carry through to the later `main` merge.
 
 **Every PR that resolves issues MUST auto-close them on merge via closing keywords.** Issues do not get closed by hand after a fix ships — the PR closes them. The only acceptable reason an issue stays open after its fixing PR merges is that the work genuinely isn't complete.
 
@@ -142,7 +142,7 @@ Closes #264, closes #289, closes #283
 Three rules that GitHub enforces — get any of them wrong and the issues silently stay open:
 
 1. **One keyword per issue.** `Closes #264, #289` closes only `#264`; the rest are merely linked. Repeat the keyword: `Closes #264, closes #289`. Valid keywords: `close` / `closes` / `closed`, `fix` / `fixes` / `fixed`, `resolve` / `resolves` / `resolved`.
-2. **Auto-close fires only when the PR merges into the *default* branch (`main`).** A PR merged into a non-default base (a release or `hotfix/*` branch) **links but does not close**. Closure then happens when that branch later merges to `main` — and only if the closing keywords are present in *that* merge's PR body. If you want the issues closed on this merge, target `main`.
+2. **Auto-close fires only when the PR merges into the *default* branch (`main`).** A PR merged into a non-default base (a release or `hotfix/*` branch) **links but does not close**. Closure then happens when that branch later merges to `main` — and only if the closing keywords are present in *that* merge's PR body. If you want the issues closed on this merge, target `main`. Exception: for merges into `release/**`, the `close-linked-issues.yml` workflow closes those named on the first lines of the description (exact rule: `ci-rules.md`, "Closing linked issues").
 3. **Keywords belong in the PR *description*, not only commit messages.** On **squash-merge** the commit-message keywords are unreliable; only the PR body is honored. (Real example: Sprint #258 / PR #292 shipped fixes for 8 issues but left them all open because the squash-merge omitted body-level keywords — they had to be closed manually afterward.)
 
 If a PR genuinely can't auto-close (e.g. it must merge into a non-`main` base), it MUST still reference every issue it resolves, and whoever performs the eventual `main` merge is responsible for ensuring the keywords carry through — or closing the issues manually with a comment citing the PR.

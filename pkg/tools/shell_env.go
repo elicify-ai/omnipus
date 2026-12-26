@@ -544,6 +544,22 @@ func (t *ExecTool) augmentKernelPolicy(policy sandbox.SandboxPolicy, cwd string,
 	return out, nil
 }
 
+// addNoLinkRoots adds the turn's connected projects and extra to policy's
+// no-link roots (sandbox.SandboxPolicy.NoLinkRoots), for the policies that are
+// not derived from the turn's own FSPolicy. It grants nothing. A nil policy
+// stays nil.
+func addNoLinkRoots(ctx context.Context, policy *sandbox.SandboxPolicy, extra ...string) {
+	if policy == nil {
+		return
+	}
+	home := config.OmnipusHomeDir()
+	for _, root := range append(extra, mountRootsOf(home, turnMountWorkspaceID(ctx, home))...) {
+		if filepath.IsAbs(root) {
+			policy.NoLinkRoots = append(policy.NoLinkRoots, filepath.Clean(root))
+		}
+	}
+}
+
 // withReadOnlyPackagedRoot exposes the packaged document component to a
 // child read+execute and never write (P8 §3.3, T-RT-8): every filesystem rule
 // and allowed branch equal to, above or below root loses its write bit — a

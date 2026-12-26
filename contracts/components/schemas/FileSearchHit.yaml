@@ -71,3 +71,28 @@ properties:
       maxLength: 2048
     maxItems: 5
     description: Up to context_lines lines following the match, in file order.
+  size_bytes:
+    type: integer
+    format: int64
+    minimum: 0
+    description: >
+      #2205. The file's size in bytes. Present on every file hit; absent on
+      directory hits. Comes only from a metadata read that passed the
+      protected-file check for that name.
+    example: 1258291
+  modified_at:
+    type: string
+    format: date-time
+    description: >
+      #2205. The file's modification time (UTC). Present on every file hit;
+      absent on directory hits. Comes only from a metadata read that passed
+      the protected-file check for that name.
+  created_at:
+    type: string
+    format: date-time
+    description: >
+      #2205. The file's creation time (UTC). Present on a file hit only when
+      the request set created_after or created_before — then always known,
+      because a file of unknown creation time never matches a created bound.
+      Never null; absent on directory hits and whenever the request had no
+      created bound.

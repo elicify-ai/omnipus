@@ -141,7 +141,7 @@ func pgNewGateway(t *testing.T, recordRoutes bool) (*pgGateFixture, []string) {
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
 	tmpDir := t.TempDir()
 	const password = "pg-person-password"
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.MinCost)
 	require.NoError(t, err)
 	createTestConfigWithUser(t, tmpDir, "pg-person", string(hash))
 
@@ -280,7 +280,7 @@ func pgMintUserToken(t *testing.T, api *restAPI) string {
 	_, err = rand.Read(body)
 	require.NoError(t, err)
 	raw := "omnipus_" + hex.EncodeToString(idBytes) + "_" + hex.EncodeToString(body)
-	hash, err := bcrypt.GenerateFromPassword([]byte(config.TokenSecret(raw)), bcrypt.DefaultCost)
+	hash, err := bcrypt.GenerateFromPassword([]byte(config.TokenSecret(raw)), bcrypt.MinCost)
 	require.NoError(t, err)
 	require.NoError(t, api.agentLoop.MutateConfig(func(c *config.Config) error {
 		for i := range c.Gateway.Users {

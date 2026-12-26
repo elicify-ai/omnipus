@@ -527,8 +527,12 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
     // R14-F2: the aria-expanded attribute when present, otherwise the
     // card-presence rule) — never a double-toggle — and counts only
     // laid-out cards.
-    const expandGroupAndWaitForCards = () =>
-      expect
+    // The measurement that passes the poll is RETURNED and used for the width
+    // and the column count alike (#1125: a second, later measurement saw 0
+    // cards twice in CI after the first one had passed).
+    let settled: { containerW: number; distinctLefts: number } = { containerW: 0, distinctLefts: 0 };
+    const expandGroupAndWaitForCards = async () => {
+      await expect
         .poll(
           async () => {
             // Round 15 (CHECK r14 Sonnet R14-F2): never toggle an open group
@@ -539,19 +543,21 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
             const expanded = await group.getAttribute('aria-expanded');
             const cards = await page.locator('li > [data-testid^="team-card-"]').count();
             if (expanded === null ? cards === 0 : expanded !== 'true') await group.click();
-            return (await measureColumns(page)).distinctLefts;
+            settled = await measureColumns(page);
+            return settled.distinctLefts;
           },
           { timeout: 15000, message: 'PREREQUISITE: the group is expanded and its cards are laid out' },
         )
         .toBeGreaterThan(0);
+      return settled;
+    };
     try {
       wsId = await seedWorkspace(`2063-cols-900-${suffix}`, agents.map((a) => a.id));
       await page.setViewportSize({ width: 1440, height: 900 });
       await dockPanelAt(page, 700);
       await openTeamPanel(page, wsId);
       await page.getByRole('button', { name: /^Agents you chat with/ }).click();
-      await expandGroupAndWaitForCards();
-      const two = await measureColumns(page);
+      const two = await expandGroupAndWaitForCards();
       expect(two.containerW, `PREREQUISITE: the measured list width is 560 or above (saw ${two.containerW})`).toBeGreaterThanOrEqual(560);
       expect(two.containerW, `PREREQUISITE: the measured list width is below 900 — inside the 2-column band (saw ${two.containerW})`).toBeLessThan(900);
       expect(
@@ -564,8 +570,7 @@ test.describe('#2063 US-5 — the List layout at real panel widths', () => {
       await page.goto(`/#/panel/team?workspace=${wsId}`);
       await expect(page.getByTestId('workspace-team-tab')).toBeVisible();
       await page.getByRole('button', { name: /^Agents you chat with/ }).click();
-      await expandGroupAndWaitForCards();
-      const three = await measureColumns(page);
+      const three = await expandGroupAndWaitForCards();
       expect(three.containerW, `PREREQUISITE: the measured list width is 900 or above (saw ${three.containerW})`).toBeGreaterThanOrEqual(900);
       expect(
         three.distinctLefts,

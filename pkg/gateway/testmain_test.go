@@ -12,6 +12,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent/testutil"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
@@ -28,6 +29,24 @@ func TestMain(m *testing.M) {
 	}
 	isolatedProcessHome = home
 	testutil.RegisterGatewayRunner(RunContext)
+	// #1125 (random red, issue-2332 runs 71b/71c): a chat test here is not an
+	// admission test — the host's real memory reading must not decide it (the
+	// same ruling wu15_rooms_admission_test.go already applies per test). On a
+	// memory-short CI machine the live gate floors concurrent agent turns at 2
+	// and refuses the third chat ("At capacity", reason=memory_pressure), which
+	// timed out TestSendOriginRegressions' attach_session catch-up waiting for
+	// its done frame. Install the healthy reading the other tests here already
+	// stub (no pressure, 8 GB free) ONCE, before any test runs. Tests with
+	// their own reading keep working on top: SetMemoryProviderForTest's
+	// restore function restores the reading in force BEFORE it (verified in
+	// pkg/config/config_retention.go::SetMemoryProviderForTest), so a
+	// t.Cleanup'd per-test stub returns to this stub, never to the machine.
+	// The restore func is dropped deliberately: the process exits after
+	// m.Run(), and os.Exit skips deferred calls anyway.
+	_ = config.SetMemoryProviderForTest(
+		func() (bool, bool) { return false, true },
+		func() (uint64, bool) { return 8 << 30, true },
+	)
 	// No pre-run sweep of leaked files (R3-QA-05): a lock a run leaves behind must
 	// stay visible as the leak it is. The CI worker's persistent checkout is made
 	// clean by runci.sh (`git clean -fdx` after checkout), which is where stale

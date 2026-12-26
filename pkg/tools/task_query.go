@@ -336,6 +336,9 @@ func (t *AgentListTool) Execute(ctx context.Context, args map[string]any) *ToolR
 		return ErrorResult("list_agents failed: agent lister is not configured")
 	}
 	agents := t.listAgents()
+	if agents == nil {
+		agents = []AgentInfo{} // an empty list is [], never null
+	}
 	data, err := json.Marshal(agents)
 	if err != nil {
 		return ErrorResult(fmt.Sprintf("could not serialize agent list: %v", err))
