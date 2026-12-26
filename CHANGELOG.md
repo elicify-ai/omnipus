@@ -44,6 +44,7 @@ Pre-1.0 versions are tracked by the active release branch rather than by tagged 
 ### Fixed
 
 - **Connected (MCP) servers started with `npx` or `uvx` now start when the sandbox is in Enforce.** They could not write their downloads to the home folder. Omnipus now gives each server a folder under `cache/mcp` in the data folder and deletes it when you remove the server. Your own values for `npm_config_cache` and the `UV_…` folders still win. See [Where `npx` and `uvx` keep their downloads](docs/operations/tools-configuration.md#where-npx-and-uvx-keep-their-downloads). (#2338)
+- **Python packages can now be installed in the full image** (built from `docker/Dockerfile.heavy`), in a virtual environment: `python3 -m venv`. (#2338)
 - **Preview servers can create temporary files when the sandbox is in Enforce.** They now use the same temporary folder as the shell commands of their workspace. (#2338)
 - **Saving an allowed folder no longer changes the sandbox mode.** In Docker, without a chosen mode, saving a folder in **Settings → Sandbox & network** switched the sandbox from Permissive to Enforce at the next start, without saying so. The mode is now Enforce with and without an allowed folder, in Docker and outside it. (#2343)
 - **Agents can create files directly in a workspace's working folder again (Linux, sandbox on).** Before, shell commands could only create files inside existing subfolders, and `ls` in the working folder was refused, once programs were installed or document support was in use. (#2295)
