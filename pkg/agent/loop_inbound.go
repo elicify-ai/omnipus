@@ -20,6 +20,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/media"
+	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/routing"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -855,6 +856,365 @@ func (al *AgentLoop) processSteeredSystemWake(ctx context.Context, msg bus.Inbou
 	sessionID := msg.AsyncTranscriptSessionID
 	messageID := inboundMetadata(msg, "steer_message_id")
 	defer al.releaseWakePublication(sessionID, messageID)
+	var attempt steeredWakeAttempt
+	resp, runErr = al.processSteeredSystemWakeOnce(ctx, msg, &attempt)
+	if runErr == nil || attempt.started || !attempt.loaded {
+		return resp, runErr
+	}
+	return al.settleSteeredWake(ctx, msg, resp, runErr)
+}
+
+// steeredWakeAttempt is what one pass of processSteeredSystemWake saw:
+// whether it loaded the record and whether the wake's own turn started.
+type steeredWakeAttempt struct {
+	loaded  bool
+	started bool
+}
+
+// steeredWakeSettleLimit bounds the total time settleSteeredWake waits for
+// another turn of the same helper; steeredWakeSettlePoll is how long it
+// waits before it looks again. Tests shorten them.
+var (
+	steeredWakeSettleLimit = 30 * time.Second
+	steeredWakeSettlePoll  = 50 * time.Millisecond
+)
+
+// steeredWakeResult is what the helper's inbox says about a wake's result.
+type steeredWakeResult int
+
+const (
+	steeredWakeResultMissing steeredWakeResult = iota
+	steeredWakeResultPending
+	steeredWakeResultAcked
+)
+
+// settleSteeredWake handles a helper wake that ended before its own turn
+// started (#1979): another turn of the same helper got there first. After
+// every such refusal it reloads the record and acts on what is true now,
+// never on the refusal:
+//
+//   - the result was acknowledged: done;
+//   - the helper is stopped or failed: that answers, the result stays saved;
+//   - a turn is running and accepts input: the result is handed to it;
+//   - a turn is finishing or an admission is reserved: wait, then look again;
+//   - an admission is queued, the record is completed, or it has a newer
+//     generation than the wake: revive if needed and publish the wake under
+//     the current generation (a queued admission takes it as input);
+//   - anything else: the refusal stands, as before.
+//
+// The waiting is bounded by steeredWakeSettleLimit; when it runs out the
+// result stays saved and the refusal is reported. A failed revive ends at
+// once. A wake that is not a helper's, or whose result is not in the inbox,
+// keeps its refusal.
+func (al *AgentLoop) settleSteeredWake(ctx context.Context, msg bus.InboundMessage, resp string, runErr error) (string, error) {
+	sessionID := msg.AsyncTranscriptSessionID
+	messageID := inboundMetadata(msg, "steer_message_id")
+	lifecycle := al.GetSessionLifecycleStore()
+	if lifecycle == nil {
+		return resp, runErr
+	}
+	deadline := time.Now().Add(steeredWakeSettleLimit)
+	var hold *externalConversationReservation
+	defer func() { hold.cancel() }()
+	var waitedDone <-chan struct{}
+	// missedOnce: the previous look matched no state. The record is read
+	// before the live turn and the slot, so a turn that ends in between shows
+	// as a "running" record with neither: the first such look waits and tries
+	// again like the other waiting cases; the refusal stands only when two
+	// looks in a row match nothing.
+	missedOnce := false
+	for {
+		rec, err := lifecycle.Load(sessionID)
+		if err != nil {
+			return "", errors.Join(runErr, fmt.Errorf("steer: wake: reload %q: %w", sessionID, err))
+		}
+		if rec.SteeredBy == nil {
+			return resp, runErr
+		}
+		switch al.steeredWakeResultState(sessionID, messageID) {
+		case steeredWakeResultMissing:
+			return resp, runErr
+		case steeredWakeResultAcked:
+			return "", nil
+		}
+		if rec.Stopped() || rec.State == session.LifecycleFailed {
+			// The Stop or the failure answers this result, read afresh; the
+			// result stays saved.
+			return al.processSteeredSystemWakeOnce(ctx, msg, &steeredWakeAttempt{})
+		}
+		if !time.Now().Before(deadline) {
+			al.reportSettledSteeredWake(ctx, sessionID, messageID, runErr)
+			return resp, runErr
+		}
+		published, genErr := strconv.Atoi(inboundMetadata(msg, "steer_generation"))
+		if genErr != nil {
+			return resp, runErr
+		}
+		if steeredWakeSettleLoadedTestHook != nil {
+			steeredWakeSettleLoadedTestHook(sessionID, messageID)
+		}
+		var held *admissionReservedError
+		ts := al.getActiveTurnState(sessionID)
+		heldEntry := al.steeredAdmissionHeld(sessionID)
+		matched := true
+		switch {
+		case errors.As(runErr, &held):
+			// The previous turn is over and its execution still holds the
+			// admission slot while it settles, as for an ordinary chat
+			// (awaitPreviousOrdinaryExecution).
+			var done <-chan struct{}
+			if held.previous != nil && held.previous.done != waitedDone {
+				// The same finished run is waited for once; after that the
+				// wake looks again on the poll.
+				done = held.previous.done
+				waitedDone = done
+			}
+			if steeredWakeAwaitTestHook != nil {
+				steeredWakeAwaitTestHook(sessionID)
+			}
+			if waitErr := waitSteeredWake(ctx, done, deadline); waitErr != nil {
+				return "", errors.Join(runErr, waitErr)
+			}
+		case ts != nil && ts.IsAlive():
+			handed, handErr := al.handSteeredWakeToTurn(rec, messageID)
+			if handErr != nil {
+				return "", errors.Join(runErr, handErr)
+			}
+			if handed {
+				return "", nil
+			}
+			// The turn closed its input while finishing: look again.
+			if waitErr := waitSteeredWake(ctx, nil, deadline); waitErr != nil {
+				return "", errors.Join(runErr, waitErr)
+			}
+		case ts != nil:
+			// The turn is finishing.
+			if waitErr := waitSteeredWake(ctx, nil, deadline); waitErr != nil {
+				return "", errors.Join(runErr, waitErr)
+			}
+		case heldEntry != nil:
+			// The previous turn is over and its execution still holds the
+			// admission slot, whatever the refusal said (an identity that
+			// changed under the stamp is refused as stale): wait for that
+			// execution, or look again on the poll, and read again.
+			var done <-chan struct{}
+			if heldEntry.disposition != nil && heldEntry.disposition.done != waitedDone {
+				done = heldEntry.disposition.done
+				waitedDone = done
+			}
+			if steeredWakeAwaitTestHook != nil {
+				steeredWakeAwaitTestHook(sessionID)
+			}
+			if waitErr := waitSteeredWake(ctx, done, deadline); waitErr != nil {
+				return "", errors.Join(runErr, waitErr)
+			}
+		case rec.State == session.LifecycleCompleted || rec.Generation > published || al.steeredAdmissionQueued(sessionID):
+			next, nextHold, prepErr := al.preparePostFinishWake(sessionID, messageID)
+			if prepErr != nil {
+				al.reportSettledSteeredWake(ctx, sessionID, messageID, prepErr)
+				return "", prepErr
+			}
+			if next == nil {
+				return "", nil
+			}
+			if nextHold != nil {
+				// A round that revived the helper brings its own hold; one
+				// that found it already revived brings none and the earlier
+				// round's hold stays, so an idle release cannot let go of the
+				// external conversation while another wake is queued.
+				hold.cancel()
+				hold = nextHold
+			}
+			if next.Metadata["steer_generation"] == inboundMetadata(msg, "steer_generation") &&
+				rec.State != session.LifecycleCompleted {
+				// Nothing was revived: give the other turn time to move.
+				if waitErr := waitSteeredWake(ctx, nil, deadline); waitErr != nil {
+					return "", errors.Join(runErr, waitErr)
+				}
+			}
+			msg = *next
+		default:
+			if missedOnce {
+				// The result stays saved; the parent is told.
+				al.reportSettledSteeredWake(ctx, sessionID, messageID, runErr)
+				return resp, runErr
+			}
+			matched = false
+			if waitErr := waitSteeredWake(ctx, nil, deadline); waitErr != nil {
+				return "", errors.Join(runErr, waitErr)
+			}
+		}
+		missedOnce = !matched
+		var attempt steeredWakeAttempt
+		resp, runErr = al.processSteeredSystemWakeOnce(ctx, msg, &attempt)
+		if runErr == nil || attempt.started {
+			hold = nil
+			return resp, runErr
+		}
+		if !attempt.loaded {
+			return resp, runErr
+		}
+	}
+}
+
+// steeredWakeCallerReportsKey marks the context of a wake whose caller tells
+// the helper's parent itself when the wake fails (replayPostFinishWake's
+// callers), so settleSteeredWake does not tell it a second time.
+type steeredWakeCallerReportsKey struct{}
+
+// reportSettledSteeredWake tells the helper's parent that the result could
+// not be used, unless the wake's caller does that itself.
+func (al *AgentLoop) reportSettledSteeredWake(ctx context.Context, sessionID, messageID string, cause error) {
+	if reports, _ := ctx.Value(steeredWakeCallerReportsKey{}).(bool); reports {
+		return
+	}
+	al.reportUnconsumedSteeredWake(sessionID, messageID, cause)
+}
+
+// waitSteeredWake waits for done (nil: for steeredWakeSettlePoll), never
+// past deadline, and gives up when ctx ends.
+func waitSteeredWake(ctx context.Context, done <-chan struct{}, deadline time.Time) error {
+	wait := time.Until(deadline)
+	if done == nil && wait > steeredWakeSettlePoll {
+		wait = steeredWakeSettlePoll
+	}
+	if wait <= 0 {
+		return nil
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	return nil
+}
+
+// steeredWakeResultState reads messageID's result in sessionID's inbox. An
+// inbox that cannot be read counts as missing, so the refusal stands.
+func (al *AgentLoop) steeredWakeResultState(sessionID, messageID string) steeredWakeResult {
+	inbox := al.GetMessageInboxStore()
+	if inbox == nil {
+		return steeredWakeResultMissing
+	}
+	entries, err := inbox.Entries(sessionID)
+	if err == nil {
+		found := false
+		for _, entry := range entries {
+			if entry.Kind == session.InboxEntryMessage && entry.Message != nil && messageIDOf(*entry.Message) == messageID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return steeredWakeResultMissing
+		}
+		var acked bool
+		if acked, err = deliverEntryIsAcked(inbox, sessionID, "", messageID); err == nil {
+			if acked {
+				return steeredWakeResultAcked
+			}
+			return steeredWakeResultPending
+		}
+	}
+	logger.WarnCF("agent", "steer: wake result could not be read; the refusal stands",
+		map[string]any{"session_id": sessionID, "message_id": messageID, "error": err.Error()})
+	return steeredWakeResultMissing
+}
+
+// handSteeredWakeToTurn gives messageID's result to the helper's live turn.
+// It reports false when that turn no longer takes input.
+func (al *AgentLoop) handSteeredWakeToTurn(rec *session.LifecycleRecord, messageID string) (bool, error) {
+	inbox := al.GetMessageInboxStore()
+	if inbox == nil {
+		return false, errors.New("steer: wake: inbox is not wired")
+	}
+	entries, err := inbox.Entries(rec.SessionID)
+	if err != nil {
+		return false, fmt.Errorf("steer: wake: inspect inbox %q: %w", rec.SessionID, err)
+	}
+	for _, entry := range entries {
+		if entry.Kind != session.InboxEntryMessage || entry.Message == nil || messageIDOf(*entry.Message) != messageID {
+			continue
+		}
+		enqueueErr := al.EnqueueSteeringWake(rec.SessionID, rec.AgentID, rec.SessionID, messageID,
+			providers.Message{Role: "user", Content: deliverySummary(*entry.Message)})
+		if enqueueErr == nil {
+			return true, nil
+		}
+		if errors.Is(enqueueErr, errSteeringScopeClosed) {
+			return false, nil
+		}
+		return false, fmt.Errorf("steer: wake: enqueue live turn: %w", enqueueErr)
+	}
+	return false, fmt.Errorf("steer: wake %q: durable inbox entry missing under %q", messageID, rec.SessionID)
+}
+
+// steeredAdmissionHeld returns the steer gate's active entry of sessionID
+// while that session's admission slot is held, else nil.
+func (al *AgentLoop) steeredAdmissionHeld(sessionID string) *steerQueueEntry {
+	gate := al.steerAdmission()
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	if entry, held := gate.active[sessionID]; held {
+		return &entry
+	}
+	return nil
+}
+
+// steeredAdmissionQueued reports whether an admission of sessionID waits in
+// the steer gate's queue.
+func (al *AgentLoop) steeredAdmissionQueued(sessionID string) bool {
+	gate := al.steerAdmission()
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	for _, entry := range gate.queue {
+		if entry.sessionID == sessionID {
+			return true
+		}
+	}
+	return false
+}
+
+// reportUnconsumedSteeredWake tells the helper's parent that a result could
+// not be consumed, the same report schedulePostFinishWakes gives.
+func (al *AgentLoop) reportUnconsumedSteeredWake(sessionID, messageID string, cause error) {
+	logger.ErrorCF("agent", "steer: post-finish durable wake replay failed",
+		map[string]any{"session_id": sessionID, "message_id": messageID, "error": cause.Error()})
+	lifecycle := al.GetSessionLifecycleStore()
+	if lifecycle == nil {
+		return
+	}
+	rec, err := lifecycle.Load(sessionID)
+	if err != nil {
+		logger.ErrorCF("agent", "steer: unconsumed wake could not be reported: helper record unreadable",
+			map[string]any{"session_id": sessionID, "message_id": messageID, "error": err.Error()})
+		return
+	}
+	text := fmt.Sprintf("Descendant wake %s could not be consumed: %v", messageID, cause)
+	al.deliverSubagentMessage(rec.SteeringSessionID(), rec, "error", text, nil)
+}
+
+// steeredWakeAwaitTestHook is a test-only seam fired when a helper's wake
+// starts waiting for the previous execution to release the admission slot.
+var steeredWakeAwaitTestHook func(sessionID string)
+
+// steeredWakeBeforeAdmissionTestHook is a test-only seam fired in a helper
+// wake's pass right before it takes the admission lock. Nil in production.
+var steeredWakeBeforeAdmissionTestHook func(sessionID, messageID string)
+
+// steeredWakeSettleLoadedTestHook is a test-only seam fired on each look of
+// settleSteeredWake after the record (and the result's state) was read and
+// before the live turn and the admission slot are read. Nil in production.
+var steeredWakeSettleLoadedTestHook func(sessionID, messageID string)
+
+// processSteeredSystemWakeOnce is one pass of processSteeredSystemWake: it
+// reads the record and runs every check and the admission from the top.
+func (al *AgentLoop) processSteeredSystemWakeOnce(ctx context.Context, msg bus.InboundMessage, attempt *steeredWakeAttempt) (resp string, runErr error) {
+	sessionID := msg.AsyncTranscriptSessionID
+	messageID := inboundMetadata(msg, "steer_message_id")
 	generation, err := strconv.Atoi(inboundMetadata(msg, "steer_generation"))
 	if err != nil || generation < 0 {
 		return "", fmt.Errorf("steer: wake %q has invalid generation", messageID)
@@ -867,6 +1227,7 @@ func (al *AgentLoop) processSteeredSystemWake(ctx context.Context, msg bus.Inbou
 	if err != nil {
 		return "", fmt.Errorf("steer: wake: load %q: %w", sessionID, err)
 	}
+	attempt.loaded = true
 	if al.steering != nil && !rec.Terminal() {
 		al.steering.reopenScopeForGeneration(sessionID, generation)
 	}
@@ -967,6 +1328,9 @@ func (al *AgentLoop) processSteeredSystemWake(ctx context.Context, msg bus.Inbou
 	}()
 	var claim executionClaim
 	if rec.SteeredBy != nil {
+		if steeredWakeBeforeAdmissionTestHook != nil {
+			steeredWakeBeforeAdmissionTestHook(sessionID, messageID)
+		}
 		gate.entryMu.Lock()
 		entryLocked = true
 		// Another distinct wake for this queued admission is input, not a new
@@ -1086,6 +1450,7 @@ func (al *AgentLoop) processSteeredSystemWake(ctx context.Context, msg bus.Inbou
 		abort()
 		return "", consumeErr
 	}
+	attempt.started = true
 	defer release()
 
 	// Finding B (ADR-091 fix lane 1, CRITICAL, latent): this wake is an EXIT
@@ -1164,6 +1529,9 @@ func (al *AgentLoop) consumeSteeredWake(ctx context.Context, ts *turnState, stor
 			return fmt.Errorf("steer: wake: acknowledge %q: %w", messageID, err)
 		}
 	}
+	// Received: the claim goes back now, as a placed saved input's does, so
+	// the round this wake starts is not taken for one still on its way.
+	al.releaseWakePublication(sessionID, messageID)
 	return nil
 }
 

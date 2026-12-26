@@ -28,8 +28,8 @@ func (al *AgentLoop) checkNewAdmission(rec *session.LifecycleRecord) error {
 		// still be unwinding; tryAdmitRun queues instead of overwriting it.
 		return nil
 	}
-	if _, active := gate.active[rec.SessionID]; active {
-		return fmt.Errorf("steer: admission: %w: an admission is already reserved", steer.ErrStaleGeneration)
+	if entry, active := gate.active[rec.SessionID]; active {
+		return &admissionReservedError{previous: entry.disposition}
 	}
 	for _, entry := range gate.queue {
 		if entry.sessionID == rec.SessionID && entry.generation == rec.Generation &&
@@ -39,6 +39,22 @@ func (al *AgentLoop) checkNewAdmission(rec *session.LifecycleRecord) error {
 	}
 	return nil
 }
+
+// admissionReservedError is checkNewAdmission's refusal while the session's
+// admission slot is still held although no turn of it is registered: the
+// previous turn is over and its execution is settling. previous is that
+// execution's disposition (nil when the reservation has none yet), whose done
+// channel closes once the slot is released. Its text and its sentinel
+// (steer.ErrStaleGeneration) are the ones this refusal always had.
+type admissionReservedError struct {
+	previous *executionDisposition
+}
+
+func (e *admissionReservedError) Error() string {
+	return fmt.Sprintf("steer: admission: %v: an admission is already reserved", steer.ErrStaleGeneration)
+}
+
+func (e *admissionReservedError) Unwrap() error { return steer.ErrStaleGeneration }
 
 // commitSteeredExecutionState checks the admission's complete immutable tuple
 // inside the SAME lifecycle mutation that changes its queue/run state. A

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -58,6 +59,11 @@ func (al *AgentLoop) schedulePostFinishWakes(rec *session.LifecycleRecord, wakes
 			pending = append(pending, item)
 		}
 	}
+	for _, item := range wakes {
+		if !slices.ContainsFunc(pending, func(p steeringQueueItem) bool { return p.wake.messageID == item.wake.messageID }) {
+			al.releaseWakePublication(rec.SessionID, item.wake.messageID)
+		}
+	}
 	if len(pending) > 0 {
 		al.goSteeredTurn(func() {
 			for _, item := range pending {
@@ -79,14 +85,35 @@ func (al *AgentLoop) schedulePostFinishWakes(rec *session.LifecycleRecord, wakes
 // discarded in-memory copy. A terminal recipient must be revived before the
 // existing wake consumer can admit a turn and acknowledge the message ID.
 func (al *AgentLoop) replayPostFinishWake(sessionID, messageID string) error {
+	message, hold, err := al.preparePostFinishWake(sessionID, messageID)
+	if err != nil || message == nil {
+		return err
+	}
+	// The callers of replayPostFinishWake tell the helper's parent about a
+	// failure, so the wake itself does not.
+	ctx := context.WithValue(context.Background(), steeredWakeCallerReportsKey{}, true)
+	if _, err = al.processSteeredSystemWake(ctx, *message); err != nil {
+		hold.cancel()
+	}
+	return err
+}
+
+// preparePostFinishWake readies one durable result for a turn: it revives a
+// terminal recipient and hands the result to a live turn when one accepts
+// input. It returns the wake to process, with the external-conversation hold
+// the caller must cancel if that wake fails, or no wake when the result was
+// already acknowledged or handed to the live turn, or when the recipient's
+// isolated copy is gone (the result then stays saved). On an error the hold is
+// already cancelled and the result stays unacknowledged.
+func (al *AgentLoop) preparePostFinishWake(sessionID, messageID string) (*bus.InboundMessage, *externalConversationReservation, error) {
 	inbox := al.GetMessageInboxStore()
 	lifecycle := al.GetSessionLifecycleStore()
 	if inbox == nil || lifecycle == nil {
-		return errors.New("steer: post-finish wake: messaging stores are not wired")
+		return nil, nil, errors.New("steer: post-finish wake: messaging stores are not wired")
 	}
 	entries, err := inbox.Entries(sessionID)
 	if err != nil {
-		return fmt.Errorf("steer: post-finish wake: inspect inbox %q: %w", sessionID, err)
+		return nil, nil, fmt.Errorf("steer: post-finish wake: inspect inbox %q: %w", sessionID, err)
 	}
 	var durable *generated.SessionMessage
 	for _, entry := range entries {
@@ -96,21 +123,21 @@ func (al *AgentLoop) replayPostFinishWake(sessionID, messageID string) error {
 		}
 	}
 	if durable == nil {
-		return fmt.Errorf("steer: post-finish wake %q: durable inbox entry missing under %q", messageID, sessionID)
+		return nil, nil, fmt.Errorf("steer: post-finish wake %q: durable inbox entry missing under %q", messageID, sessionID)
 	}
 	acked, err := deliverEntryIsAcked(inbox, sessionID, "", messageID)
 	if err != nil {
-		return fmt.Errorf("steer: post-finish wake %q: inspect acknowledgement: %w", messageID, err)
+		return nil, nil, fmt.Errorf("steer: post-finish wake %q: inspect acknowledgement: %w", messageID, err)
 	}
 	if acked {
-		return nil
+		return nil, nil, nil
 	}
 	rec, err := lifecycle.Load(sessionID)
 	if err != nil {
-		return fmt.Errorf("steer: post-finish wake: load recipient %q: %w", sessionID, err)
+		return nil, nil, fmt.Errorf("steer: post-finish wake: load recipient %q: %w", sessionID, err)
 	}
 	if rec.Stopped() {
-		return fmt.Errorf("steer: post-finish wake %q: recipient %q was stopped; entry remains unacknowledged", messageID, sessionID)
+		return nil, nil, fmt.Errorf("steer: post-finish wake %q: recipient %q was stopped; entry remains unacknowledged", messageID, sessionID)
 	}
 	// Hold the retained external-CLI conversation (when the recipient has one)
 	// before reviving, exactly as reviveStoppedSession does: this path revives a
@@ -128,20 +155,39 @@ func (al *AgentLoop) replayPostFinishWake(sessionID, messageID string) error {
 		}
 	}()
 	if rec.Terminal() {
+		// #1979 FR-038: a helper whose isolated copy was removed, or of which
+		// only part is left, is final: it is not revived, its record stays
+		// finished and the result stays saved, unacknowledged. The rule is
+		// the shared revival point's (finalEndRevivalRefusal and the removal
+		// mark), decided now, not when the wake started: the copy can be
+		// removed while the wake waits. Counted like any revival, so the run
+		// end step keeps the copy while this one proceeds; the record is read
+		// again under its write lock, in the revival's own mutation.
+		if al.steering != nil {
+			release, refused := al.steering.registerRevival(sessionID)
+			defer release()
+			if refused != nil {
+				return nil, nil, nil
+			}
+		}
 		hold, holdErr := al.reserveExternalConversation(sessionID, rec)
 		if holdErr != nil {
-			return fmt.Errorf("steer: post-finish wake %q: recipient %q: %w", messageID, sessionID, holdErr)
+			return nil, nil, fmt.Errorf("steer: post-finish wake %q: recipient %q: %w", messageID, sessionID, holdErr)
 		}
 		externalHold = hold
-		if _, reviveErr := al.steerCanceller().Revive(context.Background(), sessionID,
-			steer.Principal{Kind: steer.PrincipalKindAgent, ID: rec.AgentID}); reviveErr != nil {
-			return fmt.Errorf("steer: post-finish wake: revive recipient %q: %w", sessionID, reviveErr)
+		copyStillThere := func(cur *session.LifecycleRecord) error { return finalEndRevivalRefusal(cur) }
+		if _, reviveErr := al.steerCanceller().reviveWithExecution(context.Background(), sessionID,
+			steer.Principal{Kind: steer.PrincipalKindAgent, ID: rec.AgentID}, nil, nil, copyStillThere); reviveErr != nil {
+			if errors.Is(reviveErr, errHelperFinalEnd) {
+				return nil, nil, nil
+			}
+			return nil, nil, fmt.Errorf("steer: post-finish wake: revive recipient %q: %w", sessionID, reviveErr)
 		}
 		al.clearRevivalFailure(sessionID)
 		al.resetUnifiedMetaStatusActive(sessionID)
 		rec, err = lifecycle.Load(sessionID)
 		if err != nil {
-			return fmt.Errorf("steer: post-finish wake: reload recipient %q: %w", sessionID, err)
+			return nil, nil, fmt.Errorf("steer: post-finish wake: reload recipient %q: %w", sessionID, err)
 		}
 		externalHold.bind(rec.Generation, "")
 	}
@@ -150,9 +196,9 @@ func (al *AgentLoop) replayPostFinishWake(sessionID, messageID string) error {
 		if enqueueErr := al.EnqueueSteeringWake(sessionID, rec.AgentID, sessionID, messageID,
 			providers.Message{Role: "user", Content: content}); enqueueErr == nil {
 			handed = true
-			return nil
+			return nil, nil, nil
 		} else if !errors.Is(enqueueErr, errSteeringScopeClosed) {
-			return fmt.Errorf("steer: post-finish wake: enqueue live turn: %w", enqueueErr)
+			return nil, nil, fmt.Errorf("steer: post-finish wake: enqueue live turn: %w", enqueueErr)
 		}
 	}
 	message := bus.InboundMessage{
@@ -169,7 +215,6 @@ func (al *AgentLoop) replayPostFinishWake(sessionID, messageID string) error {
 			"steer_generation": strconv.Itoa(rec.Generation),
 		},
 	}
-	_, err = al.processSteeredSystemWake(context.Background(), message)
-	handed = err == nil
-	return err
+	handed = true
+	return &message, externalHold, nil
 }

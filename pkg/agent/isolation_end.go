@@ -81,6 +81,79 @@ func stampIsolationEndMark(cur *session.LifecycleRecord, runID string) {
 	cur.Isolation = &marked
 }
 
+// helperResultWaiting reports whether a result of one of sessionID's own
+// helpers is still on its way to it (FR-038): a wake for it is in flight, or
+// its inbox holds an unacknowledged final hand-back or fatal error from a
+// helper it steers. Other saved messages, such as a sub-helper's copy notice,
+// do not count. An inbox or record that cannot be read counts as waiting, so
+// the copy is kept.
+func (al *AgentLoop) helperResultWaiting(sessionID string) bool {
+	if al.sessionWakeInFlight(sessionID) {
+		return true
+	}
+	waiting, err := al.unconsumedHelperFinal(sessionID)
+	if err != nil {
+		logger.WarnCF("agent", "steer: complete: isolated copy kept: waiting results could not be read",
+			map[string]any{"session_id": sessionID, "error": err.Error()})
+		return true
+	}
+	return waiting
+}
+
+// unconsumedHelperFinal scans sessionID's unacknowledged inbox entries for a
+// final hand-back or fatal error sent up by one of its own helpers.
+func (al *AgentLoop) unconsumedHelperFinal(sessionID string) (bool, error) {
+	inbox := al.GetMessageInboxStore()
+	lifecycle := al.GetSessionLifecycleStore()
+	if inbox == nil || lifecycle == nil {
+		return false, nil
+	}
+	cursor := ""
+	for {
+		msgs, next, more, err := inbox.Drain(sessionID, "", cursor, session.DefaultInboxUnackedMax)
+		if err != nil {
+			return false, fmt.Errorf("read the inbox of %q: %w", sessionID, err)
+		}
+		for _, m := range msgs {
+			sender, final := helperFinalSender(m)
+			if !final {
+				continue
+			}
+			child, loadErr := lifecycle.Load(sender)
+			if loadErr != nil {
+				return false, fmt.Errorf("read helper %q of %q: %w", sender, sessionID, loadErr)
+			}
+			if child.SteeringSessionID() == sessionID {
+				return true, nil
+			}
+		}
+		if !more || next == cursor {
+			return false, nil
+		}
+		cursor = next
+	}
+}
+
+// helperFinalSender returns the sending session of a final hand-back or a
+// fatal error sent from a child to its parent.
+func helperFinalSender(m generated.SessionMessage) (string, bool) {
+	kind, _ := m.Discriminator()
+	switch kind {
+	case "handback":
+		v, err := m.AsSessionMessageHandback()
+		if err == nil && v.Mode == generated.SessionMessageHandbackModeFinal &&
+			v.Direction == generated.SessionMessageHandbackDirectionChildToParent {
+			return v.SessionId, true
+		}
+	case "error":
+		v, err := m.AsSessionMessageError()
+		if err == nil && v.Fatal && v.Direction == generated.SessionMessageErrorDirectionChildToParent {
+			return v.SessionId, true
+		}
+	}
+	return "", false
+}
+
 // isolationNoticeID is the deterministic id of a round's isolation notice,
 // so a repeated delivery is deduplicated by the parent's inbox.
 func isolationNoticeID(sessionID string, generation int) string {
@@ -106,6 +179,11 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 	// FR-038: a message accepted for this helper starts its next round in
 	// this same copy; nothing is checked, removed or handed over.
 	if al.steering != nil && al.steering.finishingPending(rec.SessionID) {
+		return nil
+	}
+	// #1979: a result on its way to a completed helper starts its next round
+	// in this copy too.
+	if cur.State == session.LifecycleCompleted && al.helperResultWaiting(rec.SessionID) {
 		return nil
 	}
 	c := *cur.Isolation
@@ -137,7 +215,8 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 				reloadErr = loadErr
 				return false
 			}
-			ok := again.Generation == commit.Generation
+			ok := again.Generation == commit.Generation &&
+				(again.State != session.LifecycleCompleted || !al.helperResultWaiting(rec.SessionID))
 			if ok && isolationCopyRemovingTestHook != nil {
 				isolationCopyRemovingTestHook(rec.SessionID)
 			}
