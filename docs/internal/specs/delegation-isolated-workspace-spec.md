@@ -48,7 +48,7 @@ The default does not change. A `delegate` call without the new `isolation` field
 | `pkg/agent/workspace_reroot.go::resolveTurnWorkDirAndWorkspaceOrRefuse` | Modifies | The single shared work-folder gate for native and external-CLI turns; today it returns the workspace's `work/` folder (or a plan-resume override via `WithResumeWorkDirOverride`). Requested or inherited isolation must pass FR-029's unsafe-copy check before every turn; a failed check refuses the turn and names the kept folder, never silently falls back (2026-12-24) |
 | `pkg/agent/loop_run_turn.go::resolveWorkspaceAndModel` | Unchanged caller | Sets the turn root: calls the resolver, then `tools.WithTurnWorkspaceDir(turnCtx, wsDir)` |
 | `pkg/tools/shell.go::executeRun` / `::turnKernelPolicy` | Unchanged reader | The shell reads `TurnWorkspaceDir(ctx)` for its base folder; `turnKernelPolicy` derives the per-turn Landlock rules the child runs under. With the complete copy it needs no change: the copy folder — its own `.git` included — sits inside the child's already-writable work folder, and the source's `.git` stays closed (2026-12-23: no grant any more; the one-`.git`-grant seam is withdrawn, S6) |
-| `pkg/tools/environment_setup.go::resolveTarget` | Unchanged reader | Installs target the turn's work folder (`TurnWorkspaceDir(ctx)`); with CA-4 A an isolated child's installs land inside its copy (#1050) |
+| `pkg/tools/environment_setup.go::resolveTarget` | Unchanged reader | Installs target the turn's work folder (`TurnWorkspaceDir(ctx)`); with CA-4 A an isolated child's installs belong to its own copy, beside it in the data folder (#1050; 26 Dec 2026: was ~~land inside its copy~~; they go when the copy is removed) |
 | `pkg/agent/external_dispatch.go::runExternalCLISubTurn` / `::acquireRunSlot` / `::acquireWorkspaceRunLockCtx` | Modifies | Third-party runs resolve the same work folder and take the per-path run lock keyed by `filepath.Clean(workDir)` — with CA-4 A the lock key becomes the copy |
 | `pkg/gitevidence/isolation.go` | Extends (new functions) | The existing isolation ladder (`OpenIsolatedCheckout`, `OpenIsolatedCheckoutAtCommit`, `RemoveIsolatedCheckout`). Only production caller: `pkg/agent/plan_engine_commit_resolver.go` (the plan-engine resume path). Its cleanup runs `git worktree remove --force` and its ladder *degrades* to a shared subfolder — both wrong for this feature, so new functions are added, the two existing symbols stay untouched |
 | `pkg/sandbox/gitguard.go::decideGit` / `::enclosingProtectedWorkdir` / `::GitGuard.Protect` | Modifies (founder Q4, 21 Dec 2026) | The guard narrows to protect **only** the evidence repository (`<workspace>/work/.git`), decided after following `-C`, `--git-dir`, `GIT_DIR`, `.git` files (gitdir pointers, worktrees) and symlinks; an independent project repository under `work/` follows the normal tool policy; fail-closed: an undeterminable target is treated as the evidence repository; the evidence repository's rules do not change (read verbs only). The protected folder is registered by the `Protect` call site in `pkg/gitevidence/repo.go` (`sandbox.ProtectRepoWorkdir`). This is a security-control narrowing: the R9 Sonnet review is required for landing 1, findings to the founder |
@@ -486,7 +486,7 @@ Stop, redirect, resume, queue and retry must behave on an isolated child exactly
 
 ### User Story 7 — An isolated child installs into its own folder (#1050) (Priority: P2)
 
-Workspace-scope environment installs share one folder today. An isolated child's turn root is its copy, so its installs land inside the copy and cannot clobber a sibling's.
+Workspace-scope environment installs share one folder today. An isolated child's turn root is its copy, so its installs belong to its own copy, beside it in the data folder, and cannot clobber a sibling's (26 Dec 2026: was ~~land inside the copy~~). A clean removal of the copy removes them too.
 
 **Why this priority**: expected to fall out of CA-4 A with no product code (D7 A); the reproduction test decides — reproduce first, close with the test if it already passes.
 
@@ -494,7 +494,7 @@ Workspace-scope environment installs share one folder today. An isolated child's
 
 **Acceptance Scenarios**:
 
-1. **Given** two isolated sibling children, **When** each runs `environment_setup` for the same tool, **Then** each install lands under its own copy folder and neither sees the other's install.
+1. **Given** two isolated sibling children, **When** each runs `environment_setup` for the same tool, **Then** each install belongs to its own copy, beside it in the data folder, and neither sees the other's install (26 Dec 2026: was ~~lands under its own copy folder~~).
 
 ### User Story 8 — git ships in the release image (Priority: P2)
 
@@ -1033,7 +1033,7 @@ And the evidence repository's own rules do not change: its read verbs (`log`, `b
 
 - **Given** two isolated sibling children
 - **When** each runs an `environment_setup` install for the same tool
-- **Then** each install lands under its own copy folder
+- **Then** each install belongs to its own copy, beside it in the data folder (26 Dec 2026: was ~~lands under its own copy folder~~)
 - **And** neither sibling's install folder contains the other's files
 
 #### Scenario: Release image contains git
@@ -1662,7 +1662,7 @@ Integration assertions must observe the real outcomes — the folder on disk, th
 | H7 | US-3 AS3 (merge-back) | After H3, ask the parent agent to merge the kept branch with ordinary git commands in the project repository under `work/`; then re-drive one evidence-repository mutation attempt | The parent agent's merge succeeds under the normal tool policy (no merge step, no approval card); a conflict, if driven, is handled with git as usual (`git merge --abort`) and merges nothing; the evidence-repository attempt is still refused | Agent merge + guard scope | Re-drive the agent merge; the validator independently re-drives the merge and the evidence-repository refusal | Yes |
 | H8 | US-5 AS1 | Delegate without isolation; run the pre-change regression set | Behaviour identical to today; no `children/` folder | Default path | Re-drive a plain delegation | Yes — permanent regression row |
 | H9 | US-8 AS1 | In a real Docker install of the release image, ask an agent to delegate with isolation | The image's git works; the copy is created; no missing-git refusal | Release image (FR-019) | Validator re-drives on its own Docker install | Partially — needs the built image |
-| H10 | US-7 AS1 | In two isolated sibling sessions, run an `environment_setup` install of the same tool | Two separate install folders, one per copy; neither sees the other's | `environment_setup` under a copy | Re-drive one sibling's install and inspect both folders | Yes |
+| H10 | US-7 AS1 | In two isolated sibling sessions, run an `environment_setup` install of the same tool | Two separate install folders, one per copy, beside it in the data folder; neither sees the other's (26 Dec 2026: was ~~one per copy~~ only) | `environment_setup` under a copy | Re-drive one sibling's install and inspect both folders | Yes |
 | H11 | US-1 AS2, then US-3 AS1 (FR-010, FR-011) | With the kernel sandbox on (Process Sandbox set to Enforce), delegate a helper with isolation that creates a new file at the top level of its copy and commits it there; let it finish | The file and the commit are made without a sandbox refusal; the commit is on the branch `worktree-<child-session-id>` in the copy; after the run end that branch, with the commit, is in the project repository; the project's `main` branch and working folder are unchanged; the hand-back names the folder and the branch | Sandbox rules under a copy + run end hand-over | Re-drive on its own instance with the sandbox on; check the commit with `git log worktree-<child-session-id>` in the project and that `main` did not move | Yes |
 
 25 Dec 2026: row H11 added (a new file at the top of the copy, committed with the kernel sandbox on, arrives in the project on its branch, not on `main`). Rows H7 and H9, and the setup step that creates a new project under `work/` (first commit included), are also run with the kernel sandbox on (Process Sandbox set to Enforce); a run with the sandbox off is recorded as such and does not stand in for these rows.
