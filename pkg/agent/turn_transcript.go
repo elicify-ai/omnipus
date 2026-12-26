@@ -3,11 +3,13 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/providers/common"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/google/uuid"
 )
@@ -60,6 +62,39 @@ func outcomeRelabelApplies(current, relabel LLMErrorCode) bool {
 	// relabel still wins over it.
 	return relabel != "" && (current == "" || current == CodeUnknown ||
 		current == CodeProviderRequestRejected || current == CodeProviderError)
+}
+
+// translateFinalFailure names the provider failure that ends the turn. It alone
+// decides whether an earlier successful retry without the image (FR-017a) may
+// name it. A reply that started and then failed was not a refusal of the
+// request, so the image stamp is dropped here, before the live error and the
+// saved entry both read it (issue #2333).
+func (ts *turnState) translateFinalFailure(err error) LLMError {
+	if lastReplyFailed(err) {
+		ts.outcomeRelabel = ""
+	}
+	llm := TranslateTurnError(err)
+	if outcomeRelabelApplies(llm.Code, ts.outcomeRelabel) {
+		llm.Code = ts.outcomeRelabel
+		llm.Message = UserMessageForCode(ts.outcomeRelabel)
+		llm.ProviderMessage = false
+	}
+	return llm
+}
+
+// lastReplyFailed reports whether the last provider call was accepted and its
+// reply then ended in an error.
+func lastReplyFailed(err error) bool {
+	failed, _ := lastCalledFailure(err)
+	var streamErr *common.StreamProviderError
+	return errors.As(failed, &streamErr)
+}
+
+// endsAsTypedExit reports whether the turn ends on a stop or a time limit
+// (typedTurnExit) instead of on a model's own answer.
+func (ts *turnState) endsAsTypedExit(err error) bool {
+	_, ok := typedExitCode(withDeadlineCause(ts.causeCtx, err))
+	return ok
 }
 
 // warnAbandonedTranscriptWrite emits the ADR-057 FR-003/BDD-04 WARN record
