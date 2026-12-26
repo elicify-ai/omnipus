@@ -1016,6 +1016,7 @@ func TestTaskRunApprovalHold2181_MetClaimWhileCardWaits_JudgedOnceAfter(t *testi
 	rootCalls := r.root.count()
 	refused := root.refusedCount()
 	setupTurns := r.turns.n()
+	t.Logf("met-claim setup: %d refused claim(s) re-claimed with the growing backoff, %d root model calls, %d turn(s)", refused, rootCalls, setupTurns)
 	// The baseline is the script's own arithmetic, asserted explicitly: the
 	// parent makes three model calls plus one for every refused claim, in
 	// exactly ONE turn, and that turn has really ended, because the hold
