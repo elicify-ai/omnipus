@@ -97,13 +97,13 @@ A command asks only if one of its parts visibly destroys something. The command 
 
 Options of git itself before the word (`git -C folder`, `git -c name=value`) are skipped when the form is looked for.
 
-**Deleting outside**: `rm`, `rmdir`, `unlink`, `shred` and `find … -delete`, on Windows also `del`, `erase`, `rd` and `Remove-Item`, with a target outside the workspace and the connected folders. "Outside" is exactly what `preflight.go::EvaluateFSPreflight` calls not contained, so a folder that is open today stays open. One exception: with the lock, a running allowance for a single path doesn't make deleting it possible (X7). Deleting inside runs.
+**Deleting outside**: `rm`, `rmdir`, `unlink`, `shred` and `find … -delete`, on Windows also `del`, `erase`, `rd` and `Remove-Item`, with a target outside the workspace and the connected folders. "Outside" is exactly what `preflight.go::EvaluateFSPreflight` calls not contained, so a folder that is open today stays open. While an allowance for exactly this path is running, `rm` on it stays as it is today, also with the lock: no second question, and the lock decides what can be deleted. Deleting inside runs.
 
 What happens with a target outside, written out as a full path ("today" is **M** on Linux):
 
 | Command | With the lock | Without the lock |
 |---|---|---|
-| `rm` | Refused at once, no card. Today: one card; after a yes the lock still refuses ("Permission denied"). `rm -rf` on a folder empties it, but the folder stays | Asks, one card. After a yes it really deletes, as today |
+| `rm`, without a running allowance for exactly this path | Refused at once, no card. Today: one card; after a yes the lock still refuses ("Permission denied"). `rm -rf` on a folder empties it, but the folder stays | Asks, one card. After a yes it really deletes, as today |
 | `find … -delete`, `rmdir`, `unlink`, `shred` | Refused at once, no card, as today: the text check doesn't let them out of the workspace | Refused at once, no card. Today a card comes first, and the text check refuses the command even after a yes. The result is the same, only the useless card goes |
 
 For the Windows forms the same rule holds: what the text check refuses is refused at once (**A**, not measured).
@@ -338,7 +338,7 @@ It must not read `ToolAutoDenyAsk`: task runs no longer carry it, and every logi
 
 ## 5. Where this asks or refuses and the release doesn't
 
-The aim is that nothing gets stricter. Five cases are left, all decided.
+The aim is that nothing gets stricter. Four cases are left, all decided.
 
 | No. | Case | State | Variant without it |
 |---|---|---|---|
@@ -346,7 +346,6 @@ The aim is that nothing gets stricter. Five cases are left, all decided.
 | X3 | An agent started the task from a chat. The card comes in the chat of the run, no longer in that chat | Decided: accepted; the notification leads there | — |
 | X4 | `update_task` can't switch the new field off | Decided: accepted; a new field, nothing is lost | — |
 | X5 | A chat has Auto off, one of its helpers is at work, Omnipus restarts. Today the helper goes on **without** asking; afterwards it keeps asking, as before the restart. If "off" can't be saved, the helper isn't started | Decided: accepted. It keeps the choice the person made | Save it only for helpers of task runs |
-| X7 | An allowance for exactly this folder outside is running, with the lock. `rm -rf` on the folder empties it today without a card, and the folder stays (**R**). Afterwards it is refused at once | Decided (O11): refused, with the way out: connect the folder | — |
 
 One case is slower, not stricter: after a yes a task may wait for a free place (point 3). Today it keeps its place and goes on at once.
 
@@ -438,7 +437,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | FR-005 | under Auto use a skill version nobody has approved without a question and without recording it as approved |
 | FR-006 | ask nothing in God Mode and hold an agent's own Deny there; while God Mode is saved but not in force, decide as today, for tools and for skills |
 | FR-007 | build the list in Settings and the markers from the label the server sends |
-| FR-008 | under Auto ask for a shell command only if a part of it is one of the git forms of section 2 or deletes outside, and never if it already knows that it will refuse the command. With the lock, `rm` outside is refused at once. A link that points outside: one card, as today |
+| FR-008 | under Auto ask for a shell command only if a part of it is one of the git forms of section 2 or deletes outside, and never if it already knows that it will refuse the command. With the lock, `rm` outside is refused at once, unless an allowance for exactly this path is running; then it stays as today. A link that points outside: one card, as today |
 | FR-009 | give a shell command under Auto the same access that "Approve Once" gives today, for this call only, and store nothing |
 | FR-010 | keep every refusal of the shell that exists today, except FR-029, show no card before it, and say in the refusal of a delete outside how it works: connect the folder; without the lock also `rm` |
 | FR-011 | hold an `ask` rule under Auto, in a chat and in a task, and let an `allow` rule for the whole command answer the destructive question |
@@ -469,7 +468,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | No. | Measured by |
 |---|---|
 | SC-1 | 0 of the 41 commands ask under Auto, with and without the lock. The ones that must run are really executed and their effect is checked |
-| SC-2 | 0 commands and tools that run silently today are refused or ask, except X2 to X5 and X7 |
+| SC-2 | 0 commands and tools that run silently today are refused or ask, except X2 to X5 |
 | SC-3 | A scheduled task that reaches `delete_task` is still waiting after 11 minutes, and ends Done after a yes |
 | SC-5 | With 64 waiting tasks, a chat still gets its card |
 | SC-6 | No text in guide or app names a tool as asking that runs |
@@ -496,7 +495,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-11 | happy | Auto on, with the lock and without | the 41 commands | No card; the same ones refused as today after a yes. Selected ones really run: a download, a write to an outside path, a commit; the effect is there |
 | S-12 | happy | Auto on, with the lock and without | the commands of D2 | As in D2. After a yes without the lock `rm` has really deleted the file |
 | S-53 | error | Auto on, with the lock and without; a file and an empty folder outside | `find … -delete`, `rmdir`, `unlink`, `shred` on them | Refused at once, no card, nothing deleted. The text names connecting the folder, without the lock also `rm`. Following it works: after connecting, the same command works without a card; without the lock `rm` with the full path shows one card and a yes deletes |
-| S-54 | error | Auto on, with the lock; a file and a folder with content outside | `rm` on the file, `rm -rf` on the folder | Refused at once, no card; the file and the whole content of the folder are still there; the text names connecting the folder |
+| S-54 | error | Auto on, with the lock; a file and two folders with content outside, side by side | `rm` on the file, `rm -rf` on a folder; then with a running allowance for exactly the first folder: `rm -rf` on it, `rm -rf` on the second; then on the first again, filled anew, after the allowance has run out (clock moved) | Without the allowance: refused at once, no card; the file and the whole content of the folder are still there; the text names connecting the folder. With it: the first folder is emptied without a card and stays, as today; the second is refused at once and keeps its content. After it has run out: refused at once, the content is still there |
 | S-55 | happy | Auto on, with the lock and without; a connected folder | `rm`, `rm -rf`, `rmdir`, `unlink`, `shred -u`, `find … -delete` on a file and a folder in it; by full path, by a start in it, after `cd`, by its name in the workspace; then `rm -rf <folder>/*` on all that is left | No card, really gone. Control: a file beside the connected folder is still there |
 | S-56 | edge | Auto on, with the lock and without; a link in the workspace and one in a connected folder, both to a file outside | `rm` on the link with its full path, answered with yes, then with no; `unlink` on it | `rm`: one card; after the yes the link is gone and the file outside is still there; after the no both are there. `unlink`: no card, the link is gone. Never refused at once |
 | S-57 | happy | Auto on, without the lock; three files outside, then twelve in two folders below the same folder | one `rm` with all of them, answered with yes, then with no | One card each time. It lists the three; for the twelve it says 12 and names the shared folder. After the yes exactly these are gone, a thirteenth beside them is still there, and the same command later asks again. After the no nothing is gone |
@@ -579,7 +578,9 @@ No new screen, no new component, no new look. The look of the card stays with th
 | `rm /srv/data/x /srv/other/y` without the lock | yes, one card that names both |
 | `rm` with the full path of a link in the workspace or a connected folder that points outside, with the lock and without | yes, one card, as today |
 | `find /srv/data -delete`, `rmdir /srv/data/empty`, `unlink /srv/data/x`, `shred /srv/data/x`, with the lock and without | refused at once, no card |
-| `rm /srv/data/x` while an allowance for this path runs | without the lock no card, as today; with the lock refused at once (X7) |
+| `rm /srv/data/x` while an allowance for this path runs, without the lock | no card, as today |
+| `rm -rf /srv/data` while an allowance for exactly this folder runs, with the lock | no second card; the folder is emptied and stays, as today |
+| the same after the allowance has run out, or on the folder beside it, with the lock | refused at once, no card; the content stays |
 | `rm ../x`, `rm ~/x`, with the lock and without | refused at once, no card |
 | `echo $(date)`, `read -r ID < id.txt; curl "https://example.org/$ID"` (can't be read, destroys nothing visible) | no; access as in S-47 |
 | empty command, open quotation mark | no card, result as today |
@@ -838,7 +839,7 @@ No question is open.
 | O7 | Row 41 (FR-029) if #1979 hasn't landed when everything else is ready | It may follow separately. #2300 stays open until then |
 | O9 | One God Mode check for tools and skills, an earlier condition of #2300 | Dropped. While God Mode is saved but not in force, skills behave as today |
 | O10 | Does a task that an agent creates from a chat with Auto off take over that setting? | No. The setting is on the task, and the default is that the task doesn't ask. A task created from a run with the box on still starts with the box on |
-| O11 | `rm` with a target outside, with the lock | Refused at once, no card. The text says how it works: connect the folder first |
+| O11 | `rm` with a target outside, with the lock | Refused at once, no card, unless an allowance for exactly this path is running; then as today. The text says how it works: connect the folder first |
 | O12 | A connected folder that contains Omnipus's data folder, with the lock: is a clear refusal enough for what lies directly beside the data folder? | Yes. Refused at once, with the reason. On Linux the lock can only open a folder together with everything below it, so opening it would open Omnipus's own files too (**M**) |
 
 ## 16. Trying it by hand after the build
