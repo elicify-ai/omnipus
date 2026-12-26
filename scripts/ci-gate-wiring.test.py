@@ -13,6 +13,7 @@ import select
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -297,13 +298,42 @@ class GatewayRaceHalvesTest(RaceHalvesCase):
                              [self.REPEAT.format(part=part)])
             self.assertFalse([c for c in calls['go'] if c.endswith(self.PACKAGE)], 'whole package repeated')
 
+    @staticmethod
+    def without_memory_lines(output):
+        return ''.join(line for line in output.splitlines(True)
+                       if not line.startswith(('memory watch:', '::warning::Low memory:')))
+
     def test_second_failure_stays_red_and_shows_why(self):
         result, calls, _ = self.run_half(f'{self.NAME}-2', hang='always')
         self.assertEqual(result.returncode, 1)
         self.assertEqual(len(calls['runner']), 2)
         # A memory line may be printed between any two lines of the step.
-        output = ''.join(line for line in result.stdout.splitlines(True) if not line.startswith('memory watch:'))
+        output = self.without_memory_lines(result.stdout)
         self.assertIn(f'REAL FAILURE (failed twice): {self.PACKAGE}\nFATAL: fake', output)
+
+    def test_low_memory_warning_does_not_hide_why(self):
+        # The watch's own warning, put exactly between the two lines that the
+        # test above expects next to each other.
+        meminfo = self.dir / 'meminfo'
+        meminfo.write_text('MemTotal: 16000000 kB\nMemAvailable: 1000000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n')
+        watch = subprocess.Popen([sys.executable, str(ROOT / 'scripts/ci-memory-watch.py'), '--meminfo', str(meminfo),
+                                  '--sample-seconds', '0.02'], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(watch.stdout.close)
+        self.addCleanup(watch.kill)
+        lines = [watch.stdout.readline() for _ in range(2)]
+        self.assertTrue(lines[1].startswith('::warning::'), lines)
+        (self.dir / 'warning').write_text(lines[1])
+        grep = self.dir / 'bin/grep'
+        grep.write_text('#!/bin/bash\n'
+                        f'case "$*" in *"MISSING RESULT"*) cat {self.dir}/warning; touch {self.dir}/warned;; esac\n'
+                        f'exec {shutil.which("grep")} "$@"\n')
+        grep.chmod(0o755)
+        self.test_second_failure_stays_red_and_shows_why()
+        self.assertTrue((self.dir / 'warned').exists(), 'the warning was not in the output')
+
+    def test_only_memory_lines_are_left_out(self):
+        other = '::warning::the memory watch stopped early\n::warning::Low disk\nFATAL: fake\n'
+        self.assertEqual(self.without_memory_lines('memory watch: end after\n' + other), other)
 
     def assert_half(self, root, sub, code, root_runs, sub_runs):
         """Run the half with both the root program and the sub packages."""

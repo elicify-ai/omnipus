@@ -91,6 +91,26 @@ func TestMain(m *testing.M) {
 	if err := os.Setenv("HOME", tmp); err != nil {
 		panic("pkg/agent TestMain: Setenv(HOME): " + err.Error())
 	}
+	// #1125 (random red, issue-2332 runs 71b/71c): the host's real memory
+	// reading must not decide a test here either. On a memory-short CI machine
+	// the live gate (pkg/agent/admission.go::memoryAdmissionCap) floors
+	// concurrent agent turns at 2 and refuses the third session ("At
+	// capacity", reason=memory_pressure) — the same failure that hit
+	// pkg/gateway's TestSendOriginRegressions. Install the healthy reading the
+	// limit tests here already stub (no pressure, 8 GB free) ONCE, before any
+	// test runs. Every test that checks the limit itself installs its own
+	// reading on top (stubMemory in memory_admission_test.go and the direct
+	// config.SetMemoryProviderForTest calls in one_predicate_two_responses_,
+	// chat_origin_2181_, attendance_2181_, delegate_queue_text_2181_ and
+	// steer_redirect_2181_ tests); SetMemoryProviderForTest's restore function
+	// restores the reading in force BEFORE it (verified in
+	// pkg/config/config_retention.go::SetMemoryProviderForTest), so those
+	// restores return to this stub, never to the machine. The restore func is
+	// dropped deliberately: os.Exit below skips deferred calls anyway.
+	_ = config.SetMemoryProviderForTest(
+		func() (bool, bool) { return false, true },
+		func() (uint64, bool) { return 8 << 30, true },
+	)
 	// No os.RemoveAll(tmp) here: os.Exit below (via m.Run()'s return code)
 	// skips deferred calls, and the process is about to exit anyway — the
 	// directory is under the OS temp root and cleaned up by the standard
