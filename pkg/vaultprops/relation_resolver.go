@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/knowledge"
@@ -143,9 +144,9 @@ func (r *RelationResolver) AsFunc() records.RelationResolver {
 	return r.Resolve
 }
 
-// relationPathIdentityPrefix namespaces a path-fallback identity so it can
-// never collide with a real `type:id` identity: what follows it is a note's
-// file path, which ends in .md, and a record number does not. See
+// relationPathIdentityPrefix namespaces a path-fallback identity. It can never
+// collide with a record's identity, which starts with the quotation mark of its
+// quoted type, whatever the type or the id is called. See
 // relation-identity-path-fallback-2026-09-07 (R2-A).
 const relationPathIdentityPrefix = "path:"
 
@@ -156,9 +157,11 @@ const relationPathIdentityPrefix = "path:"
 // order:
 //  1. ok=false — the wikilink resolves to no file at all: unresolved.
 //  2. an explicit record id (`id`/`omni_id`) on the target: that id wins,
-//     qualified by the record's known type (`company:CO-0001`). A type without a
-//     prefix numbers its records 0001, 0002, ..., so the id alone would make
-//     "Partner 0002" and "Item 0002" one identity (#2362).
+//     qualified by the record's known type (`"company":CO-0001`). A type without
+//     a prefix numbers its records 0001, 0002, ..., so the id alone would make
+//     "Partner 0002" and "Item 0002" one identity (#2362). The type is quoted
+//     with strconv.Quote, so its end is unmistakable: a type or an id may itself
+//     contain a colon or a quotation mark.
 //  3. the target exists but carries no id, or carries one without a known
 //     record type to qualify it: its resolved PATH, prefixed —
 //     the note is identified by its location, the same thing the wikilink
@@ -176,7 +179,7 @@ func (r *RelationResolver) Resolve(link records.Wikilink) (string, bool) {
 		return "", false
 	}
 	if id.RecordType != "" && id.RecordID != "" {
-		return id.RecordType + ":" + id.RecordID, true
+		return strconv.Quote(id.RecordType) + ":" + id.RecordID, true
 	}
 	if id.Path != "" {
 		return relationPathIdentityPrefix + id.Path, true
