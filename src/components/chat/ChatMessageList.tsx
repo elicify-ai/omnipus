@@ -107,6 +107,24 @@ function reestimateRows(virtualizer: Virtualizer<HTMLDivElement, Element>, heldO
   if (before !== undefined && after !== undefined) virtualizer.scrollOffset = top + after - before
 }
 
+/**
+ * The browser writes a computed height with six digits (90.0938), the resize
+ * observer reports it in full (90.09375). A difference within that rounding is
+ * the same height, not a change.
+ */
+const READ_ROUNDING = 1e-5
+
+/**
+ * A row's height, or undefined while it has no box: the chat is hidden, or the
+ * row has left the page. The 0 read there is not a height and must not be
+ * remembered. A silent saved row that draws nothing does have a box; its 0 is
+ * real (#1772).
+ */
+function drawnRowHeight(element: HTMLElement, reported?: number): number | undefined {
+  const height = reported ?? historyLayoutHeight(element)
+  return height === 0 && element.getClientRects().length === 0 ? undefined : height
+}
+
 /** The message ids that own a tool call — the owner half of the store record. */
 function toolCallOwnerIds(owners: Record<string, string> | undefined): Set<string> {
   return new Set(Object.values(owners ?? {}))
@@ -320,6 +338,9 @@ function VirtualizedMessageListInner({
   // virtualizer's own cache cannot serve: it leaves out a row whose height equals
   // its estimate, and measure() empties it (#1772).
   const [measuredHeights] = useState(() => new Map<React.Key, number>())
+  // The row elements on the page whose height has been read. A row without a box
+  // is left out, so it is read as soon as it has one.
+  const readElements = useRef<ReadonlySet<HTMLElement>>(new Set())
   // The average the estimates of unmeasured rows are made with. It changes only
   // together with reestimateRows, which keeps the reader's rows drawn.
   const estimatedWith = useRef(80)
@@ -347,7 +368,9 @@ function VirtualizedMessageListInner({
     // default, a call without an observer entry keeps an existing measurement.
     measureElement: (element, entry, instance) => {
       const key = instance.options.getItemKey(instance.indexFromElement(element))
-      const height = entry?.borderBoxSize?.[0]?.blockSize ?? measuredHeights.get(key) ?? historyLayoutHeight(element as HTMLElement)
+      const reported = entry?.borderBoxSize?.[0]?.blockSize
+      const height = reported === undefined && measuredHeights.has(key) ? measuredHeights.get(key) : drawnRowHeight(element as HTMLElement, reported)
+      if (height === undefined) return instance.options.estimateSize(instance.indexFromElement(element))
       measuredHeights.set(key, height)
       return height
     },
@@ -361,8 +384,10 @@ function VirtualizedMessageListInner({
     // forget them all and read the drawn rows again, because a row that keeps
     // its height gives no resize event.
     measuredHeights.clear()
-    for (const element of scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-index]') ?? [])
-      measuredHeights.set(virtualizer.options.getItemKey(Number(element.dataset.index)), historyLayoutHeight(element))
+    for (const element of scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-index]') ?? []) {
+      const height = drawnRowHeight(element)
+      if (height !== undefined) measuredHeights.set(virtualizer.options.getItemKey(Number(element.dataset.index)), height)
+    }
     estimatedWith.current = averageRow()
     reestimateRows(virtualizer, heldOffset)
   }, [virtualizer, measuredHeights, averageRow, heldOffset, viewport.widthGeneration, verboseChatEnabled])
@@ -384,23 +409,33 @@ function VirtualizedMessageListInner({
     // Know the height of every drawn row before the browser paints. While the
     // list scrolls, the virtualizer leaves a newly drawn row to its resize
     // observer, and the row can be gone again before that reports. The list then
-    // never learns how tall the row is: it goes back and forth between two
-    // ranges in every frame and part of the view stays empty. Read the rows
-    // without a height here, all together. Their heights can bring other rows
-    // into the drawn range, and the next pass reads those. A row that has its
-    // height is not read again here, so this ends as soon as a pass draws no new
-    // row. Later growth comes from the observer, and the average is not touched
-    // (#1772).
-    const unmeasured: { index: number; height: number }[] = []
+    // works with no height or an outdated one: it goes back and forth between
+    // two ranges in every frame and part of the view stays empty. So read every
+    // row that was not on the page after the last drawing, all together, also
+    // one with a remembered height: it can have changed while the row was away
+    // (an opened card comes back closed). A row that stays on the page is not
+    // read again, and an unchanged height changes nothing, so this ends as soon
+    // as the heights are right. Later growth comes from the observer, and the
+    // average is not touched (#1772).
+    const read = new Set<HTMLElement>()
+    const changed: { index: number; height: number }[] = []
     for (const element of scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-index]') ?? []) {
       const index = Number(element.dataset.index)
       const key = getItemKey(index)
-      if (measuredHeights.has(key)) continue
-      const height = historyLayoutHeight(element)
+      if (readElements.current.has(element) && measuredHeights.has(key)) {
+        read.add(element)
+        continue
+      }
+      const height = drawnRowHeight(element)
+      if (height === undefined) continue
+      read.add(element)
+      const known = measuredHeights.get(key)
+      if (known !== undefined && Math.abs(height - known) <= known * READ_ROUNDING) continue
       measuredHeights.set(key, height)
-      unmeasured.push({ index, height })
+      changed.push({ index, height })
     }
-    for (const { index, height } of unmeasured) virtualizer.resizeItem(index, height)
+    readElements.current = read
+    for (const { index, height } of changed) virtualizer.resizeItem(index, height)
   })
   const virtualItems = virtualizer.getVirtualItems()
 
