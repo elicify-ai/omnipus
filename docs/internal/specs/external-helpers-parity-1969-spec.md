@@ -12,7 +12,9 @@ the same day (the CA's fits applied: the FR-B5 turn-counter contract
 decided, one builder-shared function for the Codex builders, the Codex
 recordings marked existent, Status Approved — §23).
 **Edit after approval (founder decision, 23 Dec 2026, 22:12Z, relayed by the
-PM): FR-C3 is out of #1969 (dismissed) — §24.**
+PM): FR-C3 is not part of #1969 — §24.**
+
+Built so far (WP-C, on this branch): FR-C1, FR-C2, FR-C4, FR-C5, and the one part of FR-C3 that stays, the work-folder setting on resume. The recordings of FR-A1 are on this branch too; most of them have no test that reads them yet. All other requirements are open.
 Status: Approved
 Approved: CA fits 23 Dec 2026 (comment on the epic) after round 8
 Provenance note (lead, after the round-4 re-check WARN R4-W02): "this round"
