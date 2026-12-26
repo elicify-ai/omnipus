@@ -102,7 +102,8 @@ func (al *AgentLoop) replayPostFinishWake(sessionID, messageID string) error {
 // terminal recipient and hands the result to a live turn when one accepts
 // input. It returns the wake to process, with the external-conversation hold
 // the caller must cancel if that wake fails, or no wake when the result was
-// already acknowledged or handed to the live turn. On an error the hold is
+// already acknowledged or handed to the live turn, or when the recipient's
+// isolated copy is gone (the result then stays saved). On an error the hold is
 // already cancelled and the result stays unacknowledged.
 func (al *AgentLoop) preparePostFinishWake(sessionID, messageID string) (*bus.InboundMessage, *externalConversationReservation, error) {
 	inbox := al.GetMessageInboxStore()
@@ -154,13 +155,32 @@ func (al *AgentLoop) preparePostFinishWake(sessionID, messageID string) (*bus.In
 		}
 	}()
 	if rec.Terminal() {
+		// #1979 FR-038: a helper whose isolated copy was removed, or of which
+		// only part is left, is final: it is not revived, its record stays
+		// finished and the result stays saved, unacknowledged. The rule is
+		// the shared revival point's (finalEndRevivalRefusal and the removal
+		// mark), decided now, not when the wake started: the copy can be
+		// removed while the wake waits. Counted like any revival, so the run
+		// end step keeps the copy while this one proceeds; the record is read
+		// again under its write lock, in the revival's own mutation.
+		if al.steering != nil {
+			release, refused := al.steering.registerRevival(sessionID)
+			defer release()
+			if refused != nil {
+				return nil, nil, nil
+			}
+		}
 		hold, holdErr := al.reserveExternalConversation(sessionID, rec)
 		if holdErr != nil {
 			return nil, nil, fmt.Errorf("steer: post-finish wake %q: recipient %q: %w", messageID, sessionID, holdErr)
 		}
 		externalHold = hold
-		if _, reviveErr := al.steerCanceller().Revive(context.Background(), sessionID,
-			steer.Principal{Kind: steer.PrincipalKindAgent, ID: rec.AgentID}); reviveErr != nil {
+		copyStillThere := func(cur *session.LifecycleRecord) error { return finalEndRevivalRefusal(cur) }
+		if _, reviveErr := al.steerCanceller().reviveWithExecution(context.Background(), sessionID,
+			steer.Principal{Kind: steer.PrincipalKindAgent, ID: rec.AgentID}, nil, nil, copyStillThere); reviveErr != nil {
+			if errors.Is(reviveErr, errHelperFinalEnd) {
+				return nil, nil, nil
+			}
 			return nil, nil, fmt.Errorf("steer: post-finish wake: revive recipient %q: %w", sessionID, reviveErr)
 		}
 		al.clearRevivalFailure(sessionID)

@@ -919,7 +919,8 @@ func (al *AgentLoop) settleSteeredWake(ctx context.Context, msg bus.InboundMessa
 	var waitedDone <-chan struct{}
 	// missedOnce: the previous look matched no state. The record is read
 	// before the live turn and the slot, so a turn that ends in between shows
-	// as a "running" record with neither; the refusal stands only when two
+	// as a "running" record with neither: the first such look waits and tries
+	// again like the other waiting cases; the refusal stands only when two
 	// looks in a row match nothing.
 	missedOnce := false
 	for {
@@ -1034,17 +1035,16 @@ func (al *AgentLoop) settleSteeredWake(ctx context.Context, msg bus.InboundMessa
 			msg = *next
 		default:
 			if missedOnce {
+				// The result stays saved; the parent is told.
+				al.reportSettledSteeredWake(ctx, sessionID, messageID, runErr)
 				return resp, runErr
 			}
 			matched = false
-		}
-		missedOnce = !matched
-		if !matched {
 			if waitErr := waitSteeredWake(ctx, nil, deadline); waitErr != nil {
 				return "", errors.Join(runErr, waitErr)
 			}
-			continue
 		}
+		missedOnce = !matched
 		var attempt steeredWakeAttempt
 		resp, runErr = al.processSteeredSystemWakeOnce(ctx, msg, &attempt)
 		if runErr == nil || attempt.started {
