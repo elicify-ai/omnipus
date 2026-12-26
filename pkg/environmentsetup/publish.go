@@ -198,12 +198,13 @@ func SharedPublished(dataRoot string) (valid []SharedGeneration, broken []string
 // workspace without an env subtree and a store that was never published both
 // yield an empty view, not an error. An empty workspaceRoot yields the
 // shared-only view. There are no agent or role inputs — policy visibility is
-// the caller's concern. A workspace env subtree that is a symlink leading
-// outside the workspace is an error, never a grant.
+// the caller's concern. The env subtree is looked for only at the place
+// WorkdirKey names below appDataRoot; a symlink on the way to it is an error,
+// never a grant.
 func RuntimeEnvPaths(appDataRoot, workspaceRoot string) (RuntimeEnv, error) {
 	env := RuntimeEnv{}
 	if workspaceRoot != "" {
-		if err := addWorkspaceView(&env, workspaceRoot); err != nil {
+		if err := addWorkspaceView(&env, appDataRoot, workspaceRoot); err != nil {
 			return RuntimeEnv{}, err
 		}
 	}
@@ -223,48 +224,66 @@ func RuntimeEnvPaths(appDataRoot, workspaceRoot string) (RuntimeEnv, error) {
 	return env, nil
 }
 
-// addWorkspaceView fills the workspace half of a RuntimeEnv when the
-// workspace has an env subtree. A missing workspace root (deleted between
-// authorization and this call) is tolerated as "no env", not an error. The
-// env subtree itself is inspected through a root-confined handle on the
-// resolved workspace root: an env that is really a symlink out of the
-// workspace fails with a clear error instead of yielding grants outside.
-func addWorkspaceView(env *RuntimeEnv, workspaceRoot string) error {
-	if err := validateCleanAbsPath("workspace root", workspaceRoot); err != nil {
-		return err
+// WorkdirEnvPaths is the workspace half of RuntimeEnvPaths alone: the programs
+// installed for workspaceRoot, without the shared generations.
+func WorkdirEnvPaths(appDataRoot, workspaceRoot string) (RuntimeEnv, error) {
+	env := RuntimeEnv{}
+	if err := addWorkspaceView(&env, appDataRoot, workspaceRoot); err != nil {
+		return RuntimeEnv{}, err
 	}
-	resolved, err := filepath.EvalSymlinks(workspaceRoot)
+	return env, nil
+}
+
+// addWorkspaceView fills the workspace half of a RuntimeEnv when the
+// workspace has an env subtree. A missing data root or work folder (deleted
+// between authorization and this call) is tolerated as "no env", not an
+// error. The env subtree is inspected through a handle confined to the
+// resolved data root: an env reached through a symlink fails with a clear
+// error instead of yielding grants elsewhere.
+func addWorkspaceView(env *RuntimeEnv, appDataRoot, workspaceRoot string) error {
+	realData, key, err := realDataAndKey(appDataRoot, workspaceRoot)
 	if err != nil {
 		if fsErrorIsNotExist(err) {
 			return nil
 		}
-		return fmt.Errorf("resolve workspace root: %w", err)
+		return err
 	}
-	root, err := openConfinedRoot("workspace root", resolved)
+	root, err := openConfinedRoot("data root", realData)
 	if err != nil {
 		if fsErrorIsNotExist(err) {
 			return nil // raced away between resolve and open: no env
 		}
-		return fmt.Errorf("open workspace root: %w", err)
+		return err
 	}
 	defer root.Close()
-	envRoot := filepath.Join(resolved, filepath.FromSlash(workspaceEnvRelative))
-	info, err := root.Stat(workspaceEnvRelative)
+	envRel := localStoreRelative + "/" + key + "/" + envSubdirName
+	present, err := plainParents(root, envRel)
+	if err != nil {
+		return fmt.Errorf("workspace env subtree is not accessible inside the data root: %w", err)
+	}
+	if !present {
+		return nil
+	}
+	info, err := root.Lstat(envRel)
 	if err != nil {
 		if fsErrorIsNotExist(err) {
 			return nil
 		}
-		return fmt.Errorf("workspace env subtree is not accessible inside the workspace: %w", err)
+		return fmt.Errorf("workspace env subtree is not accessible inside the data root: %w", err)
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("workspace env subtree is not accessible inside the data root: %s is a symlink", envRel)
 	}
 	if !info.IsDir() {
 		return nil
 	}
-	env.WorkspacePrefix = envRoot
-	env.WorkspaceCache = WorkspaceCacheDir(envRoot)
-	env.WorkspaceTmp = WorkspaceTmpDir(envRoot)
-	env.ReadExec = append(env.ReadExec, envRoot)
-	env.Writable = append(env.Writable, env.WorkspaceCache, env.WorkspaceTmp)
-	env.BinDirs = append(env.BinDirs, binDirsUnder(envRoot)...)
+	places := placesForKey(realData, key)
+	env.WorkspacePrefix = places.Env
+	env.WorkspaceCache = places.Cache
+	env.WorkspaceTmp = places.Tmp
+	env.ReadExec = append(env.ReadExec, places.Env)
+	env.Writable = append(env.Writable, places.Cache, places.Tmp)
+	env.BinDirs = append(env.BinDirs, binDirsUnder(places.Env)...)
 	return nil
 }
 

@@ -40,7 +40,7 @@ func b6WorkTree(t *testing.T, home, id string) (work, outside string) {
 		t.Fatal(err)
 	}
 	if err := os.Symlink("/etc/hosts", filepath.Join(work, "link")); err != nil {
-		t.Skipf("symlinks unavailable: %v", err)
+		t.Fatalf("NOT RUN: symlinks are unavailable on this host: %v", err)
 	}
 	if err := os.Symlink(outside, filepath.Join(work, "repo")); err != nil {
 		t.Fatal(err)
@@ -125,8 +125,11 @@ func TestB6ListWorkFiles_SubtreeAndMissing(t *testing.T) {
 }
 
 func TestB6ListWorkFiles_UnreadableFolderFails(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
-		t.Skip("needs a non-root unix user for permission bits to bite")
+	if runtime.GOOS == "windows" {
+		t.Skip("the permission injection below is unix-shaped; windows is out of this row's scope")
+	}
+	if os.Geteuid() == 0 {
+		t.Fatalf("NOT RUN: this row needs an ordinary user, root ignores file permissions")
 	}
 	home := t.TempDir()
 	b6WorkTree(t, home, "ws1")
@@ -182,16 +185,28 @@ func TestB6ListWorkFiles_SubThatIsAFileRefused(t *testing.T) {
 	}
 }
 
-// CA ruling 17:30Z: work/.omnipus is never walked; each runtime folder under
-// .omnipus/env is one runtime entry; a sub-folder walk into it is refused.
+// Installed programs live outside the working folder, and each runtime
+// folder under the keyed env is one left-out runtime entry named at its new
+// home-relative path; nothing under them is walked. A stale in-work .omnipus
+// left behind from before the move stays out of the work files and gets no
+// runtime row at all — its programs are not used any more.
 func TestB6ListWorkFiles_RuntimesNotWalked(t *testing.T) {
 	home := t.TempDir()
-	work := WorkDir(home, "ws1")
+	id := "ws1"
+	work := WorkDir(home, id)
 	b6Write(t, filepath.Join(work, "a.txt"), "a")
-	b6Write(t, filepath.Join(work, ".omnipus", "env", "libreoffice", "program", "soffice"), "x")
-	b6Write(t, filepath.Join(work, ".omnipus", "env.lock"), "x")
-	b6Write(t, filepath.Join(work, "sub", ".omnipus", "keep.txt"), "nested is ordinary")
-	tree, err := ListWorkFiles("ws1", "", (&b6Reader{home: home}).list)
+	b6Write(t, filepath.Join(work, "sub", "b.txt"), "b")
+	// A nested ordinary file under a .omnipus folder name at depth: only the
+	// work folder's own top-level metadata folder is runtime; a filter that
+	// leaves out that name at every depth would lose this user file.
+	b6Write(t, filepath.Join(work, "sub", ".omnipus", "keep.txt"), "keep")
+	// The install at the moved place: two runtime folders under the keyed env.
+	envRoot := filepath.Join(home, "toolchains", "environment", "local", "workspaces", id, "work", "env")
+	b6Write(t, filepath.Join(envRoot, "libreoffice", "program", "soffice"), "x")
+	b6Write(t, filepath.Join(envRoot, "nodeenv", "bin", "node"), "x")
+	// A stale in-work .omnipus from before the move: never walked, no row.
+	b6Write(t, filepath.Join(work, ".omnipus", "env", "oldtool"), "x")
+	tree, err := ListWorkFiles(id, "", (&b6Reader{home: home}).list)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,25 +214,47 @@ func TestB6ListWorkFiles_RuntimesNotWalked(t *testing.T) {
 	for _, f := range tree.Files {
 		files = append(files, f.Path)
 	}
-	if strings.Join(files, ",") != "a.txt,sub/.omnipus/keep.txt" {
+	if strings.Join(files, ",") != "a.txt,sub/.omnipus/keep.txt,sub/b.txt" {
 		t.Fatalf("files = %v", files)
 	}
-	if len(tree.LeftOut) != 1 || tree.LeftOut[0] != (WorkLeftOut{Path: ".omnipus/env/libreoffice", Reason: WorkLeftOutRuntime}) {
-		t.Fatalf("left out = %+v", tree.LeftOut)
+	wantRows := []WorkLeftOut{
+		{Path: "toolchains/environment/local/workspaces/ws1/work/env/libreoffice", Reason: WorkLeftOutRuntime},
+		{Path: "toolchains/environment/local/workspaces/ws1/work/env/nodeenv", Reason: WorkLeftOutRuntime},
 	}
-	if _, err := ListWorkFiles("ws1", ".omnipus/env", (&b6Reader{home: home}).list); !errors.Is(err, ErrWorkTreeUnreadable) {
-		t.Fatalf("walk into runtimes: %v", err)
+	if len(tree.LeftOut) != len(wantRows) {
+		t.Fatalf("left out = %+v, want %v", tree.LeftOut, wantRows)
+	}
+	for _, want := range wantRows {
+		found := false
+		for _, got := range tree.LeftOut {
+			if got == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("left out = %+v, missing %v", tree.LeftOut, want)
+		}
+	}
+	for _, got := range tree.LeftOut {
+		if strings.HasPrefix(got.Path, ".omnipus") {
+			t.Fatalf("the stale in-work metadata must get no runtime row, got %v in %+v", got, tree.LeftOut)
+		}
+	}
+	if _, err := ListWorkFiles(id, ".omnipus/env", (&b6Reader{home: home}).list); !errors.Is(err, ErrWorkTreeUnreadable) {
+		t.Fatalf("walk into a runtime place: %v", err)
 	}
 }
 
-func TestB6ListWorkFiles_RuntimesFolderWithoutEnvIsOneRow(t *testing.T) {
+// A stale in-work .omnipus without even an env tree is left out of the export
+// entirely and produces no row.
+func TestB6ListWorkFiles_StaleInWorkMetadataGetsNoRow(t *testing.T) {
 	home := t.TempDir()
 	b6Write(t, filepath.Join(WorkDir(home, "ws1"), ".omnipus", "lock"), "x")
 	tree, err := ListWorkFiles("ws1", "", (&b6Reader{home: home}).list)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tree.Files) != 0 || len(tree.LeftOut) != 1 || tree.LeftOut[0].Path != ".omnipus" {
-		t.Fatalf("tree = %+v", tree)
+	if len(tree.Files) != 0 || len(tree.LeftOut) != 0 {
+		t.Fatalf("tree = %+v, want an empty tree", tree)
 	}
 }

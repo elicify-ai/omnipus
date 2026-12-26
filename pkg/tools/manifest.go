@@ -56,8 +56,8 @@ var infraManifestToolNames = map[string]struct{}{
 // updating that test's literal list too.
 var administrativeToolNames = map[string]struct{}{
 	// environment_setup (ADR-090 ES-FR-01, review finding GS-22): installs
-	// packages into the shared-scope .omnipus/env subtree — install-wide
-	// state. Classifying it here narrows only ToolSearch's speculative
+	// packages, with shared scope into the store every workspace uses —
+	// install-wide state. Classifying it here narrows only ToolSearch's speculative
 	// cross-category promotion; it is NOT a policy mechanism (the tool's
 	// policy is the ordinary two-level ask) and does not make it Admin-only.
 	"environment_setup": {},

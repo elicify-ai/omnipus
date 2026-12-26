@@ -11,8 +11,8 @@ import "time"
 type Scope string
 
 const (
-	// ScopeWorkspace installs inside the authorized workspace, under the
-	// reserved <workspace>/.omnipus/env subtree. Default scope.
+	// ScopeWorkspace installs for one authorized work folder, at the place
+	// beside it that WorkdirKey names. Default scope.
 	ScopeWorkspace Scope = "workspace"
 	// ScopeShared installs into the application-managed shared store that
 	// only the application publish path writes to; agents get read/execute
@@ -65,8 +65,8 @@ type SharedResult struct {
 // workspace. It has no agent or role inputs — the caller's policy layer
 // decides visibility; this reports the actual paths.
 type RuntimeEnv struct {
-	// WorkspacePrefix is the workspace's reserved env subtree, "" when the
-	// workspace has none yet.
+	// WorkspacePrefix is the work folder's env subtree (WorkFolderPlaces.Env),
+	// "" when it has none yet.
 	WorkspacePrefix string
 	// WorkspaceCache and WorkspaceTmp are the per-turn writable dirs inside
 	// the workspace prefix, "" alongside an empty WorkspacePrefix.

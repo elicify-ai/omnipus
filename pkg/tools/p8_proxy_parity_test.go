@@ -20,7 +20,9 @@ func p8SetupFixture(t *testing.T, proxy *sandbox.EgressProxy, god bool) (*Enviro
 	t.Setenv("OMNIPUS_HOME", home)
 	work := filepath.Join(home, "agents", "mia")
 	require.NoError(t, os.MkdirAll(work, 0700))
-	prefix := filepath.Join(work, ".omnipus", "env")
+	// The install prefix moved out of the working folder: agent homes are
+	// keyed by their real path relative to the data folder.
+	prefix := filepath.Join(home, "toolchains", "environment", "local", "agents", "mia", "env")
 	require.NoError(t, os.MkdirAll(prefix, 0700))
 	area := &lifecycleTarget{prefix: prefix, cache: filepath.Join(prefix, "cache"), tmp: filepath.Join(prefix, "tmp")}
 	base, installed := sandbox.RegisteredTurnPolicyBase()

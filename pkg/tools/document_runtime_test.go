@@ -43,19 +43,53 @@ func provisionLayout(t *testing.T, home, workerID string) documentruntime.Layout
 	return layout
 }
 
+// fixtureWorkdir creates the standard work folder below the data root the
+// moved places are keyed from: <home>/workspaces/<id>/work.
+func fixtureWorkdir(t *testing.T, home, id string) string {
+	t.Helper()
+	work := filepath.Join(home, "workspaces", id, "work")
+	if err := os.MkdirAll(work, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	workReal, err := filepath.EvalSymlinks(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return workReal
+}
+
+// movedCacheDir is the keyed document cache of work folder <id> under home:
+// <home>/cache/documents/workspaces/<id>/work.
+func movedCacheDir(home, id string) string {
+	return filepath.Join(home, "cache", "documents", "workspaces", id, "work")
+}
+
+// movedEnvRoot is the installed env root of work folder <id> under home:
+// <home>/toolchains/environment/local/workspaces/<id>/work/env.
+func movedEnvRoot(home, id string) string {
+	return filepath.Join(home, "toolchains", "environment", "local", "workspaces", id, "work", "env")
+}
+
+// movedEnvBin is that env's conventional bin directory.
+func movedEnvBin(home, id string) string {
+	return filepath.Join(movedEnvRoot(home, id), "bin")
+}
+
 // TestBashDocumentRuntimeUsesPrefixAndPerTurnCache pins the ES-FR-04
 // environment composition for a wired runtime: the shared read-only prefix
-// provides Bin/Lib (r15 §11 removes the second skill copy), while the writable cache is resolved PER TURN inside
-// the authorized workspace root — never the construction-time data root.
+// provides Bin/Lib (r15 §11 removes the second skill copy), while the writable
+// cache is resolved PER TURN at the keyed place under the data root — derived
+// from the turn's work folder, never shared across work folders.
 func TestBashDocumentRuntimeUsesPrefixAndPerTurnCache(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell")
 	}
-	home := t.TempDir()
-	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(config.EnvHome, home)
+	workspace := fixtureWorkdir(t, home, "ws1")
 	layout := provisionLayout(t, home, "mia")
 	writeFakeManagedPython(t, layout.Bin)
 	tool, err := NewExecToolWithDeps(workspace, true, nil, ExecToolDeps{GodMode: false})
@@ -68,7 +102,7 @@ func TestBashDocumentRuntimeUsesPrefixAndPerTurnCache(t *testing.T) {
 	if result.IsError {
 		t.Fatalf("probe must run: %+v", result)
 	}
-	wantCache := filepath.Join(workspace, ".omnipus-document-cache")
+	wantCache := movedCacheDir(home, "ws1")
 	if !strings.Contains(result.ForLLM, "python="+filepath.Join(layout.Bin, "python")) ||
 		!strings.Contains(result.ForLLM, "cache="+wantCache) ||
 		!strings.Contains(result.ForLLM, "pythonpath="+filepath.Join(layout.Lib, "python")) ||
@@ -88,7 +122,11 @@ func TestBashDocumentRuntimeCacheFollowsTurnWorkspace(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell")
 	}
-	home := t.TempDir()
+	home, evalErr := filepath.EvalSymlinks(t.TempDir())
+	if evalErr != nil {
+		t.Fatal(evalErr)
+	}
+	t.Setenv(config.EnvHome, home)
 	agentHome := filepath.Join(home, "agents", "mia")
 	wsA := filepath.Join(home, "workspaces", "ws-a", "work")
 	wsB := filepath.Join(home, "workspaces", "ws-b", "work")
@@ -104,14 +142,14 @@ func TestBashDocumentRuntimeCacheFollowsTurnWorkspace(t *testing.T) {
 	}
 	tool.SetDocumentRuntime(layout)
 	command := `printf 'cache=%s home=%s\n' "$XDG_CACHE_HOME" "$HOME"`
-	for _, tc := range []struct{ name, ws string }{{"workspace-a", wsA}, {"workspace-b", wsB}} {
+	for _, tc := range []struct{ name, id, ws string }{{"workspace-a", "ws-a", wsA}, {"workspace-b", "ws-b", wsB}} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := WithTurnWorkspaceDir(WithAgentID(context.Background(), "mia"), tc.ws)
 			result := tool.Execute(ctx, map[string]any{"command": command})
 			if result.IsError {
 				t.Fatalf("result=%+v", result)
 			}
-			wantCache := filepath.Join(tc.ws, ".omnipus-document-cache")
+			wantCache := movedCacheDir(home, tc.id)
 			if !strings.Contains(result.ForLLM, "cache="+wantCache) ||
 				!strings.Contains(result.ForLLM, "home="+wantCache) {
 				t.Fatalf("turn cache must follow the turn workspace %s: %+v", tc.ws, result)
@@ -131,17 +169,18 @@ func TestBashWorkspaceEnvPackagesReachCommandEnvironment(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell")
 	}
-	home := t.TempDir()
-	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(config.EnvHome, home)
+	workspace := fixtureWorkdir(t, home, "ws1")
 	layout := provisionLayout(t, home, "mia")
 	writeFakeManagedPython(t, layout.Bin)
 
 	// The conventional generic bin directory storage discovers (one level
-	// under the env root: bin/ on Unix, Scripts/ on Windows).
-	wsBin := filepath.Join(workspace, ".omnipus", "env", "bin")
+	// under the moved env root: bin/ on Unix, Scripts/ on Windows).
+	wsBin := movedEnvBin(home, "ws1")
 	writeFakeManagedPython(t, wsBin)
 
 	tool, err := NewExecToolWithDeps(workspace, true, nil, ExecToolDeps{GodMode: false})
@@ -182,13 +221,10 @@ func TestBashWorkspaceEnvPackagesReachCommandEnvironment(t *testing.T) {
 		t.Fatalf("inherited host PATH must survive as the tail after the composed segments: %q", pathValue)
 	}
 
-	// Without a workspace env the composed PATH carries no env segment.
-	empty, err := filepath.EvalSymlinks(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Without an installed env the composed PATH carries no env segment.
+	empty := fixtureWorkdir(t, home, "empty")
 	result = tool.Execute(WithTurnWorkspaceDir(bashCtx(t), empty), map[string]any{"command": `printf 'path=%s\n' "$PATH"`})
-	if result.IsError || strings.Contains(extractEnvVar(result.ForLLM, "path="), ".omnipus/env") {
+	if result.IsError || strings.Contains(extractEnvVar(result.ForLLM, "path="), filepath.Join(home, "toolchains", "environment")) {
 		t.Fatalf("absent workspace env must not inject PATH segments: %+v", result)
 	}
 }
@@ -204,13 +240,13 @@ func TestBashSharedGenerationReachableReadExecOnly(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell")
 	}
-	home := t.TempDir()
-	t.Setenv(config.EnvHome, home)
-	unlockPublished(t, home)
-	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(config.EnvHome, home)
+	unlockPublished(t, home)
+	workspace := fixtureWorkdir(t, home, "ws1")
 
 	// Two independent arbitrary generations with different executable names —
 	// no catalogue, just storage's generic lifecycle API, so the fixture
@@ -282,25 +318,29 @@ func TestBashSharedGenerationReachableReadExecOnly(t *testing.T) {
 }
 
 // TestBashDocumentCacheSymlinkRefused pins the cache-path confinement fix: a
-// pre-existing symlink at <turn root>/.omnipus-document-cache must be refused
-// (never followed), the command still runs with the truthful notice, and —
-// the escalation the fix exists for — the kernel policy must not grant write
-// through the link to its outside target.
+// pre-existing symlink at the keyed document cache of the turn's work folder
+// must be refused (never followed), the command still runs with the truthful
+// notice, and — the escalation the fix exists for — the kernel policy must not
+// grant write through the link to its outside target.
 func TestBashDocumentCacheSymlinkRefused(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink fixture needs POSIX")
 	}
-	home := t.TempDir()
-	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(config.EnvHome, home)
+	workspace := fixtureWorkdir(t, home, "ws1")
 	layout := provisionLayout(t, home, "mia")
 	outside := filepath.Join(home, "outside-target")
 	if mkdirErr := os.MkdirAll(outside, 0o755); mkdirErr != nil {
 		t.Fatal(mkdirErr)
 	}
-	if linkErr := os.Symlink(outside, filepath.Join(workspace, ".omnipus-document-cache")); linkErr != nil {
+	if mkdirErr := os.MkdirAll(filepath.Dir(movedCacheDir(home, "ws1")), 0o755); mkdirErr != nil {
+		t.Fatal(mkdirErr)
+	}
+	if linkErr := os.Symlink(outside, movedCacheDir(home, "ws1")); linkErr != nil {
 		t.Fatal(linkErr)
 	}
 	tool, err := NewExecToolWithDeps(workspace, true, nil, ExecToolDeps{GodMode: false})
@@ -370,13 +410,13 @@ func TestBashGenericRuntimeStateReportedNotSilent(t *testing.T) {
 		t.Skip("fixture uses POSIX shell and permission bits")
 	}
 	t.Run("broken generation marker", func(t *testing.T) {
-		home := t.TempDir()
-		t.Setenv(config.EnvHome, home)
-		unlockPublished(t, home)
-		workspace, err := filepath.EvalSymlinks(t.TempDir())
+		home, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
+		t.Setenv(config.EnvHome, home)
+		unlockPublished(t, home)
+		workspace := fixtureWorkdir(t, home, "ws1")
 		// Two generations: the first stays valid and on PATH; the second loses
 		// its marker and must disappear behind a truthful notice.
 		first, err := environmentsetup.BeginInstall(home, "", environmentsetup.ScopeShared)
@@ -444,13 +484,18 @@ func TestBashGenericRuntimeStateReportedNotSilent(t *testing.T) {
 	})
 
 	t.Run("unresolvable env root", func(t *testing.T) {
-		workspace, err := filepath.EvalSymlinks(t.TempDir())
+		home, err := filepath.EvalSymlinks(t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
-		// A symlink loop at <workspace>/.omnipus makes os.Stat on the env root
-		// fail with ELOOP — a hard RuntimeEnvPaths error, not "missing state".
-		if linkErr := os.Symlink(filepath.Join(workspace, ".omnipus"), filepath.Join(workspace, ".omnipus")); linkErr != nil {
+		t.Setenv(config.EnvHome, home)
+		workspace := fixtureWorkdir(t, home, "ws1")
+		// A symlink loop at the moved env root makes os.Stat on it fail with
+		// ELOOP — a hard RuntimeEnvPaths error, not "missing state".
+		if mkdirErr := os.MkdirAll(filepath.Dir(movedEnvRoot(home, "ws1")), 0o755); mkdirErr != nil {
+			t.Fatal(mkdirErr)
+		}
+		if linkErr := os.Symlink(movedEnvRoot(home, "ws1"), movedEnvRoot(home, "ws1")); linkErr != nil {
 			t.Fatal(linkErr)
 		}
 		tool, err := NewExecToolWithDeps(workspace, true, nil, ExecToolDeps{GodMode: false})
@@ -520,11 +565,12 @@ func TestBashDocumentRuntimeCorruptManifestRunsCommandsWithNotice(t *testing.T) 
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell")
 	}
-	home := t.TempDir()
-	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(config.EnvHome, home)
+	workspace := fixtureWorkdir(t, home, "ws1")
 	layout := provisionLayout(t, home, "mia")
 	if writeErr := os.WriteFile(layout.Manifest, []byte(`{"revision":`), 0o644); writeErr != nil {
 		t.Fatal(writeErr)
@@ -572,11 +618,12 @@ func TestBashDocumentRuntimeCorruptManifestNoticeAcrossSpawnModes(t *testing.T) 
 		{"sandbox-foreground", false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			home := t.TempDir()
-			workspace, err := filepath.EvalSymlinks(t.TempDir())
+			home, err := filepath.EvalSymlinks(t.TempDir())
 			if err != nil {
 				t.Fatal(err)
 			}
+			t.Setenv(config.EnvHome, home)
+			workspace := fixtureWorkdir(t, home, "ws1")
 			layout := provisionLayout(t, home, "mia")
 			if writeErr := os.WriteFile(layout.Manifest, []byte(`{"revision":`), 0o644); writeErr != nil {
 				t.Fatal(writeErr)
@@ -610,7 +657,11 @@ func TestBashDocumentRuntimeCorruptManifestNoticeAcrossSpawnModes(t *testing.T) 
 }
 
 func TestDocumentRuntimeSocketPolicyUsesResolvedWorkspaceCWD(t *testing.T) {
-	home := t.TempDir()
+	home, evalErr := filepath.EvalSymlinks(t.TempDir())
+	if evalErr != nil {
+		t.Fatal(evalErr)
+	}
+	t.Setenv(config.EnvHome, home)
 	agentHome := filepath.Join(home, "agents", "mia")
 	workspace := filepath.Join(home, "workspaces", "shared", "work")
 	subdir := filepath.Join(workspace, "renders")
@@ -689,7 +740,7 @@ func TestDocumentSkillLoadPublishesAuthorizedRuntimeRoot(t *testing.T) {
 		t.Fatalf("result=%+v", result)
 	}
 	if strings.Contains(result.ForLLM, layout.Manifest) {
-		t.Fatalf("H1 ruling D forbids guidance exposing the protected manifest path %q: %s", layout.Manifest, result.ForLLM)
+		t.Fatalf("guidance must not expose the protected manifest path %q: %s", layout.Manifest, result.ForLLM)
 	}
 	if strings.Contains(result.ForLLM, filepath.Join(layout.Prefix, "skills")) {
 		t.Fatalf("r15 §11 forbids guidance pointing at a toolchain skill copy: %s", result.ForLLM)
@@ -716,11 +767,12 @@ func TestBashFinalizeCommandIsNoLongerIntercepted(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell")
 	}
-	home := t.TempDir()
-	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	home, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(config.EnvHome, home)
+	workspace := fixtureWorkdir(t, home, "ws1")
 	layout := provisionLayout(t, home, "admin")
 	tool, err := NewExecToolWithDeps(workspace, true, nil, ExecToolDeps{GodMode: false})
 	if err != nil {

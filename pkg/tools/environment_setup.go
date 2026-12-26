@@ -210,7 +210,9 @@ func (t *EnvironmentSetupTool) Description() string {
 		"session_id, the resolved installation prefix (also exported to the script as " +
 		"OMNIPUS_ENV_PREFIX, with writable cache/tmp as OMNIPUS_ENV_CACHE/OMNIPUS_ENV_TMP), the " +
 		"scope and the target workspace; action=poll/read/kill with that session_id check status, " +
-		"read bounded output, or cancel. scope defaults to workspace (<workspace>/.omnipus/env); " +
+		"read bounded output, or cancel. scope defaults to workspace (kept in Omnipus's data folder under " +
+		"toolchains/environment/local, not among the workspace's files; you can read and run it, " +
+		"not change it with bash); " +
 		"scope=shared requests the application-managed shared runtime area (explicit in the " +
 		"approval, published read/execute-only on exit 0, unpublished on failure). workspace_id " +
 		"names an authorized workspace; only Omnipus can target an existing workspace other than its current turn's workspace. " +
@@ -661,7 +663,7 @@ func (t *EnvironmentSetupTool) Parameters() map[string]any {
 			"scope": map[string]any{
 				"type":        "string",
 				"enum":        []string{"workspace", "shared"},
-				"description": "Installation scope; defaults to workspace (<workspace>/.omnipus/env). shared requests the application-managed shared runtime area.",
+				"description": "Installation scope; defaults to workspace (kept in Omnipus's data folder under toolchains/environment/local, not among the workspace's files). shared requests the application-managed shared runtime area.",
 			},
 			"workspace_id": map[string]any{
 				"type":        "string",

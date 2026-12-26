@@ -931,8 +931,8 @@ func (p *packageApplyRun) failedRef(failed int) string {
 }
 
 // undoKinds undoes the selected phases of the kind items. A failed item is
-// a leftover "<kind>:<target>", with its kind as the failed step and its ref
-// as failed_ref (base K8). A failed journal write after an undone item is
+// a leftover named by omnpkg.ItemLeftover, with its kind as the failed step
+// and its ref as failed_ref (base K8). A failed journal write after an undone item is
 // logged: the final journal write carries every state again.
 func (p *packageApplyRun) undoKinds(u *packageUndo, sel func(phase int) bool) {
 	for _, err := range p.kinds.undo(p.ctx, sel) {
@@ -944,7 +944,7 @@ func (p *packageApplyRun) undoKinds(u *packageUndo, sel func(phase int) bool) {
 		if u.failedStep == "" {
 			u.failedRef = ue.Item.Ref
 		}
-		u.fail(ue.Item.Kind, "", err, ue.Item.Kind+":"+ue.Item.Target)
+		u.fail(ue.Item.Kind, "", err, omnpkg.ItemLeftover(ue))
 	}
 }
 
@@ -966,8 +966,7 @@ func (p *packageApplyRun) undoAgents(u *packageUndo, failed int, leave *systools
 			p.compensate(u, g, leave)
 		default:
 			if err := p.discardPending(g.id()); err != nil {
-				u.fail(omnpkg.StepC2, g.id(), fmt.Errorf("discard pending agent %s: %w", g.id(), err),
-					omnpkg.LeftoverPendingRecord, omnpkg.LeftoverAgentFolder)
+				u.fail(omnpkg.StepC2, g.id(), fmt.Errorf("discard pending agent %s: %w", g.id(), err), omnpkg.DiscardLeftovers(err)...)
 			}
 		}
 	}

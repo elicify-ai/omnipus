@@ -20,8 +20,8 @@
 //     contributes nothing here.
 //  1. Generic prefixes (pkg/environmentsetup.RuntimeEnvPaths — storage's
 //     single path authority, no path discovery duplicated here): the
-//     workspace env subtree (<turn workspace root>/.omnipus/env, conventional
-//     bin/ layout) and the app-managed shared store's published generations,
+//     work folder's installed programs (kept in the data folder, beside the
+//     work folder: environmentsetup.WorkdirPlaces; conventional bin/ layout) and the app-managed shared store's published generations,
 //     in storage's deterministic order — workspace first, so an agent's own
 //     install wins over a shared one (both behind layer 0). Existence-tolerant: a workspace or
 //     generation that does not exist simply contributes nothing (the PATH
@@ -50,8 +50,6 @@ package tools
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,13 +64,6 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 	"github.com/elicify-ai/omnipus/pkg/shellrule"
 )
-
-// documentCacheDirName is the per-turn writable cache directory the managed
-// document runtime points HOME/TMPDIR/XDG_CACHE_HOME at. It lives INSIDE the
-// turn's authorized root (workspace dir, or the agent's own home for
-// standalone turns) so caches never cross workspaces and the turn's existing
-// write authority covers them.
-const documentCacheDirName = ".omnipus-document-cache"
 
 // runtimeEnvTurn resolves the generic per-turn runtime paths via storage's
 // RuntimeEnvPaths (workspace env subtree + shared store generations).
@@ -107,13 +98,18 @@ func runtimeEnvNotice(rt environmentsetup.RuntimeEnv, err error) string {
 
 // turnDocumentLayout derives the per-turn view of the wired document runtime:
 // the shared, read-only prefix (Bin/Lib/Skills/Manifest) is static; the
-// writable cache follows the turn's authorized root. An empty baseDir keeps
+// writable cache is the one of the turn's work folder, so caches never cross
+// workspaces. It names the cache and creates nothing. An empty baseDir keeps
 // the construction-time cache (degenerate; t.workingDir is always set in
-// practice).
+// practice). A work folder whose cache cannot be named gets none; the run path
+// reports why (ensureTurnCache).
 func (t *ExecTool) turnDocumentLayout(baseDir string) documentruntime.Layout {
 	layout := *t.documentRuntime
 	if baseDir != "" {
-		layout.Cache = filepath.Join(baseDir, documentCacheDirName)
+		layout.Cache = ""
+		if places, err := environmentsetup.WorkdirPlaces(config.OmnipusHomeDir(), baseDir); err == nil {
+			layout.Cache = places.DocumentCache
+		}
 	}
 	return layout
 }
@@ -314,57 +310,12 @@ func turnAllowRoots(rt environmentsetup.RuntimeEnv, doc documentEnvLayer, skillF
 	return roots
 }
 
-// ensureTurnCache creates the per-turn document cache directory under the
-// authorized turn root WITHOUT following a pre-existing symlink. The kernel
-// policy grants read+write on this exact directory, and a symlink could aim
-// that grant anywhere — so a symlink (or non-directory) at the path is
-// refused, creation uses os.Mkdir (fails on an existing entry, never
-// follows one), and the final location is resolved and confirmed to have
-// stayed inside the turn root. Same parent-side confinement rule storage
-// applies when it resolves the shared store's real location before deriving
-// grants (pkg/environmentsetup install.go::beginSharedInstall).
+// ensureTurnCache creates the document cache of the turn's work folder. The
+// kernel policy grants read+write on exactly this folder, so no symlink is
+// followed on the way (environmentsetup.EnsureDocumentCache).
 func ensureTurnCache(baseDir string) error {
-	cache := filepath.Join(baseDir, documentCacheDirName)
-	if info, err := os.Lstat(cache); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s is a symlink", documentCacheDirName)
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("%s is not a directory", documentCacheDirName)
-		}
-	} else if errors.Is(err, os.ErrNotExist) {
-		if mkErr := os.Mkdir(cache, 0o755); mkErr != nil && !errors.Is(mkErr, os.ErrExist) {
-			return mkErr
-		}
-	} else {
-		return err
-	}
-	// Resolve through the sanctioned realpath layer (resolvepath.go), not a
-	// direct filepath.EvalSymlinks — FR-034's chokepoint rule; the lint
-	// allowlist is not expanded. The inputs are internally owned paths this
-	// function has just verified or created (never caller-supplied tool
-	// arguments), so for them the helper resolves exactly like EvalSymlinks.
-	// Its extra walk-up fallback fires only for a leaf that vanished between
-	// the Lstat/Mkdir above and this call (a concurrent delete); there the
-	// containment check below — not the resolver — is the guard. The
-	// must-exist re-check keeps the original EvalSymlinks contract: a cache
-	// that vanished after creation still fails this function (the helper's
-	// not-yet-existing-leaf fallback must not turn that into success).
-	if _, err := os.Lstat(cache); err != nil {
-		return err
-	}
-	realCache, err := resolveRealpathUnderWorkDir(cache, baseDir)
-	if err != nil {
-		return err
-	}
-	realBase, err := resolveRealpathUnderWorkDir(baseDir, baseDir)
-	if err != nil {
-		return err
-	}
-	if !pathContains(realBase, realCache) {
-		return fmt.Errorf("cache path escaped the turn root")
-	}
-	return nil
+	_, err := environmentsetup.EnsureDocumentCache(config.OmnipusHomeDir(), baseDir)
+	return err
 }
 
 // documentEnvLayer carries the per-turn document-runtime decision for one
@@ -475,11 +426,9 @@ func (t *ExecTool) augmentKernelPolicy(policy sandbox.SandboxPolicy, cwd string,
 	// It is applied ONLY to shared-store generations and the document prefix:
 	// both sit outside every legitimate base write root, so this is defensive
 	// (a misconfigured turn policy must not hand setup code write access to
-	// app-managed generations). The workspace prefix is deliberately NOT
-	// stripped: it is INSIDE the turn's authorized workspace, and Landlock
-	// grants by union of matching rules — stripping the covering workspace
-	// rule would silently revoke the agent's write access to the entire
-	// workspace, not just the env subtree.
+	// app-managed generations). The work folder's own programs are not
+	// stripped: they lie outside the work folder, so no base write rule covers
+	// them, and their cache and temp folders stay writable.
 	//
 	// R3 limitation, deliberate: stripWrite clears the WHOLE write bit of a
 	// covering rule, including an ANCESTOR rule (e.g. an operator-granted
@@ -508,15 +457,7 @@ func (t *ExecTool) augmentKernelPolicy(policy sandbox.SandboxPolicy, cwd string,
 		stripWrite(gen.Dir)
 		out.FilesystemRules = append(out.FilesystemRules, sandbox.PathRule{Path: filepath.Clean(gen.Dir), Access: sandbox.AccessRead | sandbox.AccessExecute})
 	}
-	// The turn root's own env subtree: read+execute on top of the turn's
-	// normal workspace write authority (no strip — see above).
-	if rt.WorkspacePrefix != "" {
-		out.FilesystemRules = append(out.FilesystemRules, sandbox.PathRule{Path: filepath.Clean(rt.WorkspacePrefix), Access: sandbox.AccessRead | sandbox.AccessExecute})
-	}
-	// Per-turn writable dirs (workspace cache/tmp): read+write.
-	for _, path := range rt.Writable {
-		out.FilesystemRules = append(out.FilesystemRules, sandbox.PathRule{Path: filepath.Clean(path), Access: sandbox.AccessRead | sandbox.AccessWrite})
-	}
+	out = withOwnProgramRules(out, rt)
 
 	if t.documentRuntime != nil {
 		// The managed prefix is the construction-time, read-only identity —
@@ -526,8 +467,8 @@ func (t *ExecTool) augmentKernelPolicy(policy sandbox.SandboxPolicy, cwd string,
 		stripWrite(t.documentRuntime.Prefix)
 		out.FilesystemRules = append(out.FilesystemRules, sandbox.PathRule{Path: filepath.Clean(t.documentRuntime.Prefix), Access: sandbox.AccessRead | sandbox.AccessExecute})
 		// The cache rule rides ONLY the validated layer: documentEnvTurn
-		// refuses a symlinked or escaped cache path, and the write grant must
-		// never land on a location the turn root does not own.
+		// refuses a symlinked cache path, and the write grant must never land
+		// anywhere but on this work folder's own cache.
 		if doc.ok {
 			out.FilesystemRules = append(out.FilesystemRules, sandbox.PathRule{Path: filepath.Clean(doc.layout.Cache), Access: sandbox.AccessRead | sandbox.AccessWrite})
 		}

@@ -3209,6 +3209,10 @@ jobs:
             go test -c -tags goolm,stdjson -o "$bin" "./pkg/$pkg"
             (cd "pkg/$pkg" && sudo "$bin" -test.v -test.count=1 -test.timeout 5m \
               -test.run "^($(IFS='|'; echo "$*"))\$") 2>&1 | tee "$log"
+            if grep -q "^ *--- SKIP: " "$log"; then
+              echo "::error::a root-only sandbox test or one of its cases was skipped" >&2
+              exit 1
+            fi
             for name in "$@"; do
               if ! grep -q "^--- PASS: $name " "$log"; then
                 echo "::error::$name did not pass as root (failed, skipped or not run)" >&2
@@ -3218,8 +3222,11 @@ jobs:
           }
           run_as_root sandbox \
             TestKernelProbe_DocumentCacheAndSubfolderWritesWorkAsRoot \
+            TestKernelProbe_MovedPlacesRuleMatrixAsRoot \
             TestKernelProbe_RootDataFolderRefusalsStayClosed
-          run_as_root tools TestTurnLinkRule_RootHomeEnvCacheLinkTargetStaysClosed
+          run_as_root tools \
+            TestBashToolTopOfWorkInRealKernel \
+            TestTurnLinkRule_RootHomeEnvCacheLinkTargetStaysClosed
           run_as_root gateway \
             TestGatewaySandboxStartMatrix_EnforcePermissive_AsRoot \
             TestGatewaySandboxStartMatrix_EnforcePermissive_AsRootWithoutCapSysAdmin

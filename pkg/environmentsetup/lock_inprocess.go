@@ -22,6 +22,10 @@ var (
 	installLocks  = map[string]*sync.Mutex{}
 )
 
+// testInstallLockOpened, when set, runs between opening the lock file and
+// locking it. Tests only.
+var testInstallLockOpened func()
+
 // acquireInprocessLock returns the per-key mutex LOCKED, refusing a second
 // holder immediately with errTargetBusy. installLockMu guards the map and is
 // released on every exit path; it is never held across anything that can

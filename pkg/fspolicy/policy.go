@@ -118,6 +118,13 @@ type HomeGuard struct {
 	// may read. Filled only by tools.ResolveTurnFSPolicy.
 	SkillFolders []string
 
+	// OwnPlaces are the folders beside the work folder that belong to it
+	// alone: its installed programs (read and run), their cache and temp
+	// folders and the document cache (writable). Real paths, filled only by
+	// tools.ResolveTurnFSPolicy from the turn's own work folder. They
+	// re-admit exactly these folders and nothing of another work folder.
+	OwnPlaces []AllowRoot
+
 	// SkillsReadAll is the turn's effective edit_skill ≠ deny (§6.1 item 1):
 	// an editor reads every valid-slug skill folder. Registry control
 	// entries stay refused for everyone.

@@ -34,38 +34,57 @@ func skipWindowsPermissionBits(t *testing.T) {
 // authorized workspace root must be refused, never followed — the setup child's
 // sandbox is applied only AFTER these parent-side operations.
 
-func TestBeginInstallRefusesSymlinkedOmnipusDir(t *testing.T) {
+func TestBeginInstallRefusesSymlinkedWorkspaceKeyDir(t *testing.T) {
 	outside := t.TempDir()
-	ws := t.TempDir()
+	root, evalErr := filepath.EvalSymlinks(t.TempDir())
+	if evalErr != nil {
+		t.Fatal(evalErr)
+	}
+	ws := filepath.Join(root, "workspaces", "ws1", "work")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	// The outside sentinel directory must EXIST so the symlink resolves —
 	// a dangling link fails mkdir with ENOENT for the wrong reason.
 	if err := os.MkdirAll(filepath.Join(outside, "omnipus"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	requireSymlink(t, filepath.Join(outside, "omnipus"), filepath.Join(ws, ".omnipus"))
+	if err := os.MkdirAll(filepath.Join(root, "toolchains", "environment", "local", "workspaces"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	requireSymlink(t, filepath.Join(outside, "omnipus"),
+		filepath.Join(root, "toolchains", "environment", "local", "workspaces", "ws1"))
 
-	target, err := BeginInstall(t.TempDir(), ws, ScopeWorkspace)
+	target, err := BeginInstall(root, ws, ScopeWorkspace)
 	if err == nil {
 		_ = target.Abort()
-		t.Fatal("pre-existing .omnipus symlink must be refused, not followed")
+		t.Fatal("pre-existing symlink on the reserved workspace key dir must be refused, not followed")
 	}
 	if _, err := os.Stat(filepath.Join(outside, "omnipus", "env")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("setup escaped the workspace: outside env created: %v", err)
+		t.Fatalf("setup escaped the data root: outside env created: %v", err)
 	}
 }
 
 func TestBeginInstallRefusesSymlinkedEnvDir(t *testing.T) {
 	outside := t.TempDir()
-	ws := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(ws, ".omnipus"), 0o755); err != nil {
+	root, evalErr := filepath.EvalSymlinks(t.TempDir())
+	if evalErr != nil {
+		t.Fatal(evalErr)
+	}
+	ws := filepath.Join(root, "workspaces", "ws1", "work")
+	keyDir := filepath.Join(root, "toolchains", "environment", "local", "workspaces", "ws1", "work")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(keyDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(outside, "env"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	requireSymlink(t, filepath.Join(outside, "env"), filepath.Join(ws, ".omnipus", "env"))
+	requireSymlink(t, filepath.Join(outside, "env"), filepath.Join(keyDir, "env"))
 
-	target, err := BeginInstall(t.TempDir(), ws, ScopeWorkspace)
+	target, err := BeginInstall(root, ws, ScopeWorkspace)
 	if err == nil {
 		_ = target.Abort()
 		t.Fatal("pre-existing env symlink must be refused, not followed")
@@ -75,22 +94,30 @@ func TestBeginInstallRefusesSymlinkedEnvDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(entries) != 0 {
-		t.Fatalf("setup escaped the workspace: outside env populated: %v", entries)
+		t.Fatalf("setup escaped the data root: outside env populated: %v", entries)
 	}
 }
 
 func TestBeginInstallRefusesSymlinkedCacheDir(t *testing.T) {
 	outside := t.TempDir()
-	ws := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(ws, ".omnipus", "env"), 0o755); err != nil {
+	root, evalErr := filepath.EvalSymlinks(t.TempDir())
+	if evalErr != nil {
+		t.Fatal(evalErr)
+	}
+	ws := filepath.Join(root, "workspaces", "ws1", "work")
+	keyEnv := filepath.Join(root, "toolchains", "environment", "local", "workspaces", "ws1", "work", "env")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(keyEnv, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(outside, "cache"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	requireSymlink(t, filepath.Join(outside, "cache"), filepath.Join(ws, ".omnipus", "env", "cache"))
+	requireSymlink(t, filepath.Join(outside, "cache"), filepath.Join(keyEnv, "cache"))
 
-	target, err := BeginInstall(t.TempDir(), ws, ScopeWorkspace)
+	target, err := BeginInstall(root, ws, ScopeWorkspace)
 	if err == nil {
 		_ = target.Abort()
 		t.Fatal("pre-existing cache symlink must be refused, not followed")
@@ -100,7 +127,7 @@ func TestBeginInstallRefusesSymlinkedCacheDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(entries) != 0 {
-		t.Fatalf("setup escaped the workspace: outside cache populated: %v", entries)
+		t.Fatalf("setup escaped the data root: outside cache populated: %v", entries)
 	}
 }
 
@@ -109,18 +136,26 @@ func TestBeginInstallRefusesSymlinkedCacheDir(t *testing.T) {
 
 func TestRuntimeEnvPathsRefusesWorkspaceEnvOutsideRoot(t *testing.T) {
 	outside := t.TempDir()
-	ws := t.TempDir()
+	root, evalErr := filepath.EvalSymlinks(t.TempDir())
+	if evalErr != nil {
+		t.Fatal(evalErr)
+	}
+	ws := filepath.Join(root, "workspaces", "ws1", "work")
+	keyDir := filepath.Join(root, "toolchains", "environment", "local", "workspaces", "ws1", "work")
 	if err := os.MkdirAll(filepath.Join(outside, "env", "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(ws, ".omnipus"), 0o755); err != nil {
+	if err := os.MkdirAll(ws, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	requireSymlink(t, filepath.Join(outside, "env"), filepath.Join(ws, ".omnipus", "env"))
+	if err := os.MkdirAll(keyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	requireSymlink(t, filepath.Join(outside, "env"), filepath.Join(keyDir, "env"))
 
-	env, err := RuntimeEnvPaths(t.TempDir(), ws)
+	env, err := RuntimeEnvPaths(root, ws)
 	if err == nil {
-		t.Fatalf("env symlink escaping the workspace must not yield grants: %+v", env)
+		t.Fatalf("env symlink escaping the keyed place must not yield grants: %+v", env)
 	}
 }
 
@@ -214,23 +249,30 @@ func TestWorkspaceInstallLockSerializesAndAbortReleases(t *testing.T) {
 }
 
 func TestWorkspaceInstallLockReleasedOnStartupFailure(t *testing.T) {
-	dataRoot := t.TempDir()
-	ws := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(ws, ".omnipus", "env"), 0o755); err != nil {
+	root, evalErr := filepath.EvalSymlinks(t.TempDir())
+	if evalErr != nil {
+		t.Fatal(evalErr)
+	}
+	ws := filepath.Join(root, "workspaces", "ws1", "work")
+	keyEnv := filepath.Join(root, "toolchains", "environment", "local", "workspaces", "ws1", "work", "env")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(keyEnv, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	// A file where the cache dir must be created: BeginInstall fails after
 	// taking the lock, and that failure must release the lock again.
-	if err := os.WriteFile(filepath.Join(ws, ".omnipus", "env", "cache"), []byte("x"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(keyEnv, "cache"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := BeginInstall(dataRoot, ws, ScopeWorkspace); err == nil {
+	if _, err := BeginInstall(root, ws, ScopeWorkspace); err == nil {
 		t.Fatal("expected failure: cache path is occupied by a file")
 	}
-	if err := os.Remove(filepath.Join(ws, ".omnipus", "env", "cache")); err != nil {
+	if err := os.Remove(filepath.Join(keyEnv, "cache")); err != nil {
 		t.Fatal(err)
 	}
-	again, err := BeginInstall(dataRoot, ws, ScopeWorkspace)
+	again, err := BeginInstall(root, ws, ScopeWorkspace)
 	if err != nil {
 		t.Fatalf("lock from the failed begin was not released: %v", err)
 	}

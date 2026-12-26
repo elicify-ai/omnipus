@@ -249,11 +249,12 @@ Generic file tools retain the turn's authorized working area and these reading a
 |---|---|
 | The agent's workspace work tree and folders you mounted into it | Read and write, as configured |
 | The agent's own working files when the turn is rooted in its agent home | Read and write; definitions, memory, sessions and internal subfolders stay protected |
+| The programs installed for the agent's own workspace, and its document cache (`toolchains/environment/local` and `cache/documents`; each workspace has its own folder there) | Read and run the programs; read and write the document cache. File tools can also change the programs, but `bash` cannot. An agent that works from its own folder cannot change them |
 | Downloaded media and attachment staging | Read only |
 | Uploaded files belonging to the acting chat or its root chat | Read only |
 | The skill folders an agent may load (instructions, scripts, templates) | Read only. An agent whose `edit_skill` is not Deny can read every installed skill |
 
-Omnipus's setup work can also reach other workspaces' work folders and their mounted folders. That does not open workspace records, private memory, or other internal files. `read_file`, `list_directory` and `grep` can open the skill folders the agent may load, `SKILL.md` included. A skill the agent may not load stays hidden, and listing the skills folder itself is refused. Folders whose name starts with a dot, such as Omnipus's own working folders, are never reachable. See [Skill folders are protected by mode](#skill-folders-are-protected-by-mode).
+Omnipus's setup work can also reach other workspaces' work folders and their mounted folders, and it can read the programs installed for those workspaces with its file tools. In `bash` it can read and run them, but not change them. While God Mode is on and the kernel sandbox is active, `bash` cannot open these programs at all; the file tools still can read them. That does not open workspace records, private memory, or other internal files. `read_file`, `list_directory` and `grep` can open the skill folders the agent may load, `SKILL.md` included. A skill the agent may not load stays hidden, and listing the skills folder itself is refused. Folders whose name starts with a dot, such as Omnipus's own working folders, are never reachable. See [Skill folders are protected by mode](#skill-folders-are-protected-by-mode).
 
 These file-tool reading allowances do not grant listing the skills folder or writing to it. Writes into a skill follow the skill rules below. Shell children use a separate kernel allowance set: the uploaded-file and installed-skill-helper allowances above are not general shell grants. Managed runtime execution has its own read/execute-only allowances when a kernel policy is active.
 
@@ -577,7 +578,7 @@ The application's default-deny rule also covers new internal locations before th
 
 On Linux and macOS with the sandbox Off, Permissive or degraded/unavailable, the same no-kernel limitation applies: file-tool checks remain, but the command-text check alone does not contain arbitrary shell programs. Check the actual enforcement and capabilities in **Settings → Sandbox & network**, not just the operating-system name or version.
 
-An authorized `environment_setup` run can create and read new files directly inside its selected installation folder, as well as use its selected cache and temporary folders. This does not authorize writes to sibling workspaces or unrelated operator-granted folders.
+An authorized `environment_setup` run can create and read new files directly inside its selected installation folder, as well as use its selected cache and temporary folders. This does not authorize writes to sibling workspaces or unrelated operator-granted folders. In God Mode a setup run is not limited to that folder: it can write wherever God Mode allows.
 
 ### Skill folders are protected by mode
 
