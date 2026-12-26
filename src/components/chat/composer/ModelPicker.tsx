@@ -12,6 +12,16 @@ import { cn } from '@/lib/utils'
 import { ComposerEffortChip, useComposerEffort } from './ComposerEffortChip'
 import { saveChatChoice } from '@/lib/effort/chatEffortChoice'
 
+// In-page selection bookkeeping only; never persisted or sent to the gateway.
+interface ModelOpening {
+  key: string
+  source: 'auto' | 'user' | 'sent'
+  pendingMessageId: string | null
+  historyComplete: boolean
+  modelFilled: boolean
+  lastUserMessageAt: number | null
+}
+
 /**
  * ModelPicker — the per-message model selector + its data wiring.
  *
@@ -33,7 +43,15 @@ export function ModelPicker({
   /** Explicit tab-order position — composer tab ring, see the map in ChatControls.tsx. */
   tabIndex?: number
 }) {
+  const activeAgentId = useSessionStore((s) => s.activeAgentId)
+  const activeSessionId = useSessionStore((s) => s.activeSessionId)
   const messages = useChatStore((s) => s.messages)
+  // Read the named bucket: navigation publishes its key before projecting the
+  // foreground chat, and a live-send baseline must never belong to the old one.
+  const historyLoaded = useChatStore((s) => activeSessionId
+    ? s.sessionsById[activeSessionId]?.history.historyLoaded ?? false : false)
+  const lastUserMessageAt = useChatStore((s) => activeSessionId
+    ? s.sessionsById[activeSessionId]?.lastUserMessageAt ?? null : null)
   const nextModel = useChatStore((s) => s.nextModel)
   // H6 (provider hotfix 2026-10-13): the provider row an explicit pick was
   // made under — the (provider, model) selection identity. null = seeded.
@@ -43,9 +61,6 @@ export function ModelPicker({
   const addToast = useUiStore((s) => s.addToast)
   const modelSelectorOpen = useUiStore((s) => s.modelSelectorOpen)
   const setModelSelectorOpen = useUiStore((s) => s.setModelSelectorOpen)
-
-  const activeAgentId = useSessionStore((s) => s.activeAgentId)
-  const activeSessionId = useSessionStore((s) => s.activeSessionId)
 
   const { data: agents = [] } = useQuery({ queryKey: ['agents'], queryFn: fetchAgents })
 
@@ -105,93 +120,89 @@ export function ModelPicker({
     return trimmed.length > 0 ? trimmed : null
   }, [agents, activeAgentId])
 
-  // Re-seed nextModel when the user NAVIGATES to a different session/agent, so
-  // the selector shows that session's last-used model. Combined with the chat
-  // store no longer clearing nextModel after a send, this makes a model pick
-  // sticky within a conversation.
-  //
-  // MODEL SELECTION SOURCE — the twin of the AGENT PRECEDENCE RULE in
-  // src/store/session.ts (fixed for agents in 5157e378, "session attach
-  // clobbering the picked agent"). `modelSelectionSource` distinguishes a
-  // USER pick (`onPickerChange`) from an AUTO/derived seed (this effect).
-  // Without it, ANY activeAgentId change — the composer picker and the "@"
-  // menu no longer do this (FR-007); a session attach or an explicit store
-  // write still can — while activeSessionId stays put looked identical
-  // to a genuine navigation and silently re-seeded nextModel to the new
-  // agent's default, discarding whatever model the user had just explicitly
-  // picked for the next message. That overwritten value is what went out on
-  // the wire (metadata.model_name), so the user's choice was silently
-  // ignored.
-  //
-  // A SESSION change is still treated as real navigation (matching the
-  // pre-existing "genuine navigation ... still re-seeds" comment below): it
-  // releases any explicit pick and reseeds from the new conversation's own
-  // context, same as leaving a workspace releases an explicit agent pick in
-  // the agent-precedence rule. Only an agent change WITHOUT a session change
-  // is treated as "the same conversation, a new default" rather than
-  // "navigation".
-  const lastSeedKey = useRef<string>('')
-  const modelSelectionSource = useRef<'auto' | 'user'>('auto')
-  const pendingMessageId = useRef<string | null>(null)
+  // Open immediately: restore this chat's choice, or its transcript/default.
+  // Agents may fill a missing default later. The first successful history load
+  // may replace an automatic default once; an empty page also completes it.
+  // Picks and live sends win; later messages, pages and reconnects never re-seed.
+  const modelOpening = useRef<ModelOpening>({
+    key: '', source: 'auto', pendingMessageId: null,
+    historyComplete: false, modelFilled: false, lastUserMessageAt: null,
+  })
   useEffect(() => {
+    const opening = modelOpening.current
     const seedKey = `${activeSessionId ?? ''}::${activeAgentId ?? ''}`
-    if (seedKey === lastSeedKey.current) return
-    const prevSession = lastSeedKey.current.split('::')[0]
-    lastSeedKey.current = seedKey
-    if (activeSessionId === '__pending') {
-      pendingMessageId.current = useChatStore.getState().pendingFirstSend?.clientMessageId ?? null
+    if (seedKey !== opening.key) {
+      const prevSession = opening.key.split('::')[0]
+      opening.key = seedKey
+      if (activeSessionId === '__pending') {
+        opening.pendingMessageId = useChatStore.getState().pendingFirstSend?.clientMessageId ?? null
+        return
+      }
+      const wasOrdinaryFirstSend = opening.pendingMessageId !== null
+      opening.pendingMessageId = null
+      // Only a correlated ordinary-first-send receipt saves the draft choice.
+      // Non-ordinary kickoff materialization keeps its existing in-page pair.
+      if (prevSession === '__pending' && activeSessionId && !wasOrdinaryFirstSend
+        && useSessionStore.getState().attachedSessionType === null) {
+        opening.historyComplete = true
+        opening.modelFilled = true
+        opening.lastUserMessageAt = lastUserMessageAt
+        return
+      }
+      if (activeSessionId !== prevSession) opening.source = 'auto'
+      else if (opening.source !== 'auto') return
+
+      opening.historyComplete = historyLoaded
+      opening.lastUserMessageAt = lastUserMessageAt
+      opening.modelFilled = false
+      const { choice: storedChoice, failure } = readSessionModelChoice(activeSessionId)
+      warnModelChoiceStorageFailure(failure)
+      if (storedChoice) {
+        opening.source = 'user'
+        opening.modelFilled = true
+        setNextModel(storedChoice.model, storedChoice.provider)
+        setNextEffort(storedChoice.effort ?? '', storedChoice.effortByCommand === true)
+        return
+      }
+      // A new conversation never inherits another chat's effort (S-41).
+      setNextEffort('', false)
+      const model = transcriptLastModel ?? activeAgentModel
+      opening.modelFilled = model !== null
+      // Agent defaults carry their provider; transcripts have no recorded one.
+      setNextModel(model, transcriptLastModel ? null : activeAgentProvider)
       return
     }
-    const wasOrdinaryFirstSend = pendingMessageId.current !== null
-    pendingMessageId.current = null
-    // Non-ordinary kickoff materialization retains its existing in-page pair.
-    // Ordinary first sends instead save through their correlated receipt, so
-    // every destination is restored below, including a chat opened while the
-    // draft's receipt is still outstanding. A pending→real transition alone
-    // never authorizes a preference write.
-    if (prevSession === '__pending' && activeSessionId && !wasOrdinaryFirstSend
-      && useSessionStore.getState().attachedSessionType === null) return
-    if (activeSessionId !== prevSession) {
-      // Genuine navigation to a different conversation — any explicit pick
-      // was scoped to the conversation it was made in, so it is released and
-      // the new context's own history/default takes over below.
-      modelSelectionSource.current = 'auto'
-    } else if (modelSelectionSource.current === 'user') {
-      // Same conversation, only the agent changed — an explicit per-turn
-      // model pick survives an agent change, exactly like an explicit AGENT
-      // pick survives a session-derived hint under session.ts's AGENT
-      // PRECEDENCE RULE.
+    if (activeSessionId === '__pending' || opening.source !== 'auto') return
+
+    const sentSinceOpening = lastUserMessageAt !== null && lastUserMessageAt !== opening.lastUserMessageAt
+    if (sentSinceOpening && nextModel) {
+      opening.source = 'sent'
       return
     }
-    // #1436: the session's own latest explicit choice outranks the transcript
-    // and the agent default. A pick is recorded per session (per browser) the
-    // moment it is made — no assistant response or send required — so
-    // navigation and a full reload both restore exactly what the user chose
-    // here, including a deliberate re-selection of the agent's default. The
-    // transcript/default seed below applies only to a session with NO stored
-    // choice.
+    if (opening.historyComplete && opening.modelFilled) return
     const { choice: storedChoice, failure } = readSessionModelChoice(activeSessionId)
     warnModelChoiceStorageFailure(failure)
-    if (storedChoice) {
-      setNextModel(storedChoice.model, storedChoice.provider)
-      // Effort levels FR-055: the chat's effort lives with the model choice.
-      setNextEffort(storedChoice.effort ?? '', storedChoice.effortByCommand === true)
+    if (storedChoice || useChatStore.getState().explicitNextModelChoice) {
+      opening.source = 'user'
       return
     }
-    // A conversation with no stored choice starts Not set (S-41: another
-    // conversation's /effort value never carries over).
-    setNextEffort('', false)
-    // H6 R2 (review round 1 — F3): the seed's provider depends on its SOURCE.
-    // An agent-default seed carries the agent's own provider (the Agent
-    // response has the field — dropping it made the display guess a
-    // different provider's row). A transcript seed genuinely has none — the
-    // display then resolves a row only when exactly one provider serves the
-    // slug, and otherwise shows no selection rather than a guess.
-    setNextModel(
-      transcriptLastModel ?? activeAgentModel ?? null,
-      transcriptLastModel ? null : activeAgentProvider,
-    )
-  }, [activeSessionId, activeAgentId, transcriptLastModel, activeAgentModel, activeAgentProvider, setNextModel, setNextEffort])
+    // A send without a loaded agents list still uses the agent's default;
+    // fill that default when known, but never substitute an older history model.
+    if (sentSinceOpening) opening.historyComplete = true
+    if (!opening.historyComplete && historyLoaded) {
+      opening.historyComplete = true
+      if (transcriptLastModel) {
+        opening.modelFilled = true
+        setNextModel(transcriptLastModel, null)
+        return
+      }
+    }
+    if (!opening.modelFilled && !nextModel && activeAgentModel) {
+      opening.modelFilled = true
+      setNextModel(activeAgentModel, activeAgentProvider)
+    }
+  }, [activeSessionId, activeAgentId, transcriptLastModel, historyLoaded, lastUserMessageAt,
+    nextModel, activeAgentModel, activeAgentProvider, setNextModel, setNextEffort, modelOpening])
 
   function onPickerChange(model: string) {
     // provider clears here (omitted second arg → null); a grouped pick's
@@ -201,7 +212,7 @@ export function ModelPicker({
     // (hand back to auto-follow) is the user's OWN action, not a derived
     // seed — record which, so the re-seed effect above knows whether a later
     // agent-only change is allowed to overwrite it.
-    modelSelectionSource.current = model ? 'user' : 'auto'
+    modelOpening.current.source = model ? 'user' : 'auto'
     // #1436: persist the session's latest explicit choice at pick time — no
     // send or assistant response required. An empty pick hands the session
     // back to auto-follow, so its stored choice (if any) is cleared and the
@@ -226,9 +237,9 @@ export function ModelPicker({
   // saved with the pair by saveChatChoice.
   const commitPair = useCallback((pair: { model: string; provider: string }) => {
     if (!pair.model) return
-    modelSelectionSource.current = 'user'
+    modelOpening.current.source = 'user'
     setNextModel(pair.model, pair.provider || null, 'user')
-  }, [setNextModel])
+  }, [setNextModel, modelOpening])
 
   const activeAgent = agents.find((a) => a.id === activeAgentId)
   const displayProvider = nextModelProvider ?? resolveUniqueModelProvider(usableProviders, nextModel ?? '')
