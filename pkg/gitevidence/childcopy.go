@@ -6,9 +6,10 @@
 package gitevidence
 
 // Child copies (#1979, spec "delegation-isolated-workspace-spec.md"): a
-// delegated child can work in its own complete copy of one project
-// repository, with its own .git folder. The source repository's .git is
-// never shared with the copy: the copy receives the base commit's objects,
+// delegated child can work in its own copy of one project repository,
+// with its own .git folder. The copy reads the source's history through one
+// alternates line naming the source's objects folder (read only for the
+// helper); nothing else of the source's .git is shared with the copy,
 // and at the end the source takes the copy's new commits and branch back,
 // both without a git transfer command between the two (see "Engine git"
 // below). These
@@ -20,11 +21,12 @@ package gitevidence
 //     identity, never by a name, a prefix or path text (R9, FR-028).
 //   - ResolveCopyBase: the cached origin/HEAD commit, else the HEAD commit,
 //     with no network fetch (FR-008); an unborn repository is ErrNoCommits (R3).
-//   - CreateChildCopy: git init in the copy folder, the objects of only the
-//     base commit (with its history) from the source, the branch and its
+//   - CreateChildCopy: git init in the copy folder, one alternates line
+//     naming the source's own objects folder (the copy reads the source's
+//     history there and keeps its new objects itself), the branch and its
 //     checkout, and the source's origin URL and author identity in the
-//     copy's config.
-//     No hardlinks, no shared object store, no alternates (FR-007, FR-008).
+//     copy's config. No hardlinks; nothing is written into the source
+//     (FR-007, FR-008).
 //   - FetchChildCopy / CheckChildCopy: at the end the source takes only the
 //     copy's branch, after the copy's .git passed VerifyCopyGitDir; the check
 //     compares the copy's refs with the base and the copy's files with the
@@ -73,8 +75,9 @@ var (
 	// of its own checkout, so the end-of-copy check cannot decide.
 	ErrCopyNotAWorktree = errors.New("gitevidence: isolated copy folder is not its own checkout")
 	// ErrCopyUnsafe: the copy's .git is not a plain folder of its own (a
-	// link, a gitdir file, a commondir pointer, alternates, or a link inside
-	// its object store), so Omnipus neither fetches from it nor deletes it.
+	// link, a gitdir file, a commondir pointer, an alternates file other
+	// than the one line Omnipus wrote, or a link inside its object store),
+	// so Omnipus neither fetches from it nor deletes it.
 	ErrCopyUnsafe = errors.New("gitevidence: isolated copy's git folder is not a plain folder of its own")
 	// ErrCopyUnreadable: the copy check could not read the copy's git data,
 	// so it could not decide (FR-029, D-A5).
@@ -367,8 +370,8 @@ func BranchExists(dir, branch string) (bool, error) {
 // copy's files; no git program runs and no configuration is read. A failed
 // check, a missing folder or an unsafe .git included, is (false, nil); only
 // a state that could not be read is an error.
-func VerifyRecoveryCandidate(copyDir, branch string) (bool, error) {
-	if err := VerifyCopyGitDir(copyDir); err != nil {
+func VerifyRecoveryCandidate(copyDir, sourceRepo, branch string) (bool, error) {
+	if err := VerifyCopyGitDir(copyDir, sourceRepo); err != nil {
 		if errors.Is(err, ErrCopyMissing) || errors.Is(err, ErrCopyUnsafe) {
 			return false, nil
 		}
@@ -469,62 +472,72 @@ func PlainCopyProblem(err error) string {
 
 // VerifyCopyGitDir is nil when copyDir is a plain copy of its own: a real
 // folder (not a link) whose .git is a plain folder of its own: not a link,
-// not a gitdir file, with no commondir pointer, no objects/info/alternates,
-// and no link or special file anywhere inside objects/. Only then may the
-// source fetch from it (FR-029), and only then may a turn run in it. A
-// missing folder is ErrCopyMissing, a failed rule ErrCopyUnsafe, and a
-// state that could not be read ErrCopyUnreadable, all as a
-// *CopyProblemError. For ErrCopyUnreadable the path and the error met go to
-// the log, and the reason a person reads is CopyUnreadablePlain.
-func VerifyCopyGitDir(copyDir string) error {
-	err := verifyCopyGitDir(copyDir)
+// not a gitdir file, with no commondir pointer, an objects/info/alternates
+// that is a plain file holding exactly the one line Omnipus wrote (the
+// objects folder of the project at sourceRepo, ProjectObjectsDir), and no
+// link or special file anywhere inside objects/. Only then may the source
+// fetch from it (FR-029), and only then may a turn run in it. A missing
+// folder is ErrCopyMissing, a failed rule ErrCopyUnsafe, and a state that
+// could not be read ErrCopyUnreadable, all as a *CopyProblemError. A
+// project that was moved or deleted, so that its objects folder cannot be
+// found or read, is ErrCopyUnreadable. For ErrCopyUnreadable the path and
+// the error met go to the log, and the reason a person reads is
+// CopyUnreadablePlain.
+func VerifyCopyGitDir(copyDir, sourceRepo string) error {
+	_, err := VerifiedProjectObjectsDir(copyDir, sourceRepo)
+	return err
+}
+
+// VerifiedProjectObjectsDir is VerifyCopyGitDir that also returns, when the
+// check passed, the project objects folder it compared the copy's
+// alternates line with: the exact value a turn in the copy may read
+// (FR-008). On any failure the folder is "".
+func VerifiedProjectObjectsDir(copyDir, sourceRepo string) (string, error) {
+	objects, err := verifyCopyGitDir(copyDir, sourceRepo)
 	if err == nil {
-		return nil
+		return objects, nil
 	}
 	var problem *CopyProblemError
 	if errors.As(err, &problem) {
-		return err
+		return "", err
 	}
 	logger.WarnCF("gitevidence", "isolated copy check could not read the git data", map[string]any{
 		"copy":  copyDir,
 		"error": err.Error(),
 	})
-	return &CopyProblemError{Kind: ErrCopyUnreadable, Plain: CopyUnreadablePlain, Detail: err.Error(), Cause: err}
+	return "", &CopyProblemError{Kind: ErrCopyUnreadable, Plain: CopyUnreadablePlain, Detail: err.Error(), Cause: err}
 }
 
-func verifyCopyGitDir(copyDir string) error {
+func verifyCopyGitDir(copyDir, sourceRepo string) (string, error) {
 	info, err := os.Lstat(copyDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return copyProblem(ErrCopyMissing, "the folder is missing", copyDir)
+		return "", copyProblem(ErrCopyMissing, "the folder is missing", copyDir)
 	}
 	if err != nil {
-		return fmt.Errorf("gitevidence: check copy folder %s: %w", copyDir, err)
+		return "", fmt.Errorf("gitevidence: check copy folder %s: %w", copyDir, err)
 	}
 	if !info.IsDir() {
-		return copyProblem(ErrCopyUnsafe, "its place holds a link or a file instead of a folder", copyDir+" is not a folder")
+		return "", copyProblem(ErrCopyUnsafe, "its place holds a link or a file instead of a folder", copyDir+" is not a folder")
 	}
 	gitDir := filepath.Join(copyDir, ".git")
-	if err := requirePlainDir(gitDir, "its .git folder"); err != nil {
-		return err
+	if err = requirePlainDir(gitDir, "its .git folder"); err != nil {
+		return "", err
 	}
-	for _, pointer := range []struct{ rel, plain string }{
-		{"commondir", "its .git folder points to another repository's data"},
-		{filepath.Join("objects", "info", "alternates"), "its .git folder borrows objects from another repository"},
-	} {
-		p := filepath.Join(gitDir, pointer.rel)
-		_, err := os.Lstat(p)
-		if err == nil {
-			return copyProblem(ErrCopyUnsafe, pointer.plain, p+" exists")
-		}
-		if !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("gitevidence: check %s: %w", p, err)
-		}
+	commondir := filepath.Join(gitDir, "commondir")
+	if _, err = os.Lstat(commondir); err == nil {
+		return "", copyProblem(ErrCopyUnsafe, "its .git folder points to another repository's data", commondir+" exists")
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("gitevidence: check %s: %w", commondir, err)
 	}
 	objects := filepath.Join(gitDir, "objects")
-	if err := requirePlainDir(objects, "its .git objects folder"); err != nil {
-		return err
+	if err = requirePlainDir(objects, "its .git objects folder"); err != nil {
+		return "", err
 	}
-	return filepath.WalkDir(objects, func(p string, d os.DirEntry, walkErr error) error {
+	projectObjects, err := verifyCopyAlternates(filepath.Join(objects, "info", "alternates"), sourceRepo)
+	if err != nil {
+		return "", err
+	}
+	if err := filepath.WalkDir(objects, func(p string, d os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return fmt.Errorf("gitevidence: check %s: %w", p, walkErr)
 		}
@@ -532,7 +545,10 @@ func verifyCopyGitDir(copyDir string) error {
 			return copyProblem(ErrCopyUnsafe, "its .git objects folder holds a link or a special file", p+" is a link or a special file")
 		}
 		return nil
-	})
+	}); err != nil {
+		return "", err
+	}
+	return projectObjects, nil
 }
 
 // requirePlainDir is nil when p is a folder and not a link; name is the
@@ -550,6 +566,131 @@ func requirePlainDir(p, name string) error {
 	}
 	if !info.IsDir() {
 		return copyProblem(ErrCopyUnsafe, name+" is a file, not a folder", p+" is not a plain folder")
+	}
+	return nil
+}
+
+// copyAlternatesPlain is the reason a person reads when the copy's link to
+// the project's history is not the one Omnipus wrote.
+const copyAlternatesPlain = "its link to the project's history was changed"
+
+// copyAlternatesLimit is the largest alternates file read: one line naming
+// a folder.
+const copyAlternatesLimit = 1 << 16
+
+// ProjectObjectsDir is the objects folder of the project at sourceRepo: the
+// one line a copy's objects/info/alternates holds, and the one folder a
+// helper in the copy may read in the project (FR-008). It is the real path
+// of the project's common git folder joined with "objects".
+func ProjectObjectsDir(sourceRepo string) (string, error) {
+	src, err := InspectRepository(sourceRepo)
+	if err != nil {
+		return "", err
+	}
+	return src.objectsDir(), nil
+}
+
+// ProjectLinkRoot is the folder from which the kernel rule for objects, the
+// project objects folder of the project at sourceRepo, is opened without
+// following links (#1979 FR-011). The root itself is reached with links, so
+// it must lie above every folder that could be swapped for a link. It is the
+// folder that holds the topmost .git on the way to objects: p for
+// p/.git/objects, the main repository's folder for a linked worktree, and
+// super for a submodule's super/.git/modules/mod/objects (nested ones too).
+// With no .git on the way it is the project's own folder when objects lies
+// below it, otherwise the folder above the project's common git folder.
+func ProjectLinkRoot(sourceRepo, objects string) (string, error) {
+	obj := filepath.Clean(objects)
+	if root, ok := topmostDotGitHolder(obj); ok {
+		return root, nil
+	}
+	src, err := InspectRepository(sourceRepo)
+	if err != nil {
+		return "", err
+	}
+	top := filepath.Clean(src.TopLevel)
+	if strings.HasPrefix(obj, top+string(filepath.Separator)) {
+		return top, nil
+	}
+	return filepath.Dir(filepath.Dir(obj)), nil
+}
+
+// topmostDotGitHolder is the folder holding the first ".git" element of the
+// absolute path p, and whether p has one below the file system root.
+func topmostDotGitHolder(p string) (string, bool) {
+	vol := filepath.VolumeName(p)
+	rest := strings.TrimPrefix(p[len(vol):], string(filepath.Separator))
+	holder := vol + string(filepath.Separator)
+	for _, elem := range strings.Split(rest, string(filepath.Separator)) {
+		if elem == ".git" {
+			return filepath.Clean(holder), holder != vol+string(filepath.Separator)
+		}
+		holder = filepath.Join(holder, elem)
+	}
+	return "", false
+}
+
+// verifyCopyAlternates is nil when p, the copy's objects/info/alternates, is
+// a plain file holding exactly one line, the objects folder of the project
+// at sourceRepo, and that folder is a folder Omnipus can read. A missing
+// file, a link, a special file, another line or an extra line fails the
+// rule (ErrCopyUnsafe); a project whose objects folder cannot be found or
+// read was moved or deleted, so the check cannot decide.
+func verifyCopyAlternates(p, sourceRepo string) (string, error) {
+	data, err := readPlainFile(p, copyAlternatesLimit)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return "", copyProblem(ErrCopyUnsafe, copyAlternatesPlain, p+" is missing")
+	case errors.Is(err, errNotPlainFile):
+		return "", copyProblem(ErrCopyUnsafe, copyAlternatesPlain, p+" is a link or a special file")
+	case err != nil:
+		return "", fmt.Errorf("gitevidence: check %s: %w", p, err)
+	}
+	line, rest, _ := strings.Cut(string(data), "\n")
+	if rest != "" || line == "" {
+		return "", copyProblem(ErrCopyUnsafe, copyAlternatesPlain, p+" does not hold exactly one line")
+	}
+	// The expected line is worked out fresh on every check and compared
+	// byte for byte; links in the copy's own line are not resolved, so a
+	// project path that now leads elsewhere counts as changed.
+	want, err := ProjectObjectsDir(sourceRepo)
+	if err != nil {
+		return "", fmt.Errorf("gitevidence: find the project's objects folder for %s: %w", p, err)
+	}
+	if line != want {
+		return "", copyProblem(ErrCopyUnsafe, copyAlternatesPlain, p+" names "+line+", not "+want)
+	}
+	// The objects folder must be a real folder: a link there could aim the
+	// helper's read access somewhere else.
+	info, err := os.Lstat(want)
+	if err != nil {
+		return "", fmt.Errorf("gitevidence: read the project's objects folder %s: %w", want, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return "", copyProblem(ErrCopyUnsafe, copyAlternatesPlain, want+" is not a plain folder")
+	}
+	return want, nil
+}
+
+// writeCopyAlternates writes the copy's objects/info/alternates: exactly
+// one line, the project's objects folder. The file is created new; one
+// already there is an error.
+func writeCopyAlternates(copyObjects, projectObjects string) error {
+	info := filepath.Join(copyObjects, "info")
+	if err := os.MkdirAll(info, 0o700); err != nil {
+		return fmt.Errorf("gitevidence: prepare %s: %w", info, err)
+	}
+	p := filepath.Join(info, "alternates")
+	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fmt.Errorf("gitevidence: write %s: %w", p, err)
+	}
+	if _, err = f.WriteString(projectObjects + "\n"); err != nil {
+		_ = f.Close()
+		return fmt.Errorf("gitevidence: write %s: %w", p, err)
+	}
+	if err = f.Close(); err != nil {
+		return fmt.Errorf("gitevidence: write %s: %w", p, err)
 	}
 	return nil
 }
@@ -786,14 +927,16 @@ func refStorage(top, commonDir string) (storage.Storer, error) {
 	return repo.Storer, nil
 }
 
-// CreateChildCopy creates copyDir as a complete copy of repoDir with its own
-// .git folder, on a new branch at base (FR-007, FR-008): git init in the
-// copy folder, the objects of base with its full history carried over by
-// pack-objects and index-pack, the branch and HEAD written into the copy's
+// CreateChildCopy creates copyDir as a copy of repoDir with its own .git
+// folder, on a new branch at base (FR-007, FR-008): git init in the copy
+// folder, one objects/info/alternates line naming the source's own objects
+// folder (the history is read there, not duplicated; the copy's new
+// objects go into the copy), the branch and HEAD written into the copy's
 // files, the files checked out with read-tree into the copy's own index,
 // and the source's origin URL and author identity written into the copy's
-// configuration. Nothing is shared with the source: no hardlinks, no
-// shared object store, no alternates. Every git call that does work has an
+// configuration. No hardlinks, and nothing is written into the source. A
+// source that itself borrows objects (an alternates file of its own) is
+// refused (R11). Every git call that does work has an
 // empty git folder of Omnipus as its git folder (FR-029), so nothing the
 // source's settings name runs; the source is only read. A SHA-256
 // repository is refused. copyDir must not exist yet (ErrCopyFolderExists);
@@ -816,6 +959,16 @@ func CreateChildCopy(ctx context.Context, repoDir, copyDir, branch, base string)
 	src, err := InspectRepository(repoDir)
 	if err != nil {
 		return err
+	}
+	for _, signal := range []func(RepoIdentity) (string, error){objectsLink, sourceAlternates} {
+		if name, optErr := signal(src); optErr != nil {
+			return optErr
+		} else if name != "" {
+			return fmt.Errorf("gitevidence: %s uses a git storage option (%s) that isolated copies do not support", src.TopLevel, name)
+		}
+	}
+	if strings.ContainsAny(src.objectsDir(), "\r\n") {
+		return fmt.Errorf("gitevidence: the objects folder of %s has a line break in its path", src.TopLevel)
 	}
 	settings, err := copySettingsFromSource(ctx, src.TopLevel)
 	if err != nil {
@@ -842,7 +995,7 @@ func CreateChildCopy(ctx context.Context, repoDir, copyDir, branch, base string)
 	}
 	copyGit := filepath.Join(copyDir, ".git")
 	copyObjects := filepath.Join(copyGit, "objects")
-	if err = g.transfer(ctx, src.objectsDir(), copyObjects, base+"\n"); err != nil {
+	if err = writeCopyAlternates(copyObjects, src.objectsDir()); err != nil {
 		return err
 	}
 	st, err := refStorage(copyDir, copyGit)
@@ -918,7 +1071,7 @@ func isExitCode(err error, code int) bool {
 // when missing, moved forward when it is an ancestor of the tip and still
 // holds the value read, and never forced. It is read back after writing.
 func FetchChildCopy(ctx context.Context, repoDir, copyDir, branch string) error {
-	if err := VerifyCopyGitDir(copyDir); err != nil {
+	if err := VerifyCopyGitDir(copyDir, repoDir); err != nil {
 		return err
 	}
 	refs, err := copyRefs(copyDir)
@@ -1039,7 +1192,7 @@ func (g *engineGitDir) setSourceBranch(ctx context.Context, src RepoIdentity, br
 // own, a special file where git would read rules, or refs that cannot be
 // read is an error: the check could not decide (FR-024).
 func CheckChildCopy(ctx context.Context, repoDir, copyDir, branch, base string) (changed bool, err error) {
-	if verr := VerifyCopyGitDir(copyDir); verr != nil {
+	if verr := VerifyCopyGitDir(copyDir, repoDir); verr != nil {
 		if errors.Is(verr, ErrCopyUnsafe) {
 			return false, fmt.Errorf("%w: %w", ErrCopyNotAWorktree, verr)
 		}
@@ -1252,7 +1405,7 @@ func WorkOutsideBranchSince(ctx context.Context, repoDir, copyDir, branch, base 
 }
 
 func workOutsideBranch(ctx context.Context, repoDir, copyDir, branch, base string) (bool, error) {
-	if verr := VerifyCopyGitDir(copyDir); verr != nil {
+	if verr := VerifyCopyGitDir(copyDir, repoDir); verr != nil {
 		return false, verr
 	}
 	src, err := InspectRepository(repoDir)

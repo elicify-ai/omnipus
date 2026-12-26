@@ -145,6 +145,8 @@ func kernelPolicyForTurn(authored fspolicy.FSPolicy, network *TurnNetwork, extra
 	if len(extraAllowRoots) > 0 {
 		in.AllowRoots = append(append([]fspolicy.AllowRoot(nil), base.AllowRoots...), extraAllowRoots...)
 	}
+	in.ProjectObjectsDir = authored.ProjectObjectsDir
+	in.ProjectLinkRoot = authored.ProjectLinkRoot
 	if network != nil {
 		in.NetworkAutoDeny = network.AutoDeny
 		in.NetworkGranted = network.Granted

@@ -21,10 +21,13 @@ const repoConfigLimit = 1 << 20
 // objectformat, partialclone, worktreeconfig, relativeworktrees, refstorage,
 // preciousobjects, or one git does not know) that isolated copies do not
 // support, or "" when there is none (#1979 R11). The name is the one git
-// records, in lower case. Two more signals get a name Omnipus gives: a
+// records, in lower case. Four more signals get a name Omnipus gives: a
 // remote marked as a promisor (a clone made with --filter) is
-// partialclone, and a shallow file in the common git folder (a clone made
-// with --depth) is shallow. The default values objectformat=sha1 and
+// partialclone, a shallow file in the common git folder (a clone made
+// with --depth) is shallow, an objects folder that is a link or not a
+// folder is objectslink, and an objects/info/alternates entry in the
+// common git folder (a clone made with --shared or --reference) is
+// alternates. The default values objectformat=sha1 and
 // refstorage=files are no option. The settings file is read as a plain file
 // within a size limit; a missing file means no option.
 func UnsupportedStorageOption(id RepoIdentity) (string, error) {
@@ -55,7 +58,42 @@ func UnsupportedStorageOption(id RepoIdentity) (string, error) {
 	if promisorRemote(cfg) {
 		return "partialclone", nil
 	}
-	return shallowRepository(id)
+	if name, err := shallowRepository(id); err != nil || name != "" {
+		return name, err
+	}
+	if name, err := objectsLink(id); err != nil || name != "" {
+		return name, err
+	}
+	return sourceAlternates(id)
+}
+
+// objectsLink is "objectslink" when the repository's objects folder (in its
+// common git folder) is a link or not a folder: a copy's alternates line
+// and the helper's read access would follow it somewhere else.
+func objectsLink(id RepoIdentity) (string, error) {
+	info, err := os.Lstat(id.objectsDir())
+	if err != nil {
+		return "", fmt.Errorf("gitevidence: look at the objects folder: %w", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return "objectslink", nil
+	}
+	return "", nil
+}
+
+// sourceAlternates is "alternates" when the repository's common git folder
+// holds an objects/info/alternates entry: the repository borrows objects
+// from another one, so a copy linked to its objects folder would depend on
+// a third folder too.
+func sourceAlternates(id RepoIdentity) (string, error) {
+	_, err := os.Lstat(filepath.Join(id.CommonDir, "objects", "info", "alternates"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("gitevidence: look for borrowed objects: %w", err)
+	}
+	return "alternates", nil
 }
 
 // shallowRepository is "shallow" when the repository's common git folder

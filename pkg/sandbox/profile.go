@@ -80,8 +80,18 @@ func BuildLimits(workspaceDir string, proxy *EgressProxy, timeoutSec int32) (Lim
 // reason the pre-ADR-035 behaviour skipped it: the "off" profile short-
 // circuits before any filesystem touch.
 func ResolveLimits(godMode bool, workspaceDir string, proxy *EgressProxy, timeoutSec int32, extraAllowRoots ...fspolicy.AllowRoot) (Limits, error) {
+	return ResolveLimitsInCopy(godMode, workspaceDir, "", "", proxy, timeoutSec, extraAllowRoots...)
+}
+
+// ResolveLimitsInCopy is ResolveLimits for a turn that may work in an
+// isolated copy: projectObjectsDir is the project objects folder the copy
+// check passed with (#1979 FR-008), read-only for the God Mode floor's
+// child, and projectLinkRoot the folder its rule is opened from without
+// following links; "" for every other turn. The non-God path ignores it (its per-turn
+// kernel policy comes from KernelPolicyForTurn).
+func ResolveLimitsInCopy(godMode bool, workspaceDir, projectObjectsDir, projectLinkRoot string, proxy *EgressProxy, timeoutSec int32, extraAllowRoots ...fspolicy.AllowRoot) (Limits, error) {
 	if godMode {
-		return godFloorLimits(workspaceDir, timeoutSec, extraAllowRoots)
+		return godFloorLimits(workspaceDir, projectObjectsDir, projectLinkRoot, timeoutSec, extraAllowRoots)
 	}
 	return BuildLimits(workspaceDir, proxy, timeoutSec)
 }
@@ -95,7 +105,7 @@ func ResolveLimits(godMode bool, workspaceDir string, proxy *EgressProxy, timeou
 // turn's §2 A5/A6 runtime allowances — God Mode keeps its free reach for
 // them too, and they arrive BEFORE the denial (D3) as Runtime-marked input,
 // so one pointing at protected inventory is dropped rather than honoured.
-func godFloorLimits(workspaceDir string, timeoutSec int32, extraAllowRoots []fspolicy.AllowRoot) (Limits, error) {
+func godFloorLimits(workspaceDir, projectObjectsDir, projectLinkRoot string, timeoutSec int32, extraAllowRoots []fspolicy.AllowRoot) (Limits, error) {
 	base := turnPolicyBase.Load()
 	if base == nil || !GodModeAvailable {
 		return Limits{}, nil
@@ -115,6 +125,8 @@ func godFloorLimits(workspaceDir string, timeoutSec int32, extraAllowRoots []fsp
 	}
 	in := *base
 	in.Floor = true
+	in.ProjectObjectsDir = projectObjectsDir
+	in.ProjectLinkRoot = projectLinkRoot
 	if len(extraAllowRoots) > 0 {
 		in.AllowRoots = append(append([]fspolicy.AllowRoot(nil), base.AllowRoots...), extraAllowRoots...)
 	}

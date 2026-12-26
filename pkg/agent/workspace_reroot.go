@@ -312,6 +312,27 @@ func isolationCopyWorkDirOverrideFromContext(ctx context.Context) string {
 	return v
 }
 
+// isolationCopySourceCtxKey backs withIsolationCopySource.
+type isolationCopySourceCtxKey struct{}
+
+// withIsolationCopySource carries the project an isolated copy was made from
+// (session.IsolationCopy.SourceRepo) beside the copy override, so an outside
+// program's run checks the copy against the same project (FR-029). Empty is
+// a no-op.
+func withIsolationCopySource(ctx context.Context, sourceRepo string) context.Context {
+	if strings.TrimSpace(sourceRepo) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, isolationCopySourceCtxKey{}, sourceRepo)
+}
+
+// isolationCopySourceFromContext reads back withIsolationCopySource's value,
+// or "".
+func isolationCopySourceFromContext(ctx context.Context) string {
+	v, _ := ctx.Value(isolationCopySourceCtxKey{}).(string)
+	return v
+}
+
 // --- System Agent workspace selector (ADR-052 FR-011/012) -------------------
 
 // systemAgentWorkspaceOverrideCtxKey is the unexported ctx key backing

@@ -6,8 +6,10 @@ package sandbox
 
 import (
 	"log/slog"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 )
@@ -125,6 +127,24 @@ type TurnPolicyInput struct {
 	// that already shipped.
 	AllowRoots []fspolicy.AllowRoot
 
+	// ProjectObjectsDir is the project objects folder a child in an
+	// isolated copy may READ, and nothing else of the project (#1979
+	// FR-008): read only, no write and no execute, on the ordinary path and
+	// on the God Mode floor alike. It is one allowed branch of the deny
+	// enumeration (read-only, not Runtime-marked: it lies under
+	// workspaces/, where runtime input is dropped), one read rule, and one
+	// AllowedBranches entry so the Linux grant expansion never hands it a
+	// parent's write right; its ancestors become denied nodes, so they
+	// cannot be moved. Empty for every other turn. Filled only from the
+	// copy check's own result (tools.IsolationProjectObjectsDir).
+	ProjectObjectsDir string
+
+	// ProjectLinkRoot is the folder above every swappable folder on the way
+	// to ProjectObjectsDir (gitevidence.ProjectLinkRoot). It joins
+	// NoLinkRoots, so on Linux the objects rule is opened from it without
+	// following a link. Used only together with ProjectObjectsDir.
+	ProjectLinkRoot string
+
 	// Floor renders the GOD MODE floor profile (amendment §2 D7, founder Q1
 	// answer A): filesystem rights open on everything EXCEPT the protected
 	// set, network untouched, no /tmp narrowing. God Mode keeps its meaning
@@ -167,6 +187,7 @@ type TurnPolicyInput struct {
 //     independent of fspolicy.FSPolicy, which carries no network vocabulary
 //     (the package comment: a stdlib-only leaf that must stay filesystem-only).
 func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxPolicy {
+	in.ProjectObjectsDir = recheckedProjectObjectsDir(in.ProjectObjectsDir)
 	allowed := make([]string, 0, len(in.AllowedPaths)+len(authored.AllowedRoots)+1)
 	allowed = append(allowed, in.AllowedPaths...)
 
@@ -225,6 +246,16 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 	addProjectRunRight(policy.FilesystemRules, authored.AllowedRoots)
 	policy.NoLinkRoots = noLinkRootsOf(authored, in.HomePath)
 	policy.DataFolder, policy.DataFolderReal = dataFolderAnchor(in)
+	if objects := projectObjectsBranch(in); objects != "" {
+		policy.AsWrittenPaths = append(policy.AsWrittenPaths, objects)
+		// On Linux the read rule for objects is opened from the project's link
+		// root without following a link, so a .git or objects swapped for a
+		// link after the check gets no rule. Without a usable root the turn
+		// gets no objects rule at all.
+		if root := projectLinkRoot(in, objects); root != "" {
+			policy.NoLinkRoots = append(policy.NoLinkRoots, root)
+		}
+	}
 
 	// A5/A6 allowance rules (runtime generations, document prefix, document
 	// cache) are emitted HERE, before the denial is computed, each with its
@@ -247,6 +278,10 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 		}
 		allowanceRules = append(allowanceRules, PathRule{Path: clean, Access: access})
 		branchRoots = append(branchRoots, clean)
+	}
+	if objects := projectObjectsBranch(in); objects != "" {
+		allowanceRules = append(allowanceRules, PathRule{Path: objects, Access: AccessRead})
+		branchRoots = append(branchRoots, objects)
 	}
 	if len(allowanceRules) > 0 {
 		policy.FilesystemRules = append(policy.FilesystemRules, allowanceRules...)
@@ -633,6 +668,11 @@ func deriveFloorPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput, policy Sa
 			Path: filepath.Clean(root.Path), Access: access,
 		})
 	}
+	// The project objects folder of an isolated copy stays read-only under
+	// the floor too: God Mode never writes into the project's history.
+	if objects := projectObjectsBranch(in); objects != "" {
+		policy.AllowedBranches = append(policy.AllowedBranches, PathRule{Path: objects, Access: AccessRead})
+	}
 
 	// Free, network-open, uncapped: the floor carries no port rules and the
 	// backend must not apply its default net handling.
@@ -677,8 +717,63 @@ func kernelBranchSet(authored fspolicy.FSPolicy, in TurnPolicyInput, floorWiden 
 			Runtime:  true, // internal runtime input — never reopens inventory
 		})
 	}
+	if objects := projectObjectsBranch(in); objects != "" {
+		branches = append(branches, fspolicy.KernelBranch{Path: objects, Writable: false})
+	}
 	branches = append(branches, fspolicy.KernelBaseBranches(in.HomePath)...)
 	return branches
+}
+
+// recheckedProjectObjectsDir checks again, each time a command's rules are
+// built, that the project objects folder of an isolated copy is a real
+// folder, not a link and not reached through one (#1979 FR-008, FR-011). The copy check before the
+// turn compared it, but the folder can be swapped between two commands of
+// the same turn. When the check fails the turn gets no rule for it and one
+// line is logged; the helper then cannot read the project's history.
+func projectLinkRoot(in TurnPolicyInput, objects string) string {
+	root := filepath.Clean(in.ProjectLinkRoot)
+	if in.ProjectLinkRoot == "" || !filepath.IsAbs(root) || !strings.HasPrefix(objects, root+string(filepath.Separator)) {
+		return ""
+	}
+	return root
+}
+
+func recheckedProjectObjectsDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	info, err := os.Lstat(dir)
+	switch {
+	case err != nil:
+		slog.Warn("sandbox: no read rule for the project's history of an isolated copy: the folder could not be checked",
+			"path", dir, "error", err)
+		return ""
+	case info.Mode()&os.ModeSymlink != 0 || !info.IsDir():
+		slog.Warn("sandbox: no read rule for the project's history of an isolated copy: the folder is a link or not a folder",
+			"path", dir)
+		return ""
+	}
+	// dir is the resolved path saved when the copy was made: the copy check
+	// passes only when it equals, byte for byte, the alternates line written
+	// then. A project reached through a link (the connected folder itself a
+	// link) therefore still matches; only a link that appeared on the way
+	// since, such as a .git swapped for one, makes it resolve elsewhere.
+	if resolved, err := filepath.EvalSymlinks(dir); err != nil || resolved != dir {
+		slog.Warn("sandbox: no read rule for the project's history of an isolated copy: the way to the folder leads through a link",
+			"path", dir)
+		return ""
+	}
+	return dir
+}
+
+// projectObjectsBranch is in.ProjectObjectsDir when it is a usable absolute
+// path, else "". An unusable value grants nothing.
+func projectObjectsBranch(in TurnPolicyInput) string {
+	clean := filepath.Clean(in.ProjectObjectsDir)
+	if in.ProjectObjectsDir == "" || !filepath.IsAbs(clean) || clean != in.ProjectObjectsDir {
+		return ""
+	}
+	return clean
 }
 
 // pathGrantIsDenied reports whether a would-be PathGrant rule at cleanPath

@@ -216,6 +216,12 @@ type SandboxPolicy struct {
 	// Windows ignore both.
 	DataFolder, DataFolderReal string
 
+	// AsWrittenPaths lists FilesystemRules paths that macOS renders exactly as
+	// written, without resolving links (#1979: the project objects folder of
+	// an isolated copy). A folder swapped for a link after the check then
+	// matches nothing instead of the link's target. Linux does not read it.
+	AsWrittenPaths []string
+
 	// NetworkUnhandled marks a policy that expresses NO network restriction
 	// and must not inherit the backend's default net handling (amendment §2
 	// D7, God Mode A): on Linux ABI v4+ the ruleset then declares

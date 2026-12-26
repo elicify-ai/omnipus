@@ -12,6 +12,7 @@ import (
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/gitevidence"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -336,11 +337,11 @@ func settleIsolationCopy(ctx context.Context, c session.IsolationCopy, wsDir str
 // mayRemove after the check and directly before the deletion (FR-038).
 func settleIsolationCopyGuarded(ctx context.Context, c session.IsolationCopy, wsDir string, mayRemove func() bool) isolationEndResult {
 	if err := projectGitDataWithin(c.SourceRepo, wsDir); err != nil {
-		return isolationEndResult{checkFailure: isolationCheckReason(err)}
+		return isolationEndResult{checkFailure: isolationEndCheckReason(c, err)}
 	}
 	changed, err := gitevidence.CheckChildCopy(ctx, c.SourceRepo, c.Path, c.Branch, c.BaseCommit)
 	if err != nil {
-		return isolationEndResult{checkFailure: isolationCheckReason(err)}
+		return isolationEndResult{checkFailure: isolationEndCheckReason(c, err)}
 	}
 	if changed {
 		return handOverIsolationCopy(ctx, c, wsDir)
@@ -396,6 +397,21 @@ func removeIsolationCopy(ctx context.Context, c session.IsolationCopy, mayRemove
 		return isolationEndResult{withheld: true}
 	}
 	return isolationEndResult{changed: &no, notRemoved: isolationCheckReason(err), partlyRemoved: removal.PartlyRemoved}
+}
+
+// isolationEndCheckReason is the reason the end-of-copy check could not
+// decide, as a person reads it. A copy problem keeps its own plain reason;
+// anything else (a moved project, history the project no longer holds)
+// means Omnipus could not read all of the copy's git data, and the system
+// error goes to the log only.
+func isolationEndCheckReason(c session.IsolationCopy, err error) string {
+	var problem *gitevidence.CopyProblemError
+	if errors.As(err, &problem) {
+		return gitevidence.PlainCopyProblem(err)
+	}
+	logger.WarnCF("agent", "isolated copy check could not read the git data",
+		map[string]any{"copy": c.Path, "project": c.SourceRepo, "error": err.Error()})
+	return gitevidence.CopyUnreadablePlain
 }
 
 // isolationCheckReason is the plain reason a check or removal failed.

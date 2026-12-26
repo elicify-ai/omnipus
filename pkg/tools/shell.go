@@ -635,7 +635,7 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	// per the P3 spike's carve-out decision) will be computed and applied via
 	// the non-latched apply path, once the P3 kernel-sandbox rearchitecture
 	// lands. Today this remains the pre-ADR-046 god-mode/no-god-mode split.
-	lim, limErr := sandbox.ResolveLimits(t.godMode, baseDir, t.proxy, timeoutSeconds, runtimeAllowRoots...)
+	lim, limErr := sandbox.ResolveLimitsInCopy(t.godMode, baseDir, IsolationProjectObjectsDir(ctx), IsolationProjectLinkRoot(ctx), t.proxy, timeoutSeconds, runtimeAllowRoots...)
 	if limErr != nil {
 		return ErrorResult(fmt.Sprintf("sandbox limits error: %v", limErr))
 	}

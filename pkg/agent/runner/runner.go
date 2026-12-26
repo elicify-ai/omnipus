@@ -181,6 +181,10 @@ type RunOptions struct {
 	// works in one (FR-011, #1979); empty otherwise. The Codex driver opens
 	// exactly that copy's ".git" for writing; other drivers ignore it.
 	IsolatedCopyDir string
+	// IsolatedCopySourceRepo is the project IsolatedCopyDir was made from
+	// (session.IsolationCopy.SourceRepo); the copy is checked against it
+	// (FR-029). Empty when IsolatedCopyDir is.
+	IsolatedCopySourceRepo string
 	// Input is the initial prompt/task text delivered to the external agent.
 	Input string
 	// Env is the environment variable set for the external process. The driver

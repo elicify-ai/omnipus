@@ -26,8 +26,8 @@ import (
 // codexCopyGitDir returns the real path of the copy's own ".git" folder, or
 // an error whose text is the sentence the person sees. It fails closed: the
 // run must work in the copy, and the copy must pass VerifyCopyGitDir.
-func codexCopyGitDir(copyDir, workDir string) (string, error) {
-	if verr := gitevidence.VerifyCopyGitDir(copyDir); verr != nil {
+func codexCopyGitDir(copyDir, sourceRepo, workDir string) (string, error) {
+	if verr := gitevidence.VerifyCopyGitDir(copyDir, sourceRepo); verr != nil {
 		return "", codexTurnRefusal(copyDir, gitevidence.PlainCopyProblem(verr), verr)
 	}
 	if err := codexRunWorksInCopy(copyDir, workDir); err != nil {
@@ -81,7 +81,7 @@ func codexRefuseUnsafeCopy(opts RunOptions) error {
 	if opts.IsolatedCopyDir == "" {
 		return nil
 	}
-	_, err := codexCopyGitDir(opts.IsolatedCopyDir, opts.WorkDir)
+	_, err := codexCopyGitDir(opts.IsolatedCopyDir, opts.IsolatedCopySourceRepo, opts.WorkDir)
 	return err
 }
 
@@ -93,7 +93,7 @@ func codexWritableDirArgs(opts RunOptions) []string {
 	if opts.IsolatedCopyDir == "" {
 		return nil
 	}
-	gitDir, err := codexCopyGitDir(opts.IsolatedCopyDir, opts.WorkDir)
+	gitDir, err := codexCopyGitDir(opts.IsolatedCopyDir, opts.IsolatedCopySourceRepo, opts.WorkDir)
 	if err != nil {
 		slog.Warn("runner/codex: the isolated copy's .git is not opened for writing (FR-011)",
 			"run_id", opts.RunID, "copy", opts.IsolatedCopyDir, "error", err.Error())

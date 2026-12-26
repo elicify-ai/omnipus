@@ -484,7 +484,8 @@ func (ed *runExternalCLISubTurnState) startAndDrain(
 		// model string is simply omitted rather than passed as garbage.
 		Model: ed.agentModel,
 		// FR-011 (#1979): the helper's own copy, when it works in one.
-		IsolatedCopyDir: isolationCopyWorkDirOverrideFromContext(runCtx),
+		IsolatedCopyDir:        isolationCopyWorkDirOverrideFromContext(runCtx),
+		IsolatedCopySourceRepo: isolationCopySourceFromContext(runCtx),
 	}
 
 	var (

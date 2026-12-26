@@ -90,7 +90,7 @@ func openCopyDiffer(ctx context.Context, repoDir, copyDir, base string) (*copyDi
 	if !isFullCommitID(base) {
 		return nil, nil, fmt.Errorf("gitevidence: copy diff: %q is not a full commit id", base)
 	}
-	if err := VerifyCopyGitDir(copyDir); err != nil {
+	if err := VerifyCopyGitDir(copyDir, repoDir); err != nil {
 		return nil, nil, err
 	}
 	src, err := InspectRepository(repoDir)

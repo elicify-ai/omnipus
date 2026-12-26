@@ -201,6 +201,11 @@ func resolveIsolationPath(home, workspaceID, given string) (string, *isolationCh
 	if filepath.IsAbs(given) || strings.HasPrefix(given, "/") || strings.HasPrefix(given, `\`) {
 		return "", r1
 	}
+	// A line break in the path is refused: the copy's alternates file holds
+	// the project's objects folder as one line (FR-008).
+	if strings.ContainsAny(given, "\r\n") {
+		return "", r1
+	}
 	for _, seg := range strings.FieldsFunc(given, func(r rune) bool { return r == '/' || r == '\\' }) {
 		if seg == ".." {
 			return "", r1
@@ -218,7 +223,7 @@ func resolveIsolationPath(home, workspaceID, given string) (string, *isolationCh
 		}
 		resolved = joined
 	}
-	if !within(root, resolved) {
+	if !within(root, resolved) || strings.ContainsAny(resolved, "\r\n") {
 		return "", r1
 	}
 	return resolved, nil
@@ -293,21 +298,21 @@ var errIsolationCopyUnusable = errors.New("isolated copy unusable")
 // isolation: its own bound copy, or the nearest ancestor's (S8). "" means
 // no copy applies and the turn keeps the existing resolution (FR-035). A
 // copy that applies but is not an intact bound checkout refuses the turn.
-func (al *AgentLoop) isolationTurnRoot(sessionID string) (string, error) {
+func (al *AgentLoop) isolationTurnRoot(sessionID string) (root, sourceRepo string, err error) {
 	rec, found, err := al.nearestIsolationRecord(sessionID)
 	if err != nil || !found {
-		return "", err
+		return "", "", err
 	}
 	c := rec.Isolation
 	switch {
 	case c == nil:
-		return "", fmt.Errorf("%w: the isolated copy of session %s was removed at its final end", errIsolationCopyUnusable, rec.SessionID)
+		return "", "", fmt.Errorf("%w: the isolated copy of session %s was removed at its final end", errIsolationCopyUnusable, rec.SessionID)
 	case !c.Bound():
-		return "", fmt.Errorf("%w: the isolated copy of session %s has not been created", errIsolationCopyUnusable, rec.SessionID)
+		return "", "", fmt.Errorf("%w: the isolated copy of session %s has not been created", errIsolationCopyUnusable, rec.SessionID)
 	case c.Survivor():
-		return "", fmt.Errorf("%w: only part of the isolated copy of session %s is left", errIsolationCopyUnusable, rec.SessionID)
+		return "", "", fmt.Errorf("%w: only part of the isolated copy of session %s is left", errIsolationCopyUnusable, rec.SessionID)
 	}
-	return c.Path, nil
+	return c.Path, c.SourceRepo, nil
 }
 
 // withIsolationTurnRoot puts the copy a steered turn roots in onto its ctx
@@ -323,7 +328,7 @@ func (al *AgentLoop) withIsolationTurnRoot(ctx context.Context, rec *session.Lif
 // withIsolationTurnRootFor is withIsolationTurnRoot for the session with
 // this id: only the id is needed to find and check its copy.
 func (al *AgentLoop) withIsolationTurnRootFor(ctx context.Context, sessionID string) (context.Context, error) {
-	root, err := al.isolationTurnRoot(sessionID)
+	root, sourceRepo, err := al.isolationTurnRoot(sessionID)
 	if err != nil {
 		return ctx, err
 	}
@@ -337,9 +342,19 @@ func (al *AgentLoop) withIsolationTurnRootFor(ctx context.Context, sessionID str
 	if _, statErr := os.Lstat(root); errors.Is(statErr, os.ErrNotExist) {
 		return ctx, &isolationTurnRefusalError{text: fmt.Sprintf("%s: its isolated copy at %s is missing. Delegate new work instead.", isolationTurnRefusedOpening, root), cause: statErr}
 	}
-	if verr := gitevidence.VerifyCopyGitDir(root); verr != nil {
+	projectObjects, verr := gitevidence.VerifiedProjectObjectsDir(root, sourceRepo)
+	if verr != nil {
 		return ctx, &isolationTurnRefusalError{text: isolationUnsafeCopyText(isolationTurnRefusedOpening, root, verr), cause: verr}
 	}
+	// The project objects folder the check just compared is the one folder
+	// of the project the turn's children may read (FR-008); it is set only
+	// here, after the check passed, with the value the check used.
+	linkRoot, lerr := gitevidence.ProjectLinkRoot(sourceRepo, projectObjects)
+	if lerr != nil {
+		return ctx, &isolationTurnRefusalError{text: isolationUnsafeCopyText(isolationTurnRefusedOpening, root, lerr), cause: lerr}
+	}
+	ctx = withIsolationCopySource(ctx, sourceRepo)
+	ctx = tools.WithIsolationProjectObjectsDir(ctx, projectObjects, linkRoot)
 	return WithIsolationCopyWorkDirOverride(ctx, root), nil
 }
 
@@ -522,10 +537,10 @@ func (al *AgentLoop) admitIsolationCopy(ctx context.Context, rec *session.Lifecy
 	if statErr == nil {
 		// A copy of its own at this session's copy place that fails the
 		// unsafe-copy check is kept untouched (D-A5), never taken over.
-		if unsafe, refused := isolationUnsafeRecovery(rec, copyDir); refused {
+		if unsafe, refused := isolationUnsafeRecovery(rec, src.topLevel, copyDir); refused {
 			return unsafe, nil
 		}
-		ok, verifyErr := gitevidence.VerifyRecoveryCandidate(copyDir, branch)
+		ok, verifyErr := gitevidence.VerifyRecoveryCandidate(copyDir, src.topLevel, branch)
 		if verifyErr != nil {
 			return admissionRetryOutcome(repo, "its earlier isolated copy at "+copyDir+" could not be checked").withCause(verifyErr), nil
 		}
@@ -562,7 +577,7 @@ func (al *AgentLoop) continueIsolationBinding(rec *session.LifecycleRecord, in i
 	}
 	// The copy must still be a folder with a plain .git of its own; it is
 	// read from the file system only, never with git.
-	if unsafe, ok := isolationUnsafeAtAdmission(rec, c.Path); !ok {
+	if unsafe, ok := isolationUnsafeAtAdmission(rec, src.topLevel, c.Path); !ok {
 		return unsafe, nil
 	}
 	return isolationAdmissionOutcome{}, al.mutateIsolationAdmission(rec, claim, "continue", func(cur *session.IsolationCopy) { cur.AdmissionOutcome = "" })
@@ -573,7 +588,7 @@ func (al *AgentLoop) continueIsolationBinding(rec *session.LifecycleRecord, in i
 // unsafe-copy check finds unsafe or cannot decide on. Anything else is left
 // to the recovery-candidate rules (VerifyRecoveryCandidate): a folder that
 // is no copy (no .git, or a link in its place) cannot be taken over.
-func isolationUnsafeRecovery(rec *session.LifecycleRecord, copyDir string) (isolationAdmissionOutcome, bool) {
+func isolationUnsafeRecovery(rec *session.LifecycleRecord, sourceRepo, copyDir string) (isolationAdmissionOutcome, bool) {
 	info, err := os.Lstat(copyDir)
 	if err != nil || !info.IsDir() {
 		return isolationAdmissionOutcome{}, false
@@ -581,7 +596,7 @@ func isolationUnsafeRecovery(rec *session.LifecycleRecord, copyDir string) (isol
 	if _, err = os.Lstat(filepath.Join(copyDir, ".git")); err != nil {
 		return isolationAdmissionOutcome{}, false
 	}
-	unsafe, ok := isolationUnsafeAtAdmission(rec, copyDir)
+	unsafe, ok := isolationUnsafeAtAdmission(rec, sourceRepo, copyDir)
 	return unsafe, !ok
 }
 
@@ -590,8 +605,8 @@ func isolationUnsafeRecovery(rec *session.LifecycleRecord, copyDir string) (isol
 // from the file system only, never with git. Otherwise the outcome refuses
 // with the copy kept untouched: D-A5 for a native helper, and the turn
 // text for an outside program, whose first or resumed start is its turn.
-func isolationUnsafeAtAdmission(rec *session.LifecycleRecord, copyDir string) (isolationAdmissionOutcome, bool) {
-	verifyErr := gitevidence.VerifyCopyGitDir(copyDir)
+func isolationUnsafeAtAdmission(rec *session.LifecycleRecord, sourceRepo, copyDir string) (isolationAdmissionOutcome, bool) {
+	verifyErr := gitevidence.VerifyCopyGitDir(copyDir, sourceRepo)
 	if verifyErr == nil {
 		return isolationAdmissionOutcome{}, true
 	}
@@ -653,7 +668,7 @@ func (al *AgentLoop) createIsolationCopy(ctx context.Context, rec *session.Lifec
 	if bindErr == nil {
 		// The new copy is checked before the helper starts; an unsafe one
 		// stays recorded and untouched (D-A5).
-		if unsafe, ok := isolationUnsafeAtAdmission(rec, copyDir); !ok {
+		if unsafe, ok := isolationUnsafeAtAdmission(rec, src.topLevel, copyDir); !ok {
 			return unsafe, nil
 		}
 		return isolationAdmissionOutcome{}, nil

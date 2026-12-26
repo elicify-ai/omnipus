@@ -581,7 +581,7 @@ func (t *DelegateTool) Description() string {
 		"multi-step work or work you must verify before relying on it; leave it off for a quick lookup or " +
 		"a single action. A helper never inherits your goal or criteria, and it cannot set a goal for " +
 		"itself: only criteria and dod on this call give it one. " +
-		"Optional isolation={\"repo\": \"work/<project>\"} on run gives the helper its own complete git copy of " +
+		"Optional isolation={\"repo\": \"work/<project>\"} on run gives the helper its own git copy of " +
 		"that repository (a project folder with checked-out files and at least one commit, inside the " +
 		"workspace) in a separate folder, created when the helper starts; without it the helper works in " +
 		"the shared folder, or in your own copy if you have one. You cannot ask for isolation from a session " +
@@ -780,7 +780,7 @@ func (t *DelegateTool) Parameters() map[string]any {
 							"folder with checked-out files and at least one commit.",
 					},
 				},
-				"description": "Optional (action=\"run\" only): the helper works in its own complete git copy " +
+				"description": "Optional (action=\"run\" only): the helper works in its own git copy " +
 					"of this repository, on a new branch, instead of the shared folder. Absent means the " +
 					"shared folder (or your own copy, if you work in one); there is no off value.",
 			},

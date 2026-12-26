@@ -39,7 +39,16 @@ func openPlainFileCheck(p string) error {
 func readPlainFile(p string, limit int64) ([]byte, error) {
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, syscall.ELOOP) {
-		return nil, fmt.Errorf("%w: %s", errNotPlainFile, p)
+		// O_NOFOLLOW gives ELOOP for a link at p itself, but also for a
+		// link loop on the way to it: only the first fails the rule.
+		info, lerr := os.Lstat(p)
+		if lerr != nil {
+			return nil, lerr
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%w: %s", errNotPlainFile, p)
+		}
+		return nil, err
 	}
 	if err != nil {
 		return nil, err

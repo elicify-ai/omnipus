@@ -196,6 +196,21 @@ type FSPolicy struct {
 	// for one. See Validate's PathGrants loop.
 	PathGrants []PathGrant
 
+	// ProjectObjectsDir is the one project folder a turn in an isolated
+	// copy may READ (#1979 FR-008): the project's objects folder that the
+	// copy's alternates line names, set by tools.ResolveTurnFSPolicy only
+	// after the copy check passed. It feeds only the kernel rules of the
+	// turn's children (sandbox.KernelPolicyForTurn copies it into
+	// TurnPolicyInput.ProjectObjectsDir); no app-layer predicate reads it,
+	// so the file tools gain no readable folder from it. Empty for every
+	// other turn.
+	ProjectObjectsDir string
+
+	// ProjectLinkRoot is the folder the kernel rule for ProjectObjectsDir is
+	// opened from without following links (#1979 FR-011); kernel rules only,
+	// set together with ProjectObjectsDir. Empty for every other turn.
+	ProjectLinkRoot string
+
 	// SetupRoots are workspace WORK directories (workspaces/<id>/work) this
 	// turn may reach although they sit under the workspaces/ carve-out root:
 	// the cross-workspace setup authority only Omnipus holds

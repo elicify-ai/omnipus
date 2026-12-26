@@ -1657,6 +1657,11 @@ func ResolveTurnFSPolicy(ctx context.Context, agentHome string, restrict bool, g
 	if len(grantOverlay) > 0 && len(grantOverlay[0]) > 0 {
 		policy.PathGrants = append(append([]fspolicy.PathGrant(nil), policy.PathGrants...), grantOverlay[0]...)
 	}
+	// #1979 FR-008: the project objects folder of the turn's isolated copy,
+	// set on ctx only after the copy check passed. Kernel rules only: no
+	// app-layer predicate reads this field.
+	policy.ProjectObjectsDir = IsolationProjectObjectsDir(ctx)
+	policy.ProjectLinkRoot = IsolationProjectLinkRoot(ctx)
 	return policy, nil
 }
 

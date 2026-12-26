@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -224,6 +225,9 @@ func renderSeatbeltProfile(policy SandboxPolicy) (string, error) {
 		}
 
 		target, traversal := resolveSeatbeltPath(rule.Path)
+		if slices.Contains(rs.policy.AsWrittenPaths, rule.Path) {
+			target, traversal = filepath.Clean(rule.Path), nil
+		}
 
 		// A resolved path must survive the same injection validation as the
 		// declared one — EvalSymlinks reads the filesystem, so its result is
