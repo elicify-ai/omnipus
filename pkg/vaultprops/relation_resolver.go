@@ -26,6 +26,7 @@ package vaultprops
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -103,7 +104,19 @@ type RelationResolver struct {
 	// edge, the same economy this file's path cache already applies to
 	// identity lookups.
 	ambiguousWarned map[string]bool
+	// gathered is set while `near` walks the links; see gatherAmbiguous.
+	gathered *ambiguousNames
 }
+
+// ambiguousNames is what one link walk met: how many ambiguous names, and the
+// first maxAmbiguousExamples of them.
+type ambiguousNames struct {
+	count    int
+	examples []string
+}
+
+// maxAmbiguousExamples bounds the names in the one warning a link walk logs.
+const maxAmbiguousExamples = 3
 
 // NewRelationResolver builds a resolver over an already-built NoteIndex and
 // an already-open properties index. Both may be nil; every method below
@@ -216,6 +229,14 @@ func (r *RelationResolver) ResolveIdentity(link records.Wikilink) (RelatedIdenti
 // surface left for it in that path.
 func (r *RelationResolver) warnAmbiguousOnce(target, resolvedTo string, candidates []string) {
 	r.mu.Lock()
+	if g := r.gathered; g != nil {
+		g.count++
+		if len(g.examples) < maxAmbiguousExamples {
+			g.examples = append(g.examples, fmt.Sprintf("%s (%d notes, used %s)", target, len(candidates), resolvedTo))
+		}
+		r.mu.Unlock()
+		return
+	}
 	if r.ambiguousWarned == nil {
 		r.ambiguousWarned = map[string]bool{}
 	}
@@ -227,6 +248,26 @@ func (r *RelationResolver) warnAmbiguousOnce(target, resolvedTo string, candidat
 	r.mu.Unlock()
 	slog.Warn("vaultprops: relation target name is ambiguous; resolved to the FR-040 tie-break winner",
 		"target", target, "resolved_to", resolvedTo, "candidates", candidates)
+}
+
+// gatherAmbiguous replaces the warning per ambiguous name by one line for a whole
+// link walk, logged by the function it returns. A walk resolves every link in the
+// knowledge base, once per distinct target, so a line for each, with all its
+// candidates, would flood the log on every question.
+func (r *RelationResolver) gatherAmbiguous() (done func()) {
+	g := &ambiguousNames{}
+	r.mu.Lock()
+	r.gathered = g
+	r.mu.Unlock()
+	return func() {
+		r.mu.Lock()
+		r.gathered = nil
+		r.mu.Unlock()
+		if g.count > 0 {
+			slog.Warn("vaultprops: link walk met ambiguous names; each resolved to the FR-040 tie-break winner",
+				"ambiguous_names", g.count, "examples", g.examples)
+		}
+	}
 }
 
 // Err returns the first index read that failed in this resolver, or nil. The

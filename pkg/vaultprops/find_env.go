@@ -175,12 +175,13 @@ func OpenFindEnv(ctx context.Context, home string, col knowledge.ScopedCollectio
 	}, closeAll, nil
 }
 
-// wireLinkResolver sets deps.Resolve, deps.ResolveNear and deps.ResolveErr, all
-// three from one new resolver over notes and store.
+// wireLinkResolver sets deps.Resolve, deps.ResolveNear, deps.ResolveErr and
+// deps.OnLinkWalk, all from one new resolver over notes and store.
 func wireLinkResolver(ctx context.Context, deps *knowledgefind.Deps, notes *knowledge.NoteIndex, store propindex.Store) {
 	rr := NewRelationResolver(ctx, notes, store)
 	deps.Resolve = rr.AsFunc()
 	deps.ResolveErr = rr.Err
+	deps.OnLinkWalk = rr.gatherAmbiguous
 	// ResolveNear resolves `near` to the anchor NOTE's own path — the
 	// hop-0 origin — through the SAME wikilink->file resolution the
 	// record path uses (ResolveIdentity's first step), but WITHOUT the

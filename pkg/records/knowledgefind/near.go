@@ -150,10 +150,11 @@ func (g *relationGraph) within(seed string, hops int) map[string]bool {
 // D15.5a) is the one narrowing this scan is allowed, and it is the caller's
 // workspace, never the query's own argument.
 //
-// Two kinds of link add no edge. One that resolves to nothing leads nowhere
-// (check_integrity reports it). One to a file that is not a note is skipped by
-// that file's own indexed kind: otherwise two notes that embed the same logo
-// would be neighbours. An embedded NOTE is an edge like any other link.
+// Two kinds of link add no edge. One that resolves to nothing leads nowhere:
+// check_integrity reports it for a relation or a body link, but not for a link in
+// any other header field. One to a file that is not a note is skipped by that
+// file's own indexed kind: otherwise two notes that embed the same logo would be
+// neighbours. An embedded NOTE is an edge like any other link.
 //
 // Bounded at MaxHopTraversalEdges over all three reads together, enforced as a
 // STREAMING ABORT rather than a pre-count: the store exposes no COUNT over the
@@ -198,6 +199,9 @@ func linkStreamRefusal(err error) *RefusalError {
 // Deps.ResolveNear, once per distinct target.
 func streamNoteEdges(ctx context.Context, d Deps, add func(from, to string)) error {
 	sel := propindex.Selector{PathPrefix: d.PathPrefix}
+	if d.OnLinkWalk != nil {
+		defer d.OnLinkWalk()()
+	}
 
 	resolved := map[string]string{} // target -> note path, "" when it adds no edge
 	links := 0
@@ -237,9 +241,30 @@ func streamNoteEdges(ctx context.Context, d Deps, add func(from, to string)) err
 	if err := d.Store.HeaderLinks(ctx, sel, link); err != nil {
 		return err
 	}
-	// A target whose lookup failed was left out above as "not resolved".
+	// A target whose lookup failed, or was cancelled, was left out above as "not
+	// resolved".
 	if d.ResolveErr != nil {
-		return d.ResolveErr()
+		if err := d.ResolveErr(); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+// lookupRefusal tells a start note that could not be looked up apart from one
+// that does not exist: nil means the lookup itself was sound.
+func lookupRefusal(ctx context.Context, d Deps) *RefusalError {
+	// A cancelled or timed-out question stops the lookup too, and says nothing
+	// about whether the note exists. It is refused as when the links stop.
+	if err := ctx.Err(); err != nil {
+		return linkStreamRefusal(err)
+	}
+	if d.ResolveErr != nil {
+		if err := d.ResolveErr(); err != nil {
+			return refuse(problem(generated.RecordProblemCodeIndexUnavailable,
+				fmt.Sprintf("the properties index could not be read to find the note near names: %v", err),
+				"run knowledge_describe check_integrity"), err)
+		}
 	}
 	return nil
 }
@@ -255,9 +280,9 @@ func streamNoteEdges(ctx context.Context, d Deps, add func(from, to string)) err
 //
 // The host wires Deps.Resolve and Deps.ResolveNear from one resolver, both or
 // neither. Without Resolve every near is refused. With Resolve alone, a near
-// that names a record is refused too, because its links cannot be walked; one
-// that names nothing Resolve knows returns a nil set, a ZERO-HIT answer, because
-// absence cannot be proven without ResolveNear.
+// that names a record is refused too, because its links cannot be walked, and so
+// is one whose lookup failed; one that names nothing Resolve knows returns a nil
+// set, a ZERO-HIT answer, because absence cannot be proven without ResolveNear.
 func nearReachable(ctx context.Context, d Deps, q *query) (map[string]bool, *RefusalError) {
 	noResolver := func() *RefusalError {
 		return refuse(problem(generated.RecordProblemCodeIndexUnavailable,
@@ -271,22 +296,13 @@ func nearReachable(ctx context.Context, d Deps, q *query) (map[string]bool, *Ref
 		if _, ok := d.Resolve(nearWikilink(q.near)); ok {
 			return nil, noResolver()
 		}
-		return nil, nil
+		return nil, lookupRefusal(ctx, d)
 	}
 
 	anchor, ok := d.ResolveNear(q.near)
 	if !ok || anchor == "" {
-		// A cancelled or timed-out question stops the lookup too, and says nothing
-		// about whether the note exists. It is refused as when the links stop.
-		if err := ctx.Err(); err != nil {
-			return nil, linkStreamRefusal(err)
-		}
-		if d.ResolveErr != nil {
-			if err := d.ResolveErr(); err != nil {
-				return nil, refuse(problem(generated.RecordProblemCodeIndexUnavailable,
-					fmt.Sprintf("the properties index could not be read to find the note near names: %v", err),
-					"run knowledge_describe check_integrity"), err)
-			}
+		if refusal := lookupRefusal(ctx, d); refusal != nil {
+			return nil, refusal
 		}
 		return nil, refuse(problem(generated.RecordProblemCodeNearUnresolved,
 			fmt.Sprintf("near names no note in this knowledge base: %q — near takes a note path or a "+

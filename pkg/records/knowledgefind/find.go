@@ -281,6 +281,12 @@ type Deps struct {
 	// note absent or answer with links missing. Optional: nil means no failure
 	// is reported.
 	ResolveErr func() error
+	// OnLinkWalk is called when `near` starts to walk the links, and the function
+	// it returns when the walk ends. Between the two the host may gather what it
+	// would otherwise log for every link target. The lookup of the start note comes
+	// before the walk, so an ambiguous start note is still logged on its own.
+	// Optional.
+	OnLinkWalk func() (done func())
 	// Epoch is the properties index's generation counter, which a cursor is
 	// issued against.
 	Epoch int64
