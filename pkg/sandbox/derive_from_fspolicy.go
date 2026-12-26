@@ -776,7 +776,9 @@ func recheckedProjectObjectsDir(dir string) string {
 // by one; macOS denies these at the link only, never at its target, so a
 // link to /usr or out of the project does not take that target away. The
 // project folder is ProjectLinkRoot, or else the folder holding the topmost
-// .git of the objects path. Every other denied path keeps both forms.
+// .git of the objects path; an entry counts when its folder, with links
+// resolved, lies in that folder resolved. Every other denied path keeps both
+// forms.
 func projectDeniedLinkEntries(in TurnPolicyInput, denied []string) []string {
 	objects := projectObjectsBranch(in)
 	if objects == "" {
@@ -789,13 +791,25 @@ func projectDeniedLinkEntries(in TurnPolicyInput, denied []string) []string {
 	if root == "" {
 		return nil
 	}
+	// Compare folders with their links resolved: the project or the data
+	// folder is often reached through a link (/var leads to /private/var on
+	// macOS), so an entry spelled through it never shares a prefix with the
+	// resolved root. The entry itself is not resolved.
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
 	var links []string
 	for _, p := range denied {
 		clean := filepath.Clean(p)
-		if !strings.HasPrefix(clean, root+string(filepath.Separator)) {
+		info, err := os.Lstat(clean)
+		if err != nil || info.Mode()&os.ModeSymlink == 0 {
 			continue
 		}
-		if info, err := os.Lstat(clean); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(clean))
+		if err != nil {
+			continue
+		}
+		if dir == root || strings.HasPrefix(dir, root+string(filepath.Separator)) {
 			links = append(links, clean)
 		}
 	}
