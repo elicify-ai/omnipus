@@ -48,7 +48,7 @@ Field reference (defaults applied by the boot validator when the field is omitte
 
 | Field | Default | Notes |
 |---|---|---|
-| `mode` | `enforce` on a fresh install, otherwise the operator's last saved value | See "Modes" below. |
+| `mode` | `enforce` | An omitted or empty value means `enforce`, also in a container. See "Modes" below. |
 | `allowed_paths` | `[]` | Extra filesystem paths granted RW (read-write strip applied to `SystemRestrictedPaths`). |
 | `ssrf.enabled` | `false` | Activates SSRF protection on gateway-controlled HTTP clients. When on, a provider address is checked on every save, with or without an API key, and a refused address now returns the plain-words 422 texts listed in [Providers and models](../providers-and-models.md). A local provider (Ollama, vLLM, LM Studio, or a custom row on a loopback or private host) is not refused on a local install. |
 | `ssrf.allow_internal` | `[]` | Exact IPs, CIDRs, or hostnames exempted from SSRF blocking (`pkg/security/ssrf.go:65-72`). On the hosted edition only the operator sets this list: it is not editable in Settings, and a `PUT` to the sandbox-config endpoint that changes it returns 403 ("The list of allowed internal addresses is set by the hosting service and cannot be changed here."). Provider address checks are always on there, even with `ssrf.enabled` off. |
@@ -71,7 +71,9 @@ Note: there is no `experimental.workspace_shell_enabled` feature flag. `bash` (A
 
 Source: `pkg/sandbox/sandbox.go:83-102`, `pkg/sandbox/sandbox_linux.go:367-407`, `pkg/gateway/sandbox_apply.go:247-263`.
 
-A fresh install with no `sandbox.mode` written to disk and an empty `allowed_paths` is treated by `resolveMode` (`pkg/gateway/sandbox_apply.go:134-158`) as `enforce` on capable kernels. Once the operator saves any sandbox field, an empty `mode` is treated as the operator's explicit `off`.
+An empty or missing `sandbox.mode` means `enforce` (`pkg/gateway/sandbox_apply.go::resolveMode`). That is the same on a fresh install and after you saved other sandbox fields, such as an allowed folder, and the same in a container and outside one. Only three things change it: a saved `mode`, the environment variable `OMNIPUS_SANDBOX_MODE`, which outranks the saved one, and `--sandbox`, which outranks both. To turn the sandbox off, save `off`; leaving the field empty does not do it.
+
+Omnipus never switches from `enforce` to `permissive` by itself. If the kernel or the container does not offer Landlock, it starts with its own checks only and reports that (see [Boot failure modes](#boot-failure-modes)). If the container blocks the system call `openat2`, shell commands are not started and say why (see [the Docker guide](../docker.md#commands-are-not-started-in-the-container)).
 
 ## CLI override
 

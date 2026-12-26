@@ -260,47 +260,6 @@ func TestApplySandbox_CLIOffEnforceConfig_Boots(t *testing.T) {
 	}
 }
 
-// TestIsRunningInDocker_DockerenvPresent verifies that isRunningInDocker returns
-// true when /.dockerenv (overridden via dockerenvPath) exists on the filesystem.
-//
-// Regression for fix #3: previously os.Stat errors other than ENOENT were
-// silently treated as "not in Docker"; this test ensures the positive detection
-// path works when the file is present.
-func TestIsRunningInDocker_DockerenvPresent(t *testing.T) {
-	tmp, err := os.CreateTemp(t.TempDir(), ".dockerenv-*")
-	if err != nil {
-		t.Fatalf("create temp dockerenv: %v", err)
-	}
-	tmp.Close()
-
-	// Override the probe path for this test, restore after.
-	orig := dockerenvPath
-	dockerenvPath = tmp.Name()
-	t.Cleanup(func() { dockerenvPath = orig })
-
-	got := isRunningInDocker(func(string) string { return "" })
-	if !got {
-		t.Errorf("isRunningInDocker: got false, want true (/.dockerenv-equiv exists at %q)", tmp.Name())
-	}
-}
-
-// TestIsRunningInDocker_DockerenvAbsent verifies that isRunningInDocker returns
-// false when neither OMNIPUS_IN_DOCKER nor /.dockerenv are present.
-//
-// Regression for fix #3: the positive ENOENT path must not log a warning and
-// must return false cleanly.
-func TestIsRunningInDocker_DockerenvAbsent(t *testing.T) {
-	// Point dockerenvPath at a path that definitely does not exist.
-	orig := dockerenvPath
-	dockerenvPath = t.TempDir() + "/.dockerenv-nonexistent"
-	t.Cleanup(func() { dockerenvPath = orig })
-
-	got := isRunningInDocker(func(string) string { return "" })
-	if got {
-		t.Errorf("isRunningInDocker: got true, want false (file does not exist)")
-	}
-}
-
 // TestApplySandbox_FallbackBackendNoSeccompInstall verifies FR-J-014:
 // when the selected backend is not a LinuxBackend, seccomp Install is
 // NOT invoked even with mode=enforce. Seccomp is strictly gated on

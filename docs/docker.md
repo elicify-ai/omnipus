@@ -107,7 +107,7 @@ docker run -d \
   omnipus:heavy
 ```
 
-It already sets `OMNIPUS_GATEWAY_HOST=0.0.0.0` and `OMNIPUS_SANDBOX_MODE=permissive` in the image, so the `-e` flag above is belt-and-braces rather than strictly required. See [Sandbox under Docker](#sandbox-under-docker) for what the permissive default means.
+It already sets `OMNIPUS_GATEWAY_HOST=0.0.0.0` in the image, so the `-e` flag above is belt-and-braces rather than strictly required. It sets no sandbox mode, so the sandbox runs in Enforce, as in the published image. See [Sandbox under Docker](#sandbox-under-docker).
 
 Onboarding, sandbox behaviour and the rest of this guide apply identically once the container is up.
 
@@ -290,7 +290,7 @@ Do this only after onboarding is complete and a strong admin password is set.
 
 ### Three flags every Docker operator should set deliberately
 
-**`sandbox.mode`** (top level of `config.json`, not under `gateway`), or the environment variable `OMNIPUS_SANDBOX_MODE`, or the CLI flag `--sandbox=enforce|permissive|off`. Defaults to `enforce` when the kernel supports Landlock and seccomp, and falls back automatically otherwise — but **the heavy image ships `OMNIPUS_SANDBOX_MODE=permissive`**, so in that image kernel-level confinement is off unless you override it. See [Sandbox under Docker](#sandbox-under-docker) and [docs/operations/security-considerations.md](operations/security-considerations.md).
+**`sandbox.mode`** (top level of `config.json`, not under `gateway`), or the environment variable `OMNIPUS_SANDBOX_MODE`, or the CLI flag `--sandbox=enforce|permissive|off`. Defaults to `enforce`, in both images. Saving an allowed folder does not change it. Where the kernel or the container does not offer Landlock, Omnipus still starts, uses its own checks only, and says so. See [Sandbox under Docker](#sandbox-under-docker) and [docs/operations/security-considerations.md](operations/security-considerations.md).
 
 **`gateway.trust_xff`** — leave `false` unless you front the container with a reverse proxy. When `true`, the gateway honours `X-Forwarded-For` for audit logs and rate-limit keys. Setting it `true` without a trusted proxy lets any client spoof their IP. See [reverse-proxy.md](operations/reverse-proxy.md).
 
@@ -304,12 +304,14 @@ Omnipus uses Landlock and seccomp on Linux 5.13+. Landlock file rules, and from 
 
 | Concern | What to do |
 |---|---|
-| **Permissive by default in the heavy image** | `docker/Dockerfile.heavy` sets `ENV OMNIPUS_SANDBOX_MODE=permissive`. The default unprivileged container seccomp profile blocks syscalls the hardened-exec path needs, which surfaces as `fork/exec /bin/sh: permission denied` under `enforce`. The container boundary is the confinement in that configuration — a deliberate choice, recorded in ADR-067 §9, not an accident. Set `OMNIPUS_SANDBOX_MODE=enforce` only if you have granted the container the capabilities it needs. |
+| **Enforce by default** | Both images start with the sandbox in Enforce. A current Docker needs no extra flags or capabilities for it. A mode you saved in Settings, `OMNIPUS_SANDBOX_MODE` or `--sandbox` decides instead. |
+| **Files elsewhere in the container** | In Enforce, a shell command can change files in its working folder, in connected folders and in the folders under **Allowed folders** in **Settings → Sandbox & network**. A write elsewhere in the container, `/tmp` included, is refused by the operating system. |
 | **Kernel version** | The kernel inside the container is the host's kernel. Linux 5.13+ is required for full enforcement. Docker Desktop on macOS and Windows uses a managed Linux VM that is typically new enough; on a stock Ubuntu 20.04 host (kernel 5.4) the sandbox falls back to application-level checks. |
-| **Default seccomp profile** | Docker 23+ defaults allow the `landlock_*` and `seccomp(2)` syscalls. Older Docker daemons may need `--security-opt seccomp=<profile>` with a profile that permits them. |
+| **Default seccomp profile** | A seccomp profile is the list of system calls a container may make. Docker's own profile allows the `landlock_*` calls since 20.10.18, containerd's since 1.6. With an older version Omnipus starts and commands run, but only Omnipus's own checks apply; update the container software to get the sandbox. |
+| **Custom or copied seccomp profile** | It must allow `openat2` as well as the `landlock_*` calls. Without `openat2`, shell commands are not started: see [Commands are not started in the container](#commands-are-not-started-in-the-container). |
 | **`no-new-privileges`** | Not required but recommended; nested seccomp installation works either way. |
 | **`--privileged`** | **Defeats the sandbox.** Don't run the container privileged. |
-| **`--security-opt seccomp=unconfined`** | Disables Docker's seccomp filter; Omnipus's own filter still installs. Acceptable for debugging, not for production. If you must use it, also set `sandbox.mode` to `"off"` so the degraded posture is explicit in the config rather than implied. |
+| **`--security-opt seccomp=unconfined`** | Switches off Docker's own seccomp filter. Omnipus's own sandbox still works, including its own filter. Acceptable for debugging, not for production. Leave the sandbox mode on Enforce: do not switch it off as well, or you lose both protections. |
 | **Read-only rootfs** | Omnipus reads `/proc/self/status` to detect capabilities; this works with `--read-only` as long as `/proc` remains mounted (the default). |
 
 **Verifying after start.** The authoritative check is the API:
@@ -319,9 +321,22 @@ curl -fsS -H "Authorization: Bearer <token>" \
   http://localhost:5000/api/v1/security/sandbox-status
 ```
 
-It reports the active backend and mode. The gateway also logs the outcome at boot as `sandbox.applied` with `backend` and `mode` fields — but that is an informational-level line and the default log level is `warn`, so raise `gateway.log_level` to `info` if you want to see it in `gateway.log`. A degraded start is logged at warning level as `sandbox.permissive` and will appear at the default level.
+It reports the active backend and mode. The gateway also logs the outcome at boot as `sandbox.applied` with `backend` and `mode` fields — but that is an informational-level line and the default log level is `warn`, so raise `gateway.log_level` to `info` if you want to see it in `gateway.log`. Two other outcomes are logged at warning level and appear at the default level: `sandbox.degraded` when the kernel or the container does not offer the sandbox and only Omnipus's own checks apply, and `sandbox.permissive` when the mode is Permissive.
 
 **Internal preview / `web_serve` ports.** Agent-generated dev servers bind temporary ports in the range `18000–18999` inside the container. You do not need to publish them — previews are served back through `/preview/` on the main port.
+
+### Commands are not started in the container
+
+**Who is affected.** Containers that offer the sandbox (Landlock) but block the system call `openat2`. In practice that is a custom seccomp profile, or one copied from an older version and extended by hand. Docker's own profile allows `openat2` since 20.10.0, containerd's since 1.5 at the latest. An older version with its own, unchanged profile blocks Landlock too, so this message does not appear there and only Omnipus's own checks apply (see the table above).
+
+**How you notice.** Omnipus starts normally, and the sandbox status shows `enforce`. When an agent runs a shell command, it does not start, and the agent gets this message: "this command was not started: this system does not let Omnipus open the command's folders safely. Update the container software or allow the openat2 system call, then run it again". Omnipus does not switch to Permissive by itself.
+
+**What to do, in this order:**
+
+1. **Allow the call.** Update Docker or containerd and use its current default profile, or add `openat2` to your own profile. The steps are in [Troubleshooting](troubleshooting.md#a-shell-command-stops-with-this-command-was-not-started). Then create the container again with the same data folder; a restart keeps the old profile.
+2. **Only if you cannot do that: start in Permissive.** Add `-e OMNIPUS_SANDBOX_MODE=permissive` to `docker run`, or `- OMNIPUS_SANDBOX_MODE=permissive` under `environment` in the Compose file, and create the container again.
+
+**What you lose with Permissive.** Commands run again, but the operating system no longer limits them. A command can read and change every file its account can reach in the container, including Omnipus's own files such as the credential store and the files of other workspaces, and it can connect to any port. Only Omnipus's check of the command's text is left, and a script can get around that. In a chat with Auto on, more shell commands ask for your approval first. The container itself still separates all of this from your host, except for the folders you mounted.
 
 ---
 
@@ -367,6 +382,8 @@ docker rm omnipus-gateway
 The data directory is never modified by the image pull. **Patch and minor releases require no migration step** — with one exception, below. Major-version upgrades may require manual `~/.omnipus/` handling — the v0.1.1 workspaces redesign is a fresh-build line with **no migration path** (greenfield; founder ruling 2026-09-15). **Snapshot the data directory before pulling a new major tag.**
 
 **Programs agents installed for one workspace must be installed again after the release that moves them out of the workspace's files** (issue #2295; the [changelog](../CHANGELOG.md) names the release). You do not have to do anything during the update: when an agent needs such a program, it installs it again with `environment_setup`. The old folders stay in the workspace's files and are no longer used.
+
+**The sandbox is on by default in Docker after the release that makes Enforce the default there** (issue #2338; the [changelog](../CHANGELOG.md) names the release). Before, a container without a chosen mode ran in Permissive, which blocks nothing. With a current Docker and its own seccomp profile you do not have to do anything. If an agent has to write to a folder outside its working folder, add the folder under **Allowed folders** in **Settings → Sandbox & network** and restart. On kernel 6.7 or newer, shell commands can connect at most to ports 53, 80, 443 and the preview range, so `git` over SSH, for example, does not work from a command; use an `https://` address. With Auto on, fewer shell commands ask for approval, because the operating system now checks them too. With a custom seccomp profile, see [Commands are not started in the container](#commands-are-not-started-in-the-container).
 
 **The one exception: the release that upgrades the libraries Omnipus uses to connect to WhatsApp and Matrix** (the WhatsApp pairing fix, issue #1871; the [changelog](../CHANGELOG.md) names the release). Before updating to that release, snapshot the whole data directory. On the first start after the upgrade, both channels update their stored data in place — the WhatsApp session store and the Matrix encryption store. An older release can still open the updated WhatsApp store, but not the updated Matrix store. Going back to the older release means restoring the snapshot taken before the upgrade; see [Backup and restore](#backup-and-restore) for what to copy and where the stores live.
 
