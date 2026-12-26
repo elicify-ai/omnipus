@@ -57,7 +57,6 @@ func ParseCodexStreamJSON(data []byte, runID string, maxTurns int) []RunEvent {
 	}
 	d := NewCodexDriver(nil)
 	var events []RunEvent
-	turnCount := 0
 
 	ctx := context.Background()
 	out := make(chan RunEvent, 256)
@@ -65,9 +64,7 @@ func ParseCodexStreamJSON(data []byte, runID string, maxTurns int) []RunEvent {
 	// live consumer while parsing runs.
 	emittedFatalCh := make(chan bool, 1)
 	go func() {
-		emittedFatalCh <- streamParser(ctx, bytes.NewReader(data), runID, func(raw []byte) (RunEvent, bool) {
-			return d.parseLine(raw, runID, &turnCount, maxTurns)
-		}, out)
+		emittedFatalCh <- d.parseStream(ctx, bytes.NewReader(data), runID, maxTurns, out)
 		close(out)
 	}()
 	for ev := range out {

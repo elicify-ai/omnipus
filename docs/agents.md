@@ -390,7 +390,7 @@ Two things to watch with external workers:
 
 - The tool choice is fixed when you create the worker. To move to a different tool, create a new worker. The tool's program is not set on the worker: change it for every worker on that tool under **Settings → Third-party agents**.
 - Omnipus tool permissions do not reach inside the external tool. It uses its own tools and its own safety settings; the allow, ask, and deny rules govern Omnipus [tools](tools.md) only.
-- The tool-call limit does reach it. An external worker follows the same global **Max tool calls per turn**, and can have its own lower limit on its **Advanced** tab like any other agent. Omnipus passes the limit to the tool as its cap on agent turns: Claude Code receives it as `--max-turns`, and for Codex and OpenCode Omnipus counts the turns and stops the run when it goes past the cap. There is no separate built-in default for external workers.
+- The tool-call limit does reach it. An external worker follows the same global **Max tool calls per turn**, and can have its own lower limit on its **Advanced** tab like any other agent. Omnipus passes the limit to the tool as its cap on agent turns: Claude Code receives it as `--max-turns`, and for OpenCode Omnipus counts the turns and stops the run when it goes past the cap. For Codex, Omnipus counts the real tool calls that have finished (commands, file changes and MCP tool calls) and stops the run as soon as that number reaches the limit; the limit message shows the number actually counted. There is no separate built-in default for external workers.
 
 ## Agents messaging each other
 

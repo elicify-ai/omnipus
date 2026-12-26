@@ -6,6 +6,12 @@
 // Codex stream-json event shapes (the vendor CLI's own stream-json output):
 //
 //	{"type":"item.completed","item":{"id":"...","type":"agent_message","text":"...",...},...}
+//	{"type":"item.started","item":{"id":"...","type":"command_execution","command":"...","status":"in_progress"}}
+//	{"type":"item.completed","item":{"id":"...","type":"command_execution","command":"...",
+//	  "aggregated_output":"...","exit_code":N,"status":"completed|failed|declined"}}
+//	{"type":"item.completed","item":{"id":"...","type":"file_change","changes":[{"path":"...","kind":"..."}],"status":"..."}}
+//	{"type":"item.completed","item":{"id":"...","type":"mcp_tool_call","server":"...","tool":"...",
+//	  "arguments":{...},"result":{...},"error":{"message":"..."},"status":"..."}}
 //	{"type":"turn.completed","usage":{"input_tokens":N,"output_tokens":N},...}
 //	{"type":"error","message":"..."}
 //	{"type":"turn.failed","error":{"message":"..."}}
@@ -51,13 +57,25 @@ type codexStreamEvent struct {
 }
 
 type codexStreamItem struct {
-	ID       string `json:"id"`
-	Type     string `json:"type"`
-	Text     string `json:"text,omitempty"`
-	Command  string `json:"command,omitempty"`
-	Status   string `json:"status,omitempty"`
-	ExitCode *int   `json:"exit_code,omitempty"`
-	Output   string `json:"output,omitempty"`
+	ID     string `json:"id"`
+	Type   string `json:"type"`
+	Text   string `json:"text,omitempty"`
+	Status string `json:"status,omitempty"`
+
+	// command_execution
+	Command          string `json:"command,omitempty"`
+	AggregatedOutput string `json:"aggregated_output,omitempty"`
+	ExitCode         *int   `json:"exit_code,omitempty"`
+
+	// file_change
+	Changes json.RawMessage `json:"changes,omitempty"`
+
+	// mcp_tool_call (tool_call also carries Tool)
+	Server    string               `json:"server,omitempty"`
+	Tool      string               `json:"tool,omitempty"`
+	Arguments json.RawMessage      `json:"arguments,omitempty"`
+	Result    json.RawMessage      `json:"result,omitempty"`
+	Error     *codexStreamEventErr `json:"error,omitempty"`
 }
 
 type codexStreamUsage struct {
@@ -229,12 +247,12 @@ func (d *CodexDriver) Run(ctx context.Context, opts RunOptions) (<-chan RunEvent
 
 		// Turn cap (FR-5.4): the caller's resolved limit, validated > 0 at the
 		// top of Run — no hidden default (#904 FR-004).
-		maxTurns := opts.MaxTurns
-		turnCount := 0
+		emittedFatal := d.parseStream(runCtx, pr, runID, opts.MaxTurns, ch)
 
-		emittedFatal := streamParser(runCtx, pr, runID, func(raw []byte) (RunEvent, bool) {
-			return d.parseLine(raw, runID, &turnCount, maxTurns)
-		}, ch)
+		// Scanning can stop before the stream ends (the turn limit, an oversized
+		// line). Close the read end now: exec's stdout copier may be blocked
+		// writing unread data into this pipe, and Cmd.Wait waits for that copy.
+		_ = pr.Close()
 
 		err := <-waitErr
 		if err != nil && runCtx.Err() == nil {
@@ -315,6 +333,7 @@ func (d *CodexDriver) buildArgs(opts RunOptions) []string {
 		args := []string{
 			"--ask-for-approval", "never", "exec", "resume", id,
 			"--json", "--skip-git-repo-check",
+			"-c", `sandbox_mode="workspace-write"`, // the resumed run gets the same work-folder setting as its first run
 		}
 		if model != "" {
 			args = append(args, "-m", model)
@@ -352,12 +371,203 @@ func (d *CodexDriver) buildEnv(opts RunOptions) []string {
 	return mergeEnvOverrides(buildChildEnv(opts.Env), opts.EnvOverrides, opts.RunID)
 }
 
+// parseStream maps a whole `codex exec --json` stream to RunEvents on out. The
+// live Run and the offline ParseCodexStreamJSON share it, so both show the same
+// tool activity and apply the same turn limit. It reports whether a fatal error
+// event was emitted.
+//
+// maxTurns limits the number of unique completed tool items (#1969 FR-C2): the
+// item that reaches it still shows its result, then the fatal limit notice ends
+// the run and every later line is ignored.
+//
+// An "error" line is not a failure by itself: codex prints one for each
+// reconnect attempt and then carries on. The newest is remembered and becomes
+// the fatal error only when the output ends without "turn.completed" (the run
+// recovered) or "turn.failed" (which carries its own message). At most one
+// fatal error is emitted per run.
+func (d *CodexDriver) parseStream(
+	ctx context.Context,
+	r io.Reader,
+	runID string,
+	maxTurns int,
+	out chan<- RunEvent,
+) bool {
+	items := codexToolItems{called: map[string]bool{}, completed: map[string]bool{}}
+	turnCount := 0
+	limitReached := false
+	fatalSeen := false
+	var rememberedError *RunEvent
+	fatalOnce := func(ev RunEvent) ([]RunEvent, bool) {
+		if fatalSeen {
+			slog.Warn("runner/codex: later fatal error of the same run not shown", "run_id", runID,
+				"message", ev.Err.Message)
+			return nil, false
+		}
+		fatalSeen = true
+		return []RunEvent{ev}, true
+	}
+
+	emittedFatal := streamParserMulti(ctx, r, runID, func(raw []byte) ([]RunEvent, bool) {
+		if limitReached {
+			return nil, false
+		}
+		var ev codexStreamEvent
+		// A line that does not decode is reported by parseLine below.
+		if err := json.Unmarshal(raw, &ev); err != nil || !ev.isToolItem() {
+			line, ok := d.parseLine(raw, runID, &turnCount, maxTurns)
+			if err != nil {
+				return []RunEvent{line}, ok
+			}
+			switch ev.Type {
+			case "error":
+				slog.Warn("runner/codex: error line remembered", "run_id", runID, "message", line.Err.Message)
+				rememberedError = &line
+				return nil, false
+			case "turn.completed":
+				rememberedError = nil
+			case "turn.failed":
+				return fatalOnce(line)
+			}
+			return []RunEvent{line}, ok
+		}
+		storeNativeID(&d.mu, &d.nativeID, ev.ThreadID)
+
+		events := items.events(ev, runID)
+		if len(items.completed) < maxTurns {
+			return events, len(events) > 0
+		}
+
+		// Send the last result before stopping the process: once the run
+		// context is canceled only a fatal event is still delivered.
+		for _, toolEvent := range events {
+			var fatal bool
+			if emitStreamEvent(ctx, runID, toolEvent, out, &fatal) {
+				return nil, false // the run was stopped from outside
+			}
+		}
+		limitReached = true
+		slog.Warn("runner/codex: turn cap reached — terminating", "run_id", runID,
+			"tool_items", len(items.completed), "max_turns", maxTurns)
+		d.Cancel()
+		return fatalOnce(RunEvent{
+			Kind:  EventKindError,
+			RunID: runID,
+			Err: &ErrorEvent{
+				Message: fmt.Sprintf("turn cap exceeded: %d turns (max %d)", len(items.completed), maxTurns),
+				Fatal:   true,
+			},
+		})
+	}, out)
+
+	// A stopped or timed-out run (ctx done) is reported by its own cause.
+	if rememberedError != nil && !emittedFatal && ctx.Err() == nil {
+		emitStreamEvent(ctx, runID, *rememberedError, out, &emittedFatal)
+	}
+	return emittedFatal
+}
+
+// isToolItem reports whether the event is the started or completed phase of a
+// tool item: the items shown as tool activity and counted against the turn cap.
+func (ev *codexStreamEvent) isToolItem() bool {
+	if ev.Item == nil || (ev.Type != "item.started" && ev.Type != "item.completed") {
+		return false
+	}
+	switch ev.Item.Type {
+	case "command_execution", "file_change", "mcp_tool_call":
+		return true
+	}
+	return false
+}
+
+// codexToolItems holds the tool item ids one run has already shown, so each
+// item yields one call and one result however often its phases repeat.
+type codexToolItems struct {
+	called    map[string]bool
+	completed map[string]bool
+}
+
+// events returns the events one phase of a tool item adds: the ToolCall when
+// the item is first seen, and the ToolResult when it first completes. An item
+// first seen at completion yields both, so a result never lacks its call.
+func (t *codexToolItems) events(ev codexStreamEvent, runID string) []RunEvent {
+	item := ev.Item
+	id := item.ID
+	if id == "" {
+		if ev.Type == "item.started" {
+			// Nothing could link this call to its result; the completed phase
+			// carries the same details and shows both.
+			slog.Debug("runner/codex: tool item started without an id", "run_id", runID, "type", item.Type)
+			return nil
+		}
+		id = fmt.Sprintf("codex-tool-%d", time.Now().UnixNano())
+	}
+
+	var events []RunEvent
+	name, input := item.toolCall()
+	if !t.called[id] {
+		t.called[id] = true
+		events = append(events, RunEvent{
+			Kind:     EventKindToolCall,
+			RunID:    runID,
+			ToolCall: &ToolCallEvent{CallID: id, ToolName: name, ToolInput: input},
+		})
+	}
+	if ev.Type == "item.completed" && !t.completed[id] {
+		t.completed[id] = true
+		output, isError := item.toolResult()
+		events = append(events, RunEvent{
+			Kind:       EventKindToolResult,
+			RunID:      runID,
+			ToolResult: &ToolResultEvent{CallID: id, ToolName: name, Output: output, IsError: isError},
+		})
+	}
+	return events
+}
+
+// toolCall returns a tool item's display name and its JSON input. An MCP tool
+// is named like Omnipus's own MCP tools: mcp_<server>_<tool>.
+func (item *codexStreamItem) toolCall() (name string, input []byte) {
+	switch item.Type {
+	case "file_change":
+		return item.Type, safeMarshal(map[string]json.RawMessage{"changes": item.Changes})
+	case "mcp_tool_call":
+		return fmt.Sprintf("mcp_%s_%s", item.Server, item.Tool), item.Arguments
+	default: // command_execution
+		return codexCommandToolName(item.Command), safeMarshal(map[string]string{"command": item.Command})
+	}
+}
+
+// toolResult returns a completed tool item's JSON output and whether the tool
+// failed. A failed tool does not end the run; codex may recover from it.
+func (item *codexStreamItem) toolResult() (output []byte, isError bool) {
+	isError = item.Status == "failed" || item.Status == "declined" ||
+		item.Error != nil || (item.ExitCode != nil && *item.ExitCode != 0)
+
+	result := map[string]any{"status": item.Status}
+	switch item.Type {
+	case "command_execution":
+		result["output"] = item.AggregatedOutput
+		if item.ExitCode != nil {
+			result["exit_code"] = *item.ExitCode
+		}
+	case "mcp_tool_call":
+		if item.Error != nil {
+			result["error"] = item.Error.Message
+		}
+		if len(item.Result) > 0 {
+			result["result"] = item.Result
+		}
+	}
+	return safeMarshal(result), isError
+}
+
 // parseLine maps a single NDJSON line from `codex exec --json` to a RunEvent.
+// Tool items and the turn cap are handled by parseStream, not here.
 func (d *CodexDriver) parseLine(
 	raw []byte,
 	runID string,
 	turnCount *int,
-	maxTurns int,
+	_ int,
 ) (RunEvent, bool) {
 	var ev codexStreamEvent
 	if err := json.Unmarshal(raw, &ev); err != nil {
@@ -392,6 +602,12 @@ func (d *CodexDriver) parseLine(
 				}, true
 			}
 		case "tool_call":
+			if ev.Item.Tool == "exec" && strings.TrimSpace(ev.Item.Command) == "" {
+				// A bare wrapper around commands that codex reports as their own
+				// command_execution items: it has nothing of its own to show.
+				slog.Debug("runner/codex: bare tool_call wrapper skipped", "run_id", runID, "item_id", ev.Item.ID)
+				return RunEvent{}, false
+			}
 			// Codex tool_call item — emit as PermissionRequestEvent (FR-5.1).
 			reqID := ev.Item.ID
 			if reqID == "" {
@@ -424,22 +640,11 @@ func (d *CodexDriver) parseLine(
 		// terminal signal for the run. Emitting EventKindEnd here fired a spurious
 		// "end" after every turn and corrupted the streamed transcript. The single
 		// terminal End is now emitted once when the stdout stream is exhausted (see
-		// Run() and ParseCodexStreamJSON). Here we only count the turn and enforce
-		// the cap; the event itself is consumed (ok=false).
+		// Run() and ParseCodexStreamJSON). Here we only count the turn; the event
+		// itself is consumed (ok=false). The turn cap counts tool items instead
+		// (parseStream).
 		*turnCount++
-		if maxTurns > 0 && *turnCount > maxTurns {
-			slog.Warn("runner/codex: turn cap exceeded — terminating", "run_id", runID,
-				"turn_count", *turnCount, "max_turns", maxTurns)
-			d.Cancel()
-			return RunEvent{
-				Kind:  EventKindError,
-				RunID: runID,
-				Err: &ErrorEvent{
-					Message: fmt.Sprintf("turn cap exceeded: %d turns (max %d)", *turnCount, maxTurns),
-					Fatal:   true,
-				},
-			}, true
-		}
+		slog.Debug("runner/codex: turn completed", "run_id", runID, "turn_count", *turnCount)
 		return RunEvent{}, false
 
 	case "error":
