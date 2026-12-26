@@ -218,6 +218,18 @@ type holdScriptRoot struct {
 	// closed, so a test can read its baselines while the card is pending
 	// and the parent's turn has not ended yet.
 	endGate <-chan struct{}
+	// gateEntered/gateReturned are the held-premise signals for the test that
+	// parks the parent at endGate (case B): the script closes gateEntered
+	// when case 2 reaches the endGate select and gateReturned when case 2
+	// returns its ending, so the test can assert that call 2 has begun and
+	// has NOT returned while the card waits — as a state, never a sleep.
+	// Nil (the default) changes nothing; only the root that owns an endGate
+	// allocates them (in its own literal, so the script's close is the only
+	// writer and the test's read is race-free).
+	gateEntered      chan struct{}
+	gateEnteredOnce  sync.Once
+	gateReturned     chan struct{}
+	gateReturnedOnce sync.Once
 	// awaitHelperOutcome wires outcomeQueued, the interrupt_received edge
 	// (the helper's outcome queued into the parent's live turn). The
 	// early-order tests use it to make the claim call wait until the outcome
@@ -330,6 +342,34 @@ func (p *holdScriptRoot) count() int {
 	return p.calls
 }
 
+// gateEnteredClosed reports whether case 2 has reached the endGate select —
+// the script is parked holding the parent's turn.
+func (p *holdScriptRoot) gateEnteredClosed() bool {
+	if p.gateEntered == nil {
+		return false
+	}
+	select {
+	case <-p.gateEntered:
+		return true
+	default:
+		return false
+	}
+}
+
+// gateReturnedClosed reports whether case 2 has returned its ending, i.e. the
+// parent's closing call is no longer held.
+func (p *holdScriptRoot) gateReturnedClosed() bool {
+	if p.gateReturned == nil {
+		return false
+	}
+	select {
+	case <-p.gateReturned:
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *holdScriptRoot) Chat(ctx context.Context, msgs []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]any) (*providers.LLMResponse, error) {
 	p.mu.Lock()
 	p.calls++
@@ -350,11 +390,17 @@ func (p *holdScriptRoot) Chat(ctx context.Context, msgs []providers.Message, _ [
 			}
 		}
 		if p.endGate != nil {
+			if p.gateEntered != nil {
+				p.gateEnteredOnce.Do(func() { close(p.gateEntered) })
+			}
 			select {
 			case <-p.endGate:
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
+		}
+		if p.gateReturned != nil {
+			p.gateReturnedOnce.Do(func() { close(p.gateReturned) })
 		}
 		if p.ending != nil {
 			return p.ending, nil
