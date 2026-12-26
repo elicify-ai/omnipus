@@ -39,6 +39,7 @@ import type http from 'node:http'
 // tests/e2e/fixtures/chat-scroll-settle-harness/main.tsx) IS the real chat store.
 // The import is erased at runtime, so the app is never bundled into this spec.
 import type { useChatStore } from '@/store/chat'
+import type { useChatPreferencesStore } from '@/store/chatPreferences'
 
 // Globals on the harness page. __store is set by the fixture's main.tsx, which
 // declares the same type (both files typecheck in one program, so the two
@@ -48,6 +49,8 @@ import type { useChatStore } from '@/store/chat'
 declare global {
   interface Window {
     __store: typeof useChatStore
+    __prefs: typeof useChatPreferencesStore
+    __setRowHeight: (index: number, px: number | null) => void
     __scrollSettle: (request: SettleRequest) => Promise<SettleResult>
     __buildId: string
   }
@@ -75,6 +78,42 @@ const CASE_13 = { rows: CASE_13_ROWS, anchorRow: 6, targetY: 40, down: 100, code
 // the crash but a list that never stops changing. At rest is therefore the oracle.
 const CASE_29_ROWS = '0,u247.0625,a433.265625t,a75.578125,0,0,a75.578125,0,0,0,u48,0,0,u24,0,a729.109375t,0,u48,0,0,u24,0,a1110.546875t,u127.625,0,k223.53125t,u147.53125,0,k203.625t'
 const CASE_29 = { rows: CASE_29_ROWS, anchorRow: 15, targetY: 40, down: 120, codeIndex: null }
+
+// C2 (CHECK round 4) — a long list with code blocks must still come to rest
+// after the verbose switch, with the reader at the end. Measured on
+// 0b74321eb7 (developer log 39f1, confirmed by the lead): 2,000 entries with
+// the code block at the last or 11th-last row keep moving; 500 entries moved
+// at one position only, so 2,000 with the two end positions is the smallest
+// RELIABLE case. Both positions are covered so the verdict does not depend on
+// luck.
+//
+// Real-store shape (measured live at 0b74321eb7): the store's reader window
+// holds at most 500 rows (#1452 D1 trim + reading-position protection), so the
+// cases drive a 2,000-ENTRY session whose reader window holds the newest 500
+// rows (1500..1999) — no store bypass, no seeding. Row indices below are
+// absolute entry indices; the reader's window is their tail.
+//
+// Composition: mostly 24 px user rows; every 4th row a delegate row ("d", the
+// one row type the verbose switch re-wraps — its hidden badge appears and the
+// unpinned row really grows); code rows ("k0") sprinkled through the list with
+// the LAST one at the end or the 11th-last row. Before the switch the last rows
+// are asserted drawn, highlighted and inside the viewport, so an empty list
+// cannot pass.
+function longListRows(lastCodeIndex: number): string {
+  // Compact directive, expanded by the harness (tests/e2e/fixtures/
+  // chat-scroll-settle-harness/main.tsx): 2,000 rows, a k0 code row at 12 and
+  // every 37th row after it and at lastCodeIndex, a delegate row every 4th
+  // row, u24 otherwise. The 2,000 spelled-out tokens encode to an ~18-20 KB
+  // URL hash — past Node's default 16 KB request-line limit, so the harness
+  // server refused the navigation and every long case died before first paint.
+  return `@long:2000:37:12:${lastCodeIndex}`
+}
+// The virtualizer numbers rows by window index (0..499 for the 500-row reader
+// window holding entries 1500..1999), so the code-block positions and the tail
+// assertions below are window indices: window 499 = entry 1999 (last),
+// window 489 = entry 1989 (11th-last).
+const CASE_2000_END = { rows: longListRows(1999), codeIndex: 499 }
+const CASE_2000_11TH_LAST = { rows: longListRows(1989), codeIndex: 489 }
 
 // ── Harness build and static server (once per spec file) ──────────────────────
 let server: http.Server | undefined
@@ -286,6 +325,27 @@ const SETTLE_PAGE_FN = `
 `
 
 // ── Scroll helpers (same geometry walk the reduced cases were measured with) ──
+// Waits until the scroller's scrollTop has stopped moving (the anchor
+// correction runs in layout effects right after a measurement, so a fixed
+// sleep would either race it or waste seconds). Resolves with the settled
+// scrollTop, whether quiet or timed out — callers assert the geometry after.
+async function waitScrollStable(page: Page, quietMs = 250, timeoutMs = 6000): Promise<number> {
+  return page.evaluate(({ sel, quietMs, timeoutMs }) => new Promise<number>(resolve => {
+    const list = document.querySelector(sel)
+    if (!list) { resolve(-1); return }
+    let last = list.scrollTop
+    let lastChange = performance.now()
+    const started = performance.now()
+    const tick = () => {
+      const now = performance.now()
+      if (Math.abs(list.scrollTop - last) > 0.5) { last = list.scrollTop; lastChange = now }
+      if (now - lastChange >= quietMs || now - started > timeoutMs) { resolve(list.scrollTop); return }
+      setTimeout(tick, 60)
+    }
+    tick()
+  }), { sel: LIST_SEL, quietMs, timeoutMs })
+}
+
 async function scrollToAnchorRowTop(page: Page, rowIndex: number, targetY: number): Promise<boolean> {
   for (let step = 0; step < 60; step++) {
     const y = await page.evaluate(({ sel, k }) => {
@@ -311,7 +371,7 @@ async function runScrollCase(page: Page, oneCase: { rows: string; anchorRow: num
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
   page.on('pageerror', e => errors.push(e.stack || String(e)))
   await page.addInitScript(`window.__scrollSettle = ${SETTLE_PAGE_FN}`)
-  const hash = encodeURIComponent(JSON.stringify({ rows: oneCase.rows.split(','), h: LIST_H, w: LIST_W }))
+  const hash = encodeURIComponent(JSON.stringify({ rows: oneCase.rows, h: LIST_H, w: LIST_W }))
   await page.goto(`${harnessUrl}#${hash}`)
   // Setup guard: either the rows attach or the harness shows its fatal startup
   // state — a startup failure fails HERE, carrying the ORIGINAL error text; it is
@@ -345,6 +405,96 @@ async function runScrollCase(page: Page, oneCase: { rows: string; anchorRow: num
   const settle = await page.evaluate((req: SettleRequest) => window.__scrollSettle(req), {
     listSel: LIST_SEL,
     codeIndex: oneCase.codeIndex,
+    colouringTimeoutMs: 12_000,
+    quietTimeoutMs: 8_000,
+    intervalsMs: 1_000,
+    intervals: 3,
+  })
+  return { errors, settle }
+}
+
+/**
+ * C2 runner: load a long list, enter history reading, scroll to the very end,
+ * prove the last rows are really drawn/highlighted/visible, flip the real
+ * verbose preference, then run the same rest check. The scroll and every tail
+ * precondition fail HERE — never as a settle verdict.
+ */
+async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: number }) {
+  const errors: string[] = []
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+  page.on('pageerror', e => errors.push(e.stack || String(e)))
+  await page.addInitScript(`window.__scrollSettle = ${SETTLE_PAGE_FN}`)
+  const hash = encodeURIComponent(JSON.stringify({ rows: oneCase.rows, h: LIST_H, w: LIST_W }))
+  await page.goto(`${harnessUrl}#${hash}`)
+  await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
+  if (await page.locator('[data-harness-fatal]').count()) {
+    const fatalText = await page.locator('[data-harness-fatal]').first().textContent()
+    throw new Error(`harness startup failed before the list could render — the fatal state carries the original error: ${fatalText}`)
+  }
+  const servedBuildId = await page.evaluate(() => window.__buildId)
+  expect(servedBuildId, `the page under test is not the build of this run (its marker is ${servedBuildId}, this run is ${runBuildId}) — the harness output folder or build id collided with another run`).toBe(runBuildId)
+  await page.waitForTimeout(400)
+  await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
+  // The session is served in legal 100-row pages. The reader itself holds the
+  // store's own window ceiling of 500 rows (#1452 D1: every page apply trims
+  // the union to 500 and defers a fill that would evict a protected drawn row),
+  // so the loaded window is exactly the newest 500 rows of the 2,000-entry
+  // session — rows 1500..1999 — and no store-bypassing seeding is used. Setup
+  // fails loudly if the window never completes.
+  // The older fills go through the store's own public loadOlderHistory action
+  // (the same action the scroll-up path drives) instead of synthesized scroll
+  // events: with the reader pinned at the end, a scroll-to-0 assignment races
+  // the anchor correction back to the end and stops triggering fills.
+  for (let round = 0; round < 30; round++) {
+    const count = await page.evaluate(() => window.__store.getState().messages.length)
+    if (count >= 500) break
+    await page.evaluate(sid => window.__store.getState().loadOlderHistory(sid, { limit: 100, min_rows: 20 }), SID)
+    await page.waitForTimeout(150)
+  }
+  const filled = await page.evaluate(() => window.__store.getState().messages.length)
+  expect(filled, `setup: the older fills never loaded the reader's full 500-row window (loaded ${filled} rows)`).toBe(500)
+  const landed = await page.evaluate(sel => {
+    const list = document.querySelector(sel)
+    if (!list) return null
+    const before = list.scrollTop
+    list.scrollTop = list.scrollHeight
+    return { before, after: list.scrollTop, distanceToEnd: list.scrollHeight - list.scrollTop - list.clientHeight }
+  }, LIST_SEL)
+  expect(landed, 'message list disappeared during the scroll to the end').not.toBeNull()
+  // The reader may already sit at the end (the reading pin holds it through
+  // the older fills), so the scroll-to-end can be a small correction; the end
+  // position itself is the oracle, not the distance moved.
+  expect(landed!.distanceToEnd, 'the reader never reached the end of the list — the settle verdict below would not describe an end reader').toBeLessThanOrEqual(1)
+  const tail = await page.evaluate(({ sel, codeIndex }) => {
+    const list = document.querySelector(sel)
+    if (!list) return null
+    const listRect = list.getBoundingClientRect()
+    const code = list.querySelector(`[data-index="${codeIndex}"]`)
+    const lastRow = [...list.querySelectorAll('[data-index]')].at(-1)
+    const inside = (el: Element) => {
+      const r = el.getBoundingClientRect()
+      return r.height > 0 && r.bottom > listRect.top + 1 && r.top < listRect.bottom - 1
+    }
+    return {
+      drawnCount: list.querySelectorAll('[data-index]').length,
+      lastIndexDrawn: lastRow?.getAttribute('data-index') ?? null,
+      lastRowVisible: lastRow ? inside(lastRow) : false,
+      codeDrawn: !!code,
+      codeHighlighted: !!code?.querySelector('pre.shiki'),
+      codeVisible: code ? inside(code) : false,
+    }
+  }, { sel: LIST_SEL, codeIndex: oneCase.codeIndex })
+  expect(tail, 'message list disappeared before the tail assertions').not.toBeNull()
+  expect(tail!.drawnCount, 'a drawn window is mounted, not an empty list').toBeGreaterThan(0)
+  expect(tail!.lastIndexDrawn, 'the very last row of the reader window is drawn (an empty or truncated list cannot pass)').toBe('499')
+  expect(tail!.lastRowVisible, 'the last drawn row is inside the viewport').toBe(true)
+  expect(tail!.codeDrawn, 'the last code row is drawn').toBe(true)
+  expect(tail!.codeVisible, 'the last code row is inside the viewport').toBe(true)
+  expect(tail!.codeHighlighted, 'the last code row finished highlighting (pre.shiki present)').toBe(true)
+  await page.evaluate(() => window.__prefs.getState().setVerboseChatEnabled(true))
+  const settle = await page.evaluate((req: SettleRequest) => window.__scrollSettle(req), {
+    listSel: LIST_SEL,
+    codeIndex: null, // The last code row's highlighting was proven before the switch.
     colouringTimeoutMs: 12_000,
     quietTimeoutMs: 8_000,
     intervalsMs: 1_000,
@@ -391,6 +541,140 @@ test.describe('chat history scroll settle', () => {
     try {
       const { errors, settle } = await runScrollCase(page, CASE_29)
       expectAtRest(errors, settle)
+    } finally {
+      await context.close()
+    }
+  })
+
+  test('a 2,000-entry session (reader window: newest 500 rows) comes to rest after the verbose switch with the reader at the end (last code block at the last row)', async ({ browser }) => {
+    test.setTimeout(180_000)
+    const context = await browser.newContext({ viewport: VIEWPORT })
+    const page = await context.newPage()
+    try {
+      const { errors, settle } = await runVerboseCase(page, CASE_2000_END)
+      expectAtRest(errors, settle)
+    } finally {
+      await context.close()
+    }
+  })
+
+  test('a 2,000-entry session (reader window: newest 500 rows) comes to rest after the verbose switch with the reader at the end (last code block at the 11th-last row)', async ({ browser }) => {
+    test.setTimeout(180_000)
+    const context = await browser.newContext({ viewport: VIEWPORT })
+    const page = await context.newPage()
+    try {
+      const { errors, settle } = await runVerboseCase(page, CASE_2000_11TH_LAST)
+      expectAtRest(errors, settle)
+    } finally {
+      await context.close()
+    }
+  })
+
+  test('a person reading mid-list keeps their row in place while a drawn row above them grows to 400 px and shrinks to 120 px (within 1 px)', async ({ browser }) => {
+    test.setTimeout(180_000)
+    const context = await browser.newContext({ viewport: VIEWPORT })
+    const page = await context.newPage()
+    try {
+      const errors: string[] = []
+      page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+      page.on('pageerror', e => errors.push(e.stack || String(e)))
+      const hash = encodeURIComponent(JSON.stringify({ rows: CASE_2000_END.rows, h: LIST_H, w: LIST_W }))
+      await page.goto(`${harnessUrl}#${hash}`)
+      await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
+      if (await page.locator('[data-harness-fatal]').count()) {
+        const fatalText = await page.locator('[data-harness-fatal]').first().textContent()
+        throw new Error(`harness startup failed before the list could render — the fatal state carries the original error: ${fatalText}`)
+      }
+      const servedBuildId = await page.evaluate(() => window.__buildId)
+      expect(servedBuildId, `the page under test is not the build of this run (its marker is ${servedBuildId}, this run is ${runBuildId}) — the harness output folder or build id collided with another run`).toBe(runBuildId)
+      await page.waitForTimeout(400)
+      await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
+      // Same fill the C2 cases use: the verdict must describe the reader's
+      // full 500-row window of the 2,000-entry session, never a lucky remnant.
+      // The older fills go through the store's own public loadOlderHistory
+      // action (the same action the scroll-up path drives) instead of
+      // synthesized scroll events: with the reader pinned at the end, a
+      // scroll-to-0 assignment races the anchor correction back to the end and
+      // stops triggering fills.
+      for (let round = 0; round < 30; round++) {
+        const count = await page.evaluate(() => window.__store.getState().messages.length)
+        if (count >= 500) break
+        await page.evaluate(sid => window.__store.getState().loadOlderHistory(sid, { limit: 100, min_rows: 20 }), SID)
+        await page.waitForTimeout(150)
+      }
+      const filled = await page.evaluate(() => window.__store.getState().messages.length)
+      expect(filled, `setup: the older fills never loaded the reader's full 500-row window (loaded ${filled} rows)`).toBe(500)
+
+      const READER_ROW = 200 // Window index of the row the person reads (entry 1700).
+      const CHANGED_ROW = READER_ROW - 8 // A drawn row above them, same shape as the developer's trace 39h1.
+      // The read row is placed at the viewport MIDDLE (374 px of the 749 px
+      // list), not at its top: virtual-core itself compensates item-size
+      // changes for rows ENTIRELY ABOVE the fold (applyScrollAdjustment,
+      // virtual-core index.js `itemStart + itemSize <= scrollOffsetWithAdj`),
+      // so with the read row at the top the browser would hold the read row
+      // through the library's own adjustment and the product's anchor
+      // correction would be masked (mutant run 40s2: the anchor mutant passed
+      // this test at the top, killed it in jsdom). Mid-viewport keeps the
+      // changed row inside the viewport, below the fold, where the product's
+      // correction is the live mechanism — the same zone the jsdom anchor
+      // tests occupy.
+      // The walk below only reaches rows that are already drawn. From the top
+      // of the 500-row window row 1700 is not, so jump proportionally first
+      // (uniform pinned heights make scrollHeight/rows a fair per-row guess;
+      // row 1700 sits 200 rows into the 500-row window), which mounts the
+      // neighbourhood and lets the walk refine from there.
+      await page.evaluate(sel => {
+        const list = document.querySelector(sel)
+        if (list) list.scrollTop = Math.floor(list.scrollHeight * (200 / 500))
+      }, LIST_SEL)
+      await page.waitForTimeout(300)
+      const landed = await scrollToAnchorRowTop(page, READER_ROW, 374)
+      expect(landed, `setup: reader row ${READER_ROW} never landed at the viewport middle within the walk limit — a geometry problem, not an anchor verdict`).toBe(true)
+      await waitScrollStable(page)
+      const readRowTop = () => page.evaluate(({ sel, k }) => {
+        const list = document.querySelector(sel)
+        const row = list?.querySelector(`[data-index="${k}"]`)
+        if (!list || !row) return null
+        return row.getBoundingClientRect().top - list.getBoundingClientRect().top
+      }, { sel: LIST_SEL, k: READER_ROW })
+      // The pin's application is proven through the harness stylesheet (the
+      // same CSSOM the pin wrote), not through the row's measured box: on the
+      // defective path the throw can unmount the changed row itself, and the
+      // verdict must then say "thrown", not "pin missing".
+      const pinApplied = (px: number) => page.evaluate(({ k, px }) => {
+        for (const sheet of document.adoptedStyleSheets) {
+          for (const rule of Array.from(sheet.cssRules)) {
+            const text = rule.cssText
+            if (text.includes(`[data-index="${k}"]`) && text.includes(`height: ${px}px`)) return true
+          }
+        }
+        return false
+      }, { k: CHANGED_ROW, px })
+      const topBefore = await readRowTop()
+      expect(topBefore, 'the read row is drawn before the change').not.toBeNull()
+      expect(Math.abs(topBefore! - 374), 'setup: the read row sits at the viewport middle (within 2 px of the walk target)').toBeLessThanOrEqual(2)
+
+      // Grow the row above the reader to 400 px through the harness stylesheet
+      // (a real CSS height change — the ResizeObserver and the real layout see
+      // it exactly as a user-visible re-wrap), let the list settle, then the
+      // read row must be where it was: at most 1 px of drift.
+      await page.evaluate(idx => window.__setRowHeight(idx, 400), CHANGED_ROW)
+      await waitScrollStable(page)
+      expect(await pinApplied(400), `setup: the harness pin did not take effect — row ${CHANGED_ROW} must really be pinned to 400 px before the anchor verdict means anything`).toBe(true)
+      const topAfterGrow = await readRowTop()
+      expect(topAfterGrow, `the read row (row ${READER_ROW}) is no longer drawn after the row above it grew — the reader was thrown out of view`).not.toBeNull()
+      expect(Math.abs(topAfterGrow! - topBefore!), `while reading row ${READER_ROW}, a drawn row ${CHANGED_ROW} above growing 24 -> 400 px must leave the read row within 1 px of where it was (moved ${topAfterGrow! - topBefore!} px) — the reader must not be thrown by another row's re-wrap`).toBeLessThanOrEqual(1)
+
+      // Then the same row shrinks to 120 px; the average drops, the estimated
+      // rows above the reader ride it down, and the read row still stays put.
+      await page.evaluate(idx => window.__setRowHeight(idx, 120), CHANGED_ROW)
+      await waitScrollStable(page)
+      expect(await pinApplied(120), `setup: the harness pin did not take effect — row ${CHANGED_ROW} must really be pinned to 120 px after the shrink`).toBe(true)
+      const topAfterShrink = await readRowTop()
+      expect(topAfterShrink, `the read row (row ${READER_ROW}) is no longer drawn after the row above it shrank — the reader was thrown out of view (the developer's trace: the canvas ends above the reader)`).not.toBeNull()
+      expect(Math.abs(topAfterShrink! - topBefore!), `while reading row ${READER_ROW}, the row above shrinking 400 -> 120 px must leave the read row within 1 px of where it was (moved ${topAfterShrink! - topBefore!} px) — the reader must not be thrown far up`).toBeLessThanOrEqual(1)
+      const crash = errors.filter(e => /#185|Maximum update depth/i.test(e))
+      expect(crash, `React maximum-update-depth crash observed during the height changes (${crash.length} report(s)); first: ${crash[0] ?? '(none captured)'}`).toEqual([])
     } finally {
       await context.close()
     }

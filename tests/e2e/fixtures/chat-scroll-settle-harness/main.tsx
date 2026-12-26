@@ -10,6 +10,10 @@
 //   "k<n>" assistant one-paragraph message with ONE one-line code block (renders at
 //          its natural height, ~176 px unhighlighted, ~196 px once highlighted);
 //          n is extra padding-bottom; "t" suffix adds one successful tool call
+//   "d"    assistant one-paragraph message with ONE delegate tool call, natural
+//          height (never pinned: the delegate badge the verbose switch reveals
+//          must change the row's real height — the one row type the verbose
+//          switch re-wraps)
 import { createRoot } from 'react-dom/client'
 import { Component, type ReactNode } from 'react'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -17,6 +21,7 @@ import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react'
 import { useOmnipusRuntime } from '@/lib/omnipus-runtime'
 import { queryClient } from '@/lib/queryClient'
 import { useChatStore } from '@/store/chat'
+import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useSessionStore } from '@/store/session'
 import { VirtualizedMessageList } from '@/components/chat/ChatMessageList'
 import '@/styles/globals.css'
@@ -25,13 +30,15 @@ import '@/styles/globals.css'
 // rows, one-line texts, pinned row heights). The store validates the real wire
 // schema itself when it parses the mocked response; this type describes only what
 // the fixture guarantees, not the wire schema.
-type FixtureToolCall = { id: string; tool: string; status: string; duration_ms: number; parameters: { path: string }; result: { output: string } } // not-wire-format
+type FixtureToolCall = { id: string; tool: string; status: string; duration_ms: number; parameters: { path?: string; prompt?: string }; result: { output: string } } // not-wire-format
 type FixtureEntry = { id: string; type: string; agent_id: string; timestamp: string; history_position: string; role: string; content: string; tool_calls?: FixtureToolCall[] } // not-wire-format
 type FixturePage = {
   session_id: string
   entries: FixtureEntry[]
   has_earlier: boolean
   has_later: boolean
+  next_before?: string | undefined
+  next_after?: string | undefined
   page_info: {
     mode: string
     limit: number
@@ -56,6 +63,8 @@ type FixturePage = {
 declare global {
   interface Window {
     __store: typeof useChatStore
+    __prefs: typeof useChatPreferencesStore
+    __setRowHeight: (index: number, px: number | null) => void
     __page?: FixturePage | undefined
     __ready: boolean
     __buildId: string
@@ -67,18 +76,80 @@ const SID = 'reduced-scroll-settle'
 // spec asserts the page it drives is the build its own run produced).
 declare const __HARNESS_BUILD_ID__: string
 // rows: "0" silent saved record | "u<n>" user message, n lines | "a<n>" assistant text, n paragraphs | "c<n>" assistant, n paragraphs + ONE one-line code block
-const spec = JSON.parse(decodeURIComponent(location.hash.slice(1))) as { rows: string[]; h: number; w: number }
+// A 2,000-row list spelled out as tokens makes the URL hash ~18-20 KB after
+// encoding — past Node's default 16 KB request-line limit, so the harness
+// server itself refuses the navigation. Long lists therefore travel as one
+// compact directive and are expanded here: "@long:<count>:<codeEvery>:<firstCode>:<lastCode>"
+// yields count rows — a k0 code row at firstCode and every codeEvery-th row
+// after it and at lastCode, a delegate row ("d") every 4th row, u24 otherwise —
+// exactly the composition the specs' long cases document.
+const spec = JSON.parse(decodeURIComponent(location.hash.slice(1))) as { rows: string | string[]; h: number; w: number }
+const expandLongRows = (directive: string): string[] => {
+  const [tag, countS, everyS, firstS, lastS] = directive.split(':')
+  if (tag !== '@long') throw new Error(`HARNESS: unknown rows directive ${directive}`)
+  const count = Number(countS), every = Number(everyS), first = Number(firstS), last = Number(lastS)
+  const codeIndices = new Set<number>([last])
+  for (let i = first; i < count; i += every) codeIndices.add(i)
+  return Array.from({ length: count }, (_, i) => (codeIndices.has(i) ? 'k0' : i % 4 === 3 ? 'd' : 'u24'))
+}
+const rowTokens: string[] = typeof spec.rows === 'string'
+  ? (spec.rows.startsWith('@long') ? expandLongRows(spec.rows) : spec.rows.split(','))
+  : spec.rows
 const text = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n\n')
-const entries = spec.rows.map((r, i) => {
+const entries = rowTokens.map((r, i) => {
   const n = 1, base = { id: `m${i}`, type: 'message', agent_id: 'mia', timestamp: '2026-10-21T10:00:00Z', history_position: 'hp1_' + 'reduced' + String(i).padStart(35, '0') + 'A' }
   if (r === '0') return { ...base, role: 'assistant', content: '' }
   if (r[0] === 'u') return { ...base, role: 'user', content: Array.from({ length: n }, (_, k) => `line ${k + 1}`).join('\n') }
+  if (r[0] === 'd') return { ...base, role: 'assistant', content: text(n), tool_calls: [{ id: `tc${i}`, tool: 'delegate', status: 'success', duration_ms: 5, parameters: { prompt: 'one line' }, result: { output: 'ok' } }] }
   return { ...base, role: 'assistant', content: text(n) + (/^[ck]/.test(r) ? '\n\n```text\none line\n```' : ''), ...(r.endsWith('t') ? { tool_calls: [{ id: `tc${i}`, tool: 'read_file', status: 'success', duration_ms: 5, parameters: { path: 'a.txt' }, result: { output: 'ok' } }] } : {}) }
 })
+// Row height overrides: the shrink/reader-anchor case changes a drawn row's
+// real height mid-test (grow to 400 px, then shrink to 120 px) through the
+// same stylesheet the initial pins use, so the ResizeObserver and the real
+// layout see it exactly as a user-visible re-wrap.
+const rowHeightOverrides = new Map<number, number>()
+const ruleFor = (r: string, i: number) => {
+  const override = rowHeightOverrides.get(i)
+  if (r === '0') return ''
+  if (override !== undefined) return `[data-index="${i}"]{box-sizing:border-box;height:${override}px;overflow:hidden}`
+  if (r[0] === 'k') return `[data-index="${i}"]{box-sizing:border-box;padding-bottom:${parseFloat(r.slice(1))}px}`
+  if (r[0] === 'd') return ''
+  return `[data-index="${i}"]{box-sizing:border-box;height:${parseFloat(r.slice(1))}px;overflow:hidden}`
+}
 const sheet = new CSSStyleSheet()
-sheet.replaceSync(spec.rows.map((r, i) => r === '0' ? '' : r[0] === 'k' ? `[data-index="${i}"]{box-sizing:border-box;padding-bottom:${parseFloat(r.slice(1))}px}` : `[data-index="${i}"]{box-sizing:border-box;height:${parseFloat(r.slice(1))}px;overflow:hidden}`).join(''))
+// Chrome's native scroll anchoring (overflow-anchor: auto) silently compensates
+// content changes above the viewport — a browser fallback that would mask the
+// product's own anchor correction and make every reader-anchor pin here pass
+// even with the correction disabled (the mutant run 40s proved exactly that:
+// the jsdom suite killed the anchor mutant, the browser suite did not). The
+// harness switches the native fallback off so the pins test the product's
+// mechanism, the same one the jsdom suite tests.
+const HARNESS_STATIC_RULES = '[data-testid="virtualized-message-list"]{overflow-anchor:none}'
+const applySheet = () => { void sheet.replaceSync(HARNESS_STATIC_RULES + rowTokens.map(ruleFor).join('')) }
+applySheet()
 document.adoptedStyleSheets = [sheet]
-const page: FixturePage = window.__page ?? { session_id: SID, entries, has_earlier: false, has_later: false, page_info: { mode: 'latest', limit: 100, min_rows: 20, row_count: entries.length + spec.rows.filter(r => r.endsWith('t')).length, source_group_count: entries.length, soft_byte_budget: 4194304, byte_ceiling: 8388608, projected_bytes: 1000, byte_budget_exceeded: false, stop_reason: 'end', retention_generation: 'g1', context: { spans: [], duplicate_ids: [] }, first_position: entries[0].history_position, last_position: entries.at(-1)!.history_position } }
+// The session is served as legal 100-row pages (the wire schema caps
+// page_info.limit at 100): the latest page is the LAST page_limit entries, and
+// every `before` request returns the page_limit entries immediately older, with
+// mode 'older' and no overlap with the before position (the store's
+// validateReadDomain checks both). has_earlier walks down to the first page.
+const page: FixturePage = window.__page ?? buildPage(entries.length - Math.min(100, entries.length), entries.length, 'latest', entries.length > 100, false)
+function buildPage(start: number, end: number, mode: 'latest' | 'older', hasEarlier: boolean, hasLater: boolean): FixturePage {
+  const slice = entries.slice(start, end)
+  // next_before/next_after mirror has_earlier/has_later exactly as the
+  // validator requires (validateHistoryMetadata: next_before must equal the
+  // page's first position when has_earlier, else be absent) — a page without
+  // them fails the whole read, which the short cases never exercise.
+  return {
+    session_id: SID,
+    entries: slice,
+    has_earlier: hasEarlier,
+    has_later: hasLater,
+    next_before: hasEarlier ? slice[0].history_position : undefined,
+    next_after: hasLater ? slice.at(-1)!.history_position : undefined,
+    page_info: { mode, limit: 100, min_rows: 20, row_count: slice.length + slice.filter(e => e.tool_calls?.length).length, source_group_count: slice.length, soft_byte_budget: 4194304, byte_ceiling: 8388608, projected_bytes: 1000, byte_budget_exceeded: false, stop_reason: 'end', retention_generation: 'g1', context: { spans: [], duplicate_ids: [] }, first_position: slice[0].history_position, last_position: slice.at(-1)!.history_position },
+  }
+}
 // Every address this page really asks for gets a schema-valid answer; anything
 // else fails loudly (console.error plus a rejected promise) instead of being
 // answered with a bare [] whose schema-validation noise the old oracle ignored.
@@ -90,7 +161,18 @@ const EMPTY_LISTS = new Set(['/api/v1/skills', '/api/v1/commands', '/api/v1/agen
 window.fetch = async (input) => {
   const url = new URL(String(input instanceof Request ? input.url : input), location.origin)
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
-  if (url.pathname === `/api/v1/sessions/${SID}/messages`) return json(page)
+  if (url.pathname === `/api/v1/sessions/${SID}/messages`) {
+    const before = url.searchParams.get('before')
+    if (!before) return json(page)
+    const boundary = entries.findIndex(entry => entry.history_position === before)
+    if (boundary < 0) {
+      const fault = `HARNESS unknown before position: ${before}`
+      console.error(fault)
+      throw new Error(fault)
+    }
+    const start = Math.max(0, boundary - 100)
+    return json(buildPage(start, boundary, 'older', start > 0, true))
+  }
   if (url.pathname === '/api/v1/sessions') return json(SESSIONS_PAGE)
   if (EMPTY_LISTS.has(url.pathname)) return json([])
   const fault = `HARNESS unexpected request: ${url.pathname}${url.search}`
@@ -120,6 +202,12 @@ void (async () => {
   useSessionStore.getState().setActiveSession(SID, 'mia')
   await useChatStore.getState().loadLatestHistory(SID, { limit: 100, min_rows: 20 })
   ;window.__store = useChatStore
+  ;window.__prefs = useChatPreferencesStore
+  ;window.__setRowHeight = (index, px) => {
+    if (px === null) rowHeightOverrides.delete(index)
+    else rowHeightOverrides.set(index, px)
+    applySheet()
+  }
   createRoot(document.getElementById('root')!).render(<QueryClientProvider client={queryClient}><Boundary><App /></Boundary></QueryClientProvider>)
   ;window.__ready = true
 })().catch(e => {
