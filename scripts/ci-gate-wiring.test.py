@@ -15,6 +15,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 import yaml
@@ -157,7 +158,7 @@ class RaceHalvesCase(unittest.TestCase):
         self.steps = {s.get('name'): s for s in self.jobs[self.JOB]['steps']}
         (self.dir / 'scripts').mkdir()
         (self.dir / 'bin').mkdir()
-        for name in ('ci-flake-classify.sh', 'ci-memory-watch.py'):
+        for name in ('ci-flake-classify.sh', 'ci-memory-watch.py', 'ci-memory-watch.sh'):
             if (ROOT / 'scripts' / name).exists():
                 shutil.copyfile(ROOT / 'scripts' / name, self.dir / 'scripts' / name)
         (self.dir / 'scripts/go-test-shards.py').write_text(
@@ -167,10 +168,10 @@ class RaceHalvesCase(unittest.TestCase):
         self.runner = self.dir / f'scripts/run-{self.NAME}-sharded.sh'
         self.runner.write_text(
             'echo "$*" >> "$CALLS/runner"\n'
-            'while [ $# -gt 0 ]; do case "$1" in --part) part=$2;; --shards) shards=$2;; --serial) serial=1;; esac\n'
+            'while [ $# -gt 0 ]; do case "$1" in --part) part=$2;; esac\n'
             'shift; done\n'
             'echo "this run is part $part: fake"\n'
-            'first=; if [ "$shards" = 4 ] && [ ! "$serial" ]; then first=1; fi\n'
+            'first=; if [ "$(wc -l < "$CALLS/runner")" = 1 ]; then first=1; fi\n'
             'eval "${RUNNER_DOES:-}"\n'
             'if [ "$HANG" = always ]; then echo "FATAL: fake"; fi\n'
             'if [ "$HANG" = always ] || { [ "$HANG" = 1 ] && [ $first ]; }; then\n'
@@ -247,7 +248,7 @@ class GatewayRaceHalvesTest(RaceHalvesCase):
     STEP = 'Run go test -race ./pkg/gateway/...'
     PACKAGE = 'github.com/elicify-ai/omnipus/pkg/gateway'
     SUBPACKAGES = [PACKAGE + '/ctxkey', PACKAGE + '/inboundschemas', PACKAGE + '/middleware', PACKAGE + '/pathredact']
-    FIRST_RUN = '--shards 4 --part {part} --timeout 3600s --tags goolm,stdjson,s1seams --race'
+    FIRST_RUN = '--shards 4 --part {part} --timeout 3600s --tags goolm,stdjson,s1seams --race --serial'
     REPEAT = '--shards 2 --part {part} --timeout 3600s --tags goolm,stdjson,s1seams --race'
 
     def test_halves_run_their_own_part_and_subpackages_once(self):
@@ -392,6 +393,54 @@ class GatewayRaceHalvesTest(RaceHalvesCase):
             self.assertEqual(process.wait(timeout=40), 0)
         except subprocess.TimeoutExpired:
             self.fail('the step waits for a memory watch that does not stop')
+
+    # Like uutils coreutils 0.10.0 on the CI machines: with the limit 0, the
+    # stop signal does not reach the program (uutils issue 10234).
+    TIMEOUT_THAT_KEEPS_THE_SIGNAL = '''#!/usr/bin/env python3
+import signal, subprocess, sys
+signal.signal(signal.SIGTERM, lambda *_: None)
+command = sys.argv[1:]
+while command[0].startswith('-'):
+    command = command[2:]
+sys.exit(subprocess.run(command[1:]).returncode)
+'''
+
+    def assert_step_ends_with_the_tests(self, watch, ready, shortest, longest):
+        timeout = self.dir / 'bin/timeout'
+        timeout.write_text(self.TIMEOUT_THAT_KEEPS_THE_SIGNAL)
+        timeout.chmod(0o755)
+        (self.dir / 'scripts/ci-memory-watch.py').write_text(
+            'import os, pathlib, signal, sys, time\n' + watch +
+            "pathlib.Path('watch-new').write_text(str(os.getpid()))\n"
+            "os.rename('watch-new', 'watch-pid')\n" + ('time.sleep(100)\n' if ready == ':' else ''))
+        outputs = []
+        for code in (0, 3):
+            with self.subTest(code=code):
+                (self.dir / 'watch-pid').unlink(missing_ok=True)
+                result, _, _ = self.run_half(f'{self.NAME}-2', runner_does=(
+                    f'until [ -e watch-pid ]; do sleep 0.1; done; {ready}; touch tests-done; exit {code}'))
+                seconds = time.time() - (self.dir / 'tests-done').stat().st_mtime
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertGreater(seconds, shortest)
+                self.assertLess(seconds, longest)
+                outputs.append(result.stdout)
+        return outputs
+
+    def test_step_ends_at_once_with_the_tests_result(self):
+        watch = "signal.signal(signal.SIGTERM, lambda *_: sys.exit(print('watch: stopped', flush=True)))\n"
+        for output in self.assert_step_ends_with_the_tests(watch, ':', 0, 10):
+            self.assertIn('watch: stopped\n', output)
+            self.assertNotIn('stopped early', output)
+
+    def test_step_kills_a_watch_that_ignores_the_stop_signal_after_ten_seconds(self):
+        watch = 'signal.signal(signal.SIGTERM, signal.SIG_IGN)\n'
+        for output in self.assert_step_ends_with_the_tests(watch, ':', 9, 30):
+            self.assertNotIn('stopped early', output)
+
+    def test_step_warns_when_the_watch_has_already_ended(self):
+        ended = 'while kill -0 "$(cat watch-pid)" 2>/dev/null; do sleep 0.1; done'
+        for output in self.assert_step_ends_with_the_tests('', ended, 0, 10):
+            self.assertIn('::warning::the memory watch stopped early\n', output)
 
 
 class AgentRaceHalvesTest(GatewayRaceHalvesTest):

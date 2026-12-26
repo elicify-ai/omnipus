@@ -60,7 +60,7 @@ def main():
             if lowest < LOW_MIB and not warned:
                 warned = True
                 print(f"::warning::Low memory: lowest free memory is {lowest} MiB, below {LOW_MIB} MiB. To prevent "
-                      "a cut-off machine, run the two parts of this half one after the other.", flush=True)
+                      "a cut-off machine, run fewer tests on it.", flush=True)
             if time.monotonic() - reported >= args.report_seconds:
                 reported = time.monotonic()
                 report("after")

@@ -2643,6 +2643,8 @@ jobs:
   test-race-shards:
     name: Go Race Tests (${{ matrix.shard }})
     runs-on: ubuntu-latest
+    # A repeat after both programs of a gateway half hang still fits: about 171 minutes.
+    timeout-minutes: 180
     needs: [changes, setup, go-test-plan]
     if: success() && needs.changes.outputs.code == 'true' && needs.changes.outputs.go == 'true'
     env:
@@ -2882,10 +2884,9 @@ jobs:
             #
             # Outside the $(...) captures below, so that its lines are in the
             # job log even when the machine is cut off mid-run.
-            # -k 10: killed if it has not ended 10 s after the kill below.
-            timeout -k 10 0 python3 scripts/ci-memory-watch.py &
-            memory_watch=$!
-            trap 'kill "$memory_watch" || echo "::warning::the memory watch stopped early"; wait "$memory_watch"' EXIT
+            # shellcheck source=scripts/ci-memory-watch.sh
+            source scripts/ci-memory-watch.sh || exit 1
+            start_memory_watch
             race_shard_out=$(bash scripts/run-agent-sharded.sh --race --shards 4 --part "$part" --timeout 2700s --tags goolm,stdjson,s1seams 2>&1)
             race_shard_code=$?
             # What the runner says it ran, for this job's last step.
@@ -3067,7 +3068,8 @@ jobs:
         #
         # #1125: four race programs at once on one machine were cut off
         # ("received a shutdown signal", lost communication). gateway-1 and
-        # gateway-2 now run two of the four each, with the same limits.
+        # gateway-2 now run two of the four each, one after the other (--serial)
+        # with the same limits: with both at once gateway-2 fell to 1743 MiB free.
         env:
           CGO_ENABLED: "1"
           SHARD: ${{ matrix.shard }}
@@ -3075,17 +3077,16 @@ jobs:
           set +e
           # Outside the $(...) captures below, so that its lines are in the
           # job log even when the machine is cut off mid-run.
-          # -k 10: killed if it has not ended 10 s after the kill below.
-          timeout -k 10 0 python3 scripts/ci-memory-watch.py &
-          memory_watch=$!
-          trap 'kill "$memory_watch" || echo "::warning::the memory watch stopped early"; wait "$memory_watch"' EXIT
+          # shellcheck source=scripts/ci-memory-watch.sh
+          source scripts/ci-memory-watch.sh || exit 1
+          start_memory_watch
           part="${SHARD#gateway-}/2"
           out=$(bash scripts/run-gateway-sharded.sh \
           --shards 4 \
           --part "$part" \
           --timeout 3600s \
           --tags goolm,stdjson,s1seams \
-          --race 2>&1)
+          --race --serial 2>&1)
           code=$?
           root_code=$code
           # What the runner says it ran, for this job's last step.
@@ -3202,8 +3203,9 @@ jobs:
           rc=0
           for p in $failed; do
             if [ "$p" = "$gw_root" ]; then
-              # Only the tests of this half, one program at a time: part K/2
-              # of 2 shards holds the same tests as part K/2 of 4 shards.
+              # Only the tests of this half, one program at a time as in the
+              # first run: part K/2 of 2 shards holds the same tests as part
+              # K/2 of 4 shards.
               rerun=(bash scripts/run-gateway-sharded.sh --shards 2 --part "$part" --timeout 3600s
                 --tags "goolm,stdjson,s1seams" --race)
             else

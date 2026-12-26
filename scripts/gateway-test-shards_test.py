@@ -619,7 +619,7 @@ class MemoryWatchTests(unittest.TestCase):
                 self.assertEqual(len(warnings), 1, warnings)
                 self.assertTrue(warnings[0].startswith("::warning::"), warnings)
                 self.assertIn("free memory is 2047 MiB, below 2048 MiB", warnings[0])
-                self.assertIn("run the two parts of this half one after the other", warnings[0])
+                self.assertIn("run fewer tests on it", warnings[0])
 
     def test_memory_at_the_limit_or_above_does_not_warn(self):
         self.assertEqual(self.warnings_for(9000, 2048, 2049), ([], 0))
