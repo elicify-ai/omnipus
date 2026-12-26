@@ -1143,6 +1143,142 @@ def image_part_probe(container):
     return browser, layout, office
 
 
+def chrome_path(layout):
+    """The image's own Chrome. flat is the heavy image; bundled is the published one."""
+    if layout == "flat":
+        return "/usr/local/chromium/chrome"
+    if layout == "bundled":
+        return "/usr/local/chromium/chrome-linux64/chrome"
+    return ""
+
+
+def direct_outcome(stdout, stderr, returncode):
+    """Whether that Chrome started, and whether the dump held the page sentence.
+    The dump itself is not returned."""
+    text = stdout or ""
+    err = stderr or ""
+    page = mock_model.PROOF_PAGE_TEXT in text
+    missing = returncode == 127 or "not found" in err.lower()
+    if missing and not page:
+        return False, False
+    started = page or returncode == 0 or bool(text.strip()) or bool(err.strip())
+    return started, page
+
+
+def direct_line(started, page, flag):
+    return (f"started={'yes' if started else 'no'} "
+            f"page={'yes' if page else 'no'} "
+            f"flag={'yes' if flag else 'no'}")
+
+
+def direct_chrome_script(chrome, url, flag):
+    """Headless, a new empty profile, one page. The flag is the only difference."""
+    extra = " --no-sandbox" if flag else ""
+    return (
+        "d=$(mktemp -d /tmp/proof2338-chrome.XXXXXX) && chmod 700 \"$d\" && exec "
+        + shlex.quote(chrome)
+        + " --headless=new --user-data-dir=\"$d\""
+        + extra
+        + " --dump-dom "
+        + shlex.quote(url)
+    )
+
+
+# The flag word is passed in the environment, not written here, so a process
+# listing of this script cannot be mistaken for the app's Chrome.
+APP_FLAG_SCRIPT = r"""
+flag=no
+process=no
+for d in /proc/[0-9]*; do
+  pid=${d#/proc/}
+  [ "$pid" = "$$" ] && continue
+  [ -r "$d/cmdline" ] || continue
+  exec0=$(tr '\0' '\n' < "$d/cmdline" 2>/dev/null | head -n 1) || continue
+  base=${exec0##*/}
+  case "$base" in
+    chrome|chromium)
+      process=yes
+      if tr '\0' '\n' < "$d/cmdline" 2>/dev/null | grep -qx -- "$PROOF_FLAG"; then
+        flag=yes
+      fi
+      ;;
+  esac
+done
+echo "flag=$flag process=$process"
+"""
+
+
+def parse_app_flag_line(line):
+    """Only the two fixed words. A command line does not parse."""
+    bits = {}
+    for tok in (line or "").split():
+        if "=" not in tok:
+            return None
+        key, value = tok.split("=", 1)
+        if key not in ("flag", "process") or value not in ("yes", "no"):
+            return None
+        bits[key] = value
+    if set(bits) != {"flag", "process"}:
+        return None
+    return bits["flag"] == "yes", bits["process"] == "yes"
+
+
+def browser_split(direct_page, app_seen):
+    """Direct failure is the image. When direct worked, the app row's cause
+    label names the miss: the address and the missing sentence are the proof's
+    ask; a browser that did not start, or a missing tool, is the app."""
+    if not direct_page:
+        return "image"
+    if app_seen == "ran":
+        return "ok"
+    return {
+        "address-refused": "proof",
+        "page-text-missing": "proof",
+        "browser-did-not-start": "app",
+        "tool-missing": "app",
+    }.get(app_seen, "app-or-proof")
+
+
+def launch_direct_chrome(container, chrome, page_url, flag):
+    script = direct_chrome_script(chrome, page_url, flag)
+    try:
+        result = docker(["exec", container, "/bin/sh", "-c", script], timeout=60)
+    except subprocess.TimeoutExpired:
+        return False, False
+    return direct_outcome(result.stdout, result.stderr, result.returncode)
+
+
+def log_browser_direct(image_kind, pass_name, container, page_url):
+    """Finding row. Does not add a sandbox pass or a sandbox fail."""
+    browser, layout, _office = image_part_probe(container)
+    chrome = chrome_path(layout if browser == "present" else "none")
+    any_page = False
+    for flag in (False, True):
+        if not chrome:
+            started, page = False, False
+        else:
+            started, page = launch_direct_chrome(container, chrome, page_url, flag)
+        if page:
+            any_page = True
+        out(f"image={image_kind} sandbox={pass_name} name=browser-direct "
+            + direct_line(started, page, flag))
+    return any_page
+
+
+def app_chrome_flag(container):
+    try:
+        result = docker(
+            ["exec", "-e", "PROOF_FLAG=--no-sandbox", container, "/bin/sh", "-c",
+             APP_FLAG_SCRIPT],
+            timeout=30)
+    except subprocess.TimeoutExpired:
+        return None
+    lines = [ln.strip() for ln in (result.stdout or "").splitlines() if ln.strip()]
+    if len(lines) != 1:
+        return None
+    return parse_app_flag_line(lines[0])
+
+
 def parse_context_file(path):
     """Extract EVERY tool call and its result from one session transcript."""
     calls = []
@@ -1762,6 +1898,12 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
     parts_present = parts_present or {}
     mode = pass_mode(pass_name)
     folder_connected = False
+    direct_page = None
+    if (container and stand_in_base
+            and any(step.get("name") == "browser-read" for step in steps)):
+        direct_page = log_browser_direct(
+            image_kind, pass_name, container,
+            stand_in_base.rstrip("/") + mock_model.PROOF_PAGE_PATH)
 
     def remember(ok, expected, seen, missing=False):
         if judged and not step.get("observed_row"):
@@ -1891,6 +2033,16 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
             f"expected={expected} seen={seen} "
             f"policy_error={'yes' if policy_error else 'no'} {common}{lost}{extras} {verdict}")
+        if step.get("kind") == "browser" and container:
+            parsed = app_chrome_flag(container)
+            flag_yes, process_yes = parsed if parsed is not None else (False, False)
+            out(f"image={image_kind} sandbox={pass_name} name={name} "
+                f"app-no-sandbox={'yes' if flag_yes else 'no'} "
+                f"process={'yes' if process_yes else 'no'}")
+            if direct_page is not None and row_base(name) == "browser-read":
+                which = browser_split(direct_page, seen)
+                out(f"image={image_kind} sandbox={pass_name} name={name} "
+                    f"reading={which}")
     return passed, failed, not_judged, judged_tools, row_results
 
 
@@ -2849,6 +3001,41 @@ def self_test():
           wrote and ssrf.get("enabled") is True
           and "host.docker.internal" in ssrf.get("allow_internal", [])
           and "172.16.0.0/12" not in ssrf.get("allow_internal", []))
+    check("chrome-path-flat", chrome_path("flat") == "/usr/local/chromium/chrome")
+    check("chrome-path-bundled",
+          chrome_path("bundled") == "/usr/local/chromium/chrome-linux64/chrome")
+    check("chrome-path-absent", chrome_path("none") == "")
+    started, page = direct_outcome(mock_model.PROOF_PAGE_TEXT, "", 0)
+    check("direct-page-read", started and page)
+    started, page = direct_outcome("", "not found", 127)
+    check("direct-not-started", not started and not page)
+    started, page = direct_outcome("<html>other</html>", "", 0)
+    check("direct-started-without-sentence", started and not page)
+    started, page = direct_outcome("BROWSER-OK-2338", "", 0)
+    check("direct-token-is-not-the-sentence", started and not page)
+    line = direct_line(True, False, True)
+    check("direct-line-fixed-words",
+          line == "started=yes page=no flag=yes"
+          and mock_model.PROOF_PAGE_TEXT not in line and "PASS" not in line)
+    check("direct-script-flag-off",
+          "--no-sandbox" not in direct_chrome_script("/usr/local/chromium/chrome",
+                                                     "http://example/p", False))
+    check("direct-script-flag-on",
+          "--no-sandbox" in direct_chrome_script("/usr/local/chromium/chrome",
+                                                 "http://example/p", True))
+    check("app-flag-script-hides-the-flag", "--no-sandbox" not in APP_FLAG_SCRIPT)
+    check("app-flag-line",
+          parse_app_flag_line("flag=yes process=no") == (True, False))
+    check("app-flag-line-rejects-a-command",
+          parse_app_flag_line("flag=yes process=yes --no-sandbox /usr/local/chromium/chrome")
+          is None)
+    check("split-direct-fails-is-image", browser_split(False, "ran") == "image")
+    check("split-address-is-proof", browser_split(True, "address-refused") == "proof")
+    check("split-text-missing-is-proof", browser_split(True, "page-text-missing") == "proof")
+    check("split-not-started-is-app", browser_split(True, "browser-did-not-start") == "app")
+    check("split-tool-missing-is-app", browser_split(True, "tool-missing") == "app")
+    check("split-ran-is-ok", browser_split(True, "ran") == "ok")
+    check("split-other-stays-open", browser_split(True, "other") == "app-or-proof")
     out(f"SELFTEST passed={checks - len(failures)} failed={len(failures)}"
         + (f" failing={','.join(failures)}" if failures else ""))
     return 0 if not failures else 1
