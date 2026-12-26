@@ -11,19 +11,33 @@ package agent
 //   - publishing its final answer: the result starts the next round;
 //   - its turn is over, the helper is not finished, and it still holds the
 //     helper's turn slot when the waiting limit passes: the helper's parent is
-//     told once, the result stays saved and unused and the copy is kept.
+//     told once, the result stays saved and unused and the copy is kept;
+//   - ending just as it is looked for (the record still says running, and
+//     there is no turn and no held slot): one such look does not refuse. The
+//     request waits and looks again, and only a second such look in a row
+//     refuses.
 //
 // A result is used at most once and the helper never runs two turns at once.
-// Needs the test seam steeredWakeBeforeAdmissionTestHook and the waiting limit
-// steeredWakeSettleLimit.
+// A helper driven by an external program keeps its program conversation held
+// while its results wait in a queued run.
+//
+// Needs the test seams steeredWakeBeforeAdmissionTestHook and
+// steeredWakeSettleLoadedTestHook and the waiting limit steeredWakeSettleLimit.
 
 import (
+	"context"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/agent/runner/runnertest"
+	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
 // wake1979Looks is long enough for a waiting run request to look several times.
@@ -176,6 +190,8 @@ func TestIsolationParentWake1979_RefusedRunIsHandedToTheWorkingRun(t *testing.T)
 		t.Fatalf("setup: the first result's request did not return\n%s", wake1979Diag(r.rig))
 	}
 	r.releaseOther()
+	// The run that took the result up may answer: its final is not held here.
+	r.otherFinal.release()
 	r.used(t)
 	wake1979EachUsedOnce(t, r.rig, r.turns, r.sent()...)
 	if n := r.turns(r.rig.parent.id); n != 2 {
@@ -280,4 +296,253 @@ func TestIsolationParentWake1979_RefusedRunGivesUpAtTheLimit(t *testing.T) {
 	}
 	t.Logf("after the finished run: first result used %d time(s), copy present %v, notices %d",
 		used, err == nil, len(wake1979Errors(t, r.rig, r.first)))
+}
+
+// wake1979Looked records a run request's looks at the helper.
+type wake1979Looked struct {
+	mu     sync.Mutex
+	starts []time.Time // when each look reached the seam
+	went   time.Time   // when the first look went on
+	over   bool        // the other run was over before the first look went on
+}
+
+func (l *wake1979Looked) seen() (starts []time.Time, went time.Time, over bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return slices.Clone(l.starts), l.went, l.over
+}
+
+// endingTheOtherRun is the seam's body: at the first look of the first result's
+// request, after it read the helper's record, the other run goes on to its end.
+func (l *wake1979Looked) endingTheOtherRun(r *wake1979Refused, unfinished bool) func(id, messageID string) {
+	al, helper, first := r.rig.al, r.rig.parent.id, r.first
+	return func(id, messageID string) {
+		if id != helper || messageID != first {
+			return
+		}
+		l.mu.Lock()
+		l.starts = append(l.starts, time.Now())
+		n := len(l.starts)
+		l.mu.Unlock()
+		if n != 1 {
+			return
+		}
+		r.releaseOther()
+		r.otherFinal.release()
+		over := false
+		for end := time.Now().Add(wake1979Wait); !over && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			rec, err := al.GetSessionLifecycleStore().Load(helper)
+			over = err == nil && al.getActiveTurnState(helper) == nil && !wake1979SlotHeld(al, helper) &&
+				(rec.State == session.LifecycleCompleted) != unfinished
+		}
+		l.mu.Lock()
+		l.over, l.went = over, time.Now()
+		l.mu.Unlock()
+	}
+}
+
+// The other result's run ends just as the first result's refused request looks
+// for it: the record it read still says running, and there is no turn and no
+// held slot.
+func TestIsolationParentWake1979_RefusedRunLooksAgainWhenTheOtherRunEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// A third sub-helper keeps working, so the other run does not finish the
+		// helper and the next look finds nothing to act on either.
+		unfinished bool
+	}{
+		{name: "the_other_run_finishes_the_helper"},
+		{name: "the_other_run_leaves_the_helper_unfinished", unfinished: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Set before the rig starts; it does nothing until the row is ready.
+			var onLook atomic.Pointer[func(id, messageID string)]
+			t.Cleanup(func() { steeredWakeSettleLoadedTestHook = nil })
+			steeredWakeSettleLoadedTestHook = func(id, messageID string) {
+				if look := onLook.Load(); look != nil {
+					(*look)(id, messageID)
+				}
+			}
+			r := wake1979UpToRefusal(t)
+			if tc.unfinished {
+				wake1979ThirdChild(t, r.rig)
+			}
+			looks := &wake1979Looked{}
+			look := looks.endingTheOtherRun(r, tc.unfinished)
+			onLook.Store(&look)
+
+			r.request.release()
+			if !w1hWaitFor(t, wake1979Wait, "the first result's request is done", func() bool {
+				return !wake1979Pending(r.rig, r.first)
+			}) {
+				t.Fatalf("setup: the first result's request did not return\n%s", wake1979Diag(r.rig))
+			}
+			starts, went, over := looks.seen()
+			if len(starts) == 0 || !over {
+				t.Fatalf("setup: the other run did not end inside the first look (looks %d, over %v)\n%s",
+					len(starts), over, wake1979Diag(r.rig))
+			}
+			switch {
+			case len(starts) < 2:
+				t.Errorf("the request looked %d time(s), want it to wait and look again", len(starts))
+			case starts[1].Sub(went) < 40*time.Millisecond:
+				t.Errorf("the second look came %s after the first, want after a wait of about 50ms", starts[1].Sub(went))
+			}
+
+			if tc.unfinished {
+				if !w1hWaitFor(t, wake1979Wait, "the helper's parent is told", func() bool {
+					return len(wake1979Errors(t, r.rig, r.first)) > 0
+				}) {
+					t.Errorf("the helper's parent was not told that the first result could not be consumed\n%s",
+						wake1979Diag(r.rig))
+				}
+				time.Sleep(wake1979Quiet)
+				if later, _, _ := looks.seen(); len(later) != 2 {
+					t.Errorf("the request looked %d time(s), want exactly 2: the second such look in a row refuses",
+						len(later))
+				}
+				if errs := wake1979Errors(t, r.rig, r.first); len(errs) != 1 {
+					t.Errorf("the helper's parent was told %d time(s), want once: %q", len(errs), errs)
+				}
+				wake1979Saved(t, r.rig, r.first)
+				if _, err := os.Lstat(r.rig.copyDir); err != nil {
+					t.Errorf("the helper's copy is gone while its sub-helper's result waits (FR-038): %v", err)
+				}
+				return
+			}
+			r.used(t)
+			wake1979EachUsedOnce(t, r.rig, r.turns, r.sent()...)
+			r.toldNothing(t, "after the other run ended between two looks")
+			if !w1hWaitFor(t, wake1979Wait, "the next answer reaches the parent", func() bool {
+				return len(wake1979Finals(t, r.rig)) == 3
+			}) {
+				t.Errorf("the helper's parent has %d answers of the helper, want 3, the last after the first "+
+					"result was used: %q", len(wake1979Finals(t, r.rig)), wake1979Told(t, r.rig))
+			}
+			wake1979CopyGone(t, r.rig)
+		})
+	}
+}
+
+// wake1979FinishedExternalHelper is a finished helper driven by an external
+// program whose conversation is still retained.
+func wake1979FinishedExternalHelper(t *testing.T, al *AgentLoop) (string, *externalCLIRunSession) {
+	t.Helper()
+	parent := newTestSteeringSession(t, al, adr093Workspace)
+	adr093Persist(t, al, adr093Record(parent, 1, session.LifecycleRunning))
+	helper := newTestSteeringSession(t, al, adr093Workspace)
+	if err := al.GetSessionStore().SetMeta(helper, session.MetaPatch{ParentSessionID: &parent}); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	adr093Persist(t, al, &session.LifecycleRecord{
+		SessionID: helper, Generation: 1, State: session.LifecycleCompleted,
+		OwnerScopeKind: session.OwnerScopeHuman,
+		SteeredBy:      &session.SteeredBy{SteeringSessionID: parent, RootSessionID: parent},
+		WorkspaceID:    adr093Workspace, AgentID: testDefaultAgentID,
+		Origin: &session.Origin{Kind: session.OriginKindDelegate, CallID: "call-wake1979-external"},
+		Is3P:   true, ExternalRunStarted: true,
+	})
+	sess := al.externalRunSession(helper)
+	sess.mu.Lock()
+	sess.started, sess.driver = true, runnertest.NewFakeRunner()
+	sess.mu.Unlock()
+	return helper, sess
+}
+
+// wake1979QueuedWith reports whether the queued run of id has the result.
+func wake1979QueuedWith(al *AgentLoop, id, messageID string) bool {
+	gate := al.steerAdmission()
+	gate.mu.Lock()
+	defer gate.mu.Unlock()
+	for _, entry := range gate.queue {
+		if entry.sessionID == id && queuedSteeringWake(entry.wakeInputs, messageID) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// A finished helper driven by an external program is revived for a saved result
+// while every run slot is taken, and another result's request queues its run
+// first. The first result joins that queued run, and the program conversation
+// the run has to resume stays held.
+func TestIsolationParentWake1979_QueuedRevivalKeepsTheExternalConversation(t *testing.T) {
+	t.Cleanup(func() { steeredWakeBeforeAdmissionTestHook = nil })
+	al, cleanup := newSteerAL(t)
+	t.Cleanup(cleanup)
+	wireSteerCompletionDeps(t, al)
+	helper, sess := wake1979FinishedExternalHelper(t, al)
+	for _, from := range []string{"first", "second"} {
+		message := pauseHandbackMessage(t, "sub-helper-"+from, "wake-"+from)
+		if _, err := al.GetMessageInboxStore().Append(helper, message); err != nil {
+			t.Fatalf("setup: save the %s result: %v", from, err)
+		}
+	}
+	request := func(messageID string, generation int) error {
+		_, err := al.processSteeredSystemWake(context.Background(), bus.InboundMessage{
+			Channel: "system", AsyncOriginAgentID: testDefaultAgentID, AsyncTranscriptSessionID: helper,
+			Content: "sub-helper result",
+			Metadata: map[string]string{
+				"steer_message_id": messageID, "steer_generation": strconv.Itoa(generation),
+			},
+		})
+		return err
+	}
+	// The other helper that takes the only run slot; its entry goes before the loop closes.
+	const other = "wake1979-another-helper"
+	gate := al.steerAdmission()
+	t.Cleanup(func() {
+		gate.mu.Lock()
+		defer gate.mu.Unlock()
+		delete(gate.active, other)
+	})
+	var once sync.Once
+	var queued bool
+	var queuedErr error
+	steeredWakeBeforeAdmissionTestHook = func(id, messageID string) {
+		if id != helper || messageID != "wake-first" {
+			return
+		}
+		rec, err := al.GetSessionLifecycleStore().Load(id)
+		if err != nil || rec.Generation == 1 {
+			return // not revived yet
+		}
+		once.Do(func() {
+			// Every run slot is taken, and the second result's request queues the
+			// revived helper's run before the first one's request asks for it.
+			gate.mu.Lock()
+			gate.resolveCapDetail, gate.resolveCap = nil, func() int { return 1 }
+			gate.active[other] = steerQueueEntry{sessionID: other}
+			gate.mu.Unlock()
+			queued, queuedErr = true, request("wake-second", rec.Generation)
+		})
+	}
+
+	if err := request("wake-first", 1); err != nil {
+		t.Fatalf("setup: the first result's request: %v", err)
+	}
+	rec := wake1979Record(t, al, helper)
+	if !queued || queuedErr != nil || rec.Generation != 2 || rec.State != session.LifecycleQueued ||
+		!wake1979QueuedWith(al, helper, "wake-second") {
+		t.Fatalf("setup: want the helper revived once and its run queued by the second result, "+
+			"got queued %v, error %v, record %+v", queued, queuedErr, rec)
+	}
+	if !wake1979QueuedWith(al, helper, "wake-first") {
+		t.Errorf("the first result did not join the queued run")
+	}
+	al.releaseExternalRunIfIdle(helper)
+	if !driverRetained(sess) {
+		t.Errorf("the helper's program conversation was let go while its results wait in the queued run (FR-038)")
+	}
+	sess.mu.Lock()
+	holds := 0
+	for hold := range sess.reservations {
+		if hold.gen == rec.Generation {
+			holds++
+		}
+	}
+	sess.mu.Unlock()
+	if holds == 0 {
+		t.Errorf("nothing holds the program conversation for the queued run of generation %d", rec.Generation)
+	}
 }
