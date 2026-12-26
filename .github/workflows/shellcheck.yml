@@ -6,7 +6,7 @@
 # to either script (POSIX violation, broken chrome bundling, install
 # abort path) is caught in CI rather than at release time.
 #
-# Three jobs:
+# Four jobs:
 #   1. shellcheck — lints both scripts with `shellcheck -s sh`. install.sh
 #      is POSIX sh; cft-bundle.sh is bash. Both must exit 0.
 #   2. bats — runs both bats test suites. bats is installed via apt on
@@ -18,6 +18,9 @@
 #      setup controls. Needs only bash/flock/pgrep/ps/python3 from the
 #      runner image; it never touches a real lock, /cache or a Fly machine.
 #      Exit 1 = a case failed, 2 = setup error; either fails the job.
+#   4. close-linked-issues — runs scripts/close-linked-issues.test.py against
+#      the script inside close-linked-issues.yml. The GitHub API is a local
+#      fake; no real issue is read or closed.
 name: Shellcheck + bats
 
 on:
@@ -113,3 +116,21 @@ jobs:
 
       - name: Run ci-boot.test.sh
         run: bash deploy/ci-worker/ci-boot.test.sh
+
+  close-linked-issues:
+    name: close-linked-issues self-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install pinned PyYAML
+        run: python3 -I -m pip install --disable-pip-version-check 'PyYAML==6.0.3'
+
+      - name: Run close-linked-issues.test.py
+        run: python3 -I scripts/close-linked-issues.test.py
