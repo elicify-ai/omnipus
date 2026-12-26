@@ -251,11 +251,9 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 		policy.AsWrittenPaths = append(policy.AsWrittenPaths, objects)
 		// On Linux the read rule for objects is opened from the project's link
 		// root without following a link, so a .git or objects swapped for a
-		// link after the check gets no rule. Without a usable root the turn
-		// gets no objects rule at all.
-		if root := projectLinkRoot(in, objects); root != "" {
-			policy.NoLinkRoots = append(policy.NoLinkRoots, root)
-		}
+		// link after the check gets no rule. Without a usable root
+		// projectObjectsBranch is empty and the turn gets no objects rule.
+		policy.NoLinkRoots = append(policy.NoLinkRoots, projectLinkRoot(in, objects))
 	}
 
 	// A5/A6 allowance rules (runtime generations, document prefix, document
@@ -733,12 +731,6 @@ func kernelBranchSet(authored fspolicy.FSPolicy, in TurnPolicyInput, floorWiden 
 	return branches
 }
 
-// recheckedProjectObjectsDir checks again, each time a command's rules are
-// built, that the project objects folder of an isolated copy is a real
-// folder, not a link and not reached through one (#1979 FR-008, FR-011). The copy check before the
-// turn compared it, but the folder can be swapped between two commands of
-// the same turn. When the check fails the turn gets no rule for it and one
-// line is logged; the helper then cannot read the project's history.
 func projectLinkRoot(in TurnPolicyInput, objects string) string {
 	root := filepath.Clean(in.ProjectLinkRoot)
 	if in.ProjectLinkRoot == "" || !filepath.IsAbs(root) || !strings.HasPrefix(objects, root+string(filepath.Separator)) {
@@ -747,6 +739,12 @@ func projectLinkRoot(in TurnPolicyInput, objects string) string {
 	return root
 }
 
+// recheckedProjectObjectsDir checks again, each time a command's rules are
+// built, that the project objects folder of an isolated copy is a real
+// folder, not a link and not reached through one (#1979 FR-008, FR-011). The copy check before the
+// turn compared it, but the folder can be swapped between two commands of
+// the same turn. When the check fails the turn gets no rule for it and one
+// line is logged; the helper then cannot read the project's history.
 func recheckedProjectObjectsDir(dir string) string {
 	if dir == "" {
 		return ""
@@ -780,8 +778,7 @@ func recheckedProjectObjectsDir(dir string) string {
 // The objects grant makes the deny list name the project's own entries one
 // by one; macOS denies these at the link only, never at its target, so a
 // link to /usr or out of the project does not take that target away. The
-// project folder is ProjectLinkRoot, or else the folder holding the topmost
-// .git of the objects path; an entry counts when its folder, with links
+// project folder is ProjectLinkRoot; an entry counts when its folder, with links
 // resolved, lies in that folder resolved. Every other denied path keeps both
 // forms.
 //
@@ -798,12 +795,6 @@ func projectDeniedLinkEntries(in TurnPolicyInput, enumerated, keepBoth []string)
 		return nil
 	}
 	root := projectLinkRoot(in, objects)
-	if root == "" {
-		root = topmostDotGitHolder(objects)
-	}
-	if root == "" {
-		return nil
-	}
 	// Compare folders with their links resolved: the project or the data
 	// folder is often reached through a link (/var leads to /private/var on
 	// macOS), so an entry spelled through it never shares a prefix with the
@@ -836,28 +827,15 @@ func projectDeniedLinkEntries(in TurnPolicyInput, enumerated, keepBoth []string)
 	return links
 }
 
-// topmostDotGitHolder is the folder holding the first ".git" element of p,
-// or "" when p has none.
-func topmostDotGitHolder(p string) string {
-	clean := filepath.Clean(p)
-	parts := strings.Split(clean, string(filepath.Separator))
-	for i, part := range parts {
-		if part == ".git" && i > 0 {
-			holder := strings.Join(parts[:i], string(filepath.Separator))
-			if holder == "" {
-				return ""
-			}
-			return holder
-		}
-	}
-	return ""
-}
-
 // projectObjectsBranch is in.ProjectObjectsDir when it is a usable absolute
-// path, else "". An unusable value grants nothing.
+// path below a usable project link root, else "". An unusable value, or one
+// without that root, grants nothing.
 func projectObjectsBranch(in TurnPolicyInput) string {
 	clean := filepath.Clean(in.ProjectObjectsDir)
 	if in.ProjectObjectsDir == "" || !filepath.IsAbs(clean) || clean != in.ProjectObjectsDir {
+		return ""
+	}
+	if projectLinkRoot(in, clean) == "" {
 		return ""
 	}
 	return clean
