@@ -379,6 +379,28 @@ function VirtualizedMessageListInner({
     estimatedWith.current = average
     reestimateRows(virtualizer, heldOffset)
   }, [virtualizer, measuredHeights, averageRow, heldOffset, rowKeys, rowsDrawn])
+  useLayoutEffect(() => {
+    // Know the height of every drawn row before the browser paints. While the
+    // list scrolls, the virtualizer leaves a newly drawn row to its resize
+    // observer, and the row can be gone again before that reports. The list then
+    // never learns how tall the row is: it goes back and forth between two
+    // ranges in every frame and part of the view stays empty. Read the rows
+    // without a height here, all together. Their heights can bring other rows
+    // into the drawn range, and the next pass reads those. A row that has its
+    // height is not read again here, so this ends as soon as a pass draws no new
+    // row. Later growth comes from the observer, and the average is not touched
+    // (#1772).
+    const unmeasured: { index: number; height: number }[] = []
+    for (const element of scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-index]') ?? []) {
+      const index = Number(element.dataset.index)
+      const key = getItemKey(index)
+      if (measuredHeights.has(key)) continue
+      const height = historyLayoutHeight(element)
+      measuredHeights.set(key, height)
+      unmeasured.push({ index, height })
+    }
+    for (const { index, height } of unmeasured) virtualizer.resizeItem(index, height)
+  })
   const virtualItems = virtualizer.getVirtualItems()
 
   function virtualAnchorOffset(position: string): number | undefined {
