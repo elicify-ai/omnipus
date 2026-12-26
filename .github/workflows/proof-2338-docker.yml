@@ -30,6 +30,14 @@ name: Proof 2338 docker
 # from the recorded tool results, the mounted data folder and docker exec,
 # never from the model's words, and the log is only fixed pass/fail lines.
 #
+# After a container restart, and before the browser row, the driver fetches
+# the proof page from inside the container without the browser. No answer is
+# the page server. The sentence means the miss, if any, is the app: the same
+# read is then recorded with the browser profile moved aside, after a clean
+# stop, and after a hard stop. The restart also reads the page twice in the
+# same chat and once in a new chat, and records whether the address is the
+# proof page and whether the result names a title.
+#
 # A third job runs the same temp rows on the GitHub machine itself, with no
 # container: once with TMPDIR unset for the app, and once with TMPDIR set to
 # a private folder. That job records what happened. It is not a sandbox pass,

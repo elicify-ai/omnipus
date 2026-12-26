@@ -93,6 +93,7 @@ The today/broken/allowed-folder passes never change the job verdict.
 """
 
 import argparse
+import base64
 import copy
 import hashlib
 import json
@@ -106,6 +107,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -932,6 +934,19 @@ def restart_steps(base_steps):
                         pass  # not in RESTART_NAMES
                     out.append(clone)
                     break
+    if any(step.get("name") == "browser-read-r2" for step in out):
+        out.append({
+            "name": "browser-reread-same", "kind": "browser",
+            "url_path": mock_model.PROOF_PAGE_PATH + "?r2=2",
+            "stdout_marker": "BROWSER-OK-2338", "host_check": None,
+            "needs_parts": ("browser",), "same_chat": True,
+        })
+        out.append({
+            "name": "browser-reread-new", "kind": "browser",
+            "url_path": mock_model.PROOF_PAGE_PATH + "?r2=3",
+            "stdout_marker": "BROWSER-OK-2338", "host_check": None,
+            "needs_parts": ("browser",),
+        })
     return out
 
 
@@ -2286,12 +2301,23 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                 continue
 
         prompt = scripted_prompt(step["kind"], step, stand_in_base)
+        sender = None
+        if step.get("same_chat"):
+            session_id = _session_for_url(
+                sessions_dir, stand_in_base.rstrip("/") + mock_model.PROOF_PAGE_PATH + "?r2=1")
+            if not (session_id and host_port and token):
+                failed += 1
+                remember(False, "page-read-evidenced", "no-session")
+                out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
+                    f"expected=page-read-evidenced seen=no-session FAIL")
+                continue
+            sender = _make_same_chat_exec(host_port, token, session_id, prompt)
         finish_watch = None
         if step.get("kind") == "browser" and container:
             finish_watch = watch_chrome(container)
         try:
             tries, call, result_text, last_rc, ms, lost_tries = run_step(
-                step, container, sessions_dir, prompt)
+                step, container, sessions_dir, prompt, local_exec=sender)
         finally:
             chrome_seen = finish_watch() if finish_watch is not None else None
         common = (f"ms={ms} exit={last_rc if last_rc is not None else 'none'} "
@@ -2382,6 +2408,9 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                        f"program_temp={program}")
             if substitution_refused(result_text or "") and seen != "substitution-refused":
                 extras += " substitution=refused"
+        if step.get("kind") == "browser":
+            proof, title, sentence = browse_facts(result_text or "")
+            extras += f" proof_page={proof} title={title} sentence={sentence}"
         out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
             f"expected={expected} seen={seen} "
             f"policy_error={'yes' if policy_error else 'no'} {common}{lost}{extras} {verdict}")
@@ -2445,6 +2474,213 @@ def _off(status):
 
 def _permissive(status):
     return isinstance(status, dict) and status.get("mode") == "permissive"
+
+
+def _session_for_url(sessions_dir, url):
+    best = ""
+    best_m = -1.0
+    try:
+        candidates = list(Path(sessions_dir).glob("*/transcript.jsonl"))
+    except OSError:
+        return ""
+    for candidate in candidates:
+        try:
+            text = candidate.read_text(encoding="utf-8", errors="replace")
+            stamp = candidate.stat().st_mtime
+        except OSError:
+            continue
+        if url and url not in text:
+            continue
+        if stamp >= best_m:
+            best_m = stamp
+            best = candidate.parent.name
+    return best
+
+
+def _ws_send(sock, text):
+    data = text.encode("utf-8")
+    mask = os.urandom(4)
+    n = len(data)
+    header = bytearray([0x81])
+    if n < 126:
+        header.append(0x80 | n)
+    elif n < 65536:
+        header.append(0x80 | 126)
+        header += n.to_bytes(2, "big")
+    else:
+        header.append(0x80 | 127)
+        header += n.to_bytes(8, "big")
+    masked = bytes(byte ^ mask[i % 4] for i, byte in enumerate(data))
+    sock.sendall(bytes(header) + mask + masked)
+
+
+def _ws_say(port, token, session_id, prompt):
+    """One more message in a chat that already exists. The socket stays open
+    so the turn is not cut off."""
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    try:
+        sock = socket.create_connection(("127.0.0.1", int(port)), timeout=15)
+    except OSError:
+        return False
+    try:
+        sock.sendall(
+            (f"GET /api/v1/chat/ws HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+             "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+             f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+             ).encode("ascii"))
+        sock.settimeout(10)
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = sock.recv(4096)
+            if not chunk:
+                return False
+            buf += chunk
+        if b" 101 " not in buf.split(b"\r\n", 1)[0]:
+            return False
+
+        def drain():
+            try:
+                while sock.recv(65536):
+                    pass
+            except OSError:
+                return
+
+        threading.Thread(target=drain, daemon=True).start()
+        _ws_send(sock, json.dumps({"type": "auth", "token": token}))
+        _ws_send(sock, json.dumps({
+            "type": "message", "content": prompt, "agent_id": AGENT_ID,
+            "session_id": session_id,
+        }))
+        time.sleep(1)
+        return True
+    except OSError:
+        return False
+
+
+def _make_same_chat_exec(port, token, session_id, prompt):
+    def run(_prompt):
+        return (0 if _ws_say(port, token, session_id, prompt) else 1), ""
+    return run
+
+
+def fetch_page_in_container(container, url):
+    """The page, from inside the container, without the browser. The body is
+    not printed."""
+    sentence = shlex.quote(mock_model.PROOF_PAGE_TEXT)
+    script = (
+        "url=" + shlex.quote(url) + "; body=''; "
+        "if command -v curl >/dev/null 2>&1; then "
+        "body=$(curl -fsS --max-time 15 \"$url\" 2>/dev/null || true); "
+        "elif command -v wget >/dev/null 2>&1; then "
+        "body=$(wget -qO- --timeout=15 \"$url\" 2>/dev/null || true); "
+        "elif command -v python3 >/dev/null 2>&1; then "
+        "body=$(python3 -c 'import sys,urllib.request\n"
+        "print(urllib.request.urlopen(sys.argv[1], timeout=15).read().decode(\"utf-8\",\"replace\"))' "
+        "\"$url\" 2>/dev/null || true); "
+        "else echo FETCH=no-tool; exit 0; fi; "
+        "if [ -z \"$body\" ]; then echo FETCH=no-answer; "
+        "elif printf '%s' \"$body\" | grep -F -q " + sentence + "; then echo FETCH=sentence; "
+        "else echo FETCH=other; fi"
+    )
+    result = docker(["exec", container, "/bin/sh", "-c", script], timeout=30)
+    for line in (result.stdout or "").splitlines():
+        if line.startswith("FETCH="):
+            return line.split("=", 1)[1].strip() or "no-answer"
+    return "no-answer"
+
+
+def _lock_snapshot(data_dir):
+    wanted = ("SingletonLock", "SingletonSocket", "SingletonCookie")
+    found = []
+    target = ""
+    root = Path(data_dir) / "browser"
+    if root.is_dir():
+        for dirpath, _dirnames, _filenames in os.walk(root):
+            for name in wanted:
+                path = Path(dirpath) / name
+                if (path.exists() or path.is_symlink()) and name not in found:
+                    found.append(name)
+                if name == "SingletonLock" and path.is_symlink() and not target:
+                    target = os.readlink(path)
+    names = ",".join(name for name in wanted if name in found) or "none"
+    return names, target
+
+
+def _move_profiles(data_dir):
+    src = Path(data_dir) / "browser" / "profiles"
+    if not src.exists():
+        return "absent"
+    dest = Path(data_dir) / "browser" / "profiles-aside"
+    n = 2
+    while dest.exists():
+        dest = Path(data_dir) / "browser" / f"profiles-aside-{n}"
+        n += 1
+        if n > 20:
+            return "not-moved"
+    try:
+        src.rename(dest)
+    except OSError:
+        return "not-moved"
+    return "moved"
+
+
+def _container_facts(container):
+    host = docker(["exec", container, "hostname"], timeout=15)
+    hostname = (host.stdout or "").strip() if host.returncode == 0 else ""
+    script = (
+        "for d in /proc/[0-9]*; do "
+        "c=$(cat \"$d/comm\" 2>/dev/null) || continue; "
+        "case \"$c\" in *chrome*) echo ${d#/proc/};; esac; done"
+    )
+    procs = docker(["exec", container, "/bin/sh", "-c", script], timeout=15)
+    pids = [line.strip() for line in (procs.stdout or "").splitlines()
+            if line.strip().isdigit()]
+    return hostname, pids
+
+
+def _lock_compare(target, hostname, pids):
+    if not target or "-" not in target:
+        return "absent", "absent"
+    host, _, pid = target.rpartition("-")
+    host_equal = "yes" if hostname and host == hostname else "no"
+    pid_equal = "yes" if pid and pid in pids else "no"
+    return host_equal, pid_equal
+
+
+def browser_stop_cases(container, data_dir, sessions_dir, host_port, token,
+                       stand_in, image_kind):
+    """Three recorded reads. The profile is moved aside, not deleted. A clean
+    stop and a hard stop are separate. None of these is a pass."""
+    step = {"name": "browser-stop-case", "kind": "browser",
+            "url_path": mock_model.PROOF_PAGE_PATH,
+            "stdout_marker": "BROWSER-OK-2338"}
+    prompt = scripted_prompt("browser", step, stand_in)
+
+    def cycle(kind, stop, move):
+        if stop == "stop":
+            docker(["stop", "-t", "10", container], timeout=40)
+        elif stop == "kill":
+            docker(["kill", container], timeout=20)
+        names, target = _lock_snapshot(data_dir)
+        moved = _move_profiles(data_dir) if move else "kept"
+        if docker(["start", container], timeout=30).returncode != 0 or not wait_health(host_port):
+            out(f"browser-case kind={kind} result=not-run locks={names} profile={moved}")
+            return
+        tries, call, text, _rc, _ms, _lost = run_step(
+            step, container, sessions_dir, prompt)
+        seen = "no-tool-call" if call is None else judge_step(
+            step, text, None, None, None)[2]
+        proof, title, sentence = browse_facts(text or "")
+        hostname, pids = _container_facts(container)
+        host_equal, pid_equal = _lock_compare(target, hostname, pids)
+        out(f"image={image_kind} browser-case kind={kind} locks={names} "
+            f"host_equal={host_equal} pid_equal={pid_equal} profile={moved} "
+            f"seen={seen} proof_page={proof} title={title} sentence={sentence} "
+            f"tries={tries} record")
+
+    cycle("profile-aside", "stop", True)
+    cycle("clean-stop", "stop", False)
+    cycle("hard-stop", "kill", False)
 
 
 def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
@@ -2592,6 +2828,13 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             if judged and enforce and not _enforcing(status):
                 fail_reason("post-restart-mode-lost", sandbox=pass_name)
                 return None
+            page_base = stand_in_url(mock_port, False)
+            plain_fetch = fetch_page_in_container(
+                container, page_base + mock_model.PROOF_PAGE_PATH)
+            restart_fetch = fetch_page_in_container(
+                container, page_base + mock_model.PROOF_PAGE_PATH + "?r2=1")
+            out(f"page-fetch which=plain result={plain_fetch}")
+            out(f"page-fetch which=restart result={restart_fetch}")
             p2, f2, n2, tools2, rows2 = run_rows(
                 pass_name + "-restart", judged, restart, container,
                 sessions_dir, data_dir, shared_dir, tools_present, parts_present,
@@ -2605,6 +2848,10 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             not_judged += n2
             judged_tools |= tools2
             rows.update(rows2)
+            if restart_fetch == "sentence":
+                browser_stop_cases(
+                    container, data_dir, sessions_dir, host_port, token,
+                    page_base, layout["kind"])
             out(f"restart sandbox={pass_name} end")
         out(f"SUMMARY sandbox={pass_name} label={args.label} sha={args.sha} "
             f"passed={passed} failed={failed} not_judged={not_judged}")
@@ -3094,8 +3341,11 @@ def self_test():
 
     # Restart table: every first-pass name has an r2 row with a fresh name.
     r2 = restart_steps(ENFORCE_STEPS)
-    check("restart-count", len(r2) == len(RESTART_NAMES))
-    check("restart-names", all(s["name"].endswith("-r2") for s in r2))
+    extra_reads = ("browser-reread-same", "browser-reread-new")
+    check("restart-count", len(r2) == len(RESTART_NAMES) + len(extra_reads))
+    check("restart-names",
+          all(s["name"].endswith("-r2") or s["name"] in extra_reads for s in r2)
+          and all(name in {s["name"] for s in r2} for name in extra_reads))
     check("restart-kernel-control",
           any(s["name"] == "sub-kernel-write-r2" and s.get("control") == "sub-script-write-r2"
               for s in r2))
@@ -3541,6 +3791,32 @@ def self_test():
         None, True, None, ())
     check("tmp-direct-off-path-guard", not ok and seen == "path-guard-refused")
     check("path-guard-never-counts-as-sandbox", "path-guard-refused" in REFUSAL_SEEN)
+    query_page = ""
+    page_port = free_stand_in_port()
+    page_server = mock_model.start_mock(page_port) if page_port else None
+    if page_server and wait_for_port(page_port):
+        try:
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{page_port}{mock_model.PROOF_PAGE_PATH}?r2=1",
+                    timeout=5) as reply:
+                query_page = reply.read().decode("utf-8", "replace")
+        except (urllib.error.URLError, TimeoutError, OSError):
+            query_page = ""
+    if page_server:
+        page_server.stop()
+    check("proof-page-query-serves-the-sentence",
+          mock_model.PROOF_PAGE_TEXT in query_page and "<title>proof2338</title>" in query_page)
+    reread = {step["name"]: step for step in restart_steps(ENFORCE_STEPS)}
+    check("browser-reread-same-chat",
+          reread["browser-reread-same"].get("same_chat") is True
+          and reread["browser-reread-same"]["url_path"].endswith("?r2=2"))
+    check("browser-reread-new-chat",
+          not reread["browser-reread-new"].get("same_chat")
+          and reread["browser-reread-new"]["url_path"].endswith("?r2=3"))
+    proof, title, sentence = browse_facts(
+        '{"url": "http://127.0.0.1/proof2338.html?r2=1", "title": ""}\nnot found')
+    check("browse-facts-empty-title",
+          proof == "yes" and title == "no" and sentence == "no")
     check("split-ran-is-ok", browser_split(True, "ran") == "ok")
     check("split-other-stays-open", browser_split(True, "other") == "app-or-proof")
     out(f"SELFTEST passed={checks - len(failures)} failed={len(failures)}"
@@ -3904,6 +4180,181 @@ def run_local_check(args):
         _stop_started(proc)
 
 
+def browse_facts(text):
+    """Whether the navigate result names the proof page and a title, and
+    whether the sentence is in the tool text. The address is not returned."""
+    body = text or ""
+    sentence = "yes" if mock_model.PROOF_PAGE_TEXT in body else "no"
+    proof, title = "no", "no"
+    for line in body.splitlines():
+        piece = line.strip()
+        if not piece.startswith("{"):
+            continue
+        try:
+            obj = json.loads(piece)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict) or "url" not in obj:
+            continue
+        path = urllib.parse.urlparse(str(obj.get("url") or "")).path
+        if path == mock_model.PROOF_PAGE_PATH:
+            proof = "yes"
+        if str(obj.get("title") or "").strip():
+            title = "yes"
+    return proof, title, sentence
+
+
+def _stop_like_container(proc):
+    """TERM, then KILL after 10 seconds. The same order a container stop uses."""
+    if proc is None or proc.poll() is not None:
+        return "already-stopped"
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except OSError:
+        proc.terminate()
+    try:
+        proc.wait(timeout=10)
+        return "term"
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        proc.wait(timeout=10)
+        return "kill"
+
+
+def _profile_lock_line(data_dir):
+    """Lock names only, and whether the lock's machine and process match this
+    machine and a process that is still there. No names of machines or paths."""
+    wanted = ("SingletonLock", "SingletonSocket", "SingletonCookie")
+    found = []
+    target = ""
+    root = Path(data_dir) / "browser"
+    if root.is_dir():
+        for dirpath, _dirnames, _filenames in os.walk(root):
+            for name in wanted:
+                path = Path(dirpath) / name
+                if (path.exists() or path.is_symlink()) and name not in found:
+                    found.append(name)
+                if name == "SingletonLock" and path.is_symlink() and not target:
+                    target = os.readlink(path)
+    names = ",".join(name for name in wanted if name in found) or "none"
+    if not target or "-" not in target:
+        return f"locks={names} host_equal=absent pid_state=absent"
+    host, _, pid = target.rpartition("-")
+    host_equal = "yes" if host == socket.gethostname() else "no"
+    if pid.isdigit() and Path("/proc", pid).exists():
+        pid_state = "alive"
+    elif pid.isdigit():
+        pid_state = "dead"
+    else:
+        pid_state = "other"
+    return f"locks={names} host_equal={host_equal} pid_state={pid_state}"
+
+
+def _browse_line(binary, env, sessions_dir, stand_in, step):
+    prompt = scripted_prompt("browser", step, stand_in)
+    tries, call, text, last_rc, ms, lost = run_step(
+        step, None, sessions_dir, prompt, local_exec=_local_runner(binary, env))
+    if call is None or text is None:
+        seen = "no-tool-call" if call is None else "no-tool-result"
+        proof = title = sentence = "no"
+    else:
+        _ok, _expected, seen, _policy = judge_step(step, text, None, None, None)
+        proof, title, sentence = browse_facts(text)
+    return (f"name={step['name']} seen={seen} proof_page={proof} title={title} "
+            f"sentence={sentence} ms={ms} "
+            f"exit={last_rc if last_rc is not None else 'none'} tries={tries} "
+            f"lost_tries={lost}")
+
+
+def run_browser_restart(args):
+    """Start, read the page, stop as a container does, start on the same data,
+    read again. Also read the restart row's address, which the page server
+    may not serve. The tool text is not printed."""
+    repo = Path(args.repo).resolve()
+    pair = read_model_pair(repo)
+    if pair is None:
+        return 2
+    provider, model, key_ref, _catalog = pair
+    binary = str(Path(args.binary).resolve())
+    home = Path(args.home).resolve()
+    home.mkdir(parents=True, exist_ok=True)
+    data_dir = _fresh_child(home, "data")
+    if data_dir is None:
+        fail_reason("local-data-dir-exhausted")
+        return 2
+    mock_port = free_stand_in_port()
+    gw_port = free_localhost_port()
+    if mock_port is None or gw_port is None:
+        fail_reason("stand-in-port-unavailable")
+        return 2
+    mock = mock_model.start_mock(mock_port)
+    if not wait_for_port(mock_port):
+        fail_reason("mock-server-start-failed")
+        return 2
+    api_base = stand_in_url(mock_port, local=True)
+    out("stand-in=loopback port-band=dev-range")
+    env = os.environ.copy()
+    env["OMNIPUS_HOME"] = str(data_dir)
+    env["OMNIPUS_MASTER_KEY"] = secrets.token_hex(32)
+    env["OMNIPUS_GATEWAY_HOST"] = "127.0.0.1"
+    plain = {"name": "browser-read", "kind": "browser",
+             "url_path": mock_model.PROOF_PAGE_PATH}
+    query = {"name": "browser-read-r2", "kind": "browser",
+             "url_path": mock_model.PROOF_PAGE_PATH + "?r2=1"}
+    proc = None
+    log_handle = None
+    try:
+        if not write_config(data_dir, provider, model, key_ref, api_base,
+                            account=True, gateway_port=gw_port):
+            fail_reason("config-write-failed", sandbox="local")
+            return 2
+        seed = subprocess.run(
+            [binary, "credentials", "set", key_ref,
+             "proof2338-scripted-placeholder-" + secrets.token_hex(8)],
+            env=env, capture_output=True, text=True, timeout=60)
+        if seed.returncode != 0:
+            fail_reason("credential-seed-failed", sandbox="local")
+            return 2
+        proc, log_handle = _start_local_binary(binary, env, home / "gateway.log")
+        if not wait_health(gw_port):
+            fail_reason("gateway-not-ready", sandbox="local")
+            return 2
+        token = read_cli_token(data_dir)
+        print_status_line("local", fetch_sandbox_status(gw_port, token))
+        sessions = data_dir / "sessions"
+        out("local-browse which=plain " + _browse_line(
+            binary, env, sessions, api_base, plain))
+        out("local-browse which=query " + _browse_line(
+            binary, env, sessions, api_base, query))
+        out("local-profile " + _profile_lock_line(data_dir))
+        how = _stop_like_container(proc)
+        proc = None
+        out(f"local-stop how={how}")
+        if log_handle is not None:
+            log_handle.close()
+            log_handle = None
+        proc, log_handle = _start_local_binary(binary, env, home / "gateway-again.log")
+        if not wait_health(gw_port):
+            fail_reason("gateway-not-ready-after-stop", sandbox="local")
+            return 2
+        token = read_cli_token(data_dir)
+        print_status_line("local-again", fetch_sandbox_status(gw_port, token))
+        out("local-browse which=plain-after " + _browse_line(
+            binary, env, sessions, api_base, plain))
+        out("local-browse which=query-after " + _browse_line(
+            binary, env, sessions, api_base, query))
+        out("local-profile-after " + _profile_lock_line(data_dir))
+        return 0
+    finally:
+        _stop_started(proc)
+        if log_handle is not None:
+            log_handle.close()
+        mock.stop()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--mode", choices=("scripted",), default="scripted")
@@ -3918,6 +4369,7 @@ def main():
     parser.add_argument("--result", action="append", default=[])
     parser.add_argument("--local-check", action="store_true")
     parser.add_argument("--host-tmp", action="store_true")
+    parser.add_argument("--browser-restart", action="store_true")
     parser.add_argument("--binary", default="")
     parser.add_argument("--home", default="")
     args = parser.parse_args()
@@ -3932,6 +4384,10 @@ def main():
         if not (args.binary and args.home and args.repo):
             parser.error("--host-tmp needs --binary, --home and --repo")
         sys.exit(run_host_tmp(args))
+    if args.browser_restart:
+        if not (args.binary and args.home and args.repo):
+            parser.error("--browser-restart needs --binary, --home and --repo")
+        sys.exit(run_browser_restart(args))
     if args.combine:
         ok, reason = combine_verdict(args.result)
         out(f"COMBINED ok={'yes' if ok else 'no'} reason={reason}")

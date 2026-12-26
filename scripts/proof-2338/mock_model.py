@@ -46,6 +46,12 @@ PROOF_PLAIN_MARKER = "PROOF2338-PLAIN:"
 SELF_CHECK_COMMAND = "echo proof-2338-selfcheck"
 WORKER_SYSTEM_SNIPPET = "You are General Purpose"
 PROOF_PAGE_PATH = "/proof2338.html"
+
+
+def proof_page_request(path):
+    """The proof page, with or without a query. The query is how a later read
+    is a different address; the page itself does not change."""
+    return (path or "").split("?", 1)[0] == PROOF_PAGE_PATH
 PROOF_PAGE_TEXT = "BROWSER-OK-2338 the proof page served its fixed sentence"
 BROWSER_SELECTOR = "#proof-line"
 TOOL_CALL_ID_PREFIX = "call_proof2338_"
@@ -386,7 +392,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        if self.path == PROOF_PAGE_PATH:
+        if proof_page_request(self.path):
             self._send(200, f"<!doctype html><title>proof2338</title>"
                             f"<p id=\"proof-line\">{PROOF_PAGE_TEXT}</p>",
                        "text/html; charset=utf-8")
