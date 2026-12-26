@@ -116,6 +116,17 @@ test('S-07/S-08: a served DeepSeek model offers radios with no Medium',async({pa
  expect((await radios.allTextContents()).map(s=>s.trim()).slice(1)).toEqual(['Provider default','Off','Low','High','Max'])
  await expect(page.getByRole('radio',{name:'Medium',exact:true})).toHaveCount(0)
 })
+// The effort chip must appear when the chat is opened while the agents answer
+// is still on the wire (held back for 2 s here; #2162). Same real gateway,
+// catalog and session as the row above; the chip appears once the answer
+// lands, seeded with the agent's model as a real value (not the button's
+// placeholder).
+test('S-07/S-08: a chat opened while the agents answer is held back shows the effort chip once it lands',async({page,effort})=>{
+ await page.route('**/api/v1/agents',async route=>{await new Promise(r=>setTimeout(r,2000));await route.continue()})
+ await open(page,effort)
+ await expect(page.getByTestId('effort-chip')).toBeVisible()
+ await expect(page.getByTestId('composer-model-selector')).toHaveAttribute('aria-label',`Model selector, currently ${MODEL}`)
+})
 test('S-13: the first actual WebSocket message carries the exact pair and High across a pre-send refresh',async({page,effort})=>{
  const sends=observeSends(page);await open(page,effort)
  await page.getByTestId('composer-model-selector').click();await page.getByText(MODEL,{exact:true}).last().click()
