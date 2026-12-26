@@ -279,9 +279,11 @@ If `type` is omitted, transport is auto-detected: a `url` being set implies `sse
 
 ### Where `npx` and `uvx` keep their downloads
 
-Omnipus gives every `stdio` server a folder of its own for downloaded packages: `cache/mcp/<server>` in the data folder, readable only by the account Omnipus runs as. Servers started with `npx` or `uvx` need it, because the sandbox does not let them write to the home folder. Omnipus sets four environment variables for the server: `npm_config_cache`, `UV_CACHE_DIR`, `UV_TOOL_DIR` and `UV_PYTHON_INSTALL_DIR`. A value you set yourself in `env` or `env_file` is used instead; under the sandbox, the server must be able to write there.
+With the sandbox in Enforce on Linux, a `stdio` server cannot write to the home folder, where `npx` and `uvx` normally keep downloaded packages. Omnipus then gives every `stdio` server a folder of its own: `cache/mcp/<server>` in the data folder, readable only by the account Omnipus runs as. It sets four environment variables for the server: `npm_config_cache`, `UV_CACHE_DIR`, `UV_TOOL_DIR` and `UV_PYTHON_INSTALL_DIR`. A value you set yourself in `env` or `env_file` is used instead; the server must be able to write there.
 
-The first start downloads the packages again, even if they are already in your home folder. With the sandbox in Enforce, agents cannot write to these folders. Removing the server deletes its folder.
+The first start in Enforce downloads the packages again, even if they are already in your home folder. Agents cannot write to these folders. Removing the server deletes its folder.
+
+In Permissive or Off, without Landlock support in the kernel, and on macOS and Windows, Omnipus sets none of these variables and creates no folder: `npx` and `uvx` use the home folder.
 
 ### Ports a server can reach
 

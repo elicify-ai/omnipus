@@ -399,7 +399,8 @@ func ResolveServerHeaderRefs(
 // base values (and an operator may use the OMNIPUS_CHILD_* rename escape hatch
 // the allowlist documents).
 //
-// Last, addServerCache points npx and uvx at the server's cache folder.
+// Last, when the server will be confined, addServerCache points npx and uvx at
+// the server's cache folder.
 func buildStdioServerEnv(name string, cfg config.MCPServerConfig) ([]string, error) {
 	// Build environment variables with proper override semantics.
 	// Use a map to ensure config variables override file variables.
@@ -433,8 +434,12 @@ func buildStdioServerEnv(name string, cfg config.MCPServerConfig) ([]string, err
 		envMap[k] = v
 	}
 
-	if err := addServerCache(name, envMap); err != nil {
-		return nil, err
+	// Without kernel rules the server can write to HOME, so npx and uvx keep
+	// their downloads there.
+	if sandbox.StartLockedConfines() {
+		if err := addServerCache(name, envMap); err != nil {
+			return nil, err
+		}
 	}
 
 	// Convert map to slice.
@@ -447,9 +452,9 @@ func buildStdioServerEnv(name string, cfg config.MCPServerConfig) ([]string, err
 
 // addServerCache sets the four variables that tell npx and uvx where to keep
 // what they download, to folders below the data folder. By default both write
-// below HOME, which the sandbox refuses in Enforce, so the server would not
-// start. HOME itself stays as it is. A variable that env already has is the
-// person's own value and stays; when all four are set, no folder is created.
+// below HOME, which a confined server may not do, so it would not start. HOME
+// itself stays as it is. A variable that env already has is the person's own
+// value and stays; when all four are set, no folder is created.
 func addServerCache(name string, env map[string]string) error {
 	const npmCache = "npm_config_cache"
 	isSet := func(key string) bool {
