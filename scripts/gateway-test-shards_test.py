@@ -504,6 +504,44 @@ class MemoryWatchTests(unittest.TestCase):
         self.assertEqual(process.wait(timeout=10), 0)
         self.assertRegex(rest, r"memory watch: end after .*lowest free 300 MiB.*highest swap used 2500 MiB")
 
+    def warnings_for(self, *free):
+        """The warning lines and the exit code of a run that sees these values of free memory."""
+        temp = tempfile.TemporaryDirectory(prefix="memory-watch-")
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "meminfo"
+        self.meminfo(free[0], 4000)
+        process = subprocess.Popen(
+            [sys.executable, str(self.script), "--meminfo", str(self.path),
+             "--sample-seconds", "0.02", "--report-seconds", "0.1"],
+            stdout=subprocess.PIPE, text=True)
+        self.addCleanup(process.stdout.close)
+        self.addCleanup(process.kill)
+        lines = []
+        for value in free:
+            self.meminfo(value, 4000)
+            for _ in range(200):
+                lines.append(process.stdout.readline())
+                if f"min: free now {value} MiB" in lines[-1]:
+                    break
+            else:
+                self.fail(f"no report with {value} MiB")
+        process.terminate()
+        lines += process.stdout.read().splitlines(True)
+        return [line for line in lines if "::warning" in line], process.wait(timeout=10)
+
+    def test_low_memory_warns_exactly_once_and_stays_green(self):
+        for free in ((9000, 2047, 1500, 9000, 300), (2047, 2047)):
+            with self.subTest(free=free):
+                warnings, code = self.warnings_for(*free)
+                self.assertEqual(code, 0)
+                self.assertEqual(len(warnings), 1, warnings)
+                self.assertTrue(warnings[0].startswith("::warning::"), warnings)
+                self.assertIn("free memory is 2047 MiB, below 2048 MiB", warnings[0])
+                self.assertIn("run the two parts of this half one after the other", warnings[0])
+
+    def test_memory_at_the_limit_or_above_does_not_warn(self):
+        self.assertEqual(self.warnings_for(9000, 2048, 2049), ([], 0))
+
     def test_unreadable_meminfo_is_an_error(self):
         result = subprocess.run([sys.executable, str(self.script), "--meminfo", "/nonexistent/meminfo"],
                                 text=True, capture_output=True, check=False)

@@ -8,6 +8,9 @@ It samples /proc/meminfo every few seconds and prints a line once a minute, so
 that a machine that is cut off still leaves its figures in the job log. Start
 it outside any `out=$(...)` capture, or its lines are held back too.
 
+The first time the lowest free memory is under LOW_MIB it prints one warning
+for the run page. The warning does not change the exit code.
+
 free = MemAvailable; swap used = SwapTotal - SwapFree.
 """
 
@@ -15,6 +18,8 @@ import argparse
 import signal
 import sys
 import time
+
+LOW_MIB = 2048
 
 
 def read_mib(path):
@@ -40,6 +45,7 @@ def main():
     start = reported = time.monotonic()
     total, free, swap_total, swap = read_mib(args.meminfo)
     lowest, highest = free, swap
+    warned = False
 
     def report(label):
         print(f"memory watch: {label} {(time.monotonic() - start) / 60:.1f} min: "
@@ -53,6 +59,10 @@ def main():
             time.sleep(args.sample_seconds)
             _, free, _, swap = read_mib(args.meminfo)
             lowest, highest = min(lowest, free), max(highest, swap)
+            if lowest < LOW_MIB and not warned:
+                warned = True
+                print(f"::warning::Low memory: lowest free memory is {lowest} MiB, below {LOW_MIB} MiB. To prevent "
+                      "a cut-off machine, run the two parts of this half one after the other.", flush=True)
             if time.monotonic() - reported >= args.report_seconds:
                 reported = time.monotonic()
                 report("after")
