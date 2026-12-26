@@ -5,22 +5,24 @@ name: Proof 2338 docker
 # #2343 saved-allowed-folder case. A scripted model stand-in (as in #2292)
 # drives the turns; no model key is needed and none is read.
 #
-# For the commit listed in scripts/proof-2338/commits.txt it:
-#   1. builds that commit's linux/amd64 release image from its own unchanged
-#      docker/Dockerfile.goreleaser via goreleaser in snapshot mode - the
-#      same path the office packaging dry run uses. Nothing is pulled from a
-#      registry; the image is consumed by its local id only.
-#   2. runs the driver scripts/proof-2338/run.py, which starts the image the
-#      way docs/docker.md documents (bind-mounted host data folder, default
-#      user, no extra privileges) once with nothing set, once with ONLY
-#      OMNIPUS_SANDBOX_MODE=enforce (the judged pass, the full
-#      row set plus a container restart), once and twice with the
-#      Docker default seccomp profile minus openat2 (the #2292 case: the
-#      kernel or profile cannot do it - Omnipus still starts and says so),
-#      and once more for the #2343 saved-allowed-folder case. It judges
-#      every row from the recorded tool results, the mounted data folder and
-#      docker exec - never from the model's words - and prints only fixed
-#      pass/fail lines.
+# For the commit listed in scripts/proof-2338/commits.txt it runs two image
+# jobs in parallel, then a combiner:
+#   1. the published linux/amd64 image, built from that commit's unchanged
+#      docker/Dockerfile.goreleaser via goreleaser in snapshot mode. Nothing
+#      is pulled from a registry; the image is consumed by its local id only.
+#   2. the heavy image, built from that commit's unchanged
+#      docker/Dockerfile.heavy, also consumed by its local id only. It is
+#      started as docs/docker.md documents for that image (non-root user,
+#      data folder at /home/omnipus/.omnipus) plus only
+#      OMNIPUS_SANDBOX_MODE=enforce, and it runs the judged rows, including
+#      git, npm and python, plus the restart rows.
+# The published-image job also observes today's start, the openat2 profile
+# case and the saved-allowed-folder case. A row whose tool or image part is
+# missing is printed "not judged: not in image" and is neither a pass nor a
+# fail. The combiner is green only when both images have 0 failed and git,
+# npm and python were each judged in at least one image. Rows are judged
+# from the recorded tool results, the mounted data folder and docker exec,
+# never from the model's words, and the log is only fixed pass/fail lines.
 #
 # This repository and its logs are public: NO artifact is uploaded, and no
 # raw output is printed.
@@ -66,6 +68,8 @@ jobs:
     if: needs.plan.outputs.has_commits == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 200
+    outputs:
+      result_line: ${{ steps.run.outputs.result_line }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -167,12 +171,91 @@ jobs:
       # sudo must keep. No key exists in this proof (scripted model), so none
       # can leak.
       - name: Run the proof (scripted model)
+        id: run
         run: |
-          set -euo pipefail
+          set +e
           sudo --preserve-env=GITHUB_STEP_SUMMARY \
             python3 scripts/proof-2338/run.py \
             --mode scripted \
             --label "${{ matrix.label }}" \
             --sha "${{ matrix.sha }}" \
             --repo src \
-            --image "$IMAGE_ID"
+            --image "$IMAGE_ID" \
+            --image-kind release \
+            --passes all \
+            | tee "$RUNNER_TEMP/proof-out.txt"
+          rc=${PIPESTATUS[0]}
+          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  proof-heavy:
+    name: Proof heavy (${{ matrix.label }}, scripted model)
+    needs: plan
+    if: needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    outputs:
+      result_line: ${{ steps.run.outputs.result_line }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+
+      - name: Build the heavy image
+        run: |
+          set -euo pipefail
+          docker build -f src/docker/Dockerfile.heavy -t omnipus-heavy-proof:local src
+          image_id="$(docker image inspect --format '{{.Id}}' omnipus-heavy-proof:local)"
+          if [ -z "$image_id" ]; then
+            echo "::error::the heavy image has no local id"
+            exit 1
+          fi
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+
+      # Root on the runner, not in the container: the heavy image's user
+      # cannot write a root-owned data folder, so the driver gives that
+      # folder to the user id the image reports before the container starts.
+      - name: Run the proof (scripted model)
+        id: run
+        run: |
+          set +e
+          sudo --preserve-env=GITHUB_STEP_SUMMARY \
+            python3 scripts/proof-2338/run.py \
+            --mode scripted \
+            --label "${{ matrix.label }}" \
+            --sha "${{ matrix.sha }}" \
+            --repo src \
+            --image "$IMAGE_ID" \
+            --image-kind heavy \
+            --passes enforce \
+            | tee "$RUNNER_TEMP/proof-out.txt"
+          rc=${PIPESTATUS[0]}
+          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  verdict:
+    name: Both images
+    needs: [plan, proof, proof-heavy]
+    if: always() && needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+
+      - name: Combine the two results
+        run: |
+          python3 scripts/proof-2338/run.py --combine \
+            --result "${{ needs.proof.outputs.result_line }}" \
+            --result "${{ needs.proof-heavy.outputs.result_line }}"

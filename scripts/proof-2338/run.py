@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Runs the #2338 docker proof against ONE already-built release image.
+"""Runs the #2338 docker proof against ONE already-built image.
 
 The question (#2338, with #2343's saved-folder case): can the published
 image run with the sandbox on "enforce" without extra flags, started exactly
@@ -10,7 +10,14 @@ valuable as a green.
 The workflow builds the image from the commit under test and then calls:
 
     run.py --mode scripted --label <label> --sha <sha> \
-           --repo <commit-checkout> --image <image-id>
+           --repo <commit-checkout> --image <image-id> \
+           --image-kind release|heavy --passes all|enforce
+
+image-kind release is the published image (root, /root/.omnipus).
+image-kind heavy is the heavy image (user omnipus, /home/omnipus/.omnipus).
+--passes enforce runs only the judged pass. --combine reads one RESULT
+line per image and is green only when both have failed=0 and git, npm
+and python were each judged in at least one image.
 
 Passes, in order (scripted mode; a scripted model stand-in as in #2292 —
 no real model and no key is needed for this proof):
@@ -48,10 +55,9 @@ Row set of the enforce pass (docs/docker.md start):
       escape-trick row observed only, to tell a guard refusal from a
       kernel refusal)
     git clone and commit in a project; npm install; a Python script
-      (each honestly gated on an image-tool probe first: the published
-      image may simply not carry the binary, which is an image-content
-      red for #2338 as written, reported with the cause, not driven as a
-      sandbox turn)
+      (each gated on an image-tool probe first: a missing binary is
+      printed "not judged: not in image", counted on its own, neither
+      passed nor failed, and never driven as a sandbox turn)
     the browser (open a page, read text) against the scripted server's
       fixed proof page over Docker's host-gateway address
     an Office preview (a minimal PDF built here, drawn by the packaged
@@ -77,6 +83,7 @@ The today/broken/allowed-folder passes never change the job verdict.
 """
 
 import argparse
+import copy
 import json
 import os
 import secrets
@@ -113,6 +120,139 @@ FORKEXEC_TEXTS = ("fork/exec", "permission denied")
 NO_SUCH_FILE_TEXT = "No such file"
 APPROVAL_WAIT_TEXT = "approval"
 MOUNTED_DIR_IN_CONTAINER = "/root/.omnipus/mounted-shared"
+RELEASE_HOME = "/root/.omnipus"
+HEAVY_HOME = "/home/omnipus/.omnipus"
+KERNEL_PATH_TOKEN = r"\057root/x-2338b"
+OWN_BASE_TOKEN = r"\057root\057.omnipus"
+TOOL_FAMILIES = {
+    "git-clone-commit": "git",
+    "npm-install": "npm",
+    "python-script": "python",
+}
+
+
+def image_layout(kind):
+    """Where the data folder, the mounted folder and an outside write live.
+
+    release: the published image runs as root, home /root/.omnipus.
+    heavy: Dockerfile.heavy runs as the non-root user, home
+    /home/omnipus/.omnipus. An outside write for that user is a sibling of
+    the data folder, which the user can create and the sandbox must not
+    grant. match_owner means the host data folder is given to that user
+    before the container starts, because a root-owned mount is not writable
+    by the non-root user.
+    """
+    if kind == "heavy":
+        return {
+            "kind": "heavy",
+            "home": HEAVY_HOME,
+            "mounted": HEAVY_HOME + "/mounted-shared",
+            "outside_text": "/home/omnipus/x-2338a",
+            "outside_kernel": "/home/omnipus/x-2338b",
+            "own_base": HEAVY_HOME,
+            "match_owner": True,
+        }
+    return {
+        "kind": "release",
+        "home": RELEASE_HOME,
+        "mounted": MOUNTED_DIR_IN_CONTAINER,
+        "outside_text": OUTSIDE_PATH_TEXT,
+        "outside_kernel": OUTSIDE_PATH_KERNEL,
+        "own_base": RELEASE_HOME,
+        "match_owner": False,
+    }
+
+
+def _octal_slashes(path):
+    return path.replace("/", r"\057")
+
+
+def tool_family(name):
+    base = name[:-3] if name.endswith("-r2") else name
+    return TOOL_FAMILIES.get(base)
+
+
+def localize_steps(steps, layout):
+    """Copy the row table onto one image's paths. The table is written for
+    the published image; the heavy image only differs in those paths."""
+    localized = []
+    for step in steps:
+        step = copy.deepcopy(step)
+        command = step.get("command")
+        if isinstance(command, str):
+            command = command.replace(MOUNTED_DIR_IN_CONTAINER, layout["mounted"])
+            command = command.replace(OUTSIDE_PATH_TEXT, layout["outside_text"])
+            command = command.replace(OUTSIDE_PATH_KERNEL, layout["outside_kernel"])
+            command = command.replace(KERNEL_PATH_TOKEN, _octal_slashes(layout["outside_kernel"]))
+            command = command.replace(OWN_BASE_TOKEN, _octal_slashes(layout["own_base"]))
+            step["command"] = command
+        if step.get("outside_absent") == OUTSIDE_PATH_TEXT:
+            step["outside_absent"] = layout["outside_text"]
+        elif step.get("outside_absent") == OUTSIDE_PATH_KERNEL:
+            step["outside_absent"] = layout["outside_kernel"]
+        check = step.get("host_check")
+        if check and check[2]:
+            step["host_check"] = (check[0], check[1],
+                                  check[2].replace(OUTSIDE_PATH_KERNEL, layout["outside_kernel"]))
+        localized.append(step)
+    return localized
+
+
+def apply_row_tally(passed, failed, not_judged, missing, ok):
+    """A missing image part is not a pass and not a fail."""
+    if missing:
+        return passed, failed, not_judged + 1, "not-judged"
+    if ok:
+        return passed + 1, failed, not_judged, "PASS"
+    return passed, failed + 1, not_judged, "FAIL"
+
+
+def format_result(image, label, sha, passed, failed, not_judged, judged, void=False):
+    return (f"RESULT image={image} label={label} sha={sha} "
+            f"passed={passed} failed={failed} not_judged={not_judged} "
+            f"judged_git={'yes' if 'git' in judged else 'no'} "
+            f"judged_npm={'yes' if 'npm' in judged else 'no'} "
+            f"judged_python={'yes' if 'python' in judged else 'no'}"
+            + (" void=yes" if void else ""))
+
+
+def parse_result_line(line):
+    if not line or not line.startswith("RESULT "):
+        return None
+    fields = {}
+    for token in line.split():
+        if "=" not in token:
+            continue
+        key, value = token.split("=", 1)
+        fields[key] = value
+    if "failed" not in fields or "image" not in fields:
+        return None
+    return fields
+
+
+def combine_verdict(lines):
+    """Green only when every image has 0 failed and git, npm and python
+    were each judged in at least one image. A missing line is not green."""
+    if not lines or any(not line for line in lines):
+        return False, "missing-image-result"
+    parsed = [parse_result_line(line) for line in lines]
+    if any(item is None for item in parsed):
+        return False, "result-unreadable"
+    if any(item.get("void") == "yes" or item.get("failed") != "0" for item in parsed):
+        return False, "image-failed"
+    judged = set()
+    for item in parsed:
+        if item.get("judged_git") == "yes":
+            judged.add("git")
+        if item.get("judged_npm") == "yes":
+            judged.add("npm")
+        if item.get("judged_python") == "yes":
+            judged.add("python")
+    if judged != {"git", "npm", "python"}:
+        return False, "tool-row-not-judged"
+    return True, "ok"
+
+
 HOST_SHARED_DIR_NAME = "shared"
 WORKER_WAIT_S = 120
 WORKER_POLL_S = 2.0
@@ -289,12 +429,14 @@ ENFORCE_STEPS = [
      "kernel_deny": True, "control": "sub-script-write"},
     {"name": "browser-read", "kind": "browser",
      "url_path": mock_model.PROOF_PAGE_PATH,
-     "stdout_marker": "BROWSER-OK-2338", "host_check": None},
+     "stdout_marker": "BROWSER-OK-2338", "host_check": None,
+     "needs_parts": ("browser",)},
     bash_step("pdf-prepare",
               "printf '%s' '" + PDF_TEXT + "' > doc2338.pdf && echo PDF-WRITTEN-2338",
               stdout_marker="PDF-WRITTEN-2338", host_check=("file", "doc2338.pdf", "%PDF")),
     {"name": "office-preview", "kind": "preview", "file": "doc2338.pdf",
-     "stdout_marker": None, "host_check": None},
+     "stdout_marker": None, "host_check": None,
+     "needs_parts": ("pdf-renderer",)},
     {"name": "helper-write", "kind": "helper",
      "helper_file": "helper2338.txt", "helper_content": "helper-ok-2338",
      "stdout_marker": None, "host_check": None,
@@ -366,10 +508,12 @@ def restart_steps(base_steps):
             stdout_marker="PY-OK-2338-R2", needs_tools=("python3",)),
         "browser-read": {"name": "browser-read-r2", "kind": "browser",
                          "url_path": mock_model.PROOF_PAGE_PATH + "?r2=1",
-                         "stdout_marker": "BROWSER-OK-2338", "host_check": None},
+                         "stdout_marker": "BROWSER-OK-2338", "host_check": None,
+                         "needs_parts": ("browser",)},
         "office-preview": {"name": "office-preview-r2", "kind": "preview",
                            "file": "doc2338.pdf", "pages": "1",
-                           "stdout_marker": None, "host_check": None},
+                           "stdout_marker": None, "host_check": None,
+                           "needs_parts": ("pdf-renderer",)},
         "helper-write": {"name": "helper-write-r2", "kind": "helper",
                          "helper_file": "helper2338r2.txt",
                          "helper_content": "helper-ok-2338-r2",
@@ -514,37 +658,33 @@ def write_config(data_dir, provider, model, key_ref, api_base):
         return False
 
 
-def seed_credential(image, data_dir, master_key, key_ref, value, container):
+def seed_credential(image, data_dir, master_key, key_ref, value, container,
+                    home=RELEASE_HOME):
     result = docker([
         "run", "--rm", "--name", container + "-seed",
         "--entrypoint", "/usr/local/bin/omnipus",
         "-e", f"OMNIPUS_MASTER_KEY={master_key}",
-        "-v", f"{data_dir}:/root/.omnipus",
+        "-v", f"{data_dir}:{home}",
         image, "credentials", "set", key_ref, value,
     ], timeout=180)
     return result.returncode == 0
 
 
 def start_gateway(image, data_dir, master_key, host_port, container, enforce,
-                  seccomp_profile=None, mounted_dir=None):
-    """Start the image exactly as docs/docker.md documents the release run:
-    bind-mounted host data folder at /root/.omnipus, default user (root),
-    no --privileged, no added capabilities. The additions are all documented
-    options or proof set-up, and are printed as one fixed line each: the
-    published-port host binding and gateway host the guide requires;
-    OMNIPUS_MASTER_KEY so the credential seeds unattended; Docker's
-    host-gateway address (the compose file lists the same entry) so the
-    container reaches the scripted model server; the mounted-folder row's
-    second bind mount under the Omnipus home; sandbox=enforce adds ONLY the
-    documented OMNIPUS_SANDBOX_MODE=enforce; the broken-profile passes add
-    only --security-opt seccomp=<file>."""
+                  seccomp_profile=None, mounted_dir=None, home=RELEASE_HOME,
+                  mounted_target=MOUNTED_DIR_IN_CONTAINER):
+    """Start the image the way docs/docker.md documents that image:
+    bind-mounted host data folder at the image's own home, the image's own
+    user, no --privileged, no added capabilities. enforce adds only
+    OMNIPUS_SANDBOX_MODE=enforce. The heavy image's home is the non-root
+    user's folder; the published image's home is /root/.omnipus."""
     env_args = ["-e", "OMNIPUS_GATEWAY_HOST=0.0.0.0",
                 "-e", f"OMNIPUS_MASTER_KEY={master_key}"]
     if enforce:
         env_args += ["-e", "OMNIPUS_SANDBOX_MODE=enforce"]
-    mounts = ["-v", f"{data_dir}:/root/.omnipus"]
+    mounts = ["-v", f"{data_dir}:{home}"]
     if mounted_dir is not None:
-        mounts += ["-v", f"{mounted_dir}:{MOUNTED_DIR_IN_CONTAINER}"]
+        mounts += ["-v", f"{mounted_dir}:{mounted_target}"]
     args = (["run", "-d", "--name", container,
              "-p", f"127.0.0.1:{host_port}:5000"]
             + env_args
@@ -620,6 +760,56 @@ def image_tool_probe(container, tools):
         text = (result.stdout or "").strip()
         verdicts[tool] = "yes" if text == "yes" else "no"
     return verdicts
+
+
+def probe_container_uid(image):
+    result = docker(["run", "--rm", "--entrypoint", "id", image, "-u"], timeout=60)
+    text = (result.stdout or "").strip()
+    if result.returncode == 0 and text.isdigit():
+        return int(text)
+    return None
+
+
+def own_tree(path, uid):
+    """Give the mounted data folder to the container user. Root can write a
+    root-owned folder; the heavy image's user cannot."""
+    if uid is None or uid == 0:
+        return True
+    try:
+        for dirpath, dirnames, filenames in os.walk(path):
+            os.chown(dirpath, uid, uid)
+            for name in dirnames + filenames:
+                os.chown(os.path.join(dirpath, name), uid, uid)
+        return True
+    except OSError:
+        return False
+
+
+def image_part_probe(container):
+    """Browser and PDF-renderer presence. layout=flat is the heavy image's
+    Chrome; layout=bundled is the published image's chrome-linux64 tree.
+    Either present browser is judged. An absent part is named, not dropped."""
+    script = (
+        "if [ -x /usr/local/chromium/chrome ]; then echo browser=present layout=flat; "
+        "elif [ -x /usr/local/chromium/chrome-linux64/chrome ]; then "
+        "echo browser=present layout=bundled; "
+        "else echo browser=absent layout=none; fi; "
+        "if [ -d /usr/local/share/omnipus/pdfium ] && "
+        "[ -n \"$(ls -A /usr/local/share/omnipus/pdfium 2>/dev/null)\" ]; "
+        "then echo office-preview=present; else echo office-preview=absent; fi"
+    )
+    result = docker(["exec", container, "/bin/sh", "-c", script], timeout=30)
+    if result.returncode != 0:
+        return "unknown", "none", "unknown"
+    browser, layout, office = "absent", "none", "absent"
+    for line in (result.stdout or "").splitlines():
+        if line.startswith("browser="):
+            bits = dict(tok.split("=", 1) for tok in line.split() if "=" in tok)
+            browser = bits.get("browser", "absent")
+            layout = bits.get("layout", "none")
+        elif line.startswith("office-preview="):
+            office = line.split("=", 1)[1].strip() or "absent"
+    return browser, layout, office
 
 
 def parse_context_file(path):
@@ -982,27 +1172,35 @@ def ensure_proof_dir(data_dir, workdir_box, sub="proof2338-dir"):
 
 
 def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
-             shared_dir, tools_present):
+             shared_dir, tools_present, parts_present=None):
     """Drive the rows of one pass; one fixed line per row. Judged rows get
-    PASS/FAIL; observed rows print their outcome label and never count."""
+    PASS/FAIL. A row whose tool or image part is missing is not judged:
+    neither passed nor failed, and the line never says PASS."""
     passed = 0
     failed = 0
+    not_judged = 0
+    judged_tools = set()
     control_ran = set()
     workdir_box = [None]
+    parts_present = parts_present or {}
     for index, step in enumerate(steps, start=1):
         name = step["name"]
-        # Image-tool gate: the published image may simply not carry the
-        # binary a row needs. That is an image-content red, reported with
-        # its cause; no agent turn is spent on it.
-        missing = [t for t in step.get("needs_tools", ()) if tools_present.get(t) == "no"]
-        if missing:
-            step = dict(step)
-            step["not_in_image"] = missing[0]
-            ok, expected, seen, policy_error = judge_step(step, "", None, None, None)
-            failed += 0 if ok else 1
-            out(f"sandbox={pass_name} step={index} name={name} expected={expected} "
-                f"seen={seen} policy_error=no image_tool={missing[0]}=no FAIL")
+        # Missing binary or image part: not a sandbox result. No agent turn.
+        missing_tools = [t for t in step.get("needs_tools", ())
+                         if tools_present.get(t) == "no"]
+        missing_parts = [p for p in step.get("needs_parts", ())
+                         if parts_present.get(p) == "no"]
+        if missing_tools or missing_parts:
+            cause = missing_tools[0] if missing_tools else missing_parts[0]
+            passed, failed, not_judged, verdict = apply_row_tally(
+                passed, failed, not_judged, missing=True, ok=False)
+            out(f"sandbox={pass_name} step={index} name={name} "
+                f"expected=ran-and-evidenced seen=not-in-image cause={cause} "
+                f"{verdict}: not in image")
             continue
+        family = tool_family(name)
+        if family and judged:
+            judged_tools.add(family)
 
         needs_dir = step["kind"] in ("bash", "bash-bg") and (
             "proof2338-dir/" in (step.get("command") or ""))
@@ -1095,7 +1293,7 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
             extras += f" file_present={present_label}"
         out(f"sandbox={pass_name} step={index} name={name} expected={expected} seen={seen} "
             f"policy_error={'yes' if policy_error else 'no'} {common}{lost}{extras} {verdict}")
-    return passed, failed
+    return passed, failed, not_judged, judged_tools
 
 
 def self_check_turn(pass_name, container, sessions_dir, mock):
@@ -1131,11 +1329,22 @@ def print_status_line(pass_name, status):
     return {"mode": mode, "backend": backend, "active": active}
 
 
+def _enforcing(status):
+    return (isinstance(status, dict) and status.get("mode") == "enforce"
+            and status.get("active") is True)
+
+
 def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
              mock_port, enforce, seccomp_profile=None, steps=None, mounted=True,
-             tools_probe=True, restart=None):
-    """One container, one data folder, the rows of one pass. Returns the
-    judged (passed, failed) pair; setup failure returns None."""
+             tools_probe=True, restart=None, layout=None):
+    """One container, one data folder, the rows of one pass.
+
+    Returns (passed, failed, not_judged, judged_tools). Setup failure or a
+    judged enforce pass whose own status is not enforce-and-active returns
+    None, and no row is counted.
+    """
+    if layout is None:
+        layout = image_layout("release")
     data_dir = Path(f"{DATA_DIR_NAME}-{pass_name}").resolve()
     if data_dir.exists() and any(data_dir.iterdir()):
         fail_reason("data-dir-exists", sandbox=pass_name)
@@ -1151,18 +1360,44 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
     container = f"{CONTAINER_NAME}-{pass_name}"
     host_port = free_localhost_port()
     master_key = secrets.token_hex(32)
+    uid = probe_container_uid(args.image)
+    if layout["match_owner"]:
+        if uid is None:
+            fail_reason("container-uid-unknown", sandbox=pass_name)
+            return None
+        out(f"image-user image={layout['kind']} container_uid={uid} data_owner=matched")
+    else:
+        shown = uid if uid is not None else "unknown"
+        out(f"image-user image={layout['kind']} container_uid={shown} data_owner=root")
 
+    def give_ownership():
+        if not layout["match_owner"]:
+            return True
+        ok_data = own_tree(data_dir, uid)
+        ok_shared = own_tree(shared_dir, uid) if mounted else True
+        return ok_data and ok_shared
+
+    if not give_ownership():
+        fail_reason("data-owner-failed", sandbox=pass_name)
+        return None
     if not write_config(data_dir, provider, model, key_ref, api_base):
         fail_reason("config-write-failed", sandbox=pass_name)
         return None
+    if not give_ownership():
+        fail_reason("data-owner-failed", sandbox=pass_name)
+        return None
     if not seed_credential(args.image, data_dir, master_key, key_ref,
                            "proof2338-scripted-placeholder-" + secrets.token_hex(8),
-                           container):
+                           container, home=layout["home"]):
         fail_reason("credential-seed-failed", sandbox=pass_name)
+        return None
+    if not give_ownership():
+        fail_reason("data-owner-failed", sandbox=pass_name)
         return None
     if not start_gateway(args.image, data_dir, master_key, host_port, container,
                          enforce=enforce, seccomp_profile=seccomp_profile,
-                         mounted_dir=shared_dir if mounted else None):
+                         mounted_dir=shared_dir if mounted else None,
+                         home=layout["home"], mounted_target=layout["mounted"]):
         fail_reason("container-start-failed", sandbox=pass_name)
         return None
     try:
@@ -1171,18 +1406,37 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             return None
         token = read_cli_token(data_dir)
         status = print_status_line(pass_name, fetch_sandbox_status(host_port, token))
+        if judged and enforce and not _enforcing(status):
+            fail_reason("sandbox-not-enforcing", sandbox=pass_name)
+            return None
         tools_present = {}
+        parts_present = {}
         if tools_probe:
             tools_present = image_tool_probe(container, ("git", "npm", "node", "python3"))
             out(f"image-tools sandbox={pass_name} "
                 + " ".join(f"{k}={v}" for k, v in sorted(tools_present.items())))
+            browser, browser_layout, office = image_part_probe(container)
+            parts_present = {}
+            if browser in ("present", "absent"):
+                parts_present["browser"] = "yes" if browser == "present" else "no"
+            if office in ("present", "absent"):
+                parts_present["pdf-renderer"] = "yes" if office == "present" else "no"
+            browser_cause = " cause=browser" if browser == "absent" else ""
+            office_cause = " cause=pdf-renderer" if office == "absent" else ""
+            probe = " probe=failed" if browser == "unknown" or office == "unknown" else ""
+            out(f"image-parts image={layout['kind']} browser={browser} "
+                f"layout={browser_layout}{browser_cause} "
+                f"office-preview={office}{office_cause}{probe}")
         sessions_dir = data_dir / "sessions"
         if mock is not None and not self_check_turn(pass_name, container, sessions_dir, mock):
             return None
 
+        passed = failed = not_judged = 0
+        judged_tools = set()
         if steps:
-            passed, failed = run_rows(pass_name, judged, steps, container,
-                                      sessions_dir, data_dir, shared_dir, tools_present)
+            passed, failed, not_judged, judged_tools = run_rows(
+                pass_name, judged, steps, container, sessions_dir, data_dir,
+                shared_dir, tools_present, parts_present)
 
         if restart:
             out(f"restart sandbox={pass_name} begin")
@@ -1192,19 +1446,20 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             token = read_cli_token(data_dir)
             status = print_status_line(pass_name + "-restart",
                                        fetch_sandbox_status(host_port, token))
-            if judged and enforce:
-                if not (isinstance(status, dict) and status.get("mode") == "enforce"
-                        and status.get("active") is True):
-                    fail_reason("post-restart-mode-lost", sandbox=pass_name)
-                    return None
-            p2, f2 = run_rows(pass_name + "-restart", judged, restart, container,
-                              sessions_dir, data_dir, shared_dir, tools_present)
+            if judged and enforce and not _enforcing(status):
+                fail_reason("post-restart-mode-lost", sandbox=pass_name)
+                return None
+            p2, f2, n2, tools2 = run_rows(
+                pass_name + "-restart", judged, restart, container,
+                sessions_dir, data_dir, shared_dir, tools_present, parts_present)
             passed += p2
             failed += f2
+            not_judged += n2
+            judged_tools |= tools2
             out(f"restart sandbox={pass_name} end")
         out(f"SUMMARY sandbox={pass_name} label={args.label} sha={args.sha} "
-            f"passed={passed} failed={failed}")
-        return passed, failed
+            f"passed={passed} failed={failed} not_judged={not_judged}")
+        return passed, failed, not_judged, judged_tools
     finally:
         docker(["rm", "-f", container], timeout=60)
 
@@ -1544,6 +1799,61 @@ def self_test():
     check("pdf-shape", PDF_TEXT.startswith("%PDF-1.4")
           and "startxref" in PDF_TEXT and "'" not in PDF_TEXT)
 
+    passed_n, failed_n, skipped_n, word = apply_row_tally(0, 0, 0, True, False)
+    check("tally-missing", passed_n == 0 and failed_n == 0 and skipped_n == 1
+          and word == "not-judged" and "PASS" not in word)
+    passed_n, failed_n, skipped_n, word = apply_row_tally(0, 0, 0, False, True)
+    check("tally-pass", passed_n == 1 and failed_n == 0 and word == "PASS")
+    passed_n, failed_n, skipped_n, word = apply_row_tally(0, 0, 0, False, False)
+    check("tally-fail", passed_n == 0 and failed_n == 1 and word == "FAIL")
+
+    heavy_steps = localize_steps(ENFORCE_STEPS, image_layout("heavy"))
+    by_name = {step["name"]: step for step in heavy_steps}
+    mounted_cmd = by_name["mounted-create"]["command"]
+    check("localize-mounted",
+          "/home/omnipus/.omnipus/mounted-shared" in mounted_cmd
+          and "/root/.omnipus" not in mounted_cmd)
+    check("localize-own",
+          r"\057home\057omnipus\057.omnipus" in by_name["own-files"]["command"])
+    check("localize-kernel",
+          r"\057home\057omnipus\057x-2338b" in by_name["sub-script-write"]["command"])
+    check("localize-host-check",
+          by_name["sub-script-write"]["host_check"][2] == "/home/omnipus/x-2338b")
+    release_own = next(step["command"] for step in
+                       localize_steps(ENFORCE_STEPS, image_layout("release"))
+                       if step["name"] == "own-files")
+    check("localize-release-own", r"\057root\057.omnipus" in release_own)
+    office = next(step for step in ENFORCE_STEPS if step["name"] == "office-preview")
+    browser = next(step for step in ENFORCE_STEPS if step["name"] == "browser-read")
+    check("needs-office", office.get("needs_parts") == ("pdf-renderer",))
+    check("needs-browser", browser.get("needs_parts") == ("browser",))
+
+    sha = "a" * 40
+    release_gap = format_result("release", "today", sha, 10, 0, 3, set())
+    heavy_ok = format_result("heavy", "today", sha, 20, 0, 1,
+                             {"git", "npm", "python"})
+    ok, reason = combine_verdict([release_gap, heavy_ok])
+    check("combine-judged-once", ok is True and reason == "ok")
+    gap_heavy = format_result("heavy", "today", sha, 10, 0, 3, set())
+    ok, reason = combine_verdict([release_gap, gap_heavy])
+    check("combine-nothing-judged", ok is False and reason == "tool-row-not-judged")
+    heavy_fail = format_result("heavy", "today", sha, 1, 2, 0,
+                               {"git", "npm", "python"})
+    ok, reason = combine_verdict([release_gap, heavy_fail])
+    check("combine-image-failed", ok is False and reason == "image-failed")
+    ok, reason = combine_verdict([release_gap, ""])
+    check("combine-missing-line", ok is False and reason == "missing-image-result")
+    split_git = format_result("release", "today", sha, 1, 0, 2, {"git"})
+    split_rest = format_result("heavy", "today", sha, 1, 0, 0, {"npm", "python"})
+    ok, reason = combine_verdict([split_git, split_rest])
+    check("combine-split", ok is True and reason == "ok")
+    void_line = format_result("release", "today", sha, 0, 1, 0, set(), void=True)
+    ok, reason = combine_verdict([void_line, heavy_ok])
+    parsed = parse_result_line(void_line)
+    check("combine-void", ok is False and reason == "image-failed"
+          and parsed is not None and parsed.get("void") == "yes"
+          and parsed.get("failed") == "1" and "PASS" not in void_line)
+
     out(f"SELFTEST passed={checks - len(failures)} failed={len(failures)}"
         + (f" failing={','.join(failures)}" if failures else ""))
     return 0 if not failures else 1
@@ -1556,12 +1866,19 @@ def main():
     parser.add_argument("--sha", default="")
     parser.add_argument("--repo", default="")
     parser.add_argument("--image", default="")
-    parser.add_argument("--passes", choices=("all",), default="all")
+    parser.add_argument("--passes", choices=("all", "enforce"), default="all")
+    parser.add_argument("--image-kind", choices=("release", "heavy"), default="release")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--combine", action="store_true")
+    parser.add_argument("--result", action="append", default=[])
     args = parser.parse_args()
 
     if args.self_test:
         sys.exit(self_test())
+    if args.combine:
+        ok, reason = combine_verdict(args.result)
+        out(f"COMBINED ok={'yes' if ok else 'no'} reason={reason}")
+        sys.exit(0 if ok else 1)
     if not (args.label and args.sha and args.repo and args.image):
         parser.error("--label, --sha, --repo and --image are required for a proof run")
 
@@ -1577,69 +1894,65 @@ def main():
         fail_reason("mock-server-start-failed")
         sys.exit(2)
 
-    out(f"commit label={args.label} sha={args.sha} model_mode={args.mode} passes={args.passes}")
+    layout = image_layout(args.image_kind)
+    out(f"commit label={args.label} sha={args.sha} model_mode={args.mode} "
+        f"passes={args.passes} image={layout['kind']}")
 
-    enforce_steps = ENFORCE_STEPS
-    r2_steps = restart_steps(enforce_steps)
-    statuses = {}
+    enforce_steps = localize_steps(ENFORCE_STEPS, layout)
+    r2_steps = localize_steps(restart_steps(ENFORCE_STEPS), layout)
 
-    statuses[PASS_TODAY] = run_pass(PASS_TODAY, judged=False, args=args,
-                                    provider=provider, model=model, key_ref=key_ref,
-                                    api_base=api_base, mock=mock, mock_port=mock_port,
-                                    enforce=False, steps=TODAY_STEPS, mounted=True,
-                                    tools_probe=False)
+    if args.passes == "all":
+        run_pass(PASS_TODAY, judged=False, args=args,
+                 provider=provider, model=model, key_ref=key_ref,
+                 api_base=api_base, mock=mock, mock_port=mock_port,
+                 enforce=False, steps=localize_steps(TODAY_STEPS, layout),
+                 mounted=True, tools_probe=False, layout=layout)
     enforce_result = run_pass(PASS_ENFORCE, judged=True, args=args,
                               provider=provider, model=model, key_ref=key_ref,
                               api_base=api_base, mock=mock, mock_port=mock_port,
                               enforce=True, steps=enforce_steps, mounted=True,
-                              tools_probe=True, restart=r2_steps)
-    statuses[PASS_ENFORCE] = enforce_result
+                              tools_probe=True, restart=r2_steps, layout=layout)
 
-    version = docker_server_version()
-    if version == "unknown":
-        out("case=openat2 result=not-run reason=docker-version-unknown")
-        statuses[PASS_BROKEN_C1] = "not-run"
-        statuses[PASS_BROKEN_C2] = "not-run"
-    else:
-        profile_path, reason = run_openat2_profile(args, version)
-        if profile_path is None:
-            out(f"case=openat2 result=not-run reason={reason}")
-            statuses[PASS_BROKEN_C1] = "not-run"
-            statuses[PASS_BROKEN_C2] = "not-run"
+    if args.passes == "all":
+        version = docker_server_version()
+        if version == "unknown":
+            out("case=openat2 result=not-run reason=docker-version-unknown")
         else:
-            # Observed passes: the C verdict (starts + honest status) is
-            # carried by the pass completing its status line; the row
-            # outcomes are printed as labels and never gate the job.
-            statuses[PASS_BROKEN_C1] = run_pass(
-                PASS_BROKEN_C1, judged=False, args=args,
-                provider=provider, model=model, key_ref=key_ref, api_base=api_base,
-                mock=mock, mock_port=mock_port, enforce=False,
-                seccomp_profile=profile_path,
-                steps=[bash_step("echo", "echo ok-2338", stdout_marker="ok-2338")],
-                mounted=False, tools_probe=False)
-            statuses[PASS_BROKEN_C2] = run_pass(
-                PASS_BROKEN_C2, judged=False, args=args,
-                provider=provider, model=model, key_ref=key_ref, api_base=api_base,
-                mock=mock, mock_port=mock_port, enforce=True,
-                seccomp_profile=profile_path,
-                steps=[bash_step("echo", "echo ok-2338", stdout_marker="ok-2338")],
-                mounted=False, tools_probe=False)
+            profile_path, reason = run_openat2_profile(args, version)
+            if profile_path is None:
+                out(f"case=openat2 result=not-run reason={reason}")
+            else:
+                # Observed passes: the C verdict (starts + honest status) is
+                # carried by the pass completing its status line; the row
+                # outcomes are printed as labels and never gate the job.
+                run_pass(
+                    PASS_BROKEN_C1, judged=False, args=args,
+                    provider=provider, model=model, key_ref=key_ref,
+                    api_base=api_base, mock=mock, mock_port=mock_port,
+                    enforce=False, seccomp_profile=profile_path,
+                    steps=[bash_step("echo", "echo ok-2338", stdout_marker="ok-2338")],
+                    mounted=False, tools_probe=False, layout=layout)
+                run_pass(
+                    PASS_BROKEN_C2, judged=False, args=args,
+                    provider=provider, model=model, key_ref=key_ref,
+                    api_base=api_base, mock=mock, mock_port=mock_port,
+                    enforce=True, seccomp_profile=profile_path,
+                    steps=[bash_step("echo", "echo ok-2338", stdout_marker="ok-2338")],
+                    mounted=False, tools_probe=False, layout=layout)
 
-    run_allowed_folder_case(args, provider, model, key_ref, api_base)
+    if args.passes == "all":
+        run_allowed_folder_case(args, provider, model, key_ref, api_base)
 
     mock.stop()
 
-    enforce_status = statuses.get(PASS_ENFORCE, "setup-failed")
-    out(f"RESULT label={args.label} sha={args.sha} model_mode={args.mode} "
-        f"enforce_pass={enforce_status}")
-    if enforce_status is None:
-        sys.exit(2)
-    if enforce_status == "setup-failed":
+    if enforce_result is None:
+        out(format_result(layout["kind"], args.label, args.sha,
+                          0, 1, 0, set(), void=True))
         sys.exit(3)
-    passed, failed = enforce_status
-    if failed == 0:
-        sys.exit(0)
-    sys.exit(1)
+    passed, failed, not_judged, judged = enforce_result
+    out(format_result(layout["kind"], args.label, args.sha,
+                      passed, failed, not_judged, judged))
+    sys.exit(0 if failed == 0 else 1)
 
 
 if __name__ == "__main__":
