@@ -128,7 +128,7 @@ func TestHandoverTo_OldStoreStopNeverOverwritesNewerRegistry(t *testing.T) {
 		liveStore.Stop() // idempotent
 	})
 
-	refs, err := readPersistedRefs(registryPath())
+	refs, err := readPersistedRefs(registryPath(TempDir()))
 	if err != nil {
 		t.Fatalf("read persisted registry: %v", err)
 	}
@@ -253,7 +253,7 @@ func TestHandoverTo_RefStoredAfterHandoverResolvesViaLiveStore(t *testing.T) {
 	// final flush is what must carry the ref across a restart.
 	liveStore.Stop()
 	oldStore.Stop()
-	refs, err := readPersistedRefs(registryPath())
+	refs, err := readPersistedRefs(registryPath(TempDir()))
 	if err != nil {
 		t.Fatalf("read persisted registry: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestHandoverTo_HandedOverRefsArePersisted(t *testing.T) {
 	liveStore.Stop() // synchronous final flush of the live store
 
 	oldStore.Stop()
-	refs, err := readPersistedRefs(registryPath())
+	refs, err := readPersistedRefs(registryPath(TempDir()))
 	if err != nil {
 		t.Fatalf("read persisted registry: %v", err)
 	}

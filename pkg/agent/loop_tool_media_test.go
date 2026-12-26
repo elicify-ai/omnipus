@@ -31,7 +31,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/elicify-ai/omnipus/pkg/media"
+	"github.com/elicify-ai/omnipus/pkg/media/mediatest"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
 
@@ -59,7 +59,7 @@ const toolResultMediaMaxSize = 1 << 20
 // must still attach as image/png (regression guard against
 // over-suppression).
 func TestToolResultMedia_NonUniversalImage_NoDataURLInHistory(t *testing.T) {
-	store := media.NewFileMediaStore()
+	store := mediatest.NewFileMediaStore(t)
 
 	svgRef, _ := storeFile(t, store, "blue.svg", "image/svg+xml", []byte(toolResultMediaBlue64x64SVG))
 	pngRef, _ := storeFile(t, store, "blue.png", "image/png", realPNGBytes())
@@ -117,7 +117,7 @@ func TestToolResultMedia_NonUniversalImage_NoDataURLInHistory(t *testing.T) {
 // (the pre-fix behavior). If attachToolResultMedia gated plain PNG by
 // mistake, the model would lose its vision input.
 func TestToolResultMedia_PlainPNG_StillAttached(t *testing.T) {
-	store := media.NewFileMediaStore()
+	store := mediatest.NewFileMediaStore(t)
 	ref, _ := storeFile(t, store, "plain.png", "image/png", realPNGBytes())
 
 	msg := &providers.Message{Role: "tool", Content: "tool output", ToolCallID: "call_1"}
@@ -144,7 +144,7 @@ func TestToolResultMedia_PlainPNG_StillAttached(t *testing.T) {
 func TestToolResultMedia_AVIFSkipsInlineAttach(t *testing.T) {
 	for _, mime := range []string{"image/avif", "image/heic", "image/heif", "image/x-icon"} {
 		t.Run(mime, func(t *testing.T) {
-			store := media.NewFileMediaStore()
+			store := mediatest.NewFileMediaStore(t)
 			ref, _ := storeFile(t, store,
 				"photo"+strings.ReplaceAll(mime, "/", "_"),
 				mime,

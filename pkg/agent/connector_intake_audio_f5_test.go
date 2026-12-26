@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/media"
+	"github.com/elicify-ai/omnipus/pkg/media/mediatest"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/voice"
 )
@@ -28,7 +29,7 @@ func audioConnFixture(t *testing.T, transcript string) (*addrFixture, *fixedTran
 	t.Helper()
 	f := boundConnFixture(t)
 	f.al.GetConfig().Context.BuiltinSuccessCap = 4000
-	store := media.NewFileMediaStore()
+	store := mediatest.NewFileMediaStore(t)
 	f.al.SetMediaStore(store)
 	tr := &fixedTranscriber{text: transcript}
 	f.al.SetTranscriber(tr)

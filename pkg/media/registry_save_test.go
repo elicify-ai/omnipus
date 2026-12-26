@@ -56,7 +56,9 @@ func captureRegistryFailures(t *testing.T) func() []string {
 }
 
 // isolatedRegistryHome pins OMNIPUS_HOME to a fresh per-test directory and
-// returns the media directory registryPath() now resolves into.
+// returns the media directory a registry constructed here resolves into
+// (registryPath(TempDir())). Call it BEFORE constructing a store: a store
+// captures its registry path at construction (#879).
 func isolatedRegistryHome(t *testing.T) string {
 	t.Helper()
 	t.Setenv("OMNIPUS_HOME", t.TempDir())
@@ -548,5 +550,118 @@ func TestScheduledSave_MutationDuringInFlightSaveIsPersisted(t *testing.T) {
 
 	if failures := registryFailures(); len(failures) > 0 {
 		t.Errorf("%d registry save failure(s) logged; first: %s", len(failures), failures[0])
+	}
+}
+
+// TestScheduledSave_RegistryPathPinnedAtConstruction pins the #879 fix: a
+// store decides ONCE, at construction, where its registry file is, and both
+// its saves and its loads keep using that path even when OMNIPUS_HOME has
+// moved between Store() arming the save and the save actually running.
+// Before the fix the save resolved OMNIPUS_HOME when it ran, so a store that
+// outlived its test wrote registry.json into whatever home was current then —
+// the cross-test leak behind "TempDir RemoveAll cleanup: directory not empty"
+// in CI. The save's MkdirAll even created the foreign home's media directory.
+//
+// The order is forced, not slept into: parkDebounceSave disables the debounce
+// timer BEFORE Store() arms its save, so nothing can fire on its own; the
+// home is flipped to B while the save is still parked; only then is the real
+// scheduled callback (runScheduledSave) driven explicitly and waited for.
+// The environment is therefore home B for the save's entire lifetime, so a
+// save that looks its path up at run time cannot pass, and no timing margin
+// decides what the test measures.
+func TestScheduledSave_RegistryPathPinnedAtConstruction(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		newStore func() *FileMediaStore
+	}{
+		{"NewFileMediaStore", func() *FileMediaStore { return NewFileMediaStore() }},
+		// The gateway's boot and reload paths build this variant.
+		{"NewFileMediaStoreWithCleanup", func() *FileMediaStore {
+			return NewFileMediaStoreWithCleanup(MediaCleanerConfig{
+				Enabled:  true,
+				MaxAge:   10 * time.Minute,
+				Interval: time.Hour, // never ticks in the test
+			})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			registryFailures := captureRegistryFailures(t)
+			dirA := isolatedRegistryHome(t)
+			store := tc.newStore()
+			t.Cleanup(store.Stop)
+
+			// Park BEFORE Store(): the armed save must not be able to fire
+			// while the test is still setting the scene.
+			parkDebounceSave(store)
+
+			// A second store constructed while home A is current must keep
+			// reading A: the capture covers loads, not only saves.
+			reader := tc.newStore()
+
+			payload := createTempFile(t, dirA, "pinned.jpg")
+			ref, err := store.Store(payload, MediaMeta{
+				Filename:      "pinned.jpg",
+				CleanupPolicy: CleanupPolicyForgetOnly,
+			}, "scope-pinned")
+			if err != nil {
+				t.Fatalf("Store: %v", err)
+			}
+
+			// The issue's order: the home changes after Store() armed the
+			// save and before the save runs.
+			dirB := t.TempDir()
+			t.Setenv("OMNIPUS_HOME", dirB)
+
+			// Run the real scheduled save now and wait for its end (the
+			// callback returns only after the registry write completed).
+			store.saveMu.Lock()
+			store.saveTimer.Stop()
+			store.saveMu.Unlock()
+			saved := make(chan struct{})
+			go func() {
+				store.runScheduledSave()
+				close(saved)
+			}()
+			select {
+			case <-saved:
+			case <-time.After(persistDeadline):
+				t.Fatalf("%s: the scheduled save never completed within %s", tc.name, persistDeadline)
+			}
+
+			// The save landed in home A.
+			registryA := filepath.Join(dirA, "registry.json")
+			persisted, err := readPersistedRefs(registryA)
+			if err != nil {
+				t.Fatalf("registry in home A: %v", err)
+			}
+			if rec, ok := persisted[ref]; !ok {
+				t.Fatalf("save never reached home A: the store followed OMNIPUS_HOME to home B (ref %s missing from %s)", ref, registryA)
+			} else if rec.Path != payload {
+				t.Fatalf("persisted path for %s = %q, want %q", ref, rec.Path, payload)
+			}
+
+			// ... and home B stays untouched: no registry, not even a media
+			// directory (SaveRegistry's MkdirAll must target the captured
+			// path's directory).
+			if _, err := os.Stat(filepath.Join(dirB, "media", "registry.json")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("save wrote a registry into the changed OMNIPUS_HOME: stat err = %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(dirB, "media")); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("save created a media directory in the changed OMNIPUS_HOME: stat err = %v", err)
+			}
+
+			// Load side: the reader captured home A at construction, so it
+			// must load A's registry even though home B is current now.
+			if err := reader.LoadRegistry(); err != nil {
+				t.Fatalf("LoadRegistry from the captured home: %v", err)
+			}
+			if got, err := reader.Resolve(ref); err != nil || got != payload {
+				t.Errorf("reader resolved %s = %q (err %v), want %q: the load followed the changed OMNIPUS_HOME", ref, got, err, payload)
+			}
+
+			if failures := registryFailures(); len(failures) > 0 {
+				t.Errorf("%d registry save failure(s) logged; first: %s", len(failures), failures[0])
+			}
+		})
 	}
 }

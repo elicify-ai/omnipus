@@ -19,6 +19,7 @@ import {
   parseBrowserFrame,
   getBrowserFrameDropCount,
   translateBrowserErrorMessage,
+  isBrowserDisabledStatus,
 } from './browserLiveWs'
 
 // ── Mock WebSocket ─────────────────────────────────────────────────────────────
@@ -493,6 +494,199 @@ describe('BrowserLiveWsConnection — close / reconnect', () => {
     expect(callbacks.onError).toHaveBeenCalledWith(expect.stringContaining('Close and reopen the panel'))
     vi.advanceTimersByTime(30_000)
     expect(MockWebSocket.mock.calls.length).toBe(wsInstanceCountBefore)
+  })
+})
+
+// ── #1302 — the browser-off refusal is terminal ─────────────────────────────
+// With tools.browser.enabled=false the gateway refuses the live view with ONE
+// browser_status{state:'error'} frame naming the switch, then closes
+// (pkg/gateway/browser_ws.go's config gate). Reconnecting into that refusal is
+// futile: each attempt is refused identically, so the panel used to cycle
+// connect → refuse → close five times before giving up with an unrelated
+// "Lost connection…" message.
+//
+// The refusal is recognised by isBrowserDisabledStatus — ONE frame-aware
+// classifier shared by this connection and BrowserLiveView, so the two can
+// never disagree about what the same frame means. It requires ALL of: state
+// 'error', neither operation_only nor control_only (the frame contract says a
+// scoped operation/control frame never asserts browser death —
+// contracts/components/schemas/BrowserStatusFrame.yaml), and the message
+// EXACTLY equal to the gateway's refusal. Exact equality — never a substring —
+// is what keeps the setting text inside unrelated diagnostic text (an echoed
+// invalid URL) from latching the connection into
+// intentional-close mode and silently disabling every later reconnect.
+describe('browser-off refusal — #1302 (tools.browser.enabled=false)', () => {
+  /** The exact message pkg/gateway/browser_ws.go's config gate sends before closing. */
+  const BROWSER_OFF_MESSAGE = 'the browser is switched off in the settings (tools.browser.enabled=false)'
+  /** The real producer shape of that hazard: pkg/tools/browser/manager.go's
+   * ValidateURL wraps the SUBMITTED address into its error, so a malformed
+   * URL carrying the setting text as query text reaches the client verbatim. */
+  const INVALID_URL_ECHO =
+    'browser: invalid URL "https://%zz/?tools.browser.enabled=false": invalid character "z" in host name'
+
+  describe('isBrowserDisabledStatus — the one frame-aware classifier', () => {
+    it('recognises the real refusal: state error, unscoped, message exactly equal', () => {
+      expect(isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: BROWSER_OFF_MESSAGE })).toBe(true)
+    })
+
+    it('does NOT recognise an operation_only error — the contract says a failed command never asserts browser death', () => {
+      expect(
+        isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: BROWSER_OFF_MESSAGE, operation_only: true }),
+      ).toBe(false)
+    })
+
+    it('does NOT recognise a control_only error — a control-ownership frame has no lifecycle meaning', () => {
+      expect(
+        isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: BROWSER_OFF_MESSAGE, control_only: true }),
+      ).toBe(false)
+    })
+
+    it('does NOT recognise a message that merely CONTAINS the refusal text — exact equality only', () => {
+      expect(isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: INVALID_URL_ECHO })).toBe(false)
+    })
+
+    // Boundary cases carried over from the previous matcher's tests: empty
+    // text and the bare key without its value are not the refusal, and a
+    // classifier that ever said otherwise would wrongly latch the connection
+    // into intentional-close mode.
+    it.each(['', 'tools.browser.enabled='])(
+      'does NOT treat a non-refusal value (%j) as the refusal',
+      (message) => {
+        expect(isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message })).toBe(false)
+      },
+    )
+
+    it('does NOT recognise a non-error state or a missing message', () => {
+      expect(isBrowserDisabledStatus({ type: 'browser_status', state: 'idle', message: BROWSER_OFF_MESSAGE })).toBe(false)
+      expect(isBrowserDisabledStatus({ type: 'browser_status', state: 'error' })).toBe(false)
+    })
+
+    it('does NOT recognise other, unrelated error messages — no loose-word matching', () => {
+      // The sibling live-view gate names a DIFFERENT switch (live_view_enabled);
+      // it must keep today's untouched behaviour, as must every operator-worded
+      // sessionErrorStatus() message and every navigate failure.
+      expect(
+        isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: 'live browser view is disabled (tools.browser.live_view_enabled=false)' }),
+      ).toBe(false)
+      expect(isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: 'take-control is disabled by the operator' })).toBe(false)
+      expect(isBrowserDisabledStatus({ type: 'browser_status', state: 'error', message: 'another viewer already controls this browser' })).toBe(false)
+      expect(
+        isBrowserDisabledStatus({
+          type: 'browser_status',
+          state: 'error',
+          message: 'browser input failed: browser live: navigate blocked: ... SSRF: blocked cloud metadata endpoint 169.254.169.254',
+        }),
+      ).toBe(false)
+    })
+  })
+
+  it('leaves the refusal text unchanged through translateBrowserErrorMessage (the panel supplies its own sentence)', () => {
+    expect(translateBrowserErrorMessage(BROWSER_OFF_MESSAGE)).toBe(BROWSER_OFF_MESSAGE)
+  })
+
+  it('does not reconnect after the browser-off refusal frame and the server close', () => {
+    const callbacks = makeCallbacks()
+    const conn = new BrowserLiveWsConnection('sess-1', 'agent-1', callbacks)
+    conn.connect()
+    openSocket()
+
+    lastWsInstance.onmessage?.({ data: JSON.stringify({ type: 'browser_status', state: 'error', message: BROWSER_OFF_MESSAGE }) })
+    expect(callbacks.onStatus).toHaveBeenCalledTimes(1)
+
+    const wsInstanceCountBefore = MockWebSocket.mock.calls.length
+    lastWsInstance.onclose?.({ code: 1006, reason: 'abnormal' })
+    expect(callbacks.onDisconnected).toHaveBeenCalledTimes(1)
+
+    // The refusal is terminal — reconnecting would just be refused again.
+    vi.advanceTimersByTime(30_000)
+    expect(MockWebSocket.mock.calls.length).toBe(wsInstanceCountBefore)
+    conn.close()
+  })
+
+  // The exact collision: an operation_only navigate
+  // failure whose message QUOTES the setting text inside the echoed address.
+  // The old substring matcher latched intentionalClose here, so an unrelated
+  // socket drop afterwards silently lost its reconnect. The frame is scoped —
+  // the contract says a failed command never asserts browser death — so the
+  // connection must behave exactly as if the error had never carried the text.
+  it('reconnects after an operation_only error quoting the setting text inside an address, then an abnormal close', () => {
+    const callbacks = makeCallbacks()
+    const conn = new BrowserLiveWsConnection('sess-1', 'agent-1', callbacks)
+    conn.connect()
+    openSocket()
+
+    lastWsInstance.onmessage?.({
+      data: JSON.stringify({ type: 'browser_status', state: 'error', message: INVALID_URL_ECHO, operation_only: true }),
+    })
+    expect(callbacks.onStatus).toHaveBeenCalledTimes(1)
+
+    lastWsInstance.onclose?.({ code: 1006, reason: 'abnormal' })
+    const wsInstanceCountBefore = MockWebSocket.mock.calls.length
+    vi.advanceTimersByTime(1000)
+    expect(MockWebSocket.mock.calls.length).toBe(wsInstanceCountBefore + 1)
+    conn.close()
+  })
+
+  // Part 2 of 3: the same refusal text on a control_only frame — no lifecycle
+  // meaning, so it must not stop the reconnect schedule either.
+  it('reconnects after a control_only error carrying the refusal text, then an abnormal close', () => {
+    const callbacks = makeCallbacks()
+    const conn = new BrowserLiveWsConnection('sess-1', 'agent-1', callbacks)
+    conn.connect()
+    openSocket()
+
+    lastWsInstance.onmessage?.({
+      data: JSON.stringify({ type: 'browser_status', state: 'error', message: BROWSER_OFF_MESSAGE, control_only: true }),
+    })
+    expect(callbacks.onStatus).toHaveBeenCalledTimes(1)
+
+    lastWsInstance.onclose?.({ code: 1006, reason: 'abnormal' })
+    const wsInstanceCountBefore = MockWebSocket.mock.calls.length
+    vi.advanceTimersByTime(1000)
+    expect(MockWebSocket.mock.calls.length).toBe(wsInstanceCountBefore + 1)
+    conn.close()
+  })
+
+  // Part 3 of 3: no scoping flags at all, but the message only CONTAINS the
+  // refusal text (the echoed address again). The old matcher matched this —
+  // exact equality is what kills the false positive.
+  it('reconnects after an unscoped error that merely contains the setting text, then an abnormal close', () => {
+    const callbacks = makeCallbacks()
+    const conn = new BrowserLiveWsConnection('sess-1', 'agent-1', callbacks)
+    conn.connect()
+    openSocket()
+
+    lastWsInstance.onmessage?.({ data: JSON.stringify({ type: 'browser_status', state: 'error', message: INVALID_URL_ECHO }) })
+    expect(callbacks.onStatus).toHaveBeenCalledTimes(1)
+
+    lastWsInstance.onclose?.({ code: 1006, reason: 'abnormal' })
+    const wsInstanceCountBefore = MockWebSocket.mock.calls.length
+    vi.advanceTimersByTime(1000)
+    expect(MockWebSocket.mock.calls.length).toBe(wsInstanceCountBefore + 1)
+    conn.close()
+  })
+
+  it('still reconnects after an ordinary browser_status error frame — other errors keep today\'s behaviour', () => {
+    const callbacks = makeCallbacks()
+    const conn = new BrowserLiveWsConnection('sess-1', 'agent-1', callbacks)
+    conn.connect()
+    openSocket()
+
+    // The sibling live-view gate's message must NOT stop the reconnect
+    // schedule — #1302 changes only the browser-off refusal.
+    lastWsInstance.onmessage?.({
+      data: JSON.stringify({
+        type: 'browser_status',
+        state: 'error',
+        message: 'live browser view is disabled (tools.browser.live_view_enabled=false)',
+      }),
+    })
+    lastWsInstance.onclose?.({ code: 1006, reason: 'abnormal' })
+
+    const wsInstanceCountBefore = MockWebSocket.mock.calls.length
+    vi.advanceTimersByTime(1000)
+    expect(MockWebSocket.mock.calls.length).toBe(wsInstanceCountBefore + 1)
+    conn.close()
   })
 })
 

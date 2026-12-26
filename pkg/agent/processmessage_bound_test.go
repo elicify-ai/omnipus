@@ -18,7 +18,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/media"
+	"github.com/elicify-ai/omnipus/pkg/media/mediatest"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
@@ -198,7 +198,7 @@ func TestProcessMessage_UserMessageBound_AllIntakes(t *testing.T) {
 				var slack *recordingSlackChannel
 				if in.slack {
 					slack = newRecordingSlackChannel()
-					b.al.SetChannelManager(newStartedTestChannelManager(t, b.msgBus, media.NewFileMediaStore(), "slack", slack))
+					b.al.SetChannelManager(newStartedTestChannelManager(t, b.msgBus, mediatest.NewFileMediaStore(t), "slack", slack))
 				}
 				msg := bus.InboundMessage{
 					Channel: in.channel, ChatID: "chat-" + in.name,

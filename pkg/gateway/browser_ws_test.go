@@ -134,6 +134,10 @@ func newBrowserWSTestHandler(t *testing.T, mutate func(cfg *config.Config)) (*Br
 	}
 	cfg.Tools.Browser.LiveViewEnabled = true
 	cfg.Tools.Browser.TakeControlEnabled = true
+	// Shipped default made explicit (same reason as the two lines above): the
+	// #1302 browser-enabled gate reads this field post-auth, and a hand-built
+	// fixture struct carries the zero value false.
+	cfg.Tools.Browser.Enabled = true
 	if mutate != nil {
 		mutate(cfg)
 	}
@@ -470,6 +474,46 @@ func TestBrowserWS_LiveViewDisabled_SendsErrorAndCloses(t *testing.T) {
 	assert.Error(t, err, "connection must be closed when live view is disabled — no attach is possible")
 }
 
+// TestBrowserWS_BrowserDisabled_SendsErrorAndCloses verifies the #1302 gate
+// ("off means off"): with tools.browser.enabled=false the whole live view is
+// closed, and the panel is told so in exactly the way the live_view_enabled
+// refusal already tells it — a post-auth browser_status(error) frame naming
+// the config key, then a close. LiveViewEnabled is left TRUE here, so only
+// the browser switch can produce this refusal.
+// BDD: Given tools.browser.enabled=false and live view on,
+// When an authenticated client connects,
+// Then the server sends {"type":"browser_status","state":"error",...} naming
+// tools.browser.enabled and closes the connection.
+func TestBrowserWS_BrowserDisabled_SendsErrorAndCloses(t *testing.T) {
+	handler, _ := newBrowserWSTestHandler(t, func(cfg *config.Config) {
+		cfg.Tools.Browser.Enabled = false
+	})
+	t.Cleanup(handler.Wait)
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+
+	conn := dialBrowserTestWS(t, srv)
+	t.Cleanup(func() { _ = conn.Close() })
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second)) // errcheck rationale (out of errcheck scope; kept as documentation): test websocket conn deadline; a failure here only affects test timing, not correctness
+
+	sendWSAuthFrameDevMode(t, conn)
+
+	resp := readBrowserFrame(t, conn, 3*time.Second)
+	assert.Equal(t, "browser_status", resp.Type)
+	assert.Equal(t, "error", resp.State)
+	// The COMPLETE sentence is the protocol marker: the SPA's matcher keys on
+	// this exact text (including the =false suffix) to classify the refusal as
+	// terminal and stop futile reconnects — a copy edit that drops any part of
+	// it must fail here, not only in the frontend fixtures.
+	assert.Equal(t, browserOffRefusalSentence, resp.Message,
+		"the refusal must carry the complete sentence the client matches on")
+
+	// The gate must actually CLOSE the socket: a read timeout proves a silent
+	// open socket, not a close. requireReadClosed classifies the
+	// error and rejects timeouts explicitly.
+	requireReadClosed(t, conn)
+}
+
 // ---------------------------------------------------------------------------
 // browser_attach: no registered BrowserManager for the target agent
 // ---------------------------------------------------------------------------
@@ -648,6 +692,7 @@ func newBrowserWSHandlerWithAudit(t *testing.T) (*BrowserWSHandler, *agent.Agent
 	}
 	cfg.Tools.Browser.LiveViewEnabled = true
 	cfg.Tools.Browser.TakeControlEnabled = true
+	cfg.Tools.Browser.Enabled = true
 
 	msgBus := bus.NewMessageBus()
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})

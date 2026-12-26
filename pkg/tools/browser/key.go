@@ -83,6 +83,16 @@ var ErrNoBrowsingContext = errors.New(
 	"browser: this turn is not rooted in a workspace, so it has no browser of its own; " +
 		"add this agent to a workspace's team, or run the request in a workspace chat")
 
+// ErrBrowsingDisabled is the #1302 refusal: tools.browser.enabled=false is
+// the operator's off switch for the whole browser family. Every refused path
+// — the pool's launch gate, the loop's key lookup, a manager handed out
+// before the switch-off — returns THIS error unwrapped, so an agent and a
+// panel always hear the same plain sentence and never mistake a deliberate
+// setting for a browser failure. Its Error() text is a behavioural contract:
+// the gateway's close-on-off branch keys on it verbatim.
+var ErrBrowsingDisabled = errors.New(
+	"the browser is switched off in the settings (tools.browser.enabled=false)")
+
 // TabOwner names WHOSE tab set a browser operation addresses, inside the one
 // browser a BrowsingKey names (ADR-075 D1.9c, operator ruling 2026-09-02).
 // This type is the explicit carrier of the SESSION dimension that used to live

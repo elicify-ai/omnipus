@@ -18,6 +18,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/media"
 	"github.com/elicify-ai/omnipus/pkg/media/library"
+	"github.com/elicify-ai/omnipus/pkg/media/mediatest"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 )
 
@@ -117,7 +118,7 @@ func TestResolveMediaRefs_WorkspaceRef_RequiresCallerWorkspace(t *testing.T) {
 	require.NoError(t, uploadErr)
 	require.True(t, media.IsWorkspaceRef(ref))
 
-	store := media.NewFileMediaStore()
+	store := mediatest.NewFileMediaStore(t)
 	store.SetWorkspaceLibraryProvider(func(id string) (media.WorkspaceLibraryResolver, error) {
 		if id != wsID {
 			return nil, os.ErrNotExist
