@@ -60,7 +60,7 @@ func TestConfigPUT_MCPLiteralHeader_RejectedInEveryBodyShape(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPut, "/api/v1/config", strings.NewReader(tc.body))
 			r.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
-			api.updateConfig(w, r)
+			api.configSnapshotMiddleware(http.HandlerFunc(api.updateConfig)).ServeHTTP(w, r)
 
 			require.Equal(t, http.StatusForbidden, w.Code,
 				"issue #638 F2: a literal MCP header value must be rejected in body shape %q; body=%s",
@@ -117,7 +117,7 @@ func TestConfigPUT_MCPLiteralHeader_RejectedForCornerServerNames(t *testing.T) {
 			r := httptest.NewRequest(http.MethodPut, "/api/v1/config", strings.NewReader(tc.body))
 			r.Header.Set("Content-Type", "application/json")
 			w := httptest.NewRecorder()
-			api.updateConfig(w, r)
+			api.configSnapshotMiddleware(http.HandlerFunc(api.updateConfig)).ServeHTTP(w, r)
 
 			require.Equal(t, http.StatusForbidden, w.Code,
 				"issue #638 F6: a literal MCP header value must be rejected whatever the server-name spelling (case %q); body=%s",

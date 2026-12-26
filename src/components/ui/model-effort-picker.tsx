@@ -571,7 +571,7 @@ export function EffortControl(props: EffortControlProps) {
   if (status !== 'success' && pendingSwitch === null) {
     // Loading / failed: stored value as text, no choices; failure offers Retry (S-07).
     return (
-      <span className={cn('inline-flex items-center gap-[var(--space-2)]', className)}>
+      <span className={cn('inline-flex min-w-0 max-w-full items-center gap-[var(--space-2)]', className)}>
         <CatalogStateLine status={status} saved={effectiveStored(props, props.value.effort)} onRetry={retry} />
         {liveRegion}
       </span>
