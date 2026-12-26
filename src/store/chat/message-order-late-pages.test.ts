@@ -375,8 +375,8 @@ describe('#1772 message order with held-back pages (store rows)', () => {
     const held = holdNext(query => query.after !== undefined)
     const lateNewer = store().loadNewerHistory(SID, { limit: PAGE, min_rows: 20 })
     await held.requested
-    // The store offers refresh at once — the answer to the CA question is
-    // recorded in the report; the row checks the resulting order either way.
+    // Refresh while the newer page is still in flight; its later delivery
+    // must keep the loaded messages in chat order.
     await store().refreshLoadedHistory(SID)
     held.deliver()
     await lateNewer
@@ -384,6 +384,75 @@ describe('#1772 message order with held-back pages (store rows)', () => {
     // newer page (501..600) still connects at edge 500, the 500-row cap
     // trims the head — 101..600.
     expectChatOrder(chatOrder(101, 600))
+    expectNoErrors()
+  })
+
+  it('refresh overtaken by an older page repeats the current range once, loads fresh saved text and then stops', async () => {
+    // D6/D7 of chat-history-paging-spec: revalidate the current reader without
+    // jumping to latest. The 100-row fixture pages make the request count exact:
+    // one abandoned 505..604 refresh, then two pages for enlarged 405..604.
+    await openChat()
+    store().enterHistoryReading(SID)
+    expectChatOrder(chatOrder(505, 604))
+    const answerRequest = requestMock.getMockImplementation()
+    if (!answerRequest) throw new Error('the test HTTP edge has not been initialized')
+    const refreshQueries: ParsedQuery[] = []
+    requestMock.mockImplementation(async (path: string) => {
+      const query = parseQuery(path)
+      if (query.kind === 'refresh') refreshQueries.push(query)
+      const response: FixtureHistoryPage = await answerRequest(path)
+      if (query.kind !== 'refresh') return response
+      // Only refreshed server answers carry these fresh saved values. Merely
+      // issuing another request cannot satisfy the real-store assertions below.
+      const entries = response.entries.map(entry => {
+        const row = entry as Record<string, unknown>
+        return row.id === 'm-0405' || row.id === 'm-0604'
+          ? { ...row, content: `refreshed saved line ${row.id}` }
+          : row
+      })
+      const { projected_bytes, ...info } = response.page_info
+      void projected_bytes // Recompute the fixture's advertised bytes after editing text.
+      return wireHistoryPage(SID, entries, entries.length, {
+        earlier: response.has_earlier, later: response.has_later, info,
+      })
+    })
+
+    // The older read starts first. Its late arrival changes the reader while
+    // the original refresh of 505..604 is still waiting at the HTTP edge.
+    const olderHold = holdNext(query => query.before !== undefined && query.windowStart === undefined)
+    const olderRead = store().loadOlderHistory(SID, { limit: PAGE, min_rows: 20 })
+    await olderHold.requested
+    const refreshHold = holdNext(query => query.windowStart !== undefined)
+    const refreshing = store().refreshLoadedHistory(SID)
+    await refreshHold.requested
+    olderHold.deliver()
+    await olderRead
+    expectChatOrder(chatOrder(405, 604))
+    expect(bucket().messagesById['m-0604']?.content, 'the newest cached text is initially old').toBe('synthetic line 604')
+
+    // No second refresh/Retry is driven by the test. The overtaken refresh must
+    // restart itself for the current range and commit the server's fresh state.
+    refreshHold.deliver()
+    await refreshing
+    await vi.waitFor(() => {
+      expect(bucket().messagesById['m-0604']?.content, 'the automatic repeat publishes the newest saved text').toBe('refreshed saved line m-0604')
+      expect(bucket().messagesById['m-0405']?.content, 'the newly included older row is revalidated too').toBe('refreshed saved line m-0405')
+      expectNoErrors()
+    })
+    expectChatOrder(chatOrder(405, 604))
+    expect(boundaries(), 'refresh preserves the enlarged historical reader').toEqual({ older: 405, newer: 604 })
+    expect(refreshQueries.map(query => ({ start: query.windowStart, end: query.windowEnd, before: query.before })),
+      'one stale read plus exactly two newest-to-oldest pages of the current range').toEqual([
+      { start: pos(505), end: pos(604), before: undefined },
+      { start: pos(405), end: pos(604), before: undefined },
+      { start: pos(405), end: pos(604), before: pos(505) },
+    ])
+    expect(issuedQueries, 'one latest, one older, one stale refresh and two replacement pages').toHaveLength(5)
+    // Drain queued microtasks through the next task, not a timed quiet-window
+    // heuristic: a successful refresh must not schedule another request.
+    await new Promise<void>(resolve => setTimeout(resolve, 0))
+    expect(refreshQueries, 'the successful interval is not refreshed again').toHaveLength(3)
+    expect(issuedQueries, 'success starts no extra history request').toHaveLength(5)
     expectNoErrors()
   })
 

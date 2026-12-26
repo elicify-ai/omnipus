@@ -41,6 +41,7 @@ const SID = 'order-late-pages'
 const LIST_SEL = '[data-testid="virtualized-message-list"]'
 const SCROLL_STEP = 800
 const SCROLL_PAUSE_MS = 120
+const VIEWPORT = { width: 1100, height: 900 }
 
 // ── Harness build and static server (once per spec file) ──────────────────────
 let server: http.Server | undefined
@@ -66,6 +67,7 @@ test.beforeAll(async () => {
   const types: Record<string, string> = {
     '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript',
     '.css': 'text/css', '.map': 'application/json', '.json': 'application/json',
+    '.woff': 'font/woff', '.woff2': 'font/woff2', '.svg': 'image/svg+xml',
   }
   const listener = http.createServer((req, res) => {
     const urlPath = decodeURIComponent((req.url || '/').split('?')[0])
@@ -153,7 +155,8 @@ async function openHarness(page: Page): Promise<void> {
   await page.goto(harnessUrl)
   await expect(page.locator('[data-harness-fatal]')).toHaveCount(0)
   await expect.poll(() => page.evaluate(() => window.__ready === true), { message: 'the harness page is ready' }).toBe(true)
-  expect(page.evaluate(() => window.__buildId), 'the page is this run\'s own build').resolves.toBe(runBuildId)
+  const servedBuildId = await page.evaluate(() => window.__buildId)
+  expect(servedBuildId, 'the page is this run\'s own build').toBe(runBuildId)
   await dumpHarnessState(page, 'page ready')
   // A module constant does not exist inside the browser: the selector travels
   // as the evaluate argument.
@@ -189,48 +192,68 @@ async function wheelToEnd(page: Page): Promise<void> {
 }
 
 test.describe.configure({ retries: 0 }) // Deterministic fixture; never retry an assertion into green.
-test.use({ viewport: { width: 1100, height: 900 } })
 
-test('a newer page held back until after the return to the end never breaks the screen order', async ({ page }) => {
+// The synthetic page owns its context. Explicit empty storage state overrides
+// the shared gateway auth inherited even by manually created contexts; the
+// absolute harness URL never relies on the shared base URL.
+test('a newer page held back until after the return to the end never breaks the screen order', async ({ browser }) => {
   test.setTimeout(300_000)
-  await openHarness(page)
+  const context = await browser.newContext({
+    viewport: VIEWPORT,
+    storageState: { cookies: [], origins: [] },
+  })
+  const page = await context.newPage()
+  try {
+    await openHarness(page)
 
-  // The reader's own way up (wheel), to the first message.
-  await wheelToTop(page)
-  expectChatOrderOnScreen(await onScreenPositions(page), 'at the top before the way back')
+    // The reader's own way up (wheel), to the first message.
+    await wheelToTop(page)
+    expectChatOrderOnScreen(await onScreenPositions(page), 'at the top before the way back')
 
-  // Hold the next newer page: its answer is computed, its delivery waits.
-  const holdToken = await page.evaluate(() => window.__orderHarness.arm('newer'))
+    // Hold the next newer page: its answer is computed, its delivery waits.
+    const holdToken = await page.evaluate(() => window.__orderHarness.arm('newer'))
 
-  // The reader's own way back down, to the end. The newer fill parks on the
-  // hold; reaching the end fires the fresh latest read.
-  await wheelToEnd(page)
-  await expect.poll(() => page.evaluate(token => window.__orderHarness.arrived(token), holdToken),
-    { message: 'the held newer page was requested on the way down' }).toBe(true)
-  const stateAfterReturn = await historyState(page)
-  expect(stateAfterReturn?.newerRequest.status, 'the latest read committed without an error').not.toBe('error')
+    // The reader's own way back down, to the end. The newer fill parks on the
+    // hold; reaching the end fires the fresh latest read.
+    await wheelToEnd(page)
+    await expect.poll(() => page.evaluate(token => window.__orderHarness.arrived(token), holdToken),
+      { message: 'the held newer page was requested on the way down' }).toBe(true)
+    const stateAfterReturn = await historyState(page)
+    expect(stateAfterReturn?.newerRequest.status, 'the latest read committed without an error').not.toBe('error')
 
-  // Only now does the overtaken page arrive — the fault's decisive moment.
-  // A bounded settle so any consequence of the delivery (a follow-up fill, an
-  // error banner) has mounted before the assertions look.
-  await page.evaluate(token => window.__orderHarness.release(token), holdToken)
-  await page.waitForTimeout(1500)
+    // Only now does the overtaken page arrive — the fault's decisive moment.
+    // A bounded settle so any consequence of the delivery (a follow-up fill, an
+    // error banner) has mounted before the assertions look.
+    await page.evaluate(token => window.__orderHarness.release(token), holdToken)
+    await page.waitForTimeout(1500)
 
-  // Expected (issue #1772 row 1): the newest page stands alone on
-  // screen, in chat order, with no error for the overtaken page.
-  expectChatOrderOnScreen(await onScreenPositions(page), 'after the late page')
-  await expect(page.getByText('Could not load newer messages'), 'no error for the overtaken page').toHaveCount(0)
-  const finalState = await historyState(page)
-  expect(finalState?.newerRequest.error, 'the store holds no newer error').toBeNull()
+    // Expected (issue #1772 row 1): the newest page stands alone on
+    // screen, in chat order, with no error for the overtaken page.
+    expectChatOrderOnScreen(await onScreenPositions(page), 'after the late page')
+    await expect(page.getByText('Could not load newer messages'), 'no error for the overtaken page').toHaveCount(0)
+    const finalState = await historyState(page)
+    expect(finalState?.newerRequest.error, 'the store holds no newer error').toBeNull()
+  } finally {
+    await context.close()
+  }
 })
 
-test('control: the same way up and back without a held page keeps the screen order', async ({ page }) => {
+test('control: the same way up and back without a held page keeps the screen order', async ({ browser }) => {
   test.setTimeout(300_000)
-  await openHarness(page)
-  await wheelToTop(page)
-  expectChatOrderOnScreen(await onScreenPositions(page), 'at the top before the way back')
-  await wheelToEnd(page)
-  expectChatOrderOnScreen(await onScreenPositions(page), 'at the end after the way back')
-  const state = await historyState(page)
-  expect(state?.newerRequest.error, 'no newer error on the plain journey').toBeNull()
+  const context = await browser.newContext({
+    viewport: VIEWPORT,
+    storageState: { cookies: [], origins: [] },
+  })
+  const page = await context.newPage()
+  try {
+    await openHarness(page)
+    await wheelToTop(page)
+    expectChatOrderOnScreen(await onScreenPositions(page), 'at the top before the way back')
+    await wheelToEnd(page)
+    expectChatOrderOnScreen(await onScreenPositions(page), 'at the end after the way back')
+    const state = await historyState(page)
+    expect(state?.newerRequest.error, 'no newer error on the plain journey').toBeNull()
+  } finally {
+    await context.close()
+  }
 })

@@ -252,7 +252,8 @@
         "tests/e2e/library-search-filters.spec.ts",
         "tests/e2e/chat-scroll-settle.spec.ts",
         "tests/e2e/chat-crash-measure-loop.spec.ts",
-        "tests/e2e/chat-hidden-measurement.spec.ts"
+        "tests/e2e/chat-hidden-measurement.spec.ts",
+        "tests/e2e/chat-message-order.late-pages.spec.ts"
       ]
     },
     {
