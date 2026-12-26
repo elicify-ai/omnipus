@@ -937,7 +937,7 @@ func (al *AgentLoop) settleSteeredWake(ctx context.Context, msg bus.InboundMessa
 			return al.processSteeredSystemWakeOnce(ctx, msg, &steeredWakeAttempt{})
 		}
 		if !time.Now().Before(deadline) {
-			al.reportUnconsumedSteeredWake(sessionID, messageID, runErr)
+			al.reportSettledSteeredWake(ctx, sessionID, messageID, runErr)
 			return resp, runErr
 		}
 		published, genErr := strconv.Atoi(inboundMetadata(msg, "steer_generation"))
@@ -1001,7 +1001,7 @@ func (al *AgentLoop) settleSteeredWake(ctx context.Context, msg bus.InboundMessa
 		case rec.State == session.LifecycleCompleted || rec.Generation > published || al.steeredAdmissionQueued(sessionID):
 			next, nextHold, prepErr := al.preparePostFinishWake(sessionID, messageID)
 			if prepErr != nil {
-				al.reportUnconsumedSteeredWake(sessionID, messageID, prepErr)
+				al.reportSettledSteeredWake(ctx, sessionID, messageID, prepErr)
 				return "", prepErr
 			}
 			if next == nil {
@@ -1030,6 +1030,20 @@ func (al *AgentLoop) settleSteeredWake(ctx context.Context, msg bus.InboundMessa
 			return resp, runErr
 		}
 	}
+}
+
+// steeredWakeCallerReportsKey marks the context of a wake whose caller tells
+// the helper's parent itself when the wake fails (replayPostFinishWake's
+// callers), so settleSteeredWake does not tell it a second time.
+type steeredWakeCallerReportsKey struct{}
+
+// reportSettledSteeredWake tells the helper's parent that the result could
+// not be used, unless the wake's caller does that itself.
+func (al *AgentLoop) reportSettledSteeredWake(ctx context.Context, sessionID, messageID string, cause error) {
+	if reports, _ := ctx.Value(steeredWakeCallerReportsKey{}).(bool); reports {
+		return
+	}
+	al.reportUnconsumedSteeredWake(sessionID, messageID, cause)
 }
 
 // waitSteeredWake waits for done (nil: for steeredWakeSettlePoll), never

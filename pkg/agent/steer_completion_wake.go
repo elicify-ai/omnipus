@@ -89,7 +89,10 @@ func (al *AgentLoop) replayPostFinishWake(sessionID, messageID string) error {
 	if err != nil || message == nil {
 		return err
 	}
-	if _, err = al.processSteeredSystemWake(context.Background(), *message); err != nil {
+	// The callers of replayPostFinishWake tell the helper's parent about a
+	// failure, so the wake itself does not.
+	ctx := context.WithValue(context.Background(), steeredWakeCallerReportsKey{}, true)
+	if _, err = al.processSteeredSystemWake(ctx, *message); err != nil {
 		hold.cancel()
 	}
 	return err
