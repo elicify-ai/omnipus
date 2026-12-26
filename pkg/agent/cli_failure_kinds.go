@@ -242,6 +242,19 @@ var cliSignInPhrases = []string{
 	"run `opencode auth login`",
 }
 
+// cliOutOfCreditPhrases recognise Codex's own out-of-credit messages (#1969
+// FR-C4), lowercase and matched anywhere in the message. From the source, not
+// seen live: openai/codex tag rust-v0.179.0, commit
+// def35dcf1e9d26e96d542cbe87d9db15d088cb6b, codex-rs/protocol/src/error.rs.
+// The first phrase has the curly apostrophe (U+2019) codex prints. The last one
+// is the whole sentence: any other "quota exceeded" text is a rate limit.
+var cliOutOfCreditPhrases = []string{
+	"you\u2019ve hit your usage limit",
+	"your workspace is out of credits.",
+	"you hit your spend cap set",
+	"quota exceeded. check your plan and billing details.",
+}
+
 // cliUsagePhrases recognise a command line the CLI rejected before any work
 // ran (§13.8.2 C1) — only inside the process-exit stderr tail.
 var cliUsagePhrases = []string{
@@ -296,7 +309,7 @@ func classifyCLIFailure(message, structuredType string) cliFailure {
 		}
 	case containsAnyPhrase(lower, cliSignInPhrases):
 		out.code = CodeExternalCLINeedsSignin
-	case isBillingEvidence(message, 0):
+	case isBillingEvidence(message, 0) || containsAnyPhrase(lower, cliOutOfCreditPhrases):
 		out.code = CodeExternalCLIUpstreamRefused
 		out.variant = cliVariantOutOfCredit
 	case isRateLimitMessage(message):
