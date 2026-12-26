@@ -16,11 +16,13 @@ ADR: none new. This spec needs one dated note in [ADR-092, Shell permission mode
 
 Today Auto-approve still asks for more than twenty tools, and a scheduled task that reaches such a tool fails, because nobody is there to answer. After this change one rule holds:
 
-> **In every task, and in a chat with Auto-approve on, everything set to Ask runs, except an action that destroys something. A task that reaches such an action waits for a person. Deny always stays Deny.**
+> **In a task with the box off, and in a chat with Auto-approve on, everything set to Ask runs, except an action that destroys something. A task that reaches such an action waits for a person. Deny always stays Deny.**
+
+The box is **Ask me before steps that need approval**. It is a setting of the task, and it is off unless somebody ticks it.
 
 Example: a task runs every night, collects invoices, sends them by email and deletes old tasks. Today it fails at the email. Afterwards it sends the email, stops before it deletes a task, sends a notification and waits until somebody answers, even if that takes three days.
 
-A person who wants more control ticks **Ask me before steps that need approval** on that task. It then asks like a chat with Auto-approve off. Nothing else decides this for a task: it doesn't follow the Auto-approve switch in Settings.
+A person who wants more control ticks the box on that task. It then asks like a chat with Auto-approve off. Nothing else decides this for a task: it doesn't follow the Auto-approve switch in Settings.
 
 ### Words used here
 
@@ -173,7 +175,7 @@ If a run starts a task that **already exists**, that task's own field counts. No
 
 Parity test: a row in `pkg/task/fieldrules.go::taskFieldRules` and the cases in `pkg/tools/task_parity_test.go` (S-22). It fails while only the API knows the field. The schema and the description of both tools name the field, the refusal and the case of the new task.
 
-**An agent can start a task from a chat with Auto off.** The task follows its own box, not the chat. `create_task` and `run_task` are set to Allow on a new installation. The guide says so and names the two ways to prevent it: tick the box, or set `run_task` to Ask or Deny.
+**An agent can start a task from a chat with Auto off.** The task follows its own box, not the chat, and the box is off unless the call or a person switches it on (O10). The same holds for a helper of that chat. On a new installation `create_task` and `run_task` are set to Allow for the whole installation (**R**, `defaults.go::defaultToolPoliciesGeneral`, `defaults.go::defaultToolPoliciesPlanning`); an agent's own setting can be stricter. The guide says so and names the two ways to prevent it: tick the box, or set `run_task` to Ask or Deny.
 
 ### Waiting instead of refusing
 
@@ -471,6 +473,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-49 | edge | a task with a check command, shell on Ask. Auto off everywhere, box off; Auto on, box on; Auto off, box on (three) | the task runs | The check runs; it runs, as today; the task ends before its first step with today's text |
 | S-50 | edge | an `ask` rule for `npm publish`, shell on Ask, then on Allow; box off (two) | a scheduled task runs the command | It waits. A yes runs it once; a no goes to the agent |
 | S-51 | error | a scheduled task waits before `delete_task`: `kill -9`, ordinary stop; the same for a one-time task; a one-time task that still has the old text; a person presses Stop shortly before the ordinary stop (six) | Omnipus starts again | Failed with the new text, after `kill -9` with the name of the step; nothing was deleted; "Run now" starts it from the beginning. One-time: runs again once, also with the old text. Stop by a person: never again |
+| S-52 | happy | a chat with Auto off by its button, Auto on under Protection; then Auto off everywhere; the task is created and started by the agent of the chat, then by a helper of the chat (four). `create_task` and `run_task` on Allow, the call doesn't name the box | the task sends an email; then the chat itself sends one; then a person ticks the box and the task runs again | The new task is stored with the box off. Its email is sent, no card appears. The chat asks, as before. With the box ticked the task waits. Control: a task created from a run with the box on, the call doesn't name the box, is stored with the box on and waits before the email |
 | S-17 | happy | Auto off everywhere; a run in the main chat, a run in a fresh chat, a scheduled one, a plan member (four) | each sends an email | It is sent, no card |
 | S-18 | edge | Auto on under Protection, off in the main chat; then the other way round (two) | a task in the main chat sends an email; then the same with the box on | Box off: sent, no card. Box on: it waits. Both times the same |
 | S-19 | happy | field on, Auto on | the run and its helper each send an email | Each waits, both cards in the chat of the run |
@@ -564,6 +567,7 @@ The failing tests come first. The names are proposals.
 | 7 | The 41-command table of the #2300 pack with the new numbers, **and** its tests with real execution (`TestShellDecisionTable_RepresentativeCommandsExecuteForReal`, `…_ApprovalOpensThePlaceInTheKernelRules`, `…_UnapprovedOutsideWriteFromScriptIsKernelDenied`), changed from "after a yes" to "under Auto". The table alone starts no command | integration | S-11, S-13, S-14, S-47 |
 | 7b | `TestGitGuard_PlainRelativeFolderWithOwnHistory`, real execution, after #1979 | integration | S-44, S-45 |
 | 8 | `TestTaskRun_OnlyItsOwnBoxCounts`, through the real start of a run; the check command through the real Judge path | integration | S-17, S-18, S-48, S-49 |
+| 8b | `TestTaskFromChatWithAutoOff_FollowsItsOwnBox`, through the real tools `create_task` and `run_task` | integration | S-52 |
 | 9 | `TestTaskField_AskBeforeApprovalSteps`, and the parity cases with the text of schema and description | unit, integration | S-19, S-21, S-22 |
 | 9b | `TestHelperKeepsAskMeOverRestart` | whole program | S-20 |
 | 10 | `TestTaskRun_WaitsForApproval` for each way to start | integration | S-23, S-24, S-50 |
@@ -607,7 +611,7 @@ The author of the tests confirms this list before the build; a test that is foun
 | FR-009 | S-11, S-13, S-47 | 7 |
 | FR-010 | S-11, S-14 | 7 |
 | FR-011 | S-15, S-50 | 6, 10 |
-| FR-012 | S-17, S-18, S-48, S-49 | 8 |
+| FR-012 | S-17, S-18, S-48, S-49, S-52 | 8, 8b |
 | FR-013 | S-22, S-46 | 9, 17 |
 | FR-014 | S-19, S-20, S-21 | 9, 9b |
 | FR-015 | S-23, S-38 | 10, 17, 18 |
@@ -698,6 +702,7 @@ The author of the tests confirms this list before the build; a test that is foun
 | New settings for limits or times | The existing two are enough |
 | Signal for the new field through all layers | The stored switch of the chat does it, also for helpers |
 | One God Mode check for tools and skills | It would refuse skills that load today |
+| Passing Auto off from a chat on to a task its agent creates | The setting is on the task, and a task doesn't ask unless its box is ticked (O10) |
 | Passing the field on to an existing task that a run starts | That task has its own setting, chosen by its owner |
 | Waiting for heartbeats, `/loop` and schedules made only through the API | Heartbeats and `/loop` run in a person's chat; a waiting one would block that chat. All of them run inside the scheduler and hold one of its places (`pkg/cron/service.go::dispatch`), and they have no task to show the wait on. Under Auto only destructive steps are refused there, and the turn goes on. What people know as a schedule is a task in the Calendar; it waits. The API schedules have no screen (`src/lib/api/system.ts`) |
 | `needs_internet` | See section 1 |
@@ -779,6 +784,7 @@ The most uncertain package is 5.
 | O5 | Programs Omnipus doesn't recognise stay offline under the lock | Yes, as today |
 | O7 | Row 41 (FR-029) if #1979 hasn't landed when everything else is ready | It may follow separately. #2300 stays open until then |
 | O9 | One God Mode check for tools and skills, an earlier condition of #2300 | Dropped. While God Mode is saved but not in force, skills behave as today |
+| O10 | Does a task that an agent creates from a chat with Auto off take over that setting? | No. The setting is on the task, and the default is that the task doesn't ask. A task created from a run with the box on still starts with the box on |
 
 ## 16. Trying it by hand after the build
 
