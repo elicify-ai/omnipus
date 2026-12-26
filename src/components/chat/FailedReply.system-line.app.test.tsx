@@ -26,7 +26,7 @@ import { installHistoryLayout } from '../../../tests/chat-history-paging/measure
 const SENTENCE = llmErrorUserMessages.workspace_unavailable
 const ANNOUNCED = `Error: ${SENTENCE}`
 // §11.2 (2026-12-24): the one sentence a stopped turn shows.
-const STOPPED = 'This turn was stopped before it finished.'
+const STOPPED = llmErrorUserMessages.turn_canceled
 const PROVIDERS: Provider[] = [{
   id: 'openrouter', name: 'openrouter', display_name: 'OpenRouter', status: 'connected', auth_method: 'api_key',
   dependents: [], backs_default: true, models: ['z-ai/glm-5.2'],

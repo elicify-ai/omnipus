@@ -17,11 +17,9 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
-// judgeConclusionPlain is the catalogue's plain sentence for the code
-// (contracts/asyncapi.yaml).
-const judgeConclusionPlain = "The Judge's conclusion could not be fully saved or delivered. " +
-	"Check disk space, file permissions and the chat's channel connection, then reload the chat. " +
-	"Set Detail level to Verbose in chat settings for details."
+// judgeConclusionCatalogue is the catalogue's plain sentence for the code; its
+// wording is pinned in catalogue_wording_baseline_1604_test.go.
+var judgeConclusionCatalogue = UserMessageForCode(CodeJudgeConclusionFailed)
 
 // judgeConclusionSaveFailures runs a real adjudication whose conclusion save
 // fails with fault and returns the notices raised.
@@ -61,14 +59,14 @@ func TestJudgeConclusionFailureLineNamesOnlyKnownCauses(t *testing.T) {
 		{
 			name:      "an unknown cause keeps the plain sentence",
 			fault:     errors.New("the record index rejected the entry"),
-			want:      judgeConclusionPlain,
+			want:      judgeConclusionCatalogue,
 			detailHas: "rejected the entry",
 			notOnLine: []string{"rejected the entry", "record index"},
 		},
 		{
 			name:      "an unknown cause naming a file keeps the plain sentence",
 			fault:     &fs.PathError{Op: "write", Path: notes, Err: syscall.EIO},
-			want:      judgeConclusionPlain,
+			want:      judgeConclusionCatalogue,
 			detailHas: "input/output error",
 			notOnLine: []string{"/var/lib", "private-notes", "input/output"},
 		},
@@ -109,8 +107,8 @@ func TestJudgeConclusionDeliveryFailureKeepsThePlainSentence(t *testing.T) {
 	for _, payload := range payloads {
 		wire := WireLLMError(payload)
 
-		assert.Equal(t, judgeConclusionPlain, payload.Message)
-		assert.Equal(t, judgeConclusionPlain, wire.Message)
+		assert.Equal(t, judgeConclusionCatalogue, payload.Message)
+		assert.Equal(t, judgeConclusionCatalogue, wire.Message)
 		assert.Contains(t, r3InternalConclusionDetail(t, payload), "could not be delivered")
 	}
 }

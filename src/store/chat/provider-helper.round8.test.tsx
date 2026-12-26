@@ -5,7 +5,6 @@ import { act } from '@testing-library/react'
 import { reset, feed, retry, status, active, mount, named, lines, bucket, SID, AT } from '../../../tests/helper-model-notices/harness'
 import * as diagnostics from '@/lib/telemetry'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
-import { useSystemLinesStore } from './system-lines'
 
 beforeEach(() => { reset(); vi.useFakeTimers(); vi.setSystemTime(new Date(AT)) })
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers() })
@@ -41,7 +40,6 @@ it.each([1, 2] as const)('N1 helper own recovered retries=%i clears both notices
 })
 
 it('after recovery and the server record line there is one recovery line at Verbose and none at Normal', async () => {
-  useSystemLinesStore.setState({ bySession: {} })
   useChatPreferencesStore.getState().setDetailLevel('normal')
   feed(active('turn-r'), retry('', 'turn-r'))
   const { container } = mount()

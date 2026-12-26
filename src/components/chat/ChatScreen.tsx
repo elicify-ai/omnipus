@@ -24,7 +24,7 @@ import { renderHistoricalToolCall } from './tools/HistoricalToolCallBlock'
 import { classifySetGoalCall } from './tools/SetGoalToolUI'
 import { RateLimitIndicator } from './RateLimitIndicator'
 import { ProviderRetryIndicator } from './ProviderRetryIndicator'
-import { ChatSystemLines, FailedReplyLine } from './SystemLine'
+import { FailedReplyLine, SystemLineAnnouncer } from './SystemLine'
 import { ProviderWaitingIndicator } from './ProviderWaitingIndicator'
 import { ProviderHelperRows } from './ProviderHelperRows'
 import { useNoticeClock } from './useNoticeClock'
@@ -1747,6 +1747,10 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
               <span>{lastAssistantMessage.errorCode === 'turn_canceled' ? 'Info: ' : 'Error: '}{lastAssistantMessage.content}</span>
             )}
           </div>
+          {/* §7.5/§11.1: a new live server system line (Stop outcome, connection
+              record) is announced here once; its row in the list holds no live
+              region. Keyed by chat so opening a chat announces nothing old. */}
+          <SystemLineAnnouncer key={`system-line-announcer:${activeSessionId ?? 'no-chat'}`} />
           {/* Office-preview spec §5.4: one polite announcement per thumbnail group. */}
           <PreviewAnnouncer />
 
@@ -1768,12 +1772,6 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
           <ChatColumn>
             <ChatNoticeLines />
           </ChatColumn>
-
-          {/* Notifications spec §7.5/§11.1: this chat's server-authored system
-              lines (system_line frames: the Stop outcome line, the connection
-              record line), one SystemLine each, shown by detail level
-              (src/lib/detail-level.ts). */}
-          <ChatSystemLines sessionId={activeSessionId} />
 
           {/* Rate-limit indicator — shown above composer. Tool-approval requests
               (including `bash`) are handled by the app-wide ToolApprovalModal

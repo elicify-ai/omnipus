@@ -30,6 +30,11 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+// judgeConclusionPlain is the plain judge sentence of §13.2.
+const judgeConclusionPlain = "The Judge's conclusion could not be fully saved or delivered. " +
+	"Check disk space, file permissions and the chat's channel connection, then reload the chat. " +
+	"Set Detail level to Verbose in chat settings for details."
+
 // wordingBaseline lists, per code, sentences the catalogue must hold.
 var wordingBaseline = map[string][]string{
 	"media_unsupported":    {`{model} can't read this attachment. {provider} said: "{provider_says}". Send the file in another format, or switch to a model that reads it.`},
@@ -78,6 +83,7 @@ var wordingBaseline = map[string][]string{
 	"turn_timed_out":    {`{provider} didn't answer in time, so I ended the call. Retry; if it repeats, try another model.`},
 	"judge_conclusion_failed": {
 		`I couldn't save the Judge's conclusion: {reason}. Reload the chat; if it repeats, check disk space.`,
+		judgeConclusionPlain,
 	},
 	"context_window_unknown":    {`{provider} didn't report how much context {model} can hold. Set it under Settings → Limits → Model overrides → Context length.`},
 	"bad_model":                 {`{provider} doesn't offer the model {model}: "{provider_says}". Pick a new model in the agent's settings.`},
@@ -202,6 +208,27 @@ func TestCatalogueMatchesWordingBaseline(t *testing.T) {
 		}
 	})
 
+	// §13.2 row "judge_conclusion_failed, plain (no {reason}; the catalogue
+	// message)": one sentence in both voices, and "the catalogue entry has no
+	// separate outside-chat form".
+	t.Run("the plain judge line is one sentence for both voices (§13.2)", func(t *testing.T) {
+		entry := catalogueEntries(t)["judge_conclusion_failed"]
+		assert.Equal(t, judgeConclusionPlain, catalogueText(entry, "message"))
+		assert.Empty(t, catalogueText(entry, "neutral"), "no separate outside-chat form")
+	})
+
+	// S-132: the reader sees these two catalogue sentences whenever other text
+	// reaches the line; per_code_facts_1604_test.go reads them from the catalogue.
+	t.Run("the plain sentences of a busy and a failing provider are the catalogue messages", func(t *testing.T) {
+		entries := catalogueEntries(t)
+		for code, sentence := range map[string]string{
+			"rate_limited":   `The model provider is temporarily overloaded. Wait a moment, then retry.`,
+			"provider_error": `The model provider answered with an error. Retry in a moment; if it repeats, switch model.`,
+		} {
+			assert.Equal(t, sentence, catalogueText(entries[code], "message"), "%s: plain sentence", code)
+		}
+	})
+
 	t.Run("no status code on a main line (VS-2)", func(t *testing.T) {
 		status := regexp.MustCompile(`\{status\}|\bHTTP [0-9]{3}\b`)
 		for code, held := range sentences {
@@ -295,10 +322,23 @@ func TestCatalogueMatchesWordingBaseline(t *testing.T) {
 		}, catalogueText(entry, "variants", "final"), "variant final")
 	})
 
+	// §13.2: `message` is the sentence with no facts, and a sentence that
+	// carries a fact is an explicit variant. §13.7: judge_time_limit carries
+	// {seconds}. The sentence is the wording file's judge_time_limit row. No
+	// settings screen holds this limit (§11.2), so both forms name the key.
 	t.Run("the Judge time limit sentence names the config key, not a settings screen (§11.2)", func(t *testing.T) {
-		assert.Equal(t,
-			`The Judge ran out of time ({seconds} s) before it finished checking this work. Raise judge.timeout_sec in config.json, then check again.`,
-			catalogueText(catalogueEntries(t)["judge_time_limit"], "message"))
+		entry := catalogueEntries(t)["judge_time_limit"]
+		variants, _ := entry["variants"].(map[string]any)
+		held := make([]string, 0, len(variants))
+		for key := range variants {
+			held = append(held, catalogueText(entry, "variants", key))
+		}
+		assert.Contains(t, held,
+			`The Judge ran out of time ({seconds} s) before it finished checking this work. Raise judge.timeout_sec in config.json, then check again.`)
+		plain := catalogueText(entry, "message")
+		assert.Contains(t, plain, "judge.timeout_sec", "the no-facts sentence names the key")
+		assert.NotContains(t, plain, "{", "the no-facts sentence has no slot")
+		assert.NotContains(t, plain, "Settings", "there is no settings screen for this limit")
 	})
 
 	t.Run("a refused provider and model pair has its own not_sent form (§13.7)", func(t *testing.T) {

@@ -6,8 +6,10 @@ package agent
 // T-45.
 //
 // Sentences are the approved §13.2 / wording-baseline forms with the slots
-// filled from the inputs below; the trust flag and the provider's words are
-// read from the JSON the wire carries, so the field names are the contract's.
+// filled from the inputs below; where a sentence is read from the catalogue,
+// catalogue_wording_baseline_1604_test.go pins its wording. The trust flag and
+// the provider's words are read from the JSON the wire carries, so the field
+// names are the contract's.
 //
 // Not covered here: the final network and provider-error forms that name the
 // host, which no field carries into the assembly yet (a network failure with no
@@ -19,12 +21,14 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 )
@@ -47,6 +51,8 @@ func wireJSON(t *testing.T, value any) map[string]any {
 func TestPerCodeFactsAndVariants(t *testing.T) {
 	const providerID, model = "openrouter", "m1"
 	name := providers.DisplayName(providerID)
+	tooLarge := generated.LLMErrorMessageVariants["request_too_large"]["provider_message_quoted"]
+	require.NotEmpty(t, tooLarge, "instrument: the request_too_large variant was read")
 
 	quoted := []struct {
 		code, says, want string
@@ -70,7 +76,8 @@ func TestPerCodeFactsAndVariants(t *testing.T) {
 		},
 		{
 			code: "request_too_large", status: 413, says: "Payload too large",
-			want: fmt.Sprintf(`The request was too large for m1. %s said: "Payload too large". Shorten the message or attachments, or switch to a model with a larger limit.`, name),
+			want: wordingQuotes.Replace(strings.NewReplacer(
+				"{model}", model, "{provider}", name, "{provider_says}", "Payload too large").Replace(tooLarge)),
 		},
 		{
 			code: "context_too_long", status: 400, says: "This model's maximum context length is 8192 tokens",
@@ -125,13 +132,13 @@ func TestPerCodeFactsAndVariants(t *testing.T) {
 		assert.NotEqual(t, true, wireJSON(t, limiter)["message_assembled"], "code %q, sent %q", limiter.Code, limiter.Message)
 		// S-132: the reader sees the catalogue sentence of the code, never the
 		// limiter's own words.
-		assert.Equal(t, "The model provider is temporarily overloaded. Wait a moment, then retry.", limiter.Message)
+		assert.Equal(t, UserMessageForCode(CodeRateLimited), limiter.Message)
 
 		// The same holds for the other codes whose catalogue sentence has no
 		// slot to fill: other text gives way to that sentence, unmarked.
 		for code, sentence := range map[string]string{
-			"provider_error": "The model provider answered with an error. Retry in a moment; if it repeats, switch model.",
-			"network":        "I couldn't reach the model provider. Check your network or proxy, then retry.",
+			"provider_error": UserMessageForCode(CodeProviderError),
+			"network":        UserMessageForCode(CodeNetwork),
 		} {
 			other := WireLLMError(ErrorPayload{Code: code, Message: "upstream refused: request 42 rejected"})
 			assert.Equal(t, sentence, other.Message, "code %q", code)
@@ -171,7 +178,7 @@ func TestPerCodeFactsAndVariants(t *testing.T) {
 
 				require.Equal(t, CodeNetwork, llm.Code)
 				assert.Equal(t,
-					"I couldn't reach the model provider. Check your network or proxy, then retry.",
+					wordingQuotes.Replace(UserMessageForCode(CodeNetwork)),
 					wordingQuotes.Replace(llm.Message))
 				assert.Equal(t,
 					"The model provider can't be reached. Check your network or proxy, then retry.",

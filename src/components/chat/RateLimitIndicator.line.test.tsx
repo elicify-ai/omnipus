@@ -5,6 +5,7 @@
 // grey once the wait is over (LK-7); each state is announced once, the countdown never.
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { RateLimitIndicator } from './RateLimitIndicator'
 import { FailedReplyLine } from './SystemLine'
 
@@ -27,7 +28,7 @@ describe('RateLimitIndicator', () => {
         <FailedReplyLine
           message={{
             id: 'limit-reply',
-            content: "I've reached my limit of model requests for this hour.",
+            content: llmErrorUserMessages.agent_request_limit.replace('{minutes}', '12'),
             errorCode: 'agent_request_limit',
             session_id: 'limit-session',
           }}

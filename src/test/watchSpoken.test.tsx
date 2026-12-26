@@ -5,9 +5,10 @@
 // it away again at once, so the watcher must see such a passing sentence and
 // must not hear a region that is switched off.
 import { afterEach, describe, expect, it } from 'vitest'
+import { llmErrorUserMessages } from '@/lib/api/generated/llm-error-messages'
 import { watchSpoken } from '@/test/errorLine'
 
-const SENTENCE = 'This turn was stopped before it finished.'
+const SENTENCE = llmErrorUserMessages.turn_canceled
 const stops: Array<() => void> = []
 
 afterEach(() => {

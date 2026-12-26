@@ -17,7 +17,7 @@ import { Info } from '@phosphor-icons/react'
 import * as React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { LLMError, ReplayErrorFrame, ServerFrame } from '@/lib/api/generated/asyncapi-types'
-import type { LLMErrorCode } from '@/lib/api/generated/llm-error-messages'
+import { llmErrorUserMessages, type LLMErrorCode } from '@/lib/api/generated/llm-error-messages'
 import { parseFrameSafe } from '@/lib/ws'
 import { getMessages, makeBucketMessages, useChatStore } from '@/store/chat'
 import { emptySessionState } from '@/store/chat/session'
@@ -243,7 +243,7 @@ describe.each(FAILURES)('a reply that failed with %s', (code, action) => {
 
 // §11.2 (2026-12-24): a stopped turn is an information line with the one plain
 // sentence, on the live frame and after a reload; never an error line.
-const STOPPED = 'This turn was stopped before it finished.'
+const STOPPED = llmErrorUserMessages.turn_canceled
 
 describe('a stopped turn', () => {
   it.each(ROUTES)('%s: is an info line with the plain sentence, not an error', async (route) => {

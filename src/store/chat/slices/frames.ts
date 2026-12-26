@@ -1177,8 +1177,8 @@ export function createFrameSlice({ set, get, getActiveSid, bucketToForeground, w
       }
 
       // Mail panel presence, #1428 frames consumed before the reducer, the secret card (K1/K3/K4) and open_in_library (chat links): own handlers, main switch is grandfathered.
-      // Notifications spec §7.5: system_line frames go to the system-lines store first.
-      if (handleSystemLineFrame(frame, targetSid) || handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleCancelIdleFrame(frame, withBucket, maybeDrainNext) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
+      // Notifications spec §7.5: a system_line frame becomes its message-list row.
+      if (handleSystemLineFrame(frame, targetSid, withBucket) || handleMailPanelObserverFrame(frame) || handleBoundSendFrame(frame) || handleCancelIdleFrame(frame, withBucket, maybeDrainNext) || handleTurnStartedFrame(frame, withBucket) || handleSecretRequestFrame(frame) || handleOpenInLibraryFrame(frame, get)) {
         syncForeground()
         return
       }

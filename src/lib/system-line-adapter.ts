@@ -58,7 +58,6 @@ export interface SystemLineContent { // not-wire-format: component props (§7.5 
   action?: SystemLineAction
   details?: string
   min_level: SystemLineMinLevel
-  replaces_line_id?: string
   created_at?: string
   /** Browser-only: the line reports an event that is over, so its sign is grey (§11.1 LK-3). */
   settled?: boolean

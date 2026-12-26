@@ -19,15 +19,13 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { cn } from '@/lib/utils'
 import { cutProviderSays } from '@/lib/llm-error'
 import { lineMeetsLevel } from '@/lib/detail-level'
-import { failedReplyToSystemLine, type SystemLineAction, type SystemLineContent, type SystemLineType } from '@/lib/system-line-adapter'
+import { carrierToSystemLine, failedReplyToSystemLine, type SystemLineAction, type SystemLineContent, type SystemLineType } from '@/lib/system-line-adapter'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useChatStore } from '@/store/chat'
 import type { ChatMessage } from '@/store/chat/types'
 import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
-import { useSystemLines, type SystemLineEntry } from '@/store/chat/system-lines'
 import { openNotificationTarget } from '@/components/notifications/notificationTargets'
-import { ChatColumn } from './ChatColumn'
 import { useConversationKind } from './conversationSource'
 
 /**
@@ -312,7 +310,7 @@ function SystemLineButtonControl({ button }: { button: SystemLineButton }) {
   )
 }
 
-// ── ChatSystemLines: the chat's server-authored lines (§7.5) ──────────────
+// ── Server system lines (§7.5): navigation and the list row ───────────────
 
 /**
  * §7.6 navigating actions. The destination screen loads its own object and
@@ -360,25 +358,83 @@ export function useSystemLineNavigation(): (action: SystemLineAction) => void {
   }
 }
 
-function NavigableSystemLine({ entry }: { entry: SystemLineEntry }) {
-  const navigate = useSystemLineNavigation()
-  // The server's only warning line is the Stop-did-not-fully-work line, which
-  // asks the person to press Stop again; its text is bright.
-  return <SystemLine line={entry} provenance={entry.provenance} onAction={navigate} emphasis={entry.line_type === 'warning'} />
+/**
+ * Once the person has sent a newer message, a line no longer blocks: it
+ * settles to grey (sign and text). True when a user message follows
+ * `messageId` in the chat's list.
+ */
+function useCarriedOn(sessionId: string | undefined, messageId: string): boolean {
+  return useChatStore((s) => {
+    const bucket = sessionId ? s.sessionsById[sessionId] : undefined
+    if (!bucket) return false
+    for (let i = bucket.messageOrder.length - 1; i >= 0; i--) {
+      const id = bucket.messageOrder[i]
+      if (id === messageId) return false
+      if (bucket.messagesById[id]?.role === 'user') return true
+    }
+    return false
+  })
 }
 
-/** The system lines of `sessionId` that meet the current detail level, in arrival order. */
-export function ChatSystemLines({ sessionId }: { sessionId: string | null }) {
-  const lines = useSystemLines(sessionId)
+/**
+ * A server-authored system line (§7.5: the Stop outcome line, the connection
+ * record line) drawn as its message-list row, live and after a reload. Shown
+ * only at the detail level its `min_level` allows; never announced by the row
+ * itself (SystemLineAnnouncer does that once). The server's only warning line
+ * is the Stop-did-not-fully-work line, which asks the person to press Stop
+ * again: its text is bright until the person sends a newer message.
+ */
+export function SavedSystemLine({ message }: { message: Pick<ChatMessage, 'id' | 'session_id' | 'systemLine'> }) {
+  const activeSessionId = useSessionStore((s) => s.activeSessionId)
+  const navigate = useSystemLineNavigation()
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
-  const visible = lines.filter((line) => lineMeetsLevel(line.min_level, detailLevel))
-  if (visible.length === 0) return null
+  const sessionId = message.session_id ?? activeSessionId ?? undefined
+  const carriedOn = useCarriedOn(sessionId, message.id)
+  const wire = message.systemLine
+  const line = wire ? carrierToSystemLine({ type: 'system_line', session_id: sessionId ?? '', line: wire }) : null
+  if (line === null || !lineMeetsLevel(line.min_level, detailLevel)) return null
+  // The row holds no live region: a list row is drawn again when it scrolls
+  // back into view. SystemLineAnnouncer says a new live line once.
   return (
-    <ChatColumn spacing="stack" data-testid="chat-system-lines">
-      {visible.map((entry) => (
-        <NavigableSystemLine key={entry.line_id} entry={entry} />
-      ))}
-    </ChatColumn>
+    <SystemLine
+      line={line}
+      provenance="history"
+      onAction={navigate}
+      emphasis={line.line_type === 'warning'}
+      settled={carriedOn}
+    />
+  )
+}
+
+/**
+ * The chat's one announcer for server system lines (§11.1: a live line is
+ * announced once when it appears; history never). Mounted once beside the
+ * message list, so scrolling a row out and back never repeats it, and a line
+ * already there when the chat opened is not announced. An error line is an
+ * alert, every other line a status.
+ */
+export function SystemLineAnnouncer() {
+  const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
+  const latest = useChatStore((s) => {
+    for (let i = s.messages.length - 1; i >= 0; i--) {
+      const m = s.messages[i]
+      if (m.systemLine && m.announceSystemLine === true) return m
+    }
+    return undefined
+  })
+  const presentAtOpen = useRef(latest?.id)
+  const wire = latest && latest.id !== presentAtOpen.current ? latest.systemLine : undefined
+  const line = wire ? carrierToSystemLine({ type: 'system_line', session_id: latest?.session_id ?? '', line: wire }) : null
+  const shown = line !== null && lineMeetsLevel(line.min_level, detailLevel) ? line : null
+  return (
+    <>
+      <div role="status" aria-live="polite" className="sr-only" data-testid="system-line-announcer">
+        {shown && shown.line_type !== 'error' ? <span key={shown.line_id}>{systemLineAnnouncement(shown)}</span> : null}
+      </div>
+      <div role="alert" aria-live="assertive" className="sr-only" data-testid="system-line-announcer-alert">
+        {shown && shown.line_type === 'error' ? <span key={shown.line_id}>{systemLineAnnouncement(shown)}</span> : null}
+      </div>
+    </>
   )
 }
 
@@ -399,15 +455,6 @@ export function FailedReplyLine({ message }: { message: Pick<ChatMessage, 'id' |
   const line = failedReplyToSystemLine(message, inRoom ? undefined : sessionId)
   // Once the person has sent a newer message, the failure is no longer
   // blocking: the line settles to grey (sign and text).
-  const carriedOn = useChatStore((s) => {
-    const bucket = sessionId ? s.sessionsById[sessionId] : undefined
-    if (!bucket) return false
-    for (let i = bucket.messageOrder.length - 1; i >= 0; i--) {
-      const id = bucket.messageOrder[i]
-      if (id === message.id) return false
-      if (bucket.messagesById[id]?.role === 'user') return true
-    }
-    return false
-  })
+  const carriedOn = useCarriedOn(sessionId, message.id)
   return <SystemLine line={line} provenance="history" onAction={navigate} testId="failed-reply-line" settled={carriedOn} />
 }

@@ -10,7 +10,8 @@ package notifications
 //
 // This file covers the server: the Title and Body of every notifications.Event
 // (the router's Notify input, shown outside a chat) and every field of every
-// SystemLine literal (shown inside a chat). The message catalogue is one of the
+// SystemLine literal (shown inside a chat), including text that a function of
+// the same package receives as an argument. The message catalogue is one of the
 // guard's own sources and is not read again here.
 //
 // The strings reach the guard the same way its self-test plants them: the guard
@@ -85,22 +86,31 @@ func TestEveryMessageCallSitePassesTheVoiceGuard(t *testing.T) {
 	t.Run("a planted sentence in a source the guard does not list is caught", func(t *testing.T) {
 		for _, tc := range []struct {
 			name, title string
+			passed      bool // the title reaches the event as an argument
 			caught      bool
 		}{
-			{"a sentence that breaks the rules", "Sorry, we failed!", true},
-			{"a sentence that keeps them", "The task finished.", false},
+			{"a sentence that breaks the rules", "Sorry, we failed!", false, true},
+			{"a sentence that keeps them", "The task finished.", false, false},
+			{"a broken sentence passed into a function of the package", "Sorry, we failed!", true, true},
+			{"a kept sentence passed into a function of the package", "The task finished.", true, false},
 		} {
-			root := t.TempDir()
-			dir := filepath.Join(root, "pkg", "planted")
-			require.NoError(t, os.MkdirAll(dir, 0o755))
-			src := "package planted\n\nimport \"" + notifyImport + "\"\n\n" +
-				"var _ = notifications.Event{Title: " + strconv.Quote(tc.title) + "}\n"
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "producer.go"), []byte(src), 0o600))
+			t.Run(tc.name, func(t *testing.T) {
+				root := t.TempDir()
+				dir := filepath.Join(root, "pkg", "planted")
+				require.NoError(t, os.MkdirAll(dir, 0o755))
+				call := "var _ = notifications.Event{Title: " + strconv.Quote(tc.title) + "}\n"
+				if tc.passed {
+					call = "func raise(title string) {\n\t_ = notifications.Event{Title: title}\n}\n\n" +
+						"func caller() { raise(" + strconv.Quote(tc.title) + ") }\n"
+				}
+				src := "package planted\n\nimport \"" + notifyImport + "\"\n\n" + call
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "producer.go"), []byte(src), 0o600))
 
-			planted := serverMessageStrings(t, root)
-			require.Len(t, planted, 1, "%s: the planted call site must be found", tc.name)
-			require.Equal(t, tc.title, planted[0].text, tc.name)
-			assert.Equal(t, tc.caught, len(voiceViolations(t, repo, planted)) > 0, tc.name)
+				planted := serverMessageStrings(t, root)
+				require.Len(t, planted, 1, "the planted call site must be found")
+				require.Equal(t, tc.title, planted[0].text)
+				assert.Equal(t, tc.caught, len(voiceViolations(t, repo, planted)) > 0)
+			})
 		}
 	})
 }
@@ -241,13 +251,16 @@ func serverMessageStrings(t *testing.T, root string) []emitted {
 	for dir, rels := range byDir {
 		files := make([]*ast.File, 0, len(rels))
 		funcs := map[string]*ast.FuncDecl{}
+		var callers []packageFunc
 		for _, rel := range rels {
 			file, err := parser.ParseFile(fset, filepath.Join(root, rel), nil, 0)
 			require.NoError(t, err, "parsing %s", rel)
 			files = append(files, file)
+			_, imports := importNames(file)
 			for _, decl := range file.Decls {
 				if fn, ok := decl.(*ast.FuncDecl); ok && fn.Body != nil {
 					funcs[fn.Name.Name] = fn
+					callers = append(callers, packageFunc{decl: fn, imports: imports})
 				}
 			}
 		}
@@ -259,7 +272,7 @@ func serverMessageStrings(t *testing.T, root string) []emitted {
 				if fn, ok := decl.(*ast.FuncDecl); ok {
 					where += "::" + fn.Name.Name
 				}
-				scan := &scanner{scope: decl, funcs: funcs, imports: imports, seen: map[string]bool{}}
+				scan := &scanner{scope: decl, funcs: funcs, callers: callers, imports: imports, seen: map[string]bool{}}
 				collect := func(values []ast.Expr, inChat bool) {
 					for _, value := range values {
 						for _, text := range scan.strings(value, 1) {
@@ -360,13 +373,21 @@ func fieldValues(lit *ast.CompositeLit, names ...string) []ast.Expr {
 }
 
 // scanner collects the string literals an expression can show: the literals in
-// it, the ones assigned to a variable it names, and the ones of a function of
-// the same package it calls (one call deep).
+// it, the ones assigned to a variable it names, the ones of a function of the
+// same package it calls (one call deep), and, for a parameter of the function
+// around it, the arguments the package's own callers pass (one step).
 type scanner struct {
 	scope   ast.Node
 	funcs   map[string]*ast.FuncDecl
+	callers []packageFunc // nil: parameters are not followed
 	imports map[string]bool
 	seen    map[string]bool
+}
+
+// packageFunc is a function of the scanned package with its file's imports.
+type packageFunc struct {
+	decl    *ast.FuncDecl
+	imports map[string]bool
 }
 
 func (s *scanner) strings(expr ast.Expr, depth int) []string {
@@ -394,9 +415,68 @@ func (s *scanner) strings(expr ast.Expr, depth int) []string {
 		}
 		return out
 	case *ast.Ident:
-		return s.assigned(e.Name, depth)
+		return append(s.assigned(e.Name, depth), s.passed(e.Name, depth)...)
 	}
 	return nil
+}
+
+// passed collects what the package's own callers give the parameter called
+// name of the function around the call site. It goes one step only: a caller's
+// own parameters are not followed further.
+func (s *scanner) passed(name string, depth int) []string {
+	fn, ok := s.scope.(*ast.FuncDecl)
+	if !ok {
+		return nil
+	}
+	at := parameterIndex(fn, name)
+	if at < 0 {
+		return nil
+	}
+	var out []string
+	for _, caller := range s.callers {
+		inner := &scanner{scope: caller.decl, funcs: s.funcs, imports: caller.imports, seen: map[string]bool{}}
+		ast.Inspect(caller.decl.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if ok && at < len(call.Args) && namesFunc(call.Fun, fn, caller.imports) {
+				out = append(out, inner.strings(call.Args[at], depth)...)
+			}
+			return true
+		})
+	}
+	return out
+}
+
+// parameterIndex is the argument position of fn's parameter called name, or -1.
+func parameterIndex(fn *ast.FuncDecl, name string) int {
+	at := 0
+	for _, field := range fn.Type.Params.List {
+		for _, id := range field.Names {
+			if id.Name == name {
+				return at
+			}
+			at++
+		}
+		if len(field.Names) == 0 {
+			at++
+		}
+	}
+	return -1
+}
+
+// namesFunc reports whether a call's fun names fn: a plain call for a
+// function, a selector that is not an import for a method. Like local, it
+// goes by name; the scan has no type information.
+func namesFunc(fun ast.Expr, fn *ast.FuncDecl, imports map[string]bool) bool {
+	switch f := fun.(type) {
+	case *ast.Ident:
+		return fn.Recv == nil && f.Name == fn.Name.Name
+	case *ast.SelectorExpr:
+		if x, ok := f.X.(*ast.Ident); ok && imports[x.Name] {
+			return false
+		}
+		return fn.Recv != nil && f.Sel.Name == fn.Name.Name
+	}
+	return false
 }
 
 // local returns the function or method of the same package a call names.

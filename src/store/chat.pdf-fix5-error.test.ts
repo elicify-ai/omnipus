@@ -15,7 +15,9 @@ import { useSessionStore } from './session'
 // Do not "fix" C1 by trusting arbitrary unflagged provider messages.
 const SID = 'pdf-fix5-catalog-session'
 const MODEL = 'fx/specific-pdf-reader'
-const C1 = `PDF not sent: the model list is not loaded, so Omnipus cannot check whether ${MODEL} reads PDFs. Restart Omnipus; if this persists, check the "catalog" error in the log.`
+// C1 is the catalogue key model_list_unavailable; its wording names no product
+// as the actor (notifications spec §13.4).
+const C1 = `PDF not sent: the model list is not loaded, so there is no way to check whether ${MODEL} reads PDFs. Restart the server; if this persists, check the "catalog" error in the log.`
 
 beforeEach(() => {
   act(() => {
