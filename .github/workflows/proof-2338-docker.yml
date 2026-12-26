@@ -83,6 +83,14 @@ jobs:
       - name: Check the image handoff
         run: python3 -I tests/proof2338/test_image_handoff.py
 
+      - name: Setup Node.js for the cache probe self-test
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Check connected rows and current-message reads
+        run: python3 -I tests/proof2338/test_connected_rows.py
+
       - name: Plan the proof run
         id: plan
         run: python3 scripts/proof-2338/plan.py scripts/proof-2338 >> "$GITHUB_OUTPUT"

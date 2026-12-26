@@ -1,0 +1,400 @@
+"""Connected rows and current-message evidence; no Docker or paid model."""
+
+import copy
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import patch
+
+sys.dont_write_bytecode = True
+ROOT = Path(__file__).resolve().parents[2]
+SPEC = importlib.util.spec_from_file_location("proof2338_driver", ROOT / "scripts/proof-2338/run.py")
+DRIVER = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(DRIVER)
+MODEL = DRIVER.mock_model
+
+
+def user(text):
+    return {"role": "user", "content": text}
+
+
+def result(messages, name, args, text="result", call_id=None):
+    call_id = call_id or "test-call-" + str(len(messages))
+    messages.extend([
+        {"role": "assistant", "tool_calls": [{
+            "id": call_id, "type": "function",
+            "function": {"name": name, "arguments": json.dumps(args)}}]},
+        {"role": "tool", "tool_call_id": call_id, "content": text},
+    ])
+
+
+def scratch():
+    return Path(tempfile.mkdtemp(prefix="proof2338-connected-", dir=os.environ.get("PROOF2338_SELFTEST_HOME")))
+
+
+class Reply:
+    def __init__(self, value):
+        self.body = json.dumps(value).encode()
+        self.status = 200
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self.body
+
+
+class ConnectedRows(unittest.TestCase):
+    def helper(self):
+        module = getattr(DRIVER, "connected", None)
+        if module is None:
+            self.fail("connected-server readiness and assignment checks are not implemented")
+        return module
+
+    def step(self):
+        return next(s for s in DRIVER.extra_steps() if s["name"] == "mcp-npx-start")
+
+    def inventory(self):
+        return {
+            "revision": "test-revision", "override_names": ["bash"],
+            "config": {"builtin": {"policies": {"bash": "allow", "read_file": "ask"}},
+                       "mcp": {"servers": [{"id": "other", "tools": ["read"]}]},
+                       "skills": {"policies": {"test-skill": "deny"}}},
+            "tools": [{"name": "mcp_proofecho_echo", "effective_policy": "allow"}],
+        }
+
+    def test_preview_answer_empty_and_missing_address(self):
+        address = "http://127.0.0.1:5000/preview/dev2338/?token=test-only"
+        cases = [(json.dumps({"url": address, "port": 18001}), address),
+                 ("", ""), (json.dumps({"status": "not started"}), ""),
+                 (json.dumps({"url": address}).replace("/", "\\/"), address)]
+        for answer, expected in cases:
+            with self.subTest(case=cases.index((answer, expected))):
+                try:
+                    actual = DRIVER.preview_url(answer)
+                except NameError:
+                    actual = "undefined-name-in-preview-url"
+                self.assertEqual(actual, expected)
+
+    def test_fixture_enables_servers_at_the_real_configuration_level(self):
+        folder = scratch()
+        self.assertEqual(DRIVER.write_config(folder, "p", "m", "ref", "http://example.invalid", mcp=True), True)
+        config = json.loads((folder / "config.json").read_text())
+        self.assertEqual("mcp" in config, False, "a top-level mcp section is ignored")
+        mcp = config.get("tools", {}).get("mcp", {})
+        self.assertEqual(mcp.get("enabled"), True)
+        self.assertEqual(sorted(mcp.get("servers", {})), ["proofecho", "prooftime"])
+        for server, command, args in [("proofecho", "npx", ["-y", DRIVER.MCP_NPX_PACKAGE]),
+                                      ("prooftime", "uvx", [DRIVER.MCP_UVX_PACKAGE])]:
+            entry = mcp["servers"][server]
+            self.assertEqual(entry, {"enabled": True, "command": command, "type": "stdio", "args": args})
+        policies = config["sandbox"]["tool_policies"]
+        self.assertEqual(policies.get("mcp_proofecho_echo"), "allow")
+        self.assertEqual(policies.get("mcp_prooftime_get_current_time"), "allow")
+        self.assertEqual(config["agents"]["list"], [])
+
+    def test_connection_waits_for_the_actual_server_and_tool(self):
+        helper = self.helper()
+        states = iter([[{"id": "proofecho", "status": "disconnected"}],
+                       [{"id": "proofecho", "status": "connected", "tools": ["mcp_proofecho_echo"]}]])
+        urls = []
+        def request(req, timeout):
+            urls.append((req.get_method(), req.full_url))
+            return Reply(next(states))
+        with patch("urllib.request.urlopen", side_effect=request), patch.object(helper.time, "sleep") as sleep:
+            state = helper.wait_connection(5000, "test-only", self.step(), attempts=2, delay=0)
+        self.assertEqual(state, "connected")
+        self.assertEqual(urls, [("GET", "http://127.0.0.1:5000/api/v1/mcp-servers")] * 2)
+        self.assertEqual(sleep.call_count, 1)
+
+    def test_connection_timeout_wrong_tool_and_error_are_not_success(self):
+        helper = self.helper()
+        for payload, expected in [([], "not-connected"),
+                ([{"id": "proofecho", "status": "connected", "tools": ["other"]}], "tool-not-offered"),
+                ([{"id": "proofecho", "status": "error", "status_reason": "private detail"}], "not-connected"),
+                ([{"id": "proofecho", "status": "error", "status_reason": "npm ERR E404 No matching version"}], "download")]:
+            with self.subTest(expected=expected), patch("urllib.request.urlopen", return_value=Reply(payload)):
+                self.assertEqual(helper.wait_connection(5000, "test-only", self.step(), attempts=1, delay=0), expected)
+
+    def test_connection_waits_for_tool_registration_after_the_handshake(self):
+        helper = self.helper()
+        states = iter([[{"id": "proofecho", "status": "connected", "tools": []}],
+                       [{"id": "proofecho", "status": "connected", "tools": ["mcp_proofecho_echo"]}]])
+        with patch("urllib.request.urlopen", side_effect=lambda req, timeout: Reply(next(states))), patch.object(helper.time, "sleep"):
+            self.assertEqual(helper.wait_connection(5000, "test-only", self.step(), attempts=2, delay=0), "connected")
+
+    def test_connection_stops_at_its_deadline_before_another_request(self):
+        helper = self.helper()
+        with patch.object(helper.time, "monotonic", side_effect=[0, 31]), patch.object(helper.time, "sleep"), patch("urllib.request.urlopen", return_value=Reply([])) as request:
+            self.assertEqual(helper.wait_connection(5000, "test-only", self.step(), attempts=2, delay=0), "not-connected")
+        self.assertEqual(request.call_count, 0)
+
+    def test_assignment_uses_revision_and_preserves_every_other_setting(self):
+        helper = self.helper()
+        before = self.inventory()
+        requests = []
+        def request(req, timeout):
+            requests.append(req)
+            return Reply(before if req.get_method() == "GET" else {})
+        with patch("urllib.request.urlopen", side_effect=request):
+            self.assertEqual(helper.ensure_assignment(5000, "test-only", self.step()), True)
+        self.assertEqual([r.get_method() for r in requests], ["GET", "PUT"])
+        self.assertEqual(requests[1].full_url, "http://127.0.0.1:5000/api/v1/agents/" + DRIVER.AGENT_ID + "/tools")
+        expected = {key: copy.deepcopy(before[key]) for key in ("revision", "override_names", "config")}
+        expected["config"]["mcp"]["servers"].append({"id": "proofecho", "tools": ["echo"]})
+        self.assertEqual(json.loads(requests[1].data), expected)
+
+    def test_malformed_assignment_response_does_not_write_a_partial_policy(self):
+        helper = self.helper()
+        with patch("urllib.request.urlopen", return_value=Reply({})) as request:
+            self.assertEqual(helper.ensure_assignment(5000, "test-only", self.step()), False)
+        self.assertEqual(request.call_count, 1)
+
+    def test_agent_offer_requires_the_exact_tool_and_allow(self):
+        helper = self.helper()
+        for tools, expected in [([], "tool-not-offered"),
+                ([{"name": "mcp_proofecho_echo", "effective_policy": "deny"}], "tool-not-offered"),
+                ([{"name": "mcp_proofecho_echo", "effective_policy": "ask"}], "call-refused"),
+                ([{"name": "mcp_proofecho_echo", "effective_policy": "allow"}], "ready")]:
+            with self.subTest(expected=expected):
+                self.assertEqual(helper.offer_state({"tools": tools}, self.step()), expected)
+
+    def test_success_requires_both_the_answer_and_a_new_cache_write(self):
+        for answer, cache, expected_ok, expected_seen in [
+                ("a different answer", True, False, "answered-otherwise"),
+                ("Command blocked: approval denied", True, False, "call-refused"),
+                ("Echo: MCP-ECHO-2338", False, False, "cache-unwritten"),
+                ("Echo: MCP-ECHO-2338", True, True, "ran")]:
+            step = dict(self.step(), _mcp_cache_written=cache)
+            ok, _, seen, _ = DRIVER.judge_step(step, answer, None, None, None)
+            self.assertEqual((ok, seen), (expected_ok, expected_seen))
+
+    def test_cache_transition_rejects_reuse_absence_and_failed_probes(self):
+        helper = self.helper()
+        for before in ("absent", "present", "unknown"):
+            for after in ("absent", "present", "unknown"):
+                self.assertEqual(helper.cache_written(before, after), before == "absent" and after == "present")
+
+    def test_cache_probe_only_reads_and_uses_the_container_home(self):
+        helper = self.helper()
+        calls = []
+        def process(args, timeout):
+            calls.append(args)
+            return subprocess.CompletedProcess(args, 0, "cache=present\n", "")
+        self.assertEqual(helper.cache_snapshot(process, "test-container", self.step()), "present")
+        self.assertEqual(calls[0][:4], ["exec", "test-container", "node", "-e"])
+        self.assertEqual("npm install" in calls[0][4], False)
+        self.assertEqual("process.env.HOME" in calls[0][4], True)
+        def failed(args, timeout):
+            return subprocess.CompletedProcess(args, 1, "cache=present\n", "private error")
+        self.assertEqual(helper.cache_snapshot(failed, "test-container", self.step()), "unknown")
+
+    def test_cache_instrument_ignores_logs_and_finds_the_pinned_executable(self):
+        helper = self.helper()
+        home = scratch()
+        # Only the probe's filesystem fixture uses a fake HOME. Image runs do not.
+        env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(home / ".cache"))
+        def read(kind):
+            run = subprocess.run(["node", "-e", helper.CACHE_SCRIPT, kind], env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0)
+            self.assertEqual(run.stderr, "")
+            return run.stdout.strip()
+        self.assertEqual(read("echo"), "cache=absent")
+        logs = home / ".npm" / "_logs"
+        logs.mkdir(parents=True)
+        (logs / "error.log").write_text("failed install")
+        self.assertEqual(read("echo"), "cache=absent")
+        package = home / ".npm" / "_npx" / "test-install" / "node_modules" / "@modelcontextprotocol" / "server-everything"
+        package.mkdir(parents=True)
+        manifest = {"name": "@modelcontextprotocol/server-everything", "version": "0.0.0", "bin": {"mcp-server-everything": "dist/index.js"}}
+        (package / "package.json").write_text(json.dumps(manifest))
+        (package / "dist").mkdir()
+        (package / "dist/index.js").write_text("fixture")
+        self.assertEqual(read("echo"), "cache=absent")
+        manifest["version"] = "2.5.1"
+        (package / "package.json").write_text(json.dumps(manifest))
+        self.assertEqual(read("echo"), "cache=present")
+        self.assertEqual(read("timezone"), "cache=absent")
+        wheel = home / ".cache" / "uv" / "archive-v0" / "test-install" / "mcp_server_time-2026.12.25.dist-info"
+        wheel.mkdir(parents=True)
+        (wheel / "METADATA").write_text("Name: mcp-server-time\nVersion: 2026.12.25\n")
+        self.assertEqual(read("timezone"), "cache=present")
+
+    def test_absent_uvx_rows_are_counted_without_an_agent_call(self):
+        steps = [s for s in DRIVER.extra_steps() + DRIVER.extra_restart_steps(DRIVER.extra_steps())
+                 if s.get("answer") == "timezone"]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            tally = DRIVER.run_rows("off", True, steps, "test-container", scratch(), scratch(), scratch(), {"uvx": "no"}, image_kind="heavy")
+        self.assertEqual(tally[:3], (0, 0, 4))
+        self.assertEqual(output.getvalue().count("not-judged: not in image"), 4)
+        self.assertEqual("PASS" in output.getvalue(), False)
+
+    def test_row_driver_keeps_answer_and_cache_required_in_both_modes(self):
+        helper = self.helper()
+        for mode in ("off", "enforce"):
+            for answer, after, expected in [("Echo: MCP-ECHO-2338", "present", (1, 0, 0)),
+                    ("Echo: MCP-ECHO-2338", "absent", (0, 1, 0)),
+                    ("wrong answer", "present", (0, 1, 0))]:
+                with self.subTest(mode=mode, cache=after, answer_ok=answer.startswith("Echo:")):
+                    folder = scratch()
+                    sessions = folder / "sessions"
+                    transcript = sessions / "test-session" / "transcript.jsonl"
+                    transcript.parent.mkdir(parents=True)
+                    inv = self.inventory()
+                    inv["config"]["mcp"]["servers"].append({"id": "proofecho", "tools": ["echo"]})
+                    events = []
+                    def http(req, timeout):
+                        events.append("http:" + req.get_method())
+                        if req.full_url.endswith("/mcp-servers"):
+                            return Reply([{"id": "proofecho", "status": "connected", "tools": ["mcp_proofecho_echo"]}])
+                        return Reply(inv)
+                    def process(args, timeout):
+                        events.append("process:" + args[2])
+                        if args[:4] == ["exec", "test-container", "node", "-e"]:
+                            return subprocess.CompletedProcess(args, 0, "cache=" + after + "\n", "")
+                        self.assertEqual(args[:3], ["exec", "test-container", "/usr/local/bin/omnipus"])
+                        messages = [user(args[-1])]
+                        result(messages, self.step()["tool"], {"message": "MCP-ECHO-2338"}, answer)
+                        transcript.write_text("\n".join(json.dumps({"model_message": msg}) for msg in messages) + "\n")
+                        return subprocess.CompletedProcess(args, 0, "", "")
+                    output = io.StringIO()
+                    with patch("urllib.request.urlopen", side_effect=http), patch.object(DRIVER, "docker", side_effect=process), redirect_stdout(output):
+                        tally = DRIVER.run_rows(mode, True, [self.step()], "test-container", sessions, folder, folder,
+                            {"npx": "yes", "node": "yes"}, image_kind="heavy", host_port=5000,
+                            mcp_cache_before={"echo": "absent"})
+                    self.assertEqual(tally[:3], expected)
+                    self.assertEqual(events, ["http:GET", "http:GET", "http:GET", "process:/usr/local/bin/omnipus", "process:node"])
+                    self.assertEqual("test-only" in output.getvalue(), False)
+                    self.assertEqual("wrong answer" in output.getvalue(), False)
+                    self.assertEqual("Echo:" in output.getvalue(), False)
+
+    def test_unconnected_row_is_red_without_invoking_an_agent(self):
+        self.helper()
+        output = io.StringIO()
+        with patch("urllib.request.urlopen", return_value=Reply([{"id": "proofecho", "status": "error", "status_reason": "PRIVATE-DETAIL"}])), patch.object(DRIVER, "docker") as process, redirect_stdout(output):
+            tally = DRIVER.run_rows("off", True, [self.step()], "test-container", scratch(), scratch(), scratch(),
+                {"npx": "yes", "node": "yes"}, image_kind="heavy", host_port=5000)
+        self.assertEqual(tally[:3], (0, 1, 0))
+        self.assertEqual(process.call_count, 0)
+        self.assertEqual("seen=not-connected FAIL" in output.getvalue(), True)
+        self.assertEqual("PRIVATE-DETAIL" in output.getvalue(), False)
+
+    def test_plan_runs_the_connected_selftest(self):
+        text = (ROOT / ".github/workflows/proof-2338-docker.yml").read_text()
+        self.assertEqual("python3 -I tests/proof2338/test_connected_rows.py" in text, True)
+
+
+class CurrentMessage(unittest.TestCase):
+    def drive(self, messages, expected):
+        actual = MODEL._decide_reply(messages)
+        self.assertEqual(actual, expected)
+        if actual is not None:
+            result(messages, actual[0], actual[1])
+
+    def test_browser_reads_again_after_a_new_address_in_the_same_chat(self):
+        first = "http://example.invalid/proof2338.html?read=old"
+        second = "http://example.invalid/proof2338.html?read=new"
+        messages = [user(MODEL.PROOF_BROWSE_MARKER + " " + first)]
+        names = {"names": ["browser_navigate", "browser_get_text"]}
+        for name, args in [("ToolSearch", names), ("browser_navigate", {"url": first}),
+                           ("browser_get_text", {"selector": MODEL.BROWSER_SELECTOR})]:
+            result(messages, name, args, "OLD-WORD")
+        messages.extend([user(MODEL.PROOF_BROWSE_MARKER + " " + second), user("Current time")])
+        self.drive(messages, ("ToolSearch", names))
+        self.drive(messages, ("browser_navigate", {"url": second}))
+        self.drive(messages, ("browser_get_text", {"selector": MODEL.BROWSER_SELECTOR}))
+        self.drive(messages, None)
+
+    def test_a_read_before_the_current_navigate_does_not_complete_it(self):
+        url = "http://example.invalid/proof2338.html?read=new"
+        messages = [user(MODEL.PROOF_BROWSE_MARKER + " " + url)]
+        result(messages, "ToolSearch", {"names": ["browser_navigate", "browser_get_text"]})
+        result(messages, "browser_get_text", {"selector": MODEL.BROWSER_SELECTOR}, "OLD-WORD")
+        result(messages, "browser_navigate", {"url": url})
+        self.drive(messages, ("browser_get_text", {"selector": MODEL.BROWSER_SELECTOR}))
+        self.drive(messages, None)
+
+    def test_every_scripted_branch_ignores_completed_older_messages(self):
+        cases = [
+            (MODEL.PROOF_COMMAND_MARKER + " echo repeated", [("bash", {"command": "echo repeated"})]),
+            (MODEL.PROOF_COMMAND_BG_MARKER + " sleep 1", [("bash", {"command": "sleep 1", "run_in_background": True})]),
+            (MODEL.PROOF_PREVIEW_MARKER + " document.pdf", [("ToolSearch", {"names": ["preview_document"]}), ("preview_document", {"file": "document.pdf"})]),
+            (MODEL.PROOF_MCP_MARKER + " mcp_proofecho_echo message MCP-ECHO-2338", [("ToolSearch", {"names": ["mcp_proofecho_echo"]}), ("mcp_proofecho_echo", {"message": "MCP-ECHO-2338"})]),
+            (MODEL.PROOF_SERVE_MARKER + " dev2338 npm run dev", [("ToolSearch", {"names": ["serve_web"]}), ("serve_web", {"path": "dev2338", "command": "npm run dev"})]),
+            (MODEL.PROOF_SELF_CHECK_MARKER, [("bash", {"command": MODEL.SELF_CHECK_COMMAND})]),
+        ]
+        for marker, sequence in cases:
+            with self.subTest(branch=marker.split(":")[0]):
+                messages = [user(marker)]
+                for name, args in sequence:
+                    result(messages, name, args)
+                messages.extend([user(marker), user("Current time")])
+                for expected in sequence:
+                    self.drive(messages, expected)
+                self.drive(messages, None)
+
+    def test_helper_and_worker_repeat_current_tasks_not_historical_ones(self):
+        marker = MODEL.PROOF_HELPER_MARKER + " file.txt second-write"
+        messages = [user(marker)]
+        first = MODEL._decide_reply(messages)
+        self.assertEqual(first[0], "delegate")
+        result(messages, first[0], first[1])
+        messages.append(user(marker))
+        self.drive(messages, first)
+        self.drive(messages, None)
+        messages = [{"role": "system", "content": "You are General Purpose"},
+                    user(MODEL.PROOF_WORKER_TASK_MARKER + " file.txt second-write")]
+        expected = ("write_file", {"path": "file.txt", "content": "second-write"})
+        result(messages, *expected)
+        messages.append(user(MODEL.PROOF_WORKER_TASK_MARKER + " file.txt second-write"))
+        self.drive(messages, expected)
+        self.drive(messages, None)
+
+    def test_transcript_parser_does_not_return_an_earlier_turns_call(self):
+        messages = [user(MODEL.PROOF_MCP_MARKER + " mcp_proofecho_echo message MCP-ECHO-2338")]
+        result(messages, "mcp_proofecho_echo", {"message": "MCP-ECHO-2338"}, "old answer")
+        messages.append(user(MODEL.PROOF_MCP_MARKER + " mcp_proofecho_echo message MCP-ECHO-2338"))
+        transcript = scratch() / "transcript.jsonl"
+        transcript.write_text("\n".join(json.dumps({"model_message": msg}) for msg in messages) + "\n")
+        self.assertEqual(DRIVER.parse_context_file(transcript), ([], {}))
+
+    def test_unchanged_older_transcript_cannot_satisfy_a_new_attempt(self):
+        messages = [user(MODEL.PROOF_MCP_MARKER + " mcp_proofecho_echo message MCP-ECHO-2338")]
+        result(messages, "mcp_proofecho_echo", {"message": "MCP-ECHO-2338"}, "old answer")
+        sessions = scratch()
+        transcript = sessions / "old-session" / "transcript.jsonl"
+        transcript.parent.mkdir()
+        transcript.write_text("\n".join(json.dumps({"model_message": msg}) for msg in messages) + "\n")
+        step = next(s for s in DRIVER.extra_steps() if s["name"] == "mcp-npx-start")
+        with patch.object(DRIVER, "MAX_TRIES", 1), patch.object(DRIVER, "TRANSCRIPT_WAIT_S", 0.002), patch.object(DRIVER, "TRANSCRIPT_POLL_S", 0):
+            record = DRIVER.run_step(step, "test-container", sessions, messages[0]["content"], local_exec=lambda prompt: (0, ""))
+        self.assertEqual((record[1], record[2]), (None, None), "a pre-existing call is not a new invocation")
+
+    def test_tool_refusal_cannot_be_mistaken_for_an_echo_answer(self):
+        step = dict(next(s for s in DRIVER.extra_steps() if s["name"] == "mcp-npx-start"), _mcp_cache_written=True)
+        for text, expected in [(DRIVER.NOT_OFFERED_TEXT + ": Echo: MCP-ECHO-2338 was not run", "tool-not-offered"),
+                               ("MCP tool returned error: Echo: MCP-ECHO-2338", "call-refused")]:
+            ok, _, seen, _ = DRIVER.judge_step(step, text, None, None, None)
+            self.assertEqual((ok, seen), (False, expected))
+
+    def test_browser_text_does_not_pair_a_new_navigate_with_an_old_read(self):
+        calls = [{"id": "old-nav", "name": "browser_navigate"},
+                 {"id": "old-read", "name": "browser_get_text"},
+                 {"id": "new-nav", "name": "browser_navigate"}]
+        results = {"old-nav": "old navigate", "old-read": "OLD-WORD", "new-nav": "new navigate"}
+        self.assertEqual(DRIVER.browser_turn_text(calls, results), "new navigate")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

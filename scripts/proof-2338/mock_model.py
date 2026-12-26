@@ -243,11 +243,22 @@ def _search_loaded(calls, results, names):
     return False
 
 
+def current_turn_messages(messages):
+    """Only the newest marked request and its calls; trailing clock notes stay."""
+    start = 0
+    for index, message in enumerate(messages or []):
+        if (isinstance(message, dict) and message.get("role") == "user"
+                and _has_marker(_message_text(message.get("content")), _PROOF_MARKERS)):
+            start = index
+    return (messages or [])[start:]
+
+
 def _decide_reply(messages):
     """Return (tool_name, args) for the next call, or None to finish."""
+    system = _system_text(messages)
+    messages = current_turn_messages(messages)
     calls = _tool_calls(messages)
     results = _result_ids(messages)
-    system = _system_text(messages)
     marked = _marked_user_text(messages)
 
     def finish(code, value):
@@ -325,7 +336,8 @@ def _decide_reply(messages):
             calls, results, lambda c: c["name"] == "browser_navigate" and c["args"].get("url") == url)
         if navigated is None:
             return finish("tool-browser-navigate", ("browser_navigate", {"url": url}))
-        if _call_with_result(calls, results, lambda c: c["name"] == "browser_get_text") is None:
+        after_navigate = calls[calls.index(navigated) + 1:]
+        if _call_with_result(after_navigate, results, lambda c: c["name"] == "browser_get_text") is None:
             return finish("tool-browser-get-text",
                           ("browser_get_text", {"selector": BROWSER_SELECTOR}))
         return finish("finish-already-done", None)

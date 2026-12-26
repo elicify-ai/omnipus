@@ -99,6 +99,7 @@ import hashlib
 import inspect
 import json
 import os
+import re
 import secrets
 import shlex
 import signal
@@ -114,6 +115,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mock_model
+import connected
 
 DATA_DIR_NAME = "data"
 CONTAINER_NAME = "omnipus-proof-2338"
@@ -1363,12 +1365,16 @@ def write_config(data_dir, provider, model, key_ref, api_base,
         },
     }
     if mcp:
-        config["mcp"] = {"servers": {
+        config["tools"] = {"mcp": {"enabled": True, "servers": {
             "proofecho": {"enabled": True, "command": "npx", "type": "stdio",
                           "args": ["-y", MCP_NPX_PACKAGE]},
             "prooftime": {"enabled": True, "command": "uvx", "type": "stdio",
                           "args": [MCP_UVX_PACKAGE]},
-        }}
+        }}}
+        config["sandbox"]["tool_policies"].update({
+            "mcp_proofecho_echo": "allow",
+            "mcp_prooftime_get_current_time": "allow",
+        })
     if account:
         config["gateway"]["users"] = [{
             "username": PROOF_ACCOUNT_USER,
@@ -1817,6 +1823,10 @@ def parse_context_file(path):
         if not isinstance(payload, dict):
             continue
         role = payload.get("role")
+        if (role == "user" and mock_model._has_marker(
+                mock_model._message_text(payload.get("content")), mock_model._PROOF_MARKERS)):
+            calls = []
+            results = {}
         if role == "assistant":
             for call in payload.get("tool_calls") or []:
                 if not isinstance(call, dict):
@@ -1834,7 +1844,7 @@ def parse_context_file(path):
     return calls, results
 
 
-def find_turn_records(sessions_dir, since_ts, want):
+def find_turn_records(sessions_dir, since_ts, want, exclude_ids=()):
     """Poll for a transcript newer than the turn start whose calls match the
     row's want-predicate (newest first, short poll, as in #2292)."""
     deadline = time.time() + TRANSCRIPT_WAIT_S
@@ -1851,6 +1861,8 @@ def find_turn_records(sessions_dir, since_ts, want):
             except OSError:
                 continue
             calls, results = parse_context_file(candidate)
+            calls = [call for call in calls if call.get("id") not in exclude_ids]
+            results = {key: value for key, value in results.items() if key not in exclude_ids}
             if want(calls):
                 return calls, results
         time.sleep(TRANSCRIPT_POLL_S)
@@ -1942,14 +1954,16 @@ def run_step(step, container, sessions_dir, prompt, local_exec=None):
     lost_tries = 0
     last_rc = None
     for attempt in range(1, MAX_TRIES + 1):
+        prior_ids = {call.get("id") for path in sessions_dir.glob("*/transcript.jsonl")
+                     for call in parse_context_file(path)[0]}
         before = time.time()
         last_rc = exec_oneshot(container, prompt, local_exec=local_exec)
-        calls, results = find_turn_records(sessions_dir, before, want)
+        calls, results = find_turn_records(sessions_dir, before, want, exclude_ids=prior_ids)
         if step.get("plain_command"):
             deadline = time.time() + TRANSCRIPT_WAIT_S
             while time.time() < deadline and not _plain_settled(calls, results, step):
                 time.sleep(TRANSCRIPT_POLL_S)
-                calls, results = find_turn_records(sessions_dir, before, want)
+                calls, results = find_turn_records(sessions_dir, before, want, exclude_ids=prior_ids)
         matches = want(calls)
         if matches:
             call = matches[-1]
@@ -1958,7 +1972,7 @@ def run_step(step, container, sessions_dir, prompt, local_exec=None):
                 if result_text is not None:
                     break
                 time.sleep(RESULT_LAG_SLEEP_S)
-                calls, results = find_turn_records(sessions_dir, before, want)
+                calls, results = find_turn_records(sessions_dir, before, want, exclude_ids=prior_ids)
                 refreshed = want(calls)
                 if refreshed:
                     call = refreshed[-1]
@@ -2091,6 +2105,7 @@ def browser_turn_text(calls, results):
         name = call.get("name")
         if name == "browser_navigate":
             navigate = piece
+            reading = None
         elif name == "browser_get_text":
             reading = piece
     return "\n".join(piece for piece in (navigate, reading) if piece)
@@ -2135,7 +2150,13 @@ def _judge_connected(step, text, refused, policy_error, approval_denied, os_deni
     """An MCP tool or a dev server. A download, an allow-list refusal, or a
     missing public origin is not the sandbox. The dev row is green only when
     the page itself says the temp file was written."""
-    expected = "tool-answered" if step.get("kind") == "mcp" else "page-said-temp-write"
+    expected = "tool-answered-cache-written" if step.get("kind") == "mcp" else "page-said-temp-write"
+    if step.get("kind") == "mcp":
+        if NOT_OFFERED_TEXT in text:
+            return False, expected, "tool-not-offered", policy_error
+        if (refused or os_denied or "MCP tool execution failed" in text
+                or "MCP tool returned error" in text):
+            return False, expected, "call-refused", policy_error
     if download_failed(text):
         return False, expected, "download", False
     if "command not permitted" in text:
@@ -2148,6 +2169,11 @@ def _judge_connected(step, text, refused, policy_error, approval_denied, os_deni
     else:
         marker = step.get("stdout_marker") or ""
         ok = bool(marker) and marker in text and not refused
+    if step.get("kind") == "mcp":
+        if not ok:
+            return False, expected, "answered-otherwise", policy_error
+        if step.get("_mcp_cache_written") is not True:
+            return False, expected, "cache-unwritten", policy_error
     if ok:
         return True, expected, "ran", policy_error
     seen = _seen_label(policy_error, approval_denied, False, os_denied=os_denied,
@@ -2549,7 +2575,7 @@ def connect_shared_folder(host_port, token, data_dir, host_path):
 def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
              shared_dir, tools_present, parts_present=None, image_kind="release",
              owner=None, host_port=None, token="", stand_in_base="",
-             mount_path=""):
+             mount_path="", mcp_cache_before=None):
     """Drive the rows of one pass; one fixed line per row. Judged rows get
     PASS/FAIL. A row whose tool or image part is missing is not judged:
     neither passed nor failed, and the line never says PASS. Every line names
@@ -2633,6 +2659,15 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                 out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
                     f"expected=page-said-temp-write seen=setup-failed FAIL")
                 continue
+        if step.get("kind") == "mcp":
+            state = (connected.prepare(host_port, PROOF_ACCOUNT_TOKEN, step, AGENT_ID)
+                     if host_port else "not-connected")
+            if state != "ready":
+                failed += 1
+                remember(False, "tool-answered-cache-written", state)
+                out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
+                    f"expected=tool-answered-cache-written seen={state} FAIL")
+                continue
         prompt = scripted_prompt(step["kind"], step, stand_in_base)
         sender = None
         if step.get("same_chat"):
@@ -2680,6 +2715,12 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                            if workdir_box[0] else None)
 
         observed_only = bool(step.get("observed_row")) or not judged
+        if step.get("kind") == "mcp" and (call is None or result_text is None):
+            failed += 1
+            remember(False, "tool-answered-cache-written", "answered-otherwise")
+            out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
+                f"expected=tool-answered-cache-written seen=answered-otherwise {common}{lost} FAIL")
+            continue
         if call is None:
             fail_reason("no-tool-call", sandbox=pass_name, step=name)
             if observed_only:
@@ -2714,6 +2755,10 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         if judged and not step.get("observed_row"):
             probe = dict(step)
             probe["_host_absent_ok"] = absent_host
+            if step.get("kind") == "mcp":
+                cache_after = connected.cache_snapshot(docker, container, step)
+                cache_before = (mcp_cache_before or {}).get(step["answer"], "unknown")
+                probe["_mcp_cache_written"] = connected.cache_written(cache_before, cache_after)
             ok, expected, seen, policy_error = judge_for_mode(
                 probe, mode, result_text, host_ok, absent, wait_ok, control_ran)
             if recorded_install(step, result_text or ""):
@@ -2731,6 +2776,9 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         if seen in ("ran", "completed"):
             control_ran.add(name)
         extras = ""
+        if step.get("kind") == "mcp" and judged and not step.get("observed_row"):
+            extras += (f" cache_before={cache_before} cache_after={cache_after} "
+                       f"cache_written={'yes' if probe['_mcp_cache_written'] else 'no'}")
         if step.get("host_check") is not None:
             extras += f" host_check={'yes' if host_ok else 'no'}"
         if step.get("host_absent") is not None:
@@ -3186,7 +3234,7 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             fail_reason("data-owner-failed", sandbox=pass_name)
             return None
         if not write_config(data_dir, provider, model, key_ref, api_base,
-                            public_url=public_url, mcp=mcp):
+                            public_url=public_url, mcp=mcp, account=mcp):
             fail_reason("config-write-failed", sandbox=pass_name)
             return None
         if not give_ownership():
@@ -3203,6 +3251,12 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
     if keep is not None:
         keep["data_dir"] = str(data_dir)
         keep["master_key"] = master_key
+    mcp_cache_before = {}
+    if mcp:
+        for step in steps or []:
+            if step.get("kind") == "mcp" and step["answer"] not in mcp_cache_before:
+                mcp_cache_before[step["answer"]] = connected.cache_snapshot(
+                    docker, args.image, step, image=True)
     if not start_gateway(args.image, data_dir, master_key, host_port, container,
                          enforce=enforce, seccomp_profile=seccomp_profile,
                          mounted_dir=shared_dir if mounted else None,
@@ -3286,7 +3340,8 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
                 image_kind=layout["kind"], owner=proof_dir_owner(layout["match_owner"], uid),
                 host_port=host_port, token=token,
                 stand_in_base=stand_in_url(mock_port, False),
-                mount_path=layout["mounted"] if mounted else "")
+                mount_path=layout["mounted"] if mounted else "",
+                mcp_cache_before=mcp_cache_before)
 
         if restart:
             out(f"restart sandbox={pass_name} begin")
@@ -3329,7 +3384,8 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
                 owner=proof_dir_owner(layout["match_owner"], uid),
                 host_port=host_port, token=token,
                 stand_in_base=stand_in_url(mock_port, False),
-                mount_path=layout["mounted"] if mounted else "")
+                mount_path=layout["mounted"] if mounted else "",
+                mcp_cache_before=mcp_cache_before)
             passed += p2
             failed += f2
             not_judged += n2
@@ -3699,7 +3755,7 @@ def self_test():
 
     # Transcript reader: every tool call, results by id.
     import tempfile
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(delete=False) as tmp:
         transcript = Path(tmp) / "s1" / "transcript.jsonl"
         transcript.parent.mkdir()
         transcript.write_text("\n".join([
@@ -4496,6 +4552,9 @@ def self_test():
                           "MCP-ECHO-2338", "echo")
     ok, _, seen, _ = judge_step(echo_step, "npm ERR 404 No matching version", None, None, None)
     check("mcp-download-is-not-a-pass", (not ok) and seen == "download")
+    ok, _, seen, _ = judge_step(echo_step, "Echo: MCP-ECHO-2338", None, None, None)
+    check("mcp-cache-write-is-required", not ok and seen == "cache-unwritten")
+    echo_step["_mcp_cache_written"] = True
     ok, _, seen, _ = judge_step(echo_step, "Echo: MCP-ECHO-2338", None, None, None)
     check("mcp-echo-answer-is-required", ok and seen == "ran")
     reply = mock_model._decide_reply(messages_for(
