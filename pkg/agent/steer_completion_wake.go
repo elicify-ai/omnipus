@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 
 	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
@@ -58,6 +59,11 @@ func (al *AgentLoop) schedulePostFinishWakes(rec *session.LifecycleRecord, wakes
 			pending = append(pending, item)
 		}
 	}
+	for _, item := range wakes {
+		if !slices.ContainsFunc(pending, func(p steeringQueueItem) bool { return p.wake.messageID == item.wake.messageID }) {
+			al.releaseWakePublication(rec.SessionID, item.wake.messageID)
+		}
+	}
 	if len(pending) > 0 {
 		al.goSteeredTurn(func() {
 			for _, item := range pending {
@@ -78,7 +84,29 @@ func (al *AgentLoop) schedulePostFinishWakes(rec *session.LifecycleRecord, wakes
 // replayPostFinishWake uses the message in the durable inbox, not the
 // discarded in-memory copy. A terminal recipient must be revived before the
 // existing wake consumer can admit a turn and acknowledge the message ID.
+// A round that loses the race with another run (#1979) is run again, but
+// only when it revived the helper or found it running and published the
+// wake under that generation, which is the next round's baseline. A round
+// that could not revive or publish ends the loop: the result stays
+// unconsumed and the error is returned.
 func (al *AgentLoop) replayPostFinishWake(sessionID, messageID string) error {
+	replay := &steeredWakeReplay{sessionID: sessionID, messageID: messageID}
+	ctx := context.WithValue(context.Background(), steeredWakeReplayKey{}, replay)
+	for {
+		replay.progressed = false
+		err := al.replayPostFinishWakeRound(ctx, sessionID, messageID)
+		var retry *steeredWakeRetryError
+		if !errors.As(err, &retry) {
+			return err
+		}
+		if !replay.progressed {
+			return retry.cause
+		}
+	}
+}
+
+// replayPostFinishWakeRound is one round of replayPostFinishWake.
+func (al *AgentLoop) replayPostFinishWakeRound(ctx context.Context, sessionID, messageID string) error {
 	inbox := al.GetMessageInboxStore()
 	lifecycle := al.GetSessionLifecycleStore()
 	if inbox == nil || lifecycle == nil {
@@ -127,6 +155,7 @@ func (al *AgentLoop) replayPostFinishWake(sessionID, messageID string) error {
 			externalHold.cancel()
 		}
 	}()
+	revived := false
 	if rec.Terminal() {
 		hold, holdErr := al.reserveExternalConversation(sessionID, rec)
 		if holdErr != nil {
@@ -144,6 +173,7 @@ func (al *AgentLoop) replayPostFinishWake(sessionID, messageID string) error {
 			return fmt.Errorf("steer: post-finish wake: reload recipient %q: %w", sessionID, err)
 		}
 		externalHold.bind(rec.Generation, "")
+		revived = true
 	}
 	content := deliverySummary(*durable)
 	if ts := al.getActiveTurnState(sessionID); ts != nil && ts.IsAlive() {
@@ -169,7 +199,10 @@ func (al *AgentLoop) replayPostFinishWake(sessionID, messageID string) error {
 			"steer_generation": strconv.Itoa(rec.Generation),
 		},
 	}
-	_, err = al.processSteeredSystemWake(context.Background(), message)
+	if replay, ok := ctx.Value(steeredWakeReplayKey{}).(*steeredWakeReplay); ok {
+		replay.progressed = revived || rec.State == session.LifecycleRunning
+	}
+	_, err = al.processSteeredSystemWake(ctx, message)
 	handed = err == nil
 	return err
 }

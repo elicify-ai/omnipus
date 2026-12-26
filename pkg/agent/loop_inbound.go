@@ -855,6 +855,168 @@ func (al *AgentLoop) processSteeredSystemWake(ctx context.Context, msg bus.Inbou
 	sessionID := msg.AsyncTranscriptSessionID
 	messageID := inboundMetadata(msg, "steer_message_id")
 	defer al.releaseWakePublication(sessionID, messageID)
+	replay, inReplay := ctx.Value(steeredWakeReplayKey{}).(*steeredWakeReplay)
+	inReplay = inReplay && replay.sessionID == sessionID && replay.messageID == messageID
+	var attempt steeredWakeAttempt
+	resp, runErr = al.processSteeredSystemWakeOnce(ctx, msg, &attempt)
+	if runErr == nil || attempt.started || !attempt.loaded {
+		return resp, runErr
+	}
+	// #1979: a helper's previous turn is over but its execution still
+	// holds the admission slot while it settles. Like an ordinary chat
+	// (awaitPreviousOrdinaryExecution), the wake waits for that execution
+	// to finish, outside entryMu and with no time limit, because giving up
+	// would drop the child's result. A turn that is really live keeps the
+	// refusal it always had.
+	var held *admissionReservedError
+	waitedForARun := false
+	if errors.As(runErr, &held) && held.previous != nil {
+		// Each extra round needs a run that finished in between: the same
+		// finished run never earns a second wait.
+		if inReplay && sameExecution(held.previous, replay.lastWaited) {
+			return resp, runErr
+		}
+		if inReplay {
+			replay.lastWaited = held.previous
+		}
+		if steeredWakeAwaitTestHook != nil {
+			steeredWakeAwaitTestHook(sessionID)
+		}
+		select {
+		case <-held.previous.done:
+		case <-ctx.Done():
+			return "", errors.Join(runErr, ctx.Err())
+		}
+		waitedForARun = true
+	}
+	// The result is judged by the reloaded record, never by the refusal:
+	// a wake that ended before its own turn started is replayed when its
+	// result is still unacknowledged, its helper is neither stopped nor
+	// failed, and the record moved on since the wake was published (it has
+	// a newer generation than the wake's, or it is completed) or a run it
+	// waited for finished. Anything else stays the error it was.
+	lifecycle := al.GetSessionLifecycleStore()
+	if lifecycle == nil {
+		return resp, runErr
+	}
+	rec, loadErr := lifecycle.Load(sessionID)
+	if loadErr != nil {
+		return "", errors.Join(runErr, fmt.Errorf("steer: wake: reload %q: %w", sessionID, loadErr))
+	}
+	if rec.SteeredBy == nil {
+		return resp, runErr
+	}
+	if rec.Stopped() || rec.State == session.LifecycleFailed {
+		if waitedForARun {
+			// Today's path, read afresh: the Stop or the failure answers
+			// this result, which stays saved.
+			return al.processSteeredSystemWakeOnce(ctx, msg, &steeredWakeAttempt{})
+		}
+		return resp, runErr
+	}
+	published, genErr := strconv.Atoi(inboundMetadata(msg, "steer_generation"))
+	if genErr != nil {
+		return resp, runErr
+	}
+	movedOn := rec.Generation > published || rec.State == session.LifecycleCompleted
+	if !waitedForARun && !movedOn {
+		return resp, runErr
+	}
+	if !al.steeredWakeResultPending(sessionID, messageID) {
+		return resp, runErr
+	}
+	if inReplay {
+		// The replay's own loop runs the next round.
+		return "", &steeredWakeRetryError{cause: runErr}
+	}
+	if replayErr := al.replayPostFinishWake(sessionID, messageID); replayErr != nil {
+		al.reportUnconsumedSteeredWake(sessionID, messageID, replayErr)
+		return "", replayErr
+	}
+	return "", nil
+}
+
+// steeredWakeAttempt is what one pass of processSteeredSystemWake saw:
+// whether it loaded the record and whether the wake's own turn started.
+type steeredWakeAttempt struct {
+	loaded  bool
+	started bool
+}
+
+// steeredWakeReplayKey is the context key of steeredWakeReplay.
+type steeredWakeReplayKey struct{}
+
+// steeredWakeReplay rides the context of one result's post-finish replay
+// loop: the wake inside it hands a further round back to the loop instead
+// of replaying itself, lastWaited keeps the same finished run from earning
+// a second round, and progressed says the current round revived the helper
+// or found it running and published the wake under that generation.
+type steeredWakeReplay struct {
+	sessionID  string
+	messageID  string
+	lastWaited *executionDisposition
+	progressed bool
+}
+
+// steeredWakeRetryError tells the replay loop that its round lost a race
+// with a run that finished or a record that moved on, so another round can
+// still use the result.
+type steeredWakeRetryError struct{ cause error }
+
+func (e *steeredWakeRetryError) Error() string { return e.cause.Error() }
+func (e *steeredWakeRetryError) Unwrap() error { return e.cause }
+
+// sameExecution reports whether a and b are the same execution: the same
+// handle with the same session, generation, run and boot.
+func sameExecution(a, b *executionDisposition) bool {
+	return a != nil && b != nil && a == b && a.claim == b.claim
+}
+
+// steeredWakeResultPending reports whether messageID is a result still
+// waiting in sessionID's inbox, unacknowledged. A wake with no inbox entry,
+// or one that cannot be read, is not replayed.
+func (al *AgentLoop) steeredWakeResultPending(sessionID, messageID string) bool {
+	inbox := al.GetMessageInboxStore()
+	if inbox == nil {
+		return false
+	}
+	acked, err := deliverEntryIsAcked(inbox, sessionID, "", messageID)
+	if err != nil {
+		logger.WarnCF("agent", "steer: wake result acknowledgement could not be read; the wake is not replayed",
+			map[string]any{"session_id": sessionID, "message_id": messageID, "error": err.Error()})
+		return false
+	}
+	return !acked
+}
+
+// reportUnconsumedSteeredWake tells the helper's parent that a result could
+// not be consumed, the same report schedulePostFinishWakes gives.
+func (al *AgentLoop) reportUnconsumedSteeredWake(sessionID, messageID string, cause error) {
+	logger.ErrorCF("agent", "steer: post-finish durable wake replay failed",
+		map[string]any{"session_id": sessionID, "message_id": messageID, "error": cause.Error()})
+	lifecycle := al.GetSessionLifecycleStore()
+	if lifecycle == nil {
+		return
+	}
+	rec, err := lifecycle.Load(sessionID)
+	if err != nil {
+		logger.ErrorCF("agent", "steer: unconsumed wake could not be reported: helper record unreadable",
+			map[string]any{"session_id": sessionID, "message_id": messageID, "error": err.Error()})
+		return
+	}
+	text := fmt.Sprintf("Descendant wake %s could not be consumed: %v", messageID, cause)
+	al.deliverSubagentMessage(rec.SteeringSessionID(), rec, "error", text, nil)
+}
+
+// steeredWakeAwaitTestHook is a test-only seam fired when a helper's wake
+// starts waiting for the previous execution to release the admission slot.
+var steeredWakeAwaitTestHook func(sessionID string)
+
+// processSteeredSystemWakeOnce is one pass of processSteeredSystemWake: it
+// reads the record and runs every check and the admission from the top.
+func (al *AgentLoop) processSteeredSystemWakeOnce(ctx context.Context, msg bus.InboundMessage, attempt *steeredWakeAttempt) (resp string, runErr error) {
+	sessionID := msg.AsyncTranscriptSessionID
+	messageID := inboundMetadata(msg, "steer_message_id")
 	generation, err := strconv.Atoi(inboundMetadata(msg, "steer_generation"))
 	if err != nil || generation < 0 {
 		return "", fmt.Errorf("steer: wake %q has invalid generation", messageID)
@@ -867,6 +1029,7 @@ func (al *AgentLoop) processSteeredSystemWake(ctx context.Context, msg bus.Inbou
 	if err != nil {
 		return "", fmt.Errorf("steer: wake: load %q: %w", sessionID, err)
 	}
+	attempt.loaded = true
 	if al.steering != nil && !rec.Terminal() {
 		al.steering.reopenScopeForGeneration(sessionID, generation)
 	}
@@ -1086,6 +1249,7 @@ func (al *AgentLoop) processSteeredSystemWake(ctx context.Context, msg bus.Inbou
 		abort()
 		return "", consumeErr
 	}
+	attempt.started = true
 	defer release()
 
 	// Finding B (ADR-091 fix lane 1, CRITICAL, latent): this wake is an EXIT
@@ -1164,6 +1328,9 @@ func (al *AgentLoop) consumeSteeredWake(ctx context.Context, ts *turnState, stor
 			return fmt.Errorf("steer: wake: acknowledge %q: %w", messageID, err)
 		}
 	}
+	// Received: the claim goes back now, as a placed saved input's does, so
+	// the round this wake starts is not taken for one still on its way.
+	al.releaseWakePublication(sessionID, messageID)
 	return nil
 }
 
