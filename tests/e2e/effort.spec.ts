@@ -60,6 +60,57 @@ test.describe.configure({retries:0})
 async function open(page:Page,e:Environment){await openSessionByDeepLink(page,e.sessionId,e.origin)}
 function observeSends(page:Page){const sends:ClientFrame[]=[];page.on('websocket',socket=>{if(!socket.url().includes('/api/v1/chat/ws'))return;socket.on('framesent',({payload})=>{const frame=JSON.parse(payload.toString());if(frame.type==='message')sends.push(frame)})});return sends}
 
+const PHONE={width:375,height:812}
+type Box={x:number;y:number;width:number;height:number}
+type SidewaysRow=Box&{scrollLeft:number}
+
+async function boxOf(locator:Locator,what:string):Promise<Box>{
+ expect(await locator.count(),`${what}: one element`).toBe(1)
+ const box=await locator.boundingBox()
+ expect(box,`${what}: has a bounding box`).not.toBeNull()
+ if(!box)throw new Error(`${what}: no bounding box`)
+ return box
+}
+
+// The composer context row is the ancestor of the model button that scrolls
+// sideways. Measuring against it catches text or a button clipped out of view.
+async function sidewaysRow(page:Page,what:string):Promise<SidewaysRow>{
+ const row=await page.getByTestId('composer-model-selector').evaluate(start=>{
+  let node:Element|null=start
+  while(node){
+   const style=getComputedStyle(node)
+   if(style.overflowX==='auto'||style.overflowX==='scroll'){
+    const r=node.getBoundingClientRect()
+    return {x:r.x,y:r.y,width:r.width,height:r.height,scrollLeft:node.scrollLeft}
+   }
+   node=node.parentElement
+  }
+  return null
+ })
+ expect(row,`${what}: the composer row scrolls sideways`).not.toBeNull()
+ if(!row)throw new Error(`${what}: no sideways row`)
+ return row
+}
+
+function expectInside(box:Box,outer:Box,what:string){
+ const slack=1
+ expect(box.x,`${what}: left edge inside`).toBeGreaterThanOrEqual(outer.x-slack)
+ expect(box.x+box.width,`${what}: right edge inside`).toBeLessThanOrEqual(outer.x+outer.width+slack)
+ expect(box.y,`${what}: top edge inside`).toBeGreaterThanOrEqual(outer.y-slack)
+ expect(box.y+box.height,`${what}: bottom edge inside`).toBeLessThanOrEqual(outer.y+outer.height+slack)
+}
+
+async function expectFullyInsideRow(page:Page,target:Locator,what:string){
+ const viewport=page.viewportSize()
+ expect(viewport,`${what}: phone viewport`).toEqual(PHONE)
+ if(!viewport)throw new Error(`${what}: no viewport`)
+ const targetBox=await boxOf(target,what)
+ const row=await sidewaysRow(page,what)
+ expect(row.scrollLeft,`${what}: the sideways row is not scrolled`).toBe(0)
+ expectInside(targetBox,{x:0,y:0,width:viewport.width,height:viewport.height},`${what} in the visible area`)
+ expectInside(targetBox,row,`${what} in the sideways row`)
+}
+
 // Source entries, identities, positions and envelope metadata are independently
 // constructed test data. The renderer, decoder and paging state stay real.
 async function recordedHistory(page:Page,e:Environment,paged:boolean,withEffort=true){
@@ -117,15 +168,33 @@ test('S-07/S-08: a served DeepSeek model offers radios with no Medium',async({pa
  await expect(page.getByRole('radio',{name:'Medium',exact:true})).toHaveCount(0)
 })
 // The effort chip must appear when the chat is opened while the agents answer
-// is still on the wire (held back for 2 s here; #2162). Same real gateway,
-// catalog and session as the row above; the chip appears once the answer
-// lands, seeded with the agent's model as a real value (not the button's
-// placeholder).
+// is still on the wire. The answer is held until this test releases it: while
+// held the model button is on screen and the effort control is absent, then
+// the chip appears once the answer lands, seeded with the agent's model as a
+// real value (not the button's placeholder).
 test('S-07/S-08: a chat opened while the agents answer is held back shows the effort chip once it lands',async({page,effort})=>{
- await page.route('**/api/v1/agents',async route=>{await new Promise(r=>setTimeout(r,2000));await route.continue()})
- await open(page,effort)
- await expect(page.getByTestId('effort-chip')).toBeVisible()
- await expect(page.getByTestId('composer-model-selector')).toHaveAttribute('aria-label',`Model selector, currently ${MODEL}`)
+ let releaseAgents!:()=>void
+ const agentsGate=new Promise<void>(resolve=>{releaseAgents=resolve})
+ let sawAgentsRequest!:()=>void
+ const agentsRequested=new Promise<void>(resolve=>{sawAgentsRequest=resolve})
+ let agentRequests=0
+ await page.route('**/api/v1/agents',async route=>{
+  agentRequests++
+  sawAgentsRequest()
+  await agentsGate
+  await route.continue()
+ })
+ try{
+  const opened=open(page,effort)
+  await agentsRequested
+  expect(agentRequests,'the agents request is in flight while held').toBeGreaterThan(0)
+  await expect(page.getByTestId('composer-model-selector')).toBeVisible()
+  await expect(page.getByTestId('effort-chip')).toHaveCount(0)
+  releaseAgents()
+  await opened
+  await expect(page.getByTestId('effort-chip')).toBeVisible()
+  await expect(page.getByTestId('composer-model-selector')).toHaveAttribute('aria-label',`Model selector, currently ${MODEL}`)
+ }finally{releaseAgents()}
 })
 test('S-13: the first actual WebSocket message carries the exact pair and High across a pre-send refresh',async({page,effort})=>{
  const sends=observeSends(page);await open(page,effort)
@@ -289,4 +358,74 @@ for(const action of ['Cancel','Escape'])test(`S-86 chat: ${action} on nothing se
  if(action==='Escape')await page.keyboard.press('Escape');else await page.getByRole('button',{name:'Cancel',exact:true}).click()
  await expect(trigger).toContainText(MODEL);await expectOfferedInheritedOff(page);expect(sends).toEqual([])
  await page.getByTestId('effort-chip').click();await expect(page.getByRole('radio',{name:/^(Not set|Agent's setting)/i})).toHaveAttribute('aria-checked','true')
+})
+
+// At phone width the composer context row scrolls sideways. The model-details
+// text and Retry, and the effort control and model button, must fit inside its
+// visible area without sideways scrolling; visibility alone does not prove it.
+test.describe('375 px phone width',()=>{
+ test.use({viewport:PHONE,hasTouch:true})
+
+ test('S-07/S-08: at 375 px a failed model list keeps the error and Retry inside the visible row',async({page,effort})=>{
+  let mode:'error'|'ready'='error'
+  await page.route('**/api/v1/providers/catalog*',route=>mode==='error'
+   ? route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'Synthetic catalogue unavailable'})})
+   : route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(CATALOG)}))
+  await open(page,effort)
+  const errorText=page.getByText("Couldn't load model details.",{exact:true})
+  await expect(errorText).toBeVisible({timeout:30000})
+  const savedText=page.getByText('Saved effort: Not set.',{exact:true})
+  const retry=errorText.locator('xpath=..').getByRole('button',{name:'Retry',exact:true})
+  await expect(savedText).toBeVisible()
+  await expect(retry).toBeVisible()
+  for(const [what,target] of [['error text',errorText],['saved effort text',savedText],['Retry button',retry]] as const){
+   await expectFullyInsideRow(page,target,what)
+  }
+  mode='ready'
+  await retry.click()
+  const chip=page.getByTestId('effort-chip')
+  await expect(chip).toBeVisible()
+  await expect(chip).toHaveText('Provider default')
+  await expect(chip).toHaveAccessibleName("Effort: Not set: Agent's setting: Provider default")
+  await expect(page.getByTestId('composer-model-selector')).toHaveAttribute('aria-label',`Model selector, currently ${MODEL}`)
+ })
+
+ test('S-07/S-08: at 375 px a held-back model list keeps the loading text inside the visible area',async({page,effort})=>{
+  let mode:'held'|'ready'='held'
+  let releaseCatalog!:()=>void
+  const catalogGate=new Promise<void>(resolve=>{releaseCatalog=resolve})
+  let sawCatalogRequest!:()=>void
+  const catalogRequested=new Promise<void>(resolve=>{sawCatalogRequest=resolve})
+  await page.route('**/api/v1/providers/catalog*',async route=>{
+   if(mode==='held'){sawCatalogRequest();await catalogGate}
+   await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(CATALOG)})
+  })
+  try{
+   await open(page,effort)
+   await catalogRequested
+   const loading=page.getByText('Loading model details. Saved effort: Not set.',{exact:true})
+   await expect(loading).toBeVisible({timeout:30000})
+   await expectFullyInsideRow(page,loading,'loading text')
+   mode='ready'
+   releaseCatalog()
+   const chip=page.getByTestId('effort-chip')
+   await expect(chip).toBeVisible()
+   await expect(chip).toHaveText('Provider default')
+   await expect(chip).toHaveAccessibleName("Effort: Not set: Agent's setting: Provider default")
+  }finally{releaseCatalog()}
+ })
+
+ test('S-07/S-08: at 375 px the effort control and the model button stay on one line',async({page,effort})=>{
+  await open(page,effort)
+  const model=page.getByTestId('composer-model-selector')
+  const chip=page.getByTestId('effort-chip')
+  await expect(model).toBeVisible()
+  await expect(chip).toBeVisible()
+  const modelBox=await boxOf(model,'model button')
+  const chipBox=await boxOf(chip,'effort control')
+  const slack=1
+  expect(Math.abs(modelBox.y-chipBox.y),'top edges on the same line').toBeLessThanOrEqual(slack)
+  expect(Math.abs(modelBox.y+modelBox.height-(chipBox.y+chipBox.height)),'bottom edges on the same line').toBeLessThanOrEqual(slack)
+  expect(chipBox.x,'effort control sits beside the model button').toBeGreaterThanOrEqual(modelBox.x+modelBox.width-slack)
+ })
 })

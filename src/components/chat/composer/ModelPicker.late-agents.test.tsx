@@ -21,7 +21,7 @@
 //     default; messages arriving late have their own row.
 //   - Contracts the oracles cite inside the code (read, not invented): #1436
 //     stored-choice precedence; FR-055 effort lives with the model choice;
-//     H6 R2 F3 an agent-default seed carries the agent's own provider; S-41 a
+//     an agent-default seed carries the agent's own provider; S-41 a
 //     fresh conversation starts effort Not set.
 //
 // Unit boundary: REAL ModelPicker, ComposerEffortChip, ModelSelector,
@@ -74,7 +74,7 @@
 // by ModelPicker.test.tsx. historyLoaded separates the first load (may re-seed
 // a default-seeded chat) from later messages, pages and catch-ups (never).
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useChatStore, type ChatMessage } from '@/store/chat'
@@ -175,6 +175,9 @@ const RELOADED_AGENTS = [
 ]
 const PROVIDERS = [
   { id: 'openrouter', name: 'openrouter', display_name: 'OpenRouter', status: 'connected', models: ['z-ai/glm-5.2', 'openai/gpt-4o'] },
+]
+const PROVIDERS_EMPTY = [
+  { id: 'openrouter', name: 'openrouter', display_name: 'OpenRouter', status: 'connected', models: [] },
 ]
 
 function makeCatalog(models: Record<string, { levels?: string[]; switch?: boolean } | undefined>): ProvidersCatalog {
@@ -355,6 +358,38 @@ async function stageLateAgents(client: QueryClient) {
   return agents
 }
 
+/** Cache warm with a connected provider that advertises no models: the picker
+ *  opens in its empty-list state and offers "Enter manually". */
+async function stageWarmEmptyModelList(client: QueryClient) {
+  gates.stageResolved('agents', DEFAULT_AGENTS)
+  gates.stageResolved('agents', DEFAULT_AGENTS)
+  gates.stageResolved('providers', PROVIDERS_EMPTY)
+  gates.stageResolved('providers', PROVIDERS_EMPTY)
+  gates.stageResolved('catalog', CATALOG)
+  gates.stageResolved('catalog', CATALOG)
+  gates.stageResolved('config', {})
+  await Promise.all([
+    client.fetchQuery({ queryKey: ['agents'], queryFn: fetchAgents }),
+    client.fetchQuery({ queryKey: ['providers'], queryFn: fetchProviders }),
+    client.fetchQuery({ queryKey: ['providers', 'catalog'], queryFn: fetchProvidersCatalog }),
+  ])
+}
+
+/** The same empty model list while the agents answer is still on the wire. */
+async function stageEmptyModelListLateAgents(client: QueryClient) {
+  gates.stageResolved('providers', PROVIDERS_EMPTY)
+  gates.stageResolved('providers', PROVIDERS_EMPTY)
+  gates.stageResolved('catalog', CATALOG)
+  gates.stageResolved('catalog', CATALOG)
+  gates.stageResolved('config', {})
+  const agents = gates.stage('agents')
+  await Promise.all([
+    client.fetchQuery({ queryKey: ['providers'], queryFn: fetchProviders }),
+    client.fetchQuery({ queryKey: ['providers', 'catalog'], queryFn: fetchProvidersCatalog }),
+  ])
+  return agents
+}
+
 /** The worst case for row 6: nothing has arrived yet. Returns the held
  *  answers so the test releases them in its own order. A later-mounted
  *  EffortControl refetches the catalogue on mount ('always'), so the catalogue
@@ -429,6 +464,27 @@ async function waitForLoadedTrigger(): Promise<HTMLElement> {
   return screen.getByTestId('composer-model-selector')
 }
 
+/** Opens the free-text model field from the empty-catalogue state the way a
+ *  person does: click "Enter manually", then find the "Model slug" box. */
+async function openManualModelField(user: ReturnType<typeof userEvent.setup>): Promise<HTMLElement> {
+  await user.click(await screen.findByRole('button', { name: 'Enter manually' }))
+  return screen.getByRole('textbox', { name: 'Model slug' })
+}
+
+function expectRevertedToast(): void {
+  expect(useUiStore.getState().toasts.some((t) => t.message === 'Reverted to agent default for next message')).toBe(true)
+}
+
+function expectClearedChoice(sessionId: string, placeholder: string): void {
+  const field = screen.getByRole('textbox', { name: 'Model slug' })
+  expect(field).toHaveValue('')
+  expect(field).toHaveAttribute('placeholder', placeholder)
+  expect(useChatStore.getState().nextModel).toBeNull()
+  expect(useChatStore.getState().nextModelProvider).toBeNull()
+  const stored = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, unknown>
+  expect(stored[sessionId]).toBeUndefined()
+}
+
 // ── Store reset ───────────────────────────────────────────────────────────────
 
 beforeEach(() => {
@@ -443,11 +499,12 @@ beforeEach(() => {
       nextModel: null, nextModelProvider: null, nextEffort: '', nextEffortByCommand: false,
       messages: [], pendingFirstSend: null,
     })
-    useUiStore.setState({ modelSelectorOpen: false })
+    useUiStore.setState({ modelSelectorOpen: false, toasts: [] })
   })
 })
 
 afterEach(() => {
+  for (const toast of useUiStore.getState().toasts) useUiStore.getState().removeToast(toast.id)
   for (const client of clients.splice(0)) client.clear()
 })
 
@@ -498,7 +555,7 @@ describe('ModelPicker — the agents answer arrives last', () => {
 
   // Guard: point 2's transcript clause under the late order: the chat's last
   // model beats the agent default and seeds WITHOUT the agents answer,
-  // provider-less (a transcript seed genuinely has none — H6 R2 F3).
+  // provider-less (a transcript seed genuinely has none).
   it('with a transcript already read, the value stays the chat\'s last model with no provider row', async () => {
     const client = makeClient()
     const lateAgents = await stageLateAgents(client)
@@ -840,6 +897,149 @@ describe('ModelPicker — the chat history arrives after the seed', () => {
       'Model selector, currently openai/gpt-4o',
     )
     expect(screen.getByTestId('effort-chip')).toBeInTheDocument()
+  })
+})
+
+// ── Back to the agent default while the history is loading ────────────────────
+//
+// The person may go back to the agent default by picking the row marked
+// Default, or by clearing the model field. Clearing must leave the field
+// empty, with the agent's default only as its placeholder, so the person can
+// type another name straight away; the message "Reverted to agent default for
+// next message" confirms the reset. When the chat's history later lands with
+// a different last model, the default choice must stay. The same holds when
+// the field is cleared before the agents list has arrived: the list lands,
+// then the history lands, and the field stays empty with the agent's default
+// as its placeholder.
+describe('ModelPicker — back to the agent default while the history is loading', () => {
+  it('clearing the typed field keeps it empty with the agent default as placeholder after the history lands', async () => {
+    const user = userEvent.setup()
+    const client = makeClient()
+    await stageWarmEmptyModelList(client)
+    openChat('sess-empty-back')
+    renderPicker(client)
+    await settleWithinAct()
+
+    const field = await openManualModelField(user)
+    await user.clear(field)
+    await user.type(field, 'typing/initial')
+    await settleWithinAct()
+    expect(useChatStore.getState().nextModel).toBe('typing/initial')
+    await user.clear(field)
+    await settleWithinAct()
+
+    expectRevertedToast()
+    expectClearedChoice('sess-empty-back', 'z-ai/glm-5.2')
+
+    gates.stageResolved('history', stagedPage('sess-empty-back', [{ rank: 1, model: 'openai/gpt-4o' }]))
+    await act(async () => { await useChatStore.getState().loadLatestHistory('sess-empty-back') })
+    await settleWithinAct()
+    expect(historyLoaded('sess-empty-back'), 'instrument: the history really loaded').toBe(true)
+
+    expectClearedChoice('sess-empty-back', 'z-ai/glm-5.2')
+    expectRevertedToast()
+  })
+
+  it('picking the Default row keeps that model after the chat\'s last model loads', async () => {
+    const client = makeClient()
+    await stageWarmCache(client)
+    openChat('sess-default-row')
+    renderPicker(client)
+    await settleWithinAct()
+
+    act(() => { useUiStore.getState().setModelSelectorOpen(true) })
+    const dialog = await vi.waitFor(() => screen.getByRole('dialog', { name: 'Select model' }))
+    fireEvent.click(within(dialog).getAllByText('z-ai/glm-5.2').at(-1)!)
+    await vi.waitFor(() => expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2'))
+    await settleWithinAct()
+    const stored = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, { model?: string }>
+    expect(stored['sess-default-row']?.model, 'instrument: the Default row was stored as a choice').toBe('z-ai/glm-5.2')
+
+    gates.stageResolved('history', stagedPage('sess-default-row', [{ rank: 1, model: 'openai/gpt-4o' }]))
+    await act(async () => { await useChatStore.getState().loadLatestHistory('sess-default-row') })
+    await settleWithinAct()
+    expect(historyLoaded('sess-default-row'), 'instrument: the history really loaded').toBe(true)
+
+    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    expect(screen.getByTestId('composer-model-selector').getAttribute('aria-label')).toBe('Model selector, currently z-ai/glm-5.2')
+  })
+
+  it('clearing the field while the agents list is still missing keeps it empty with the agent default as placeholder after the list and history land', async () => {
+    const user = userEvent.setup()
+    const client = makeClient()
+    const lateAgents = await stageEmptyModelListLateAgents(client)
+    openChat('sess-empty-before-agents')
+    renderPicker(client)
+
+    const field = await openManualModelField(user)
+    await user.type(field, 'typing/before-list')
+    await settleWithinAct()
+    expect(useChatStore.getState().nextModel).toBe('typing/before-list')
+    await user.clear(field)
+    await settleWithinAct()
+    expectRevertedToast()
+    expect(screen.getByRole('textbox', { name: 'Model slug' })).toHaveValue('')
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
+    const storedAtClear = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, unknown>
+    expect(storedAtClear['sess-empty-before-agents']).toBeUndefined()
+
+    await act(async () => { lateAgents.resolve(DEFAULT_AGENTS) })
+    await settleWithinAct()
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Model slug' })).toHaveValue('')
+    expect(screen.getByRole('textbox', { name: 'Model slug' })).toHaveAttribute('placeholder', 'z-ai/glm-5.2')
+
+    gates.stageResolved('history', stagedPage('sess-empty-before-agents', [{ rank: 1, model: 'openai/gpt-4o' }]))
+    await act(async () => { await useChatStore.getState().loadLatestHistory('sess-empty-before-agents') })
+    await settleWithinAct()
+    expect(historyLoaded('sess-empty-before-agents'), 'instrument: the history really loaded').toBe(true)
+
+    expect(useChatStore.getState().nextModel).toBeNull()
+    expect(useChatStore.getState().nextModelProvider).toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Model slug' })).toHaveValue('')
+    expect(screen.getByRole('textbox', { name: 'Model slug' })).toHaveAttribute('placeholder', 'z-ai/glm-5.2')
+    const storedAfterHistory = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, unknown>
+    expect(storedAfterHistory['sess-empty-before-agents']).toBeUndefined()
+  })
+
+  it('after clearing, a new name typed letter by letter stays when the history arrives', async () => {
+    const user = userEvent.setup()
+    const client = makeClient()
+    await stageWarmEmptyModelList(client)
+    openChat('sess-clear-then-type')
+    renderPicker(client)
+    await settleWithinAct()
+
+    const field = await openManualModelField(user)
+    await user.clear(field)
+    await user.type(field, 'typing/first')
+    await settleWithinAct()
+    await user.clear(field)
+    await settleWithinAct()
+    expect(useChatStore.getState().nextModel).toBeNull()
+
+    const typed = 'openai/typed-by-hand'
+    for (let i = 0; i < typed.length; i += 1) {
+      await user.type(field, typed[i])
+      await settleWithinAct()
+      expect(field).toHaveValue(typed.slice(0, i + 1))
+      expect(useChatStore.getState().nextModel).toBe(typed.slice(0, i + 1))
+    }
+    const storedAfterTyping = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, { model?: string }>
+    expect(storedAfterTyping['sess-clear-then-type']?.model).toBe(typed)
+
+    gates.stageResolved('history', stagedPage('sess-clear-then-type', [{ rank: 1, model: 'openai/gpt-4o' }]))
+    await act(async () => { await useChatStore.getState().loadLatestHistory('sess-clear-then-type') })
+    await settleWithinAct()
+    expect(historyLoaded('sess-clear-then-type'), 'instrument: the history really loaded').toBe(true)
+
+    expect(useChatStore.getState().nextModel).toBe(typed)
+    expect(field).toHaveValue(typed)
+    const storedAfterHistory = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, { model?: string }>
+    expect(storedAfterHistory['sess-clear-then-type']?.model).toBe(typed)
   })
 })
 
