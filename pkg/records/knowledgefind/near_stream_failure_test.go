@@ -59,7 +59,8 @@ func streamFaultCorpus(t *testing.T) (propindex.Store, map[string]TextHit) {
 		propindex.RelationRow{Prop: "link", Elem: 0, Target: "Harbour Target", Raw: "[[Harbour Target]]"},
 		propindex.RelationRow{Prop: "link", Elem: 1, Target: "Quay Target", Raw: "[[Quay Target]]"},
 	)
-	notes := []propindex.NoteRows{rows}
+	notes := make([]propindex.NoteRows, 0, 3)
+	notes = append(notes, rows)
 	for _, p := range []string{"fault/harbour.md", "fault/quay.md"} {
 		notes = append(notes, propindex.NoteRows{Path: p, Kind: propindex.KindNote, SourceHash: "h-" + p})
 	}

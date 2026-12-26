@@ -110,11 +110,12 @@ func ambiguousWalkCorpus(t *testing.T) (propindex.Store, []string) {
 	for i, n := range names {
 		anchorLinks = append(anchorLinks, propindex.LinkRow{Elem: i, Target: n, Raw: "[[" + n + "]]"})
 	}
-	rows := []propindex.NoteRows{
-		{Path: "Walk/Anchor.md", Kind: propindex.KindNote, SourceHash: "h-anchor", Links: anchorLinks},
-		{Path: "Far/Anchor.md", Kind: propindex.KindNote, SourceHash: "h-anchor-far"},
-		{Path: "Walk/Lighthouse.md", Kind: propindex.KindNote, SourceHash: "h-lighthouse"},
-	}
+	rows := make([]propindex.NoteRows, 0, 3+2*len(names))
+	rows = append(rows,
+		propindex.NoteRows{Path: "Walk/Anchor.md", Kind: propindex.KindNote, SourceHash: "h-anchor", Links: anchorLinks},
+		propindex.NoteRows{Path: "Far/Anchor.md", Kind: propindex.KindNote, SourceHash: "h-anchor-far"},
+		propindex.NoteRows{Path: "Walk/Lighthouse.md", Kind: propindex.KindNote, SourceHash: "h-lighthouse"},
+	)
 	for _, n := range names {
 		for _, side := range []string{"East", "West"} {
 			rows = append(rows, propindex.NoteRows{

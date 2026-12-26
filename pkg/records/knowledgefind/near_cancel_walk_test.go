@@ -51,7 +51,8 @@ func nearWalkCorpus(t *testing.T) propindex.Store {
 	rows.Relations = append(rows.Relations, propindex.RelationRow{
 		Prop: "link", Elem: 0, Target: "First Target", Raw: "[[First Target]]",
 	})
-	notes := []propindex.NoteRows{rows}
+	notes := make([]propindex.NoteRows, 0, 4)
+	notes = append(notes, rows)
 	for _, p := range []string{"walk/first.md", "walk/mid.md", "walk/last.md"} {
 		notes = append(notes, propindex.NoteRows{Path: p, Kind: propindex.KindNote, SourceHash: "h-" + p})
 	}
