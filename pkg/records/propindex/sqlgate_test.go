@@ -77,6 +77,13 @@ var allowed = []*regexp.Regexp{
 	regexp.MustCompile(`^\s*(\w+\.)?record_type\s=\s\?$`),
 	regexp.MustCompile(`^\s*(\w+\.)?kind\s=\s\?$`),
 	regexp.MustCompile(`^\s*(\w+\.)?path\sLIKE\s\?\sESCAPE\s'\\\\?'$`),
+	// #2362 (2026-12-26; the notes-only lookup): the exact path lookup behind
+	// propindex.Store.NoteAt. `path = ?`
+	// decides nothing — it picks at most one row by its key, and is narrower
+	// than the `path LIKE ?` prefix form allowed above. The bound value is a
+	// resolved path handed to NoteAt, never caller text; the caller's own
+	// exactness check stays in Go.
+	regexp.MustCompile(`^\s*(\w+\.)?path\s=\s\?$`),
 	regexp.MustCompile(`^\s*\w+\.note_id\s=\s\w+\.note_id$`),
 	regexp.MustCompile(`^\s*COUNT\(\*\)$`),
 	regexp.MustCompile(`^\s*LIMIT\s\?(\sOFFSET\s\?)?$`),
@@ -199,6 +206,13 @@ func TestQuery_NoComparisonIsDelegatedToSQL(t *testing.T) {
 	}
 	if err := store.Links(ctx, sel, func(LinkHit) error { return nil }); err != nil {
 		t.Fatalf("Links: %v", err)
+	}
+	// The notes-only point lookup is a read path like any other: a statement
+	// that is never emitted is never inspected, so the corpus must call it or
+	// the allow-list never sees the one form it is allowed to use (the exact
+	// `path = ?` placeholder lookup).
+	if _, _, err := store.NoteAt(ctx, "garden/plant-0001.md"); err != nil {
+		t.Fatalf("NoteAt: %v", err)
 	}
 
 	// The EVALUATION path, not only the store's own methods. This is the entry
@@ -344,6 +358,19 @@ var mustReject = []struct {
 	{
 		why:  "a scalar function doing the matching is a comparison SQLite evaluates, whatever it is spelled",
 		stmt: `SELECT n.path FROM notes AS n WHERE instr(n.path, ?) > 0`,
+	},
+
+	// The two shapes the new `path = ?` allowance must
+	// NOT admit. Pinned next to the allowance itself so a widening of the
+	// regex fails HERE, with the reason, rather than quietly letting a
+	// literal comparison through the exact-path form.
+	{
+		why:  "the exact-path allowance is a PLACEHOLDER form: a fixed text on the same column is a literal comparison SQLite decides, not a key lookup",
+		stmt: `SELECT n.path FROM notes AS n WHERE n.path = 'x'`,
+	},
+	{
+		why:  "column = column is still a comparison SQLite evaluates — only `path = ?` with one placeholder is the admitted key lookup",
+		stmt: `SELECT n.path FROM notes AS n WHERE n.path = n.record_id`,
 	},
 }
 
