@@ -42,6 +42,7 @@ SELF_CHECK_COMMAND = "echo proof-2338-selfcheck"
 WORKER_SYSTEM_SNIPPET = "You are General Purpose"
 PROOF_PAGE_PATH = "/proof2338.html"
 PROOF_PAGE_TEXT = "BROWSER-OK-2338 the proof page served its fixed sentence"
+BROWSER_SELECTOR = "#proof-line"
 TOOL_CALL_ID_PREFIX = "call_proof2338_"
 DONE_TEXT = "done"
 _SERVER = None
@@ -214,7 +215,7 @@ def _decide_reply(messages):
 
     last_user = marked
 
-    match = re.search(re.escape(PROOF_COMMAND_MARKER) + r"\s*(.+)$", last_user)
+    match = re.search(re.escape(PROOF_COMMAND_MARKER) + r"\s*([\s\S]+)$", last_user)
     if match:
         command = match.group(1).strip()
         if _call_with_result(calls, results,
@@ -222,7 +223,7 @@ def _decide_reply(messages):
             return finish("finish-already-done", None)
         return finish("tool-bash", ("bash", {"command": command}))
 
-    match = re.search(re.escape(PROOF_COMMAND_BG_MARKER) + r"\s*(.+)$", last_user)
+    match = re.search(re.escape(PROOF_COMMAND_BG_MARKER) + r"\s*([\s\S]+)$", last_user)
     if match:
         command = match.group(1).strip()
         # The background START is the event this row drives; its tool result
@@ -241,7 +242,8 @@ def _decide_reply(messages):
         if navigated is None:
             return finish("tool-browser-navigate", ("browser_navigate", {"url": url}))
         if _call_with_result(calls, results, lambda c: c["name"] == "browser_get_text") is None:
-            return finish("tool-browser-get-text", ("browser_get_text", {}))
+            return finish("tool-browser-get-text",
+                          ("browser_get_text", {"selector": BROWSER_SELECTOR}))
         return finish("finish-already-done", None)
 
     match = re.search(re.escape(PROOF_PREVIEW_MARKER) + r"\s*(\S+)", last_user)

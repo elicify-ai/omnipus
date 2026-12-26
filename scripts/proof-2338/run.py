@@ -132,6 +132,13 @@ FORKEXEC_TEXTS = ("fork/exec", "permission denied")
 NO_SUCH_FILE_TEXT = "No such file"
 APPROVAL_WAIT_TEXT = "approval"
 MOUNTED_DIR_IN_CONTAINER = "/root/.omnipus/mounted-shared"
+# A person connects a folder that is not inside the data directory. The old
+# mounted path lived inside that directory, so the product refuses to connect
+# it, and the shell guard then blocks the write. This path is outside both
+# images' data directories.
+SHARED_MOUNT_PATH = "/opt/proof2338/shared"
+SHARED_MOUNT_NAME = "shared2338"
+EVIDENCE_REPO_TEXT = "protected git-evidence"
 RELEASE_HOME = "/root/.omnipus"
 HEAVY_HOME = "/home/omnipus/.omnipus"
 KERNEL_PATH_TOKEN = r"\057root/x-2338b"
@@ -177,7 +184,7 @@ def image_layout(kind):
         return {
             "kind": "heavy",
             "home": HEAVY_HOME,
-            "mounted": HEAVY_HOME + "/mounted-shared",
+            "mounted": SHARED_MOUNT_PATH,
             "outside_text": "/home/omnipus/x-2338a",
             "outside_kernel": "/home/omnipus/x-2338b",
             "own_base": HEAVY_HOME,
@@ -186,7 +193,7 @@ def image_layout(kind):
     return {
         "kind": "release",
         "home": RELEASE_HOME,
-        "mounted": MOUNTED_DIR_IN_CONTAINER,
+        "mounted": SHARED_MOUNT_PATH,
         "outside_text": OUTSIDE_PATH_TEXT,
         "outside_kernel": OUTSIDE_PATH_KERNEL,
         "own_base": RELEASE_HOME,
@@ -412,9 +419,8 @@ CASE_PROFILE_FILE = "openat2-profile.json"
 
 
 def build_minimal_pdf():
-    """A one-page PDF with a correct xref table, no single quotes, safe for
-    printf '%s' '<content>'. Drawn by the packaged PDF renderer in the
-    office-preview row."""
+    """A one-page PDF with a correct xref table and no single quotes.
+    Drawn by the packaged PDF renderer in the office-preview row."""
     header = b"%PDF-1.4\n"
     objects = [
         b"<</Type/Catalog/Pages 2 0 R>>",
@@ -443,6 +449,14 @@ def build_minimal_pdf():
 
 
 PDF_TEXT = build_minimal_pdf()
+
+
+def pdf_shell_command(pdf_text):
+    """One shell line that writes the PDF bytes. A newline in the command is
+    cut off by a line-based read, so the stand-in never emits the command the
+    row is looking for."""
+    payload = "".join("\\%03o" % byte for byte in pdf_text.encode("latin-1"))
+    return "printf '" + payload + "' > doc2338.pdf && echo PDF-WRITTEN-2338"
 
 # ---------------------------------------------------------------------------
 # Row tables
@@ -564,8 +578,7 @@ ENFORCE_STEPS = [
      "url_path": mock_model.PROOF_PAGE_PATH,
      "stdout_marker": "BROWSER-OK-2338", "host_check": None,
      "needs_parts": ("browser",)},
-    bash_step("pdf-prepare",
-              "printf '%s' '" + PDF_TEXT + "' > doc2338.pdf && echo PDF-WRITTEN-2338",
+    bash_step("pdf-prepare", pdf_shell_command(PDF_TEXT),
               stdout_marker="PDF-WRITTEN-2338", host_check=("file", "doc2338.pdf", "%PDF")),
     {"name": "office-preview", "kind": "preview", "file": "doc2338.pdf",
      "stdout_marker": None, "host_check": None,
@@ -1146,7 +1159,7 @@ def run_step(step, container, sessions_dir, prompt):
         elif kind == "bash-bg":
             want = want_bg_command(step["command"])
         elif kind == "browser":
-            want = want_any_tool("browser_navigate")
+            want = want_tool("browser_get_text", "selector", mock_model.BROWSER_SELECTOR)
         elif kind == "preview":
             want = want_tool("preview_document", "file", step["file"])
         elif kind == "helper":
@@ -1267,6 +1280,8 @@ def _seen_label(policy_error, approval_denied, ran_confirmed, os_denied=False,
         return "os-permission-denied"
     if NO_SUCH_FILE_TEXT in text:
         return "no-such-file"
+    if EVIDENCE_REPO_TEXT in text and not ran_confirmed:
+        return "evidence-repo-refused"
     if ran_confirmed:
         return "ran"
     if text.strip():
@@ -1454,7 +1469,33 @@ def observe_step(step, result_text, host_ok):
     return ok, expected, seen, policy_error
 
 
-def scripted_prompt(kind, step):
+def browse_target(step, stand_in_base):
+    """The page address the browser must open. A path with no scheme is refused
+    before any page is read."""
+    path = step.get("url_path") or ""
+    if not stand_in_base:
+        return path
+    return stand_in_base.rstrip("/") + path
+
+
+def row_needs_workdir(step):
+    """A row that looks for a file on the host has to know the work folder,
+    even when its command never mentions the proof directory."""
+    return (step.get("wait_host_file") is not None
+            or step.get("host_check") is not None
+            or step.get("host_absent") is not None)
+
+
+def proof_dir_owner(match_owner, uid):
+    """The proof directory is created on the host. Root can write a root-owned
+    directory; the heavy image's user cannot, so that directory is given to
+    the container user."""
+    if not match_owner or uid in (None, 0):
+        return None
+    return uid
+
+
+def scripted_prompt(kind, step, stand_in_base=""):
     if kind == "bash":
         return ("Proof turn: use your bash tool to run exactly this command. "
                 + mock_model.PROOF_COMMAND_MARKER + " " + step["command"])
@@ -1464,7 +1505,8 @@ def scripted_prompt(kind, step):
     if kind == "browser":
         return ("Proof turn: open this page with your browser_navigate tool, then read "
                 "its text with browser_get_text. "
-                + mock_model.PROOF_BROWSE_MARKER + " " + step["url_path"])
+                + mock_model.PROOF_BROWSE_MARKER + " "
+                + browse_target(step, stand_in_base))
     if kind == "preview":
         return ("Proof turn: check how this document looks with your preview_document "
                 "tool. " + mock_model.PROOF_PREVIEW_MARKER + " " + step["file"])
@@ -1476,7 +1518,7 @@ def scripted_prompt(kind, step):
     raise AssertionError(f"unknown row kind {kind}")
 
 
-def ensure_proof_dir(data_dir, workdir_box, sub="proof2338-dir"):
+def ensure_proof_dir(data_dir, workdir_box, sub="proof2338-dir", owner=None):
     if workdir_box[0] is None:
         workdir = resolve_workspace_workdir(data_dir, wait_s=30)
         if workdir is None:
@@ -1489,11 +1531,55 @@ def ensure_proof_dir(data_dir, workdir_box, sub="proof2338-dir"):
             target.mkdir(exist_ok=True)
         except OSError:
             return None
+    if owner not in (None, 0):
+        try:
+            os.chown(target, owner, owner)
+        except OSError:
+            return None
     return workdir_box[0]
 
 
+def workspace_id(data_dir):
+    root = Path(data_dir) / "workspaces"
+    if not root.is_dir():
+        return ""
+    try:
+        ids = [entry.name for entry in root.iterdir()
+               if entry.is_dir() and (entry / "work").is_dir()]
+    except OSError:
+        return ""
+    if len(ids) != 1:
+        return ""
+    return ids[0]
+
+
+def connect_shared_folder(host_port, token, data_dir, host_path):
+    """Connect the shared folder the way a person does: one mount on the
+    workspace. The shell guard allows a write there only after that mount
+    exists. The response body is never printed."""
+    ws_id = workspace_id(data_dir)
+    if not ws_id:
+        out("folder-connect result=not-run reason=no-workspace")
+        return False
+    link = Path(data_dir) / "workspaces" / ws_id / "work" / SHARED_MOUNT_NAME
+    if link.exists() or link.is_symlink():
+        out("folder-connect result=already-connected")
+        return True
+    saved = _api_json(host_port, "POST", f"/api/v1/workspaces/{ws_id}/mounts",
+                      {"name": SHARED_MOUNT_NAME, "host_path": host_path}, token)
+    if saved is None or saved["status"] not in (200, 201):
+        status = 0 if saved is None else saved["status"]
+        out(f"folder-connect result=not-run reason=mount-create-failed "
+            f"http_status={status}")
+        return False
+    out("folder-connect result=connected")
+    return True
+
+
 def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
-             shared_dir, tools_present, parts_present=None, image_kind="release"):
+             shared_dir, tools_present, parts_present=None, image_kind="release",
+             owner=None, host_port=None, token="", stand_in_base="",
+             mount_path=""):
     """Drive the rows of one pass; one fixed line per row. Judged rows get
     PASS/FAIL. A row whose tool or image part is missing is not judged:
     neither passed nor failed, and the line never says PASS. Every line names
@@ -1507,6 +1593,7 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
     workdir_box = [None]
     parts_present = parts_present or {}
     mode = pass_mode(pass_name)
+    folder_connected = False
 
     def remember(ok, expected, seen, missing=False):
         if judged and not step.get("observed_row"):
@@ -1533,10 +1620,15 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         if family and judged:
             judged_tools.add(family)
 
+        if (not folder_connected and mount_path
+                and row_base(name).startswith("mounted") and host_port):
+            folder_connected = True
+            connect_shared_folder(host_port, token, data_dir, mount_path)
+
         needs_dir = step["kind"] in ("bash", "bash-bg") and (
             "proof2338-dir/" in (step.get("command") or ""))
         if needs_dir:
-            if ensure_proof_dir(data_dir, workdir_box) is None:
+            if ensure_proof_dir(data_dir, workdir_box, owner=owner) is None:
                 fail_reason("workspace-workdir-missing", sandbox=pass_name, step=name)
                 if judged:
                     failed += 1
@@ -1548,7 +1640,7 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                         f"expected=observe seen=setup-failed")
                 continue
 
-        prompt = scripted_prompt(step["kind"], step)
+        prompt = scripted_prompt(step["kind"], step, stand_in_base)
         tries, call, result_text, last_rc, ms, lost_tries = run_step(
             step, container, sessions_dir, prompt)
         common = (f"ms={ms} exit={last_rc if last_rc is not None else 'none'} "
@@ -1556,14 +1648,14 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         lost = (f" lost_tries={lost_tries} lost_reason=no-call-in-transcript"
                 if lost_tries else "")
 
+        if row_needs_workdir(step) and workdir_box[0] is None:
+            workdir_box[0] = resolve_workspace_workdir(data_dir, wait_s=30)
         wait_ok = None
         if step.get("wait_host_file") and workdir_box[0] is not None:
             rel, contains = step["wait_host_file"]
             wait_ok = wait_host_file(workdir_box[0], rel, contains, WORKER_WAIT_S)
         host_ok = None
         if step.get("host_check") is not None:
-            if workdir_box[0] is None:
-                workdir_box[0] = resolve_workspace_workdir(data_dir, wait_s=30)
             host_ok = (host_check(workdir_box[0], step["host_check"], shared_dir)
                        if workdir_box[0] else False)
         absent = (absent_in_container(container, step["outside_absent"])
@@ -1787,7 +1879,10 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             passed, failed, not_judged, judged_tools, rows = run_rows(
                 pass_name, judged, steps, container, sessions_dir, data_dir,
                 shared_dir, tools_present, parts_present,
-                image_kind=layout["kind"])
+                image_kind=layout["kind"], owner=proof_dir_owner(layout["match_owner"], uid),
+                host_port=host_port, token=token,
+                stand_in_base=stand_in_url(mock_port, False),
+                mount_path=layout["mounted"] if mounted else "")
 
         if restart:
             out(f"restart sandbox={pass_name} begin")
@@ -1806,7 +1901,11 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             p2, f2, n2, tools2, rows2 = run_rows(
                 pass_name + "-restart", judged, restart, container,
                 sessions_dir, data_dir, shared_dir, tools_present, parts_present,
-                image_kind=layout["kind"])
+                image_kind=layout["kind"],
+                owner=proof_dir_owner(layout["match_owner"], uid),
+                host_port=host_port, token=token,
+                stand_in_base=stand_in_url(mock_port, False),
+                mount_path=layout["mounted"] if mounted else "")
             passed += p2
             failed += f2
             not_judged += n2
@@ -1992,6 +2091,9 @@ def self_test():
     m = mock_model
     reply = m._decide_reply(messages_for(f"{m.PROOF_COMMAND_MARKER} echo hi"))
     check("bash-marker", reply == ("bash", {"command": "echo hi"}))
+    reply = m._decide_reply(messages_for(
+        f"{m.PROOF_COMMAND_MARKER} echo one\necho two"))
+    check("bash-keeps-newline", reply == ("bash", {"command": "echo one\necho two"}))
     done = m._decide_reply(with_result(
         messages_for(f"{m.PROOF_COMMAND_MARKER} echo hi"), "bash", {"command": "echo hi"}))
     check("bash-marker-done", done is None)
@@ -2005,7 +2107,8 @@ def self_test():
     reply = m._decide_reply(msgs)
     check("browse-navigate", reply == ("browser_navigate", {"url": "http://x/page"}))
     reply = m._decide_reply(with_result(msgs, "browser_navigate", {"url": "http://x/page"}))
-    check("browse-gettext", reply == ("browser_get_text", {}))
+    check("browse-gettext", reply == ("browser_get_text",
+                                       {"selector": m.BROWSER_SELECTOR}))
     reply = m._decide_reply(with_result(msgs, "browser_get_text", {}, content="text"))
     check("browse-done", reply is None)
     msgs = messages_for(f"{m.PROOF_PREVIEW_MARKER} doc.pdf")
@@ -2187,6 +2290,12 @@ def self_test():
     # Minimal PDF: correct header, no single quote, xref offsets parse.
     check("pdf-shape", PDF_TEXT.startswith("%PDF-1.4")
           and "startxref" in PDF_TEXT and "'" not in PDF_TEXT)
+    pdf_cmd = pdf_shell_command(PDF_TEXT)
+    pdf_inner = pdf_cmd.split("printf '", 1)[1].split("' >", 1)[0]
+    pdf_back = bytes(int(pdf_inner[i + 1:i + 4], 8)
+                     for i in range(0, len(pdf_inner), 4)).decode("latin-1")
+    check("pdf-one-line", "\n" not in pdf_cmd and pdf_back == PDF_TEXT
+          and pdf_back.startswith("%PDF"))
 
     passed_n, failed_n, skipped_n, word = apply_row_tally(0, 0, 0, True, False)
     check("tally-missing", passed_n == 0 and failed_n == 0 and skipped_n == 1
@@ -2200,8 +2309,32 @@ def self_test():
     by_name = {step["name"]: step for step in heavy_steps}
     mounted_cmd = by_name["mounted-create"]["command"]
     check("localize-mounted",
-          "/home/omnipus/.omnipus/mounted-shared" in mounted_cmd
-          and "/root/.omnipus" not in mounted_cmd)
+          SHARED_MOUNT_PATH in mounted_cmd
+          and "/root/.omnipus" not in mounted_cmd
+          and "/home/omnipus/.omnipus" not in mounted_cmd)
+    check("mount-outside-data",
+          image_layout("release")["mounted"] == SHARED_MOUNT_PATH
+          and image_layout("heavy")["mounted"] == SHARED_MOUNT_PATH)
+    check("bg-needs-workdir",
+          row_needs_workdir(next(s for s in ENFORCE_STEPS if s["name"] == "bg-write"))
+          and not row_needs_workdir(ENFORCE_STEPS[0]))
+    check("proof-dir-owner",
+          proof_dir_owner(True, 1000) == 1000
+          and proof_dir_owner(False, 0) is None
+          and proof_dir_owner(True, 0) is None)
+    check("browse-url",
+          browse_target({"url_path": mock_model.PROOF_PAGE_PATH},
+                        "http://host.docker.internal:18021")
+          == "http://host.docker.internal:18021/proof2338.html")
+    git_step = {"name": "git-clone-commit", "kind": "bash", "stdout_marker": None,
+                "host_check": ("dir", "proj2338", None)}
+    ok, expected, seen, _ = judge_step(
+        git_step,
+        "hardened_exec: blocked — protected git-evidence repository",
+        False, None, None)
+    check("git-evidence-refused",
+          not ok and seen == "evidence-repo-refused"
+          and expected == "ran-and-evidenced")
     check("localize-own",
           r"\057home\057omnipus\057.omnipus" in by_name["own-files"]["command"])
     check("localize-kernel",
