@@ -137,7 +137,9 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 		retryable = IsRetryableCode(code)
 		detail = BuildDetail(p.ProviderError, message)
 		if p.Detail != "" {
-			detail = boundWireDetail(BuildDetail(p.ProviderError, p.Detail))
+			// The agent's own detail already holds the status and body, and
+			// after a chain of models also the earlier failures.
+			detail = boundWireDetail(BuildDetail(nil, p.Detail))
 		}
 	}
 

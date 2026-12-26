@@ -21,6 +21,12 @@ Usage:
       runnable-name rule, so the shards and the check cannot disagree
       about what should have run.
 
+`chunks N` and `verify N` accept --part K/P for a run on P machines (#1125):
+part K owns the shards i with i % P == K - 1. `chunks` then emits only those
+shards and `verify N` expects only their tests. Both first prove that the
+parts together hold every runnable test exactly once, and refuse a part
+without tests.
+
 Partitioning: deterministic hash of test name modulo N.
 This ensures the same test always goes to the same shard across runs.
 
@@ -50,8 +56,9 @@ import hashlib
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
-from typing import List, Set
+from typing import List, Set, Tuple
 
 # Linux limits each argv string to MAX_ARG_STRLEN (131072 bytes on CI's
 # 4 KiB pages), regardless of the larger total ARG_MAX budget. Leave room
@@ -101,6 +108,29 @@ def partition_tests(names: List[str], n: int) -> List[List[str]]:
         shard = h % n
         shards[shard].append(name)
     return shards
+
+
+def select_part(names: List[str], n: int, part: str) -> Tuple[List[int], List[List[str]]]:
+    """The shard numbers of part "K/P" and all n shards.
+
+    Raises ValueError unless the P parts hold every name exactly once and
+    this part has tests, so a half cannot be green while a test is in no half.
+    """
+    match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", part)
+    if not match or int(match[1]) > int(match[2]) or n % int(match[2]):
+        raise ValueError(f"invalid --part {part!r}: want K/P with K from 1 to P and P dividing the {n} shards")
+    index, count = int(match[1]), int(match[2])
+    shards = partition_tests(names, n)
+    parts = [[i for i in range(n) if i % count == k] for k in range(count)]
+    assigned = Counter(name for ids in parts for i in ids for name in shards[i])
+    expected = Counter(names)
+    if assigned != expected:
+        wrong = sorted(name for name in assigned | expected if assigned[name] != expected[name])
+        raise ValueError(f"{len(wrong)} tests not in exactly one part: {wrong[:20]}")
+    own = parts[index - 1]
+    if not any(shards[i] for i in own):
+        raise ValueError(f"part {part} has no tests")
+    return own, shards
 
 
 def names_to_regex(names: List[str]) -> str:
@@ -165,12 +195,22 @@ def result_names_from_log(log_path: str) -> Set[str]:
     return reported
 
 
-def verify_log(binary_path: str, log_path: str) -> int:
-    """Exit 0 iff every runnable listed test has a result in the shard log."""
+def verify_log(binary_path: str, log_path: str, n: int = 4, part: str = None) -> int:
+    """Exit 0 iff every runnable listed test (of the part) has a result in the shard log."""
     expected = get_test_names(binary_path)
     if not expected:
         print("ERROR: no runnable tests listed by the binary", file=sys.stderr)
         return 1
+    scope = ""
+    if part is not None:
+        total = len(expected)
+        try:
+            own, shards = select_part(expected, n, part)
+        except ValueError as error:
+            print(f"ERROR: {error}", file=sys.stderr)
+            return 1
+        expected = [name for i in own for name in shards[i]]
+        scope = f" of part {part} (of {total} in all parts)"
     try:
         reported = result_names_from_log(log_path)
     except OSError as error:
@@ -180,7 +220,7 @@ def verify_log(binary_path: str, log_path: str) -> int:
     if missing:
         print(
             f"completeness: FAILED — {len(missing)} of {len(expected)} runnable "
-            f"listed tests have no --- PASS/FAIL/SKIP result in {log_path}:",
+            f"listed tests{scope} have no --- PASS/FAIL/SKIP result in {log_path}:",
             file=sys.stderr,
         )
         for name in missing:
@@ -188,7 +228,7 @@ def verify_log(binary_path: str, log_path: str) -> int:
         return 1
     print(
         f"completeness: OK — {len(expected)}/{len(expected)} runnable listed "
-        f"tests have top-level results ({len(reported)} distinct result names)"
+        f"tests{scope} have top-level results ({len(reported)} distinct result names)"
     )
     return 0
 
@@ -200,14 +240,17 @@ def main():
     parser.add_argument("--binary", help="Path to pre-compiled test binary")
     parser.add_argument("--log", help="Combined shard log (for verify)")
     parser.add_argument("--out-dir", help="Directory for per-shard regex files (for chunks)")
+    parser.add_argument("--part", help="K/P: only the K-th of P parts (for chunks/verify)")
     args = parser.parse_args()
+    if args.part is not None and args.cmd not in ("chunks", "verify"):
+        parser.error("--part is only for chunks and verify")
     if args.cmd == "chunks" and not args.out_dir:
         parser.error("chunks requires --out-dir")
 
     if args.cmd == "verify":
         if not args.binary or not args.log:
             parser.error("verify requires --binary and --log")
-        sys.exit(verify_log(args.binary, args.log))
+        sys.exit(verify_log(args.binary, args.log, args.n, args.part))
 
     names = get_test_names(args.binary)
     if not names:
@@ -244,7 +287,17 @@ def main():
         elif args.cmd == "chunks":
             directory = Path(args.out_dir).resolve()
             directory.mkdir(parents=True, exist_ok=True)
+            own = list(range(args.n))
+            if args.part is not None:
+                own, shards = select_part(names, args.n, args.part)
+                print(
+                    f"this run is part {args.part}: {sum(len(shards[i]) for i in own)} of {len(names)} "
+                    f"runnable tests, shards {' '.join(map(str, own))} of {args.n}",
+                    file=sys.stderr,
+                )
             for i, shard in enumerate(shards):
+                if i not in own:
+                    continue
                 regexes = names_to_regex_chunks(shard)
                 path = directory / f"shard-{i}.regexes"
                 path.write_text("\n".join(regexes) + "\n", encoding="utf-8")

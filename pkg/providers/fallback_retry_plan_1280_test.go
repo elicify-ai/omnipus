@@ -61,6 +61,7 @@ func TestIssue1280_RetryCauseClassifiesEveryProviderFailure(t *testing.T) {
 		{"server error 500", peFromBoundaryErr(500, `{"error":{"message":"internal error"}}`), "overloaded"},
 		// Stopped mid-answer (the provider failed after its 200 was committed).
 		{"mid-stream transient", &common.StreamProviderError{Code: "server_error", Message: "upstream failed"}, "stream_interrupted"},
+		{"answer broke the schema (#2333)", &common.StreamProviderError{Code: "schema_enforcement_failed", Message: "x"}, "stream_interrupted"},
 		{"mid-stream rate limit", &common.StreamProviderError{Code: "429", Message: "rate limited"}, "rate_limited"},
 		// Never retried.
 		{"auth 401", peFromBoundaryErr(401, `{"error":{"message":"invalid api key"}}`), ""},

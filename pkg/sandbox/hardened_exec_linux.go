@@ -1,8 +1,8 @@
 //go:build linux
 
-// Linux platform hardening for hardened_exec children. Per
-// + : children inherit the gateway's existing Landlock +
-// seccomp profiles unchanged (no narrowing in v4); we add Setpgid +
+// Linux platform hardening for hardened_exec children. Landlock rules come
+// from the locked thread that starts the child (see hardened_exec.go), the
+// seccomp filter from the process; here we add Setpgid +
 // Pdeathsig=SIGTERM for clean shutdown and prlimit RLIMIT_AS for memory
 // caps.
 

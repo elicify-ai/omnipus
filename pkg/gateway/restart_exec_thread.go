@@ -8,9 +8,10 @@ package gateway
 // (Settings redesign #1519, S-14).
 //
 // Why: Landlock confinement belongs to an OS thread and survives execve; it
-// can never be dropped. The boot sandbox apply restricts the thread it pins
-// and returns it to Go's thread pool, and threads Go later clones from it
-// inherit the same domain. syscall.Exec runs on whatever thread the restart
+// can never be dropped. The boot sandbox apply now runs on a thread that is
+// not used again (onDiscardedThread, #2357); when this file was written it
+// returned that thread to Go's thread pool, and threads Go cloned from it
+// inherited the same domain. syscall.Exec runs on whatever thread the restart
 // goroutine happens to be on, so under --sandbox=enforce the re-exec'd
 // gateway sometimes started inside the OLD process's boot domain. Measured
 // (tester lane 16:42:48Z and 17:09:48Z, repro run 4 under strace): the new
