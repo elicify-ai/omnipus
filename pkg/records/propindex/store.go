@@ -368,6 +368,11 @@ type Store interface {
 	Tags(ctx context.Context, sel Selector, visit func(TagHit) error) error
 	Links(ctx context.Context, sel Selector, visit func(LinkHit) error) error
 
+	// HeaderLinks streams the wikilinks written in a note's header fields, read
+	// from the note_props text within the same narrowing. Relation and person
+	// fields are left out: Relations already yields those.
+	HeaderLinks(ctx context.Context, sel Selector, visit func(LinkHit) error) error
+
 	// RefreshNoteStat updates ONLY the stat columns of one note, only where they
 	// differ, and reports whether anything actually changed.
 	//
