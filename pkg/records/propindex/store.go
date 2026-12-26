@@ -208,6 +208,16 @@ func (c Candidate) Prop(name string) (StoredProp, bool) {
 	return p, ok
 }
 
+// NoteIdentity is the part of a note's own row that says which note it is: no
+// properties, no file data. RecordType and RecordID are "" for an ordinary note.
+type NoteIdentity struct {
+	Path       string
+	RecordType string
+	RecordID   string
+	// Kind is KindNote or KindAttachment.
+	Kind string
+}
+
 // Verdict is what the comparator tells the stream about a candidate.
 type Verdict bool
 
@@ -322,6 +332,11 @@ type Store interface {
 	// It holds one record in memory at a time. That is FR-066b, and it is
 	// asserted by measured peak RSS at both bounds rather than by inspection.
 	Candidates(ctx context.Context, sel Selector, visit func(Candidate) (Verdict, error)) error
+
+	// NoteAt looks up the one note at exactly this path, from its own row alone.
+	// found=false with a nil error means the index holds no such path; a failed
+	// read is always the error, never found=false alone.
+	NoteAt(ctx context.Context, path string) (note NoteIdentity, found bool, err error)
 
 	// Tasks streams FR-076a's checkbox rows within the same narrowing.
 	Tasks(ctx context.Context, sel Selector, visit func(TaskHit) error) error

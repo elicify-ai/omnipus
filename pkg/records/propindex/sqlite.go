@@ -1077,6 +1077,26 @@ const candidateColumns = `n.note_id, n.path, n.record_type, n.record_id, n.sourc
 	`n.mtime, n.ctime, n.size, n.parse_error, ` +
 	`p.prop, p.elem, p.state, p.vtype, p.v_text, p.v_num, p.v_time, p.v_link, p.v_raw, p.quoted`
 
+// NoteAt looks up one note by exact path. notes(path) is unique, so there is at
+// most one row and nothing to bound with a COUNT first.
+func (ix *Index) NoteAt(ctx context.Context, path string) (NoteIdentity, bool, error) {
+	var (
+		note     NoteIdentity
+		recordID []byte
+	)
+	err := ix.queryRow(ctx, PhaseRead,
+		`SELECT n.path, n.record_type, n.record_id, n.kind FROM notes AS n WHERE n.path = ?`, path,
+	).Scan(&note.Path, &note.RecordType, &recordID, &note.Kind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return NoteIdentity{}, false, nil
+	}
+	if err != nil {
+		return NoteIdentity{}, false, fmt.Errorf("propindex: looking up the note at %q: %w", path, err)
+	}
+	note.RecordID = string(recordID)
+	return note, true, nil
+}
+
 // Candidates streams the narrowed population, one record at a time.
 func (ix *Index) Candidates(ctx context.Context, sel Selector, visit func(Candidate) (Verdict, error)) error {
 	n, err := ix.CountCandidates(ctx, sel)
