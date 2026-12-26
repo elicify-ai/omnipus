@@ -630,7 +630,8 @@ func persistedCatalogueMessage(code LLMErrorCode, message string) string {
 }
 
 // catalogueSentences lists a code's chat sentences: its message, then its
-// variants.
+// variants. The no-quote and no-host forms of the N2 lines (notifications
+// spec §13.2) are variants of their own.
 func catalogueSentences(code LLMErrorCode) []string {
 	variants := generated.LLMErrorMessageVariants[string(code)]
 	candidates := make([]string, 0, 1+len(variants))
@@ -638,9 +639,7 @@ func catalogueSentences(code LLMErrorCode) []string {
 	for _, variant := range variants {
 		candidates = append(candidates, variant)
 	}
-	// Notifications spec §13.2: the no-quote and no-host forms of the N2
-	// lines are catalogue sentences too.
-	return append(candidates, n2DerivedForms(code)...)
+	return candidates
 }
 
 // catalogueCodeHasSlots reports whether any of a code's chat sentences

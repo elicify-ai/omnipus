@@ -6,13 +6,13 @@
 // the catalogue variant of `network`, `provider_error` and `provider_stalled`
 // from the observed facts (provider, host, reason, the provider's words) and
 // fills its slots. The sentences live in the contract (LLMError.yaml
-// x-user-messages); only the choice of variant and two clause drops are
-// here:
+// x-user-messages), one explicit variant per case; only the choice of
+// variant key is here:
 //
-//   - the no-quote form drops `: "{provider_says}"` when the provider's
-//     words are not known (§13.2, API rows);
-//   - the no-host form drops ` ({host})` when the endpoint's host is not
-//     known (§13.2, stalled row; the API final line is read the same way).
+//   - a `_no_quote` key when the provider's words are not known (§13.2,
+//     API rows);
+//   - a `_no_host` key when the endpoint's host is not known (§13.2,
+//     stalled row and API final row).
 //
 // A network failure with no known host (or no provider or no reason words)
 // uses the code's plain message, the no-facts sentence.
@@ -37,13 +37,10 @@ const (
 	n2FinalDNS           = "final_dns"
 	n2FinalTLS           = "final_tls"
 	n2Final              = "final"
-)
-
-// n2QuoteClause and n2HostClause are the clauses the no-quote and no-host
-// forms drop from a template.
-const (
-	n2QuoteClause = `: "{provider_says}"`
-	n2HostClause  = " ({host})"
+	n2RetryingNoQuote    = "retrying_no_quote"
+	n2FinalNoQuote       = "final_no_quote"
+	n2FinalNoHost        = "final_no_host"
+	n2FinalNoHostNoQuote = "final_no_host_no_quote"
 )
 
 // n2Facts are the observed facts an N2 line is filled from. Provider is the
@@ -78,16 +75,25 @@ func n2Fill(template string, f n2Facts) string {
 	).Replace(template)
 }
 
-// n2DropClauses applies the no-quote and no-host forms to template for the
-// facts that are missing.
-func n2DropClauses(template string, f n2Facts) string {
-	if f.Says == "" {
-		template = strings.Replace(template, n2QuoteClause, "", 1)
+// n2ProviderErrorKey picks the provider_error variant key for the facts:
+// the retrying or final line, without the quote when the provider's words
+// are not known and, on the final line, without the host when it is not
+// known.
+func n2ProviderErrorKey(final bool, f n2Facts) string {
+	switch {
+	case !final && f.Says == "":
+		return n2RetryingNoQuote
+	case !final:
+		return n2Retrying
+	case f.Host == "" && f.Says == "":
+		return n2FinalNoHostNoQuote
+	case f.Host == "":
+		return n2FinalNoHost
+	case f.Says == "":
+		return n2FinalNoQuote
+	default:
+		return n2Final
 	}
-	if f.Host == "" {
-		template = strings.Replace(template, n2HostClause, "", 1)
-	}
-	return template
 }
 
 // n2RetryText is the server `text` of a provider_retry frame (§7.4): the
@@ -101,7 +107,7 @@ func n2RetryText(f n2Facts, class providers.FailureClass) string {
 	}
 	switch {
 	case class == providers.FailureClassAPI:
-		return n2Fill(n2DropClauses(n2Variant(CodeProviderError, n2Retrying, false), f), f)
+		return n2Fill(n2Variant(CodeProviderError, n2ProviderErrorKey(false, f), false), f)
 	case class == providers.FailureClassNetwork && providers.FailureReasonWords(f.Reason) != "":
 		return n2Fill(n2Variant(CodeNetwork, n2Retrying, false), f)
 	default:
@@ -130,32 +136,18 @@ func n2FinalMessage(code LLMErrorCode, f n2Facts) (string, bool) {
 		}
 		return n2Fill(n2Variant(code, key, false), f), true
 	case CodeProviderError:
-		return n2Fill(n2DropClauses(n2Variant(code, n2Final, false), f), f), true
+		return n2Fill(n2Variant(code, n2ProviderErrorKey(true, f), false), f), true
 	case CodeProviderStalled:
 		if f.Minutes <= 0 {
 			return "", false
 		}
-		return n2Fill(n2DropClauses(n2Variant(code, n2Final, false), f), f), true
+		key := n2Final
+		if f.Host == "" {
+			key = n2FinalNoHost
+		}
+		return n2Fill(n2Variant(code, key, false), f), true
 	}
 	return "", false
-}
-
-// n2DerivedForms lists the clause-dropped forms of a code's variants, so
-// the trust check (matchesCatalogueSentence) accepts a no-quote or no-host
-// line as the catalogue sentence it is.
-func n2DerivedForms(code LLMErrorCode) []string {
-	if code != CodeProviderError && code != CodeProviderStalled {
-		return nil
-	}
-	var out []string
-	for _, template := range generated.LLMErrorMessageVariants[string(code)] {
-		for _, f := range []n2Facts{{Host: "h"}, {Says: "s"}, {}} {
-			if form := n2DropClauses(template, f); form != template {
-				out = append(out, form)
-			}
-		}
-	}
-	return out
 }
 
 // applyN2Final fills llm's final N2 line from the failing attempt: the
