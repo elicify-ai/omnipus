@@ -10,13 +10,15 @@
 # a file (delegate to the seeded General Purpose worker).
 #
 # Behaviour, per chat request:
-#   - find the row marker in the most recent user message (or, for the
-#     helper's child session, anywhere in the conversation);
+#   - find the row marker in the newest user message that carries one,
+#     skipping a later user note that has none (a clock line is appended
+#     after the real prompt);
 #   - answer with the NEXT tool call of that row's fixed sequence, or with
 #     a plain final message once the sequence's calls all carry results.
-#   - a request whose system prompt starts the worker prompt ("You are
-#     General Purpose") is the helper child: it answers with one write_file
-#     call carrying the task's file and content, then finishes.
+#   - a request whose system text contains the worker sentence ("You are
+#     General Purpose") and whose marked user text is the worker task, not
+#     a parent-row marker, is the helper child: one write_file call, then
+#     finish. A parent-row marker wins over that sentence.
 #
 # The server also serves one fixed proof page on GET /proof2338.html so the
 # browser row reads known text without any outside site.
@@ -45,6 +47,21 @@ DONE_TEXT = "done"
 _SERVER = None
 _COUNTER_LOCK = threading.Lock()
 _COUNTER = [0]
+_PARENT_MARKERS = (
+    PROOF_COMMAND_MARKER,
+    PROOF_COMMAND_BG_MARKER,
+    PROOF_BROWSE_MARKER,
+    PROOF_PREVIEW_MARKER,
+    PROOF_HELPER_MARKER,
+    PROOF_SELF_CHECK_MARKER,
+)
+_PROOF_MARKERS = _PARENT_MARKERS + (PROOF_WORKER_TASK_MARKER,)
+_LAST_DECISION = {
+    "code": "none",
+    "marker": "no",
+    "trailing_note": "no",
+    "system_worker": "no",
+}
 
 
 def _next_call_id():
@@ -125,38 +142,85 @@ def _tool_call(name, args):
     }]
 
 
+def _user_texts(messages):
+    return [
+        _message_text(msg.get("content"))
+        for msg in messages or []
+        if isinstance(msg, dict) and msg.get("role") == "user"
+    ]
+
+
+def _has_marker(text, markers):
+    return any(marker in text for marker in markers)
+
+
+def _marked_user_text(messages):
+    """Newest user message that carries a proof marker.
+
+    A later user note with no marker (the clock line appended after the
+    real prompt) is skipped, the same way the earlier proof walks back.
+    """
+    for text in reversed(_user_texts(messages)):
+        if _has_marker(text, _PROOF_MARKERS):
+            return text
+    return ""
+
+
+def _note_decision(code, messages, system):
+    texts = _user_texts(messages)
+    marked_any = any(_has_marker(text, _PROOF_MARKERS) for text in texts)
+    newest_marked = bool(texts) and _has_marker(texts[-1], _PROOF_MARKERS)
+    fields = {
+        "code": code,
+        "marker": "yes" if marked_any else "no",
+        "trailing_note": "yes" if marked_any and not newest_marked else "no",
+        "system_worker": "yes" if WORKER_SYSTEM_SNIPPET in (system or "") else "no",
+    }
+    with _COUNTER_LOCK:
+        _LAST_DECISION.clear()
+        _LAST_DECISION.update(fields)
+
+
+def last_decision():
+    """Fixed fields from the latest reply decision. No message text."""
+    with _COUNTER_LOCK:
+        return dict(_LAST_DECISION)
+
+
 def _decide_reply(messages):
     """Return (tool_name, args) for the next call, or None to finish."""
     calls = _tool_calls(messages)
     results = _result_ids(messages)
     system = _system_text(messages)
-    text = _all_text(messages)
+    marked = _marked_user_text(messages)
 
-    # The helper child (seeded General Purpose worker): write the file, done.
-    if WORKER_SYSTEM_SNIPPET in system:
+    def finish(code, value):
+        _note_decision(code, messages, system)
+        return value
+
+    # Helper child: the worker sentence, and the marked user text is the
+    # task rather than a parent-row marker. A parent marker wins, so a
+    # system line that merely quotes the sentence cannot swallow it.
+    # The task is read from that user message alone, not from a later note.
+    if WORKER_SYSTEM_SNIPPET in system and not _has_marker(marked, _PARENT_MARKERS):
         match = re.search(
-            re.escape(PROOF_WORKER_TASK_MARKER) + r"\s*(\S+)\s+([\s\S]+)$", text)
+            re.escape(PROOF_WORKER_TASK_MARKER) + r"\s*(\S+)\s+([\s\S]+)$", marked)
         if not match:
-            return None
+            return finish("finish-worker-no-task", None)
         path, content = match.group(1), match.group(2).strip()
         if _call_with_result(calls, results, lambda c: c["name"] == "write_file" and c["args"].get("path") == path):
-            return None
-        return "write_file", {"path": path, "content": content}
+            return finish("finish-already-done", None)
+        return finish("tool-write-file", ("write_file", {"path": path, "content": content}))
 
-    # Main agent rows, keyed on the newest user message's marker.
-    last_user = ""
-    for msg in reversed(messages or []):
-        if isinstance(msg, dict) and msg.get("role") == "user":
-            last_user = _message_text(msg.get("content"))
-            break
+    last_user = marked
 
     match = re.search(re.escape(PROOF_COMMAND_MARKER) + r"\s*(.+)$", last_user)
     if match:
         command = match.group(1).strip()
         if _call_with_result(calls, results,
                              lambda c: c["name"] == "bash" and c["args"].get("command") == command):
-            return None
-        return "bash", {"command": command}
+            return finish("finish-already-done", None)
+        return finish("tool-bash", ("bash", {"command": command}))
 
     match = re.search(re.escape(PROOF_COMMAND_BG_MARKER) + r"\s*(.+)$", last_user)
     if match:
@@ -165,8 +229,9 @@ def _decide_reply(messages):
         # (a session id) may lag, and re-emitting would open a second session
         # for the same command. Key on call existence, not on the result.
         if any(c["name"] == "bash" and c["args"].get("command") == command for c in calls):
-            return None
-        return "bash", {"command": command, "run_in_background": True}
+            return finish("finish-already-done", None)
+        return finish("tool-bash-bg",
+                      ("bash", {"command": command, "run_in_background": True}))
 
     match = re.search(re.escape(PROOF_BROWSE_MARKER) + r"\s*(\S+)", last_user)
     if match:
@@ -174,10 +239,10 @@ def _decide_reply(messages):
         navigated = _call_with_result(
             calls, results, lambda c: c["name"] == "browser_navigate" and c["args"].get("url") == url)
         if navigated is None:
-            return "browser_navigate", {"url": url}
+            return finish("tool-browser-navigate", ("browser_navigate", {"url": url}))
         if _call_with_result(calls, results, lambda c: c["name"] == "browser_get_text") is None:
-            return "browser_get_text", {}
-        return None
+            return finish("tool-browser-get-text", ("browser_get_text", {}))
+        return finish("finish-already-done", None)
 
     match = re.search(re.escape(PROOF_PREVIEW_MARKER) + r"\s*(\S+)", last_user)
     if match:
@@ -185,8 +250,8 @@ def _decide_reply(messages):
         if _call_with_result(
                 calls, results,
                 lambda c: c["name"] == "preview_document" and c["args"].get("file") == file_path):
-            return None
-        return "preview_document", {"file": file_path}
+            return finish("finish-already-done", None)
+        return finish("tool-preview", ("preview_document", {"file": file_path}))
 
     match = re.search(
         re.escape(PROOF_HELPER_MARKER) + r"\s*(\S+)\s+([\s\S]+)$", last_user)
@@ -200,18 +265,19 @@ def _decide_reply(messages):
                and c["args"].get("action", "run") in ("run", None)
                and c["args"].get("agent_id") == "worker"
                and task in (c["args"].get("task") or "") for c in calls):
-            return None
-        return "delegate", {"action": "run", "agent_id": "worker",
-                            "label": "proof-2338-helper", "task": task}
+            return finish("finish-already-done", None)
+        return finish("tool-delegate",
+                      ("delegate", {"action": "run", "agent_id": "worker",
+                                    "label": "proof-2338-helper", "task": task}))
 
     if PROOF_SELF_CHECK_MARKER in last_user:
         if _call_with_result(calls, results,
                              lambda c: c["name"] == "bash"
                              and c["args"].get("command") == SELF_CHECK_COMMAND):
-            return None
-        return "bash", {"command": SELF_CHECK_COMMAND}
+            return finish("finish-already-done", None)
+        return finish("tool-bash", ("bash", {"command": SELF_CHECK_COMMAND}))
 
-    return None
+    return finish("finish-no-marker", None)
 
 
 # ---------------------------------------------------------------------------

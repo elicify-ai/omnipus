@@ -88,6 +88,7 @@ import json
 import os
 import secrets
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -129,6 +130,25 @@ TOOL_FAMILIES = {
     "npm-install": "npm",
     "python-script": "python",
 }
+# The kernel connect list for sandboxed children is 53/80/443 plus this
+# range (pkg/gateway/sandbox_apply.go sandboxExtraPorts). The stand-in
+# binds inside it so a child can reach the stand-in. The gateway's own
+# provider call is not on that list (the rules apply on a thread that is
+# not used again), which is why a random port still reached the stand-in
+# in the earlier proof.
+DEV_PORT_MIN = 18000
+DEV_PORT_MAX = 18999
+# Fixture account for the saved-folder write. The generic config write
+# refuses the whole sandbox section; the dedicated write needs a password
+# re-check, and the CLI identity has none. The values are fixtures, never
+# printed.
+PROOF_ACCOUNT_USER = "proof2338"
+PROOF_ACCOUNT_PASSWORD = "proof-2338-password"
+PROOF_ACCOUNT_TOKEN = (
+    "omnipus_2338233823382338233823382338233823382338233823382338233823382338")
+PROOF_ACCOUNT_PASSWORD_HASH = "$2a$04$ZYr.vgz/3GdGO4FDnJPHaOBeqqg.DJCDPQLo2ZM1MwIBDX9tcd2au"
+PROOF_ACCOUNT_TOKEN_HASH = "$2a$04$x83oBMr6gUkGgampldgGhOj.3dN5yl0xSL5WASm1QVEkT0.4znHKe"
+_LAST_EXEC_TEXT = ""
 
 
 def image_layout(kind):
@@ -569,6 +589,16 @@ def fail_reason(code, sandbox=None, step=None):
     out(f"REASON code={code}{extras}")
 
 
+def print_stand_in_decision():
+    """Fixed fields from the stand-in's last reply. No message text."""
+    note = mock_model.last_decision()
+    out("stand-in-decision "
+        f"code={note.get('code', 'none')} "
+        f"marker={note.get('marker', 'no')} "
+        f"trailing-note={note.get('trailing_note', 'no')} "
+        f"system-worker={note.get('system_worker', 'no')}")
+
+
 def docker(args, timeout=90):
     return subprocess.run(["docker"] + args, capture_output=True, text=True,
                           timeout=timeout)
@@ -578,6 +608,52 @@ def free_localhost_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+def free_stand_in_port():
+    """A free port inside the dev-server range, or None."""
+    for port in range(DEV_PORT_MIN, DEV_PORT_MAX + 1):
+        with socket.socket() as sock:
+            try:
+                sock.bind(("0.0.0.0", port))
+            except OSError:
+                continue
+            return port
+    return None
+
+
+def stand_in_url(port, local):
+    """Where the gateway dials the stand-in. Inside a container that is
+    Docker's host gateway; on this machine it is loopback. Never the
+    catalog address."""
+    host = "127.0.0.1" if local else "host.docker.internal"
+    return f"http://{host}:{port}"
+
+
+def classify_self_check(mock_grew, call_found, last_rc, ms, private_text,
+                        transcript_seen):
+    """One fixed code for a failed self-check. private_text is never printed."""
+    text = (private_text or "").lower()
+    if last_rc is None or ms >= 270000:
+        return "timeout"
+    if ("ssrf" in text or "operation not permitted" in text
+            or "connect: permission denied" in text):
+        return "provider-blocked"
+    if not mock_grew and ("invalid api key" in text or "incorrect api key" in text
+                          or "unauthorized" in text):
+        return "provider-error"
+    if not mock_grew and not transcript_seen and last_rc not in (0, None):
+        return "gateway-refused-turn"
+    if not mock_grew:
+        return "stand-in-got-no-connection"
+    if not call_found:
+        return "prompt-not-recognised"
+    return "transcript-not-found"
+
+
+def sandbox_put_body(path):
+    """The dedicated sandbox write. The generic config write refuses sandbox."""
+    return {"allowed_paths": [path]}
 
 
 def wait_for_port(port, timeout_s=10):
@@ -619,7 +695,8 @@ def read_model_pair(repo):
     return provider, model, key_ref, api_base
 
 
-def write_config(data_dir, provider, model, key_ref, api_base):
+def write_config(data_dir, provider, model, key_ref, api_base,
+                 account=False, gateway_port=5000):
     """Seed config.json with the provider already configured and bash on an
     explicit allow (the shipped ceiling for bash is ask, which would turn
     every row into an approval this unattended run cannot answer; the
@@ -627,7 +704,7 @@ def write_config(data_dir, provider, model, key_ref, api_base):
     allowed_paths are seeded: the mode question is the proof's subject."""
     config = {
         "version": 1,
-        "gateway": {"port": 5000},
+        "gateway": {"port": gateway_port},
         "sandbox": {
             "tool_policies": {"bash": "allow"},
             "ssrf": {
@@ -650,6 +727,12 @@ def write_config(data_dir, provider, model, key_ref, api_base):
             }
         ],
     }
+    if account:
+        config["gateway"]["users"] = [{
+            "username": PROOF_ACCOUNT_USER,
+            "password_hash": PROOF_ACCOUNT_PASSWORD_HASH,
+            "token_hash": PROOF_ACCOUNT_TOKEN_HASH,
+        }]
     try:
         (data_dir / "config.json").write_text(json.dumps(config, indent=2) + "\n",
                                               encoding="utf-8")
@@ -732,21 +815,62 @@ def fetch_sandbox_status(host_port, token):
         return None
 
 
-def put_allowed_folder(host_port, token, path):
-    """Save one allowed folder through the product's own config API — the
-    same Settings -> Sandbox & network write the #2343 report names. Only
-    fixed words are printed; the body carries no secret."""
+def _api_json(host_port, method, path, payload, token, reauth_token=None):
+    """One JSON call. Returns {status, token} or None on a transport failure.
+    The response body is never printed. token is set only for the reauth call."""
+    headers = {"Authorization": f"Bearer {token}",
+               "Content-Type": "application/json"}
+    if reauth_token:
+        headers["X-Reauth-Token"] = reauth_token
     request = urllib.request.Request(
-        f"http://127.0.0.1:{host_port}/api/v1/config",
-        data=json.dumps({"sandbox": {"allowed_paths": [path]}}).encode("utf-8"),
-        headers={"Authorization": f"Bearer {token}",
-                 "Content-Type": "application/json"},
-        method="PUT")
+        f"http://127.0.0.1:{host_port}{path}",
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers, method=method)
     try:
         with urllib.request.urlopen(request, timeout=15) as response:
-            return response.status == 200
+            raw = response.read()
+            status = response.status
+    except urllib.error.HTTPError as exc:
+        try:
+            exc.read()
+        except OSError:
+            pass
+        return {"status": exc.code, "token": ""}
     except (urllib.error.URLError, OSError):
+        return None
+    found = ""
+    if path.endswith("/reauth"):
+        try:
+            found = json.loads(raw.decode("utf-8")).get("token") or ""
+        except (ValueError, UnicodeDecodeError):
+            found = ""
+    return {"status": status, "token": found}
+
+
+def put_allowed_folder(host_port, path):
+    """Save one allowed folder on the dedicated sandbox write.
+
+    PUT /api/v1/config with a sandbox section is refused (the section is a
+    blocked path). The real write is PUT /api/v1/security/sandbox-config
+    with {"allowed_paths": [...]} after POST /api/v1/auth/reauth. Failure
+    prints the HTTP status and a fixed reason, never the body.
+    """
+    reauth = _api_json(host_port, "POST", "/api/v1/auth/reauth",
+                       {"password": PROOF_ACCOUNT_PASSWORD}, PROOF_ACCOUNT_TOKEN)
+    if reauth is None or reauth["status"] != 200 or not reauth["token"]:
+        status = 0 if reauth is None else reauth["status"]
+        out(f"case=allowed-folder result=not-run reason=config-reauth-failed "
+            f"http_status={status}")
         return False
+    saved = _api_json(host_port, "PUT", "/api/v1/security/sandbox-config",
+                      sandbox_put_body(path), PROOF_ACCOUNT_TOKEN,
+                      reauth_token=reauth["token"])
+    if saved is None or saved["status"] != 200:
+        status = 0 if saved is None else saved["status"]
+        out(f"case=allowed-folder result=not-run reason=config-put-failed "
+            f"http_status={status}")
+        return False
+    return True
 
 
 def image_tool_probe(container, tools):
@@ -873,10 +997,26 @@ def find_turn_records(sessions_dir, since_ts, want):
 
 
 def exec_oneshot(container, prompt):
-    result = docker(["exec", container, "/usr/local/bin/omnipus",
-                     "--timeout", CLI_TIMEOUT_FLAG, AGENT_ID, prompt],
-                    timeout=EXEC_TIMEOUT_S)
+    global _LAST_EXEC_TEXT
+    try:
+        result = docker(["exec", container, "/usr/local/bin/omnipus",
+                         "--timeout", CLI_TIMEOUT_FLAG, AGENT_ID, prompt],
+                        timeout=EXEC_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        _LAST_EXEC_TEXT = ""
+        return None
+    _LAST_EXEC_TEXT = ((result.stdout or "") + "\n" + (result.stderr or ""))[:4000]
     return result.returncode
+
+
+def transcript_appeared(sessions_dir, since_ts):
+    try:
+        for candidate in sessions_dir.glob("*/transcript.jsonl"):
+            if candidate.stat().st_mtime >= since_ts - 0.5:
+                return True
+    except OSError:
+        return False
+    return False
 
 
 def run_step(step, container, sessions_dir, prompt):
@@ -1300,20 +1440,23 @@ def self_check_turn(pass_name, container, sessions_dir, mock):
     if mock is None:
         return True
     before = mock.snapshot()
+    since = time.time()
     prompt = ("Proof self-check: use your bash tool to run exactly this command. "
               + mock_model.PROOF_SELF_CHECK_MARKER + " " + mock_model.SELF_CHECK_COMMAND)
     step = {"name": "selfcheck", "kind": "bash", "command": mock_model.SELF_CHECK_COMMAND,
             "stdout_marker": None, "host_check": None}
     tries, call, result_text, last_rc, ms, lost = run_step(step, container, sessions_dir, prompt)
     after = mock.snapshot()
-    if after["requests"] <= before["requests"]:
-        fail_reason("model-not-reached", sandbox=pass_name)
-        return False
-    if call is None:
-        fail_reason("transcript-not-found", sandbox=pass_name)
-        return False
-    out(f"selfcheck=ok sandbox={pass_name} requests={after['requests'] - before['requests']}")
-    return True
+    grew = after["requests"] > before["requests"]
+    if grew and call is not None:
+        out(f"selfcheck=ok sandbox={pass_name} requests={after['requests'] - before['requests']}")
+        return True
+    code = classify_self_check(
+        grew, call is not None, last_rc, ms, _LAST_EXEC_TEXT,
+        transcript_appeared(sessions_dir, since))
+    fail_reason(code, sandbox=pass_name)
+    print_stand_in_decision()
+    return False
 
 
 def print_status_line(pass_name, status):
@@ -1558,7 +1701,7 @@ def run_allowed_folder_case(args, provider, model, key_ref, api_base):
     container = f"{CONTAINER_NAME}-allowed-folder"
     host_port = free_localhost_port()
     master_key = secrets.token_hex(32)
-    if not write_config(data_dir, provider, model, key_ref, api_base):
+    if not write_config(data_dir, provider, model, key_ref, api_base, account=True):
         out("case=allowed-folder result=not-run reason=config-write-failed")
         return
     if not seed_credential(args.image, data_dir, master_key, key_ref,
@@ -1577,9 +1720,8 @@ def run_allowed_folder_case(args, provider, model, key_ref, api_base):
         token = read_cli_token(data_dir)
         before = print_status_line("allowed-folder-before",
                                    fetch_sandbox_status(host_port, token))
-        saved = put_allowed_folder(host_port, token, MOUNTED_DIR_IN_CONTAINER)
+        saved = put_allowed_folder(host_port, MOUNTED_DIR_IN_CONTAINER)
         if not saved:
-            out("case=allowed-folder result=not-run reason=config-put-failed")
             return
         out("case=allowed-folder allowed_folder_saved=yes")
         if not restart_container(container) or not wait_health(host_port):
@@ -1680,6 +1822,40 @@ def self_test():
           m._decide_reply(messages_for(
               f"{m.PROOF_SELF_CHECK_MARKER} {m.SELF_CHECK_COMMAND}"))
           == ("bash", {"command": m.SELF_CHECK_COMMAND}))
+    clock = "## Current Time\n2026-12-26 15:37 UTC"
+    skipped = messages_for(f"{m.PROOF_SELF_CHECK_MARKER} {m.SELF_CHECK_COMMAND}")
+    skipped.append({"role": "user", "content": clock})
+    check("selfcheck-skips-clock",
+          m._decide_reply(skipped) == ("bash", {"command": m.SELF_CHECK_COMMAND}))
+    note = m.last_decision()
+    check("selfcheck-clock-shape",
+          note.get("code") == "tool-bash" and note.get("trailing_note") == "yes"
+          and note.get("marker") == "yes" and note.get("system_worker") == "no")
+    commanded = messages_for(f"{m.PROOF_COMMAND_MARKER} echo hi")
+    commanded.append({"role": "user", "content": clock})
+    check("bash-skips-clock",
+          m._decide_reply(commanded) == ("bash", {"command": "echo hi"}))
+    child_clock = [
+        {"role": "system", "content": "You are General Purpose, the default "
+         "delegation-only task runner."},
+        {"role": "user", "content": "Write the file h.txt in your workspace with "
+         f"exactly this content: {m.PROOF_WORKER_TASK_MARKER} h.txt hello-2338"},
+        {"role": "user", "content": clock},
+    ]
+    check("worker-ignores-clock",
+          m._decide_reply(child_clock)
+          == ("write_file", {"path": "h.txt", "content": "hello-2338"}))
+    quoted = [
+        {"role": "system", "content": "A roster line quotes You are General Purpose."},
+        {"role": "user", "content": f"{m.PROOF_SELF_CHECK_MARKER} {m.SELF_CHECK_COMMAND}"},
+        {"role": "user", "content": clock},
+    ]
+    check("parent-wins-worker-snippet",
+          m._decide_reply(quoted) == ("bash", {"command": m.SELF_CHECK_COMMAND}))
+    bare = [{"role": "system", "content": "You are Mia."},
+            {"role": "user", "content": clock}]
+    check("no-marker-finish", m._decide_reply(bare) is None
+          and m.last_decision().get("code") == "finish-no-marker")
 
     # Transcript reader: every tool call, results by id.
     import tempfile
@@ -1853,10 +2029,152 @@ def self_test():
     check("combine-void", ok is False and reason == "image-failed"
           and parsed is not None and parsed.get("void") == "yes"
           and parsed.get("failed") == "1" and "PASS" not in void_line)
+    docker_url = stand_in_url(18021, False)
+    loop_url = stand_in_url(18021, True)
+    check("stand-in-docker", docker_url == "http://host.docker.internal:18021"
+          and not docker_url.startswith("https://"))
+    check("stand-in-loop", loop_url == "http://127.0.0.1:18021")
+    check("classify-no-connection",
+          classify_self_check(False, False, 0, 1000, "", True)
+          == "stand-in-got-no-connection")
+    check("classify-timeout",
+          classify_self_check(False, False, None, 1000, "", False) == "timeout")
+    check("classify-blocked",
+          classify_self_check(False, False, 1, 1000, "SSRF refused the dial", False)
+          == "provider-blocked")
+    check("classify-provider-error",
+          classify_self_check(False, False, 1, 1000, "invalid api key", True)
+          == "provider-error")
+    check("classify-gateway-refused",
+          classify_self_check(False, False, 1, 1000, "", False)
+          == "gateway-refused-turn")
+    body = sandbox_put_body("/root/.omnipus/mounted-shared")
+    check("sandbox-put-body", body == {"allowed_paths": ["/root/.omnipus/mounted-shared"]}
+          and "sandbox" not in body)
 
     out(f"SELFTEST passed={checks - len(failures)} failed={len(failures)}"
         + (f" failing={','.join(failures)}" if failures else ""))
     return 0 if not failures else 1
+
+
+def _fresh_child(parent, name):
+    """A directory we may write. An existing non-empty one is left alone."""
+    candidate = parent / name
+    n = 2
+    while candidate.exists() and any(candidate.iterdir()):
+        candidate = parent / f"{name}-{n}"
+        n += 1
+        if n > 20:
+            return None
+    candidate.mkdir(parents=True, exist_ok=True)
+    return candidate
+
+
+def run_local_check(args):
+    """Same config and stand-in as a proof pass, against a local binary.
+    No container. Stops only the process this function starts."""
+    repo = Path(args.repo).resolve()
+    pair = read_model_pair(repo)
+    if pair is None:
+        return 2
+    provider, model, key_ref, _catalog = pair
+    binary = str(Path(args.binary).resolve())
+    home = Path(args.home).resolve()
+    home.mkdir(parents=True, exist_ok=True)
+    data_dir = _fresh_child(home, "data")
+    if data_dir is None:
+        fail_reason("local-data-dir-exhausted")
+        return 2
+    mock_port = free_stand_in_port()
+    gw_port = free_localhost_port()
+    if mock_port is None or gw_port is None:
+        fail_reason("stand-in-port-unavailable")
+        return 2
+    mock = mock_model.start_mock(mock_port)
+    if not wait_for_port(mock_port):
+        fail_reason("mock-server-start-failed")
+        return 2
+    api_base = stand_in_url(mock_port, local=True)
+    out("stand-in=loopback port-band=dev-range")
+    master_key = secrets.token_hex(32)
+    env = os.environ.copy()
+    env["OMNIPUS_HOME"] = str(data_dir)
+    env["OMNIPUS_MASTER_KEY"] = master_key
+    env["OMNIPUS_GATEWAY_HOST"] = "127.0.0.1"
+    proc = None
+    log_path = home / "gateway.log"
+    try:
+        if not write_config(data_dir, provider, model, key_ref, api_base,
+                            account=True, gateway_port=gw_port):
+            fail_reason("config-write-failed", sandbox="local")
+            return 2
+        seed = subprocess.run(
+            [binary, "credentials", "set", key_ref,
+             "proof2338-scripted-placeholder-" + secrets.token_hex(8)],
+            env=env, capture_output=True, text=True, timeout=60)
+        if seed.returncode != 0:
+            fail_reason("credential-seed-failed", sandbox="local")
+            return 2
+        log_handle = open(log_path, "a", encoding="utf-8")
+        proc = subprocess.Popen(
+            [binary, "start"], env=env, stdout=log_handle, stderr=subprocess.STDOUT,
+            start_new_session=True)
+        if not wait_health(gw_port):
+            fail_reason("gateway-not-ready", sandbox="local")
+            return 2
+        token = read_cli_token(data_dir)
+        print_status_line("local", fetch_sandbox_status(gw_port, token))
+        before = mock.snapshot()
+        since = time.time()
+        prompt = ("Proof self-check: use your bash tool to run exactly this command. "
+                  + mock_model.PROOF_SELF_CHECK_MARKER + " "
+                  + mock_model.SELF_CHECK_COMMAND)
+        started = time.time()
+        try:
+            result = subprocess.run(
+                [binary, "--timeout", CLI_TIMEOUT_FLAG, AGENT_ID, prompt],
+                env=env, capture_output=True, text=True, timeout=EXEC_TIMEOUT_S)
+            last_rc = result.returncode
+            private = ((result.stdout or "") + "\n" + (result.stderr or ""))[:4000]
+        except subprocess.TimeoutExpired:
+            last_rc = None
+            private = ""
+        ms = int((time.time() - started) * 1000)
+        sessions_dir = data_dir / "sessions"
+        calls, _results = find_turn_records(
+            sessions_dir, since, want_bash_command(mock_model.SELF_CHECK_COMMAND))
+        call = calls[-1] if calls else None
+        after = mock.snapshot()
+        grew = after["requests"] > before["requests"]
+        if grew and call is not None:
+            out(f"selfcheck=ok sandbox=local requests={after['requests'] - before['requests']}")
+            self_ok = True
+        else:
+            code = classify_self_check(
+                grew, call is not None, last_rc, ms, private,
+                transcript_appeared(sessions_dir, since))
+            fail_reason(code, sandbox="local")
+            print_stand_in_decision()
+            self_ok = False
+        saved = put_allowed_folder(gw_port, str(data_dir / "mounted-shared"))
+        if saved:
+            out("case=allowed-folder allowed_folder_saved=yes")
+        return 0 if self_ok and saved else 1
+    finally:
+        mock.stop()
+        if proc is not None and proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:
+                proc.terminate()
+            try:
+                proc.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    proc.kill()
+                proc.wait(timeout=10)
 
 
 def main():
@@ -1871,10 +2189,17 @@ def main():
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--combine", action="store_true")
     parser.add_argument("--result", action="append", default=[])
+    parser.add_argument("--local-check", action="store_true")
+    parser.add_argument("--binary", default="")
+    parser.add_argument("--home", default="")
     args = parser.parse_args()
 
     if args.self_test:
         sys.exit(self_test())
+    if args.local_check:
+        if not (args.binary and args.home and args.repo):
+            parser.error("--local-check needs --binary, --home and --repo")
+        sys.exit(run_local_check(args))
     if args.combine:
         ok, reason = combine_verdict(args.result)
         out(f"COMBINED ok={'yes' if ok else 'no'} reason={reason}")
@@ -1888,11 +2213,19 @@ def main():
         sys.exit(2)
     provider, model, key_ref, api_base = pair
 
-    mock_port = free_localhost_port()
+    mock_port = free_stand_in_port()
+    if mock_port is None:
+        fail_reason("stand-in-port-unavailable")
+        sys.exit(2)
     mock = mock_model.start_mock(mock_port)
     if not wait_for_port(mock_port):
         fail_reason("mock-server-start-failed")
         sys.exit(2)
+    # The catalog address is a real provider. The stand-in is the only
+    # address this proof dials. A random port can be refused to a sandboxed
+    # child, so the port is inside the dev-server range.
+    api_base = stand_in_url(mock_port, local=False)
+    out("stand-in=host-gateway port-band=dev-range")
 
     layout = image_layout(args.image_kind)
     out(f"commit label={args.label} sha={args.sha} model_mode={args.mode} "
