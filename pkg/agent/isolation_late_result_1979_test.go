@@ -160,7 +160,8 @@ func late1979WantHandBackAndNoticeOnly(t *testing.T, ids []string) {
 }
 
 // late1979Deliver stores the sub-helper's result in the helper's inbox and
-// wakes the helper.
+// wakes the helper. A wake that reports an error ends the test: a row that
+// expects nothing to start must not pass because nothing was woken.
 func late1979Deliver(t *testing.T, rig *wake1979Rig) {
 	t.Helper()
 	msg := isoHeld1979SubMessage(t, late1979Message)
@@ -169,7 +170,11 @@ func late1979Deliver(t *testing.T, rig *wake1979Rig) {
 		t.Fatalf("setup: store the result in the helper's inbox: %+v, %v", appended, err)
 	}
 	res, err := rig.al.WakeSession(context.Background(), rig.parent.id, "finished", late1979Message, deliverySummary(msg))
-	t.Logf("WakeSession: outcome=%v disposition=%q err=%v", res.Outcome, res.Disposition, err)
+	if err != nil {
+		t.Fatalf("setup: wake the helper for the result: outcome=%v disposition=%q: %v",
+			res.Outcome, res.Disposition, err)
+	}
+	t.Logf("WakeSession: outcome=%v disposition=%q", res.Outcome, res.Disposition)
 }
 
 // late1979Handled waits until the wake of the result is done, then a moment
