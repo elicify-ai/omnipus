@@ -40,15 +40,16 @@ const registryVersion = 1
 // never reassigns it.
 var writeRegistryFile = fileutil.WriteFileAtomic
 
-// registryPath returns the on-disk path for the persisted registry. Empty
-// string means persistence is disabled (e.g. unit tests where TempDir
-// resolves to a per-test scratch directory).
-func registryPath() string {
-	dir := TempDir()
-	if dir == "" {
+// registryPath returns the on-disk path for a persisted registry written
+// under mediaDir (the value TempDir() resolves to). Empty mediaDir means
+// persistence is disabled. Callers keep a store's path: each FileMediaStore
+// captures its own once at construction (#879) instead of re-resolving
+// OMNIPUS_HOME when a debounced save happens to fire.
+func registryPath(mediaDir string) string {
+	if mediaDir == "" {
 		return ""
 	}
-	return filepath.Join(dir, "registry.json")
+	return filepath.Join(mediaDir, "registry.json")
 }
 
 // SaveRegistry serializes the current ref → path/meta mapping to disk so a
@@ -81,7 +82,7 @@ func (s *FileMediaStore) SaveRegistry() {
 		return
 	}
 
-	path := registryPath()
+	path := s.registryFilePath
 	if path == "" {
 		return
 	}
@@ -135,7 +136,7 @@ func (s *FileMediaStore) SaveRegistry() {
 // cause and SaveRegistry keeps the row, every other entry still loads, and
 // the returned error wraps every such cause.
 func (s *FileMediaStore) LoadRegistry() error {
-	path := registryPath()
+	path := s.registryFilePath
 	if path == "" {
 		return nil
 	}

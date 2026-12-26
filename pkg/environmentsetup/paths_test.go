@@ -29,18 +29,30 @@ func TestValidateCleanAbsPathRejectsTraversalAndRelative(t *testing.T) {
 	}
 }
 
-func TestWorkspaceEnvRootToleratesDeepLayout(t *testing.T) {
-	ws := t.TempDir()
-	got, err := WorkspaceEnvRoot(ws)
+// The env root of a deeply nested work folder lives at the keyed place under
+// the data root, never inside the work folder: the whole home-relative path
+// of the work folder is the key. RED on the base: the reader still looks
+// inside the work folder, so a tree planted at the keyed place yields an
+// empty view.
+func TestWorkspaceEnvRootAtKeyedPlaceUnderDataRoot(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolved, err := filepath.EvalSymlinks(ws)
+	ws := filepath.Join(root, "workspaces", "team-a", "ws1", "work")
+	if mkErr := os.MkdirAll(ws, 0o755); mkErr != nil {
+		t.Fatal(mkErr)
+	}
+	want := filepath.Join(root, "toolchains", "environment", "local", "workspaces", "team-a", "ws1", "work", "env")
+	if mkErr := os.MkdirAll(want, 0o755); mkErr != nil {
+		t.Fatal(mkErr)
+	}
+	env, err := RuntimeEnvPaths(root, ws)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(resolved, ".omnipus", "env"); got != want {
-		t.Fatalf("env root = %q, want %q", got, want)
+	if env.WorkspacePrefix != want {
+		t.Fatalf("env root = %q, want the keyed place %q", env.WorkspacePrefix, want)
 	}
 }
 

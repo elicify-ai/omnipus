@@ -545,6 +545,14 @@ func fsPreflightContained(policy fspolicy.FSPolicy, clean string, access uint64)
 		return true
 	}
 
+	// The turn's own places need no grant: reading and running is open, the
+	// cache folders are writable, and the installed programs can never be
+	// granted for write. A write into them is refused by the command guard
+	// and the kernel, not offered as a question.
+	if _, own := fspolicy.OwnPlaceFor(clean, policy); own {
+		return true
+	}
+
 	// AllowedRoots are WRITE grants only (fspolicy.FSPolicy's own doc
 	// comment on the field) — they satisfy a write-only need and never
 	// stand in for a read requirement a ReadConfined agent has.

@@ -52,6 +52,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/cron"
 	"github.com/elicify-ai/omnipus/pkg/email"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/health"
 	"github.com/elicify-ai/omnipus/pkg/heartbeat"
 	"github.com/elicify-ai/omnipus/pkg/logger"
@@ -847,6 +848,11 @@ func (rc *runContextWithOptions) loadConfigAndProvider() (error, bool) {
 func (rc *runContextWithOptions) initializeAgentLoop() (error, bool) {
 	rc.msgBus = bus.NewMessageBus()
 
+	if err := environmentsetup.EnsureBaseFolders(rc.homePath); err != nil {
+		slog.Error("gateway: the folders for installed programs and document caches could not be created; "+
+			"agents may not be able to install programs or work with documents", "error", err)
+	}
+
 	rc.agentLoop, rc.err = agent.NewAgentLoop(rc.cfg, rc.msgBus, rc.provider)
 	if rt := gatewayMail.Load(); rt != nil {
 		rt.setAgentLoop(rc.agentLoop)
@@ -1514,10 +1520,11 @@ func sysagentFastUpsert(al *agent.AgentLoop, home string, reloadTrigger func() e
 // wireSystemTools wires system-tool dependencies and refreshes the central builtin registry.
 func (rc *runContextWithOptions) wireSystemTools() {
 	sysAgentDeps := &systools.Deps{
-		Home:         rc.homePath,
-		ConfigPath:   rc.configPath,
-		GetCfg:       rc.agentLoop.GetConfig,
-		MutateConfig: rc.agentLoop.MutateConfig,
+		Home:                rc.homePath,
+		ConfigPath:          rc.configPath,
+		GetCfg:              rc.agentLoop.GetConfig,
+		MutateConfig:        rc.agentLoop.MutateConfig,
+		MutateConfigContext: rc.agentLoop.MutateConfigContext,
 		// Skills & Tools C-19: system-agent saves are named operations,
 		// each one config.UpdateConfigFile call.
 		UpdateConfigLocked: func(change func(m map[string]any) error, opts ...config.UpdateOption) (config.ConfigWrite, error) {

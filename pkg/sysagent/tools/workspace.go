@@ -22,6 +22,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 	"github.com/elicify-ai/omnipus/pkg/entity"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	workspacepkg "github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -1640,6 +1641,18 @@ func (t *WorkspaceDeleteTool) Execute(ctx context.Context, args map[string]any) 
 		slog.Warn("sysagent: workspace cascade delete: failed to remove workspace dir",
 			"workspace_id", id, "dir", wsDir, "error", err)
 		cleanupFailures = append(cleanupFailures, "workspace folder")
+	}
+
+	// Step 5: the installed programs and document caches of its work folders
+	// live beside that directory in the data folder.
+	if err := environmentsetup.RemoveWorkdirPlaces(t.deps.Home, environmentsetup.WorkspaceKey(id)); err != nil {
+		slog.Warn("sysagent: workspace cascade delete: failed to remove installed programs and document cache",
+			"workspace_id", id, "error", err)
+		left := "installed programs or document cache"
+		if errors.Is(err, environmentsetup.ErrInstallRunning) {
+			left += " (an installation is still running for this workspace)"
+		}
+		cleanupFailures = append(cleanupFailures, left)
 	}
 
 	changedFields := []string{"workspace"}

@@ -100,16 +100,22 @@ func firstSegment(pathValue, sep string) string {
 	return pathValue
 }
 
-// workspaceEnvFixture creates <workspace>/.omnipus/env/bin with a fake
-// managed-python script — the conventional layout storage's RuntimeEnvPaths
-// discovers — and returns both paths.
-func workspaceEnvFixture(t *testing.T) (ws, wsBin string) {
+// workspaceEnvFixture creates the work folder below the data home with a fake
+// managed-python script at the moved env's conventional bin directory — the
+// layout storage's RuntimeEnvPaths discovers — and returns both paths. The
+// caller owns the data home and pins OMNIPUS_HOME to it.
+func workspaceEnvFixture(t *testing.T, home string) (ws, wsBin string) {
 	t.Helper()
-	ws, err := filepath.EvalSymlinks(t.TempDir())
+	ws = filepath.Join(home, "workspaces", "ws1", "work")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wsReal, err := filepath.EvalSymlinks(ws)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wsBin = filepath.Join(ws, ".omnipus", "env", "bin")
+	ws = wsReal
+	wsBin = movedEnvBin(home, "ws1")
 	if err := os.MkdirAll(wsBin, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +133,7 @@ func TestComposeExecutionEnvNilBaseStaysWithinScrubbedBaseline(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(config.EnvHome, home)
 	setHostSentinels(t)
-	_, wsBin := workspaceEnvFixture(t)
+	_, wsBin := workspaceEnvFixture(t, home)
 
 	rt := environmentsetup.RuntimeEnv{BinDirs: []string{wsBin}}
 	env := composeExecutionEnv(nil, documentEnvLayer{}, rt)
@@ -164,7 +170,7 @@ func TestComposeExecutionEnvBrokenDocLayerWithGenericLayerStaysScrubbed(t *testi
 	home := t.TempDir()
 	t.Setenv(config.EnvHome, home)
 	setHostSentinels(t)
-	_, wsBin := workspaceEnvFixture(t)
+	_, wsBin := workspaceEnvFixture(t, home)
 
 	doc := documentEnvLayer{notice: "document runtime is not ready: fake reason"}
 	rt := environmentsetup.RuntimeEnv{BinDirs: []string{wsBin}}
@@ -206,7 +212,7 @@ func TestComposeExecutionEnvBackgroundBaselineStaysScrubbed(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(config.EnvHome, home)
 	setHostSentinels(t)
-	ws, wsBin := workspaceEnvFixture(t)
+	ws, wsBin := workspaceEnvFixture(t, home)
 
 	lim := sandbox.Limits{EgressProxyAddr: "127.0.0.1:9", WorkspaceDir: ws}
 	base := sandboxLimitsEnv(lim)
@@ -241,7 +247,7 @@ func TestComposeExecutionEnvGodBaselinePreservesOperatorEnv(t *testing.T) {
 	t.Setenv("OMNIPUS_MASTER_KEY", "fake-master-key-not-real")
 	t.Setenv("OMNIPUS_KEY_FILE", "/tmp/fake-keyfile-sentinel")
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "fake-bearer-not-real")
-	_, wsBin := workspaceEnvFixture(t)
+	_, wsBin := workspaceEnvFixture(t, home)
 
 	env := composeExecutionEnv(scrubbedEnv(os.Environ()), documentEnvLayer{}, environmentsetup.RuntimeEnv{BinDirs: []string{wsBin}})
 
@@ -270,8 +276,8 @@ func TestComposeExecutionEnvGodBaselinePreservesOperatorEnv(t *testing.T) {
 
 // TestBashForegroundChildEnvScrubbedWhenGenericLayerComposesWithoutDocLayer
 // proves R1 through a REAL sandboxed foreground child: doc layer absent
-// (documentRuntime nil), workspace .omnipus/env present — the composition
-// must not hand the child the host environ.
+// (documentRuntime nil), an installed env present at its moved place — the
+// composition must not hand the child the host environ.
 func TestBashForegroundChildEnvScrubbedWhenGenericLayerComposesWithoutDocLayer(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fixture uses POSIX shell")
@@ -279,7 +285,7 @@ func TestBashForegroundChildEnvScrubbedWhenGenericLayerComposesWithoutDocLayer(t
 	home := t.TempDir()
 	t.Setenv(config.EnvHome, home)
 	setHostSentinels(t)
-	ws, wsBin := workspaceEnvFixture(t)
+	ws, wsBin := workspaceEnvFixture(t, home)
 
 	// No SetDocumentRuntime: the doc layer is absent entirely (documentEnvLayer{}).
 	tool, err := NewExecToolWithDeps(ws, true, nil, ExecToolDeps{GodMode: false})
@@ -305,7 +311,7 @@ func TestBashForegroundChildEnvScrubbedWhenDocRuntimeBroken(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(config.EnvHome, home)
 	setHostSentinels(t)
-	ws, wsBin := workspaceEnvFixture(t)
+	ws, wsBin := workspaceEnvFixture(t, home)
 
 	layout := provisionLayout(t, home, "mia")
 	if err := os.WriteFile(layout.Manifest, []byte(`{"revision":`), 0o644); err != nil {
@@ -338,7 +344,7 @@ func TestBashBackgroundChildEnvStaysScrubbed(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv(config.EnvHome, home)
 	setHostSentinels(t)
-	ws, wsBin := workspaceEnvFixture(t)
+	ws, wsBin := workspaceEnvFixture(t, home)
 
 	tool, err := NewExecToolWithDeps(ws, true, nil, ExecToolDeps{GodMode: false})
 	if err != nil {
@@ -549,8 +555,14 @@ func ctxForWorkspace(workspace string) context.Context {
 // re-resolution inside augmentKernelPolicy makes this test fail (mutation M3).
 func TestTurnKernelPolicyUsesCallerResolvedRuntimeSnapshot(t *testing.T) {
 	home := t.TempDir()
+	// The policy rides resolved paths; resolve the temp home once so the expectations compare like for like.
+	homeReal, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home = homeReal
 	t.Setenv(config.EnvHome, home)
-	ws, _ := workspaceEnvFixture(t)
+	ws, _ := workspaceEnvFixture(t, home)
 
 	sandbox.RegisterTurnPolicyBase(&sandbox.TurnPolicyInput{HomePath: home, Model: sandbox.FilesystemModelOpen})
 	t.Cleanup(func() { sandbox.RegisterTurnPolicyBase(nil) })
@@ -561,16 +573,29 @@ func TestTurnKernelPolicyUsesCallerResolvedRuntimeSnapshot(t *testing.T) {
 	}
 	ctx := ctxForWorkspace(ws)
 
+	// The moved-places filter: any rule naming the keyed env or the keyed
+	// document cache under the data home. Its own guard below proves it
+	// matches the rule shapes it exists to reject — a filter that matched
+	// nothing would make the zero-snapshot check pass on nothing.
+	namesMovedPlace := func(rule sandbox.PathRule) bool {
+		return strings.Contains(rule.Path, filepath.Join(home, "toolchains")) ||
+			strings.Contains(rule.Path, filepath.Join(home, "cache"))
+	}
+	if !namesMovedPlace(sandbox.PathRule{Path: movedEnvRoot(home, "ws1")}) ||
+		!namesMovedPlace(sandbox.PathRule{Path: movedCacheDir(home, "ws1")}) {
+		t.Fatalf("check would pass on nothing: the moved-places filter matches no rule shape it exists to reject")
+	}
+
 	// The resolution-failure snapshot (zero RuntimeEnv) composes no generic
-	// rules — even though the workspace env exists on disk and a re-read
-	// would find it.
+	// rules — even though the env exists on disk at its moved place and a
+	// re-read would find it.
 	zeroSnapshot := environmentsetup.RuntimeEnv{}
 	policy, err := tool.turnKernelPolicy(ctx, ws, zeroSnapshot, documentEnvLayer{}, nil)
 	if err != nil {
 		t.Fatalf("zero-snapshot policy derivation failed: %v", err)
 	}
 	for _, rule := range policy.FilesystemRules {
-		if strings.Contains(rule.Path, ".omnipus") {
+		if namesMovedPlace(rule) {
 			t.Fatalf("zero-snapshot policy must compose no generic rules, got %q", rule.Path)
 		}
 	}
@@ -587,15 +612,21 @@ func TestTurnKernelPolicyUsesCallerResolvedRuntimeSnapshot(t *testing.T) {
 		t.Fatalf("resolved-snapshot policy derivation failed: both snapshots ride one read: %v", err)
 	}
 	found := false
+	filterMatches := 0
 	for _, rule := range policy.FilesystemRules {
-		if rule.Path == filepath.Join(ws, ".omnipus", "env") &&
+		if namesMovedPlace(rule) {
+			filterMatches++
+		}
+		if rule.Path == movedEnvRoot(home, "ws1") &&
 			rule.Access&sandbox.AccessRead != 0 && rule.Access&sandbox.AccessExecute != 0 {
 			found = true
-			break
 		}
 	}
+	if filterMatches == 0 {
+		t.Fatalf("check would pass on nothing: the resolved snapshot carries no rule at any moved place, so the zero-snapshot rejection above could not have seen a violation")
+	}
 	if !found {
-		t.Fatalf("resolved snapshot must grant read+execute on the workspace env subtree")
+		t.Fatalf("resolved snapshot must grant read+execute on the moved env root")
 	}
 }
 
@@ -606,8 +637,14 @@ func TestTurnKernelPolicyUsesCallerResolvedRuntimeSnapshot(t *testing.T) {
 // whole turn workspace.
 func TestAugmentKernelPolicyKeepsTurnWorkspaceWriteOverEnvSubtree(t *testing.T) {
 	home := t.TempDir()
+	// The policy rides resolved paths; resolve the temp home once so the expectations compare like for like.
+	homeReal, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home = homeReal
 	t.Setenv(config.EnvHome, home)
-	ws, _ := workspaceEnvFixture(t)
+	ws, _ := workspaceEnvFixture(t, home)
 
 	base := sandbox.SandboxPolicy{FilesystemRules: []sandbox.PathRule{
 		{Path: ws, Access: sandbox.AccessRead | sandbox.AccessWrite | sandbox.AccessExecute},
@@ -628,8 +665,19 @@ func TestAugmentKernelPolicyKeepsTurnWorkspaceWriteOverEnvSubtree(t *testing.T) 
 	if !anyRuleGrantsWriteOver(augmented.FilesystemRules, ws) {
 		t.Fatalf("turn workspace write rule must survive augmentation (stripping it revokes the whole workspace)")
 	}
-	if !anyRuleGrantsWriteOver(augmented.FilesystemRules, filepath.Join(ws, ".omnipus", "env")) {
-		t.Fatalf("workspace env subtree must remain writable through the preserved workspace rule")
+	// The env now sits outside the work folder, so the preserved workspace
+	// rule no longer covers it; its read+execute coverage comes from the
+	// generic layer alone and must survive augmentation the same way.
+	envReadExec := false
+	for _, rule := range augmented.FilesystemRules {
+		if rule.Path == movedEnvRoot(home, "ws1") &&
+			rule.Access&sandbox.AccessRead != 0 && rule.Access&sandbox.AccessExecute != 0 {
+			envReadExec = true
+			break
+		}
+	}
+	if !envReadExec {
+		t.Fatalf("read+execute over the moved env root must survive augmentation: %+v", augmented.FilesystemRules)
 	}
 	if len(augmented.UnixSocketRules) != 1 || augmented.UnixSocketRules[0].Path != filepath.Clean(ws) {
 		t.Fatalf("augment must keep exactly the cwd socket rule: %+v", augmented.UnixSocketRules)

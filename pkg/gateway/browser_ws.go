@@ -884,6 +884,23 @@ func (h *BrowserWSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// frames for this endpoint's state, and a raw upgrade-time HTTP rejection
 	// surfaces to browser JS as an opaque WebSocket error with no message.
 	cfg := h.agentLoop.GetConfig()
+	// #1302 "off means off": with the browser family switched off
+	// (tools.browser.enabled=false) there is no live view at all — no attach,
+	// no capture, no Chrome. Same refusal shape as the live_view_enabled gate
+	// below (the way the panel already knows how to show), with a message
+	// that names the switch that actually caused it.
+	if !cfg.Tools.Browser.Enabled {
+		// The typed refusal sentence (#1302): the same string every refused
+		// path answers with, so the SPA classifies this frame as the off
+		// refusal by exact match.
+		msg := browser.ErrBrowsingDisabled.Error()
+		sendGenWSFrame(conn, generated.BrowserStatusFrame{
+			Type:    string(generated.WsFrameTypeBrowserStatus),
+			State:   "error",
+			Message: &msg,
+		})
+		return
+	}
 	if !cfg.Tools.Browser.LiveViewEnabled {
 		msg := "live browser view is disabled (tools.browser.live_view_enabled=false)"
 		sendGenWSFrame(conn, generated.BrowserStatusFrame{
@@ -1088,6 +1105,19 @@ func (h *BrowserWSHandler) writePump(wc *browserWSConn) {
 		}
 		if !wc.canSendFrame(pending) {
 			continue
+		}
+		// A terminal envelope (the #1302 off notice's closer): everything
+		// queued ahead of it is already on the wire, so end the connection
+		// with a real close frame — the panel's Retry then makes a fresh
+		// connection instead of reusing a retired attachment.
+		if pending.closeAfterWrite {
+			if err := wc.conn.SetWriteDeadline(time.Now().Add(wsWriteWait)); err != nil {
+				slog.Debug("browser-ws: SetWriteDeadline failed", "error", err)
+				return
+			}
+			_ = wc.conn.WriteMessage(websocket.CloseMessage,
+				websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""))
+			return
 		}
 		msg := pending.data
 		if msg == nil {
@@ -1469,18 +1499,37 @@ func (h *BrowserWSHandler) handleAttach(
 	workCtx, cancelWork := context.WithCancel(request.ctx)
 	defer cancelWork()
 
-	sendFailure := func(frame generated.BrowserStatusFrame, reason string) {
+	// Failures before the lookup (a malformed frame, missing fields) keep
+	// their own text no matter what the switch says.
+	sendPlainFailure := func(frame generated.BrowserStatusFrame, reason string) {
 		if state.finishAttachmentFailure(request) {
 			wc.sendCriticalScopedGen(frame, reason, request.ctx, nil)
 		}
 	}
+	// #1302: once the attach frame parsed, ANY failure while the browser
+	// family is off IS the off state — the panel gets the terminal off notice
+	// and the close instead of the failure's own story (a registration,
+	// launch or session reason for a deliberately switched-off family is
+	// advice for the wrong problem). The off pass clears the loop's factory
+	// first, so this check observes every completed switch-off.
+	sendFailure := func(frame generated.BrowserStatusFrame, reason string) {
+		if h.agentLoop.BrowsingDisabled() {
+			sid := ""
+			if frame.SessionId != nil {
+				sid = *frame.SessionId
+			}
+			sendBrowserOffRefusal(wc, state, request, sid, viewerID, reason)
+			return
+		}
+		sendPlainFailure(frame, reason)
+	}
 	var frame generated.BrowserAttachFrame
 	if err := json.Unmarshal(data, &frame); err != nil {
-		sendFailure(errorStatus("browser_attach: invalid frame"), dropContext("", viewerID, "attach-invalid"))
+		sendPlainFailure(errorStatus("browser_attach: invalid frame"), dropContext("", viewerID, "attach-invalid"))
 		return
 	}
 	if frame.AgentId == "" || frame.SessionId == "" {
-		sendFailure(errorStatus("browser_attach: agent_id and session_id are required"),
+		sendPlainFailure(errorStatus("browser_attach: agent_id and session_id are required"),
 			dropContext(frame.SessionId, viewerID, "attach-missing-fields"))
 		return
 	}
@@ -1506,6 +1555,19 @@ func (h *BrowserWSHandler) handleAttach(
 	if err != nil {
 		sendFailure(sessionErrorStatus(chatSessionID, browserAttachFailureMessage(err)),
 			dropContext(chatSessionID, viewerID, "attach-failed"))
+		return
+	}
+
+	// #1302: the family can complete its switch-off while this attach ran —
+	// the lookup passed, the manager was minted, the viewer registered. The
+	// off pass clears the factory first, so this check sees every completed
+	// switch-off: a viewer registered before the pass's snapshot was already
+	// retired with everyone else (Detach is safe on a viewer already gone),
+	// and a viewer registered after it is detached here rather than left
+	// holding a live panel on a switched-off family.
+	if h.agentLoop.BrowsingDisabled() {
+		h.detach(mgr, chatSessionID, panelSessionID, viewerID, userID)
+		sendBrowserOffRefusal(wc, state, request, chatSessionID, viewerID, "attach-family-off")
 		return
 	}
 
@@ -2164,11 +2226,33 @@ func errorStatus(message string) generated.BrowserStatusFrame {
 	}
 }
 
-// sessionErrorStatus builds a browser_status(error) frame scoped to a session.
+// sendBrowserOffRefusal ends a failed attach with the terminal off notice:
+// the exact refusal sentence, scoped to this attachment attempt, followed by
+// a close scoped to the same attempt (#1302). A superseded attempt therefore
+// neither speaks nor closes over its replacement's connection, and the panel
+// sees the same refusal a fresh connection gets — with a Retry that works
+// once browsing is on again.
+func sendBrowserOffRefusal(wc *browserWSConn, state *browserConnState, request browserAttachmentRequest, sessionID, viewerID, dropCtx string) {
+	if !state.finishAttachmentFailure(request) {
+		return
+	}
+	accepted := wc.sendCriticalScopedGen(
+		sessionErrorStatus(sessionID, browser.ErrBrowsingDisabled.Error()),
+		dropCtx, request.ctx, nil)
+	if accepted {
+		wc.enqueueCloseAfterWriteFor(request.ctx)
+	}
+}
+
 // browserAttachFailureMessage is the fixed, classified browser_status text for
 // a failed attach. The cause (a profile or launch-lock path, an OS error) goes
-// to the log only.
+// to the log only. The typed off refusal is recognised FIRST and returned
+// unchanged: a deliberately switched-off family must never be reworded into a
+// disk-space or permissions story (#1302).
 func browserAttachFailureMessage(err error) string {
+	if errors.Is(err, browser.ErrBrowsingDisabled) {
+		return browser.ErrBrowsingDisabled.Error()
+	}
 	slog.Error("browser: attach failed", "error", err)
 	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(strings.ToLower(err.Error()), "timed out") {
 		return "browser_attach failed: the browser did not respond in time. Try again; details are in the server log."
@@ -2177,6 +2261,7 @@ func browserAttachFailureMessage(err error) string {
 		"Check disk space and permissions; details are in the server log."
 }
 
+// sessionErrorStatus builds a browser_status(error) frame scoped to a session.
 func sessionErrorStatus(sessionID, message string) generated.BrowserStatusFrame {
 	return generated.BrowserStatusFrame{
 		Type:      string(generated.WsFrameTypeBrowserStatus),
@@ -2338,6 +2423,10 @@ func browserResolveReason(outcome agent.BrowserResolveOutcome, agentID string) s
 				"or set tools.browser.cdp_url", agentID)
 	case agent.BrowserResolveNotRegistered:
 		return fmt.Sprintf("browser tools are not registered for agent %q", agentID)
+	case agent.BrowserResolveBrowsingDisabled:
+		// #1302: the family is switched off — the panel gets the typed
+		// refusal sentence, never a registration or launch story.
+		return browser.ErrBrowsingDisabled.Error()
 	case agent.BrowserResolveOK:
 		return ""
 	}

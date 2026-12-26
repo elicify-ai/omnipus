@@ -4,6 +4,7 @@
 // the stale-chunk case. Mirrors the pre-existing AgentsError pattern
 // (src/routes/_app/agents.tsx) so the same recovery affordance is available
 // on every route, not just /agents.
+import { useCallback, useEffect, useRef } from 'react'
 import { useRouter, type ErrorComponentProps } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { QueryErrorState } from '@/components/ui/query-error-state'
@@ -19,6 +20,36 @@ export function RouteErrorFallback({ error, reset }: Partial<ErrorComponentProps
   // only resets (or is hidden when there is no reset to call).
   const router = useRouter({ warn: false })
   const checkingSignIn = useCheckingSignIn()
+  const identityError = error instanceof IdentityCheckError ? error : undefined
+  const retryingError = useRef<IdentityCheckError | undefined>(undefined)
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const retryIdentityCheck = useCallback(() => {
+    if (!identityError || (!router && !reset) || isForceLoggingOut() || checkingSignIn) return
+    // One retry per failed check: online, the timer and Retry can all fire,
+    // but no second check starts until the first has produced a new error.
+    if (retryingError.current === identityError) return
+    retryingError.current = identityError
+    clearTimeout(retryTimer.current)
+    // Invalidation re-runs the guard and resets the router's boundary. The
+    // reset-only path is for an error boundary outside a router.
+    if (router) void router.invalidate()
+    else reset?.()
+  }, [identityError, router, reset, checkingSignIn])
+
+  useEffect(() => {
+    if (!identityError || (!router && !reset) || isForceLoggingOut() || checkingSignIn) return
+    const retryOnReconnect = () => {
+      if (retryingError.current !== identityError) identityError.restartRetryBackoff?.()
+      retryIdentityCheck()
+    }
+    retryTimer.current = setTimeout(retryIdentityCheck, identityError.retryDelayMs)
+    window.addEventListener('online', retryOnReconnect)
+    return () => {
+      clearTimeout(retryTimer.current)
+      window.removeEventListener('online', retryOnReconnect)
+    }
+  }, [identityError, router, reset, checkingSignIn, retryIdentityCheck])
+
   // signed-in-browsers-spec.md FR-097: while a forced sign-out is under way,
   // or the validity check after a 401 is still open, an ended browser must
   // reach the sign-in screen with no error page in between; show the
@@ -36,11 +67,11 @@ export function RouteErrorFallback({ error, reset }: Partial<ErrorComponentProps
     void router?.invalidate()
     reset?.()
   }
-  // #1604 S1-R7-2: the startup check of who is signed in failed. Nothing
-  // account-specific has started; Retry asks again. No page reload, and no
-  // automatic retry (Chief Architect condition 1, 2026-12-03).
-  if (error instanceof IdentityCheckError) {
-    return <QueryErrorState layout="fill" testId="identity-check-error" message={error.message} onRetry={tryAgain} />
+  // Nothing account-specific starts until the guard confirms the identity.
+  // Recover on reconnect or the backoff timer; Retry stays available, and
+  // neither recovery path reloads the page.
+  if (identityError) {
+    return <QueryErrorState layout="fill" testId="identity-check-error" message={identityError.message} onRetry={retryIdentityCheck} />
   }
   return (
     <div className="flex flex-col items-center justify-center h-full gap-[var(--space-2-5)] text-center px-[var(--space-3)]">

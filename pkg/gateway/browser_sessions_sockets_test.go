@@ -63,6 +63,9 @@ func laneCStartGatewayWithWS(t *testing.T, home string, entries []laneCSignInEnt
 	// fixture must set the shipped default explicitly (BE report 5a-3: the
 	// live socket otherwise closed at once with 1006).
 	cfg.Tools.Browser.LiveViewEnabled = true
+	// Same shipped-default-made-explicit reason: the #1302 browser-enabled
+	// gate refuses an authenticated dial whose fixture carries the zero value.
+	cfg.Tools.Browser.Enabled = true
 	msgBus := bus.NewMessageBus()
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
 	api := &restAPI{

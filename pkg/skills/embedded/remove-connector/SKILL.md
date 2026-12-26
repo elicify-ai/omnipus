@@ -1,9 +1,9 @@
 ---
 name: remove-connector
-description: Use when the user wants to disconnect an MCP server (W11).
+description: Use when the user wants to disconnect an MCP server.
 metadata:
   category: tools
-  display_name: Remove Connector (W11)
+  display_name: Remove Connector
 ---
 # Remove a connector (W11)
 
