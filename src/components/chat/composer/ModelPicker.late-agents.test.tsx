@@ -81,6 +81,10 @@ import { useChatStore, type ChatMessage } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { useUiStore } from '@/store/ui'
 import { useConnectionStore } from '@/store/connection'
+import { modelChoiceNow } from '@/lib/bound-send'
+import { queryClient } from '@/lib/queryClient'
+import { PROVIDERS_CATALOG_QUERY_KEY } from '@/lib/providersCatalogQuery'
+import { runWebEffortCommand } from '@/lib/effort/chatEffortChoice'
 import type { ClientFrame, ServerFrame, WsConnection } from '@/lib/ws'
 import type { PendingFirstSend } from '@/store/chat/types'
 import type { ProvidersCatalog } from '@/lib/api'
@@ -290,6 +294,18 @@ function fakeConnection(sent: ClientFrame[]): WsConnection {
     connect: () => {},
     isConnected: true,
   } as unknown as WsConnection
+}
+
+/** The message frames the real send path put on the test socket (exact wire values). */
+interface RecordedMessage {
+  type?: string
+  content?: string
+  metadata?: { model_name?: string; provider?: string; reasoning_effort?: string }
+}
+function recordedMessages(sent: ClientFrame[]): RecordedMessage[] {
+  return sent
+    .filter((frame) => (frame as { type?: string }).type === 'message')
+    .map((frame) => frame as unknown as RecordedMessage)
 }
 
 // ── ResizeObserver / scrollIntoView stubs (cmdk inside the popover) ────────────
@@ -1369,5 +1385,286 @@ describe('ModelPicker — the history-load rule set', () => {
     expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
     expect(useChatStore.getState().nextEffort).toBe('high')
     expect(screen.getByTestId('effort-chip')).toHaveTextContent('High')
+  })
+})
+
+// ── Order 106 rows 1–4 — model and effort fields (26 Dec 2026) ─────────────────
+//
+// Contract (order 106, written from the contract and docs, not from observed
+// product output):
+//   Row 1 (FIRST, guard): a model chosen via `/model` before the chat's history
+//     loads stays X after a history with another model arrives — in the field
+//     and on the next message sent. Source: docs/providers-and-models.md, "The
+//     model a chat keeps": "A model or effort you choose, or a model you send
+//     a message with, while those messages are loading is kept instead."
+//   Row 2 (find out): `/effort high` or the effort field used alone before the
+//     history loads keeps High after the history arrives, if the model allows
+//     it.
+//   Row 3 (expected RED by CA decision): after emptying the model field, an
+//     agent-only change in the same chat shows the NEW agent's own default
+//     model (not the chat's last model, not the old agent's default), and the
+//     next message is sent with it. Three different model slugs guard a mix-up.
+//     CA ruling 26 Dec 21:17Z: "someone who emptied the field meant the
+//     agent's default".
+//   Row 4 (find out): a message sent with model X, then only the agent changes
+//     in the same chat — X stays.
+//
+// Action paths: `/model` in the web composer is a client command that opens
+// the composer selector (setModelSelectorOpen(true)); the person then picks X.
+// The literal string `/model X` is not a web client setter (the selector only
+// opens on bare `/model`); that gap is reported in 107-report-model-field-tests.
+// Every oracle below is an exact model slug, exact aria-label/text, or exact
+// wire field value.
+
+describe('ModelPicker — order 106 rows 1–4: the model and effort fields', () => {
+  // Guard (row 1): passes on today's product and must stay green.
+  // Guard fault for the checker: remove the same-key opening.source !== 'auto'
+  // early return AND the stored/explicit-choice branch in the seed effect (or
+  // make the pick not set source 'user' / not store the choice) — the first
+  // history load then overwrites X = 'openai/gpt-4o' with the transcript model
+  // 'anthropic/claude-sonnet-4-5'; the field aria-label/text and the next
+  // message's metadata.model_name go red. A send-path fault that drops
+  // nextModel from metadata.model_name also turns the wire assertion red.
+  it('row 1 (guard): the model chosen via /model before the history loads stays X in the field and on the next message', async () => {
+    const client = makeClient()
+    await stageWarmCache(client)
+    const sid = 'sess-row1-model-before-history'
+    openChat(sid)
+    renderPicker(client)
+    await waitForLoadedTrigger()
+    expect(historyLoaded(sid), 'instrument: the history has not loaded yet').toBe(false)
+    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+
+    // `/model` opens the composer selector; the person picks X = openai/gpt-4o.
+    act(() => { useUiStore.getState().setModelSelectorOpen(true) })
+    fireEvent.click(await vi.waitFor(() => screen.getByText('openai/gpt-4o')))
+    await vi.waitFor(() => expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o'))
+    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+
+    // The chat's own history arrives afterwards and ends on a DIFFERENT model.
+    gates.stageResolved('history', stagedPage(sid, [{ rank: 1, model: 'anthropic/claude-sonnet-4-5' }]))
+    await act(async () => { await useChatStore.getState().loadLatestHistory(sid) })
+    await settleWithinAct()
+    expect(historyLoaded(sid), 'instrument: the history really loaded').toBe(true)
+
+    // In the field: exact aria-label and exact model text.
+    const trigger = screen.getByTestId('composer-model-selector')
+    expect(trigger.getAttribute('aria-label')).toBe('Model selector, currently openai/gpt-4o')
+    expect(trigger.textContent).toBe('openai/gpt-4o')
+
+    // On the next message sent: exact wire metadata.
+    const sent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(sent), isConnected: true }) })
+    act(() => { useChatStore.getState().sendMessage('row 1 next message', modelChoiceNow()) })
+    const messages = recordedMessages(sent)
+    expect(messages).toHaveLength(1)
+    expect(messages[0].content).toBe('row 1 next message')
+    expect(messages[0].metadata?.model_name).toBe('openai/gpt-4o')
+  })
+
+  // Row 2 (find out — expected to report the outcome; if green it is a guard).
+  // Guard fault for the checker (if this row is green): remove the stored
+  // choice / explicitNextModelChoice guard in the seed effect or reset
+  // nextEffort on history completion — High drops to ''/Not set, the chip's
+  // aria-label and the next message's metadata.reasoning_effort go red. On the
+  // direct-chip path, skipping onSaved/saveChatChoice or the explicit effort
+  // write turns the post-history chip and wire assertions red.
+  it('row 2 (chip alone): High chosen with the effort chip before the history loads stays High after another model\'s history arrives', async () => {
+    const user = userEvent.setup()
+    const client = makeClient()
+    await stageWarmCache(client)
+    const sid = 'sess-row2-effort-chip-before-history'
+    openChat(sid)
+    renderPicker(client)
+    await waitForChip()
+    expect(historyLoaded(sid), 'instrument: the history has not loaded yet').toBe(false)
+    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    expect(useChatStore.getState().nextEffort).toBe('')
+
+    await user.click(await waitForChip())
+    await user.click(screen.getByRole('radio', { name: 'High' }))
+    await vi.waitFor(() => expect(useChatStore.getState().nextEffort).toBe('high'))
+    expect(useChatStore.getState().nextEffortByCommand).toBe(false)
+    const before = screen.getByTestId('effort-chip')
+    expect(before.getAttribute('aria-label')).toBe('Effort: High')
+    expect(before.textContent).toBe('High')
+
+    // History arrives afterwards with a DIFFERENT model that also offers High.
+    gates.stageResolved('history', stagedPage(sid, [{ rank: 1, model: 'openai/gpt-4o' }]))
+    await act(async () => { await useChatStore.getState().loadLatestHistory(sid) })
+    await settleWithinAct()
+    expect(historyLoaded(sid), 'instrument: the history really loaded').toBe(true)
+
+    expect(useChatStore.getState().nextEffort).toBe('high')
+    expect(useChatStore.getState().nextEffortByCommand).toBe(false)
+    const after = screen.getByTestId('effort-chip')
+    expect(after.getAttribute('aria-label')).toBe('Effort: High')
+    expect(after.textContent).toBe('High')
+
+    const sent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(sent), isConnected: true }) })
+    act(() => { useChatStore.getState().sendMessage('row 2 chip next message', modelChoiceNow()) })
+    const messages = recordedMessages(sent)
+    expect(messages).toHaveLength(1)
+    expect(messages[0].content).toBe('row 2 chip next message')
+    expect(messages[0].metadata?.reasoning_effort).toBe('high')
+  })
+
+  // Row 2 (find out — the `/effort high` command path; if green it is a guard).
+  // Guard fault for the checker (if this row is green): skip saveChatChoice or
+  // setNextEffort(..., 'user') at the end of runWebEffortCommand — the command
+  // flags/High chip and the next message's reasoning_effort go red after the
+  // history lands; resetting nextEffort in the seed effect has the same effect.
+  it('row 2 (/effort command): /effort high before the history loads stays High after another model\'s history arrives', async () => {
+    const client = makeClient()
+    await stageWarmCache(client)
+    const sid = 'sess-row2-effort-command-before-history'
+    openChat(sid)
+    renderPicker(client)
+    await waitForChip()
+    expect(historyLoaded(sid), 'instrument: the history has not loaded yet').toBe(false)
+    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    expect(useChatStore.getState().nextEffort).toBe('')
+
+    // The global query cache the web `/effort` command reads (catalog only;
+    // the agent setting is unset here, which does not change High on this model).
+    queryClient.setQueryData<ProvidersCatalog>(PROVIDERS_CATALOG_QUERY_KEY, CATALOG)
+    try {
+      const replies: ChatMessage[] = []
+      act(() => { runWebEffortCommand('high', (message) => replies.push(message)) })
+      expect(replies).toHaveLength(1)
+      expect(replies[0]).toMatchObject({
+        role: 'system', content: 'Effort for z-ai/glm-5.2: High.', status: 'done',
+      })
+      await vi.waitFor(() => expect(useChatStore.getState().nextEffort).toBe('high'))
+      expect(useChatStore.getState().nextEffortByCommand).toBe(true)
+      const before = screen.getByTestId('effort-chip')
+      expect(before.getAttribute('aria-label')).toBe('Effort: High, set for this conversation')
+      expect(before.textContent).toBe('High')
+
+      // History arrives afterwards with a DIFFERENT model that also offers High.
+      gates.stageResolved('history', stagedPage(sid, [{ rank: 1, model: 'openai/gpt-4o' }]))
+      await act(async () => { await useChatStore.getState().loadLatestHistory(sid) })
+      await settleWithinAct()
+      expect(historyLoaded(sid), 'instrument: the history really loaded').toBe(true)
+
+      expect(useChatStore.getState().nextEffort).toBe('high')
+      expect(useChatStore.getState().nextEffortByCommand).toBe(true)
+      const after = screen.getByTestId('effort-chip')
+      expect(after.getAttribute('aria-label')).toBe('Effort: High, set for this conversation')
+      expect(after.textContent).toBe('High')
+
+      const sent: ClientFrame[] = []
+      act(() => { useConnectionStore.setState({ connection: fakeConnection(sent), isConnected: true }) })
+      act(() => { useChatStore.getState().sendMessage('row 2 command next message', modelChoiceNow()) })
+      const messages = recordedMessages(sent)
+      expect(messages).toHaveLength(1)
+      expect(messages[0].content).toBe('row 2 command next message')
+      expect(messages[0].metadata?.reasoning_effort).toBe('high')
+    } finally {
+      queryClient.clear()
+    }
+  })
+
+  // Expected RED by CA decision 26 Dec 21:17Z / order 106 row 3: someone who
+  // emptied the field meant the agent's default, so the NEW agent's own
+  // default (C = openai/gpt-4o) counts — not the chat's last model
+  // (A = anthropic/claude-sonnet-4-5) and not the old agent's default
+  // (B = z-ai/glm-5.2). Three distinct slugs make a mix-up impossible to hide.
+  it('row 3: after emptying the field, an agent-only change shows the NEW agent default and sends with it', async () => {
+    const user = userEvent.setup()
+    const client = makeClient()
+    await stageWarmEmptyModelList(client)
+    const sid = 'sess-row3-cleared-agent-switch'
+    openChat(sid, 'mia')
+    renderPicker(client)
+    await settleWithinAct()
+    const field = await openManualModelField(user)
+    expect(useChatStore.getState().nextModel, 'instrument: old agent default B is seeded').toBe('z-ai/glm-5.2')
+    expect(field).toHaveValue('z-ai/glm-5.2')
+
+    // Chat history lands afterwards with A = the chat's last model.
+    gates.stageResolved('history', stagedPage(sid, [{ rank: 1, model: 'anthropic/claude-sonnet-4-5' }]))
+    await act(async () => { await useChatStore.getState().loadLatestHistory(sid) })
+    await settleWithinAct()
+    expect(historyLoaded(sid), 'instrument: the history really loaded').toBe(true)
+    expect(field, 'instrument: chat last model A is in the field before clearing').toHaveValue('anthropic/claude-sonnet-4-5')
+    expect(useChatStore.getState().nextModel).toBe('anthropic/claude-sonnet-4-5')
+
+    // The person empties the model field.
+    await user.clear(field)
+    await settleWithinAct()
+    expectRevertedToast()
+    expectClearedChoice(sid, 'z-ai/glm-5.2')
+
+    // Only the agent changes in the same chat: mia -> rex (rex default C = openai/gpt-4o).
+    act(() => { useSessionStore.setState({ activeSessionId: sid, activeAgentId: 'rex' }) })
+    expect(useSessionStore.getState().activeAgentId, 'instrument: only the agent changed').toBe('rex')
+    expect(useSessionStore.getState().activeSessionId, 'instrument: same chat').toBe(sid)
+    await settleWithinAct()
+
+    const switchedField = screen.getByRole('textbox', { name: 'Model slug' })
+    expect.soft(useChatStore.getState().nextModel, 'field state is the NEW agent default openai/gpt-4o').toBe('openai/gpt-4o')
+    expect.soft(switchedField, 'field shows the NEW agent default openai/gpt-4o').toHaveValue('openai/gpt-4o')
+    expect.soft(switchedField, 'not the chat last model anthropic/claude-sonnet-4-5').not.toHaveValue('anthropic/claude-sonnet-4-5')
+    expect.soft(switchedField, 'not the old agent default z-ai/glm-5.2').not.toHaveValue('z-ai/glm-5.2')
+
+    const sent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(sent), isConnected: true }) })
+    act(() => { useChatStore.getState().sendMessage('row 3 next message', modelChoiceNow()) })
+    const messages = recordedMessages(sent)
+    expect.soft(messages, 'one message frame sent').toHaveLength(1)
+    const message = messages[0]
+    expect.soft(message?.content).toBe('row 3 next message')
+    expect.soft(message?.metadata?.model_name, 'next message uses the NEW agent default openai/gpt-4o').toBe('openai/gpt-4o')
+  })
+
+  // Row 4 (find out — expected to report the outcome; if green it is a guard).
+  // Guard fault for the checker (if this row is green): drop the 'sent' source
+  // mark (or the opening.source !== 'auto' early return on the same-chat
+  // agent-only change) — the effect then reseeds the NEW agent default
+  // 'openai/gpt-4o', so the field aria-label/text and the next message's
+  // metadata.model_name go red. The chat deliberately has NO loaded history,
+  // so a transcript model cannot mask that fault.
+  it('row 4: a message sent with X, then only the agent changes in the same chat — X stays in the field and on the next message', async () => {
+    const client = makeClient()
+    await stageWarmCache(client)
+    const sid = 'sess-row4-sent-agent-switch'
+    openChat(sid, 'mia')
+    renderPicker(client)
+    await waitForChip()
+    expect(historyLoaded(sid), 'instrument: no history loaded yet').toBe(false)
+    expect(useChatStore.getState().nextModel, 'instrument: X is the seeded model').toBe('z-ai/glm-5.2')
+
+    const sent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(sent), isConnected: true }) })
+    act(() => { useChatStore.getState().sendMessage('row 4 sent with X', modelChoiceNow()) })
+    const firstMessages = recordedMessages(sent)
+    expect(firstMessages).toHaveLength(1)
+    expect(firstMessages[0].content).toBe('row 4 sent with X')
+    expect(firstMessages[0].metadata?.model_name).toBe('z-ai/glm-5.2')
+    expect(typeof useChatStore.getState().sessionsById[sid]?.lastUserMessageAt, 'instrument: the send timestamp landed').toBe('number')
+    await settleWithinAct()
+
+    // Only the agent changes in the same chat: mia -> rex (rex default openai/gpt-4o).
+    act(() => { useSessionStore.setState({ activeSessionId: sid, activeAgentId: 'rex' }) })
+    expect(useSessionStore.getState().activeAgentId, 'instrument: only the agent changed').toBe('rex')
+    expect(useSessionStore.getState().activeSessionId, 'instrument: same chat').toBe(sid)
+    await settleWithinAct()
+
+    // X = z-ai/glm-5.2 stays — not the new agent default openai/gpt-4o.
+    expect(useChatStore.getState().nextModel).toBe('z-ai/glm-5.2')
+    const trigger = screen.getByTestId('composer-model-selector')
+    expect(trigger.getAttribute('aria-label')).toBe('Model selector, currently z-ai/glm-5.2')
+    expect(trigger.textContent).toBe('z-ai/glm-5.2')
+
+    const nextSent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(nextSent), isConnected: true }) })
+    act(() => { useChatStore.getState().sendMessage('row 4 next message', modelChoiceNow()) })
+    const nextMessages = recordedMessages(nextSent)
+    expect(nextMessages).toHaveLength(1)
+    expect(nextMessages[0].content).toBe('row 4 next message')
+    expect(nextMessages[0].metadata?.model_name).toBe('z-ai/glm-5.2')
   })
 })
