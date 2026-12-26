@@ -12,7 +12,7 @@
 // BDD (S13): Given a fresh install, When POST /api/v1/onboarding/complete
 // succeeds, Then an omnipus-session cookie bound to the admin username is
 // set (after user-persist) And a subsequent /api/v1/* with it authenticates
-// And When IssueSessionCookie errors Then onboarding returns 500 and is not
+// And When session-cookie issuance errors Then onboarding returns 500 and is not
 // marked complete.
 package gateway
 
@@ -32,6 +32,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 )
 
@@ -41,11 +42,12 @@ import (
 
 // TestOnboardingIssuesSessionCookie_RoundTrip proves that a successful LOCAL
 // MODE onboarding both (a) sets the omnipus-session cookie bound to the
-// admin username, with the disk-persisted SessionTokenHash bcrypt-validating
-// against the cookie value, and (b) that cookie subsequently authenticates a
-// real /api/v1/* request through checkBearerAuth's cookie-fallback path —
-// proving the two halves of the feature (onboarding issuance + gateway
-// acceptance) interoperate end to end.
+// admin username, with the sign-in stored in browser_sessions.json whose
+// hash bcrypt-validates the cookie's secret part (FR-100, spec line 1304;
+// spec line 287; FR-077), and (b) that cookie subsequently authenticates a
+// real /api/v1/* request through checkBearerAuth's store-resolved cookie
+// path (FR-092) — proving the two halves of the feature (onboarding issuance
+// + gateway acceptance) interoperate end to end.
 func TestOnboardingIssuesSessionCookie_RoundTrip(t *testing.T) {
 	withEdition(t, config.EditionCore)
 	tmpDir := t.TempDir()
@@ -91,29 +93,37 @@ func TestOnboardingIssuesSessionCookie_RoundTrip(t *testing.T) {
 	assert.Equal(t, "/", sessionCookie.Path)
 	assert.NotEmpty(t, sessionCookie.Value)
 
-	// Disk state: SessionTokenHash must be set on the admin user and must
-	// bcrypt-validate against the issued cookie's plaintext value.
-	users := loadDiskUsers(t, tmpDir)
-	require.Len(t, users, 1)
-	assert.Equal(t, "admin", users[0]["username"])
-	sessionHash, _ := users[0]["session_token_hash"].(string)
-	require.NotEmpty(t, sessionHash, "SessionTokenHash must be persisted on disk after onboarding")
+	// Disk state (FR-100, spec line 1304 "Onboarding's last step signs the
+	// person's browser in" and spec line 287, P3-B ruling 1): the sign-in
+	// lives in browser_sessions.json, whose entry's id is the issued cookie's
+	// id prefix and whose hash bcrypt-validates the cookie's secret part
+	// (FR-077). The old single-slot session_token_hash write on config.json
+	// is gone (spec line 289).
+	entries := browserSessionEntriesOnDisk(t, tmpDir, "admin")
+	require.Len(t, entries, 1, "onboarding's final step must store its sign-in in browser_sessions.json (FR-100)")
+	id, secret, splitOK := browsersession.SplitCookie(sessionCookie.Value)
+	require.True(t, splitOK, "the issued cookie must carry the <id>.<secret> form (FR-077)")
+	assert.Equal(t, entries[0]["id"], id, "the store entry's id is the cookie's id prefix")
+	entryHash, _ := entries[0]["hash"].(string)
+	require.NotEmpty(t, entryHash, "the store entry carries the bcrypt hash of the secret part")
 	require.NoError(
 		t,
-		bcrypt.CompareHashAndPassword([]byte(sessionHash), []byte(sessionCookie.Value)),
-		"disk SessionTokenHash must bcrypt-validate against the cookie value",
+		bcrypt.CompareHashAndPassword([]byte(entryHash), []byte(secret)),
+		"the store entry's hash must bcrypt-validate the cookie's secret part (FR-077)",
 	)
 
 	// --- (b) the cookie subsequently authenticates a real /api/v1/* request ---
 	// al.GetConfig() reflects the just-persisted user because safeUpdateConfigJSON
-	// (used by both the admin-persist write and IssueSessionCookie) refreshes
-	// the in-memory config synchronously before returning.
+	// (used by the admin-persist write) refreshes the in-memory config
+	// synchronously before returning; the cookie resolves against the sign-in
+	// store the caller puts in the context (FR-092).
 	liveCfg := al.GetConfig()
+	store := api.signInStore()
 
 	authReq := httptest.NewRequest(http.MethodGet, "/api/v1/state", nil)
 	authReq.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: sessionCookie.Value})
 	authW := httptest.NewRecorder()
-	result := checkBearerAuth(context.Background(), authW, authReq, liveCfg)
+	result := checkBearerAuth(withSignInStore(context.Background(), store), authW, authReq, liveCfg)
 
 	require.True(t, result.Authenticated, "the onboarding-issued cookie must authenticate a subsequent request")
 	require.NotNil(t, result.User)
@@ -176,7 +186,7 @@ func TestOnboardingCookieFailureReturns500(t *testing.T) {
 
 	for _, c := range w.Result().Cookies() {
 		assert.NotEqual(t, middleware.SessionCookieName, c.Name,
-			"no omnipus-session cookie must be set when IssueSessionCookie fails")
+			"no omnipus-session cookie must be set when session-cookie issuance fails")
 	}
 
 	assert.False(t, api.onboardingMgr.IsComplete(),

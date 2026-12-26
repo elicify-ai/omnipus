@@ -18,6 +18,7 @@ import { GatewaySection } from './GatewaySection'
 import { DataRetentionSection } from './DataRetentionSection'
 import { AboutSection } from './AboutSection'
 import { ProgramsSection } from './ProgramsSection'
+import { SignInSection } from './SignInSection'
 import type { SettingsSectionId } from './settingsSections'
 import { settingsRow } from './settingsSections'
 
@@ -76,6 +77,10 @@ export function SettingsSectionBody({ section, prefillOverride, focusGodMode }: 
       // S1's own section: its actions and its web-chat switch take effect at
       // once, so it registers nothing with the Save bar and needs no restart.
       return <ProgramsSection />
+    case 'signin':
+      // signed-in-browsers-spec.md FR-103: actions take effect at once, so
+      // nothing registers with the Save bar.
+      return <SignInSection />
     case 'gateway':
       return <GatewaySection />
     case 'data':

@@ -22,7 +22,7 @@ func TestTrain3Fix1_AutoShellEscalationInATaskIsTheTaskPlanRefusal(t *testing.T)
 	worker := l11263Script(call, l11263Claim())
 	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
 	created := h.createTask(t, "")
-	h.startBoard(t, created)
+	h.startScheduled(t, created) // CA-ordered start change (CA 06:55Z), assertions unchanged
 	final := h.awaitTask(t, created.Id)
 	h.requireTaskOrigin(t, final.SessionID)
 
@@ -32,7 +32,7 @@ func TestTrain3Fix1_AutoShellEscalationInATaskIsTheTaskPlanRefusal(t *testing.T)
 	require.NoError(t, json.Unmarshal([]byte(result), &denial), "a structured refusal, not free text: %s", result)
 	assert.Equal(t, map[string]any{
 		"error": "permission_denied", "tool": "bash", "reason": l11263Reason,
-		"permanent": true, "message": l11263Model,
+		"permanent": true, "message": `Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked. Refused call: tool "bash", command "curl -s https://example.com/train3-fix1". Rule: the tool's policy is ask, and nobody can answer an approval in this run; to let it run unattended, allow this command for the tool.`, // CA-ordered expected-text change (CA 07:12Z)
 	}, denial)
 
 	entries, err := h.api.agentLoop.GetSessionStore().ReadTranscript(final.SessionID)

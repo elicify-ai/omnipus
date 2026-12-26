@@ -5,7 +5,7 @@ import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { SETTINGS_SECTIONS, type SettingsSectionId } from './settingsSections'
 import { programsR63 } from '../../../tests/helpers/settings-programs-r63'
-import { heldG1, jsonG1, sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
+import { browserSessionsG1, heldG1, jsonG1, sectionG1, transportG1 } from '../../../tests/helpers/settings-gate-g1'
 import { motionSweepU4, touchSweepU4 } from '../../../tests/helpers/settings-u4-sweep'
 import { isStaticU4 } from '../../../tests/helpers/settings-u4-motion'
 
@@ -19,6 +19,9 @@ const SECTIONS: { section: SettingsSectionId; label: string; path: string }[] = 
   { section: 'sandbox', label: 'Sandbox & network', path: '/security/sandbox-config' },
   { section: 'keys', label: 'Keys & secrets', path: '/credentials' },
   { section: 'programs', label: 'Programs', path: '/programs' },
+  // #1096 lane C: Sign-in, after Programs in Security (spec line 460); its
+  // one read is the browser-sessions list (spec line 321).
+  { section: 'signin', label: 'Sign-in', path: '/auth/browser-sessions' },
   { section: 'gateway', label: 'Gateway', path: '/config' },
   { section: 'data', label: 'Data & retention', path: '/settings/retention' },
   { section: 'about', label: 'About', path: '/about' },
@@ -42,6 +45,10 @@ async function assertMotion(state: string, requireMoving = false) {
 it.each(SECTIONS)('T4-5/6 — discover every control and animation while $label loads, then after it settles', async ({ section, label, path }) => {
   const t = transportG1()
   t.defaults['/programs'] = programsR63
+  // #1096 lane C: the Sign-in list read answers US-8 scenario 1's three
+  // sign-ins, so the section reaches S2's rows and the sweep covers them,
+  // not the S3 error state.
+  if (section === 'signin') t.defaults['/auth/browser-sessions'] = browserSessionsG1
   // FR-065: hold every read that owns this section-wide loading frame.
   // Limits has two independent reads; letting Performance answer immediately
   // would leave only a closed group's pending read, not a visible loading frame.
@@ -62,6 +69,13 @@ it.each(SECTIONS)('T4-5/6 — discover every control and animation while $label 
         expect(skeletons.length, 'FR-065: a real Programs loading animation, not an empty sweep').toBeGreaterThan(0)
         for (const skeleton of skeletons) expect(skeleton).toBeVisible()
       })
+    } else if (section === 'signin') {
+      // #1096's S1 is a Spinner status region NAMED by the spec's loading
+      // wording ("Loading Sign-in…", spec S1) rather than a text line — the
+      // kit's Spinner renders the label as the region's accessible name, so
+      // the generic text branch below would miss it.
+      const loading = await screen.findByRole('status', { name: 'Loading Sign-in…' })
+      expect(loading).toBeVisible()
     } else {
       const loading = await screen.findByText(`Loading ${label}…`)
       expect(loading).toHaveAttribute('role', 'status')

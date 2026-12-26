@@ -25,6 +25,8 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/preview/component"
+	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
 // testMasterKey is the fixed AES key used by all test harnesses.
@@ -33,6 +35,11 @@ const testMasterKey = "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1
 
 // testBearerToken is the bearer token injected when WithBearerAuth() is used.
 const testBearerToken = "test-bearer-token-for-harness"
+
+// testCLIToken is the plaintext of the CLI bearer WithCLIToken seeds. Legacy
+// shape ("omnipus_" + 64 hex, no embedded id), like every CLI token
+// clitoken.EnsureCLIToken mints.
+const testCLIToken = "omnipus_c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
 
 // runContextFunc is set by RegisterGatewayRunner. It matches the signature of
 // gateway.RunContext so the harness can call the real gateway without importing
@@ -98,6 +105,10 @@ type TestGateway struct {
 	// WithBearerAuth() was passed as an option. Read via Token().
 	bearerToken string
 
+	// cliToken is the plaintext CLI bearer seeded by WithCLIToken(). Empty
+	// otherwise. Read via CLIToken().
+	cliToken string
+
 	// mu guards the closed flag so Close is idempotent.
 	mu     sync.Mutex
 	closed bool
@@ -120,6 +131,10 @@ func (g *TestGateway) ConfigPath() string { return g.configPath }
 // Token returns the bearer token in use for authenticated requests.
 // Empty string means the gateway is running without token auth (DevModeBypass=true).
 func (g *TestGateway) Token() string { return g.bearerToken }
+
+// CLIToken returns the plaintext CLI bearer (gateway.cli_token) seeded by
+// WithCLIToken(). Empty string when the option was not passed.
+func (g *TestGateway) CLIToken() string { return g.cliToken }
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Readiness polling — extracted so the decision logic is unit-testable without
@@ -455,6 +470,44 @@ func StartTestGateway(t *testing.T, opts ...Option) *TestGateway {
 
 	sg.t.Helper()
 
+	// Issue #2236: the real boot writes the process-wide sandbox turn-policy
+	// base (pkg/gateway/sandbox_apply.go registers the operator's input when a
+	// boot enforces and unregisters it on the permissive and degraded paths;
+	// an off boot returns before touching it), and nothing restores it when
+	// the test gateway stops. Save what was registered before the boot and
+	// put it back when the test ends, so a test running after this one sees
+	// the base it would have seen running alone. Registered FIRST, so LIFO
+	// runs it LAST — after Close's gateway shutdown and after the stderr
+	// restore below: the base goes back only once the gateway has fully
+	// stopped and the process is otherwise back as the test found it.
+	if prevBase, prevOK := sandbox.RegisteredTurnPolicyBase(); prevOK {
+		prev := prevBase
+		sg.t.Cleanup(func() {
+			sandbox.RegisterTurnPolicyBase(&prev)
+		})
+	} else {
+		sg.t.Cleanup(func() {
+			sandbox.RegisterTurnPolicyBase(nil)
+		})
+	}
+
+	// Issue #2236: an enforcing boot ALSO stores a process-wide
+	// startup-grants record — pkg/gateway/sandbox_apply.go:835-837 stores
+	// as.startupGrantRecord (built at :519-524 under the confined model) right
+	// after the turn-policy base above — and it stays for the whole process
+	// (pkg/preview/component/startup_grants.go:167): a later Office/PDF
+	// preview test in the same process would be refused. No reader for the
+	// previous record exists, so the only safe restore is back to nil: refuse
+	// to run when a record is already active (a previous test leaked), and
+	// clear at cleanup otherwise. Callers that boot with enforce exercise this
+	// path; off and permissive boots never store a record.
+	if component.StartupGrantsActive() {
+		sg.t.Fatalf("#2236: component startup grants are already active before StartTestGateway — a previous test left its startup-grants record in this process and no reader exists to save it; refusing to boot on top (issue #2236)")
+	}
+	sg.t.Cleanup(func() {
+		component.SetStartupGrants(nil)
+	})
+
 	// logger.InitPanic dup2s fd 2 onto the panic log for the rest of the
 	// process. The cleanup RunContext defers does not put it back, so every
 	// later test and TestMain would lose stderr. Save the harness fd now —
@@ -537,6 +590,15 @@ func (sg *startTestGateway) prepare() {
 			sg.t.Fatalf("testutil.StartTestGateway: hash test admin bearer: %v", err)
 		}
 		sg.hc.adminTokenHash = config.BcryptHash(hash)
+	}
+	// WithCLIToken: bcrypt over the whole token, as clitoken.mintAndPersist
+	// does in production (MinCost keeps it fast).
+	if sg.hc.cliToken {
+		hash, err := bcrypt.GenerateFromPassword([]byte(testCLIToken), bcrypt.MinCost)
+		if err != nil {
+			sg.t.Fatalf("testutil.StartTestGateway: hash test CLI bearer: %v", err)
+		}
+		sg.hc.cliTokenHash = config.BcryptHash(hash)
 	}
 
 	sg.homeDir = sg.t.TempDir()
@@ -665,6 +727,9 @@ func (sg *startTestGateway) bootUntilReady() {
 
 		if sg.hc.bearerAuth {
 			sg.gw.bearerToken = testBearerToken
+		}
+		if sg.hc.cliToken {
+			sg.gw.cliToken = testCLIToken
 		}
 
 		bootGW := sg.gw
@@ -1229,6 +1294,12 @@ func buildConfig(hc *harnessConfig, homeDir string, port int) *config.Config {
 	} else {
 		// Allow unauthenticated access for tests that do not need auth.
 		cfg.Gateway.DevModeBypass = true
+	}
+
+	// WithCLIToken: the machine-only CLI bearer slot, independent of the
+	// auth mode above.
+	if hc.cliToken {
+		cfg.Gateway.CLIToken = &config.TokenEntry{Hash: hc.cliTokenHash}
 	}
 
 	return cfg

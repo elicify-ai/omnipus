@@ -4,24 +4,28 @@ Settings connects model providers, sets agent limits, records your context, and 
 
 ## What it is
 
-Settings has 12 sections in three groups, listed down the left side (on a phone, as a list you tap into):
+Settings has 13 sections in three groups, listed down the left side (on a phone, as a list you tap into):
 
 - **AI & agents**: Providers, Memory & recaps, System agents, Third-party agents, Limits
-- **Security**: Protection, Sandbox & network, Keys & secrets, Programs
+- **Security**: Protection, Sandbox & network, Keys & secrets, Programs, Sign-in
 - **System**: Gateway, Data & retention, About
 
-The open section is part of the address (`/settings?tab=gateway`), so a reload or a shared link opens the same section, and Back and Forward move between sections. **Search settings** finds indexed settings by name. For example, Verbose chat is under Profile → Chat display. Searching for web search, tool permissions or skill trust shows that they moved to Skills & Tools, with a link there. Choosing an indexed row opens its section, scrolls to that setting and highlights it with a short flash (with reduced motion turned on, it is marked without the flash). A link can do the same with `row`, for example `/settings?tab=gateway&row=port`.
+A section link, such as `/#/settings?tab=gateway`, names the section in the address, so reloading or sharing that link opens the same section. The browser's **Back** and **Forward** buttons revisit browsing-history entries; they need not select a different section.
+
+On a phone, the **Settings** button above a section returns to the list, after the leave question if you have unsaved changes. The section you just left stays highlighted. The button changes the address to the list, for example `/#/settings?tab=gateway&view=list`, without adding a history entry. Reloading or sharing that address shows the list with Gateway highlighted. If you use the browser's Back button and then Forward to return to that list address, it still shows the list. A section address without `view=list`, such as `/#/settings?tab=gateway`, still opens that section, and a plain `/#/settings` address opens the list. Tap any section, including the highlighted one, to open it. The browser's **Back** button works as before, subject to the leave question below.
+
+**Search settings** finds indexed settings by name. For example, Verbose chat is under Profile → Chat display. Searching for web search, tool permissions or skill trust shows that they moved to Skills & Tools, with a link there. Choosing an indexed row opens its section, scrolls to that setting and highlights it with a short flash (with reduced motion turned on, it is marked without the flash). A link can do the same with `row`, for example `/#/settings?tab=gateway&row=port`.
 
 Personal things are not sections here. Profile is its own screen, holding your name, timezone, password, the context your agents read about you, and **Chat display** (Verbose chat). Usage is its own screen, showing token totals by agent, model, provider, and session.
 
 ### Saving changes
 
-A changed value is not stored until you press **Save changes**. As soon as a value differs from the saved one, a Save bar appears with the number of unsaved changes, **Discard** and **Save changes**. Buttons that act at once (Test, Check, Rotate, Restart, God Mode, Delete, Clear) are not part of a Save. **Programs** has no Save bar: connecting, pasting a token, disconnecting and its web-chat switch all take effect at once.
+A changed value is not stored until you press **Save changes**. As soon as a value differs from the saved one, a Save bar appears with the number of unsaved changes, **Discard** and **Save changes**. Buttons that act at once (Test, Check, Rotate, Restart, God Mode, Delete, Clear) are not part of a Save. **Programs** has no Save bar: connecting, pasting a token, disconnecting and its web-chat switch all take effect at once. **Sign-in** has no Save bar either: **End** and **Sign out other browsers** act at once after their confirmation, and **Discard** never undoes them.
 
 - Leaving a section, or following a link elsewhere in the app, with unsaved changes asks **Leave without saving 2 changes?** (with your number) first. **Stay** keeps you where you were; **Leave** drops the changes. On a phone the **Settings** back button asks the same. Closing or reloading the tab gets the browser's own question.
 - The same question appears when you use the browser's **Back** or **Forward** button, or type another Settings address into the address bar. **Stay** keeps your changes and returns you to the section you left, without reloading the page. An address that reloads the page or leaves the app gets the browser's own question instead. Two limits, only in browsers that do not offer the Navigation API (the browser feature that tells a page which history entry it is on): a jump of several entries at once through the browser's history list, to or from a typed address, can end on the wrong entry; and after a typed address, a slow device can show the leave question a second time.
 - Settings marked **Password** ask for your password once per Save, listing what the Save stores. If you cancel, nothing is stored and your changes stay on the page. When you sign in through omnipus.ai, a confirmation replaces the password field.
-- Settings marked **Needs restart** are stored at once but used only after a gateway restart. Right after such a Save, Settings reads the list of changes waiting for a restart, and **Restart now?** offers to restart, naming only the settings of that Save that the list still names. When the list is empty, for example because a value was saved back to the one running, no offer opens. If the list cannot be read, the offer opens anyway. Other saved changes can still wait in the banner. **Later** keeps a banner at the top of every section, "N saved changes wait for a gateway restart", with **Restart now** and **Show changes** (each change with the value running now and the saved value it gets after the restart; "saved, not applied" means the gateway could not apply it). A gateway started with the `--sandbox` start option or the `OMNIPUS_SANDBOX_MODE` variable runs that mode instead of the saved **Sandbox mode**: **Sandbox & network** then shows both modes, **Restart now?** never names **Sandbox mode**, and the saved mode applies at the next start without them.
+- Settings marked **Needs restart** are stored at once but used only after a gateway restart. Right after such a Save, Settings reads the list of changes waiting for a restart, and **Restart now?** offers to restart, naming only the settings of that Save that the list still names. When the list is empty, for example because a value was saved back to the one running, no offer opens. If the list cannot be read, the offer opens anyway. Other saved changes can still wait in the banner. **Later** keeps a banner at the top of every section, "N saved changes wait for a gateway restart", with **Restart now** and **Show changes** (each change in words, for example "Port — Now: 8080. After the restart: 8081."; switches read On or Off, an empty list reads "none", an empty text reads "not set", and "unknown" means the gateway does not know that value; "saved, not applied" means the gateway could not apply it). In a narrow column the two buttons move below the text. A gateway started with the `--sandbox` start option or the `OMNIPUS_SANDBOX_MODE` variable runs that mode instead of the saved **Sandbox mode**: **Sandbox & network** then shows both modes, **Restart now?** never names **Sandbox mode**, and the saved mode applies at the next start without them.
 
 A Save ends in one of four ways, shown next to each setting:
 
@@ -64,7 +68,7 @@ See [tool permissions](tools.md) for what agents may do and [security](security.
 
 ## How to connect a model provider
 
-1. Open Settings from the sidebar's user menu. The Providers tab opens first.
+1. Open Settings from the sidebar's user menu. On a phone, tap **Providers** in the section list. On a wider screen, Providers opens by default.
 2. Click **Connect a provider**. Search the catalog or browse it by company. Your recently connected providers sit under **Recent**, and the full list under **All providers**; both start closed, so open them to browse. The [providers and models](providers-and-models.md) page explains the choices without duplicating the live list.
 3. Pick a provider and one of its available variants: API, coding plan, or account sign-in.
 4. If the variant wants an API key, paste the key and click **Connect**. The row appears with its status.
@@ -157,6 +161,7 @@ Each section and neighbor screen has one job.
 | Settings, Sandbox & network | Sandbox mode, filesystem model, shell workspace limit, allowed folders, internal network addresses (all asking for your password, on one Save), and the network proxy for shell commands (on the same Save, no password, applies after a gateway restart) |
 | Settings, Keys & secrets | The credential vault |
 | Settings, Programs | Connected command-line programs such as `gh` and `fly`: their saved token, its account check, custom programs, and whether agents may use them for web-chat work |
+| Settings, Sign-in | The browsers signed in to your account, this one first; **End** one you no longer use, or **Sign out other browsers** (see [Sign-in](#sign-in)) |
 | Settings, Gateway | Bind address, port, gateway token, preview server, log level (locked when the `OMNIPUS_LOG_LEVEL` environment variable sets it); restarting the gateway |
 | Settings, Data & retention | How long chat history and memory are kept, storage numbers, Backup and restore (self-hosted edition), clearing all chat history |
 | Settings, About | Version and build information, including the **Build commit**, or a line saying it is still loading or could not be read. **Copy** puts the system information on the clipboard, with the build commit when it has loaded |
@@ -172,9 +177,10 @@ Old links keep working. An old `?tab=` name opens the section that holds those s
 | `security` | Protection |
 | `chat` | Profile, Chat display |
 | `backup`, `backups`, `restore` | Data & retention, at the **Backup and restore** row |
-| `context`, `devices`, `signin`, or a name Settings does not know | Providers |
+| `signin`, `devices` | Sign-in |
+| `context`, or a name Settings does not know | Providers |
 
-Device pairing and signed-in browsers are not in Settings at the moment. The installation-wide tool permissions, the unverified-skill setting and web search are not in Settings either: they live on [Skills & Tools](skills.md).
+Device pairing is not in Settings at the moment; searching for it says so. The installation-wide tool permissions, the unverified-skill setting and web search are not in Settings either: they live on [Skills & Tools](skills.md).
 
 **Voice input**, under **Settings → Providers**, holds the **Active transcriber**: the one service that turns your voice messages into text. Only configured services are offered. A keyed voice service needs its saved key; Audio Model is configured by its voice-model setting and does not need a separate service key here. Changing the transcriber is part of the Providers Save and asks for your password. Each voice service has its own row; for a keyed service, **Add key** or **Edit key** opens a side panel with the key field and a show/hide button, and **Save key** there asks for your password. The default model on the same page is saved by the same **Save changes**; it does not ask for the password.
 
@@ -218,7 +224,7 @@ Below **Chat display**, Profile also holds **Notifications**: for each kind of e
 
 ## Third-party agents
 
-**Settings → Third-party agents** decides which program runs for each external command-line tool, and which standard parameters it always gets. There is one row each for **Claude Code**, **Codex** and **opencode**. Every external worker on that tool uses these values; you do not set them per worker. Only a person signed in to the web app can change this tab: agents cannot, through any tool, and `set_config` refuses the whole sandbox section. An agent can read the saved program and parameters for one worker, read-only, through `get_agent` (see below). An agent allowed to use `get_config` can read all three rows the same way. No agent can change them.
+**Settings → Third-party agents** decides which program runs for each external command-line tool, and which standard parameters it always gets. There is one row each for **Claude Code**, **Codex** and **opencode**. Every external worker on that tool uses these values; you do not set them per worker. Only a person signed in to the web app can change this tab: agents cannot, through any tool, and `set_config` refuses the whole sandbox section. Through `get_agent` an agent can read the saved program and parameters for one worker, read-only. An agent allowed to use `get_config` can read all three rows the same way. No agent can change them.
 
 | Field | What it does |
 |---|---|
@@ -503,6 +509,30 @@ The gateway token, under Gateway → Access, is used by apps and programs to sig
 **From a chat.** An agent in the web chat can ask for a program's token on the secure card. The card names the program and says the token is shared by every agent you switch the program on for. After you save it, the card shows **Stored — checking the account…** and then the check result; if a newer token replaces it first, the card says **Stored — replaced by a newer token**. A program card can be filled in only from Omnipus in your browser: a script using your API token is refused, and the card says **Open Omnipus in your browser to enter this token.**
 
 Only a person signed in to the web app can use this tab. Agents, the command line and API tokens cannot read or change it. Switching a program on for an agent is done in the agent's profile; see [agents](agents.md#programs).
+
+## Sign-in
+
+**Settings → Sign-in** lists the browsers signed in to your account. Searching Settings for "browsers", "signed in" or "sign out other browsers" opens it, and so do `?tab=signin` and the old `?tab=devices`. How many browsers may be signed in, how long a sign-in lasts and what to do about a lost device are on the [security page](security.md#signed-in-browsers).
+
+Each row shows the browser and system (for example "Chrome on macOS"), when it signed in, and when it was last used, or "Not used since the server restarted". This browser comes first, marked **This browser**, and has no End button. Under the rows: "Up to 10 browsers stay signed in at once. Signing in on an 11th ends the one used longest ago. After the server restarts, browsers not used since then are ended first, earliest sign-in first."
+
+| Action | What happens |
+|---|---|
+| **End** on a row | Asks "End this browser's sign-in?" ("<browser> will be signed out. You stay signed in here."). **End sign-in** ends it at once. |
+| **Sign out other browsers…** | Shown when another browser is signed in. Asks "Sign out other browsers?" ("Every browser except this one will be signed out. You stay signed in here."). Confirming ends every other browser at once. With only this browser signed in, the section says **No other browsers are signed in** instead. |
+
+While an action waits for the server, the confirmation shows **Ending…** or **Signing out…** and cannot be cancelled; it waits at most 15 seconds. After every action the list reloads, and one line under the **Signed-in browsers** heading, above the list, says what happened; it stays until your next action:
+
+| Result | What the section says |
+|---|---|
+| Ended | "<browser> is signed out." |
+| Already gone | "That browser was already signed out." |
+| Other browsers ended | "1 other browser is signed out.", "<n> other browsers are signed out." or "No other browsers were signed in." |
+| The server answered with an error | "Ending <browser> answered with an error." or "Signing out other browsers answered with an error.", then "The list below shows the current state." |
+| No answer within 15 seconds | "No answer was received for …" and "The list below has been refreshed." The screen cannot tell whether the action happened, so the reloaded list shows the current state. |
+| No answer, and the list could not reload either | The same sentence ending "and the list could not be refreshed. It may be out of date." |
+
+If the list cannot load at all, the section says **Signed-in browsers could not be loaded:** with the reason and **Retry**. If a reload fails after it loaded, the rows stay with "The list could not be refreshed: <reason>. It may be out of date." and **Retry**; **End** and **Sign out other browsers…** keep working, and a browser that is already gone answers "That browser was already signed out." If this browser's own sign-in ended meanwhile, any action goes to the sign-in screen.
 
 ## Limits and things to watch
 

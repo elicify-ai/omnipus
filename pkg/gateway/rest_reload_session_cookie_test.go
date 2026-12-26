@@ -8,9 +8,9 @@ package gateway
 // tests/e2e/retention.spec.ts's session_past_retention_threshold_is_swept
 // performs against a live gateway, entirely in-process:
 //
-//  1. Onboard an admin (issues an omnipus-session cookie, persists
-//     gateway.users[0].session_token_hash to config.json via
-//     safeUpdateConfigJSON — mirrors global-setup.ts's onboardViaAPI).
+//  1. Onboard an admin (issues an omnipus-session cookie and stores the
+//     sign-in in browser_sessions.json — FR-100, spec line 1304; mirrors
+//     global-setup.ts's onboardViaAPI).
 //  2. Read config.json's raw bytes, parse to a generic map, flip
 //     gateway.dev_mode_bypass to false, write it back — mirrors the E2E
 //     test's own JSON.parse/JSON.stringify round-trip at
@@ -19,8 +19,8 @@ package gateway
 //     function pkg/gateway/gateway.go's manualReloadChan branch (the code
 //     path POST /reload drives) calls to rebuild the in-memory config.
 //  4. Assert the cookie minted in step 1 still authenticates
-//     (checkBearerAuth's FR-009 cookie fallback) against the config
-//     produced in step 3.
+//     (checkBearerAuth's FR-092 store-resolved cookie path) against the
+//     config produced in step 3.
 //
 // This isolates whether a config reload is capable of invalidating an
 // already-issued browser session — the root-cause question for the
@@ -65,8 +65,8 @@ func TestSessionCookie_SurvivesManualReload(t *testing.T) {
 	al := mustAgentLoop(t, cfg, msgBus, &restMockProvider{})
 	api := newOnboardingTestAPI(t, tmpDir, al)
 
-	// Step 1: onboard admin — issues the omnipus-session cookie and persists
-	// session_token_hash to config.json.
+	// Step 1: onboard admin — issues the omnipus-session cookie and stores
+	// the sign-in in browser_sessions.json (FR-100, spec line 1304).
 	body := `{"provider":{"auth_method":"api_key","id":"openai","api_key":"sk-test"},"admin":{"username":"admin","password":"admin123"}}`
 	body = hermeticOnboardBody(t, body)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/onboarding/complete", strings.NewReader(body))
@@ -90,7 +90,10 @@ func TestSessionCookie_SurvivesManualReload(t *testing.T) {
 	preReq := httptest.NewRequest(http.MethodPost, "/api/v1/security/retention/sweep", nil)
 	preReq.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: sessionCookie.Value})
 	preW := httptest.NewRecorder()
-	preResult := checkBearerAuth(context.Background(), preW, preReq, preReloadCfg)
+	// The cookie branch resolves the sign-in through the store the caller
+	// puts in the context (FR-092); the store is the restAPI's own, whose
+	// home is tmpDir.
+	preResult := checkBearerAuth(withSignInStore(context.Background(), api.signInStore()), preW, preReq, preReloadCfg)
 	require.True(t, preResult.Authenticated, "cookie must authenticate BEFORE any reload (sanity check)")
 
 	// Step 2: mimic retention.spec.ts's raw config.json read -> JSON.parse ->
@@ -121,7 +124,7 @@ func TestSessionCookie_SurvivesManualReload(t *testing.T) {
 	postReq := httptest.NewRequest(http.MethodPost, "/api/v1/security/retention/sweep", nil)
 	postReq.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: sessionCookie.Value})
 	postW := httptest.NewRecorder()
-	postResult := checkBearerAuth(context.Background(), postW, postReq, newCfg)
+	postResult := checkBearerAuth(withSignInStore(context.Background(), api.signInStore()), postW, postReq, newCfg)
 
 	require.True(t, postResult.Authenticated,
 		"the pre-reload session cookie must still authenticate against the post-reload config: body=%s",

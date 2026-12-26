@@ -8,7 +8,9 @@
  * browser_webrtc_answer / browser_webrtc_state / error — NOT
  * browser_screencast, the JPEG-fallback wire frame this socket no longer
  * handles at all, see ADR-047), sendInput/sendControl/detach wire shapes,
- * close-code 1008 (no reconnect), and bounded reconnect on unexpected close.
+ * a close-code 1008 forcing the sign-out with no error message (FR-084,
+ * signed-in-browsers-spec line 553) and no reconnect, and bounded reconnect
+ * on unexpected close.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -430,7 +432,8 @@ describe('BrowserLiveWsConnection — close / reconnect', () => {
     expect(MockWebSocket.mock.calls.length).toBe(wsInstanceCountBefore)
   })
 
-  it('code 1008 (auth rejected) surfaces an error and does not reconnect', () => {
+  it('code 1008 (auth rejected) forces the sign-out with no error message (FR-084)', () => {
+    window.location.hash = '#/workspaces/ws-1'
     const callbacks = makeCallbacks()
     const conn = new BrowserLiveWsConnection('sess-1', 'agent-1', callbacks)
     conn.connect()
@@ -440,7 +443,11 @@ describe('BrowserLiveWsConnection — close / reconnect', () => {
     const wsInstanceCountBefore = MockWebSocket.mock.calls.length
     lastWsInstance.onclose?.({ code: 1008, reason: 'unauthorized' })
 
-    expect(callbacks.onError).toHaveBeenCalledWith(expect.stringContaining('Authentication failed'))
+    // FR-084 (spec line 553, scenario line 646): a 1008 close signs this
+    // browser out — the auth-refusal error frame's text never renders and
+    // the socket does not reconnect.
+    expect(callbacks.onError).not.toHaveBeenCalled()
+    expect(window.location.hash).toBe('#/login')
     vi.advanceTimersByTime(30_000)
     expect(MockWebSocket.mock.calls.length).toBe(wsInstanceCountBefore)
   })

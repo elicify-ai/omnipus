@@ -274,6 +274,7 @@ func newLibraryPreviewRoutes(a *restAPI) *libraryPreviewRoutes {
 	freezeLibraryIsolationPolicy(previewCanonicalOrigin(a))
 
 	routes := &libraryPreviewRoutes{api: a, tokens: NewPreviewTokenStore()}
+	routes.tokens.admit = a.grantKeyLive
 	a.previewTokens.Store(routes.tokens)
 	return routes
 }
@@ -299,7 +300,7 @@ func (a *restAPI) registerLibraryPreviewRoutes(cm httpHandlerRegistrar) *Preview
 	routes := newLibraryPreviewRoutes(a)
 	cm.RegisterHTTPHandler(
 		libraryPreviewMintPath,
-		a.withAuth(withRateLimit(libraryPreviewMintLimiter, routes.handleMintPreviewToken)),
+		a.withAuth(withRateLimit(libraryPreviewMintLimiter, a.grantMintGuard(routes.handleMintPreviewToken))),
 	)
 	// DELETE /api/v1/library/preview-token/{token} — D-110 revoke-on-close.
 	cm.RegisterHTTPHandler(
@@ -488,6 +489,9 @@ func previewScopeFromWire(s gen.LibraryPreviewTokenRequestScope) (PreviewScope, 
 // writeMintError maps a store refusal onto a status. Every branch is an
 // explicit sentinel match — never a string comparison on the message.
 func writeMintError(w http.ResponseWriter, workspaceID string, err error) {
+	if writeGrantSignInEnded(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, ErrPreviewTokenCap):
 		// 429, matching the contract: the caller is not wrong, they are

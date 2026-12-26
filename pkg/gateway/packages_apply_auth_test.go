@@ -25,7 +25,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
@@ -34,13 +33,14 @@ func TestPackageApplyUndo_AuthAndCSRFUnchanged(t *testing.T) {
 	api := packageAPI(t)
 	usePackageSeams(t)
 	packageT5.Reload = func() (bool, error) { return true, nil }
-	plaintext, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
+	// The sign-in lives in the browser sign-in store (FR-100, spec line 287,
+	// P3-B ruling 1); the cookie is "<id>.<secret>" (FR-077). The old
+	// single-slot session_token_hash seeding is removed (spec line 289).
+	plaintext, _ := laneCSeedStoreUser(t, api.homePath, "apply-auth-user")
 	cfg := api.agentLoop.GetConfig()
 	cfg.Gateway.Users = []config.UserConfig{{
-		Username:         "apply-auth-user",
-		TokenHash:        hashBearer(t, packageTestBearer),
-		SessionTokenHash: config.BcryptHash(hash),
+		Username:  "apply-auth-user",
+		TokenHash: hashBearer(t, packageTestBearer),
 	}}
 	chain := buildProductionMiddlewareChain(api, packageRouteMux(t, api))
 	ws := createWorkspaceViaAPI(t, api, "Research", "notes")

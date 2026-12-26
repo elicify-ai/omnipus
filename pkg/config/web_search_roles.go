@@ -217,6 +217,7 @@ func MigrateWebSearchRoles(cfg *Config, cfgPath string, onSelfHeal SelfHealWrite
 	var tavilyDepth, glmSize string
 	ran := false
 	res, err := updateConfigFile(cfgPath, func(m map[string]any) error {
+		configWriterBarrier(WriterWebSearchRoles)
 		ran = decideWebSearchRoles(m, web, &tavilyDepth, &glmSize)
 		return nil
 	})

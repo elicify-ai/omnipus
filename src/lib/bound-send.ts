@@ -30,6 +30,8 @@ import { logDiagnostic } from '@/lib/telemetry'
 import { WsConnection, subscribeConnectionEvents, type SendCapability } from '@/lib/ws'
 import { useConnectionStore } from '@/store/connection'
 import { onSignOut } from '@/store/auth'
+import { registerUnsentCounter } from '@/lib/signOutCounter'
+import { countUnsentForSignOut } from '@/lib/unsentCounts'
 import { useSessionStore } from '@/store/session'
 import { blockSendForWorkspaceEntry } from '@/store/session/workspaceSendGate'
 import { useWorkspacesStore } from '@/store/workspacesStore'
@@ -800,6 +802,10 @@ if (typeof window !== 'undefined') {
     event.returnValue = ''
   })
 }
+
+// signed-in-browsers-spec.md FR-097: a forced sign-out counts what it drops
+// (numbers only) before the listener below clears it.
+registerUnsentCounter(countUnsentForSignOut)
 
 // Sign-out (4.4.3): drafts, items, records and the pipeline's own maps go together.
 onSignOut(() => {

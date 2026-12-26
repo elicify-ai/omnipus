@@ -36,6 +36,32 @@ function preflightCheck(): void {
   }
 }
 
+/** The shared gateway's OMNIPUS_HOME, resolved the same way everywhere here. */
+function gatewayHome(): string {
+  return (
+    process.env.OMNIPUS_HOME ||
+    (process.env.HOME ? path.join(process.env.HOME, '.omnipus') : '/tmp/omnipus-e2e-test')
+  );
+}
+
+/**
+ * The CLI bearer the shared gateway wrote to $OMNIPUS_HOME/cli.token at start.
+ * No sign-in answer carries a token (issue #2229), so this file is the one
+ * source of the reload bearer. A missing or empty file throws.
+ */
+function readGatewayCLIToken(): string {
+  const file = path.join(gatewayHome(), 'cli.token');
+  if (!fs.existsSync(file)) {
+    throw new Error(
+      `[E2E global-setup] ${file} does not exist — the gateway writes its CLI token there at start; ` +
+        'is OMNIPUS_HOME the home of the running gateway?',
+    );
+  }
+  const token = fs.readFileSync(file, 'utf-8').trim();
+  if (!token) throw new Error(`[E2E global-setup] ${file} is empty`);
+  return token;
+}
+
 /**
  * Validate or seed the gateway config.json in OMNIPUS_HOME before the test
  * suite runs.
@@ -66,9 +92,7 @@ function preflightCheck(): void {
  * must set OMNIPUS_HOME before running `npx playwright test`.
  */
 function validateOrSeedGatewayConfig(): void {
-  const omnipusHome =
-    process.env.OMNIPUS_HOME ||
-    (process.env.HOME ? path.join(process.env.HOME, '.omnipus') : '/tmp/omnipus-e2e-test');
+  const omnipusHome = gatewayHome();
 
   if (!fs.existsSync(omnipusHome)) {
     // OMNIPUS_HOME does not exist — the gateway cannot start without it.
@@ -253,10 +277,11 @@ function validateOrSeedGatewayConfig(): void {
  *      `validateToken()` call rides an already-valid session cookie with no
  *      login redirect.
  *
- * The bearer `token` from the login response is still validated (proof the
- * login itself succeeded) but is deliberately NOT persisted to localStorage
- * anymore — the SPA never reads it, and writing it back would resurrect the
- * exact JS-readable-token surface ADR-044 removed.
+ * The login answer carries no bearer token (issue #2229); the session cookie
+ * check is the proof the login succeeded. The reload bearer comes from the
+ * gateway's $OMNIPUS_HOME/cli.token and is never put in localStorage — the SPA
+ * never reads it, and writing it there would resurrect the exact
+ * JS-readable-token surface ADR-044 removed.
  */
 async function globalSetup(): Promise<void> {
   // T0.4: Run preflight checks before any browser/gateway interaction.
@@ -298,11 +323,8 @@ async function globalSetup(): Promise<void> {
       const body = await res.text();
       throw new Error(`POST /api/v1/auth/login failed: ${res.status()} — ${body}`);
     }
-    // Validate the response shape (proof the login itself succeeded and
-    // returned the expected LoginResponse contract). The bearer is persisted
-    // only in the reload-bearer file below; it is never exposed to the SPA.
-    const json = (await res.json()) as { token: string };
-    if (!json.token) throw new Error('Login response missing token field');
+    // Proof of a real sign-in is the omnipus-session cookie check below; the
+    // login answer carries no bearer token (issue #2229).
 
     // Extract the omnipus-session and CSRF cookies from the context's cookie
     // jar. Both are issued by HandleLogin (pkg/gateway/rest_auth.go):
@@ -329,15 +351,15 @@ async function globalSetup(): Promise<void> {
       );
     }
 
-    // Persist the login-minted admin BEARER next to the storageState, in a file
+    // Persist the gateway's CLI BEARER next to the storageState, in a file
     // named after the FULL auth-file path (fixtures/reload-bearer.ts::
     // reloadBearerFileFor) — on the Fly CI worker every shard's auth file sits
     // in one folder, so a fixed name let concurrent shards read each other's
-    // gateway token. This is
-    // the ONE bearer in the suite that never rotates: HandleLogin APPENDS the
-    // token to the admin account's bearer set (SEC-1 / UAT #399 — eviction
-    // only past config.MaxUserTokens), while the omnipus-session cookie rides
-    // the SINGLE-SLOT session_token_hash that every further login overwrites.
+    // gateway token. The bearer is the one the gateway wrote to
+    // $OMNIPUS_HOME/cli.token at start (no sign-in answer carries a token,
+    // issue #2229); it does not rotate with logins, while the omnipus-session
+    // cookie rides the SINGLE-SLOT session_token_hash that every further login
+    // overwrites.
     // Specs that must authenticate to POST /reload — the health server accepts
     // ONLY a Gateway.Users/CLIToken bearer (issues #276/#640; no cookie, no
     // bypass) — read this file instead of minting their own login, which would
@@ -352,7 +374,7 @@ async function globalSetup(): Promise<void> {
     // fixtures/.auth/ does not exist yet (it is gitignored and only created in
     // Step 3 below). Readers send it with Node fetch, never a traced
     // Playwright request (fixtures/reload-bearer.ts::postReloadWithBearer).
-    writeReloadBearer(AUTH_FILE, json.token);
+    writeReloadBearer(AUTH_FILE, readGatewayCLIToken());
     console.log(`[E2E global-setup] Stored the admin reload bearer at ${reloadBearerFileFor(AUTH_FILE)}`);
   } finally {
     await ctx.dispose();

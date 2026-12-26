@@ -26,11 +26,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// Oracles are literal amendment §1.2 R4 text, not production constants.
+// Oracles are literal CA 06:35Z/06:37Z/06:40Z text
+// (decisions/2026-12-16-ca-rulings.md:691/693/695), not production constants.
 const (
-	l11263Reason     = "auto-denied: ask-policy tool not allowed in a task or plan run"
-	l11263Model      = "Task and plan runs never ask a person for approval. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked."
-	l11263Transcript = "Not run: needs approval, and task and plan runs never ask."
+	l11263Reason     = "auto-denied: approval needed and nobody can be asked in this run"
+	l11263Model      = "Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked."
+	l11263Transcript = "Not run: needs approval, and nobody can be asked in this run."
 	l11263Agent      = "approval-worker"
 	l11263Middle     = "approval-middle"
 	l11263Leaf       = "approval-leaf"
@@ -54,6 +55,14 @@ type l11263Provider struct {
 	results  map[string]string
 	observed chan struct{}
 	once     sync.Once
+	// finalGate, when set, holds the provider's FINAL answer (the plain-text
+	// end after its scripted steps) until the gate is closed — an event edge a
+	// test closes from the other agent's own model call, so an answer's
+	// landing order relative to that call is pinned by an event, never a
+	// sleep. The wait is bounded by holdEndBound: on bound expiry the answer
+	// returns anyway, so the exact turn and call counts report what happened.
+	// Nil (the default) changes nothing for the existing tests.
+	finalGate <-chan struct{}
 }
 
 func l11263Script(calls ...providers.ToolCall) *l11263Provider {
@@ -76,6 +85,16 @@ func (p *l11263Provider) Chat(ctx context.Context, msgs []providers.Message, _ [
 	}
 	if p.next == len(p.steps) {
 		p.mu.Unlock()
+		if p.finalGate != nil {
+			select {
+			case <-p.finalGate:
+			case <-time.After(holdEndBound):
+				// The edge never came: answer anyway; the exact turn and
+				// call counts then report what happened instead.
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
 		return &providers.LLMResponse{Content: "Approval probe finished."}, nil
 	}
 	step := p.steps[p.next]
@@ -188,6 +207,15 @@ func newL11263Harness(t *testing.T, auto bool, policy config.ToolPolicy, scripts
 	ws := newWSHandler(msgBus, al, "http://localhost:3000")
 	ws.approvalRegV2 = reg
 	al.SetToolApprover(newPolicyApproverAdapter(reg, ws))
+	// NOTE: the main resolver is deliberately NOT wired here. Wiring it
+	// harness-wide flips every member/main-eligible run to the MAIN-child
+	// branch (task_run_mode.go deriveTaskRunMode), which silently changes the
+	// topology of the (c) forms and untouched tests (run A evidence: the
+	// delegated member's send_message then refuses with
+	// steered_session_own_chat_only). Each person-form test wires
+	// taskMainResolver itself — the card-target oracle needs the live parent
+	// chain (a parentless run session would land the card on the run chat
+	// trivially) — and every (c) form keeps its original isolated topology.
 	// Production wires the registry's resolution listener to the WS handler
 	// (gateway_boot.go: setResolutionListener(broadcastToolApprovalResolved));
 	// without it no tool_approval_resolved frame ever reaches the tab.
@@ -206,6 +234,189 @@ func newL11263Harness(t *testing.T, auto bool, policy config.ToolPolicy, scripts
 		te.Drain(10 * time.Second)
 	})
 	return h
+}
+
+// l11263UnattendedRefusalMessage builds the exact expected refusal message
+// for the (c) forms (CA 10:42Z, option B): the amendment's fixed sentence
+// kept whole, plus the rule-(c) naming line built from the fixture's LITERAL
+// tool name and args, exactly as production appends it
+// (pkg/agent/tool_denial.go::unattendedAskCallDetail — a call with a
+// "command" argument names the command; any other call names its arguments as
+// JSON) — never read from a production helper.
+func l11263UnattendedRefusalMessage(tool string, args map[string]any) string {
+	if cmd, ok := args["command"].(string); ok && strings.TrimSpace(cmd) != "" {
+		return l11263Model + fmt.Sprintf(
+			" Refused call: tool %q, command %q. Rule: the tool's policy is ask, and nobody can "+
+				"answer an approval in this run; to let it run unattended, allow this command for the tool.", tool, cmd)
+	}
+	argsJSON, _ := json.Marshal(args)
+	return l11263Model + fmt.Sprintf(
+		" Refused call: tool %q, command %q. Rule: the tool's policy is ask, and nobody can "+
+			"answer an approval in this run; to let it run unattended, allow this command for the tool.", tool, string(argsJSON))
+}
+
+// awaitOneAskApproval is the person-form base guard (CA 13:58Z rows (a)/(b)):
+// the run's Ask call raises exactly ONE approval for the write_file probe —
+// never a refusal, never a parked silence. A refusal or silence here is
+// either the superseded #1263 R5 behaviour or the not-yet-implemented (a)/(b)
+// path: a product gap, reported as such, never adjusted away in the test.
+// The class-specific chat oracle is pinned by awaitPersonApproval (the acting
+// session) and requireApprovalFrameTargets (the person-visible card target).
+func (h *l11263Harness) awaitOneAskApproval(t *testing.T) *approvalEntry {
+	t.Helper()
+	return h.awaitOneAskApprovalFor(t, "write_file")
+}
+
+// awaitOneAskApprovalFor is the tool-parameterised form (row 13's ask-list
+// delete_task probe): the run's Ask call raises exactly ONE approval for the
+// NAMED tool — never a refusal, never a parked silence.
+func (h *l11263Harness) awaitOneAskApprovalFor(t *testing.T, tool string) *approvalEntry {
+	t.Helper()
+	var entry *approvalEntry
+	require.Eventually(t, func() bool {
+		pending := h.reg.pendingApprovals()
+		if len(pending) >= 1 {
+			entry = pending[0]
+			return true
+		}
+		return false
+	}, 20*time.Second, 20*time.Millisecond,
+		"B4 (founder B4 answer A 10 Dec 2026; CA rulings 09:55Z/10:42Z/13:58Z; spec L27/L180/L189/L453): "+
+			"the run's ask-policy call must raise an approval for the person to answer")
+	require.Len(t, h.reg.pendingApprovals(), 1, "B4: exactly ONE approval for that Ask call")
+	require.Equal(t, tool, entry.ToolName, "the ONE approval is for the probe's %s call", tool)
+	return entry
+}
+
+// awaitPersonApproval is the B4 (a) guard: the acting session of the ONE
+// approval is the run session — the run's own chat — per the H-3a model the
+// strengthen round verified (the ask surfaces under the run session's
+// identity; the card renders at the frame's target).
+func (h *l11263Harness) awaitPersonApproval(t *testing.T, runSession string) *approvalEntry {
+	t.Helper()
+	entry := h.awaitOneAskApproval(t)
+	require.Equal(t, runSession, entry.SessionID,
+		"B4: the ONE approval is raised in the run's OWN chat (the acting session is the run session); got %q",
+		entry.SessionID)
+	return entry
+}
+
+// requireApprovalFrameTargets reads the tab's frame buffer, requires exactly
+// one tool_approval_required frame, and requires it to target wantChat (the
+// H-3a rule: the SPA renders at frame root_session_id ?? session_id). The
+// read WAITS (bounded): the registry entry goes pending a moment before the
+// broadcast lands on the conn, so an instant drain races the broadcast and
+// undercounts (run A evidence: "exactly one tool_approval_required frame
+// (B4), got 0" at 0.6s while the approval itself was already pending).
+func (h *l11263Harness) requireApprovalFrameTargets(t *testing.T, entry *approvalEntry, wantChat string, label string) string {
+	t.Helper()
+	var found map[string]any
+	count := 0
+	deadline := time.After(5 * time.Second)
+	var settle <-chan time.Time
+drain:
+	for {
+		select {
+		case raw := <-h.tab.sendCh:
+			var frame map[string]any
+			require.NoError(t, json.Unmarshal(raw, &frame))
+			if frame["type"] == "tool_approval_required" {
+				count++
+				found = frame
+			}
+			// Restart the settle window on every frame: after 250ms with no
+			// new frame the buffer has settled and "exactly one" is honest.
+			settle = time.After(250 * time.Millisecond)
+		case <-settle:
+			break drain
+		case <-deadline:
+			break drain
+		}
+	}
+	require.Equal(t, 1, count, "%s: exactly one tool_approval_required frame (B4), got %d", label, count)
+	require.NotNil(t, found, "%s: no tool_approval_required frame was broadcast", label)
+	require.Equal(t, entry.ApprovalID, found["approval_id"], "%s: the frame is the Ask call's approval", label)
+	targetChat := found["root_session_id"]
+	if targetChat == nil {
+		targetChat = found["session_id"]
+	}
+	require.Equal(t, wantChat, targetChat,
+		"%s: the card's target chat (frame root_session_id ?? session_id, the H-3a rule); got %v", label, targetChat)
+	target, _ := targetChat.(string)
+	return target
+}
+
+// answerApproval answers through the production resolution entry.
+func (h *l11263Harness) answerApproval(t *testing.T, entry *approvalEntry, action ApprovalAction) {
+	t.Helper()
+	ok, _ := h.reg.resolveAnswer(entry.ApprovalID, action, false, "mia", nil, 0)
+	require.True(t, ok, "the production resolution entry settles the pending approval")
+}
+
+// requireOneApprovalEntryTotal pins B4's "exactly one approval": the registry
+// holds exactly one entry — pending or resolved — never zero, never two.
+func (h *l11263Harness) requireOneApprovalEntryTotal(t *testing.T) {
+	t.Helper()
+	h.reg.mu.Lock()
+	defer h.reg.mu.Unlock()
+	require.Len(t, h.reg.entries, 1, "B4: exactly ONE approval for the person form's Ask call, resolved once")
+}
+
+// awaitApprovalWaits pins U1: the raised approval WAITS for the person — Auto
+// never settles an ask-listed tool and a per-chat Auto-off only removes
+// auto-approve — so the entry must still be pending after a short quiescence.
+func (h *l11263Harness) awaitApprovalWaits(t *testing.T, entry *approvalEntry) {
+	t.Helper()
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		pending := h.reg.pendingApprovals()
+		require.Len(t, pending, 1, "U1: the approval must stay pending — nothing may settle it")
+		require.Equal(t, entry.ApprovalID, pending[0].ApprovalID, "U1: the same approval stays pending")
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// awaitTaskRunSession waits for the executor to stamp the run session on the
+// task record (the start path creates it synchronously; the poll keeps the
+// person-form oracle from racing the record write). The run session IS the
+// run's own chat for a plain task run.
+func (h *l11263Harness) awaitTaskRunSession(t *testing.T, id string) string {
+	t.Helper()
+	var runSession string
+	require.Eventually(t, func() bool {
+		current, err := h.api.taskStore.Get(id)
+		if err != nil {
+			return false
+		}
+		runSession = current.SessionID
+		return runSession != ""
+	}, 10*time.Second, 10*time.Millisecond,
+		"the task run must open its own session (the run chat) before the person can be asked")
+	return runSession
+}
+
+// awaitTaskAnswered waits for the task to end WITHOUT the never-ask approval
+// guards: a person-run form legitimately has an approval pending until the
+// person answers, and exactly one resolved entry afterwards.
+func (h *l11263Harness) awaitTaskAnswered(t *testing.T, id string) *task.Task {
+	t.Helper()
+	deadline := time.NewTimer(20 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		current, err := h.api.taskStore.Get(id)
+		require.NoError(t, err)
+		if task.IsTerminal(current.Status) {
+			h.api.taskExecutor.Drain(10 * time.Second)
+			return current
+		}
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatalf("task %s did not settle after the person answered; status=%s", id, current.Status)
+		}
+	}
 }
 
 func (h *l11263Harness) createTask(t *testing.T, planID string) gen.Task {

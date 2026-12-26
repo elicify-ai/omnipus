@@ -401,7 +401,11 @@ func TestBootConfigRoundTrip_NewFields(t *testing.T) {
 	cfg.Tools.ServeWorkspace.MinDurationSeconds = 120
 	cfg.Gateway.AuthMismatchLogLevel = "info"
 	cfg.Gateway.Users = []UserConfig{
-		{Username: "alice", SessionTokenHash: "bcrypthash"},
+		// The old single-slot session_token_hash/session_issued_at user fields
+		// are removed together with every reader (signed-in-browsers-spec.md
+		// line 289); sign-ins live in their own browser_sessions.json (FR-100,
+		// spec line 287), so the fixture carries only the surviving identity.
+		{Username: "alice"},
 	}
 	cfg.Agents.List = []AgentConfig{
 		{ID: "agent-1", Name: "My Agent"},
@@ -455,8 +459,8 @@ func TestBootConfigRoundTrip_NewFields(t *testing.T) {
 	if loaded.Gateway.AuthMismatchLogLevel != "info" {
 		t.Errorf("AuthMismatchLogLevel: got %q, want 'info'", loaded.Gateway.AuthMismatchLogLevel)
 	}
-	if len(loaded.Gateway.Users) < 1 || loaded.Gateway.Users[0].SessionTokenHash != "bcrypthash" {
-		t.Errorf("SessionTokenHash did not survive round-trip: %v", loaded.Gateway.Users)
+	if len(loaded.Gateway.Users) < 1 || loaded.Gateway.Users[0].Username != "alice" {
+		t.Errorf("Gateway.Users[0].Username did not survive round-trip: %v", loaded.Gateway.Users)
 	}
 	// ADR-054: unlike every field checked above, cfg.Agents.List set at the top
 	// of this test does NOT survive the round-trip — AgentsConfig.List is

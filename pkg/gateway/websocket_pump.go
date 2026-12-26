@@ -55,13 +55,20 @@ func (h *WSHandler) writePump(wc *wsConn, chatID string) {
 	for {
 		// #823: a pending 4008 close (the connection fell too far behind)
 		// goes out before anything else still in the send window.
+		// #1096 FR-084: an ended sign-in goes out before anything queued.
 		select {
+		case at := <-wc.signIn.terminalCh():
+			writeSignInEnded(wc.conn, at)
+			return
 		case <-wc.closeReq:
 			wc.writeCatchUpClose()
 			return
 		default:
 		}
 		select {
+		case at := <-wc.signIn.terminalCh():
+			writeSignInEnded(wc.conn, at)
+			return
 		case <-wc.closeReq:
 			wc.writeCatchUpClose()
 			return

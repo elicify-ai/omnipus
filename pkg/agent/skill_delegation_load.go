@@ -163,7 +163,7 @@ func (l *SteerLauncher) settleRequestedSkillAsk(
 	if tools.ToolAutoDenyAsk(ctx) || req.SteeringSessionID == "" {
 		logger.InfoCF("agent", "delegate: requested_skill needs approval in a run nobody can answer; the delegation is refused", fields)
 		return requestedSkillRefused(req.TargetAgentID,
-			fmt.Sprintf("`%s` needs approval, and task and plan runs never ask.", resolved.Slug))
+			fmt.Sprintf("`%s` needs approval, and nobody can be asked in this run.", resolved.Slug))
 	}
 	card := newSkillLoadCard(l.al, child.ContextBuilder, req.TargetAgentID, resolved, key, project, d, permissionOpen)
 	turnID := ""

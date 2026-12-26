@@ -52,15 +52,21 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// piRedPlantedHarness: main-Host chain with a wired session user.
+// piRedPlantedHarness: main-Host chain with a wired session user. The user's
+// sign-in lives in the browser sign-in store (FR-100, spec line 287): the
+// cookie is "<id>.<secret>" (FR-077), the main chain's cookie auth resolves
+// it through ResolveBrowserSignIn (FR-092), and the planted-cookie guard's
+// re-send verifies against the same store (FR-086). The old single-slot
+// session_token_hash seeding is removed (P3-B, spec line 289).
 type piRedPlantedHarness struct {
 	api        *restAPI
 	srv        *httptest.Server
 	port       string
+	home       string
+	entry      laneCSignInEntry
 	sessionTok string
 }
 
@@ -72,12 +78,16 @@ func piRedNewPlantedHarness(t *testing.T) *piRedPlantedHarness {
 	h := &piRedPlantedHarness{api: api}
 	cfg := api.agentLoop.GetConfig()
 
-	plaintext, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
-	h.sessionTok = plaintext
+	// Seed the store on disk BEFORE the first use: the store reads its file
+	// once, lazily, and the harness chain resolves cookies against it.
+	h.home = t.TempDir()
+	api.homePath = h.home
+	h.entry = laneCMintEntry("pi-red-planted01", time.Now().UTC().Add(-time.Hour).Truncate(time.Second),
+		"Chrome on macOS", "desktop")
+	laneCWriteSessionsFile(t, h.home, "pi-red-planted-user", []laneCSignInEntry{h.entry})
+	h.sessionTok = laneCCookieValue(h.entry)
 	cfg.Gateway.Users = []config.UserConfig{{
-		Username:         "pi-red-planted-user",
-		SessionTokenHash: config.BcryptHash(hash),
+		Username: "pi-red-planted-user",
 	}}
 
 	mainMux := http.NewServeMux()
@@ -268,11 +278,11 @@ func TestPreviewPlantedCookieClearSet(t *testing.T) {
 		// FR-015 (founder decision 2026-11-09): when one presented value is
 		// the validated genuine session, the response carries the unchanged
 		// clear set PLUS exactly one re-send of that value at host-only
-		// Path=/, after every clear line, expiring at issue time + 24 h.
-		// (The rows above present no valid session, so they carry no re-send.)
-		issuedAt := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Second)
-		h.api.agentLoop.GetConfig().Gateway.Users[0].SessionIssuedAt = issuedAt.Format(time.RFC3339)
-		t.Cleanup(func() { h.api.agentLoop.GetConfig().Gateway.Users[0].SessionIssuedAt = "" })
+		// Path=/, after every clear line, expiring at issued_at + 24 h
+		// (FR-079, the sign-in lifetime). (The rows above present no valid
+		// session, so they carry no re-send.)
+		issuedAt := h.entry.IssuedAt
+		wantExpiry := issuedAt.Add(24 * time.Hour)
 
 		resp := h.piRedDoPlanted(t, http.MethodPost, "/api/v1/agents",
 			"omnipus-session="+h.sessionTok+"; omnipus-session=planted", "", "")
@@ -303,8 +313,8 @@ func TestPreviewPlantedCookieClearSet(t *testing.T) {
 		require.Equal(t, h.sessionTok, c.Value, "the re-send carries the genuine value, never a new session")
 		require.Equal(t, "/", c.Path)
 		require.Empty(t, c.Domain, "host-only, like the genuine cookie")
-		require.True(t, c.Expires.Equal(issuedAt.Add(middleware.SessionCookieMaxAge*time.Second)),
-			"expires at the original expiry (issue time + 24 h), got %s", c.Expires)
+		require.True(t, c.Expires.Equal(wantExpiry),
+			"expires at the original expiry (issued_at + 24 h), got %s", c.Expires)
 		require.Greater(t, resendAt, lastClear, "the re-send follows every omnipus-session clear line")
 	})
 

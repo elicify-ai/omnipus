@@ -11,7 +11,13 @@ import { CONTROL_COMMAND, CONTROL_QUESTION, CONTROL_RUNNING, CONTROL_SECRET_PURP
 // not-wire-format: fixture state referencing generated, actually received frames.
 export type PendingHistoryControl =
   | { kind: 'approval'; frame: Extract<WsFrame, { type: 'tool_approval_required' }> }
-  | { kind: 'question'; frame: Extract<WsFrame, { type: 'ask_user_question' }> }
+  // #2287: the card names the agent, not its id — "Questions from <name>",
+  // the id only when no name is known. The harness agent always has a known
+  // name, taken from the server's create answer (history.ids.agent.name), so
+  // the expected label derives from that answer, never from the card on
+  // screen. The name travels with `pending` because pendingAction() is also
+  // called with a second viewer's page.
+  | { kind: 'question'; frame: Extract<WsFrame, { type: 'ask_user_question' }>; agentName: string }
   | { kind: 'secret'; frame: Extract<WsFrame, { type: 'secret_request' }> };
 
 // Harmless test input, never a real credential. FR-075: this may travel only in
@@ -66,13 +72,13 @@ export async function waitForPendingControl(history: HistoryHarness): Promise<Pe
   expect(frame.card.agent_id).toBe(history.ids.agent.id);
   expect(frame.card.questions.map((q) => ({ header: q.header, question: q.question, labels: q.options.map((o) => o.label) })))
     .toEqual([{ header: 'Format', question: CONTROL_QUESTION, labels: ['Plain text', 'JSON'] }]);
-  return { kind: 'question', frame };
+  return { kind: 'question', frame, agentName: history.ids.agent.name };
 }
 export function pendingAction(page: Page, pending: PendingHistoryControl) {
   if (pending.kind === 'secret') return secretCard(page, pending).getByTestId(`secret-request-field-${pending.frame.fields[0].key}`);
   return pending.kind === 'approval'
     ? page.getByRole('region', { name: 'Tool Approval Required', exact: true }).getByRole('button', { name: 'Approve Once', exact: true })
-    : page.getByRole('group', { name: `Questions from ${pending.frame.card.agent_id}`, exact: true }).getByRole('button', { name: /^Plain text/ });
+    : page.getByRole('group', { name: `Questions from ${pending.agentName}`, exact: true }).getByRole('button', { name: /^Plain text/ });
 }
 function secretCard(page: Page, pending: Extract<PendingHistoryControl, { kind: 'secret' }>) {
   return page.getByRole('region', { name: `Secret requested by ${pending.frame.acting_agent_name}`, exact: true })

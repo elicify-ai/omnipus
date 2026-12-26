@@ -482,14 +482,15 @@ func TestWithOptionalAuth_SecondAccountAuthenticates(t *testing.T) {
 func TestWithAuthAcceptsSessionCookie(t *testing.T) {
 	os.Unsetenv("OMNIPUS_BEARER_TOKEN")
 
-	plaintext, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
-
 	tmpDir := t.TempDir()
+	// FR-100 seeding (spec line 287, P3-B ruling 1): the sign-in lives in the
+	// browser sign-in store; the cookie is "<id>.<secret>" (FR-077). The old
+	// single-slot session_token_hash seeding is removed (spec line 289).
+	plaintext, _ := laneCSeedStoreUser(t, tmpDir, "cookie-user")
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
 			Users: []config.UserConfig{
-				{Username: "cookie-user", SessionTokenHash: config.BcryptHash(hash)},
+				{Username: "cookie-user"},
 			},
 		},
 		Agents: config.AgentsConfig{
@@ -505,6 +506,7 @@ func TestWithAuthAcceptsSessionCookie(t *testing.T) {
 	api := &restAPI{
 		agentLoop:     mustAgentLoop(t, cfg, bus.NewMessageBus(), &restMockProvider{}),
 		allowedOrigin: "http://localhost:3000",
+		homePath:      tmpDir, // the store (FR-092) reads the seeded browser_sessions.json here
 	}
 
 	var gotUser *config.UserConfig
@@ -652,8 +654,9 @@ func TestNoCredentialReturns401(t *testing.T) {
 // withOptionalAuth route whose handler upgrades behavior for a logged-in user
 // (e.g. PUT /providers/{id}, POST /providers/{id}/test and /refresh-models,
 // which 401 when UserContextKey is nil) silently downgraded a cookie-only
-// browser session to anonymous. The fix adds a
-// middleware.ResolveUserFromCookie fallback (mirroring withAuth's), which
+// browser session to anonymous. The fix resolves the cookie against the
+// sign-in store (middleware.ResolveBrowserSignIn, FR-092; the sign-in lives
+// in browser_sessions.json per FR-100, spec lines 287/289), which
 // this test exercises through the real withOptionalAuth method — not a
 // reimplementation of its branching.
 // BDD: Given a logged-in browser with only the omnipus-session cookie (no
@@ -665,14 +668,14 @@ func TestNoCredentialReturns401(t *testing.T) {
 func TestWithOptionalAuthAcceptsSessionCookie(t *testing.T) {
 	os.Unsetenv("OMNIPUS_BEARER_TOKEN")
 
-	plaintext, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
-
 	tmpDir := t.TempDir()
+	// FR-100 seeding (spec line 287, P3-B ruling 1); the cookie is
+	// "<id>.<secret>" (FR-077). See TestWithAuthAcceptsSessionCookie.
+	plaintext, _ := laneCSeedStoreUser(t, tmpDir, "opt-cookie-user")
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
 			Users: []config.UserConfig{
-				{Username: "opt-cookie-user", SessionTokenHash: config.BcryptHash(hash)},
+				{Username: "opt-cookie-user"},
 			},
 		},
 		Agents: config.AgentsConfig{
@@ -688,6 +691,7 @@ func TestWithOptionalAuthAcceptsSessionCookie(t *testing.T) {
 	api := &restAPI{
 		agentLoop:     mustAgentLoop(t, cfg, bus.NewMessageBus(), &restMockProvider{}),
 		allowedOrigin: "http://localhost:3000",
+		homePath:      tmpDir, // the store (FR-092) reads the seeded browser_sessions.json here
 	}
 
 	var gotUser *config.UserConfig
@@ -757,14 +761,15 @@ func TestWithOptionalAuthAcceptsSessionCookie(t *testing.T) {
 func TestWithOptionalAuthInvalidCookie_FallsThroughToAnonymous(t *testing.T) {
 	os.Unsetenv("OMNIPUS_BEARER_TOKEN")
 
-	_, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
-
 	tmpDir := t.TempDir()
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
 			Users: []config.UserConfig{
-				{Username: "real-cookie-user", SessionTokenHash: config.BcryptHash(hash)},
+				// The old single-slot session_token_hash seeding is removed
+				// (signed-in-browsers-spec.md line 289, P3-B): the presented
+				// cookie matches no sign-in in the store (FR-100, line 287)
+				// either way.
+				{Username: "real-cookie-user"},
 			},
 		},
 		Agents: config.AgentsConfig{
@@ -780,6 +785,7 @@ func TestWithOptionalAuthInvalidCookie_FallsThroughToAnonymous(t *testing.T) {
 	api := &restAPI{
 		agentLoop:     mustAgentLoop(t, cfg, bus.NewMessageBus(), &restMockProvider{}),
 		allowedOrigin: "http://localhost:3000",
+		homePath:      tmpDir, // hermetic store lookup (an empty store file)
 	}
 
 	var gotUser *config.UserConfig
@@ -841,15 +847,18 @@ func dialTestWSWithCookie(t *testing.T, srv *httptest.Server, sessionToken strin
 func TestWSAuthAcceptsSessionCookie(t *testing.T) {
 	os.Unsetenv("OMNIPUS_BEARER_TOKEN")
 
-	plaintext, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
-
 	tmpDir := t.TempDir()
+	// FR-100 seeding (spec line 287, P3-B ruling 1); the cookie is
+	// "<id>.<secret>" (FR-077). The WS handler's store is the hub keyed by
+	// its agent loop, whose home falls back to $OMNIPUS_HOME — the fixture
+	// aims it at tmpDir.
+	t.Setenv("OMNIPUS_HOME", tmpDir)
+	plaintext, _ := laneCSeedStoreUser(t, tmpDir, "ws-cookie-user")
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
 			Host: "127.0.0.1", Port: 8080,
 			Users: []config.UserConfig{
-				{Username: "ws-cookie-user", SessionTokenHash: config.BcryptHash(hash)},
+				{Username: "ws-cookie-user"},
 			},
 		},
 		Agents: config.AgentsConfig{

@@ -1868,7 +1868,7 @@ export function ChatScreen({ agentRemoved = false }: { agentRemoved?: boolean })
               answer record (just-resolved), rendered at the thread tail.
               While pending, the composer below is locked (see
               OmnipusComposer's askLocked). */}
-          <AskUserQuestionThreadTail />
+          <AskUserQuestionThreadTail agents={agentsForAria} />
 
           {/* Secure secret card (omnipus-system-agent K1, FR-061/FR-074):
               pending cards rooted in this chat, plus the latest result.

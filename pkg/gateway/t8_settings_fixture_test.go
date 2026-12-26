@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,9 +11,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
+	"github.com/elicify-ai/omnipus/tests/helpers/cfgfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -39,9 +45,10 @@ func t8SettingsAPI(t *testing.T) *t8SettingsFixture {
 	api.HandleLogin(login, httptest.NewRequest(http.MethodPost, "/api/v1/auth/login", strings.NewReader(`{"username":"t8-person","password":"T8-Settings-Test-Password"}`)))
 	require.Equal(t, http.StatusOK, login.Code, "real person login: %s", login.Body.String())
 	f.cookies = login.Result().Cookies()
-	var out map[string]any
-	require.NoError(t, json.Unmarshal(login.Body.Bytes(), &out))
-	f.token, _ = out["token"].(string)
+	// The person's own account bearer for the "token" actor. The login
+	// answer carries none (issue #2229), so it is planted in the account's
+	// token set, the shape a bearer stored before that change has.
+	f.token = t8PlantAccountBearer(t, api, "t8-person")
 	found := false
 	for _, c := range f.cookies {
 		if c.Name == middleware.SessionCookieName {
@@ -54,6 +61,38 @@ func t8SettingsAPI(t *testing.T) *t8SettingsFixture {
 	require.Equal(t, http.StatusOK, control.Code, "positive mux/auth control: %s", control.Body.String())
 	return f
 }
+
+// t8PlantAccountBearer appends an ID-tagged bearer to username's token set
+// and returns the raw token. Hashing mirrors how account bearers were stored
+// (bcrypt over config.TokenSecret(raw); the ID prefix is routing data).
+func t8PlantAccountBearer(t *testing.T, api *restAPI, username string) string {
+	t.Helper()
+	idBytes := make([]byte, 4)
+	body := make([]byte, 32)
+	_, err := rand.Read(idBytes)
+	require.NoError(t, err)
+	_, err = rand.Read(body)
+	require.NoError(t, err)
+	raw := "omnipus_" + hex.EncodeToString(idBytes) + "_" + hex.EncodeToString(body)
+	hash, err := bcrypt.GenerateFromPassword([]byte(config.TokenSecret(raw)), bcrypt.MinCost)
+	require.NoError(t, err)
+	planted := false
+	require.NoError(t, api.agentLoop.MutateConfig(func(c *config.Config) error {
+		for i := range c.Gateway.Users {
+			if c.Gateway.Users[i].Username == username {
+				c.Gateway.Users[i].Tokens = append(c.Gateway.Users[i].Tokens, config.TokenEntry{
+					ID: config.TokenIDFromRaw(raw), Hash: config.BcryptHash(hash),
+					CreatedAt: time.Now().UTC().Format(time.RFC3339),
+				})
+				planted = true
+			}
+		}
+		return cfgfile.Save(api.configPath(), c)
+	}))
+	require.True(t, planted, "SETUP: account %q must exist to receive a bearer", username)
+	return raw
+}
+
 func (f *t8SettingsFixture) call(t *testing.T, method, path string, body any, actor string) *httptest.ResponseRecorder {
 	t.Helper()
 	var raw []byte

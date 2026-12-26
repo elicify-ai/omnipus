@@ -19,8 +19,11 @@ async function runAndStop(reload: ReloadHarness) {
   }).toBeDefined();
   expect(reload.executionCount(CANCELLED_MARKER), 'PREREQUISITE: exactly one actual started native command').toBe(1);
   expect(reload.nativeRunning(), 'PREREQUISITE: native process is genuinely running before Stop').toBe(true);
-  const starts = reload.traffic.frames.filter(frame => frame.type === 'tool_call_start' && frame.call_id === CANCELLED_ID);
-  expect(starts, 'PREREQUISITE: actual gateway start has the independently planned call identity').toHaveLength(1);
+  const startFrames = () => reload.traffic.frames.filter(frame => frame.type === 'tool_call_start' && frame.call_id === CANCELLED_ID);
+  // The start message can reach the browser a moment after the process receipt: wait for it, and still require exactly one.
+  await expect.poll(() => startFrames().length, { message: 'PREREQUISITE: actual gateway start has the independently planned call identity' }).toBe(1);
+  const starts = startFrames();
+  expect(starts, 'PREREQUISITE: exactly one start message').toHaveLength(1);
   expect(starts[0]).toMatchObject({ type: 'tool_call_start', session_id: reload.sessionId, tool: 'bash',
     call_id: CANCELLED_ID, params: { command: CANCELLED_COMMAND, timeout_seconds: 300 } });
   await expect(reload.page.getByTestId('stop-btn'), 'PREREQUISITE: genuine running turn exposes Stop').toBeVisible();

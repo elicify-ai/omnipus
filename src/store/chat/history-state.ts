@@ -93,12 +93,32 @@ export function retainedPending(bucket: SessionChatState): ChatMessage[] {
   })
 }
 
+type LiveToolCall = SessionChatState['toolCalls'][string] // not-wire-format: alias of the store's live tool-call entry
+type SavedToolCall = NonNullable<ChatMessage['tool_calls']>[number] // not-wire-format: alias of the SPA tool-call shape
+
+/**
+ * #2084 F1-03: a live call still running while the read's saved copy of the
+ * same call has settled is stale (its result frame never arrived, for example
+ * after a connection drop). A call's status only moves forward, so the saved
+ * outcome settles the live entry; everything else stays the live entry's. The
+ * other direction (a held settlement against a running read) is
+ * history-merge.ts::keepLiveSettlements. Ruling (settled wins): omnipus-coordination
+ * decisions/2026-12-04-ca-2084-settled-wins.md.
+ */
+function settleStaleLiveCall(live: LiveToolCall, saved: SavedToolCall | undefined): LiveToolCall {
+  if (live.status !== 'running' || !saved || saved.status === 'running') return live
+  return { ...live, status: saved.status, result: saved.result, error: saved.error, duration_ms: saved.duration_ms }
+}
+
 /** One body owner (the existing message maps), bounded aliases and whole-group cleanup. */
 export function historyRowsPatch(bucket: SessionChatState, rows: ChatMessage[], positions: string[]): Partial<SessionChatState> {
   const messagesById = Object.fromEntries(rows.map(row => [row.id, row]))
   const ids = new Set(rows.map(row => row.id))
-  const calls = new Set(rows.flatMap(row => row.tool_calls?.map(call => call.id) ?? []))
-  const keepCalls = Object.fromEntries(Object.entries(bucket.toolCalls).filter(([id]) => calls.has(id) || (bucket.toolCallOwnerMessageId?.[id] && ids.has(bucket.toolCallOwnerMessageId[id]))))
+  const saved = new Map(rows.flatMap(row => (row.tool_calls ?? []).map(call => [call.id, call] as const)))
+  const calls = new Set(saved.keys())
+  const keepCalls = Object.fromEntries(Object.entries(bucket.toolCalls)
+    .filter(([id]) => calls.has(id) || (bucket.toolCallOwnerMessageId?.[id] && ids.has(bucket.toolCallOwnerMessageId[id])))
+    .map(([id, call]) => [id, settleStaleLiveCall(call, saved.get(id))]))
   const first = positions[0], last = positions.at(-1)
   return {
     messagesById, messageOrder: [...new Set(rows.map(row => row.id))], historyLiveOrder: [],

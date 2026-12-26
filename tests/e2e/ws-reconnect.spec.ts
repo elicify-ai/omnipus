@@ -33,7 +33,10 @@ test(
     await expect(page.getByRole('banner')).toBeVisible({ timeout: 15_000 })
 
     // Wait for the chat input to be enabled (WS connected).
-    const chatInput = page.locator('textarea').first()
+    // The real composer by its test id. `textarea.first()` can match a hidden
+    // helper box (aria-hidden) that exists before the chat box does, so the
+    // wait below could pass while the real composer was not there yet (#1125).
+    const chatInput = page.getByTestId('chat-input')
     await expect(chatInput).toBeEnabled({ timeout: 15_000 })
     // toBeEnabled() alone no longer implies "connected" (2fa26e6a, #105 fix):
     // the composer is also enabled while reconnectPhase is 'reconnecting' or
@@ -158,7 +161,10 @@ test(
     await page.goto('/')
     await expect(page.getByRole('banner')).toBeVisible({ timeout: 15_000 })
 
-    const chatInput = page.locator('textarea').first()
+    // The real composer by its test id. `textarea.first()` can match a hidden
+    // helper box (aria-hidden) that exists before the chat box does, so the
+    // wait below could pass while the real composer was not there yet (#1125).
+    const chatInput = page.getByTestId('chat-input')
     await expect(chatInput).toBeEnabled({ timeout: 15_000 })
     // toBeEnabled() alone no longer implies "connected" (2fa26e6a, #105 fix)
     // — confirm the socket is genuinely open before this test deliberately

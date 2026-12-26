@@ -40,7 +40,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"golang.org/x/crypto/bcrypt"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
@@ -189,14 +188,15 @@ func TestEnvBearerToken_RefusedOnceAccountBasedAuthExists(t *testing.T) {
 		completeOnboarding(t, api)
 		t.Setenv("OMNIPUS_BEARER_TOKEN", "stale-env-token")
 
-		const sessionPlaintext = "session-token-admin-12345678901234567890123"
-		hash, err := bcrypt.GenerateFromPassword([]byte(sessionPlaintext), bcrypt.MinCost)
-		require.NoError(t, err)
+		// FR-100 seeding (spec line 287, P3-B ruling 1): the admin's sign-in
+		// lives in browser_sessions.json under the api's home; the cookie is
+		// "<id>.<secret>" (FR-077). The old single-slot session_token_hash
+		// seeding is removed (spec line 289).
+		sessionPlaintext, _ := laneCSeedStoreUser(t, api.homePath, "admin")
 		cfg := api.agentLoop.GetConfig()
 		cfg.Gateway.Users = []config.UserConfig{{
-			Username:         "admin",
-			PasswordHash:     "x",
-			SessionTokenHash: config.BcryptHash(hash),
+			Username:     "admin",
+			PasswordHash: "x",
 		}}
 
 		mux := http.NewServeMux()

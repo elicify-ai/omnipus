@@ -30,6 +30,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 )
 
@@ -685,10 +686,20 @@ func TestPreviewSessionKey(t *testing.T) {
 	const cookieValue = "PLAINTEXT-SESSION-COOKIE-VALUE"
 	const bearerValue = "omnipus_abcd_PLAINTEXT-BEARER-TOKEN"
 
+	// Spec line 265: the key comes from the credential that actually
+	// authenticated the request — a cookie-authenticated grant is keyed
+	// browser:<id>, never by a digest of the raw cookie; a bearer request
+	// keeps the bearer key and an accompanying cookie never chooses the key
+	// (FR-081). A raw cookie alone is not a credential: only the middleware's
+	// verified sign-in identity in the request context keys a cookie request.
 	withCookie := func() *http.Request {
 		r, _ := http.NewRequest(http.MethodPost, "/api/v1/library/preview-token", nil)
 		r.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: cookieValue})
 		return r
+	}
+	withBrowserSignIn := func(id string) *http.Request {
+		r := withCookie()
+		return r.WithContext(middleware.WithBrowserSignIn(r.Context(), &browsersession.Entry{ID: id}))
 	}
 	withBearer := func() *http.Request {
 		r, _ := http.NewRequest(http.MethodPost, "/api/v1/library/preview-token", nil)
@@ -696,22 +707,32 @@ func TestPreviewSessionKey(t *testing.T) {
 		return r
 	}
 
-	t.Run("a cookie request yields a stable key", func(t *testing.T) {
-		k1, ok1 := PreviewSessionKey(withCookie())
-		k2, ok2 := PreviewSessionKey(withCookie())
+	t.Run("a raw cookie alone yields no key; an authenticated cookie request keys browser:<id>", func(t *testing.T) {
+		// Spec 265: the raw cookie is not the credential — only the verified
+		// sign-in identity is. (FR-092: the grant is keyed by the sign-in id.)
+		if _, ok := PreviewSessionKey(withCookie()); ok {
+			t.Fatal("a raw cookie without an authenticated sign-in produced a session key — spec 265 keys the grant from the credential that authenticated, browser:<id>, never from the raw cookie")
+		}
+		k1, ok1 := PreviewSessionKey(withBrowserSignIn("AAAAAAAAAAAAAAAA"))
+		k2, ok2 := PreviewSessionKey(withBrowserSignIn("AAAAAAAAAAAAAAAA"))
 		if !ok1 || !ok2 {
-			t.Fatal("a cookie-bearing request produced no session key")
+			t.Fatal("an authenticated cookie request produced no session key")
 		}
 		if k1 != k2 {
-			t.Fatal("the same cookie produced two different keys — logout would revoke nothing")
+			t.Fatal("the same sign-in produced two different keys — ending the sign-in would revoke nothing")
+		}
+		if k1 != browserGrantKeyPrefix+"AAAAAAAAAAAAAAAA" {
+			t.Fatalf("the cookie key must be browser:<id> (spec 265, FR-092), got %q", k1)
 		}
 	})
 
 	t.Run("the key is not the credential", func(t *testing.T) {
 		// The key is a map key and may end up in a heap dump or a debug print.
 		// If it contained the cookie value, that print would be a replayable
-		// credential (FR-003e's concern, one layer down).
-		k, _ := PreviewSessionKey(withCookie())
+		// credential (FR-003e's concern, one layer down). The browser:<id> key
+		// names the sign-in identity (spec 265) but never the cookie's secret
+		// part, which is the replayable half.
+		k, _ := PreviewSessionKey(withBrowserSignIn("AAAAAAAAAAAAAAAA"))
 		if strings.Contains(k, cookieValue) {
 			t.Fatalf("session key %q contains the plaintext cookie", k)
 		}
@@ -722,17 +743,15 @@ func TestPreviewSessionKey(t *testing.T) {
 	})
 
 	t.Run("different credentials yield different keys", func(t *testing.T) {
-		a, _ := PreviewSessionKey(withCookie())
+		a, _ := PreviewSessionKey(withBrowserSignIn("AAAAAAAAAAAAAAAA"))
 		b, _ := PreviewSessionKey(withBearer())
 		if a == b {
 			t.Fatal("a cookie session and a bearer session share a key")
 		}
 
-		other, _ := http.NewRequest(http.MethodPost, "/x", nil)
-		other.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: "A-DIFFERENT-VALUE"})
-		c, _ := PreviewSessionKey(other)
+		c, _ := PreviewSessionKey(withBrowserSignIn("BBBBBBBBBBBBBBBB"))
 		if c == a {
-			t.Fatal("two different cookies share a key — one user's logout would revoke another's tokens")
+			t.Fatal("two different sign-ins share a key — one sign-in's ending would revoke another's tokens (spec 265: the id is the single identity)")
 		}
 	})
 
@@ -740,6 +759,7 @@ func TestPreviewSessionKey(t *testing.T) {
 		const shared = "IDENTICAL-BYTES"
 		rc, _ := http.NewRequest(http.MethodPost, "/x", nil)
 		rc.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: shared})
+		rc = rc.WithContext(middleware.WithBrowserSignIn(rc.Context(), &browsersession.Entry{ID: shared}))
 		rb, _ := http.NewRequest(http.MethodPost, "/x", nil)
 		rb.Header.Set("Authorization", "Bearer "+shared)
 		kc, _ := PreviewSessionKey(rc)
@@ -749,18 +769,22 @@ func TestPreviewSessionKey(t *testing.T) {
 		}
 	})
 
-	t.Run("the cookie wins when both are present", func(t *testing.T) {
-		// Matches withOptionalAuth's documented precedence: the cookie is the
-		// SPA's primary path and wins on mismatch.
-		r := withCookie()
+	t.Run("the bearer wins when an accompanying cookie is present", func(t *testing.T) {
+		// FR-081 / spec 265: a bearer request is a bearer request — the key
+		// comes from the credential that authenticated it, and an accompanying
+		// cookie never chooses the key.
+		r := withBrowserSignIn("AAAAAAAAAAAAAAAA")
 		r.Header.Set("Authorization", "Bearer "+bearerValue)
 		k, ok := PreviewSessionKey(r)
 		if !ok {
 			t.Fatal("no key produced")
 		}
-		want, _ := PreviewSessionKey(withCookie())
+		want, _ := PreviewSessionKey(withBearer())
 		if k != want {
-			t.Fatal("the bearer token took precedence over the session cookie")
+			t.Fatal("the accompanying cookie took precedence over the bearer credential (FR-081: a bearer request never acts as a browser sign-in)")
+		}
+		if k == browserGrantKeyPrefix+"AAAAAAAAAAAAAAAA" {
+			t.Fatal("a bearer request was keyed as a browser sign-in")
 		}
 	})
 

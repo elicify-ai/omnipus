@@ -248,20 +248,25 @@ function isCsrfFailureBody(body: string | undefined): boolean {
  * and the original CSRF failure is returned: the change is not applied for
  * anyone, and the caller never sees a silent success.
  */
-export async function withCsrfRetry<T>(attempt: () => Promise<T>): Promise<T> {
+export async function withCsrfRetry<T>(attempt: () => Promise<T>, signal?: AbortSignal | null): Promise<T> {
   const account = getAccountEpoch()
   try {
     return await attempt()
   } catch (err) {
     if (isApiErrorFn(err) && err.status === 403 && isCsrfFailureBody(err.body)) {
       if (getAccountEpoch() !== account) throw err
+      // signed-in-browsers-spec.md FR-106: the caller's time limit covers the
+      // whole operation — the recovery fetch gets the same signal, and once
+      // the limit is reached nothing is retried or replayed.
+      if (signal?.aborted) throw err
       try {
-        await performRequest('/state', undefined, undefined)
+        await performRequest('/state', signal ? { signal } : undefined, undefined)
       } catch {
         // Best-effort re-mint trigger — proceed to retry regardless of
         // whether the GET itself succeeded.
       }
       if (getAccountEpoch() !== account) throw err
+      if (signal?.aborted) throw err
       return await attempt()
     }
     throw err
@@ -482,7 +487,7 @@ function gateAndDispatch<T>(
       ),
     )
   }
-  return stateChanging && options?.csrfRetry !== false ? withCsrfRetry(attempt) : attempt()
+  return stateChanging && options?.csrfRetry !== false ? withCsrfRetry(attempt, init?.signal) : attempt()
 }
 
 async function requestOnce<T>(

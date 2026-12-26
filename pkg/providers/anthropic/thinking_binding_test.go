@@ -50,24 +50,25 @@ const bindingBeta = "thinking-binding-controls-2026-08-01"
 
 // fakePreservedThinkingModels are the models that run the conversation check,
 // as the Anthropic preserved-thinking documentation lists them (Claude Fable
-// 5.1 / 5.2, Claude Mythos 5.1 / 5.2, Claude Opus 5.5, Claude Sonnet 5.5,
-// Claude Haiku 5.5). Older models do not check a block's prefix.
+// 5.1 / 5.2, Claude Mythos 5.1 / 5.2, Claude Opus 5.5 / 5.6, Claude Sonnet 5.5
+// / 5.6, Claude Haiku 5.5). Older models do not check a block's prefix.
 var fakePreservedThinkingModels = map[string]bool{
 	"claude-fable-5-1": true, "claude-fable-5-2": true,
 	"claude-mythos-5-1": true, "claude-mythos-5-2": true,
 	"claude-opus-5-5": true, "claude-sonnet-5-5": true, "claude-haiku-5-5": true,
+	"claude-opus-5-6": true, "claude-sonnet-5-6": true,
 }
 
 // fakeModelRejects applies the documented per-model thinking configuration
 // rules (thinking table of the Anthropic API reference): "disabled" is a 400
-// on Sonnet 5.5, Opus 5.5 and Fable / Mythos, and on Haiku 5.5 above effort
+// on Sonnet 5.5 / 5.6, Opus 5.5 / 5.6 and Fable / Mythos, and on Haiku 5.5 above effort
 // high; adaptive thinking is a 400 on the pre-4.6 models (Haiku 4.5, Sonnet
 // 4.5), which take only a thinking budget. It returns the 400 text, "" when
 // the configuration is accepted.
 func fakeModelRejects(model string, thinking map[string]any, effort string) string {
 	typ, _ := thinking["type"].(string)
 	switch {
-	case typ == "disabled" && (model == "claude-sonnet-5-5" || model == "claude-opus-5-5" || strings.HasPrefix(model, "claude-fable-") || strings.HasPrefix(model, "claude-mythos-")):
+	case typ == "disabled" && (model == "claude-sonnet-5-5" || model == "claude-opus-5-5" || model == "claude-sonnet-5-6" || model == "claude-opus-5-6" || strings.HasPrefix(model, "claude-fable-") || strings.HasPrefix(model, "claude-mythos-")):
 		return `thinking.type: "disabled" is not supported for this model`
 	case typ == "disabled" && model == "claude-haiku-5-5" && (effort == "xhigh" || effort == "max"):
 		return `thinking.type: "disabled" is only supported at effort high or below`

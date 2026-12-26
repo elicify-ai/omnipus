@@ -59,7 +59,7 @@ func putCustomRedirectProvider(t *testing.T, env *onboardAuthEnv, edition, id, b
 	t.Helper()
 	body := fmt.Sprintf(`{"api_key":"sk-put-submitted","model":"put-model","protocol":"openai-compatible","api_base":%q}`, base)
 	return serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPut, "/api/v1/providers/"+id, body, edition == config.EditionHosted),
+		plantRequest(http.MethodPut, "/api/v1/providers/"+id, body, edition == config.EditionHosted, env.sessionCookie),
 		nextHostedGuardClientIP())
 }
 

@@ -687,8 +687,9 @@ type turnState struct {
 	// session save, rate limit, workspace) keeps its own code — the
 	// stamp must not overwrite it, or reload tells the user the model
 	// rejected an image. Empty when no outcome-based retry succeeded
-	// this turn. Written by the loop call site (loop.go) only; read
-	// by persist/emit sites via outcomeRelabelApplies.
+	// this turn. Written by the loop call site (loop.go); dropped by
+	// translateFinalFailure when the last failure was not a refused
+	// request; read via outcomeRelabelApplies.
 	outcomeRelabel LLMErrorCode
 	// lastProducedModel is the model string that produced the most recent
 	// assistant message in this turn. Set after each successful LLM call in

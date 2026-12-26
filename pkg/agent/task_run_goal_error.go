@@ -22,7 +22,19 @@ func (te *TaskExecutor) pauseRunForGoalError(t *task.Task, taskSessionID string,
 
 // continueAfterInnerTry shares the five no-verdict retry branches, including
 // their storage-fault refusal. The existing steering text is left unchanged.
+//
+// #2181 F-O1D-1: a turn that ended while an approval card in the run's
+// helper tree was waiting spends no try. The loop holds (no new turn) until
+// the card is settled, then goes on with the same steering; a task that a
+// Stop or another writer ended during the hold settles as such instead.
 func (te *TaskExecutor) continueAfterInnerTry(ctx context.Context, t *task.Task, taskSessionID, why, steering string, store *session.UnifiedStore, run *activeRun, state *taskRunState) (runStep, string, string) {
+	if te.holdWhileTreeApprovalWaits(ctx, t, taskSessionID) {
+		if _, ok := te.afterApprovalHold(ctx, t, taskSessionID, run); !ok {
+			return runStepEnded, "", ""
+		}
+		te.appendRunSystemTranscript(t, taskSessionID, store, steering)
+		return runStepContinue, steering, ""
+	}
 	exhausted, reason, err := te.spendInnerTry(t, taskSessionID, why, state)
 	if err != nil {
 		return te.pauseRunForGoalError(t, taskSessionID, err)

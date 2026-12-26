@@ -162,17 +162,21 @@ func recordAskPendingToolCall(ts *turnState, callID session.ToolCallID, toolName
 // never as a top-level ToolCall field (ToolCall.yaml is
 // additionalProperties: false; Result is additionalProperties: true, so this
 // needs no contract change, spec §3.6).
+//
+// It returns the text it saved as Result["text"], so the live denial frame
+// (#2084) carries that exact value instead of rendering the sentence again.
 func settleAskToolCallTranscript(
 	ts *turnState,
 	callID session.ToolCallID,
 	toolName string,
 	args map[string]any,
 	reason string,
-) {
+) string {
 	if ts == nil {
-		return
+		return ""
 	}
 	cls, _ := ClassifyDenial(reason)
+	text := askDenialText(reason)
 	settled := session.ToolCall{
 		ID:         callID,
 		Tool:       toolName,
@@ -188,7 +192,7 @@ func settleAskToolCallTranscript(
 			// second time, is what keeps askDenialText itself the one
 			// production call site for "render this reason as transcript
 			// text" — not just an assertable-but-unused delegate.
-			"text":      askDenialText(reason),
+			"text":      text,
 			"reason":    reason,
 			"permanent": cls.Permanent,
 		},
@@ -201,10 +205,11 @@ func settleAskToolCallTranscript(
 	// never cost us the record of what happened.
 	if _, hadPending := ts.askPendingToolCalls.LoadAndDelete(callID); hadPending {
 		if replaceToolCallInTranscript(ts, callID, toolCallStatusPending, settled) {
-			return
+			return text
 		}
 	}
 	ts.appendToolCallTranscript(settled)
+	return text
 }
 
 // askDenialText renders the operator-facing one-liner for a non-approval

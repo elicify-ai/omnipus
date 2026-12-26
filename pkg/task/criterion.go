@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -150,8 +151,9 @@ func InferJudgment(c *AcceptanceCriterion) (JudgmentKind, error) {
 
 // CriterionProvenance is ADR-080 D-DOD's authority-layer tag: the layer a
 // criterion (typically a DoD item) was derived from, highest authority
-// first. Additive-optional — meaningful only on Goal.DoD items; absent/
-// ignored on regular acceptance criteria and on task/plan criteria.
+// first. Additive-optional — meaningful only on Goal.DoD items, a task's
+// paired goal record included (create_task and update_task take it on dod);
+// absent/ignored on acceptance criteria and on plan DoD items.
 type CriterionProvenance string
 
 // The four provenance layers (ADR-080 D-DOD), highest authority first.
@@ -168,16 +170,20 @@ const (
 	ProvenanceInferred CriterionProvenance = "inferred"
 )
 
+// CriterionProvenanceValues returns the four provenance layers as strings,
+// highest authority first: the one list behind the set_goal, create_task and
+// update_task schemas and IsValidCriterionProvenance.
+func CriterionProvenanceValues() []string {
+	return []string{
+		string(ProvenanceStated), string(ProvenanceWorkspace), string(ProvenanceFloor), string(ProvenanceInferred),
+	}
+}
+
 // IsValidCriterionProvenance reports whether p is a known provenance layer,
 // or empty (provenance is additive-optional and legitimately absent on
 // non-DoD criteria).
 func IsValidCriterionProvenance(p CriterionProvenance) bool {
-	switch p {
-	case "", ProvenanceStated, ProvenanceWorkspace, ProvenanceFloor, ProvenanceInferred:
-		return true
-	default:
-		return false
-	}
+	return p == "" || slices.Contains(CriterionProvenanceValues(), string(p))
 }
 
 // BehaviorScope enumerates CriterionBehavior.Scope (ADR-052 FR-034): whether

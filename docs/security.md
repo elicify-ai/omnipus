@@ -67,8 +67,9 @@ The chat switch is the one place that can turn Auto-approve **on** when the glob
 
 - **The program and its standard parameters are person-only.** They are set in **Settings → Third-party agents** (see [settings](settings.md#third-party-agents)). An agent that sends a `cli_path` is refused, and a worker's kind and command-line tool cannot change after it is created.
 - **Environment values are always masked.** A worker's stored environment values are shown as `••••••` when they are read back, in the web app or through `get_agent`.
-- **Standard parameters are shown in clear and the argument filter does not touch them, with one exception.** A model option (`--model`, or `-m` for Codex and opencode) is dropped when Omnipus passes the worker's own model, and the command preview and the audit name it. Everything else is passed to the tool exactly as typed, so keys and passwords belong in the worker's masked environment, never in the standard parameters.
-- **Agents can look, not change.** An agent can read a worker's saved program and parameters, read-only, and whether a run would start.
+- **In Settings, standard parameters are shown in clear, and the argument filter does not touch them, with one exception.** A model option (`--model`, or `-m` for Codex and opencode) is dropped when Omnipus passes the worker's own model, and the command preview and the audit name it. Everything else is passed to the tool exactly as typed, so keys and passwords belong in the worker's masked environment, never in the standard parameters.
+- **Agents can read these settings, not change them.** An agent that may use `get_agent` can read a worker's saved program, flags and standard parameters, and whether a run would start. Put keys and passwords in the environment values: those are never shown. Only a person can change the program and the standard parameters. An agent that may use `update_agent` can change a worker's own flags and environment values, but the stored environment values are never shown to it.
+- **Reading another agent.** Any agent that may call `get_agent` can read any agent's full definition, including its instructions. By default, that is every agent that runs on Omnipus itself. What an agent reads is normally kept in its saved chat and sent to the model provider it uses. Provider keys, connected-server credentials and program sign-ins are never part of it. Text that people write, such as the description and the instructions, comes back exactly as stored: Omnipus cannot recognise a password in ordinary text, so never write one there. In a chat, secrets that Omnipus itself stores are normally masked, but it cannot recognise any other password.
 
 ### Third-party agent programs and parameters
 
@@ -288,16 +289,22 @@ Each `grep` search that runs is recorded in the audit log — see "How to review
 
 ### Task, plan, scheduled and other unattended runs
 
-An unattended run has nobody present to answer a prompt. The same rule applies there as in a chat: anything Auto-approve would run in a chat also runs in an unattended run, and so does a call an operator `command_rules` rule or a running time allowance for that agent already covers. Anything that would still need a person is refused straight away; no approval card ever appears. In a task or plan run the agent is told:
+A task or plan run asks a person for approval only when one can be reached. Who started the run decides where the approval goes:
+
+- **You started it** (**Start Task**, **Create & Run now**, dragging to In Progress, the Calendar's **Run now**, or playing or approving a plan): the approval card appears in that run's own conversation.
+- **An agent started it from a chat with you** (its `run_task` or `execute_plan`): the approval card appears in that chat.
+- **Nobody can be reached** (the task's own Calendar trigger, the queue, an auto-advance, an agent start with no chat behind it, a recurring schedule, a heartbeat or the Judge): the call is refused straight away and no approval card appears.
+
+In every case, anything Auto-approve would run in a chat also runs, and so does a call an operator `command_rules` rule or a running time allowance for that agent already covers. When a task or plan run refuses a call, the agent is told:
 
 ```
-Task and plan runs never ask a person for approval. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked.
+Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked.
 ```
 
 and the task's conversation shows the call as:
 
 ```
-Not run: needs approval, and task and plan runs never ask.
+Not run: needs approval, and nobody can be asked in this run.
 ```
 
 The agent then reports what was blocked and the task ends **Failed** with its explanation. A scheduled run or a heartbeat shows its own wording instead:
@@ -306,7 +313,7 @@ The agent then reports what was blocked and the task ends **Failed** with its ex
 Not run: this is a headless scheduled run with no operator available to approve ask-policy tools.
 ```
 
-A skill that still needs an answer is refused the same way in a task or plan run, whether the agent loads it or installs an unverified one: the call shows `Not run: needs approval, and task and plan runs never ask.` and an install drops its staged copy. A running time allowance for the agent counts here like any other approval.
+A skill that still needs an answer follows the same rule. Where nobody can be asked, loading it or installing an unverified one is refused: the call shows `Not run: needs approval, and nobody can be asked in this run.` and an install drops its staged copy. A running time allowance for the agent counts here like any other approval.
 
 A shell command that would need a prompt (for example one that needs the network) is refused the same way; its error ends with `auto-denied: no operator attached to this headless/scheduled run to approve it`.
 
@@ -317,13 +324,17 @@ For example, with Auto-approve on, an unattended agent can write its report into
 | Where the chain started | Approvals |
 |---|---|
 | A chat with an agent, an agent's main chat, a channel conversation | Asked inline. A helper the agent starts asks in that same chat. |
-| A task — however it was started: **Start Task**, **Create & Run now**, dragging to In Progress, the Calendar's **Run now**, an agent's `run_task`, its own Calendar trigger, the queue or an auto-advance | Never asked; refused as above. |
-| A plan — started from a chat with `execute_plan` or by the plan engine — including every member task and the plan's automatic wakes | Never asked; refused as above. |
+| A task you started: **Start Task**, **Create & Run now**, dragging to In Progress, the Calendar's **Run now** | Asked in that task run's own conversation. |
+| A task an agent started with `run_task` from a chat with you | Asked in that chat. |
+| A task started by its own Calendar trigger, the queue or an auto-advance, or by an agent with no chat behind it | Never asked; refused as above. |
+| A plan you played or approved | Each member task asks in its own run's conversation. |
+| A plan an agent started with `execute_plan` from a chat with you | Every member task asks in that chat. |
+| A plan an agent started with no chat behind it, and every plan's automatic wakes | Never asked; refused as above. |
 | A recurring schedule, a per-agent heartbeat, the Judge | Never asked; refused with the scheduled wording. |
 
-A helper started inside a task or plan run is unattended too, however many levels down it is. Writing into a task's conversation yourself, or reviving a finished helper of a task, does not make the run attended. A message from a task to another agent's main chat is different: the receiving agent works in its own main chat, so its approvals are asked there. If Omnipus cannot tell where a chain started (for example its saved records are damaged), it treats the run as unattended and refuses.
+A helper started inside a task or plan run follows that run, however many levels down it is: it asks where the run asks and is refused where the run is refused. Writing into a task's conversation yourself does not change who is asked. Once a task or plan run has finished, something that wakes it again cannot ask: a call that needs approval is refused. A message from a task to another agent's main chat is different: the receiving agent works in its own main chat, so its approvals are asked there. If Omnipus cannot tell where a chain started (for example its saved records are damaged), it treats the run as unattended and refuses.
 
-This means the Omnipus agent's apply workflows — creating an agent or setting up a team — work from a chat only: if a task sends Omnipus to apply a plan, the run ends at the first step that needs your approval.
+This means the Omnipus agent's apply workflows — creating an agent or setting up a team — need someone who can be asked: if a run nobody can be asked in, such as a scheduled task, sends Omnipus to apply a plan, the run ends at the first step that needs your approval.
 
 On a host without an enforcing kernel sandbox (Windows, or the process sandbox not set to Enforce), Auto-approve runs only read-only shell commands and commands an operator `command_rules` allow rule covers, so more task runs end blocked there.
 
@@ -745,13 +756,56 @@ Logs written before this redaction was switched on (issue #914) are not rewritte
 
 Every `grep` search that runs adds one `path.search_roots` entry, however many files it matched. Expanded, it lists the folders searched and the folder the agent asked for. It never contains the search term or any file content. A `grep` refused because of the folder it named adds a `path.access_denied` entry with the tool, the path and the reason, the same as a refused `read_file`.
 
+## Signed-in browsers
+
+You can be signed in on several browsers at once: a laptop, a phone and a tablet, for example. **Settings → Sign-in** lists them (see [settings](settings.md#sign-in)), with this browser first.
+
+| Rule | What it means |
+|---|---|
+| Up to 10 browsers | Up to 10 browsers stay signed in at once. Signing in on an 11th ends the one used longest ago. Omnipus remembers the last use only while the server runs, so after the server restarts, browsers not used since then are ended first, earliest sign-in first. |
+| 24 hours | A sign-in lasts exactly 24 hours from the moment you signed in. Using it does not extend it. |
+| Sign out ends this browser only | **Sign out** in the account menu ends the browser you are using. Your other browsers stay signed in. |
+| App tokens are separate | Ending a browser never touches app tokens. A sign-in through the API (`POST /auth/login`) still makes an app token; up to 10 are kept and the oldest is dropped. |
+| After an update | A browser that was signed in before this release signs in once more. Old sign-ins are not carried over. |
+
+### End a browser you no longer use
+
+Open **Settings → Sign-in** and press **End** on that browser's row, or **Sign out other browsers…** to end every browser except this one. Both act at once after a confirmation.
+
+When a browser is ended:
+
+- Its next request and its live connections lead it to the sign-in screen. Its live connections close within 15 seconds.
+- Its temporary preview links (Library documents, mail, attachments) stop working. What it already downloaded stays on that device; ending it cannot take that back.
+- Messages it had not sent are not kept, because the ended browser may be the one that was lost. The sign-in screen says "You were signed out of this browser." and how many messages were not kept, or may not have been sent; check the chat before sending one of those again. After signing in, the browser returns to the place it was on.
+
+If that browser's page is reloaded by hand and the browser keeps no site storage (for example a private window with storage blocked), it forgets those counts and its place, and the sign-in screen opens on the home page with no notice.
+
+### If you lost a device or someone else has a sign-in
+
+| How you sign in | What to do |
+|---|---|
+| A local account (username and password on this server) | Sign in, choose **Sign out other browsers** in Settings → Sign-in, then change your password. Changing the password ends every sign-in and every app token, and stops the old password from signing in again. |
+| Through omnipus.ai (desktop app, hosted) | Sign in, choose **Sign out other browsers**, and secure your omnipus.ai account with its own settings. Changing the omnipus.ai password is not known to end sign-ins on this server, so do not rely on it. |
+
+### When an answer does not arrive or the server cannot save
+
+The section, and the account menu's **Sign out**, wait at most 15 seconds for the server. When no answer arrives, the screen does not know whether the action happened and says so; the Sign-in list then reloads and shows the current state.
+
+When the account menu's **Sign out** gets an error answer or no answer, the sign-in screen says that this browser's sign-in may still work. To end it for sure, sign in and choose **Sign out other browsers** in Settings → Sign-in.
+
+If the server cannot save that a browser was ended, it answers with an error, but the ended browser is refused at once and is no longer listed. The next successful save of any sign-in change removes it for good. If saving keeps failing and the server restarts before any save succeeds, that browser can sign in again until its 24 hours have passed.
+
+### Where sign-ins are kept
+
+Sign-ins are kept in their own file, `browser_sessions.json` in the Omnipus home folder, not in `config.json`. Agents cannot read it, and no tool can read or change sign-ins. Deleting the file signs every browser out; they all have to sign in again. The supported ways to end sign-ins are **Sign out other browsers** and changing the password.
+
 ## Mail metadata and temporary previews
 
 When you add an [email mailbox](connectors.md#how-to-add-an-email-mailbox), Omnipus keeps a small private cache so the mail panel opens quickly. What it holds is narrow: folder names, roles, and counters — encrypted at rest inside Omnipus's data directory, in a storage area named after a random identifier that never contains your address or folder names. Message lists, senders, subjects, and bodies are never written to disk; they live in memory only while you are viewing them. A **cache unavailable** warning means Omnipus could not prove that its own protections hold on your install (for example a disk or permission failure) — it is not a prompt to configure anything external, and mail keeps working live while the warning shows.
 
 The application refuses to write the mail cache if it cannot protect that private storage from being captured by version control in the data directory. Deleting a mailbox (or disabling it) erases that cache and the watching state; if a delete step fails, the removal reports **cleanup pending** with a retry key rather than claiming success, and the cleanup operation can finish the job afterwards. Removing the cache never deletes mail on your mail server, and it never touches files you saved from mail into a workspace — those are ordinary workspace files. Cache loss does not delete server mail; losing the credential master key can still make credentials unrecoverable, per ["How to manage saved secrets"](#how-to-manage-saved-secrets).
 
-Message previews are metadata-only: opening a preview issues a permission token that stores no message content. Every time a preview renders — the message view, each inline image — Omnipus fetches that piece fresh from your mail server within that one request, through the same shared connection pool and rate budget as the rest of the panel; nothing is kept after the request, the response is marked no-store, and remote images load only from the addresses that fetch recorded, only when you chose **Load images**. Attachments you open are fetched piece-by-piece rather than as whole messages, previews are capped at 25 MiB (use **Download** for larger files), and the preview controls — session limits, logout revocation, identical "not found" answers — apply throughout. Files you explicitly **Save** from mail become ordinary workspace files under the normal workspace rules; the temporary-preview restrictions end at the save.
+Message previews are metadata-only: opening a preview issues a permission token that stores no message content. Every time a preview renders — the message view, each inline image — Omnipus fetches that piece fresh from your mail server within that one request, through the same shared connection pool and rate budget as the rest of the panel; nothing is kept after the request, the response is marked no-store, and remote images load only from the addresses that fetch recorded, only when you chose **Load images**. Attachments you open are fetched piece-by-piece rather than as whole messages, previews are capped at 25 MiB (use **Download** for larger files), and the preview controls — session limits, revocation whenever a browser's sign-in ends (Sign out, End, Sign out other browsers, a password change, the 11th sign-in or the 24 hours running out; see [Signed-in browsers](#signed-in-browsers)), identical "not found" answers — apply throughout. Files you explicitly **Save** from mail become ordinary workspace files under the normal workspace rules; the temporary-preview restrictions end at the save.
 
 ## What child programs can see
 

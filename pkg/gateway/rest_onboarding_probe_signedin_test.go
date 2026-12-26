@@ -23,7 +23,7 @@ func (e *onboardAuthEnv) postProbe(t *testing.T, body string, authenticated bool
 	req.Header.Set("Content-Type", "application/json")
 	req.RemoteAddr = "203.0.113.77:54321"
 	if authenticated {
-		req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: platformSessionToken})
+		req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: e.sessionCookie})
 	}
 
 	w := httptest.NewRecorder()

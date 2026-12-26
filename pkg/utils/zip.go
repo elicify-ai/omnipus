@@ -2,12 +2,14 @@ package utils
 
 import (
 	"archive/zip"
+	"compress/flate"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
@@ -23,6 +25,54 @@ type ZipExtractionLimits struct {
 	// the owner exec bit keeps that one bit after extraction. No other bit
 	// is copied and no other file gains an exec bit.
 	OwnerExecDir string
+}
+
+// ErrZipRejected marks an extraction failure caused by the archive itself (a
+// broken limit, an unsafe or impossible entry, corrupt data), as opposed to a
+// storage fault on this machine. Such an error names the rule and the entry,
+// never entry content or a server path.
+var ErrZipRejected = errors.New("ZIP rejected")
+
+// zipRejectedError is an ErrZipRejected that keeps the text of err.
+type zipRejectedError struct{ err error }
+
+func (e *zipRejectedError) Error() string        { return e.err.Error() }
+func (e *zipRejectedError) Unwrap() error        { return e.err }
+func (e *zipRejectedError) Is(target error) bool { return target == ErrZipRejected }
+
+func rejectZip(format string, args ...any) error {
+	return &zipRejectedError{err: fmt.Errorf(format, args...)}
+}
+
+// isCorruptZip reports whether err comes from the archive's own bytes; any
+// other read or write error is a storage fault.
+func isCorruptZip(err error) bool {
+	var corrupt flate.CorruptInputError
+	return errors.Is(err, zip.ErrFormat) || errors.Is(err, zip.ErrAlgorithm) || errors.Is(err, zip.ErrChecksum) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &corrupt)
+}
+
+// entryPathError classifies a failure to create an entry's file or folder. A
+// name that no disk could hold, or that needs another entry to be both a file
+// and a folder, is the archive's fault; anything else stays a storage fault.
+func entryPathError(name string, err error) error {
+	for _, errno := range []error{syscall.ENOTDIR, syscall.EISDIR, syscall.ENAMETOOLONG, syscall.EINVAL} {
+		if errors.Is(err, errno) {
+			return rejectZip("zip entry %q has a path that cannot be created", entryLabel(name))
+		}
+	}
+	return fmt.Errorf("failed to create zip entry %q: %w", entryLabel(name), err)
+}
+
+// maxEntryLabelBytes bounds an entry name in an error text: a ZIP allows names
+// of 64 KiB, and the text reaches the caller, the log and the audit log.
+const maxEntryLabelBytes = 200
+
+func entryLabel(name string) string {
+	if len(name) <= maxEntryLabelBytes {
+		return name
+	}
+	return strings.ToValidUTF8(name[:maxEntryLabelBytes], "") + "..."
 }
 
 // ExtractZipFile extracts a ZIP archive from disk to targetDir.
@@ -44,12 +94,18 @@ func ExtractZipFileWithLimits(zipPath string, targetDir string, limits ZipExtrac
 		return errors.New("invalid ZIP extraction limits")
 	}
 	reader, err := zip.OpenReader(zipPath)
-	if err != nil {
-		return fmt.Errorf("invalid ZIP: %w", err)
+	// With GODEBUG=zipinsecurepath=0 an unsafe entry name comes back as
+	// ErrInsecurePath plus a usable reader: ignore only that error, so the path
+	// check below decides on the entry, by name, the same way in both modes.
+	if err != nil && !errors.Is(err, zip.ErrInsecurePath) {
+		if isCorruptZip(err) {
+			return rejectZip("invalid ZIP: %w", err)
+		}
+		return fmt.Errorf("failed to open ZIP: %w", err)
 	}
 	defer reader.Close()
 	if len(reader.File) > limits.MaxEntries {
-		return fmt.Errorf("ZIP has too many entries: %d exceeds %d", len(reader.File), limits.MaxEntries)
+		return rejectZip("ZIP has too many entries: %d exceeds %d", len(reader.File), limits.MaxEntries)
 	}
 	var declaredTotal uint64
 	for _, f := range reader.File {
@@ -57,10 +113,10 @@ func ExtractZipFileWithLimits(zipPath string, targetDir string, limits ZipExtrac
 			continue
 		}
 		if f.UncompressedSize64 > uint64(maxZipEntryBytes) {
-			return fmt.Errorf("zip entry %q is too large (%d bytes)", f.Name, f.UncompressedSize64)
+			return rejectZip("zip entry %q is too large (%d bytes)", entryLabel(f.Name), f.UncompressedSize64)
 		}
 		if f.UncompressedSize64 > uint64(limits.MaxExpandedBytes)-declaredTotal {
-			return fmt.Errorf("ZIP expanded size exceeds %d bytes", limits.MaxExpandedBytes)
+			return rejectZip("ZIP expanded size exceeds %d bytes", limits.MaxExpandedBytes)
 		}
 		declaredTotal += f.UncompressedSize64
 	}
@@ -80,7 +136,7 @@ func ExtractZipFileWithLimits(zipPath string, targetDir string, limits ZipExtrac
 		// Path traversal protection.
 		cleanName := filepath.Clean(f.Name)
 		if strings.HasPrefix(cleanName, "..") || filepath.IsAbs(cleanName) {
-			return fmt.Errorf("zip entry has unsafe path: %q", f.Name)
+			return rejectZip("zip entry has unsafe path: %q", entryLabel(f.Name))
 		}
 
 		destPath := filepath.Join(targetDir, cleanName)
@@ -89,26 +145,26 @@ func ExtractZipFileWithLimits(zipPath string, targetDir string, limits ZipExtrac
 		targetDirClean := filepath.Clean(targetDir)
 		if !strings.HasPrefix(filepath.Clean(destPath), targetDirClean+string(filepath.Separator)) &&
 			filepath.Clean(destPath) != targetDirClean {
-			return fmt.Errorf("zip entry escapes target dir: %q", f.Name)
+			return rejectZip("zip entry escapes target dir: %q", entryLabel(f.Name))
 		}
 
 		mode := f.FileInfo().Mode()
 
 		// Reject any symlink.
 		if mode&os.ModeSymlink != 0 {
-			return fmt.Errorf("zip contains symlink %q; symlinks are not allowed", f.Name)
+			return rejectZip("zip contains symlink %q; symlinks are not allowed", entryLabel(f.Name))
 		}
 
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(destPath, 0o755); err != nil {
-				return err
+				return entryPathError(f.Name, err)
 			}
 			continue
 		}
 
 		// Ensure parent directory exists.
 		if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
-			return err
+			return entryPathError(f.Name, err)
 		}
 
 		written, err := extractSingleFile(f, destPath, limits.MaxExpandedBytes-expandedBytes)
@@ -143,18 +199,21 @@ func keepsOwnerExec(cleanName string, mode os.FileMode, dir string) bool {
 func extractSingleFile(f *zip.File, destPath string, remainingExpandedBytes int64) (int64, error) {
 	// Check the uncompressed size from the header, if available.
 	if f.UncompressedSize64 > uint64(maxZipEntryBytes) {
-		return 0, fmt.Errorf("zip entry %q is too large (%d bytes)", f.Name, f.UncompressedSize64)
+		return 0, rejectZip("zip entry %q is too large (%d bytes)", entryLabel(f.Name), f.UncompressedSize64)
 	}
 
 	rc, err := f.Open()
 	if err != nil {
+		if isCorruptZip(err) {
+			return 0, rejectZip("failed to read zip entry %q: %w", entryLabel(f.Name), err)
+		}
 		return 0, fmt.Errorf("failed to open zip entry %q: %w", f.Name, err)
 	}
 	defer rc.Close()
 
 	outFile, err := os.Create(destPath)
 	if err != nil {
-		return 0, fmt.Errorf("failed to create file %q: %w", destPath, err)
+		return 0, entryPathError(f.Name, err)
 	}
 	// We don't return the close error via return, since it's not a named error return.
 	// Instead, we log to stderr and remove the partially written file as defensive cleanup.
@@ -182,13 +241,16 @@ func copyZipEntry(dst io.Writer, src io.Reader, name string, remainingExpandedBy
 	readLimit := min(maxZipEntryBytes, remainingExpandedBytes) + 1
 	written, err := io.CopyN(dst, src, readLimit)
 	if err != nil && !errors.Is(err, io.EOF) {
+		if isCorruptZip(err) {
+			return 0, rejectZip("failed to extract %q: %w", entryLabel(name), err)
+		}
 		return 0, fmt.Errorf("failed to extract %q: %w", name, err)
 	}
 	if written > remainingExpandedBytes {
-		return 0, fmt.Errorf("ZIP expanded size exceeds configured limit")
+		return 0, rejectZip("ZIP expanded size exceeds configured limit")
 	}
 	if written > maxZipEntryBytes {
-		return 0, fmt.Errorf("zip entry %q exceeds max size (%d bytes)", name, written)
+		return 0, rejectZip("zip entry %q exceeds max size (%d bytes)", entryLabel(name), written)
 	}
 	return written, nil
 }

@@ -38,8 +38,8 @@ func TestLoadConfig_ExtraUsers_NotTruncated_InMemory(t *testing.T) {
 		"providers": [],
 		"gateway": {
 			"users": [
-				{"username": "alice", "session_token_hash": "bcrypthash-alice"},
-				{"username": "bob", "session_token_hash": "bcrypthash-bob"}
+				{"username": "alice"},
+				{"username": "bob"}
 			]
 		}
 	}`
@@ -65,9 +65,9 @@ func TestLoadConfig_ExtraUsers_NotTruncated_OnDisk(t *testing.T) {
 		"providers": [],
 		"gateway": {
 			"users": [
-				{"username": "alice", "session_token_hash": "bcrypthash-alice"},
-				{"username": "bob", "session_token_hash": "bcrypthash-bob"},
-				{"username": "carol", "session_token_hash": "bcrypthash-carol"}
+				{"username": "alice"},
+				{"username": "bob"},
+				{"username": "carol"}
 			]
 		}
 	}`
@@ -100,7 +100,7 @@ func TestLoadConfig_SingleUser_NoOp(t *testing.T) {
 		"providers": [],
 		"gateway": {
 			"users": [
-				{"username": "alice", "session_token_hash": "bcrypthash-alice"}
+				{"username": "alice"}
 			]
 		}
 	}`
@@ -146,8 +146,8 @@ func TestLoadConfig_CLITokenRelocation_ExtraHumanAccountsUntouched(t *testing.T)
 		"providers": [],
 		"gateway": {
 			"users": [
-				{"username": "alice", "session_token_hash": "bcrypthash-alice"},
-				{"username": "bob", "session_token_hash": "bcrypthash-bob"},
+				{"username": "alice"},
+				{"username": "bob"},
 				{"username": "cli", "token_hash": "$2a$10$legacyclihash"}
 			]
 		}

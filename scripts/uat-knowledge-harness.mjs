@@ -45,8 +45,10 @@ const DEFAULT_BASE = 'http://127.0.0.1:5000';
  * `Warning: could not ensure cli token: ... open .../config.json: no such file`.
  * Observed on a clean run, not hypothesised.
  *
- * So the caller may pass the token that `POST /onboarding/complete` returns
- * instead. Falling back to cli.token keeps the ordinary path unchanged.
+ * No sign-in or onboarding answer carries a token (issue #2229), so the fix
+ * for that case is to write a config.json before the first start; the
+ * gateway then writes cli.token at start. A caller may still pass a token
+ * explicitly (--token / --token-file); otherwise cli.token is read.
  */
 export function resolveToken({ home, token, tokenFile }) {
   if (token) return token.trim();

@@ -48,6 +48,10 @@ type hubFrameMeta struct {
 	messageID string
 	agentID   string
 	content   string
+	// savedOnly marks a durable-only item (#2017): the transcript already
+	// holds what it shows — a saved Retry's settled record — so it is not
+	// unfinished turn state.
+	savedOnly bool
 }
 
 // Projection bounds (BE-DESIGN.md §3.1).
@@ -77,6 +81,12 @@ type projItem struct {
 	// namedCopy: a provider notice item holding a helper's top-chat copy
 	// (#1537), kept across this chat's own done.
 	namedCopy bool
+
+	// savedOnly: a durable-only item (#2017) — a saved Retry's preview
+	// group. The transcript's settled record covers it, so the projected
+	// copy serves only clients already bound (B06/B07); it is not an
+	// unfinished turn and never pins the hub against idle eviction.
+	savedOnly bool
 }
 
 // runningTool reports a tool call whose result has not been published yet.
@@ -109,7 +119,10 @@ type projSnapshotItem struct {
 }
 
 // active reports whether any turn is still unfinished — the gate that keeps
-// an idle-eviction sweep from dropping a hub mid-turn (§3.2).
+// an idle-eviction sweep from dropping a hub mid-turn (§3.2). A savedOnly
+// item (#2017 — a saved Retry's group) never counts: its settled record is
+// durable in the transcript, so after a saved Retry an idle chat's hub
+// stays evictable until the chat's next real turn.
 //
 // Sub-agent spans are deliberately NOT projection items (merge-review
 // F2/F3): ADR-091 persists every subagent_start/subagent_end into the
@@ -121,7 +134,12 @@ type projSnapshotItem struct {
 // hub answers a stale cursor with a snapshot (retention_exceeded), which
 // rebuilds open spans from the transcript.
 func (p *activeTurnProjection) active() bool {
-	return len(p.items) > 0
+	for _, it := range p.items {
+		if it != nil && !it.savedOnly {
+			return true
+		}
+	}
+	return false
 }
 
 func (p *activeTurnProjection) item(key, id string, kind hubFrameKind) *projItem {
@@ -175,6 +193,10 @@ func (p *activeTurnProjection) update(meta hubFrameMeta, frame []byte, sessionID
 		if meta.turnID != "" {
 			it.turnID = meta.turnID
 		}
+		// The newest publish for a key reclassifies it: a live turn's group
+		// is turn state again even if a saved Retry had marked the key
+		// durable-only (#2017).
+		it.savedOnly = meta.savedOnly
 		touched = "item:" + meta.key
 		if isProviderNoticeKey(meta.key) {
 			// #1537 FR-008: a turn's provider notices replay in the order

@@ -39,9 +39,18 @@ const (
 	previewRetryCodeChanged      = "preview_source_changed"
 	previewRetryCodeUnavailable  = "preview_renderer_unavailable"
 
+	// previewRetryCodeDuplicateID refuses a Retry whose requested call id is
+	// carried by more than one record in the chat (#1610): the settle addresses the physically last carrier of the
+	// id while the check reads the first, so no occurrence can be picked
+	// safely.
+	previewRetryCodeDuplicateID = "preview_call_id_not_unique"
+
 	previewRetryMsgNotInLibrary = "the preview's source is not a file of this session's workspace Library"
 	previewRetryMsgChanged      = "the source file changed since the preview"
 	previewRetryMsgUnavailable  = "the PDF renderer is not available"
+
+	// previewRetryMsgDuplicateID is the approved user-facing wording (#1610).
+	previewRetryMsgDuplicateID = "This preview cannot be retried here. Ask the agent to preview the file again."
 
 	// previewRetryReasonNotSaved is the unavailable_reason of a Retry that
 	// rendered but whose chat record could not be saved (contract
@@ -109,9 +118,18 @@ func (a *restAPI) handlePreviewRetry(w http.ResponseWriter, r *http.Request, ses
 		jsonSessionStorageError(w, "read", sessionID, err)
 		return
 	}
-	call, found := findPreviewToolCall(entries, toolCallID)
+	call, idCount, found := findPreviewToolCall(entries, toolCallID)
 	if !found {
 		jsonErr(w, http.StatusNotFound, "preview not found")
+		return
+	}
+	if idCount > 1 {
+		// #1610: more than one record carries this id,
+		// so no occurrence can be picked safely — the check above read the
+		// first, the settle would address the last, and picking either could
+		// show pages of the wrong file. Refused before admission and before
+		// any source read; nothing is opened, settled or written.
+		writePreviewRetryRefusal(w, sessionID, toolCallID, http.StatusConflict, previewRetryCodeDuplicateID)
 		return
 	}
 	rec, ok := previewRecordOf(call)
@@ -194,22 +212,38 @@ func writePreviewRetryRefusal(w http.ResponseWriter, sessionID, toolCallID strin
 		jsonErrCode(w, status, previewRetryMsgChanged, code)
 	case previewRetryCodeUnavailable:
 		jsonErrCode(w, status, previewRetryMsgUnavailable, code)
+	case previewRetryCodeDuplicateID:
+		// Approved user-facing wording (#1610).
+		jsonErrCode(w, status, previewRetryMsgDuplicateID, code)
 	default:
 		jsonErr(w, status, "internal server error")
 	}
 }
 
 // findPreviewToolCall returns the preview_document call with id in the
-// transcript (the call whose MediaFrame group carries that tool_call_id).
-func findPreviewToolCall(entries []session.TranscriptEntry, id string) (session.ToolCall, bool) {
+// transcript (the call whose MediaFrame group carries that tool_call_id),
+// together with idCount — how many tool-call records of ANY tool in this
+// one scan carry the id.
+//
+// #1610: the settle addresses the physically LAST
+// carrier of the id (transcript_effects.go::LocateChatToolCall) while this
+// check reads the FIRST, so with two carriers a Retry could render one
+// call's file and settle its result onto the other's record;
+// handlePreviewRetry refuses when idCount > 1. An empty id counts like any
+// other id here; the route refuses an empty REQUESTED id before this scan.
+func findPreviewToolCall(entries []session.TranscriptEntry, id string) (call session.ToolCall, idCount int, found bool) {
 	for _, entry := range entries {
-		for _, call := range entry.ToolCalls {
-			if string(call.ID) == id && call.Tool == previewToolName {
-				return call, true
+		for _, tc := range entry.ToolCalls {
+			if string(tc.ID) != id {
+				continue
+			}
+			idCount++
+			if !found && tc.Tool == previewToolName {
+				call, found = tc, true
 			}
 		}
 	}
-	return session.ToolCall{}, false
+	return call, idCount, found
 }
 
 // previewRecordOf reads the recorded file argument and preview record of a
@@ -447,8 +481,10 @@ func (a *restAPI) sendPreviewRetryFrame(ctx context.Context, msg bus.OutboundMed
 }
 
 // previewRetryPublishKey marks the context of a Retry result's publish
-// (webchat_channel.go::sendPreviewGroup keeps it out of the active-turn
-// projection).
+// (webchat_channel.go::sendPreviewGroup uses it to classify the frame: a
+// saved Retry's projection item is marked durable-only, #2017; an
+// unavailable Retry's frame stays out of the projection entirely — journal
+// only, B07).
 type previewRetryPublishKey struct{}
 
 func withPreviewRetryPublish(ctx context.Context) context.Context {

@@ -42,7 +42,7 @@
 // produced still renders, with an explicit marker, never dropped and never
 // fabricated; a file-search walk that stopped early states the bound it hit.
 
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -114,7 +114,22 @@ import {
   type FileSearchFn,
   type FileSearchHit,
   type FileSearchResponse,
+  type FileSearchSnapshot,
 } from './useFileSearch'
+import { LibrarySearchFilters } from './LibrarySearchFilters'
+import {
+  NO_FILTERS,
+  emptyWithFiltersSentence,
+  filterPhrases,
+  hasAnyFilter,
+  leftOutLine,
+  noFilesMatchFiltersSentence,
+  skipLineParts,
+  summaryLine,
+  type FileSearchFilters,
+} from './fileSearchFilters'
+import { formatLibrarySize } from '../LibraryEntryRow'
+import { formatRelative } from '@/lib/formatRelative'
 
 // Shared literal class strings keep the rendered classes unchanged without repeating their bundle payload.
 const searchMutedCaptionClass = "text-[length:var(--type-caption-size)] text-[var(--color-muted)]"
@@ -178,6 +193,40 @@ const FILE_SEARCH_TRUNCATED_REASON: Record<
  *  one did. */
 function truncatedRootLabel(root: string): string {
   return root === '' ? 'the workspace folder' : `the “${root}” mount`
+}
+
+/** How the summary and empty-state sentences name the searched folder. */
+function filesFolderLabel(folderPath: string): string {
+  return folderPath === '' ? 'the workspace root' : folderPath
+}
+
+/** What a files-mode request asked for — the displayed response's snapshot
+ *  (D-18), or the current controls while nothing is displayed yet. */
+type FilesRequestDescription = Pick<FileSearchSnapshot, 'folderPath' | 'words' | 'filters'>
+
+/** The files-mode summary line (#2205 15.6): with no filter, the existing
+ *  unfiltered sentence, unchanged; with filters, the filtered summary. */
+function filesModeLine(desc: FilesRequestDescription): string {
+  const folder = filesFolderLabel(desc.folderPath)
+  const phrases = filterPhrases(desc.filters)
+  if (phrases.length === 0) {
+    return `Searching file and folder names under “${folder}” — not note contents. This folder is not inside a knowledge base.`
+  }
+  return summaryLine({ words: desc.words, folder, phrases })
+}
+
+/** The files-mode empty state (10.1): words only, words + filters, or
+ *  filters alone. */
+function filesEmptySentence(desc: FilesRequestDescription): string {
+  if (!hasAnyFilter(desc.filters)) return `No results for “${desc.words}”.`
+  if (desc.words !== '') return emptyWithFiltersSentence(desc.words)
+  return noFilesMatchFiltersSentence(filesFolderLabel(desc.folderPath))
+}
+
+/** "1 result" / "12 results" — the polite announcement of a completed
+ *  files-mode request (section 11). */
+function filesResultsPhrase(n: number): string {
+  return `${n.toLocaleString('en-US')} ${n === 1 ? 'result' : 'results'}`
 }
 
 export interface LibrarySearchBarProps {
@@ -497,6 +546,54 @@ function highlightQuery(text: string, query: string): ReactNode {
   return out
 }
 
+/** A file hit's created day in the listing's short date style. */
+function fileHitShortDay(iso: string): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+/** #2205 D-6: a FILE hit's size and last-modified time in the Library
+ *  listing's own formats (formatLibrarySize, formatRelative with the exact
+ *  time as the title), plus its creation day while a Created filter is on.
+ *  Directory hits carry none of these and render nothing here. */
+function FileHitMetadata({ hit }: { hit: FileSearchHit }) {
+  const parts: ReactNode[] = []
+  if (hit.size_bytes !== undefined) parts.push(<span key="size">{formatLibrarySize(hit.size_bytes)}</span>)
+  if (hit.modified_at !== undefined) {
+    parts.push(
+      <span key="modified" title={hit.modified_at}>
+        {formatRelative(hit.modified_at)}
+      </span>,
+    )
+  }
+  if (hit.created_at !== undefined) {
+    parts.push(
+      <span key="created" title={hit.created_at}>
+        {`Created ${fileHitShortDay(hit.created_at)}`}
+      </span>,
+    )
+  }
+  if (parts.length === 0) return null
+  return (
+    <span
+      data-testid="file-search-hit-metadata"
+      className="flex flex-wrap items-center gap-x-[var(--space-1)] text-[length:var(--type-caption-size)] text-[var(--color-muted)]"
+    >
+      {parts.flatMap((part, i) =>
+        i === 0
+          ? [part]
+          : [
+              <span key={`sep-${i}`} aria-hidden="true">
+                ·
+              </span>,
+              part,
+            ],
+      )}
+    </span>
+  )
+}
+
 /** One FileSearchHit — a NAME match (path only) or a CONTENT match (path,
  *  line number, excerpt, and up to 5 lines of optional context on each side —
  *  unified-search-and-grep-spec.md US-2 AS-1/AS-2, wire contract sketch §6).
@@ -563,6 +660,7 @@ function FileHitRow({
             </Badge>
           )}
         </span>
+        {!isDir && <FileHitMetadata hit={hit} />}
         {isContent && (
           <div className="w-full font-mono text-[length:var(--type-utility-xs-size)] leading-snug text-[var(--color-muted)]">
             {hit.context_before?.map((line, i) => (
@@ -600,6 +698,14 @@ function FileSearchStatsFooter({ stats }: { stats: FileSearchResponse['stats'] }
   if (stats.files_filtered_glob !== undefined && stats.files_filtered_glob > 0) {
     parts.push(`${stats.files_filtered_glob.toLocaleString('en-US')} excluded by filters`)
   }
+  // #2205 D-7: candidates rejected by the type filter and by a date or
+  // size filter are separate reasons, each named when above zero.
+  parts.push(
+    ...skipLineParts({
+      filteredType: stats.files_filtered_type ?? 0,
+      filteredMetadata: stats.files_filtered_metadata ?? 0,
+    }),
+  )
   if (stats.files_skipped_problems > 0) {
     parts.push(`${stats.files_skipped_problems.toLocaleString('en-US')} unreadable`)
   }
@@ -650,6 +756,12 @@ export function LibrarySearchBar({
   const hookQuery = queryTooLong ? '' : text
   const [openView, setOpenView] = useState<{ view: string; label: string } | null>(null)
   const inputId = useId()
+  const inputRef = useRef<HTMLInputElement>(null)
+  // #2205 D-13: the files-mode filters live here, in the bar's own state —
+  // they survive typing, clearing the words, folder moves, a knowledge-base
+  // visit and opening a hit; they reset only when the bar unmounts (the
+  // Library panel closes). Nothing is saved and nothing goes into the URL.
+  const [fileFilters, setFileFilters] = useState<FileSearchFilters>(NO_FILTERS)
 
   const {
     isActive: vaultIsActive,
@@ -708,10 +820,19 @@ export function LibrarySearchBar({
     // must name the query that actually produced them, not the live
     // keystrokes in the box.
     debouncedQuery: filesDebouncedQuery,
+    // #2205 D-18: the request that produced filesResponse, and whether a
+    // newer one is still pending.
+    snapshot: filesSnapshot,
+    isShowingPrevious: filesIsShowingPrevious,
   } = useFileSearch({
     workspaceId,
     folderPath,
-    query: hookQuery,
+    // #2205 D-20: the raw text plus a separate validity flag — over-long
+    // text sends nothing even with filters, while EMPTY text with a filter
+    // is a filters-only listing (US-6), so empty must not mean invalid.
+    query: text,
+    wordsValid: !queryTooLong,
+    filters: fileFilters,
     enabled: isFilesMode,
     ...(debounceMs === undefined ? {} : { debounceMs }),
     ...(searchFilesFn === undefined ? {} : { searchFn: searchFilesFn }),
@@ -726,6 +847,15 @@ export function LibrarySearchBar({
   // a file-search error (isFilesMode is false there, so filesError is
   // always null anyway) — the detection failure IS the error to show.
   const error = isVaultMode ? vaultError : detectionError !== undefined ? new Error(detectionError) : filesError
+
+  // #2205 D-18: files-mode copy describes the DISPLAYED response's request;
+  // before any response is shown it describes the request being made now.
+  const filesDescription: FilesRequestDescription = filesSnapshot ?? {
+    folderPath,
+    words: queryTooLong ? '' : text.trim(),
+    filters: fileFilters,
+  }
+  const filesWithoutCreatedDate = filesResponse?.stats.files_without_created_date ?? 0
 
   // Back to "All" whenever a fresh query starts — a filter chosen for a
   // previous query carrying over silently could hide every hit of a new one.
@@ -868,6 +998,7 @@ export function LibrarySearchBar({
           {ariaLabel}
         </label>
         <Input
+          ref={inputRef}
           id={inputId}
           type="search"
           value={text}
@@ -889,6 +1020,22 @@ export function LibrarySearchBar({
           </IconButton>
         )}
       </div>
+
+      {/* #2205 D-12: the filter row exists only in files mode — never inside
+          a knowledge base, never with no workspace, and not while detection
+          is still deciding which of the two this folder is. */}
+      {isFilesMode && (
+        <LibrarySearchFilters
+          value={fileFilters}
+          onChange={setFileFilters}
+          onClearAll={() => {
+            setFileFilters(NO_FILTERS)
+            // The button that was just pressed disappears with the filters;
+            // keep keyboard focus somewhere meaningful.
+            inputRef.current?.focus()
+          }}
+        />
+      )}
 
       {queryTooLong && (
         <p role="alert" data-testid="library-search-query-too-long" className="text-[length:var(--type-utility-xs-size)] leading-snug text-[var(--color-error)]">
@@ -916,7 +1063,23 @@ export function LibrarySearchBar({
                 ? isInsideCollection
                   ? `Searching the whole knowledge base${collectionDisplayName ? ` “${collectionDisplayName}”` : ''} — this folder is inside it.`
                   : `Searching this knowledge base${collectionDisplayName ? ` “${collectionDisplayName}”` : ''}.`
-                : `Searching file and folder names under “${folderPath === '' ? 'the workspace root' : folderPath}” — not note contents. This folder is not inside a knowledge base.`}
+                : filesModeLine(filesDescription)}
+            </p>
+          )}
+
+          {/* #2205 BS-45: kept results are marked while a newer request runs;
+              the line above still describes them (D-18). */}
+          {!error && isFilesMode && filesIsShowingPrevious && (
+            <p data-testid="library-search-files-previous" className={searchSummaryClass}>
+              Showing previous results while searching…
+            </p>
+          )}
+
+          {/* #2205 D-15: candidates of unknown creation date left out by a
+              Created filter — counted by the server, stated here. */}
+          {!error && isFilesMode && filesWithoutCreatedDate > 0 && (
+            <p data-testid="library-search-files-no-created-date" className={searchSummaryClass}>
+              {leftOutLine(filesWithoutCreatedDate)}
             </p>
           )}
 
@@ -973,6 +1136,15 @@ export function LibrarySearchBar({
               <p data-testid="library-search-busy" className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
                 Searching…
               </p>
+            )}
+            {/* #2205 section 11: one polite announcement per completed
+                files-mode request with hits (the empty state announces
+                itself); the left-out sentence is part of the same update. */}
+            {!isBusy && !error && !isVaultMode && filesResponse && filesResponse.hits.length > 0 && (
+              <span data-testid="library-search-files-announcement" className="sr-only">
+                {filesResultsPhrase(filesResponse.hits.length)}.
+                {filesWithoutCreatedDate > 0 ? ` ${leftOutLine(filesWithoutCreatedDate)}` : ''}
+              </span>
             )}
           </div>
 
@@ -1192,13 +1364,14 @@ export function LibrarySearchBar({
                       the debounce window it can already name a query that
                       has not run yet, while `filesResponse` (and this empty
                       state) still belongs to the PREVIOUS one.
-                      filesDebouncedQuery is the query that actually produced
-                      this response — the retention of the stale response
-                      itself is load-bearing for the 429 grace path
+                      filesDescription (the response's own snapshot, #2205
+                      D-18) names the words, folder and filters that actually
+                      produced this response — the retention of the stale
+                      response itself is load-bearing for the 429 grace path
                       (useFileSearch.ts) and must stay; only the label
                       changes. */}
                   <p role="status" data-testid="library-search-empty" className={searchMutedNoticeClass}>
-                    No results for “{filesDebouncedQuery}”.
+                    {filesEmptySentence(filesDescription)}
                   </p>
                   {/* Finding F-K, sharpest case: a file can be visible in
                       the listing, pruned from search by .gitignore, and
@@ -1221,7 +1394,7 @@ export function LibrarySearchBar({
                         // actually produced these hits, not the live text —
                         // see the empty-state comment above for why they can
                         // differ during the debounce window.
-                        query={filesDebouncedQuery}
+                        query={filesSnapshot?.words ?? filesDebouncedQuery}
                         // Finding R-2: a directory hit must be opened as a
                         // FOLDER or not at all — falling through to openFile
                         // (which addresses a NOTE/file, not a container)

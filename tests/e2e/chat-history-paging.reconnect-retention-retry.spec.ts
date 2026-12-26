@@ -150,7 +150,7 @@ seededHistoryTest({ label: 'snapshot', count: 3400 })('T24 B26: boot-mismatch sn
   const pagesBefore = history.traffic.pages.length;
   await history.gateway.kill9();
   await history.gateway.restart({ relogin: false }); // Keep this browser's single-slot cookie/session.
-  await waitForConnected(page);
+  await waitForConnected(page, { timeout: 35_000 }); // longest fast-phase reconnect pause is 30 s (src/lib/ws.ts)
   await expect.poll(() => history.traffic.frames.slice(before).filter((f) => f.type === 'catch_up_complete' && f.session_id === history.sessionId).length).toBe(1);
   const fresh = history.snapshot();
   expect(fresh.reason).toBe('boot_mismatch');
@@ -184,7 +184,7 @@ seededHistoryTest({ label: 'refresh', count: 3400 })('T24 B47 B10: failed range 
     const completeBefore = history.traffic.frames.length;
     await history.gateway.kill9();
     await history.gateway.restart({ relogin: false });
-    await waitForConnected(page);
+    await waitForConnected(page, { timeout: 35_000 }); // longest fast-phase reconnect pause is 30 s (src/lib/ws.ts)
     await expect.poll(() => history.traffic.frames.slice(completeBefore).filter((f) => f.type === 'catch_up_complete').length).toBe(1);
     await held.requested;
     await expect(page.getByText('Refreshing loaded messages…', { exact: true })).toBeVisible();
@@ -310,7 +310,10 @@ for (const survival of ['anchor-kept', 'anchor-gone', 'none'] as const) {
     expect(receipts.reduce((sum, receipt) => sum + receipt.removed_partitions, 0),
       'all originally selected partitions really expired through the retention owner').toBe(expired.length);
     await history.gateway.restart({ relogin: false });
-    await waitForConnected(page);
+    // The page kept retrying while the gateway was down. In the fast retry phase its pause grows to at most 30 s (MAX_FAST_DELAY_MS in
+    // src/lib/ws.ts; the phase lasts about 3 min of outage, far longer than this test), so the first attempt after the restart can start up to
+    // 30 s late. 35 s covers that longest fast-phase pause; the default 15 s did not (#1801 sighted again).
+    await waitForConnected(page, { timeout: 35_000 });
     await expect.poll(() => history.traffic.frames.slice(before).filter((f) => f.type === 'catch_up_complete').length).toBe(1);
     if (survival === 'none') {
       await expect(page.getByText('These loaded messages have expired.', { exact: true })).toBeVisible();
@@ -361,7 +364,7 @@ test('T24 B47:500 held tool groups can require MORE than5 bounded byte-limited r
   history.gateway.assertStoppedForFixture();
   const before = history.traffic.pages.length;
   await history.gateway.restart({ relogin: false });
-  await waitForConnected(page);
+  await waitForConnected(page, { timeout: 35_000 }); // longest fast-phase reconnect pause is 30 s (src/lib/ws.ts)
   await expect.poll(() => history.traffic.pages.slice(before).filter((p) => new URL(p.url).searchParams.has('window_start')).length,
     { message: 'D-F1 range refresh must not stop at an invented five-request cap' }).toBeGreaterThan(5);
   await expect(page.getByText('Refreshing loaded messages…', { exact: true })).toHaveCount(0);

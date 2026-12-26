@@ -5,11 +5,40 @@ import { execFileSync } from 'node:child_process';
 import { expect } from '@playwright/test';
 import { test, fixtureId } from './fixtures/chat-history-paging/harness';
 import { prefixFixtureDays } from './fixtures/chat-history-paging/day-fixtures';
-import { seedChatHistoryDayPartitions } from './fixtures/chat-history';
+import { seedChatHistoryDayPartitions, type ChatHistoryFixtureReceipt } from './fixtures/chat-history';
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 1000 } });
 test.describe.configure({ retries: 0 });
-test.setTimeout(600_000); //100,000 real fsynced writes/90 actual partitions: Fly only.
+test.setTimeout(600_000); //Behaviour budget; the writes below have their own: Fly only.
+
+// Writing the two histories (101,400 real fsynced records over 90 partitions) is
+// preparation, not the behaviour under test, and on a hosted runner it can use up
+// the whole 600 s test budget by itself. It runs as a fixture with its own
+// timeout, which Playwright does not count against the test timeout.
+const PREPARATION_BUDGET_MS = 30 * 60_000;
+const prefixTest = test.extend<{ seededPrefixes: { other: string; setup: ChatHistoryFixtureReceipt[] } }>({
+  seededPrefixes: [async ({ history }, use, info) => {
+    const started = performance.now();
+    const other = history.ids.otherSession.id;
+    const setup: ChatHistoryFixtureReceipt[] = [];
+    // Both identities were created on the initial boot. Keep their historical
+    // seeds in ONE stopped window: restarting after only the first seed stamps
+    // today's day on the still-empty second session and correctly forbids its
+    // first historical append. Dates, writer and receipt assertions are unchanged.
+    await history.gateway.kill9();
+    history.gateway.assertStoppedForFixture();
+    for (const [id, prefix] of [[history.sessionId, 1000], [other, 100000]] as const) {
+      setup.push(await seedChatHistoryDayPartitions(history.gateway, id, prefixFixtureDays(prefix, history.ids.agent.id)));
+    }
+    await history.gateway.restart();
+    const durationMs = Math.round(performance.now() - started);
+    console.log(`[T18] preparation took ${Math.round(durationMs / 1000)}s (budget ${PREPARATION_BUDGET_MS / 1000}s)`);
+    await info.attach('prefix-seed-setup', { contentType: 'application/json', body: JSON.stringify({
+      duration_ms: durationMs, setup_timeout_ms: PREPARATION_BUDGET_MS, behaviour_timeout_ms: info.timeout,
+    }) });
+    await use({ other, setup });
+  }, { scope: 'test', timeout: PREPARATION_BUDGET_MS }],
+});
 
 function historyDiagnostics(file: string) {
   const text = fs.readFileSync(file, 'utf8');
@@ -18,19 +47,8 @@ function historyDiagnostics(file: string) {
     .filter((row) => row.message === 'history_page' && row.event === 'history_page' && row.carrier === 'rest_messages' && row.outcome === 'success');
 }
 
-test('T18 B21 B22:equal suffix after1000 and100000 prefixes has bounded physical I/O and stable restart positions', async ({ history, page }, info) => {
-  const other = history.ids.otherSession.id;
-  const setup = [];
-  // Both identities were created on the initial boot. Keep their historical
-  // seeds in ONE stopped window: restarting after only the first seed stamps
-  // today's day on the still-empty second session and correctly forbids its
-  // first historical append. Dates, writer and receipt assertions are unchanged.
-  await history.gateway.kill9();
-  history.gateway.assertStoppedForFixture();
-  for (const [id, prefix] of [[history.sessionId, 1000], [other, 100000]] as const) {
-    setup.push(await seedChatHistoryDayPartitions(history.gateway, id, prefixFixtureDays(prefix, history.ids.agent.id)));
-  }
-  await history.gateway.restart();
+prefixTest('T18 B21 B22:equal suffix after1000 and100000 prefixes has bounded physical I/O and stable restart positions', async ({ history, page, seededPrefixes }, info) => {
+  const { other, setup } = seededPrefixes;
   await history.authenticate();
   const expected40 = Array.from({ length: 40 }, (_, n) => fixtureId('equal-suffix', 160 + n));
   const before = historyDiagnostics(history.logPath).length;

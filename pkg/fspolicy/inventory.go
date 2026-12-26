@@ -46,6 +46,7 @@ var ProtectedInventoryNames = []string{
 	// Root of trust / config (existing secret set).
 	"master.key",
 	"credentials.json",
+	"browser_sessions.json", // #1096 FR-100: browser sign-in hashes
 	"config.json",
 	"cli.token",
 	"auth.json",

@@ -2,8 +2,8 @@
 // wait for a gateway restart (Settings redesign #1519, FR-035, FR-038,
 // FR-039, FR-062). Reads GET /config/pending-restart (both reasons:
 // restart_required and apply_failed). Show changes lists each entry's label,
-// running value and saved value. A Callout (warning) with two Buttons — no
-// new kit component.
+// running value and saved value in words ("Now: off. After the restart:
+// on."). A Callout (warning) with two Buttons — no new kit component.
 
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { ArrowClockwise } from '@phosphor-icons/react'
@@ -53,9 +53,43 @@ export function pendingKeyLabel(key: string): string {
   return key
 }
 
-function show(v: unknown): string {
+/** Units shown after a number, per dotted key (F55). */
+const KEY_UNITS: Record<string, string> = {
+  'tools.run_in_workspace.warmup_timeout_seconds': 'seconds',
+  'storage.retention.session_days': 'days',
+  'storage.retention.memory_retros_days': 'days',
+  'sandbox.rate_limits.max_agent_llm_calls_per_hour': 'per hour',
+  'sandbox.rate_limits.max_agent_tool_calls_per_minute': 'per minute',
+  'planning.goal_reminder_quiet_seconds': 'seconds',
+  'planning.goal_stalled_checkin_minutes': 'minutes',
+}
+
+/** Words for the fixed choices, as the sections name them (F55). */
+const KEY_CHOICES: Record<string, Record<string, string>> = {
+  'sandbox.mode': { enforce: 'Enforce', permissive: 'Permissive', off: 'Off' },
+  'sandbox.filesystem_model': { confined: 'Confined', open: 'Open' },
+  'sandbox.prompt_injection_level': { low: 'Low', medium: 'Medium', high: 'High' },
+  'gateway.host': { '127.0.0.1': 'Localhost only', '0.0.0.0': 'All interfaces' },
+  'gateway.log_level': { debug: 'debug', info: 'info', warn: 'warn', error: 'error' },
+}
+
+/**
+ * A running or saved value in words (F55): On/Off for a switch, a number with
+ * its unit, a fixed choice by its name, "none" for an empty list and
+ * "not set" for empty text. Only a value the gateway does not know (null;
+ * for apply_failed that means unknown in the contract) reads "unknown" —
+ * a null is never guessed to be Off or none. JSON is the last resort for a
+ * value with no plainer form.
+ */
+export function pendingValueWords(v: unknown, key = ''): string {
   if (v === null || v === undefined) return 'unknown'
-  if (typeof v === 'string') return v || 'empty'
+  if (typeof v === 'boolean') return v ? 'On' : 'Off'
+  if (typeof v === 'number') return KEY_UNITS[key] ? `${v} ${KEY_UNITS[key]}` : String(v)
+  if (typeof v === 'string') {
+    if (v === '') return 'not set'
+    return KEY_CHOICES[key]?.[v] ?? v
+  }
+  if (Array.isArray(v)) return v.length ? v.map((item) => pendingValueWords(item)).join(', ') : 'none'
   return JSON.stringify(v)
 }
 
@@ -139,7 +173,11 @@ export function RestartBanner({
   }
   const n = entries.length
   return (
-    <Callout variant="warning" className="mb-[var(--space-3)]" data-testid="settings-restart-banner">
+    // F55: a container query, not a viewport one — the banner sits in the
+    // Settings column, which is narrow on a phone and beside the section list
+    // on a tablet. Below 36rem the buttons wrap under the text, so the text
+    // keeps the full width instead of a 90 px strip.
+    <Callout variant="warning" className="@container mb-[var(--space-3)] flex-wrap" data-testid="settings-restart-banner">
       <CalloutTitle>
         {n} saved {n === 1 ? 'change waits' : 'changes wait'} for a gateway restart
       </CalloutTitle>
@@ -148,14 +186,14 @@ export function RestartBanner({
         <ul id="settings-pending-list" className="mt-[var(--space-1)] space-y-[var(--space-0-5)] text-[length:var(--type-body-compact-size)]">
           {entries.map((e) => (
             <li key={e.key}>
-              <span className="font-medium">{e.label}</span>: running <span>{show(e.appliedValue)}</span>, after the restart{' '}
-              <span>{show(e.persistedValue)}</span> ·{' '}
-              <span>{e.reason === 'apply_failed' ? 'saved, not applied' : 'needs a restart'}</span>
+              <span className="font-medium">{e.label}</span> — Now: <span>{pendingValueWords(e.appliedValue, e.key)}</span>. After the
+              restart: <span>{pendingValueWords(e.persistedValue, e.key)}</span>.{' '}
+              <span className="text-[var(--color-muted)]">({e.reason === 'apply_failed' ? 'saved, not applied' : 'needs a restart'})</span>
             </li>
           ))}
         </ul>
       )}
-      <CalloutActions>
+      <CalloutActions className="@max-xl:ml-0 @max-xl:basis-full">
         <Button ref={setRestartRef} variant="outline" size="sm" onClick={onRestartNow}>
           Restart now
         </Button>

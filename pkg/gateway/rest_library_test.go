@@ -38,7 +38,14 @@ func buildLibraryTestAPI(t *testing.T) (*restAPI, string) {
 	tmpDir := t.TempDir()
 
 	cfg := &config.Config{
-		Gateway: config.GatewayConfig{Host: "127.0.0.1", Port: 8080},
+		Gateway: config.GatewayConfig{
+			Host: "127.0.0.1", Port: 8080,
+			// The account the mint helper's browser sign-in authenticates as
+			// (FR-092: a cookie request resolves against the sign-in store AND
+			// the configured users). Only middleware-driven requests in this
+			// file authenticate; direct handler calls are unaffected.
+			Users: []config.UserConfig{{Username: "library-preview-user"}},
+		},
 		Agents: config.AgentsConfig{
 			Defaults: config.AgentDefaults{
 				Home: tmpDir, DefaultModel: config.DefaultModel{Model: "test-model"}, MaxTokens: 4096},

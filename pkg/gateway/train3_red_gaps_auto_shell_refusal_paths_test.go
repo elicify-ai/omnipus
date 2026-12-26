@@ -40,7 +40,7 @@ import (
 // settled transcript row, the denial classification, and the audit row. The
 // expected values are the amendment R4 literals (l11263Reason/l11263Model/
 // l11263Transcript), never read off the implementation.
-func requireCanonicalTaskPlanBashRefusal(t *testing.T, h *l11263Harness, worker *l11263Provider, callID, sessionID string) {
+func requireCanonicalTaskPlanBashRefusal(t *testing.T, h *l11263Harness, worker *l11263Provider, callID, sessionID, wantModel string) {
 	t.Helper()
 	result, ok := worker.result(callID)
 	require.True(t, ok, "the worker receives an immediate result")
@@ -48,7 +48,7 @@ func requireCanonicalTaskPlanBashRefusal(t *testing.T, h *l11263Harness, worker 
 	require.NoError(t, json.Unmarshal([]byte(result), &denial), "a structured refusal, not free text: %s", result)
 	assert.Equal(t, map[string]any{
 		"error": "permission_denied", "tool": "bash", "reason": l11263Reason,
-		"permanent": true, "message": l11263Model,
+		"permanent": true, "message": wantModel, // CA-ordered expected-text change (CA 07:12Z): each test passes its literal
 	}, denial)
 
 	entries, err := h.api.agentLoop.GetSessionStore().ReadTranscript(sessionID)
@@ -80,10 +80,11 @@ func TestTrain3Fix1_AutoShellNoSandboxEscalationInATaskIsTheTaskPlanRefusal(t *t
 	worker := l11263Script(call, l11263Claim())
 	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker})
 	created := h.createTask(t, "")
-	h.startBoard(t, created)
+	h.startScheduled(t, created) // CA-ordered start change (CA 06:55Z), assertions unchanged
 	final := h.awaitTask(t, created.Id)
 	h.requireTaskOrigin(t, final.SessionID)
-	requireCanonicalTaskPlanBashRefusal(t, h, worker, "nosandbox-shell", final.SessionID)
+	requireCanonicalTaskPlanBashRefusal(t, h, worker, "nosandbox-shell", final.SessionID,
+		`Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked. Refused call: tool "bash", command "touch notes/x". Rule: the tool's policy is ask, and nobody can answer an approval in this run; to let it run unattended, allow this command for the tool.`) // CA-ordered expected-text change (CA 07:12Z)
 }
 
 // TestTrain3Fix1_AutoShellRuleAskEscalationInATaskIsTheTaskPlanRefusal drives
@@ -98,8 +99,9 @@ func TestTrain3Fix1_AutoShellRuleAskEscalationInATaskIsTheTaskPlanRefusal(t *tes
 			cfg.Sandbox.CommandRules = []shellrule.Rule{{Binary: "echo", Action: shellrule.ActionAsk}}
 		})
 	created := h.createTask(t, "")
-	h.startBoard(t, created)
+	h.startScheduled(t, created) // CA-ordered start change (CA 06:55Z), assertions unchanged
 	final := h.awaitTask(t, created.Id)
 	h.requireTaskOrigin(t, final.SessionID)
-	requireCanonicalTaskPlanBashRefusal(t, h, worker, "ruleask-shell", final.SessionID)
+	requireCanonicalTaskPlanBashRefusal(t, h, worker, "ruleask-shell", final.SessionID,
+		`Nobody can be asked for approval in this run. This call needed approval and was refused. Do not retry; finish what you can and report what was blocked. Refused call: tool "bash", command "echo rule-ask-control". Rule: the tool's policy is ask, and nobody can answer an approval in this run; to let it run unattended, allow this command for the tool.`) // CA-ordered expected-text change (CA 07:12Z)
 }

@@ -56,6 +56,7 @@ import { TaskRunsList } from '@/components/workspaces/TaskRunsList'
 import { TaskActivityChip } from '@/components/workspaces/TaskActivityChip'
 import { StatusBadge } from '@/components/workspaces/StatusBadge'
 import { STATUS_OPTIONS } from '@/components/workspaces/taskStatusConfig'
+import { isTaskCancelled, taskDisplayLabel } from '@/lib/statusColors'
 import { formatDateTime } from '@/lib/dateFormat'
 import {
   Play,
@@ -807,7 +808,10 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
               (o) => o.value === task.status || !isStatusDisabled(o.value),
             ).map((o) => ({
               value: o.value,
-              label: o.label,
+              // #2181 (founder 21 Dec 2026 16:16Z): the current status of a
+              // task the person stopped reads with the existing "Cancelled"
+              // label (taskDisplayLabel), as on the board card, not "Failed".
+              label: o.value === task.status && isTaskCancelled(task) ? taskDisplayLabel(task) : o.label,
               className: cn('text-[length:var(--type-utility-xs-size)]', statusOptionTextClass(o.value)),
             }))}
           />

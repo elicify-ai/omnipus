@@ -81,8 +81,11 @@ func newSendOriginSrvMode(t *testing.T, provider providers.LLMProvider, validate
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
-	cookie, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err, "SETUP: mint cookie + hash")
+	// FR-100 seeding (spec line 287, P3-B ruling 1): the sign-in lives in
+	// browser_sessions.json under $OMNIPUS_HOME; the cookie is
+	// "<id>.<secret>" (FR-077). The old single-slot session_token_hash
+	// seeding is removed (spec line 289).
+	cookie, _ := laneCSeedStoreUser(t, home, "so-user")
 	// The CLI token follows the production double-hash shape (see
 	// wu3_1063_mcp_cli_token_test.go): Hash = bcrypt(bcrypt(plain)).
 	cliPlain := []byte(soCLI)
@@ -94,7 +97,7 @@ func newSendOriginSrvMode(t *testing.T, provider providers.LLMProvider, validate
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
 			Host: "127.0.0.1", Port: 0,
-			Users:           []config.UserConfig{{Username: "so-user", SessionTokenHash: config.BcryptHash(hash)}},
+			Users:           []config.UserConfig{{Username: "so-user"}},
 			CLIToken:        &cliToken,
 			ValidateInbound: validate,
 		},
@@ -108,7 +111,7 @@ func newSendOriginSrvMode(t *testing.T, provider providers.LLMProvider, validate
 	t.Cleanup(msgBus.Close)
 	al := mustAgentLoop(t, cfg, msgBus, provider)
 	boot := session.NewBootEpochStore(home)
-	_, err = boot.Mint()
+	_, err := boot.Mint()
 	require.NoError(t, err)
 	al.SetBootEpochStore(boot)
 	lifecycle := session.NewLifecycleStore(filepath.Join(home, "session_lifecycle"))

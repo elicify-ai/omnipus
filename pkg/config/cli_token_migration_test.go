@@ -37,7 +37,7 @@ func TestLoadConfig_RelocatesLegacyCLIUser_InMemory(t *testing.T) {
 		"gateway": {
 			"users": [
 				{"username": "cli", "token_hash": "$2a$10$legacyclihash"},
-				{"username": "alice", "session_token_hash": "bcrypthash"}
+				{"username": "alice"}
 			]
 		}
 	}`
@@ -107,7 +107,7 @@ func TestLoadConfig_RelocatesLegacyCLIUser_OnDisk(t *testing.T) {
 		"gateway": {
 			"users": [
 				{"username": "cli", "token_hash": "$2a$10$legacyclihash"},
-				{"username": "alice", "session_token_hash": "bcrypthash"}
+				{"username": "alice"}
 			]
 		}
 	}`
@@ -166,7 +166,7 @@ func TestLoadConfig_NoCLIUser_NoOpNoRewrite(t *testing.T) {
 		"providers": [],
 		"gateway": {
 			"users": [
-				{"username": "alice", "session_token_hash": "bcrypthash"}
+				{"username": "alice"}
 			]
 		}
 	}`
@@ -203,7 +203,7 @@ func TestLoadConfig_AlreadyMigratedShape_NoOpNoRewrite(t *testing.T) {
 		"gateway": {
 			"cli_token": {"id": "zzz999", "hash": "$2a$10$currenttoken", "created_at": "2026-07-01T00:00:00Z"},
 			"users": [
-				{"username": "alice", "session_token_hash": "bcrypthash"}
+				{"username": "alice"}
 			]
 		}
 	}`
@@ -330,7 +330,7 @@ func TestLoadConfigWithStoreAndSelfHealHook_NoCLIMigration_HookNotInvoked(t *tes
 		"version": 1,
 		"agents": {"defaults": {"workspace": "./workspace"}, "list": []},
 		"providers": [],
-		"gateway": {"users": [{"username": "alice", "session_token_hash": "bcrypthash"}]}
+		"gateway": {"users": [{"username": "alice"}]}
 	}`
 	require.NoError(t, os.WriteFile(configPath, []byte(raw), 0o600))
 	settleSelfHeal(t, configPath)

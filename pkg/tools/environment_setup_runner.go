@@ -148,6 +148,7 @@ func (t *EnvironmentSetupTool) buildSetupLimitsWith(ctx context.Context, area En
 	lim.WorkspaceDir = prefix
 
 	if t.godMode {
+		addNoLinkRoots(ctx, lim.KernelPolicy, targetRoot)
 		return lim, nil
 	}
 	proxyPort, err := egressProxyListenerPort(t.proxy)
@@ -228,6 +229,7 @@ func (t *EnvironmentSetupTool) buildSetupLimitsWith(ctx context.Context, area En
 			*policy = withReadOnlyPackagedRoot(*policy, doc.packaged.Root)
 		}
 	}
+	addNoLinkRoots(ctx, policy, targetRoot)
 	lim.KernelPolicy = policy
 	return lim, nil
 }

@@ -17,7 +17,8 @@ package agent
 // card route's own HTTP allow_for answer belongs to the gateway tests that name it there. No
 // expectation may be weakened or a legacy grant called timed.
 //
-// Fix round 4 (team-lead ruling, part B row 8 option 1): the unattended turn is a real
+// Fix round 4 (team-lead ruling, part B row 8 option 1; the refusal text now ruled CA
+// 06:35Z/06:37Z/06:40Z, decisions/2026-12-16-ca-rulings.md:691/693/695): the unattended turn is a real
 // task run, not a cron-job ProcessScheduled turn. S-123 says a scheduled TASK, and the
 // "Not run: needs approval, and task and plan runs never ask." sentence is what a task run
 // is given (C-12's unattended column, ST-Q9 A); a cron job keeps the headless sentence
@@ -58,7 +59,7 @@ func TestTimedAllowance_Unattended(t *testing.T) {
 		class, ok := ClassifyDenial(autoDenyTaskPlanReason)
 		require.True(t, ok)
 		require.True(t, class.Permanent, "S-123: the call cannot wait or retry for consent")
-		require.Equal(t, "Not run: needs approval, and task and plan runs never ask.", class.TranscriptText)
+		require.Equal(t, "Not run: needs approval, and nobody can be asked in this run.", class.TranscriptText)
 	})
 
 	rows := []struct {
@@ -172,7 +173,7 @@ func TestTimedAllowance_Unattended(t *testing.T) {
 				if row.global == "deny" || row.own == "deny" {
 					assert.Contains(t, strings.ToLower(results[0].Content), "den", "Deny refusal is visible to the model, not an unrelated tool error")
 				} else {
-					assert.Equal(t, []string{"Not run: needs approval, and task and plan runs never ask."}, deniedTexts, "S-123: the one real persisted denial must use the exact spec sentence")
+					assert.Equal(t, []string{"Not run: needs approval, and nobody can be asked in this run."}, deniedTexts, "S-123: the one real persisted denial must use the exact spec sentence")
 				}
 			}
 		})
@@ -318,7 +319,7 @@ func testS123TimedAnswerAndOneHourExpiry(t *testing.T) {
 	assert.Empty(t, approver.requests(), "S-123: no card appears after the hour, and the run did not wait for one")
 	require.NotEqual(t, first, second, "instrument: the second run is its own session")
 	refused, _ = readDeleteTaskRefusals(t, al, second)
-	assert.Equal(t, []string{"Not run: needs approval, and task and plan runs never ask."}, refused,
+	assert.Equal(t, []string{"Not run: needs approval, and nobody can be asked in this run."}, refused,
 		"S-123: after the hour the call is refused with the exact sentence")
 	_, getErr = store.Get(target.ID)
 	require.NoError(t, getErr, "a refused task is never deleted")

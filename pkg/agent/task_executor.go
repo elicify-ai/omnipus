@@ -493,6 +493,16 @@ func (te *TaskExecutor) transitionTaskLifecycle(sessionID string, state session.
 	if ls == nil || sessionID == "" {
 		return
 	}
+	// #2181 A6: a session whose lifecycle record is already terminal is never
+	// moved again. The store refuses that write anyway (the immutable-terminal
+	// invariant), so attempting it only produced a misleading WARN on every
+	// failed run (execution_error first, then supersedeTaskSession's stopped or
+	// finalizeTaskLifecycle's task_failed). A read failure here is NOT treated
+	// as "terminal": the transition below runs and reports its own error at
+	// WARN, so no lifecycle-store error is discarded.
+	if cur, lerr := ls.Load(sessionID); lerr == nil && cur != nil && session.IsTerminalLifecycleState(cur.State) {
+		return
+	}
 	// Resolve the chat-transcript UnifiedStore for the mediator's dual-store
 	// transition (Defect #28). Nil agentLoop (test harness) or unresolvable
 	// session yields nil — the mediator skips the mirror.
@@ -500,9 +510,14 @@ func (te *TaskExecutor) transitionTaskLifecycle(sessionID string, state session.
 	if te.agentLoop != nil {
 		us = te.agentLoop.ResolveSessionStore(sessionID)
 	}
-	if err := session.TransitionSession(ls, us, sessionID, state, failedReason, note); err != nil {
+	err := session.TransitionSession(ls, us, sessionID, state, failedReason, note)
+	if err != nil {
 		logger.WarnCF("task_executor", "transitionTaskLifecycle: dual-store transition failed",
 			map[string]any{"session_id": sessionID, "state": string(state), "error": err.Error()})
+	}
+	if err == nil && te.agentLoop != nil && (state == session.LifecycleStopped || state == session.LifecycleCompleted || state == session.LifecycleFailed) {
+		// #1512: a stopped or terminal landing ends the stop window.
+		te.agentLoop.endStopDiscardWindow(sessionID)
 	}
 }
 
@@ -534,7 +549,9 @@ func (te *TaskExecutor) finalizeTaskLifecycle(sessionID string, status task.Stat
 // the occurrence overlay reads. nil for every non-recurring-fire caller
 // (redispatch, plan-engine dispatch, auto-advance, heartbeat) — an ad-hoc/
 // manual run keyed only by "an open run exists" for this task. Every dispatch
-// through this entry point records task.RunKindScheduled; StartTaskNow/
+// through this entry point records task.RunKindScheduled — except a plan
+// member's, which records task.RunKindManual (#2181 B4, see executeTask);
+// StartTaskNow/
 // StartOccurrenceRun (the user-initiated launch paths) record
 // task.RunKindManual instead.
 func (te *TaskExecutor) ExecuteTask(ctx context.Context, taskID string, occurrenceMs *int64) error {
@@ -646,8 +663,9 @@ func (te *TaskExecutor) executeTaskPlanInitiated(ctx context.Context, taskID str
 	// through") rather than at dispatchReadyMembers's several callers, so no
 	// future caller can accidentally dispatch a plan member attended.
 	ctx = tools.WithAutoDenyAsk(ctx, true)
-	// Plan-member dispatch is never tied to a recurring occurrence — nil,
-	// task.RunKindScheduled (matching every other non-manual dispatch path).
+	// Plan-member dispatch is never tied to a recurring occurrence — nil.
+	// executeTask records the member's run as task.RunKindManual, never
+	// scheduled (#2181 B4); the kind passed here is the generic default.
 	var resolve initiatorResolver
 	if initiator != nil {
 		resolve = func(*task.Task) (*task.Initiator, bool, error) { return initiator, false, nil }
@@ -672,6 +690,14 @@ func (te *TaskExecutor) executeTask(
 	}
 	if t.Status != task.StatusNext {
 		return fmt.Errorf("task_executor: task %q is %s, not next", taskID, t.Status)
+	}
+	// #2181 B4 (CA ruling 17 Dec 2026, hands-on H-3b): a plan member's run
+	// is never a "scheduled" run. Its start is the plan's (a person's
+	// approval or Play, or an agent's execute_plan), not a trigger fire, and
+	// its attendance follows the plan (turn_attendance.go::
+	// planMemberAttendance). A recurring occurrence keeps its kind.
+	if t.PlanID != "" && occurrenceMs == nil && kind == task.RunKindScheduled {
+		kind = task.RunKindManual
 	}
 
 	// S1 UAT follow-up (primitive-level plan-state gate): the original

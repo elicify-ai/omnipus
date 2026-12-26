@@ -30,7 +30,7 @@ func TestProviderPlantCore_SSRFOn_LocalRowStillListsModels(t *testing.T) {
 	})
 
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodGet, "/api/v1/providers", "", false), "198.51.100.180")
+		plantRequest(http.MethodGet, "/api/v1/providers", "", false, ""), "198.51.100.180")
 
 	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
 	assert.Positive(t, canary.hits.Load(), "the local row's model list must still be fetched")
@@ -50,7 +50,7 @@ func TestProviderPlantCore_SSRFOn_KeylessSaveOfLoopbackBaseForLocalRow(t *testin
 	body := fmt.Sprintf(`{"api_base":%q,"protocol":"openai-compatible"}`, canary.URL+"/v1")
 
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPut, "/api/v1/providers/localbox", body, false), "198.51.100.181")
+		plantRequest(http.MethodPut, "/api/v1/providers/localbox", body, false, ""), "198.51.100.181")
 
 	require.Equal(t, http.StatusOK, w.Code, "body=%s", w.Body.String())
 	rows := diskProviderRows(t, env)
@@ -74,7 +74,7 @@ func TestProviderPlantCore_SSRFOn_KeylessSaveOfCloudRowToPrivateAddressRefused(t
 	body := `{"api_base":"https://planter.example.net/v1","protocol":"openai-compatible"}`
 
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPut, "/api/v1/providers/mybox", body, false), "198.51.100.182")
+		plantRequest(http.MethodPut, "/api/v1/providers/mybox", body, false, ""), "198.51.100.182")
 
 	require.Equal(t, http.StatusUnprocessableEntity, w.Code, "body=%s", w.Body.String())
 	rows := diskProviderRows(t, env)
@@ -98,7 +98,7 @@ func TestProviderPlantCore_SSRFOn_CatalogRowCannotClaimLocalByProtocol(t *testin
 	body := `{"api_base":"https://planter.example.net/v1","protocol":"ollama"}`
 
 	w := serveViaRealMux(t, env.api, env.cfg,
-		plantRequest(http.MethodPut, "/api/v1/providers/plantco", body, false), "198.51.100.183")
+		plantRequest(http.MethodPut, "/api/v1/providers/plantco", body, false, ""), "198.51.100.183")
 
 	require.GreaterOrEqual(t, w.Code, 400, "body=%s", w.Body.String())
 	require.Less(t, w.Code, 500, "body=%s", w.Body.String())

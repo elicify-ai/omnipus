@@ -391,6 +391,10 @@ func (c *webchatChannel) SendMedia(ctx context.Context, msg bus.OutboundMediaMes
 // unsaved Retry's pages must not come back in a snapshot). A group whose
 // call is on the snapshot's history page comes from that page and its
 // projected copy is skipped (ws_hub_projection.go::projectionFrames, B06).
+// A saved Retry's item is marked savedOnly (#2017): the settled record is
+// durable, so it is not unfinished turn state — it never pins the hub
+// against idle eviction, and a reconnecting client still rebuilds the group
+// from the transcript (or this projection copy) as before.
 func (c *webchatChannel) sendPreviewGroup(msg bus.OutboundMediaMessage, parts []generated.MediaPart, retry bool) error {
 	if len(parts) == 0 && (msg.Preview == nil || msg.Preview.Outcome != previewOutcomeUnavailable) {
 		return fmt.Errorf("webchat: preview group for tool call %s has no stored thumbnails and is not marked unavailable", msg.ToolCallID)
@@ -415,6 +419,12 @@ func (c *webchatChannel) sendPreviewGroup(msg bus.OutboundMediaMessage, parts []
 	meta := hubFrameMeta{kind: hubKindItem, key: previewItemKey(id)}
 	if retry && (msg.Preview == nil || msg.Preview.Outcome == previewOutcomeUnavailable) {
 		meta = hubFrameMeta{kind: hubKindOther}
+	} else if retry {
+		// #2017: a saved Retry's group is durable — the settled chat record
+		// reaches every snapshot's replay, so the projected copy exists only
+		// for clients already bound (B06/B07). active() ignores it and the
+		// idle sweep may evict the hub.
+		meta.savedOnly = true
 	}
 	c.wsHandler.hubPublishFrameMeta(sid, string(generated.WsFrameTypeMedia), meta, frame)
 	return nil

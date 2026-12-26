@@ -422,11 +422,12 @@ func (lb *LinuxBackend) ApplyWithMode(policy SandboxPolicy, mode Mode) error {
 	// calling OS thread only, and restrict_self fails with EPERM on a thread
 	// without no_new_privs. Pin the goroutine for the whole enforce sequence
 	// so both calls hit the same thread no matter how the scheduler moves
-	// goroutines. The matching unlock returns the restricted thread to the
-	// pool exactly as before this pin (the gateway's later binds and the
-	// per-thread re-apply in hardened_exec rely on that); the lock is
-	// counted, so a caller that already holds one keeps it. Permissive mode
-	// is not pinned: it never calls restrict_self.
+	// goroutines. The lock is counted, so a caller that already holds one
+	// keeps the restricted thread to itself. A caller that holds none gets
+	// that thread back into Go's pool, where it restricts unrelated work, so
+	// a long-lived process must call this on a thread it gives up afterwards
+	// (the gateway's onDiscardedThread, #2357). Permissive mode is not
+	// pinned: it never calls restrict_self.
 	if mode == ModeEnforce {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -541,7 +542,7 @@ func (lb *LinuxBackend) accessToLandlockRights(access uint64) uint64 {
 // to the OS thread that calls it plus threads forked from it. Go's M:N scheduler
 // may route any goroutine onto any OS worker thread at any time, so a plain
 // cmd.Start() can fork the child from an unrestricted OS thread — the child
-// silently escapes the Landlock domain even though the gateway process is restricted.
+// then runs without any Landlock rules. The gateway's own threads carry none.
 //
 // The correct spawn sequence for sandboxed children on Linux is:
 //
@@ -592,15 +593,18 @@ func isDirMode(mode uint32) bool {
 }
 
 func addLandlockPathRule(rulesetFd int, path string, rights, allRights uint64) error {
-	fd, err := unix.Open(path, unix.O_PATH|unix.O_CLOEXEC, 0)
+	return addLandlockPathRuleFrom(&rulePathOpener{}, rulesetFd, path, rights, allRights)
+}
+
+// addLandlockPathRuleFrom is addLandlockPathRule with the path opened by
+// opener, which decides whether links may be followed on the way. The rule is
+// added on the opened handle itself, so what was opened is what is granted.
+func addLandlockPathRuleFrom(opener *rulePathOpener, rulesetFd int, path string, rights, allRights uint64) error {
+	fd, err := opener.open(path)
 	if err != nil {
 		return fmt.Errorf("open %q: %w", path, err)
 	}
-	defer func() {
-		if closeErr := unix.Close(fd); closeErr != nil {
-			slog.Debug("Landlock: failed to close path fd", "path", path, "error", closeErr)
-		}
-	}()
+	defer closeRuleFd(fd, path)
 
 	// Many access rights are directory-only. The kernel validates that
 	// allowed_access only contains rights valid for the FD type (file vs
@@ -835,10 +839,15 @@ func (lb *LinuxBackend) RestrictCurrentThreadWithPolicy(policy *SandboxPolicy) e
 	if err != nil {
 		return fmt.Errorf("landlock: per-spawn secret-set exclusion failed: %w", err)
 	}
+	opener, err := newRulePathOpener(effective)
+	if err != nil {
+		return fmt.Errorf("landlock: %w", err)
+	}
+	defer opener.close()
 	for _, rule := range childRules {
 		rights := lb.accessToLandlockRights(rule.Access)
-		if err := addLandlockPathRule(rulesetFdInt, rule.Path, rights, lb.allRights); err != nil {
-			if errors.Is(err, unix.ENOENT) {
+		if err := addLandlockPathRuleFrom(opener, rulesetFdInt, rule.Path, rights, lb.allRights); err != nil {
+			if opener.skipped(rule.Path, err) {
 				continue
 			}
 			return fmt.Errorf("landlock: re-add path %q: %w", rule.Path, err)

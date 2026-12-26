@@ -30,6 +30,8 @@ export interface InstallReviewView {
   verified: boolean
   /** How the catalog lookup went (C-13); `unavailable` means it got no answer. */
   verification?: SkillInstallReview['verification']
+  /** The skill was uploaded as a file, not picked from the catalog. */
+  fromUpload?: boolean
   /** The installed skill this replaces has local changes; Install replaces them (C-13). */
   replacesLocalChanges?: boolean
   /** The stored Unverified skills setting; `undefined` while it has not loaded yet, and then no trust line shows (CA 7 Dec 21:04Z). */
@@ -139,6 +141,11 @@ export function InstallReview({
       </div>
       {review.verification === 'unavailable' && (
         <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">Not verified: the catalog did not answer.</p>
+      )}
+      {/* Uploads only: a catalog skill without a published checksum is also
+          no_registry_hash, and this reason would be false for it (#2170). */}
+      {review.fromUpload && review.verification === 'no_registry_hash' && (
+        <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">Unverified: files you upload can't be checked against the catalog.</p>
       )}
       {review.replacesLocalChanges && (
         <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">

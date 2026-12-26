@@ -141,22 +141,30 @@ func SentProperties(properties []string, sent func(property string) bool) []stri
 // criterionLeaves are the agent-authored leaves of one criteria or dod entry.
 var criterionLeaves = []string{
 	"behavior.max_count", "behavior.min_count", "behavior.scope", "behavior.tool",
-	"check.command", "check.expected_exit_code", "kind", "text",
+	"check.command", "check.expected_exit_code", "judgment", "kind", "text",
 }
 
 // criterionRecordLeaves are criterion record fields the REST body carries and
-// the tool does not take.
+// the tool does not take, on criteria and dod alike.
 var criterionRecordLeaves = []string{
-	"author.id", "author.kind", "clause_count", "id", "judgment", "provenance", "status",
+	"author.id", "author.kind", "clause_count", "id", "status",
 }
 
-const criterionRecordReason = "criterion record metadata: the tool records the calling agent as author and " +
-	"leaves id, status, provenance, judgment and clause count to the store and the Judge"
+// provenanceLeaf is taken by the tools on a dod entry and refused on a
+// criteria entry, the same split set_goal makes (#2084 F1).
+const provenanceLeaf = "provenance"
+
+const (
+	criteriaRecordReason = "criterion record metadata: the tool records the calling agent as author and " +
+		"leaves id, status, provenance and clause count to the store and the Judge"
+	dodRecordReason = "definition-of-done record metadata: the tool records the calling agent as author and " +
+		"leaves id, status and clause count to the store and the Judge"
+)
 
 // sharedTaskLeaves are the leaves both create surfaces and both update
 // surfaces name identically.
 func sharedTaskLeaves() []string {
-	leaves := make([]string, 0, 19+2*len(criterionLeaves))
+	leaves := make([]string, 0, 20+2*len(criterionLeaves))
 	leaves = append(leaves, []string{
 		"agent_id", "blocked_by[]", "description", "due", "is_join", "max_attempts", "plan_id", "priority",
 		"prompt", "run_isolated", "stream", "tags[]", "title", "write_set[]",
@@ -167,7 +175,7 @@ func sharedTaskLeaves() []string {
 			leaves = append(leaves, list+"[]."+leaf)
 		}
 	}
-	return leaves
+	return append(leaves, "dod[]."+provenanceLeaf)
 }
 
 // MappingRows returns the REST↔tool leaf mappings for tasks.
@@ -193,7 +201,7 @@ func MappingRows() []FieldMapping {
 
 // ExcludedRows returns the task leaves that deliberately have no counterpart.
 func ExcludedRows() []FieldExclusion {
-	rows := make([]FieldExclusion, 0, 11+2*len(criterionRecordLeaves))
+	rows := make([]FieldExclusion, 0, 12+2*len(criterionRecordLeaves))
 	rows = append(rows, []FieldExclusion{
 		{Side: "REST", Path: "action", Ops: OpCreate, Reason: "TK-06: single value, every task is an llm task"},
 		{Side: "REST", Path: "surface", Ops: OpBoth, Reason: "TK-17: heartbeats are a workspace feature"},
@@ -207,10 +215,10 @@ func ExcludedRows() []FieldExclusion {
 	for _, leaf := range []string{"todos[].active_form", "todos[].status", "todos[].text"} {
 		rows = append(rows, FieldExclusion{Side: "REST", Path: leaf, Ops: OpBoth, Reason: "TK-16: agents write todos through set_todos (#1269)"})
 	}
-	for _, list := range []string{"criteria", "dod"} {
-		for _, leaf := range criterionRecordLeaves {
-			rows = append(rows, FieldExclusion{Side: "REST", Path: list + "[]." + leaf, Ops: OpBoth, Reason: criterionRecordReason})
-		}
+	for _, leaf := range criterionRecordLeaves {
+		rows = append(rows,
+			FieldExclusion{Side: "REST", Path: "criteria[]." + leaf, Ops: OpBoth, Reason: criteriaRecordReason},
+			FieldExclusion{Side: "REST", Path: "dod[]." + leaf, Ops: OpBoth, Reason: dodRecordReason})
 	}
-	return rows
+	return append(rows, FieldExclusion{Side: "REST", Path: "criteria[]." + provenanceLeaf, Ops: OpBoth, Reason: criteriaRecordReason})
 }

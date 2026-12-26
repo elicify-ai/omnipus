@@ -1,5 +1,6 @@
 import { expect } from '@playwright/test';
 import { test } from './fixtures/console-errors';
+import { openTeamListGroupForAgent, teamListKindOf } from './fixtures/skills-tools-native';
 import type { AgentCreateRequestMain, Message, SessionCreateRequest, WorkspaceCreateRequest } from '../../src/lib/api/generated/openapi-types';
 import { Agent, Session, Workspace } from '../../src/lib/api/generated/schemas';
 import { test as canonicalTest } from './fixtures/canonical-history';
@@ -75,6 +76,9 @@ for (const { name, payload } of xssPayloads) {
       await page.goto(`/#/workspaces/${workspaceId}/chat?panel=team`);
       const team = page.getByTestId('workspace-team-tab');
       await expect(team).toBeVisible();
+      // #2063 (the one shared R2 step): the payload agent is a Main agent —
+      // open its list group; a collapsed group renders no cards.
+      await openTeamListGroupForAgent((groupName) => team.getByRole('button', { name: groupName }), teamListKindOf('Main'));
       await team.getByTestId(`team-card-actions-${agentId}`).click();
       await page.getByRole('button', { name: `Edit ${agentName}`, exact: true }).click();
       await expect(page.getByTestId('agent-profile-sheet')).toBeVisible();

@@ -110,7 +110,10 @@ var ErrMailPreviewCap = errors.New("mail preview token: too many live tokens for
 // gateway restart invalidates every live token, accepted because a restart
 // also drops the page holding them.
 type mailPreviewTokenStore struct {
-	mu        sync.Mutex
+	mu sync.Mutex
+	// admit re-checks the minting sign-in under mu, before the grant is
+	// published (#1096 FR-092, FR-095, C-1 item 6); nil admits every key.
+	admit     func(sessionKey string) bool
 	byToken   map[string]mailPreviewGrant
 	bySession map[string]map[string]struct{}
 	randRead  func([]byte) (int, error)
@@ -141,6 +144,9 @@ func (s *mailPreviewTokenStore) mint(sessionKey string, grant mailPreviewGrant) 
 	token := base64.RawURLEncoding.EncodeToString(buf)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.admit != nil && !s.admit(sessionKey) {
+		return "", errGrantSignInEnded
+	}
 	s.purgeLocked()
 	ttl := MailPreviewTokenTTL
 	if grant.Kind == mailPreviewKindSignature {

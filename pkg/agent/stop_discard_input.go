@@ -12,6 +12,8 @@ package agent
 import (
 	"errors"
 	"fmt"
+	"strings"
+	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
@@ -71,4 +73,153 @@ func (al *AgentLoop) discardUndeliveredHumanInput(sessionID string) ([]Discarded
 			map[string]any{"session_id": sessionID, "error": err.Error()})
 	}
 	return out, err
+}
+
+// #1512 (spec section 11 test 15; Chief Architect ruling option A, 16 Dec
+// 2026): a person's message that reaches a session while a Stop is still
+// winding it down (the Stop was accepted, its fence is in flight, the turn has
+// not ended) does not run. It is dropped and reported the same way as the
+// queued input the Stop itself discarded (discardUndeliveredHumanInput): its
+// archive entry is labelled discarded, its reply authority revoked, and the
+// Stop's OnInputDiscarded hook is told. Once the stop has landed, a message
+// revives the session exactly as before (ADR-093, #1231). No wall-clock window.
+
+type stopDiscardHookKey struct {
+	al        *AgentLoop
+	sessionID string
+}
+
+// stopDiscardHookEntry is one Stop's kept hook; token tells a later Stop's
+// entry for the same session apart, so a window's cleanup never removes it.
+type stopDiscardHookEntry struct {
+	notify func(DiscardedInput)
+	token  uint64
+}
+
+var (
+	stopDiscardHooksMu  sync.Mutex
+	stopDiscardHooksSeq uint64 // last token handed out; guarded by stopDiscardHooksMu
+	// stopDiscardHooks holds the OnInputDiscarded hook of the latest Stop of
+	// each session, only while that Stop winds the session down. The entry is
+	// removed when the window ends: where the stop lands (the fence is
+	// cleared), on revive, or at once when the Stop is refused or nothing is
+	// in flight after it was accepted (keepStopDiscardHookWhileStopping).
+	stopDiscardHooks = map[stopDiscardHookKey]stopDiscardHookEntry{}
+)
+
+// noteStopDiscardHook keeps notify (may be nil) as sessionID's latest Stop
+// hook for #1512 drops and returns the entry's token (0: nothing kept).
+func (al *AgentLoop) noteStopDiscardHook(sessionID string, notify func(DiscardedInput)) uint64 {
+	sessionID = strings.TrimSpace(sessionID)
+	if al == nil || sessionID == "" {
+		return 0
+	}
+	stopDiscardHooksMu.Lock()
+	defer stopDiscardHooksMu.Unlock()
+	stopDiscardHooksSeq++
+	stopDiscardHooks[stopDiscardHookKey{al: al, sessionID: sessionID}] = stopDiscardHookEntry{notify: notify, token: stopDiscardHooksSeq}
+	return stopDiscardHooksSeq
+}
+
+// stopDiscardHook returns sessionID's latest Stop hook (nil when none).
+func (al *AgentLoop) stopDiscardHook(sessionID string) func(DiscardedInput) {
+	stopDiscardHooksMu.Lock()
+	defer stopDiscardHooksMu.Unlock()
+	return stopDiscardHooks[stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)}].notify
+}
+
+// stopDiscardHookHeld reports whether a Stop hook entry is kept for
+// sessionID. Internal observation point for tests: after the stop has landed
+// it is false.
+func (al *AgentLoop) stopDiscardHookHeld(sessionID string) bool {
+	stopDiscardHooksMu.Lock()
+	defer stopDiscardHooksMu.Unlock()
+	_, ok := stopDiscardHooks[stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)}]
+	return ok
+}
+
+// forgetStopDiscardHook removes sessionID's kept hook if it is still the
+// entry token named; a newer Stop's entry is left alone.
+func (al *AgentLoop) forgetStopDiscardHook(sessionID string, token uint64) {
+	key := stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)}
+	stopDiscardHooksMu.Lock()
+	defer stopDiscardHooksMu.Unlock()
+	if entry, ok := stopDiscardHooks[key]; ok && entry.token == token {
+		delete(stopDiscardHooks, key)
+	}
+}
+
+// keepStopDiscardHookWhileStopping keeps notify as sessionID's Stop hook
+// after its Stop was accepted, only while a stop fence is in flight on the
+// session's record. It notes first and checks second, so the entry can never
+// outlive the window: a landing that ran before the check is seen by it, and
+// one that runs after the note removes the entry itself
+// (endStopDiscardWindow). It also restores the entry of a Stop whose
+// pre-acceptance entry an earlier stop's landing removed.
+func (al *AgentLoop) keepStopDiscardHookWhileStopping(sessionID string, notify func(DiscardedInput)) {
+	token := al.noteStopDiscardHook(sessionID, notify)
+	if token == 0 {
+		return
+	}
+	if lifecycle := al.GetSessionLifecycleStore(); lifecycle != nil {
+		if rec, err := lifecycle.Load(sessionID); err == nil && rec != nil && lifecycleInFlightStopFence(rec) {
+			return
+		}
+	}
+	al.forgetStopDiscardHook(sessionID, token)
+}
+
+// endStopDiscardWindow removes sessionID's kept Stop hook: the window ended
+// because the stop landed (its fence was cleared) or the session was revived.
+// Called right after the landing or revive write on the lifecycle record.
+// Entries are created only by an accepted Stop and removed by that write. No
+// delete path removes a lifecycle record whose stop is still open (pruning
+// takes terminal records only), so the landing still runs and removes the
+// entry even when the session's files were deleted first.
+func (al *AgentLoop) endStopDiscardWindow(sessionID string) {
+	key := stopDiscardHookKey{al: al, sessionID: strings.TrimSpace(sessionID)}
+	stopDiscardHooksMu.Lock()
+	defer stopDiscardHooksMu.Unlock()
+	delete(stopDiscardHooks, key)
+}
+
+// endStopDiscardWindow is the canceller's form for its own landing and revive
+// writes: it ends the window on the AgentLoop that owns this canceller.
+func (c *SteerCanceller) endStopDiscardWindow(sessionID string) {
+	steerCancellerRegistryMu.Lock()
+	var owners []*AgentLoop
+	for al, owned := range steerCancellerRegistry {
+		if owned == c {
+			owners = append(owners, al)
+		}
+	}
+	steerCancellerRegistryMu.Unlock()
+	for _, al := range owners {
+		al.endStopDiscardWindow(sessionID)
+	}
+}
+
+// discardStoppingInput drops a person's message that reached sessionID while
+// a Stop is in flight: no turn starts on it. entryID is the archive entry the
+// sender already wrote for it (bus.InboundMessage.TranscriptEntryID, never
+// empty here); it is labelled discarded / stopped_before_delivery, its reply
+// authority revoked, and notify (the Stop's OnInputDiscarded hook) told. A
+// label failure is returned; the message is still dropped and reported.
+func (al *AgentLoop) discardStoppingInput(sessionID, entryID string, notify func(DiscardedInput)) error {
+	var errs []error
+	if store := al.ResolveSessionStore(sessionID); store == nil {
+		errs = append(errs, fmt.Errorf("label discarded input %q: no session store owns %q", entryID, sessionID))
+	} else if err := store.RecordInputDiscarded(sessionID, entryID, ""); err != nil {
+		errs = append(errs, fmt.Errorf("label discarded input %q: %w", entryID, err))
+	}
+	if dErr := al.DiscardRequest(sessionID, entryID); dErr != nil {
+		errs = append(errs, fmt.Errorf("revoke reply authority of discarded input %q: %w", entryID, dErr))
+	}
+	notifyDiscarded(notify, []DiscardedInput{{SessionID: sessionID, MessageID: entryID}})
+	err := errors.Join(errs...)
+	if err != nil {
+		logger.ErrorCF("agent", "#1512: a message dropped while a Stop was in flight could not be labelled",
+			map[string]any{"session_id": sessionID, "entry_id": entryID, "error": err.Error()})
+	}
+	return err
 }

@@ -673,6 +673,7 @@ func (al *AgentLoop) processSystemMessage(
 		TranscriptStore:      transcriptStore,
 		WorkspaceID:          workspaceID,
 		NoHistory:            noHistory,
+		systemWake:           true,
 	}
 	if ordinaryGoalFollowUp(msg) {
 		return al.runOrdinaryGoalFollowUp(ctx, agent, msg, opts)
@@ -918,6 +919,12 @@ func (al *AgentLoop) processSteeredSystemWake(ctx context.Context, msg bus.Inbou
 	ts, err := al.reconstructSteeredTurn(rec, &steer.WakeInput{MessageID: messageID, Generation: generation})
 	if err != nil {
 		return "", err
+	}
+	if secretID != "" && ts.opts.rootFinishedRefusal {
+		// #2181 B4 (CA 00:06Z): a person who supplies a secret into a run
+		// whose task has finished is told so in that chat, never left with
+		// silence; the turn still runs with every approval refused.
+		al.noteSecretIntoFinishedTaskChats(al.secretFinishedTaskCard(sessionID, secretID, msg.GatewayUserID), rec.AgentID)
 	}
 	if secretID != "" || strings.HasPrefix(msg.Sender.CanonicalID, parentWakeSenderPrefix) ||
 		msg.Sender.CanonicalID == goalLoopFollowUpSenderID {

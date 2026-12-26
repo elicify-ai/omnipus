@@ -114,15 +114,22 @@ func TestT_GW_S61_BothModesVariantsAtomicPairAndAccount(t *testing.T) {
 							assert.NotContains(t, response, "token")
 							assert.Equal(t, "operator@example.com", response["username"])
 						} else {
-							// Local onboarding additionally records its session cookie;
-							// that existing write is not a second default-model write.
-							wantWrites = 2
+							// FR-100 (spec line 287): local onboarding's sign-in is
+							// stored in browser_sessions.json, NOT recorded through
+							// a config.json write — one fewer config.json write than
+							// the old single-slot world.
+							wantWrites = 1
 							users := effortRequireType[[]any](t, effortRequireType[map[string]any](t, m["gateway"])["users"])
 							require.Len(t, users, 1)
 							assert.Equal(t, "effort-admin", effortRequireType[map[string]any](t, users[0])["username"])
 							assert.NotEmpty(t, effortRequireType[map[string]any](t, users[0])["password_hash"])
 							assert.Equal(t, "effort-admin", response["username"])
-							assert.NotEmpty(t, response["token"])
+							// #2229: the local branch answers with the
+							// session cookie only — no token field, exactly
+							// like the platform branch above.
+							assert.NotContains(t, response, "token")
+							assert.NotEmpty(t, browserSessionEntriesOnDisk(t, f.home, "effort-admin"),
+								"onboarding's last step signs the browser in (FR-100, spec line 1304)")
 						}
 						f.api.selfWriteReg.mu.Lock()
 						writes := len(f.api.selfWriteReg.hashes)

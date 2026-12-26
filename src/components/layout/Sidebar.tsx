@@ -143,7 +143,9 @@ export function Sidebar() {
     // the local teardown (auth, cached queries) runs even when the revoke
     // failed, which is logged. One shared path (src/lib/signIn.ts), also
     // used when a sign-in starts while someone is signed in (#1604 S1-R7-2).
-    // The deliberate Sign out never shows the involuntary-logout banner.
+    // The deliberate Sign out never shows the forced sign-out notice; it
+    // waits at most 15 s and shows its own notice only when the server
+    // answered with an error or not at all (signed-in-browsers-spec.md FR-105).
     void signOutHere(queryClient).finally(() => {
       navigate({ to: '/login' })
     })

@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -124,8 +125,11 @@ func (c *reviewDeathContext) Err() error {
 }
 
 func TestLiveDeathWatcherRetainsOriginalSource(t *testing.T) {
+	// This prefix comes from watchForUnexpectedDeath in live.go.
+	const deathBroadcastPrefix = "browser session ended unexpectedly"
 	for _, scenario := range []string{"current_death", "current_death_pending_document", "replacement_watch_and_capture", "pending_capture_same_watch", "new_generation_same_capture", "pending_capture_before_death"} {
 		t.Run(scenario, func(t *testing.T) {
+			currentDeath := scenario == "current_death" || scenario == "current_death_pending_document"
 			m := newTestManagerWithFakeTabs(t)
 			m.memoryPressureFn = func(int) (bool, bool) { return false, true }
 			t.Cleanup(m.Shutdown)
@@ -157,12 +161,23 @@ func TestLiveDeathWatcherRetainsOriginalSource(t *testing.T) {
 			previousCancel := lv.stopListen
 			lv.listenCtx, lv.stopListen = watched, cancelWatch
 			lv.statusSinks["original-viewer"] = func(message string) {
+				if !strings.HasPrefix(message, deathBroadcastPrefix) {
+					return
+				}
 				select {
 				case status <- message:
 				default:
 				}
 			}
+			documentWatch := lv.documentWatch
 			lv.mu.Unlock()
+			// Force a document refresh failure before canceling the attach-time watch.
+			if !currentDeath {
+				if documentWatch == nil {
+					t.Fatal("attachment did not install a document watch for the forced refresh failure")
+				}
+				documentWatch.emitFailure(liveDocumentRefreshFailureMessage)
+			}
 			previousCancel() // Its goroutine sees a different installed listen context and exits.
 			if scenario == "current_death_pending_document" {
 				_, err = original.beginDocumentTransition(string(targetID))
@@ -217,7 +232,7 @@ func TestLiveDeathWatcherRetainsOriginalSource(t *testing.T) {
 			case <-time.After(time.Second):
 				t.Fatal("watcher did not complete")
 			}
-			if scenario == "current_death" || scenario == "current_death_pending_document" {
+			if currentDeath {
 				select {
 				case <-original.Done():
 				default:

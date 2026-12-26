@@ -145,6 +145,11 @@ func ho3PlainStopFailureRows(t *testing.T) int {
 // Stop ends it: same status, same stop reason, no try used, no Judge round, no
 // restart, and no failed-turn row in the chat. The answering call is held
 // inside the model until the person's real StopSession cancels it.
+// RE-AIMED (CA #cross-team 21 Dec 18:04Z; MAJ-003 kept: a person's Stop
+// keeps the paired goal record ACTIVE — a stop is not an adjudication,
+// plan_engine's goal-record settlement): the one-goal-outcome-line pin
+// became the goal-record-stays-active pin (no goal outcome line for a
+// person's Stop).
 func TestHO3_CancelledRedirectAnswer_ALaterStopEndsAsThePlainStopControl(t *testing.T) {
 	control := ho3PlainStopEndingControl(t)
 	controlFailureRows := ho3PlainStopFailureRows(t)
@@ -176,9 +181,10 @@ func TestHO3_CancelledRedirectAnswer_ALaterStopEndsAsThePlainStopControl(t *test
 	ho3RequirePlainStopEnding(t, al, tk, control, judge, roundBefore)
 	require.Equal(t, 2, worker.callCount(),
 		"CA MC A (C1): original task call + the one cancelled answering call; no restart, no further call after the Stop")
-	waitForGoalOutcomeEntry(t, al.GetSessionStore(), sid)
-	require.Equal(t, 1, ho3GoalOutcomeCount(t, al, sid),
-		"CA MC A (C1): the task ends once, as a Stop ends it — one goal outcome line, as a plain Stop writes")
+	require.Equal(t, "active", string(taskGoalRecordOf(t, tk.ID).State),
+		"MAJ-003 (CA 21 Dec 18:04Z): a person's Stop keeps the paired goal record ACTIVE — a stop is not an adjudication")
+	require.Zero(t, ho3GoalOutcomeCount(t, al, sid),
+		"CA MC A (C1): the task ends once, as a Stop ends it — no goal outcome line for a person's Stop (MAJ-003, CA 21 Dec 18:04Z)")
 	require.Equal(t, controlFailureRows, ho3FailureRowCount(t, al, sid),
 		"CA MC A (C1): a later Stop makes the answering turn an ordinary stopped turn (FR-036) — the chat shows no 'Task execution failed' row, as after a plain Stop")
 }

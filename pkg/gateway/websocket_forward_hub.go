@@ -60,6 +60,8 @@ func (h *WSHandler) hubSyncTap(evt agent.Event) {
 		h.hubToolExecStart(evt)
 	case agent.EventKindToolExecEnd:
 		h.hubToolExecEnd(evt)
+	case agent.EventKindToolExecSkipped:
+		h.hubToolExecDenied(evt)
 	case agent.EventKindRateLimit:
 		h.hubRateLimit(evt)
 	case agent.EventKindError:
@@ -323,6 +325,51 @@ func (h *WSHandler) hubToolExecEnd(evt agent.Event) {
 	// chat-links: a successful show_to_user call also sends the live-only
 	// open_in_library frame (unsequenced, unjournaled; ws_session_hub_live.go).
 	h.hubDeliverOpenInLibrary(evtSID, p)
+}
+
+// hubToolExecDenied forwards a denied asked call (#2084, CA ruling
+// 2026-12-05 option 1) as the call's one ordinary tool_call_result frame:
+// status "error", and as result the exact text the transcript saved for the
+// call (agent.DeniedAskResult.Text), so the live chat and a reopened chat
+// show the same sentence from one source. A denied call never executes, so
+// no tool_exec_end follows and this is the only result frame for it. Every
+// other skip (no DeniedAsk) produces no frame, as before.
+func (h *WSHandler) hubToolExecDenied(evt agent.Event) {
+	p, ok := evt.Payload.(agent.ToolExecSkippedPayload)
+	if !ok || p.DeniedAsk == nil {
+		return
+	}
+	d := p.DeniedAsk
+	evtSID := d.SessionID
+	if evtSID == "" {
+		evtSID = h.hubResolveSessionIDForChat(d.ChatID)
+	}
+	if evtSID == "" {
+		return
+	}
+	resultF := generated.ToolCallResultFrame{
+		Type:      string(generated.WsFrameTypeToolCallResult),
+		SessionId: evtSID,
+		CallId:    string(d.ToolCallID),
+		Tool:      p.Tool,
+		Result:    d.Text,
+		Status:    "error",
+	}
+	if d.AgentID != "" {
+		aid := d.AgentID
+		resultF.AgentId = &aid
+	}
+	if d.ParentSpawnCallID != "" {
+		pc := string(d.ParentSpawnCallID)
+		resultF.ParentCallId = &pc
+	}
+	data, err := json.Marshal(resultF)
+	if err != nil {
+		logsafeError("ws: marshal denied tool_call_result for hub failed", "session_id", evtSID, "error", err)
+		return
+	}
+	h.hubPublishMetaAlsoTo(evtSID, string(generated.WsFrameTypeToolCallResult),
+		hubFrameMeta{kind: hubKindToolResult, key: string(d.ToolCallID), turnID: evt.Meta.TurnID}, data, nil)
 }
 
 // ---------------------------------------------------------------------

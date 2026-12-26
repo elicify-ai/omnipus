@@ -385,10 +385,45 @@ func (al *AgentLoop) checkPeerAdmission(ctx context.Context, receiver addressing
 		return false, storageRefusal("the receiver's membership could not be checked", err, ErrPeerRefused)
 	}
 	if !ok {
-		return false, fmt.Errorf("%w: %s/%s is not an eligible main (not a current member, a worker, or a system agent)",
-			ErrPeerRefused, receiver.WorkspaceID, receiver.AgentID)
+		return false, al.notEligibleRefusal(receiver.AgentID)
 	}
 	return al.admitByReceiverPolicy(ctx, receiver, senderSessionID)
+}
+
+// notEligibleRefusal words the refusal for a receiver that owns no eligible
+// main (#2181 B10). An agent that can never take messages (a worker or a
+// system agent, per the agent registry OR the config agent list, the source
+// the gateway's eligibility check reads) is refused with "cannot receive
+// messages from you"; any other agent is not in this workspace. The refusal
+// never names another workspace (CA ruling: workspace boundary).
+func (al *AgentLoop) notEligibleRefusal(agentID string) error {
+	// The ruled sentences end with a full stop; they are passed as an
+	// argument, not as the format, so the error-string lint stays clean.
+	sentence := agentID + " is not in this workspace. Use list_agents to see who you can message."
+	if al.agentIsNeverChatTarget(agentID) {
+		sentence = agentID + " cannot receive messages from you."
+	}
+	return fmt.Errorf("%w: %s", ErrPeerRefused, sentence)
+}
+
+// agentIsNeverChatTarget reports whether agentID is known, in the agent
+// registry or in the config agent list, as an agent kind that is never a chat
+// target (worker, system agent). An agent known to neither source is not
+// treated as one.
+func (al *AgentLoop) agentIsNeverChatTarget(agentID string) bool {
+	if reg := al.GetRegistry(); reg != nil {
+		if inst, found := reg.GetAgent(agentID); found && inst != nil && !inst.IsChatTarget() {
+			return true
+		}
+	}
+	if cfg := al.GetConfig(); cfg != nil {
+		for i := range cfg.Agents.List {
+			if cfg.Agents.List[i].ID == agentID && !cfg.Agents.List[i].IsChatTarget() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // recheckReceiverAdmission re-reads the receiver's CURRENT eligibility and

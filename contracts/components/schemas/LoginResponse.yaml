@@ -1,14 +1,13 @@
 type: object
 description: >
-  Returned on successful login or onboarding/complete. Contains the bearer
-  token to use in subsequent Authorization headers and the username.
+  Returned on a successful POST /auth/login. Carries the signed-in username
+  only: the sign-in itself is the HttpOnly session cookie set on the same
+  answer. No bearer token is returned or stored (issue #2229); tools that
+  need one read the gateway's cli.token file.
 required:
-  - token
   - username
 additionalProperties: false
 properties:
-  token:
-    $ref: './BearerToken.yaml'
   username:
     type: string
     description: The authenticated user's login name.

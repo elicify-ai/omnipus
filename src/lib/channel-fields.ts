@@ -98,7 +98,7 @@ export const CHANNEL_FIELDS: Partial<Record<ChannelId, ChannelField[]>> = {
       advanced: true,
     },
     {
-      key: 'mention_only',
+      key: 'group_trigger.mention_only',
       label: 'Mention only',
       type: 'toggle',
       required: false,

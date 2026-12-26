@@ -54,6 +54,21 @@ export const integrationsG1: IntegrationProvidersResponse = {
 }
 export const aboutG1 = { version: '1.2.3', go_version: 'go1.27.4', os: 'linux', arch: 'amd64', uptime_seconds: 3600 }
 
+// #1096 lane C: the Sign-in section's list fixture — US-8 scenario 1's three
+// sign-ins ("Chrome on macOS" is this browser; "Safari on iPadOS" used 2
+// hours ago; "Firefox on Linux" used 5 hours ago) and the spec's 10-browser
+// cap (spec line 402's limit line names it). Ids are inert fixture strings
+// shaped like the wire type's 96-bit base64url ids, never real sign-ins.
+// not-wire-format: sweep/mock fixture data, never a product carrier.
+export const browserSessionsG1 = {
+  sessions: [
+    { id: 'Zml4dHVyZS1jaHJvbWUtY3VycmVudA', label: 'Chrome on macOS', device_kind: 'desktop' as const, signed_in_at: '2026-01-01T08:00:00Z', last_used_at: '2026-01-01T09:00:00Z', expires_at: '2026-01-02T08:00:00Z', current: true },
+    { id: 'Zml4dHVyZS1zYWZhcmktaXBhZG9z', label: 'Safari on iPadOS', device_kind: 'tablet' as const, signed_in_at: '2026-01-01T07:00:00Z', last_used_at: '2026-01-01T07:00:00Z', expires_at: '2026-01-02T07:00:00Z', current: false },
+    { id: 'Zml4dHVyZS1maXJlZm94LWxpbnV4', label: 'Firefox on Linux', device_kind: 'desktop' as const, signed_in_at: '2026-01-01T04:00:00Z', last_used_at: '2026-01-01T04:00:00Z', expires_at: '2026-01-02T04:00:00Z', current: false },
+  ],
+  max_sessions: 10,
+}
+
 // not-wire-format: the transport recorder's internal test data, never a product carrier.
 export interface GateCall { method: string; path: string; body: unknown; init?: RequestInit }
 type Reply = (call: GateCall) => Response | Promise<Response>

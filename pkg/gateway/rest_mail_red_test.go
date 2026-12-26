@@ -60,7 +60,23 @@ type mailRedEnv struct {
 
 func newMailRedEnv(t *testing.T) *mailRedEnv {
 	t.Helper()
-	api := newTestRestAPIWithHome(t)
+	return newMailRedEnvOpts(t, false)
+}
+
+// newMailRedEnvOpts is newMailRedEnv on an audited restAPI when audited is
+// set — the expiry-grants rows' ended-event oracle needs an auditor to be
+// reachable at all (CA ruling 20 Dec 22:52Z: expiry audited saved: true,
+// FR-088). Everything else is identical: homePath, the mailbox fixture, the
+// workspace doc and the boot replay all key on the API's own homePath, which
+// does not move.
+func newMailRedEnvOpts(t *testing.T, audited bool) *mailRedEnv {
+	t.Helper()
+	var api *restAPI
+	if audited {
+		api = newTestRestAPIWithHomeAudited(t)
+	} else {
+		api = newTestRestAPIWithHome(t)
+	}
 	t.Setenv("OMNIPUS_BEARER_TOKEN", mailRedToken)
 	store := newUnlockedStore(t, api.homePath)
 	require.NoError(t, store.Set(mailboxCredKey(mailRedAgent, mailRedWS), "s3cret"))

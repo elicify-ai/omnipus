@@ -232,10 +232,23 @@ describe('D-13 — search answers', () => {
     expect(document.querySelectorAll('script').length).toBe(0)
   })
 
-  it('D-13 row 10: "browsers" says signed-in browsers are not in Settings yet', async () => {
+  // signed-in-browsers-spec.md FR-103 / "Changes to the Settings package":
+  // the noted entry is replaced — "Signed-in browsers" and "Sign out other
+  // browsers" are search entries that open Sign-in; the device-pairing notice
+  // ("Device pairing is not available in Settings at the moment.") stays.
+  it('D-13 row 10 as amended (FR-103): "browsers" finds the Sign-in entries, no "not in Settings yet" note', async () => {
     await openSettings()
     await typeQuery('browsers')
-    expect(await screen.findByText('Signed-in browsers are not in Settings yet.')).toBeInTheDocument()
+    const panel = await screen.findByTestId('settings-search-results')
+    expect(within(panel).getByText('Signed-in browsers')).toBeInTheDocument()
+    expect(within(panel).getByText('Sign out other browsers')).toBeInTheDocument()
+    expect(screen.queryByText('Signed-in browsers are not in Settings yet.')).not.toBeInTheDocument()
+  })
+
+  it('D-13 as amended (FR-103): the device-pairing notice stays for "pair"', async () => {
+    await openSettings()
+    await typeQuery('pair')
+    expect(await screen.findByText('Device pairing is not available in Settings at the moment.')).toBeInTheDocument()
   })
 
   it('FR-006: results announce their count in a polite live region', async () => {

@@ -1,12 +1,12 @@
 type: object
 description: >
-  Returned on a successful POST /onboarding/complete. WP5 (ADR-0010) composes
-  this by auth mode: `token` is present ONLY in local mode — the caller had
-  no session before this call, so completion bootstraps one via a one-shot
-  bearer token, upstream's behaviour restored. In platform mode the caller
-  already held a session (ADR-0008 ruling 2 — the omnipus.ai account is the
-  login, and completion runs behind that session), so no token is issued and
-  the field is absent. `username` is always present: the account the
+  Returned on a successful POST /onboarding/complete. No bearer token is
+  returned or stored in either auth mode (issue #2229): in local mode the
+  session cookie set on this answer is the new admin's sign-in; in platform
+  mode the caller already held a session (ADR-0008 ruling 2 — the
+  omnipus.ai account is the login, and completion runs behind that
+  session). Tools that need a bearer read the gateway's cli.token file.
+  `username` is always present: the account the
   instance was set up for (the admin username just minted, in local mode; the
   authenticated account, in platform mode) — echoed back so the SPA does not
   have to re-read it.
@@ -18,11 +18,6 @@ properties:
     type: string
     description: The account the instance was set up for.
     example: "operator@example.com"
-  token:
-    description: >
-      Local-mode-only bootstrap bearer token for the admin account this
-      completion just created. Absent in platform mode.
-    $ref: './BearerToken.yaml'
   warning:
     type: string
     description: >

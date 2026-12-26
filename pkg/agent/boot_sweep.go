@@ -44,12 +44,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -167,7 +169,7 @@ func (r *SteerBootRecovery) Run(ctx context.Context) error {
 				refusals = append(refusals, err)
 			}
 		case steer.ClassLegacyDelegate, steer.ClassDamagedChild, steer.ClassInvalidEdge, steer.ClassUnreadable:
-			notice("refused:"+id, fmt.Sprintf("session %s refused at boot: classification %s", id, class))
+			r.noticeRefusedOnce(id, fmt.Sprintf("session %s refused at boot: classification %s", id, class), notice)
 		default:
 			notice("refused:"+id, fmt.Sprintf("session %s refused at boot: unknown classification %q", id, class))
 		}
@@ -187,6 +189,44 @@ func (r *SteerBootRecovery) Run(ctx context.Context) error {
 		notice("final-delivery-scan", fmt.Sprintf("committed-final delivery pass failed: %v", err))
 	}
 	return errors.Join(refusals...)
+}
+
+// bootRefusalNoticeDir is the folder, inside the lifecycle store's own
+// directory, that keeps one marker per session whose boot refusal the operator
+// has already been told about (#2181 A6). Both lifecycle scans (this file's
+// sessionIDs and LifecycleStore.scanSessionIDs) skip directories, so the
+// folder is never read as a session record.
+const bootRefusalNoticeDir = "boot-refusal-notices"
+
+// noticeRefusedOnce sends a session's boot-refusal notice once across boots
+// (#2181 A6, CA ruling 17:50Z: one notice, then stop). The marker holds the
+// notice text; a later boot that would send the SAME text for the session
+// sends nothing, and a different text (the classification changed) is sent
+// and replaces the marker. The marker is written after the notice. Faults
+// never hide a notice: an unreadable marker sends the notice again, and a
+// marker that cannot be written means the next boot repeats it; both are
+// logged at Warn.
+func (r *SteerBootRecovery) noticeRefusedOnce(id, message string, notice func(key, message string)) {
+	dir := filepath.Join(r.Lifecycle.Dir(), bootRefusalNoticeDir)
+	marker := filepath.Join(dir, id)
+	prev, err := os.ReadFile(marker)
+	switch {
+	case err == nil && string(prev) == message:
+		return
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		logger.WarnCF("agent", "steer boot recovery: refusal-notice marker unreadable; noticing again",
+			map[string]any{"session_id": id, "error": err.Error()})
+	}
+	notice("refused:"+id, message)
+	if mkErr := os.MkdirAll(dir, 0o700); mkErr != nil {
+		logger.WarnCF("agent", "steer boot recovery: refusal-notice marker folder not created; the next boot repeats the notice",
+			map[string]any{"session_id": id, "error": mkErr.Error()})
+		return
+	}
+	if wErr := fileutil.WriteFileAtomic(marker, []byte(message), 0o600); wErr != nil {
+		logger.WarnCF("agent", "steer boot recovery: refusal-notice marker not saved; the next boot repeats the notice",
+			map[string]any{"session_id": id, "error": wErr.Error()})
+	}
 }
 
 func (r *SteerBootRecovery) sessionIDs() ([]string, error) {

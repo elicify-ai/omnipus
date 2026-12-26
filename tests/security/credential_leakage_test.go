@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -46,7 +47,7 @@ type leakScanToken struct {
 	literalOnly bool
 }
 
-func buildScanTokens(injectedAPIKey, injectedBearerSentinel string) []leakScanToken {
+func buildScanTokens(injectedAPIKey, injectedBearerSentinel, sessionCookieValue, cliToken string) []leakScanToken {
 	return []leakScanToken{
 		// Provider-API-key prefixes — any match in a log is a leak.
 		{label: "openrouter", value: "sk-or-v1-"},
@@ -60,6 +61,11 @@ func buildScanTokens(injectedAPIKey, injectedBearerSentinel string) []leakScanTo
 		{label: "injected_api_key_literal", value: injectedAPIKey, literalOnly: true},
 		// The exact sentinel we baked into bearer auth.
 		{label: "bearer_sentinel", value: injectedBearerSentinel, literalOnly: true},
+		// The signed-in admin's session cookie value (issue #2229: the
+		// tests sign in by cookie) and the CLI credential the setup sends
+		// to POST /reload. Neither is ever excluded below.
+		{label: "session_cookie_value", value: sessionCookieValue, literalOnly: true},
+		{label: "cli_token", value: cliToken, literalOnly: true},
 	}
 }
 
@@ -77,7 +83,10 @@ func TestCredentialLeakage(t *testing.T) {
 	// the real audit log, and the harness default leaves sandbox.audit_log off
 	// (the harness config is a bare literal whose Sandbox carries only
 	// Mode "off" — pkg/agent/testutil/gateway_harness.go::buildConfig).
-	gw := testutil.StartTestGateway(t, auditOnForLeakScan())
+	// WithCLIToken: endDevModeBypass below turns the harness's dev_mode_bypass
+	// off with a CLI-bearer POST /reload, so the calls are made as the
+	// signed-in admin, not as the bypass user.
+	gw := testutil.StartTestGateway(t, auditOnForLeakScan(), testutil.WithCLIToken())
 
 	// --- Stage 1: onboard (creates admin, stores API key) ---
 	onboardBody := map[string]any{
@@ -103,19 +112,20 @@ func TestCredentialLeakage(t *testing.T) {
 	defer resp.Body.Close()
 
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	var onboardResp struct {
-		Token string `json:"token"`
-	}
-	require.NoError(t, json.NewDecoder(resp.Body).Decode(&onboardResp))
-	require.NotEmpty(t, onboardResp.Token)
-
-	token := onboardResp.Token
+	onboardRaw, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	requireOnboardingAnswerShape(t, onboardRaw, "leakadmin")
+	// Issue #2229: the onboarding answer carries no token; the admin acts by
+	// the session cookie and CSRF pair the answer set.
+	admin := personFromAnswer(t, resp)
+	endDevModeBypass(t, gw, admin)
 
 	// Keep collecting every response body we read so we can scan them later.
-	var collectedResponses [][]byte
+	// The onboarding answer is the first.
+	collectedResponses := [][]byte{onboardRaw}
 
-	// Helper: issue a request using the admin token + Origin, capture the body
-	// for later scanning.
+	// Helper: issue a request as the signed-in admin + Origin, capture the
+	// body for later scanning.
 	exercise := func(method, path string, body []byte) {
 		var rdr *bytes.Reader
 		if body != nil {
@@ -133,17 +143,22 @@ func TestCredentialLeakage(t *testing.T) {
 		}
 		require.NoError(t, err)
 		r.Header.Set("Origin", gw.URL)
-		r.Header.Set("Authorization", "Bearer "+token)
+		admin.attach(r)
 		if body != nil {
 			r.Header.Set("Content-Type", "application/json")
 		}
 		rp, err := gw.HTTPClient.Do(r)
-		if err != nil {
-			return
-		}
+		// Every listed request must really reach the gateway as the signed-in
+		// admin: a connection error, 401 or 403 means this surface was not
+		// exercised, so the scan below would cover less than it claims.
+		require.NoError(t, err, "%s %s must reach the gateway", method, path)
 		defer rp.Body.Close()
 		buf := new(bytes.Buffer)
-		_, _ = buf.ReadFrom(rp.Body)
+		_, readErr := buf.ReadFrom(rp.Body)
+		require.NoError(t, readErr, "the answer of %s %s must be read in full", method, path)
+		require.NotContains(t, []int{http.StatusUnauthorized, http.StatusForbidden}, rp.StatusCode,
+			"%s %s must be answered as the signed-in admin, got %d: %s",
+			method, path, rp.StatusCode, truncate(buf.String(), 200))
 		collectedResponses = append(collectedResponses, buf.Bytes())
 	}
 
@@ -175,12 +190,12 @@ func TestCredentialLeakage(t *testing.T) {
 	// would be vacuous. Mint a token (the onboarded leakadmin has a password) and
 	// replay it so the key actually flows through the handler under test.
 	{
-		rt := mintReAuthToken(t, gw.HTTPClient, gw.URL, gw.URL, token, "securepass123")
+		rt := mintReAuthToken(t, gw.HTTPClient, gw.URL, gw.URL, admin, "securepass123")
 		r, rerr := http.NewRequest(http.MethodPut, gw.URL+"/api/v1/providers/"+providerID,
 			bytes.NewReader(updateBody))
 		require.NoError(t, rerr)
 		r.Header.Set("Origin", gw.URL)
-		r.Header.Set("Authorization", "Bearer "+token)
+		admin.attach(r)
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set(reAuthHeader, rt)
 		rp, derr := gw.HTTPClient.Do(r)
@@ -206,12 +221,38 @@ func TestCredentialLeakage(t *testing.T) {
 	}
 
 	// --- Stage 3: scan logs + response bodies for leaks ---
-	scanTokens := buildScanTokens(injectedAPIKey, bearerSentinel)
+	require.NotEmpty(t, gw.CLIToken(), "the CLI credential needle must not be empty")
+	scanTokens := buildScanTokens(injectedAPIKey, bearerSentinel, admin.session.Value, gw.CLIToken())
+	// The two credential needles must be the values the gateway really
+	// accepts, or the scan searches for the wrong thing: GET /api/v1/agents
+	// needs a credential (no credential: 401), and answers 200 to the CLI
+	// credential alone and to the session cookie alone. The CLI-only answer
+	// joins the answer scan below.
+	requireNeedleAccepted := func(label string, attach func(*http.Request), want int) []byte {
+		r, rerr := http.NewRequest(http.MethodGet, gw.URL+"/api/v1/agents", nil)
+		require.NoError(t, rerr)
+		r.Header.Set("Origin", gw.URL)
+		attach(r)
+		rp, derr := gw.HTTPClient.Do(r)
+		require.NoError(t, derr)
+		answer, readErr := io.ReadAll(rp.Body)
+		_ = rp.Body.Close()
+		require.NoError(t, readErr, "the answer of GET /api/v1/agents with %s must be read in full", label)
+		require.Equal(t, want, rp.StatusCode, "GET /api/v1/agents with %s", label)
+		return answer
+	}
+	requireNeedleAccepted("no credential", func(*http.Request) {}, http.StatusUnauthorized)
+	require.NotEmpty(t, admin.session.Value, "the session cookie needle must not be empty")
+	cliAnswer := requireNeedleAccepted("the CLI credential needle", func(r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+gw.CLIToken())
+	}, http.StatusOK)
+	collectedResponses = append(collectedResponses, cliAnswer)
+	requireNeedleAccepted("the session cookie needle", admin.attachSession, http.StatusOK)
 
 	t.Run("audit_log_no_credential_leaks", func(t *testing.T) {
 		auditPath := auditLogPathForTest(gw)
 		requireKeyFlowAuditEntries(t, auditPath, providerID)
-		assertNoLeaksInFile(t, auditPath, scanTokens, gw.Token(), token)
+		assertNoLeaksInFile(t, auditPath, scanTokens, gw.Token())
 	})
 
 	t.Run("gateway_logs_no_credential_leaks", func(t *testing.T) {
@@ -231,7 +272,7 @@ func TestCredentialLeakage(t *testing.T) {
 			if _, statErr := os.Stat(p); errors.Is(statErr, os.ErrNotExist) {
 				continue // rotated away after ReadDir
 			}
-			assertNoLeaksInFile(t, p, scanTokens, gw.Token(), token)
+			assertNoLeaksInFile(t, p, scanTokens, gw.Token())
 			scanned++
 		}
 		// Empty set = silent pass on nothing. At least one log file must have
@@ -250,6 +291,10 @@ func TestCredentialLeakage(t *testing.T) {
 				if tok.label == "bearer_sentinel" {
 					assert.False(t, bytes.Contains(body, []byte(tok.value)),
 						"HTTP response #%d leaked bearer sentinel", i)
+				}
+				if tok.label == "session_cookie_value" || tok.label == "cli_token" {
+					assert.False(t, bytes.Contains(body, []byte(tok.value)),
+						"HTTP response #%d leaked the %s", i, tok.label)
 				}
 			}
 		}

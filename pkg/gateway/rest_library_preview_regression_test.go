@@ -62,7 +62,9 @@ func (h *previewRegressionHarness) write(t *testing.T, rel string, body []byte) 
 }
 
 // mint posts a mint request shaped exactly like the e2e specs' own
-// (workspace_id, path, scope, and entry_path for a bundle).
+// (workspace_id, path, scope, and entry_path for a bundle), authenticated the
+// production way: the fixture's real store sign-in through the real withAuth
+// chain (FR-092 — the grant is keyed from the resolved sign-in's id).
 func (h *previewRegressionHarness) mint(t *testing.T, scope, path, entry string) gen.LibraryPreviewTokenResponse {
 	t.Helper()
 	body := map[string]any{"workspace_id": h.f.workspaceID, "path": path, "scope": scope}
@@ -72,9 +74,10 @@ func (h *previewRegressionHarness) mint(t *testing.T, scope, path, entry string)
 	buf, err := json.Marshal(body)
 	require.NoError(t, err)
 	r := httptest.NewRequest(http.MethodPost, libraryPreviewMintPath, bytes.NewReader(buf))
-	r.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: "session-fix4"})
+	r.Header.Set("Content-Type", "application/json")
+	r.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: h.f.sessionVal})
 	rec := httptest.NewRecorder()
-	h.routes.handleMintPreviewToken(rec, r)
+	h.f.api.withAuth(h.routes.handleMintPreviewToken)(rec, r)
 	require.Equal(t, http.StatusCreated, rec.Code, "mint %s %s: %s", scope, path, rec.Body.String())
 	var resp gen.LibraryPreviewTokenResponse
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))

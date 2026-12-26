@@ -51,6 +51,9 @@ import { cn } from '@/lib/utils'
 
 interface CalendarScreenProps {
   workspaceId: string
+  /** #2084: the instant to show on open (a task card's "Open calendar"
+   * link, carried in the panel context). Absent: the current week. */
+  focus?: { atMs: number }
 }
 
 /** Short human label for a reschedule toast ("Jun 23"). */
@@ -66,19 +69,34 @@ function withDefaultHour(d: Date, hour: number): Date {
   return nd
 }
 
-export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
+export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   const queryClient = useQueryClient()
   const addToast = useUiStore((s) => s.addToast)
   const calendarRef = useRef<FullCalendar | null>(null)
 
+  // #2084: open on the focused instant. The first mount starts there
+  // (FullCalendarView's initialDate, so the current week is never fetched
+  // first); a later focus — the panel already open, the link clicked again —
+  // moves the mounted calendar. Each open carries a new focus object, so the
+  // same link clicked twice still moves the calendar back.
+  const [initialFocusMs] = useState(focus?.atMs)
+  useEffect(() => {
+    if (focus === undefined) return
+    calendarRef.current?.getApi().gotoDate(new Date(focus.atMs))
+  }, [focus])
+
   // The DOM node that triggered the last create/open gesture — for focus restore (C-4).
   const triggerElRef = useRef<HTMLElement | null>(null)
+  const calendarAreaRef = useRef<HTMLDivElement | null>(null)
+  const selectionWorkspaceRef = useRef(workspaceId)
 
   // ── Data ────────────────────────────────────────────────────────────────────
   const {
     data: tasks = [],
     isLoading: tasksLoading,
     isError: tasksError,
+    isSuccess: tasksSuccess,
+    fetchStatus: tasksFetchStatus,
     refetch: refetchTasks,
   } = useQuery({
     queryKey: tasksQueryKeys.list({ workspace_id: workspaceId }),
@@ -195,12 +213,13 @@ export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
 
   // ── Slide-over / popover state ───────────────────────────────────────────────
   // CalendarEventSlideOver is a single component covering BOTH create (US-1)
-  // and recurring/legacy series edit (US-2/US-5) — `eventSlideOverTask` null
+  // and recurring/legacy series edit (US-2/US-5) — `eventSlideOverTaskId` null
   // means create mode, non-null means edit mode. It fully replaces the
   // generic CreateTaskSlideOver on this screen: per the Behavioral Contract,
   // a day/slot click now always opens the calendar-specific event panel.
   const [eventSlideOverOpen, setEventSlideOverOpen] = useState(false)
-  const [eventSlideOverTask, setEventSlideOverTask] = useState<Task | null>(null)
+  const [eventSlideOverTaskId, setEventSlideOverTaskId] = useState<string | null>(null)
+  const eventSlideOverTask = eventSlideOverTaskId != null ? tasks.find((t) => t.id === eventSlideOverTaskId) ?? null : null
   const [eventSlideOverInitialDate, setEventSlideOverInitialDate] = useState<Date | undefined>(undefined)
   // The clicked occurrence's join key (ADR-050 RD8 / task-run-history-spec.md
   // §4.1/§4.3), threaded to CalendarEventSlideOver's `selectedOccurrenceMs` so
@@ -233,7 +252,8 @@ export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
     startMs: number
     endMs: number
   } | null>(null)
-  const [selectedTask, setSelectedTask] = useState<Task | null>(null)
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
+  const selectedTask = selectedTaskId != null ? tasks.find((t) => t.id === selectedTaskId) ?? null : null
 
   const invalidate = useCallback(() => {
     void queryClient.invalidateQueries({
@@ -242,13 +262,32 @@ export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
     void queryClient.invalidateQueries({ queryKey: ['tasks', 'occurrences'] })
   }, [queryClient, workspaceId])
 
-  // Restore focus to the chip/cell that opened a dialog (C-4 / FR-013).
-  const restoreFocus = useCallback(() => {
+  // Restore focus to the opening chip/cell, or the calendar when it is gone.
+  const restoreFocus = useCallback((toCalendar = false) => {
     const el = triggerElRef.current
     triggerElRef.current = null
-    // best-effort — event chips are focusable; day cells may not be.
-    window.requestAnimationFrame(() => el?.focus?.())
+    window.requestAnimationFrame(() => {
+      if (!toCalendar && el?.isConnected) el.focus()
+      else calendarAreaRef.current?.focus({ focusVisible: false })
+    })
   }, [])
+
+  useEffect(() => {
+    const workspaceChanged = selectionWorkspaceRef.current !== workspaceId
+    selectionWorkspaceRef.current = workspaceId
+    const settledSuccess = tasksSuccess && tasksFetchStatus === 'idle'
+    const closeTask = selectedTaskId != null && (workspaceChanged || (settledSuccess && !selectedTask))
+    const closeEvent = eventSlideOverOpen && (workspaceChanged || (eventSlideOverTaskId != null && settledSuccess && !eventSlideOverTask))
+    if (!closeTask && !closeEvent) return
+    if (closeTask) setSelectedTaskId(null)
+    if (closeEvent) {
+      setEventSlideOverOpen(false)
+      setEventSlideOverTaskId(null)
+      setSelectedOccurrenceMs(undefined)
+      setSelectedBucketDayRange(null)
+    }
+    restoreFocus(true)
+  }, [workspaceId, tasksSuccess, tasksFetchStatus, selectedTaskId, selectedTask, eventSlideOverOpen, eventSlideOverTaskId, eventSlideOverTask, restoreFocus])
 
   // ── Reschedule persistence (whole-trigger + date-format rules — F-05/F-06/F-08) ─
   // `ext` is the discriminated CalendarEventExtProps union; the switch narrows
@@ -388,14 +427,14 @@ export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
     (arg: EventClickArg) => {
       const raw = arg.jsEvent?.target as HTMLElement | null
       triggerElRef.current =
-        (raw?.closest('[tabindex]') as HTMLElement | null) ?? raw ?? null
+        (raw?.closest('[tabindex]:not([tabindex="-1"]), button, a[href]') as HTMLElement | null) ?? raw ?? null
       const ext = arg.event.extendedProps as CalendarEventExtProps
       switch (ext.kind) {
         case 'task-occurrence':
         case 'task-occurrence-agg': {
           const t = tasks.find((x) => x.id === ext.taskId)
           if (t) {
-            setEventSlideOverTask(t)
+            setEventSlideOverTaskId(t.id)
             // Individual instant → its exact occurrence_ms (matches a run's
             // occurrence_ms 1:1). Bucket → leave unset; day_start_ms is not
             // a real occurrence instant and would never match a run (see the
@@ -422,7 +461,7 @@ export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
         case 'task-due':
         case 'task-fire': {
           const t = tasks.find((x) => x.id === ext.taskId)
-          if (t) setSelectedTask(t)
+          if (t) setSelectedTaskId(t.id)
           else console.warn('[calendar] task event has no backing task', ext)
           return
         }
@@ -438,8 +477,8 @@ export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
   // tabindex, their FC harness does).
   const openCreateAt = useCallback((target: HTMLElement | null, date: Date, allDay: boolean) => {
     triggerElRef.current =
-      (target?.closest('[tabindex]') as HTMLElement | null) ?? target ?? null
-    setEventSlideOverTask(null)
+      (target?.closest('[tabindex]:not([tabindex="-1"]), button, a[href]') as HTMLElement | null) ?? target ?? null
+    setEventSlideOverTaskId(null)
     setSelectedOccurrenceMs(undefined)
     setSelectedBucketDayRange(null)
     setEventSlideOverInitialDate(allDay ? withDefaultHour(date, 9) : date)
@@ -464,7 +503,7 @@ export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
   // the all-day format `openCreateAt` uses for a dateClick on an all-day cell.
   const handleNewTask = useCallback((date?: Date) => {
     triggerElRef.current = null
-    setEventSlideOverTask(null)
+    setEventSlideOverTaskId(null)
     setSelectedOccurrenceMs(undefined)
     setSelectedBucketDayRange(null)
     setEventSlideOverInitialDate(date ? withDefaultHour(date, 9) : undefined)
@@ -502,6 +541,10 @@ export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
       </div>
 
       <div
+        ref={calendarAreaRef}
+        role="region"
+        aria-label="Calendar"
+        tabIndex={-1}
         className="relative flex-1 min-h-0 min-w-0 p-[var(--space-2-5)]"
         data-testid="calendar-grid"
       >
@@ -531,6 +574,7 @@ export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
                 events={filteredEvents}
                 calendarRef={calendarRef}
                 initialView="timeGridWeek"
+                initialDate={initialFocusMs}
                 isLoading={isLoading}
                 isEmpty={isEmpty}
                 onEventDrop={handleEventDrop}
@@ -561,7 +605,7 @@ export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
         onOpenChange={(open) => {
           setEventSlideOverOpen(open)
           if (!open) {
-            setEventSlideOverTask(null)
+            setEventSlideOverTaskId(null)
             setSelectedOccurrenceMs(undefined)
             setSelectedBucketDayRange(null)
             invalidate()
@@ -578,7 +622,7 @@ export function CalendarScreen({ workspaceId }: CalendarScreenProps) {
       <TaskDetailSlideOver
         task={selectedTask}
         onClose={() => {
-          setSelectedTask(null)
+          setSelectedTaskId(null)
           restoreFocus()
         }}
       />

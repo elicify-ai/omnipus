@@ -30,7 +30,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Wordmark } from '@/components/shared/Wordmark'
 import { signIn, SignInBusyError, SignOutFailedError, consumeSignInOutcome, useSignedInCheck, useSubmitAfterCheck } from '@/lib/signIn'
-import { consumeLogoutReason, LOGOUT_REASON_MESSAGE } from '@/lib/authLogout'
+import { consumeSignOutNotice } from '@/lib/authLogout'
 import { OMNIPUS_MARK_URL as OmnipusAvatar } from '@/lib/brandAssets'
 
 export function LoginLocal() {
@@ -41,9 +41,8 @@ export function LoginLocal() {
   const [error, setError] = useState('')
 
   // D2 fix: explain an INVOLUNTARY logout (forced by a 401/1008, stashed by
-  // forceLogout() — see authLogout.ts). A manual Sidebar "Sign out" never
-  // stashes a reason, so this stays null and no banner renders for that
-  // path (per the D2 spec's "must not show a scary conflict message" rule).
+  // forceLogout() — see authLogout.ts) or a manual Sign out whose server
+  // answer was an error or never came (signed-in-browsers-spec.md FR-105).
   // Read via useEffect (not a useState lazy initializer) so React 19
   // StrictMode's double-invoked effects can't clobber the message: the
   // second invocation always finds the key already cleared and no-ops
@@ -51,8 +50,8 @@ export function LoginLocal() {
   // overwriting the already-set banner with null.
   const [logoutNotice, setLogoutNotice] = useState<string | null>(null)
   useEffect(() => {
-    const reason = consumeLogoutReason()
-    if (reason) setLogoutNotice(LOGOUT_REASON_MESSAGE[reason])
+    const notice = consumeSignOutNotice()
+    if (notice) setLogoutNotice(notice)
   }, [])
 
   // The reason the last sign-in in this tab was refused, kept across the

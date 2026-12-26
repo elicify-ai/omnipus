@@ -40,12 +40,14 @@ package gateway
 // fail open onto some other mode's behaviour.
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 )
 
@@ -296,7 +298,45 @@ func (h restAPIHost) Auditor() *audit.Logger { return h.a.auditor }
 func (h restAPIHost) CredentialStore() *credentials.Store { return h.a.credStore }
 
 func (h restAPIHost) IssueSession(w http.ResponseWriter, r *http.Request, username string) (string, error) {
-	return middleware.IssueSessionCookie(w, r, username, h.a.safeUpdateConfigJSON)
+	// #1096 FR-087: a platform sign-in joins the browser sign-in set like a
+	// local one; WriteSessionToken re-sends it and adds no entry.
+	if username == "" {
+		return "", fmt.Errorf("session: username is required")
+	}
+	store := h.a.signInStore()
+	if store == nil {
+		return "", fmt.Errorf("session: browser sign-in store unavailable")
+	}
+	cfg := h.a.agentLoop.GetConfig()
+	found := false
+	if cfg != nil {
+		for _, u := range cfg.Gateway.Users {
+			if u.Username == username {
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		return "", fmt.Errorf("session: user %q not found", username)
+	}
+	label, kind := browsersession.LabelFromUserAgent(r.Header.Get("User-Agent"))
+	var cookie string
+	err := store.Do("sign-in", "platform-issue-session", func(tx *browsersession.Tx) error {
+		tx.Barrier()
+		p, err := tx.PrepareSignIn(username, label, kind)
+		if err != nil {
+			return err
+		}
+		p.Commit()
+		cookie = p.Cookie
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	middleware.WriteSessionCookie(w, r, cookie)
+	return cookie, nil
 }
 
 func (h restAPIHost) WriteSessionToken(w http.ResponseWriter, r *http.Request, token string) {
@@ -305,7 +345,7 @@ func (h restAPIHost) WriteSessionToken(w http.ResponseWriter, r *http.Request, t
 
 func (h restAPIHost) ResolveSessionUser(r *http.Request) *config.UserConfig {
 	cfg := h.a.agentLoop.GetConfig()
-	user, err := middleware.ResolveUserFromCookie(r, cfg.Gateway.Users)
+	user, _, err := middleware.ResolveBrowserSignIn(r, h.a.signInStore(), cfg.Gateway.Users)
 	if err != nil {
 		return nil
 	}

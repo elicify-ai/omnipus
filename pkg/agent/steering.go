@@ -615,6 +615,19 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 	// message into the dying turn's steering queue, and falling through
 	// would revive a session whose turn has not exited yet.
 	if lifecycleInFlightStopFence(rec) {
+		// #1512 (CA ruling option A): a person's message the sender already
+		// stored (TranscriptEntryID) never runs on the dying turn; it is
+		// dropped and reported like the queued input the Stop discarded, and
+		// handled here so the caller does not run it either. Without a stored
+		// entry there is nothing to label: the visible retry refusal below
+		// stays, so the message is never lost silently.
+		if entryID := strings.TrimSpace(msg.TranscriptEntryID); entryID != "" {
+			if derr := al.discardStoppingInput(sessionID, entryID, al.stopDiscardHook(sessionID)); derr != nil {
+				logger.WarnCF("agent", "#1512: message dropped while a Stop was in flight; its discarded label failed",
+					map[string]any{"session_id": sessionID, "error": derr.Error()})
+			}
+			return true, nil
+		}
 		// curatedTurnError: Omnipus-authored refusal text, publishable as
 		// written (translate_error.go::userVisibleTurnError).
 		return false, &curatedTurnError{text: fmt.Sprintf("enqueueSteeringFromMessage: session %q is stopping (a stop is in flight for its current generation); retry once the stop has landed", sessionID)}
@@ -649,7 +662,11 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 		}
 		return true, nil
 	}
-	revived, rerr := al.ReviveStoppedSession(context.Background(), sessionID, by, msg.Content)
+	// #1231: msg.TranscriptEntryID is set by the producer only after it
+	// durably stored THIS message (the web chat send, a bound connector, the
+	// channel intake); the revive then names that entry instead of storing
+	// the text a second time.
+	revived, rerr := al.reviveStoppedSessionWith(context.Background(), sessionID, by, msg.Content, false, strings.TrimSpace(msg.TranscriptEntryID), "")
 	if rerr != nil {
 		return false, fmt.Errorf("enqueueSteeringFromMessage: revive stopped session %q: %w", sessionID, rerr)
 	}
@@ -716,6 +733,15 @@ var reviveRedirectAnswerHeldTestHook func(sessionID string, generation int)
 // is what the SPA keys on to drop the "(interrupted)" marker of the redirected
 // turn after reload. Follow-ups, answers and steer completions pass false.
 func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool) (bool, error) {
+	return al.reviveStoppedSessionWith(ctx, sessionID, by, instruction, asRedirect, "", "")
+}
+
+// reviveStoppedSessionWith is reviveStoppedSession with storedEntryID: the id
+// of the transcript entry the caller already wrote for this instruction
+// (#1231, bus.InboundMessage.TranscriptEntryID), or empty when nobody stored
+// it. chatRowText is the text the new chat row shows; "" means the row shows
+// instruction itself. See appendSteeredInstructionWith.
+func (al *AgentLoop) reviveStoppedSessionWith(ctx context.Context, sessionID string, by steer.Principal, instruction string, asRedirect bool, storedEntryID, chatRowText string) (bool, error) {
 	if al == nil {
 		return false, fmt.Errorf("steer: revive %q: no AgentLoop wired", sessionID)
 	}
@@ -748,6 +774,32 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 	// the revive path below, not this decline branch.)
 	if !rec.Terminal() && !rec.Stopped() {
 		return false, nil
+	}
+	// #1214: the stop has landed (record stopped, fence cleared) but the
+	// dying turn is still registered. Reviving now would store the
+	// instruction and mint a new generation, then admission would refuse the
+	// dispatch ("an execution is already registered"), leaving the record
+	// queued with nobody running it and the internal text in front of the
+	// caller. Wait (bounded) for the old turn to unregister and re-read the
+	// record, since a concurrent revive may have moved it meanwhile; if the
+	// turn is still registered, refuse visibly before anything is stored.
+	if al.getActiveTurnState(sessionID) != nil {
+		if !al.awaitTurnUnregistered(ctx, sessionID) {
+			return false, &curatedTurnError{text: fmt.Sprintf("steer: revive %q: session is still stopping (its previous turn has not exited yet); retry in a few seconds", sessionID)}
+		}
+		rec, err = lifecycle.Load(sessionID)
+		if err != nil {
+			return false, err
+		}
+		if lifecycleInFlightStopFence(rec) {
+			return false, &curatedTurnError{text: fmt.Sprintf("steer: revive %q: session is stopping (a stop is in flight for its current generation); retry once the stop has landed", sessionID)}
+		}
+		if !rec.Terminal() && !rec.Stopped() {
+			// Another revive won while we waited: the session is live
+			// again, so the caller's ordinary path (live steering queue)
+			// delivers this instruction once.
+			return false, nil
+		}
 	}
 	// N7 / FR-043: an external-CLI helper that already ran can only continue its
 	// retained native CLI conversation. When that conversation is gone (driver
@@ -803,7 +855,7 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 	//     upward as a real result. Failing the revive is strictly better than
 	//     running the wrong instruction.
 	if trimmed := strings.TrimSpace(instruction); trimmed != "" {
-		if aerr := al.appendSteeredInstruction(sessionID, rec.AgentID, trimmed, asRedirect); aerr != nil {
+		if aerr := al.appendSteeredInstructionWith(sessionID, rec.AgentID, trimmed, asRedirect, storedEntryID, chatRowText); aerr != nil {
 			return false, fmt.Errorf("steer: revive %q: %w", sessionID, aerr)
 		}
 	}
@@ -920,6 +972,20 @@ func (al *AgentLoop) reviveStoppedSession(ctx context.Context, sessionID string,
 // instruction (the convention the SPA's clearRedirectedTurnMarkers reads),
 // "<sid>-instruction-<uuid>" for every other revival.
 func (al *AgentLoop) appendSteeredInstruction(sessionID, agentID, instruction string, asRedirect bool) error {
+	return al.appendSteeredInstructionWith(sessionID, agentID, instruction, asRedirect, "", "")
+}
+
+// appendSteeredInstructionWith is appendSteeredInstruction with storedEntryID,
+// the id of the transcript entry the caller already wrote for this
+// instruction (#1231), or empty, and with chatRowText: the text the new chat
+// (transcript) row shows. "" means the row shows instruction itself. The
+// model history always gets instruction, whatever chatRowText is.
+// #2181 (CA ruling 18:03Z): a run-end revive that carries several messages,
+// some already shown in the person's chat, passes only the ones the chat does
+// not show yet, so no message appears twice. Only the run-end hand-on
+// (task_run_end_input.go::handOnRunEndMessages) passes a non-empty value; a
+// non-empty value from any other caller needs the Chief Architect's yes first.
+func (al *AgentLoop) appendSteeredInstructionWith(sessionID, agentID, instruction string, asRedirect bool, storedEntryID, chatRowText string) error {
 	store := al.ResolveSessionStore(sessionID)
 	if store == nil {
 		return fmt.Errorf("record the new instruction for %q: no session store owns this session", sessionID)
@@ -930,15 +996,29 @@ func (al *AgentLoop) appendSteeredInstruction(sessionID, agentID, instruction st
 	if err := store.AddMessage(sessionID, "user", instruction); err != nil {
 		return fmt.Errorf("record the new instruction for %q in the model history: %w", sessionID, err)
 	}
+	// #1231: a person's message into a stopped helper's chat is already in
+	// the transcript — the chat send persists it before this revive runs and
+	// says so with storedEntryID. Appending it again stored one message
+	// twice. The decision is by that explicit id only, never by text: when the
+	// caller's entry is the newest transcript entry, it is the entry the
+	// revived turn reads, and nothing more is written or published. The model
+	// history write above still lands: the chat send does not make it.
+	if !asRedirect && storedEntryID != "" && transcriptNewestEntryIs(store, sessionID, storedEntryID) {
+		return nil
+	}
 	entryID := sessionID + "-instruction-" + uuid.NewString()
 	if asRedirect {
 		entryID = "redirect-" + uuid.NewString()
+	}
+	content := instruction
+	if shown := strings.TrimSpace(chatRowText); shown != "" {
+		content = shown
 	}
 	entry := session.TranscriptEntry{
 		ID:        entryID,
 		Role:      "user",
 		AgentID:   agentID,
-		Content:   instruction,
+		Content:   content,
 		Timestamp: time.Now().UTC(),
 	}
 	if err := store.AppendTranscriptStrict(sessionID, entry); err != nil {
@@ -2506,4 +2586,49 @@ func (al *AgentLoop) DeliverSessionMessage(_ context.Context, childSessionKey, c
 	default:
 		return fmt.Errorf("%w: kind %q", ErrSessionMessageNotTurnInjectable, kind)
 	}
+}
+
+// awaitTurnUnregistered waits until sessionID has no registered turn (the
+// same registration checkNewAdmission refuses on), bounded by the forced
+// stop (cancelHardAbortDelay) plus stopSettleMargin, as AwaitStoppedTurns
+// is. It reports whether the registration is gone. #2181 / #1214.
+func (al *AgentLoop) awaitTurnUnregistered(ctx context.Context, sessionID string) bool {
+	deadline := time.Now().Add(cancelHardAbortDelay + stopSettleMargin)
+	for {
+		if al.getActiveTurnState(sessionID) == nil {
+			return true
+		}
+		if !time.Now().Before(deadline) {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+}
+
+// transcriptNewestEntryIs reports whether the newest transcript entry of
+// sessionID has the id entryID — the entry a caller already stored for the
+// instruction being revived (#1231). Identity only, never text. Any other
+// answer (a newer entry after it, an unknown id, an unreadable transcript) is
+// false, so the instruction is appended as before: the revived turn must never
+// start without reading it.
+func transcriptNewestEntryIs(store *session.UnifiedStore, sessionID, entryID string) bool {
+	entries, err := store.ReadTranscript(sessionID)
+	if err != nil {
+		logger.WarnCF("agent", "#1231: could not read the transcript before recording a revive instruction; appending it",
+			map[string]any{"session_id": sessionID, "entry_id": entryID, "error": err.Error()})
+		return false
+	}
+	if len(entries) == 0 {
+		return false
+	}
+	if newest := entries[len(entries)-1].ID; newest != entryID {
+		logger.WarnCF("agent", "#1231: the stored message is not the newest transcript entry; appending the revive instruction",
+			map[string]any{"session_id": sessionID, "entry_id": entryID, "newest_entry_id": newest})
+		return false
+	}
+	return true
 }

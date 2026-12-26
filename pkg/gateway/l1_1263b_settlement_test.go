@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/shellrule"
@@ -54,33 +55,80 @@ func TestL11263B_RuleAndGrantSettledRuns(t *testing.T) {
 	}
 }
 
-// R3/R4: Auto on is not approval for an ask-list tool. Use the actual
-// destructive tool against a real disposable task; denial must preserve it.
-func TestL11263B_AutoDoesNotApproveAskListTaskAndPlan(t *testing.T) {
-	for _, route := range []string{"board", "plan"} {
-		t.Run(route, func(t *testing.T) {
-			gate := newL11263Latch()
-			worker := l11263Script()
-			h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker}, func(cfg *config.Config) {
-				cfg.Sandbox.ToolPolicies["delete_task"] = "ask"
-			})
-			t.Cleanup(gate.release)
-			victim := h.createTask(t, "")
-			worker.steps = []l11263ModelStep{
-				{call: l11263Call("ask-list", "delete_task", map[string]any{"task_id": victim.Id}), wait: gate.ch},
-				{call: l11263Claim()},
-			}
-			id := h.startRoute(t, route)
-			gate.release()
-			h.awaitTask(t, id)
-			result, ok := worker.result("ask-list")
-			require.True(t, ok)
-			var denial map[string]any
-			require.NoError(t, json.Unmarshal([]byte(result), &denial), "%s", result)
-			require.Equal(t, map[string]any{"error": "permission_denied", "tool": "delete_task", "reason": l11263Reason, "message": l11263Model, "permanent": true}, denial)
-			preserved, err := h.api.taskStore.Get(victim.Id)
-			require.NoError(t, err, "always-ask destructive tool must not execute under Auto")
-			require.Equal(t, victim.Id, preserved.ID)
-		})
+// RE-AIMED to B4 (a) + U1 (CA 13:58Z; founder B4 answer A 10 Dec 2026; spec
+// L189/L453; R3/R4 invariant kept): a person's Board Run now with Auto ON
+// and delete_task ask-listed raises exactly ONE approval — for THAT call on
+// THAT victim, in the run's own chat — and it WAITS: Auto never settles an
+// ask-list tool. The person's deny answer preserves the victim task, and the
+// run still settles.
+func TestL11263B_AutoDoesNotApproveAskList_PersonRun_AsksOnce_InRunChat(t *testing.T) {
+	gate := newL11263Latch()
+	worker := l11263Script()
+	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker}, func(cfg *config.Config) {
+		cfg.Sandbox.ToolPolicies["delete_task"] = "ask"
+	})
+	// The gateway's REAL main resolver — the card-target oracle must be
+	// exercised with the live parent chain present, not a parentless run
+	// session that lands the card on the run chat trivially.
+	h.api.taskExecutor.SetMainSessionResolver(taskMainResolver{api: h.api})
+	t.Cleanup(gate.release)
+	victim := h.createTask(t, "")
+	worker.steps = []l11263ModelStep{
+		{call: l11263Call("ask-list", "delete_task", map[string]any{"task_id": victim.Id}), wait: gate.ch},
+		{call: l11263Claim()},
 	}
+	id := h.startRoute(t, "board")
+	runSession := h.awaitTaskRunSession(t, id)
+	gate.release()
+	entry := h.awaitOneAskApprovalFor(t, "delete_task")
+	require.Equal(t, victim.Id, entry.Args["task_id"],
+		"the ONE approval is for THAT call on THAT victim (Auto never settled it)")
+	h.requireApprovalFrameTargets(t, entry, runSession, "the person's Board Run now (ask-list tool)")
+	h.awaitApprovalWaits(t, entry)
+	h.answerApproval(t, entry, ApprovalActionDeny)
+	// The deny's delivery oracle is the model edge receiving the denial for
+	// the ask-list call (the person-form equivalent of the old denial-map
+	// assert). The provider's observed channel cannot serve here: it closes
+	// only for the write_file/shell probe call ids, never for delete_task.
+	require.Eventually(t, func() bool {
+		_, delivered := worker.result("ask-list")
+		return delivered
+	}, 15*time.Second, 10*time.Millisecond,
+		"the person's deny answer must deliver the denial result to the model edge")
+	final := h.awaitTaskAnswered(t, id)
+	h.requireTaskOrigin(t, final.SessionID)
+	preserved, err := h.api.taskStore.Get(victim.Id)
+	require.NoError(t, err, "a person's deny answer must preserve the victim task")
+	require.Equal(t, victim.Id, preserved.ID)
+	h.requireOneApprovalEntryTotal(t)
+}
+
+// The plan half of the old AutoDoesNotApproveAskListTaskAndPlan: an
+// agent-started plan (c) member's ask-list destructive call is refused —
+// nobody can answer it — naming the exact call (CA 10:42Z option B); the
+// victim stays preserved.
+func TestL11263B_AutoDoesNotApproveAskListPlanRunNeverPrompts(t *testing.T) {
+	gate := newL11263Latch()
+	worker := l11263Script()
+	h := newL11263Harness(t, true, config.ToolPolicyAsk, map[string]*l11263Provider{l11263Agent: worker}, func(cfg *config.Config) {
+		cfg.Sandbox.ToolPolicies["delete_task"] = "ask"
+	})
+	t.Cleanup(gate.release)
+	victim := h.createTask(t, "")
+	worker.steps = []l11263ModelStep{
+		{call: l11263Call("ask-list", "delete_task", map[string]any{"task_id": victim.Id}), wait: gate.ch},
+		{call: l11263Claim()},
+	}
+	id := h.startRoute(t, "plan")
+	gate.release()
+	h.awaitTask(t, id)
+	result, ok := worker.result("ask-list")
+	require.True(t, ok)
+	var denial map[string]any
+	require.NoError(t, json.Unmarshal([]byte(result), &denial), "%s", result)
+	require.Equal(t, map[string]any{"error": "permission_denied", "tool": "delete_task", "reason": l11263Reason,
+		"message": l11263UnattendedRefusalMessage("delete_task", map[string]any{"task_id": victim.Id}), "permanent": true}, denial)
+	preserved, err := h.api.taskStore.Get(victim.Id)
+	require.NoError(t, err, "always-ask destructive tool must not execute under Auto")
+	require.Equal(t, victim.Id, preserved.ID)
 }

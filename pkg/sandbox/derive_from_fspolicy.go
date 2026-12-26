@@ -7,6 +7,7 @@ package sandbox
 import (
 	"log/slog"
 	"path/filepath"
+	"runtime"
 
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 )
@@ -26,6 +27,11 @@ type TurnPolicyInput struct {
 
 	// Model selects the ADR-062 read/exec posture.
 	Model FilesystemModel
+
+	// HomeRealPath is HomePath with links resolved, taken once when the boot
+	// half is registered, so a link changed later does not move the data
+	// folder. Empty means "resolve HomePath at derivation".
+	HomeRealPath string
 
 	// AllowedPaths and AllowedExecPaths are the operator's config lists, passed
 	// through to DefaultPolicyForModel unchanged.
@@ -168,7 +174,15 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 	// this is the workspace's work/ directory rather than the agent home, which
 	// is precisely why the kernel policy has to be per-turn rather than
 	// computed once at boot.
-	if authored.WorkDir != "" {
+	//
+	// It normally travels with the operator's paths. The exception is a work
+	// dir inside a data folder that itself sits under a restricted path (a
+	// root install keeps its data under /root): the restricted-path check in
+	// basePolicyForModel exists for paths an operator adds, and would take the
+	// write right off the one folder the turn must be able to write. Such a
+	// work dir gets its own rule below instead.
+	workDirOwnRule := restrictedWorkDirInsideHome(authored.WorkDir, in.HomePath)
+	if authored.WorkDir != "" && !workDirOwnRule {
 		allowed = append(allowed, authored.WorkDir)
 	}
 
@@ -179,6 +193,9 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 	seen := map[string]struct{}{}
 	for _, p := range allowed {
 		seen[filepath.Clean(p)] = struct{}{}
+	}
+	if workDirOwnRule {
+		seen[filepath.Clean(authored.WorkDir)] = struct{}{}
 	}
 	for _, root := range authored.AllowedRoots {
 		clean := filepath.Clean(root)
@@ -198,6 +215,16 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 	// (T-118 / FR-061).
 	policy := basePolicyForModel(
 		in.Model, in.HomePath, allowed, in.AllowedExecPaths, in.WarnFn, in.BindPorts)
+	if workDirOwnRule {
+		policy.FilesystemRules = append(policy.FilesystemRules, PathRule{
+			Path:   filepath.Clean(authored.WorkDir),
+			Access: AccessRead | AccessWrite,
+		})
+	}
+
+	addProjectRunRight(policy.FilesystemRules, authored.AllowedRoots)
+	policy.NoLinkRoots = noLinkRootsOf(authored, in.HomePath)
+	policy.DataFolder, policy.DataFolderReal = dataFolderAnchor(in)
 
 	// A5/A6 allowance rules (runtime generations, document prefix, document
 	// cache) are emitted HERE, before the denial is computed, each with its
@@ -361,6 +388,87 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 	// that has only one.
 
 	return policy
+}
+
+// restrictedWorkDirInsideHome reports whether workDir is covered by
+// SystemRestrictedPaths AND lies strictly inside the data folder home.
+//
+// Containment is decided on the symlink-resolved locations, so a work dir that
+// is a link out of the data folder does not qualify, and a data folder that is
+// itself a link does. When either path cannot be resolved the answer is false,
+// which leaves the restricted-path treatment in place, and the cause is logged:
+// the shell then cannot write in the work dir.
+func restrictedWorkDirInsideHome(workDir, home string) bool {
+	if !filepath.IsAbs(workDir) || !filepath.IsAbs(home) || !isSystemRestricted(workDir) {
+		return false
+	}
+	realHome, err := filepath.EvalSymlinks(home)
+	if err == nil {
+		var realWork string
+		if realWork, err = filepath.EvalSymlinks(workDir); err == nil {
+			return realWork != realHome && pathIsUnder(realWork, realHome)
+		}
+	}
+	slog.Warn("sandbox: the working folder could not be resolved, so commands cannot write in it",
+		"work_dir", workDir, "data_folder", home, "error", err)
+	return false
+}
+
+// addProjectRunRight gives each connected project's own rule the run right,
+// whether the rule came from the project list, the operator's allowed paths or
+// the work dir. A project appears in the working folder as a link, and links
+// there get no rule, so the project's own rule must carry every right the
+// project needs. Read and write stay as rendered: a project under a restricted
+// system path gets read and run, never write. Linux only; the macOS profile is
+// unchanged.
+func addProjectRunRight(rules []PathRule, projects []string) {
+	if runtime.GOOS != "linux" {
+		return
+	}
+	for _, project := range projects {
+		if !filepath.IsAbs(project) {
+			continue
+		}
+		for i := range rules {
+			if rules[i].Path == filepath.Clean(project) {
+				rules[i].Access |= AccessExecute
+			}
+		}
+	}
+}
+
+// noLinkRootsOf lists the folders for SandboxPolicy.NoLinkRoots: the work dir,
+// the workspace work folder it lies in, and every connected project, whatever
+// rights this turn has in them.
+func noLinkRootsOf(authored fspolicy.FSPolicy, home string) []string {
+	var roots []string
+	candidates := []string{fspolicy.WorkTreeRootFor(home, authored.WorkDir)}
+	if authored.WorkDir != candidates[0] {
+		candidates = append(candidates, authored.WorkDir)
+	}
+	for _, root := range append(candidates, authored.AllowedRoots...) {
+		if filepath.IsAbs(root) {
+			roots = append(roots, filepath.Clean(root))
+		}
+	}
+	return roots
+}
+
+// dataFolderAnchor returns the data folder as declared and as resolved. A
+// folder that cannot be resolved keeps its declared path.
+func dataFolderAnchor(in TurnPolicyInput) (declared, resolved string) {
+	if !filepath.IsAbs(in.HomePath) {
+		return "", ""
+	}
+	declared = filepath.Clean(in.HomePath)
+	if in.HomeRealPath != "" {
+		return declared, in.HomeRealPath
+	}
+	resolved, err := filepath.EvalSymlinks(declared)
+	if err != nil {
+		return declared, declared
+	}
+	return declared, resolved
 }
 
 // turnNetworkPortRules renders the per-turn bind/connect port rules from the

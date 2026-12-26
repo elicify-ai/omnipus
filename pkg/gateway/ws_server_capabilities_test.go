@@ -280,13 +280,16 @@ func newSV15BrowserServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
 	tmpDir := t.TempDir()
-	cookie, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err, "SETUP: mint cookie + hash pair")
+	// FR-100 seeding (spec line 287, P3-B ruling 1): the sign-in lives in
+	// browser_sessions.json under $OMNIPUS_HOME (the WS handler's store hub
+	// falls back to it); the cookie is "<id>.<secret>" (FR-077).
+	t.Setenv("OMNIPUS_HOME", tmpDir)
+	cookie, _ := laneCSeedStoreUser(t, tmpDir, capabilitiesTestUser)
 	cfg := &config.Config{
 		Gateway: config.GatewayConfig{
 			Host: "127.0.0.1", Port: 8080, DevModeBypass: true,
 			Users: []config.UserConfig{
-				{Username: capabilitiesTestUser, SessionTokenHash: config.BcryptHash(hash)},
+				{Username: capabilitiesTestUser},
 			},
 		},
 		Agents: config.AgentsConfig{

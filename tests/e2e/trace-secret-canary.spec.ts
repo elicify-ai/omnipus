@@ -98,6 +98,19 @@ function startFakeGateway(): Promise<{ url: string; bodies: string[]; authHeader
       bodies.push(Buffer.concat(chunks).toString('utf8'))
       authHeaders.push(req.headers.authorization ?? '')
       res.setHeader('content-type', 'application/json')
+      // The set-up calls answer as the gateway does: the state read issues the
+      // CSRF cookie, and onboarding signs in with cookies and returns no token
+      // (#2229).
+      if (req.method === 'GET' && req.url === '/api/v1/state') {
+        res.setHeader('set-cookie', 'csrf=fake-csrf; Path=/')
+        res.end(JSON.stringify({ onboarding_complete: false }))
+        return
+      }
+      if (req.method === 'POST' && req.url === '/api/v1/onboarding/complete') {
+        res.setHeader('set-cookie', ['omnipus-session=fake-session; Path=/; HttpOnly', 'csrf=fake-csrf; Path=/'])
+        res.end(JSON.stringify({}))
+        return
+      }
       if (req.method === 'GET' && req.url === '/api/v1/agents') {
         res.end(JSON.stringify([{ id: 'mia', revision: 'rev-mia' }]))
         return

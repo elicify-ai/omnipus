@@ -58,6 +58,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/gateway/browsersession"
 	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
@@ -72,15 +74,22 @@ type revocationFixture struct {
 	workspaceID string
 	workDir     string
 	username    string
-	sessionVal  string
+	home        string
+	sessionVal  string // the plaintext "<id>.<secret>" cookie of the first sign-in (FR-077)
 }
-
-const revocationSessionCookie = "session-value-for-revocation-fixture"
 
 func newRevocationFixture(t *testing.T) *revocationFixture {
 	t.Helper()
 	const username = "revokeuser"
-	api, _ := newTestRestAPIWithUser(t, username, "RevokePass1")
+	api, home := newTestRestAPIWithUser(t, username, "RevokePass1")
+
+	// FR-100 seeding (spec line 287): the sign-in lives in browser_sessions.json
+	// under the restAPI's home. FR-092: mint and logout authenticate through the
+	// real withAuth chain, which resolves the cookie against the store and the
+	// configured users — the grant is keyed from the resolved sign-in's id,
+	// never from the raw cookie value.
+	cookie, _ := laneCSeedStoreUser(t, home, username)
+	api.agentLoop.GetConfig().Gateway.Users = []config.UserConfig{{Username: username}}
 
 	wsID := seedLibraryWorkspace(t, api, "Revocation WS")
 	work := workDir(api, wsID)
@@ -97,11 +106,13 @@ func newRevocationFixture(t *testing.T) *revocationFixture {
 		workspaceID: wsID,
 		workDir:     work,
 		username:    username,
-		sessionVal:  revocationSessionCookie,
+		home:        home,
+		sessionVal:  cookie,
 	}
 }
 
-// mint drives the real mint handler as the fixture's session.
+// mint drives the real mint handler as the fixture's session, through the
+// real withAuth chain (FR-092).
 func (f *revocationFixture) mint(t *testing.T, scope gen.LibraryPreviewTokenRequestScope, relPath string) gen.LibraryPreviewTokenResponse {
 	t.Helper()
 	body, err := json.Marshal(map[string]any{
@@ -112,9 +123,10 @@ func (f *revocationFixture) mint(t *testing.T, scope gen.LibraryPreviewTokenRequ
 	require.NoError(t, err)
 
 	r := httptest.NewRequest(http.MethodPost, libraryPreviewMintPath, strings.NewReader(string(body)))
+	r.Header.Set("Content-Type", "application/json")
 	r.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: f.sessionVal})
 	rec := httptest.NewRecorder()
-	f.routes.handleMintPreviewToken(rec, r)
+	f.api.withAuth(f.routes.handleMintPreviewToken)(rec, r)
 	require.Equal(t, http.StatusCreated, rec.Code, "mint failed: %s", rec.Body.String())
 
 	var resp gen.LibraryPreviewTokenResponse
@@ -129,6 +141,28 @@ func (f *revocationFixture) serve(t *testing.T, target string) *httptest.Respons
 	rec := httptest.NewRecorder()
 	f.routes.handleServeLibraryPreview(rec, httptest.NewRequest(http.MethodGet, target, nil))
 	return rec
+}
+
+// secondSignIn signs a second browser in through the store's own API — the
+// same write a second login makes (FR-078: a second sign-in JOINS the set,
+// it does not replace the first). It goes through the live store rather than
+// the file so the store's in-memory set sees it too: the store loads its
+// file once, so a hand-written append to an already-loaded store is
+// invisible to resolution (FR-092).
+func (f *revocationFixture) secondSignIn(t *testing.T) string {
+	t.Helper()
+	cookie := ""
+	require.NoError(t, f.api.signInStore().Do("sign-in", "", func(tx *browsersession.Tx) error {
+		p, err := tx.PrepareSignIn(f.username, "Chrome on Linux", "desktop")
+		if err != nil {
+			return err
+		}
+		p.Commit()
+		cookie = p.Cookie
+		return nil
+	}))
+	require.NotEmpty(t, cookie, "the second sign-in mints its cookie")
+	return cookie
 }
 
 // requireGrantWorks is the positive control every case runs FIRST.
@@ -166,13 +200,13 @@ func TestPreviewToken_InvalidatedOnLogout(t *testing.T) {
 	f.requireGrantWorks(t, minted.Url, "revocation fixture")
 
 	// The real logout handler, with the SAME session cookie the mint carried —
-	// which is what makes the session key match. A logout that had to be told
+	// which is what makes the session key match (FR-092: both requests resolve
+	// the cookie to the same sign-in id). A logout that had to be told
 	// which key to revoke would be testing the test.
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
 	req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: f.sessionVal})
-	req = injectUser(req, f.username)
 	rec := httptest.NewRecorder()
-	f.api.HandleLogout(rec, req)
+	f.api.withAuth(f.api.HandleLogout)(rec, req)
 	require.Equal(t, http.StatusNoContent, rec.Code,
 		"pre-condition: the logout must actually succeed, or nothing was revoked for a second reason")
 
@@ -344,16 +378,18 @@ func TestPreviewToken_LogoutRevokesOnlyTheLoggedOutSession(t *testing.T) {
 
 	mine := f.mint(t, gen.LibraryPreviewTokenRequestScopeFile, "loose.txt")
 
-	// A second session, same user, different device.
-	otherSession := "a-second-device-session-value"
+	// A second session, same user, different device — a real second store
+	// sign-in (FR-078), minted the same way a second login mints one.
+	otherSession := f.secondSignIn(t)
 	body, err := json.Marshal(map[string]any{
 		"workspace_id": f.workspaceID, "path": "loose.txt", "scope": "file",
 	})
 	require.NoError(t, err)
 	otherReq := httptest.NewRequest(http.MethodPost, libraryPreviewMintPath, strings.NewReader(string(body)))
+	otherReq.Header.Set("Content-Type", "application/json")
 	otherReq.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: otherSession})
 	otherRec := httptest.NewRecorder()
-	f.routes.handleMintPreviewToken(otherRec, otherReq)
+	f.api.withAuth(f.routes.handleMintPreviewToken)(otherRec, otherReq)
 	require.Equal(t, http.StatusCreated, otherRec.Code, otherRec.Body.String())
 	var theirs gen.LibraryPreviewTokenResponse
 	require.NoError(t, json.Unmarshal(otherRec.Body.Bytes(), &theirs))
@@ -366,9 +402,8 @@ func TestPreviewToken_LogoutRevokesOnlyTheLoggedOutSession(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/auth/logout", nil)
 	req.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: f.sessionVal})
-	req = injectUser(req, f.username)
 	rec := httptest.NewRecorder()
-	f.api.HandleLogout(rec, req)
+	f.api.withAuth(f.api.HandleLogout)(rec, req)
 	require.Equal(t, http.StatusNoContent, rec.Code)
 
 	f.requireGrantDead(t, mine.Url, "a loose file")

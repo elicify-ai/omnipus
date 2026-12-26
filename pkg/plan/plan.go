@@ -639,6 +639,16 @@ type Plan struct { //nolint:revive // exported name matches package purpose
 	// check). Disk-only: the REST mapper does not copy it and it must not be
 	// added to any contracts/ schema.
 	InitiatedBy *task.Initiator `json:"initiated_by,omitempty"`
+	// OriginSessionID is the session of the conversation the plan was created
+	// in (#2181 B4, FR-020, spec §4 US-4 row P2): the creating turn's own
+	// transcript session, or — for a helper or a task run — the root person
+	// chat carried forward at creation. An agent-started plan's members ask
+	// for approval in this chat when it is a chat a person reads. It exists
+	// because SourceChatID, the reply address, is a connection id for a web
+	// chat, not a session. Set at creation only. Disk-only, like
+	// InitiatedBy: the REST mapper does not copy it and it must not be added
+	// to any contracts/ schema.
+	OriginSessionID string `json:"origin_session_id,omitempty"`
 	// Supervision is the durable PlanSupervisor adjudication state
 	// (ADR-055/FR-050). nil until the plan first enters the
 	// supervision-eligible phase set. See the Supervision type for its

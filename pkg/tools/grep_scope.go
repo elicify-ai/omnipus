@@ -244,6 +244,11 @@ type grepRootSet struct {
 }
 
 func (s *grepRootSet) add(root filegrep.Root, realPath string) {
+	// SEC-1 (#2205): every agent root built over the gate carries the
+	// engine's safe-open capability for the creation-date read.
+	if g, ok := root.FS.(grepGateFS); ok && root.OpenRegular == nil {
+		root.OpenRegular = g.openRegular
+	}
 	s.roots = append(s.roots, root)
 	s.real = append(s.real, realPath)
 }

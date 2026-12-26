@@ -55,9 +55,10 @@ const (
 // preview's own refusal text (§7.13 error table, row 4).
 const AgentPreviewObject = "agent preview"
 
-// AgentFieldNames are the 31 selectable names of AgentDetail (§7.12.1, plus
-// the effort feature's reasoning_effort, effort-levels spec FR-071), in
-// schema order: get_agent's Valid list.
+// AgentFieldNames are the 38 selectable names of AgentDetail (§7.12.1, the
+// effort feature's reasoning_effort, effort-levels spec FR-071, and the six
+// stored fields of the agent-definition-read spec #1459), in schema order:
+// get_agent's Valid list.
 var AgentFieldNames = []string{
 	"name", "description", "type", "locked", "figure", "role", "color", "voice",
 	"model", "provider", "reasoning_effort", "fallback_models", "model_chain", "model_params",
@@ -65,6 +66,7 @@ var AgentFieldNames = []string{
 	"soul", "agent_md", "skills", "stale_skill_grants", "tool_permissions", "skill_permissions", "stored_overrides",
 	"connectors", "executor", "runnable", "program_warning", "programs",
 	"activation_status", "editable_fields", "has_main_chat",
+	"legacy_fallbacks", "skill_grants", "stored_skill_overrides", "subagents", "created_at", "updated_at",
 }
 
 // AgentPreviewFieldNames are the names a new-agent preview accepts.

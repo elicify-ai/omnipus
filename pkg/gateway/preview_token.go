@@ -189,6 +189,9 @@ func (g PreviewGrant) AllowsRelPath(relPath string) bool {
 // HTTP handlers on the main listener.
 type PreviewTokenStore struct {
 	mu sync.Mutex
+	// admit re-checks the minting sign-in under mu, before the grant is
+	// published (#1096 FR-092, FR-095, C-1 item 6); nil admits every key.
+	admit func(sessionKey string) bool
 	// byToken maps token string → grant. The token is the map key and is the
 	// credential, so this map must never be range-printed into a log.
 	byToken map[string]PreviewGrant
@@ -275,14 +278,18 @@ func PreviewSessionKey(r *http.Request) (string, bool) {
 	if r == nil {
 		return "", false
 	}
-	if c, err := r.Cookie(middleware.SessionCookieName); err == nil && c != nil && c.Value != "" {
-		return "c:" + digestCredential(c.Value), true
-	}
+	// #1096 FR-081: the credential that authenticated the request picks the
+	// key; a bearer request never uses an accompanying cookie.
 	const bearerPrefix = "Bearer "
 	if auth := r.Header.Get("Authorization"); strings.HasPrefix(auth, bearerPrefix) {
 		if raw := strings.TrimPrefix(auth, bearerPrefix); raw != "" {
 			return "b:" + digestCredential(raw), true
 		}
+	}
+	// FR-092: a cookie request is keyed by its sign-in id, never by the
+	// cookie value.
+	if e := middleware.BrowserSignInFrom(r.Context()); e != nil {
+		return browserGrantKey(e.ID), true
 	}
 	return "", false
 }
@@ -372,6 +379,10 @@ func (s *PreviewTokenStore) MintWithEntry(
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.admit != nil && !s.admit(sessionKey) {
+		return "", PreviewGrant{}, errGrantSignInEnded
+	}
 
 	s.purgeExpiredLocked()
 

@@ -146,6 +146,11 @@ func TestSecretPaths(t *testing.T) {
 	want := []string{
 		"/home/x/.omnipus/master.key",
 		"/home/x/.omnipus/credentials.json",
+		// browser_sessions.json holds the bcrypt hashes of every browser
+		// sign-in (#1096 FR-100, threat T12): no agent tool may read it or
+		// plant a sign-in of its own, exactly like credentials.json — in
+		// SecretEntriesAlways's own order (pkg/fspolicy/secretset.go).
+		"/home/x/.omnipus/browser_sessions.json",
 		"/home/x/.omnipus/config.json",
 		"/home/x/.omnipus/cli.token",
 		"/home/x/.omnipus/entities",

@@ -1303,8 +1303,13 @@ describe('sandbox vs workspace-limit copy', () => {
     await screen.findByTestId('sandbox-workspace-limit-on')
 
     const section = screen.getByTestId('workspace-limit-section')
-    // Its own radio group name — a click here can never move the sandbox mode.
-    expect(screen.getByTestId('sandbox-workspace-limit-on')).toHaveAttribute('name', 'workspace-limit')
+    // The kit RadioGroup (F60 radios B): the card is the radio, inside its OWN
+    // named group — a click here can never move the sandbox mode.
+    const limitRadio = screen.getByTestId('sandbox-workspace-limit-on')
+    expect(limitRadio).toHaveAttribute('role', 'radio')
+    const limitGroup = limitRadio.closest('[role="radiogroup"]')
+    expect(limitGroup, 'the workspace limit keeps its own named radio group').not.toBeNull()
+    expect(limitGroup).toHaveAttribute('aria-label', 'Shell workspace limit')
     // And the copy states the difference rather than leaving the reader to
     // infer it from two similarly-worded switches.
     expect(section).toHaveTextContent(/different boundary from the sandbox above/i)
@@ -1626,8 +1631,9 @@ describe('retired help text — the section names the shell command rules, never
       expect(screen.getByRole('radio', { name: /sandbox mode: off/i })).toBeInTheDocument()
     })
 
-    // The Off option's own block (its label and its description).
-    const offOption = screen.getByRole('radio', { name: /sandbox mode: off/i }).closest('label')
+    // The Off option's own block — the card IS the radio (F60 radios B), so
+    // its own text carries the option name and its description.
+    const offOption = screen.getByRole('radio', { name: /sandbox mode: off/i })
     expect(offOption, 'ADR-092: the Off description must name the shell command rules').toHaveTextContent(
       /shell command rules/i,
     )
@@ -1651,7 +1657,8 @@ describe('retired help text — the section names the shell command rules, never
       expect(screen.getByTestId('sandbox-workspace-limit-off')).toBeInTheDocument()
     })
 
-    const anyPathOption = screen.getByTestId('sandbox-workspace-limit-off').closest('label')
+    // The Any path option card itself — the card IS the radio (F60 radios B).
+    const anyPathOption = screen.getByTestId('sandbox-workspace-limit-off')
     expect(anyPathOption, 'ADR-092: the Any path description must name the shell command rules').toHaveTextContent(
       /shell command rules/i,
     )

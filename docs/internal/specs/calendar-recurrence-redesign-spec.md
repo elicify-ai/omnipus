@@ -1,7 +1,8 @@
 # Feature Specification: Calendar Recurrence Redesign (Recurring Tasks are Calendar Events)
 
 **Created**: 2026-07-19
-**Status**: Draft (Revision 3)
+**Status**: Implemented
+**Revision note**: written as Revision 3; later revisions below (up to Revision 6) are in the same file
 **Branch**: `feat/calendar-scheduler-ui`
 **Input**: Three operator-recorded work items (2026-07-19): (1) *Calendar Polish / Bug / P1* — scheduled tasks expect a raw cron expression for recurring events; replace with an Outlook-style recurring-meeting UI; (2) *Calendar Task Split / Enhancement / P1* — recurring tasks are created and managed only in the calendar, filtered out of Board and List, with a calendar-specific slide-over instead of the generic task form; (3) *Calendar Polish / Enhancement / P2* — calendar gets filters, at minimum by agent.
 
@@ -25,7 +26,7 @@ All headline decisions were made interactively with the operator on 2026-07-19 �
 |---|----------|
 | D1 | Recurrence editor has **full power including "every 2 weeks"** → adopt **RRULE (RFC 5545)** as the recurrence model for task triggers. Cron remains valid for existing tasks (legacy, read + keep-working; no bulk migration). |
 | D2 | Calendar renders **every occurrence** of a recurring task in the visible range (not just the next run). |
-| D3 | Recurring tasks (`trigger.type ∈ {every, recurring}`) are **calendar-only**: hidden from workspace Board and List; created/edited only via a new calendar-specific, event-style slide-over. Board/List keep the existing generic form (with the recurring trigger options removed from it). |
+| D3 | Recurring tasks (`trigger.type ∈ {every, recurring}`) are **calendar-only**: hidden from workspace Board and List; created/edited only via a new calendar-specific, event-style slide-over. Board/List keep the existing generic form (with the recurring trigger options removed from it). **Note 2026-12-05:** every scheduled task (`once`, `every` and `recurring`), not only recurring ones, is hidden from the workspace Board and List and lives in the Calendar (operator ruling of 7 Aug 2026, PR #597; commit 364d00b26). |
 | D4 | Calendar filter v1 = **agent dropdown only** ("All agents" default), client-side/instant, no contract change for filtering. |
 | D5 | "Monthly on the 31st" in a short month → **clamp to the last day of that month** (never skip). Picker shows an explanatory note. |
 | D6 | Fast repeats must not flood Month view → aggregate. Operative rule: a task with **more than 3 occurrences on a single day** renders as **one aggregated chip** for that day in overview ranges; 3 or fewer render individually. Week/Day views show real times. (So "every 8 hours" — 3/day — renders individually; that satisfies D6's intent.) |

@@ -1,0 +1,25 @@
+<!doctype html>
+<!--
+  agent-profile-sheet.harness.html — static host page for the #2132 F1
+  locked-banner geometry regression (tests/agents/agent-profile-sheet
+  .containment.spec.ts, served by playwright.agent-profile-sheet.config.ts).
+
+  Why a harness page: the F1 criterion is geometry containment, which only a
+  real layout engine can measure. The repo's other real-browser routes need a
+  built SPA + gateway (tests/e2e) or a Storybook build (design-system), so
+  this page mounts the component directly: vite dev serves it with the REAL
+  compiled src/styles/globals.css and the REAL @fontsource Inter files, and
+  the Playwright spec stubs the gateway API with page.route before
+  navigation. No product code is mounted through an overlay or a mock —
+  AgentProfile runs as shipped.
+-->
+<html class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./agent-profile-sheet.harness.tsx"></script>
+  </body>
+</html>

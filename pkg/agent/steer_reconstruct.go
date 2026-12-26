@@ -124,6 +124,12 @@ func (al *AgentLoop) reconstructSteeredTurn(rec *session.LifecycleRecord, wake *
 		// the posture persisted on its record at launch (durable across a
 		// restart or an idle close, unlike any in-memory per-session store).
 		AutoDenyAsk: rec.Unattended,
+		// #2181 B4: a wake is a system-originated entry (a helper's report,
+		// a steer, a goal follow-up or a resume, all through the "system"
+		// channel), never a person's message, exactly like
+		// processSystemMessage's own turns. Revivals and first runs
+		// (wake == nil) are not.
+		systemWake: wake != nil,
 	}
 	if wake == nil {
 		// FR-041 / S-75: the instruction this turn consumes was written by

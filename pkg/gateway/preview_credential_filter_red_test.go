@@ -107,14 +107,16 @@ func piRedNewFilterHarness(t *testing.T) *piRedFilterHarness {
 	h := &piRedFilterHarness{api: api, seen: &piRedSeenHeaders{}}
 	cfg := api.agentLoop.GetConfig()
 
-	// A minted session plaintext (legacy shape: no omnipus_ prefix, no dot)
-	// wired as the user's SessionTokenHash.
-	plaintext, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
+	// FR-100 seeding (spec line 287, P3-B ruling 1): the sign-in lives in
+	// browser_sessions.json under the api's store home; the cookie is
+	// "<id>.<secret>" (FR-077). The old single-slot session_token_hash
+	// seeding is removed (spec line 289).
+	storeHome := t.TempDir()
+	api.homePath = storeHome
+	plaintext, _ := laneCSeedStoreUser(t, storeHome, "pi-red-filter-user")
 	h.sessionTok = plaintext
 	cfg.Gateway.Users = []config.UserConfig{{
-		Username:         "pi-red-filter-user",
-		SessionTokenHash: config.BcryptHash(hash),
+		Username: "pi-red-filter-user",
 	}}
 
 	var (

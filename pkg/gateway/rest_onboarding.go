@@ -83,13 +83,14 @@ var reservedUsernames = map[string]struct{}{
 // with a name reservedUsernames blocks.
 const reservedUsernameMsg = "this username is reserved and cannot be registered"
 
-// issueSessionCookieFn is FR-011's session-cookie issuer, indirected through a
-// package-level var (matching middleware.IssueSessionCookie's signature) so
-// tests can force a failure (e.g. simulating a disk fault mid-onboarding)
-// without needing real filesystem fault injection between the two
-// safeUpdateConfigJSON calls in HandleCompleteOnboarding. Production always
-// resolves to middleware.IssueSessionCookie.
-var issueSessionCookieFn = middleware.IssueSessionCookie
+// issueSessionCookieFn is FR-011's session-cookie issuer seam, a package-level
+// var so tests can force a failure (e.g. simulating a disk fault
+// mid-onboarding) without real filesystem fault injection. Production leaves
+// it nil and signs in through signInHost().IssueSession.
+var issueSessionCookieFn func(
+	w http.ResponseWriter, r *http.Request, username string,
+	mutate func(func(map[string]any) error) error,
+) (string, error) // nil in production: the sign-in joins the browser sign-in set (#1096 FR-087)
 
 // errOnboardingUsernameTaken is the sentinel the config mutation returns when
 // the requested admin username already exists in gateway.users. See
@@ -666,12 +667,11 @@ type restAPIHandleCompleteOnboarding struct {
 	keyWarning       string
 	providerModel    string
 	newProviderEntry map[string]any
-	// passwordHash/token/tokenEntry are LOCAL-MODE ONLY (ADR-0010 WP5):
-	// pre-computed by prepareLocalAdminCredentials for the admin account this
-	// route mints in local mode. Unused, and left zero, in platform mode.
+	// passwordHash is LOCAL-MODE ONLY (ADR-0010 WP5): pre-computed by
+	// prepareLocalAdminCredentials for the admin account this route mints in
+	// local mode. Unused, and left zero, in platform mode. Issue #2229: no
+	// bearer token is minted or stored for that account.
 	passwordHash []byte
-	token        string
-	tokenEntry   []any
 }
 
 // HandleCompleteOnboarding handles POST /api/v1/onboarding/complete.
@@ -1073,9 +1073,10 @@ func (ro *restAPIHandleCompleteOnboarding) prepareProviderAndCredentials() bool 
 
 // prepareLocalAdminCredentials is LOCAL-MODE ONLY (ADR-0010 WP5): restored
 // from upstream (merge base 184d7247). It pre-computes the bcrypt password
-// hash and the bootstrap bearer token for the admin account this route
-// mints, OUTSIDE the config lock — three bcrypt operations must not hold
-// configMu for ~300ms.
+// hash for the admin account this route mints, OUTSIDE the config lock —
+// bcrypt must not hold configMu. Issue #2229: no bootstrap bearer token is
+// minted; the session cookie issued below is the sign-in, and tools read
+// <OMNIPUS_HOME>/cli.token.
 func (ro *restAPIHandleCompleteOnboarding) prepareLocalAdminCredentials() bool {
 	var err error
 	ro.passwordHash, err = bcrypt.GenerateFromPassword([]byte(ro.body.Admin.Password), bcrypt.DefaultCost)
@@ -1084,26 +1085,6 @@ func (ro *restAPIHandleCompleteOnboarding) prepareLocalAdminCredentials() bool {
 		jsonErr(ro.w, http.StatusInternalServerError, "onboarding failed")
 		return true
 	}
-	ro.token, err = generateUserToken(ro.body.Admin.Username)
-	if err != nil {
-		slog.Error("onboarding: generate token failed", "error", err)
-		jsonErr(ro.w, http.StatusInternalServerError, "onboarding failed")
-		return true
-	}
-	// SEC-1: bcrypt only the secret body so the ID-tagged token (81 bytes)
-	// stays under bcrypt's 72-byte input ceiling; the issued token is stored in
-	// the bearer-token SET so later logins append rather than evict.
-	tokenHash, err := bcrypt.GenerateFromPassword([]byte(config.TokenSecret(ro.token)), bcrypt.DefaultCost)
-	if err != nil {
-		slog.Error("onboarding: bcrypt token hash failed", "error", err)
-		jsonErr(ro.w, http.StatusInternalServerError, "onboarding failed")
-		return true
-	}
-	ro.tokenEntry = []any{map[string]any{
-		"id":         config.TokenIDFromRaw(ro.token),
-		"hash":       string(tokenHash),
-		"created_at": time.Now().UTC().Format(time.RFC3339),
-	}}
 	return false
 }
 
@@ -1294,7 +1275,6 @@ func (ro *restAPIHandleCompleteOnboarding) writeLocalAdminUser(m map[string]any)
 	newUser := map[string]any{
 		"username":      ro.body.Admin.Username,
 		"password_hash": string(ro.passwordHash),
-		"tokens":        ro.tokenEntry,
 	}
 	if m["gateway"] == nil {
 		m["gateway"] = map[string]any{}
@@ -1388,7 +1368,7 @@ func (ro *restAPIHandleCompleteOnboarding) finishOnboarding() {
 		)
 		// Do NOT return an error to the caller — config is committed.
 		// The provider and the default model (and, in local mode, the
-		// admin account and its token) are live.
+		// admin account) are live.
 	}
 	// Phase-2 complete: config.json is committed. Mark committed so the defer does NOT release the reservation.
 	// Note: state.json may have failed above (logged as non-fatal) — the process-level reservation correctly
@@ -1411,9 +1391,6 @@ func (ro *restAPIHandleCompleteOnboarding) finishOnboarding() {
 	slog.Info("onboarding: completed", "username", actor)
 	resp := gen.OnboardingCompleteResponse{
 		Username: actor,
-	}
-	if config.EditionAuthMode() == config.AuthModeLocal {
-		resp.Token = &ro.token
 	}
 	// The provider-side warnings stay mutually exclusive (each names a
 	// specific, one-time setup outcome); profileWarning is an independent
@@ -1465,8 +1442,7 @@ func (ro *restAPIHandleCompleteOnboarding) completionPolicyRule() string {
 // issueLocalSessionCookies is LOCAL-MODE ONLY (ADR-0010 WP5): restored from
 // upstream (merge base 184d7247). It issues the omnipus-session cookie bound
 // to the new admin's username, now that gateway.users has been persisted
-// (IssueSessionCookie's configMutator locates the user by username and
-// requires it to already exist), then the __Host-csrf cookie the onboarding
+// (the sign-in requires the user to already exist), then the __Host-csrf cookie the onboarding
 // client needs for subsequent state-changing requests (the route is
 // CSRF-exempt for exactly that reason — see
 // pkg/gateway/middleware/csrf.go). Both run BEFORE committed=true: a
@@ -1475,7 +1451,13 @@ func (ro *restAPIHandleCompleteOnboarding) completionPolicyRule() string {
 // the client can retry (the mutate closure above is idempotent on a
 // matching username). Returns true if it already wrote an error response.
 func (ro *restAPIHandleCompleteOnboarding) issueLocalSessionCookies() bool {
-	if _, err := issueSessionCookieFn(ro.w, ro.r, ro.body.Admin.Username, ro.a.safeUpdateConfigJSON); err != nil {
+	issue := issueSessionCookieFn
+	if issue == nil {
+		issue = func(w http.ResponseWriter, r *http.Request, username string, _ func(func(map[string]any) error) error) (string, error) {
+			return ro.a.signInHost().IssueSession(w, r, username)
+		}
+	}
+	if _, err := issue(ro.w, ro.r, ro.body.Admin.Username, ro.a.safeUpdateConfigJSON); err != nil {
 		slog.Error("onboarding: issue session cookie failed", "error", err)
 		jsonErr(ro.w, http.StatusInternalServerError, "session init failed")
 		return true

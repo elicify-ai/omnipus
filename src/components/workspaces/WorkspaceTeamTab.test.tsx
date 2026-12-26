@@ -11,6 +11,7 @@
 
 import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { Agent, Workspace, WorkspaceDelegation } from '@/lib/api'
 import { makeAgent } from '@/test/factories'
@@ -808,5 +809,439 @@ describe('WorkspaceTeamTab — implicit Judge row (ADR-049 D3)', () => {
       to_agent: string
     }>
     expect(edgesArg.every((e) => e.from_agent !== 'judge' && e.to_agent !== 'judge')).toBe(true)
+  })
+})
+
+// ══ #2063 lane T additions — the shared search row and filter state ══════════
+//
+// CA-1: WorkspaceTeamTab renders BOTH views and therefore owns the ONE search
+// row (SearchField "Search agents" + FilterMenu "Filter by kind" + the count
+// line) and the ONE shared search/Kind value (US-8, FR-004/009/019/029).
+// Oracles below come from the spec's US-3/4/7/8 scenarios, FR-005..011,
+// FR-027/028 and Datasets A/B/D — never from current component output. On the
+// base commit there is no search row at all, so these tests are RED for that
+// reason.
+//
+// A local opacity reader for the faded-node assertions: the fade must be an
+// INLINE style (see WorkspaceTeamGraph.test.tsx's jsdom note), so an empty
+// inline opacity means "full strength" here.
+describe('WorkspaceTeamTab — the shared search row (#2063 US-3/4, FR-004/009/010)', () => {
+  const TAB_AGENTS: Agent[] = [
+    makeAgent({ id: 'mia', name: 'Mia', type: 'core', role: 'general', model: 'tab-model-x' }),
+    makeAgent({ id: 'jim', name: 'Jim', type: 'core', role: 'writer', model: 'tab-model-x' }),
+    makeAgent({ id: 'ada', name: 'Ada', type: 'Main', role: 'analyst', model: 'tab-model-x' }),
+    makeAgent({ id: 'ops', name: 'Ops', type: 'Subagent', role: 'itops', model: 'tab-model-x' }),
+    makeAgent({ id: 'scout', name: 'Scout', type: 'subagent_3p', role: 'researcher', model: 'tab-model-x' }),
+    makeAgent({ id: 'judge', name: 'Judge', type: 'system', model: 'tab-model-x' }),
+  ]
+  const TEAM_CORE = ['mia', 'jim', 'ada', 'ops', 'scout']
+  const TEAM_WS: Workspace = { ...WORKSPACE, core_team: TEAM_CORE }
+  const TEAM_DELEGATION: WorkspaceDelegation = {
+    revision: '2'.repeat(64),
+    workspace_id: 'ws-1',
+    team: TEAM_CORE,
+    edges: [{ from_agent: 'jim', to_agent: 'ops', modes: ['direct', 'task'], depth: 2 }],
+    default_depth: 10,
+  }
+
+  // List-first render with Dataset A armed. The file's own renderTab (above)
+  // switches straight to the Graph and keeps its existing callers untouched.
+  async function renderSharedTab(seed?: (client: QueryClient) => void) {
+    vi.mocked(useActiveWorkspace).mockReturnValue(TEAM_WS)
+    vi.mocked(fetchAgents).mockResolvedValue(TAB_AGENTS)
+    vi.mocked(fetchWorkspaceDelegation).mockResolvedValue(TEAM_DELEGATION)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    seed?.(client)
+    const utils = render(
+      <QueryClientProvider client={client}>
+        <WorkspaceTeamTab workspaceId="ws-1" />
+      </QueryClientProvider>,
+    )
+    return { ...utils, client }
+  }
+
+  it('shows the search row with the count line on the List for a loaded team (FR-004)', async () => {
+    await renderSharedTab()
+    expect(await screen.findByRole('searchbox', { name: 'Search agents' })).toBeInTheDocument()
+    const kind = screen.getByRole('button', { name: 'Filter by kind' })
+    expect(kind).toHaveTextContent('Kind')
+    // FR-009: "<shown> of <total> agents"; total counts only team-list
+    // members — the Judge is an agent but never a team-list member.
+    expect(screen.getByText('5 of 5 agents')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Clear filters' })).not.toBeInTheDocument()
+  })
+
+  it('the count line follows the search while typing (US-3 AS-1)', async () => {
+    const user = userEvent.setup()
+    await renderSharedTab()
+    await screen.findByRole('searchbox', { name: 'Search agents' })
+    await user.type(screen.getByRole('searchbox', { name: 'Search agents' }), 'mi')
+    expect(screen.getByText('1 of 5 agents matching “mi”')).toBeInTheDocument()
+  })
+
+  it('Escape clears the search and keeps focus (US-3 AS-2, FR-007)', async () => {
+    const user = userEvent.setup()
+    await renderSharedTab()
+    const field = await screen.findByRole('searchbox', { name: 'Search agents' })
+    await user.type(field, 'mi')
+    await user.keyboard('{Escape}')
+    expect(field).toHaveValue('')
+    expect(document.activeElement).toBe(field)
+    expect(screen.getByText('5 of 5 agents')).toBeInTheDocument()
+  })
+
+  it('the × clears the search and keeps focus (US-3 AS-3, FR-007)', async () => {
+    const user = userEvent.setup()
+    await renderSharedTab()
+    const field = await screen.findByRole('searchbox', { name: 'Search agents' })
+    await user.type(field, 'mi')
+    await user.click(screen.getByRole('button', { name: 'Clear search' }))
+    expect(field).toHaveValue('')
+    expect(document.activeElement).toBe(field)
+  })
+
+  it('shows no search row while the agents list is loading (US-6 AS-1)', async () => {
+    vi.mocked(useActiveWorkspace).mockReturnValue(TEAM_WS)
+    vi.mocked(fetchAgents).mockReturnValue(new Promise(() => {})) // never settles
+    vi.mocked(fetchWorkspaceDelegation).mockResolvedValue(TEAM_DELEGATION)
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <WorkspaceTeamTab workspaceId="ws-1" />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByTestId('team-list-loading')).toBeInTheDocument()
+    expect(screen.queryByRole('searchbox', { name: 'Search agents' })).not.toBeInTheDocument()
+  })
+
+  it('shows no search row on either view when the team cannot be shown (US-8 AS-5)', async () => {
+    const user = userEvent.setup()
+    vi.mocked(useActiveWorkspace).mockReturnValue(TEAM_WS)
+    vi.mocked(fetchAgents).mockRejectedValue(new Error('first load failed'))
+    vi.mocked(fetchWorkspaceDelegation).mockResolvedValue(TEAM_DELEGATION)
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <WorkspaceTeamTab workspaceId="ws-1" />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('Could not load this team.')).toBeInTheDocument()
+    expect(screen.queryByRole('searchbox', { name: 'Search agents' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('radio', { name: /^Graph$/i }))
+    // The Graph's own state shows, but the search row must not appear either.
+    expect(await screen.findByTestId('team-graph-canvas')).toBeInTheDocument()
+    expect(screen.queryByRole('searchbox', { name: 'Search agents' })).not.toBeInTheDocument()
+  })
+
+  it('a stale refresh keeps the notice above the search row and search working on cached agents (US-6 AS-3)', async () => {
+    const user = userEvent.setup()
+    const { client } = await renderSharedTab()
+    await screen.findByRole('button', { name: 'Agents you chat with 3' })
+    vi.mocked(fetchAgents).mockRejectedValue(new Error('refresh failed'))
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['agents'] })
+    })
+    // TanStack Query 5 delivers the refetched state one tick after the
+    // invalidation resolves — read the notice with findBy (US-6 AS-3, FR-017;
+    // lead 12:55Z item 2).
+    const notice = await screen.findByTestId('team-list-stale')
+    expect(notice).toHaveTextContent(/may be out of date/)
+    const field = screen.getByRole('searchbox', { name: 'Search agents' })
+    // The notice sits ABOVE the search row in the document order.
+    expect(notice.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    await user.type(field, 'mi')
+    expect(screen.getByTestId('team-card-mia')).toBeInTheDocument()
+    expect(screen.getByText('1 of 5 agents matching “mi”')).toBeInTheDocument()
+    expect(screen.getByTestId('team-list-stale')).toBeInTheDocument()
+  })
+
+  it('Clear filters resets both filters and moves focus into the search field (US-4 AS-3, FR-010)', async () => {
+    const user = userEvent.setup()
+    await renderSharedTab()
+    await screen.findByRole('searchbox', { name: 'Search agents' })
+    await user.click(screen.getByRole('button', { name: 'Filter by kind' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Workers' }))
+    await user.type(screen.getByRole('searchbox', { name: 'Search agents' }), 'sc')
+    // FR-009: while search text is non-empty the count line reads
+    // "<shown> of <total> agents matching “<text>”" — exactly this string.
+    expect(screen.getByText('1 of 5 agents matching “sc”')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+    expect(screen.getByRole('searchbox', { name: 'Search agents' })).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Filter by kind' })).toHaveTextContent('Kind')
+    expect(screen.getByText('5 of 5 agents')).toBeInTheDocument()
+    expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search agents' }))
+  })
+})
+
+// ── US-8: one search and one Kind for both views (FR-019/029, CA-1) ──────────
+describe('WorkspaceTeamTab — the filter state is shared across views (#2063 US-8)', () => {
+  const TAB_AGENTS: Agent[] = [
+    makeAgent({ id: 'mia', name: 'Mia', type: 'core', role: 'general', model: 'tab-model-x' }),
+    makeAgent({ id: 'jim', name: 'Jim', type: 'core', role: 'writer', model: 'tab-model-x' }),
+    makeAgent({ id: 'ada', name: 'Ada', type: 'Main', role: 'analyst', model: 'tab-model-x' }),
+    makeAgent({ id: 'ops', name: 'Ops', type: 'Subagent', role: 'itops', model: 'tab-model-x' }),
+    makeAgent({ id: 'scout', name: 'Scout', type: 'subagent_3p', role: 'researcher', model: 'tab-model-x' }),
+    makeAgent({ id: 'judge', name: 'Judge', type: 'system', model: 'tab-model-x' }),
+  ]
+  const TEAM_CORE = ['mia', 'jim', 'ada', 'ops', 'scout']
+  const TEAM_WS: Workspace = { ...WORKSPACE, core_team: TEAM_CORE }
+  const TEAM_DELEGATION: WorkspaceDelegation = {
+    revision: '2'.repeat(64),
+    workspace_id: 'ws-1',
+    team: TEAM_CORE,
+    edges: [{ from_agent: 'jim', to_agent: 'ops', modes: ['direct', 'task'], depth: 2 }],
+    default_depth: 10,
+  }
+
+  async function renderSharedTab(seed?: (client: QueryClient) => void) {
+    vi.mocked(useActiveWorkspace).mockReturnValue(TEAM_WS)
+    vi.mocked(fetchAgents).mockResolvedValue(TAB_AGENTS)
+    vi.mocked(fetchWorkspaceDelegation).mockResolvedValue(TEAM_DELEGATION)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    seed?.(client)
+    const utils = render(
+      <QueryClientProvider client={client}>
+        <WorkspaceTeamTab workspaceId="ws-1" />
+      </QueryClientProvider>,
+    )
+    return { ...utils, client }
+  }
+
+  it('search carries from the List to the Graph (US-8 AS-1, FR-019)', async () => {
+    const user = userEvent.setup()
+    await renderSharedTab()
+    await screen.findByRole('searchbox', { name: 'Search agents' })
+    await user.type(screen.getByRole('searchbox', { name: 'Search agents' }), 'mi')
+    await user.click(screen.getByRole('radio', { name: /^Graph$/i }))
+    expect(await screen.findByTestId('team-node-mia')).toBeInTheDocument()
+    expect(screen.getByRole('searchbox', { name: 'Search agents' })).toHaveValue('mi')
+    expect(screen.getByText('1 of 5 agents matching “mi”')).toBeInTheDocument()
+    // Mia full (no inline faded opacity yet — nothing to clear), the other
+    // members faded inside the 0.30–0.50 band.
+    const miaRaw = screen.getByTestId('team-node-mia').style.opacity
+    expect(miaRaw === '' ? 1 : Number(miaRaw)).toBe(1)
+    const jimRaw = screen.getByTestId('team-node-jim').style.opacity
+    expect(jimRaw, 'jim must carry an inline faded opacity').not.toBe('')
+    expect(Number(jimRaw)).toBeGreaterThanOrEqual(0.3)
+    expect(Number(jimRaw)).toBeLessThanOrEqual(0.5)
+  })
+
+  it('Kind carries from the Graph to the List (US-8 AS-2, FR-019)', async () => {
+    const user = userEvent.setup()
+    await renderSharedTab()
+    await screen.findByRole('searchbox', { name: 'Search agents' })
+    await user.click(screen.getByRole('radio', { name: /^Graph$/i }))
+    await screen.findByTestId('team-node-mia')
+    await user.click(screen.getByRole('button', { name: 'Filter by kind' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Workers' }))
+    await user.click(screen.getByRole('radio', { name: /^List$/i }))
+    expect(await screen.findByRole('button', { name: 'Workers 2' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: 'Filter by kind' })).toHaveTextContent('Workers')
+    expect(screen.queryByRole('button', { name: /^Agents you chat with/ })).not.toBeInTheDocument()
+    expect(screen.getByText('2 of 5 agents')).toBeInTheDocument()
+  })
+
+  it('returning to the List opens the group holding the match (US-8 AS-3, FR-029)', async () => {
+    const user = userEvent.setup()
+    await renderSharedTab()
+    await screen.findByRole('searchbox', { name: 'Search agents' })
+    await user.click(screen.getByRole('radio', { name: /^Graph$/i }))
+    await screen.findByTestId('team-node-mia')
+    await user.type(screen.getByRole('searchbox', { name: 'Search agents' }), 'mi')
+    await user.click(screen.getByRole('radio', { name: /^List$/i }))
+    const group = await screen.findByRole('button', { name: 'Agents you chat with 1' })
+    expect(group).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByTestId('team-card-mia')).toBeInTheDocument()
+    expect(screen.queryByTestId('team-card-jim')).not.toBeInTheDocument()
+  })
+
+  it('reopening the panel starts with empty filters (US-8 AS-4, FR-029)', async () => {
+    const user = userEvent.setup()
+    const { unmount } = await renderSharedTab()
+    await screen.findByRole('searchbox', { name: 'Search agents' })
+    await user.type(screen.getByRole('searchbox', { name: 'Search agents' }), 'mi')
+    await user.click(screen.getByRole('button', { name: 'Filter by kind' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Workers' }))
+    unmount()
+    // Nothing is stored — a fresh mount knows no filters.
+    await renderSharedTab()
+    expect(await screen.findByRole('searchbox', { name: 'Search agents' })).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Filter by kind' })).toHaveTextContent('Kind')
+    expect(screen.getByRole('button', { name: 'Workers 2' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: 'Agents you chat with 3' })).toHaveAttribute('aria-expanded', 'false')
+  })
+})
+
+// ── FR-027/FR-028: filtering saves nothing and never zooms (US-7 AS-13/14) ───
+describe('WorkspaceTeamTab — filtering saves nothing and never zooms (#2063 FR-027/028)', () => {
+  const TAB_AGENTS: Agent[] = [
+    makeAgent({ id: 'mia', name: 'Mia', type: 'core', role: 'general', model: 'tab-model-x' }),
+    makeAgent({ id: 'jim', name: 'Jim', type: 'core', role: 'writer', model: 'tab-model-x' }),
+    makeAgent({ id: 'ada', name: 'Ada', type: 'Main', role: 'analyst', model: 'tab-model-x' }),
+    makeAgent({ id: 'ops', name: 'Ops', type: 'Subagent', role: 'itops', model: 'tab-model-x' }),
+    makeAgent({ id: 'scout', name: 'Scout', type: 'subagent_3p', role: 'researcher', model: 'tab-model-x' }),
+    makeAgent({ id: 'judge', name: 'Judge', type: 'system', model: 'tab-model-x' }),
+  ]
+  const TEAM_CORE = ['mia', 'jim', 'ada', 'ops', 'scout']
+  const TEAM_WS: Workspace = { ...WORKSPACE, core_team: TEAM_CORE }
+  const TEAM_DELEGATION: WorkspaceDelegation = {
+    revision: '2'.repeat(64),
+    workspace_id: 'ws-1',
+    team: TEAM_CORE,
+    edges: [{ from_agent: 'jim', to_agent: 'ops', modes: ['direct', 'task'], depth: 2 }],
+    default_depth: 10,
+  }
+
+  async function renderSharedTab(delegation?: WorkspaceDelegation) {
+    vi.mocked(useActiveWorkspace).mockReturnValue(TEAM_WS)
+    vi.mocked(fetchAgents).mockResolvedValue(TAB_AGENTS)
+    // FR-022/FR-009 (lead 12:55Z item 3): the delegation mock is set BEFORE
+    // render so the first query can never consume a previous default.
+    vi.mocked(fetchWorkspaceDelegation).mockResolvedValue(delegation ?? TEAM_DELEGATION)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const utils = render(
+      <QueryClientProvider client={client}>
+        <WorkspaceTeamTab workspaceId="ws-1" />
+      </QueryClientProvider>,
+    )
+    return { ...utils, client }
+  }
+
+  it('typing search text and changing Kind send no save request (US-7 AS-14, FR-027)', async () => {
+    const user = userEvent.setup()
+    await renderSharedTab()
+    await screen.findByRole('searchbox', { name: 'Search agents' })
+    await user.click(screen.getByRole('radio', { name: /^Graph$/i }))
+    await screen.findByTestId('team-node-mia')
+    await user.type(screen.getByRole('searchbox', { name: 'Search agents' }), 'mi')
+    await user.click(screen.getByRole('button', { name: 'Filter by kind' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Workers' }))
+    // Wait past the autosave debounce (700 ms) in REAL time: filtering is a
+    // view, not an edit, so no save request of either flavour may fire and
+    // the save indicator cannot have moved (it only moves when a save runs).
+    await new Promise((resolve) => setTimeout(resolve, 750))
+    expect(updateWorkspace).not.toHaveBeenCalled()
+    expect(updateWorkspaceDelegation).not.toHaveBeenCalled()
+  })
+
+  it('typing the zoom keys into the search field never zooms the graph (US-7 AS-13, FR-028)', async () => {
+    const user = userEvent.setup()
+    await renderSharedTab()
+    await screen.findByRole('searchbox', { name: 'Search agents' })
+    await user.click(screen.getByRole('radio', { name: /^Graph$/i }))
+    await screen.findByTestId('team-node-mia')
+    const readPercent = () =>
+      Number(screen.getByTestId('zoomable-view-percent').textContent?.replace('%', ''))
+    const before = readPercent()
+    const field = screen.getByRole('searchbox', { name: 'Search agents' })
+    await user.type(field, '0')
+    expect(field).toHaveValue('0')
+    expect(readPercent()).toBe(before)
+    await user.type(field, '1-+') // every zoom key lands in the field
+    expect(field).toHaveValue('01-+')
+    expect(readPercent()).toBe(before)
+  })
+
+  it('Clear filters on the Graph restores every node to full strength (US-7 AS-5, FR-010)', async () => {
+    const user = userEvent.setup()
+    await renderSharedTab()
+    await screen.findByRole('searchbox', { name: 'Search agents' })
+    await user.click(screen.getByRole('radio', { name: /^Graph$/i }))
+    await screen.findByTestId('team-node-mia')
+    await user.click(screen.getByRole('button', { name: 'Filter by kind' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Workers' }))
+    await user.type(screen.getByRole('searchbox', { name: 'Search agents' }), 'sc')
+    const miaRaw = screen.getByTestId('team-node-mia').style.opacity
+    expect(miaRaw, 'mia must be faded while Workers + "sc" hides her match').not.toBe('')
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+    // Every node is back at full strength, the filters are empty and focus is
+    // in the search field.
+    for (const id of ['mia', 'jim', 'ada', 'ops', 'scout', 'judge']) {
+      const raw = screen.getByTestId(`team-node-${id}`).style.opacity
+      expect(raw === '' ? 1 : Number(raw)).toBe(1)
+    }
+    expect(screen.getByRole('searchbox', { name: 'Search agents' })).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Filter by kind' })).toHaveTextContent('Kind')
+    expect(document.activeElement).toBe(screen.getByRole('searchbox', { name: 'Search agents' }))
+  })
+
+  it('Omnipus is on the Graph but never counted in the count line (US-7 AS-11 with the count)', async () => {
+    const user = userEvent.setup()
+    // FR-022/FR-009 (lead 12:55Z item 3): Omnipus's self-edge is part of the
+    // delegation Given, so it is seeded BEFORE render, not after it.
+    await renderSharedTab({
+      ...TEAM_DELEGATION,
+      edges: [{ from_agent: 'omnipus', to_agent: 'omnipus', modes: ['direct', 'task'], depth: 1 }],
+    })
+    await screen.findByRole('searchbox', { name: 'Search agents' })
+    await user.click(screen.getByRole('radio', { name: /^Graph$/i }))
+    expect(await screen.findByTestId('team-node-omnipus')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Filter by kind' }))
+    await user.click(screen.getByRole('menuitem', { name: 'Workers' }))
+    // The team-list total stays 5: Omnipus's node is not a team-list member
+    // (FR-009: total and shown count only team-list members).
+    expect(screen.getByText('2 of 5 agents')).toBeInTheDocument()
+    const raw = screen.getByTestId('team-node-omnipus').style.opacity
+    expect(raw === '' ? 1 : Number(raw)).toBe(1)
+  })
+})
+
+// ── CHECK round 2 additions ──────────────────────────────────────────────────
+describe('WorkspaceTeamTab — the count line announces, and states without a row stay clean (CHECK round 2)', () => {
+  const TAB_AGENTS: Agent[] = [
+    makeAgent({ id: 'mia', name: 'Mia', type: 'core', role: 'general', model: 'tab-model-x' }),
+    makeAgent({ id: 'jim', name: 'Jim', type: 'core', role: 'writer', model: 'tab-model-x' }),
+    makeAgent({ id: 'ada', name: 'Ada', type: 'Main', role: 'analyst', model: 'tab-model-x' }),
+    makeAgent({ id: 'ops', name: 'Ops', type: 'Subagent', role: 'itops', model: 'tab-model-x' }),
+    makeAgent({ id: 'scout', name: 'Scout', type: 'subagent_3p', role: 'researcher', model: 'tab-model-x' }),
+    makeAgent({ id: 'judge', name: 'Judge', type: 'system', model: 'tab-model-x' }),
+  ]
+  const TEAM_CORE = ['mia', 'jim', 'ada', 'ops', 'scout']
+  const TEAM_WS: Workspace = { ...WORKSPACE, core_team: TEAM_CORE }
+  const TEAM_DELEGATION: WorkspaceDelegation = {
+    revision: '2'.repeat(64),
+    workspace_id: 'ws-1',
+    team: TEAM_CORE,
+    edges: [{ from_agent: 'jim', to_agent: 'ops', modes: ['direct', 'task'], depth: 2 }],
+    default_depth: 10,
+  }
+
+  async function renderSharedTab(seed?: (client: QueryClient) => void) {
+    vi.mocked(useActiveWorkspace).mockReturnValue(TEAM_WS)
+    vi.mocked(fetchAgents).mockResolvedValue(TAB_AGENTS)
+    vi.mocked(fetchWorkspaceDelegation).mockResolvedValue(TEAM_DELEGATION)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    seed?.(client)
+    const utils = render(
+      <QueryClientProvider client={client}>
+        <WorkspaceTeamTab workspaceId="ws-1" />
+      </QueryClientProvider>,
+    )
+    return { ...utils, client }
+  }
+
+  it('the count line is a polite live region (FR-009)', async () => {
+    await renderSharedTab()
+    await screen.findByRole('searchbox', { name: 'Search agents' })
+    // FR-009: "A polite live count line" — the line that changes under the
+    // search announces itself without stealing focus.
+    const countLine = screen.getByText('5 of 5 agents')
+    expect(countLine).toHaveAttribute('aria-live', 'polite')
+  })
+
+  it('an empty team shows the empty state and no search row (US-6 AS-4, US-8 AS-5)', async () => {
+    // An empty team is a workspace whose core_team is EMPTY — not merely
+    // agents that failed to load (those render as unknown members).
+    vi.mocked(useActiveWorkspace).mockReturnValue({ ...TEAM_WS, core_team: [] })
+    vi.mocked(fetchAgents).mockResolvedValue(TAB_AGENTS)
+    vi.mocked(fetchWorkspaceDelegation).mockResolvedValue({ ...TEAM_DELEGATION, team: [] })
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <WorkspaceTeamTab workspaceId="ws-1" />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByTestId('team-empty')).toBeInTheDocument()
+    // GUARD (absence, CHECK round 2): the search row must not appear on the
+    // empty state. Today no row exists at all, so this passes; it fails the
+    // moment lane F renders the row over the empty state.
+    expect(screen.queryByRole('searchbox', { name: 'Search agents' })).not.toBeInTheDocument()
   })
 })

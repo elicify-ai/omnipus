@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -32,6 +33,27 @@ func newTestRestAPIWithHome(t *testing.T) *restAPI {
 // differs under bypass (e.g. TestHandleStateGET_DevModeBypass).
 func newTestRestAPIWithHomeDevModeBypass(t *testing.T, devModeBypass bool) *restAPI {
 	t.Helper()
+	return newTestRestAPIWithHomeOptions(t, devModeBypass, false)
+}
+
+// newTestRestAPIWithHomeAudited is newTestRestAPIWithHome with the auditor
+// armed exactly as the audit drives arm it (browser_sessions_storage_test.go
+// laneCAuditGateway): cfg.Sandbox.AuditLog on, and Agents.Defaults.Home
+// mirroring production's <home>/workspace so the audit file lands in
+// <home>/system (the auditor's dir is dir(Defaults.Home) — loop_construct
+// reads nal.homePath = filepath.Dir(cfg.AgentHomeBasePath())). The API's own
+// homePath — browser_sessions.json, the workspaces tree, the preview scope —
+// stays the bare tmpDir, so the mail and preview fixtures behave exactly as
+// before; only the loop's audit dir moves inside this test's tmpDir. The
+// expiry-grants rows' ended-event oracle needs an auditor to be reachable at
+// all (CA ruling 20 Dec 22:52Z: expiry audited saved: true, FR-088).
+func newTestRestAPIWithHomeAudited(t *testing.T) *restAPI {
+	t.Helper()
+	return newTestRestAPIWithHomeOptions(t, false, true)
+}
+
+func newTestRestAPIWithHomeOptions(t *testing.T, devModeBypass, audited bool) *restAPI {
+	t.Helper()
 	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
 	tmpDir := t.TempDir()
 	cfg := &config.Config{
@@ -43,6 +65,15 @@ func newTestRestAPIWithHomeDevModeBypass(t *testing.T, devModeBypass bool) *rest
 				MaxTokens:    4096,
 			},
 		},
+	}
+	if audited {
+		// initializeAudit gates the auditor on cfg.Sandbox.AuditLog and bases
+		// its dir on dir(Agents.Defaults.Home) (loop_construct:
+		// nal.homePath = filepath.Dir(cfg.AgentHomeBasePath())). Defaults.Home
+		// moves to <tmpDir>/workspace so the audit file is tmpDir/system and
+		// never /tmp/system; homePath (the API's own) stays tmpDir.
+		cfg.Sandbox.AuditLog = true
+		cfg.Agents.Defaults.Home = filepath.Join(tmpDir, "workspace")
 	}
 	// Write a minimal config.json so safeUpdateConfigJSON can read and atomically update it
 	// without writing to the committed pkg/gateway/config.json fixture.

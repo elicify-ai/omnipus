@@ -1,3 +1,9 @@
+Closes #
+
+<!-- Keep the references on the first lines, above this comment, with an empty line below them:
+"Closes #N" or "Closes #N, closes #M" closes an issue, "Part of #N" only links it.
+Fill in the number above, or delete that line. Further down, a keyword closes nothing on a release branch. -->
+
 ## 📝 Description
 
 <!-- Please briefly describe the changes and purpose of this PR -->
@@ -13,10 +19,6 @@
 - [ ] 🛠️ Mostly AI-generated (AI draft, Human verified/modified)
 - [ ] 👨‍💻 Mostly Human-written (Human lead, AI assisted or none)
 
-
-## 🔗 Related Issue
-
-<!-- Please link the related issue(s) (e.g., Fixes #123, Closes #456) -->
 
 ## 📚 Technical Context (Skip for Docs)
 - **Reference URL:**

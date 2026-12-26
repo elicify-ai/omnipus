@@ -41,7 +41,10 @@ func main() {
 		os.Exit(2)
 	}
 	if err := run(os.Args[1]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		// Standard output, not standard error: the gateway started inside this
+		// process redirects standard error to its own panic file, which is
+		// deleted with the work folder, so the cause would be lost.
+		fmt.Fprintln(os.Stdout, err)
 		os.Exit(1)
 	}
 }

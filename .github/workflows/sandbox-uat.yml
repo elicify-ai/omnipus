@@ -173,7 +173,17 @@ jobs:
               '{provider:{id:$id,api_key:$key,model:$model},admin:{username:"admin",password:"admin12345"}}' \
             | curl -sf -X POST "$BASE/api/v1/onboarding/complete" -H 'Content-Type: application/json' -d @- \
             > /tmp/onboard.json
-          TOK=$(python3 -c "import json;print(json.load(open('/tmp/onboard.json'))['token'])")
+          # The bearer is the gateway's CLI token, which `omnipus start` writes to
+          # $OMNIPUS_HOME/cli.token before it serves: no sign-in answer carries a
+          # token (issue #2229). Every call below (agents, agent tools, workspaces,
+          # mounts) is plain withAuth and accepts it; none is person-only or needs
+          # a re-typed password.
+          if [ ! -s "$OMNIPUS_HOME/cli.token" ]; then
+            echo "::error::$OMNIPUS_HOME/cli.token is missing or empty: the gateway writes its CLI token there at start" >&2
+            exit 1
+          fi
+          TOK=$(tr -d '\r\n' < "$OMNIPUS_HOME/cli.token")
+          echo "::add-mask::$TOK"
           echo "TOK=$TOK" >> "$GITHUB_ENV"
           JT=$(curl -s -H "Authorization: Bearer $TOK" "$BASE/api/v1/agents/jim/tools")
           echo "$JT" > /tmp/jim-tools.json

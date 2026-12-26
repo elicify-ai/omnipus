@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useBlocker, useRouter } from '@tanstack/react-router'
+import { Link, useBlocker, useLocation, useRouter } from '@tanstack/react-router'
 import { ArrowClockwise, CaretLeft, CaretRight } from '@phosphor-icons/react'
 import { ScreenHeader } from '@/components/layout/ScreenHeader'
 import { Button } from '@/components/ui/button'
@@ -28,9 +28,11 @@ import { GatewayRestartModal } from '@/components/settings/GatewayRestartModal'
 import { SettingsShellContext, type SettingsShellApi } from '@/components/settings/SettingsShellContext'
 import { restartOfferLabels } from '@/components/settings/restartOffer'
 import { useSavePasswordPrompt } from '@/components/settings/useSavePasswordPrompt'
+import { settingsSearchSchema } from '@/components/settings/settingsSearch'
 import {
   SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
+  phoneSection,
   searchSettings,
   sectionInfo,
   type SettingsSectionId,
@@ -51,6 +53,8 @@ export interface SettingsScreenProps { // not-wire-format: React props from the 
   restarted?: boolean
   /** `?row=` — the setting row to scroll to and highlight (FR-075). */
   targetRow?: string
+  /** `?view=list` — the phone list, with `tab` still naming the highlighted row (FR-008). */
+  view?: 'list'
 }
 
 // How long Stay waits for the history's own restore (its step forward) to
@@ -167,6 +171,7 @@ export function SettingsScreen({
   focusGodMode,
   restarted,
   targetRow,
+  view,
 }: SettingsScreenProps = {}) {
   const info = sectionInfo(section)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -328,10 +333,31 @@ export function SettingsScreen({
   })
   useEffect(() => () => releaseUndo.current?.(), [])
 
-  // ── Phone: list first (FR-008) ─────────────────────────────────────────
-  const [phoneShowsSection, setPhoneShowsSection] = useState(
-    requestedTab !== undefined || !!prefillOverride || !!focusGodMode || !!targetRow,
-  )
+  // ── Phone: the address decides the pane (FR-008) ───────────────────────
+  // The section shows only when the committed search and the location being
+  // loaded name the same section. Back writes `view=list`, so the two disagree
+  // at once and a late commit cannot reopen the section. Once the location
+  // has left Settings, the committed section stays up so the page does not
+  // flash the list on the way out.
+  const location = useLocation()
+  const committedSection = phoneSection({
+    tab: requestedTab,
+    provider: prefillOverride?.provider,
+    model: prefillOverride?.model,
+    focus: focusGodMode ? 'god-mode' : undefined,
+    row: targetRow,
+    view,
+  })
+  const latestSearch = location.search !== null && typeof location.search === 'object' ? location.search : {}
+  const latestSection = location.pathname === '/settings'
+    ? phoneSection(settingsSearchSchema.parse(latestSearch))
+    : committedSection
+  // FR-068: the skip link may show the section without changing the address.
+  // Exact href match, cleared by Back. Not a guess about which request this is.
+  const [skipOpen, setSkipOpen] = useState<string | null>(null)
+  const showSection =
+    (skipOpen !== null && skipOpen === location.href) ||
+    (committedSection !== null && committedSection === latestSection)
 
   // ── Row jump (FR-075) ──────────────────────────────────────────────────
   // A search result or a `?row=` link names one setting row. Once the
@@ -391,10 +417,7 @@ export function SettingsScreen({
       row?.removeAttribute('data-settings-row-target')
       row?.removeAttribute('aria-current')
     }
-  }, [section, targetRow, rowJump, phoneShowsSection, router])
-  useEffect(() => {
-    if (requestedTab !== undefined || prefillOverride) setPhoneShowsSection(true)
-  }, [requestedTab, section, prefillOverride])
+  }, [section, targetRow, rowJump, showSection, router])
 
   // ── Search (FR-006/FR-007) ─────────────────────────────────────────────
   const [query, setQuery] = useState('')
@@ -413,7 +436,6 @@ export function SettingsScreen({
   useEffect(() => {
     if (prevSection.current === section) return
     prevSection.current = section
-    if (navIntent.current) setPhoneShowsSection(true)
     if (navIntent.current === 'search') setQuery('')
     navIntent.current = null
     stayFocus.current = null
@@ -444,11 +466,20 @@ export function SettingsScreen({
   const [phoneBackAsk, setPhoneBackAsk] = useState(false)
   const [bodyKey, setBodyKey] = useState(0)
   const phoneBackRef = useRef<HTMLButtonElement>(null)
-  const showPhoneList = useCallback(() => {
-    setPhoneShowsSection(false)
-    // Focus lands on the open section's entry in the list.
+  const showPhoneList = useCallback((ignoreBlocker = false) => {
+    // Replace the current entry with the list address. The section stays in
+    // `tab` so the row stays highlighted. One-shot parameters are dropped:
+    // keeping a prefill would add a hidden unsaved row on the next remount.
+    setSkipOpen(null)
+    const pending = router.navigate({
+      to: '/settings',
+      search: { tab: section, view: 'list' },
+      replace: true,
+      ignoreBlocker,
+    })
     setTimeout(() => navRef.current?.querySelector<HTMLElement>(`[data-testid="settings-nav-${section}"]`)?.focus(), 0)
-  }, [section])
+    return pending
+  }, [router, section])
 
   // S-07 (WCAG 2.4.11, focus not obscured): a control that takes focus
   // behind the sticky Save bar is scrolled up until it sits above the bar.
@@ -539,10 +570,7 @@ export function SettingsScreen({
                       // whatever had it when it opened, so hand focus to the
                       // field first when the prompt is about to ask.
                       if (draftCount > 0) stayFocus.current?.focus()
-                      if (r.section === section) {
-                        setQuery('')
-                        setPhoneShowsSection(true)
-                      }
+                      if (r.section === section) setQuery('')
                     }}
                     className="block rounded-md px-[var(--space-2)] py-[var(--space-2)] hover:bg-[var(--color-surface-2)]"
                   >
@@ -591,7 +619,6 @@ export function SettingsScreen({
                     onClick={(e) => {
                       navIntent.current = 'list'
                       stayFocus.current = e.currentTarget
-                      if (s.id === section) setPhoneShowsSection(true)
                     }}
                     className={cn(
                       'flex min-h-[var(--target-touch-minimum)] items-center justify-between rounded-md px-[var(--space-2)] text-[length:var(--type-body-compact-size)]',
@@ -628,7 +655,7 @@ export function SettingsScreen({
             // show the open section first, so focus lands on visible content.
             const content = contentRef.current
             if (content && window.getComputedStyle(content).display === 'none') {
-              flushSync(() => setPhoneShowsSection(true))
+              flushSync(() => setSkipOpen(location.href))
             }
             content?.focus()
           }}
@@ -657,13 +684,13 @@ export function SettingsScreen({
             )}
 
             <div className="md:grid md:grid-cols-[minmax(0,14rem)_minmax(0,1fr)] md:gap-[var(--space-5)]">
-              <div className={cn(phoneShowsSection ? 'hidden md:block' : 'block')}>{nav}</div>
+              <div className={cn(showSection ? 'hidden md:block' : 'block')}>{nav}</div>
 
               <div
                 id="settings-content"
                 ref={contentRef}
                 tabIndex={-1}
-                className={cn('min-w-0 outline-none', phoneShowsSection ? 'block' : 'hidden md:block')}
+                className={cn('min-w-0 outline-none', showSection ? 'block' : 'hidden md:block')}
               >
                 <div className="mb-[var(--space-2)] md:hidden">
                   <Button
@@ -843,10 +870,14 @@ export function SettingsScreen({
           onConfirm={() => {
             if (blocker.status === 'blocked') blocker.proceed()
             if (phoneBackAsk) {
-              // Leave: the section's drafts are dropped and the list shows.
+              // Leave: navigate first, with the blocker bypassed (drafts are
+              // still counted, and the person has already answered). Rebuild
+              // the section only after that navigation resolves, so a committed
+              // prefill cannot come back as a hidden unsaved row.
               setPhoneBackAsk(false)
-              setBodyKey((k) => k + 1)
-              showPhoneList()
+              void showPhoneList(true).then(() => {
+                setBodyKey((k) => k + 1)
+              })
             }
           }}
         />

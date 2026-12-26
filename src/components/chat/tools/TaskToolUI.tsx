@@ -21,12 +21,15 @@
 // 2026-11-08): in a chat the agent speaks as "I", says what happened, and an
 // error or warning ends with one thing the person can do.
 
-import type { ReactNode } from 'react'
+import { useContext, type ReactNode } from 'react'
 import { Link, useRouter } from '@tanstack/react-router'
+import { QueryClient, QueryClientContext, useQuery } from '@tanstack/react-query'
 import { CalendarBlank, Warning } from '@phosphor-icons/react'
 import type { MessagePartStatus } from '@assistant-ui/react'
 import { makeAssistantToolUI, resolvedToolPartError } from '@/lib/assistant-tool-status'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
+import { useWorkspacesStore } from '@/store/workspacesStore'
+import { activeWorkspacesQueryOptions } from '@/lib/workspaceQueries'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { Card } from '@/components/ui/card'
 import { ErrorState } from '@/components/ui/error-state'
@@ -35,9 +38,9 @@ import { TaskTrigger as TaskTriggerSchema } from '@/lib/api/generated/schemas'
 import { parseRruleString, summarizeRecurrence, type RecurrenceEndCondition } from '@/lib/calendar/recurrence'
 import { scheduledTriggerSummary } from '@/components/workspaces/taskFormFields'
 import { GenericToolCall } from './GenericToolCall'
+import { isTaskToolName, TASK_TOOL_NAMES, type TaskToolName } from '@/lib/api/sessions'
 
-export const TASK_TOOL_NAMES = ['create_task', 'update_task', 'run_task', 'delete_task'] as const
-export type TaskToolName = (typeof TASK_TOOL_NAMES)[number]
+export { isTaskToolName, TASK_TOOL_NAMES, type TaskToolName }
 
 /**
  * The card heading, in the agent's voice. create_task and run_task each have a
@@ -82,10 +85,6 @@ const FAILED_ACTION: Record<TaskToolName, string> = {
 
 type PartStatus = { type: string; reason?: string }
 
-export function isTaskToolName(name: string): name is TaskToolName {
-  return (TASK_TOOL_NAMES as readonly string[]).includes(name)
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
@@ -113,6 +112,31 @@ function unwrapPayload(result: unknown): Record<string, unknown> | undefined {
     return isRecord(inner) ? inner : undefined
   }
   return value
+}
+
+/**
+ * The workspace the server says the task is in (#2084, Chief Architect ruling
+ * 2026-12-04): the result's `workspace_id`, in any of the three result shapes.
+ * A missing, non-string or blank value is null, which means the card draws no
+ * link. It is never guessed from the call's arguments or the chat's workspace.
+ */
+function resultWorkspaceId(result: unknown): string | null {
+  const raw = unwrapPayload(result)?.workspace_id
+  if (typeof raw !== 'string') return null
+  const id = raw.trim()
+  return id === '' ? null : id
+}
+
+/**
+ * The task's next run as the server reports it (#2084 TL-02a/TL-05): the
+ * result's `next_run_at_ms` (the same name as ScheduleState.next_run_at_ms),
+ * in any of the three result shapes. Anything but a whole number of
+ * milliseconds is null, and "Open calendar" then opens the current week. It
+ * is never computed here from the call's trigger.
+ */
+function resultNextRunMs(result: unknown): number | null {
+  const raw = unwrapPayload(result)?.next_run_at_ms
+  return typeof raw === 'number' && Number.isSafeInteger(raw) ? raw : null
 }
 
 function readString(args: unknown, key: string): string {
@@ -359,19 +383,8 @@ function TaskToolFallback(props: TaskToolCardBlockProps & { status: PartStatus }
 const LINK_CLASS =
   'inline-flex items-center gap-[var(--space-1)] text-[length:var(--type-utility-xs-size)] text-[color:var(--color-accent)] hover:underline'
 
-/**
- * "Open tasks" (team-lead decision Q2 C, 2026-11-09): the workspace's tasks
- * panel when the call names `workspace_id`, else the top-level /tasks route —
- * never the route's current workspace.
- */
+/** "Open tasks": the tasks panel of the workspace the result names (#2084). */
 function OpenTasksLink({ workspaceId }: { workspaceId: string }) {
-  if (workspaceId === '') {
-    return (
-      <Link to="/tasks" data-testid="task-tool-link-open" className={LINK_CLASS} tabIndex={0}>
-        Open tasks
-      </Link>
-    )
-  }
   return (
     <Link
       to="/workspaces/$workspaceId/chat"
@@ -387,21 +400,34 @@ function OpenTasksLink({ workspaceId }: { workspaceId: string }) {
 }
 
 /**
- * "Open calendar" exists only for a call that names its workspace (Q2 C).
+ * The card's links go to the workspace the result names, and only there
+ * (#2084): with no workspace in the result there are no links at all.
+ * "Open calendar" shows only when `calendar` is set, which the success card
+ * does for a card that shows a schedule (Chief Architect ruling 3ff564f).
  * The links need the app router; a mount with no router (a component render
  * outside the app shell) shows the card or the alert without them, the same
  * router-optional pattern as ToolApprovalModal and AgentProfile.
  */
-function TaskToolLinks({ workspaceId, calendar }: { workspaceId: string; calendar: boolean }) {
+function TaskToolLinks({
+  workspaceId,
+  calendar,
+  calendarAtMs = null,
+}: {
+  workspaceId: string | null
+  calendar: boolean
+  /** #2084: the next run the server reported; the calendar opens on it. */
+  calendarAtMs?: number | null
+}) {
   const router = useRouter({ warn: false })
-  if (!router) return null
+  if (!router || workspaceId === null) return null
   return (
     <div className="flex flex-wrap gap-[var(--space-3)]">
       <OpenTasksLink workspaceId={workspaceId} />
-      {calendar && workspaceId !== '' && (
+      {calendar && (
         <Link
           to="/workspaces/$workspaceId/calendar"
           params={{ workspaceId }}
+          search={calendarAtMs === null ? {} : { at: calendarAtMs }}
           data-testid="task-tool-link-calendar"
           className={LINK_CLASS}
           tabIndex={0}
@@ -414,14 +440,44 @@ function TaskToolLinks({ workspaceId, calendar }: { workspaceId: string; calenda
   )
 }
 
+// Used only when no QueryClientProvider is mounted (a card rendered outside
+// the app shell); the query is then disabled and this client fetches nothing.
+const detachedQueryClient = new QueryClient()
+
+/**
+ * "In workspace <name>." on a create card whose task went to another
+ * workspace than the one open (#2084 TL-02b). The workspace is the one the
+ * server names (`workspace_id`); its name comes from the active workspace
+ * list, the same query the sidebar uses. With no open workspace to compare,
+ * or no name for the id, the line is not shown — a name is never guessed.
+ */
+function TaskWorkspaceLine({ workspaceId }: { workspaceId: string }) {
+  const activeWorkspaceId = useWorkspacesStore((s) => s.activeWorkspaceId)
+  const contextClient = useContext(QueryClientContext)
+  const foreign = activeWorkspaceId !== null && activeWorkspaceId !== workspaceId
+  const { data: workspaces } = useQuery(
+    { ...activeWorkspacesQueryOptions, enabled: foreign && contextClient !== undefined },
+    contextClient ?? detachedQueryClient,
+  )
+  if (!foreign) return null
+  const name = workspaces?.find((workspace) => workspace.id === workspaceId)?.name.trim()
+  if (!name) return null
+  return (
+    <p data-testid="task-tool-workspace" className="text-[length:var(--type-utility-xs-size)] text-[var(--color-secondary)]">
+      In workspace {name}.
+    </p>
+  )
+}
+
 /**
  * The catalogued error presentation (role="alert", forced-colours text), with
  * the same inline layout the saved-history outcome lines use
  * (historyEntryOutcome.tsx): left-aligned, tight vertical padding. The
- * "Open tasks" link sits beside the alert as the way forward, with or without
- * a reason (decisions D8 and Q1 A); the alert's text is the sentence alone.
+ * "Open tasks" link sits beside the alert only when the failure result names
+ * the task's workspace (#2084); a failure that names none has no task to open.
+ * The alert's text is the sentence alone.
  */
-function TaskToolFailure({ message, workspaceId }: { message: string; workspaceId: string }) {
+function TaskToolFailure({ message, workspaceId }: { message: string; workspaceId: string | null }) {
   return (
     <div className="mt-[var(--space-2)] flex flex-col items-start gap-[var(--space-1)]">
       <ErrorState message={message} className="items-start py-[var(--space-1)]" />
@@ -452,7 +508,7 @@ export function TaskToolCardBlock({
       error={error}
     />
   )
-  const workspaceId = readString(args, 'workspace_id')
+  const workspaceId = resultWorkspaceId(result)
   if (callFailed(part, isError)) {
     return <TaskToolFailure message={failureMessage(toolName, result, error)} workspaceId={workspaceId} />
   }
@@ -481,6 +537,7 @@ export function TaskToolCardBlock({
           {schedule}
         </p>
       )}
+      {toolName === 'create_task' && workspaceId !== null && <TaskWorkspaceLine workspaceId={workspaceId} />}
       {warning && (
         <p
           data-testid="task-tool-schedule-warning"
@@ -490,7 +547,7 @@ export function TaskToolCardBlock({
           <span>{SCHEDULE_NOT_ACTIVE}</span>
         </p>
       )}
-      <TaskToolLinks workspaceId={workspaceId} calendar />
+      <TaskToolLinks workspaceId={workspaceId} calendar={schedule !== null} calendarAtMs={resultNextRunMs(result)} />
     </Card>
   )
 }

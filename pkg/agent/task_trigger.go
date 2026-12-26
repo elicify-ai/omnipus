@@ -44,9 +44,11 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/cron"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -538,10 +540,14 @@ func (s *TaskTriggerScheduler) markMissedFires() {
 					"task_id", id, "occurrence_ms", pending, "error", expErr)
 				instants = []int64{pending}
 			}
+			var recorded []int64
 			for _, instant := range instants {
 				v := instant
-				s.recordMissed(id, &v, instant)
+				if s.recordMissed(id, &v, instant) {
+					recorded = append(recorded, instant)
+				}
 			}
+			s.tellOwnerMissedFires(t, recorded)
 		case t.Trigger.Type == task.TriggerOnce:
 			if job.State.Running {
 				continue // interrupted: owed its rerun at this boot, not missed
@@ -553,25 +559,104 @@ func (s *TaskTriggerScheduler) markMissedFires() {
 				continue // the once fire ran; its outcome saved
 			}
 			// TaskRun contract: a once run's occurrence_ms is null.
-			s.recordMissed(id, nil, *job.Schedule.AtMS)
+			if s.recordMissed(id, nil, *job.Schedule.AtMS) {
+				s.tellOwnerMissedFires(t, []int64{*job.Schedule.AtMS})
+			}
 		}
 	}
 }
 
 // recordMissed writes one missed record through the store's suppression rule
 // and logs the outcome. A write failure is logged and the sweep continues:
-// a missing bookkeeping record must not stop the boot.
-func (s *TaskTriggerScheduler) recordMissed(taskID string, occurrenceMs *int64, instant int64) {
+// a missing bookkeeping record must not stop the boot. It reports whether a
+// NEW missed record was written: the store's per-instant suppression makes
+// that true at most once per missed instant, across boots, which is what keeps
+// the owner's notice (tellOwnerMissedFires) from repeating.
+func (s *TaskTriggerScheduler) recordMissed(taskID string, occurrenceMs *int64, instant int64) bool {
 	run, recorded, err := s.store.RecordMissedOccurrence(taskID, occurrenceMs)
 	if err != nil {
 		slog.Warn("task_trigger: failed to record missed fire, continuing",
 			"task_id", taskID, "occurrence_ms", instant, "error", err)
-		return
+		return false
 	}
 	if recorded {
 		slog.Warn("task_trigger: scheduled fire was missed while Omnipus was down; recorded, not replayed",
 			"task_id", taskID, "occurrence_ms", instant, "run_id", run.RunID)
 	}
+	return recorded
+}
+
+// tellOwnerMissedFires tells the routine's owner, in the chat that created the
+// routine (its SourceChannel/SourceChatID), that it did not run (#2181 A7,
+// CA ruling): one line per missed local day,
+// `"<routine>" did not run on <Weekday D Month>: Omnipus was not running at that time.`
+// The day is the missed instant's date in the routine's own time zone. The
+// exact line goes straight out on the outbound message bus, with nothing added
+// before or after it. It must not go through the inbound bus: a message there
+// starts a full agent turn, so the owner would get what the model writes
+// instead of this line, at the cost of a model call, and the agent might redo
+// the missed job. It is sent only for instants this boot newly recorded as
+// missed (recordMissed's durable, once-per-instant record), so a later boot
+// never repeats it.
+//
+// A routine with no source chat is NOT notified here: the CA ruled that the
+// "system" channel and the task chat are not places the owner sees, and that
+// notice waits for the #1604 notification centre (OPEN on #2181). That case is
+// logged at Warn so it is not silent. The send never blocks the boot: when the
+// outbound queue is full or closed the line is dropped and logged at Warn, and
+// the boot continues; the missed record itself is already saved.
+func (s *TaskTriggerScheduler) tellOwnerMissedFires(t *task.Task, instants []int64) {
+	if t == nil || len(instants) == 0 {
+		return
+	}
+	if t.SourceChannel == "" || t.SourceChatID == "" {
+		slog.Warn("task_trigger: missed fire not told to the owner: the routine has no source chat (waits for the #1604 notification centre)",
+			"task_id", t.ID, "missed", len(instants))
+		return
+	}
+	if s.executor == nil || s.executor.agentLoop == nil || s.executor.agentLoop.bus == nil {
+		slog.Warn("task_trigger: missed fire not told to the owner: no message bus is wired",
+			"task_id", t.ID, "missed", len(instants))
+		return
+	}
+	for _, line := range missedFireLines(t, instants) {
+		if !s.executor.agentLoop.bus.TryPublishOutbound(bus.OutboundMessage{
+			Channel: t.SourceChannel,
+			ChatID:  t.SourceChatID,
+			Content: line,
+		}) {
+			slog.Warn("task_trigger: could not tell the owner about a missed fire: the outbound queue is full or closed",
+				"task_id", t.ID)
+		}
+	}
+}
+
+// missedFireLines builds the ruled A7 line for each distinct local day among
+// instants (ascending), in the routine's own time zone (UTC when the trigger
+// names none or an unknown one; the unknown zone is logged). The routine is
+// named by its title, with a leading "Routine: " dropped as in the A4 line.
+func missedFireLines(t *task.Task, instants []int64) []string {
+	loc := time.UTC
+	if t.Trigger != nil && t.Trigger.Config.Tz != nil && *t.Trigger.Config.Tz != "" {
+		if l, err := time.LoadLocation(*t.Trigger.Config.Tz); err == nil {
+			loc = l
+		} else {
+			slog.Warn("task_trigger: unknown routine time zone; the missed-fire notice uses UTC",
+				"task_id", t.ID, "tz", *t.Trigger.Config.Tz, "error", err)
+		}
+	}
+	name := strings.TrimPrefix(strings.TrimSpace(t.Title), "Routine: ")
+	var lines []string
+	seen := make(map[string]bool, len(instants))
+	for _, ms := range instants {
+		day := time.UnixMilli(ms).In(loc).Format("Monday 2 January")
+		if seen[day] {
+			continue
+		}
+		seen[day] = true
+		lines = append(lines, fmt.Sprintf("%q did not run on %s: Omnipus was not running at that time.", name, day))
+	}
+	return lines
 }
 
 // maxMissedInstantsPerBoot is the documented bound on missed records per

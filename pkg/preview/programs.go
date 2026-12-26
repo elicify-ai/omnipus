@@ -22,7 +22,6 @@ import (
 
 // Program budgets (AD-6).
 const (
-	programMemory     = 512 << 20
 	programCPUSeconds = 60
 	programWall       = 60 * time.Second
 	// programFileSize is the renderer/extract file-size limit: they write no

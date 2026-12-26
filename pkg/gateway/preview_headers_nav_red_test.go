@@ -89,12 +89,16 @@ func piRedNewGuardHarness(t *testing.T) *piRedGuardHarness {
 	h := &piRedGuardHarness{api: api, spies: map[string]*atomic.Int32{}}
 	cfg := api.agentLoop.GetConfig()
 
-	plaintext, hash, err := middleware.MintSessionToken()
-	require.NoError(t, err)
+	// FR-100 seeding (spec line 287, P3-B ruling 1): the sign-in lives in
+	// browser_sessions.json under the api's store home; the cookie is
+	// "<id>.<secret>" (FR-077). The old single-slot session_token_hash
+	// seeding is removed (spec line 289).
+	storeHome := t.TempDir()
+	api.homePath = storeHome
+	plaintext, _ := laneCSeedStoreUser(t, storeHome, "pi-red-guard-user")
 	h.session = plaintext
 	cfg.Gateway.Users = []config.UserConfig{{
-		Username:         "pi-red-guard-user",
-		SessionTokenHash: config.BcryptHash(hash),
+		Username: "pi-red-guard-user",
 	}}
 
 	spy := func(name string) *atomic.Int32 {

@@ -22,6 +22,8 @@ interface PlainResponse {
   status: number;
   ok: boolean;
   text: string;
+  /** The raw Set-Cookie lines of the answer (one entry per cookie). */
+  setCookies: string[];
 }
 
 /** One JSON request with Node fetch (NOT Playwright's request client). */
@@ -38,7 +40,92 @@ async function send(
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
-  return { status: res.status, ok: res.ok, text };
+  return { status: res.status, ok: res.ok, text, setCookies: res.headers.getSetCookie() };
+}
+
+/**
+ * The request headers that sign a Node fetch in as the account onboarding
+ * just created: the omnipus-session cookie and the CSRF cookie from the
+ * onboarding answer, plus the CSRF value echoed in X-Csrf-Token (cookie
+ * callers must pass the double-submit check). The onboarding answer carries
+ * no bearer token (issue #2229), so the session cookie is the credential.
+ * An answer without both cookies is refused: that answer is broken, and
+ * the calls must not fall back to running with no credential.
+ */
+function sessionHeadersFrom(setCookies: string[]): Record<string, string> {
+  const pairs = cookiePairs(setCookies);
+  const session = pairs.get('omnipus-session');
+  const csrfName = pairs.has('__Host-csrf') ? '__Host-csrf' : 'csrf';
+  const csrf = pairs.get(csrfName);
+  if (!session && !csrf) {
+    throw new Error(
+      'onboard-via-api: POST /api/v1/onboarding/complete answered 200 with neither ' +
+        'the omnipus-session nor the CSRF cookie',
+    );
+  }
+  if (!session || !csrf) {
+    throw new Error(
+      'onboard-via-api: POST /api/v1/onboarding/complete answered 200 with only one of ' +
+        `the omnipus-session and CSRF cookies (got: ${[...pairs.keys()].join(', ') || 'none'})`,
+    );
+  }
+  return {
+    Cookie: `omnipus-session=${session}; ${csrfName}=${csrf}`,
+    'X-Csrf-Token': csrf,
+  };
+}
+
+/** The cookie pairs (name -> value) of an answer's Set-Cookie lines. */
+function cookiePairs(setCookies: string[]): Map<string, string> {
+  const pairs = new Map<string, string>();
+  for (const line of setCookies) {
+    const first = line.split(';', 1)[0] ?? '';
+    const eq = first.indexOf('=');
+    if (eq > 0) pairs.set(first.slice(0, eq).trim(), first.slice(eq + 1).trim());
+  }
+  return pairs;
+}
+
+/**
+ * The CSRF double-submit pair from an answer's Set-Cookie lines: the CSRF
+ * cookie sent back plus its value echoed in X-Csrf-Token. A state-changing
+ * request with no bearer and no session (the set-up window PUT below) still
+ * passes the CSRF gate, which only exempts bearer callers and a fixed list of
+ * routes; PUT /api/v1/providers/{id} is not on that list.
+ */
+function csrfHeadersFrom(setCookies: string[], what: string): Record<string, string> {
+  const pairs = cookiePairs(setCookies);
+  const csrfName = pairs.has('__Host-csrf') ? '__Host-csrf' : 'csrf';
+  const csrf = pairs.get(csrfName);
+  if (!csrf) {
+    throw new Error(
+      `onboard-via-api: ${what} set no CSRF cookie (got: ${[...pairs.keys()].join(', ') || 'none'})`,
+    );
+  }
+  return { Cookie: `${csrfName}=${csrf}`, 'X-Csrf-Token': csrf };
+}
+
+interface SetupState {
+  onboardingComplete: boolean;
+  /** The CSRF pair GET /api/v1/state issued (safe requests mint one). */
+  csrfHeaders: Record<string, string>;
+}
+
+/**
+ * GET /api/v1/state: whether onboarding is already complete, and the CSRF
+ * cookie the gateway mints on a safe request that carries none. Anything but a
+ * 200 with a boolean onboarding_complete is a hard error.
+ */
+async function readSetupState(baseURL: string): Promise<SetupState> {
+  const res = await send(baseURL, 'GET', '/api/v1/state');
+  if (res.status !== 200) {
+    throw new Error(`onboard-via-api: GET /api/v1/state returned ${res.status}: ${res.text}`);
+  }
+  const done = (parseJSON(res.text) as { onboarding_complete?: unknown } | undefined)?.onboarding_complete;
+  if (typeof done !== 'boolean') {
+    throw new Error(`onboard-via-api: GET /api/v1/state carried no boolean onboarding_complete: ${res.text}`);
+  }
+  return { onboardingComplete: done, csrfHeaders: csrfHeadersFrom(res.setCookies, 'GET /api/v1/state') };
 }
 
 function parseJSON(text: string): unknown {
@@ -83,14 +170,24 @@ export interface OnboardingOptions {
  * any request, naming both variables — a placeholder key would only fail
  * later and more confusingly.
  *
- * After a fresh onboard (200) it seeds the fallback, because the product falls
- * back per agent only (issue #1340):
- *   1. PUT /api/v1/providers/<fallback provider> with the fallback key and model;
- *   2. GET /api/v1/agents;
- *   3. PUT /api/v1/agents/<id> {fallback_models:[fallback]} for each agent.
- * A 409 (onboarded earlier by another caller, which seeded the fallback then)
- * skips that seeding. When the job already runs on the fallback (job-start
- * check), there is nothing to fall back to and the seeding is skipped too.
+ * It seeds the fallback too, because the product falls back per agent only
+ * (issue #1340). Call order:
+ *   1. GET /api/v1/state (readSetupState): onboarding_complete and a CSRF cookie;
+ *   2. not yet complete: PUT /api/v1/providers/<fallback provider> with the
+ *      fallback key and model, CSRF pair only, no sign-in
+ *      (putFallbackProviderInSetupWindow). The set-up window lets an
+ *      anonymous caller configure a provider before any account exists, and
+ *      with no account in the request there is no re-auth step. Since issue
+ *      #2229 nothing else can mint that re-auth for the new admin on a gateway
+ *      with dev-mode bypass on: the bypass answers a cookie-only request as
+ *      its own stand-in user, and onboarding returns no bearer;
+ *   3. POST /api/v1/onboarding/complete (200, or 409 accepted as before);
+ *   4. after a 200: GET /api/v1/agents, then PUT /api/v1/agents/<id>
+ *      {fallback_models:[fallback]} for each agent, signed in by the session
+ *      the onboarding answer set (seedAgentFallbackModels).
+ * Already complete (step 1): no provider PUT; the 409 is accepted as before.
+ * When the job already runs on the fallback (job-start check), there is
+ * nothing to fall back to and steps 2 and 4 are skipped.
  */
 export async function onboardViaAPI(opts: OnboardingOptions): Promise<void> {
   // W4-7: validate password length at fixture-build time, not at 400-response time.
@@ -130,6 +227,11 @@ export async function onboardViaAPI(opts: OnboardingOptions): Promise<void> {
     }
   }
 
+  const state = await readSetupState(opts.baseURL);
+  if (seedFallback && fallbackKey && !state.onboardingComplete) {
+    await putFallbackProviderInSetupWindow(opts.baseURL, state.csrfHeaders, fallbackKey);
+  }
+
   {
     const res = await send(opts.baseURL, 'POST', '/api/v1/onboarding/complete', {
       provider: {
@@ -146,9 +248,16 @@ export async function onboardViaAPI(opts: OnboardingOptions): Promise<void> {
 
     // 200 = fresh onboard: seed the fallback row and every agent's fallback.
     if (res.status === 200) {
+      if (state.onboardingComplete) {
+        // GET /state said complete, so no fallback row was put in step 2:
+        // seeding the agents now would point them at a missing row.
+        throw new Error(
+          'onboard-via-api: GET /api/v1/state said onboarding was complete, but ' +
+            'POST /api/v1/onboarding/complete answered 200',
+        );
+      }
       if (seedFallback && fallbackKey) {
-        const body = (parseJSON(res.text) ?? {}) as { token?: string };
-        await seedAgentFallback(opts.baseURL, body.token, fallbackKey, password);
+        await seedAgentFallbackModels(opts.baseURL, sessionHeadersFrom(res.setCookies));
       }
       return;
     }
@@ -197,41 +306,38 @@ export async function onboardViaAPI(opts: OnboardingOptions): Promise<void> {
 }
 
 /**
- * Add the fallback provider row, then give every agent the fallback in its
- * fallback_models. token is the onboarding response's bearer token (bearer
- * callers are exempt from the CSRF double-submit); without one the calls rely
- * on dev-mode bypass, as CI's seeded config sets.
+ * Step 2: add the fallback provider row inside the set-up window (no account
+ * exists yet). The PUT carries only the CSRF pair from GET /api/v1/state: no
+ * bearer, no session, so the handler sees no signed-in user and asks for no
+ * re-auth (pkg/gateway/rest_providers.go, the requireAuthOutsideOnboarding
+ * and re-auth gate). Any refusal is a hard error.
  */
-async function seedAgentFallback(
+async function putFallbackProviderInSetupWindow(
   baseURL: string,
-  token: string | undefined,
+  csrfHeaders: Record<string, string>,
   fallbackKey: string,
-  password: string,
 ): Promise<void> {
-  const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
   const providerPath = `/api/v1/providers/${encodeURIComponent(E2E_FALLBACK.provider)}`;
-  // Saving a provider key is a sensitive change: the server wants a re-auth consent token
-  // (POST /api/v1/auth/reauth, Spec-6 FR-12.2) in X-Reauth-Token, minted from the admin password.
-  const reauth = await send(baseURL, 'POST', '/api/v1/auth/reauth', { password }, headers);
-  const reauthToken = (parseJSON(reauth.text) as { token?: string } | undefined)?.token;
-  if (!reauth.ok || !reauthToken) {
-    throw new Error(
-      `onboard-via-api: POST /api/v1/auth/reauth returned ${reauth.status}: ${reauth.text}`,
-    );
-  }
   const put = await send(
     baseURL,
     'PUT',
     providerPath,
     { auth_method: 'api_key', api_key: fallbackKey, model: E2E_FALLBACK.model },
-    { ...headers, 'X-Reauth-Token': reauthToken },
+    csrfHeaders,
   );
   if (!put.ok) {
     throw new Error(
-      `onboard-via-api: PUT ${providerPath} (fallback provider) returned ${put.status}: ${put.text}`,
+      `onboard-via-api: PUT ${providerPath} (fallback provider, before onboarding) returned ${put.status}: ${put.text}`,
     );
   }
+}
 
+/**
+ * Step 4: give every agent the fallback in its fallback_models. headers sign
+ * each call in with the session the onboarding answer set
+ * (sessionHeadersFrom).
+ */
+async function seedAgentFallbackModels(baseURL: string, headers: Record<string, string>): Promise<void> {
   const list = await send(baseURL, 'GET', '/api/v1/agents', undefined, headers);
   if (!list.ok) {
     throw new Error(`onboard-via-api: GET /api/v1/agents returned ${list.status}: ${list.text}`);

@@ -24,6 +24,11 @@ type harnessConfig struct {
 	// writes the entry when seededAdmin is set.
 	seededAdmin    bool
 	adminTokenHash config.BcryptHash
+
+	// cliToken opts the boot config into a gateway.cli_token entry
+	// (WithCLIToken). setup() fills cliTokenHash; buildConfig writes it.
+	cliToken     bool
+	cliTokenHash config.BcryptHash
 }
 
 // WithScenario uses the provided ScenarioProvider instead of a fresh empty one.
@@ -72,6 +77,22 @@ func WithSeededAdmin() Option {
 	return func(hc *harnessConfig) {
 		hc.seededAdmin = true
 		hc.bearerAuth = true
+	}
+}
+
+// WithCLIToken seeds the machine-only CLI bearer (gateway.cli_token) into
+// the boot config, as `omnipus start` does in production before it serves
+// (clitoken.EnsureCLIToken). Read the plaintext with TestGateway.CLIToken().
+// It changes nothing else: auth mode, users and the pre-auth onboarding
+// window are as without it (a CLI token is not an account).
+//
+// Why it exists: no sign-in answer carries a bearer token (issue #2229), so a
+// test that must drive /reload — whose authorizer accepts ONLY a
+// Gateway.Users or Gateway.CLIToken bearer — after a real onboarding and
+// login takes the CLI bearer, the same one tools read from cli.token.
+func WithCLIToken() Option {
+	return func(hc *harnessConfig) {
+		hc.cliToken = true
 	}
 }
 

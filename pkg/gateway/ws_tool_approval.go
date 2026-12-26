@@ -71,12 +71,16 @@ type approvalContext struct {
 // approvalSessionContext walks the acting session's ParentSessionID chain once
 // (the one derivation every approval carrier uses, amendment §1.3). A helper's
 // approval therefore names its root chat — the chat where a person is — while
-// session_id stays the acting helper (the Open-run target).
+// session_id stays the acting helper (the Open-run target). A task run's own
+// session ends the walk (#2181 B4 case (a)): it is that run's chat.
 func (h *WSHandler) approvalSessionContext(sessionID string) approvalContext {
 	out := approvalContext{RootSessionID: sessionID}
 	if h == nil || h.agentLoop == nil || sessionID == "" {
 		return out
 	}
+	// runRoot is the first task run session on the chain (#2181 B4 case
+	// (a)): once found it is the root, whatever lies above it.
+	runRoot := ""
 	// fallback keeps the card in the acting chat (never nowhere) and says so
 	// loudly: it only happens on an unreadable or corrupt chain, never on a
 	// normal path, and a helper's card then shows outside its root chat.
@@ -84,6 +88,12 @@ func (h *WSHandler) approvalSessionContext(sessionID string) approvalContext {
 		attrs := []any{"acting_session_id", sessionID, "failing_session_id", hopID, "reason", reason}
 		if err != nil {
 			attrs = append(attrs, "error", err)
+		}
+		if runRoot != "" {
+			// The run chat was already found (#2181 B4 case (a)); only the
+			// workspace lookup above it failed.
+			slog.Error("ws: approval workspace could not be derived above the task run's chat", attrs...)
+			return approvalContext{WorkspaceID: out.WorkspaceID, RootSessionID: runRoot}
 		}
 		slog.Error("ws: approval root chat could not be derived; the card is shown in the acting session's chat instead", attrs...)
 		return approvalContext{WorkspaceID: out.WorkspaceID, RootSessionID: sessionID}
@@ -110,8 +120,30 @@ func (h *WSHandler) approvalSessionContext(sessionID string) approvalContext {
 				out.WorkspaceID = meta.WorkspaceID
 			}
 		}
+		// #2181 B4 case (a) (spec §4 US-4 T2/P1, hands-on H-3a): a task
+		// run's own session is the chat a person answers that run's
+		// approvals in, so the walk stops there even when the run is a
+		// child of its assignee's main session. The agent loop raises an
+		// attended run's approval for exactly this session (turn_attendance
+		// .go::askApprovalSessionFor); walking past it put the card in the
+		// main chat while the run chat showed only "Waiting for your
+		// approval". Unattended runs never raise an approval.
+		// The workspace is still the first one found walking up, so a run
+		// session that names none keeps its main's workspace: the rest of
+		// the walk then only looks for it, and a failure there keeps the
+		// run chat as the root.
+		if meta.TaskID != "" && runRoot == "" {
+			runRoot = sid
+		}
+		if runRoot != "" && workspaceKnown {
+			out.RootSessionID = runRoot
+			return out
+		}
 		if meta.ParentSessionID == "" {
 			out.RootSessionID = sid
+			if runRoot != "" {
+				out.RootSessionID = runRoot
+			}
 			return out
 		}
 		sid = meta.ParentSessionID

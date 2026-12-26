@@ -119,15 +119,17 @@ An agent's started message is reported as `accepted for sending … (delivery no
 
 ## Every request returns 401 Unauthorized
 
-The web app signs you in once, then rides a session cookie. Scripts must present a Bearer token belonging to a configured account or the gateway's CLI token, or match `OMNIPUS_BEARER_TOKEN`.
+The web app signs you in once, then uses a session cookie; signing in does not give you a token. Scripts must send a Bearer token: the one in the file `cli.token` in the Omnipus home folder, or the one `omnipus onboard` showed for your account. `OMNIPUS_BEARER_TOKEN` works only while there is no account and no command-line token.
 
 | Message you see | Why it happens | What to do |
 |---|---|---|
 | `unauthorized: no users configured, complete onboarding first` | Fresh install: no account, no `OMNIPUS_BEARER_TOKEN` | Complete onboarding — next section |
 | `unauthorized: missing Bearer token` | A script sent no token, or your browser session expired | Sign in again, or send a Bearer token |
-| `unauthorized: invalid Bearer token` | The token matches no account and no CLI token | Re-issue the token, or fix `OMNIPUS_BEARER_TOKEN` |
+| `unauthorized: invalid Bearer token` | The token matches no account and no command-line token. Tokens that earlier versions created at browser sign-in usually stop working the next time that person signs in. To end all tokens of an account for certain, change its password. | Use the token in `cli.token`. |
 
 For local development only, `"dev_mode_bypass": true` under `gateway` lets requests through with no token. The gateway warns at boot. While bypass is on, the REST API returns HTTP 503 on protected `/api/v1/` admin routes, including requests to add, edit, delete, or test an MCP server. The **Skills & Tools** screen disables those controls while bypass is on. Configuration saves through the REST API also return 503 if they include MCP server settings (`tools.mcp`), even if the values are unchanged, or set the whole `tools` section to `null`. Never enable it on a machine others can reach.
+
+In development mode the **Settings > Sign-in** list of signed-in browsers is refused on purpose (403) and shows "Signed-in browsers could not be loaded". It works again once `dev_mode_bypass` is off and you sign in.
 
 ## Chat replies with a limited-mode message
 
@@ -137,15 +139,16 @@ Finish onboarding to fix it. Open `http://localhost:5000` — on a fresh install
 
 ## A chat turn stops before a finished answer
 
-If a turn fails after text starts streaming, chat shows a failure message in place of the unfinished reply, even with **Verbose chat** off. Enable **Profile → Chat display → Verbose chat** before retrying to inspect tool activity and any available technical details. A turn you stop yourself still keeps its partial reply.
+If a turn fails after text starts streaming, chat shows a failure message in place of the unfinished reply, even with **Verbose chat** off; after you reopen or reload the chat, the saved text of that reply can appear again next to the failure message. Enable **Profile → Chat display → Verbose chat** before retrying to inspect tool activity and any available technical details. A turn you stop yourself still keeps its partial reply.
 
 When you stop a turn, the stopped-turn notice appears after the partial reply, and a reopened or reloaded conversation shows the same order, with the reply and its tool cards together in one bubble. Conversations saved before this was fixed (#1775) keep their old saved order: the notice sits before the partial reply and the reply can show split in two. That is cosmetic. Nothing is lost, and new stops are saved in the corrected order. If the reload happens in the moment before the notice is saved (a slow disk or a stalled provider can delay it by about 2 seconds), the notice is shown once: the saved copy is matched to the one already on screen. If you press Stop before the assistant has written anything, you now see the stopped-turn notice straight away, the same as after a reload, instead of an empty "(interrupted)" bubble with no notice.
 
-A provider can also report an error after it has already started streaming a reply (OpenRouter does this when an upstream model fails). Omnipus discards the partial text, runs no tools, and names the failure by the provider's own error code instead of calling everything a network fault:
+A provider can also report an error after it has already started streaming a reply (OpenRouter does this when an upstream model fails). Omnipus runs none of the tool calls in that reply, does not add its text to the agent's conversation history, and names the failure by the provider's own error code instead of calling everything a network fault. Text that was already shown can stay in the chat:
 
 | What the provider reported | What you see | Retried? |
 |---|---|---|
 | A temporary fault (server error, overloaded, timeout) | The connection-failure message | Yes, when nothing of the reply was shown yet — see the next section |
+| The model's reply did not match a required format (Anthropic's `schema_enforcement_failed`) | The generic unknown-failure message; **Verbose chat** adds Anthropic's stop reason and that none of the reply's tool calls ran and that the reply is not added to the agent's conversation history | Yes, when nothing of the reply was shown yet |
 | Rate limit (429) | The rate-limit message | Yes — see the next section |
 | Billing or credit (402) | The billing message | No |
 | Bad or missing key (401, 403) | The provider-rejected-your-key message | No |
@@ -153,6 +156,8 @@ A provider can also report an error after it has already started streaming a rep
 | The conversation is too long for the model (`context_length_exceeded`, "maximum context length") | The context-window notice below, while Omnipus shortens the conversation | No — the conversation is shortened instead of asking another model |
 | Moderation or content policy: a documented refusal code or type, or a message stating that the request was blocked, flagged or refused under a policy — on any code except 402, 429 and server errors, which keep the rows above (a 403 guardrail block is a refusal) | The content-policy message | No |
 | A code Omnipus does not recognise | The generic unknown-failure message | No |
+
+When several models were tried, the message names the failure of the last model that was called; **Verbose chat** also shows why the earlier ones failed.
 
 A billing or key error is never retried, because every attempt would be billed and fail the same way. The provider's own error text appears only with **Verbose chat** on.
 
@@ -259,8 +264,8 @@ For an HTTP 400 rejection, the failure notice distinguishes a wrong model from a
 
 | Notice | Meaning and next step |
 |---|---|
-| `bad_model`, naming the provider and model | The provider specifically reported that the model was not found or is not offered. When the agent has a backup model configured, Omnipus answers from it and a fallback notice names both models; if no backup exists, or every model in the chain is rejected this way, the failure stops the chat turn or task. Choose a model offered by that provider in the agent's settings. |
-| `HTTP 400: Bad Request; format`, naming the provider and model | The provider rejected the request, but did not identify a more specific cause. This does **not** prove the model is unavailable. When the agent has a Fallback model, Omnipus asks it instead and a fallback notice names both models; you see this notice only when no Fallback model is configured or every one rejected the request too. Enable **Verbose chat** before reproducing it to inspect the available technical detail. |
+| `bad_model`, naming the provider and model | The provider specifically reported that the model was not found or is not offered. When the agent has a backup model configured, Omnipus answers from it and a fallback notice names both models; if no backup exists, or the last model called is rejected this way, the failure stops the chat turn or task. Choose a model offered by that provider in the agent's settings. |
+| `HTTP 400: Bad Request; format`, naming the provider and model | The provider rejected the request, but did not identify a more specific cause. This does **not** prove the model is unavailable. When the agent has a Fallback model, Omnipus asks it instead and a fallback notice names both models; you see this notice only when no Fallback model is configured or the last one called rejected the request too. Enable **Verbose chat** before reproducing it to inspect the available technical detail. |
 
 A confirmed wrong-model error stops all attachment recovery too: removing an image or converting a PDF cannot make a missing model exist. For availability prose, Omnipus reads the clause's **subject** — what is unavailable — rather than searching for the word “model”.
 
@@ -476,6 +481,27 @@ mkdir -p "$TMPDIR"
 The shell guard reads the command's text and refuses anything that looks like a path outside the agent's working folder, unless it can tell the reference is harmless. Since 2026-10-29 a stand-alone quoted value whose top folder cannot exist, such as `'/api/v1/users'` in a Python one-liner, is accepted. Text the guard still cannot judge keeps its existing decision: `../` anywhere in the command, quoted pieces that are joined or formatted into a path, globs, any command containing an unquoted `{` or `}` (shell brace expansion), and commands with a nested shell whose script the guard cannot locate with certainty (shell options it does not recognise before `-c`, such as `bash -o pipefail -c` or `bash --rcfile f -c`, a script piped or redirected into a shell, a shell reading its script from standard input such as `bash -s arg`), and any command with a backslash at the end of a line outside quotes (a line continuation, which the shell removes before it reads the words), and any `<<` except the one plain here-document form: one plain program name (letters, digits and underscores only, so `python3.12` does not qualify) that is not a recognised shell name or `eval`, optionally one space and a single `-` (read the script from standard input), one space, `<<'MARKER'` with a marker of letters, digits and underscores, the text, and the marker alone on the last line, as in `python3 <<'PY'` or `python3 - <<'PY'`, with nothing after it; a wrapper such as `env bash <<'PY'`, any other argument such as `python3 -I <<'PY'`, or a second `-` does not qualify. Inside that form the text is data, so braces or a backslash at the end of a line in the text do not matter. The guard knows shells by name only: `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `ash` and `fish`, plus `eval`, in any letter case. A renamed or versioned shell such as `bash5` is not recognised (its `-c` script is not read, and `bash5 <<'PY'` keeps the exception), and a program that passes its input on to a shell is not followed. This is not a complete shell parser, so do not treat the exception as a filesystem boundary. The exception is off on Windows and whenever the account running Omnipus can write the filesystem root (normally when it runs as root).
 
 **Fix:** have the agent write the script to a file in its workspace with `write_file`, then run the file (`python3 script.py`). The guard does not read the file's contents; this avoids only the false refusal and does not grant access to files outside the workspace. For a real folder outside the workspace, request a mount. Details: [tools](tools.md#limits-and-things-to-watch).
+
+## A shell command stops with "this command was not started"
+
+**"this system does not let Omnipus open folders inside the working folder safely. Update the container software or allow the openat2 system call, then run it again"**: the command did not run, and nothing was changed. On Linux, Omnipus limits which folders a command can use before it starts. For that it needs `openat2`, a call to the operating system, and something on this machine blocks it.
+
+The likely cause is a custom seccomp profile: a list of the system calls a container may make. Docker's own profile has allowed `openat2` since version 20.10.0, but a custom profile, or one copied from an older version, can miss it.
+
+In Docker, Omnipus normally starts in Permissive, where this message does not appear. It can appear once the sandbox is set to Enforce, or after you saved an allowed folder without choosing a mode.
+
+**Fix:**
+
+1. Look for a custom profile: `--security-opt seccomp=...` in your `docker run` command, `security_opt` in your Compose file, or `seccomp-profile` in the Docker daemon's settings.
+2. Open that profile file and add `"openat2"` to the `names` list of an entry whose `action` is `SCMP_ACT_ALLOW` and that has no `args`, `includes` or `excludes`.
+3. If you changed the daemon's settings, restart Docker. Then create the container again, with the same data folder mounted. Restarting the old container keeps the old profile.
+4. Ask the agent to run the command again.
+
+If something other than Docker limits the system calls, allow `openat2` there.
+
+If you cannot change the profile, you can set **Sandbox mode** to **Permissive** in **Settings → Sandbox & network** and restart the gateway. If the mode comes from `OMNIPUS_SANDBOX_MODE` or `--sandbox`, change it there instead. Commands then run, but the operating system no longer limits which files they can read or change, and more shell commands ask for your approval first. Use this only as a last resort.
+
+**Two similar messages** say that a folder was being moved, or that a folder could not be checked. The command did not run in either case. Run it again. If the second one keeps coming back, check that the account running Omnipus can open the working folder, the connected projects and every folder above them.
 
 ## Attachment and image size limits
 

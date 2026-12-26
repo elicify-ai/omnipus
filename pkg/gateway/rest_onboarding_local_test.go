@@ -163,15 +163,19 @@ func (e *localOnboardEnv) auditEvents(t *testing.T) []map[string]any {
 	return readAuditLog(t, e.auditDir)
 }
 
-// ── Success: mints the account, issues cookies, returns the bootstrap token ─
+// ── Success: mints the account and issues the session cookies, no token ─────
 
-// TestLocalOnboardingComplete_Success_CreatesAdminAndIssuesSessionAndToken is
+// TestLocalOnboardingComplete_Success_CreatesAdminAndIssuesSessionCookies is
 // the local-mode positive case: an anonymous POST carrying a valid admin
 // block and provider succeeds, the account lands in gateway.users with a
-// bcrypt password hash and a token entry, the session and CSRF cookies are
-// issued, and the JSON response carries BOTH username and token (upstream's
-// shape, restored).
-func TestLocalOnboardingComplete_Success_CreatesAdminAndIssuesSessionAndToken(t *testing.T) {
+// bcrypt password hash and NO token row, the session and CSRF cookies are
+// issued, and the JSON response carries the username and NO token (#2229
+// removes the bootstrap token; the cookies are the bootstrapped credential).
+// Turned over (was
+// TestLocalOnboardingComplete_Success_CreatesAdminAndIssuesSessionAndToken,
+// which asserted the token the answer used to carry — renamed because the
+// old name is no longer true). The cookie/CSRF/password checks stay.
+func TestLocalOnboardingComplete_Success_CreatesAdminAndIssuesSessionCookies(t *testing.T) {
 	env := newLocalOnboardEnv(t)
 
 	w := env.postComplete(t, "203.0.113.21", env.completeBody("admin", "s3cr3tpassword"))
@@ -180,8 +184,8 @@ func TestLocalOnboardingComplete_Success_CreatesAdminAndIssuesSessionAndToken(t 
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, "admin", resp["username"])
-	token, _ := resp["token"].(string)
-	assert.NotEmpty(t, token, "local mode must bootstrap a bearer token — there was no session before this call")
+	assert.NotContains(t, resp, "token",
+		"#2229: the onboarding-complete answer must not carry a token field — the cookies are the bootstrapped credential")
 
 	var sawSession, sawCSRF bool
 	for _, c := range w.Result().Cookies() {
@@ -199,7 +203,8 @@ func TestLocalOnboardingComplete_Success_CreatesAdminAndIssuesSessionAndToken(t 
 	require.Len(t, users, 1, "onboarding must create exactly one account")
 	assert.Equal(t, "admin", users[0]["username"])
 	assert.NotEmpty(t, users[0]["password_hash"], "the admin password must be persisted, bcrypt-hashed")
-	assert.NotEmpty(t, users[0]["tokens"], "the bootstrap token must be persisted alongside the account")
+	assert.Empty(t, users[0]["tokens"],
+		"#2229: onboarding must not persist a bearer-token row alongside the account")
 
 	assert.True(t, env.api.onboardingMgr.IsComplete())
 }
