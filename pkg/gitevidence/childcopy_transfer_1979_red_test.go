@@ -297,6 +297,9 @@ func xfer1979Reset(t *testing.T, marker string) {
 func xfer1979ControlRow(t *testing.T) {
 	x := xfer1979New(t)
 	x.create(t)
+	// #1979: the copy holds one line naming the project's objects folder,
+	// and no packed history of its own.
+	ccWantOneHistoryLink(t, x.source, x.copyDir)
 	first := x.helperCommit(t, "one.txt")
 	second := x.helperCommit(t, "two.txt")
 	headBefore := x.run(t, x.source, "rev-parse", "HEAD")
@@ -323,12 +326,32 @@ func xfer1979ControlRow(t *testing.T) {
 // Rows a: a command named by the project's git settings runs neither while
 // the copy is created nor while the work is taken back.
 func xfer1979ProjectRows(t *testing.T) {
+	// #1979: a project that borrows history from another repository is refused
+	// when a copy is made, so the setting is also planted after creation.
+	alternateRefs := func(t *testing.T, x xfer1979Fixture, prog string) {
+		other := filepath.Join(x.ws, "work", "other")
+		if err := os.MkdirAll(other, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		x.run(t, other, "init", "-q", "-b", "main")
+		writeFile(t, other, "o.txt", "other\n")
+		x.run(t, other, "add", "-A")
+		x.run(t, other, "commit", "-q", "-m", "other")
+		alternates := filepath.Join(x.source, ".git", "objects", "info", "alternates")
+		if err := os.WriteFile(alternates, []byte(filepath.Join(other, ".git", "objects")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		x.run(t, x.source, "config", "core.alternateRefsCommand", prog)
+	}
 	rows := []struct {
 		name string
 		// plant writes the setting into the project after its commits.
 		plant func(t *testing.T, x xfer1979Fixture, prog, marker string)
-		// createMayFail: the project is left unable to give a full copy.
+		// createMayFail: the project cannot give a copy (no complete history, or
+		// a storage option copies do not support), so creating one is refused.
 		createMayFail bool
+		// afterCreate: the setting is planted once the copy exists.
+		afterCreate bool
 	}{
 		{name: "address_rewrite_to_a_helper_command", plant: func(t *testing.T, x xfer1979Fixture, prog, _ string) {
 			x.run(t, x.source, "config", "protocol.ext.allow", "always")
@@ -342,21 +365,16 @@ func xfer1979ProjectRows(t *testing.T) {
 			x.run(t, x.source, "config", "core.gitProxy", prog)
 			x.run(t, x.source, "config", "url.git://probe.invalid/.insteadOf", filepath.Join(x.ws, "children")+"/")
 		}},
-		{name: "alternate_refs_command", plant: func(t *testing.T, x xfer1979Fixture, prog, _ string) {
-			other := filepath.Join(x.ws, "work", "other")
-			if err := os.MkdirAll(other, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			x.run(t, other, "init", "-q", "-b", "main")
-			writeFile(t, other, "o.txt", "other\n")
-			x.run(t, other, "add", "-A")
-			x.run(t, other, "commit", "-q", "-m", "other")
-			alternates := filepath.Join(x.source, ".git", "objects", "info", "alternates")
-			if err := os.WriteFile(alternates, []byte(filepath.Join(other, ".git", "objects")+"\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			x.run(t, x.source, "config", "core.alternateRefsCommand", prog)
+		{name: "alternate_refs_command", createMayFail: true, plant: func(t *testing.T, x xfer1979Fixture, prog, _ string) {
+			alternateRefs(t, x, prog)
 		}},
+		{name: "alternate_refs_command_planted_after_creation", afterCreate: true,
+			plant: func(t *testing.T, x xfer1979Fixture, prog, marker string) {
+				alternateRefs(t, x, prog)
+				// Control: the setting is live; plain git runs the command.
+				_, _ = x.runErr(x.source, "receive-pack", "--advertise-refs", ".")
+				xfer1979MustHaveRun(t, marker)
+			}},
 		{name: "hooks_folder", plant: func(t *testing.T, x xfer1979Fixture, prog, _ string) {
 			xfer1979WriteHooks(t, filepath.Join(x.source, ".git", "hooks"), prog,
 				"post-checkout", "reference-transaction", "post-index-change")
@@ -383,7 +401,9 @@ func xfer1979ProjectRows(t *testing.T) {
 		t.Run(row.name, func(t *testing.T) {
 			x := xfer1979New(t)
 			prog, marker := xfer1979Program(t)
-			row.plant(t, x, prog, marker)
+			if !row.afterCreate {
+				row.plant(t, x, prog, marker)
+			}
 
 			before := x.run(t, x.source, "for-each-ref") + " " + x.run(t, x.source, "rev-parse", "HEAD")
 			createErr := CreateChildCopy(context.Background(), x.source, x.copyDir, x.branch, x.base)
@@ -391,10 +411,10 @@ func xfer1979ProjectRows(t *testing.T) {
 				t.Errorf("a command from the project's git settings ran while the copy was created (create error: %v)", createErr)
 			}
 			if row.createMayFail {
-				// The project cannot give a complete copy, so creating one is
-				// refused and the project stays as it was.
+				// The project cannot give a copy, so creating one is refused and
+				// the project stays as it was.
 				if createErr == nil {
-					t.Error("a copy was created from a project that cannot give a complete one")
+					t.Error("a copy was created from a project that cannot give one")
 				}
 				if got := x.run(t, x.source, "for-each-ref") + " " + x.run(t, x.source, "rev-parse", "HEAD"); got != before {
 					t.Errorf("project refs = %q, want them unchanged: %q", got, before)
@@ -405,6 +425,9 @@ func xfer1979ProjectRows(t *testing.T) {
 				t.Fatalf("create the copy: %v", createErr)
 			}
 			tip := x.helperCommit(t, "helper.txt")
+			if row.afterCreate {
+				row.plant(t, x, prog, marker)
+			}
 			xfer1979Reset(t, marker)
 
 			res := x.handBack()

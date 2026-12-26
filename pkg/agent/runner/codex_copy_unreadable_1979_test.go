@@ -27,8 +27,9 @@ import (
 )
 
 // longLinkedCopy1979 makes a plain copy whose real path is longer than the
-// system accepts, reached by a short path through two links.
-func longLinkedCopy1979(t *testing.T) string {
+// system accepts, reached by a short path through two links, and returns it
+// with its project.
+func longLinkedCopy1979(t *testing.T) (copyDir, src string) {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -51,14 +52,16 @@ func longLinkedCopy1979(t *testing.T) string {
 	link(filepath.Join(base, "one"))
 	mkdir(filepath.Join(base, "one", step))
 	link(filepath.Join(base, "one", "two"))
-	copyDir := filepath.Join(base, "one", "two", "copy")
+	copyDir = filepath.Join(base, "one", "two", "copy")
 	for _, sub := range []string{filepath.Join(".git", "objects", "info"), filepath.Join(".git", "refs", "heads")} {
 		mkdir(filepath.Join(copyDir, sub))
 	}
 	if err := os.WriteFile(filepath.Join(copyDir, ".git", "HEAD"), []byte("ref: refs/heads/worktree-c\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return copyDir
+	src = filepath.Join(base, "source")
+	linkSource1979(t, copyDir, src)
+	return copyDir, src
 }
 
 // gatewayLog1979 records the log as a default install writes it (level "warn",
@@ -101,11 +104,11 @@ func TestCodexCopyUnreadable1979_RefusalIsThePlainReason(t *testing.T) {
 
 	cases := []struct {
 		name string
-		// build makes the copy and returns it with the system error met when
-		// it is read.
-		build func(t *testing.T) (string, error)
+		// build makes the copy and returns it and its project, with the system
+		// error met when it is read.
+		build func(t *testing.T) (string, string, error)
 	}{
-		{"the_copy_check_cannot_read_the_git_data", func(t *testing.T) (string, error) {
+		{"the_copy_check_cannot_read_the_git_data", func(t *testing.T) (string, string, error) {
 			copyDir := newCopy1979(t)
 			info := filepath.Join(copyDir, ".git", "objects", "info")
 			if err := os.Rename(info, info+"-kept"); err != nil {
@@ -114,25 +117,25 @@ func TestCodexCopyUnreadable1979_RefusalIsThePlainReason(t *testing.T) {
 			if err := os.WriteFile(info, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			verr := gitevidence.VerifyCopyGitDir(copyDir)
+			verr := gitevidence.VerifyCopyGitDir(copyDir, source1979(copyDir))
 			if verr == nil || errors.Is(verr, gitevidence.ErrCopyUnsafe) || errors.Is(verr, gitevidence.ErrCopyMissing) {
 				t.Fatalf("instrument: want the copy check to stop on a read error, got %v", verr)
 			}
 			_, sysErr := os.Lstat(filepath.Join(info, "alternates"))
-			return copyDir, sysErr
+			return copyDir, source1979(copyDir), sysErr
 		}},
-		{"its_real_folder_cannot_be_read", func(t *testing.T) (string, error) {
-			copyDir := longLinkedCopy1979(t)
-			if err := gitevidence.VerifyCopyGitDir(copyDir); err != nil {
+		{"its_real_folder_cannot_be_read", func(t *testing.T) (string, string, error) {
+			copyDir, src := longLinkedCopy1979(t)
+			if err := gitevidence.VerifyCopyGitDir(copyDir, src); err != nil {
 				t.Fatalf("instrument: the copy check must pass: %v", err)
 			}
 			_, sysErr := filepath.EvalSymlinks(copyDir)
-			return copyDir, sysErr
+			return copyDir, src, sysErr
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			copyDir, sysErr := tc.build(t)
+			copyDir, src, sysErr := tc.build(t)
 			var pathErr *fs.PathError
 			if !errors.As(sysErr, &pathErr) {
 				t.Fatalf("instrument: the copy can still be read: %v", sysErr)
@@ -142,7 +145,10 @@ func TestCodexCopyUnreadable1979_RefusalIsThePlainReason(t *testing.T) {
 				copyDir, copyDir)
 			before := snapshot1979(t, copyDir)
 			read := gatewayLog1979(t)
-			opts := RunOptions{Input: "task", WorkDir: copyDir, IsolatedCopyDir: copyDir, MaxTurns: 3, RunID: "run-1979"}
+			opts := RunOptions{
+				Input: "task", WorkDir: copyDir, IsolatedCopyDir: copyDir, IsolatedCopySourceRepo: src,
+				MaxTurns: 3, RunID: "run-1979",
+			}
 			check := func(phase string, started bool, err error) {
 				t.Helper()
 				if started || err == nil {

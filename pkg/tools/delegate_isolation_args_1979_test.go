@@ -82,19 +82,19 @@ func TestDelegateIsolationArgs1979_SchemaAndDescription(t *testing.T) {
 	}
 	d := tool.Description()
 	for _, want := range []string{"isolation", "a project folder with checked-out files", "isolation_path", "isolation_branch", "isolation_changed", "never merged",
-		"complete git copy", "isolation_branch (only once the branch is in the project)", "don't run git in the helper's folder"} {
+		"its own git copy", "isolation_branch (only once the branch is in the project)", "don't run git in the helper's folder"} {
 		if !strings.Contains(d, want) {
 			t.Errorf("description lacks %q", want)
 		}
 	}
-	// A complete copy with its own .git: nothing is linked to the source.
+	// The copy has its own .git and is never offered as a linked copy.
 	if strings.Contains(d, "linked git copy") {
 		t.Errorf("description still promises a linked copy: %q", d)
 	}
 	// The isolation parameter's own description says the same: a model reads
 	// it beside the tool description.
 	param, _ := iso["description"].(string)
-	if !strings.Contains(param, "its own complete git copy") || strings.Contains(param, "linked") {
-		t.Errorf("isolation parameter description = %q, want its own complete git copy", param)
+	if !strings.Contains(param, "its own git copy") || strings.Contains(param, "linked") {
+		t.Errorf("isolation parameter description = %q, want its own git copy", param)
 	}
 }

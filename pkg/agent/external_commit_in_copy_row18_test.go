@@ -159,10 +159,11 @@ func TestExternalCommitInCopy(t *testing.T) {
 				WorkDir: cop,
 				// The run works in the copy: the driver opens the copy's own
 				// .git for writing (FR-011).
-				IsolatedCopyDir: cop,
-				Input:           "go",
-				Model:           "fake-model-row18",
-				MaxTurns:        4,
+				IsolatedCopyDir:        cop,
+				IsolatedCopySourceRepo: src,
+				Input:                  "go",
+				Model:                  "fake-model-row18",
+				MaxTurns:               4,
 				CLIArgs: append([]string{
 					"-c", "model_provider=fake",
 					"-c", "model_providers.fake={name=\"fake\",base_url=\"" + server.url + "\",wire_api=\"responses\"}",

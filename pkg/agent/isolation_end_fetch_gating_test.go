@@ -442,6 +442,15 @@ func geRow17EndFetchCopy(t *testing.T) (src, cop, branch, base string) {
 		t.Fatal(err)
 	}
 	geRow17Git(t, cop, "init", "-q", "-b", "main")
+	// The copy's one link to its project's history (#1979).
+	projectGit, resolveErr := filepath.EvalSymlinks(filepath.Join(src, ".git"))
+	if resolveErr != nil {
+		t.Fatal(resolveErr)
+	}
+	if linkErr := os.WriteFile(filepath.Join(cop, ".git", "objects", "info", "alternates"),
+		[]byte(filepath.Join(projectGit, "objects")+"\n"), 0o600); linkErr != nil {
+		t.Fatal(linkErr)
+	}
 	geRow17Git(t, cop, "fetch", "-q", src, "main")
 	branch = "worktree-ge17endfetch-child"
 	geRow17Git(t, cop, "checkout", "-q", "-b", branch, "FETCH_HEAD")

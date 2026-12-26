@@ -59,7 +59,7 @@ func TestIsolationAdmission1979_FirstCreationIsACompleteCopy(t *testing.T) {
 	iso1979WaitTurn(t, f.al, res.SessionID)
 	copyDir := isolationCopyDir(f.home, "ws-1", res.SessionID)
 	branch := gitevidence.ChildCopyBranch(res.SessionID)
-	if err := gitevidence.VerifyCopyGitDir(copyDir); err != nil {
+	if err := gitevidence.VerifyCopyGitDir(copyDir, f.proj); err != nil {
 		t.Fatalf("the copy is not a plain repository of its own: %v", err)
 	}
 	if got := iso1979Git(t, copyDir, "rev-parse", "HEAD"); got != f.head {

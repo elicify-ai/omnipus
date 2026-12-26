@@ -217,7 +217,7 @@ func TestIsolationGoal1979_UnusableCopyIsNotChecked(t *testing.T) {
 		f := geRow17Loop(t)
 		childID, copyDir := f.admitIsolatedChild(t)
 		alternates := filepath.Join(copyDir, ".git", "objects", "info", "alternates")
-		if err := os.WriteFile(alternates, []byte(filepath.Join(f.proj, ".git", "objects")+"\n"), 0o644); err != nil {
+		if err := os.WriteFile(alternates, []byte(filepath.Join(f.proj+"-other", ".git", "objects")+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		fr1979MustNotBeChecked(t, f, childID)

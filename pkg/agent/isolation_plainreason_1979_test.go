@@ -103,7 +103,7 @@ func TestIsolationPlainReason1979_UnreadableCopyNamesAPlainCause(t *testing.T) {
 			if err := gitevidence.CreateChildCopy(context.Background(), proj, copyDir, branch, base); err != nil {
 				t.Fatalf("setup: the copy: %v", err)
 			}
-			if err := gitevidence.VerifyCopyGitDir(copyDir); err != nil {
+			if err := gitevidence.VerifyCopyGitDir(copyDir, proj); err != nil {
 				t.Fatalf("setup: the new copy is refused: %v", err)
 			}
 			shape.spoil(t, copyDir)
@@ -111,7 +111,7 @@ func TestIsolationPlainReason1979_UnreadableCopyNamesAPlainCause(t *testing.T) {
 			if err := shape.stops(copyDir); err == nil || errors.Is(err, fs.ErrNotExist) {
 				t.Fatalf("instrument: the shape does not stop a read (uid %d): %v", os.Geteuid(), err)
 			}
-			verr := gitevidence.VerifyCopyGitDir(copyDir)
+			verr := gitevidence.VerifyCopyGitDir(copyDir, proj)
 			if verr == nil || errors.Is(verr, gitevidence.ErrCopyUnsafe) || errors.Is(verr, gitevidence.ErrCopyMissing) {
 				t.Fatalf("instrument: want the check to stop on a read error, got %v", verr)
 			}

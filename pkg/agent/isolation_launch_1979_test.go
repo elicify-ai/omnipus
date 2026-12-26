@@ -529,13 +529,13 @@ func TestIsolationTurnRoot1979_OwnInheritedAndUnusable(t *testing.T) {
 	seed("removed", "root", nil, &session.IsolationCopyRemoved{Outcome: session.LifecycleCompleted, RemovedAt: at}, session.LifecycleCompleted)
 
 	for id, want := range map[string]string{"root": "", "plain": "", "iso": "/copies/iso", "borrower": "/copies/iso", "grandborrower": "/copies/iso"} {
-		got, err := al.isolationTurnRoot(id)
+		got, _, err := al.isolationTurnRoot(id)
 		if err != nil || got != want {
 			t.Errorf("isolationTurnRoot(%s) = %q, %v; want %q", id, got, err, want)
 		}
 	}
 	for _, id := range []string{"unbound", "survivor", "removed"} {
-		if got, err := al.isolationTurnRoot(id); !errors.Is(err, errIsolationCopyUnusable) || got != "" {
+		if got, _, err := al.isolationTurnRoot(id); !errors.Is(err, errIsolationCopyUnusable) || got != "" {
 			t.Errorf("isolationTurnRoot(%s) = %q, %v; want a refusal, never the shared folder", id, got, err)
 		}
 	}

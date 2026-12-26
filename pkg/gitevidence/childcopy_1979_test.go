@@ -290,11 +290,12 @@ func ccFiles(t *testing.T, root string) []string {
 	return out
 }
 
-// FR-007/FR-008: the copy is a complete repository of its own on a new
-// branch at the base, with the base's full history, the source's origin URL
-// and author identity, and nothing shared with the source: a plain .git
-// folder, no alternates, no commondir, no file of the source's object store
-// linked in. The source gains no branch until the end-of-run fetch.
+// FR-007/FR-008: the copy is a repository of its own on a new branch at the
+// base, with the base's full history, the source's origin URL and author
+// identity, and only one thing shared with the source: the one line naming the
+// source's objects folder. A plain .git folder, no commondir, no file of the
+// source's object store linked in, no history copied. The source gains no
+// branch until the end-of-run fetch.
 func TestChildCopy1979_Create_CompleteCopyOnNewBranchAtBase(t *testing.T) {
 	dir, c0 := ccRepo(t)
 	c1 := ccCommit(t, dir, "b.txt", "beta\n")
@@ -316,9 +317,7 @@ func TestChildCopy1979_Create_CompleteCopyOnNewBranchAtBase(t *testing.T) {
 	if got := ccGit(t, copyDir, "rev-parse", "HEAD~1"); got != c0 {
 		t.Fatalf("copy HEAD~1 = %s, want %s: the base's history must be complete", got, c0)
 	}
-	if _, err := ccGitErr(t, copyDir, "cat-file", "-e", c2); err == nil {
-		t.Fatalf("the copy holds %s, a commit after the base: only the base was to be fetched", c2)
-	}
+	ccWantOneHistoryLink(t, dir, copyDir)
 	for key, want := range map[string]string{
 		"remote.origin.url": "https://example.invalid/project.git",
 		"user.name":         "Source Author",
@@ -328,7 +327,7 @@ func TestChildCopy1979_Create_CompleteCopyOnNewBranchAtBase(t *testing.T) {
 			t.Errorf("copy config %s = %q, want %q", key, got, want)
 		}
 	}
-	if err := VerifyCopyGitDir(copyDir); err != nil {
+	if err := VerifyCopyGitDir(copyDir, dir); err != nil {
 		t.Fatalf("VerifyCopyGitDir(fresh copy) = %v, want a plain .git of its own", err)
 	}
 	srcFiles := ccFiles(t, filepath.Join(dir, ".git", "objects"))
@@ -353,6 +352,32 @@ func TestChildCopy1979_Create_CompleteCopyOnNewBranchAtBase(t *testing.T) {
 	changed, err := CheckChildCopy(context.Background(), dir, copyDir, branch, c1)
 	if err != nil || changed {
 		t.Fatalf("CheckChildCopy(fresh copy) = %v, %v; want clean", changed, err)
+	}
+}
+
+// ccWantOneHistoryLink fails unless the copy's alternates file is exactly one
+// line naming the source's objects folder, and the copy holds no packed
+// history of its own (#1979).
+func ccWantOneHistoryLink(t *testing.T, source, copyDir string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(copyDir, ".git", "objects", "info", "alternates"))
+	if err != nil {
+		t.Fatalf("the copy has no link to the source's history: %v", err)
+	}
+	line, ended := strings.CutSuffix(string(data), "\n")
+	if !ended || line == "" || strings.ContainsAny(line, "\r\n") {
+		t.Fatalf("alternates = %q, want exactly one line", data)
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(source, ".git", "objects"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, lineErr := filepath.EvalSymlinks(line); lineErr != nil || got != want {
+		t.Fatalf("alternates names %q (%q, %v), want the source's objects folder %q", line, got, lineErr, want)
+	}
+	packs, err := filepath.Glob(filepath.Join(copyDir, ".git", "objects", "pack", "*.pack"))
+	if err != nil || len(packs) != 0 {
+		t.Fatalf("the copy holds packed history %v (%v), want none", packs, err)
 	}
 }
 
@@ -792,8 +817,8 @@ func TestChildCopy1979_VerifyCopyGitDir_RefusesAnythingShared(t *testing.T) {
 		plain string
 		setup func(t *testing.T, copyDir string)
 	}{
-		{"alternates file", "its .git folder borrows objects from another repository", func(t *testing.T, c string) {
-			writeFile(t, c, filepath.Join(".git", "objects", "info", "alternates"), filepath.Join(dir, ".git", "objects")+"\n")
+		{"alternates file", "its link to the project's history was changed", func(t *testing.T, c string) {
+			writeFile(t, c, filepath.Join(".git", "objects", "info", "alternates"), filepath.Join(dir+"-other", ".git", "objects")+"\n")
 		}},
 		{"commondir pointer", "its .git folder points to another repository\x27s data", func(t *testing.T, c string) {
 			writeFile(t, c, filepath.Join(".git", "commondir"), filepath.Join(dir, ".git")+"\n")
@@ -835,7 +860,7 @@ func TestChildCopy1979_VerifyCopyGitDir_RefusesAnythingShared(t *testing.T) {
 			copyDir, branch := ccCopy(t, dir, c0, session)
 			ccCommit(t, copyDir, "child.txt", "child\n")
 			row.setup(t, copyDir)
-			err := VerifyCopyGitDir(copyDir)
+			err := VerifyCopyGitDir(copyDir, dir)
 			if !errors.Is(err, ErrCopyUnsafe) {
 				t.Fatalf("VerifyCopyGitDir = %v, want ErrCopyUnsafe", err)
 			}
@@ -858,26 +883,26 @@ func TestChildCopy1979_VerifyCopyGitDir_RefusesAnythingShared(t *testing.T) {
 func TestChildCopy1979_VerifyRecoveryCandidate(t *testing.T) {
 	dir, c0 := ccRepo(t)
 	copyDir, branch := ccCopy(t, dir, c0, "s-rec")
-	if ok, err := VerifyRecoveryCandidate(copyDir, branch); err != nil || !ok {
+	if ok, err := VerifyRecoveryCandidate(copyDir, dir, branch); err != nil || !ok {
 		t.Fatalf("own leftover: VerifyRecoveryCandidate = %v, %v; want true", ok, err)
 	}
-	if ok, err := VerifyRecoveryCandidate(copyDir, ChildCopyBranch("s-other")); err != nil || ok {
+	if ok, err := VerifyRecoveryCandidate(copyDir, dir, ChildCopyBranch("s-other")); err != nil || ok {
 		t.Fatalf("other session's branch name: = %v, %v; want false", ok, err)
 	}
-	if ok, err := VerifyRecoveryCandidate(filepath.Join(t.TempDir(), "missing"), branch); err != nil || ok {
+	if ok, err := VerifyRecoveryCandidate(filepath.Join(t.TempDir(), "missing"), dir, branch); err != nil || ok {
 		t.Fatalf("missing folder: = %v, %v; want false", ok, err)
 	}
 	other, _ := ccRepo(t)
-	if ok, err := VerifyRecoveryCandidate(other, branch); err != nil || ok {
+	if ok, err := VerifyRecoveryCandidate(other, dir, branch); err != nil || ok {
 		t.Fatalf("folder of another repository: = %v, %v; want false", ok, err)
 	}
 	unsafe, unsafeBranch := ccCopy(t, dir, c0, "s-rec-unsafe")
-	writeFile(t, unsafe, filepath.Join(".git", "objects", "info", "alternates"), filepath.Join(dir, ".git", "objects")+"\n")
-	if ok, err := VerifyRecoveryCandidate(unsafe, unsafeBranch); err != nil || ok {
-		t.Fatalf("leftover with alternates: = %v, %v; want false", ok, err)
+	writeFile(t, unsafe, filepath.Join(".git", "objects", "info", "alternates"), filepath.Join(dir+"-other", ".git", "objects")+"\n")
+	if ok, err := VerifyRecoveryCandidate(unsafe, dir, unsafeBranch); err != nil || ok {
+		t.Fatalf("leftover with a changed history link: = %v, %v; want false", ok, err)
 	}
 	ccGit(t, copyDir, "checkout", "-q", "-b", "elsewhere")
-	if ok, err := VerifyRecoveryCandidate(copyDir, branch); err != nil || ok {
+	if ok, err := VerifyRecoveryCandidate(copyDir, dir, branch); err != nil || ok {
 		t.Fatalf("leftover on another branch: = %v, %v; want false", ok, err)
 	}
 }

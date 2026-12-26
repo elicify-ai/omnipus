@@ -53,7 +53,7 @@ func TestIsolationTurnCheck1979_NewMessageToRunningHelperIsRefusedWhenCopyUnsafe
 	if err := os.MkdirAll(filepath.Dir(alternates), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(alternates, []byte(filepath.Join(f.proj, ".git", "objects")+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(alternates, []byte(filepath.Join(f.proj+"-other", ".git", "objects")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 

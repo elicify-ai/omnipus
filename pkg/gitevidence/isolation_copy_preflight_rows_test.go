@@ -102,8 +102,9 @@ type rigCPCopyShape struct {
 }
 
 // rigCPCompleteCopy builds the new design's copy shape: `git init` in the
-// copy folder, the recorded base fetched from the source, the copy's own
-// branch at that base, origin URL and user identity copied — and then rigs
+// copy folder, its one link to the source's objects, the recorded base set
+// up, the copy's own branch at that base, origin URL and user identity
+// copied — and then rigs
 // it: core.fsmonitor, a filter and core.hooksPath each point at the
 // marker-file program, hooks/ carries hooks, and the work tree holds a
 // nested repository with its own rigged config.
@@ -124,6 +125,11 @@ func rigCPCompleteCopy(t *testing.T, workDir string) rigCPCopyShape {
 	cop := filepath.Join(base, "copy")
 	rigCPMkdir(t, cop)
 	rigCPGit(t, cop, "init", "-q", "-b", "main")
+	projectGit, resolveErr := filepath.EvalSymlinks(filepath.Join(src, ".git"))
+	if resolveErr != nil {
+		t.Fatal(resolveErr)
+	}
+	rigCPWrite(t, filepath.Join(cop, ".git", "objects", "info", "alternates"), filepath.Join(projectGit, "objects")+"\n", 0o644)
 	rigCPGit(t, cop, "fetch", "-q", src, "main")
 	branch := "worktree-rigcp-child-1"
 	rigCPGit(t, cop, "checkout", "-q", "-b", branch, "FETCH_HEAD")
@@ -314,9 +320,13 @@ func rigCPRefusedShape(t *testing.T, rig func(t *testing.T, r ignRowShape)) {
 func TestIsolationCopyFetchPreflight_ForeignObjectLinksRefuseFetch(t *testing.T) {
 	t.Run("objects/info/alternates in the copy", func(t *testing.T) {
 		rigCPRefusedShape(t, func(t *testing.T, r ignRowShape) {
+			// Another repository holding the same history: plain git can still
+			// read the copy through it, the engine must refuse it.
+			other := r.src + "-other"
+			rigCPGit(t, filepath.Dir(r.src), "clone", "-q", "--bare", "--no-hardlinks", r.src, other)
 			info := filepath.Join(r.copy, ".git", "objects", "info")
 			rigCPMkdir(t, info)
-			rigCPWrite(t, filepath.Join(info, "alternates"), filepath.Join(r.src, ".git", "objects")+"\n", 0o644)
+			rigCPWrite(t, filepath.Join(info, "alternates"), filepath.Join(other, "objects")+"\n", 0o644)
 		})
 	})
 

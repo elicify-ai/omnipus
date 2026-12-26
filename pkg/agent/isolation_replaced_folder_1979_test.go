@@ -141,7 +141,7 @@ func runReplacedFolder1979(t *testing.T, shape replacedFolderShape1979, committe
 	if _, err := os.ReadFile(last); !errors.Is(err, shape.readErr) {
 		t.Fatalf("instrument: reading %s gives %v, want %v (uid %d)", last, err, shape.readErr, os.Geteuid())
 	}
-	if err := gitevidence.VerifyCopyGitDir(copyDir); err != nil {
+	if err := gitevidence.VerifyCopyGitDir(copyDir, proj); err != nil {
 		t.Fatalf("instrument: the git data must stay readable: %v", err)
 	}
 	opened := replacedFolderOpens1979(t, outside)

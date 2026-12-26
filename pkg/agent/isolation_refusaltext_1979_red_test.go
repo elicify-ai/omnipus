@@ -124,7 +124,7 @@ func TestIsolationRefusalText1979_AdmissionNewCopy(t *testing.T) {
 		if err := os.MkdirAll(info, 0o700); err != nil {
 			return err
 		}
-		return os.WriteFile(filepath.Join(info, "alternates"), []byte(filepath.Join(repoDir, ".git", "objects")+"\n"), 0o600)
+		return os.WriteFile(filepath.Join(info, "alternates"), []byte(filepath.Join(repoDir+"-other", ".git", "objects")+"\n"), 0o600)
 	}
 	t.Cleanup(func() { isolationCreateCopy = create })
 
@@ -140,7 +140,7 @@ func TestIsolationRefusalText1979_AdmissionNewCopy(t *testing.T) {
 // A stopped native helper whose copy became unsafe is started again.
 func TestIsolationRefusalText1979_AdmissionContinuingCopy(t *testing.T) {
 	f := newIso1979StoppedChild(t)
-	refusal1979Borrow(t, f.copyDir, filepath.Join(f.proj, ".git", "objects"))
+	refusal1979Borrow(t, f.copyDir, filepath.Join(f.proj+"-other", ".git", "objects"))
 	refusal1979Revive(t, f)
 	c := gitdir1979Child{al: f.al, parentID: f.parentID, id: f.childID, generation: f.gen, enteredTheModel: f.provider.entered}
 	refusal1979Start(t, c, refusal1979Admission, f.copyDir)
@@ -149,7 +149,7 @@ func TestIsolationRefusalText1979_AdmissionContinuingCopy(t *testing.T) {
 // An outside program's resumed start uses the turn text.
 func TestIsolationRefusalText1979_OutsideProgramResumed(t *testing.T) {
 	f := newIso1979StoppedChild(t)
-	refusal1979Borrow(t, f.copyDir, filepath.Join(f.proj, ".git", "objects"))
+	refusal1979Borrow(t, f.copyDir, filepath.Join(f.proj+"-other", ".git", "objects"))
 	lifecycle := f.al.GetSessionLifecycleStore()
 	rec, err := lifecycle.Load(f.childID)
 	if err != nil {
@@ -228,9 +228,9 @@ func refusal1979Start(t *testing.T, c gitdir1979Child, frame, copyDir string) {
 // exercised at the shared check. The recovery row for a check that cannot
 // finish is TestIsolationAdmission1979_RecoveryCheckThatCannotRunSaysSo.
 
-// refusal1979Borrows is the plain reason of a copy that borrows another
-// repository's objects.
-const refusal1979Borrows = "its .git folder borrows objects from another repository"
+// refusal1979Borrows is the plain reason of a copy whose link to the
+// project's history points somewhere else.
+const refusal1979Borrows = "its link to the project's history was changed"
 
 // refusal1979Unread is the plain reason of a copy whose check cannot finish
 // because something in it cannot be read.
@@ -249,7 +249,7 @@ type refusal1979Shape struct {
 var (
 	refusal1979Unsafe = refusal1979Shape{"unsafe", func(t *testing.T, copyDir, proj string) {
 		t.Helper()
-		refusal1979Borrow(t, copyDir, filepath.Join(proj, ".git", "objects"))
+		refusal1979Borrow(t, copyDir, filepath.Join(proj+"-other", ".git", "objects"))
 	}, refusal1979Borrows, refusal1979Borrows}
 	refusal1979Undecided = refusal1979Shape{"undecided", func(t *testing.T, copyDir, _ string) {
 		t.Helper()
@@ -865,12 +865,12 @@ func TestIsolationUnsafeCopyShapes1979(t *testing.T) {
 			if err := isolationCreateCopy(context.Background(), proj, copyDir, "worktree-shape", head); err != nil {
 				t.Fatalf("setup: copy: %v", err)
 			}
-			if err := gitevidence.VerifyCopyGitDir(copyDir); err != nil {
+			if err := gitevidence.VerifyCopyGitDir(copyDir, proj); err != nil {
 				t.Fatalf("setup: the new copy is refused: %v", err)
 			}
 			row.spoil(t, copyDir)
 
-			err := gitevidence.VerifyCopyGitDir(copyDir)
+			err := gitevidence.VerifyCopyGitDir(copyDir, proj)
 
 			if err == nil || (row.unsafe && !errors.Is(err, gitevidence.ErrCopyUnsafe)) {
 				t.Fatalf("VerifyCopyGitDir = %v, want a refusal", err)

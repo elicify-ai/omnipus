@@ -29,8 +29,8 @@ func turnCheck1979Refusal(copyDir, reason string) string {
 		"). The copy stays at " + copyDir + ". Delegate new work instead."
 }
 
-// turnCheck1979BorrowingCopy is a copy folder whose .git borrows objects
-// from another repository.
+// turnCheck1979BorrowingCopy is a copy folder whose link to a project's
+// history points somewhere else.
 func turnCheck1979BorrowingCopy(t *testing.T) string {
 	t.Helper()
 	copyDir := filepath.Join(t.TempDir(), "children", "child-1")
@@ -59,12 +59,14 @@ func TestIsolationTurnCheck1979_FirstRunRefusedForEveryHelperKind(t *testing.T) 
 		t.Run(row.name, func(t *testing.T) {
 			al, _ := newSteerAL(t)
 			copyDir := turnCheck1979BorrowingCopy(t)
+			source := filepath.Join(t.TempDir(), "project")
+			iso1979Repo(t, source)
 			at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 			rec := &session.LifecycleRecord{
 				SessionID: "child-1", Generation: 1, State: session.LifecycleRunning, OwnerScopeKind: session.OwnerScopeHuman,
 				WorkspaceID: "ws-1", AgentID: "worker",
 				Isolation: &session.IsolationCopy{
-					Repo: "work/p", BaseCommit: strings.Repeat("a", 40), SourceRepo: "/src",
+					Repo: "work/p", BaseCommit: strings.Repeat("a", 40), SourceRepo: source,
 					Path: copyDir, Branch: gitevidence.ChildCopyBranch("child-1"), BoundAt: &at,
 				},
 			}
@@ -77,7 +79,7 @@ func TestIsolationTurnCheck1979_FirstRunRefusedForEveryHelperKind(t *testing.T) 
 			}
 			ts := newTurnState(agent, processOptions{SessionKey: rec.SessionID}, al.newTurnEventScope(agent.ID, rec.SessionID))
 			res, err := al.runSteeredTurnBodyInner(context.Background(), rec, ts)
-			want := turnCheck1979Refusal(copyDir, "its .git folder borrows objects from another repository")
+			want := turnCheck1979Refusal(copyDir, "its link to the project's history was changed")
 			if !errors.Is(err, errIsolationCopyUnusable) || err.Error() != want {
 				t.Fatalf("turn error = %v\nwant %q", err, want)
 			}
@@ -114,7 +116,7 @@ func TestIsolationTurnCheck1979_ResumeRefusedAndCopyStays(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(alternates), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(alternates, []byte(filepath.Join(f.proj, ".git", "objects")+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(alternates, []byte(filepath.Join(f.proj+"-other", ".git", "objects")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	lifecycle := f.al.GetSessionLifecycleStore()
@@ -123,7 +125,7 @@ func TestIsolationTurnCheck1979_ResumeRefusedAndCopyStays(t *testing.T) {
 	}
 	_, err := NewSteerLauncher(f.al).Dispatch(context.Background(), f.childID, f.gen)
 	want := "The helper could not start: its isolated copy at " + f.copyDir +
-		" could not be checked safely (its .git folder borrows objects from another repository). The copy stays at " + f.copyDir + ". Delegate new work instead."
+		" could not be checked safely (its link to the project's history was changed). The copy stays at " + f.copyDir + ". Delegate new work instead."
 	var stopped *tools.DelegateAdmissionStoppedError
 	if !errors.As(err, &stopped) || stopped.Text != want {
 		t.Fatalf("Dispatch(resumed) error = %v\nwant %q", err, want)

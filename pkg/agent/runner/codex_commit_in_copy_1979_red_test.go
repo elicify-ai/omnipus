@@ -195,6 +195,7 @@ func TestCodexCommitsInIsolatedCopy1979(t *testing.T) {
 	options := func(isolatedCopy string) RunOptions {
 		return RunOptions{
 			WorkDir: copyDir, IsolatedCopyDir: isolatedCopy, Input: "go", Model: "stand-in-1979", MaxTurns: 4,
+			IsolatedCopySourceRepo: src,
 			CLIArgs: []string{
 				"-c", "model_provider=standin",
 				"-c", `model_providers.standin={name="standin",base_url="` + server.URL + `/v1",wire_api="responses"}`,

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -23,7 +24,8 @@ import (
 )
 
 // newCopy1979 makes a plain copy folder (its own .git with objects/ and
-// refs/) and returns the copy's real path.
+// refs/, and the one link to the project next to it) and returns the copy's
+// real path.
 func newCopy1979(t *testing.T) string {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -42,7 +44,29 @@ func newCopy1979(t *testing.T) string {
 	if err := os.WriteFile(filepath.Join(copyDir, "work.txt"), []byte("work\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	linkSource1979(t, copyDir, source1979(copyDir))
 	return copyDir
+}
+
+// source1979 is the project a hand-made copy stands for: the folder next to
+// it.
+func source1979(copyDir string) string { return filepath.Join(filepath.Dir(copyDir), "source") }
+
+// linkSource1979 makes the project repository at src and writes the copy's
+// alternates file: one line naming the project's objects folder (#1979).
+func linkSource1979(t *testing.T, copyDir, src string) {
+	t.Helper()
+	if out, err := exec.Command("git", "init", "-q", src).CombinedOutput(); err != nil {
+		t.Fatalf("make project: %v: %s", err, out)
+	}
+	projectGit, err := filepath.EvalSymlinks(filepath.Join(src, ".git"))
+	if err != nil {
+		t.Fatalf("resolve project: %v", err)
+	}
+	alternates := filepath.Join(copyDir, ".git", "objects", "info", "alternates")
+	if err := os.WriteFile(alternates, []byte(filepath.Join(projectGit, "objects")+"\n"), 0o600); err != nil {
+		t.Fatalf("link the copy: %v", err)
+	}
 }
 
 func addDirValues1979(args []string) []string {
@@ -89,7 +113,9 @@ func snapshot1979(t *testing.T, root string) string {
 
 func TestCodexWritableDirs_1979_FirstRunAddsCopyGitAfterExec(t *testing.T) {
 	copyDir := newCopy1979(t)
-	args := NewCodexDriver(nil).buildArgs(RunOptions{Input: "task", WorkDir: copyDir, IsolatedCopyDir: copyDir})
+	args := NewCodexDriver(nil).buildArgs(RunOptions{
+		Input: "task", WorkDir: copyDir, IsolatedCopyDir: copyDir, IsolatedCopySourceRepo: source1979(copyDir),
+	})
 
 	want := filepath.Join(copyDir, ".git")
 	if got := addDirValues1979(args); !slices.Equal(got, []string{want}) {
@@ -108,6 +134,7 @@ func TestCodexWritableDirs_1979_ResumeAddsCopyGitBetweenExecAndResume(t *testing
 	copyDir := newCopy1979(t)
 	args := NewCodexDriver(nil).buildArgs(RunOptions{
 		Input: "task", WorkDir: copyDir, IsolatedCopyDir: copyDir, resumeNativeID: "thread-1",
+		IsolatedCopySourceRepo: source1979(copyDir),
 	})
 
 	want := filepath.Join(copyDir, ".git")
@@ -173,14 +200,14 @@ func unsafeCopyCases1979() map[string]func(t *testing.T) (RunOptions, string, st
 			if err := os.WriteFile(filepath.Join(copyDir, ".git", "commondir"), []byte("/elsewhere/.git\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			return RunOptions{WorkDir: copyDir, IsolatedCopyDir: copyDir}, copyDir, ""
+			return RunOptions{WorkDir: copyDir, IsolatedCopyDir: copyDir, IsolatedCopySourceRepo: source1979(copyDir)}, copyDir, ""
 		},
 		".git borrows objects": func(t *testing.T) (RunOptions, string, string) {
 			copyDir := newCopy1979(t)
 			if err := os.WriteFile(filepath.Join(copyDir, ".git", "objects", "info", "alternates"), []byte("/elsewhere/objects\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			return RunOptions{WorkDir: copyDir, IsolatedCopyDir: copyDir}, copyDir, ""
+			return RunOptions{WorkDir: copyDir, IsolatedCopyDir: copyDir, IsolatedCopySourceRepo: source1979(copyDir)}, copyDir, ""
 		},
 		".git is a link to a folder": func(t *testing.T) (RunOptions, string, string) {
 			if runtime.GOOS == "windows" {
@@ -205,12 +232,13 @@ func unsafeCopyCases1979() map[string]func(t *testing.T) (RunOptions, string, st
 			if err := os.Symlink(copyDir, link); err != nil {
 				t.Fatal(err)
 			}
-			return RunOptions{WorkDir: link, IsolatedCopyDir: link}, copyDir, ""
+			return RunOptions{WorkDir: link, IsolatedCopyDir: link, IsolatedCopySourceRepo: source1979(copyDir)}, copyDir, ""
 		},
 		"run works elsewhere": func(t *testing.T) (RunOptions, string, string) {
 			copyDir := newCopy1979(t)
 			elsewhere := t.TempDir()
-			return RunOptions{WorkDir: elsewhere, IsolatedCopyDir: copyDir}, copyDir, fmt.Sprintf("its working folder is %q", elsewhere)
+			opts := RunOptions{WorkDir: elsewhere, IsolatedCopyDir: copyDir, IsolatedCopySourceRepo: source1979(copyDir)}
+			return opts, copyDir, fmt.Sprintf("its working folder is %q", elsewhere)
 		},
 	}
 }
@@ -243,7 +271,7 @@ func TestCodexWritableDirs_1979_UnsafeCopyRefusesFirstRunAndResume(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			opts, keep, reason := build(t)
 			if reason == "" {
-				reason = gitevidence.PlainCopyProblem(gitevidence.VerifyCopyGitDir(opts.IsolatedCopyDir))
+				reason = gitevidence.PlainCopyProblem(gitevidence.VerifyCopyGitDir(opts.IsolatedCopyDir, opts.IsolatedCopySourceRepo))
 			}
 			// The spec's unsafe-copy turn text (#1979), word for word.
 			want := fmt.Sprintf("The helper's turn was refused: its isolated copy at %s could not be checked safely (%s). The copy stays at %s. Delegate new work instead.",
@@ -289,7 +317,7 @@ func TestCodexWritableDirs_1979_UnsafeCopyRefusesFirstRunAndResume(t *testing.T)
 
 func TestCodexWritableDirs_1979_PlainCopyIsNotRefused(t *testing.T) {
 	copyDir := newCopy1979(t)
-	opts := RunOptions{WorkDir: copyDir, IsolatedCopyDir: copyDir, MaxTurns: 3}
+	opts := RunOptions{WorkDir: copyDir, IsolatedCopyDir: copyDir, IsolatedCopySourceRepo: source1979(copyDir), MaxTurns: 3}
 	if err := codexRefuseUnsafeCopy(opts); err != nil {
 		t.Fatalf("a plain copy must not be refused: %v", err)
 	}

@@ -133,7 +133,7 @@ func TestIsolationLaterReadError1979_NotesGiveThePlainReason(t *testing.T) {
 					if !errors.As(sysErr, &pathErr) || !errors.Is(sysErr, fs.ErrPermission) {
 						t.Fatalf("instrument: the shape does not stop a read (uid %d): %v", os.Geteuid(), sysErr)
 					}
-					verr := gitevidence.VerifyCopyGitDir(copyDir)
+					verr := gitevidence.VerifyCopyGitDir(copyDir, proj)
 					if shape.seenByCheck {
 						if verr == nil || errors.Is(verr, gitevidence.ErrCopyUnsafe) || errors.Is(verr, gitevidence.ErrCopyMissing) {
 							t.Fatalf("instrument: want the copy check to stop on a read error, got %v", verr)

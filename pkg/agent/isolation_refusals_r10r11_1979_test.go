@@ -209,9 +209,9 @@ func TestIsolationHandOverFailure1979_NoInternalPrefix(t *testing.T) {
 func TestIsolationHandOverFailure1979_UnsafeCopyHasPlainReason(t *testing.T) {
 	line := refuse1979HandOver(t, func(t *testing.T, c session.IsolationCopy) {
 		alternates := filepath.Join(c.Path, ".git", "objects", "info", "alternates")
-		gitdir1979Write(t, alternates, filepath.Join(c.SourceRepo, ".git", "objects")+"\n")
+		gitdir1979Write(t, alternates, filepath.Join(c.SourceRepo+"-other", ".git", "objects")+"\n")
 	})
-	if !strings.Contains(line, "its .git folder borrows objects from another repository") {
+	if !strings.Contains(line, "its link to the project's history was changed") {
 		t.Errorf("the unsafe copy does not get its plain reason: %q", line)
 	}
 	if strings.Contains(line, "gitevidence") {

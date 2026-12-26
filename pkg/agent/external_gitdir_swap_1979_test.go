@@ -137,11 +137,12 @@ func TestExternalCopyGitDirSwapDuringRunLeavesProjectUnchanged(t *testing.T) {
 				t.Fatalf("build the real codex driver: %v", err)
 			}
 			events, err := drv.Run(context.Background(), runner.RunOptions{
-				WorkDir:         cop,
-				IsolatedCopyDir: cop,
-				Input:           "go",
-				Model:           "fake-model-gs1979",
-				MaxTurns:        12,
+				WorkDir:                cop,
+				IsolatedCopyDir:        cop,
+				IsolatedCopySourceRepo: src,
+				Input:                  "go",
+				Model:                  "fake-model-gs1979",
+				MaxTurns:               12,
 				CLIArgs: []string{
 					"-c", "model_provider=fake",
 					"-c", "model_providers.fake={name=\"fake\",base_url=\"" + server.url + "\",wire_api=\"responses\"}",

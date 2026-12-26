@@ -119,7 +119,7 @@ func TestIsolationUnreadableNewFile1979_NotesSayNotAllFilesCouldBeRead(t *testin
 					if !errors.As(sysErr, &pathErr) || !errors.Is(sysErr, fs.ErrPermission) {
 						t.Fatalf("instrument: the file must not be readable (uid %d): %v", os.Geteuid(), sysErr)
 					}
-					if verr := gitevidence.VerifyCopyGitDir(copyDir); verr != nil {
+					if verr := gitevidence.VerifyCopyGitDir(copyDir, proj); verr != nil {
 						t.Fatalf("instrument: the git data must stay readable: %v", verr)
 					}
 
