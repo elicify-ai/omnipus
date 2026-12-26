@@ -129,6 +129,7 @@ const ACTION: Record<Exclude<LLMErrorCode, 'turn_canceled'>, Action> = {
   external_cli_upstream_refused: null,
   agent_request_limit: null,
   tool_assembly_duplicate: null,
+  reply_not_saved: null,
   transcript_save_failed: null,
   goal_state_unavailable: null,
   external_cli_not_found: null,

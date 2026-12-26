@@ -281,10 +281,12 @@ func TestHubError_ErrorFrameFacts_C16(t *testing.T) {
 		facts, ok := le["facts"].(map[string]any)
 		require.True(t, ok, "identity present → payload.llm_error.facts must be on the wire (C-16)")
 		require.Equal(t, map[string]any{
-			"provider":   "anthropic",
-			"model":      "claude-x",
-			"request_id": "req-7q4z-1",
-		}, facts, "facts carries exactly the failing attempt's identity + captured request_id — the key set is CLOSED (C-16/OBS-103)")
+			"provider":    "anthropic",
+			"model":       "claude-x",
+			"request_id":  "req-7q4z-1",
+			"http_status": float64(401),
+		}, facts, "facts carries exactly the failing attempt's identity, captured request_id and HTTP status — "+
+			"the key set is CLOSED (C-16/OBS-103; notifications spec §7.4)")
 
 		// OBS-103, structural: no retry facts under facts — retry timing lives
 		// on the provider_retry frame alone (the row-14 retry half pins it).
@@ -322,8 +324,10 @@ func TestHubError_ErrorFrameFacts_C16(t *testing.T) {
 // ── Row 15, scans 1 + 3 (C-1, C-2, DG-1, DG-2; MAJ-105) ─────────────────────
 //
 // Scan 1: the sentinel appears in no provider_retry/provider_fallback
-// payload and in no error-frame field except payload.llm_error.detail.
-// Scan 3 (positive control): the sentinel DOES appear in detail — proving
+// payload and in no error-frame field except the two that may carry the
+// provider's own words: payload.llm_error.detail and, masked,
+// payload.llm_error.provider_says (notifications spec §7.4, §13.3).
+// Scan 3 (positive control): the sentinel DOES appear in both — proving
 // the scan could see a leak. Scan 2 (non-Verbose DOM) is row 20's e2e half
 // and rows 17/18's component side; the mutation check (forwarding
 // LLMRetryPayload.Error turns scan 1 red) is demonstrated by Test A's
@@ -359,12 +363,40 @@ func TestSentinel_ProviderBodyAppearsOnlyInDetail_Scan1And3(t *testing.T) {
 	var paths []string
 	pmCollectSentinelPaths("", root, pmSentinel, &paths)
 
-	require.NotEmpty(t, paths,
-		"positive control (scan 3) FAILED: the sentinel does not appear in detail — the scan could not have seen a leak")
-	for _, path := range paths {
-		require.Equal(t, "payload.llm_error.detail", path,
-			"sentinel appeared outside payload.llm_error.detail at %q (scan 1, C-1/C-2/DG-1)", path)
-	}
+	require.ElementsMatch(t, []string{"payload.llm_error.detail", "payload.llm_error.provider_says"}, paths,
+		"the provider's words appear in detail and in provider_says, in both and nowhere else (scans 1 and 3)")
+
+	t.Run("a key in the provider's words is [redacted] in both places", func(t *testing.T) {
+		const madeUpKey = "sk-test-MADEUPKEY7Q4Z0000"
+		h, ch := pmHub(t)
+		h.hubSyncTap(agent.Event{
+			Kind: agent.EventKindError,
+			Meta: agent.EventMeta{TurnID: "turn-pm-scan-key"},
+			Payload: agent.ErrorPayload{
+				Stage:   "provider",
+				Code:    "provider_auth_failed",
+				Message: "Anthropic rejected the API key. Check the key in Settings → Providers.",
+				ProviderError: &agent.ProviderError{
+					Status: 401,
+					Body:   `{"error":{"message":"upstream said ` + pmSentinel + ` for key ` + madeUpKey + `"}}`,
+				},
+				SessionID: pmSessionID,
+			},
+		})
+
+		require.Len(t, ch, 1)
+		raw := <-ch
+		require.NotContains(t, string(raw), madeUpKey,
+			"the key must not reach the wire anywhere (notifications spec §15.1)")
+
+		var m map[string]any
+		require.NoError(t, json.Unmarshal(raw, &m))
+		le := pmLLMErrorOf(t, m)
+		detail, _ := le["detail"].(string)
+		says, _ := le["provider_says"].(string)
+		require.Contains(t, detail, "[redacted]", "detail shows where the key was masked")
+		require.Contains(t, says, "[redacted]", "provider_says shows where the key was masked")
+	})
 }
 
 // ── Row 29 (RG-4): the seven other reasons + delegated rate_limit ───────────
@@ -416,6 +448,7 @@ func TestLLMRetry_OtherReasonsAndDelegatedRateLimit_NeverForwarded(t *testing.T)
 
 func TestHubSyncTap_ProviderFallbackFrame_NamedFieldsOnly(t *testing.T) {
 	h, ch := pmHub(t)
+	const noteText = "model-a was rate limited, so model-fallback answered this reply."
 
 	h.hubSyncTap(agent.Event{
 		Kind: agent.EventKindProviderFallback,
@@ -426,6 +459,7 @@ func TestHubSyncTap_ProviderFallbackFrame_NamedFieldsOnly(t *testing.T) {
 			AnsweredModel:    "model-fallback",
 			UnavailableModel: "model-a",
 			UnavailableCode:  "rate_limited",
+			Text:             noteText,
 		},
 	})
 
@@ -441,13 +475,17 @@ func TestHubSyncTap_ProviderFallbackFrame_NamedFieldsOnly(t *testing.T) {
 	require.Equal(t, "model-fallback", m["answered_model"])
 	require.Equal(t, "model-a", m["unavailable_model"])
 	require.Equal(t, "rate_limited", m["unavailable_code"])
+	require.Equal(t, noteText, m["text"],
+		"text is required and is the note sentence passed in (notifications spec §7.4)")
 
 	// C-2 named-fields-only: the frame's key set is closed — every key is one
-	// the contract names (seq optional per #823); no `error`, no `reason`, no
-	// raw provider text of any kind.
+	// the contract names (seq optional per #823; provider_says and
+	// failure_class optional per notifications spec §7.4); no `error`, no
+	// `reason`, no raw provider text of any kind.
 	for k := range m {
 		require.Contains(t, []string{"type", "session_id", "turn_id",
-			"answered_model", "unavailable_model", "unavailable_code", "seq"}, k,
+			"answered_model", "unavailable_model", "unavailable_code", "seq",
+			"text", "provider_says", "failure_class"}, k,
 			"provider_fallback frame carries unexpected field %q — C-2 named-fields-only", k)
 	}
 	require.NotContains(t, string(raw), pmSentinel, "raw error text leaked into the provider_fallback frame (C-2)")

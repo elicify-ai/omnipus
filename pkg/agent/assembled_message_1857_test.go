@@ -498,11 +498,12 @@ func TestNeutralCopyRules1857(t *testing.T) {
 	// §13.2 outside-chat forms that state other facts than the chat form, with
 	// the facts each one names.
 	exceptions := map[string][]string{
-		"workspace_unavailable/path": {"agent", "path", "reason"},
-		"provider_stalled/final":     {"provider"},
-		"network/final":              {"provider", "reason"},
-		"network/final_dns":          {"provider", "reason"},
-		"network/final_tls":          {"provider", "reason"},
+		"workspace_unavailable/path":     {"agent", "path", "reason"},
+		"provider_stalled/final":         {"provider"},
+		"provider_stalled/final_no_host": {"provider"},
+		"network/final":                  {"provider", "reason"},
+		"network/final_dns":              {"provider", "reason"},
+		"network/final_tls":              {"provider", "reason"},
 	}
 	applied := map[string]bool{}
 	banned := []string{"switch models", "switch model.", "different model", "another model", "pick a model"}

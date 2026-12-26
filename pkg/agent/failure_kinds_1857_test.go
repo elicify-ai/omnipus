@@ -642,9 +642,11 @@ func TestSanitizeRunnerErrorSafeFacts(t *testing.T) {
 // Assertion (1): untrusted text attached to a CodeUnknown frame never renders
 // (the F-1 trust rule at the Go-side seam). Assertion (2): the T-54
 // allow-list's payloads stay catalogue-clean — exactly two named groups
-// (A4/A5's non-promoted dispatched-provider residuals; the six B24
-// record-save refusals) — and the CONVERTED sites (the B10 duplicate) are no
-// longer in the generic result. Row 3's mutation clause is CHECK's work.
+// (A4/A5's non-promoted dispatched-provider residuals; the seven B24
+// record-save refusals) — and the CONVERTED sites (the B10 duplicate and both
+// B7 admission sites, the latter asserted at their real callers in
+// message_not_saved_b7_1604_test.go) are no longer in the generic result. Row
+// 3's mutation clause is CHECK's work.
 func TestCodeUnknownPayloadGuard(t *testing.T) {
 	t.Run("untrusted_attached_text_never_renders", func(t *testing.T) {
 		untrusted := "untrusted attached text 1857 — never display this"
@@ -655,18 +657,46 @@ func TestCodeUnknownPayloadGuard(t *testing.T) {
 	})
 
 	t.Run("b24_record_save_refusals_stay_catalogue_clean", func(t *testing.T) {
-		// The six B24 producers share the messageNotSavedError branch
-		// (§13.8.2 B24). Its payload stays on the allow-list: the fixed
+		// The seven B24 producers share the messageNotSavedError branch
+		// (§13.8.2 B24). Their payload stays on the allow-list: the fixed
 		// reply, never the raw store error.
 		rawStoreErr := errors.New("write /var/omnipus/sessions/1857.json: no space left on device")
-		notSaved := &messageNotSavedError{role: "user", cause: rawStoreErr}
-		llm := TranslateTurnError(notSaved)
+		for site, role := range map[string]string{
+			"final streamer ensure":       "assistant",
+			"dedup synthetic deny":        "system",
+			"cancel marker":               "system",
+			"cancelled tool receipt":      "tool",
+			"sub-turn result":             "user",
+			"saved wake input not placed": "user",
+			"turn-end streamer finalize":  "assistant",
+		} {
+			llm := TranslateTurnError(&messageNotSavedError{role: role, cause: rawStoreErr})
+			assert.Equal(t, string(CodeUnknown), string(llm.Code),
+				"T-54 (2) (FR-092 allow-list, B24, %s): the record-save refusals deliberately stay generic", site)
+			assert.Equal(t, messageNotSavedReply, llm.Message,
+				"T-54 (2) (FR-092 allow-list, B24, %s): the payload carries its permitted fixed reply, never authored text", site)
+			assert.NotContains(t, llm.Message, "no space left on device",
+				"T-54 (2) (FR-092 allow-list, B24, %s): the raw store error must not ride the message", site)
+		}
+	})
+
+	t.Run("b24_turn_end_streamer_finalize_site_stays_catalogue_clean", func(t *testing.T) {
+		// The seventh B24 site at its real caller: the final write of the
+		// reply stream fails when the turn ends.
+		h := wu22NewHarness(t, wu22HealthyProvider())
+		h.ts.setLastStreamer(&test1857FailingFinalize{wu22Stream: h.stream})
+		rz := &agentLoopRunTurnFinalize{rc: &agentLoopRunTurnConductor{rx: &agentLoopRunTurnTools{
+			ctx: context.Background(), rr: h.responseStage(), finalContent: "1857 finished answer",
+		}}}
+		_, err := rz.finalizeTurn()
+		require.ErrorIs(t, err, errStreamerFinalize1857, "SETUP: the final write of the stream is what fails")
+		llm := TranslateTurnError(err)
 		assert.Equal(t, string(CodeUnknown), string(llm.Code),
-			"T-54 (2) (FR-092 allow-list, B24): the record-save refusals deliberately stay generic — the branch keeps CodeUnknown")
+			"T-54 (2) (FR-092 allow-list, B24 seventh site): stays generic")
 		assert.Equal(t, messageNotSavedReply, llm.Message,
-			"T-54 (2) (FR-092 allow-list, B24): the branch's payload carries its permitted fixed reply, never authored text")
-		assert.NotContains(t, llm.Message, "no space left on device",
-			"T-54 (2) (FR-092 allow-list, B24): the raw store error must not ride the message")
+			"T-54 (2) (FR-092 allow-list, B24 seventh site): the permitted fixed reply")
+		assert.NotContains(t, llm.Message, "streamer write refused",
+			"T-54 (2) (FR-092 allow-list, B24 seventh site): the raw store error must not ride the message")
 	})
 
 	t.Run("non_promoted_dispatched_residual_stays_catalogue_clean", func(t *testing.T) {
@@ -766,6 +796,16 @@ func TestCodeUnknownPayloadGuard(t *testing.T) {
 		assert.Equal(t, "tool_assembly_duplicate", persisted.ErrorCode,
 			"T-54/B10 (§13.8.5 B10, reloaded transcript): the same code persists for reload")
 	})
+}
+
+// errStreamerFinalize1857 is the final write a test1857FailingFinalize refuses.
+var errStreamerFinalize1857 = errors.New("streamer write refused: fixture disk fault")
+
+// test1857FailingFinalize is a reply stream whose final write fails.
+type test1857FailingFinalize struct{ *wu22Stream }
+
+func (*test1857FailingFinalize) Finalize(context.Context, string) error {
+	return errStreamerFinalize1857
 }
 
 // test1857DupTool is the B10 fixture double with a real category: the dedup

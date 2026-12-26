@@ -283,16 +283,21 @@ func TestEventForwarder_ErrorFrame_DetailScrubsRegisteredCredential(t *testing.T
 	detail := *frame.Payload.LlmError.Detail
 	assert.Contains(t, detail, "status=503", "the detail must still carry the provider's status for the operator")
 	assert.Contains(t, detail, "Incorrect API key provided", "the detail must still carry the provider's own words")
-	assert.Contains(t, detail, "[FILTERED]", "the detail must show where the credential was scrubbed")
-	assert.Equal(t, agent.UserMessageForCode(agent.CodeNetwork), frame.Payload.LlmError.Message,
-		"the frame's message is the plain message for the error's code")
+	assert.Contains(t, detail, "[redacted]",
+		"the detail must show where the credential was masked (notifications spec §15.1)")
+	assert.Equal(t, string(agent.CodeProviderError), frame.Payload.LlmError.Code,
+		"an HTTP 503 answer is the provider's own error, not a network failure")
+	assert.Equal(t, "The model provider answered with an error. Retry in a moment; if it repeats, switch model.",
+		frame.Payload.LlmError.Message, "the frame's message is the plain message for the error's code")
 }
 
 func TestEventForwarder_ErrorFrame_PrefersPayloadCodeAndMessage(t *testing.T) {
-	// A curated, caller-provided message that the classifier would, if
-	// re-run against it, reclassify to CodeContentPolicy ("safety" is a
-	// pinned contentPolicySubstrings hit) — proving the forwarder must use
-	// p.Code/p.Message verbatim rather than recomputing.
+	// A caller-provided message that the classifier would, if re-run against
+	// it, reclassify to CodeContentPolicy ("safety" is a pinned
+	// contentPolicySubstrings hit) — proving the forwarder keeps p.Code rather
+	// than recomputing it. The text did not pass through the sentence
+	// assembly, so it is not the main line (notifications spec §11.4, FR-092):
+	// the person reads the code's catalogue sentence.
 	const curated = "hook aborted turn during before_tool: content flagged under our safety policy"
 
 	cases := []struct {
@@ -300,17 +305,18 @@ func TestEventForwarder_ErrorFrame_PrefersPayloadCodeAndMessage(t *testing.T) {
 		payload     agent.ErrorPayload
 		wantMessage string
 		wantCode    string
+		rawText     string // caller text that must stay out of the main line
 	}{
 		{
-			name: "populated Code — curated message preserved verbatim",
+			name: "populated Code — the code is kept, unassembled text is not the main line",
 			payload: agent.ErrorPayload{
 				Stage:   "hook.before_tool",
 				Code:    string(agent.CodeUnknown),
 				Message: curated,
 				ChatID:  "chat-1",
 			},
-			wantMessage: curated,
-			wantCode:    string(agent.CodeUnknown),
+			wantMessage: "This reply failed with an error. Retry, or switch model if it repeats.",
+			wantCode:    string(agent.CodeUnknown), // never content_policy: the text is not reclassified
 		},
 		{
 			name: "empty Code falls back to the classifier (legacy/uncovered call site)",
@@ -320,8 +326,8 @@ func TestEventForwarder_ErrorFrame_PrefersPayloadCodeAndMessage(t *testing.T) {
 				ProviderError: &agent.ProviderError{Status: 500, Body: "internal server error"},
 				ChatID:        "chat-1",
 			},
-			wantMessage: agent.UserMessageForCode(agent.CodeNetwork),
-			wantCode:    string(agent.CodeNetwork),
+			wantMessage: "The model provider answered with an error. Retry in a moment; if it repeats, switch model.",
+			wantCode:    string(agent.CodeProviderError),
 		},
 		{
 			// SUPERSEDED CASE — read before "restoring" it.
@@ -352,8 +358,12 @@ func TestEventForwarder_ErrorFrame_PrefersPayloadCodeAndMessage(t *testing.T) {
 				Message: "rate limit: too many requests (retry after 5s)",
 				ChatID:  "chat-1",
 			},
-			wantMessage: "rate limit: too many requests (retry after 5s)",
+			// With no provider facts the person reads the rate_limited message
+			// of contracts/components/schemas/LLMError.yaml, through its
+			// generated constant, never the caller's raw text.
+			wantMessage: generated.LLMErrorUserMessages[string(agent.CodeRateLimited)],
 			wantCode:    string(agent.CodeRateLimited),
+			rawText:     "retry after 5s",
 		},
 	}
 
@@ -375,6 +385,13 @@ func TestEventForwarder_ErrorFrame_PrefersPayloadCodeAndMessage(t *testing.T) {
 			require.NotNil(t, frame.Payload)
 			assert.Equal(t, tc.wantMessage, frame.Payload.LlmError.Message)
 			assert.Equal(t, tc.wantCode, frame.Payload.LlmError.Code)
+			if tc.rawText != "" {
+				assert.NotContains(t, frame.Message, tc.rawText, "raw text is not the main line")
+				assert.NotContains(t, frame.Payload.LlmError.Message, tc.rawText, "raw text is not the main line")
+				if says := frame.Payload.LlmError.ProviderSays; says != nil {
+					assert.NotContains(t, *says, tc.rawText, "raw text is not shown as the provider's words")
+				}
+			}
 		})
 	}
 }

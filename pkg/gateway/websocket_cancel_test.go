@@ -301,15 +301,20 @@ func TestHandleCancel_LatchExpiredUnfired_SendsHonestErrorFrame(t *testing.T) {
 	require.NoError(t, err)
 	sessionA, sessionB := metaA.ID, metaB.ID
 	// The browser opened A, so only A's hub may deliver the outcome line.
+	// The server registers the socket after it has read the auth frame, so
+	// wait for that registration before using it.
 	var origin *wsConn
-	handler.mu.Lock()
-	for _, wc := range handler.sessions {
-		if wc.userID == "stop-notice-test-user" {
-			origin = wc
-			break
+	require.Eventually(t, func() bool {
+		handler.mu.Lock()
+		defer handler.mu.Unlock()
+		for _, wc := range handler.sessions {
+			if wc.userID == "stop-notice-test-user" {
+				origin = wc
+				return true
+			}
 		}
-	}
-	handler.mu.Unlock()
+		return false
+	}, 5*time.Second, 10*time.Millisecond, "fixture: the authenticated browser is registered")
 	require.NotNil(t, origin, "fixture: the authenticated browser is registered")
 	bindTestConnToSession(handler, "latch-expiry-origin", sessionA, origin)
 

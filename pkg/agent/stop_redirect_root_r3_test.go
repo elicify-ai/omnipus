@@ -42,8 +42,9 @@ func TestStopRedirectRoot_R2_NoticeQuotesInstruction_RouteError(t *testing.T) {
 }
 
 // R3 (retired, founder ruling 2026-10-11): when a message cannot be saved, the
-// turn is refused AND the sender gets a short fixed reply on its own channel:
-// "Sorry, I couldn't save your message - please try again later." The reply
+// turn is refused AND the sender gets a short fixed reply on its own channel.
+// Here the first message is refused before any work ran, so the reply says it
+// was not sent (notifications spec §13.8.5 row B7). The reply
 // carries no internal detail (the cause goes to the log only). The model is
 // never called, and nothing is silently dropped. This replaces the earlier R3
 // rule that let a channel chat's instruction through when its transcript could
@@ -68,8 +69,9 @@ func TestStopRedirectRoot_R3_ChannelChatMessageNotSavedRefusesTurnWithFixedReply
 	out := r2AwaitOutbound(t, al, "the fixed not-saved reply", func(o bus.OutboundMessage) bool {
 		return o.ChatID == r2Chat
 	})
-	if out.Content != messageNotSavedReply {
-		t.Errorf("reply = %q, want exactly %q", out.Content, messageNotSavedReply)
+	const notSent = "I couldn't save your message, so it wasn't sent. Try sending it again."
+	if out.Content != notSent {
+		t.Errorf("reply = %q, want exactly %q", out.Content, notSent)
 	}
 	if out.Channel != "telegram" || out.ChatID != r2Chat {
 		t.Errorf("reply routed to %s/%s, want the chat's real telegram/%s", out.Channel, out.ChatID, r2Chat)
