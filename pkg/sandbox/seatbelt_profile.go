@@ -224,10 +224,7 @@ func renderSeatbeltProfile(policy SandboxPolicy) (string, error) {
 			return "", fmt.Errorf("seatbelt: filesystem rule for %q carries the Linux-only make-socket/remove-file access, which has no macOS rendering", rule.Path)
 		}
 
-		target, traversal := rs.resolveRulePath(rule.Path)
-		if slices.Contains(rs.policy.AsWrittenPaths, rule.Path) {
-			target, traversal = filepath.Clean(rule.Path), nil
-		}
+		target, traversal := rs.ruleTarget(rule.Path)
 
 		// A resolved path must survive the same injection validation as the
 		// declared one — EvalSymlinks reads the filesystem, so its result is
@@ -370,6 +367,17 @@ func renderSeatbeltProfile(policy SandboxPolicy) (string, error) {
 	}
 
 	return rs.renderDeniedPrefixes()
+}
+
+// ruleTarget is the path a filesystem rule is rendered at and the symlinked
+// ancestors that need a read allow: resolveRulePath's answer, except that a
+// path listed in AsWrittenPaths is rendered as written, with no traversal.
+func (rs *renderSeatbeltProfileState) ruleTarget(path string) (string, []string) {
+	target, traversal := rs.resolveRulePath(path)
+	if slices.Contains(rs.policy.AsWrittenPaths, path) {
+		target, traversal = filepath.Clean(path), nil
+	}
+	return target, traversal
 }
 
 // renderNetwork writes the explicit network deny and port allow-list.
