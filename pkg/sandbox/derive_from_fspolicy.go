@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
@@ -362,8 +363,11 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 		denied = fspolicy.SecretPaths(in.HomePath)
 		writeDenied = nil
 	}
-	policy.DeniedPaths = append(denied, projectSkillKernelDenies(authored)...)
-	policy.DeniedLinkEntries = projectDeniedLinkEntries(in, policy.DeniedPaths)
+	skillDenies := projectSkillKernelDenies(authored)
+	if enumErr == nil {
+		policy.DeniedLinkEntries = projectDeniedLinkEntries(in, denied, skillDenies)
+	}
+	policy.DeniedPaths = append(denied, skillDenies...)
 	policy.WriteDeniedPaths = withSkillsWriteDeny(writeDenied, in.HomePath)
 
 	// The directory NODES on the chain down to each allowed branch, plus the
@@ -647,8 +651,11 @@ func deriveFloorPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput, policy Sa
 		denied = fspolicy.SecretPaths(in.HomePath)
 		writeDenied = nil
 	}
-	policy.DeniedPaths = append(denied, projectSkillKernelDenies(authored)...)
-	policy.DeniedLinkEntries = projectDeniedLinkEntries(in, policy.DeniedPaths)
+	skillDenies := projectSkillKernelDenies(authored)
+	if enumErr == nil {
+		policy.DeniedLinkEntries = projectDeniedLinkEntries(in, denied, skillDenies)
+	}
+	policy.DeniedPaths = append(denied, skillDenies...)
 	// Read-only branches stay read-only under the floor: God Mode A opens
 	// everything except the PROTECTED set and the amendment's read-only
 	// runtime shapes — a published shared generation is rx for a God child
@@ -768,8 +775,6 @@ func recheckedProjectObjectsDir(dir string) string {
 	return dir
 }
 
-// projectObjectsBranch is in.ProjectObjectsDir when it is a usable absolute
-// path, else "". An unusable value grants nothing.
 // projectDeniedLinkEntries lists the denied entries that come from listing
 // the project folder of an isolated copy and are links themselves (#1979).
 // The objects grant makes the deny list name the project's own entries one
@@ -779,7 +784,15 @@ func recheckedProjectObjectsDir(dir string) string {
 // .git of the objects path; an entry counts when its folder, with links
 // resolved, lies in that folder resolved. Every other denied path keeps both
 // forms.
-func projectDeniedLinkEntries(in TurnPolicyInput, denied []string) []string {
+//
+// enumerated is the listing from KernelDenyEnumeration only, never the
+// blocked project skills: a path in keepBoth (those skills) stays denied in
+// both forms even when the listing names it too. The function returns
+// nothing unless the project folder, resolved, lies strictly below the data
+// folder, resolved: when the data folder lies inside the project (a home
+// folder kept in Git), the listing names our own protected files there, and
+// a protected file that is a link stays denied at its target.
+func projectDeniedLinkEntries(in TurnPolicyInput, enumerated, keepBoth []string) []string {
 	objects := projectObjectsBranch(in)
 	if objects == "" {
 		return nil
@@ -798,9 +811,16 @@ func projectDeniedLinkEntries(in TurnPolicyInput, denied []string) []string {
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		root = resolved
 	}
+	home, homeErr := filepath.EvalSymlinks(filepath.Clean(in.HomePath))
+	if in.HomePath == "" || homeErr != nil || !strings.HasPrefix(root, home+string(filepath.Separator)) {
+		return nil
+	}
 	var links []string
-	for _, p := range denied {
+	for _, p := range enumerated {
 		clean := filepath.Clean(p)
+		if slices.ContainsFunc(keepBoth, func(k string) bool { return filepath.Clean(k) == clean }) {
+			continue
+		}
 		info, err := os.Lstat(clean)
 		if err != nil || info.Mode()&os.ModeSymlink == 0 {
 			continue
@@ -833,6 +853,8 @@ func topmostDotGitHolder(p string) string {
 	return ""
 }
 
+// projectObjectsBranch is in.ProjectObjectsDir when it is a usable absolute
+// path, else "". An unusable value grants nothing.
 func projectObjectsBranch(in TurnPolicyInput) string {
 	clean := filepath.Clean(in.ProjectObjectsDir)
 	if in.ProjectObjectsDir == "" || !filepath.IsAbs(clean) || clean != in.ProjectObjectsDir {
