@@ -150,11 +150,10 @@ func (g *relationGraph) within(seed string, hops int) map[string]bool {
 // D15.5a) is the one narrowing this scan is allowed, and it is the caller's
 // workspace, never the query's own argument.
 //
-// Two kinds of link add no edge. One that resolves to nothing leads nowhere:
-// check_integrity reports it for a relation or a body link, but not for a link in
-// any other header field. One to a file that is not a note is skipped by that
-// file's own indexed kind: otherwise two notes that embed the same logo would be
-// neighbours. An embedded NOTE is an edge like any other link.
+// Two kinds of link add no edge. One that resolves to nothing leads nowhere
+// (check_integrity reports it). One to a file that is not a note is skipped by
+// that file's own indexed kind: otherwise two notes that embed the same logo
+// would be neighbours. An embedded NOTE is an edge like any other link.
 //
 // Bounded at MaxHopTraversalEdges over all three reads together, enforced as a
 // STREAMING ABORT rather than a pre-count: the store exposes no COUNT over the
@@ -178,8 +177,8 @@ func buildRelationGraph(ctx context.Context, d Deps) (*relationGraph, *RefusalEr
 					"near/hops scans every link and relation in scope to cross record types "+
 					"safely, and cannot do that here as one call", group3(MaxHopTraversalEdges)),
 				"there is no filter that narrows this scan — near/hops walks the whole "+
-					"workspace's link graph regardless of near or hops; mount a narrower "+
-					"folder into this workspace, or read the neighbourhood a few knowledge_read "+
+					"workspace's link graph regardless of near or hops; mount a smaller "+
+					"knowledge base into this workspace, or read the neighbourhood a few knowledge_read "+
 					"calls at a time instead"), err)
 		}
 		return nil, linkStreamRefusal(err)
