@@ -714,12 +714,6 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	}
 	startedAt := time.Now()
 
-	// Build env: PORT + HOST force the dev server to bind loopback only.
-	envSlice := []string{
-		fmt.Sprintf("PORT=%d", exposePort),
-		"HOST=127.0.0.1",
-	}
-
 	// HIGH-6: audit BEFORE spawning (fail-closed option).
 	if auditErr := t.auditDevStart(ctx, agentID, command, exposePort); auditErr != nil {
 		t.devReg.Unregister(token)
@@ -730,11 +724,16 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	// from the same authored FSPolicy that ResolvePath used to validate rawPath
 	// above — so the served directory and the child's kernel write grant come
 	// from one decision rather than two.
-	kernelPolicy, kpErr := devServerKernelPolicy(policy)
-	if kpErr != nil {
+	tempEnv, kernelPolicy, prepErr := prepareDevServer(policy)
+	if prepErr != nil {
 		t.devReg.Unregister(token)
-		return ErrorResult(fmt.Sprintf("web_serve: sandbox policy error: %v", kpErr))
+		return ErrorResult(fmt.Sprintf("web_serve: %v", prepErr))
 	}
+	// Build env: PORT + HOST force the dev server to bind loopback only.
+	envSlice := append([]string{
+		fmt.Sprintf("PORT=%d", exposePort),
+		"HOST=127.0.0.1",
+	}, tempEnv...)
 
 	// Spawn the background child. Release the reservation if the spawn fails.
 	cmd, spawnErr := t.spawnDevChild(command, absDir, envSlice, exposePort, kernelPolicy)
