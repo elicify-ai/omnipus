@@ -16,7 +16,6 @@ free = MemAvailable; swap used = SwapTotal - SwapFree.
 
 import argparse
 import signal
-import sys
 import time
 
 LOW_MIB = 2048
@@ -40,8 +39,9 @@ def main():
     parser.add_argument("--report-seconds", type=float, default=60)
     args = parser.parse_args()
 
-    # SIGTERM ends the loop through SystemExit, so the last line is printed.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    # SIGTERM is only taken while the loop waits for it: it cannot come between
+    # a reading and its warning, and the last line is always printed.
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     start = reported = time.monotonic()
     total, free, swap_total, swap = read_mib(args.meminfo)
     lowest, highest = free, swap
@@ -56,8 +56,6 @@ def main():
           f"free now {free} MiB, swap used now {swap} MiB", flush=True)
     try:
         while True:
-            time.sleep(args.sample_seconds)
-            _, free, _, swap = read_mib(args.meminfo)
             lowest, highest = min(lowest, free), max(highest, swap)
             if lowest < LOW_MIB and not warned:
                 warned = True
@@ -66,6 +64,9 @@ def main():
             if time.monotonic() - reported >= args.report_seconds:
                 reported = time.monotonic()
                 report("after")
+            if signal.sigtimedwait({signal.SIGTERM}, args.sample_seconds):
+                break
+            _, free, _, swap = read_mib(args.meminfo)
     finally:
         report("end after")
 

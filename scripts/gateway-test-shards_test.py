@@ -542,6 +542,26 @@ class MemoryWatchTests(unittest.TestCase):
     def test_memory_at_the_limit_or_above_does_not_warn(self):
         self.assertEqual(self.warnings_for(9000, 2048, 2049), ([], 0))
 
+    def test_first_reading_counts_when_the_watch_stops_before_the_next(self):
+        for free, count in ((2047, 1), (2048, 0)):
+            with self.subTest(free=free):
+                temp = tempfile.TemporaryDirectory(prefix="memory-watch-")
+                self.addCleanup(temp.cleanup)
+                self.path = Path(temp.name) / "meminfo"
+                self.meminfo(free, 4000)
+                process = subprocess.Popen(
+                    [sys.executable, str(self.script), "--meminfo", str(self.path), "--sample-seconds", "600"],
+                    stdout=subprocess.PIPE, text=True)
+                self.addCleanup(process.stdout.close)
+                self.addCleanup(process.kill)
+                self.assertIn("machine has", process.stdout.readline())
+                process.terminate()
+                rest = process.stdout.read()
+                self.assertEqual(process.wait(timeout=10), 0)
+                self.assertEqual(rest.count("::warning::Low memory: lowest free memory is 2047 MiB"), count, rest)
+                self.assertEqual(rest.count("::warning"), count, rest)
+                self.assertIn("memory watch: end after", rest)
+
     def test_unreadable_meminfo_is_an_error(self):
         result = subprocess.run([sys.executable, str(self.script), "--meminfo", "/nonexistent/meminfo"],
                                 text=True, capture_output=True, check=False)
