@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
@@ -396,6 +398,8 @@ func ResolveServerHeaderRefs(
 // explicitly via the server's `env` / `envFile` config, which override these
 // base values (and an operator may use the OMNIPUS_CHILD_* rename escape hatch
 // the allowlist documents).
+//
+// Last, addServerCache points npx and uvx at the server's cache folder.
 func buildStdioServerEnv(name string, cfg config.MCPServerConfig) ([]string, error) {
 	// Build environment variables with proper override semantics.
 	// Use a map to ensure config variables override file variables.
@@ -429,12 +433,63 @@ func buildStdioServerEnv(name string, cfg config.MCPServerConfig) ([]string, err
 		envMap[k] = v
 	}
 
+	if err := addServerCache(name, envMap); err != nil {
+		return nil, err
+	}
+
 	// Convert map to slice.
 	env := make([]string, 0, len(envMap))
 	for k, v := range envMap {
 		env = append(env, fmt.Sprintf("%s=%s", k, v))
 	}
 	return env, nil
+}
+
+// addServerCache sets the four variables that tell npx and uvx where to keep
+// what they download, to folders below the data folder. By default both write
+// below HOME, which the sandbox refuses in Enforce, so the server would not
+// start. HOME itself stays as it is. A variable that env already has is the
+// person's own value and stays; when all four are set, no folder is created.
+func addServerCache(name string, env map[string]string) error {
+	const npmCache = "npm_config_cache"
+	isSet := func(key string) bool {
+		if _, ok := env[key]; ok {
+			return true
+		}
+		// npm reads its variables in any case; Windows reads all of them so.
+		if key != npmCache && runtime.GOOS != "windows" {
+			return false
+		}
+		for k := range env {
+			if strings.EqualFold(k, key) {
+				return true
+			}
+		}
+		return false
+	}
+	var missing []string
+	for _, key := range []string{npmCache, "UV_CACHE_DIR", "UV_TOOL_DIR", "UV_PYTHON_INSTALL_DIR"} {
+		if !isSet(key) {
+			missing = append(missing, key)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	cache, err := environmentsetup.EnsureServerCache(config.OmnipusHomeDir(), name)
+	if err != nil {
+		return fmt.Errorf("the server was not started: its download folder could not be prepared: %w", err)
+	}
+	dirs := map[string]string{
+		npmCache:                cache.NPM,
+		"UV_CACHE_DIR":          cache.UV,
+		"UV_TOOL_DIR":           cache.UVTools,
+		"UV_PYTHON_INSTALL_DIR": cache.UVPython,
+	}
+	for _, key := range missing {
+		env[key] = dirs[key]
+	}
+	return nil
 }
 
 // newStdioServerCmd builds the exec.Cmd for a stdio MCP server child: argv

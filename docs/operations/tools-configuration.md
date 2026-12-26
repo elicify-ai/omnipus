@@ -277,6 +277,16 @@ Retention does not advertise every allowed tool on the first request.
 
 If `type` is omitted, transport is auto-detected: a `url` being set implies `sse`; a `command` being set implies `stdio`. Both `http` and `sse` use `url` plus optional `headers`. The `env` and `env_file` fields are only applied to `stdio` servers.
 
+### Where `npx` and `uvx` keep their downloads
+
+Omnipus gives every `stdio` server a folder of its own for downloaded packages: `cache/mcp/<server>` in the data folder, readable only by the account Omnipus runs as. Servers started with `npx` or `uvx` need it, because the sandbox does not let them write to the home folder. Omnipus sets four environment variables for the server: `npm_config_cache`, `UV_CACHE_DIR`, `UV_TOOL_DIR` and `UV_PYTHON_INSTALL_DIR`. A value you set yourself in `env` or `env_file` is used instead; under the sandbox, the server must be able to write there.
+
+The first start downloads the packages again, even if they are already in your home folder. With the sandbox in Enforce, agents cannot write to these folders. Removing the server deletes its folder.
+
+### Ports a server can reach
+
+With the sandbox in Enforce on Linux with kernel 6.7 or newer, a `stdio` server can connect only to TCP ports 53, 80, 443, the preview range (`18000–18999` by default) and Omnipus's own port. A server that talks to a database on another port, such as PostgreSQL (5432) or Redis (6379), cannot reach it. There is no setting that opens a single port. Only Permissive or Off lifts the limit, and both remove the sandbox for everything; see [Sandbox configuration](sandbox-config.md#modes). Servers with a `url` are not affected.
+
 ### Configuration Examples
 
 #### 1) Stdio MCP server

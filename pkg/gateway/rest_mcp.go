@@ -16,6 +16,7 @@ import (
 
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/mcp"
 )
 
@@ -772,6 +773,11 @@ func (a *restAPI) deleteMCPServer(w http.ResponseWriter, r *http.Request, id str
 		slog.Warn("rest: delete mcp server: live reconcile failed", "server", id, "error", err)
 	}
 	cancel()
+	// After the reconcile, so that the server no longer writes there.
+	// Best-effort, like the credential cleanup above.
+	if err := environmentsetup.RemoveServerCache(a.homePath, id); err != nil {
+		logsafeWarn("rest: delete mcp server: failed to delete its cache folder", "server", id, "error", err)
+	}
 	jsonOK(w, map[string]string{"status": "removed", "id": id})
 }
 

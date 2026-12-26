@@ -18,6 +18,7 @@ import (
 	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -636,6 +637,9 @@ func (t *MCPRemoveTool) Execute(ctx context.Context, args map[string]any) (res *
 		}
 	}
 
+	// After the reconcile, so that the server no longer writes there.
+	cacheErr := environmentsetup.RemoveServerCache(t.deps.Home, name)
+
 	result := map[string]any{
 		"name":           name,
 		"removed":        true,
@@ -648,6 +652,10 @@ func (t *MCPRemoveTool) Execute(ctx context.Context, args map[string]any) (res *
 			"credentials could not be deleted and may remain orphaned in the credential store"
 		verdict = partlySaved("the server was removed but some of its stored env credentials could not be deleted",
 			verdict.CheckScope, []string{"env credential deletion"}, verdict.NotTested...)
+	}
+	if cacheErr != nil {
+		slog.Warn("remove_mcp_server: failed to delete the server's cache folder", "server", name, "error", cacheErr)
+		result["cache_cleanup_warning"] = "the server was removed but its cache folder could not be deleted: " + cacheErr.Error()
 	}
 	return changeSuccess(result, verdict)
 }
