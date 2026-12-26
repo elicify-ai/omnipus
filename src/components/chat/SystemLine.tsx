@@ -406,6 +406,9 @@ export function SavedSystemLine({ message }: { message: Pick<ChatMessage, 'id' |
   )
 }
 
+/** How many announced lines each hidden announcer region keeps. */
+const ANNOUNCED_LINES_KEPT = 5
+
 /**
  * The chat's one announcer for server system lines (§11.1: a live line is
  * announced once when it appears; history never). Mounted once beside the
@@ -415,24 +418,38 @@ export function SavedSystemLine({ message }: { message: Pick<ChatMessage, 'id' |
  */
 export function SystemLineAnnouncer() {
   const detailLevel = useChatPreferencesStore((s) => s.detailLevel)
-  const latest = useChatStore((s) => {
-    for (let i = s.messages.length - 1; i >= 0; i--) {
-      const m = s.messages[i]
-      if (m.systemLine && m.announceSystemLine === true) return m
-    }
-    return undefined
-  })
-  const presentAtOpen = useRef(latest?.id)
-  const wire = latest && latest.id !== presentAtOpen.current ? latest.systemLine : undefined
-  const line = wire ? carrierToSystemLine({ type: 'system_line', session_id: latest?.session_id ?? '', line: wire }) : null
-  const shown = line !== null && lineMeetsLevel(line.min_level, detailLevel) ? line : null
+  const messages = useChatStore((s) => s.messages)
+  // Whether each line is spoken, decided once: when the chat opens (history,
+  // never spoken) or when the line first arrives (its level against the
+  // level at that moment), so a later switch to Verbose reads nothing old.
+  const spokenById = useRef<Map<string, boolean> | null>(null)
+  const firstRender = spokenById.current === null
+  const decided = (spokenById.current ??= new Map())
+  // Frames arrive in batches, so several lines can land in one render: keep
+  // every new one in arrival order, each checked on its own, so a Verbose
+  // line never hides a Normal one.
+  const shown: SystemLineContent[] = []
+  for (const m of messages) {
+    if (!m.systemLine || m.announceSystemLine !== true) continue
+    const line = carrierToSystemLine({ type: 'system_line', session_id: m.session_id ?? '', line: m.systemLine })
+    if (!line) continue
+    if (!decided.has(m.id)) decided.set(m.id, !firstRender && lineMeetsLevel(line.min_level, detailLevel))
+    if (decided.get(m.id)) shown.push(line)
+  }
+  // One element per line, keyed by its id: React adds only the new ones, and
+  // aria-atomic false makes a reader speak only those, never the whole list
+  // again. Only the last few stay in the hidden list.
+  const spoken = (urgent: boolean) => shown
+    .filter((line) => (line.line_type === 'error') === urgent)
+    .slice(-ANNOUNCED_LINES_KEPT)
+    .map((line) => <span key={line.line_id}>{systemLineAnnouncement(line)}</span>)
   return (
     <>
-      <div role="status" aria-live="polite" className="sr-only" data-testid="system-line-announcer">
-        {shown && shown.line_type !== 'error' ? <span key={shown.line_id}>{systemLineAnnouncement(shown)}</span> : null}
+      <div role="status" aria-live="polite" aria-atomic="false" className="sr-only" data-testid="system-line-announcer">
+        {spoken(false)}
       </div>
-      <div role="alert" aria-live="assertive" className="sr-only" data-testid="system-line-announcer-alert">
-        {shown && shown.line_type === 'error' ? <span key={shown.line_id}>{systemLineAnnouncement(shown)}</span> : null}
+      <div role="alert" aria-live="assertive" aria-atomic="false" className="sr-only" data-testid="system-line-announcer-alert">
+        {spoken(true)}
       </div>
     </>
   )
