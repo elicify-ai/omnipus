@@ -790,8 +790,8 @@ func TestRefToScopeConsistency(t *testing.T) {
 // across the two stores.
 func TestStore_RegistryPersistsAcrossBoot(t *testing.T) {
 	// TempDir() keys off OMNIPUS_HOME; pin it to a per-test dir so
-	// registryPath() resolves to a real file and the media files survive
-	// between the two stores. t.Setenv auto-restores the prior value.
+	// registryPath(TempDir()) resolves to a real file and the media files
+	// survive between the two stores. t.Setenv auto-restores the prior value.
 	home := t.TempDir()
 	t.Setenv("OMNIPUS_HOME", home)
 

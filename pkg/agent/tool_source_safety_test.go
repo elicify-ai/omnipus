@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/mcp"
 	"github.com/elicify-ai/omnipus/pkg/media"
+	"github.com/elicify-ai/omnipus/pkg/media/mediatest"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -498,7 +499,7 @@ func TestToolSource_PanicInASetterAfterInsertLeavesNothingRegistered(t *testing.
 	setToolSourceForTest(t, source)
 	al, _ := newToolSourceTestLoop(t)
 	for _, reg := range toolSourceRegistries(t, al) {
-		reg.SetMediaStore(media.NewFileMediaStore())
+		reg.SetMediaStore(mediatest.NewFileMediaStore(t))
 	}
 	require.NotPanics(t, al.refreshToolSource)
 	requireToolSourceTool(t, al, good)

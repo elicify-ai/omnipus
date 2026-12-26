@@ -30,7 +30,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/media"
+	"github.com/elicify-ai/omnipus/pkg/media/mediatest"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -72,7 +72,7 @@ func TestProcessMessage_MediaToolDelivery_StampsWorkspaceID(t *testing.T) {
 	provider := &handledMediaProvider{}
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 
-	store := media.NewFileMediaStore()
+	store := mediatest.NewFileMediaStore(t)
 	al.SetMediaStore(store)
 	telegramChannel := &fakeMediaChannel{fakeChannel: fakeChannel{id: "rid-telegram"}}
 	al.SetChannelManager(newStartedTestChannelManager(t, msgBus, store, "telegram", telegramChannel))
@@ -140,7 +140,7 @@ func TestProcessMessage_MediaToolDelivery_UnboundChannel_EmptyWorkspaceID(t *tes
 	provider := &handledMediaProvider{}
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 
-	store := media.NewFileMediaStore()
+	store := mediatest.NewFileMediaStore(t)
 	al.SetMediaStore(store)
 	telegramChannel := &fakeMediaChannel{fakeChannel: fakeChannel{id: "rid-telegram"}}
 	al.SetChannelManager(newStartedTestChannelManager(t, msgBus, store, "telegram", telegramChannel))
