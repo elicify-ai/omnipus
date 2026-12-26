@@ -54,6 +54,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/media"
+	"github.com/elicify-ai/omnipus/pkg/media/mediatest"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
@@ -117,7 +118,7 @@ func t40NewFixture(t *testing.T, provider providers.LLMProvider, toolFeedback, w
 		NewSteerUpwardDeliverer(),
 	)
 
-	mediaStore := media.NewFileMediaStore()
+	mediaStore := mediatest.NewFileMediaStore(t)
 	al.SetMediaStore(mediaStore)
 	ch := &fakeMediaChannel{fakeChannel: fakeChannel{id: "rid-telegram"}}
 	if withManager {

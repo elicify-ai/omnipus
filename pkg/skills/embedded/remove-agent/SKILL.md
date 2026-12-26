@@ -1,9 +1,9 @@
 ---
 name: remove-agent
-description: Use when the user wants an agent removed from one workspace or deleted everywhere (W4).
+description: Use when the user wants an agent removed from one workspace or deleted everywhere.
 metadata:
   category: tools
-  display_name: Remove or Delete Agent (W4)
+  display_name: Remove or Delete Agent
 ---
 # Remove or delete an agent (W4)
 

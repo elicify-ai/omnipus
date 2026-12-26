@@ -79,6 +79,9 @@ func newADR085BehaviourHandler(t *testing.T) (*BrowserWSHandler, *agent.AgentLoo
 		},
 	}
 	cfg.Tools.Browser.LiveViewEnabled = true
+	// The shipped default (#1302): a bare struct carries false, which switches
+	// the whole browser family off.
+	cfg.Tools.Browser.Enabled = config.DefaultConfig().Tools.Browser.Enabled
 	cfg.Tools.Browser.TakeControlEnabled = true
 	// A configured, never-created exec path keeps every code path in this file
 	// away from a real Chromium: nothing here calls Session()/ensureStarted, and

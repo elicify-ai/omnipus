@@ -34,7 +34,7 @@ import {
 } from '@/lib/api'
 import { useUiStore } from '@/store/ui'
 import { useWorkspaceTeamIds } from '@/hooks/useWorkspaceTeamIds'
-import { mapToCalendarEvents } from '@/lib/calendar/eventMapping'
+import { mapToCalendarEvents, parseLocalDate, withLocalTimeOf } from '@/lib/calendar/eventMapping'
 import { useOccurrences } from '@/lib/calendar/useOccurrences'
 import { FullCalendarView } from '@/components/calendar/FullCalendarView'
 import { CalendarToolbar } from '@/components/calendar/CalendarToolbar'
@@ -68,6 +68,11 @@ function withDefaultHour(d: Date, hour: number): Date {
   nd.setHours(hour, 0, 0, 0)
   return nd
 }
+
+/** The one value a reschedule writes: saved, shown optimistically, and undone as is. */
+type Reschedule =
+  | { kind: 'task-due'; taskId: string; due: string }
+  | { kind: 'task-fire'; taskId: string; atMs: number }
 
 export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   const queryClient = useQueryClient()
@@ -290,28 +295,21 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   }, [workspaceId, tasksSuccess, tasksFetchStatus, selectedTaskId, selectedTask, eventSlideOverOpen, eventSlideOverTaskId, eventSlideOverTask, restoreFocus])
 
   // ── Reschedule persistence (whole-trigger + date-format rules — F-05/F-06/F-08) ─
-  // `ext` is the discriminated CalendarEventExtProps union; the switch narrows
-  // taskId with no defensive checks. NOT exhaustive over `kind` (a
-  // pre-existing gap, not introduced here): task-occurrence/-agg/-more chips are
-  // never draggable (eventMapping.ts sets `editable: false` on all three), so
-  // `eventDrop` can never fire for any of them — an implicit
-  // fall-through-and-return is safe today.
   const persistReschedule = useCallback(
-    async (ext: CalendarEventExtProps, start: Date): Promise<void> => {
-      switch (ext.kind) {
+    async (change: Reschedule): Promise<void> => {
+      switch (change.kind) {
         case 'task-due':
-          // Task `due` is RFC3339 date-time (contract: format date-time), so a
-          // date-only string is rejected 400. Write the dropped day's local-midnight
-          // instant as ISO; the read side places it by LOCAL date → no off-by-one.
-          await updateTask(ext.taskId, { due: start.toISOString() })
+          // Task `due` is RFC3339 date-time (contract: format date-time); a
+          // date-only string is rejected 400.
+          await updateTask(change.taskId, { due: change.due })
           return
         case 'task-fire': {
-          const trigger = tasks.find((t) => t.id === ext.taskId)?.trigger
+          const trigger = tasks.find((t) => t.id === change.taskId)?.trigger
           // Send the WHOLE trigger, preserving type + sibling config keys (F-05).
-          await updateTask(ext.taskId, {
+          await updateTask(change.taskId, {
             trigger: {
               type: trigger?.type ?? 'once',
-              config: { ...(trigger?.config ?? {}), at_ms: start.getTime() },
+              config: { ...(trigger?.config ?? {}), at_ms: change.atMs },
             },
           })
           return
@@ -326,22 +324,22 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   // Returns a per-item rollback: re-reads the CURRENT cache on failure and restores
   // only the single changed row, so concurrent updates to other rows are never lost.
   const patchCacheDate = useCallback(
-    (ext: CalendarEventExtProps, start: Date): (() => void) => {
+    (change: Reschedule): (() => void) => {
       const key = tasksQueryKeys.list({ workspace_id: workspaceId })
       // Capture only the single prior task for a targeted rollback.
       const prevItem = queryClient
         .getQueryData<Task[]>(key)
-        ?.find((t) => t.id === ext.taskId)
+        ?.find((t) => t.id === change.taskId)
       queryClient.setQueryData<Task[]>(key, (current) =>
         current?.map((t) => {
-          if (t.id !== ext.taskId) return t
-          if (ext.kind === 'task-due') return { ...t, due: start.toISOString() }
+          if (t.id !== change.taskId) return t
+          if (change.kind === 'task-due') return { ...t, due: change.due }
           return t.trigger
             ? {
                 ...t,
                 trigger: {
                   ...t.trigger,
-                  config: { ...(t.trigger.config ?? {}), at_ms: start.getTime() },
+                  config: { ...(t.trigger.config ?? {}), at_ms: change.atMs },
                 },
               }
             : t
@@ -350,7 +348,7 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
       return () => {
         if (prevItem) {
           queryClient.setQueryData<Task[]>(key, (current) =>
-            current?.map((t) => (t.id === ext.taskId ? prevItem : t)),
+            current?.map((t) => (t.id === change.taskId ? prevItem : t)),
           )
         }
       }
@@ -361,15 +359,15 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
   // Optimistic reschedule: cancel in-flight refetches → patch cache → persist →
   // invalidate; per-item rollback on failure.
   const runReschedule = useCallback(
-    async (ext: CalendarEventExtProps, start: Date): Promise<void> => {
+    async (change: Reschedule): Promise<void> => {
       // Cancel any in-flight query for the relevant key so a concurrent refetch
       // cannot overwrite the optimistic write we are about to make.
       await queryClient.cancelQueries({
         queryKey: tasksQueryKeys.list({ workspace_id: workspaceId }),
       })
-      const rollback = patchCacheDate(ext, start)
+      const rollback = patchCacheDate(change)
       try {
-        await persistReschedule(ext, start)
+        await persistReschedule(change)
         invalidate()
       } catch (err) {
         rollback()
@@ -388,17 +386,51 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
         arg.revert()
         return
       }
-      void runReschedule(ext, newStart).then(
+      let change: Reschedule
+      let undo: Reschedule | null
+      switch (ext.kind) {
+        case 'task-due': {
+          // The entry is all-day, so its own start is a midnight: the time of day
+          // comes from the task as listed now, which a refetch may have changed
+          // since the drag began.
+          const oldDue = parseLocalDate(
+            queryClient
+              .getQueryData<Task[]>(tasksQueryKeys.list({ workspace_id: workspaceId }))
+              ?.find((t) => t.id === ext.taskId)?.due,
+          )
+          if (!oldDue) {
+            // The task or its due date is gone; saving a midnight would invent one.
+            arg.revert()
+            console.error('[calendar] reschedule failed: no due date to move', { taskId: ext.taskId })
+            addToast({ message: "Couldn't reschedule — please try again", variant: 'error' })
+            return
+          }
+          // A drop on a time slot (not all-day) takes the time of the slot.
+          const due = arg.event.allDay ? withLocalTimeOf(newStart, oldDue) : newStart
+          change = { kind: ext.kind, taskId: ext.taskId, due: due.toISOString() }
+          undo = { kind: ext.kind, taskId: ext.taskId, due: oldDue.toISOString() }
+          break
+        }
+        case 'task-fire':
+          change = { kind: ext.kind, taskId: ext.taskId, atMs: newStart.getTime() }
+          undo = oldStart && { kind: ext.kind, taskId: ext.taskId, atMs: oldStart.getTime() }
+          break
+        default:
+          // Recurring chips are not draggable (`editable: false` in eventMapping.ts).
+          arg.revert()
+          return
+      }
+      void runReschedule(change).then(
         () => {
           addToast({
             message: `Rescheduled to ${formatShort(newStart)}`,
             variant: 'success',
             duration: 5000,
-            action: oldStart
+            action: undo
               ? {
                   label: 'Undo',
                   onClick: () => {
-                    void runReschedule(ext, oldStart).catch((err) => {
+                    void runReschedule(undo).catch((err) => {
                       console.error('[calendar] undo reschedule failed', { kind: ext.kind, err })
                       addToast({ message: "Couldn't undo — please try again", variant: 'error' })
                     })
@@ -414,7 +446,7 @@ export function CalendarScreen({ workspaceId, focus }: CalendarScreenProps) {
         },
       )
     },
-    [runReschedule, addToast],
+    [runReschedule, addToast, queryClient, workspaceId],
   )
 
   // Chip-click routing (Calendar Recurrence Redesign, FR-001/FR-012, US-2

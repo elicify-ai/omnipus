@@ -159,15 +159,20 @@ func commandIsNoSandboxReadOnlyFor(command string, skillFolders []string) bool {
 	return true
 }
 
-// noSandboxSkillFolders returns the acting turn's loadable skill folders for
-// the no-sandbox gate, or nil when the turn policy cannot be resolved (fail
+// noSandboxSkillFolders returns the folders of the data folder this turn may
+// read without asking: its loadable skill folders and its own places
+// (HomeGuard.OwnPlaces). It is nil when the turn policy cannot be resolved (fail
 // closed: such a read asks).
 func (t *ExecTool) noSandboxSkillFolders(ctx context.Context) []string {
 	policy, err := ResolveTurnFSPolicy(ctx, t.workingDir, t.restrictToWorkspace)
 	if err != nil {
 		return nil
 	}
-	return policy.HomeGuard.SkillFolders
+	folders := append([]string(nil), policy.HomeGuard.SkillFolders...)
+	for _, place := range policy.HomeGuard.OwnPlaces {
+		folders = append(folders, place.Path)
+	}
+	return folders
 }
 
 // segmentNamesProtectedHomeOperand reports whether one command segment's

@@ -43,8 +43,12 @@ import (
 // green. Refusing to spawn is loud; silently unprotecting a master key is not.
 //
 // Rules that ARE a denied path, or sit underneath one, are dropped outright.
-// Access rights are carried over from the original rule unchanged: this
-// function decides reachability, never permission.
+// This function decides reachability, not permission: an entry keeps the
+// access of the nearest allowed branch root above it, and the original rule's
+// access when no such root lies between them. An allowed root that cannot be
+// granted wholesale (something below it is denied or is a node) still decides
+// for its children: otherwise the enumeration would hand a read-only folder's
+// contents the wider rights of the rule around it.
 //
 // # deniedNodes — reachable directories that must never carry a right of their own
 //
@@ -89,11 +93,15 @@ func ExpandRulesExcluding(rules []PathRule, deniedPaths, deniedNodes, deniedPref
 	// stays read+execute on a grant-only kernel. Entries INSIDE a branch are
 	// skipped: the branch's own rule already covers its subtree.
 	branchAccess := make(map[string]uint64, len(branches))
+	// rootAccess holds every allowed root, those left out of branchAccess
+	// below included; nearestRootAccess reads it.
+	rootAccess := make(map[string]uint64, len(branches))
 	for _, b := range branches {
 		clean := filepath.Clean(b.Path)
 		if clean == "" || clean == "." {
 			continue
 		}
+		rootAccess[clean] |= b.Access // widest access wins, as below
 		// A branch override may be emitted wholesale only if its whole tree
 		// is safe. Otherwise the ordinary rule expansion must descend around
 		// the denials; granting the ancestor first would reopen its protected
@@ -146,7 +154,7 @@ func ExpandRulesExcluding(rules []PathRule, deniedPaths, deniedNodes, deniedPref
 			continue
 		}
 
-		expanded, err := siblingGrants(PathRule{Path: path, Access: rule.Access}, inside, nodesInside, prefixes, branchAccess, underBranch)
+		expanded, err := siblingGrants(PathRule{Path: path, Access: rule.Access}, inside, nodesInside, prefixes, branchAccess, rootAccess, underBranch)
 		if err != nil {
 			return nil, err
 		}
@@ -185,7 +193,7 @@ func containsPath(paths []string, want string) bool {
 // grants) but never granted themselves — see ExpandRulesExcluding's contract.
 // A traversed directory is skipped when it comes up as a child entry, so
 // putting a node in `traverse` is exactly what withholds its rule.
-func siblingGrants(rule PathRule, blocked, nodes, prefixes []string, branchAccess map[string]uint64, underBranch func(string) bool) ([]PathRule, error) {
+func siblingGrants(rule PathRule, blocked, nodes, prefixes []string, branchAccess, rootAccess map[string]uint64, underBranch func(string) bool) ([]PathRule, error) {
 	// traverse: directories to enumerate, i.e. the root plus every ancestor of
 	// a blocked path below it. denySet: the blocked paths themselves.
 	traverse := map[string]struct{}{rule.Path: {}}
@@ -227,6 +235,7 @@ func siblingGrants(rule PathRule, blocked, nodes, prefixes []string, branchAcces
 				"sandbox: cannot enumerate %q to exclude the secret set; refusing to build a policy "+
 					"that would grant it: %w", dir, err)
 		}
+		childAccess := nearestRootAccess(rule, dir, rootAccess)
 		for _, e := range entries {
 			full := filepath.Join(dir, e.Name())
 			if _, isDenied := denySet[full]; isDenied {
@@ -264,10 +273,26 @@ func siblingGrants(rule PathRule, blocked, nodes, prefixes []string, branchAcces
 			if matchesDeniedPrefix(full, prefixes) {
 				continue
 			}
-			out = append(out, PathRule{Path: full, Access: rule.Access})
+			out = append(out, PathRule{Path: full, Access: childAccess})
 		}
 	}
 	return out, nil
+}
+
+// nearestRootAccess returns the access of the nearest allowed root at or above
+// dir, looking no higher than rule's own path, and rule's access when there is
+// none. A root above the rule does not apply: the rule is then the more
+// specific grant.
+func nearestRootAccess(rule PathRule, dir string, rootAccess map[string]uint64) uint64 {
+	for p := dir; pathIsUnder(p, rule.Path); p = filepath.Dir(p) {
+		if access, isRoot := rootAccess[p]; isRoot {
+			return access
+		}
+		if p == rule.Path || p == filepath.Dir(p) {
+			break
+		}
+	}
+	return rule.Access
 }
 
 // deniedStrictlyUnder returns the denied paths that live inside dir.

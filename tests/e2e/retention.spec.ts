@@ -355,9 +355,27 @@ test('session_past_retention_threshold_is_swept', async ({ page }) => {
       reloadResp.ok,
       `POST /reload returned ${reloadResp.status} ${reloadResp.text}`,
     ).toBeTruthy();
-    // Reload propagation is asynchronous; give the manualReloadChan a moment
-    // to drain and the config-snapshot pointer to swap.
-    await page.waitForTimeout(500);
+    // POST /reload only queues the reload. Poll GET /api/v1/config (the live
+    // config) until it reads the new setting: dev_mode_bypass is absent when
+    // false (omitempty), so false-or-absent means the flip is loaded and the
+    // sweep below really runs under RequireNotBypass.
+    let lastBypass = 'unread';
+    let lastConfigStatus = 0;
+    try {
+      await expect.poll(async () => {
+        const cfgResp = await page.request.get(`${BASE_URL}/api/v1/config`, {
+          headers: await authHeaders(page),
+          failOnStatusCode: false,
+        });
+        lastConfigStatus = cfgResp.status();
+        if (!cfgResp.ok()) return true;
+        const cfg = (await cfgResp.json()) as { gateway?: { dev_mode_bypass?: boolean } };
+        lastBypass = String(cfg.gateway?.dev_mode_bypass ?? false);
+        return cfg.gateway?.dev_mode_bypass ?? false;
+      }).toBe(false);
+    } catch (error) {
+      throw new Error(`the reloaded gateway config never read dev_mode_bypass=false (last value seen: ${lastBypass}, last GET /api/v1/config status: ${lastConfigStatus})`, { cause: error });
+    }
 
     // NO re-login here. Nothing in this spec mints a session any more, so the
     // suite-start omnipus-session cookie is still the hash the server expects

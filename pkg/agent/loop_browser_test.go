@@ -23,6 +23,13 @@ func TestBrowserManagerForAgent_DistinguishesNotRegisteredFromNoWorkspace(t *tes
 	al := &AgentLoop{
 		browserMgrs:             make(map[string]*browser.BrowserManager),
 		browserRegisteredAgents: map[string]bool{"has-tools": true},
+		// The browser family is on (#1302: without a factory it counts as
+		// switched off, a third answer with its own tests). Neither case below
+		// may get as far as building a browser.
+		browserFactory: func(k browser.BrowsingKey) (*browser.BrowserManager, error) {
+			t.Errorf("no browser may be built for %s", k.String())
+			return nil, errTestFactoryRefuses
+		},
 	}
 
 	_, outcome := al.BrowserManagerForAgent(context.Background(), "no-tools-at-all", "")

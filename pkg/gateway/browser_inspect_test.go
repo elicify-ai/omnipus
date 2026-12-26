@@ -38,14 +38,20 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/task"
 )
 
-// newBrowserInspectTestAPI builds a restAPI via the shared newTestRestAPIWithHome
-// helper (rest_extra_test.go) with tools.browser.live_view_enabled=true (the
-// ADR-038/039 operator default — see config/defaults.go), so tests exercise
-// the endpoint's OWN logic rather than tripping the config gate by accident.
+// newBrowserInspectTestAPI builds a restAPI with tools.browser.enabled=true
+// and tools.browser.live_view_enabled=true (the ADR-038/039 operator
+// defaults — see config/defaults.go), so tests exercise the endpoint's OWN
+// logic rather than tripping a config gate by accident. The switch is set
+// BEFORE the loop is built: the registration pass reads it at construction,
+// and a loop that constructs with the family off leaves the manager factory
+// unset — every lookup would then answer the off refusal instead of naming
+// the agent this file's tests ask about.
 func newBrowserInspectTestAPI(t *testing.T) *restAPI {
 	t.Helper()
-	api := newTestRestAPIWithHome(t)
-	api.agentLoop.GetConfig().Tools.Browser.LiveViewEnabled = true
+	api := newBrowserInspectTestAPIWithMutate(t, func(cfg *config.Config) {
+		cfg.Tools.Browser.LiveViewEnabled = true
+		cfg.Tools.Browser.Enabled = true
+	})
 	return api
 }
 
@@ -151,7 +157,12 @@ func TestHandleBrowserInspect_WrongMethod_Rejected(t *testing.T) {
 // When POST /api/v1/browser/inspect is called with an otherwise-valid body,
 // Then the response is 403 naming the config key.
 func TestHandleBrowserInspect_LiveViewDisabled_Forbidden(t *testing.T) {
-	api := newTestRestAPIWithHome(t) // LiveViewEnabled left at its zero value (false)
+	api := newTestRestAPIWithHome(t)
+	// Fixture, not assertion: the shipped default for tools.browser.enabled
+	// is true (a hand-built fixture carries the zero value false, which the
+	// #1302 gate would refuse on), and this test turns live view OFF itself.
+	api.agentLoop.GetConfig().Tools.Browser.Enabled = true
+	api.agentLoop.GetConfig().Tools.Browser.LiveViewEnabled = false
 
 	body := inspectRequestBody(t, gen.BrowserInspectRequest{AgentId: "a1", SessionId: "s1", X: 1, Y: 1})
 	w := httptest.NewRecorder()
@@ -161,6 +172,31 @@ func TestHandleBrowserInspect_LiveViewDisabled_Forbidden(t *testing.T) {
 
 	assert.Equal(t, http.StatusForbidden, w.Code)
 	assert.Contains(t, w.Body.String(), "live_view_enabled")
+}
+
+// TestHandleBrowserInspect_BrowserDisabled_Forbidden is the #1302 sibling
+// ("off means off"): with tools.browser.enabled=false the inspect endpoint —
+// the live panel's annotate-and-discuss helper — refuses for the same reason
+// the live view itself does, naming the browser switch rather than sending
+// the caller hunting for a registration bug. Enabled is set false alongside
+// an explicit LiveViewEnabled=true here, so only the browser switch can
+// produce this refusal — a live-view switch refusal cannot be mistaken for it.
+// BDD: Given tools.browser.enabled=false,
+// When POST /api/v1/browser/inspect is called with an otherwise-valid body,
+// Then the response is 403 naming tools.browser.enabled.
+func TestHandleBrowserInspect_BrowserDisabled_Forbidden(t *testing.T) {
+	api := newTestRestAPIWithHome(t)
+	api.agentLoop.GetConfig().Tools.Browser.Enabled = false
+	api.agentLoop.GetConfig().Tools.Browser.LiveViewEnabled = true
+
+	body := inspectRequestBody(t, gen.BrowserInspectRequest{AgentId: "a1", SessionId: "s1", X: 1, Y: 1})
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/api/v1/browser/inspect", body)
+	r.Header.Set("Content-Type", "application/json")
+	api.HandleBrowserInspect(w, r)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Contains(t, w.Body.String(), "tools.browser.enabled")
 }
 
 // ---------------------------------------------------------------------------
@@ -278,6 +314,10 @@ func newBrowserInspectTestAPIWithMutate(t *testing.T, mutate func(cfg *config.Co
 		},
 	}
 	cfg.Tools.Browser.LiveViewEnabled = true
+	// Shipped default made explicit: the #1302 browser-enabled gate refuses
+	// registration on the zero value, and this constructor's whole point is
+	// shaping how an ENABLED browser's manager is built.
+	cfg.Tools.Browser.Enabled = true
 	if mutate != nil {
 		mutate(cfg)
 	}

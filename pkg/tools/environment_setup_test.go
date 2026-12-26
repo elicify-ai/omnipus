@@ -1,7 +1,7 @@
 package tools
 
-// Behavioral tests for the generic environment_setup tool (founder decision
-// GENERIC INSTALL OPTION A, 2026-09-18). Everything on the boundary is real:
+// Behavioral tests for the generic environment_setup tool. Everything on the
+// boundary is real:
 // real child processes through the shared SessionManager, real installation
 // areas through the production storage lifecycle (pkg/environmentsetup,
 // adapted behind the tool's EnvironmentSetupStore seam exactly the way the
@@ -213,7 +213,7 @@ func writeWorkspaceRecord(t *testing.T, home, id string) {
 
 func TestEnvironmentSetup_Run_OwnWorkspace_InstallsIntoPrefix(t *testing.T) {
 	h := newSetupHarness(t, false)
-	wsDir := filepath.Join(h.home, "workspaces", "alpha")
+	wsDir := filepath.Join(h.home, "workspaces", "alpha", "work")
 	require.NoError(t, os.MkdirAll(wsDir, 0o755))
 	ctx := h.ctx("mia", "alpha", wsDir, "t-own-1")
 
@@ -236,7 +236,9 @@ echo cached > "$OMNIPUS_ENV_CACHE/artifact.txt"
 	require.False(t, completion.IsError, "install failed: %s", completion.ForLLM)
 
 	assert.Contains(t, completion.ForLLM, "finished (exit code 0)")
-	prefix := filepath.Join(wsDir, ".omnipus", "env")
+	// The install prefix moved out of the working folder: it is keyed by the
+	// work folder's real path relative to the data folder.
+	prefix := filepath.Join(h.home, "toolchains", "environment", "local", "workspaces", "alpha", "work", "env")
 	assert.Contains(t, start.ForLLM, prefix, "start notice must state the resolved prefix")
 	assert.Contains(t, completion.ForLLM, prefix, "completion notice must state the area")
 
@@ -307,7 +309,7 @@ func TestEnvironmentSetup_CrossWorkspace_NonAdmin_Refused(t *testing.T) {
 	assert.Contains(t, auditAll, `"target_workspace":"beta"`)
 
 	// No installation area was created anywhere for the refused request.
-	_, err := os.Stat(filepath.Join(alphaDir, ".omnipus"))
+	_, err := os.Stat(filepath.Join(h.home, "toolchains", "environment", "local", "workspaces", "alpha"))
 	assert.True(t, errors.Is(err, os.ErrNotExist), "refused request must not create an area")
 }
 
@@ -409,7 +411,7 @@ func TestEnvironmentSetup_RunValidation_Refusals(t *testing.T) {
 		})
 	}
 	// Nothing was started: no area exists under the workspace.
-	_, err := os.Stat(filepath.Join(wsDir, ".omnipus"))
+	_, err := os.Stat(filepath.Join(h.home, "toolchains", "environment", "local", "workspaces", "alpha"))
 	assert.True(t, errors.Is(err, os.ErrNotExist), "refused runs must not create an installation area")
 }
 

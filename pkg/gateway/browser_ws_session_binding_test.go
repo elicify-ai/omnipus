@@ -86,6 +86,9 @@ func newBindingTestLoop(t *testing.T, mutate func(cfg *config.Config)) (*Browser
 		},
 	}
 	cfg.Tools.Browser.LiveViewEnabled = true
+	// Shipped default made explicit: the #1302 browser-enabled gate refuses
+	// an authenticated dial whose fixture carries the zero value false.
+	cfg.Tools.Browser.Enabled = true
 	if mutate != nil {
 		mutate(cfg)
 	}
