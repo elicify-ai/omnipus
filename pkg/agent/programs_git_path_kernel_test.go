@@ -35,8 +35,9 @@ func TestProgramGitVersion_ActualRuntimePATH(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "git version 2.43.0\n", string(host), "Given: the actual gateway PATH resolves the newer, distinct executable")
 
-		prefix, err := environmentsetup.WorkspaceEnvRoot(work)
+		places, err := environmentsetup.WorkdirPlaces(f.home, work)
 		require.NoError(t, err)
+		prefix := places.Env
 		calls := filepath.Join(observe, "runtime-calls")
 		probeDenial, runDenial := filepath.Join(observe, "probe-denial"), filepath.Join(observe, "command-denial")
 		canary := programsEnforceKernel(t, f)

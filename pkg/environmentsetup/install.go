@@ -29,16 +29,15 @@ import (
 // failure, kill, timeout) — so two installers can never run against the same
 // workspace prefix at once (ES-FR-03/BDD-05).
 type Target struct {
-	scope         Scope
-	storeDir      string       // shared scope: resolved shared-store directory
-	workspaceRoot string       // workspace scope: resolved workspace root
-	prefix        string       //
-	cache         string       //
-	tmp           string       //
-	genID         string       // shared scope only
-	lock          *installLock // workspace scope: held until Abort
-	state         targetState
-	now           func() time.Time // test seam
+	scope    Scope
+	storeDir string       // shared scope: resolved shared-store directory
+	prefix   string       //
+	cache    string       //
+	tmp      string       //
+	genID    string       // shared scope only
+	lock     *installLock // workspace scope: held until Abort
+	state    targetState
+	now      func() time.Time // test seam
 }
 
 type targetState int
@@ -53,19 +52,13 @@ const (
 // the same workspace prefix (ES-FR-03/BDD-05 same-target serialization).
 var errTargetBusy = errors.New("environmentsetup: installation target is busy")
 
-// Paths beneath the workspace root, in os.Root (slash-separated) form.
-const (
-	// lockRelPath is the workspace prefix lifetime lock file. It lives in
-	// the reserved .omnipus metadata dir but OUTSIDE the installer-writable
-	// prefix (.omnipus/env): the installer legitimately owns its prefix, so
-	// a generic script that clears and recreates it must not be able to
-	// unlink the lock mid-run. Creation stays root-confined through the
-	// same os.Root as everything else, and Grant() keeps writable access at
-	// exactly the prefix — the lock is in no writable grant.
-	lockRelPath  = workspaceMetaRelative + "/" + installLockName
-	cacheRelPath = workspaceEnvRelative + "/cache"
-	tmpRelPath   = workspaceEnvRelative + "/tmp"
-)
+// ErrInstallRunning marks a removal refused because an installation is running
+// into one of the folders (RemoveWorkdirPlaces).
+var ErrInstallRunning = errTargetBusy
+
+// errWorkFolderGone refuses an installation whose work folder was removed
+// while it started.
+var errWorkFolderGone = errors.New("the work folder was removed while the installation was starting; nothing was installed")
 
 // cleanupUnpublishedGeneration removes this begin's own unpublished
 // generation directory after a post-creation failure. The removal outcome is
@@ -89,8 +82,9 @@ var testFailGenerationStep func(rel string) error
 
 // BeginInstall validates inputs and creates the installation destination.
 //
-//   - ScopeWorkspace: workspaceRoot is the tool-resolved, authorized workspace
-//     (must exist); the reserved .omnipus/env subtree is created inside it.
+//   - ScopeWorkspace: workspaceRoot is the tool-resolved, authorized work
+//     folder (must exist). The destination is created below appDataRoot, at
+//     the place WorkdirKey names; nothing is created in the work folder.
 //   - ScopeShared: appDataRoot is the Omnipus data root; a fresh generation
 //     directory is allocated under its FINAL name before any command runs, so
 //     scripts can embed absolute paths that stay valid after publication.
@@ -101,7 +95,7 @@ var testFailGenerationStep func(rel string) error
 func BeginInstall(appDataRoot string, workspaceRoot string, scope Scope) (*Target, error) {
 	switch scope {
 	case ScopeWorkspace:
-		return beginWorkspaceInstall(workspaceRoot)
+		return beginWorkspaceInstall(appDataRoot, workspaceRoot)
 	case ScopeShared:
 		return beginSharedInstall(appDataRoot)
 	case "":
@@ -111,59 +105,89 @@ func BeginInstall(appDataRoot string, workspaceRoot string, scope Scope) (*Targe
 	}
 }
 
-func beginWorkspaceInstall(workspaceRoot string) (*Target, error) {
-	resolved, err := resolveExistingDir("workspace root", workspaceRoot)
+func beginWorkspaceInstall(appDataRoot, workspaceRoot string) (*Target, error) {
+	realData, key, err := realDataAndKey(appDataRoot, workspaceRoot)
 	if err != nil {
 		return nil, err
 	}
-	root, err := openConfinedRoot("workspace root", resolved)
+	root, err := openConfinedRoot("data root", realData)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
 
-	// Create the reserved metadata dir through the confined root: a
-	// pre-existing symlink below the authorized workspace root is refused,
-	// not followed (ES-FR-03) — the child sandbox cannot retroactively
-	// protect these parent-side operations.
-	if err = mkdirConfined(root, "workspace metadata dir", workspaceMetaRelative); err != nil {
+	// Creation refuses every symlink below the data root instead of following
+	// it (ES-FR-03): the child sandbox cannot retroactively protect these
+	// parent-side operations.
+	keyRel := localStoreRelative + "/" + key
+	if err = mkdirPlain(root, "workspace install folder", keyRel); err != nil {
 		return nil, err
 	}
-	// The prefix lifetime lock lives in the reserved metadata dir, OUTSIDE
-	// the installer-writable prefix, so a generic installer that clears and
-	// recreates its prefix cannot unlink it mid-run. Acquire it before
-	// anything beyond the metadata dir is touched, so a concurrent begin is
-	// refused before it mutates anything else.
-	lock, err := acquireInstallLock(root, lockRelPath)
+	// The prefix lifetime lock lives beside env, OUTSIDE the
+	// installer-writable prefix, so a generic installer that clears and
+	// recreates its prefix cannot unlink it mid-run, and it is in no writable
+	// grant. Acquire it before anything beyond the key folder is touched, so
+	// a concurrent begin is refused before it mutates anything else.
+	lock, err := acquireInstallLock(root, keyRel+"/"+installLockName)
 	if err != nil {
 		if errors.Is(err, errTargetBusy) {
 			return nil, fmt.Errorf("%w: another setup is already installing into this workspace", err)
 		}
 		return nil, fmt.Errorf("acquire workspace install lock: %w", err)
 	}
-	// Startup failure after the lock was taken: release it before failing.
-	if err := mkdirConfined(root, "workspace env subtree", workspaceEnvRelative); err != nil {
+	if err := confirmInstallTarget(root, realData, workspaceRoot, key, lock); err != nil {
 		lock.release()
 		return nil, err
 	}
-	if err := mkdirConfined(root, "workspace cache", cacheRelPath); err != nil {
-		lock.release()
-		return nil, err
+	envRel := keyRel + "/" + envSubdirName
+	for _, step := range []struct{ what, rel string }{
+		{"workspace env subtree", envRel},
+		{"workspace cache", envRel + "/" + cacheSubdirName},
+		{"workspace tmp", envRel + "/" + tmpSubdirName},
+	} {
+		if err := mkdirPlain(root, step.what, step.rel); err != nil {
+			// Startup failure after the lock was taken: release it first.
+			lock.release()
+			return nil, err
+		}
 	}
-	if err := mkdirConfined(root, "workspace tmp", tmpRelPath); err != nil {
-		lock.release()
-		return nil, err
-	}
-	lexical := filepath.Join(resolved, filepath.FromSlash(workspaceEnvRelative))
+	places := placesForKey(realData, key)
 	return &Target{
-		scope:         ScopeWorkspace,
-		workspaceRoot: lexical, // resolved; kept for reference only
-		prefix:        lexical,
-		cache:         WorkspaceCacheDir(lexical),
-		tmp:           WorkspaceTmpDir(lexical),
-		lock:          lock,
-		now:           time.Now,
+		scope:  ScopeWorkspace,
+		prefix: places.Env,
+		cache:  places.Cache,
+		tmp:    places.Tmp,
+		lock:   lock,
+		now:    time.Now,
 	}, nil
+}
+
+// confirmInstallTarget checks, with the lock held, that the work folder was not
+// removed since its key was computed. RemoveWorkdirPlaces takes the same lock
+// and removes the lock file with the folder, so a lock taken on a file that is
+// no longer in place protects nothing. A workspace's work folder is removed
+// before its places, so one that is still there now is protected by this lock
+// from here on. An agent's own folder stays when the agent is deleted: for it
+// only the lock file shows a removal during the start.
+func confirmInstallTarget(root *os.Root, realData, workspaceRoot, key string, lock *installLock) error {
+	inPlace, err := lock.inPlace(root, localStoreRelative+"/"+key+"/"+installLockName)
+	if err != nil {
+		return fmt.Errorf("check workspace install lock: %w", err)
+	}
+	if !inPlace {
+		return errWorkFolderGone
+	}
+	keyNow, err := WorkdirKey(realData, workspaceRoot)
+	if err == nil && keyNow == key {
+		return nil
+	}
+	if err != nil && !fsErrorIsNotExist(err) {
+		return err
+	}
+	if err := removeEmptyKeyFolder(root, key); err != nil {
+		return fmt.Errorf("%w (its empty folder could not be removed: %w)", errWorkFolderGone, err)
+	}
+	return errWorkFolderGone
 }
 
 func beginSharedInstall(appDataRoot string) (*Target, error) {

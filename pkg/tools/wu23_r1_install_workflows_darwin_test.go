@@ -42,7 +42,7 @@ func wu23R1WorkspaceInstallRun(t *testing.T, god bool) {
 	t.Run("real_bash_workspace_control", func(t *testing.T) {
 		wu23R1BashSuccess(t, wu23R1Bash(t, bash, ctx, "printf 'WORKSPACE_CONTROL=ok\\n'"), "WORKSPACE_CONTROL=ok\n")
 	})
-	// Omit scope on purpose: the founder required the DEFAULT workspace path.
+	// Omit scope on purpose: the DEFAULT workspace path is the required case.
 	command := `set -eu
 mkdir -p "$OMNIPUS_ENV_PREFIX/bin"
 printf '#!/bin/sh\nprintf "WORKSPACE_PROGRAM=ok\\n"\n' > "$OMNIPUS_ENV_PREFIX/bin/wu23-r1-workspace"
@@ -51,7 +51,9 @@ chmod 700 "$OMNIPUS_ENV_PREFIX/bin/wu23-r1-workspace"`
 	if completion.IsError {
 		t.Fatalf("default workspace install must succeed under god=%t: %s", god, completion.ForLLM)
 	}
-	prefix := filepath.Join(f.Work, ".omnipus", "env")
+	// The install prefix moved out of the working folder: it is keyed by the
+	// work folder's real path relative to the data folder.
+	prefix := filepath.Join(f.Home, "toolchains", "environment", "local", "workspaces", "alpha", "work", "env")
 	path := filepath.Join(prefix, "bin", "wu23-r1-workspace")
 	data, err := os.ReadFile(path)
 	wantProgram := "#!/bin/sh\nprintf \"WORKSPACE_PROGRAM=ok\\n\"\n"
@@ -160,7 +162,7 @@ func wu23R1DocumentToolsRun(t *testing.T, god bool) {
 	}
 	python, err := exec.LookPath("python3")
 	if err != nil {
-		t.Fatalf("BLOCKED: real Python interpreter unavailable — required by founder's document-tool execution test: %v", err)
+		t.Fatalf("BLOCKED: real Python interpreter unavailable — the document-tool execution rows need it: %v", err)
 	}
 	// A real launcher delegates to the actual interpreter. It never prints a
 	// fabricated document result; the bundled ZIP/XML inspector does the work.
@@ -205,11 +207,14 @@ func wu23R1DocumentToolsRun(t *testing.T, god bool) {
 	if got := wu23R1DocumentJSON(t, result.ForLLM); !reflect.DeepEqual(got, want) {
 		t.Errorf("bundled document inspector actual=%#v want=%#v from literal XML", got, want)
 	}
-	launcher, launcherErr := os.ReadFile(filepath.Join(f.Work, documentCacheDirName, "managed-launcher.txt"))
+	// The keyed document cache: <data>/cache/documents/workspaces/<id>/work —
+	// the cache no longer lives inside the working folder.
+	movedCache := filepath.Join(f.Home, "cache", "documents", "workspaces", "alpha", "work")
+	launcher, launcherErr := os.ReadFile(filepath.Join(movedCache, "managed-launcher.txt"))
 	if launcherErr != nil || string(launcher) != "managed-prefix\n" {
 		t.Errorf("document command fell through to a host interpreter instead of executing managed prefix: bytes=%q err=%v", launcher, launcherErr)
 	}
-	cache := filepath.Join(f.Work, documentCacheDirName, "document-cache.txt")
+	cache := filepath.Join(movedCache, "document-cache.txt")
 	data, readErr := os.ReadFile(cache)
 	if readErr != nil || string(data) != "document-cache" {
 		t.Errorf("real document cache write=%q err=%v", data, readErr)

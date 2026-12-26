@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/gitevidence"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -191,6 +192,12 @@ func (r *LastMemberCommitResolver) ResetMemberCheckout(planID, taskID, hash stri
 		if rmErr := gitevidence.RemoveIsolatedCheckout(workDir, target); rmErr != nil {
 			return "", fmt.Errorf("plan_engine: member resume checkout: remove stale tree %s: %w", target, rmErr)
 		}
+	}
+	// Programs installed for the prior tree must not serve the new one. They
+	// live beside the tree, and may outlast it after a failed removal.
+	key := environmentsetup.WorkspaceKey(t.WorkspaceID) + "/" + resumeDirName + "/" + taskID
+	if rmErr := environmentsetup.RemoveWorkdirPlaces(r.home, key); rmErr != nil {
+		return "", fmt.Errorf("plan_engine: member resume checkout: remove what is installed for the earlier tree %s: %w", key, rmErr)
 	}
 	if !ok || hash == "" {
 		return "", nil

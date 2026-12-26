@@ -77,19 +77,22 @@ func requireCommittedShared(t *testing.T, dataRoot string) *Target {
 }
 
 func TestBeginInstallWorkspaceCreatesReservedSubtree(t *testing.T) {
-	ws := t.TempDir()
-	target, err := BeginInstall(t.TempDir(), ws, ScopeWorkspace)
+	root, evalErr := filepath.EvalSymlinks(t.TempDir())
+	if evalErr != nil {
+		t.Fatal(evalErr)
+	}
+	ws := filepath.Join(root, "workspaces", "ws1", "work")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target, err := BeginInstall(root, ws, ScopeWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = target.Abort() })
-	resolved, err := filepath.EvalSymlinks(ws)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := filepath.Join(resolved, ".omnipus", "env")
+	want := filepath.Join(root, "toolchains", "environment", "local", "workspaces", "ws1", "work", "env")
 	if target.Prefix() != want {
-		t.Fatalf("prefix = %q, want %q", target.Prefix(), want)
+		t.Fatalf("prefix = %q, want the keyed place %q", target.Prefix(), want)
 	}
 	for _, dir := range []string{target.Prefix(), target.Cache(), target.Tmp()} {
 		info, err := os.Stat(dir)
@@ -279,6 +282,11 @@ func TestSharedCommitRequiresNonEmptyTree(t *testing.T) {
 
 func TestRuntimeEnvPathsViews(t *testing.T) {
 	dataRoot := t.TempDir()
+	// Views are reported with resolved paths; resolve the temp root once so the expectations compare like for like.
+	dataRoot, err := filepath.EvalSymlinks(dataRoot)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ws := t.TempDir()
 
 	// Nothing installed yet: empty view, no error.
@@ -325,10 +333,17 @@ func TestRuntimeEnvPathsViews(t *testing.T) {
 	if len(env.BinDirs) != 2 || env.BinDirs[0] != wantNewest || env.BinDirs[1] != wantOlder {
 		t.Fatalf("bin dirs = %v, want [%s %s]", env.BinDirs, wantNewest, wantOlder)
 	}
-	// Shared dirs are read/execute for runtime; never in Writable.
+	// Shared dirs are read/execute for runtime; never in Writable. The
+	// workspace's own writable pair now lives at its keyed place under the
+	// data root, so "under the data root" no longer separates them from the
+	// shared store — the shared store subtree itself must never appear.
+	sharedStore := filepath.Join(dataRoot, "toolchains", "environment", "shared")
 	for _, w := range env.Writable {
-		if strings.HasPrefix(w, dataRoot) {
+		if strings.HasPrefix(w, sharedStore) {
 			t.Fatalf("shared store leaked into writable: %s", w)
+		}
+		if !strings.HasPrefix(w, filepath.Join(dataRoot, "toolchains", "environment", "local")) {
+			t.Fatalf("workspace writable %s must live at the keyed place under the data root", w)
 		}
 	}
 }

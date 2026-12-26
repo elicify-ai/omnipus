@@ -234,7 +234,7 @@ type ExecTool struct {
 // SetDocumentRuntime makes the versioned document toolchain reachable from
 // this bash tool. ADR-090 environment-setup: every native agent gets the
 // same read+execute view of the shared prefix; writable state (the cache)
-// is resolved per turn INSIDE the turn's authorized root, and there is no
+// is resolved per turn from the turn's work folder, and there is no
 // Admin write grant — installation goes through environment_setup, not a
 // bash finalizer (ES-FR-03/04).
 func (t *ExecTool) SetDocumentRuntime(layout documentruntime.Layout) {
@@ -642,6 +642,10 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	// The God Mode policy is derived without the turn's projects; name them so
 	// links inside them are not followed there either. Nil outside God Mode.
 	addNoLinkRoots(ctx, lim.KernelPolicy)
+	if t.godMode && lim.KernelPolicy != nil {
+		floor := withOwnProgramRules(*lim.KernelPolicy, rtLayer)
+		lim.KernelPolicy = &floor
+	}
 	lim.WorkspaceDir = cwd
 	// D-13 fix (2026-09-24 security review): a D8 network escalation that
 	// widened this call's kernel port rule also (grantEgressHosts) pushed
@@ -692,7 +696,8 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	// floor already carries this turn's runtime allowances (they rode into
 	// ResolveLimits above, before the denial), so the protected files stay
 	// denied while the managed runtime, document prefix and cache stay
-	// reachable — amendment §2 D7, fix round 1.
+	// reachable — amendment §2 D7, fix round 1. The installed programs' cache
+	// and temp folders are added above, from the same rules as an ordinary turn.
 	if !t.godMode {
 		kernelPolicy, kpErr := t.turnKernelPolicy(ctx, cwd, rtLayer, docLayer, perm)
 		if kpErr != nil {
@@ -911,6 +916,8 @@ func (t *ExecTool) turnKernelPolicy(ctx context.Context, cwd string, rt environm
 	// additively for the child env composition; the denial no longer depends
 	// on it.
 	allowRoots := turnAllowRoots(rt, doc, authored.HomeGuard.SkillFolders)
+	otherPrograms := existingFolders(setupPrograms(authored))
+	allowRoots = append(allowRoots, otherPrograms...)
 	var policy *sandbox.SandboxPolicy
 	if perm == nil {
 		policy, err = sandbox.KernelPolicyForTurn(authored, allowRoots...)
@@ -927,6 +934,9 @@ func (t *ExecTool) turnKernelPolicy(ctx context.Context, cwd string, rt environm
 	augmented, err := t.augmentKernelPolicy(*policy, cwd, rt, doc)
 	if err != nil {
 		return nil, fmt.Errorf("apply runtime sandbox access: %w", err)
+	}
+	for _, programs := range otherPrograms {
+		augmented.NoLinkRoots = append(augmented.NoLinkRoots, programsNoLinkRoot(programs.Path))
 	}
 	return &augmented, nil
 }

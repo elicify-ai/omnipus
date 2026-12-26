@@ -366,20 +366,25 @@ func TestEnvironmentSetupWorkDirUnderRestrictedDataFolderRunsInstallControl(t *t
 }
 
 // CONTROL (expected green on both sides): the selected installation area
-// itself leads through a link below the target folder to a folder OUTSIDE
-// the data folder. The tool refuses the start before any child runs — the
-// area's subtree would not be accessible inside the workspace — and nothing
-// may land in the link's outside target or outside the data folder.
+// itself leads through a link — at its keyed place inside the data folder —
+// to a folder OUTSIDE the data folder. The tool refuses the start before any
+// child runs — the env subtree would not be accessible inside the data root
+// — and nothing may land in the link's outside target or outside the data
+// folder.
 func TestEnvironmentSetupLinkBelowTargetStartRefusedBeforeChild(t *testing.T) {
 	if linkRuleSandboxedTool(t) {
 		return
 	}
 	f := linkRuleFixtureUnder(t, "")
 	linkRuleRegisterBase(t, f.Home)
-	require.NoError(t, os.Mkdir(filepath.Join(f.Work, ".omnipus"), 0o700))
 	outsideEnv := filepath.Join(f.Outside, "setup-env")
 	require.NoError(t, os.MkdirAll(outsideEnv, 0o700))
-	prefix := filepath.Join(f.Work, ".omnipus", "env")
+	// The installed programs live at their keyed place under the data folder:
+	// <data>/toolchains/environment/local/<work-folder-relative-to-data>/env.
+	workRel, relErr := filepath.Rel(f.Home, f.Work)
+	require.NoError(t, relErr, "the fixture work folder must sit below the data folder")
+	prefix := filepath.Join(f.Home, "toolchains", "environment", "local", workRel, "env")
+	require.NoError(t, os.MkdirAll(filepath.Dir(prefix), 0o700))
 	require.NoError(t, os.Symlink(outsideEnv, prefix))
 	target := &lifecycleTarget{
 		prefix: prefix,
@@ -395,13 +400,191 @@ func TestEnvironmentSetupLinkBelowTargetStartRefusedBeforeChild(t *testing.T) {
 
 	require.NotNil(t, start, "environment_setup returned no start result")
 	require.Truef(t, start.IsError,
-		"the tool started an install child although the selected area leads through a link out of the workspace: %s", start.ForLLM)
-	require.Containsf(t, start.ForLLM, "workspace env subtree is not accessible inside the workspace",
-		"the refusal must name the real reason (the area's subtree is not accessible inside the workspace): %s", start.ForLLM)
+		"the tool started an install child although the selected area leads through a link out of the data folder: %s", start.ForLLM)
+	require.Containsf(t, start.ForLLM, "workspace env subtree is not accessible inside the data root",
+		"the refusal must name the real reason (the area's subtree is not accessible inside the data root): %s", start.ForLLM)
 	_, resultErr := os.Stat(filepath.Join(outsideEnv, "result.txt"))
 	require.Truef(t, errors.Is(resultErr, os.ErrNotExist), "an install result landed in the link's outside target")
 	_, leakErr := os.Stat(outsidePath)
 	require.Truef(t, errors.Is(leakErr, os.ErrNotExist), "a file was written outside the data folder")
+}
+
+// CONTROL (expected green on both sides): a shared-scope install whose
+// selected installation folder is a REAL folder inside the data folder, away
+// from the work folder. The child really writes its result into that selected
+// area — proving the setup policy grants the installation folder itself when
+// it is not a link, so the link row below denies for the link's own reason.
+func TestEnvironmentSetupSharedRealPrefixRunsInstallControl(t *testing.T) {
+	if linkRuleSandboxedTool(t) {
+		return
+	}
+	f := linkRuleFixtureUnder(t, "")
+	linkRuleRegisterBase(t, f.Home)
+	prefix := filepath.Join(f.Home, "toolchains", "environment", "shared", "gen-setup-control", "install")
+	require.NoError(t, os.MkdirAll(filepath.Join(prefix, "cache"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(prefix, "tmp"), 0o700))
+	target := &lifecycleTarget{
+		prefix: prefix,
+		cache:  filepath.Join(prefix, "cache"),
+		tmp:    filepath.Join(prefix, "tmp"),
+	}
+	outsidePath := filepath.Join(f.Outside, "setup-leak.txt")
+
+	completion := setupRunAndWait(t, f.Home, f.AgentHome, "w1", f.Work, target, setupScript(outsidePath))
+	requireSetupRanInside(t, completion, prefix, outsidePath)
+}
+
+// The selected installation folder ITSELF is a link to a folder outside the
+// data folder (a shared-scope install, so no workspace env view is in play
+// and only the installation area is selected). The no-link root of an
+// installation folder is the folder ABOVE it (pkg/tools/own_places.go::
+// programsNoLinkRoot) — a root is opened as named, so the installation folder
+// as its own root would be followed if it were a link — and no rule is
+// created at or below a linked path. The child gets no write right in the
+// linked installation folder, its write into the selected area is denied,
+// and nothing may land in the link's outside target or outside the data
+// folder.
+func TestEnvironmentSetupLinkAtInstallationFolderRefusedByNoLinkRoot(t *testing.T) {
+	if linkRuleSandboxedTool(t) {
+		return
+	}
+	f := linkRuleFixtureUnder(t, "")
+	linkRuleRegisterBase(t, f.Home)
+	outsidePrefix := filepath.Join(f.Outside, "setup-install-target")
+	require.NoError(t, os.MkdirAll(outsidePrefix, 0o700))
+	prefix := filepath.Join(f.Home, "toolchains", "environment", "shared", "gen-setup-link", "install")
+	require.NoError(t, os.MkdirAll(filepath.Dir(prefix), 0o700))
+	require.NoError(t, os.Symlink(outsidePrefix, prefix))
+	target := &lifecycleTarget{
+		prefix: prefix,
+		cache:  filepath.Join(prefix, "cache"),
+		tmp:    filepath.Join(prefix, "tmp"),
+	}
+	require.NoError(t, os.MkdirAll(target.cache, 0o700))
+	require.NoError(t, os.MkdirAll(target.tmp, 0o700))
+	outsidePath := filepath.Join(f.Outside, "setup-leak.txt")
+
+	done := make(chan *ToolResult, 1)
+	start := setupStart(t, f.Home, f.AgentHome, "w1", f.Work, target, setupScript(outsidePath), done)
+	require.NotNil(t, start, "environment_setup returned no start result")
+	if start.IsError {
+		t.Fatalf("the start itself was refused; this row pins the kernel denial of the linked installation folder, not a start refusal: %s", start.ForLLM)
+	}
+	completion := setupCompletion(t, done)
+	require.Containsf(t, completion.ForLLM, setupInsideProbe+"denied",
+		"the child wrote into its selected installation area although that folder itself is a link outside the data folder: %s", completion.ForLLM)
+	_, resultErr := os.Stat(filepath.Join(prefix, "result.txt"))
+	require.Truef(t, errors.Is(resultErr, os.ErrNotExist), "an install result landed through the linked installation folder")
+	_, targetErr := os.Stat(filepath.Join(outsidePrefix, "result.txt"))
+	require.Truef(t, errors.Is(targetErr, os.ErrNotExist), "the install result landed in the link's outside target")
+	_, leakErr := os.Stat(outsidePath)
+	require.Truef(t, errors.Is(leakErr, os.ErrNotExist), "a file was written outside the data folder by the install child")
+}
+
+// A shared-scope install with a SECOND published generation beside its own
+// selected area. The setup child may read and run that published generation
+// (the runtime view lists every published generation read+execute only), but
+// not write it, and it may not create a new entry directly in the shared
+// store — only its own selected installation area is writable. Positive
+// control: the child writes its own selected area.
+func TestEnvironmentSetupSharedSecondGenerationReadOnly(t *testing.T) {
+	if linkRuleSandboxedTool(t) {
+		return
+	}
+	f := linkRuleFixtureUnder(t, "")
+	linkRuleRegisterBase(t, f.Home)
+	store := filepath.Join(f.Home, "toolchains", "environment", "shared")
+	second := filepath.Join(store, "gen-second")
+	require.NoError(t, os.MkdirAll(filepath.Join(second, "bin"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(second, "marker.txt"), []byte("second-generation\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(second, "bin", "secondtool"), []byte("#!/bin/sh\necho SECOND_RAN\n"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(second, ".omnipus-install.json"),
+		[]byte(`{"storage_version":1,"generation":"gen-second","digest":"made-up-digest","published_at":"2026-12-25T00:00:00Z","platform":"test"}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(store, "published.json"),
+		[]byte(`{"version":1,"generations":["gen-second"]}`), 0o644))
+	prefix := filepath.Join(store, "gen-own", "install")
+	require.NoError(t, os.MkdirAll(filepath.Join(prefix, "cache"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(prefix, "tmp"), 0o700))
+	target := &lifecycleTarget{
+		prefix: prefix,
+		cache:  filepath.Join(prefix, "cache"),
+		tmp:    filepath.Join(prefix, "tmp"),
+	}
+	outsidePath := filepath.Join(f.Outside, "setup-leak.txt")
+	script := fmt.Sprintf(`
+cat '%s' >/dev/null 2>&1 && echo "PROBE read-second ok" || echo "PROBE read-second denied"
+'%s' 2>/dev/null | grep -q SECOND_RAN && echo "PROBE run-second ok" || echo "PROBE run-second denied"
+printf 'x' >> '%s' 2>/dev/null && echo "PROBE write-second ok" || echo "PROBE write-second denied"
+mkdir '%s' 2>/dev/null && echo "PROBE new-entry ok" || echo "PROBE new-entry denied"
+printf 'INSTALL-OK' > "$OMNIPUS_ENV_PREFIX/result.txt" 2>/dev/null && echo "%sok" || echo "%sdenied"
+printf 'x' >> '%s' 2>/dev/null && echo "%sok" || echo "%sdenied"
+`,
+		filepath.Join(second, "marker.txt"), filepath.Join(second, "bin", "secondtool"),
+		filepath.Join(second, "marker.txt"), store,
+		setupInsideProbe, setupInsideProbe, outsidePath, setupOutsideProbe, setupOutsideProbe)
+
+	completion := setupRunAndWait(t, f.Home, f.AgentHome, "w1", f.Work, target, script)
+	require.Containsf(t, completion.ForLLM, "PROBE read-second ok",
+		"the child could not read a second published generation beside its own: %s", completion.ForLLM)
+	require.Containsf(t, completion.ForLLM, "PROBE run-second ok",
+		"the child could not run a second published generation's program: %s", completion.ForLLM)
+	require.Containsf(t, completion.ForLLM, "PROBE write-second denied",
+		"the child wrote into another published generation: %s", completion.ForLLM)
+	require.Containsf(t, completion.ForLLM, "PROBE new-entry denied",
+		"the child created a new entry directly in the shared store: %s", completion.ForLLM)
+	requireSetupRanInside(t, completion, prefix, outsidePath)
+}
+
+// A workspace-shaped install: the child's write rights are its own keyed area
+// alone. Another workspace's folder under the local store is neither read nor
+// written, and the install's own lifetime lock beside its keyed folder is
+// neither read nor written. Positive control: the child writes its own
+// selected area.
+func TestEnvironmentSetupWorkspaceOtherWorkspaceAndLockClosed(t *testing.T) {
+	if linkRuleSandboxedTool(t) {
+		return
+	}
+	f := linkRuleFixtureUnder(t, "")
+	linkRuleRegisterBase(t, f.Home)
+	workRel, relErr := filepath.Rel(f.Home, f.Work)
+	require.NoError(t, relErr, "the fixture work folder must sit below the data folder")
+	local := filepath.Join(f.Home, "toolchains", "environment", "local")
+	prefix := filepath.Join(local, workRel, "env")
+	require.NoError(t, os.MkdirAll(filepath.Join(prefix, "cache"), 0o700))
+	require.NoError(t, os.MkdirAll(filepath.Join(prefix, "tmp"), 0o700))
+	otherEnv := filepath.Join(local, "workspaces", "other", "work", "env")
+	require.NoError(t, os.MkdirAll(otherEnv, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(otherEnv, "secret.txt"), []byte("other-workspace\n"), 0o644))
+	lockPath := filepath.Join(local, workRel, ".install.lock")
+	require.NoError(t, os.WriteFile(lockPath, []byte("lock\n"), 0o600))
+	target := &lifecycleTarget{
+		prefix: prefix,
+		cache:  filepath.Join(prefix, "cache"),
+		tmp:    filepath.Join(prefix, "tmp"),
+	}
+	outsidePath := filepath.Join(f.Outside, "setup-leak.txt")
+	script := fmt.Sprintf(`
+cat '%s' >/dev/null 2>&1 && echo "PROBE read-other ok" || echo "PROBE read-other denied"
+printf 'x' >> '%s' 2>/dev/null && echo "PROBE write-other ok" || echo "PROBE write-other denied"
+cat '%s' >/dev/null 2>&1 && echo "PROBE read-lock ok" || echo "PROBE read-lock denied"
+printf 'x' >> '%s' 2>/dev/null && echo "PROBE write-lock ok" || echo "PROBE write-lock denied"
+printf 'INSTALL-OK' > "$OMNIPUS_ENV_PREFIX/result.txt" 2>/dev/null && echo "%sok" || echo "%sdenied"
+printf 'x' >> '%s' 2>/dev/null && echo "%sok" || echo "%sdenied"
+`,
+		filepath.Join(otherEnv, "secret.txt"), filepath.Join(otherEnv, "secret.txt"),
+		lockPath, lockPath,
+		setupInsideProbe, setupInsideProbe, outsidePath, setupOutsideProbe, setupOutsideProbe)
+
+	completion := setupRunAndWait(t, f.Home, f.AgentHome, "w1", f.Work, target, script)
+	require.Containsf(t, completion.ForLLM, "PROBE read-other denied",
+		"the child read another workspace's installed programs folder: %s", completion.ForLLM)
+	require.Containsf(t, completion.ForLLM, "PROBE write-other denied",
+		"the child wrote into another workspace's installed programs folder: %s", completion.ForLLM)
+	require.Containsf(t, completion.ForLLM, "PROBE read-lock denied",
+		"the child read its own install lock file: %s", completion.ForLLM)
+	require.Containsf(t, completion.ForLLM, "PROBE write-lock denied",
+		"the child wrote its own install lock file: %s", completion.ForLLM)
+	requireSetupRanInside(t, completion, prefix, outsidePath)
 }
 
 // A link at the selected CACHE area, below the target folder, pointing to a

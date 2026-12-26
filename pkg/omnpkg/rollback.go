@@ -1,11 +1,19 @@
 package omnpkg
 
+import (
+	"errors"
+
+	"github.com/elicify-ai/omnipus/pkg/agentstore"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
+)
+
 // RollbackPlan carries the C1–C2 compensation steps (Rollback contract,
 // revision 7: C3/C4 are retired — the agent is invisible until commit, so no
 // reload step exists and a rollback answer never carries an activation).
 // C1 is the two places membership/edges leave the core: remove X's team entry,
-// then remove every delegation edge involving X. C2 is DiscardPending(X)'s two
-// places: delete X.pending first, then delete agents/X/ with everything in it.
+// then remove every delegation edge involving X. C2 is DiscardPending(X)'s
+// places: delete X.pending first, then delete agents/X/ with everything in it,
+// then the programs installed for X and its document cache.
 // A nil step function is a place with nothing to undo.
 type RollbackPlan struct {
 	// MembershipAttempted records that the membership write (E8) was attempted,
@@ -27,6 +35,9 @@ const (
 	LeftoverDelegation    = "delegation_edges"
 	LeftoverPendingRecord = "pending_record"
 	LeftoverAgentFolder   = "agent_folder"
+	// LeftoverInstalledPrograms names what lies beside a work folder: the
+	// programs installed for it and its document cache.
+	LeftoverInstalledPrograms = "installed_programs_or_document_cache"
 	// LeftoverAgentRecord names an agent the import had already published
 	// that an undo could not remove (slice B2, B2A-18).
 	LeftoverAgentRecord = "agent_record"
@@ -35,6 +46,36 @@ const (
 	// it is kept and never makes an undo incomplete.
 	LeftoverUnverifiedAddition = "unverified_addition"
 )
+
+// DiscardLeftovers names what a failed discard of a pending agent left. An
+// error that does not say (agentstore.DiscardError) names the record and the
+// folder.
+func DiscardLeftovers(err error) []string {
+	var d *agentstore.DiscardError
+	if !errors.As(err, &d) {
+		return []string{LeftoverPendingRecord, LeftoverAgentFolder}
+	}
+	var left []string
+	if d.PendingRecord {
+		left = append(left, LeftoverPendingRecord)
+	}
+	if d.AgentFolder {
+		left = append(left, LeftoverAgentFolder)
+	}
+	if d.InstalledPlaces {
+		left = append(left, LeftoverInstalledPrograms)
+	}
+	return left
+}
+
+// ItemLeftover names what a failed undo of an item left: only its installed
+// programs or document cache, or else the item as "<kind>:<target>".
+func ItemLeftover(e *ItemUndoError) string {
+	if errors.Is(e, environmentsetup.ErrPlacesRemain) {
+		return LeftoverInstalledPrograms
+	}
+	return e.Item.Kind + ":" + e.Item.Target
+}
 
 // MaxLeftoversListed is how many leftovers an answer lists; leftover_count
 // gives the full number (CA ruling 80).
@@ -86,7 +127,7 @@ func RunRollback(plan RollbackPlan) CompensationResult {
 		}
 	}
 	if err := runPlace(plan.DiscardPendingRecord); err != nil {
-		fail(StepC2, err, LeftoverPendingRecord, LeftoverAgentFolder)
+		fail(StepC2, err, DiscardLeftovers(err)...)
 	} else if err := runPlace(plan.DiscardPendingFolder); err != nil {
 		fail(StepC2, err, LeftoverAgentFolder)
 	}

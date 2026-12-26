@@ -730,7 +730,7 @@ func (t *WebServeTool) executeDev(ctx context.Context, rawPath, command string, 
 	// from the same authored FSPolicy that ResolvePath used to validate rawPath
 	// above — so the served directory and the child's kernel write grant come
 	// from one decision rather than two.
-	kernelPolicy, kpErr := sandbox.KernelPolicyForTurn(policy)
+	kernelPolicy, kpErr := devServerKernelPolicy(policy)
 	if kpErr != nil {
 		t.devReg.Unregister(token)
 		return ErrorResult(fmt.Sprintf("web_serve: sandbox policy error: %v", kpErr))

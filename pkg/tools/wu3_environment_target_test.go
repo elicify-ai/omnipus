@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// FR-040 / BDD-4.8 / WU3 ruling Q1. Real public asynchronous execution, real
+// FR-040 / BDD-4.8. Real public asynchronous execution, real
 // storage adapter and real child. A terminal callback is awaited before cleanup.
 func TestWU3EnvironmentSetupWorkspaceIDUsesTargetWithoutMovingAnchor(t *testing.T) {
 	home := t.TempDir()
@@ -37,13 +37,14 @@ func TestWU3EnvironmentSetupWorkspaceIDUsesTargetWithoutMovingAnchor(t *testing.
 	}
 	require.False(t, completed.IsError, "real child must succeed, not a false target failure: %s", completed.ForLLM)
 	assert.Contains(t, completed.ForLLM, "wu3-environment-control", "positive child execution marker")
-	targetReal, err := filepath.EvalSymlinks(workspace.WorkDir(home, "sales"))
-	require.NoError(t, err)
-	assert.Contains(t, start.ForLLM, targetReal, "explicit workspace_id must select Sales storage by filesystem identity")
+	salesEnv := filepath.Join(home, "toolchains", "environment", "local", "workspaces", "sales", "work", "env")
+	assert.Contains(t, start.ForLLM, salesEnv, "explicit workspace_id must state the target's installed programs place below the data folder")
+	defaultEnv := filepath.Join(home, "toolchains", "environment", "local", "workspaces", "default", "work", "env")
+	assert.NotContains(t, start.ForLLM, defaultEnv, "the start text must not name the default workspace's place")
 	runtime, err := environmentsetup.RuntimeEnvPaths(home, workspace.WorkDir(home, "sales"))
 	require.NoError(t, err)
 	assert.NotEmpty(t, runtime.WorkspacePrefix, "target runtime has the real installed workspace layer")
-	_, err = os.Stat(filepath.Join(workspace.WorkDir(home, "default"), ".omnipus", "env"))
+	_, err = os.Stat(filepath.Join(home, "toolchains", "environment", "local", "workspaces", "default", "work", "env"))
 	assert.ErrorIs(t, err, os.ErrNotExist, "caller anchor gets no install")
 	assert.Equal(t, "default", ToolWorkspaceID(ctx), "caller execution scope unchanged")
 	assert.Contains(t, completed.ForLLM, "command success only", "exit zero must not claim dependency readiness")
@@ -70,6 +71,6 @@ func TestWU3EnvironmentSetupUnknownWorkspaceIDRefusedBeforeAllocation(t *testing
 	}
 	assert.True(t, result.IsError, "unknown explicit workspace must be refused, not installed into the caller anchor: %s", result.ForLLM)
 	assert.Contains(t, result.ForLLM, "missing-workspace", "specific invalid target visible")
-	_, err = os.Stat(filepath.Join(workspace.WorkDir(home, "default"), ".omnipus", "env"))
+	_, err = os.Stat(filepath.Join(home, "toolchains", "environment", "local", "workspaces", "default", "work", "env"))
 	assert.ErrorIs(t, err, os.ErrNotExist, "refused target allocates no storage")
 }

@@ -94,14 +94,24 @@ func TestInprocessInstallLockDifferentTargetsIndependent(t *testing.T) {
 // generic script may clear and recreate it), and the grant must remain
 // exactly the prefix.
 func TestWorkspaceLockLivesOutsideInstallerPrefix(t *testing.T) {
-	ws := t.TempDir()
-	target, err := BeginInstall(t.TempDir(), ws, ScopeWorkspace)
+	root, evalErr := filepath.EvalSymlinks(t.TempDir())
+	if evalErr != nil {
+		t.Fatal(evalErr)
+	}
+	ws := filepath.Join(root, "workspaces", "ws1", "work")
+	if err := os.MkdirAll(ws, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target, err := BeginInstall(root, ws, ScopeWorkspace)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = target.Abort() })
 
-	outside := filepath.Join(ws, ".omnipus", ".install.lock")
+	// The lock lives beside the keyed env subtree — reserved metadata under
+	// the data root, never inside the work folder and never inside the
+	// installer-writable prefix.
+	outside := filepath.Join(root, "toolchains", "environment", "local", "workspaces", "ws1", "work", ".install.lock")
 	if _, err := os.Stat(outside); err != nil {
 		t.Fatalf("lifetime lock must exist at %s, outside the prefix: %v", outside, err)
 	}

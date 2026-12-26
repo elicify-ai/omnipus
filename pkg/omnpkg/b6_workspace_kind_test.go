@@ -189,7 +189,7 @@ func TestB6WorkspaceCollect_EmptyInstructionsNoFile(t *testing.T) {
 	assert.NotContains(t, capt.Elements[0].Element.Files, "omnipus/workspaces/ws1/AGENT.md")
 }
 
-// D6-4, F1, CA ruling: a linked AGENT.md refuses the export with reason
+// A linked AGENT.md refuses the export with reason
 // instructions_unreadable; the target's content never appears.
 func TestB6WorkspaceCollect_LinkedInstructionsRefused(t *testing.T) {
 	h := b6Host(t)
@@ -248,8 +248,8 @@ func TestB6WorkspaceCatalog_ListsAllAndUnreadable(t *testing.T) {
 	assert.Equal(t, "The workspace is not included; its agents travel only if chosen.", byID["ws1"].ExcludeEffect)
 	require.Contains(t, byID, "bad")
 	assert.False(t, byID["bad"].Exportable)
-	// Contract: a catalog item's reason is plain English, shown as-is (CA
-	// ruling 56 follow-up), never a code.
+	// Contract: a catalog item's reason is plain English, shown as-is,
+	// never a code.
 	assert.Equal(t, "The settings of this workspace could not be read, so it can't be exported now.", byID["bad"].Reason)
 }
 
@@ -398,7 +398,7 @@ func TestB6KnowledgeCollect_DescriptorAndNotes(t *testing.T) {
 	assert.JSONEq(t, `{"folder":"kb","markers":[".obsidian"]}`, string(b6File(t, el, "omnipus/workspaces/ws1/kb/1.json")))
 }
 
-// CA ruling (4): the knowledge base that is the work folder itself has id
+// The knowledge base that is the work folder itself has id
 // "<ws>/." and folder "."; "." is never a path step the capture is asked to
 // open (the reader sees only real folder names under work/).
 func TestB6KnowledgeRootBase_DotIsNeverAPathStep(t *testing.T) {
@@ -437,21 +437,30 @@ func TestB6KnowledgeRootBase_DotIsNeverAPathStep(t *testing.T) {
 	}
 }
 
-// CA ruling 17:30Z: the installed runtimes folder work/.omnipus is out of
-// every export. Normal work files next to it are carried; each runtime is a
+// The installed runtimes folder work/.omnipus is out of every export.
+// Normal work files next to it are carried; each runtime is a
 // not_carried row by name; nothing under a runtime is listed or read.
 func TestB6WorkFilesCollect_InstalledRuntimesLeftOut(t *testing.T) {
 	h := newFakeHost(t)
 	b6Team(t, h.Home())
 	work := workspace.WorkDir(h.Home(), "ws1")
+	// The installed runtimes live at their keyed place outside the working
+	// folder: <data>/toolchains/environment/local/workspaces/<id>/work/env.
+	envRoot := filepath.Join(h.Home(), "toolchains", "environment", "local", "workspaces", "ws1", "work", "env")
 	for rel, body := range map[string]string{
 		"notes/a.md": "note",
 		"report.txt": "report",
-		".omnipus/env/libreoffice/program/soffice": "CANARY_RUNTIME",
-		".omnipus/env/python/bin/python3":          "CANARY_RUNTIME",
-		".omnipus/env.lock":                        "lock",
 	} {
 		p := filepath.Join(work, filepath.FromSlash(rel))
+		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
+	}
+	for rel, body := range map[string]string{
+		"libreoffice/program/soffice": "CANARY_RUNTIME",
+		"python/bin/python3":          "CANARY_RUNTIME",
+		"env.lock":                    "lock",
+	} {
+		p := filepath.Join(envRoot, filepath.FromSlash(rel))
 		require.NoError(t, os.MkdirAll(filepath.Dir(p), 0o700))
 		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
 	}

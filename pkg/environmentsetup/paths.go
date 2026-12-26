@@ -14,52 +14,9 @@ import (
 	"strings"
 )
 
-// Reserved workspace layout (ADR-090 environment-setup spec, ES-FR-03).
-// .omnipus is the reserved metadata dir; everything a setup writes in
-// workspace scope lives under .omnipus/env and nowhere else, so the setup
-// child's sandbox write rule can be exactly that subtree. The prefix lifetime
-// lock sits directly in .omnipus — reserved metadata, but OUTSIDE the
-// installer-writable prefix — so a generic installer that clears and
-// recreates its prefix cannot unlink the lock while it runs.
-const (
-	workspaceMetaRelative = ".omnipus"
-	workspaceEnvRelative  = workspaceMetaRelative + "/env"
-)
-
-// WorkspaceEnvRoot returns the reserved workspace env subtree for an
-// authorized workspace root, resolving symlinks on the workspace root itself
-// (a canonical root symlink is allowed) so grants and checks agree on the
-// real location. The workspace root must be an existing directory.
-func WorkspaceEnvRoot(workspaceRoot string) (string, error) {
-	root, err := resolveExistingDir("workspace root", workspaceRoot)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(root, filepath.FromSlash(workspaceEnvRelative)), nil
-}
-
-// WorkspaceEnvPaths returns the sandbox-relevant shape of the workspace env
-// subtree: the whole subtree is the writable root; there are no agent-managed
-// read/execute-only parts here (agents already hold workspace access).
-func WorkspaceEnvPaths(workspaceRoot string) (Paths, error) {
-	root, err := WorkspaceEnvRoot(workspaceRoot)
-	if err != nil {
-		return Paths{}, err
-	}
-	return Paths{Root: root, Writable: []string{root}}, nil
-}
-
-// WorkspaceCacheDir is the workspace env's writable cache directory. Setup
-// children get it via EnvVarCache; ordinary turns get it as writable so
-// installed tools can cache without touching anything else in the workspace.
-func WorkspaceCacheDir(envRoot string) string { return filepath.Join(envRoot, "cache") }
-
-// WorkspaceTmpDir is the workspace env's writable temp directory.
-func WorkspaceTmpDir(envRoot string) string { return filepath.Join(envRoot, "tmp") }
-
 // openConfinedRoot opens a root-confined os.Root handle on an existing,
 // resolved directory. Every creation and read beneath an authorized root
-// (workspace root, shared store) is rooted here, so a pre-existing symlink
+// (the data root, the shared store) is rooted here, so a pre-existing symlink
 // below the root is refused instead of being followed out of the authorized
 // area.
 func openConfinedRoot(what, dir string) (*os.Root, error) {
@@ -72,7 +29,7 @@ func openConfinedRoot(what, dir string) (*os.Root, error) {
 
 // mkdirConfined creates rel (with parents) beneath root. os.Root refuses to
 // traverse a symlink whose target lies outside root, so a planted
-// <ws>/.omnipus -> /outside link cannot redirect creation.
+// <data>/toolchains -> /outside link cannot redirect creation.
 func mkdirConfined(root *os.Root, what, rel string) error {
 	if err := root.MkdirAll(rel, 0o755); err != nil {
 		return fmt.Errorf("create %s: %w", what, err)

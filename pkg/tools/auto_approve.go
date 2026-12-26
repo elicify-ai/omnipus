@@ -469,6 +469,9 @@ func autoPathCovered(policy fspolicy.FSPolicy, realPath string) (bool, string) {
 	if policy.WorkDir != "" && fspolicy.CoversForGrant(policy.WorkDir, realPath) {
 		return true, ""
 	}
+	if _, own := fspolicy.OwnPlaceFor(realPath, policy); own {
+		return true, "" // ResolvePath already decided what a write may touch
+	}
 	for _, root := range policy.AllowedRoots {
 		if fspolicy.CoversForGrant(root, realPath) {
 			return true, ""

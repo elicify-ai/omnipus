@@ -24,6 +24,7 @@ import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
@@ -1630,6 +1631,8 @@ type restAPIHandleWorkspaceDelete struct {
 	actor              string
 	mediaCascadeFailed bool
 	dirRemoveFailed    bool
+	placesRemoveFailed bool // installed programs or document cache left behind
+	installRunning     bool // the reason: an installation is running there
 	mainsReleaseFailed bool
 	// expectedRevision is the combined revision an import's Undo expects
 	// (B6 D6-11); "" for every ordinary delete. checkBeforeRemoval compares
@@ -1947,6 +1950,18 @@ func (rd *restAPIHandleWorkspaceDelete) removeMediaAndDirectory() {
 		rd.dirRemoveFailed = true
 		logsafeWarn("rest: delete workspace: cascade dir", "id", rd.id, "dir", wsDir, "error", err)
 	}
+	rd.removeProgramsAndCache()
+}
+
+// removeProgramsAndCache removes the installed programs and document caches of
+// all work folders of the workspace. They live beside the workspace folder in
+// the data folder, so the wipe above does not reach them.
+func (rd *restAPIHandleWorkspaceDelete) removeProgramsAndCache() {
+	rd.placesRemoveFailed, rd.installRunning = false, false
+	if err := environmentsetup.RemoveWorkdirPlaces(rd.a.homePath, environmentsetup.WorkspaceKey(rd.id)); err != nil {
+		rd.placesRemoveFailed, rd.installRunning = true, errors.Is(err, environmentsetup.ErrInstallRunning)
+		logsafeWarn("rest: delete workspace: installed programs and document cache", "id", rd.id, "error", err)
+	}
 }
 
 // auditAndRespond audits the deletion outcome and reports any partial cleanup failure.
@@ -1961,6 +1976,7 @@ func (rd *restAPIHandleWorkspaceDelete) auditAndRespond() {
 					"actor":                rd.actor,
 					"media_cascade_failed": rd.mediaCascadeFailed,
 					"dir_remove_failed":    rd.dirRemoveFailed,
+					"places_remove_failed": rd.placesRemoveFailed,
 					"mains_release_failed": rd.mainsReleaseFailed,
 				},
 			},
@@ -1982,9 +1998,13 @@ func (rd *restAPIHandleWorkspaceDelete) auditAndRespond() {
 	// this endpoint. The caller can confirm the workspace itself is gone
 	// via a follow-up GET (404) and inspect whatever survives on disk /
 	// in the media library via GET /workspaces/{id}/media.
-	if rd.mediaCascadeFailed || rd.dirRemoveFailed || rd.mainsReleaseFailed {
+	if rd.mediaCascadeFailed || rd.dirRemoveFailed || rd.mainsReleaseFailed || rd.placesRemoveFailed {
 		msg := "workspace deleted, but media library cleanup failed; see server logs"
 		stage := "remove_media"
+		placesReason := ""
+		if rd.installRunning {
+			placesReason = " because an installation is still running for this workspace"
+		}
 		switch {
 		case rd.mainsReleaseFailed:
 			// A main chat that could not be removed is orphaned: the eligibility
@@ -1997,6 +2017,12 @@ func (rd *restAPIHandleWorkspaceDelete) auditAndRespond() {
 		case rd.dirRemoveFailed:
 			msg = "workspace record deleted, but the on-disk workspace directory could not be fully removed; see server logs"
 			stage = "remove_directory"
+		case !rd.mediaCascadeFailed:
+			msg = "workspace deleted, but its installed programs or document cache could not be fully removed" + placesReason + "; see server logs"
+			stage = "remove_installed_programs"
+		}
+		if rd.placesRemoveFailed && stage != "remove_installed_programs" {
+			msg += ". Its installed programs or document cache could not be fully removed either" + placesReason
 		}
 		writeJSON(rd.w, http.StatusInternalServerError, gen.ConfigurationMutationState{
 			PersistenceStatus: gen.ConfigurationMutationStatePersistenceStatusPartial,

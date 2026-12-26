@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 )
 
 // RecoveryOps is the store edge start-up recovery works through (FR-062,
@@ -25,7 +27,8 @@ type RecoveryOps interface {
 	Leave(wsID, agentID string) error
 	// Join is the idempotent JoinWorkspaceTeam (team entry plus self-row).
 	Join(wsID, agentID string) error
-	// DiscardPending deletes <agentID>.pending and agents/<agentID>/.
+	// DiscardPending deletes <agentID>.pending, agents/<agentID>/ and what is
+	// installed for that folder.
 	DiscardPending(agentID string) error
 	// UnpublishAndDiscard deletes a published record and its folder. Only
 	// called when a committed import cannot be re-joined (FR-062).
@@ -227,7 +230,11 @@ func recoverOne(ctx context.Context, dir, stagingID string, j JournalFile, ops R
 		// CA ruling 119 addendum A: one audit entry per failed journal per
 		// pass, with the journal state (rollback_incomplete, or committed for
 		// a done import whose closing failed) and the error kind only.
-		ops.Audit(string(j.State), strings.Join(j.IDs(), ","), stagingID, recoveryFailedMessage(err), RecoveryLeftovers(j.Items))
+		leftovers := RecoveryLeftovers(j.Items)
+		if errors.Is(err, environmentsetup.ErrPlacesRemain) {
+			leftovers = append(leftovers, LeftoverInstalledPrograms)
+		}
+		ops.Audit(string(j.State), strings.Join(j.IDs(), ","), stagingID, recoveryFailedMessage(err), leftovers)
 	}
 	if len(j.Items) > 0 || j.UndoPolicy == UndoPerson {
 		// A person undo is never finished forward: it continues through
