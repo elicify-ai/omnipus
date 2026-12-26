@@ -57,8 +57,29 @@ def main():
         if len(commits) > MAX_COMMITS:
             die(f"commits.txt lists more than {MAX_COMMITS} commits")
 
+    changed_file = base / "changed-sha.txt"
+    changed = ""
+    if changed_file.is_file():
+        changed_text = ""
+        for raw in changed_file.read_text(encoding="utf-8").splitlines():
+            line = raw.strip()
+            if line and not line.startswith("#"):
+                changed_text = line
+                break
+        if changed_text and changed_text != "pending":
+            if not SHA_PATTERN.fullmatch(changed_text):
+                die("changed-sha.txt is not a full 40-character SHA or pending")
+            changed = changed_text.lower()
+            if changed in seen_shas:
+                die("changed-sha.txt repeats a SHA already listed")
+            if "changed" in seen_labels:
+                die("changed-sha.txt repeats the label changed")
+            commits.append({"label": "changed", "sha": changed})
+            if len(commits) > MAX_COMMITS:
+                die(f"commits.txt lists more than {MAX_COMMITS} commits")
     print(f"matrix={json.dumps({'include': commits})}")
     print(f"has_commits={'true' if commits else 'false'}")
+    print(f"changed={changed or 'prepared'}")
 
 
 if __name__ == "__main__":

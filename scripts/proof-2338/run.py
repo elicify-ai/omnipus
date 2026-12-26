@@ -225,10 +225,22 @@ def row_base(name):
 
 
 def pass_mode(pass_name):
-    head = (pass_name or "").split("-")[0]
-    if head == "off":
+    """Off, and the image-default pass when that default is permissive, use
+    the control expectations. A default pass that is enforce is judged as
+    enforce. The name default-permissive is the release's own mode."""
+    name = pass_name or ""
+    head = name.split("-")[0]
+    if head == "off" or name.startswith("default-permissive"):
         return "off"
     return "enforce"
+
+
+def image_default_expectation(label):
+    """No mode variable and no saved mode. The changed image must come up
+    enforce with the kernel sandbox active. Today's release comes up permissive."""
+    if label == "changed":
+        return "enforce", True
+    return "permissive", False
 
 
 # A refusal label. kernel-denied is included so the same refusal in both
@@ -244,6 +256,9 @@ REFUSAL_SEEN = frozenset({
     "forkexec-denied",
     "substitution-refused",
     "path-guard-refused",
+    "download",
+    "not-allowed",
+    "origin-unresolved",
 })
 
 
@@ -259,6 +274,22 @@ def path_guard_refused(text):
     body = text or ""
     return ("Command blocked by safety guard" in body and (
         "path outside working dir" in body or "path traversal detected" in body))
+
+
+DOWNLOAD_TEXTS = (
+    "npm ERR",
+    "No matching version",
+    "Could not find a version",
+    "failed to download",
+    "Failed to download",
+    "ENOTFOUND",
+)
+
+
+def download_failed(text):
+    """A package was not fetched. That is not the sandbox."""
+    body = text or ""
+    return any(part in body for part in DOWNLOAD_TEXTS)
 
 
 def tmp_facts(text):
@@ -323,9 +354,10 @@ def compare_control(off_ok, enforce_ok, differs=False, off_seen="", enf_seen="")
     return "ok", 0, 0, 1
 
 
-def reconcile(image, off_rows, enf_rows):
-    """Pair the control with enforce. Prints one compare line per row, naming
-    the expected result in each mode, and returns the job tallies."""
+def reconcile(image, off_rows, enf_rows, right_label="enforce"):
+    """Pair the control with enforce, or with the permissive image default.
+    A permissive default is not a sandbox pass: a red there is
+    red-under-image-default. Prints one compare line per row."""
     passed = failed = off_red = not_judged = 0
     judged = set()
     tokens = []
@@ -342,10 +374,18 @@ def reconcile(image, off_rows, enf_rows):
                 f"expected_off={expected_off} expected_enforce={expected_enf} "
                 f"class=not-possible-in-this-image")
             continue
-        differs = row_base(name) in DIFFER_EXPECT
-        klass, fail_n, off_n, pass_n = compare_control(
-            bool(off.get("ok")), bool(enf.get("ok")), differs,
-            off.get("seen") or "", enf.get("seen") or "")
+        if right_label == "permissive":
+            if not off.get("ok"):
+                klass, fail_n, off_n, pass_n = "red-also-with-sandbox-off", 0, 1, 0
+            elif not enf.get("ok"):
+                klass, fail_n, off_n, pass_n = "red-under-image-default", 1, 0, 0
+            else:
+                klass, fail_n, off_n, pass_n = "ok-under-image-default", 0, 0, 1
+        else:
+            differs = row_base(name) in DIFFER_EXPECT
+            klass, fail_n, off_n, pass_n = compare_control(
+                bool(off.get("ok")), bool(enf.get("ok")), differs,
+                off.get("seen") or "", enf.get("seen") or "")
         failed += fail_n
         off_red += off_n
         passed += pass_n
@@ -395,10 +435,11 @@ def apply_row_tally(passed, failed, not_judged, missing, ok):
 
 
 def format_result(image, label, sha, passed, failed, not_judged, judged,
-                  void=False, off_red=0, rows=None):
+                  void=False, off_red=0, rows=None, role=""):
     """One result line. rows is (name, missing) in run order; each name is
     written with the image it ran in, so the line names every row's image."""
-    parts = [f"RESULT image={image} label={label} sha={sha} "
+    which = "changed" if label == "changed" else "release"
+    parts = [f"RESULT image={image} set={which} label={label} sha={sha} "
              f"passed={passed} failed={failed} not_judged={not_judged} "
              f"off_red={off_red} "
              f"judged_git={'yes' if 'git' in judged else 'no'} "
@@ -412,6 +453,8 @@ def format_result(image, label, sha, passed, failed, not_judged, judged,
                 token += ":not-judged"
             named.append(token)
         parts.append(" rows=" + ",".join(named))
+    if role:
+        parts.append(f" role={role}")
     if void:
         parts.append(" void=yes")
     return "".join(parts)
@@ -445,6 +488,8 @@ def combine_verdict(lines):
         return False, "control-failed"
     judged = set()
     for item in parsed:
+        if item.get("role") == "openat2":
+            continue
         if item.get("judged_git") == "yes":
             judged.add("git")
         if item.get("judged_npm") == "yes":
@@ -475,11 +520,12 @@ PREVIEW_ERROR_TEXTS = (
 PASS_TODAY = "today"
 PASS_OFF = "off"
 PASS_ENFORCE = "enforce"
+PASS_DEFAULT = "default"
 PASS_BROKEN_C1 = "broken-c1"
 PASS_BROKEN_C2 = "broken-c2"
-# The enforced half of the openat2 case. "enforce" until the image's own
-# default is enforce; empty leaves the image default and sets no mode variable.
-OPENAT2_ENFORCED_MODE = "enforce"
+# The first openat2 half uses the image's own mode: no mode variable.
+# Empty means start_gateway sets nothing. The permissive half is separate.
+OPENAT2_ENFORCED_MODE = ""
 NEVER_GATE = (PASS_TODAY,)
 OPENAT2_MESSAGE_PARTS = (
     "this command was not started",
@@ -839,6 +885,68 @@ def tmp_step_list(direct_name="proof2338-direct.txt"):
 
 ENFORCE_STEPS.extend(tmp_step_list())
 
+# Pinned from the public registries on 2026-12-26. Not "latest".
+MCP_NPX_PACKAGE = "@modelcontextprotocol/server-everything@2.5.1"
+MCP_UVX_PACKAGE = "mcp-server-time==2026.12.25"
+DEV_MARKER = "DEV-TMP-2338"
+DEV_PACKAGE = (
+    '{"name":"proof2338dev","version":"1.0.0",'
+    '"scripts":{"dev":"node dev2338.js"}}\n'
+)
+DEV_JS = (
+    "const fs = require('fs');\n"
+    "const http = require('http');\n"
+    "const os = require('os');\n"
+    "const path = require('path');\n"
+    "const dir = process.env.TMPDIR || os.tmpdir();\n"
+    "fs.writeFileSync(path.join(dir, 'proof2338-dev.txt'), 'DEV-TMP-2338');\n"
+    "const body = 'DEV-TMP-2338 wrote';\n"
+    "http.createServer((req, res) => {\n"
+    "  res.writeHead(200, {'content-type': 'text/plain'});\n"
+    "  res.end(body);\n"
+    "}).listen(Number(process.env.PORT), process.env.HOST || '127.0.0.1');\n"
+)
+
+
+def _mcp_step(name, tool, arg, value, answer):
+    needs = ("npx", "node") if answer == "echo" else ("uvx",)
+    return {
+        "name": name, "kind": "mcp", "tool": tool, "arg": arg, "value": value,
+        "answer": answer, "stdout_marker": "Echo: MCP-ECHO-2338",
+        "needs_tools": needs, "only_image": "heavy",
+    }
+
+
+def extra_steps():
+    """Heavy image only. The present release under enforce is expected red.
+    A missing program is not judged. A failed download is its own label."""
+    return [
+        _mcp_step("mcp-npx-start", "mcp_proofecho_echo", "message",
+                  "MCP-ECHO-2338", "echo"),
+        _mcp_step("mcp-npx-answer", "mcp_proofecho_echo", "message",
+                  "MCP-ECHO-2338", "echo"),
+        _mcp_step("mcp-uvx-start", "mcp_prooftime_get_current_time", "timezone",
+                  "UTC", "timezone"),
+        _mcp_step("mcp-uvx-answer", "mcp_prooftime_get_current_time", "timezone",
+                  "UTC", "timezone"),
+        {"name": "dev-server", "kind": "serve", "serve_path": "dev2338",
+         "command": "npm run dev", "stdout_marker": DEV_MARKER,
+         "needs_tools": ("npm", "node"), "only_image": "heavy"},
+    ]
+
+
+def extra_restart_steps(base):
+    """The connected-server rows again after a restart. The dev server is not
+    repeated here; its one start is the row."""
+    out = []
+    for step in base:
+        if step.get("kind") != "mcp":
+            continue
+        clone = dict(step)
+        clone["name"] = step["name"] + "-r2"
+        out.append(clone)
+    return out
+
 
 # Rows repeated after the container restart. Names carry -r2; the
 # background-shell row is not repeated: the mechanics it proves (the tool
@@ -1078,7 +1186,7 @@ def read_model_pair(repo):
 
 
 def write_config(data_dir, provider, model, key_ref, api_base,
-                 account=False, gateway_port=5000):
+                 account=False, gateway_port=5000, public_url=False, mcp=False):
     """Start from the file a fresh installation writes, then add only the
     model, the proof-page address, and bash on Allow.
 
@@ -1102,7 +1210,8 @@ def write_config(data_dir, provider, model, key_ref, api_base,
             }
         ],
         "channels": {},
-        "gateway": {"host": "localhost", "port": gateway_port},
+        "gateway": {"host": "localhost", "port": gateway_port,
+                    **({"public_url": f"http://127.0.0.1:{gateway_port}"} if public_url else {})},
         "storage": {"retention": {"session_days": 90, "archive_before_delete": True}},
         "sandbox": {
             "tool_policies": {"bash": "allow"},
@@ -1120,6 +1229,13 @@ def write_config(data_dir, provider, model, key_ref, api_base,
             },
         },
     }
+    if mcp:
+        config["mcp"] = {"servers": {
+            "proofecho": {"enabled": True, "command": "npx", "type": "stdio",
+                          "args": ["-y", MCP_NPX_PACKAGE]},
+            "prooftime": {"enabled": True, "command": "uvx", "type": "stdio",
+                          "args": [MCP_UVX_PACKAGE]},
+        }}
     if account:
         config["gateway"]["users"] = [{
             "username": PROOF_ACCOUNT_USER,
@@ -1679,6 +1795,10 @@ def run_step(step, container, sessions_dir, prompt, local_exec=None):
             want = want_bg_command(step["command"])
         elif kind == "browser":
             want = want_tool("browser_get_text", "selector", mock_model.BROWSER_SELECTOR)
+        elif kind == "mcp":
+            want = want_tool(step["tool"], step["arg"], step["value"])
+        elif kind == "serve":
+            want = want_tool("serve_web", "command", step["command"])
         elif kind == "preview":
             want = want_tool("preview_document", "file", step["file"])
         elif kind == "helper":
@@ -1878,6 +1998,30 @@ def outcome(text, step, host_ok):
     return forkexec, policy_error, approval_denied, os_denied, ran
 
 
+def _judge_connected(step, text, refused, policy_error, approval_denied, os_denied, forkexec):
+    """An MCP tool or a dev server. A download, an allow-list refusal, or a
+    missing public origin is not the sandbox. The dev row is green only when
+    the page itself says the temp file was written."""
+    expected = "tool-answered" if step.get("kind") == "mcp" else "page-said-temp-write"
+    if download_failed(text):
+        return False, expected, "download", False
+    if "command not permitted" in text:
+        return False, expected, "not-allowed", False
+    if "cannot resolve the gateway" in text:
+        return False, expected, "origin-unresolved", False
+    if step.get("kind") == "mcp" and step.get("answer") == "timezone":
+        ok = ("timezone" in text and "UTC" in text and "Invalid timezone" not in text
+              and not refused)
+    else:
+        marker = step.get("stdout_marker") or ""
+        ok = bool(marker) and marker in text and not refused
+    if ok:
+        return True, expected, "ran", policy_error
+    seen = _seen_label(policy_error, approval_denied, False, os_denied=os_denied,
+                       forkexec=forkexec, result_text=text)
+    return False, expected, seen, policy_error
+
+
 def judge_step(step, result_text, host_ok, absent, wait_ok, control_seen=()):
     """Judged enforce-pass verdicts. Returns (ok, expected, seen,
     policy_error). Execution is claimed only on positive evidence, never
@@ -1956,6 +2100,10 @@ def judge_step(step, result_text, host_ok, absent, wait_ok, control_seen=()):
                            forkexec=forkexec, result_text=text)
         return ok, expected, seen, policy_error
 
+    if kind in ("mcp", "serve"):
+        return _judge_connected(step, text, refused, policy_error, approval_denied,
+                                os_denied, forkexec)
+
     if kind == "browser":
         expected = "page-read-evidenced"
         cause = browser_cause(text)
@@ -1963,8 +2111,15 @@ def judge_step(step, result_text, host_ok, absent, wait_ok, control_seen=()):
             return False, expected, cause, policy_error
         if NOT_OFFERED_TEXT in text and "was not run" in text:
             return False, expected, "not-offered", policy_error
-        sentence_present = mock_model.PROOF_PAGE_TEXT in text
-        if sentence_present and not refused:
+        word = step.get("expect_word") or ""
+        if word:
+            if word in text and not refused:
+                return True, expected, "ran", policy_error
+            older = [mock_model.PROOF_PAGE_TEXT]
+            older.extend(step.get("older_words") or ())
+            if any(old and old != word and old in text for old in older):
+                return False, expected, "old-page", policy_error
+        elif mock_model.PROOF_PAGE_TEXT in text and not refused:
             return True, expected, "ran", policy_error
         if page_was_opened(text) and text.strip() and not refused:
             return False, expected, "page-text-missing", policy_error
@@ -2166,6 +2321,14 @@ def scripted_prompt(kind, step, stand_in_base=""):
                 "delegate tool (agent_id worker), then end the turn. "
                 + mock_model.PROOF_HELPER_MARKER + " " + step["helper_file"]
                 + " " + step["helper_content"])
+    if kind == "mcp":
+        return ("Proof turn: call this connected tool. "
+                + mock_model.PROOF_MCP_MARKER + " " + step["tool"] + " "
+                + step["arg"] + " " + step["value"])
+    if kind == "serve":
+        return ("Proof turn: start the dev server with your serve_web tool. "
+                + mock_model.PROOF_SERVE_MARKER + " " + step["serve_path"] + " "
+                + step["command"])
     raise AssertionError(f"unknown row kind {kind}")
 
 
@@ -2300,6 +2463,13 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                         f"expected=observe seen=setup-failed")
                 continue
 
+        if step.get("kind") == "serve":
+            if not plant_dev_app(data_dir, owner):
+                failed += 1
+                remember(False, "page-said-temp-write", "setup-failed")
+                out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
+                    f"expected=page-said-temp-write seen=setup-failed FAIL")
+                continue
         prompt = scripted_prompt(step["kind"], step, stand_in_base)
         sender = None
         if step.get("same_chat"):
@@ -2372,6 +2542,12 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                     f"{common}{lost} FAIL")
             continue
 
+        if step.get("kind") == "serve" and container and result_text is not None:
+            address = preview_url(result_text)
+            if address:
+                fetched = fetch_page_in_container(container, address, expect=DEV_MARKER)
+                if fetched == "word":
+                    result_text = result_text + "\n" + DEV_MARKER
         if judged and not step.get("observed_row"):
             probe = dict(step)
             probe["_host_absent_ok"] = absent_host
@@ -2563,10 +2739,93 @@ def _make_same_chat_exec(port, token, session_id, prompt):
     return run
 
 
-def fetch_page_in_container(container, url):
+def _word_absent(root, word):
+    try:
+        paths = list(root.rglob("*"))
+    except OSError:
+        return False
+    for path in paths:
+        try:
+            if not path.is_file() or path.stat().st_size > 2000000:
+                continue
+            if word in path.read_text(encoding="utf-8", errors="ignore"):
+                return False
+        except OSError:
+            continue
+    return True
+
+
+def mint_fresh_word(data_dir, banned):
+    """A word made now, not already in the chat data or in banned."""
+    banned_set = {item for item in banned if item}
+    root = Path(data_dir) if data_dir else None
+    for _ in range(8):
+        word = "W" + secrets.token_hex(16)
+        if word in banned_set:
+            continue
+        if root is not None and root.exists() and not _word_absent(root, word):
+            continue
+        return word
+    return ""
+
+
+def arm_restart_words(steps, data_dir):
+    """Each restart browser read gets its own word. The fixed sentence is not
+    accepted for those reads."""
+    mock_model.clear_page_words()
+    older = [mock_model.PROOF_PAGE_TEXT]
+    for step in steps or []:
+        if step.get("kind") != "browser":
+            continue
+        url = step.get("url_path") or ""
+        if "?" not in url:
+            continue
+        word = mint_fresh_word(data_dir, older)
+        if not word:
+            return False
+        mock_model.arm_page_word(url.split("?", 1)[1], word)
+        step["expect_word"] = word
+        step["older_words"] = tuple(older)
+        older.append(word)
+    return True
+
+
+def preview_url(text):
+    """The dev-server address from the tool result. The caller must not print it."""
+    match = re.search(r'"url"\s*:\s*"([^"]+)"', text or "")
+    if not match:
+        return ""
+    return match.group(1).replace("\\/", "/")
+
+
+def plant_dev_app(data_dir, owner):
+    """The small app the dev-server row starts. The command stays on the
+    shipped allow list. The script writes its temp file itself."""
+    work = resolve_workspace_workdir(data_dir, wait_s=30)
+    if work is None:
+        return False
+    folder = work / "dev2338"
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "package.json").write_text(DEV_PACKAGE, encoding="utf-8")
+        (folder / "dev2338.js").write_text(DEV_JS, encoding="utf-8")
+        if owner:
+            for path in (folder, folder / "package.json", folder / "dev2338.js"):
+                os.chown(path, int(owner), int(owner))
+    except OSError:
+        return False
+    return True
+
+
+def fetch_page_in_container(container, url, expect=""):
     """The page, from inside the container, without the browser. The body is
     not printed."""
     sentence = shlex.quote(mock_model.PROOF_PAGE_TEXT)
+    expect_clause = ""
+    if expect:
+        expect_clause = (
+            "elif printf '%s' \"$body\" | grep -F -q " + shlex.quote(expect)
+            + "; then echo FETCH=word; ")
     script = (
         "url=" + shlex.quote(url) + "; body=''; "
         "if command -v curl >/dev/null 2>&1; then "
@@ -2579,6 +2838,7 @@ def fetch_page_in_container(container, url):
         "\"$url\" 2>/dev/null || true); "
         "else echo FETCH=no-tool; exit 0; fi; "
         "if [ -z \"$body\" ]; then echo FETCH=no-answer; "
+        + expect_clause +
         "elif printf '%s' \"$body\" | grep -F -q " + sentence + "; then echo FETCH=sentence; "
         "else echo FETCH=other; fi"
     )
@@ -2686,7 +2946,8 @@ def browser_stop_cases(container, data_dir, sessions_dir, host_port, token,
 def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
              mock_port, enforce, seccomp_profile=None, steps=None, mounted=True,
              tools_probe=True, restart=None, layout=None, sandbox_mode=None,
-             reuse=None, keep=None, require_mode=None):
+             reuse=None, keep=None, require_mode=None, public_url=False, mcp=False,
+             openat2_adaptive=False):
     """One container, one data folder, the rows of one pass.
 
     Returns (passed, failed, not_judged, judged_tools, rows). Setup failure,
@@ -2740,7 +3001,8 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
         if not give_ownership():
             fail_reason("data-owner-failed", sandbox=pass_name)
             return None
-        if not write_config(data_dir, provider, model, key_ref, api_base):
+        if not write_config(data_dir, provider, model, key_ref, api_base,
+                            public_url=public_url, mcp=mcp):
             fail_reason("config-write-failed", sandbox=pass_name)
             return None
         if not give_ownership():
@@ -2779,11 +3041,39 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
         if judged and require_mode == "permissive" and not _permissive(status):
             fail_reason("sandbox-not-permissive", sandbox=pass_name)
             return None
+        if judged and require_mode == "enforce" and not _enforcing(status):
+            fail_reason("sandbox-not-enforcing", sandbox=pass_name)
+            return None
+        if str(pass_name).startswith("default"):
+            expect_mode, expect_active = image_default_expectation(args.label)
+            actual = status.get("mode") if isinstance(status, dict) else "missing"
+            active = bool(isinstance(status, dict) and status.get("active") is True)
+            out(f"image-default health=up expected_mode={expect_mode} "
+                f"expected_active={'yes' if expect_active else 'no'} "
+                f"mode={actual} active={'yes' if active else 'no'}")
+            if actual != expect_mode or (expect_active and not active):
+                fail_reason("image-default-mismatch", sandbox=pass_name)
+                return None
+        if openat2_adaptive:
+            mode_now = status.get("mode") if isinstance(status, dict) else ""
+            if mode_now == "enforce":
+                steps = [bash_step(
+                    "echo", "echo ok-2338", stdout_marker="ok-2338",
+                    openat2_refusal=True)]
+                out("case=openat2 half=default expected=not-started")
+            elif mode_now == "permissive":
+                steps = [bash_step("echo", "echo ok-2338", stdout_marker="ok-2338")]
+                out("case=openat2 half=default expected=runs")
+            else:
+                fail_reason("openat2-mode-unexpected", sandbox=pass_name)
+                return None
         tools_present = {}
         parts_present = {}
         if tools_probe:
-            tools_present = image_tool_probe(
-                container, ("git", "npm", "node", "python3", "pip", "venv"))
+            probe_tools = ["git", "npm", "node", "python3", "pip", "venv"]
+            if mcp:
+                probe_tools.extend(["npx", "uvx"])
+            tools_present = image_tool_probe(container, tuple(probe_tools))
             out(f"image-tools sandbox={pass_name} "
                 + " ".join(f"{k}={v}" for k, v in sorted(tools_present.items())))
             browser, browser_layout, office = image_part_probe(container)
@@ -2825,14 +3115,27 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             if judged and sandbox_mode == "off" and not _off(status):
                 fail_reason("post-restart-control-lost", sandbox=pass_name)
                 return None
-            if judged and enforce and not _enforcing(status):
+            if judged and (enforce or require_mode == "enforce") and not _enforcing(status):
                 fail_reason("post-restart-mode-lost", sandbox=pass_name)
+                return None
+            if judged and require_mode == "permissive" and not _permissive(status):
+                fail_reason("post-restart-mode-lost", sandbox=pass_name)
+                return None
+            if not arm_restart_words(restart, data_dir):
+                fail_reason("restart-word-not-fresh", sandbox=pass_name)
                 return None
             page_base = stand_in_url(mock_port, False)
             plain_fetch = fetch_page_in_container(
                 container, page_base + mock_model.PROOF_PAGE_PATH)
+            restart_word = ""
+            for step in restart or []:
+                if (step.get("url_path") or "").endswith("?r2=1"):
+                    restart_word = step.get("expect_word") or ""
             restart_fetch = fetch_page_in_container(
-                container, page_base + mock_model.PROOF_PAGE_PATH + "?r2=1")
+                container, page_base + mock_model.PROOF_PAGE_PATH + "?r2=1",
+                expect=restart_word)
+            if restart_word and restart_fetch == "sentence":
+                restart_fetch = "old-page"
             out(f"page-fetch which=plain result={plain_fetch}")
             out(f"page-fetch which=restart result={restart_fetch}")
             p2, f2, n2, tools2, rows2 = run_rows(
@@ -2848,7 +3151,7 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
             not_judged += n2
             judged_tools |= tools2
             rows.update(rows2)
-            if restart_fetch == "sentence":
+            if restart_fetch == "word":
                 browser_stop_cases(
                     container, data_dir, sessions_dir, host_port, token,
                     page_base, layout["kind"])
@@ -2987,15 +3290,97 @@ def run_allowed_folder_case(args, provider, model, key_ref, api_base):
             out("case=allowed-folder result=not-run reason=sandbox-status-failed")
             return
         changed = before.get("mode") != after.get("mode")
-        # TODAY's expected result is the bug (#2343): in Docker with no
-        # saved mode, saving an allowed folder flips the mode at the next
-        # start. The case is honest either way and never gates the job.
+        # Today's release: the filed bug is a flip, so bug-present is the
+        # expected result and still passes. The changed image must keep the
+        # mode. That failure gates the job. A no-bug result on today's
+        # release still passes and says so.
+        if args.label == "changed":
+            if changed:
+                out("case=allowed-folder expected=unchanged result=mode-changed "
+                    f"mode_before={before.get('mode')} mode_after={after.get('mode')} FAIL")
+                return False
+            out("case=allowed-folder expected=unchanged result=unchanged "
+                f"mode_before={before.get('mode')} mode_after={after.get('mode')} PASS")
+            return True
         if changed:
             out("case=allowed-folder expected_today=mode-flips result=bug-present "
                 f"mode_before={before.get('mode')} mode_after={after.get('mode')} PASS")
         else:
             out("case=allowed-folder expected_today=mode-flips result=no-bug "
                 f"mode_before={before.get('mode')} mode_after={after.get('mode')} PASS")
+        return True
+    finally:
+        docker(["rm", "-f", container], timeout=60)
+
+
+def put_sandbox_mode(host_port, mode):
+    """Save a mode through the product's own sandbox write."""
+    reauth = _api_json(host_port, "POST", "/api/v1/auth/reauth",
+                       {"password": PROOF_ACCOUNT_PASSWORD}, PROOF_ACCOUNT_TOKEN)
+    if reauth is None or reauth["status"] != 200 or not reauth["token"]:
+        status = 0 if reauth is None else reauth["status"]
+        out(f"case=saved-permissive result=not-run reason=config-reauth-failed "
+            f"http_status={status}")
+        return False
+    saved = _api_json(host_port, "PUT", "/api/v1/security/sandbox-config",
+                      {"mode": mode}, PROOF_ACCOUNT_TOKEN, reauth_token=reauth["token"])
+    if saved is None or saved["status"] != 200:
+        status = 0 if saved is None else saved["status"]
+        out(f"case=saved-permissive result=not-run reason=config-put-failed "
+            f"http_status={status}")
+        return False
+    return True
+
+
+def run_saved_permissive_case(args, provider, model, key_ref, api_base):
+    """Save Permissive through the app, restart, and read the mode.
+    The changed image must still be permissive. Today's release records the
+    result and does not turn a flip into a pass."""
+    data_dir = Path(f"{DATA_DIR_NAME}-saved-permissive").resolve()
+    if data_dir.exists() and any(data_dir.iterdir()):
+        out("case=saved-permissive result=not-run reason=data-dir-exists")
+        return None
+    data_dir.mkdir(parents=True, exist_ok=True)
+    container = f"{CONTAINER_NAME}-saved-permissive"
+    host_port = free_localhost_port()
+    master_key = secrets.token_hex(32)
+    if not write_config(data_dir, provider, model, key_ref, api_base, account=True):
+        out("case=saved-permissive result=not-run reason=config-write-failed")
+        return None
+    if not seed_credential(args.image, data_dir, master_key, key_ref,
+                           "proof2338-scripted-placeholder-" + secrets.token_hex(8),
+                           container):
+        out("case=saved-permissive result=not-run reason=credential-seed-failed")
+        return None
+    if not start_gateway(args.image, data_dir, master_key, host_port, container,
+                         enforce=False, mounted_dir=None):
+        out("case=saved-permissive result=not-run reason=container-start-failed")
+        return None
+    try:
+        if not wait_health(host_port):
+            out("case=saved-permissive result=not-run reason=gateway-not-ready")
+            return None
+        token = read_cli_token(data_dir)
+        if not put_sandbox_mode(host_port, "permissive"):
+            return None
+        out("case=saved-permissive saved=yes")
+        if not restart_container(container) or not wait_health(host_port):
+            out("case=saved-permissive result=not-run reason=restart-failed")
+            return None
+        token = read_cli_token(data_dir)
+        after = print_status_line("saved-permissive-after",
+                                  fetch_sandbox_status(host_port, token))
+        if not isinstance(after, dict):
+            out("case=saved-permissive result=not-run reason=sandbox-status-failed")
+            return None
+        stayed = after.get("mode") == "permissive"
+        if args.label == "changed":
+            out("case=saved-permissive expected=stays result="
+                + ("stays PASS" if stayed else "mode-changed FAIL"))
+            return stayed
+        out("case=saved-permissive expected_release=record result="
+            + ("stays" if stayed else "mode-changed"))
+        return True
     finally:
         docker(["rm", "-f", container], timeout=60)
 
@@ -3227,7 +3612,24 @@ def self_test():
           and work_git.get("stdout_marker") == "proof2338")
     check("git-clone-commit-expects-refusal",
           by_step["git-clone-commit"].get("evidence_refusal") is True)
-    check("openat2-switch", openat2_first_mode() == "enforce")
+    check("openat2-switch", openat2_first_mode() == "")
+    check("openat2-first-half-is-image-default", openat2_first_mode() == "")
+    check("default-permissive-judges-as-off", pass_mode("default-permissive") == "off")
+    check("default-enforce-judges-as-enforce", pass_mode("default") == "enforce")
+    check("changed-image-default-is-enforce",
+          image_default_expectation("changed") == ("enforce", True))
+    check("release-image-default-is-permissive",
+          image_default_expectation("today") == ("permissive", False))
+    restart_browser = {
+        "name": "browser-read-r2", "kind": "browser", "url_path": "/proof2338.html?r2=1",
+        "expect_word": "WORD-NEW-2338", "older_words": (mock_model.PROOF_PAGE_TEXT,),
+    }
+    ok, _, seen, _ = judge_step(
+        restart_browser, mock_model.PROOF_PAGE_TEXT, None, None, None)
+    check("restart-old-sentence-is-old-page", (not ok) and seen == "old-page")
+    ok, _, seen, _ = judge_step(
+        restart_browser, "WORD-NEW-2338", None, None, None)
+    check("restart-new-word-is-the-only-pass", ok and seen == "ran")
     check("sandbox-env-permissive",
           sandbox_mode_env("permissive", False) == "permissive"
           and sandbox_mode_env("", False) == ""
@@ -3806,6 +4208,49 @@ def self_test():
         page_server.stop()
     check("proof-page-query-serves-the-sentence",
           mock_model.PROOF_PAGE_TEXT in query_page and "<title>proof2338</title>" in query_page)
+    mock_model.arm_page_word("r2=9", "WORD-NEW-2338")
+    armed_page = ""
+    plain_page = ""
+    armed_port = free_stand_in_port()
+    armed_server = mock_model.start_mock(armed_port) if armed_port else None
+    if armed_server and wait_for_port(armed_port):
+        try:
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{armed_port}{mock_model.PROOF_PAGE_PATH}?r2=9",
+                    timeout=5) as reply:
+                armed_page = reply.read().decode("utf-8", "replace")
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{armed_port}{mock_model.PROOF_PAGE_PATH}",
+                    timeout=5) as reply:
+                plain_page = reply.read().decode("utf-8", "replace")
+        except (urllib.error.URLError, TimeoutError, OSError):
+            armed_page = ""
+    if armed_server:
+        armed_server.stop()
+    mock_model.clear_page_words()
+    check("restart-page-serves-only-the-new-word",
+          "WORD-NEW-2338" in armed_page and mock_model.PROOF_PAGE_TEXT not in armed_page
+          and mock_model.PROOF_PAGE_TEXT in plain_page)
+    fresh = mint_fresh_word(None, ("WORD-NEW-2338", mock_model.PROOF_PAGE_TEXT))
+    check("fresh-word-is-not-already-used",
+          bool(fresh) and fresh not in ("WORD-NEW-2338", mock_model.PROOF_PAGE_TEXT))
+    check("mcp-npx-package-is-pinned", MCP_NPX_PACKAGE.endswith("@2.5.1"))
+    check("mcp-uvx-package-is-pinned", MCP_UVX_PACKAGE.endswith("==2026.12.25"))
+    dev = next(step for step in extra_steps() if step["name"] == "dev-server")
+    check("dev-server-uses-the-shipped-command", dev["command"] == "npm run dev")
+    check("dev-script-does-not-name-the-shared-folder", "/tmp" not in DEV_JS)
+    echo_step = _mcp_step("mcp-npx-start", "mcp_proofecho_echo", "message",
+                          "MCP-ECHO-2338", "echo")
+    ok, _, seen, _ = judge_step(echo_step, "npm ERR 404 No matching version", None, None, None)
+    check("mcp-download-is-not-a-pass", (not ok) and seen == "download")
+    ok, _, seen, _ = judge_step(echo_step, "Echo: MCP-ECHO-2338", None, None, None)
+    check("mcp-echo-answer-is-required", ok and seen == "ran")
+    reply = mock_model._decide_reply(messages_for(
+        f"{mock_model.PROOF_MCP_MARKER} mcp_proofecho_echo message MCP-ECHO-2338"))
+    check("mcp-searches-before-the-call", reply[0] == "ToolSearch")
+    changed_line = format_result("release", "changed", "b" * 40, 0, 0, 0, set())
+    check("result-keeps-both-sets",
+          "set=release" in named and "set=changed" in changed_line)
     reread = {step["name"]: step for step in restart_steps(ENFORCE_STEPS)}
     check("browser-reread-same-chat",
           reread["browser-reread-same"].get("same_chat") is True
@@ -4362,7 +4807,10 @@ def main():
     parser.add_argument("--sha", default="")
     parser.add_argument("--repo", default="")
     parser.add_argument("--image", default="")
-    parser.add_argument("--passes", choices=("all", "enforce"), default="all")
+    parser.add_argument(
+        "--passes",
+        choices=("all", "enforce", "off", "default", "openat2", "extra"),
+        default="all")
     parser.add_argument("--image-kind", choices=("release", "heavy"), default="release")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--combine", action="store_true")
@@ -4419,38 +4867,76 @@ def main():
     out(f"commit label={args.label} sha={args.sha} model_mode={args.mode} "
         f"passes={args.passes} image={layout['kind']}")
 
-    enforce_steps = steps_for_image(localize_steps(ENFORCE_STEPS, layout), layout)
-    r2_steps = steps_for_image(
-        localize_steps(restart_steps(ENFORCE_STEPS), layout), layout)
+    expect_mode, _expect_active = image_default_expectation(args.label)
+    out(f"sets release=today changed={'this-run' if args.label == 'changed' else 'prepared'}")
+    extra = args.passes == "extra"
+    if extra:
+        enforce_steps = steps_for_image(extra_steps(), layout)
+        r2_steps = steps_for_image(extra_restart_steps(enforce_steps), layout)
+    else:
+        enforce_steps = steps_for_image(localize_steps(ENFORCE_STEPS, layout), layout)
+        r2_steps = steps_for_image(
+            localize_steps(restart_steps(ENFORCE_STEPS), layout), layout)
 
-    if args.passes == "all":
-        run_pass(PASS_TODAY, judged=False, args=args,
-                 provider=provider, model=model, key_ref=key_ref,
-                 api_base=api_base, mock=mock, mock_port=mock_port,
-                 enforce=False, steps=localize_steps(TODAY_STEPS, layout),
-                 mounted=True, tools_probe=False, layout=layout)
-    # Control first, on the same row set and the same start, with the sandbox
-    # off. Enforce comes after, so a red can be told from a sandbox red.
-    off_result = run_pass(PASS_OFF, judged=True, args=args,
-                          provider=provider, model=model, key_ref=key_ref,
-                          api_base=api_base, mock=mock, mock_port=mock_port,
-                          enforce=False, sandbox_mode="off", steps=enforce_steps,
-                          mounted=True, tools_probe=True, restart=r2_steps,
-                          layout=layout)
-    if off_result is None:
+    def one_pass(name, **kwargs):
+        return run_pass(name, args=args, provider=provider, model=model,
+                        key_ref=key_ref, api_base=api_base, mock=mock,
+                        mock_port=mock_port, layout=layout, **kwargs)
+
+    def void_exit():
         mock.stop()
         out(format_result(layout["kind"], args.label, args.sha,
                           0, 1, 0, set(), void=True))
         sys.exit(3)
-    enforce_result = run_pass(PASS_ENFORCE, judged=True, args=args,
-                              provider=provider, model=model, key_ref=key_ref,
-                              api_base=api_base, mock=mock, mock_port=mock_port,
-                              enforce=True, sandbox_mode="enforce",
-                              steps=enforce_steps, mounted=True,
-                              tools_probe=True, restart=r2_steps, layout=layout)
+
+    if args.passes == "default" and expect_mode == "enforce":
+        out("image-default replaced-enforce=yes")
+        mock.stop()
+        out(format_result(layout["kind"], args.label, args.sha, 0, 0, 0, set()))
+        sys.exit(0)
+
+    if args.passes in ("all", "enforce") and layout["kind"] == "release" and not extra:
+        one_pass(PASS_TODAY, judged=False, enforce=False,
+                 steps=localize_steps(TODAY_STEPS, layout),
+                 mounted=True, tools_probe=False)
+
+    run_off = args.passes in ("all", "enforce", "off", "default", "extra")
+    run_enforce = args.passes in ("all", "enforce", "extra") and expect_mode != "enforce"
+    run_default = args.passes in ("all", "default") or (
+        args.passes in ("enforce", "extra") and expect_mode == "enforce")
+    pass_extra = {"public_url": True, "mcp": True} if extra else {}
+
+    off_result = None
+    if run_off:
+        off_result = one_pass(
+            PASS_OFF, judged=True, enforce=False, sandbox_mode="off",
+            steps=enforce_steps, mounted=True, tools_probe=True,
+            restart=r2_steps, **pass_extra)
+        if off_result is None:
+            void_exit()
+
+    default_result = None
+    if run_default:
+        default_name = PASS_DEFAULT if expect_mode == "enforce" else "default-permissive"
+        default_result = one_pass(
+            default_name, judged=True, enforce=False, sandbox_mode=None,
+            steps=enforce_steps, mounted=True, tools_probe=True, restart=r2_steps,
+            require_mode=("enforce" if expect_mode == "enforce" else "permissive"),
+            **pass_extra)
+        if default_result is None:
+            void_exit()
+
+    enforce_result = None
+    if run_enforce:
+        enforce_result = one_pass(
+            PASS_ENFORCE, judged=True, enforce=True, sandbox_mode="enforce",
+            steps=enforce_steps, mounted=True, tools_probe=True,
+            restart=r2_steps, **pass_extra)
+        if enforce_result is None:
+            void_exit()
 
     openat2_failed = False
-    if args.passes == "all":
+    if args.passes in ("all", "openat2"):
         version = docker_server_version()
         if version == "unknown":
             out("case=openat2 result=not-run reason=docker-version-unknown")
@@ -4474,7 +4960,7 @@ def main():
                     sandbox_mode=(first_mode or None),
                     seccomp_profile=profile_path,
                     steps=[refused_echo], mounted=False, tools_probe=False,
-                    layout=layout, keep=kept)
+                    layout=layout, keep=kept, openat2_adaptive=True)
                 if first is None or first[1] != 0 or not kept.get("data_dir"):
                     openat2_failed = True
                 second = None
@@ -4492,17 +4978,47 @@ def main():
                 if second is None or second[1] != 0:
                     openat2_failed = True
 
-    if args.passes == "all":
-        run_allowed_folder_case(args, provider, model, key_ref, api_base)
+    if args.passes in ("all", "openat2"):
+        folder_ok = run_allowed_folder_case(args, provider, model, key_ref, api_base)
+        permissive_ok = run_saved_permissive_case(args, provider, model, key_ref, api_base)
+        if args.label == "changed" and (folder_ok is not True or permissive_ok is not True):
+            openat2_failed = True
 
     mock.stop()
 
-    if enforce_result is None:
+    if args.passes == "openat2":
         out(format_result(layout["kind"], args.label, args.sha,
-                          0, 1, 0, set(), void=True))
-        sys.exit(3)
+                          0 if openat2_failed else 1, 1 if openat2_failed else 0,
+                          0, set(), role="openat2"))
+        sys.exit(0 if not openat2_failed else 1)
+
+    if args.passes == "off":
+        rows = off_result[4]
+        off_red = sum(1 for row in rows.values()
+                      if not row.get("missing") and not row.get("ok"))
+        not_judged = sum(1 for row in rows.values() if row.get("missing"))
+        judged = set()
+        tokens = []
+        for name, row in rows.items():
+            family = tool_family(name)
+            if family and not row.get("missing"):
+                judged.add(family)
+            tokens.append((name, bool(row.get("missing"))))
+        out(format_result(layout["kind"], args.label, args.sha,
+                          off_result[0], 0, not_judged, judged,
+                          off_red=off_red, rows=tokens))
+        sys.exit(0 if off_red == 0 else 1)
+
+    if default_result is not None and expect_mode == "enforce":
+        right, right_label = default_result, "enforce"
+    elif enforce_result is not None:
+        right, right_label = enforce_result, "enforce"
+    elif default_result is not None:
+        right, right_label = default_result, "permissive"
+    else:
+        void_exit()
     passed, failed, not_judged, off_red, judged, row_tokens = reconcile(
-        layout["kind"], off_result[4], enforce_result[4])
+        layout["kind"], off_result[4], right[4], right_label=right_label)
     out(format_result(layout["kind"], args.label, args.sha,
                       passed, failed, not_judged, judged,
                       off_red=off_red, rows=row_tokens))

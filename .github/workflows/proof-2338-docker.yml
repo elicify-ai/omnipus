@@ -17,11 +17,13 @@ name: Proof 2338 docker
 #      judged rows twice: first with only OMNIPUS_SANDBOX_MODE=off, then with
 #      only OMNIPUS_SANDBOX_MODE=enforce. The heavy image judges git, npm and
 #      python. A row red with the sandbox off is counted on its own, not as
-#      a sandbox failure. Each job stays under 90 minutes.
+#      a sandbox failure. Each job stays under 30 minutes. The image is built
+#      once and handed to the run jobs through the actions cache for this run
+#      only. That cache is not an uploaded artifact.
 # The published-image job also observes today's start and the saved-folder
 # case, and judges the openat2 profile: enforced, the command is not started
 # and the answer names openat2 and the way out; the same data in permissive
-# runs that command. The enforced mode is one switch in the proof. A row whose tool or image part is
+# runs that command. The first half sets no mode variable. A row whose tool or image part is
 # missing is printed "not judged: not in image" and is neither a pass nor a
 # fail. The published image also runs one row that asks for git and must
 # hear the shell's ordinary "not found", not a sandbox refusal. The combiner
@@ -82,14 +84,12 @@ jobs:
         id: plan
         run: python3 scripts/proof-2338/plan.py scripts/proof-2338 >> "$GITHUB_OUTPUT"
 
-  proof:
-    name: Proof (${{ matrix.label }}, scripted model)
+  proof-release-build:
+    name: Build release image (${{ matrix.label }})
     needs: plan
     if: needs.plan.outputs.has_commits == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    outputs:
-      result_line: ${{ steps.run.outputs.result_line }}
+    timeout-minutes: 29
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -166,6 +166,15 @@ jobs:
           fi
           echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
 
+      - name: Save the release image for this run
+        run: docker save "$IMAGE_ID" -o release-image.tar
+
+      - name: Hand the release image to the run jobs
+        uses: actions/cache/save@v4
+        with:
+          path: release-image.tar
+          key: proof2338-release-${{ matrix.sha }}-${{ github.run_id }}
+
       - name: Record what is in the image
         run: |
           set -euo pipefail
@@ -184,39 +193,12 @@ jobs:
           fi
           echo "placeholder download files in image: 0"
 
-      # The driver runs as root: the container is root and writes the mounted
-      # ./data with owner-only permissions, so the runner user could not read
-      # cli.token or the session transcripts. Everything the driver needs is
-      # passed on the command line; the job summary path is the only variable
-      # sudo must keep. No key exists in this proof (scripted model), so none
-      # can leak.
-      - name: Run the proof (scripted model)
-        id: run
-        run: |
-          set +e
-          sudo --preserve-env=GITHUB_STEP_SUMMARY \
-            python3 scripts/proof-2338/run.py \
-            --mode scripted \
-            --label "${{ matrix.label }}" \
-            --sha "${{ matrix.sha }}" \
-            --repo src \
-            --image "$IMAGE_ID" \
-            --image-kind release \
-            --passes all \
-            | tee "$RUNNER_TEMP/proof-out.txt"
-          rc=${PIPESTATUS[0]}
-          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
-          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
-          exit "$rc"
-
-  proof-heavy:
-    name: Proof heavy (${{ matrix.label }}, scripted model)
+  proof-heavy-build:
+    name: Build heavy image (${{ matrix.label }})
     needs: plan
     if: needs.plan.outputs.has_commits == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
-    outputs:
-      result_line: ${{ steps.run.outputs.result_line }}
+    timeout-minutes: 29
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -241,23 +223,284 @@ jobs:
             exit 1
           fi
           echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+          docker save "$image_id" -o heavy-image.tar
 
-      # Root on the runner, not in the container: the heavy image's user
-      # cannot write a root-owned data folder, so the driver gives that
-      # folder to the user id the image reports before the container starts.
+      - name: Hand the heavy image to the run jobs
+        uses: actions/cache/save@v4
+        with:
+          path: heavy-image.tar
+          key: proof2338-heavy-${{ matrix.sha }}-${{ github.run_id }}
+
+  proof-release-enforce:
+    name: Release rows (${{ matrix.label }})
+    needs: [plan, proof-release-build]
+    if: needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 29
+    outputs:
+      result_line: ${{ steps.run.outputs.result_line }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+      - name: Restore the release image
+        uses: actions/cache/restore@v4
+        with:
+          path: release-image.tar
+          key: proof2338-release-${{ matrix.sha }}-${{ github.run_id }}
+      - name: Load the release image
+        run: |
+          set -euo pipefail
+          docker load -i release-image.tar
+          image_id="$(docker image ls --format '{{.ID}} {{.Repository}}:{{.Tag}}' | awk '$2 ~ /omnipus:.*-amd64$/ {print $1; exit}')"
+          if [ -z "$image_id" ]; then echo "::error::the saved release image did not load"; exit 1; fi
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
       - name: Run the proof (scripted model)
         id: run
         run: |
           set +e
           sudo --preserve-env=GITHUB_STEP_SUMMARY \
             python3 scripts/proof-2338/run.py \
-            --mode scripted \
-            --label "${{ matrix.label }}" \
-            --sha "${{ matrix.sha }}" \
-            --repo src \
-            --image "$IMAGE_ID" \
-            --image-kind heavy \
-            --passes enforce \
+            --mode scripted --label "${{ matrix.label }}" --sha "${{ matrix.sha }}" \
+            --repo src --image "$IMAGE_ID" --image-kind release --passes enforce \
+            | tee "$RUNNER_TEMP/proof-out.txt"
+          rc=${PIPESTATUS[0]}
+          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  proof-release-default:
+    name: Release image default (${{ matrix.label }})
+    needs: [plan, proof-release-build]
+    if: needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 29
+    outputs:
+      result_line: ${{ steps.run.outputs.result_line }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+      - name: Restore the release image
+        uses: actions/cache/restore@v4
+        with:
+          path: release-image.tar
+          key: proof2338-release-${{ matrix.sha }}-${{ github.run_id }}
+      - name: Load the release image
+        run: |
+          set -euo pipefail
+          docker load -i release-image.tar
+          image_id="$(docker image ls --format '{{.ID}} {{.Repository}}:{{.Tag}}' | awk '$2 ~ /omnipus:.*-amd64$/ {print $1; exit}')"
+          if [ -z "$image_id" ]; then echo "::error::the saved release image did not load"; exit 1; fi
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+      - name: Run the proof (scripted model)
+        id: run
+        run: |
+          set +e
+          sudo --preserve-env=GITHUB_STEP_SUMMARY \
+            python3 scripts/proof-2338/run.py \
+            --mode scripted --label "${{ matrix.label }}" --sha "${{ matrix.sha }}" \
+            --repo src --image "$IMAGE_ID" --image-kind release --passes default \
+            | tee "$RUNNER_TEMP/proof-out.txt"
+          rc=${PIPESTATUS[0]}
+          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  proof-release-openat2:
+    name: Release openat2 and saved folder (${{ matrix.label }})
+    needs: [plan, proof-release-build]
+    if: needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 29
+    outputs:
+      result_line: ${{ steps.run.outputs.result_line }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+      - name: Restore the release image
+        uses: actions/cache/restore@v4
+        with:
+          path: release-image.tar
+          key: proof2338-release-${{ matrix.sha }}-${{ github.run_id }}
+      - name: Load the release image
+        run: |
+          set -euo pipefail
+          docker load -i release-image.tar
+          image_id="$(docker image ls --format '{{.ID}} {{.Repository}}:{{.Tag}}' | awk '$2 ~ /omnipus:.*-amd64$/ {print $1; exit}')"
+          if [ -z "$image_id" ]; then echo "::error::the saved release image did not load"; exit 1; fi
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+      - name: Run the proof (scripted model)
+        id: run
+        run: |
+          set +e
+          sudo --preserve-env=GITHUB_STEP_SUMMARY \
+            python3 scripts/proof-2338/run.py \
+            --mode scripted --label "${{ matrix.label }}" --sha "${{ matrix.sha }}" \
+            --repo src --image "$IMAGE_ID" --image-kind release --passes openat2 \
+            | tee "$RUNNER_TEMP/proof-out.txt"
+          rc=${PIPESTATUS[0]}
+          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  proof-heavy-enforce:
+    name: Heavy rows (${{ matrix.label }})
+    needs: [plan, proof-heavy-build]
+    if: needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 29
+    outputs:
+      result_line: ${{ steps.run.outputs.result_line }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+      - name: Restore the heavy image
+        uses: actions/cache/restore@v4
+        with:
+          path: heavy-image.tar
+          key: proof2338-heavy-${{ matrix.sha }}-${{ github.run_id }}
+      - name: Load the heavy image
+        run: |
+          set -euo pipefail
+          docker load -i heavy-image.tar
+          image_id="$(docker image inspect --format '{{.Id}}' omnipus-heavy-proof:local)"
+          if [ -z "$image_id" ]; then echo "::error::the saved heavy image did not load"; exit 1; fi
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+      - name: Run the proof (scripted model)
+        id: run
+        run: |
+          set +e
+          sudo --preserve-env=GITHUB_STEP_SUMMARY \
+            python3 scripts/proof-2338/run.py \
+            --mode scripted --label "${{ matrix.label }}" --sha "${{ matrix.sha }}" \
+            --repo src --image "$IMAGE_ID" --image-kind heavy --passes enforce \
+            | tee "$RUNNER_TEMP/proof-out.txt"
+          rc=${PIPESTATUS[0]}
+          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  proof-heavy-default:
+    name: Heavy image default (${{ matrix.label }})
+    needs: [plan, proof-heavy-build]
+    if: needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 29
+    outputs:
+      result_line: ${{ steps.run.outputs.result_line }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+      - name: Restore the heavy image
+        uses: actions/cache/restore@v4
+        with:
+          path: heavy-image.tar
+          key: proof2338-heavy-${{ matrix.sha }}-${{ github.run_id }}
+      - name: Load the heavy image
+        run: |
+          set -euo pipefail
+          docker load -i heavy-image.tar
+          image_id="$(docker image inspect --format '{{.Id}}' omnipus-heavy-proof:local)"
+          if [ -z "$image_id" ]; then echo "::error::the saved heavy image did not load"; exit 1; fi
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+      - name: Run the proof (scripted model)
+        id: run
+        run: |
+          set +e
+          sudo --preserve-env=GITHUB_STEP_SUMMARY \
+            python3 scripts/proof-2338/run.py \
+            --mode scripted --label "${{ matrix.label }}" --sha "${{ matrix.sha }}" \
+            --repo src --image "$IMAGE_ID" --image-kind heavy --passes default \
+            | tee "$RUNNER_TEMP/proof-out.txt"
+          rc=${PIPESTATUS[0]}
+          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  proof-heavy-extra:
+    name: Heavy connected servers (${{ matrix.label }})
+    needs: [plan, proof-heavy-build]
+    if: needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 29
+    outputs:
+      result_line: ${{ steps.run.outputs.result_line }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+      - name: Restore the heavy image
+        uses: actions/cache/restore@v4
+        with:
+          path: heavy-image.tar
+          key: proof2338-heavy-${{ matrix.sha }}-${{ github.run_id }}
+      - name: Load the heavy image
+        run: |
+          set -euo pipefail
+          docker load -i heavy-image.tar
+          image_id="$(docker image inspect --format '{{.Id}}' omnipus-heavy-proof:local)"
+          if [ -z "$image_id" ]; then echo "::error::the saved heavy image did not load"; exit 1; fi
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+      - name: Run the proof (scripted model)
+        id: run
+        run: |
+          set +e
+          sudo --preserve-env=GITHUB_STEP_SUMMARY \
+            python3 scripts/proof-2338/run.py \
+            --mode scripted --label "${{ matrix.label }}" --sha "${{ matrix.sha }}" \
+            --repo src --image "$IMAGE_ID" --image-kind heavy --passes extra \
             | tee "$RUNNER_TEMP/proof-out.txt"
           rc=${PIPESTATUS[0]}
           line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
@@ -269,7 +512,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.has_commits == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 29
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -312,7 +555,7 @@ jobs:
 
   verdict:
     name: Both images
-    needs: [plan, proof, proof-heavy]
+    needs: [plan, proof-release-enforce, proof-release-default, proof-release-openat2, proof-heavy-enforce, proof-heavy-default, proof-heavy-extra]
     if: always() && needs.plan.outputs.has_commits == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -323,5 +566,9 @@ jobs:
       - name: Combine the two results
         run: |
           python3 scripts/proof-2338/run.py --combine \
-            --result "${{ needs.proof.outputs.result_line }}" \
-            --result "${{ needs.proof-heavy.outputs.result_line }}"
+            --result "${{ needs.proof-release-enforce.outputs.result_line }}" \
+            --result "${{ needs.proof-release-default.outputs.result_line }}" \
+            --result "${{ needs.proof-release-openat2.outputs.result_line }}" \
+            --result "${{ needs.proof-heavy-enforce.outputs.result_line }}" \
+            --result "${{ needs.proof-heavy-default.outputs.result_line }}" \
+            --result "${{ needs.proof-heavy-extra.outputs.result_line }}"

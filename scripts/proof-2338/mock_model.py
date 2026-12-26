@@ -43,6 +43,8 @@ PROOF_HELPER_MARKER = "PROOF2338-HELPER:"
 PROOF_WORKER_TASK_MARKER = "PROOF2338-WORKERTASK:"
 PROOF_SELF_CHECK_MARKER = "PROOF2338-SELFCHECK:"
 PROOF_PLAIN_MARKER = "PROOF2338-PLAIN:"
+PROOF_MCP_MARKER = "PROOF2338-MCP:"
+PROOF_SERVE_MARKER = "PROOF2338-SERVE:"
 SELF_CHECK_COMMAND = "echo proof-2338-selfcheck"
 WORKER_SYSTEM_SNIPPET = "You are General Purpose"
 PROOF_PAGE_PATH = "/proof2338.html"
@@ -50,9 +52,37 @@ PROOF_PAGE_PATH = "/proof2338.html"
 
 def proof_page_request(path):
     """The proof page, with or without a query. The query is how a later read
-    is a different address; the page itself does not change."""
+    is a different address."""
     return (path or "").split("?", 1)[0] == PROOF_PAGE_PATH
 PROOF_PAGE_TEXT = "BROWSER-OK-2338 the proof page served its fixed sentence"
+_PAGE_WORDS = {}
+_PAGE_WORD_LOCK = threading.Lock()
+
+
+def arm_page_word(query, word):
+    """After a restart, one query serves this word and no earlier sentence."""
+    with _PAGE_WORD_LOCK:
+        _PAGE_WORDS[query] = word
+
+
+def clear_page_words():
+    with _PAGE_WORD_LOCK:
+        _PAGE_WORDS.clear()
+
+
+def armed_page_word(path):
+    raw = path or ""
+    query = raw.split("?", 1)[1] if "?" in raw else ""
+    with _PAGE_WORD_LOCK:
+        return _PAGE_WORDS.get(query, "")
+
+
+def page_sentence(path):
+    """The fixed sentence until a restart arms a new word for that query."""
+    word = armed_page_word(path)
+    if word:
+        return word
+    return PROOF_PAGE_TEXT
 BROWSER_SELECTOR = "#proof-line"
 TOOL_CALL_ID_PREFIX = "call_proof2338_"
 DONE_TEXT = "done"
@@ -66,6 +96,8 @@ _PARENT_MARKERS = (
     PROOF_PREVIEW_MARKER,
     PROOF_HELPER_MARKER,
     PROOF_SELF_CHECK_MARKER,
+    PROOF_MCP_MARKER,
+    PROOF_SERVE_MARKER,
 )
 _PROOF_MARKERS = _PARENT_MARKERS + (PROOF_WORKER_TASK_MARKER,)
 _LAST_DECISION = {
@@ -298,6 +330,31 @@ def _decide_reply(messages):
                           ("browser_get_text", {"selector": BROWSER_SELECTOR}))
         return finish("finish-already-done", None)
 
+    match = re.search(
+        re.escape(PROOF_MCP_MARKER) + r"\s+(\S+)\s+(\S+)\s+(\S+)", last_user)
+    if match:
+        tool, arg, value = match.group(1), match.group(2), match.group(3)
+        if not _search_loaded(calls, results, (tool,)):
+            return finish("tool-search-mcp", ("ToolSearch", {"names": [tool]}))
+        if _call_with_result(
+                calls, results,
+                lambda c: c["name"] == tool and c["args"].get(arg) == value):
+            return finish("finish-already-done", None)
+        return finish("tool-mcp", (tool, {arg: value}))
+
+    match = re.search(
+        re.escape(PROOF_SERVE_MARKER) + r"\s+(\S+)\s+([\s\S]+)$", last_user)
+    if match:
+        serve_path, command = match.group(1), match.group(2).strip()
+        if not _search_loaded(calls, results, ("serve_web",)):
+            return finish("tool-search-serve", ("ToolSearch", {"names": ["serve_web"]}))
+        if _call_with_result(
+                calls, results,
+                lambda c: c["name"] == "serve_web" and c["args"].get("command") == command):
+            return finish("finish-already-done", None)
+        return finish("tool-serve",
+                      ("serve_web", {"path": serve_path, "command": command}))
+
     match = re.search(re.escape(PROOF_PREVIEW_MARKER) + r"\s*(\S+)", last_user)
     if match:
         file_path = match.group(1)
@@ -393,8 +450,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if proof_page_request(self.path):
+            sentence = page_sentence(self.path)
             self._send(200, f"<!doctype html><title>proof2338</title>"
-                            f"<p id=\"proof-line\">{PROOF_PAGE_TEXT}</p>",
+                            f"<p id=\"proof-line\">{sentence}</p>",
                        "text/html; charset=utf-8")
             return
         if self.path in ("/v1/models", "/models"):
