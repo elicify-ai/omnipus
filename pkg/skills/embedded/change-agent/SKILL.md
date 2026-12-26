@@ -1,9 +1,9 @@
 ---
 name: change-agent
-description: Use when the user wants to change an existing agent — instructions, model, tools, connector assignments or skills (W3).
+description: Use when the user wants to change an existing agent — instructions, model, tools, connector assignments or skills.
 metadata:
   category: tools
-  display_name: Change Agent (W3)
+  display_name: Change Agent
 ---
 # Change an agent (W3)
 

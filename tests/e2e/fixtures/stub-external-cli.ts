@@ -180,9 +180,10 @@ function sharedAuthFile(): string {
  * stored for this shard's auth file — never a fresh login, which would
  * rotate the shared session cookie (scripts/check-e2e-login-crosstalk.sh).
  * It goes through Node fetch, not the page's traced request client, so the
- * bearer never reaches a retained trace (fixtures/reload-bearer.ts). It runs
- * the gateway's reload function synchronously: 200 means the on-disk config
- * was re-read and the in-memory config swapped; a non-2xx carries the reload
+ * bearer never reaches a retained trace (fixtures/reload-bearer.ts). It only
+ * queues the gateway's reload: 200 means the reload was accepted, not yet
+ * applied (newReloadTrigger signals manualReloadChan and returns; the
+ * consumer loop's runReloadCycle applies it); a non-2xx carries the reload
  * error in the body. The same endpoint retention.spec.ts uses for its bypass
  * flip.
  */

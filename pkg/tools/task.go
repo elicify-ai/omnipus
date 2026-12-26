@@ -849,7 +849,7 @@ func (t *TaskCreateTool) Description() string {
 		"This is a DELEGATION: it passes the same delegation-policy gate (trust set + modes + depth) as " +
 		"any other delegation, and is refused if you are not authorized to delegate to the assignee; creating a task assigned to yourself needs no self-edge (starting it through run_task does). " +
 		"criteria AND dod are BOTH REQUIRED: at least one acceptance criterion and at least one " +
-		"definition-of-done item — a task created with either missing is rejected (GOAL-FR-021). " +
+		"definition-of-done item — a task created with either missing is rejected. " +
 		"criteria are the outcome-specific checks for THIS task; dod are the generic standing quality " +
 		"gates (mirrors Goal.dod) — the two are judged identically but never mixed together. Before " +
 		"authoring either, load the define-goal skill (via the Skill tool) and follow its quality bar. " +
