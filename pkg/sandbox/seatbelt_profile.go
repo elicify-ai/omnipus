@@ -450,6 +450,12 @@ func (rs *renderSeatbeltProfileState) renderDeniedPaths() error {
 		// paths may not exist yet, and the resolution of a path that is
 		// created later can differ from the resolution computed now.
 		target, _ := resolveSeatbeltPath(clean)
+		if slices.Contains(rs.policy.DeniedLinkEntries, clean) {
+			// A project entry that is a link (#1979): deny it where it lies,
+			// in its folder with links resolved, never at its target.
+			dir, _ := resolveSeatbeltPath(filepath.Dir(clean))
+			target = filepath.Join(dir, filepath.Base(clean))
+		}
 		for _, path := range []string{clean, target} {
 			if err := validateSeatbeltPath(path); err != nil {
 				return fmt.Errorf("seatbelt: denied path %q resolved to %q: %w", raw, path, err)

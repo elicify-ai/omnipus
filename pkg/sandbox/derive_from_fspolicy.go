@@ -363,6 +363,7 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 		writeDenied = nil
 	}
 	policy.DeniedPaths = append(denied, projectSkillKernelDenies(authored)...)
+	policy.DeniedLinkEntries = projectDeniedLinkEntries(in, policy.DeniedPaths)
 	policy.WriteDeniedPaths = withSkillsWriteDeny(writeDenied, in.HomePath)
 
 	// The directory NODES on the chain down to each allowed branch, plus the
@@ -647,6 +648,7 @@ func deriveFloorPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput, policy Sa
 		writeDenied = nil
 	}
 	policy.DeniedPaths = append(denied, projectSkillKernelDenies(authored)...)
+	policy.DeniedLinkEntries = projectDeniedLinkEntries(in, policy.DeniedPaths)
 	// Read-only branches stay read-only under the floor: God Mode A opens
 	// everything except the PROTECTED set and the amendment's read-only
 	// runtime shapes — a published shared generation is rx for a God child
@@ -768,6 +770,55 @@ func recheckedProjectObjectsDir(dir string) string {
 
 // projectObjectsBranch is in.ProjectObjectsDir when it is a usable absolute
 // path, else "". An unusable value grants nothing.
+// projectDeniedLinkEntries lists the denied entries that come from listing
+// the project folder of an isolated copy and are links themselves (#1979).
+// The objects grant makes the deny list name the project's own entries one
+// by one; macOS denies these at the link only, never at its target, so a
+// link to /usr or out of the project does not take that target away. The
+// project folder is ProjectLinkRoot, or else the folder holding the topmost
+// .git of the objects path. Every other denied path keeps both forms.
+func projectDeniedLinkEntries(in TurnPolicyInput, denied []string) []string {
+	objects := projectObjectsBranch(in)
+	if objects == "" {
+		return nil
+	}
+	root := projectLinkRoot(in, objects)
+	if root == "" {
+		root = topmostDotGitHolder(objects)
+	}
+	if root == "" {
+		return nil
+	}
+	var links []string
+	for _, p := range denied {
+		clean := filepath.Clean(p)
+		if !strings.HasPrefix(clean, root+string(filepath.Separator)) {
+			continue
+		}
+		if info, err := os.Lstat(clean); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			links = append(links, clean)
+		}
+	}
+	return links
+}
+
+// topmostDotGitHolder is the folder holding the first ".git" element of p,
+// or "" when p has none.
+func topmostDotGitHolder(p string) string {
+	clean := filepath.Clean(p)
+	parts := strings.Split(clean, string(filepath.Separator))
+	for i, part := range parts {
+		if part == ".git" && i > 0 {
+			holder := strings.Join(parts[:i], string(filepath.Separator))
+			if holder == "" {
+				return ""
+			}
+			return holder
+		}
+	}
+	return ""
+}
+
 func projectObjectsBranch(in TurnPolicyInput) string {
 	clean := filepath.Clean(in.ProjectObjectsDir)
 	if in.ProjectObjectsDir == "" || !filepath.IsAbs(clean) || clean != in.ProjectObjectsDir {
