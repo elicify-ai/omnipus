@@ -41,7 +41,7 @@ _spec = importlib.util.spec_from_file_location(
 )
 bounded = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bounded)
-# For one call of a runner script; a slow machine needs a few seconds.
+# For one call of a runner or planner script; a slow machine needs a few seconds.
 RUNNER_SECONDS = 60
 
 
@@ -407,9 +407,9 @@ class ShardedRunnerTests(ShardedRunnerCase):
         binary = self.root / "bin" / "go-test-fixture"
         shutil.copyfile(self.root / "bin" / "go", binary)
         binary.chmod(0o755)
-        result = subprocess.run(
+        result = bounded.run(
             [sys.executable, str(self.root / "scripts" / "gateway-test-shards.py"), "list", "1", "--binary", str(binary)],
-            env=self.env, text=True, capture_output=True, check=False,
+            RUNNER_SECONDS, "gateway-test-shards.py list", env=self.env,
         )
         self.assertEqual(result.returncode, 2)
         self.assertEqual(result.stdout, "")
@@ -516,7 +516,10 @@ class RacePlanTests(unittest.TestCase):
 
     def matrix(self, mode):
         script = Path(__file__).resolve().with_name("go-test-shards.py")
-        return json.loads(subprocess.check_output([sys.executable, str(script), mode, "matrix"], text=True))
+        result = bounded.run([sys.executable, str(script), mode, "matrix"], RUNNER_SECONDS, "go-test-shards.py matrix")
+        sys.stderr.write(result.stderr)
+        result.check_returncode()
+        return json.loads(result.stdout)
 
     def test_race_matrix_has_two_halves_each(self):
         self.assertEqual(self.matrix("race"), ["gateway-1", "gateway-2", "agent-1", "agent-2", "group-1", "group-2"])

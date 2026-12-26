@@ -64,8 +64,7 @@ def download_suffix(steps, start, supplied):
             attempts += 1
             executed.append(step['name'])
         elif 'run' in step:
-            run = subprocess.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']],
-                                 cwd=ROOT, capture_output=True, text=True)
+            run = bounded.run(['bash', '-e', '-o', 'pipefail', '-c', step['run']], 120, 'the step', cwd=ROOT)
             outcome = 'success' if run.returncode == 0 else 'failure'
             print('real_download_fail_guard direct_exit=' + str(run.returncode))
             guard_exits.append(run.returncode)
@@ -234,8 +233,10 @@ class RaceHalvesCase(unittest.TestCase):
         [plan] = [s for s in self.jobs['go-test-plan']['steps'] if s.get('id') == 'plan']
         output = self.dir / 'plan-output'
         output.write_text('')
-        subprocess.run(['bash', '-e', '-c', plan['run']], cwd=ROOT, check=True,
-                       env=dict(os.environ, GITHUB_OUTPUT=str(output)))
+        result = bounded.run(['bash', '-e', '-c', plan['run']], 120, 'the plan step', cwd=ROOT,
+                             env=dict(os.environ, GITHUB_OUTPUT=str(output)))
+        sys.stderr.write(result.stdout + result.stderr)
+        result.check_returncode()
         return dict(line.split('=', 1) for line in output.read_text().splitlines())
 
 
