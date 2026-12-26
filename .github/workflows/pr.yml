@@ -3256,6 +3256,33 @@ jobs:
       - name: Run security test suite
         run: CGO_ENABLED=0 go test -tags goolm,stdjson -v -count=1 -timeout 10m ./tests/security/...
 
+      - name: Run the root-only kernel sandbox tests
+        # These tests need a data folder under /root, so they skip in every job
+        # that runs Go tests as an ordinary user. A test binary exits 0 when a
+        # test skips and also when -test.run matches nothing, so each test's own
+        # PASS line is required.
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          run_as_root() {
+            local pkg="$1" bin="$RUNNER_TEMP/$1-root.test" log="$RUNNER_TEMP/$1-root.log" name
+            shift
+            go test -c -tags goolm,stdjson -o "$bin" "./pkg/$pkg"
+            (cd "pkg/$pkg" && sudo "$bin" -test.v -test.count=1 -test.timeout 5m \
+              -test.run "^($(IFS='|'; echo "$*"))\$") 2>&1 | tee "$log"
+            for name in "$@"; do
+              if ! grep -q "^--- PASS: $name " "$log"; then
+                echo "::error::$name did not pass as root (failed, skipped or not run)" >&2
+                exit 1
+              fi
+            done
+          }
+          run_as_root sandbox \
+            TestKernelProbe_DocumentCacheAndSubfolderWritesWorkAsRoot \
+            TestKernelProbe_RootDataFolderRefusalsStayClosed
+          run_as_root tools TestTurnLinkRule_RootHomeEnvCacheLinkTargetStaysClosed
+
       - name: Install govulncheck
         run: go install golang.org/x/vuln/cmd/govulncheck@latest
       - name: Run govulncheck
