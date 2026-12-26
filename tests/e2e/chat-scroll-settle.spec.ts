@@ -33,7 +33,7 @@
 // ≤ 8 s (window deadline 8 s + 2 windows); a hit bounder is a loud failure, never
 // a settle verdict. The requested scroll is verified to really move the list, and
 // the page is verified to be this run's own harness build.
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect, type Page, type Route } from '@playwright/test'
 import type http from 'node:http'
 // Type-only: the harness page's window.__store (set by
 // tests/e2e/fixtures/chat-scroll-settle-harness/main.tsx) IS the real chat store.
@@ -79,9 +79,9 @@ const CASE_13 = { rows: CASE_13_ROWS, anchorRow: 6, targetY: 40, down: 100, code
 const CASE_29_ROWS = '0,u247.0625,a433.265625t,a75.578125,0,0,a75.578125,0,0,0,u48,0,0,u24,0,a729.109375t,0,u48,0,0,u24,0,a1110.546875t,u127.625,0,k223.53125t,u147.53125,0,k203.625t'
 const CASE_29 = { rows: CASE_29_ROWS, anchorRow: 15, targetY: 40, down: 120, codeIndex: null }
 
-// C2 (CHECK round 4) — a long list with code blocks must still come to rest
+// A long list with code blocks must still come to rest
 // after the verbose switch, with the reader at the end. Measured on
-// 0b74321eb7 (developer log 39f1, confirmed by the lead): 2,000 entries with
+// 0b74321eb7: 2,000 entries with
 // the code block at the last or 11th-last row keep moving; 500 entries moved
 // at one position only, so 2,000 with the two end positions is the smallest
 // RELIABLE case. Both positions are covered so the verdict does not depend on
@@ -120,8 +120,8 @@ const CASE_2000_11TH_LAST = { rows: longListRows(1989), codeIndex: 489, growthPr
 // The mid-list reader case never switches the verbose preference, so it needs
 // no kt row of its own: it grows a plain row directly through the harness pin.
 // It reuses the same 2,000-row composition WITHOUT the kt tail — the kt row's
-// hidden tool call is verbose-case machinery and must not ride along (the
-// 49p3 run: with the kt tail shared, this case failed its 1 px hold; the kt
+// hidden tool call is verbose-case machinery and must not ride along (with
+// the kt tail shared, this case failed its 1 px hold; the kt
 // isolation here is part of the bisect evidence).
 const CASE_2000_MIDLIST = { rows: '@long:2000:37:12:1999', codeIndex: null }
 
@@ -143,7 +143,7 @@ test.beforeAll(async () => {
   const fs = await import('node:fs')
   const { fileURLToPath } = await import('node:url')
   // One output folder per run: pid, clock and a random suffix — two concurrent
-  // runs (the F4 proof drives two at once) never build into, or serve from, the
+  // runs never build into, or serve from, the
   // same folder.
   const outDir = path.join(os.tmpdir(), `harness-scroll-settle-out-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
   process.env.HARNESS_SCROLL_SETTLE_OUT = outDir
@@ -391,7 +391,7 @@ async function runScrollCase(page: Page, oneCase: { rows: string; anchorRow: num
     const fatalText = await page.locator('[data-harness-fatal]').first().textContent()
     throw new Error(`harness startup failed before the list could render — the fatal state carries the original error: ${fatalText}`)
   }
-  // F4 guard: the page this test drives must be the build THIS run produced — a
+  // Build identity: the page this test drives must be the build THIS run produced — a
   // shared output folder or a stale build shows up here as a marker mismatch.
   const servedBuildId = await page.evaluate(() => window.__buildId)
   expect(servedBuildId, `the page under test is not the build of this run (its marker is ${servedBuildId}, this run is ${runBuildId}) — the harness output folder or build id collided with another run`).toBe(runBuildId)
@@ -423,167 +423,188 @@ async function runScrollCase(page: Page, oneCase: { rows: string; anchorRow: num
   return { errors, settle }
 }
 
+// Hold only the real theme asset at the browser transport edge. The production
+// highlighter still loads/tokenizes/renders normally after the first height read.
+async function holdHighlightTheme(page: Page) {
+  let release!: () => void
+  const ready = new Promise<void>(resolve => { release = resolve })
+  const requests: string[] = []
+  const handler = async (route: Route) => {
+    requests.push(route.request().url())
+    const response = await route.fetch()
+    await ready
+    await route.fulfill({ response })
+  }
+  const pattern = '**/assets/vitesse-dark-*.js'
+  await page.route(pattern, handler)
+  return { requests, release, dispose: async () => { release(); await page.unroute(pattern, handler) } }
+}
+
 /**
- * C2 runner: load a long list, enter history reading, scroll to the very end,
+ * Load a long list, enter history reading, scroll to the very end,
  * prove the last rows are really drawn/highlighted/visible, flip the real
  * verbose preference, then run the same rest check. The scroll and every tail
  * precondition fail HERE — never as a settle verdict.
  */
 async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: number; growthProof: 'highlight' | 'unclipped' }) {
-  const errors: string[] = []
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
-  page.on('pageerror', e => errors.push(e.stack || String(e)))
-  await page.addInitScript(`window.__scrollSettle = ${SETTLE_PAGE_FN}`)
-  const hash = encodeURIComponent(JSON.stringify({ rows: oneCase.rows, h: LIST_H, w: LIST_W }))
-  await page.goto(`${harnessUrl}#${hash}`)
-  await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
-  if (await page.locator('[data-harness-fatal]').count()) {
-    const fatalText = await page.locator('[data-harness-fatal]').first().textContent()
-    throw new Error(`harness startup failed before the list could render — the fatal state carries the original error: ${fatalText}`)
-  }
-  const servedBuildId = await page.evaluate(() => window.__buildId)
-  expect(servedBuildId, `the page under test is not the build of this run (its marker is ${servedBuildId}, this run is ${runBuildId}) — the harness output folder or build id collided with another run`).toBe(runBuildId)
-  // Growth proof (CHECK3 finding T1), part 1 — the 'highlight' variant only,
-  // captured at the earliest moment, BEFORE the older fills: the directive's
-  // kt tail row (the last code row, with its tool card) exists from the latest
-  // page on, and its code block is still unhighlighted. Its data-index SHIFTS
-  // while the fills grow the reader window (the newest-100 slice renders it at
-  // index 99; the full 500-row window at 499), so the row is tracked by its
-  // stable data-history-position instead. Part 2 (after measure + growth
-  // assert) runs after the tail asserts below. The real growth mechanism is
-  // the highlight: a code block is empty until shiki lands, then it grows —
-  // the same height change the crash mechanism turns into the update loop.
-  // (The verbose switch is NOT a growth mechanism for this row: read_file is
-  // not in toolVisibility's hide-by-default list, so its card renders with
-  // verbose off too — an earlier draft asserted switch growth and measured
-  // 223.078125 px on both sides, 49p4.) Under the T1 defect the windowed row
-  // wears another entry's fixed height:overflow:hidden pin and cannot grow.
-  let growthBefore: { position: string; height: number; highlighted: boolean } | null = null
-  if (oneCase.growthProof === 'highlight') {
-    for (let attempt = 0; attempt < 20; attempt++) {
-      growthBefore = await page.evaluate(() => {
-        const last = window.__store.getState().messages.at(-1)
-        const pos = last?.historyPosition
-        if (!pos) return null
+  const themeGate = oneCase.growthProof === 'highlight' ? await holdHighlightTheme(page) : null
+  try {
+    const errors: string[] = []
+    page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+    page.on('pageerror', e => errors.push(e.stack || String(e)))
+    await page.addInitScript(`window.__scrollSettle = ${SETTLE_PAGE_FN}`)
+    const hash = encodeURIComponent(JSON.stringify({ rows: oneCase.rows, h: LIST_H, w: LIST_W }))
+    await page.goto(`${harnessUrl}#${hash}`, { waitUntil: 'domcontentloaded' })
+    await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
+    if (await page.locator('[data-harness-fatal]').count()) {
+      const fatalText = await page.locator('[data-harness-fatal]').first().textContent()
+      throw new Error(`harness startup failed before the list could render — the fatal state carries the original error: ${fatalText}`)
+    }
+    const servedBuildId = await page.evaluate(() => window.__buildId)
+    expect(servedBuildId, `the page under test is not the build of this run (its marker is ${servedBuildId}, this run is ${runBuildId}) — the harness output folder or build id collided with another run`).toBe(runBuildId)
+    // Highlight growth, part 1 — the 'highlight' variant only,
+    // captured at the earliest moment, BEFORE the older fills: the directive's
+    // kt tail row (the last code row, with its tool card) exists from the latest
+    // page on, and its code block is still unhighlighted. Its data-index SHIFTS
+    // while the fills grow the reader window (the newest-100 slice renders it at
+    // index 99; the full 500-row window at 499), so the row is tracked by its
+    // stable data-history-position instead. Part 2 (after measure + growth
+    // assert) runs after the tail asserts below. The real growth mechanism is
+    // the highlight: a code block is empty until shiki lands, then it grows —
+    // the same height change the crash mechanism turns into the update loop.
+    // (The verbose switch is NOT a growth mechanism for this row: read_file is
+    // not in toolVisibility's hide-by-default list, so its card renders with
+    // verbose off too.) A misindexed windowed row
+    // wears another entry's fixed height:overflow:hidden pin and cannot grow.
+    let growthBefore: { position: string; height: number; highlighted: boolean } | null = null
+    if (oneCase.growthProof === 'highlight') {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        growthBefore = await page.evaluate(() => {
+          const last = window.__store.getState().messages.at(-1)
+          const pos = last?.historyPosition
+          if (!pos) return null
+          const row = document.querySelector(`[data-testid="virtualized-message-list"] [data-history-position="${pos}"]`)
+          if (!row) return null
+          return { position: pos, height: row.getBoundingClientRect().height, highlighted: !!row.querySelector('pre.shiki') }
+        })
+        if (growthBefore) break
+        await page.waitForTimeout(100)
+      }
+      expect(growthBefore, 'setup: the latest page never rendered its last (kt) row before the older fills — the highlight growth proof cannot run').not.toBeNull()
+      expect(growthBefore!.highlighted, 'setup: the kt row was already highlighted before the growth proof could measure it — the row grew before the proof started (fixture timing), so the growth assert below would compare two finished states').toBe(false)
+      expect(themeGate!.requests.length, 'setup: the actual highlight theme request was held before the first physical height read').toBeGreaterThan(0)
+      themeGate!.release()
+    }
+    await page.waitForTimeout(400)
+    await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
+    // The session is served in legal 100-row pages. The reader itself holds the
+    // store's own window ceiling of 500 rows (#1452 D1: every page apply trims
+    // the union to 500 and defers a fill that would evict a protected drawn row),
+    // so the loaded window is exactly the newest 500 rows of the 2,000-entry
+    // session — rows 1500..1999 — and no store-bypassing seeding is used. Setup
+    // fails loudly if the window never completes.
+    // The older fills go through the store's own public loadOlderHistory action
+    // (the same action the scroll-up path drives) instead of synthesized scroll
+    // events: with the reader pinned at the end, a scroll-to-0 assignment races
+    // the anchor correction back to the end and stops triggering fills.
+    for (let round = 0; round < 30; round++) {
+      const count = await page.evaluate(() => window.__store.getState().messages.length)
+      if (count >= 500) break
+      await page.evaluate(sid => window.__store.getState().loadOlderHistory(sid, { limit: 100, min_rows: 20 }), SID)
+      await page.waitForTimeout(150)
+    }
+    const filled = await page.evaluate(() => window.__store.getState().messages.length)
+    expect(filled, `setup: the older fills never loaded the reader's full 500-row window (loaded ${filled} rows)`).toBe(500)
+    const landed = await page.evaluate(sel => {
+      const list = document.querySelector(sel)
+      if (!list) return null
+      const before = list.scrollTop
+      list.scrollTop = list.scrollHeight
+      return { before, after: list.scrollTop, distanceToEnd: list.scrollHeight - list.scrollTop - list.clientHeight }
+    }, LIST_SEL)
+    expect(landed, 'message list disappeared during the scroll to the end').not.toBeNull()
+    // The reader may already sit at the end (the reading pin holds it through
+    // the older fills), so the scroll-to-end can be a small correction; the end
+    // position itself is the oracle, not the distance moved.
+    expect(landed!.distanceToEnd, 'the reader never reached the end of the list — the settle verdict below would not describe an end reader').toBeLessThanOrEqual(1)
+    const tail = await page.evaluate(({ sel, codeIndex }) => {
+      const list = document.querySelector(sel)
+      if (!list) return null
+      const listRect = list.getBoundingClientRect()
+      const code = list.querySelector(`[data-index="${codeIndex}"]`)
+      const lastRow = [...list.querySelectorAll('[data-index]')].at(-1)
+      const inside = (el: Element) => {
+        const r = el.getBoundingClientRect()
+        return r.height > 0 && r.bottom > listRect.top + 1 && r.top < listRect.bottom - 1
+      }
+      return {
+        drawnCount: list.querySelectorAll('[data-index]').length,
+        lastIndexDrawn: lastRow?.getAttribute('data-index') ?? null,
+        lastRowVisible: lastRow ? inside(lastRow) : false,
+        codeDrawn: !!code,
+        codeHighlighted: !!code?.querySelector('pre.shiki'),
+        codeVisible: code ? inside(code) : false,
+      }
+    }, { sel: LIST_SEL, codeIndex: oneCase.codeIndex })
+    expect(tail, 'message list disappeared before the tail assertions').not.toBeNull()
+    expect(tail!.drawnCount, 'a drawn window is mounted, not an empty list').toBeGreaterThan(0)
+    expect(tail!.lastIndexDrawn, 'the very last row of the reader window is drawn (an empty or truncated list cannot pass)').toBe('499')
+    expect(tail!.lastRowVisible, 'the last drawn row is inside the viewport').toBe(true)
+    expect(tail!.codeDrawn, 'the last code row is drawn').toBe(true)
+    expect(tail!.codeVisible, 'the last code row is inside the viewport').toBe(true)
+    expect(tail!.codeHighlighted, 'the last code row finished highlighting (pre.shiki present)').toBe(true)
+    // Highlight growth, part 2 — the harness pins must map to
+    // the window index so THIS code row carries its own kt shape. Two variants:
+    // 'highlight' (the last-row case): the row tracked by its stable
+    // data-history-position must have GROWN across its highlight (part 1
+    // measured it unhighlighted, before the fills). A misindexed
+    // windowed row wears another entry's fixed 24 px height:overflow:hidden pin
+    // and cannot grow at all. 'unclipped' (the 11th-last case): the row mounts
+    // mid-fill, so its unhighlighted state cannot be captured honestly; instead
+    // the row must carry its own natural shape — no overflow:hidden clip
+    // (rect.height ≥ scrollHeight − 2), a real code row's height (the u24-style
+    // clip pins 24 px), and its highlighted code fully inside the row box.
+    if (oneCase.growthProof === 'highlight') {
+      const growthAfter = await page.evaluate(pos => {
         const row = document.querySelector(`[data-testid="virtualized-message-list"] [data-history-position="${pos}"]`)
         if (!row) return null
-        return { position: pos, height: row.getBoundingClientRect().height, highlighted: !!row.querySelector('pre.shiki') }
-      })
-      if (growthBefore) break
-      await page.waitForTimeout(100)
+        return { height: row.getBoundingClientRect().height, highlighted: !!row.querySelector('pre.shiki') }
+      }, growthBefore!.position)
+      expect(growthAfter, 'the kt row left the drawn set before the growth proof finished').not.toBeNull()
+      expect(growthAfter!.highlighted, 'the kt row never finished highlighting — the growth assert would compare two unhighlighted states').toBe(true)
+      expect(growthAfter!.height - growthBefore!.height, `the last code row must really grow across its highlight (before ${growthBefore!.height} px, after ${growthAfter!.height} px) — a row that cannot grow is wearing another entry's fixed height:overflow:hidden pin (a misindexed pin: entry 1989 got entry 489's height), and the rest verdict below would not describe a list whose code rows re-wrap`).toBeGreaterThan(10)
+    } else {
+      const own = await page.evaluate(({ sel, codeIdx }) => {
+        const row = document.querySelector(`${sel} [data-index="${codeIdx}"]`)
+        if (!row) return null
+        const rect = row.getBoundingClientRect()
+        const pre = row.querySelector('pre.shiki')
+        const listRect = document.querySelector(sel)?.getBoundingClientRect()
+        return {
+          height: rect.height,
+          scrollHeight: row.scrollHeight,
+          highlighted: !!pre,
+          preInsideRow: !!pre && !!listRect && pre.getBoundingClientRect().bottom <= rect.bottom + 1 && rect.height >= 180,
+        }
+      }, { sel: LIST_SEL, codeIdx: oneCase.codeIndex })
+      expect(own, 'the asserted code row (window index) is not drawn — the growth proof cannot run').not.toBeNull()
+      expect(own!.highlighted, 'the asserted code row never finished highlighting — the unclipped proof would describe an unfinished row').toBe(true)
+      expect(own!.height, `the asserted code row (window ${oneCase.codeIndex}) must be a real code row, not a 24 px clip (the windowed row wears another entry's fixed height) — measured ${own!.height} px`).toBeGreaterThanOrEqual(180)
+      expect(own!.height, `the asserted code row (window ${oneCase.codeIndex}) must not be clipped by overflow:hidden: its box (${own!.height} px) must show its whole content (${own!.scrollHeight} px) — with a misindexed pin the row wears another entry's fixed height:overflow:hidden pin and its code cannot grow or render`).toBeGreaterThanOrEqual(own!.scrollHeight - 2)
+      expect(own!.preInsideRow, `the asserted code row's highlighted code must sit fully inside the row's own box (window ${oneCase.codeIndex}) — a clipped row hides its code`).toBe(true)
     }
-    expect(growthBefore, 'setup: the latest page never rendered its last (kt) row before the older fills — the highlight growth proof cannot run').not.toBeNull()
-    expect(growthBefore!.highlighted, 'setup: the kt row was already highlighted before the growth proof could measure it — the row grew before the proof started (fixture timing), so the growth assert below would compare two finished states').toBe(false)
-  }
-  await page.waitForTimeout(400)
-  await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
-  // The session is served in legal 100-row pages. The reader itself holds the
-  // store's own window ceiling of 500 rows (#1452 D1: every page apply trims
-  // the union to 500 and defers a fill that would evict a protected drawn row),
-  // so the loaded window is exactly the newest 500 rows of the 2,000-entry
-  // session — rows 1500..1999 — and no store-bypassing seeding is used. Setup
-  // fails loudly if the window never completes.
-  // The older fills go through the store's own public loadOlderHistory action
-  // (the same action the scroll-up path drives) instead of synthesized scroll
-  // events: with the reader pinned at the end, a scroll-to-0 assignment races
-  // the anchor correction back to the end and stops triggering fills.
-  for (let round = 0; round < 30; round++) {
-    const count = await page.evaluate(() => window.__store.getState().messages.length)
-    if (count >= 500) break
-    await page.evaluate(sid => window.__store.getState().loadOlderHistory(sid, { limit: 100, min_rows: 20 }), SID)
-    await page.waitForTimeout(150)
-  }
-  const filled = await page.evaluate(() => window.__store.getState().messages.length)
-  expect(filled, `setup: the older fills never loaded the reader's full 500-row window (loaded ${filled} rows)`).toBe(500)
-  const landed = await page.evaluate(sel => {
-    const list = document.querySelector(sel)
-    if (!list) return null
-    const before = list.scrollTop
-    list.scrollTop = list.scrollHeight
-    return { before, after: list.scrollTop, distanceToEnd: list.scrollHeight - list.scrollTop - list.clientHeight }
-  }, LIST_SEL)
-  expect(landed, 'message list disappeared during the scroll to the end').not.toBeNull()
-  // The reader may already sit at the end (the reading pin holds it through
-  // the older fills), so the scroll-to-end can be a small correction; the end
-  // position itself is the oracle, not the distance moved.
-  expect(landed!.distanceToEnd, 'the reader never reached the end of the list — the settle verdict below would not describe an end reader').toBeLessThanOrEqual(1)
-  const tail = await page.evaluate(({ sel, codeIndex }) => {
-    const list = document.querySelector(sel)
-    if (!list) return null
-    const listRect = list.getBoundingClientRect()
-    const code = list.querySelector(`[data-index="${codeIndex}"]`)
-    const lastRow = [...list.querySelectorAll('[data-index]')].at(-1)
-    const inside = (el: Element) => {
-      const r = el.getBoundingClientRect()
-      return r.height > 0 && r.bottom > listRect.top + 1 && r.top < listRect.bottom - 1
-    }
-    return {
-      drawnCount: list.querySelectorAll('[data-index]').length,
-      lastIndexDrawn: lastRow?.getAttribute('data-index') ?? null,
-      lastRowVisible: lastRow ? inside(lastRow) : false,
-      codeDrawn: !!code,
-      codeHighlighted: !!code?.querySelector('pre.shiki'),
-      codeVisible: code ? inside(code) : false,
-    }
-  }, { sel: LIST_SEL, codeIndex: oneCase.codeIndex })
-  expect(tail, 'message list disappeared before the tail assertions').not.toBeNull()
-  expect(tail!.drawnCount, 'a drawn window is mounted, not an empty list').toBeGreaterThan(0)
-  expect(tail!.lastIndexDrawn, 'the very last row of the reader window is drawn (an empty or truncated list cannot pass)').toBe('499')
-  expect(tail!.lastRowVisible, 'the last drawn row is inside the viewport').toBe(true)
-  expect(tail!.codeDrawn, 'the last code row is drawn').toBe(true)
-  expect(tail!.codeVisible, 'the last code row is inside the viewport').toBe(true)
-  expect(tail!.codeHighlighted, 'the last code row finished highlighting (pre.shiki present)').toBe(true)
-  // Growth proof (CHECK3 finding T1), part 2 — the harness pins must map to
-  // the window index so THIS code row carries its own kt shape. Two variants:
-  // 'highlight' (the last-row case): the row tracked by its stable
-  // data-history-position must have GROWN across its highlight (part 1
-  // measured it unhighlighted, before the fills). Under the T1 defect the
-  // windowed row wears another entry's fixed 24 px height:overflow:hidden pin
-  // and cannot grow at all. 'unclipped' (the 11th-last case): the row mounts
-  // mid-fill, so its unhighlighted state cannot be captured honestly; instead
-  // the row must carry its own natural shape — no overflow:hidden clip
-  // (rect.height ≥ scrollHeight − 2), a real code row's height (the u24-style
-  // clip pins 24 px), and its highlighted code fully inside the row box.
-  if (oneCase.growthProof === 'highlight') {
-    const growthAfter = await page.evaluate(pos => {
-      const row = document.querySelector(`[data-testid="virtualized-message-list"] [data-history-position="${pos}"]`)
-      if (!row) return null
-      return { height: row.getBoundingClientRect().height, highlighted: !!row.querySelector('pre.shiki') }
-    }, growthBefore!.position)
-    expect(growthAfter, 'the kt row left the drawn set before the growth proof finished').not.toBeNull()
-    expect(growthAfter!.highlighted, 'the kt row never finished highlighting — the growth assert would compare two unhighlighted states').toBe(true)
-    expect(growthAfter!.height - growthBefore!.height, `the last code row must really grow across its highlight (before ${growthBefore!.height} px, after ${growthAfter!.height} px) — a row that cannot grow is wearing another entry's fixed height:overflow:hidden pin (the T1 defect: entry 1989 got entry 489's height), and the rest verdict below would not describe a list whose code rows re-wrap`).toBeGreaterThan(10)
-  } else {
-    const own = await page.evaluate(({ sel, codeIdx }) => {
-      const row = document.querySelector(`${sel} [data-index="${codeIdx}"]`)
-      if (!row) return null
-      const rect = row.getBoundingClientRect()
-      const pre = row.querySelector('pre.shiki')
-      const listRect = document.querySelector(sel)?.getBoundingClientRect()
-      return {
-        height: rect.height,
-        scrollHeight: row.scrollHeight,
-        highlighted: !!pre,
-        preInsideRow: !!pre && !!listRect && pre.getBoundingClientRect().bottom <= rect.bottom + 1 && rect.height >= 180,
-      }
-    }, { sel: LIST_SEL, codeIdx: oneCase.codeIndex })
-    expect(own, 'the asserted code row (window index) is not drawn — the growth proof cannot run').not.toBeNull()
-    expect(own!.highlighted, 'the asserted code row never finished highlighting — the unclipped proof would describe an unfinished row').toBe(true)
-    expect(own!.height, `the asserted code row (window ${oneCase.codeIndex}) must be a real code row, not a 24 px clip (the T1 defect: the windowed row wears another entry's fixed height) — measured ${own!.height} px`).toBeGreaterThanOrEqual(180)
-    expect(own!.height, `the asserted code row (window ${oneCase.codeIndex}) must not be clipped by overflow:hidden: its box (${own!.height} px) must show its whole content (${own!.scrollHeight} px) — under the T1 defect the row wears another entry's fixed height:overflow:hidden pin and its code cannot grow or render`).toBeGreaterThanOrEqual(own!.scrollHeight - 2)
-    expect(own!.preInsideRow, `the asserted code row's highlighted code must sit fully inside the row's own box (window ${oneCase.codeIndex}) — a clipped row hides its code`).toBe(true)
-  }
-  await page.evaluate(() => window.__prefs.getState().setVerboseChatEnabled(true))
-  await page.waitForTimeout(400)
-  const settle = await page.evaluate((req: SettleRequest) => window.__scrollSettle(req), {
-    listSel: LIST_SEL,
-    codeIndex: null, // The last code row's highlighting was proven before the switch.
-    colouringTimeoutMs: 12_000,
-    quietTimeoutMs: 8_000,
-    intervalsMs: 1_000,
-    intervals: 3,
-  })
-  return { errors, settle }
+    await page.evaluate(() => window.__prefs.getState().setVerboseChatEnabled(true))
+    await page.waitForTimeout(400)
+    const settle = await page.evaluate((req: SettleRequest) => window.__scrollSettle(req), {
+      listSel: LIST_SEL,
+      codeIndex: null, // The last code row's highlighting was proven before the switch.
+      colouringTimeoutMs: 12_000,
+      quietTimeoutMs: 8_000,
+      intervalsMs: 1_000,
+      intervals: 3,
+    })
+    return { errors, settle }
+  } finally { await themeGate?.dispose() }
 }
 
 // Console errors and page errors that reach the page during a healthy run.
@@ -604,6 +625,455 @@ function expectAtRest(errors: string[], settle: SettleResult): void {
   expect(settle.signatureStable, 'row positions, drawn rows or total height changed inside the at-rest window').toBe(true)
   expect(settle.listPresentAtEnd, 'message list unmounted by the end of the run (error boundary tripped?)').toBe(true)
   expect(settle.failedTextPresent, 'error boundary rendered the FAILED screen').toBe(false)
+}
+
+// Measure the union of the actually drawn rows inside the visible content
+// band. IntersectionObserver samples browser layout after its normal frame;
+// neither the virtualizer's range nor its estimate is consulted by the oracle.
+type PhysicalRow = { index: number; position: string; top: number; bottom: number; height: number }
+type GestureFrame = {
+  elapsed: number; scrollTop: number; scrollHeight: number; viewportHeight: number; distanceToEnd: number
+  first: PhysicalRow | null; held: PhysicalRow | null; row95: PhysicalRow | null; last: PhysicalRow | null
+  drawn: number[]; connected: boolean; sources: number
+}
+type GestureGeometry = {
+  beforeGeometry: Omit<GestureFrame, 'elapsed'>
+  immediate: GestureFrame; heldPosition: string | null; samples: GestureFrame[]; afterOneSecondFrames: number
+}
+
+async function visibleCoverageFrames(page: Page, count: number) {
+  return page.evaluate(async ({ sel, count }) => {
+    const list = document.querySelector<HTMLElement>(sel)
+    if (!list) throw new Error('conversation list disappeared before coverage sampling')
+    const samples: { covered: number; expected: number; scrollTop: number; rows: number[] }[] = []
+    for (let frame = 0; frame < count; frame++) {
+      samples.push(await new Promise<{ covered: number; expected: number; scrollTop: number; rows: number[] }>(resolve => requestAnimationFrame(() => {
+        const drawn = [...list.querySelectorAll<HTMLElement>('[data-index]')]
+        const observer = new IntersectionObserver(records => {
+          const box = records.find(record => record.target === list)!.boundingClientRect
+          const canvas = list.querySelector('[data-history-content]')!.getBoundingClientRect()
+          const top = Math.max(box.top, canvas.top)
+          const bottom = Math.min(box.top + list.clientHeight, canvas.bottom)
+          const bands = records.filter(record => record.target !== list).map(record => record.boundingClientRect)
+            .filter(rect => rect.height > 0).map(rect => [Math.max(top, rect.top), Math.min(bottom, rect.bottom)] as const)
+            .filter(([a, b]) => b > a).sort((a, b) => a[0] - b[0])
+          let covered = 0, end = top
+          for (const [a, b] of bands) { covered += Math.max(0, b - Math.max(a, end)); end = Math.max(end, b) }
+          observer.disconnect()
+          resolve({ covered, expected: Math.max(0, bottom - top), scrollTop: list.scrollTop, rows: drawn.map(row => Number(row.dataset.index)) })
+        })
+        observer.observe(list)
+        for (const row of drawn) observer.observe(row)
+      })))
+    }
+    return samples
+  }, { sel: LIST_SEL, count })
+}
+
+async function readPhysicalRowHeights(page: Page) {
+  return page.locator(`${LIST_SEL} [data-index]`).evaluateAll(elements => elements.map(element => ({
+    index: Number((element as HTMLElement).dataset.index),
+    height: element.getBoundingClientRect().height,
+    cssHeight: getComputedStyle(element).height,
+  })))
+}
+
+function expectPhysicalRowHeights(physical: Awaited<ReturnType<typeof readPhysicalRowHeights>>, heights: number[], phase: string) {
+  expect(physical.length, `precondition: ${phase} draws real rows whose heights can be measured`).toBeGreaterThan(0)
+  for (const row of physical) {
+    expect(row.cssHeight, `precondition: ${phase} source${row.index} has its specified CSS height`).toBe(`${heights[row.index]}px`)
+    // Transformed coordinates can lose fractional precision when DOMRect subtracts
+    // two large positions. Only this fixture check permits1/1024px; coverage does not.
+    expect(Math.abs(row.height - heights[row.index]!), `precondition: ${phase} source${row.index} has its specified physical height (${row.height}px)`).toBeLessThanOrEqual(1 / 1024)
+  }
+}
+
+async function openShortRows(page: Page, mixed: boolean) {
+  const errors: string[] = []
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+  page.on('pageerror', error => errors.push(error.stack || String(error)))
+  const heights = Array.from({ length: 100 }, (_, index) => mixed && index >= 70 ? 80 : 20)
+  await page.goto(`${harnessUrl}#${encodeURIComponent(JSON.stringify({ rows: heights.map(height => `a${height}`), h: 800, w: 1180 }))}`)
+  await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
+  const openedAt = Date.now()
+  expect(await page.locator('[data-harness-fatal]').count(), 'opening the synthetic history does not render an error page').toBe(0)
+  expect(await page.evaluate(() => window.__buildId), 'the short-row test drives its own build').toBe(runBuildId)
+  expect(await page.evaluate(() => window.__store.getState().messages.length), 'all100 saved sources really loaded through the history adapter').toBe(100)
+  expectPhysicalRowHeights(await readPhysicalRowHeights(page), heights, 'opening')
+  const end = await page.evaluate(sel => {
+    const list = document.querySelector<HTMLElement>(sel)!
+    return { distance: list.scrollHeight - list.scrollTop - list.clientHeight, last: list.querySelector('[data-index="99"]') !== null }
+  }, LIST_SEL)
+  expect(end.last, 'precondition: the chat opens with its newest saved row drawn').toBe(true)
+  expect(end.distance, 'precondition: the chat opens at its recent end').toBeLessThanOrEqual(1)
+  return { errors, heights, openedAt }
+}
+
+for (const shape of ['70 short rows then30 tall rows', '100 short rows'] as const) {
+  for (const phase of ['opening', 'one second at rest', 'scrollbar jump'] as const) {
+    test(`short20px rows cover the view at ${phase}: ${shape}`, async ({ browser }) => {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+      const page = await context.newPage()
+      try {
+        const mixed = shape === '70 short rows then30 tall rows'
+        const { errors, heights, openedAt } = await openShortRows(page, mixed)
+        if (phase !== 'opening') await page.waitForTimeout(Math.max(0, 1000 - (Date.now() - openedAt)))
+        if (phase === 'scrollbar jump') {
+          const target = mixed ? 400 : 800
+          const moved = await page.evaluate(({ sel, top }) => {
+            const list = document.querySelector<HTMLElement>(sel)!
+            const before = list.scrollTop
+            list.scrollTop = top // One ordinary scrollbar jump; the browser emits its own scroll event.
+            return { before, after: list.scrollTop }
+          }, { sel: LIST_SEL, top: target })
+          expect(moved.after, 'precondition: the ordinary jump really reaches its requested position').toBe(target)
+          expect(moved.before - moved.after, 'precondition: the jump really moves toward older messages').toBeGreaterThan(100)
+        }
+        const samples = await visibleCoverageFrames(page, phase === 'opening' ? 4 : 24)
+        console.log(`short-row ${shape} ${phase}: ${JSON.stringify(samples)}`)
+        const physical = await readPhysicalRowHeights(page)
+        expectPhysicalRowHeights(physical, heights, phase)
+        if (phase === 'scrollbar jump') {
+          // Reaching the short section is part of the product journey: a pull-back
+          // must fail as behaviour, not masquerade as an invalid fixture.
+          expect(physical.some(row => !mixed || row.index < 70), 'the jump into older short messages draws the short section instead of returning to the recent end').toBe(true)
+        }
+        for (const [index, sample] of samples.entries()) {
+          if (phase === 'one second at rest') {
+            expect(sample.rows, `one second after opening, frame${index + 1} has the same drawn range`).toEqual(samples[0]!.rows)
+          } else if (index === 0) continue // Permit the browser's normal second observer/draw pass.
+          expect(sample.expected, `${phase} frame${index + 1} exposes a nonempty content band`).toBeGreaterThan(0)
+          if (phase === 'scrollbar jump') expect(sample.expected, 'the jump is inside a full800px content band').toBe(800)
+          expect(sample.covered, `${phase} frame${index + 1}: rows cover all visible content (${sample.covered}/${sample.expected}px; drawn${sample.rows.join(',')})`).toBeGreaterThanOrEqual(sample.expected - 1)
+        }
+        expect(errors.filter(error => !ALLOWED_ERRORS.some(allowed => error.startsWith(allowed.prefix))), 'every unexpected browser error fails the coverage journey').toEqual([])
+      } finally { await context.close() }
+    })
+  }
+}
+
+test('short20px mixed-height chat keeps a small upward scroll instead of pulling the reader back to the end', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const page = await context.newPage()
+  const errors: string[] = []
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+  page.on('pageerror', error => errors.push(error.stack || String(error)))
+  try {
+    const heights = Array.from({ length: 100 }, (_, index) => index < 70 ? 20 : 80)
+    const rows = heights.map(height => `a${height}`)
+    await page.goto(`${harnessUrl}#${encodeURIComponent(JSON.stringify({ rows, h: 800, w: 1180 }))}`)
+    await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
+    expect(await page.locator('[data-harness-fatal]').count(), 'precondition: opening draws the chat, not a fatal page').toBe(0)
+    expect(await page.evaluate(() => window.__buildId), 'the small-scroll test drives its own build').toBe(runBuildId)
+    expect(await page.evaluate(() => window.__store.getState().messages.length), 'precondition: all100 saved sources really loaded').toBe(100)
+    await page.waitForTimeout(1000)
+    expectPhysicalRowHeights(await readPhysicalRowHeights(page), heights, 'before the small upward gesture')
+    const moved = await page.evaluate(sel => {
+      const list = document.querySelector<HTMLElement>(sel)!
+      let heldPosition: string | null = null
+      const read = () => {
+        const box = list.getBoundingClientRect()
+        const rows = [...list.querySelectorAll<HTMLElement>('[data-index]')].map(row => {
+          const rect = row.getBoundingClientRect()
+          return { index: Number(row.dataset.index), position: row.dataset.historyPosition ?? '', top: rect.top - box.top, bottom: rect.bottom - box.top, height: rect.height }
+        }).sort((a, b) => a.top - b.top)
+        const first = rows.find(row => row.height > 0 && row.bottom > 0 && row.top < list.clientHeight) ?? null
+        return {
+          scrollTop: list.scrollTop, scrollHeight: list.scrollHeight,
+          viewportHeight: list.clientHeight,
+          distanceToEnd: list.scrollHeight - list.scrollTop - list.clientHeight,
+          first, held: rows.find(row => row.position === heldPosition) ?? null,
+          row95: rows.find(row => row.index === 95) ?? null,
+          last: rows.find(row => row.index === 99) ?? null,
+          drawn: rows.map(row => row.index), connected: list.isConnected,
+          sources: window.__store.getState().history.readerPositions.length,
+        }
+      }
+      const before = list.scrollTop
+      const distanceToEnd = list.scrollHeight - before - list.clientHeight
+      const beforeGeometry = read()
+      list.scrollTop = before - 120
+      const after = list.scrollTop
+      const gestureAt = performance.now()
+      heldPosition = read().first?.position ?? null
+      const immediate = { elapsed: 0, ...read() }
+      const samples = [immediate]
+      const recording = new Promise(resolve => {
+        let afterOneSecondFrames = 0
+        const frame = () => {
+          const elapsed = performance.now() - gestureAt
+          samples.push({ elapsed, ...read() })
+          if (elapsed >= 1000) afterOneSecondFrames++
+          if (afterOneSecondFrames >= 24) resolve({ beforeGeometry, immediate, heldPosition, samples, afterOneSecondFrames })
+          else requestAnimationFrame(frame)
+        }
+        requestAnimationFrame(frame)
+      })
+      Reflect.set(window, '__smallScrollGeometry', recording)
+      return { before, after, distanceToEnd }
+    }, LIST_SEL)
+    expect(moved.distanceToEnd, 'precondition: this gesture starts at the recent end').toBeLessThanOrEqual(1)
+    expect(moved.before - moved.after, 'precondition: the ordinary upward scrollbar gesture really moves120px').toBe(120)
+    await page.waitForTimeout(1000)
+    const held = await visibleCoverageFrames(page, 24)
+    console.log(`short-row small upward gesture: ${JSON.stringify({ moved, held })}`)
+    const geometry = await page.evaluate(() => Reflect.get(window, '__smallScrollGeometry')) as GestureGeometry
+    console.log(`small-scroll physical geometry: ${JSON.stringify(geometry)}`)
+    expect(geometry.beforeGeometry.first, 'the gesture starts with an actual visible entry').not.toBeNull()
+    expect(geometry.immediate.first, 'the gesture immediately exposes an actual visible entry').not.toBeNull()
+    const beforeFirst = geometry.beforeGeometry.first!
+    const first = geometry.immediate.first!
+    expect(first.position !== beforeFirst.position || Math.abs(first.top - beforeFirst.top - 120) <= 1,
+      'the120px actually arrive: another entry becomes first visible, or the same entry moves120px lower').toBe(true)
+    expect(geometry.samples.length, 'the hold is watched on real animation frames, not just at the endpoint').toBeGreaterThan(1)
+    expect(geometry.samples.at(-1)!.elapsed, 'recording includes a full second after the gesture').toBeGreaterThanOrEqual(1000)
+    expect(geometry.afterOneSecondFrames, 'recording also includes24 frames after that second').toBe(24)
+    for (const sample of geometry.samples) {
+      expect(sample.connected, `at${sample.elapsed}ms the list remains attached`).toBe(true)
+      expect(sample.held, `at${sample.elapsed}ms the same first-visible entry remains drawn`).not.toBeNull()
+      expect(sample.held!.position, 'the hold follows the entry, not a recycled window index').toBe(first.position)
+      expect(Math.abs(sample.held!.top - first.top),
+        `at${sample.elapsed}ms entry${first.index} stays within1px (top${sample.held!.top}, scrollTop${sample.scrollTop}, scrollHeight${sample.scrollHeight})`).toBeLessThanOrEqual(1)
+      expect(sample.last, `at${sample.elapsed}ms the actual last entry is still measurable`).not.toBeNull()
+      expect(sample.last!.bottom, `at${sample.elapsed}ms the latest end has not returned into the view`).toBeGreaterThan(sample.viewportHeight + 1)
+    }
+    for (const [index, sample] of held.entries()) {
+      expect(sample.covered, `after the small upward gesture, frame${index + 1} covers the visible content`).toBeGreaterThanOrEqual(sample.expected - 1)
+    }
+    expect(errors.filter(error => !ALLOWED_ERRORS.some(allowed => error.startsWith(allowed.prefix))), 'every unexpected error fails the small-scroll journey').toEqual([])
+  } finally { await context.close() }
+})
+
+test('mixed68px and131px rows do no new drawing and keep their positions from one to two seconds after opening', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+  const page = await context.newPage()
+  const errors: string[] = []
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+  page.on('pageerror', error => errors.push(error.stack || String(error)))
+  try {
+    await page.addInitScript(({ sel }) => {
+      type Signature = { scrollTop: number; height: number; rows: { index: string; top: number }[] }
+      type Counts = { childList: number; attributes: number; characterData: number }
+      const options = { childList: true, attributes: true, characterData: true, subtree: true }
+      const count = (records: MutationRecord[], counts: Counts) => {
+        for (const record of records) counts[record.type]++
+      }
+      const instrument: Counts = { childList: 0, attributes: 0, characterData: 0 }
+      const control = document.createElement('div')
+      let activeCounts = instrument
+      const observer = new MutationObserver(records => count(records, activeCounts))
+      observer.observe(control, options)
+      const controlText = document.createTextNode('before')
+      control.append(controlText)
+      control.setAttribute('data-instrument', 'after')
+      controlText.data = 'after'
+      count(observer.takeRecords(), instrument)
+      observer.disconnect()
+      const observation = new Promise(resolve => {
+        const attach = () => {
+          const list = document.querySelector<HTMLElement>(sel)
+          const canvas = list?.querySelector<HTMLElement>('[data-history-content]')
+          if (!list || !canvas?.querySelector('[data-index]')) return false
+          const openedAt = performance.now()
+          const begin = () => {
+            const remaining = openedAt + 1000 - performance.now()
+            if (remaining > 0) { setTimeout(begin, Math.ceil(remaining)); return }
+            const startedAt = performance.now()
+            const signature = (): Signature => {
+              const top = list.getBoundingClientRect().top
+              return { scrollTop: list.scrollTop, height: canvas.getBoundingClientRect().height,
+                rows: [...canvas.querySelectorAll<HTMLElement>('[data-index]')].map(row => ({ index: row.dataset.index!, top: row.getBoundingClientRect().top - top })) }
+            }
+            const anchor = signature()
+            const mutations: Counts = { childList: 0, attributes: 0, characterData: 0 }
+            activeCounts = mutations
+            observer.observe(canvas, options)
+            observer.observe(canvas.parentElement!, { childList: true })
+            let frames = 0, positionChanges = 0, maxScrollDrift = 0, maxRowDrift = 0
+            let rowSetChanges = 0, maxHeightDrift = 0
+            const sample = () => {
+              const current = signature()
+              frames++
+              const scrollDrift = Math.abs(current.scrollTop - anchor.scrollTop)
+              const heightDrift = Math.abs(current.height - anchor.height)
+              maxScrollDrift = Math.max(maxScrollDrift, scrollDrift)
+              maxHeightDrift = Math.max(maxHeightDrift, heightDrift)
+              const sameRows = current.rows.length === anchor.rows.length && current.rows.every((row, index) => row.index === anchor.rows[index]!.index)
+              if (!sameRows) rowSetChanges++
+              let rowDrift = 0
+              for (const row of current.rows) {
+                const held = anchor.rows.find(previous => previous.index === row.index)
+                if (held) rowDrift = Math.max(rowDrift, Math.abs(row.top - held.top))
+              }
+              maxRowDrift = Math.max(maxRowDrift, rowDrift)
+              if (!sameRows || scrollDrift !== 0 || heightDrift > 1 / 1024 || rowDrift > 1 / 1024) positionChanges++
+            }
+            let finished = false
+            const frame = () => {
+              if (finished) return
+              sample()
+              requestAnimationFrame(frame)
+            }
+            requestAnimationFrame(frame)
+            // Fixed opening+1s to opening+2s: activity never restarts the window.
+            const finish = () => {
+              const remaining = openedAt + 2000 - performance.now()
+              if (remaining > 0) { setTimeout(finish, Math.ceil(remaining)); return }
+              finished = true
+              sample()
+              count(observer.takeRecords(), mutations)
+              observer.disconnect()
+              resolve({ openedAt, startedAt, endedAt: performance.now(), instrument, mutations, frames,
+                positionChanges, rowSetChanges, maxScrollDrift, maxRowDrift, maxHeightDrift,
+                first: anchor, last: signature(), connected: list.isConnected && canvas.isConnected })
+            }
+            setTimeout(finish, Math.max(0, Math.ceil(openedAt + 2000 - performance.now())))
+          }
+          setTimeout(begin, 1000)
+          return true
+        }
+        const startup = new MutationObserver(() => { if (attach()) startup.disconnect() })
+        startup.observe(document, { childList: true, subtree: true })
+        if (attach()) startup.disconnect()
+      })
+      Object.defineProperty(window, '__fixedOpeningRest', { value: observation })
+    }, { sel: LIST_SEL })
+    const heights = Array.from({ length: 100 }, (_, index) => index < 70 ? 68 : 131)
+    await page.goto(`${harnessUrl}#${encodeURIComponent(JSON.stringify({ rows: heights.map(height => `a${height}`), h: 800, w: 1180 }))}`)
+    await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
+    expect(await page.locator('[data-harness-fatal]').count(), 'opening the mixed-height history draws rows, not an error page').toBe(0)
+    expect(await page.evaluate(() => window.__buildId), 'the fixed rest window drives its own build').toBe(runBuildId)
+    expect(await page.evaluate(() => window.__store.getState().messages.length), 'all100 saved sources really loaded').toBe(100)
+    const rest = await page.evaluate(async () => await Reflect.get(window, '__fixedOpeningRest') as {
+      openedAt: number; startedAt: number; endedAt: number; instrument: { childList: number; attributes: number; characterData: number };
+      mutations: { childList: number; attributes: number; characterData: number }; frames: number; positionChanges: number;
+      rowSetChanges: number; maxScrollDrift: number; maxRowDrift: number; maxHeightDrift: number;
+      first: { scrollTop: number; rows: { index: string; top: number }[] }; last: { scrollTop: number; rows: { index: string; top: number }[] }; connected: boolean;
+    })
+    console.log(`mixed68px131px fixed opening rest: ${JSON.stringify(rest)}`)
+    expect(rest.instrument, 'the same observer/options detect every kind of change on a separate detached control').toEqual({ childList: 1, attributes: 1, characterData: 1 })
+    expect(rest.startedAt - rest.openedAt, 'the observation starts no earlier than one second after the first real row attaches').toBeGreaterThanOrEqual(1000)
+    expect(rest.endedAt - rest.openedAt, 'the observation includes the second second after opening').toBeGreaterThanOrEqual(2000)
+    expect(rest.frames, 'real animation frames were sampled inside the fixed observation window').toBeGreaterThan(1)
+    expect(rest.connected, 'the same real list and row container remain attached').toBe(true)
+    expectPhysicalRowHeights(await readPhysicalRowHeights(page), heights, 'after the fixed rest window')
+    expect(rest.mutations, 'from one to two seconds after opening there is no new drawing, even when it would finish with the same range').toEqual({ childList: 0, attributes: 0, characterData: 0 })
+    expect(rest.positionChanges, `the list keeps its position for the whole fixed second (scroll drift${rest.maxScrollDrift}px, row drift${rest.maxRowDrift}px, height drift${rest.maxHeightDrift}px, changed ranges${rest.rowSetChanges})`).toBe(0)
+    const covered = await visibleCoverageFrames(page, 4)
+    for (const [index, sample] of covered.entries()) expect(sample.covered, `after resting, frame${index + 1} covers the whole visible content`).toBeGreaterThanOrEqual(sample.expected - 1)
+    expect(errors.filter(error => !ALLOWED_ERRORS.some(allowed => error.startsWith(allowed.prefix))), 'every unexpected error fails the fixed-time rest journey').toEqual([])
+  } finally { await context.close() }
+})
+
+async function readAboveReaderGeometry(page: Page) {
+  return page.evaluate(sel => {
+    const list = document.querySelector<HTMLElement>(sel)
+    const line = list?.querySelector<HTMLElement>('[data-index="50"] p')
+    if (!list || !line) throw new Error('the paragraph being read is not drawn')
+    const top = list.getBoundingClientRect().top
+    const above = list.querySelector<HTMLElement>('[data-index="42"]')?.getBoundingClientRect()
+    return { lineTop: line.getBoundingClientRect().top - top, lineText: line.textContent, viewportHeight: list.clientHeight,
+      above: above ? { height: above.height, bottom: above.bottom - top } : null }
+  }, LIST_SEL)
+}
+
+async function readerLineFrames(page: Page) {
+  return page.evaluate(async sel => {
+    const samples: { lineTop: number; aboveHeight: number; aboveBottom: number }[] = []
+    for (let frame = 0; frame < 24; frame++) {
+      samples.push(await new Promise<{ lineTop: number; aboveHeight: number; aboveBottom: number }>((resolve, reject) => requestAnimationFrame(() => {
+        const list = document.querySelector<HTMLElement>(sel)
+        const line = list?.querySelector<HTMLElement>('[data-index="50"] p')
+        const above = list?.querySelector<HTMLElement>('[data-index="42"]')
+        if (!list || !line || !above) { reject(new Error('the reader or the above-viewport row left the drawn range')); return }
+        const observer = new IntersectionObserver(records => {
+          const box = records.find(record => record.target === list)!.boundingClientRect
+          const paragraph = records.find(record => record.target === line)!.boundingClientRect
+          const changed = records.find(record => record.target === above)!.boundingClientRect
+          observer.disconnect()
+          resolve({ lineTop: paragraph.top - box.top, aboveHeight: changed.height, aboveBottom: changed.bottom - box.top })
+        })
+        observer.observe(list)
+        observer.observe(line)
+        observer.observe(above)
+      })))
+    }
+    return samples
+  }, LIST_SEL)
+}
+
+for (const state of ['unmounted then drawn again'] as ReadonlyArray<'still drawn' | 'unmounted then drawn again'>) {
+  test(`a row wholly above the reader grows by50px while ${state}, and the paragraph stays within1px`, async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    const page = await context.newPage()
+    try {
+      const errors: string[] = []
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+      page.on('pageerror', error => errors.push(error.stack || String(error)))
+      const heights = Array<number>(100).fill(80)
+      await page.goto(`${harnessUrl}#${encodeURIComponent(JSON.stringify({ rows: heights.map(height => `a${height}`), h: 800, w: 1180 }))}`)
+      await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
+      expect(await page.locator('[data-harness-fatal]').count(), 'setup: real chat rows load without a fatal page').toBe(0)
+      expect(await page.evaluate(() => window.__buildId), 'the above-reader journey drives its own build').toBe(runBuildId)
+      expect(await page.evaluate(() => window.__store.getState().messages.length), 'setup: all100 saved sources really loaded').toBe(100)
+      expect(await page.locator(LIST_SEL).evaluate(element => getComputedStyle(element).overflowAnchor), 'native browser scroll anchoring is disabled, so it cannot hide a missing product correction').toBe('none')
+      await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
+      await page.evaluate(sel => { document.querySelector<HTMLElement>(sel)!.scrollTop = 3600 }, LIST_SEL)
+      expect(await scrollToAnchorRowTop(page, 50, 400), 'setup: the reader row is physically in the middle of the viewport').toBe(true)
+      await waitScrollStable(page)
+      expect(await page.evaluate(() => window.__store.getState().history.viewMode), 'setup: this is historical reading, not live-end following').toBe('historical')
+      const before = await readAboveReaderGeometry(page)
+      expect(before.lineText, 'setup: the held target is the actual paragraph line').toBe('line 1')
+      expect(before.lineTop, 'setup: the paragraph is visible').toBeGreaterThan(0)
+      expect(before.lineTop, 'setup: the paragraph is inside the viewport').toBeLessThan(before.viewportHeight)
+      expect(before.above, 'setup: row42 has really been drawn and measured before the change').not.toBeNull()
+      expect(before.above!.height, 'setup: the above row initially has its fixture80px height').toBe(80)
+      expect(before.above!.bottom, 'setup: the whole changed row is above the visible area, not spanning its top').toBeLessThanOrEqual(0)
+      let expectedLineTop = before.lineTop
+      if (state === 'unmounted then drawn again') {
+        // Move320px toward recent messages: row42 leaves the five-row overscan,
+        // while row50 and its paragraph are still visible. No range is injected.
+        const away = await page.evaluate(sel => {
+          const list = document.querySelector<HTMLElement>(sel)!
+          const before = list.scrollTop
+          list.scrollTop += 320
+          return list.scrollTop - before
+        }, LIST_SEL)
+        expect(away, 'setup: the ordinary scroll away really moves320px').toBe(320)
+        await waitScrollStable(page)
+        expect(await page.locator(`${LIST_SEL} [data-index="42"]`).count(), 'setup: the previously drawn row really unmounts').toBe(0)
+        const offscreen = await readAboveReaderGeometry(page)
+        expect(offscreen.lineTop, 'setup: the reader paragraph stays visible while the earlier row is unmounted').toBeGreaterThan(0)
+        expect(offscreen.lineTop, 'setup: the reader paragraph stays inside the viewport').toBeLessThan(offscreen.viewportHeight)
+        await page.evaluate(() => window.__setRowHeight(42, 130))
+        expect(await page.locator(`${LIST_SEL} [data-index="42"]`).count(), 'setup: changing the physical CSS height does not mount the row').toBe(0)
+        const pin = await page.evaluate(() => Array.from(document.adoptedStyleSheets).some(sheet => Array.from(sheet.cssRules)
+          .some(rule => rule.cssText.includes('[data-index="42"]') && rule.cssText.includes('height: 130px'))))
+        expect(pin, 'setup: the unmounted row has its130px physical-height rule before it returns').toBe(true)
+        const returned = await page.evaluate(sel => {
+          const list = document.querySelector<HTMLElement>(sel)!
+          const before = list.scrollTop
+          list.scrollTop -= 160 // Bring row42 back into overscan, still wholly above the viewport.
+          return { delta: list.scrollTop - before }
+        }, LIST_SEL)
+        expect(returned.delta, 'setup: the ordinary return scroll really moves160px upward').toBe(-160)
+        expectedLineTop = offscreen.lineTop - returned.delta
+        await page.waitForSelector(`${LIST_SEL} [data-index="42"]`, { state: 'attached', timeout: 5000 })
+      } else {
+        await page.evaluate(() => window.__setRowHeight(42, 130))
+      }
+      heights[42] = 130
+      expectPhysicalRowHeights(await readPhysicalRowHeights(page), heights, 'after the above-row growth')
+      const samples = await readerLineFrames(page)
+      console.log(`above-reader50px ${state}: ${JSON.stringify({ before, expectedLineTop, samples })}`)
+      for (const [index, sample] of samples.entries()) {
+        expect(Math.abs((sample.aboveHeight - before.above!.height) - 50), `frame${index + 1}: the same physical row really grew by50px`).toBeLessThanOrEqual(1 / 1024)
+        expect(sample.aboveBottom, `frame${index + 1}: the grown row remains wholly above the visible area`).toBeLessThanOrEqual(0)
+        expect(Math.abs(sample.lineTop - expectedLineTop), `frame${index + 1}: the paragraph stays within1px after the above-row growth (wanted${expectedLineTop}, actual${sample.lineTop})`).toBeLessThanOrEqual(1)
+      }
+      expect(errors.filter(error => !ALLOWED_ERRORS.some(allowed => error.startsWith(allowed.prefix))), 'every unexpected error fails the above-reader journey').toEqual([])
+    } finally { await context.close() }
+  })
 }
 
 test.describe('chat history scroll settle', () => {
@@ -653,120 +1123,147 @@ test.describe('chat history scroll settle', () => {
     }
   })
 
-  test('a person reading mid-list keeps their row in place while a drawn row above them grows to 400 px and shrinks to 120 px (within 1 px)', async ({ browser }) => {
-    test.setTimeout(180_000)
-    const context = await browser.newContext({ viewport: VIEWPORT })
-    const page = await context.newPage()
-    try {
-      const errors: string[] = []
-      page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
-      page.on('pageerror', e => errors.push(e.stack || String(e)))
-      const hash = encodeURIComponent(JSON.stringify({ rows: CASE_2000_MIDLIST.rows, h: LIST_H, w: LIST_W }))
-      await page.goto(`${harnessUrl}#${hash}`)
-      await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
-      if (await page.locator('[data-harness-fatal]').count()) {
-        const fatalText = await page.locator('[data-harness-fatal]').first().textContent()
-        throw new Error(`harness startup failed before the list could render — the fatal state carries the original error: ${fatalText}`)
-      }
-      const servedBuildId = await page.evaluate(() => window.__buildId)
-      expect(servedBuildId, `the page under test is not the build of this run (its marker is ${servedBuildId}, this run is ${runBuildId}) — the harness output folder or build id collided with another run`).toBe(runBuildId)
-      await page.waitForTimeout(400)
-      await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
-      // Same fill the C2 cases use: the verdict must describe the reader's
-      // full 500-row window of the 2,000-entry session, never a lucky remnant.
-      // The older fills go through the store's own public loadOlderHistory
-      // action (the same action the scroll-up path drives) instead of
-      // synthesized scroll events: with the reader pinned at the end, a
-      // scroll-to-0 assignment races the anchor correction back to the end and
-      // stops triggering fills.
-      for (let round = 0; round < 30; round++) {
-        const count = await page.evaluate(() => window.__store.getState().messages.length)
-        if (count >= 500) break
-        await page.evaluate(sid => window.__store.getState().loadOlderHistory(sid, { limit: 100, min_rows: 20 }), SID)
-        await page.waitForTimeout(150)
-      }
-      const filled = await page.evaluate(() => window.__store.getState().messages.length)
-      expect(filled, `setup: the older fills never loaded the reader's full 500-row window (loaded ${filled} rows)`).toBe(500)
-
-      const READER_ROW = 200 // Window index of the row the person reads (entry 1700).
-      const CHANGED_ROW = READER_ROW - 8 // A drawn row above them, same shape as the developer's trace 39h1.
-      // The read row is placed at the viewport MIDDLE (374 px of the 749 px
-      // list), not at its top: virtual-core itself compensates item-size
-      // changes for rows ENTIRELY ABOVE the fold (applyScrollAdjustment,
-      // virtual-core index.js `itemStart + itemSize <= scrollOffsetWithAdj`),
-      // so with the read row at the top the browser would hold the read row
-      // through the library's own adjustment and the product's anchor
-      // correction would be masked (mutant run 40s2: the anchor mutant passed
-      // this test at the top, killed it in jsdom). Mid-viewport keeps the
-      // changed row inside the viewport, below the fold, where the product's
-      // correction is the live mechanism — the same zone the jsdom anchor
-      // tests occupy.
-      // The walk below only reaches rows that are already drawn. From the top
-      // of the 500-row window row 1700 is not, so jump proportionally first
-      // (uniform pinned heights make scrollHeight/rows a fair per-row guess;
-      // row 1700 sits 200 rows into the 500-row window), which mounts the
-      // neighbourhood and lets the walk refine from there.
-      await page.evaluate(sel => {
-        const list = document.querySelector(sel)
-        if (list) list.scrollTop = Math.floor(list.scrollHeight * (200 / 500))
-      }, LIST_SEL)
-      await page.waitForTimeout(300)
-      const landed = await scrollToAnchorRowTop(page, READER_ROW, 374)
-      expect(landed, `setup: reader row ${READER_ROW} never landed at the viewport middle within the walk limit — a geometry problem, not an anchor verdict`).toBe(true)
-      await waitScrollStable(page)
-      const readRowTop = () => page.evaluate(({ sel, k }) => {
-        const list = document.querySelector(sel)
-        const row = list?.querySelector(`[data-index="${k}"]`)
-        if (!list || !row) return null
-        return row.getBoundingClientRect().top - list.getBoundingClientRect().top
-      }, { sel: LIST_SEL, k: READER_ROW })
-      // The pin's application is proven through the harness stylesheet (the
-      // same CSSOM the pin wrote), not through the row's measured box: on the
-      // defective path the throw can unmount the changed row itself, and the
-      // verdict must then say "thrown", not "pin missing".
-      const pinApplied = (px: number) => page.evaluate(({ k, px }) => {
-        for (const sheet of document.adoptedStyleSheets) {
-          for (const rule of Array.from(sheet.cssRules)) {
-            const text = rule.cssText
-            if (text.includes(`[data-index="${k}"]`) && text.includes(`height: ${px}px`)) return true
-          }
+  for (const location of ['inside the view', 'partly visible first entry'] as ReadonlyArray<'inside the view' | 'wholly above the view' | 'partly visible first entry'>) {
+    test(`a drawn entry ${location} grows to400px and shrinks to120px: ${location === 'partly visible first entry' ? 'records positions without a hold promise' : 'holds the first visible entry within1px'}`, async ({ browser }) => {
+      test.setTimeout(180_000)
+      const context = await browser.newContext({ viewport: VIEWPORT })
+      const page = await context.newPage()
+      try {
+        const errors: string[] = []
+        page.on('console', m => { if (m.type() === 'error') errors.push(m.text()) })
+        page.on('pageerror', e => errors.push(e.stack || String(e)))
+        const hash = encodeURIComponent(JSON.stringify({ rows: CASE_2000_MIDLIST.rows, h: LIST_H, w: LIST_W }))
+        await page.goto(`${harnessUrl}#${hash}`)
+        await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
+        if (await page.locator('[data-harness-fatal]').count()) {
+          const fatalText = await page.locator('[data-harness-fatal]').first().textContent()
+          throw new Error(`harness startup failed before the list could render — the fatal state carries the original error: ${fatalText}`)
         }
-        return false
-      }, { k: CHANGED_ROW, px })
-      const topBefore = await readRowTop()
-      expect(topBefore, 'the read row is drawn before the change').not.toBeNull()
-      expect(Math.abs(topBefore! - 374), 'setup: the read row sits at the viewport middle (within 2 px of the walk target)').toBeLessThanOrEqual(2)
+        const servedBuildId = await page.evaluate(() => window.__buildId)
+        expect(servedBuildId, `the page under test is not the build of this run (its marker is ${servedBuildId}, this run is ${runBuildId}) — the harness output folder or build id collided with another run`).toBe(runBuildId)
+        await page.waitForTimeout(400)
+        await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
+        // Use the same legal page fills: the verdict must describe the reader's
+        // full 500-row window of the 2,000-entry session, never a lucky remnant.
+        // The older fills go through the store's own public loadOlderHistory
+        // action (the same action the scroll-up path drives) instead of
+        // synthesized scroll events: with the reader pinned at the end, a
+        // scroll-to-0 assignment races the anchor correction back to the end and
+        // stops triggering fills.
+        for (let round = 0; round < 30; round++) {
+          const count = await page.evaluate(() => window.__store.getState().messages.length)
+          if (count >= 500) break
+          await page.evaluate(sid => window.__store.getState().loadOlderHistory(sid, { limit: 100, min_rows: 20 }), SID)
+          await page.waitForTimeout(150)
+        }
+        const filled = await page.evaluate(() => window.__store.getState().messages.length)
+        expect(filled, `setup: the older fills never loaded the reader's full 500-row window (loaded ${filled} rows)`).toBe(500)
 
-      // Grow the row above the reader to 400 px through the harness stylesheet
-      // (a real CSS height change — the ResizeObserver and the real layout see
-      // it exactly as a user-visible re-wrap), let the list settle, then the
-      // read row must be where it was: at most 1 px of drift.
-      await page.evaluate(idx => window.__setRowHeight(idx, 400), CHANGED_ROW)
-      await waitScrollStable(page)
-      expect(await pinApplied(400), `setup: the harness pin did not take effect — row ${CHANGED_ROW} must really be pinned to 400 px before the anchor verdict means anything`).toBe(true)
-      const topAfterGrow = await readRowTop()
-      expect(topAfterGrow, `the read row (row ${READER_ROW}) is no longer drawn after the row above it grew — the reader was thrown out of view`).not.toBeNull()
-      expect(Math.abs(topAfterGrow! - topBefore!), `while reading row ${READER_ROW}, a drawn row ${CHANGED_ROW} above growing 24 -> 400 px must leave the read row within 1 px of where it was (moved ${topAfterGrow! - topBefore!} px) — the reader must not be thrown by another row's re-wrap`).toBeLessThanOrEqual(1)
-
-      // Then the same row shrinks to 120 px; the average drops, the estimated
-      // rows above the reader ride it down, and the read row still stays put.
-      await page.evaluate(idx => window.__setRowHeight(idx, 120), CHANGED_ROW)
-      await waitScrollStable(page)
-      expect(await pinApplied(120), `setup: the harness pin did not take effect — row ${CHANGED_ROW} must really be pinned to 120 px after the shrink`).toBe(true)
-      const topAfterShrink = await readRowTop()
-      expect(topAfterShrink, `the read row (row ${READER_ROW}) is no longer drawn after the row above it shrank — the reader was thrown out of view (the developer's trace: the canvas ends above the reader)`).not.toBeNull()
-      expect(Math.abs(topAfterShrink! - topBefore!), `while reading row ${READER_ROW}, the row above shrinking 400 -> 120 px must leave the read row within 1 px of where it was (moved ${topAfterShrink! - topBefore!} px) — the reader must not be thrown far up`).toBeLessThanOrEqual(1)
-      const crash = errors.filter(e => /#185|Maximum update depth/i.test(e))
-      expect(crash, `React maximum-update-depth crash observed during the height changes (${crash.length} report(s)); first: ${crash[0] ?? '(none captured)'}`).toEqual([])
-      // CHECK3 finding T4: not only the #185 diagnostic — EVERY console error
-      // and page error fails this case unless it is declared in
-      // ALLOWED_ERRORS with a reason. The list is empty: the harness answers
-      // every real address with a schema-valid response, so a healthy run
-      // emits nothing, and an unexpected error must never pass silently.
-      const unexpected = errors.filter(e => !ALLOWED_ERRORS.some(a => e.startsWith(a.prefix)))
-      expect(unexpected, `unexpected browser error(s) during the height changes (every console error and page error must be declared in ALLOWED_ERRORS with a reason, or fixed); first: ${unexpected[0] ?? '(none)'}${unexpected.length > 1 ? ` … and ${unexpected.length - 1} more` : ''}`).toEqual([])
-    } finally {
-      await context.close()
-    }
-  })
+        const READER_ROW = 200
+        await page.evaluate(sel => {
+          const list = document.querySelector(sel)
+          if (list) list.scrollTop = Math.floor(list.scrollHeight * (200 / 500))
+        }, LIST_SEL)
+        await page.waitForTimeout(300)
+        const landed = await scrollToAnchorRowTop(page, READER_ROW, 374)
+        expect(landed, `setup: reader row ${READER_ROW} never landed at the viewport middle within the walk limit — a geometry problem, not an anchor verdict`).toBe(true)
+        await waitScrollStable(page)
+        const changedIndex = location === 'inside the view' ? 192 : location === 'wholly above the view' ? 190 : 191
+        const positions = await page.evaluate(({ changedIndex, readerIndex }) => {
+          const messages = window.__store.getState().messages
+          return { changed: messages[changedIndex]?.historyPosition ?? null, middle: messages[readerIndex]?.historyPosition ?? null }
+        }, { changedIndex, readerIndex: READER_ROW })
+        expect(positions.changed, 'the changed entry belongs to the actual loaded500-row window').not.toBeNull()
+        expect(positions.middle, 'the middle entry belongs to the actual loaded500-row window').not.toBeNull()
+        const read = (heldPosition: string | null = null) => page.evaluate(({ sel, positions, heldPosition }) => {
+          const list = document.querySelector<HTMLElement>(sel)!
+          const top = list.getBoundingClientRect().top
+          const rows = [...list.querySelectorAll<HTMLElement>('[data-history-position]')].map(row => {
+            const rect = row.getBoundingClientRect()
+            return { index: Number(row.dataset.index), position: row.dataset.historyPosition!, top: rect.top - top, bottom: rect.bottom - top, height: rect.height, cssHeight: getComputedStyle(row).height }
+          }).sort((a, b) => a.top - b.top)
+          return {
+            scrollTop: list.scrollTop, viewportHeight: list.clientHeight, nativeAnchor: getComputedStyle(list).overflowAnchor,
+            first: rows.find(row => row.height > 0 && row.bottom > 0 && row.top < list.clientHeight) ?? null,
+            held: rows.find(row => row.position === heldPosition) ?? null,
+            changed: rows.find(row => row.position === positions.changed) ?? null,
+            middle: rows.find(row => row.position === positions.middle) ?? null,
+          }
+        }, { sel: LIST_SEL, positions, heldPosition })
+        const before = await read()
+        console.log(`reader height ${location} before: ${JSON.stringify({ positions, before })}`)
+        expect(before.first, 'a real first-visible entry is drawn before the change').not.toBeNull()
+        expect(before.changed, 'the changed entry is actually drawn before its height changes').not.toBeNull()
+        expect(before.middle, 'the independently held middle entry is actually drawn').not.toBeNull()
+        expect(before.nativeAnchor, 'native browser anchoring cannot silently hold the view for the product').toBe('none')
+        if (location === 'inside the view') {
+          expect(before.changed!.top, 'the growing entry really starts inside the view').toBeGreaterThanOrEqual(0)
+          expect(before.changed!.bottom, 'the growing entry initially ends inside the view').toBeLessThanOrEqual(before.viewportHeight)
+        } else if (location === 'wholly above the view') {
+          expect(before.changed!.bottom, 'the growing entry is wholly above the view, not an in-view reflow').toBeLessThanOrEqual(0)
+        } else {
+          expect(before.changed!.position, 'the diagnostic grows the first visible entry itself').toBe(before.first!.position)
+          expect(before.changed!.top, 'the first entry is clipped at the top').toBeLessThan(0)
+          expect(before.changed!.bottom, 'the first entry is partly visible').toBeGreaterThan(0)
+        }
+        const first = before.first!
+        let previous = before
+        for (const height of [400, 120]) {
+          const samples = await page.evaluate(async ({ sel, positions, firstPosition, height }) => {
+            const list = document.querySelector<HTMLElement>(sel)!
+            const row = list.querySelector<HTMLElement>(`[data-history-position="${positions.changed}"]`)
+            if (!row) throw new Error('the chosen entry is no longer drawn before its physical size change')
+            const read = () => {
+              const top = list.getBoundingClientRect().top
+              const rows = [...list.querySelectorAll<HTMLElement>('[data-history-position]')].map(entry => {
+                const rect = entry.getBoundingClientRect()
+                return { index: Number(entry.dataset.index), position: entry.dataset.historyPosition!, top: rect.top - top, bottom: rect.bottom - top, height: rect.height, cssHeight: getComputedStyle(entry).height }
+              }).sort((a, b) => a.top - b.top)
+              return {
+                scrollTop: list.scrollTop, viewportHeight: list.clientHeight, nativeAnchor: getComputedStyle(list).overflowAnchor,
+                first: rows.find(entry => entry.height > 0 && entry.bottom > 0 && entry.top < list.clientHeight) ?? null,
+                held: rows.find(entry => entry.position === firstPosition) ?? null,
+                changed: rows.find(entry => entry.position === positions.changed) ?? null,
+                middle: rows.find(entry => entry.position === positions.middle) ?? null,
+              }
+            }
+            window.__setRowHeight(Number(row.dataset.index), height)
+            const samples = []
+            // IntersectionObserver runs after the browser's layout/resize pass;
+            // no wait-for-quiet can hide a painted move that later comes back.
+            for (let frame = 0; frame < 24; frame++) {
+              samples.push(await new Promise<ReturnType<typeof read>>(resolve => requestAnimationFrame(() => {
+                const observer = new IntersectionObserver(() => {
+                  observer.disconnect()
+                  resolve(read())
+                })
+                observer.observe(list)
+              })))
+            }
+            return samples
+          }, { sel: LIST_SEL, positions, firstPosition: first.position, height })
+          console.log(`reader height ${location} ${height}px: ${JSON.stringify(samples)}`)
+          for (const sample of samples) {
+            expect(sample.changed, 'the chosen entry, not another window index, stays drawn').not.toBeNull()
+            expect(sample.changed!.position, 'the same saved entry actually received the height change').toBe(positions.changed)
+            expect(sample.changed!.cssHeight, 'the browser applied the real requested CSS height').toBe(`${height}px`)
+            expect(Math.abs(sample.changed!.height - height), 'the chosen entry has its actual new physical height').toBeLessThanOrEqual(1 / 1024)
+            if (location === 'partly visible first entry') continue // No position promise for growth of this partly visible entry itself.
+            expect(sample.held, 'the same first-visible saved entry stays drawn').not.toBeNull()
+            expect(Math.abs(sample.held!.top - first.top), 'the first-visible entry stays within1px during the size change').toBeLessThanOrEqual(1)
+            expect(sample.middle, 'the chosen middle saved entry stays drawn').not.toBeNull()
+            if (location === 'inside the view') {
+              const delta = height - previous.changed!.height
+              expect(Math.abs(sample.middle!.top - previous.middle!.top - delta), 'entries below an in-view change move by exactly its physical growth or shrink').toBeLessThanOrEqual(1)
+            } else {
+              expect(sample.changed!.bottom, 'the growing entry remains wholly above the view').toBeLessThanOrEqual(0)
+              expect(Math.abs(sample.middle!.top - before.middle!.top), 'a wholly-above size change also holds the middle entry within1px').toBeLessThanOrEqual(1)
+            }
+          }
+          previous = samples.at(-1)!
+        }
+        expect(errors.filter(error => !ALLOWED_ERRORS.some(allowed => error.startsWith(allowed.prefix))), 'every unexpected error fails the physical height journey').toEqual([])
+      } finally { await context.close() }
+    })
+  }
 })

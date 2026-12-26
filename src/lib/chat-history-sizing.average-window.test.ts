@@ -1,33 +1,15 @@
-// The average-row-height sample window and the measuring loop (#1772 crash,
-// brief 65 / lead hand-off 2026-12-26): the running average is fed per drawn
-// ELEMENT (one text sample + one sample per tool card,
-// sampleHistoryRows in useHistoryViewport.ts), capped at the latest 100 keys
-// (HistoryRowMeasurements — the cap STAYS: spec D5 line 438, lead correction
-// 2026-12-26), and re-fed on every measure pass. The hands-on crash
-// (65g-drive-runner: the average alternates 61.823 ↔ 51.996 across passes
-// with the SAME drawn rows and heights, count pinned at the cap) needs the
-// browser's real re-measurement jitter and is covered by the browser crash
-// test (chat-crash-measure-loop.spec.ts). What is pinned without a browser
-// is the window's rule set (lead, 2026-12-26, after 65h/65l/65m proved the
-// cause):
+// Spec D5: keep the latest100 text/tool samples. Reobserving an unchanged
+// element makes it newest, so a second document-order pass converges regardless
+// of the first-sight order. A third pass must not move that average again.
 //
-//   - A row leaving the drawn range keeps its sample as long as the row is
-//     loaded; with at most 100 loaded samples the average stays exactly the
-//     same. Today retainPositions deletes every key whose position is no
-//     longer drawn, so unchanged content is re-estimated at a drifted
-//     average — one turn of the measuring loop the crash rides.
-//   - A row seen again counts as the newest sample. The app measures the
-//     drawn rows in DOCUMENT order in every pass; only the order of FIRST
-//     sight differs (scrolling up). So from the second pass on the average
-//     must be the same for every first-sight order and must not change from
-//     pass to pass. Today observe keeps an unchanged height at its old place
-//     in the window, so the capped window's composition — and with it the
-//     average, every estimateSize for the undrawn rows and the fill's page
-//     size — depends on the measurement history.
+// Retention uses LOADED source positions, not merely the drawn range: leaving
+// the view keeps a sample while its source stays loaded; actually unloading the
+// source removes it. Under the100-sample cap, this preserves the exact average.
+// Real browser reflow/crash behavior is covered in chat-crash-measure-loop.spec.ts.
 import { describe, expect, it } from 'vitest'
 import { HistoryRowMeasurements } from './chat-history-sizing'
 
-// The hands-on shape (65g / the tester's chat): 14 drawn rows, small ~68 px
+// The hands-on shape: 14 drawn rows, small ~68 px
 // rows next to multi-screen answers of 613-1897 px, the tall ones carrying
 // most of the tool cards — well over 100 samples from one drawn window.
 type RowShape = { position: string; text: number; tools: number[] }
@@ -43,10 +25,10 @@ const ROWS: RowShape[] = [
 ]
 
 // Six rows = 98 samples, at most the window cap holds: the exact-equality
-// oracles below must not be blurred by cap evictions (lead, 2026-12-26:
-// with at most 100 loaded samples the average stays exactly the same when a
-// row leaves the drawn range). The bigger over-cap compositions live in the
-// order tests further down.
+// oracles below must not be blurred by cap evictions (spec D5:
+// with at most100 loaded samples the average stays exactly the
+// same when a row leaves the drawn range). The bigger over-cap compositions
+// live in the order tests further down.
 const DRAWN_UNDER_CAP: RowShape[] = ROWS.slice(1)
 
 function observeRows(window_: HistoryRowMeasurements, rows: RowShape[]): void {
@@ -65,8 +47,9 @@ describe('HistoryRowMeasurements: the average across drawn-range changes', () =>
     // The app's retain set is the LOADED positions, not the drawn ones:
     // sampleHistoryRows builds stablePositions from the loaded messages
     // (useHistoryViewport.ts), so a plain scroll that moves a row out of the
-    // drawn range keeps its sample (lead, 2026-12-26: a row leaving does not
-    // remove its sample as long as it is loaded, and with at most 100 loaded
+    // drawn range keeps its sample (spec D5: a row
+    // leaving does not remove its sample as long as it is loaded, and with
+    // at most 100 loaded
     // samples the average stays exactly the same). The inverse — rows the
     // store no longer holds — has its own test further down.
     const samples = new HistoryRowMeasurements()
@@ -97,16 +80,15 @@ describe('HistoryRowMeasurements: the average across drawn-range changes', () =>
   })
 })
 
-// The lead's rule (hand-off after 65h/65l/65m proved the cause, restated
-// 2026-12-26 — the latest-100 cap STAYS, spec D5 line 438): the same drawn
-// rows, more than 100 samples, always give the same average whatever the
+// The rule (spec D5: retain the latest100-sample cap): the same
+// drawn rows, more than 100 samples, always give the same average whatever the
 // order of first sight; a row seen again counts as the newest sample. The
 // app measures the drawn rows in DOCUMENT order in every pass; only the
 // order of FIRST sight differs (scrolling up). So measurePasses takes the
 // first-sight order for pass 1 and runs every later pass in document order:
 // from the second pass on the average must be the same for all first-sight
-// orders and must not change any more from pass to pass. The crash chat drew
-// exactly this composition (65g: the average alternated 61.823 ↔ 51.996 with
+// orders and must not change any more from pass to pass. The measured repro
+// drew exactly this composition (the average alternated 61.823 ↔ 51.996 with
 // identical drawn rows because the capped window's composition depended on
 // the measurement history). Deterministic heights and a fixed-seed shuffle
 // keep the run reproducible; the magnitudes mirror the hands-on shape (small
@@ -182,9 +164,9 @@ describe('HistoryRowMeasurements: more than 100 rows measured again and again', 
     // leaving the DRAWN range keeps a sample, leaving the STORE drops it.)
     retain(samples, loaded.slice(0, 2))
     expect(samples.average).not.toBe(before)
-    const expected = new HistoryRowMeasurements()
-    observeRows(expected, loaded.slice(0, 2))
-    retain(expected, loaded.slice(0, 2))
-    expect(samples.average).toBe(expected.average)
+    const retainedHeights = loaded.slice(0, 2).flatMap(row => [row.text, ...row.tools])
+    expect(samples.count, 'two retained text rows plus13 and28 tool samples').toBe(43)
+    expect(samples.average, 'the remaining samples have their fixture-derived arithmetic mean')
+      .toBe(retainedHeights.reduce((sum, height) => sum + height, 0) / retainedHeights.length)
   })
 })

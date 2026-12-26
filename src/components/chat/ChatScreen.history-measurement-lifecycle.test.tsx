@@ -1,4 +1,5 @@
-// Gate I2: D5, D-G1b/c/d, B07/B39. Expected arithmetic is in PLAN.md.
+// Spec D5/D-G1b/c/d: measurement lifecycle and estimated-prefix geometry.
+// Exact totals below derive from the fixture's drawn heights and retained estimates.
 // Probe cases test the REAL viewport hook's DOM-input contract. The final
 // case renders the REAL production message list and TanStack virtualizer.
 import { useRef } from 'react'
@@ -39,9 +40,9 @@ afterEach(async () => {
   expect(network.unexpected, 'all network edges are declared').toStrictEqual([])
 })
 
-async function loadRows(rows: Message[], { sid = MAIN_ID, earlier = false, drawnRows = rows.length, historical = true } = {}) {
+async function loadRows(rows: Message[], { sid = MAIN_ID, earlier = false, later = false, drawnRows = rows.length, historical = true } = {}) {
   const limit = Math.max(20, Math.min(100, drawnRows))
-  const response = page(rows, { sessionId: sid, earlier, rows: drawnRows, info: { limit, min_rows: Math.min(20, limit) } })
+  const response = page(rows, { sessionId: sid, earlier, later, rows: drawnRows, info: { limit, min_rows: Math.min(20, limit) } })
   expectValidPage(response, rows.map(row => row.history_position!), drawnRows)
   network.respond('GET', path(sid), () => json(response))
   await act(async () => {
@@ -94,12 +95,35 @@ async function resize() {
     layout.flushResize()
   })
 }
+
+// What a person sees: the visible band of the scroll area is covered by drawn
+// rows — no gap between consecutive drawn rows and no uncovered edge. The
+// rects are the fixture's real viewport-relative geometry. The 1px slack is
+// float rounding; a real blank area is whole pixels of gap.
+function assertVisibleCover(region: HTMLElement, content: HTMLElement, label: string) {
+  const band = region.getBoundingClientRect()
+  const drawn = content.getBoundingClientRect()
+  // The list's own upper edge (the controls above the content) and its tail
+  // are not blank areas: coverage is demanded of the content the list draws,
+  // inside the real scroll position of the scroll area.
+  const top = Math.max(band.top, drawn.top)
+  const bottom = Math.min(band.bottom, drawn.top + drawn.height)
+  expect(bottom - top, `${label}: the drawn content really spans the view`).toBeGreaterThan(0)
+  const rects = [...region.querySelectorAll<HTMLElement>('[data-index]')]
+    .map(row => row.getBoundingClientRect()).sort((a, b) => a.top - b.top)
+  expect(rects.length, `${label}: rows are drawn at all`).toBeGreaterThan(0)
+  for (let i = 1; i < rects.length; i++) {
+    expect(rects[i]!.top - rects[i - 1]!.bottom, `${label}: no blank gap between drawn rows ${i - 1} and ${i}`).toBeLessThanOrEqual(1)
+  }
+  expect(rects[0]!.top, `${label}: the top edge of the view is covered`).toBeLessThanOrEqual(top + 1)
+  expect(rects[rects.length - 1]!.bottom, `${label}: the bottom edge of the view is covered`).toBeGreaterThanOrEqual(bottom - 1)
+}
 function expectAverage(value: number, label: string) {
   expect(readAverage, 'instrument: the probe has rendered and exposed the average reader').toBeTypeOf('function')
   expect(readAverage!(), label).toBe(value)
 }
 
-describe('I2 actual viewport measurement lifecycle — D5/D-G1c', () => {
+describe('actual viewport measurement lifecycle — D5/D-G1c', () => {
   it('major width change drops old unmounted samples before measuring the new width', async () => {
     await loadRows(sources())
     const view = render(<MeasurementProbe />)
@@ -131,7 +155,7 @@ describe('I2 actual viewport measurement lifecycle — D5/D-G1c', () => {
     render(<MeasurementProbe />)
     expectAverage(40, 'positive control: outgoing session has measured geometry')
     expect(historyAttachSizing(MAIN_ID), 'known outgoing H800/A40 geometry').toStrictEqual({ history_limit: 60, history_min_rows: 40 })
-    const next = 'I2-next-session'
+    const next = 'viewport-next-session'
     await loadRows(sources(1001), { sid: next })
     layout.state.rowHeight = 0
     await act(async () => useSessionStore.getState().setActiveSession(next, 'mia'))
@@ -193,10 +217,15 @@ describe('I2 actual viewport measurement lifecycle — D5/D-G1c', () => {
   })
 })
 
-describe('I2 real virtualizer estimated-prefix invalidation — D5/D-G1d', () => {
-  it('remeasures after an80→40 average change and gives unmounted row60 its2400px prefix', async () => {
+describe('real virtualizer estimated-prefix invalidation — D5/D-G1d', () => {
+  // Spec D5: drawn rows carry their own new
+  // measured heights right after a height change; rows not yet drawn keep the
+  // OLD estimate — the average is taken over only when rows load or are first
+  // drawn, never on a new average alone. The old demand of this test (4000,
+  // every row at the current average) is met later, at the load.
+  it('holds drawn rows at their measured heights and undrawn rows at the old estimate through an80→40 change, and gives row60 its2400px prefix after one more message', async () => {
     layout.state.rowHeight = 80
-    await loadRows(sources(), { earlier: true })
+    await loadRows(sources(), { earlier: true, later: true })
     render(<QueryClientProvider client={queryClient}><RealVirtualRows /></QueryClientProvider>)
     await resize()
     const region = screen.getByRole('region', { name: 'Conversation history' })
@@ -207,15 +236,62 @@ describe('I2 real virtualizer estimated-prefix invalidation — D5/D-G1d', () =>
     expect(content.style.height, '100 ordinary rows initially measured/estimated80 =>8000').toBe('8000px')
     expect(historyAttachSizing(MAIN_ID), 'positive control: initial stable measurements really are80').toStrictEqual({ history_limit: 30, history_min_rows: 20 })
 
+    // The text the reader is reading: the first drawn row (every row above it
+    // is an undrawn estimate, so its viewport top must not move).
+    const readingIndex = region.querySelector<HTMLElement>('[data-index]')!.dataset.index
+    const readingTop = region.querySelector<HTMLElement>(`[data-index="${readingIndex}"]`)!.getBoundingClientRect().top
+    const scrollTopBeforeChange = region.scrollTop
+
     layout.state.rowHeight = 40
     await resize()
     await resize()
     await waitFor(() => expect(historyAttachSizing(MAIN_ID), 'same generation now observes40, after—not instead of—the initial80 measurement').toStrictEqual({ history_limit: 60, history_min_rows: 40 }))
-    expect(content.style.height, 'D5 ALL unmeasured prefixes use current40, not stale80;100*40=4000').toBe('4000px')
 
-    // The control prefix is an independently measured physical DOM input.
-    // The UNMOUNTED source prefix2400 comes from60*40, not product output.
+    // Check A: drawn rows at their own new measured heights, undrawn rows at
+    // the OLD estimate. The count comes from the page; the guards keep the
+    // formula from becoming trivial (a full or empty window would hide the
+    // difference to the old current-average rule).
+    const drawnCount = region.querySelectorAll('[data-index]').length
+    expect(drawnCount, 'positive instrument: rows are drawn and rows are not').toBeGreaterThan(0)
+    expect(drawnCount, 'positive instrument: rows are drawn and rows are not').toBeLessThan(100)
+    expect(Number.parseFloat(content.style.height), `check A: ${drawnCount} drawn rows at measured40 + ${100 - drawnCount} undrawn rows at the old estimate80 (the old demand was 4000; met at the load below)`).toBe(drawnCount * 40 + (100 - drawnCount) * 80)
+    const readingRowAfter = region.querySelector<HTMLElement>(`[data-index="${readingIndex}"]`)
+    expect(readingRowAfter, 'check A: the row the reader was reading is still drawn').not.toBeNull()
+    expect(readingRowAfter!.getBoundingClientRect().top, 'check A: the text being read stays where it was').toBe(readingTop)
+    expect(region.scrollTop, 'check A: the reader was not scrolled by the height change').toBe(scrollTopBeforeChange)
+    assertVisibleCover(region, content, 'check A')
+
+    // Jump to the same place while the estimate is still old: the drawn rows
+    // must cover the visible area — no blank (spec D5).
     const physicalControls = content.getBoundingClientRect().top + region.scrollTop
+    await act(async () => {
+      region.scrollTop = physicalControls + 2400
+      fireEvent.scroll(region)
+    })
+    // A real browser's next frame delivers another observer measurement and
+    // draw pass after this jump. Supply only those browser edges, never an
+    // injected virtual range or estimate; keep the full coverage oracle.
+    await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => { layout.flushResize(); resolve() })) })
+    assertVisibleCover(region, content, 'jump with the old estimate')
+
+    // Check B uses the real newer-page action: historical reading keeps live
+    // arrivals in a detached tail. One displayed saved row triggers takeover
+    // of A40:100*40=4000 for the existing rows, plus the new row40.
+    const before = useChatStore.getState().messages.length
+    const newer = page([entry(101)], { sessionId: MAIN_ID, earlier: true, rows: 1, info: { mode: 'newer', limit: 20, min_rows: 1, stop_reason: 'end' } })
+    expectValidPage(newer, [pos(101)], 1)
+    layout.state.rowHeights.set(pos(101), 40)
+    network.respond('GET', path(), () => json(newer))
+    await act(async () => { await useChatStore.getState().loadNewerHistory(MAIN_ID, { limit: 20, min_rows: 1 }) })
+    expect(Object.fromEntries(new URLSearchParams(network.requests.filter(read => read.path === path()).at(-1)!.query)), 'real load requests the next source after the current boundary').toStrictEqual({ after: pos(100), limit: '20', min_rows: '1' })
+    expect(useChatStore.getState().history.requests.newer, 'the newer page actually committed').toMatchObject({ status: 'idle', error: null })
+    expect(useChatStore.getState().messages.length, 'one saved source really loaded into the displayed reader').toBe(before + 1)
+    expect(useChatStore.getState().messages.at(-1)?.historyPosition, 'the displayed new source is the response source').toBe(pos(101))
+    const drawnAfter = region.querySelectorAll('[data-index]').length
+    expect(drawnAfter, 'positive instrument: the window still shows some rows and not all').toBeGreaterThan(0)
+    expect(drawnAfter, 'positive instrument: the window still shows some rows and not all').toBeLessThan(101)
+    expect(Number.parseFloat(content.style.height), `check B: the old demand 4000 is met at the load plus the new row of40 (${drawnAfter} drawn at measured40, ${100 - drawnAfter} undrawn re-estimated40, new row40)`).toBe(drawnAfter * 40 + (100 - drawnAfter) * 40 + 40)
+
     await act(async () => {
       region.scrollTop = physicalControls + 2400
       fireEvent.scroll(region)
@@ -225,6 +301,6 @@ describe('I2 real virtualizer estimated-prefix invalidation — D5/D-G1d', () =>
     expect(row60!.getAttribute('data-history-position'), 'real virtualizer index60 names the61st source').toBe(pos(61))
     expect(row60!.getBoundingClientRect().top - region.getBoundingClientRect().top, 'real translateY plus actual row layout puts row60 exactly at the viewport top').toBe(0)
     expect(region.querySelectorAll('[data-index]').length, 'scrolling does not fall back to rendering all100 rows').toBeLessThan(100)
-    expect(network.requests.filter(read => read.path === path()), 'hidden measurement fixture must not hide a competing prefetch').toHaveLength(1)
+    expect(network.requests.filter(read => read.path === path()), 'only the initial page and the one explicit newer page are read').toHaveLength(2)
   })
 })

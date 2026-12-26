@@ -1,4 +1,5 @@
-// CHECK survivor2, spec D5/D-G1d: ONLY the drawn-row average changes.
+// Spec D5/D-G1d: only the drawn-row average changes; undrawn rows retain
+// their taken-over estimate until a real load or first draw.
 // Real production list/TanStack/useHistoryViewport, including its memoized
 // getItemKey. No virtualizer hook, effect or internal option is mocked.
 import { afterEach, beforeEach, expect, it } from 'vitest'
@@ -9,6 +10,7 @@ import { useOmnipusRuntime } from '@/lib/omnipus-runtime'
 import { historyAttachSizing } from '@/lib/chat-history-sizing'
 import { queryClient } from '@/lib/queryClient'
 import { useChatStore } from '@/store/chat'
+import type { ServerFrame } from '@/lib/ws'
 import { useSessionStore } from '@/store/session'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { VirtualizedMessageList } from './ChatMessageList'
@@ -46,7 +48,46 @@ async function observeLayout() {
   })
 }
 
-it('recomputes unmeasured composite prefixes when only A changes80→40, with stable keys and unchanged80px item heights', async () => {
+// A historical reader does not display a distant live tail. Append a saved
+// source through the real newer-page action instead, and prove both the wire
+// query and the displayed identity before checking the geometry.
+async function loadOneNewer(height: number) {
+  const before = useChatStore.getState().messages.length
+  const response = page([entry(51)], { sessionId: MAIN_ID, earlier: true, rows: 1, info: { mode: 'newer', limit: 20, min_rows: 1, stop_reason: 'end' } })
+  expectValidPage(response, [pos(51)], 1)
+  layout.state.rowHeights.set(pos(51), height)
+  network.respond('GET', path, () => json(response))
+  await act(async () => { await useChatStore.getState().loadNewerHistory(MAIN_ID, { limit: 20, min_rows: 1 }) })
+  expect(Object.fromEntries(new URLSearchParams(network.requests.filter(read => read.path === path).at(-1)!.query)), 'one saved source is requested beyond the current reader boundary').toStrictEqual({ after: pos(50), limit: '20', min_rows: '1' })
+  expect(useChatStore.getState().history.requests.newer, 'the validated newer page actually committed').toMatchObject({ status: 'idle', error: null })
+  expect(useChatStore.getState().messages.length, 'one more saved source really loaded into the displayed reader').toBe(before + 1)
+  expect(useChatStore.getState().messages.at(-1)?.historyPosition, 'the new displayed source is the one the page returned').toBe(pos(51))
+}
+
+// What a person sees: the visible band of the scroll area is covered by drawn
+// rows — no gap between consecutive drawn rows and no uncovered edge. The
+// rects are the fixture's real viewport-relative geometry. The 1px slack is
+// float rounding; a real blank area is whole pixels of gap.
+function assertVisibleCover(region: HTMLElement, content: HTMLElement, label: string) {
+  const band = region.getBoundingClientRect()
+  const drawn = content.getBoundingClientRect()
+  // The list's own upper edge (the controls above the content) and its tail
+  // are not blank areas: coverage is demanded of the content the list draws,
+  // inside the real scroll position of the scroll area.
+  const top = Math.max(band.top, drawn.top)
+  const bottom = Math.min(band.bottom, drawn.top + drawn.height)
+  expect(bottom - top, `${label}: the drawn content really spans the view`).toBeGreaterThan(0)
+  const rects = [...region.querySelectorAll<HTMLElement>('[data-index]')]
+    .map(row => row.getBoundingClientRect()).sort((a, b) => a.top - b.top)
+  expect(rects.length, `${label}: rows are drawn at all`).toBeGreaterThan(0)
+  for (let i = 1; i < rects.length; i++) {
+    expect(rects[i]!.top - rects[i - 1]!.bottom, `${label}: no blank gap between drawn rows ${i - 1} and ${i}`).toBeLessThanOrEqual(1)
+  }
+  expect(rects[0]!.top, `${label}: the top edge of the view is covered`).toBeLessThanOrEqual(top + 1)
+  expect(rects[rects.length - 1]!.bottom, `${label}: the bottom edge of the view is covered`).toBeGreaterThanOrEqual(bottom - 1)
+}
+
+it('keeps undrawn composite estimates through an80→40 average change and takes over the new average on a saved-source load', async () => {
   // Independent dataset:50 complete groups, each narration+one tool =>100
   // drawn rows. Physical outer groups remain80px in BOTH measurement phases.
   const sources = Array.from({ length: 50 }, (_, index) => entry(index + 1, {
@@ -59,7 +100,7 @@ it('recomputes unmeasured composite prefixes when only A changes80→40, with st
     layout.state.rowHeights.set(source.history_position!, 80)
     layout.state.toolHeights.set(source.tool_calls![0].id, 80)
   }
-  const response = page(sources, { sessionId: MAIN_ID, earlier: true, rows: 100, info: { limit: 100, min_rows: 20 } })
+  const response = page(sources, { sessionId: MAIN_ID, earlier: true, later: true, rows: 100, info: { limit: 100, min_rows: 20 } })
   expectValidPage(response, Array.from({ length: 50 }, (_, index) => pos(index + 1)), 100)
   network.respond('GET', path, () => json(response))
   await act(async () => {
@@ -99,7 +140,40 @@ it('recomputes unmeasured composite prefixes when only A changes80→40, with st
   expect(region.getBoundingClientRect().width).toBe(initialWidth)
   expect(content.getBoundingClientRect().top + region.scrollTop, 'no boundary-prefix change can rescue the missing dependency').toBe(initialPrefix)
   expect(mounted().map(row => row.getBoundingClientRect().height), 'no outer item-size change can invalidate the virtualizer cache').toStrictEqual(Array(mounted().length).fill(80))
-  expect(content.style.height, 'D5 current2-row estimate=2*40=80;50 complete groups total4000, not stale80-based prefixes').toBe('4000px')
+
+  // Check A (spec D5): right after the change, with the same rows and
+  // no loading, the drawn sources carry their own measured heights (the outer
+  // 80 each) and every undrawn source still carries the OLD estimate (2 rows
+  // at the stuck bootstrap average80 = 160). The count comes from the page;
+  // the guards keep the formula from becoming trivial. The old demand of this
+  // test (4000, every source at the current average) is met later, at the
+  // load in check B.
+  const drawnCount = mounted().length
+  expect(drawnCount, 'positive instrument: sources are drawn and sources are not').toBeGreaterThan(0)
+  expect(drawnCount, 'positive instrument: sources are drawn and sources are not').toBeLessThan(50)
+  expect(Number.parseFloat(content.style.height), `check A: ${drawnCount} drawn sources at measured80 + ${50 - drawnCount} undrawn sources at the old estimate160 (the old demand was 4000; met at the load below)`).toBe(drawnCount * 80 + (50 - drawnCount) * 160)
+  assertVisibleCover(region, content, 'check A')
+
+  // Jump to the same place while the estimate is still old: the drawn rows
+  // must cover the visible area — no blank (spec D5).
+  await act(async () => {
+    region.scrollTop = initialPrefix + 2400 // Independent source30 prefix:30*80.
+    fireEvent.scroll(region)
+  })
+  // The browser delivers a second measurement/draw pass after the jump.
+  // Only its frame and ResizeObserver edges are supplied in jsdom; the real
+  // list decides the range. Full viewport coverage remains the requirement.
+  await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => { layout.flushResize(); resolve() })) })
+  assertVisibleCover(region, content, 'jump with the old estimate')
+
+  // Check B: a saved source arrives through the real newer-page action, not
+  // a detached live message. The load takes over A40: every undrawn source
+  // estimates at2*40=80, exactly the old demand4000, plus the new row40.
+  await loadOneNewer(40)
+  const drawnAfter = mounted().length
+  expect(drawnAfter, 'positive instrument: the window still shows some sources and not all').toBeGreaterThan(0)
+  expect(drawnAfter, 'positive instrument: the window still shows some sources and not all').toBeLessThan(51)
+  expect(Number.parseFloat(content.style.height), `check B: the old demand 4000 is met at the load plus the new row of40 (${drawnAfter} drawn at measured80, ${50 - drawnAfter} undrawn re-estimated80, new row40)`).toBe(drawnAfter * 80 + (50 - drawnAfter) * 80 + 40)
 
   await act(async () => {
     region.scrollTop = initialPrefix + 2400 // Independent source30 prefix:30*80.
@@ -110,10 +184,10 @@ it('recomputes unmeasured composite prefixes when only A changes80→40, with st
   expect(row30!.dataset.historyPosition).toBe(pos(31))
   expect(row30!.getBoundingClientRect().top - region.getBoundingClientRect().top, 'actual production translateY places30*80 at scroll2400').toBe(0)
   expect(mounted().length, 'real virtualization remains active after prefix recomputation').toBeLessThan(50)
-  expect(network.requests.filter(read => read.path === path), 'hidden geometry probe performs exactly its bounded source read').toHaveLength(1)
+  expect(network.requests.filter(read => read.path === path), 'only the initial page and the one explicit newer page are read').toHaveLength(2)
 })
 
-it('M1 recomputes unmeasured estimates when only the drawn average changes inside a fixed mounted window', async () => {
+it('keeps undrawn estimates when only the average changes inside a fixed mounted window, then updates them on a saved-source load', async () => {
   // D5:50 two-row sources. H80 is smaller than the initial default estimate
   // (2*80), every outer item128, and both measured composite estimates.
   // Bootstrap and both phases keep ONLY index0 plus the SAME five overscan
@@ -129,7 +203,7 @@ it('M1 recomputes unmeasured estimates when only the drawn average changes insid
     layout.state.rowHeights.set(source.history_position!, 128)
     layout.state.toolHeights.set(source.tool_calls![0].id, 128)
   }
-  const response = page(sources, { sessionId: MAIN_ID, earlier: true, rows: 100, info: { limit: 100, min_rows: 20 } })
+  const response = page(sources, { sessionId: MAIN_ID, earlier: true, later: true, rows: 100, info: { limit: 100, min_rows: 20 } })
   expectValidPage(response, Array.from({ length: 50 }, (_, index) => pos(index + 1)), 100)
   network.respond('GET', path, () => json(response))
   await act(async () => {
@@ -216,8 +290,40 @@ it('M1 recomputes unmeasured estimates when only the drawn average changes insid
     expect(region.scrollTop).toBe(initialTop)
     expect(content.getBoundingClientRect().top + region.scrollTop).toBe(initialPrefix)
     expect(mounted().map(row => row.getBoundingClientRect().height), 'no physical item-size change can invalidate the cache').toStrictEqual(Array(6).fill(128))
-    expect(content.style.height, 'D5:50 complete two-row groups at current A64 total50*2*64, including unmeasured sources').toBe('6400px')
-    expect(network.requests.filter(read => read.path === path), 'no source replacement or extra network load can rescue the estimate').toHaveLength(1)
+
+    // Check A (spec D5): the 6 drawn sources carry their own measured
+    // heights (the outer 128 each); all 44 undrawn sources still carry the
+    // OLD estimate (2 rows at the stuck bootstrap average128 = 256). The
+    // count comes from the page; the guards keep the formula from becoming
+    // trivial. The old demand of this test (6400, every source at the current
+    // average) is met later, at the load in check B.
+    const drawnCount = mounted().length
+    expect(drawnCount, 'positive instrument: sources are drawn and sources are not').toBeGreaterThan(0)
+    expect(drawnCount, 'positive instrument: sources are drawn and sources are not').toBeLessThan(50)
+    expect(Number.parseFloat(content.style.height), `check A: ${drawnCount} drawn sources at measured128 + ${50 - drawnCount} undrawn sources at the old estimate256 (the old demand was 6400; met at the load below)`).toBe(drawnCount * 128 + (50 - drawnCount) * 256)
+    assertVisibleCover(region, content, 'check A')
+
+    // A live arrival in historical mode is real but remains detached from
+    // the displayed reader. Keep this negative guard so a future test cannot
+    // accidentally treat an unseen live message as a displayed page load.
+    const messagesBefore = useChatStore.getState().messages.length
+    await act(async () => {
+      useChatStore.getState().handleFrame({
+        type: 'user_message', session_id: MAIN_ID, id: 'average-fixed-window-load-1', client_message_id: 'average-fixed-window-load-1',
+        content: 'One more arrived row for the exact total', timestamp: '2026-12-26T13:00:00Z', seq: 101,
+      } as ServerFrame)
+    })
+    expect(useChatStore.getState().messages.length, 'historical mode keeps the50 displayed sources despite a live arrival').toBe(messagesBefore)
+    expect(useChatStore.getState().sessionsById[MAIN_ID]?.historyLiveOrder, 'the real live handler retained the arrival outside the reader').toContain('average-fixed-window-load-1')
+    // Check B: the real newer-page action appends one displayed saved source.
+    // At A64,50 two-row sources are50*128=6400, plus the new row64.
+    await loadOneNewer(64)
+    const drawnAfter = mounted().length
+    expect(drawnAfter, 'positive instrument: the window still shows some sources and not all').toBeGreaterThan(0)
+    expect(drawnAfter, 'positive instrument: the window still shows some sources and not all').toBeLessThan(51)
+    expect(Number.parseFloat(content.style.height), `check B: the old demand 6400 is met at the load plus the new row of64 (${drawnAfter} drawn at measured128, ${50 - drawnAfter} undrawn re-estimated128, new row64)`).toBe(drawnAfter * 128 + (50 - drawnAfter) * 128 + 64)
+
+    expect(network.requests.filter(read => read.path === path), 'only the initial page and the one explicit newer page are read; the detached live frame adds no read').toHaveLength(2)
   } finally {
     mounts.disconnect()
   }

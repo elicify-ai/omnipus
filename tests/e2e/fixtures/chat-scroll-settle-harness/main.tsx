@@ -12,8 +12,7 @@
 //          n is extra padding-bottom; "t" suffix adds one successful tool call
 //          (the card renders with verbose off too — read_file is not in
 //          toolVisibility's hide-by-default list — so a kt row grows across its
-//          HIGHLIGHT, not across the verbose switch; an earlier draft claimed
-//          switch growth and measured identical heights on both sides, 49p4)
+//          highlight, not across the verbose switch)
 //   "d"    assistant one-paragraph message with ONE delegate tool call, natural
 //          height (never pinned: the delegate badge the verbose switch reveals
 //          must change the row's real height — the one row type the verbose
@@ -34,8 +33,8 @@ import '@/styles/globals.css'
 // rows, one-line texts, pinned row heights). The store validates the real wire
 // schema itself when it parses the mocked response; this type describes only what
 // the fixture guarantees, not the wire schema.
-type FixtureToolCall = { id: string; tool: string; status: string; duration_ms: number; parameters: { path?: string; prompt?: string }; result: { output: string } } // not-wire-format
-type FixtureEntry = { id: string; type: string; agent_id: string; timestamp: string; history_position: string; role: string; content: string; tool_calls?: FixtureToolCall[] } // not-wire-format
+type FixtureToolCall = { id: string; tool: string; status: string; duration_ms: number; parameters: { path?: string; prompt?: string; content?: string }; result: { output: string } } // not-wire-format
+type FixtureEntry = { id: string; type: string; agent_id: string; timestamp: string; history_position: string; role: string; content: string; turn_id?: string; tool_calls?: FixtureToolCall[] } // not-wire-format
 type FixturePage = {
   session_id: string
   entries: FixtureEntry[]
@@ -89,9 +88,9 @@ declare const __HARNESS_BUILD_ID__: string
 // exactly the composition the specs' long cases document. The optional "kt"
 // tail marks the LAST code row (the one at lastCodeIndex) as a "kt" row —
 // code PLUS one successful tool call — so the row the specs assert
-// drawn/highlighted/visible is itself re-wrapped by the verbose switch and
-// the spec can prove that row really grows.
-const spec = JSON.parse(decodeURIComponent(location.hash.slice(1))) as { rows: string | string[]; h: number; w: number }
+// drawn/highlighted/visible can be tracked across its real highlight growth.
+// Its read_file card is visible even before the verbose switch.
+const spec = JSON.parse(decodeURIComponent(location.hash.slice(1))) as { rows: string | string[]; h: number; w: number; olderDelayMs?: number }
 const expandLongRows = (directive: string): string[] => {
   const [tag, countS, everyS, firstS, lastS, growS] = directive.split(':')
   if (tag !== '@long') throw new Error(`HARNESS: unknown rows directive ${directive}`)
@@ -101,13 +100,86 @@ const expandLongRows = (directive: string): string[] => {
   for (let i = first; i < count; i += every) codeIndices.add(i)
   return Array.from({ length: count }, (_, i) => (codeIndices.has(i) ? (growS === 'kt' && i === last ? 'kt' : 'k0') : i % 4 === 3 ? 'd' : 'u24'))
 }
+// Natural-height crash fixtures: short68–108px user rows between multi-card
+// answers. One dense block has14+16+28+22=80cards; the browser drive proves
+// its actual drawn-card count and asynchronous growth, without pinning heights.
+const expandCrashRows = (directive: string): string[] => {
+  const [tag, blocksS] = directive.split(':')
+  const blocks = Math.max(1, Number(blocksS) || 1)
+  // Dense composition:80cards per block; the browser asserts the actual
+  // simultaneous drawn-card count rather than inferring it from the source total.
+  if (tag === '@crashgrow') {
+    const block = ['G14', 'u68', 'G16', 'G28', 'u108', 'G22', 'u88']
+    return Array.from({ length: blocks }, () => block).flat()
+  }
+  // The highlight-only variant (case (b)): the same
+  // multi-screen answers whose code blocks still highlight during the drive,
+  // but only ~48 cards in total — the card-density condition absent, so this
+  // case shows whether the height changes ALONE enter the measuring loop.
+  if (tag === '@crashfew') {
+    const block = ['G6', 'u68', 'G4', 'u108', 'G6', 'u88']
+    return Array.from({ length: blocks }, () => block).flat()
+  }
+  throw new Error(`HARNESS: unknown rows directive ${directive}`)
+}
+// Each S token is one saved assistant record: turn, cards, text lines, code lines.
+// A real shared turn_id lets the history adapter combine its source records;
+// the fixture never combines rows or injects the adapter's display state itself.
+const expandSavedAnswers = (): string[] => {
+  const tokens: string[] = []
+  for (let turn = 0; turn < 12; turn++) {
+    tokens.push('u68')
+    for (let step = 0; step < 3 + turn % 3; step++) tokens.push(`Sshort${turn}:0:1:0`)
+  }
+  const pattern = [[1, 0], [2, 2], [3, 0], [1, 1], [2, 0], [3, 3]] as const
+  for (let turn = 0; turn < 2; turn++) {
+    tokens.push('u68')
+    for (let step = 0; step < 53; step++) {
+      const [cards, lines] = pattern[step % pattern.length]!
+      tokens.push(`Slong${turn}:${cards}:${lines}:0`)
+      if (step < 48 && (step + 1) % 6 === 0) tokens.push(`Slong${turn}:0:2:${8 + ((step + 1) / 6 - 1) * 6}`)
+    }
+    tokens.push(`Slong${turn}:0:4:0`)
+  }
+  return tokens
+}
 const rowTokens: string[] = typeof spec.rows === 'string'
-  ? (spec.rows.startsWith('@long') ? expandLongRows(spec.rows) : spec.rows.split(','))
+  ? (spec.rows === '@savedanswers' ? expandSavedAnswers() : spec.rows.startsWith('@crashgrow') || spec.rows.startsWith('@crashfew') ? expandCrashRows(spec.rows) : spec.rows.startsWith('@long') ? expandLongRows(spec.rows) : spec.rows.split(','))
   : spec.rows
 const text = (n: number) => Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n\n')
 const entries = rowTokens.map((r, i) => {
+  //43 base64url characters encode32 bytes. A has zero unused low bits,
+  // and decimal rank padding keeps these synthetic selectors unique.
   const n = 1, base = { id: `m${i}`, type: 'message', agent_id: 'mia', timestamp: '2026-10-21T10:00:00Z', history_position: 'hp1_' + 'reduced' + String(i).padStart(35, '0') + 'A' }
+  if (!/^hp1_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(base.history_position)) throw new Error('HARNESS: noncanonical synthetic history position')
   if (r === '0') return { ...base, role: 'assistant', content: '' }
+  if (r[0] === 'S') {
+    const [turn, cardsS, linesS, codeS] = r.slice(1).split(':')
+    const cards = Number(cardsS), lines = Number(linesS), code = Number(codeS)
+    const narrative = Array.from({ length: lines }, (_, line) => `Saved answer ${i}, text line ${line + 1}.`).join('\n')
+    const content = narrative + (code ? `\n\n\`\`\`typescript\n${Array.from({ length: code }, (_, line) => `const value${i}_${line} = ${line};`).join('\n')}\n\`\`\`` : '')
+    return { ...base, role: 'assistant', turn_id: turn, content,
+      ...(cards ? { tool_calls: Array.from({ length: cards }, (_, call) => ({
+        id: `saved-${i}-${call}`, tool: 'write_file', status: 'success', duration_ms: 5,
+        parameters: { path: `notes/answer-${i}-${call}.txt`, content: 'One saved line.\n' }, result: { output: 'File written.' },
+      })) } : {}) }
+  }
+  if (r[0] === 'G') {
+    // A crash-shape answer: one paragraph plus two one-line code blocks (each
+    // highlights after mount, so the row still grows while the drive runs)
+    // and N read_file cards whose outputs vary in length — uneven natural
+    // card heights, several screens of row in total.
+    const cards = Number(r.slice(1)) || 20
+    return {
+      ...base, role: 'assistant',
+      content: text(1) + '\n\n```text\none line\n```\n\n```text\nanother line\n```',
+      tool_calls: Array.from({ length: cards }, (_, k) => ({
+        id: `tc${i}_${k}`, tool: 'read_file', status: 'success', duration_ms: 5,
+        parameters: { path: `folder/file-${i}-${k}.txt` },
+        result: { output: `wrote ${20 + (k % 9) * 30} lines into file ${i}-${k}; synthetic output block for measurement` },
+      })),
+    }
+  }
   if (r[0] === 'u') return { ...base, role: 'user', content: Array.from({ length: n }, (_, k) => `line ${k + 1}`).join('\n') }
   if (r[0] === 'd') return { ...base, role: 'assistant', content: text(n), tool_calls: [{ id: `tc${i}`, tool: 'delegate', status: 'success', duration_ms: 5, parameters: { prompt: 'one line' }, result: { output: 'ok' } }] }
   return { ...base, role: 'assistant', content: text(n) + (/^[ck]/.test(r) ? '\n\n```text\none line\n```' : ''), ...(r.endsWith('t') ? { tool_calls: [{ id: `tc${i}`, tool: 'read_file', status: 'success', duration_ms: 5, parameters: { path: 'a.txt' }, result: { output: 'ok' } }] } : {}) }
@@ -127,10 +199,11 @@ const rowHeightOverrides = new Map<number, number>()
 // ([data-index="0..1999"]) matched the rows at window indices 0..499 and
 // pinned real code rows (e.g. window 489, the 11th-last code row) with
 // another row's fixed 24 px height + overflow:hidden — clipping their code
-// and hiding the growth the verbose switch causes (CHECK3 finding T1).
+// and hiding the real highlight growth. Code rows need their own window token.
 const READER_WINDOW_ROWS = 500
 const windowOffset = Math.max(0, rowTokens.length - READER_WINDOW_ROWS)
 const ruleFor = (r: string, tokenIndex: number) => {
+  if (spec.rows === '@savedanswers') return '' // Natural saved records fold to different display-row indexes.
   const windowIndex = tokenIndex - windowOffset
   if (windowIndex < 0) return '' // Below the reader window: never rendered, never pinned.
   const override = rowHeightOverrides.get(windowIndex)
@@ -138,16 +211,13 @@ const ruleFor = (r: string, tokenIndex: number) => {
   if (override !== undefined) return `[data-index="${windowIndex}"]{box-sizing:border-box;height:${override}px;overflow:hidden}`
   if (r[0] === 'k') return `[data-index="${windowIndex}"]{box-sizing:border-box;padding-bottom:${parseFloat(r.slice(1))}px}`
   if (r[0] === 'd') return ''
+  if (r[0] === 'G' || r[0] === 'S') return '' // Saved answers measure naturally — no pin.
   return `[data-index="${windowIndex}"]{box-sizing:border-box;height:${parseFloat(r.slice(1))}px;overflow:hidden}`
 }
 const sheet = new CSSStyleSheet()
-// Chrome's native scroll anchoring (overflow-anchor: auto) silently compensates
-// content changes above the viewport — a browser fallback that would mask the
-// product's own anchor correction and make every reader-anchor pin here pass
-// even with the correction disabled (the mutant run 40s proved exactly that:
-// the jsdom suite killed the anchor mutant, the browser suite did not). The
-// harness switches the native fallback off so the pins test the product's
-// mechanism, the same one the jsdom suite tests.
+// Disable Chrome's native scroll anchoring: otherwise the browser itself can
+// preserve a held paragraph after an above-view size change and hide a missing
+// product correction. Product/library ownership still needs independent proof.
 const HARNESS_STATIC_RULES = '[data-testid="virtualized-message-list"]{overflow-anchor:none}'
 const applySheet = () => { void sheet.replaceSync(HARNESS_STATIC_RULES + rowTokens.map(ruleFor).join('')) }
 applySheet()
@@ -171,7 +241,7 @@ function buildPage(start: number, end: number, mode: 'latest' | 'older', hasEarl
     has_later: hasLater,
     next_before: hasEarlier ? slice[0].history_position : undefined,
     next_after: hasLater ? slice.at(-1)!.history_position : undefined,
-    page_info: { mode, limit: 100, min_rows: 20, row_count: slice.length + slice.filter(e => e.tool_calls?.length).length, source_group_count: slice.length, soft_byte_budget: 4194304, byte_ceiling: 8388608, projected_bytes: 1000, byte_budget_exceeded: false, stop_reason: 'end', retention_generation: 'g1', context: { spans: [], duplicate_ids: [] }, first_position: slice[0].history_position, last_position: slice.at(-1)!.history_position },
+    page_info: { mode, limit: 100, min_rows: 20, row_count: slice.reduce((sum, entry) => sum + Number(!!entry.content || !entry.tool_calls?.length) + (entry.tool_calls?.length ?? 0), 0), source_group_count: slice.length, soft_byte_budget: 4194304, byte_ceiling: 8388608, projected_bytes: 1000, byte_budget_exceeded: false, stop_reason: 'end', retention_generation: 'g1', context: { spans: [], duplicate_ids: [] }, first_position: slice[0].history_position, last_position: slice.at(-1)!.history_position },
   }
 }
 // Every address this page really asks for gets a schema-valid answer; anything
@@ -195,6 +265,7 @@ window.fetch = async (input) => {
       throw new Error(fault)
     }
     const start = Math.max(0, boundary - 100)
+    if (spec.olderDelayMs) await new Promise(resolve => setTimeout(resolve, spec.olderDelayMs))
     return json(buildPage(start, boundary, 'older', start > 0, true))
   }
   if (url.pathname === '/api/v1/sessions') return json(SESSIONS_PAGE)
@@ -204,7 +275,7 @@ window.fetch = async (input) => {
   throw new Error(fault)
 }
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> { state = { failed: false }; static getDerivedStateFromError() { return { failed: true } }
-  componentDidCatch(e: Error) { console.error(e.stack || String(e)) } render() { return this.state.failed ? <p>FAILED</p> : this.props.children } }
+  componentDidCatch(e: Error) { console.error(e.stack || String(e)) } render() { return this.state.failed ? <p data-harness-fatal role="alert">FAILED</p> : this.props.children } }
 function App() { const runtime = useOmnipusRuntime(); const messages = useChatStore(s => s.messages)
   return <AssistantRuntimeProvider runtime={runtime}><ThreadPrimitive.Root className="flex flex-col" style={{ height: spec.h, width: spec.w }}><VirtualizedMessageList messages={messages} liteMode={false} agentName="Mia" /></ThreadPrimitive.Root></AssistantRuntimeProvider> }
 // A startup error must never be only a console line: the page shows a fatal state
@@ -225,6 +296,10 @@ void (async () => {
   ;window.__buildId = __HARNESS_BUILD_ID__
   useSessionStore.getState().setActiveSession(SID, 'mia')
   await useChatStore.getState().loadLatestHistory(SID, { limit: 100, min_rows: 20 })
+  const loaded = useChatStore.getState()
+  if (!loaded.history.historyLoaded || loaded.history.readerPositions.length !== page.entries.length) {
+    throw new Error(`HARNESS: history failed to load its ${page.entries.length} fixture sources (${loaded.history.readerPositions.length} loaded; ${loaded.messages.length} display rows; latest status ${loaded.history.requests.latest.status})`)
+  }
   ;window.__store = useChatStore
   ;window.__prefs = useChatPreferencesStore
   ;window.__setRowHeight = (index, px) => {
