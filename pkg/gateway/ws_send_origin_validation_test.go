@@ -45,7 +45,6 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/agent"
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
 )
@@ -256,8 +255,6 @@ func soRefusalOracle(t *testing.T, frames []soFrame, phase string) generated.Sen
 
 // TestCheckSendOriginValidationModes is SV-12: the M dataset, both modes.
 func TestCheckSendOriginValidationModes(t *testing.T) {
-	// not an admission test: the host's memory must not decide it (CA ruling 235)
-	t.Cleanup(config.SetMemoryProviderForTest(func() (bool, bool) { return false, true }, nil))
 	sTrue := newSendOriginSrvMode(t, &restMockProvider{}, true)
 	sFalse := newSendOriginSrvMode(t, &restMockProvider{}, false)
 

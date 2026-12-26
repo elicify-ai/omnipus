@@ -57,6 +57,11 @@ func homeGuardDeny(cleanPath string, policy FSPolicy) bool {
 // inventory (amendment §2 D2) or one of its prefix rules, or the D4
 // agent-home-internal set.
 func inventoryDenies(home, cleanPath string, policy FSPolicy) bool {
+	// The turn's own document cache lies below the named "cache" entry. Only
+	// the exact folders of this work folder pass (HomeGuard.OwnPlaces).
+	if _, own := OwnPlaceFor(cleanPath, policy); own {
+		return false
+	}
 	for _, name := range ProtectedInventoryNames {
 		if CoversForDeny(filepath.Join(home, name), cleanPath) {
 			return true
@@ -135,6 +140,9 @@ func allowedUnderHome(cleanPath string, policy FSPolicy) bool {
 			return true
 		}
 	}
+	if _, own := OwnPlaceFor(cleanPath, policy); own {
+		return true
+	}
 	if policy.WorkDir != "" && CoversForGrant(filepath.Clean(policy.WorkDir), cleanPath) {
 		return true
 	}
@@ -148,6 +156,26 @@ func allowedUnderHome(cleanPath string, policy FSPolicy) bool {
 		}
 	}
 	return false
+}
+
+// OwnPlaceFor returns the innermost of the turn's own places
+// (HomeGuard.OwnPlaces) that contains path, so the writable cache inside the
+// read-only programs folder answers for itself. It judges the path it is
+// given: a caller that must not follow a link out of the folder asks with the
+// resolved path.
+func OwnPlaceFor(path string, policy FSPolicy) (AllowRoot, bool) {
+	var best AllowRoot
+	found := false
+	clean := filepath.Clean(path)
+	for _, place := range policy.HomeGuard.OwnPlaces {
+		if place.Path == "" || (found && len(place.Path) <= len(best.Path)) {
+			continue
+		}
+		if CoversForGrant(filepath.Clean(place.Path), clean) {
+			best, found = place, true
+		}
+	}
+	return best, found
 }
 
 // agentHomeInternalDeny applies the D4 narrowing: for an agent-home-rooted

@@ -552,7 +552,7 @@ An agent on a Mac that installed LibreOffice into its workspace converts a deck 
 |---|---|---|---|---|
 | [ON HOLD] LibreOffice (macOS bundle; Linux/Windows install) | Reads `services/*.rdb`; launches `soffice --headless --convert-to pdf` | Bootstrap reads `URE_MORE_SERVICES` from the environment (A-1) | Refusal before launch; output verification | Fixture bundle + fake converter (Go-built, all OSes); real bundle on the dev Mac and in UAT |
 | [ON HOLD] Seatbelt | Profile per child | Unchanged allow-set | Spawn refused as today | Real child on the dev Mac (narrow local run) and hands-on |
-| environment_setup workspace env | `<ws>/.omnipus/env/bin` | Existing | Existing notices | Fresh UAT instance |
+| environment_setup workspace env | `<data>/toolchains/environment/local/<key>/env/bin` | Existing | Existing notices | Fresh UAT instance |
 | Third-party CLIs | Version, credential presence, bounded prompt | Existing drivers | Reasons per C-B3 | Fake CLI (Go-built) emitting Dataset S through every sink |
 | T8 settings, checks, merge, masking | `ThirdPartyAgentSettings`, check function, `env_overrides_remove` | T8 rev 5.1 (+CH-1…CH-4) | Not landed → Slice B blocked | Mocks against T8's contract commit |
 

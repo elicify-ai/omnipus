@@ -392,8 +392,8 @@ the accounting log. A synthesized answer assembled from several truncated
 replies does not inherit one reply's signature.
 
 On the native Anthropic API, the preserved-thinking models (Claude Fable 5.1
-and 5.2, Claude Mythos 5.1 and 5.2, Claude Opus 5.5, Claude Sonnet 5.5 and
-Claude Haiku 5.5) accept a replayed thinking block only when everything before
+and 5.2, Claude Mythos 5.1 and 5.2, Claude Opus 5.5 and 5.6, Claude Sonnet 5.5
+and 5.6, and Claude Haiku 5.5) accept a replayed thinking block only when everything before
 it is unchanged since the block was written: the system prompt, the tools and
 the earlier messages. Omnipus rebuilds parts of that on every request — the
 clock and tool-summary notes above, and the dynamic parts of the system prompt

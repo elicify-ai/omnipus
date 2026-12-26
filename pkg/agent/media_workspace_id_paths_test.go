@@ -26,7 +26,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
-	"github.com/elicify-ai/omnipus/pkg/media"
+	"github.com/elicify-ai/omnipus/pkg/media/mediatest"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -71,7 +71,7 @@ func newMediaWorkspaceIDTestLoop(
 	al = mustNewAgentLoop(t, cfg, msgBus, provider)
 	t.Cleanup(al.Close)
 
-	store := media.NewFileMediaStore()
+	store := mediatest.NewFileMediaStore(t)
 	al.SetMediaStore(store)
 	ch = &fakeMediaChannel{fakeChannel: fakeChannel{id: "rid-" + channelName}}
 	al.SetChannelManager(newStartedTestChannelManager(t, msgBus, store, channelName, ch))

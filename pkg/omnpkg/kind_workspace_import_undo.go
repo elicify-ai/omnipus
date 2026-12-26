@@ -30,6 +30,7 @@ import (
 	"path"
 	"sort"
 
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
@@ -173,15 +174,16 @@ func prefixedSorted(prefix string, set map[string]bool) []string {
 }
 
 // undoWorkspaceFolder is the phase-10 item of a new workspace (D6-12): a
-// folder that is gone is done; else the folder of the minted ID and its
-// mount and delegation stores are removed. Under person undo the live
+// folder that is gone needs only its installed programs and document cache
+// removed; else the folder of the minted ID, its mount and delegation stores
+// and those two are removed. Under person undo the live
 // footprint is first compared with the approved parts and the parts the
 // removal changes are marked absent (U2a, U2f).
 func undoWorkspaceFolder(ctx context.Context, h Host, it JournalItem) error {
 	home := h.Home()
 	dir := workspace.WorkspaceDir(home, it.Target)
 	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return removeWorkspacePlaces(home, it) // a retry may still find these
 	} else if err != nil {
 		return fmt.Errorf("omnpkg: %s: workspace folder: %w", it.Ref, err)
 	}
@@ -220,6 +222,15 @@ func undoWorkspaceFolder(ctx context.Context, h Host, it JournalItem) error {
 	}
 	if err := os.RemoveAll(dir); err != nil {
 		return fmt.Errorf("omnpkg: %s: remove workspace folder: %w", it.Ref, err)
+	}
+	return removeWorkspacePlaces(home, it)
+}
+
+// removeWorkspacePlaces removes the installed programs and document caches of
+// the workspace's work folders, which live beside the workspace folder.
+func removeWorkspacePlaces(home string, it JournalItem) error {
+	if err := environmentsetup.RemoveWorkdirPlaces(home, environmentsetup.WorkspaceKey(it.Target)); err != nil {
+		return fmt.Errorf("omnpkg: %s: remove installed programs and document cache: %w", it.Ref, err)
 	}
 	return nil
 }

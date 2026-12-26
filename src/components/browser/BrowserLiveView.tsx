@@ -27,7 +27,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { HandGrabbing } from '@phosphor-icons/react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
-import { BrowserLiveWsConnection, describeVideoHealth, translateBrowserErrorMessage } from '@/lib/browserLiveWs'
+import { BrowserLiveWsConnection, describeVideoHealth, isBrowserDisabledStatus, translateBrowserErrorMessage } from '@/lib/browserLiveWs'
 import { BrowserWebRTCSession, translateWebRTCFallbackReason, type BrowserPeerIdentity } from '@/lib/browserWebRTC'
 import {
   computeCropRect,
@@ -54,6 +54,22 @@ import type {
   BrowserStatusFrame,
   BrowserVideoHealthFrame,
 } from '@/lib/api/generated/asyncapi-types'
+
+// #1302 "off means off" — the one plain sentence the panel shows when the
+// gateway refuses the live view because the whole browser family is switched
+// off. The gateway sends a single browser_status{state:'error'} frame naming
+// tools.browser.enabled and then closes the connection (browserLiveWs.ts
+// recognises that refusal and stops the socket reconnecting into it —
+// reconnecting would just be refused identically forever). Before this, the
+// panel flashed the raw operator string "(tools.browser.enabled=false)"
+// between reconnect attempts and ended on an unrelated "Lost connection…".
+// There is no Settings-page switch for tools.browser.enabled — the operator
+// edits it in the server config (docs/browser.md) — so the message names the
+// setting itself instead of pointing at a screen. Voice (omnipus-voice):
+// neutral surface, sentence case, what happened + the one way forward, no
+// blame, no emoji.
+const BROWSER_DISABLED_NOTICE =
+  'The browser is switched off in the settings (tools.browser.enabled) — an operator can turn it back on.'
 
 export interface BrowserLiveViewProps {
   sessionId: string
@@ -381,6 +397,16 @@ export function BrowserLiveView({
   // from 'controlling'), so displayError can't rely on `statusState ===
   // 'error'` alone.
   const [statusIsError, setStatusIsError] = useState(false)
+  // #1302 — the browser-off refusal's display text, held in its OWN state
+  // rather than statusMessage because it must survive onDisconnected: the
+  // gateway closes the connection right after the refusal frame, and the
+  // disconnect handler deliberately clears every per-connection error
+  // (statusIsError, connError, webrtcError…) as stale-for-this-socket. The
+  // browser being switched off is a setting state, not a transport drop —
+  // wiping it with the socket would put the panel back on "Connecting…" while
+  // it re-refuses. Cleared only by an explicit Retry (retryWebRTC below),
+  // which is the honest "the setting may have changed, try again" path.
+  const [browserDisabledNotice, setBrowserDisabledNotice] = useState<string | null>(null)
   const [connError, setConnError] = useState<string | null>(null)
   const [connected, setConnected] = useState(false)
   // cursorPos state removed — the synthetic cursor overlay is gone (native
@@ -677,6 +703,13 @@ export function BrowserLiveView({
     : null
 
   const displayError =
+    // #1302 first, above every transport signal: the gateway TOLD us exactly
+    // why it refused (the whole browser family is switched off) and closed
+    // the connection, so no transport-level guess may cover that sentence —
+    // same reasoning that ranks videoHealthMessage above the first-frame
+    // deadline's guess ("when the gateway has told us exactly what happened,
+    // the panel must say THAT").
+    browserDisabledNotice ??
     connError ??
     webrtcErrorMessage ??
     videoHealthMessage ??
@@ -965,6 +998,34 @@ export function BrowserLiveView({
           variant: 'error',
         })
       }
+      return
+    }
+    // #1302 "off means off" — the ONE terminal refusal the gateway sends when
+    // the whole browser family is switched off: a single
+    // browser_status{state:'error'} frame naming tools.browser.enabled,
+    // immediately followed by the server closing the connection. It arrives
+    // both on a fresh connect and on an ALREADY-ATTACHED panel (the gateway
+    // refuses live connections the same way once the switch flips). Show the
+    // plain sentence instead of the raw operator
+    // string, and keep every other error frame's path EXACTLY as it was (the
+    // classifier is frame-aware: state error, neither operation_only nor
+    // control_only, message exactly equal — never loose words). browserLiveWs
+    // .ts's onmessage recognises the same frame and marks the coming close
+    // intentional, so no reconnect cycle follows; the sentence deliberately
+    // survives the resulting onDisconnected (see browserDisabledNotice's doc
+    // comment).
+    if (isBrowserDisabledStatus(f)) {
+      // Retire the attachment NOW, not only when the close lands: Retry may
+      // be clicked while the connection is still up (the close has not
+      // arrived yet, or arrives during the click). Without this, Retry saw
+      // connectedRef && browserAttachedRef both true and took the media-only
+      // branch — another video offer over the OLD connection's refused
+      // attachment, which the gateway rejects as an identity mismatch —
+      // instead of a completely fresh connection and attach round-trip.
+      browserAttachedRef.current = false
+      setBrowserDisabledNotice(BROWSER_DISABLED_NOTICE)
+      setStatusMessage(null)
+      setStatusIsError(false)
       return
     }
     if (f.state === 'attached') browserAttachedRef.current = true
@@ -2425,6 +2486,12 @@ export function BrowserLiveView({
     setConnError(null)
     setStatusMessage(null)
     setStatusIsError(false)
+    // #1302: Retry is the one path out of the browser-off state — the
+    // operator may have flipped tools.browser.enabled back on, and the flip
+    // is live on config reload. Clear the notice and start a genuinely fresh
+    // connection; if the setting is still off, the same refusal (and the same
+    // sentence) returns once, with no reconnect cycle behind it.
+    setBrowserDisabledNotice(null)
     // #674: Retry must clear EVERY source displayError can come from, or the
     // click looks ignored — the same defect F7 fixed for firstFrameTimedOut.
     setVideoHealth(null)
@@ -2536,7 +2603,14 @@ export function BrowserLiveView({
           Send a message to hand back to {resolvedAgentName ?? 'the agent'} — or press Esc to stop driving
         </p>
         {!attached && (
-          <div className="flex min-w-0 max-w-full flex-col items-center gap-[var(--space-2)] p-[var(--space-4)] text-center text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">
+          // role="status" — the empty-state body is the element carrying this
+          // panel's pre-attach message (idle text, and since #1302 the
+          // browser-off sentence, which must be ANNOUNCED, not just painted):
+          // the region exists from mount with the connecting spinner, so the
+          // content swap to the sentence is announced politely (#1302 F5,
+          // same explicit-role convention as the panel's attached error
+          // strip's role="alert" below).
+          <div role="status" className="flex min-w-0 max-w-full flex-col items-center gap-[var(--space-2)] p-[var(--space-4)] text-center text-[length:var(--type-body-compact-size)] text-[var(--color-muted)]">
             <BrowserLiveRetryStatus
               displayError={displayError}
               idleMessage={connected ? 'Starting live video…' : 'Connecting to the live browser…'}

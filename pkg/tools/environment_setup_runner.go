@@ -141,14 +141,23 @@ func (t *EnvironmentSetupTool) buildSetupLimitsWith(ctx context.Context, area En
 	if !doc.packaged.IsZero() {
 		setupAllowRoots = append(setupAllowRoots, fspolicy.AllowRoot{Path: filepath.Clean(doc.packaged.Root), Writable: false})
 	}
-	lim, err := sandbox.ResolveLimits(t.godMode, prefix, t.proxy, timeoutSeconds, setupAllowRoots...)
+	// God Mode keeps the whole target work folder open to the installer
+	// (`pip install -r <work>/requirements.txt`). The prefix lies beside the
+	// work folder, so the floor is rooted at the work folder and the prefix
+	// arrives as a writable allowance. A shared install has no target work
+	// folder and stays rooted at its prefix.
+	limitsRoot := prefix
+	if t.godMode && area.Scope() == environmentSetupScopeWorkspace {
+		limitsRoot = targetRoot
+	}
+	lim, err := sandbox.ResolveLimits(t.godMode, limitsRoot, t.proxy, timeoutSeconds, setupAllowRoots...)
 	if err != nil {
 		return sandbox.Limits{}, err
 	}
 	lim.WorkspaceDir = prefix
 
 	if t.godMode {
-		addNoLinkRoots(ctx, lim.KernelPolicy, targetRoot)
+		addNoLinkRoots(ctx, lim.KernelPolicy, targetRoot, programsNoLinkRoot(prefix))
 		return lim, nil
 	}
 	proxyPort, err := egressProxyListenerPort(t.proxy)
@@ -229,7 +238,7 @@ func (t *EnvironmentSetupTool) buildSetupLimitsWith(ctx context.Context, area En
 			*policy = withReadOnlyPackagedRoot(*policy, doc.packaged.Root)
 		}
 	}
-	addNoLinkRoots(ctx, policy, targetRoot)
+	addNoLinkRoots(ctx, policy, targetRoot, programsNoLinkRoot(prefix))
 	lim.KernelPolicy = policy
 	return lim, nil
 }

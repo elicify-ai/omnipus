@@ -5,6 +5,7 @@ package sandbox
 import (
 	"fmt"
 	"log/slog"
+	"runtime"
 	"sort"
 	"sync/atomic"
 	"unsafe"
@@ -57,6 +58,18 @@ func blockedSyscallNrs() []uint32 {
 	return nrs
 }
 
+// loadSeccompFilter installs prog on every thread of the process. Tests
+// replace it.
+var loadSeccompFilter = func(prog *unix.SockFprog) (unsynced uintptr, errno unix.Errno) {
+	unsynced, _, errno = unix.Syscall(
+		unix.SYS_SECCOMP,
+		uintptr(unix.SECCOMP_SET_MODE_FILTER),
+		uintptr(unix.SECCOMP_FILTER_FLAG_TSYNC),
+		uintptr(unsafe.Pointer(prog)), // #nosec G103 -- seccomp(2), SECCOMP_SET_MODE_FILTER: prog is passed by pointer only for this synchronous syscall; the caller keeps it and its Filter slice reachable for the call's duration, and the kernel copies the program rather than retaining either pointer.
+	)
+	return unsynced, errno
+}
+
 // Install loads the seccomp BPF filter into the kernel.
 // Sets PR_SET_NO_NEW_PRIVS first, then installs the filter with
 // SECCOMP_FILTER_FLAG_TSYNC for child-process inheritance (SEC-03).
@@ -86,7 +99,11 @@ func (sp *SeccompProgram) Install() error {
 		return fmt.Errorf("seccomp: empty BPF program")
 	}
 
-	// PR_SET_NO_NEW_PRIVS is required before installing a seccomp filter
+	// PR_SET_NO_NEW_PRIVS is required before installing a seccomp filter. It
+	// is set per thread, so both calls must run on the same one: without
+	// CAP_SYS_ADMIN the filter is refused on a thread that lacks it.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 		return fmt.Errorf("seccomp: prctl(PR_SET_NO_NEW_PRIVS): %w", err)
 	}
@@ -96,15 +113,15 @@ func (sp *SeccompProgram) Install() error {
 		Filter: &filter[0],
 	}
 
-	// Install filter with TSYNC so all threads get the filter (SEC-03)
-	_, _, errno := unix.Syscall(
-		unix.SYS_SECCOMP,
-		uintptr(unix.SECCOMP_SET_MODE_FILTER),
-		uintptr(unix.SECCOMP_FILTER_FLAG_TSYNC),
-		uintptr(unsafe.Pointer(&prog)), // #nosec G103 -- seccomp(2), SECCOMP_SET_MODE_FILTER: prog is a stack-allocated unix.SockFprog passed by pointer only for this synchronous syscall; its Filter slice stays reachable via the still-in-scope `filter` local for the syscall's duration, and the kernel copies the program rather than retaining either pointer.
-	)
+	// Install filter with TSYNC so all threads get the filter (SEC-03). If one
+	// thread cannot take it, the kernel installs it nowhere and returns that
+	// thread's id with errno 0.
+	unsynced, errno := loadSeccompFilter(&prog)
 	if errno != 0 {
 		return fmt.Errorf("seccomp: SYS_SECCOMP install failed: %w", errno)
+	}
+	if unsynced != 0 {
+		return fmt.Errorf("seccomp: filter not installed: thread %d could not take it", unsynced)
 	}
 
 	processSeccompInstalled.Store(true)

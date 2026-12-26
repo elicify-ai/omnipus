@@ -224,7 +224,7 @@ func renderSeatbeltProfile(policy SandboxPolicy) (string, error) {
 			return "", fmt.Errorf("seatbelt: filesystem rule for %q carries the Linux-only make-socket/remove-file access, which has no macOS rendering", rule.Path)
 		}
 
-		target, traversal := resolveSeatbeltPath(rule.Path)
+		target, traversal := rs.resolveRulePath(rule.Path)
 		if slices.Contains(rs.policy.AsWrittenPaths, rule.Path) {
 			target, traversal = filepath.Clean(rule.Path), nil
 		}
@@ -308,6 +308,9 @@ func renderSeatbeltProfile(policy SandboxPolicy) (string, error) {
 		return "", err
 	}
 	if err := rs.renderWriteDeniedPaths(); err != nil {
+		return "", err
+	}
+	if err := rs.renderClosedFolders(); err != nil {
 		return "", err
 	}
 

@@ -189,7 +189,17 @@ type SandboxPolicy struct {
 	//
 	// Same rendering position as DeniedPaths (denied last, nothing after), so
 	// the measured precedence rule covers both lists identically.
+	//
+	// A path in one of the ClosedFolders is listed only when a writable place
+	// there contains it; otherwise that folder's own rule refuses the write.
 	WriteDeniedPaths []string
+
+	// ClosedFolders are folders closed as a whole except for the places listed
+	// with them, entries that do not exist yet included. macOS renders each as
+	// rules with exceptions in the final deny block. Linux needs no rule: it
+	// grants only entries that exist, and of these folders only the places the
+	// child may use.
+	ClosedFolders []ClosedFolder
 
 	// AllowedBranches carries the allowed branch roots of the per-turn home
 	// enumeration WITH their exact access classes (amendment §2 D3/D5). It is
@@ -431,9 +441,9 @@ var DefaultConnectPorts = []uint16{53, 80, 443}
 // wired, this function is exercised only by the redteam tests and unit tests, which
 // apply it directly to a re-execed test child. The production sandbox-
 // apply path (pkg/gateway/sandbox_apply.go) calls DefaultPolicy at gateway
-// boot, and tool-exec children inherit that policy unchanged across
-// fork+exec. The kernel-level path-guard against C1/C2 therefore depends
-// on:
+// boot, and children started without a policy of their own get that policy
+// from Run or StartLocked. The kernel-level path-guard against C1/C2
+// therefore depends on:
 //   - The shell-guard regex in pkg/tools/shell.go (blocks `master.key` and
 //     `credentials.json` literal tokens in commands)
 //   - HardenGatewaySelf (pkg/sandbox/self_hardening_linux.go) preventing

@@ -9,7 +9,7 @@ A tool is one capability an agent can call while it works. When an agent uses a 
 Tools come from two places:
 
 - **Built-in tools** ship with Omnipus — a large catalog; the **Omnipus tools** tab of **Skills & Tools** lists the current set.
-- **Tools from connected servers.** Omnipus speaks MCP (Model Context Protocol), an open standard many services publish tools to. Connect a server and its tools appear next to the built-in ones.
+- **Tools from connected servers.** Omnipus speaks MCP (Model Context Protocol), an open standard many services publish tools to. Connect a server and its tools appear next to the built-in ones. When an agent calls a tool that needs no input, the server receives an empty set of arguments; you never have to invent a value.
 
 Every tool, built-in or from a server, has a policy with three values: **Allow**, **Ask** or **Deny**. Policies have two layers — one for the whole installation and one per agent. The installation-wide value is set on **Skills & Tools**; an agent's own panel can only tighten its access.
 
@@ -112,13 +112,13 @@ Both `list_secrets` and `request_secret` are implemented built-in tools. Main ag
 
 **`environment_setup` is pointed at Omnipus's network proxy.** A setup run (outside God Mode) gets the same local proxy settings as `bash`, and a request sent through the proxy may reach the hosts on its list (`sandbox.egress_allow_list`; see [Sandbox configuration](operations/sandbox-config.md)). The proxy is not a compulsory route for every connection; see [Security](security.md) for what the kernel still limits. Python package hosts such as `pypi.org` are not on the default list, so a `pip install` through the proxy is refused unless you add `pypi.org` and `files.pythonhosted.org`. Where the installer's document Python is present, the common document libraries come with it, so most document work needs no setup run.
 
-**`python3` is the installer's document Python.** Where the installer's document Python is in use, its folder comes first on the command path of every agent's `bash` commands and `environment_setup` runs, so `python3` and `python` mean that Python 3.12 with the five document libraries, not a Python installed on your computer or into a workspace. Its folder is read-only to agents; never install into it. An agent that needs more Python packages runs one `environment_setup` run in workspace scope with this script:
+**`python3` is the installer's document Python.** Where the installer's document Python is in use, its folder comes first on the command path of every agent's `bash` commands and `environment_setup` runs, so `python3` and `python` mean that Python 3.12 with the five document libraries, not a Python installed on your computer or one an agent installed with `environment_setup`. Its folder is read-only to agents; never install into it. An agent that needs more Python packages runs one `environment_setup` run in workspace scope with this script:
 
 ```sh
 python3 -m venv --system-site-packages "$OMNIPUS_ENV_PREFIX/venv" && "$OMNIPUS_ENV_PREFIX/venv/bin/python" -m pip install <package> && echo "$OMNIPUS_ENV_PREFIX/venv/bin/python"
 ```
 
-The environment lives inside the run's own install folder (`$OMNIPUS_ENV_PREFIX`, the only place a setup run may write), and `--system-site-packages` keeps the five document libraries visible in it. The run prints that environment's interpreter; the agent then calls that printed path in full for the steps that need the new package.
+The environment lives inside the run's own install folder (`$OMNIPUS_ENV_PREFIX`, outside God Mode the only place a setup run may write), and `--system-site-packages` keeps the five document libraries visible in it. The run prints that environment's interpreter; the agent then calls that printed path in full for the steps that need the new package.
 
 **Shell access is unchanged.** A new custom Main or Worker starts with `bash` Off; the shipped global ceiling is Ask. Built-in agents retain their deliberate shell settings, including Jim's Deny. External command-line workers still use their own tool and safety settings internally; this table controls Omnipus tools, not the external program.
 

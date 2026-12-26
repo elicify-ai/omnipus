@@ -47,7 +47,13 @@ RUNCI="$HERE/runci.sh"
 [ -f "$CLUSTER" ] || { echo "selfcheck: missing $CLUSTER" >&2; exit 2; }
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/ci-cluster-selfcheck.XXXXXX")" || exit 2
-trap 'pkill -f "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
+# #2256: nothing here is hunted by name or by a stored number. Every helper the
+# fake flyctl starts loops on the bounded run's file ($FAKE_RUN, steps of 1 s,
+# 10 min hard cap) and ends itself when run_cluster_bounded removes it. The
+# EXIT trap only removes the temp folder; INT and TERM exit through it.
+trap 'rm -rf "$TMP"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if command -v md5sum >/dev/null 2>&1; then MD5="$(md5sum "$RUNCI" | awk '{print $1}')"; else MD5="$(md5 -q "$RUNCI")"; fi
 FULL="$(git -C "$HERE/../.." rev-parse HEAD)"
 SHORT="$(git -C "$HERE/../.." rev-parse --short "$FULL")"
@@ -61,9 +67,11 @@ cat >"$TMP/bin/fly" <<'FAKE'
 #   state-<id> machine state; owner-<id> owner marker;
 #   die-<id> the console dies mid-gate (2026-10-11 machine-stop case);
 #   hang-<id> the console stays OPEN with no verdict until the DISPATCHER terminates it
-#             (2026-10-18 half-open session case). It never ends by itself: if the
-#             watchdog is broken, the selfcheck's hard cap fails the case instead.
-#             It records "console open" / "console terminated by TERM" in console-events;
+#             (2026-10-18 half-open session case). It never ends while the run file
+#             exists: if the watchdog is broken, the selfcheck's hard cap fails the
+#             case instead. It records "console open" / "console terminated by TERM"
+#             in console-events. Every helper ends itself once the run file is gone
+#             ($FAKE_RUN, 1 s steps, 10 min cap) — nothing is hunted or signalled (#2256);
 #   ignoreterm-<id> (with hang) the console ignores TERM, so only KILL ends it;
 #   noannounce-<id> the console prints NOTHING (no RUNLOG/ATTEMPT/HEAD announcement);
 #   slow-<id> the console stays open ~5s and then completes (healthy long gate);
@@ -79,8 +87,10 @@ cat >"$TMP/bin/fly" <<'FAKE'
 D="$FAKE_DIR"
 echo "$*" >> "$D/calls.log"
 arg() { local want="$1"; shift; while [ $# -gt 0 ]; do [ "$1" = "$want" ] && { echo "$2"; return; }; shift; done; }
-standin() { # $1 file-listing-pids $2 ref $3 gate $4 attempt: a process whose argv looks like the remote runci.sh
-  bash -c 'sleep 90; :' /cache/runci.sh "$2" "$3" "$4" "$FAKE_MARK" >/dev/null 2>&1 &
+standin() { # $1 file-listing-pids $2 ref $3 gate $4 attempt: a process whose argv looks like the remote runci.sh;
+  # it ends itself when the run file is gone (#2256)
+  bash -c 'n=0; while [ -e "$FAKE_RUN" ] && [ "$n" -lt 600 ]; do sleep 1; n=$((n+1)); done' \
+    /cache/runci.sh "$2" "$3" "$4" "$FAKE_MARK" >/dev/null 2>&1 &
   echo $! >> "$1"
 }
 case "$1 $2" in
@@ -106,7 +116,7 @@ case "$1 $2" in
         # the dispatcher's liveness probe. The remote console splits -C into argv WITHOUT a
         # shell, so split it the same way (shlex) and run the result FOR REAL: the rendered
         # sh -c / pgrep command is executed against real process argv, not parsed by the fake.
-        if [ -f "$D/ptimeout-$id" ]; then while :; do sleep 1; done; fi
+        if [ -f "$D/ptimeout-$id" ]; then n=0; while [ -e "$FAKE_RUN" ] && [ "$n" -lt 600 ]; do sleep 1; n=$((n+1)); done; fi
         if [ -f "$D/unreach-$id" ]; then echo "Error: ssh shell: connection refused" >&2; exit 1; fi
         if [ -f "$D/pgreperr-$id" ]; then echo "pgrep: invalid pattern" >&2; echo "PGREP_RC=2"; exit 0; fi
         mapfile -d '' -t av < <(python3 -c 'import shlex,sys; sys.stdout.write("\0".join(shlex.split(sys.argv[1])) + "\0")' "$cmd")
@@ -135,19 +145,28 @@ case "$1 $2" in
         fi
         [ -f "$D/live-$id" ] && standin "$D/standin-pids-$id" "$ref" "$gate" "$attempt"
         [ -f "$D/foreign-live-$id" ] && standin "$D/foreign-pids-$id" "$ref" "$gate" "foreign-attempt-1"
-        endgate() { [ -f "$D/standin-pids-$id" ] && kill $(cat "$D/standin-pids-$id") 2>/dev/null; rm -f "$D/standin-pids-$id"; }
+        endgate() { # signal only our own stand-ins the job table still lists — never a stored number
+          [ -f "$D/standin-pids-$id" ] || return 0
+          local p
+          for p in $(cat "$D/standin-pids-$id"); do
+            jobs -rp | grep -qx "$p" && kill "$p" 2>/dev/null
+          done
+          rm -f "$D/standin-pids-$id"
+        }
         # case 4: another dispatcher takes the machine over while this gate runs - done
         # here, at a fixed point after our marker was written, not by a racing
         # background poller (which lost the race under load once this check ran in CI)
         if [ -f "$D/foreign-$id" ]; then echo "ci-cluster:99999:other:1" > "$D/owner-$id"; fi
         if [ -f "$D/die-$id" ]; then echo stopped > "$D/state-$id"; echo "Error: ssh shell: wait: remote command exited without exit status or exit signal"; exit 1; fi
-        # half-open-session model: the console never returns and never prints a verdict, and it
-        # NEVER ends by itself — only the dispatcher's termination (TERM, or KILL) ends it
+        # half-open-session model: the console never returns and never prints a verdict while
+        # the run lives — only the dispatcher's termination (TERM, or KILL) ends it sooner;
+        # once the run file is gone it ends itself (#2256)
         if [ -f "$D/hang-$id" ]; then
           echo $$ > "$D/console-pid"
           if [ -f "$D/ignoreterm-$id" ]; then trap '' TERM; else trap 'echo "console terminated by TERM" >> "$D/console-events"; exit 143' TERM; fi
           echo "console open" >> "$D/console-events"
-          while :; do sleep 1; done
+          n=0; while [ -e "$FAKE_RUN" ] && [ "$n" -lt 600 ]; do sleep 1; n=$((n+1)); done
+          exit 0
         fi
         # healthy-long-gate model: no output growth for ~5s (longer than several watchdog
         # probes), then a normal completion — a pure idle-timer watchdog would kill this; a
@@ -165,7 +184,7 @@ case "$1 $2" in
     st=$(cat "$D/state-$id" 2>/dev/null)
     # a stopped machine serves no files — the real sftp get fails to connect
     if [ "$st" != "started" ]; then echo "Error: machine $id is not started" >&2; exit 1; fi
-    if [ -f "$D/sftphang-$id" ]; then while :; do sleep 1; done; fi
+    if [ -f "$D/sftphang-$id" ]; then n=0; while [ -e "$FAKE_RUN" ] && [ "$n" -lt 600 ]; do sleep 1; n=$((n+1)); done; fi
     remote="$4"; dest="$5"
     if [ -f "$D/runlog-$id" ]; then
       sed "s/@ATTEMPT@/$(cat "$D/lastattempt-$id" 2>/dev/null)/g" "$D/runlog-$id" > "$dest"
@@ -192,16 +211,22 @@ FAIL=0
 fail() { echo "selfcheck FAIL: $*" >&2; FAIL=1; }
 ok()   { echo "selfcheck ok:   $*"; }
 
-# new_case <name>: fresh fake state dir
+# new_case <name>: fresh fake state dir. A run whose folder was removed (the
+# EXIT trap ran underneath it) must not recreate state — refuse.
 new_case() {
+  [ -d "$TMP" ] || { echo "selfcheck: temp folder is gone — refusing to recreate case state" >&2; exit 2; }
   export FAKE_DIR="$TMP/$1"; rm -rf "$FAKE_DIR"; mkdir -p "$FAKE_DIR"
+  export FAKE_RUN="$FAKE_DIR/run-live"
   : > "$FAKE_DIR/calls.log"; : > "$FAKE_DIR/stops.log"
 }
 # run_cluster <tiers-spec>: sets RC and OUT
 run_cluster() {
   OUT="$TMP/out.txt"
+  # the self-test resolves a local commit; git may not open a network
+  # connection, so no fetch can outlive a case (#2256)
   PATH="$TMP/bin:$PATH" CI_CLUSTER_APP=selfcheck CI_CLUSTER_START_TIMEOUT=20 CI_CLUSTER_LOG_DIR="$FAKE_DIR/logs" \
-    CI_CLUSTER_TIERS="$1" GIT_TERMINAL_PROMPT=0 bash "$CLUSTER" "$FULL" >"$OUT" 2>&1
+    CI_CLUSTER_TIERS="$1" GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
+    bash "$CLUSTER" "$FULL" >"$OUT" 2>&1
   RC=$?
 }
 TIERS=$'go|mA|gofmt\nxplat|mB|cli-verb-guard'
@@ -255,9 +280,12 @@ grep -q 'STOP mA' "$FAKE_DIR/stops.log" || fail "(5) control: the idle machine (
 # variables UNSET (the default map), then the given assignments applied.
 run_default() {
   OUT="$TMP/out.txt"
+  # the self-test resolves a local commit; git may not open a network
+  # connection, so no fetch can outlive a case (#2256)
   env -u CI_CLUSTER_TIERS -u CI_CLUSTER_GO_MACHINE -u CI_CLUSTER_NODE_MACHINE -u CI_CLUSTER_XPLAT_MACHINE "$@" \
     PATH="$TMP/bin:$PATH" CI_CLUSTER_APP=selfcheck CI_CLUSTER_START_TIMEOUT=20 CI_CLUSTER_LOG_DIR="$FAKE_DIR/logs" \
-    GIT_TERMINAL_PROMPT=0 bash "$CLUSTER" "$FULL" >"$OUT" 2>&1
+    GIT_TERMINAL_PROMPT=0 GIT_ALLOW_PROTOCOL=file \
+    bash "$CLUSTER" "$FULL" >"$OUT" 2>&1
   RC=$?
 }
 ran_gate() { grep -q -- "--machine $1 -C /cache/runci.sh $FULL $2 [^ ]*\$" "$FAKE_DIR/calls.log"; } # machine gate
@@ -323,24 +351,44 @@ grep -q "tiers 'go' and 'node' share machine mA — one tier per machine" "$OUT"
 
 # ---- cases 8-17: the 2026-10-18 half-open-session hang, its verdicts, and what proves them ----
 # Like run_cluster, but at the watchdog's fastest cadence AND with a hard cap (40s, SELFCHECK_HANG_CAP overrides)
-# cap: the "dead" fake console NEVER ends by itself (it only ends when the
-# dispatcher terminates it), so if the watchdog is broken the case must FAIL by
-# cap (RC=143), not hang the selfcheck. RC=1/0 within the cap IS the no-hang proof.
+# running <pid>: is this pid still a RUNNING job of this shell? The shell's
+# own job table, not kill -0: bash reaps an ended child on its own before
+# wait is called, so the wait alone does not reserve the number — only the
+# table tells a live child from a reused one. (The microseconds between the
+# check and a signal on it are an accepted gap.)
+running() { jobs -rp | grep -qx "$1"; }
+# cap: the "dead" fake console never ends while the run file exists (only the
+# dispatcher's termination ends it sooner), so a broken watchdog fails the case
+# by cap (RC=143), not by hanging. At the cap the run file is removed (the
+# helpers end themselves) and the dispatcher is KILLed — signalled only while
+# the job table still lists it — then waited. Nothing is hunted by name or by
+# a stored number (#2256); a console alive after a NORMAL exit is the named
+# "(cleanup)" failure, checked before the run file is removed.
 HANG_CAP="${SELFCHECK_HANG_CAP:-40}"
 run_cluster_bounded() { # $1 tiers-spec
   OUT="$TMP/out.txt"
+  : > "$FAKE_RUN"
+  # the self-test resolves a local commit; git may not open a network
+  # connection, so no fetch can outlive a case (#2256)
   PATH="$TMP/bin:$PATH" CI_CLUSTER_APP=selfcheck CI_CLUSTER_START_TIMEOUT=20 CI_CLUSTER_LOG_DIR="$FAKE_DIR/logs" \
     CI_CLUSTER_TIERS="$1" CI_CLUSTER_WATCH_INTERVAL=1 CI_CLUSTER_DEAD_STRIKES=2 \
     CI_CLUSTER_CONTROL_TIMEOUT=2 CI_CLUSTER_REAP_GRACE=2 GIT_TERMINAL_PROMPT=0 \
+    GIT_ALLOW_PROTOCOL=file \
     bash "$CLUSTER" "$FULL" >"$OUT" 2>&1 &
   local p=$! i=0
-  while kill -0 "$p" 2>/dev/null && [ "$i" -lt "$HANG_CAP" ]; do sleep 1; i=$((i + 1)); done
-  if kill -0 "$p" 2>/dev/null; then
-    kill -9 "$p" 2>/dev/null; wait "$p" 2>/dev/null; RC=143
+  while running "$p" && [ "$i" -lt "$HANG_CAP" ]; do sleep 1; i=$((i + 1)); done
+  if running "$p"; then
+    rm -f "$FAKE_RUN"              # the helpers end themselves
+    kill -KILL "$p" 2>/dev/null    # only while the job table lists it
+    wait "$p" 2>/dev/null; RC=143
     echo "selfcheck: dispatcher was KILLED at the ${HANG_CAP}s cap — it HUNG (watchdog broken?)" >> "$OUT"
     return
   fi
   wait "$p"; RC=$?
+  if console_alive; then
+    fail "(cleanup) the dispatcher exited leaving its hung console (pid $(cat "$FAKE_DIR/console-pid" 2>/dev/null)) alive"
+  fi
+  rm -f "$FAKE_RUN"
 }
 # two_machines: both machines start stopped (the dispatcher starts, owns and stops them)
 two_machines() { echo stopped > "$FAKE_DIR/state-mA"; echo stopped > "$FAKE_DIR/state-mB"; }

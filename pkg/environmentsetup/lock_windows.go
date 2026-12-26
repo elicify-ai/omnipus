@@ -33,12 +33,25 @@ func acquireInstallLock(root *os.Root, rel string) (*installLock, error) {
 		return nil, fmt.Errorf("open lock file %s: %w", rel, err)
 	}
 	_ = f.Close()
+	if testInstallLockOpened != nil {
+		testInstallLockOpened()
+	}
 	key := strings.ToLower(filepath.ToSlash(filepath.Join(root.Name(), rel)))
 	mu, err := acquireInprocessLock(key)
 	if err != nil {
 		return nil, err
 	}
 	return &installLock{mu: mu}, nil
+}
+
+// inPlace reports whether the lock file is still there. The lock itself goes
+// by the path, so another file at the same path is the same lock.
+func (l *installLock) inPlace(root *os.Root, rel string) (bool, error) {
+	_, err := root.Lstat(rel)
+	if fsErrorIsNotExist(err) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // release drops the in-process lock. Nil-safe for shared-scope targets.

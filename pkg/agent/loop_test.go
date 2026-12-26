@@ -19,6 +19,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/media"
+	"github.com/elicify-ai/omnipus/pkg/media/mediatest"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/stretchr/testify/assert"
@@ -670,7 +671,7 @@ func TestProcessMessage_MediaToolDeliveryEmitsMediaAndCallsFollowUp(t *testing.T
 	provider := &handledMediaProvider{}
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 
-	store := media.NewFileMediaStore()
+	store := mediatest.NewFileMediaStore(t)
 	al.SetMediaStore(store)
 	telegramChannel := &fakeMediaChannel{fakeChannel: fakeChannel{id: "rid-telegram"}}
 	al.SetChannelManager(newStartedTestChannelManager(t, msgBus, store, "telegram", telegramChannel))
@@ -776,7 +777,7 @@ func TestProcessMessage_HandledToolProcessesQueuedSteeringBeforeReturning(t *tes
 	provider := &handledMediaWithSteeringProvider{}
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 
-	store := media.NewFileMediaStore()
+	store := mediatest.NewFileMediaStore(t)
 	al.SetMediaStore(store)
 	telegramChannel := &fakeMediaChannel{fakeChannel: fakeChannel{id: "rid-telegram"}}
 	al.SetChannelManager(newStartedTestChannelManager(t, msgBus, store, "telegram", telegramChannel))
@@ -854,7 +855,7 @@ func TestProcessMessage_MediaArtifactCanBeForwardedBySendFile(t *testing.T) {
 	provider := &artifactThenSendProvider{}
 	al := mustNewAgentLoop(t, cfg, msgBus, provider)
 
-	store := media.NewFileMediaStore()
+	store := mediatest.NewFileMediaStore(t)
 	al.SetMediaStore(store)
 	telegramChannel := &fakeMediaChannel{fakeChannel: fakeChannel{id: "rid-telegram"}}
 	al.SetChannelManager(newStartedTestChannelManager(t, msgBus, store, "telegram", telegramChannel))

@@ -29,6 +29,9 @@ The existing path/language filters and paid `run-e2e` label selection still appl
 | Manual full-workflow dispatch | Any branch | — | Removed from the four workflows that had it |
 | Weekly scheduled CodeQL scan | Default `main` | — | Retained |
 
+One small workflow outside that table runs on a merge: `close-linked-issues.yml`
+(see "Closing linked issues" below).
+
 PR events include `opened`, `synchronize`, `reopened`, `ready_for_review`, and
 `converted_to_draft`. Draft status never disables a job. Unrestricted manual
 full-workflow dispatch was removed from PR, build, Cross-Platform and Shellcheck;
@@ -47,6 +50,63 @@ the team leads say the train is ready, is the chief's draft PR from the landing
 branch to `release/v0.1.1`: it starts the single full CI run, on exactly the cut
 commit, and regressions are found there. Add the `run-e2e` label to the cut PR
 before its next push or reopen when the paid LLM shards must run.
+
+## Closing linked issues
+
+GitHub closes `Closes #N` issues only on a merge into `main`. For a merge into a
+`release/**` branch, `.github/workflows/close-linked-issues.yml` comments on them
+with the pull request number and closes them. This section is the exact rule.
+
+**Only the top of the description counts.** Put the references on the first
+lines, then an empty line, then the text:
+
+```text
+Closes #12, closes #13
+Part of #7
+
+What this change does ...
+```
+
+- A line holds only closing references (`Closes #1`, or `Closes #1, closes #2`),
+  or only `Refs #1` or `Part of #1, #2`, which never close. Every GitHub keyword
+  works (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`,
+  `resolves`, `resolved`), in upper or lower case. One full stop may end the line.
+- No colon, no remark, no list mark, no spaces in front. Empty lines are fine.
+- The first other line ends the reading. If it follows a reference without an
+  empty line between them, nothing closes at all, because it may continue the
+  sentence.
+
+Three wrong examples. Each closes nothing:
+
+```text
+What this change does ...
+
+Closes #12
+```
+
+```text
+This change closes #12 for good.
+```
+
+```text
+Closes #12
+only after #13 has landed.
+```
+
+If a closing keyword with a number did not count, the run shows a warning with
+the numbers.
+
+- **More than 50 issues:** none is closed and the job fails.
+- **Already closed, missing, moved, or a pull request:** left alone, without a
+  comment.
+- **A comment or a close fails:** the job fails, and the other issues are still
+  handled. The comment comes first, so it can stay on an open issue.
+- **Known limits:** if you rerun the job by hand, it closes an issue again that
+  somebody reopened after the merge, and it may repeat the comment after a failed
+  close.
+- **Forks:** skipped, because their token is read-only. Close those issues by hand.
+
+The test, `scripts/close-linked-issues.test.py`, runs in the Shellcheck workflow.
 
 ## Default CI model
 

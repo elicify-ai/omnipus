@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 )
 
 // Work-file listing for export (#1094 B6, B6W-04, D6-1, D6-4 (b)).
@@ -29,20 +31,22 @@ const (
 	WorkLeftOutVersionHistory = "version_history" // a .git folder or file, at any depth
 	WorkLeftOutLink           = "link"            // a link, mount links included
 	WorkLeftOutSpecialFile    = "special_file"    // pipe, socket, device
-	// WorkLeftOutRuntime: a program installed for this computer under
-	// work/.omnipus (CA ruling 3 Dec 2026, 17:30Z); reinstalled on the other
-	// computer. The path is .omnipus/env/<runtime>, or .omnipus when no
-	// runtime folder can be named.
+	// WorkLeftOutRuntime: a program installed for this computer; reinstalled
+	// on the other computer. It lives beside the work folder, so its path is
+	// relative to the data folder, not to work/.
 	WorkLeftOutRuntime = "runtime"
 )
 
-// RuntimesDirName is the reserved folder at the root of work/ that holds the
-// installed runtimes (pkg/environmentsetup: .omnipus/env). It is never
-// exported and never walked: only the names of the runtime folders directly
-// under .omnipus/env are listed, and nothing under them is opened.
+// RuntimesDirName is the folder at the root of work/ in which earlier versions
+// installed programs. What is still there is no longer used: it is never
+// exported, never walked and not reported.
 const RuntimesDirName = ".omnipus"
 
-const runtimesEnvName = "env"
+// installedProgramsRel is the data-folder-relative folder of the programs
+// installed for workspace id's work folder.
+func installedProgramsRel(id string) string {
+	return environmentsetup.InstalledProgramsRel(environmentsetup.WorkspaceKey(id) + "/work")
+}
 
 // ErrWorkTreeUnreadable: a folder of the work tree cannot be listed. Never
 // skipped quietly: an export that silently missed a folder would look complete.
@@ -80,7 +84,8 @@ func WorkRel(id string) (string, error) {
 // ListWorkFiles lists the regular files under workspaces/<id>/work/<sub>
 // (sub "" = the whole tree) through list, which must not follow links. A
 // .git entry at any depth, links and special files are left out with their
-// reason; a .git folder is not entered. Empty folders produce nothing. A work
+// reason; a .git folder is not entered. The whole tree also names the
+// installed programs (WorkLeftOutRuntime). Empty folders produce nothing. A work
 // tree that was never made has an empty listing; a sub-folder that is
 // missing, a link or not a folder is an error.
 func ListWorkFiles(id, sub string, list ListFunc) (WorkTree, error) {
@@ -119,11 +124,7 @@ func ListWorkFiles(id, sub string, list ListFunc) (WorkTree, error) {
 			p := path.Join(dir, d.Name())
 			switch {
 			case dir == "." && d.Name() == RuntimesDirName && d.IsDir() && d.Type()&fs.ModeSymlink == 0:
-				rows, err := runtimeRows(work, list)
-				if err != nil {
-					return err
-				}
-				tree.LeftOut = append(tree.LeftOut, rows...)
+				continue // programs of an earlier version, no longer used
 			case d.Name() == ".git":
 				tree.LeftOut = append(tree.LeftOut, WorkLeftOut{Path: p, Reason: WorkLeftOutVersionHistory})
 			case d.Type()&fs.ModeSymlink != 0:
@@ -147,39 +148,34 @@ func ListWorkFiles(id, sub string, list ListFunc) (WorkTree, error) {
 	if err := walk(start); err != nil {
 		return WorkTree{}, err
 	}
+	if start == "." {
+		rows, err := runtimeRows(id, list)
+		if err != nil {
+			return WorkTree{}, err
+		}
+		tree.LeftOut = append(tree.LeftOut, rows...)
+	}
 	return tree, nil
 }
 
-// runtimeRows names the installed runtimes: one row per real folder directly
-// under work/.omnipus/env, found with two listings (.omnipus, then env) and
-// nothing deeper. Without a runtime folder to name, one row names .omnipus.
-func runtimeRows(work string, list ListFunc) ([]WorkLeftOut, error) {
-	meta := path.Join(work, RuntimesDirName)
-	entries, err := list(meta)
+// runtimeRows names the installed programs of workspace id: one row per real
+// folder directly in its installation folder, and nothing deeper is listed. No
+// installation folder gives no row.
+func runtimeRows(id string, list ListFunc) ([]WorkLeftOut, error) {
+	env := installedProgramsRel(id)
+	entries, err := list(env)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrWorkTreeUnreadable, RuntimesDirName, err)
-	}
-	hasEnv := false
-	for _, e := range entries {
-		if e.Name() == runtimesEnvName && e.IsDir() && e.Type()&fs.ModeSymlink == 0 {
-			hasEnv = true
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
 		}
+		return nil, fmt.Errorf("%w: %s: %w", ErrWorkTreeUnreadable, env, err)
 	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	var rows []WorkLeftOut
-	if hasEnv {
-		envEntries, err := list(path.Join(meta, runtimesEnvName))
-		if err != nil {
-			return nil, fmt.Errorf("%w: %s/%s: %w", ErrWorkTreeUnreadable, RuntimesDirName, runtimesEnvName, err)
+	for _, e := range entries {
+		if e.IsDir() && e.Type()&fs.ModeSymlink == 0 {
+			rows = append(rows, WorkLeftOut{Path: path.Join(env, e.Name()), Reason: WorkLeftOutRuntime})
 		}
-		sort.Slice(envEntries, func(i, j int) bool { return envEntries[i].Name() < envEntries[j].Name() })
-		for _, e := range envEntries {
-			if e.IsDir() && e.Type()&fs.ModeSymlink == 0 {
-				rows = append(rows, WorkLeftOut{Path: path.Join(RuntimesDirName, runtimesEnvName, e.Name()), Reason: WorkLeftOutRuntime})
-			}
-		}
-	}
-	if len(rows) == 0 {
-		rows = append(rows, WorkLeftOut{Path: RuntimesDirName, Reason: WorkLeftOutRuntime})
 	}
 	return rows, nil
 }

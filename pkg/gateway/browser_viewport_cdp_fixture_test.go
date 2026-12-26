@@ -13,6 +13,81 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+// cdpAnswerHold parks the fixture's ANSWER to the named commands until
+// Release, so a test can hold a browser-side flow at a known command instead
+// of racing it. Arrival on a held method means the command has been RECEIVED
+// and its answer is now parked — whoever sent it sits waiting on the fixture.
+// Release lets every parked answer through; t.Cleanup releases and closes the
+// endpoint either way.
+type cdpAnswerHold struct {
+	methods map[string]bool
+	mu      sync.Mutex
+	arrived map[string]*arrivalSignal
+	release chan struct{}
+	once    sync.Once
+}
+
+// arrivalSignal closes exactly once, on the first received command of its
+// method; later commands of the same method only park, never re-signal.
+type arrivalSignal struct {
+	once sync.Once
+	ch   chan struct{}
+}
+
+func (a *arrivalSignal) fire()                 { a.once.Do(func() { close(a.ch) }) }
+func (a *arrivalSignal) done() <-chan struct{} { return a.ch }
+
+func newCDPAnswerHold(methods ...string) *cdpAnswerHold {
+	h := &cdpAnswerHold{
+		methods: make(map[string]bool, len(methods)),
+		arrived: make(map[string]*arrivalSignal, len(methods)),
+		release: make(chan struct{}),
+	}
+	for _, m := range methods {
+		h.methods[m] = true
+		h.arrived[m] = &arrivalSignal{ch: make(chan struct{})}
+	}
+	return h
+}
+
+// parks reports whether this command's answer must be held.
+func (h *cdpAnswerHold) parks(method string) bool { return h.methods[method] }
+
+// signalArrival marks the first received command of a held method.
+func (h *cdpAnswerHold) signalArrival(method string) {
+	h.mu.Lock()
+	sig := h.arrived[method]
+	h.mu.Unlock()
+	if sig != nil {
+		sig.fire()
+	}
+}
+
+// Arrived closes when the named held method has been received once and its
+// answer is parked. Unknown methods return nil.
+func (h *cdpAnswerHold) Arrived(method string) <-chan struct{} {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	sig := h.arrived[method]
+	if sig == nil {
+		return nil
+	}
+	return sig.done()
+}
+
+// Release lets every parked answer through. Safe to call more than once.
+func (h *cdpAnswerHold) Release() { h.once.Do(func() { close(h.release) }) }
+
+// waitRelease parks the caller until Release or the endpoint's lifetime ends.
+func (h *cdpAnswerHold) waitRelease(lifetimeDone <-chan struct{}) bool {
+	select {
+	case <-h.release:
+		return true
+	case <-lifetimeDone:
+		return false
+	}
+}
+
 // newViewportCDPEndpoint supplies browser-protocol observations, leaving the
 // manager, live view, measured refresh and capture frame machinery real.
 //
@@ -29,6 +104,18 @@ import (
 // microseconds.
 func newViewportCDPEndpoint(t *testing.T, pending bool, metricsHooks ...func(int, int, float64)) (string, func(int, int, float64), <-chan struct{}, <-chan struct{}) {
 	t.Helper()
+	endpoint, observe, discovered, watchQueried, _ := newViewportCDPEndpointWithHolds(t, pending, nil, metricsHooks...)
+	return endpoint, observe, discovered, watchQueried
+}
+
+// newViewportCDPEndpointWithHolds is newViewportCDPEndpoint with a hold that
+// parks the answers of the named methods until hold.Release. Arrival on a held
+// method is signalled on hold.Arrived(method) — the sender is parked exactly
+// there, so completing other work (a switch-off, a shutdown) before Release
+// makes the ordering deterministic instead of timed.
+func newViewportCDPEndpointWithHolds(t *testing.T, pending bool, holdMethods []string, metricsHooks ...func(int, int, float64)) (string, func(int, int, float64), <-chan struct{}, <-chan struct{}, *cdpAnswerHold) {
+	t.Helper()
+	hold := newCDPAnswerHold(holdMethods...)
 	lifetime, cancel := context.WithCancel(context.Background())
 	var observationMu sync.Mutex
 	width, height, scale := 800, 600, 1.0
@@ -159,6 +246,12 @@ func newViewportCDPEndpoint(t *testing.T, pending bool, metricsHooks ...func(int
 			if command.Session != "" {
 				response["sessionId"] = command.Session
 			}
+			if hold.parks(command.Method) {
+				hold.signalArrival(command.Method)
+				if !hold.waitRelease(lifetime.Done()) {
+					return
+				}
+			}
 			if err := conn.WriteJSON(response); err != nil {
 				return
 			}
@@ -178,7 +271,7 @@ func newViewportCDPEndpoint(t *testing.T, pending bool, metricsHooks ...func(int
 		mu.Unlock()
 		server.Close()
 	})
-	return "ws" + strings.TrimPrefix(server.URL, "http") + "/devtools/browser/viewport-fixture", observe, discovered, watchQueried
+	return "ws" + strings.TrimPrefix(server.URL, "http") + "/devtools/browser/viewport-fixture", observe, discovered, watchQueried, hold
 }
 
 // viewportRuntimeEvaluate answers only the browser JavaScript queries used by
@@ -219,4 +312,17 @@ func newViewportCDPEndpointURL(t *testing.T) string {
 	_ = discovered
 	_ = watchQueried
 	return endpoint
+}
+
+// newViewportCDPEndpointURLWithHolds is newViewportCDPEndpointWithHolds for
+// callers that need only the endpoint URL and the hold — the companion
+// discover / watch signals exist for callers that await specific lifecycle
+// barriers, and the fixture's t.Cleanup closes them regardless.
+func newViewportCDPEndpointURLWithHolds(t *testing.T, holdMethods []string) (string, *cdpAnswerHold) {
+	t.Helper()
+	endpoint, observe, discovered, watchQueried, hold := newViewportCDPEndpointWithHolds(t, false, holdMethods)
+	_ = observe
+	_ = discovered
+	_ = watchQueried
+	return endpoint, hold
 }

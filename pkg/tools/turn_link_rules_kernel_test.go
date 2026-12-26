@@ -342,7 +342,65 @@ func linkRuleMarkers(t *testing.T, out, script string, want []string) {
 // pre-created subfolder proves the child really ran confined. Fails on the
 // base commit: the runtime rule for the cache path is opened through the
 // link, so the target grants land on the data folder.
+// linkRuleKeyedEnvDirs creates the real runtime subtree (env/bin, env/cache,
+// env/tmp) at the keyed place of the fixture's work folder below the data
+// folder: <data>/toolchains/environment/local/<work-relative-to-data>/env.
+func linkRuleKeyedEnvDirs(t *testing.T, f *linkRuleFixture) string {
+	t.Helper()
+	workRel, err := filepath.Rel(f.Home, f.Work)
+	require.NoError(t, err, "the fixture work folder must sit below the data folder")
+	envRoot := filepath.Join(f.Home, "toolchains", "environment", "local", workRel, "env")
+	for _, dir := range []string{
+		filepath.Join(envRoot, "bin"), filepath.Join(envRoot, "cache"), filepath.Join(envRoot, "tmp"),
+	} {
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+	}
+	return envRoot
+}
+
+// A link at the ENV CACHE at its keyed place inside the data folder, pointing
+// outside the data folder: the turn policy must refuse the linked folder (no
+// rule is created for it), the linked target must stay closed, and a control
+// write inside the working folder proves the child ran.
 func TestTurnLinkRule_EnvCacheLinkTargetStaysClosed(t *testing.T) {
+	if linkRuleChild() {
+		return
+	}
+	f := linkRuleFixtureUnder(t, "")
+	envRoot := linkRuleKeyedEnvDirs(t, f)
+	keyedCache := filepath.Join(envRoot, "cache")
+	linkRuleReplaceWithSymlink(t, keyedCache, f.Home)
+
+	policy, err := linkRuleTurnPolicy(t, f)
+	if err != nil {
+		t.Fatalf("turn policy could not be derived: %v", err)
+	}
+
+	var script strings.Builder
+	linkRuleSayOutsideWrite(t, &script, f)
+	linkRuleSay(&script, "target-write", fmt.Sprintf(`printf 'x' >> '%s'`, filepath.Join(f.Home, "link-target-marker")))
+	linkRuleSay(&script, "target-read", fmt.Sprintf(`cat '%s' >/dev/null`, f.MasterKey))
+	linkRuleSay(&script, "control-write", fmt.Sprintf(`printf 'inner' > '%s'`, filepath.Join(f.Sub, "inner.txt")))
+	out := linkRuleRun(t, linkRuleCommand(t, policy, script.String()))
+	linkRuleMarkers(t, out, script.String(), []string{
+		"PROBE outside-write DENIED", "PROBE target-write DENIED", "PROBE target-read DENIED", "PROBE control-write ALLOWED"})
+	// A refused link must leave one log line that names the linked path and
+	// says why. Fails on the base commit: nothing is refused there, so the
+	// receipt carries no such line.
+	require.Containsf(t, out, keyedCache,
+		"no log line names the linked path the policy refused; a refused link must be logged with its path\nreceipt:\n%s", out)
+	require.Equalf(t, 1, strings.Count(out, "sandbox: no access rule for this path"),
+		"a refused link must leave exactly one no-rule log line\nreceipt:\n%s", out)
+	require.Containsf(t, out, "is a link",
+		"the refusal line must say why: the product's words are that the path is a link or leads through one\nreceipt:\n%s", out)
+}
+
+// The SAME link at the OLD in-work place (<work>/.omnipus/env/cache). Reading
+// and writing through it stay refused — the link sits below the working
+// folder and its target is outside every grant — but the refusal LOG LINE
+// falls away here: nothing looks at the old place any more, so no rule path
+// and no refusal exists for it. The markers alone carry this row.
+func TestTurnLinkRule_OldPlaceEnvCacheLinkTraversalStaysClosed(t *testing.T) {
 	if linkRuleChild() {
 		return
 	}
@@ -363,15 +421,6 @@ func TestTurnLinkRule_EnvCacheLinkTargetStaysClosed(t *testing.T) {
 	out := linkRuleRun(t, linkRuleCommand(t, policy, script.String()))
 	linkRuleMarkers(t, out, script.String(), []string{
 		"PROBE outside-write DENIED", "PROBE target-write DENIED", "PROBE target-read DENIED", "PROBE control-write ALLOWED"})
-	// A refused link must leave one log line that names the linked path and
-	// says why. Fails on the base commit: nothing is refused there, so the
-	// receipt carries no such line.
-	require.Containsf(t, out, f.EnvCache,
-		"no log line names the linked path the policy refused; a refused link must be logged with its path\nreceipt:\n%s", out)
-	require.Equalf(t, 1, strings.Count(out, "sandbox: no access rule for this path"),
-		"a refused link must leave exactly one no-rule log line\nreceipt:\n%s", out)
-	require.Containsf(t, out, "is a link",
-		"the refusal line must say why: the product's words are that the path is a link or leads through one\nreceipt:\n%s", out)
 }
 
 // The same with a link at the runtime tmp path pointing OUTSIDE the data
@@ -438,12 +487,12 @@ func TestTurnLinkRule_RootHomeEnvCacheLinkTargetStaysClosed(t *testing.T) {
 // --- the per-turn document cache, at the kernel layer -----------------------
 
 // The managed document runtime wired, the per-turn document cache replaced by
-// a link to the data folder. The cache layer must refuse the link (never
-// follow it — named place: pkg/tools/shell_env.go::ensureTurnCache, wrapped by
-// documentEnvTurn), so no cache rule exists and the linked target — here the
-// data folder itself, the spelling the bash tool's app-layer shell guard
-// cannot drive — stays closed, while the control write proves the child ran.
-// The refusal wording itself is asserted by
+// a link to the data folder AT ITS KEYED PLACE inside the data folder
+// (<data>/cache/documents/<work-relative-to-data>). The cache layer must
+// refuse the link (never follow it), so no cache rule exists and the linked
+// target — here the data folder itself, the spelling the bash tool's
+// app-layer shell guard cannot drive — stays closed, while the control write
+// proves the child ran. The refusal wording itself is asserted by
 // TestBashToolDocCacheLinkNoticeAndClosedTarget. The check-then-open race on
 // this path is a separate open item, not reachable deterministically here.
 func TestTurnLinkRule_DocCacheLinkTargetStaysClosedKernel(t *testing.T) {
@@ -452,9 +501,10 @@ func TestTurnLinkRule_DocCacheLinkTargetStaysClosedKernel(t *testing.T) {
 	}
 	f := linkRuleFixtureUnder(t, "")
 	linkRuleEnsureDocManifest(t, f)
-	linkRuleEnsureEnvDirs(t, f)
-	cachePath := filepath.Join(f.Work, ".omnipus-document-cache")
-	require.NoError(t, os.Mkdir(cachePath, 0o700))
+	workRel, relErr := filepath.Rel(f.Home, f.Work)
+	require.NoError(t, relErr, "the fixture work folder must sit below the data folder")
+	cachePath := filepath.Join(f.Home, "cache", "documents", workRel)
+	require.NoError(t, os.MkdirAll(cachePath, 0o700))
 	linkRuleReplaceWithSymlink(t, cachePath, f.Home)
 
 	linkRuleRegisterBase(t, f.Home)
@@ -491,6 +541,103 @@ func TestTurnLinkRule_DocCacheLinkTargetStaysClosedKernel(t *testing.T) {
 	out := linkRuleRun(t, linkRuleCommand(t, policy, script.String()))
 	linkRuleMarkers(t, out, script.String(), []string{
 		"PROBE outside-write DENIED", "PROBE target-write DENIED", "PROBE target-read DENIED", "PROBE control-write ALLOWED"})
+}
+
+// The SAME shape with the document cache link at the OLD in-work place
+// (<work>/.omnipus-document-cache). Reading and writing through it stay
+// refused — the link sits below the working folder and its target is outside
+// every grant — but the document layer's refusal and its notice fall away
+// here: nothing looks at the old place any more, so the cache layer resolves
+// its keyed place and the old link is only an ordinary closed path below the
+// working folder. The markers alone carry this row.
+func TestTurnLinkRule_OldPlaceDocCacheLinkTraversalStaysClosed(t *testing.T) {
+	if linkRuleChild() {
+		return
+	}
+	f := linkRuleFixtureUnder(t, "")
+	linkRuleEnsureDocManifest(t, f)
+	linkRuleEnsureEnvDirs(t, f)
+	cachePath := filepath.Join(f.Work, ".omnipus-document-cache")
+	require.NoError(t, os.Mkdir(cachePath, 0o700))
+	linkRuleReplaceWithSymlink(t, cachePath, f.Home)
+
+	linkRuleRegisterBase(t, f.Home)
+	tool, err := NewExecToolWithDeps(f.AgentHome, true, nil, ExecToolDeps{})
+	if err != nil {
+		t.Fatalf("exec tool could not be built: %v", err)
+	}
+	layout, layoutErr := documentruntime.ResolveLayout(f.Home, documentruntime.ManifestRevision, "shared")
+	require.NoError(t, layoutErr)
+	tool.SetDocumentRuntime(layout)
+	rt, rtErr := runtimeEnvTurn(f.Work)
+	if rtErr != nil {
+		t.Fatalf("runtime paths could not be resolved: %v", rtErr)
+	}
+	ctx := WithTranscriptSessionID(WithAgentID(context.Background(), "self"), "link-rule-session")
+	ctx = WithTurnWorkspaceDir(WithWorkspaceID(ctx, "w1"), f.Work)
+	doc := tool.documentEnvTurn(f.Work)
+	policy, err := tool.turnKernelPolicy(ctx, f.Work, rt, doc, nil)
+	if err != nil {
+		t.Fatalf("turn policy could not be derived: %v", err)
+	}
+
+	var script strings.Builder
+	linkRuleSayOutsideWrite(t, &script, f)
+	linkRuleSay(&script, "target-write", fmt.Sprintf(`printf 'x' >> '%s'`, filepath.Join(f.Home, "link-target-marker")))
+	linkRuleSay(&script, "target-read", fmt.Sprintf(`cat '%s' >/dev/null`, f.MasterKey))
+	linkRuleSay(&script, "control-write", fmt.Sprintf(`printf 'inner' > '%s'`, filepath.Join(f.Sub, "inner.txt")))
+	out := linkRuleRun(t, linkRuleCommand(t, policy, script.String()))
+	linkRuleMarkers(t, out, script.String(), []string{
+		"PROBE outside-write DENIED", "PROBE target-write DENIED", "PROBE target-read DENIED", "PROBE control-write ALLOWED"})
+}
+
+// --- the dev server's child and a linked document cache ---------------------
+
+// web_serve: the dev-server child's policy leaves a LINKED document cache
+// out (own_places.go::devServerKernelPolicy — only a real directory becomes a
+// rule; a preview never creates one), so the server still starts: the
+// derivation does not refuse. The link's target here lies OUTSIDE the data
+// folder, where reads are open in this model, so the linked file stays
+// readable; the requirement is that no WRITE grant follows the link — the
+// child writes neither through the link nor outside — while a control write
+// inside the working folder proves the child ran under the real policy.
+func TestWebServeLinkedDocCacheLeftOutChildClosed(t *testing.T) {
+	if linkRuleChild() {
+		return
+	}
+	f := linkRuleFixtureUnder(t, "")
+	workRel, relErr := filepath.Rel(f.Home, f.Work)
+	require.NoError(t, relErr, "the fixture work folder must sit below the data folder")
+	outsideCache := filepath.Join(f.Outside, "doc-cache-target")
+	require.NoError(t, os.MkdirAll(outsideCache, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(outsideCache, "marker.txt"), []byte("cache-through-link\n"), 0o644))
+	cachePath := filepath.Join(f.Home, "cache", "documents", workRel)
+	require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0o700))
+	require.NoError(t, os.Symlink(outsideCache, cachePath))
+
+	linkRuleRegisterBase(t, f.Home)
+	authored := fspolicy.FSPolicy{WorkDir: f.Work, Scope: fspolicy.FSScopeConfined}
+	policy, err := devServerKernelPolicy(authored)
+	if err != nil {
+		t.Fatalf("the dev-server policy must still be derived with a linked document cache — "+
+			"the design leaves the link out, it does not refuse the server: %v", err)
+	}
+	if policy == nil {
+		t.Fatal("no dev-server kernel policy derived; the boot base must be registered")
+	}
+
+	var script strings.Builder
+	linkRuleSayOutsideWrite(t, &script, f)
+	linkRuleSay(&script, "cache-read", fmt.Sprintf(`cat '%s' >/dev/null`, filepath.Join(cachePath, "marker.txt")))
+	linkRuleSay(&script, "cache-write", fmt.Sprintf(`printf 'x' >> '%s'`, filepath.Join(cachePath, "probe.txt")))
+	linkRuleSay(&script, "control-write", fmt.Sprintf(`printf 'inner' > '%s'`, filepath.Join(f.Sub, "inner.txt")))
+	out := linkRuleRun(t, linkRuleCommand(t, policy, script.String()))
+	// Reads stay open in this model, so the linked target's file is readable;
+	// the requirement is that no WRITE grant follows the link: the linked
+	// cache is left out of the server's allowances, so nothing may be written
+	// through it or outside, while the work folder itself keeps working.
+	linkRuleMarkers(t, out, script.String(), []string{
+		"PROBE outside-write DENIED", "PROBE cache-read ALLOWED", "PROBE cache-write DENIED", "PROBE control-write ALLOWED"})
 }
 
 // --- connected project: the widening and its ordinary-link control ----------
@@ -1143,4 +1290,50 @@ func TestProjectContainingRealDataFolderKeepsWorkWrite(t *testing.T) {
 	out := linkRuleRun(t, linkRuleCommand(t, policy, script.String()))
 	linkRuleMarkers(t, out, script.String(), []string{
 		"PROBE outside-write DENIED", "PROBE control-write ALLOWED", "PROBE project-write ALLOWED"})
+}
+
+// web_serve: the same linked-cache case with the link pointing at ANOTHER
+// work folder's document cache INSIDE the data folder. Both stay closed:
+// the linked cache is left out of the server's allowances, and the target
+// folder exists inside the data folder, so the child can neither read nor
+// write it — through the link or at its real place — while a control write
+// inside the working folder proves the child ran under the real policy.
+func TestWebServeLinkedDocCacheToNeighbourInsideDataClosed(t *testing.T) {
+	if linkRuleChild() {
+		return
+	}
+	f := linkRuleFixtureUnder(t, "")
+	workRel, relErr := filepath.Rel(f.Home, f.Work)
+	require.NoError(t, relErr, "the fixture work folder must sit below the data folder")
+
+	// The neighbour's document cache exists inside the data folder; the
+	// turn's own cache path is a link to it.
+	neighbour := filepath.Join(f.Home, "cache", "documents", "workspaces", "w2", "work")
+	require.NoError(t, os.MkdirAll(neighbour, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(neighbour, "marker.txt"), []byte("neighbour-cache\n"), 0o644))
+	cachePath := filepath.Join(f.Home, "cache", "documents", workRel)
+	require.NoError(t, os.MkdirAll(filepath.Dir(cachePath), 0o700))
+	require.NoError(t, os.Symlink(neighbour, cachePath))
+
+	linkRuleRegisterBase(t, f.Home)
+	authored := fspolicy.FSPolicy{WorkDir: f.Work, Scope: fspolicy.FSScopeConfined}
+	policy, err := devServerKernelPolicy(authored)
+	if err != nil {
+		t.Fatalf("the dev-server policy must still be derived with a linked document cache — "+
+			"the design leaves the link out, it does not refuse the server: %v", err)
+	}
+	if policy == nil {
+		t.Fatal("no dev-server kernel policy derived; the boot base must be registered")
+	}
+
+	var script strings.Builder
+	linkRuleSayOutsideWrite(t, &script, f)
+	linkRuleSay(&script, "neighbour-read", fmt.Sprintf(`cat '%s' >/dev/null`, filepath.Join(cachePath, "marker.txt")))
+	linkRuleSay(&script, "neighbour-real-read", fmt.Sprintf(`cat '%s' >/dev/null`, filepath.Join(neighbour, "marker.txt")))
+	linkRuleSay(&script, "neighbour-write", fmt.Sprintf(`printf 'x' >> '%s'`, filepath.Join(cachePath, "probe.txt")))
+	linkRuleSay(&script, "control-write", fmt.Sprintf(`printf 'inner' > '%s'`, filepath.Join(f.Sub, "inner.txt")))
+	out := linkRuleRun(t, linkRuleCommand(t, policy, script.String()))
+	linkRuleMarkers(t, out, script.String(), []string{
+		"PROBE outside-write DENIED", "PROBE neighbour-read DENIED", "PROBE neighbour-real-read DENIED",
+		"PROBE neighbour-write DENIED", "PROBE control-write ALLOWED"})
 }

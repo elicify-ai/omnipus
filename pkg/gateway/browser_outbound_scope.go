@@ -15,6 +15,13 @@ type browserOutboundFrame struct { // not-wire-format: local envelope of encoded
 	data    []byte
 	source  context.Context
 	current func() bool
+
+	// closeAfterWrite marks the terminal envelope of a connection: the single
+	// writer writes a WebSocket close right after it, so an explanation
+	// enqueued ahead of it (the #1302 off notice) is guaranteed to be on the
+	// wire before the socket goes away. Enqueue-and-close alone would drop
+	// the explanation.
+	closeAfterWrite bool
 }
 
 func (c *browserWSConn) canSendSource(source context.Context) bool {
@@ -59,6 +66,20 @@ func (c *browserWSConn) enqueueCritical(frame browserOutboundFrame, dropCtx stri
 		slog.Warn("browser-ws: send channel full, dropping critical frame", "context", dropCtx)
 	}
 	return false
+}
+
+// enqueueCloseAfterWriteFor schedules the single writer to end this connection
+// with a WebSocket close once everything already queued — the explanation
+// ahead of it — has been written (#1302: the off notice must reach the
+// wire before the socket goes away; enqueue-and-close alone would drop it).
+// The closer carries the same source scope as the notice it belongs to: the
+// writer's admission check drops it once that attachment is replaced or
+// cancelled, so an obsolete attachment can never end a newer attachment's
+// connection.
+// Returns false when the connection or the source scope is already gone.
+func (c *browserWSConn) enqueueCloseAfterWriteFor(source context.Context) bool {
+	return c.enqueueCritical(browserOutboundFrame{closeAfterWrite: true, data: []byte{}, source: source},
+		"close-after-off-notice")
 }
 
 func (c *browserWSConn) sendCriticalScopedGen(frame any, dropCtx string, source context.Context, current func() bool) bool {

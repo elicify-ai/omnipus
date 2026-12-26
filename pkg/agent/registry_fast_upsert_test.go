@@ -69,6 +69,9 @@ func cloneCfg(t *testing.T, live *config.Config) *config.Config {
 	nc.Agents.List = make([]config.AgentConfig, len(live.Agents.List), len(live.Agents.List)+1)
 	copy(nc.Agents.List, live.Agents.List)
 	nc.Sandbox = live.Sandbox
+	// Without the switch the copy would say "browser off" and the browser tools
+	// would be missing from every agent built from it (#1302).
+	nc.Tools.Browser.Enabled = live.Tools.Browser.Enabled
 	nc.SkippedAgentIDs = append([]string(nil), live.SkippedAgentIDs...)
 	return nc
 }
@@ -141,6 +144,8 @@ func TestUpsertAgentFast_ParityWithFullReload(t *testing.T) {
 	// --- Same tool set. ---
 	namesFast := toolNames(instFast)
 	namesFull := toolNames(instFull)
+	require.Contains(t, namesFull, "browser_navigate",
+		"instrument: the browser tools are part of the comparison; missing on both sides would still compare equal")
 	require.Equal(t, namesFull, namesFast,
 		"a fast-upserted agent must have the IDENTICAL tool set to a fully-rebuilt one")
 

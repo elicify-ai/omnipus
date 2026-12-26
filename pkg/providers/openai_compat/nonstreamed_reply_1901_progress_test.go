@@ -42,9 +42,12 @@ package openai_compat
 // branch" mutant in jsonBodyReadError. The controlled body's closed-read
 // error deliberately carries NO cancellation wording, so a mutant that
 // returns the raw read error cannot pass by coincidence; the real-transport
-// control subtest CAN pass under that mutant (Go's transport wraps the real
-// context error into the read failure), which is why it is an instrument
-// control, not a kill.
+// control behaves the same way — its read failure under a delivered
+// cancellation also carries no cancellation wording ("use of closed network
+// connection"), so the ctx.Err() branch is the only path to
+// context.Canceled there too, and the control kills the same mutants
+// (verified against product copies with the branch deleted and the branch
+// returning the stall error).
 //
 // Timing ratios, not absolute times (technique of
 // nonstreamed_reply_1901_stall_test.go): the configured 100 ms silence limit
@@ -56,8 +59,9 @@ package openai_compat
 // Hygiene: every call runs through a bounded goroutine reporting on a
 // BUFFERED channel, so a hung call released by cleanup never blocks on send;
 // hard deadlines fail THIS test, not the suite. The custom RoundTripper
-// needs no server; the real-server handlers always return, so a plain
-// deferred srv.Close() suffices.
+// needs no server; the real-server handlers always return (the control's
+// release wait is bounded by controlReleaseLimit), so a plain deferred
+// srv.Close() suffices.
 
 import (
 	"context"
@@ -98,16 +102,15 @@ const (
 	// guard — so on the REAL implementation the watch fires first, and only
 	// the guard-removal mutant can reach the guard's raw error.
 	zeroReadGap = 10 * time.Millisecond
-	// cancelBeforeStall is 20% of the limit: the cancellation wins WITHOUT
-	// the watch having fired (5x headroom before the watch would fire).
-	cancelBeforeStall = 20 * time.Millisecond
-	// cancelAfterStall is two limits: the watch has long fired when this
-	// cancellation arrives, so cancellation must outrank an already-typed
-	// stall, not merely avoid it.
-	cancelAfterStall = 2 * jsonStallLimit
-	// controlReplyDelay delays the real-server control's body three times
-	// past its cancellation point, so the cancel always wins the race.
-	controlReplyDelay = 3 * cancelBeforeStall
+	// controlReleaseLimit bounds how long the real-server control waits for
+	// the caller's cancellation to end the request server-side before it
+	// gives up and answers anyway. It equals the hard deadline the call
+	// itself is granted: orders of magnitude above the millisecond release
+	// a correct product produces, so it never fires on the happy path,
+	// while a product that ignores the cancellation fails the test on the
+	// call's own hard deadline AND this limit — and the server handler
+	// always returns, so srv.Close() never hangs.
+	controlReleaseLimit = jsonStallHardDeadline
 )
 
 // errBodyClosedByMonitor is the closed-response-body read error a real
@@ -154,6 +157,44 @@ func customBodyProvider(t *testing.T, body io.ReadCloser) *Provider {
 		body:   body,
 	}}
 	return p
+}
+
+// firstReadTransport wraps the transport the PRODUCT already resolved —
+// streamingTransport(): the real transport plus its response-header
+// connection guard — so the guard stays in the path. The control installs
+// the wrapper as the provider's resolved streaming transport; nothing else
+// about the client changes. It exists so the control's cancellation is
+// delivered INSIDE the first Read of the response body on the client side,
+// before that Read delegates and may return: the reading of the answer has
+// truly begun (a server flush only proves the server SENT headers — a
+// cancellation armed there reaches the call during Client.Do, before the
+// reply is ever read, measured 48 of 50 race runs), and the product
+// classifies a read failure only after Read returns, so the context error
+// is always in time, however slow the machine. A body closed without ever
+// being read cancels nothing.
+type firstReadTransport struct {
+	inner  http.RoundTripper
+	cancel context.CancelFunc
+	once   sync.Once
+}
+
+func (t *firstReadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.inner.RoundTrip(req)
+	if err == nil && resp != nil {
+		resp.Body = &firstReadBody{ReadCloser: resp.Body, tr: t}
+	}
+	return resp, err
+}
+
+// firstReadBody cancels inside its first Read, before delegating it.
+type firstReadBody struct {
+	io.ReadCloser
+	tr *firstReadTransport
+}
+
+func (b *firstReadBody) Read(p []byte) (int, error) {
+	b.tr.once.Do(func() { b.tr.cancel() })
+	return b.ReadCloser.Read(p)
 }
 
 // runChatStreamBoundedCtx is runChatStreamBounded with a caller-supplied
@@ -385,34 +426,78 @@ func TestIssue1901_ChatStream_ZeroByteReadsDoNotReArmStallClock(t *testing.T) {
 // ordering "watch fired, THEN caller cancelled" for the fired-watch case:
 // the classification then runs with watch.Fired() already true and the
 // caller's context already cancelled, and must still return the context
-// error.
+// error. The FIRST Read always returns the first piece — no closed-body
+// check and no hook — and onFirstRead runs as the VERY FIRST thing the
+// SECOND Read does, before that Read's closed-body check: no scheduling
+// pause anywhere can make a read return before the cancellation has been
+// delivered (once the second read has begun, the cancellation already
+// happened, whatever the watch did meanwhile), and the cancellation is
+// always in the middle of the JSON read, because the first piece was
+// necessarily handed out before the hook could ever run. bytesSent counts
+// the bytes handed out, so the subcase can assert that order. onFirstClose
+// runs inside the first Close — which, while the caller is still
+// uncancelled, can only be the stall monitor's (nothing else closes this
+// body, and the product's context goroutine fires only after the cancel
+// that hook itself performs). release() unblocks a
+// still-blocked read unconditionally without counting as a Close and
+// without firing any hook: cleanup for a failing run, so no parser
+// goroutine stays parked, and it can never satisfy an assertion.
 type gatedJSONBody struct {
-	closed     atomic.Bool
-	closes     atomic.Int32
-	unblockOn  int32
-	unblocked  chan struct{}
-	closeOnce  sync.Once
-	prefix     string
-	prefixSent atomic.Bool
+	closed        atomic.Bool
+	closes        atomic.Int32
+	bytesSent     atomic.Int32
+	unblockOn     int32
+	unblocked     chan struct{}
+	closeOnce     sync.Once
+	onFirstRead   func()
+	readOnce      sync.Once
+	onFirstClose  func()
+	closeHookOnce sync.Once
+	prefix        string
+	prefixSent    atomic.Bool
 }
 
 func (b *gatedJSONBody) Read(p []byte) (int, error) {
+	// The FIRST Read returns the first piece, always — no closed-body check
+	// and no hook — so the first bytes of the reply are out before any
+	// cancellation can happen.
+	if !b.prefixSent.Swap(true) && b.prefix != "" {
+		n := copy(p, b.prefix)
+		b.bytesSent.Add(int32(n))
+		return n, nil
+	}
+	if b.onFirstRead != nil {
+		// The cancellation hook is the VERY FIRST thing the SECOND Read
+		// does — before that Read's closed-body check — so no scheduling
+		// pause anywhere can make a read return before the cancellation
+		// has been delivered: once this read has begun, the cancellation
+		// already happened, whatever the watch did meanwhile.
+		b.readOnce.Do(func() { b.onFirstRead() })
+	}
 	if b.closed.Load() {
 		return 0, errBodyClosedByMonitor
-	}
-	if !b.prefixSent.Swap(true) && b.prefix != "" {
-		return copy(p, b.prefix), nil
 	}
 	<-b.unblocked
 	return 0, errBodyClosedByMonitor
 }
 
 func (b *gatedJSONBody) Close() error {
+	if b.onFirstClose != nil {
+		b.closeHookOnce.Do(func() { b.onFirstClose() })
+	}
 	if b.closes.Add(1) >= b.unblockOn {
 		b.closeOnce.Do(func() { close(b.unblocked) })
 	}
 	b.closed.Store(true)
 	return nil
+}
+
+// release unblocks a still-blocked read unconditionally: cleanup for a
+// failing run, so the parse goroutine never stays parked past the test. It
+// is not a Close — it fires no hook and increments no counter, so it can
+// never be mistaken for the watch's close or satisfy an assertion.
+func (b *gatedJSONBody) release() {
+	b.closeOnce.Do(func() { close(b.unblocked) })
 }
 
 // TestIssue1901_ChatStream_CallerCancellationWinsOverStallClassification
@@ -425,24 +510,71 @@ func (b *gatedJSONBody) Close() error {
 // stall error instead. The third subtest is an instrument control on the
 // real transport: a cancellation racing a delayed-but-complete JSON reply
 // must still surface as the context error.
+//
+// Every cancellation that must WIN is delivered synchronously INSIDE the
+// call whose order matters — never by a clock, never by another goroutine:
+// the gated body's FIRST Read always returns the first piece (no closed
+// check, no hook) and its SECOND Read cancels as the very first thing it
+// does — before the closed-body check, so no pause anywhere can make a
+// read return before the cancel is delivered, and the first bytes are
+// necessarily out before it (the product classifies a failed body read
+// only after that Read returns, so the cancellation is always in time) —
+// from within its first Close (which can only be the stall watch's
+// while the caller is uncancelled — proven by a probe), and the control's
+// wrapper cancels as the first thing the first client-side Read of the
+// response body does. Delivery by a receiver goroutine or on a clock lost
+// on a loaded machine (that failure was observed in CI), a cancel armed on
+// the server's header flush reached the call during Client.Do, before the
+// reply was ever read (measured 48 of 50 race runs), and schedule forcings
+// (200 ms delivery lag, 400 ms late start) made the goroutine design fail
+// a correct product. A cancel made inside the read itself cannot be
+// reordered. So no cancellation here is armed against wall-clock
+// time at all.
 func TestIssue1901_ChatStream_CallerCancellationWinsOverStallClassification(t *testing.T) {
 	t.Run("cancel while the JSON body read is incomplete", func(t *testing.T) {
-		// The watch must NOT have fired (cancel at 20% of the limit); the
-		// raw read error is the neutral closed-body error, so nothing in the
-		// error chain mentions cancellation — only the ctx.Err() branch can
-		// produce context.Canceled here.
-		p := customBodyProvider(t, &gatedJSONBody{
+		// The watch must NOT have fired. The body's FIRST Read always
+		// returns the first piece — no closed check, no hook — and the
+		// cancellation is delivered as the VERY FIRST thing the SECOND Read
+		// does, before that Read's closed-body check. So no scheduling
+		// pause anywhere can make a read return before the cancellation is
+		// delivered (once the second read has begun, the cancel has already
+		// happened, whatever the watch did meanwhile), the first bytes are
+		// necessarily out before the cancel, and the product classifies a
+		// failed body read only after Read returns — the caller's context
+		// error is always in time. The assertion below pins the order: when
+		// the hook ran, more than 0 bytes had been handed out and the reply
+		// was still incomplete — a cancel in the MIDDLE of a JSON read (a
+		// hook inside the first Read delivered the cancel before any byte
+		// and failed exactly this assertion in 10 of 10 runs). A receiver
+		// goroutine or a clock would only add a schedule the cancel can
+		// lose; none exists here. The raw read error is the neutral
+		// closed-body error, so only the ctx.Err() branch can produce
+		// context.Canceled.
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var bytesAtCancel int32
+		var body *gatedJSONBody
+		body = &gatedJSONBody{
 			unblockOn: 1,
 			prefix:    jsonReplyBody[:20], // an incomplete JSON read
 			unblocked: make(chan struct{}),
-		})
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		time.AfterFunc(cancelBeforeStall, cancel)
+			onFirstRead: func() {
+				bytesAtCancel = body.bytesSent.Load()
+				cancel() // the second Read delivers the cancel before anything else
+			},
+		}
+		defer body.release() // cleanup only; never satisfies an assertion
+		p := customBodyProvider(t, body)
 
 		res, hung, _ := runChatStreamBoundedCtx(t, p, ctx, jsonStallHardDeadline, nil)
 		if hung {
 			t.Fatalf("ChatStream() did not return within %s — a caller cancellation must release an incomplete JSON read", jsonStallHardDeadline)
+		}
+		if bytesAtCancel <= 0 {
+			t.Fatalf("the cancellation hook ran with %d bytes handed out — the cancel did not happen in the middle of a JSON read (the first piece must be returned before the cancel)", bytesAtCancel)
+		}
+		if int(bytesAtCancel) >= len(jsonReplyBody) {
+			t.Fatalf("the cancellation hook ran after the full reply (%d bytes) had been handed out (%d at cancel) — the reply was complete, not mid-read", len(jsonReplyBody), bytesAtCancel)
 		}
 		if !errors.Is(res.err, context.Canceled) {
 			t.Fatalf("ChatStream() error = %v, want errors.Is(err, context.Canceled): the caller cancelled mid-read, so the caller's context error must win over stall and raw-read classification", res.err)
@@ -453,22 +585,41 @@ func TestIssue1901_ChatStream_CallerCancellationWinsOverStallClassification(t *t
 	})
 
 	t.Run("cancel after the stall watch has fired", func(t *testing.T) {
-		// unblockOn: 2 holds the read open across the monitor's close, so by
-		// the time the read error surfaces BOTH the watch has fired (at one
-		// limit) and the caller has cancelled (at two limits). Cancellation
-		// must still win over the already-typed stall.
-		p := customBodyProvider(t, &gatedJSONBody{
+		// unblockOn: 2 holds the read open across the monitor's close, and
+		// the cancellation is delivered INSIDE that first Close — no clock.
+		// That close can only be the stall watch's: nothing else closes this
+		// body while the caller is still uncancelled (the product's context
+		// goroutine fires only after the cancel this hook performs). The
+		// probe records whether the context was ALREADY cancelled at that
+		// Close and the assertion below proves the close was the watch's —
+		// otherwise the run would not exercise watch-fired-then-cancel at
+		// all. The cancelled context then makes the context goroutine
+		// deliver the second close, which unblocks the read; the
+		// classification must still return the context error over the
+		// already-typed stall. A failing run leaves no goroutine behind:
+		// release() unblocks the read unconditionally, fires no hook and
+		// increments no counter, so it can never satisfy the probe.
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var cancelledAtFirstClose atomic.Bool
+		body := &gatedJSONBody{
 			unblockOn: 2,
 			prefix:    jsonReplyBody[:20],
 			unblocked: make(chan struct{}),
-		})
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		time.AfterFunc(cancelAfterStall, cancel)
+			onFirstClose: func() {
+				cancelledAtFirstClose.Store(ctx.Err() != nil)
+				cancel()
+			},
+		}
+		defer body.release() // cleanup only; cannot fire the probe above
+		p := customBodyProvider(t, body)
 
 		res, hung, _ := runChatStreamBoundedCtx(t, p, ctx, jsonStallHardDeadline, nil)
 		if hung {
-			t.Fatalf("ChatStream() did not return within %s — the second close (the cancelled caller's) must release the read", jsonStallHardDeadline)
+			t.Fatalf("ChatStream() did not return within %s — the watch's close must cancel the caller, whose context goroutine then delivers the second close", jsonStallHardDeadline)
+		}
+		if cancelledAtFirstClose.Load() {
+			t.Fatalf("the caller's context was already cancelled when the first body Close arrived — that close was not the stall watch's, so this run did not exercise watch-fired-then-cancel")
 		}
 		if !errors.Is(res.err, context.Canceled) {
 			t.Fatalf("ChatStream() error = %v, want errors.Is(err, context.Canceled): even with the stall watch fired, the caller's cancellation wins", res.err)
@@ -479,24 +630,59 @@ func TestIssue1901_ChatStream_CallerCancellationWinsOverStallClassification(t *t
 	})
 
 	t.Run("control: cancellation during a delayed JSON reply returns the context error", func(t *testing.T) {
-		// Real transport, real server: the body would have completed at 3x
-		// the cancellation point. Instrument check — cancellation reaches and
-		// releases a JSON-path call that was otherwise going to succeed.
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Real transport, real server. The server never answers on a clock:
+		// it flushes its response headers and then waits for the caller's
+		// cancellation to end the request server-side — with a generous
+		// upper limit so a product that ignores the cancellation cannot hang
+		// the suite — and only then tries to write the body, so the reply can
+		// never outrun the cancellation the way a fixed reply delay could
+		// (that failure was observed in CI). The cancellation is delivered
+		// INSIDE the first Read of the response body on the CLIENT side
+		// (firstReadBody.Read, before it delegates and may return): the
+		// reply is genuinely being read when the cancel lands, which is what
+		// this control's name describes, and the classifier runs only after
+		// that Read returns — no receiver goroutine, no clock. A second-Read
+		// cancel with a bytes-already-out assertion, like the gated body's,
+		// is NOT possible here: the fixture server writes its body only
+		// AFTER the caller's cancellation, so the real body has no bytes to
+		// return before the cancel — its first Read is already the blocking
+		// read, and mid-read for this control means the body read has begun
+		// (entered and delegated after the cancel), not that bytes came out.
+		// The test then
+		// waits for the server handler to FINISH, bounded by the hard
+		// deadline, and only then reads its flag: a handler that ran into
+		// the release limit turns the test red instead of passing unread.
+		// Instrument check — cancellation releases a JSON-path call whose
+		// reply is being read, and the read failure is classified as the
+		// caller's context error.
+		reply := jsonCompletionBody(t, "too late, already cancelled")
+		var answeredAfterReleaseLimit atomic.Bool
+		handlerDone := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer close(handlerDone)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			if flusher, ok := w.(http.Flusher); ok {
 				flusher.Flush()
 			}
-			time.Sleep(controlReplyDelay)
-			_, _ = w.Write(jsonCompletionBody(t, "too late, already cancelled"))
+			select {
+			case <-r.Context().Done(): // the cancellation ended the request server-side
+			case <-time.After(controlReleaseLimit):
+				answeredAfterReleaseLimit.Store(true)
+			}
+			_, _ = w.Write(reply) // only ever after the wait is over
 		}))
 		defer srv.Close()
-		p := jsonStallProvider(t, srv.URL)
 
+		// The provider keeps the transport it already resolved —
+		// streamingTransport(): the real transport plus its response-header
+		// connection guard — and the wrapper is placed around exactly that
+		// resolved value as the resolved streaming transport, so the guard
+		// stays in the path; no client settings change.
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		time.AfterFunc(cancelBeforeStall, cancel)
+		p := mustNewProvider(t, "key", srv.URL, "", WithStreamStallTimeout(jsonStallLimit))
+		p.streamTransport = &firstReadTransport{inner: p.streamingTransport(), cancel: cancel}
 
 		res, hung, _ := runChatStreamBoundedCtx(t, p, ctx, jsonStallHardDeadline, nil)
 		if hung {
@@ -504,6 +690,14 @@ func TestIssue1901_ChatStream_CallerCancellationWinsOverStallClassification(t *t
 		}
 		if !errors.Is(res.err, context.Canceled) {
 			t.Fatalf("ChatStream() error = %v, want errors.Is(err, context.Canceled): the cancelled control must surface the caller's context error on the real transport too", res.err)
+		}
+		select {
+		case <-handlerDone: // the handler has finished; its flag is final now
+		case <-time.After(jsonStallHardDeadline):
+			t.Fatalf("the server handler did not finish within %s — the cancelled request never ended server-side", jsonStallHardDeadline)
+		}
+		if answeredAfterReleaseLimit.Load() {
+			t.Fatalf("the server waited the full %s without seeing the cancelled request end — the cancellation did not release the call, yet ChatStream returned %v", controlReleaseLimit, res.err)
 		}
 	})
 }

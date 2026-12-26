@@ -422,11 +422,12 @@ func (lb *LinuxBackend) ApplyWithMode(policy SandboxPolicy, mode Mode) error {
 	// calling OS thread only, and restrict_self fails with EPERM on a thread
 	// without no_new_privs. Pin the goroutine for the whole enforce sequence
 	// so both calls hit the same thread no matter how the scheduler moves
-	// goroutines. The matching unlock returns the restricted thread to the
-	// pool exactly as before this pin (the gateway's later binds and the
-	// per-thread re-apply in hardened_exec rely on that); the lock is
-	// counted, so a caller that already holds one keeps it. Permissive mode
-	// is not pinned: it never calls restrict_self.
+	// goroutines. The lock is counted, so a caller that already holds one
+	// keeps the restricted thread to itself. A caller that holds none gets
+	// that thread back into Go's pool, where it restricts unrelated work, so
+	// a long-lived process must call this on a thread it gives up afterwards
+	// (the gateway's onDiscardedThread, #2357). Permissive mode is not
+	// pinned: it never calls restrict_self.
 	if mode == ModeEnforce {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -541,7 +542,7 @@ func (lb *LinuxBackend) accessToLandlockRights(access uint64) uint64 {
 // to the OS thread that calls it plus threads forked from it. Go's M:N scheduler
 // may route any goroutine onto any OS worker thread at any time, so a plain
 // cmd.Start() can fork the child from an unrestricted OS thread — the child
-// silently escapes the Landlock domain even though the gateway process is restricted.
+// then runs without any Landlock rules. The gateway's own threads carry none.
 //
 // The correct spawn sequence for sandboxed children on Linux is:
 //

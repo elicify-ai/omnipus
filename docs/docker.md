@@ -300,7 +300,7 @@ Do this only after onboarding is complete and a strong admin password is set.
 
 ## Sandbox under Docker
 
-Omnipus's kernel sandbox uses Landlock and seccomp on Linux 5.13+ to constrain the gateway process itself (see CLAUDE.md hard-constraint #4 and [security-considerations.md](operations/security-considerations.md)). Docker's defaults interact with this in non-obvious ways:
+Omnipus uses Landlock and seccomp on Linux 5.13+. Landlock file rules, and from kernel 6.7 TCP port rules, apply to programs started through the sandbox: agent shell commands, environment setup, preview servers, connected (MCP) servers and the helper programs of the document preview (PDF pages and text). The seccomp system-call filter applies to Omnipus and to every program it starts (see CLAUDE.md hard-constraint #4 and [security-considerations.md](operations/security-considerations.md)). Docker's defaults interact with this in non-obvious ways:
 
 | Concern | What to do |
 |---|---|
@@ -365,6 +365,8 @@ docker rm omnipus-gateway
 ```
 
 The data directory is never modified by the image pull. **Patch and minor releases require no migration step** — with one exception, below. Major-version upgrades may require manual `~/.omnipus/` handling — the v0.1.1 workspaces redesign is a fresh-build line with **no migration path** (greenfield; founder ruling 2026-09-15). **Snapshot the data directory before pulling a new major tag.**
+
+**Programs agents installed for one workspace must be installed again after the release that moves them out of the workspace's files** (issue #2295; the [changelog](../CHANGELOG.md) names the release). You do not have to do anything during the update: when an agent needs such a program, it installs it again with `environment_setup`. The old folders stay in the workspace's files and are no longer used.
 
 **The one exception: the release that upgrades the libraries Omnipus uses to connect to WhatsApp and Matrix** (the WhatsApp pairing fix, issue #1871; the [changelog](../CHANGELOG.md) names the release). Before updating to that release, snapshot the whole data directory. On the first start after the upgrade, both channels update their stored data in place — the WhatsApp session store and the Matrix encryption store. An older release can still open the updated WhatsApp store, but not the updated Matrix store. Going back to the older release means restoring the snapshot taken before the upgrade; see [Backup and restore](#backup-and-restore) for what to copy and where the stores live.
 
