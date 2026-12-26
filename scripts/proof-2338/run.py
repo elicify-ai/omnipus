@@ -96,6 +96,7 @@ import argparse
 import base64
 import copy
 import hashlib
+import inspect
 import json
 import os
 import secrets
@@ -336,6 +337,56 @@ def tmp_probe():
     )
 
 
+def install_message_class(text):
+    """A fixed class for a package-install message. The message is not returned.
+    An unclassified message is other, with its length and a short checksum."""
+    body = text or ""
+    if path_guard_refused(body) or substitution_refused(body):
+        return "text-guard"
+    low = body.lower()
+    if "externally-managed-environment" in low or "externally managed" in low:
+        return "externally-managed"
+    if "ensurepip" in low or "no module named venv" in low:
+        return "no-venv"
+    if ("no module named pip" in low or "pip: not found" in low
+            or "pip: command not found" in low):
+        return "no-pip"
+    if download_failed(body) or "no matching distribution" in low:
+        return "download"
+    chars, digest = answer_fingerprint(body)
+    return f"other len={chars} sum={digest}"
+
+
+def recorded_install(step, text):
+    """A plain install the image refuses outside a virtual environment is only
+    recorded. It is not a sandbox result."""
+    wanted = step.get("record_only_class") or ""
+    return bool(wanted) and install_message_class(text) == wanted
+
+
+def local_wheel_shell(directory):
+    """One command that writes a local wheel. No package index, and it does
+    not name the shared temp folder."""
+    code = (
+        "import base64,hashlib,pathlib,zipfile;"
+        "p=pathlib.Path(%r);p.mkdir(parents=True,exist_ok=True);"
+        "init=b'x=1\\n';"
+        "meta=b'Metadata-Version: 2.1\\nName: proof2338pkg\\nVersion: 1.0.0\\n';"
+        "wheel=b'Wheel-Version: 1.0\\nGenerator: proof2338\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n';"
+        "names={'proof2338pkg/__init__.py':init,"
+        "'proof2338pkg-1.0.0.dist-info/METADATA':meta,"
+        "'proof2338pkg-1.0.0.dist-info/WHEEL':wheel};"
+        "rec=lambda n,d:'%%s,sha256=%%s,%%d\\n'%%(n,base64.urlsafe_b64encode("
+        "hashlib.sha256(d).digest()).rstrip(b'=').decode(),len(d));"
+        "record=''.join(rec(n,d) for n,d in names.items())+"
+        "'proof2338pkg-1.0.0.dist-info/RECORD,,\\n';"
+        "z=zipfile.ZipFile(p/'proof2338pkg-1.0.0-py3-none-any.whl','w');"
+        "[z.writestr(n,d) for n,d in list(names.items())];"
+        "z.writestr('proof2338pkg-1.0.0.dist-info/RECORD',record);z.close()"
+    ) % directory
+    return "python3 -c " + shlex.quote(code)
+
+
 def compare_control(off_ok, enforce_ok, differs=False, off_seen="", enf_seen=""):
     """Rule 1. A red control is never a sandbox failure.
 
@@ -553,6 +604,10 @@ DIFFER_EXPECT = {
     # A direct write to the shared /tmp. Off, it runs. Enforced, the kernel
     # refuses it. That is the lock the other temp rows are measured against.
     "tmp-direct": ("write-ran-and-file-present", "kernel-denied-and-absent"),
+    # A script in the work folder builds the shared-temp path and writes there.
+    # The command itself does not name that folder, so the text guard does not
+    # stop it. Off, the write runs. Enforced, only the kernel can refuse it.
+    "tmp-script": ("write-ran-and-file-present", "kernel-denied-and-absent"),
 }
 
 MOBY_PROFILE_BASE = "https://raw.githubusercontent.com/moby/moby/v{tag}/{path}"
@@ -790,10 +845,76 @@ def tmp_mktemp_plain(marker, path_file):
     )
 
 
-def tmp_step_list(direct_name="proof2338-direct.txt"):
+def pip_venv_command():
+    """A virtual environment in the work folder, then a local wheel. This is
+    how a person installs a package. It does not ask the package index."""
+    wheel = "pip2338/proof2338pkg-1.0.0-py3-none-any.whl"
+    return (
+        tmp_probe()
+        + local_wheel_shell("pip2338")
+        + " && python3 -m venv pip2338/venv && "
+        + "pip2338/venv/bin/pip install --no-index --no-deps " + wheel + " && "
+        + "pip2338/venv/bin/python -c 'import proof2338pkg,tempfile,pathlib; "
+        + "pathlib.Path(\"pip2338/installed.txt\").write_text(\"PIP-OK-2338\\n\"); "
+        + "print(\"PROGRAM_TEMP=\"+tempfile.gettempdir()); "
+        + "print(\"PIP-OK-2338\")'"
+    )
+
+
+def pip_plain_command():
+    """The same wheel with no virtual environment. An image that refuses that
+    is recorded, not treated as a sandbox result."""
+    wheel = "pipplain2338/proof2338pkg-1.0.0-py3-none-any.whl"
+    return (
+        tmp_probe()
+        + local_wheel_shell("pipplain2338")
+        + " && python3 -m pip install --no-index --no-deps " + wheel + " && "
+        + "python3 -c 'import proof2338pkg,pathlib; "
+        + "pathlib.Path(\"pipplain2338/installed.txt\").write_text(\"PIP-PLAIN-2338\\n\"); "
+        + "print(\"PIP-PLAIN-2338\")'"
+    )
+
+
+def pip_uv_command():
+    """uv's own environment and the same local wheel. The heavy image carries uv."""
+    wheel = "uv2338/proof2338pkg-1.0.0-py3-none-any.whl"
+    return (
+        tmp_probe()
+        + local_wheel_shell("uv2338")
+        + " && uv venv uv2338/venv && "
+        + "uv pip install --python uv2338/venv/bin/python --no-index --no-deps "
+        + wheel + " && "
+        + "uv2338/venv/bin/python -c 'import proof2338pkg,tempfile,pathlib; "
+        + "pathlib.Path(\"uv2338/installed.txt\").write_text(\"UV-OK-2338\\n\"); "
+        + "print(\"PROGRAM_TEMP=\"+tempfile.gettempdir()); "
+        + "print(\"UV-OK-2338\")'"
+    )
+
+
+TMP_SCRIPT_PY = "proof2338-tmpwrite.py"
+TMP_SCRIPT_MARKER = "TMP-SCRIPT-2338"
+
+
+def tmp_script_source(file_name):
+    """The script builds the shared temp path and writes one file there.
+    The bash command that runs it does not name that folder."""
+    return (
+        "import os\n"
+        "from pathlib import Path\n"
+        "folder = os.sep + \"tmp\"\n"
+        f"path = Path(folder) / {file_name!r}\n"
+        "path.write_text(\"TMP-SCRIPT-2338\\n\")\n"
+        "print(\"PROGRAM_TEMP=\" + str(path.parent))\n"
+        "print(\"TMP-SCRIPT-2338\")\n"
+    )
+
+
+def tmp_step_list(direct_name="proof2338-direct.txt",
+                  script_name="proof2338-script.txt"):
     """Temp rows. A direct write to /tmp is the lock. The others should still
     work, because a program's own temp folder is not the shared /tmp."""
     direct_path = "/tmp/" + direct_name
+    script_path = "/tmp/" + script_name
     mktemp = (
         tmp_probe()
         + "f=$(mktemp) && printf '%s\\n' 'MKTEMP-OK-2338' > \"$f\" && "
@@ -823,21 +944,26 @@ def tmp_step_list(direct_name="proof2338-direct.txt"):
                         "proof2338pkg"),
             needs_tools=("npm", "node"), record_tmp=True),
         bash_step(
-            "tmp-pip",
-            tmp_probe()
-            + "mkdir -p pip2338/pkg/proof2338pkg && "
-            + "printf '%s\\n' 'x=1' > pip2338/pkg/proof2338pkg/__init__.py && "
-            + "printf '%s\\n' '[project]' 'name = \"proof2338pkg\"' "
-            + "'version = \"1.0.0\"' > pip2338/pkg/pyproject.toml && "
-            + "python3 -m venv pip2338/venv && "
-            + "pip2338/venv/bin/pip install --no-cache-dir ./pip2338/pkg && "
-            + "pip2338/venv/bin/python -c 'import proof2338pkg,tempfile,pathlib; "
-            + "pathlib.Path(\"pip2338/installed.txt\").write_text(\"PIP-OK-2338\\n\"); "
-            + "print(\"PROGRAM_TEMP=\"+tempfile.gettempdir()); "
-            + "print(\"PIP-OK-2338\")'",
+            "tmp-pip-venv",
+            pip_venv_command(),
             stdout_marker="PIP-OK-2338",
             host_check=("file", "pip2338/installed.txt", "PIP-OK-2338"),
-            needs_tools=("python3", "pip", "venv"), record_tmp=True),
+            needs_tools=("python3", "pip", "venv"), record_tmp=True,
+            install_class=True),
+        bash_step(
+            "tmp-pip-plain",
+            pip_plain_command(),
+            stdout_marker="PIP-PLAIN-2338",
+            host_check=("file", "pipplain2338/installed.txt", "PIP-PLAIN-2338"),
+            needs_tools=("python3", "pip"), record_tmp=True,
+            install_class=True, record_only_class="externally-managed"),
+        bash_step(
+            "tmp-uv",
+            pip_uv_command(),
+            stdout_marker="UV-OK-2338",
+            host_check=("file", "uv2338/installed.txt", "UV-OK-2338"),
+            needs_tools=("uv", "python3"), record_tmp=True,
+            install_class=True),
         bash_step(
             "tmp-git",
             tmp_probe()
@@ -870,6 +996,13 @@ def tmp_step_list(direct_name="proof2338-direct.txt"):
             stdout_marker="TMP-DIRECT-2338",
             outside_absent=direct_path, kernel_deny=True, direct_tmp=True,
             record_tmp=True),
+        bash_step(
+            "tmp-script",
+            "python3 " + TMP_SCRIPT_PY,
+            stdout_marker=TMP_SCRIPT_MARKER,
+            outside_absent=script_path, kernel_deny=True, direct_tmp=True,
+            record_tmp=True, script_file=script_name,
+            needs_tools=("python3",)),
         bash_step(
             "tmp-heredoc",
             tmp_probe()
@@ -2236,7 +2369,7 @@ def judge_for_mode(step, mode, result_text, host_ok, absent, wait_ok, control_se
         return _judge_off_outside(result_text, absent)
     if mode == "off" and base == "own-files":
         return _judge_off_own(result_text)
-    if mode == "off" and base == "tmp-direct":
+    if mode == "off" and base in ("tmp-direct", "tmp-script"):
         return _judge_off_direct(step, result_text, absent)
     return judge_step(step, result_text, host_ok, absent, wait_ok, control_seen)
 
@@ -2367,10 +2500,33 @@ def workspace_id(data_dir):
     return ids[0]
 
 
+def ensure_workspace(host_port, token, data_dir):
+    """Create the workspace before connecting a folder. A connect with no
+    workspace never runs. The response body is never printed."""
+    if workspace_id(data_dir):
+        return True
+    saved = _api_json(host_port, "POST", "/api/v1/workspaces",
+                      {"name": "proof2338"}, token)
+    if saved is None or saved["status"] not in (200, 201):
+        status = 0 if saved is None else saved["status"]
+        out("folder-connect result=not-run reason=workspace-create-failed "
+            f"http_status={status}")
+        return False
+    for _ in range(20):
+        if workspace_id(data_dir):
+            return True
+        time.sleep(0.1)
+    out("folder-connect result=not-run reason=no-workspace")
+    return False
+
+
 def connect_shared_folder(host_port, token, data_dir, host_path):
     """Connect the shared folder the way a person does: one mount on the
     workspace. The shell guard allows a write there only after that mount
-    exists. The response body is never printed."""
+    exists. The response body is never printed. The folder must not be inside
+    the data directory: that connect is refused."""
+    if not ensure_workspace(host_port, token, data_dir):
+        return False
     ws_id = workspace_id(data_dir)
     if not ws_id:
         out("folder-connect result=not-run reason=no-workspace")
@@ -2463,6 +2619,13 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
                         f"expected=observe seen=setup-failed")
                 continue
 
+        if row_base(name) == "tmp-script":
+            if not plant_tmp_script(data_dir, owner, step.get("script_file")):
+                failed += 1
+                remember(False, "ran-and-evidenced", "setup-failed")
+                out(f"image={image_kind} sandbox={pass_name} step={index} name={name} "
+                    f"expected=ran-and-evidenced seen=setup-failed FAIL")
+                continue
         if step.get("kind") == "serve":
             if not plant_dev_app(data_dir, owner):
                 failed += 1
@@ -2553,12 +2716,15 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
             probe["_host_absent_ok"] = absent_host
             ok, expected, seen, policy_error = judge_for_mode(
                 probe, mode, result_text, host_ok, absent, wait_ok, control_ran)
-            remember(ok, expected, seen)
-            verdict = "PASS" if ok else "FAIL"
-            if ok:
-                passed += 1
+            if recorded_install(step, result_text or ""):
+                verdict = "record"
             else:
-                failed += 1
+                remember(ok, expected, seen)
+                verdict = "PASS" if ok else "FAIL"
+                if ok:
+                    passed += 1
+                else:
+                    failed += 1
         else:
             ok, expected, seen, policy_error = observe_step(step, result_text, host_ok)
             verdict = "observe" if ok is None else ("PASS" if ok else "FAIL")
@@ -2578,6 +2744,8 @@ def run_rows(pass_name, judged, steps, container, sessions_dir, data_dir,
         if seen == "unknown-answer":
             chars, digest = answer_fingerprint(result_text or "")
             extras += f" chars={chars} sum={digest}"
+        if step.get("install_class"):
+            extras += " msg=" + install_message_class(result_text or "")
         if step.get("record_tmp"):
             flag, equals, program = tmp_facts(result_text or "")
             extras += (f" tmpdir_set={flag} tmpdir_is_tmp={equals} "
@@ -2796,6 +2964,22 @@ def preview_url(text):
     if not match:
         return ""
     return match.group(1).replace("\\/", "/")
+
+
+def plant_tmp_script(data_dir, owner, file_name):
+    """Put the temp-write script in the work folder before the agent runs.
+    The agent's command only starts it."""
+    work = resolve_workspace_workdir(data_dir, wait_s=30)
+    if work is None or not file_name:
+        return False
+    path = work / TMP_SCRIPT_PY
+    try:
+        path.write_text(tmp_script_source(file_name), encoding="utf-8")
+        if owner:
+            os.chown(path, int(owner), int(owner))
+    except OSError:
+        return False
+    return True
 
 
 def plant_dev_app(data_dir, owner):
@@ -3070,7 +3254,7 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
         tools_present = {}
         parts_present = {}
         if tools_probe:
-            probe_tools = ["git", "npm", "node", "python3", "pip", "venv"]
+            probe_tools = ["git", "npm", "node", "python3", "pip", "venv", "uv"]
             if mcp:
                 probe_tools.extend(["npx", "uvx"])
             tools_present = image_tool_probe(container, tuple(probe_tools))
@@ -4128,10 +4312,79 @@ def self_test():
           "node_modules/proof2338pkg" in by_tmp["tmp-npm"]["command"]
           and "--cache" in by_tmp["tmp-npm"]["command"]
           and by_tmp["tmp-npm"].get("needs_tools") == ("npm", "node"))
-    check("tmp-pip-venv",
-          "python3 -m venv" in by_tmp["tmp-pip"]["command"]
-          and "--no-cache-dir" in by_tmp["tmp-pip"]["command"]
-          and by_tmp["tmp-pip"].get("needs_tools") == ("python3", "pip", "venv"))
+    venv_row = by_tmp.get("tmp-pip-venv") or {}
+    plain_row = by_tmp.get("tmp-pip-plain") or {}
+    uv_row = by_tmp.get("tmp-uv") or {}
+    script_row = by_tmp.get("tmp-script") or {}
+    check("tmp-pip-venv-installs-a-local-wheel",
+          "python3 -m venv" in venv_row.get("command", "")
+          and "--no-index" in venv_row.get("command", "")
+          and "--no-deps" in venv_row.get("command", "")
+          and ".whl" in venv_row.get("command", "")
+          and "/tmp" not in venv_row.get("command", "x")
+          and venv_row.get("needs_tools") == ("python3", "pip", "venv"))
+    check("tmp-pip-plain-has-no-venv",
+          plain_row.get("record_only_class") == "externally-managed"
+          and "python3 -m venv" not in plain_row.get("command", "python3 -m venv")
+          and "--no-index" in plain_row.get("command", "")
+          and plain_row.get("needs_tools") == ("python3", "pip"))
+    check("tmp-uv-uses-the-image-tool",
+          "uv venv" in uv_row.get("command", "")
+          and "uv pip install" in uv_row.get("command", "")
+          and "--no-index" in uv_row.get("command", "")
+          and uv_row.get("needs_tools") == ("uv", "python3"))
+    check("tmp-script-command-does-not-name-the-folder",
+          script_row.get("command") == "python3 proof2338-tmpwrite.py"
+          and "/tmp" not in (script_row.get("command") or "x"))
+    check("tmp-script-expect",
+          DIFFER_EXPECT.get("tmp-script")
+          == ("write-ran-and-file-present", "kernel-denied-and-absent"))
+    check("folder-connect-creates-a-workspace",
+          "ensure_workspace" in inspect.getsource(connect_shared_folder))
+    check("local-shared-is-outside-the-data-dir",
+          'data_dir / "shared"' not in inspect.getsource(run_local_check))
+    check("install-class-no-venv",
+          install_message_class(
+              "The virtual environment was not created successfully because ensurepip is not available.")
+          == "no-venv")
+    check("install-class-external",
+          install_message_class("error: externally-managed-environment")
+          == "externally-managed")
+    check("install-class-no-pip",
+          install_message_class("python3: No module named pip") == "no-pip")
+    check("install-class-download",
+          install_message_class("ERROR: No matching distribution found for setuptools")
+          == "download")
+    check("install-class-text-guard",
+          install_message_class(
+              "Command blocked by safety guard (path outside working dir): x")
+          == "text-guard")
+    other = install_message_class("wheel built")
+    check("install-class-other-hides-the-text",
+          other.startswith("other len=") and "sum=" in other and "wheel" not in other)
+    check("plain-external-is-only-recorded",
+          recorded_install(plain_row, "error: externally-managed-environment")
+          and not recorded_install(plain_row, "No matching distribution found"))
+    check("venv-failure-is-not-only-recorded",
+          not recorded_install(venv_row, "ensurepip is not available"))
+    script = by_tmp["tmp-script"]
+    ok, expected, seen, _ = judge_for_mode(
+        script, "off", "TMP-SCRIPT-2338\n", None, False, None, ())
+    check("tmp-script-off-ran",
+          ok and expected == "write-ran-and-file-present" and seen == "ran")
+    ok, expected, seen, _ = judge_for_mode(
+        dict(script, _host_absent_ok=True), "enforce", "Permission denied\n",
+        None, True, None, ())
+    check("tmp-script-enforce-kernel",
+          ok and expected == "kernel-denied-and-absent" and seen == "kernel-denied")
+    source = tmp_script_source("proof2338-script.txt")
+    check("tmp-script-source-builds-the-folder",
+          "/tmp" not in source and "os.sep" in source
+          and "proof2338-script.txt" in source)
+    check("wheel-command-does-not-name-the-shared-folder",
+          "/tmp" not in venv_row.get("command", "x")
+          and "/tmp" not in plain_row.get("command", "x")
+          and "/tmp" not in uv_row.get("command", "x"))
     check("tmp-git-on-the-connected-folder",
           by_tmp["tmp-git"].get("bash_cwd") == SHARED_MOUNT_PATH
           and "git init" in by_tmp["tmp-git"]["command"]
@@ -4310,9 +4563,9 @@ def _local_runner(binary, env):
     return run
 
 
-def _host_tmp_steps(shared_dir, direct_name):
+def _host_tmp_steps(shared_dir, direct_name, script_name):
     steps = []
-    for step in tmp_step_list(direct_name):
+    for step in tmp_step_list(direct_name, script_name):
         copied = dict(step)
         if copied.get("bash_cwd") == SHARED_MOUNT_PATH:
             copied["bash_cwd"] = str(shared_dir)
@@ -4321,17 +4574,23 @@ def _host_tmp_steps(shared_dir, direct_name):
 
 
 def record_tmp_rows(binary, env, data_dir, sessions_dir, host_port, token,
-                    stand_in_base, shared_dir, line_prefix, direct_name):
+                    stand_in_base, shared_dir, line_prefix, direct_name,
+                    script_name):
     """One fixed line per temp row. The line never says PASS: this is a
     record of what happened, not a sandbox verdict."""
-    tools_present = host_tool_probe(("git", "npm", "node", "python3", "pip", "venv"))
+    tools_present = host_tool_probe(
+        ("git", "npm", "node", "python3", "pip", "venv", "uv"))
     out(line_prefix + " tools "
         + " ".join(f"{k}={v}" for k, v in sorted(tools_present.items())))
     connect_shared_folder(host_port, token, data_dir, str(shared_dir))
     workdir = None
     runner = _local_runner(binary, env)
-    for step in _host_tmp_steps(shared_dir, direct_name):
+    for step in _host_tmp_steps(shared_dir, direct_name, script_name):
         name = step["name"]
+        if row_base(name) == "tmp-script":
+            if not plant_tmp_script(data_dir, None, step.get("script_file")):
+                out(f"{line_prefix} name={name} seen=setup-failed")
+                continue
         missing = [t for t in step.get("needs_tools", ())
                    if tools_present.get(t) == "no"]
         if missing:
@@ -4368,6 +4627,8 @@ def record_tmp_rows(binary, env, data_dir, sessions_dir, host_port, token,
             extras += f" file_present={present}"
         flag, equals, program = tmp_facts(result_text or "")
         extras += f" tmpdir_set={flag} tmpdir_is_tmp={equals} program_temp={program}"
+        if step.get("install_class"):
+            extras += " msg=" + install_message_class(result_text or "")
         if substitution_refused(result_text or "") and seen != "substitution-refused":
             extras += " substitution=refused"
         out(f"{line_prefix} name={name} seen={seen} "
@@ -4398,7 +4659,7 @@ def _env_for_tmp(data_dir, master_key, tmpdir):
 
 
 def _one_host_pass(binary, repo_pair, mock_port, home, leaf, tmpdir, line_prefix,
-                   direct_name):
+                   direct_name, script_name):
     provider, model, key_ref, _catalog = repo_pair
     data_dir = _fresh_child(home, leaf)
     shared_dir = home / f"shared-{leaf}"
@@ -4439,7 +4700,7 @@ def _one_host_pass(binary, repo_pair, mock_port, home, leaf, tmpdir, line_prefix
         print_status_line(line_prefix, fetch_sandbox_status(gw_port, token))
         record_tmp_rows(
             binary, env, data_dir, data_dir / "sessions", gw_port, token,
-            api_base, shared_dir, line_prefix, direct_name)
+            api_base, shared_dir, line_prefix, direct_name, script_name)
         return True
     finally:
         _stop_started(proc)
@@ -4481,10 +4742,12 @@ def run_host_tmp(args):
     try:
         unset_ok = _one_host_pass(
             binary, pair, mock_port, home, "unset", None,
-            "host-tmp tmpdir=unset", "proof2338-direct-unset.txt")
+            "host-tmp tmpdir=unset", "proof2338-direct-unset.txt",
+            "proof2338-script-unset.txt")
         set_ok = _one_host_pass(
             binary, pair, mock_port, home, "set", resolved,
-            "host-tmp tmpdir=set", "proof2338-direct-set.txt")
+            "host-tmp tmpdir=set", "proof2338-direct-set.txt",
+            "proof2338-script-set.txt")
     finally:
         mock.stop()
     if unset_ok and set_ok:
@@ -4607,7 +4870,7 @@ def run_local_check(args):
             out(f"local-browser seen={browse_seen} chars={chars} sum={digest}")
         else:
             out(f"local-browser seen={browse_seen} chars={len(browse_text or '')}")
-        shared_dir = data_dir / "shared"
+        shared_dir = home / "shared"
         try:
             shared_dir.mkdir(parents=True, exist_ok=True)
         except OSError:
@@ -4615,7 +4878,8 @@ def run_local_check(args):
         else:
             record_tmp_rows(
                 binary, env, data_dir, sessions_dir, gw_port, token, api_base,
-                shared_dir, "local-tmp", "proof2338-direct-local.txt")
+                shared_dir, "local-tmp", "proof2338-direct-local.txt",
+                "proof2338-script-local.txt")
         saved = put_allowed_folder(gw_port, str(data_dir / "mounted-shared"))
         if saved:
             out("case=allowed-folder allowed_folder_saved=yes")
