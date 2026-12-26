@@ -455,7 +455,9 @@ describe('#1772 message order with held-back pages (store rows)', () => {
     expect(issuedQueries, 'success starts no extra history request').toHaveLength(5)
     expectNoErrors()
   })
+})
 
+describe('#1772 message order with held-back pages (failures, retry and controls)', () => {
   it('row 4: a newer page that really failed stops erroring once latest superseded it', async () => {
     await openChat()
     await scrollToTop()
