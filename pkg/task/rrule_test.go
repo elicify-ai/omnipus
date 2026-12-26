@@ -804,8 +804,8 @@ func TestExpandForValidation(t *testing.T) {
 		if len(instants) != 0 {
 			t.Fatalf("expected no occurrences for a never-matching rule, got %v", instants)
 		}
-		if elapsed > time.Second {
-			t.Fatalf("expected completion within 1s (liveness bound), took %v", elapsed)
+		if elapsed > livenessBound {
+			t.Fatalf("expected completion within %v (liveness bound), took %v", livenessBound, elapsed)
 		}
 	})
 }
@@ -833,8 +833,8 @@ func TestHasOccurrenceWithinYears(t *testing.T) {
 		if ok {
 			t.Fatalf("expected false for a never-matching rule")
 		}
-		if elapsed > time.Second {
-			t.Fatalf("expected completion within 1s (liveness bound), took %v", elapsed)
+		if elapsed > livenessBound {
+			t.Fatalf("expected completion within %v (liveness bound), took %v", livenessBound, elapsed)
 		}
 	})
 }
