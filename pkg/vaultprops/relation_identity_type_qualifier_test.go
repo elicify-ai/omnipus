@@ -17,6 +17,7 @@ package vaultprops
 import (
 	"context"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/knowledge"
@@ -26,14 +27,15 @@ import (
 
 // typeNumberID is this test's declared reading of #2362's "type
 // plus number": the record's declared type joined to its record id by a
-// colon — `partner:0002` — the same scheme-prefix style the ratified path
+// colon — `"partner":0002` — with the type written through strconv.Quote so
+// its end is unmistakable, the same scheme-prefix style the ratified path
 // fallback already uses (`path:` + path). The join spelling is a declared
 // reading: #2362 names the rule but
 // not the spelling, so if the fix spells it differently, this one helper and
 // the five expectations edited in relation_resolver_test.go are the only
 // lines to reconcile.
 func typeNumberID(recordType, id string) string {
-	return recordType + ":" + id
+	return strconv.Quote(recordType) + ":" + id
 }
 
 // sameNumberFixture holds two records of two DIFFERENT types that share the
