@@ -1,0 +1,55 @@
+diff --git a/src/components/chat/useHistoryViewport.ts b/src/components/chat/useHistoryViewport.ts
+--- a/src/components/chat/useHistoryViewport.ts
++++ b/src/components/chat/useHistoryViewport.ts
+@@ -206,6 +206,24 @@
+ const namedSince = Date.now().toString(36)
+ let names = 0
+ const newListName = () => `conversation-${namedSince}-${++names}`
++
++// Planted fault marker, set only once this chat has been entered for reading.
++const reloadReadingKey = (sid: string) => `check-1772-k2-reading:${sid}`
++
++function latestPlacement(scroller: HTMLElement, sid: string | null): number {
++  const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
++  if (sid && navigation?.type === 'reload') {
++    try {
++      const previousDocument = window.sessionStorage.getItem(reloadReadingKey(sid))
++      // Login also reloads the document. Only a reading mark from an older
++      // document for this same chat can arm the offset.
++      if (previousDocument !== null && previousDocument !== String(performance.timeOrigin)) {
++        return Math.max(0, scroller.scrollHeight - scroller.clientHeight - 256)
++      }
++    } catch { /* Storage unavailable: leave placement unchanged. */ }
++  }
++  return scroller.scrollHeight
++}
+ 
+ /** Signed compensation: put the held anchor back where the reader saw it. */
+ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset: (element: Element) => number, refs: AnchorRefs,
+@@ -686,10 +704,16 @@
+     if (current.current.history.viewMode === 'latest') opening.current = true
+   }, [history.viewGeneration, cancelFill])
+   useLayoutEffect(() => {
++    if (!sid || !history.historyLoaded || history.viewMode !== 'historical') return
++    try {
++      window.sessionStorage.setItem(reloadReadingKey(sid), String(performance.timeOrigin))
++    } catch { /* Storage unavailable: do not arm the fault. */ }
++  }, [sid, history.historyLoaded, history.viewMode])
++  useLayoutEffect(() => {
+     correct(); measure()
+     const scroller = scrollRef.current
+     if (scroller && history.historyLoaded && history.viewMode === 'latest' && !catchingUp) {
+-      scroller.scrollTop = scroller.scrollHeight
++      scroller.scrollTop = latestPlacement(scroller, sid)
+       ownedTop.current = scroller.scrollTop
+       lastTop.current = scroller.scrollTop
+       capture()
+@@ -728,7 +752,7 @@
+         correct()
+         return
+       }
+-      scroller.scrollTop = scroller.scrollHeight
++      scroller.scrollTop = latestPlacement(scroller, shown)
+       ownedTop.current = scroller.scrollTop
+       lastTop.current = scroller.scrollTop
+     })

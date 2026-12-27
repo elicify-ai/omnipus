@@ -99,4 +99,5 @@
 #done f-row-c ours*3 gateway ROWS="side panel opened again while reading" bash scripts/proof-1772/back.sh
 #done fault-line-opened fault-line-opened*3 gateway bash scripts/proof-1772/hand-back.sh
 #done fault-line-crash fault-line-crash*3,ours*5 gateway bash scripts/proof-1772/hand-back.sh
-row-hand-back-release release*5 gateway bash scripts/proof-1772/hand-back.sh
+#done row-hand-back-release release*5 gateway bash scripts/proof-1772/hand-back.sh
+fault-reload-again fault-reload-again*3 gateway ROWS="reload while reading" bash scripts/proof-1772/back.sh
