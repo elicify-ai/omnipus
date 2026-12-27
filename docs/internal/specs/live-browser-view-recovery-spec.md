@@ -314,7 +314,7 @@ At 2 s on the clock the last picture dims, but only when the picture is missing;
 | The page is showing its own view (for example a phone size) | A new `capture_generation`, with the size of that view, also when that size did not change. The requested size is kept for the time after the view. A view that sets no size of its own takes the requested one |
 | The change fails | A status message. If the change had already begun, a new `capture_generation` without a size came before it, and the clock runs |
 
-A change that is carried out can give two new numbers in a row: first one without a size (the old picture is out of date), then one with the measured size. The panel goes by the newest. `css_width` and `css_height` are the measured size and can differ from the requested one; the panel never waits for the two to be equal.
+A change that is carried out can give two new numbers in a row: first one without a size (the old picture is out of date), then one with the measured size. The panel goes by the newest. Two numbers in a row are one interruption (architect 22:44Z): the clock runs from the first `capture_generation` without a confirmed picture, a newer one does not start it again, and it ends when the picture for the newest one is confirmed. `css_width` and `css_height` are the measured size and can differ from the requested one; the panel never waits for the two to be equal.
 
 **What goes on while P3 shows** (architect 22:07Z, 22:09Z, 22:19Z and 22:21Z). It is not the same for every cause:
 
