@@ -12,6 +12,7 @@ package agent
 // and S8 for the turn root.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -39,6 +40,9 @@ func iso1979Git(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(out)
 }
 
+// iso1979GitErr runs git in dir. The string is what git wrote to standard
+// output, so it can be compared as a value. When git fails, what it wrote to
+// standard error follows, for the failure message.
 func iso1979GitErr(dir string, args ...string) (string, error) {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
@@ -46,8 +50,12 @@ func iso1979GitErr(dir string, args ...string) (string, error) {
 		"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull,
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.invalid",
 		"GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.invalid")
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return stdout.String() + stderr.String(), err
+	}
+	return stdout.String(), nil
 }
 
 // iso1979Repo makes a repository with one commit and returns its HEAD.

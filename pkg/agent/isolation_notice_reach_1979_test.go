@@ -415,7 +415,7 @@ func TestNoticeReach1979_ParentInputAndPersonLine(t *testing.T) {
 	// The sentence follows what happened to the folder: the spec names one for a
 	// removal that failed partway and another for one that removed nothing.
 	stuck := func(t *testing.T, r *notice1979Rig, notice string) {
-		if _, err := os.Lstat(filepath.Join(r.copyDir, ".gitignore")); os.IsNotExist(err) {
+		if _, err := os.Lstat(filepath.Join(r.copyDir, ".gitignore")); errors.Is(err, os.ErrNotExist) {
 			want := "Its isolated copy was only partly removed (the folder " + r.copyDir + "). Nothing else was deleted."
 			if notice != want {
 				t.Errorf("notice = %q, want %q", notice, want)
