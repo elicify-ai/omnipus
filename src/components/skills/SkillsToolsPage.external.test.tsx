@@ -519,7 +519,7 @@ describe('SkillsToolsPage — External tools tab, service groups', () => {
   })
 })
 
-// Order 14 U1, U2 and 07-a. Oracle sources:
+// Refusals, page load and an unexpected 503. Sources of the expected values:
 //   docs/tools.md ("While gateway.dev_mode_bypass is on, the External tools (MCP)
 //   tab disables Add service, the on/off switch, Test, Edit, Remove, and Retry...
 //   The REST API also refuses direct requests to add, edit, delete, or test an
@@ -551,7 +551,7 @@ function expectSingleErrorToast(): void {
   expect(toasts[0].message, 'no success claim appears').not.toMatch(/MCP server (added|updated)|connected:|Removed /)
 }
 
-describe('SkillsToolsPage — External tools refusals, page load and unexpected 503 (order 14)', () => {
+describe('SkillsToolsPage — External tools refusals, page load and unexpected 503', () => {
   it('U1: a refused Test while app state is unknown shows an error and settles', async () => {
     const user = userEvent.setup()
     vi.mocked(api.fetchAppState).mockReturnValue(new Promise(() => {}))
