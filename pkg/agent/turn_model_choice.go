@@ -1,8 +1,8 @@
 package agent
 
-// turn_model_choice.go — the model a person picks for a message holds for that
-// message and for every turn that continues it in the same chat, until the
-// person's next message (#2162). The pick is kept in the chat's own meta.json
+// turn_model_choice.go — the model and effort a person picks for a message hold
+// for that message and for every turn that continues it in the same chat, until
+// the person's next message (#2162). The pick is kept in the chat's own meta.json
 // (session.SessionMeta.ModelPick); the shared agent is never changed by it.
 
 import (
@@ -14,6 +14,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/providers/effortdialect"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
 
@@ -23,8 +24,9 @@ const frameModelKey = "model_name"
 // modelPickFromMetadata returns what the sender of a message picked for it.
 func modelPickFromMetadata(meta map[string]string) session.ModelPick {
 	return session.ModelPick{
-		Provider: frameProvider(meta),
-		Model:    strings.TrimSpace(meta[frameModelKey]),
+		Provider:        frameProvider(meta),
+		Model:           strings.TrimSpace(meta[frameModelKey]),
+		ReasoningEffort: strings.TrimSpace(meta[effortdialect.EffortOptionKey]),
 	}
 }
 
@@ -119,11 +121,12 @@ func loadContinuedModelPick(ts *turnState) error {
 	}
 	meta := maps.Clone(ts.opts.Metadata) // shared with the inbound message
 	if meta == nil {
-		meta = make(map[string]string, 2)
+		meta = make(map[string]string, 3)
 	}
 	for key, value := range map[string]string{
-		frameModelKey:    pick.Model,
-		frameProviderKey: pick.Provider,
+		frameModelKey:                 pick.Model,
+		frameProviderKey:              pick.Provider,
+		effortdialect.EffortOptionKey: pick.ReasoningEffort,
 	} {
 		if value != "" {
 			meta[key] = value
