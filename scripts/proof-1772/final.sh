@@ -146,6 +146,14 @@ case "$1" in
     esac
     npx playwright test "${specs[@]}" --config "$here/final.config.ts" --grep "$only" --repeat-each=3 ${LIST:+--list}
     ;;
+  design) # the design system checks that need all three browsers, and the cheap ones beside them
+    npx playwright install --with-deps chromium firefox webkit || { echo "INVALID: the browsers were not installed"; exit 1; }
+    bad=0
+    for part in test:design-system:application-styles test:design-system:unit test:design-system:components; do
+      npm run "$part"; code=$?; echo "RESULT $part exit=$code"; [ "$code" = 0 ] || bad=1
+    done
+    exit "$bad"
+    ;;
   app) # the app for a hands-on check, built with the Makefile of the repository
     rm -rf pkg/gateway/spa build
     npx vite build && cp -r dist/spa pkg/gateway/spa && [ -n "$(ls -A pkg/gateway/spa/assets)" ] || { echo "INVALID: the web part was not built"; exit 1; }
@@ -183,6 +191,7 @@ case "$1" in
     if [ "$1" = stream-after ]; then
       case "$2" in
         1 | 4) SLOW=$2 node "$here/stream-after.mjs" ABDDBAABDDBA "A=$keep/page-A" "B=$keep/page-B" "D=$keep/page-D" ;;
+        separators) HOLD=1 node "$here/separators.mjs" "D=$keep/page-D" "A=$keep/page-A"; exit $? ;;
         trace) code=0
           node "$here/separators.mjs" "A=$keep/page-A" "D=$keep/page-D" "B=$keep/page-B" || code=1
           TRACE=1 node "$here/stream-after.mjs" ABDDBA "A=$keep/page-A" "B=$keep/page-B" "D=$keep/page-D" || code=1
