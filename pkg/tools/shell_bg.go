@@ -103,6 +103,8 @@ func (t *ExecTool) runBackground(
 		StartTime:      started.Unix(),
 		Status:         StatusRunning,
 		OwnerSessionID: ownerSessionID,
+		// A stop withdraws the one-time proxy login (see KillAndRelabel).
+		withdrawLogin: func() { t.withdrawOnceProxyLogin(lim.EgressProxyToken) },
 	}
 
 	argv := buildShellArgv(command)
@@ -275,8 +277,10 @@ func (t *ExecTool) runBackground(
 	// misleading generic-failure summary, see that function's doc comment).
 	go func() {
 		waitErr := cmd.Wait() // returns once the child's output is copied through
-		// #2291: the command has ended — naturally, or by kill, time limit
-		// or chat stop, which all end here — so its one-time login ends too.
+		// #2291: the command's output has closed — it ended by itself, or a
+		// stop reached here after KillAndRelabel had already withdrawn the
+		// login — so its one-time login ends too. A program the command
+		// started that still holds the output keeps it until then.
 		t.withdrawOnceProxyLogin(lim.EgressProxyToken)
 		closePipes()
 		pipeWG.Wait()

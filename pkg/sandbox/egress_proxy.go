@@ -682,6 +682,15 @@ func (p *EgressProxy) RevokeRunToken(token string) {
 	p.mu.Unlock()
 }
 
+// ProxyLoginPassword is the fixed password a command's proxy login is sent
+// with: the login's token goes in the username slot of the proxy address,
+// and this value in the password slot. The proxy reads only the username
+// (tokenFromRequest), so the password carries no secret; it only has to be
+// the same everywhere the login is built or hidden. Output hiding in
+// pkg/tools (proxyLoginHiddenForms) already covers the Basic form with this
+// password and with an empty one, the form the address uses today.
+const ProxyLoginPassword = "run"
+
 // tokenFromRequest extracts the D-13 run/session token from a proxied
 // request's own Proxy-Authorization header (RFC 7617 Basic auth, username
 // slot — note this is Proxy-Authorization, NOT Authorization: a forward

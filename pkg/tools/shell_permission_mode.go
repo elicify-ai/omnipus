@@ -662,8 +662,9 @@ func newOnceEgressToken() string {
 // Who calls it: executeRun withdraws by default whenever it returns, and
 // hands the login over only to a background command that runBackground is
 // starting; runBackground withdraws on every failed start and, once the
-// command is running, after cmd.Wait — natural end, kill, time limit and
-// chat stop all end there.
+// command is running, after cmd.Wait. Every stop of a running background
+// command (action=kill, time limit, chat stop, shutdown) also withdraws it
+// first, through ProcessSession.KillAndRelabel. Withdrawing twice is harmless.
 func (t *ExecTool) withdrawOnceProxyLogin(token string) {
 	if !strings.HasPrefix(token, onceEgressTokenPrefix) {
 		return

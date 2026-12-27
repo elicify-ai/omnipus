@@ -741,8 +741,7 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	// in the Basic form verbose clients print, wherever the output goes.
 	if lim.EgressProxyToken != "" {
 		programSet.Tokens = append(append([]string(nil), programSet.Tokens...),
-			lim.EgressProxyToken,
-			base64.StdEncoding.EncodeToString([]byte(lim.EgressProxyToken+":")))
+			proxyLoginHiddenForms(lim.EgressProxyToken)...)
 	}
 
 	if runInBackground {
@@ -760,6 +759,21 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	result := t.runForeground(ctx, command, lim, timeoutSeconds, execEnv, programSet)
 	result = t.sweepAfterRun(ctx, command, cwd, baseDir, started, result)
 	return appendRuntimeNotice(result, turnNotice)
+}
+
+// proxyLoginHiddenForms returns every form of a command's proxy login that
+// output hiding replaces (#2291): the plain token, and the Basic form verbose
+// clients print for it — with an empty password, as the proxy address sends
+// it today, and with sandbox.ProxyLoginPassword. Nil for an empty token.
+func proxyLoginHiddenForms(token string) []string {
+	if token == "" {
+		return nil
+	}
+	return []string{
+		token,
+		base64.StdEncoding.EncodeToString([]byte(token + ":")),
+		base64.StdEncoding.EncodeToString([]byte(token + ":" + sandbox.ProxyLoginPassword)),
+	}
 }
 
 // appendRuntimeNotice attaches the per-turn readiness notice to a run result.
