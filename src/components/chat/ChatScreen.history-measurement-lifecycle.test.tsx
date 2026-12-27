@@ -22,7 +22,7 @@ import { resetStage1App, Stage1Network, stopStage1App } from '../../../tests/l1-
 import { deferred, drainVirtualScrollTimer, entry, expectValidPage, page, pos } from '../../../tests/chat-history-paging/fixtures'
 import { installHistoryLayout } from '../../../tests/chat-history-paging/measurement-layout'
 import { expectNoNewDrawnSources, expectSavedReadingPlace, savedReadingPlace } from '../../../tests/chat-history-paging/average-reading'
-import { beginFreshLatestReturn, installAverageScroll, leaveLatestByWheel, nextAverageScrollFrame, revisitOldDraws, watchSavedDraws } from '../../../tests/chat-history-paging/average-latest'
+import { beginFreshLatestReturn, expectFreshLatestEnd, installAverageScroll, jumpWithinHistory, leaveLatestByWheel, measureAbovePageWindow, revisitOldDraws, watchSavedDraws, wheelToHistoryTop } from '../../../tests/chat-history-paging/average-latest'
 
 let network: Stage1Network
 let layout: ReturnType<typeof installHistoryLayout>
@@ -229,14 +229,21 @@ describe('real virtualizer estimated-prefix invalidation — D5/D-G1d', () => {
   it('holds ordinary estimates through an 80→40 change and older page, then gives the named source its exact fresh-page prefix', async () => {
     layout.state.rowHeight = 80
     layout.state.rowHeights.set(pos(1), 40)
+    const openingSources = sources(2)
+    const positions = openingSources.map(source => source.history_position!)
+    // Ordinary ranks 30–34 lie beyond the first window and before the older-page previsit.
+    const untouched = positions.slice(28, 33)
+    const logicalRows = () => 1
     const witness = watchSavedDraws(position => layout.state.rowHeights.get(position) ?? layout.state.rowHeight)
+    const heldHeight = (position: string) => witness.heldHeight(position, logicalRows)
     try {
-      await loadRows(sources(2), { earlier: true, historical: false })
+      await loadRows(openingSources, { earlier: true, historical: false })
+      expect(useChatStore.getState().history.readerPositions, 'opening reader contains the exact saved source range').toStrictEqual(positions)
       render(<QueryClientProvider client={queryClient}><RealVirtualRows /></QueryClientProvider>)
       await resize()
       const region = screen.getByRole('region', { name: 'Conversation history' })
       const content = region.querySelector<HTMLElement>('[data-history-content]')!
-      await leaveLatestByWheel(region, resize)
+      await leaveLatestByWheel(region, resize, positions)
       witness.capture()
       const beforeChange = new Set(witness.heights.keys())
       const mounted = region.querySelectorAll('[data-index]')
@@ -247,7 +254,6 @@ describe('real virtualizer estimated-prefix invalidation — D5/D-G1d', () => {
       expect(content.style.height, '100 ordinary rows at physical/estimated80 initially occupy8000').toBe('8000px')
       expect(historyAttachSizing(MAIN_ID), 'initial stable measured samples are80').toStrictEqual({ history_limit: 30, history_min_rows: 20 })
       expect(Object.fromEntries(new URLSearchParams(network.requests.filter(read => read.path === path())[0]!.query)), 'declared real newest opening query').toStrictEqual({ limit: '100', min_rows: '20' })
-      const positions = useChatStore.getState().history.readerPositions
       const readingIndex = region.querySelector<HTMLElement>('[data-index]')!.dataset.index
       const readingTop = region.querySelector<HTMLElement>(`[data-index="${readingIndex}"]`)!.getBoundingClientRect().top
       const readingBeforeChange = savedReadingPlace(region)
@@ -259,27 +265,26 @@ describe('real virtualizer estimated-prefix invalidation — D5/D-G1d', () => {
       const drawnCount = region.querySelectorAll('[data-index]').length
       expect(drawnCount, 'there are actually drawn physical40px rows').toBeGreaterThan(0)
       expect(drawnCount, 'undrawn held estimates remain').toBeLessThan(100)
-      expect(Number.parseFloat(content.style.height), 'check A includes retained heights of every witnessed source; a never-drawn source keeps80').toBe(witness.total(positions, () => 1))
+      expect(positions.filter(position => !witness.heights.has(position)).length, 'the exact held total includes never-drawn ordinary sources').toBeGreaterThan(0)
+      expect(untouched.filter(position => witness.heights.has(position)), 'the reserved fixture block has never been drawn before the held total').toStrictEqual([])
+      expect(Number.parseFloat(content.style.height), 'historical total includes retained heights of every witnessed source; a never-drawn source keeps80').toBe(witness.total(positions, logicalRows))
       const readingRowAfter = region.querySelector<HTMLElement>(`[data-index="${readingIndex}"]`)
       expect(readingRowAfter, 'the source being read is still drawn').not.toBeNull()
       expect(readingRowAfter!.getBoundingClientRect().top, 'the text being read keeps its exact physical place').toBe(readingTop)
       expect(region.scrollTop, 'at the first loaded source no above-reader resize needs scroll compensation').toBe(scrollTopBeforeChange)
       expectSavedReadingPlace(region, readingBeforeChange, 'through the ordinary physical height change')
-      assertVisibleCover(region, content, 'check A')
+      assertVisibleCover(region, content, 'held historical layout')
 
-      await revisitOldDraws(region, content, positions, beforeChange, witness, () => 1, resize)
+      await revisitOldDraws(region, content, positions, beforeChange, witness, logicalRows, resize)
       await waitFor(() => expect(historyAttachSizing(MAIN_ID), 'all old80px samples were physically reobserved at40; not a copied product total').toStrictEqual({ history_limit: 60, history_min_rows: 40 }))
-      expect(Number.parseFloat(content.style.height), 'explicit history scrolling never takes over never-drawn estimates').toBe(witness.total(positions, () => 1))
-      const physicalControls = content.getBoundingClientRect().top + region.scrollTop
-      await act(async () => {
-        fireEvent.wheel(region, { deltaY: physicalControls + 2400 - region.scrollTop })
-        region.scrollTop = physicalControls + 2400
-        await nextAverageScrollFrame()
-      })
-      await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => { layout.flushResize(); resolve() })) })
+      expect(Number.parseFloat(content.style.height), 'explicit history scrolling never takes over never-drawn estimates').toBe(witness.total(positions, logicalRows))
+      await jumpWithinHistory(region, content, positions, witness, heldHeight, 2400,
+        async () => { await act(async () => { await new Promise<void>(resolve => requestAnimationFrame(() => { layout.flushResize(); resolve() })) }) },
+        'the 2400px wheel lands at its requested ordinary source')
       witness.capture()
       expect(positions.filter(position => !witness.heights.has(position)).length, 'never-drawn ordinary sources remain after the2400px old-estimate jump').toBeGreaterThan(0)
       assertVisibleCover(region, content, 'jump with the old estimate')
+      await measureAbovePageWindow(region, content, positions, witness, heldHeight, resize)
 
       const older = page([entry(1)], { sessionId: MAIN_ID, later: true, rows: 1, info: { mode: 'older', limit: 20, min_rows: 1, stop_reason: 'end' } })
       expectValidPage(older, [pos(1)], 1)
@@ -288,18 +293,23 @@ describe('real virtualizer estimated-prefix invalidation — D5/D-G1d', () => {
         return json(older)
       })
       const beforePage = savedReadingPlace(region)
-      const totalBeforePage = Number.parseFloat(content.style.height)
       const before = useChatStore.getState().messages.length
+      const beforePageIndex = positions.indexOf(beforePage.position)
+      witness.capture()
+      expect(positions.slice(0, beforePageIndex).filter(position => !witness.heights.has(position)).length, 'never-drawn estimates remain above the reader immediately before loading').toBeGreaterThan(0)
+      expect(untouched.filter(position => witness.heights.has(position)), 'the reserved fixture block is still undrawn immediately before the page load').toStrictEqual([])
+      const totalBeforePage = witness.total(positions, logicalRows)
+      expect(Number.parseFloat(content.style.height), 'the page load starts at the independent held total').toBe(totalBeforePage)
       await expectNoNewDrawnSources(region, async () => {
         await act(async () => { await useChatStore.getState().loadOlderHistory(MAIN_ID, { limit: 20, min_rows: 1 }) })
         await resize()
         await resize()
         expect(useChatStore.getState().history.viewMode, 'a page commit cannot resume following latest').toBe('historical')
         expect(Number.parseFloat(content.style.height), 'historical page adds only the new source at heldA80, no existing estimate changes').toBe(totalBeforePage + 80)
-      })
+      }, witness)
       expect(useChatStore.getState().history.requests.older, 'the older page actually committed').toMatchObject({ status: 'idle', error: null })
       expect(useChatStore.getState().messages.length, 'one saved source was added to the actual reader').toBe(before + 1)
-      expect(useChatStore.getState().history.readerPositions[0], 'the newly displayed source is the response source').toBe(pos(1))
+      expect(useChatStore.getState().history.readerPositions, 'only the response source is prepended to the exact prior reader').toStrictEqual([pos(1), ...positions])
       expectSavedReadingPlace(region, beforePage, 'after the saved page')
       assertVisibleCover(region, content, 'historical ordinary-row page load')
 
@@ -312,24 +322,21 @@ describe('real virtualizer estimated-prefix invalidation — D5/D-G1d', () => {
         expect(Object.fromEntries(new URLSearchParams(request.query)), 'ordinary return declares a fresh latest60/40 query with no historical boundary').toStrictEqual({ limit: '60', min_rows: '40' })
         return held.promise
       })
-      await beginFreshLatestReturn(region, resize)
+      await beginFreshLatestReturn(region, resize, [pos(1), ...positions], witness, heldHeight, layout.state.controlHeight)
       await act(async () => { held.resolve(json(latest)) })
       await resize()
       await resize()
       await waitFor(() => expect(useChatStore.getState().history.viewMode, 'only a successful fresh latest commit resumes following').toBe('latest'))
       expect(useChatStore.getState().history.requests.latest).toMatchObject({ status: 'idle', error: null })
       expect(useChatStore.getState().history.readerPositions, 'the reader is exactly the legal fresh latest page').toStrictEqual(latestSources.map(source => source.history_position!))
-      expect(region.scrollHeight - region.scrollTop - region.clientHeight, 'takeover is checked standing at the real latest end').toBeLessThanOrEqual(1)
+      expectFreshLatestEnd(region)
       const drawnAfter = region.querySelectorAll('[data-index]').length
       expect(drawnAfter, 'latest still draws a real nonempty window').toBeGreaterThan(0)
       expect(drawnAfter, 'latest does not draw the full selected page').toBeLessThan(60)
       expect(Number.parseFloat(content.style.height), 'latest takeover:60 ordinary rows at40=2400').toBe(60 * 40)
       const latestControls = content.getBoundingClientRect().top + region.scrollTop
-      await act(async () => {
-        fireEvent.wheel(region, { deltaY: latestControls + 760 - region.scrollTop })
-        region.scrollTop = latestControls + 760
-        await nextAverageScrollFrame()
-      })
+      await wheelToHistoryTop(region, latestControls + 760)
+      expectSavedReadingPlace(region, { position: pos(61), top: 0 }, 'the 760px wheel reaches the named fresh-page source')
       const named = region.querySelector<HTMLElement>(`[data-index="19"][data-history-position="${pos(61)}"]`)
       expect(named, 'named source61 is index19 after the fresh page starts at42').not.toBeNull()
       expect(named!.getBoundingClientRect().top - region.getBoundingClientRect().top, 'independent19*40=760 prefix places source61 exactly at the viewport top').toBe(0)

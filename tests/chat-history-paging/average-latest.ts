@@ -57,10 +57,87 @@ export function nextAverageScrollFrame(): Promise<void> {
   return new Promise(resolve => requestAnimationFrame(() => resolve()))
 }
 
+// A wheel event and the browser's subsequent position change are distinct.
+// Let wheel-driven work commit before the position changes and emits scroll.
+export async function wheelToHistoryTop(region: HTMLElement, top: number, beforeScrollEvent?: () => void): Promise<void> {
+  await act(async () => { fireEvent.wheel(region, { deltaY: top - region.scrollTop }) })
+  await act(nextAverageScrollFrame)
+  await act(async () => {
+    region.scrollTop = top
+    beforeScrollEvent?.()
+    await nextAverageScrollFrame()
+  })
+}
+
+// Find the saved source covering an offset from fixture order and heights.
+function historyPlaceAt(
+  positions: readonly string[], height: (position: string) => number, offset: number,
+): ReturnType<typeof savedReadingPlace> {
+  let prefix = 0
+  for (const position of positions) {
+    const next = prefix + height(position)
+    if (next > offset) return { position, top: prefix - offset }
+    prefix = next
+  }
+  throw new Error(`The fixture has no saved source at offset ${offset}`)
+}
+
+// Read height inputs before the wheel. If a truly new measurement shrinks
+// the prefix, the requested pixel can cover a different source; in that
+// case prove the requested pixel and the resting saved place independently.
+export async function jumpWithinHistory(
+  region: HTMLElement, content: HTMLElement, positions: readonly string[], witness: ReturnType<typeof watchSavedDraws>,
+  height: (position: string) => number, offset: number, observeLayout: () => Promise<void>, label: string,
+): Promise<void> {
+  witness.capture()
+  const before = new Map(positions.map(position => [position, height(position)]))
+  const place = historyPlaceAt(positions, position => before.get(position)!, offset)
+  const covered = positions.slice(0, positions.indexOf(place.position) + 1)
+  const absolute = content.getBoundingClientRect().top - region.getBoundingClientRect().top + region.scrollTop + offset
+  await wheelToHistoryTop(region, absolute)
+  await observeLayout()
+  witness.capture()
+  if (!covered.some(position => height(position) < before.get(position)!)) {
+    expectSavedReadingPlace(region, place, label)
+    return
+  }
+  expect(region.scrollTop, `${label}: newly measured rows do not move the requested scroll position`).toBe(absolute)
+  const rest = savedReadingPlace(region)
+  await act(nextAverageScrollFrame)
+  await observeLayout()
+  expect(region.scrollTop, `${label}: the requested position still holds after settling`).toBe(absolute)
+  expectSavedReadingPlace(region, rest, `${label}: the same saved source remains visible after settling`)
+}
+
+function historyControlsAfter(region: HTMLElement, content: HTMLElement): number {
+  return region.scrollHeight - (content.getBoundingClientRect().bottom - region.getBoundingClientRect().top + region.scrollTop)
+}
+
+function latestLoadingStatuses(region: HTMLElement) {
+  return [...region.querySelectorAll('[role="status"]')].filter(status => status.textContent === 'Loading latest messages…')
+}
+
+export function expectFreshLatestEnd(region: HTMLElement): void {
+  expect(latestLoadingStatuses(region), 'the completed fresh latest request no longer shows its loading status').toHaveLength(0)
+  expect(region.scrollHeight - region.scrollTop - region.clientHeight, 'takeover is checked at the genuine latest end').toBe(0)
+}
+
+function tailPlace(positions: readonly string[], height: (position: string) => number, distanceFromTail: number) {
+  let remaining = distanceFromTail
+  for (let index = positions.length - 1; index >= 0; index--) {
+    const position = positions[index]!
+    const span = height(position)
+    if (remaining <= span) return { position, top: remaining - span }
+    remaining -= span
+  }
+  throw new Error(`The fixture has no saved source ${distanceFromTail}px from the tail`)
+}
+
 export function watchSavedDraws(physicalHeight: (position: string) => number) {
   const selector = '[data-index][data-history-position]'
   const heights = new Map<string, number>()
   const changed = new Set<string>()
+  const readWindows = new Set<Map<string, Set<number>>>()
   let phase = 0
   const readRect = HTMLElement.prototype.getBoundingClientRect
   const offsetHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')
@@ -71,8 +148,14 @@ export function watchSavedDraws(physicalHeight: (position: string) => number) {
     const position = row.dataset.historyPosition!
     const supplied = physicalHeight(position)
     expect(supplied, 'every drawn saved identity has an independently supplied physical height').toBeGreaterThan(0)
-    expect(height ?? readRect.call(row).height, 'the DOM witness sees the supplied physical height, never a virtual estimate').toBe(supplied)
-    heights.set(position, supplied)
+    const observed = height ?? readRect.call(row).height
+    expect(observed, 'the DOM witness sees the supplied physical height, never a virtual estimate').toBe(supplied)
+    heights.set(position, observed)
+    for (const window of readWindows) {
+      const reads = window.get(position) ?? new Set<number>()
+      reads.add(observed)
+      window.set(position, reads)
+    }
     if (phase === 1) changed.add(position)
   }
   // Layout can read a connected row and remove it before the asynchronous
@@ -107,8 +190,14 @@ export function watchSavedDraws(physicalHeight: (position: string) => number) {
     collect(observer.takeRecords())
     for (const row of document.querySelectorAll<HTMLElement>(selector)) record(row)
   }
+  const heldHeight = (position: string, logicalRows: (position: string) => number) => heights.get(position) ?? logicalRows(position) * 80
   return {
-    heights, changed, capture,
+    heights, changed, capture, heldHeight,
+    watchReads() {
+      const heights = new Map<string, Set<number>>()
+      readWindows.add(heights)
+      return { heights, stop: () => { readWindows.delete(heights) } }
+    },
     change(changePhysicalInput: () => void) {
       capture()
       phase = 1
@@ -116,7 +205,7 @@ export function watchSavedDraws(physicalHeight: (position: string) => number) {
     },
     total(positions: readonly string[], logicalRows: (position: string) => number) {
       capture()
-      return positions.reduce((sum, position) => sum + (heights.get(position) ?? logicalRows(position) * 80), 0)
+      return positions.reduce((sum, position) => sum + heldHeight(position, logicalRows), 0)
     },
     stop() {
       try { collect(observer.takeRecords()) } finally {
@@ -128,13 +217,15 @@ export function watchSavedDraws(physicalHeight: (position: string) => number) {
   }
 }
 
-export async function leaveLatestByWheel(region: HTMLElement, observeLayout: () => Promise<void>): Promise<void> {
+export async function leaveLatestByWheel(
+  region: HTMLElement, observeLayout: () => Promise<void>, positions: readonly string[],
+): Promise<void> {
   await act(nextAverageScrollFrame)
   const startupMode = useChatStore.getState().history.viewMode
   if (startupMode !== 'latest') {
     const first = region.querySelector<HTMLElement>('[data-index]')
     const trace = writesToZero.get(region)?.stack ?? 'no changed write to zero recorded'
-    expect(startupMode, `POINT 4: startup mode before the first wheel (wheel count 0); scrollTop=${region.scrollTop}, scrollHeight=${region.scrollHeight}, clientHeight=${region.clientHeight}, first drawn index=${first?.dataset.index}\n${trace}`).toBe('latest')
+    expect(startupMode, `startup must follow latest before the first wheel (wheel count 0); scrollTop=${region.scrollTop}, scrollHeight=${region.scrollHeight}, clientHeight=${region.clientHeight}, first drawn index=${first?.dataset.index}\n${trace}`).toBe('latest')
   }
   await act(async () => { region.scrollTop = region.scrollHeight; await nextAverageScrollFrame() })
   await observeLayout()
@@ -142,23 +233,23 @@ export async function leaveLatestByWheel(region: HTMLElement, observeLayout: () 
   expect(region.scrollHeight, 'the newest-end starting point really overflows').toBeGreaterThan(region.clientHeight)
   expect(region.scrollHeight - region.scrollTop - region.clientHeight, 'the latest starting point is the genuine physical end').toBeLessThanOrEqual(1)
   const end = region.scrollTop
-  await act(async () => {
-    fireEvent.wheel(region, { deltaY: -400 })
-    region.scrollTop = end - 400
-    await nextAverageScrollFrame()
-  })
+  const content = region.querySelector<HTMLElement>('[data-history-content]')!
+  // All three journeys start with physical 80px rows at the recent end.
+  // Count backwards from the last fixture source, not forwards through
+  // estimates whose heights can change as the wheel draws new rows.
+  const firstWheel = tailPlace(positions, () => 80, region.clientHeight + 400 - historyControlsAfter(region, content))
+  await wheelToHistoryTop(region, end - 400)
   await observeLayout()
   await waitFor(() => expect(useChatStore.getState().history.viewMode, 'actual upward displacement after mount enters historical reading').toBe('historical'))
   expect(region.scrollTop, 'the reader physically left the latest end').toBeLessThan(end)
-  await act(async () => {
-    fireEvent.wheel(region, { deltaY: -region.scrollTop })
-    region.scrollTop = 0
-    await nextAverageScrollFrame()
-  })
+  expectSavedReadingPlace(region, firstWheel, 'the first wheel lands at its requested place')
+  await wheelToHistoryTop(region, 0)
   await observeLayout()
   await observeLayout()
   expect(useChatStore.getState().history.viewMode, 'the explicit upward journey continues to the first loaded source').toBe('historical')
   expect(region.scrollTop, 'no measured row lies above the initial average-change reading place').toBe(0)
+  const place = savedReadingPlace(region)
+  expect(place.position, 'the first loaded source is physically first visible').toBe(positions[0])
 }
 
 // A first/latest placement can have drawn both end windows. Revisit that
@@ -174,36 +265,76 @@ export async function revisitOldDraws(
     witness.capture()
     if (witness.changed.has(position)) continue
     const index = positions.indexOf(position)
-    const prefix = positions.slice(0, index).reduce((sum, item) => sum + (witness.heights.get(item) ?? logicalRows(item) * 80), 0)
-    const controls = content.getBoundingClientRect().top + region.scrollTop
+    const height = (item: string) => witness.heldHeight(item, logicalRows)
+    const prefix = positions.slice(0, index).reduce((sum, item) => sum + height(item), 0)
+    const controls = content.getBoundingClientRect().top - region.getBoundingClientRect().top + region.scrollTop
     const target = Math.min(controls + prefix, region.scrollHeight - region.clientHeight - 2)
-    await act(async () => {
-      fireEvent.wheel(region, { deltaY: target - region.scrollTop })
-      region.scrollTop = target
-      await nextAverageScrollFrame()
-    })
-    await observeLayout()
-    await observeLayout()
-    witness.capture()
+    await jumpWithinHistory(region, content, positions, witness, height, target - controls, async () => {
+      await observeLayout()
+      await observeLayout()
+    }, 'the revisit lands at its requested place')
     expect(useChatStore.getState().history.viewMode, 'revisiting supplied old samples never reaches the genuine latest end').toBe('historical')
   }
   expect([...beforeChange].filter(position => !witness.changed.has(position)), 'all previously drawn old-height inputs were genuinely drawn again under the new input').toStrictEqual([])
   expect(positions.filter(position => !witness.heights.has(position)).length, 'never-drawn sources still exist; the held-estimate oracle is not vacuous').toBeGreaterThan(0)
 }
 
-export async function beginFreshLatestReturn(region: HTMLElement, observeLayout: () => Promise<void>): Promise<void> {
+// Previsit the few rows that the real list may briefly draw above its old
+// window while making room for the incoming source. Leave the far prefix alone.
+export async function measureAbovePageWindow(
+  region: HTMLElement, content: HTMLElement, positions: readonly string[], witness: ReturnType<typeof watchSavedDraws>,
+  height: (position: string) => number, observeLayout: () => Promise<void>,
+): Promise<void> {
+  const place = savedReadingPlace(region)
+  const index = positions.indexOf(place.position)
+  expect(index, 'the reader is far enough inside the window to previsit five earlier rows').toBeGreaterThanOrEqual(5)
+  const prefix = (end: number) => positions.slice(0, end).reduce((sum, position) => sum + height(position), 0)
+  const controls = () => content.getBoundingClientRect().top - region.getBoundingClientRect().top + region.scrollTop
+  const higher = prefix(index - 5)
+  await jumpWithinHistory(region, content, positions, witness, height, higher, async () => {
+    await observeLayout()
+    await observeLayout()
+  }, 'the previsit lands above the historical page-load window')
+  const target = prefix(index) - place.top
+  await wheelToHistoryTop(region, controls() + target)
+  await observeLayout()
+  await observeLayout()
+  witness.capture()
+  expectSavedReadingPlace(region, place, 'the previsit returns to the same historical page-load place')
+}
+
+export async function beginFreshLatestReturn(
+  region: HTMLElement, observeLayout: () => Promise<void>, positions: readonly string[], witness: ReturnType<typeof watchSavedDraws>,
+  height: (position: string) => number, loadingStatusHeight: number,
+): Promise<void> {
   expect(useChatStore.getState().history.viewMode, 'ordinary return starts from historical reading').toBe('historical')
-  const positions = useChatStore.getState().history.readerPositions
-  await act(async () => {
-    fireEvent.wheel(region, { deltaY: region.scrollHeight })
-    region.scrollTop = region.scrollHeight
-    await nextAverageScrollFrame()
+  const reader = useChatStore.getState().history.readerPositions
+  const content = region.querySelector<HTMLElement>('[data-history-content]')!
+  // Draw the last viewport before the final two-pixel move. That lets us see
+  // the saved line at the requested end before the scroll event starts a read.
+  const nearEnd = region.scrollHeight - region.clientHeight - 2
+  if (region.scrollTop !== nearEnd) {
+    const controls = content.getBoundingClientRect().top - region.getBoundingClientRect().top + region.scrollTop
+    await jumpWithinHistory(region, content, positions, witness, height, nearEnd - controls, observeLayout,
+      'the reader reaches two pixels above the historical end without a latest read')
+  }
+  expect(region.scrollHeight - region.scrollTop - region.clientHeight, 'the reader stops two pixels short before requesting latest').toBe(2)
+  expect(useChatStore.getState().history.requests.latest.status, 'the near-end stop did not request latest').toBe('idle')
+  const trailingBefore = historyControlsAfter(region, content)
+  const expectedEnd = tailPlace(positions, height, region.clientHeight - trailingBefore)
+  await wheelToHistoryTop(region, region.scrollHeight, () => {
+    expect(latestLoadingStatuses(region), 'the loading status has not appeared before scroll is delivered').toHaveLength(0)
+    expect(region.scrollHeight - region.scrollTop - region.clientHeight, 'the wheel reaches the old window end before loading starts').toBe(0)
+    expectSavedReadingPlace(region, expectedEnd, 'first visible saved line before the latest request starts')
   })
   await observeLayout()
   await waitFor(() => expect(useChatStore.getState().history.requests.latest.status, 'real downward input starts a fresh latest HTTP request').toBe('loading'))
-  const reached = savedReadingPlace(region)
+  expect(latestLoadingStatuses(region), 'exactly one pending latest status extends the scroller').toHaveLength(1)
+  expect(historyControlsAfter(region, content) - trailingBefore, 'the extra space comes only from the latest loading status').toBe(loadingStatusHeight)
+  expect(region.scrollHeight - region.scrollTop - region.clientHeight, 'the pending loading status is the entire gap below the old end').toBe(loadingStatusHeight)
+  expectSavedReadingPlace(region, expectedEnd, 'the loading status does not move the saved line')
   await observeLayout()
   await observeLayout()
-  expect(useChatStore.getState().history.readerPositions, 'a pending latest read retains the complete old reader').toBe(positions)
-  expectSavedReadingPlace(region, reached, 'while the real latest response is held back')
+  expect(useChatStore.getState().history.readerPositions, 'a pending latest read retains the complete old reader').toBe(reader)
+  expectSavedReadingPlace(region, expectedEnd, 'while the real latest response is held back')
 }

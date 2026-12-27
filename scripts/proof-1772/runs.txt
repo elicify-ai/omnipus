@@ -115,5 +115,8 @@
 #done observed-average-above-reader ours unit bash scripts/proof-1772/unit.sh observed average-above-reader
 #done observed-average-only ours unit bash scripts/proof-1772/unit.sh observed average-only
 #done observed-measurement-lifecycle ours unit bash scripts/proof-1772/unit.sh observed measurement-lifecycle
-joined-list-offset joined-fault-list-offset page sha256sum tests/e2e/chat-hidden-measurement.spec.ts && npx playwright test tests/e2e/chat-hidden-measurement.spec.ts --config scripts/proof-1772/hidden.config.ts --workers 1 --retries 0 --reporter list
-joined-list-watch joined,joined-fault-list-offset page npx playwright test scripts/proof-1772/hidden-watch.spec.ts --config scripts/proof-1772/hidden.config.ts --workers 1 --retries 0 --reporter list
+#done joined-list-offset joined-fault-list-offset page sha256sum tests/e2e/chat-hidden-measurement.spec.ts && npx playwright test tests/e2e/chat-hidden-measurement.spec.ts --config scripts/proof-1772/hidden.config.ts --workers 1 --retries 0 --reporter list
+#done joined-list-watch joined,joined-fault-list-offset page npx playwright test scripts/proof-1772/hidden-watch.spec.ts --config scripts/proof-1772/hidden.config.ts --workers 1 --retries 0 --reporter list
+average-plain ours unit bash scripts/proof-1772/average.sh plain
+average-planted ours unit bash scripts/proof-1772/average.sh planted
+average-types-lint ours unit bash scripts/proof-1772/average.sh types-lint

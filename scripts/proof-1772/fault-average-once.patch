@@ -1,0 +1,16 @@
+--- a/src/components/chat/ChatMessageList.tsx
++++ b/src/components/chat/ChatMessageList.tsx
+@@ -404,11 +404,11 @@
+     // cause the next (#1772). While a person reads older messages it waits:
+     // the list would change its height under a scroll bar they hold.
+     const average = averageRow()
+-    if (average === estimatedWith.current || (viewport.historical && !awaitsAverage.current)) return
++    if (average === estimatedWith.current) return
+     awaitsAverage.current = false
+     estimatedWith.current = average
+     reestimateRows(virtualizer, heldOffset)
+-  }, [virtualizer, measuredHeights, averageRow, heldOffset, viewport.historical, rowKeys, rowsDrawn])
++  }, [virtualizer, measuredHeights, averageRow, heldOffset, viewport.historical, rowKeys, rowsDrawn, averageRow()])
+   useLayoutEffect(() => {
+     // Know the height of every drawn row before the browser paints. While the
+     // list scrolls, the virtualizer leaves a newly drawn row to its resize
