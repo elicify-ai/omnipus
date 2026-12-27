@@ -132,11 +132,15 @@ class FakeMediaStream {
   }
 }
 
+const realClockSessions = new Set<BrowserWebRTCSession>()
+
 beforeEach(() => {
   vi.stubGlobal('MediaStream', FakeMediaStream)
 })
 
 afterEach(() => {
+  for (const session of realClockSessions) session.stop()
+  realClockSessions.clear()
   vi.unstubAllGlobals()
 })
 
@@ -242,6 +246,7 @@ describe('BrowserWebRTCSession — happy path', () => {
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
     machine.onStream(onStream)
 
+    realClockSessions.add(machine)
     machine.start(sendOffer)
     await flush()
 
@@ -279,6 +284,7 @@ describe('BrowserWebRTCSession — happy path', () => {
     const onStream = vi.fn()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
     machine.onStream(onStream)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
     machine.applyAnswer({ type: 'browser_webrtc_answer', sdp: 'sdp', capture_id: 'capture-1', capture_generation: 1, offer_id: 1 })
@@ -305,6 +311,7 @@ describe('BrowserWebRTCSession — happy path', () => {
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
     machine.onInputChannelOpen(onOpen)
     machine.onInputChannelClose(onClose)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await flush()
 
@@ -319,6 +326,7 @@ describe('BrowserWebRTCSession — happy path', () => {
   it('start() is idempotent while already offering or connected — a second call never creates a second RTCPeerConnection', async () => {
     const pcFactory = vi.fn(() => asRTCPeerConnection(makeFakePc()))
     const machine = new BrowserWebRTCSession({ pcFactory })
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await flush()
     machine.start(vi.fn())
@@ -334,6 +342,7 @@ describe('BrowserWebRTCSession — _beginOffer defensive "at most one PC" guard 
     const pcFactory = () => asRTCPeerConnection(pcs[call++])
     const machine = new BrowserWebRTCSession({ pcFactory })
 
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await flush()
     expect(call).toBe(1)
@@ -410,6 +419,7 @@ describe('BrowserWebRTCSession — input data-channel routing', () => {
   it('sendInput sends the given JSON string over the data channel and returns true when it is open', async () => {
     const pc = makeFakePc()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await flush()
     pc.dataChannel.readyState = 'open'
@@ -423,6 +433,7 @@ describe('BrowserWebRTCSession — input data-channel routing', () => {
   it('sendInput returns false and does not call send when the data channel is not open', async () => {
     const pc = makeFakePc()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await flush()
     // readyState defaults to 'connecting' — never opened.
@@ -444,6 +455,7 @@ describe('BrowserWebRTCSession — input data-channel routing', () => {
       throw new Error('channel closed mid-send')
     })
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await flush()
     pc.dataChannel.readyState = 'open'
@@ -467,6 +479,7 @@ describe('BrowserWebRTCSession — fallback triggers', () => {
       retryDelayMs: 100_000,
     })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
 
@@ -485,6 +498,7 @@ describe('BrowserWebRTCSession — fallback triggers', () => {
       answerTimeoutMs: 20,
     })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
     machine.applyAnswer({ type: 'browser_webrtc_answer', sdp: 'sdp', capture_id: 'capture-1', capture_generation: 1, offer_id: 1 })
@@ -500,6 +514,7 @@ describe('BrowserWebRTCSession — fallback triggers', () => {
     const onFallback = vi.fn()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc), retryDelayMs: 100_000 })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
     machine.applyAnswer({ type: 'browser_webrtc_answer', sdp: 'sdp', capture_id: 'capture-1', capture_generation: 1, offer_id: 1 })
@@ -521,6 +536,7 @@ describe('BrowserWebRTCSession — fallback triggers', () => {
       disconnectedGraceMs: 40,
     })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToConnected(pc)
 
@@ -545,6 +561,7 @@ describe('BrowserWebRTCSession — fallback triggers', () => {
       retryDelayMs: 100_000,
     })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToConnected(pc)
 
@@ -564,6 +581,7 @@ describe('BrowserWebRTCSession — hasConnectedOnce + extended first-attempt ans
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
     expect(machine.hasConnectedOnce).toBe(false)
 
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
     expect(machine.hasConnectedOnce).toBe(false)
@@ -772,6 +790,7 @@ describe('BrowserWebRTCSession — single automatic retry', () => {
     const machine = new BrowserWebRTCSession({ pcFactory, answerTimeoutMs: 15, firstAnswerTimeoutMs: 15, retryDelayMs: 1_000_000 })
     machine.onFallback(onFallback)
 
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pcs[0])
     await wait(40) // exhausts the (very long) retry budget by fallback #1
@@ -794,6 +813,7 @@ describe('BrowserWebRTCSession — applyState', () => {
     const onFallback = vi.fn()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await flush()
 
@@ -808,6 +828,7 @@ describe('BrowserWebRTCSession — applyState', () => {
     const onFallback = vi.fn()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await flush()
 
@@ -819,6 +840,7 @@ describe('BrowserWebRTCSession — applyState', () => {
   it('is a no-op when available:true — starting a session on an available signal is the caller\'s job, not applyState\'s', async () => {
     const pc = makeFakePc()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToConnected(pc)
 
@@ -846,6 +868,7 @@ describe('BrowserWebRTCSession — applyState honors active:false after connecti
     const onFallback = vi.fn()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToConnected(pc)
 
@@ -861,6 +884,7 @@ describe('BrowserWebRTCSession — applyState honors active:false after connecti
     const onFallback = vi.fn()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToConnected(pc)
 
@@ -874,6 +898,7 @@ describe('BrowserWebRTCSession — applyState honors active:false after connecti
     const onFallback = vi.fn()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc), retryDelayMs: 100_000 })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
 
@@ -888,6 +913,7 @@ describe('BrowserWebRTCSession — applyState honors active:false after connecti
     const onFallback = vi.fn()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToConnected(pc)
 
@@ -919,6 +945,7 @@ describe('BrowserWebRTCSession — applyState reacts promptly to a reported reas
       retryDelayMs: 100_000,
     })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
     expect(machine.state).toBe('offering')
@@ -943,6 +970,7 @@ describe('BrowserWebRTCSession — applyState reacts promptly to a reported reas
       retryDelayMs: 100_000,
     })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
 
@@ -965,6 +993,7 @@ describe('BrowserWebRTCSession — applyState reacts promptly to a reported reas
       retryDelayMs: 100_000,
     })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
 
@@ -984,6 +1013,7 @@ describe('BrowserWebRTCSession — applyState reacts promptly to a reported reas
       retryDelayMs: 100_000,
     })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
 
@@ -997,6 +1027,7 @@ describe('BrowserWebRTCSession — applyState reacts promptly to a reported reas
     const onFallback = vi.fn()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc), retryDelayMs: 100_000 })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToConnected(pc)
 
@@ -1014,6 +1045,7 @@ describe('BrowserWebRTCSession — applyState reacts promptly to a reported reas
       return asRTCPeerConnection(pc)
     }
     const machine = new BrowserWebRTCSession({ pcFactory, firstAnswerTimeoutMs: 100_000, retryDelayMs: 40 })
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pcs[0])
 
@@ -1032,6 +1064,7 @@ describe('BrowserWebRTCSession — applyState reacts promptly to a reported reas
     const onFallback = vi.fn()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
 
@@ -1055,6 +1088,7 @@ describe('BrowserWebRTCSession — sendOffer failure (MED, fix-wave B)', () => {
     })
     machine.onFallback(onFallback)
     const sendOffer = vi.fn(() => false)
+    realClockSessions.add(machine)
     machine.start(sendOffer)
     await driveToOfferSent(pc)
 
@@ -1069,6 +1103,7 @@ describe('BrowserWebRTCSession — sendOffer failure (MED, fix-wave B)', () => {
     const onFallback = vi.fn()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn()) // vi.fn() returns undefined, not a boolean
     await driveToOfferSent(pc)
 
@@ -1209,6 +1244,7 @@ describe('BrowserWebRTCSession — stop()', () => {
       retryDelayMs: 20,
     })
     machine.onFallback(onFallback)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
 
@@ -1228,6 +1264,7 @@ describe('BrowserWebRTCSession — stop()', () => {
   it('closes an active (connected) peer connection and data channel', async () => {
     const pc = makeFakePc()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToConnected(pc)
 
@@ -1408,6 +1445,7 @@ describe('gateway-supplied ICE servers', () => {
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc) })
     machine.setICEServers([{ urls: ['turn:203.0.113.9:30000'], username: 'u', credential: 'c' }])
     const sendOffer = vi.fn(() => true)
+    realClockSessions.add(machine)
     machine.start(sendOffer)
     await vi.waitFor(() => expect(pc.createOffer).toHaveBeenCalled())
     machine.stop()
@@ -1422,6 +1460,7 @@ describe('BrowserWebRTCSession — capture and attempt identity', () => {
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(peers.shift()!), maxRetries: 0 })
     const onStream = vi.fn()
     machine.onStream(onStream)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(oldPc)
     const staleTrack = oldPc.ontrack!
@@ -1442,6 +1481,7 @@ describe('BrowserWebRTCSession — capture and attempt identity', () => {
   it('rejects an unbound answer without applying it to a peer', async () => {
     const pc = makeFakePc()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc), maxRetries: 0 })
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
     expect(machine.applyAnswer({ type: 'browser_webrtc_answer', sdp: 'unbound' })).toBe(false)
@@ -1454,6 +1494,7 @@ describe('BrowserWebRTCSession — capture and attempt identity', () => {
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc), maxRetries: 0 })
     const send = vi.fn()
     const expected = { captureId: 'capture-current', generation: 2 }
+    realClockSessions.add(machine)
     machine.start(send, expected)
     expected.captureId = 'mutated-by-caller'
     expected.generation = 3
@@ -1475,6 +1516,7 @@ describe('BrowserWebRTCSession — capture and attempt identity', () => {
     const peers = [oldPc, newPc]
     const send = vi.fn()
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(peers.shift()!), maxRetries: 0 })
+    realClockSessions.add(machine)
     machine.start(send)
     await driveToOfferSent(oldPc)
     machine.stop()
@@ -1496,6 +1538,7 @@ describe('BrowserWebRTCSession — capture and attempt identity', () => {
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc), maxRetries: 0 })
     const onStream = vi.fn()
     machine.onStream(onStream)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
     const stream = {} as MediaStream
@@ -1512,6 +1555,7 @@ describe('BrowserWebRTCSession — capture and attempt identity', () => {
     const machine = new BrowserWebRTCSession({ pcFactory: () => asRTCPeerConnection(pc), maxRetries: 0 })
     const onStream = vi.fn()
     machine.onStream(onStream)
+    realClockSessions.add(machine)
     machine.start(vi.fn())
     await driveToOfferSent(pc)
     machine.applyAnswer({ type: 'browser_webrtc_answer', sdp: 'answer', capture_id: 'capture-1', capture_generation: 1, offer_id: 1 })
