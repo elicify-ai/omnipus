@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -167,7 +166,7 @@ func startRecording(ctx context.Context, scope turnScope, aud *audit.Logger, vid
 			rec.ended = true
 			rec.mu.Unlock()
 			rec.forget(false)
-			if removeErr := os.Remove(rec.place); removeErr != nil { // only this folder, and only empty
+			if removeErr := rec.remove(rec.folder); removeErr != nil { // only this folder, and only empty
 				logger.WarnCF("browser", "The folder of a recording that did not start could not be removed",
 					map[string]any{"folder": rec.folder, "error": removeErr.Error()})
 			}

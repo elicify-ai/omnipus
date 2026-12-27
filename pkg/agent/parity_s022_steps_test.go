@@ -69,7 +69,8 @@ var parityS022PNG = []byte{
 // membership ambiguous.)
 
 // parityS022ChromePath finds a real Chrome and FAILS when none exists — the
-// parity suite's contract (fail, never skip). Same sources as the browser
+// parity suite's contract; only linux/arm64 without any Chrome skips
+// (browserpages.SkipIfLinuxArm64HasNoChrome). Same sources as the browser
 // package's own gate (env override, $PATH, macOS app bundles, a managed
 // Chrome-for-Testing download via the browser package's exported installer).
 func parityS022ChromePath(t *testing.T) string {
@@ -98,6 +99,9 @@ func parityS022ChromePath(t *testing.T) string {
 	}
 	bin, err := browser.EnsureChromium(context.Background(),
 		filepath.Join(os.TempDir(), "omnipus-shared-test-chromium"))
+	if err != nil {
+		browserpages.SkipIfLinuxArm64HasNoChrome(t)
+	}
 	require.NoError(t, err,
 		"no real Chrome could be obtained — S-022 must FAIL rather than skip, because a gate that did not run has answered nothing")
 	require.NotEmpty(t, bin, "Chrome-for-Testing resolution returned an empty path")

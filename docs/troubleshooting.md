@@ -62,7 +62,7 @@ When a wait runs out, cleanup continues and the log shows a warning such as `Clo
 | The agent says | What to do |
 |---|---|
 | The open page is one address, the login is for another | The page is not the website the login was saved for. If it is a website you trust, let the agent ask for a login for that address; otherwise do not go on there |
-| No login is saved, and it cannot ask for one | Store it in a web-app chat with this agent, if it may request a login. Or ask an agent that may |
+| No login is saved, and it cannot ask for one | Store it in a web-app chat with this agent, if it may request a login. Or ask an agent that may, or sign in yourself in the browser |
 | No login is saved, and nobody can be asked in this run | Store the login first in a web-app chat with that agent, then [approve it for the task](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website) |
 | The login is not approved for this task | Tick the login under **Website logins** in the task's Calendar entry |
 | It could not be checked whether the login is approved | Omnipus could not read the task or its chat at that moment. This says nothing about your approval. Let the agent try again; if that doesn't help, check the gateway log |

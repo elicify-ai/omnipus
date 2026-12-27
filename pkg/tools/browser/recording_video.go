@@ -9,7 +9,6 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"strconv"
 	"strings"
@@ -258,7 +257,7 @@ func startRecordingVideo(ctx context.Context, rec *recording) (*recordingVideo, 
 		}
 		v.end()
 		<-v.written
-		return nil, errors.Join(err, os.Remove(file.Name()))
+		return nil, errors.Join(err, rec.remove(rec.folder+"/"+recordingVideoFile))
 	}
 	return v, nil
 }
@@ -266,44 +265,35 @@ func startRecordingVideo(ctx context.Context, rec *recording) (*recordingVideo, 
 // createFile makes an empty file in the folder of the recording, through the path
 // check, and opens it for a file that grows.
 func (rec *recording) createFile(name string) (*os.File, error) {
-	path, refusal := saveInWorkFolder(rec.ctx, recordingTool, rec.scope.files, rec.folder+"/"+name, nil)
-	if refusal != nil {
+	if _, refusal := saveInWorkFolder(rec.ctx, recordingTool, rec.scope.files, rec.folder+"/"+name, nil); refusal != nil {
 		return nil, errors.New(refusal.ContentForLLM())
 	}
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+	// The folder may have been replaced by a link in between: checked again here.
+	handle, err := rec.resolve(rec.folder + "/" + name)
 	if err != nil {
 		return nil, err
 	}
-	if err := rec.isInFolder(file, name); err != nil {
-		return nil, errors.Join(err, file.Close())
-	}
-	return file, nil
+	defer handle.Close()
+	return handle.OpenAppend()
 }
 
-// isInFolder checks that an opened file is the one that the path check allows: the
-// folder may have been replaced by a link in between.
-func (rec *recording) isInFolder(file *os.File, name string) error {
-	opened, err := file.Stat()
-	if err != nil {
-		return err
-	}
+// resolve passes a path in the working folder through the path check.
+func (rec *recording) resolve(path string) (*tools.PathHandle, error) {
 	policy, err := tools.ResolveTurnFSPolicy(rec.ctx, rec.scope.files.agentHome, rec.scope.files.restrict)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	handle, err := tools.ResolvePath(rec.ctx, policy, recordingTool, "", tools.FSOpWrite, rec.folder+"/"+name)
+	return tools.ResolvePath(rec.ctx, policy, recordingTool, "", tools.FSOpWrite, path)
+}
+
+// remove removes a file or the empty folder that this recording made.
+func (rec *recording) remove(path string) error {
+	handle, err := rec.resolve(path)
 	if err != nil {
 		return err
 	}
 	defer handle.Close()
-	allowed, err := handle.Stat()
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(opened, allowed) {
-		return fmt.Errorf("%s was replaced while it was made: %w", name, fs.ErrInvalid)
-	}
-	return nil
+	return handle.Remove()
 }
 
 // piece takes one piece. It only puts it in line.
@@ -431,7 +421,7 @@ func (v *recordingVideo) stop(ctx context.Context) error {
 	switch {
 	case v.bytes == 0:
 		err = errors.Join(errors.New("no picture arrived"), err, v.fileErr)
-		if removeErr := os.Remove(v.file.Name()); removeErr != nil { // the empty file made here
+		if removeErr := v.rec.remove(v.rec.folder + "/" + recordingVideoFile); removeErr != nil { // the empty file made here
 			logger.WarnCF("browser", "The empty video of a recording could not be removed",
 				map[string]any{"error": removeErr.Error()})
 		}

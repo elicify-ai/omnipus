@@ -56,8 +56,8 @@ code.addEventListener('input', () => { if (code.value.length === 6) { code.remov
 			require.NotContains(t, res.ForLLM, code)
 			if tc.wrong {
 				require.True(t, res.IsError, res.ForLLM)
-				require.Contains(t, res.ForLLM, "the page changed what was entered, so the field does not hold the person's code. "+
-					"Look at the page before you ask again")
+				require.Equal(t, "browser_type: the page changed what was entered, so the field does not hold the person's code. "+
+					"Look at the page before you ask again", res.ForLLM)
 				require.NotContains(t, res.ForLLM, tc.holds)
 				require.Equal(t, tools.SignInNotTyped, s.card.closed[0])
 				return

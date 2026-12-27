@@ -80,6 +80,10 @@ function installHttpEdge(seed: Task[] = [], refuseCreate = false) {
     if (method === 'GET' && url.pathname === `/api/v1/workspaces/${WORKSPACE}/delegation`) {
       return jsonResponse(delegation)
     }
+    if (method === 'GET' && url.pathname === '/api/v1/secrets') {
+      // The event editor lists the stored website logins; none is stored here.
+      return jsonResponse([])
+    }
     if (method === 'GET' && url.pathname === '/api/v1/tasks/occurrences') {
       // No repeating triggers are seeded in this narrow test; the real hook
       // still makes/validates its own HTTP request and the real mapper runs.

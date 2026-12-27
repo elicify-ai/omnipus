@@ -5,7 +5,7 @@
 // Oracle: the spec's two tables, never today's markup. Boundary: the REST
 // functions are doubled; the store and the component are real.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ApiError } from '@/lib/api-error'
 import type { SecretRequestFrame, SessionStateSecretRequest } from '@/lib/api/generated/asyncapi-types'
@@ -54,6 +54,9 @@ function closeFromServer(state: EndState, requestId = 'step-1') {
 const answer = (kind: 'accepted' | 'not-pending', state: EndState) => ({ kind, state: { request_id: 'step-1', state, updated_at: AT } })
 const readOut = (element: HTMLElement) => (element.getAttribute('aria-describedby') ?? '').split(' ')
   .map((id) => document.getElementById(id)?.textContent ?? '').join(' ')
+
+/** The one status inside the card. Each button brings its own for "in progress"; those stand outside the card. */
+const cardStatus = () => within(screen.getByTestId('secret-request-card')).getByRole('status')
 
 beforeEach(() => {
   api.submit.mockReset()
@@ -174,9 +177,10 @@ describe('Sign-in step without a field', () => {
 
   it('closes by itself as "Done." and announces it in a status that was there before', () => {
     open(step([]))
-    const statuses = screen.getAllByRole('status')
+    const status = cardStatus()
     closeFromServer('submitted')
-    expect(statuses.filter((status) => status.isConnected && status.textContent === 'Done.')).toHaveLength(1)
+    expect(status).toBeInTheDocument()
+    expect(status.textContent).toBe('Done.')
   })
 })
 
@@ -217,6 +221,31 @@ describe('Focus when the card appears', () => {
       open(step(CODE_FIELD))
       expect(screen.getByLabelText(/^Code/)).toHaveFocus()
       expect(screen.getAllByRole('status').map((status) => status.textContent).join('')).toBe('')
+    } finally { box.remove() }
+  })
+})
+
+describe('The one status of a card', () => {
+  it('stays the same element from the announcement through a refusal to the end, with one text at a time', async () => {
+    const box = document.createElement('textarea')
+    box.setAttribute('data-testid', 'chat-input')
+    box.value = 'no SMS'
+    document.body.append(box)
+    try {
+      open(step(CODE_FIELD))
+      const status = cardStatus()
+      expect(status.textContent).toBe('Mia needs your help to sign in. The website sent a code to your phone.')
+      let refuse: (error: Error) => void = () => {}
+      api.submit.mockReturnValueOnce(new Promise((_resolve, reject) => { refuse = reject }))
+      await userEvent.setup().type(screen.getByLabelText(/^Code/), `${CODE}{Enter}`)
+      expect(cardStatus()).toBe(status)
+      expect(status.textContent).toBe('Submitting…')
+      await act(async () => refuse(new ApiError(400, 'refused')))
+      expect(cardStatus()).toBe(status)
+      expect(status.textContent).toMatch(/^Not sent: /)
+      closeFromServer('expired')
+      expect(cardStatus()).toBe(status)
+      expect(status.textContent).toBe('Time is up — nothing was entered. Write to the agent to try again.')
     } finally { box.remove() }
   })
 })

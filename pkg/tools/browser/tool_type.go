@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -236,6 +237,10 @@ func (ff *formFill) singleResult() *tools.ToolResult {
 			handed.ForLLM += " The field was filled before that."
 		}
 		return handed
+	}
+	var whole codeError
+	if errors.As(stopped, &whole) && stopped.Error() == whole.Error() {
+		return tools.ErrorResult(ff.tool + ": " + whole.Error())
 	}
 	return tools.ErrorResult(ff.reason(f, stopped) + ".")
 }

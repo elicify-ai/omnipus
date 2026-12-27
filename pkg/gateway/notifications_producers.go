@@ -230,6 +230,9 @@ func taskNotifier(store *notifications.Store, emitter notificationEmitter, getCf
 // run that did not fail. The whole reason is masked before it is shortened
 // (§15.1).
 func taskFailureBody(kind string, ev agent.TaskNotificationEvent) string {
+	if strings.TrimSpace(ev.AgentReason) == "" {
+		return ev.Cause // no reason, so there is nothing to mask
+	}
 	reason := strings.Join(strings.Fields(maskBeforeShortening(kind, ev.TaskID, ev.AgentReason)), " ")
 	if reason == "" {
 		return ev.Cause

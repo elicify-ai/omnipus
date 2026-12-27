@@ -174,7 +174,7 @@ Click or tap a card or List row and the task detail panel slides in. The separat
 
 - Change the status, assign a different agent, or move the task to another plan.
 - Edit the goal, priority, tags, dependencies, due date, and checklist.
-- Choose under **Website logins**, directly below **Agent**, which of the agent's website logins the task may use when it runs by itself. A tick is saved at once. If saving is refused, the tick goes back and the panel shows the reason. When you assign another agent, all approvals end. See [website logins in the Calendar](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website).
+- Choose under **Website logins**, directly below **Agent**, which of the agent's website logins the task may use when it runs by itself. A tick is saved at once. While it is being saved, the boxes are locked. A task can have at most 20 website logins. If saving is refused, the tick goes back and the panel shows the reason. When you assign another agent, all approvals end. See [website logins in the Calendar](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website).
 - Press **Start Task** while it is idle, **Retry** after a failure, or **Stop/Clear goal loop** while it runs. Stop and Delete both ask for confirmation.
 - Press **Open in Chat** to read the run's conversation, once it has run.
 - Read the **Run history**: one row per attempt, its outcome, and a link into that run's chat. Above it sit the latest verdicts on each acceptance criterion, with the evidence behind them — the judge is explained in [goals](goals.md).
