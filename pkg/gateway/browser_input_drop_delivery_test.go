@@ -89,7 +89,7 @@ func TestGatewayRateRefusalDropsInputInsteadOfFinishingIt(t *testing.T) {
 		}
 		return false, ""
 	})
-	started := time.Now()
+	freezeGatewayInputRateWindow(t, c)
 	for seq := 1; seq <= 102; seq++ {
 		c.send(t, seq, 0, fmt.Sprintf(`{"kind":"text","text":"input-%d"}`, seq))
 	}
@@ -108,7 +108,6 @@ func TestGatewayRateRefusalDropsInputInsteadOfFinishingIt(t *testing.T) {
 	}
 	require.Equal(t, gatewayInputReceipt(9, 102, true), c.next(t), "adjacent refusals must give exactly one drop receipt through 102")
 	require.Equal(t, gatewayInputReceipt(8, 103, false), c.next(t), "the accepted scroll must finish only after the drop receipt")
-	require.Less(t, time.Since(started), time.Second, "fixture did not exercise one rate window")
 	for seq := 1; seq <= 100; seq++ {
 		select {
 		case got := <-commands:

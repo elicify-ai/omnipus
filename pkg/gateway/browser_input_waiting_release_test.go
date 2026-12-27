@@ -46,10 +46,11 @@ func TestGatewayWaitingExpiryReleasesHeldButtonAfterRunningInput(t *testing.T) {
 	// Use real time only to stagger receipt on native channels. The exact
 	// queue boundary is exercised separately with a controlled clock.
 	select {
-	case <-time.After(500 * time.Millisecond):
+	case <-time.After(time.Until(sentWaiting.Add(1500 * time.Millisecond))):
 	case <-c.ctx.Done():
 		t.Fatal("connection closed before the first input could finish")
 	}
+	earliestActiveStart := time.Now()
 	first <- struct{}{}
 	next("running")
 	require.Equal(t, gatewayInputReceipt(8, 1, false), c.next(t))
@@ -61,10 +62,14 @@ func TestGatewayWaitingExpiryReleasesHeldButtonAfterRunningInput(t *testing.T) {
 		t.Fatal("connection closed while the waiting input expired")
 	}
 	require.Empty(t, commands, "release must not run ahead of the younger running input")
+	c.send(t, 4, 1, `{"kind":"text","text":"fresh"}`)
+	// The running input cannot start before the first answer was released.
+	// It keeps about 1.4 s after the 3.1 s check, even on a busy runner.
+	require.GreaterOrEqual(t, time.Until(earliestActiveStart.Add(3*time.Second)), time.Second,
+		"fixture must still be clearly before the running input's own 3 s cutoff")
 	second <- struct{}{}
 	require.Equal(t, gatewayInputReceipt(8, 2, false), c.next(t))
 	require.Equal(t, gatewayInputReceipt(9, 3, true), c.next(t))
-	c.send(t, 4, 1, `{"kind":"text","text":"fresh"}`)
 	next("mouseReleased")
 	next("fresh")
 	require.Equal(t, gatewayInputReceipt(8, 4, false), c.next(t))

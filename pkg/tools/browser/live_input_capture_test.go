@@ -202,7 +202,7 @@ func TestLiveInputOwnedReleaseSurvivesCaptureTransition(t *testing.T) {
 	if !cs.CommitFrameBoundary(frame.Generation, "target-a", 123) {
 		t.Fatal("fixture boundary rejected")
 	}
-	in := LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft", KeyCode: 16, CaptureID: frame.CaptureID, CaptureGeneration: frame.Generation}
+	in := LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft", KeyCode: 16}
 	if err := lv.dispatchInput("viewer", in); err != nil {
 		t.Fatal(err)
 	}
