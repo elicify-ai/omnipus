@@ -115,7 +115,7 @@ func TestStartupContextAcceptedBrowserOutlivesHandshakeCaller(t *testing.T) {
 	cancelCaller()
 	operation, done := context.WithTimeout(root, time.Second)
 	defer done()
-	_, err = target.GetTargets().Do(cdp.WithExecutor(operation, chromedp.FromContext(root).Browser))
+	_, err = cdp.Call(operation, chromedp.FromContext(root).Browser, target.GetTargets, target.GetTargetsParams{})
 	if err != nil {
 		t.Fatalf("accepted browser lost CDP after handshake caller canceled: %v", err)
 	}

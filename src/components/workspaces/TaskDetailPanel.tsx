@@ -23,6 +23,8 @@ import {
 } from '@/lib/api'
 import type { Task, TaskUpdateRequest, AcceptanceCriterion } from '@/lib/api'
 import { TagInput } from '@/components/workspaces/TagInput'
+import { TaskWebsiteLogins } from '@/components/workspaces/TaskWebsiteLogins'
+import { useTaskWebsiteLogins } from '@/components/workspaces/useTaskWebsiteLogins'
 import { JoinMemberCheckbox, WriteSetField } from '@/components/workspaces/PlanMemberFields'
 import { AcceptanceCriteriaEditor } from '@/components/workspaces/AcceptanceCriteriaEditor'
 import { DefinitionOfDoneEditor } from '@/components/workspaces/DefinitionOfDoneEditor'
@@ -381,6 +383,35 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
     setIsJoinDraft(server.is_join)
   }, [planMemberServerState])
 
+  // Website logins this task may use unattended (browser-agent-parity FR-051).
+  // Held optimistically for the same reasons as the plan-member fields above:
+  // two quick ticks must both be in the second PATCH.
+  // A newly chosen agent's logins show at once; they can be ticked as soon as
+  // the change has arrived, because until then the server would refuse them.
+  const [agentOnItsWay, setAgentOnItsWay] = useState<string | null>(null)
+  useEffect(() => { setAgentOnItsWay(null) }, [task?.id, task?.agent_id])
+  const websiteLogins = useTaskWebsiteLogins({
+    agentId: agentOnItsWay ?? task?.agent_id ?? '',
+    savedAgentId: task?.agent_id ?? '',
+    workspaceId: task?.workspace_id ?? '',
+    approved: task?.approved_logins,
+    enabled: task != null && task.surface !== 'heartbeat',
+  })
+  const loginSavesInFlight = useRef(0)
+  // Every tick sends the complete list, so a second save next to the first could
+  // be overwritten by it. The boxes are locked until the running save is through.
+  const [loginsLocked, setLoginsLocked] = useState(false)
+  function touchesWebsiteLogins(data: TaskUpdateRequest): boolean {
+    return 'approved_login_references' in data || 'agent_id' in data
+  }
+  useEffect(() => { websiteLogins.reset() }, [task?.id])
+  // The server's own approvals take over once they change and none of our
+  // saves is still on its way.
+  const approvedOnServer = JSON.stringify([task?.id, task?.agent_id, task?.approved_logins ?? []])
+  useEffect(() => {
+    if (loginSavesInFlight.current === 0) websiteLogins.adoptSaved()
+  }, [approvedOnServer])
+
   const { mutate: doUpdate } = useMutation({
     mutationFn: (data: TaskUpdateRequest) => {
       if (!task) return Promise.reject(new Error('No task selected'))
@@ -391,6 +422,10 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
       setSaveError(undefined)
       setSaveStatus('saving')
       if (isPlanMemberPatch(variables)) planMemberInFlight.current += 1
+      if (touchesWebsiteLogins(variables)) {
+        loginSavesInFlight.current += 1
+        setLoginsLocked(true)
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: tasksQueryKeys.list() })
@@ -412,10 +447,17 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
         setWriteSetDraft(planMemberServerRef.current.writeSet)
         setIsJoinDraft(planMemberServerRef.current.isJoin)
       }
+      if (touchesWebsiteLogins(variables)) websiteLogins.reset()
+      if ('agent_id' in variables) setAgentOnItsWay(null)
+      if (variables.approved_login_references) void websiteLogins.reload()
     },
     onSettled: (_data, _err, variables) => {
       if (isPlanMemberPatch(variables)) {
         planMemberInFlight.current = Math.max(0, planMemberInFlight.current - 1)
+      }
+      if (touchesWebsiteLogins(variables)) {
+        loginSavesInFlight.current = Math.max(0, loginSavesInFlight.current - 1)
+        setLoginsLocked(loginSavesInFlight.current > 0)
       }
     },
   })
@@ -975,7 +1017,13 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
       <Field label="Agent">
         <SmartSelect
           value={task.agent_id ?? '__none__'}
-          onValueChange={(val) => doUpdate({ agent_id: val === '__none__' ? '' : val })}
+          onValueChange={(val) => {
+            const next = val === '__none__' ? '' : val
+            const changed = next !== (task.agent_id ?? '')
+            if (changed) websiteLogins.agentChanged()
+            setAgentOnItsWay(changed ? next : null)
+            doUpdate({ agent_id: next })
+          }}
           placeholder={noWorkspaceForAssignment ? 'Unavailable' : teamLoading ? 'Loading team…' : 'Unassigned'}
           disabled={noWorkspaceForAssignment || teamLoading}
           triggerClassName="h-8 text-xs"
@@ -1015,6 +1063,17 @@ export function TaskDetailPanel({ task, onClose, onTaskSelect }: TaskDetailPanel
           </p>
         )}
       </Field>
+
+      {/* A heartbeat has no such field, so it uses no login. */}
+      {task.surface !== 'heartbeat' && (
+        <TaskWebsiteLogins
+          logins={websiteLogins}
+          onToggle={(reference, tick) => doUpdate({ approved_login_references: websiteLogins.toggle(reference, tick) })}
+          disabled={agentOnItsWay !== null}
+          locked={loginsLocked}
+          labelStyle="section"
+        />
+      )}
 
       {/* Trigger — GOAL-FR-060: the manual-kind CONTROL (the SmartSelect
           offering "None (manual)" / "Once (at a time)") is REMOVED outright.

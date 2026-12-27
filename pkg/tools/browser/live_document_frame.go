@@ -70,7 +70,7 @@ func (lv *LiveView) installDocumentWatchLocked(listenCtx, targetCtx context.Cont
 	ctx, cancel := context.WithCancel(listenCtx)
 	w := &liveDocumentWatch{lv: lv, ctx: ctx, target: targetCtx, cancel: cancel, events: make(chan liveDocumentEvent, 128)}
 	lv.documentWatch = w
-	chromedp.ListenTarget(ctx, w.enqueue)
+	listenTab(ctx, w.enqueue)
 	go func() {
 		w.initialize(initializePicture)
 		w.processEvents()
@@ -144,9 +144,9 @@ func (w *liveDocumentWatch) initialize(initializePicture bool) {
 		return
 	}
 	var tree *page.FrameTree
-	err := w.lv.runCDP(ctx, documentPaintTimeout, chromedp.ActionFunc(func(ctx context.Context) error {
+	err := w.lv.runCDP(ctx, documentPaintTimeout, tabActionFunc(func(ctx context.Context, s cdp.Session) error {
 		var err error
-		tree, err = page.GetFrameTree().Do(ctx)
+		tree, err = readFrameTree(ctx, s)
 		return err
 	}))
 	if err != nil {
@@ -395,9 +395,9 @@ func (w *liveDocumentWatch) resumeUnchangedWithoutFrame(work *liveDocumentWork) 
 	defer cancel()
 	defer stop()
 	var tree *page.FrameTree
-	err := w.lv.runCDP(ctx, documentPaintTimeout, chromedp.ActionFunc(func(ctx context.Context) error {
+	err := w.lv.runCDP(ctx, documentPaintTimeout, tabActionFunc(func(ctx context.Context, s cdp.Session) error {
 		var err error
-		tree, err = page.GetFrameTree().Do(ctx)
+		tree, err = readFrameTree(ctx, s)
 		return err
 	}))
 	if err != nil {
@@ -472,7 +472,7 @@ func (w *liveDocumentWatch) paintAndCaptureDocument(ctx context.Context, work *l
 		if measureErr != nil {
 			return false, measureErr
 		}
-		if verifyErr := w.lv.runCDP(operation, viewportScaleTimeout, chromedp.ActionFunc(paint.checkDocument)); verifyErr != nil {
+		if verifyErr := w.lv.runCDP(operation, viewportScaleTimeout, tabActionFunc(paint.checkDocument)); verifyErr != nil {
 			return false, verifyErr
 		}
 		if convergenceErr := w.lv.acceptViewportConvergence(operation, w.target, geometry, false); convergenceErr != nil {
@@ -514,9 +514,9 @@ func (w *liveDocumentWatch) reconcileDocument(ctx context.Context, work *liveDoc
 	work.reconciled = true
 	w.mu.Unlock()
 	var tree *page.FrameTree
-	err := w.lv.runCDP(ctx, time.Until(work.deadline), chromedp.ActionFunc(func(ctx context.Context) error {
+	err := w.lv.runCDP(ctx, time.Until(work.deadline), tabActionFunc(func(ctx context.Context, s cdp.Session) error {
 		var err error
-		tree, err = page.GetFrameTree().Do(ctx)
+		tree, err = readFrameTree(ctx, s)
 		return err
 	}))
 	w.mu.Lock()

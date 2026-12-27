@@ -201,6 +201,7 @@ func (te *TaskExecutor) executeTaskRun(
 type runClaim struct {
 	status   string // tools.GoalClaimStatus*, claimBareMarker, or "" for none
 	evidence string // the worker's one-line statement, or the reason
+	reason   string // why it cannot go on, "" if it gave none (blocked, waiting)
 }
 
 // claimBareMarker is an external-CLI success marker with no evidence line: not
@@ -226,14 +227,18 @@ func (te *TaskExecutor) resolveRunClaim(t *task.Task, taskSessionID, resp string
 		if !found {
 			return runClaim{}, nil
 		}
-		return runClaim{status: status, evidence: evidence}, nil
+		claim := runClaim{status: status, evidence: evidence}
+		if status == tools.GoalClaimStatusBlocked || status == tools.GoalClaimStatusWaitingOnUser {
+			claim.reason = strings.TrimSpace(evidence)
+		}
+		return claim, nil
 	}
 	signal := parseTaskCompletionSignal(resp)
 	if !signal.Found() {
 		return runClaim{}, nil
 	}
 	if signal.Status() == task.StatusFailed {
-		return runClaim{status: tools.GoalClaimStatusBlocked, evidence: signal.Result}, nil
+		return runClaim{status: tools.GoalClaimStatusBlocked, evidence: signal.Result, reason: signal.Summary}, nil
 	}
 	if gate := checkEvidenceMarkerGate(resp); gate.Applicable && !gate.Honored {
 		return runClaim{status: claimBareMarker, evidence: gate.SteeringText}, nil
@@ -388,7 +393,8 @@ func (te *TaskExecutor) finishRunTurn(
 			te.completeTaskWithResult(current, taskSessionID, task.StatusInProgress, false, reason, run)
 			return runStepEnded, "", ""
 		}
-		te.completeTaskWithResult(current, taskSessionID, task.StatusInProgress, signal.Status() == task.StatusDone, signal.Result, run)
+		te.completeTaskWithResult(current, taskSessionID, task.StatusInProgress, signal.Status() == task.StatusDone,
+			signal.Result, run, runEndReason{agent: signal.Summary})
 		return runStepEnded, "", ""
 	}
 
@@ -412,7 +418,7 @@ func (te *TaskExecutor) finishRunTurn(
 			return te.pauseRunForGoalError(current, taskSessionID, err)
 		}
 		reason := "Blocked" + reasonSuffix(claim.evidence, "the worker reported it cannot proceed")
-		te.endTaskWithoutAttempt(current, taskSessionID, reason, run)
+		te.endTaskOnAgentReport(current, taskSessionID, reason, claim.reason, run)
 		return runStepEnded, "", ""
 
 	case tools.GoalClaimStatusWaitingOnUser:
@@ -420,7 +426,7 @@ func (te *TaskExecutor) finishRunTurn(
 			return te.pauseRunForGoalError(current, taskSessionID, err)
 		}
 		reason := "Needs the operator" + reasonSuffix(claim.evidence, "the worker is waiting on an answer")
-		te.endTaskWithoutAttempt(current, taskSessionID, reason, run)
+		te.endTaskOnAgentReport(current, taskSessionID, reason, claim.reason, run)
 		return runStepEnded, "", ""
 
 	case tools.GoalClaimStatusMet:
@@ -951,9 +957,18 @@ func (te *TaskExecutor) endAfterRedirectAnswer(
 // goal's outcome line into the run's session exactly once. Ending the goal
 // here instead would bypass that hook and leave no outcome line.
 func (te *TaskExecutor) endTaskWithoutAttempt(t *task.Task, taskSessionID, reason string, run *activeRun) {
+	te.endTaskOnAgentReport(t, taskSessionID, reason, "", run)
+}
+
+// endTaskOnAgentReport is endTaskWithoutAttempt for a run whose agent reported
+// itself that it cannot go on. agentReason is the reason in the agent's words,
+// "" if it gave none; the notification about the failed task shows it.
+func (te *TaskExecutor) endTaskOnAgentReport(
+	t *task.Task, taskSessionID, result, agentReason string, run *activeRun,
+) {
 	logger.InfoCF("task_executor", "goal: task ended Failed with no attempt used",
-		map[string]any{"task_id": t.ID, "reason": reason})
-	te.completeTaskWithResult(t, taskSessionID, task.StatusInProgress, false, reason, run)
+		map[string]any{"task_id": t.ID, "reason": result})
+	te.completeTaskWithResult(t, taskSessionID, task.StatusInProgress, false, result, run, runEndReason{agent: agentReason})
 }
 
 // endTaskStoppedTurn ends a task whose worker turn was stopped, with reason
@@ -973,7 +988,8 @@ func (te *TaskExecutor) endTaskStoppedTurn(t *task.Task, taskSessionID, reason s
 	}
 	logger.InfoCF("task_executor", "goal: task ended by a person's Stop with no attempt used",
 		map[string]any{"task_id": t.ID, "reason": reason})
-	te.completeTaskWithResult(t, taskSessionID, task.StatusInProgress, false, reason, run, task.CancelReasonStoppedByUser)
+	te.completeTaskWithResult(t, taskSessionID, task.StatusInProgress, false, reason, run,
+		runEndReason{cancel: task.CancelReasonStoppedByUser})
 }
 
 // runStopRecorded reports whether the run session's lifecycle record carries

@@ -42,7 +42,7 @@ func TestLifecycleFirstCreationCannotResurrectRemovedSession(t *testing.T) {
 			t.Cleanup(m.Shutdown)
 			entered, release, canceled := delayNextCreatedTarget(m)
 			done := make(chan error, 1)
-			go func() { done <- m.createFirstTab(testSessionID) }()
+			go func() { done <- m.createFirstTab(context.Background(), testSessionID) }()
 			<-entered
 			if shutdown {
 				m.Shutdown()
@@ -191,10 +191,10 @@ func TestLifecycleNewCreationCanReplaceCanceledPendingOwner(t *testing.T) {
 		return tab, nil
 	}
 	oldDone, newDone := make(chan error, 1), make(chan error, 1)
-	go func() { oldDone <- m.createFirstTab(testSessionID) }()
+	go func() { oldDone <- m.createFirstTab(context.Background(), testSessionID) }()
 	<-oldEntered
 	m.CloseSession(testSessionID)
-	go func() { newDone <- m.createFirstTab(testSessionID) }()
+	go func() { newDone <- m.createFirstTab(context.Background(), testSessionID) }()
 	replacementStarted := false
 	select {
 	case <-newEntered:
@@ -219,7 +219,7 @@ func TestLifecycleRetiresCommandBeforeItRegistersCreation(t *testing.T) {
 	release, err := m.acquireLiveTabCommand(context.Background(), testSessionID)
 	require.NoError(t, err)
 	m.CloseSession(testSessionID)
-	err = m.createFirstTab(testSessionID)
+	err = m.createFirstTab(context.Background(), testSessionID)
 	release()
 	require.ErrorIs(t, err, errBrowserSessionChanged)
 	m.mu.Lock()

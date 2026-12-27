@@ -12,10 +12,13 @@ import (
 // TaskNotificationEvent reports one task execution's start or outcome to the
 // notification centre (notifications spec §8.1, "Task outcome source"). Kind
 // is one of task_started, task_finished, task_failed, schedule_finished,
-// schedule_failed. Cause is the neutral cause sentence of a failure, never
-// the task's raw result text. SessionID is the task session the execution
-// ran in, captured at dispatch with RunID (§7.6: a task target carries run_id
-// and session_id when a run exists).
+// schedule_failed. Cause is the neutral cause sentence of a failure, never the
+// text of an error. AgentReason is set only when the run ended because the
+// agent itself reported that it could not go on, and gave a reason (§13.6): that
+// reason, unmasked and unshortened, without the rest of the result; the receiver
+// masks it, shortens it and shows it instead of Cause. SessionID is the task
+// session the execution ran in, captured at dispatch with RunID (§7.6: a task
+// target carries run_id and session_id when a run exists).
 // not-wire-format
 type TaskNotificationEvent struct {
 	Kind        generated.NotificationKind
@@ -27,6 +30,7 @@ type TaskNotificationEvent struct {
 	PlanID      string
 	AgentID     string
 	Cause       string
+	AgentReason string
 }
 
 // TaskNotificationFunc receives TaskNotificationEvent.
@@ -129,7 +133,10 @@ func (te *TaskExecutor) captureTaskOrigin(t *task.Task, sessionID string, kind t
 // publishes nothing. An execution with no captured origin (a completion path
 // that never passed an entry, e.g. a recovered run after a restart) publishes
 // nothing and says so.
-func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string) {
+//
+// agentReason is optional: the reason the agent gave when it reported itself
+// that it could not go on (§13.6). Any further values are ignored.
+func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string, agentReason ...string) {
 	if te == nil || final == nil {
 		return
 	}
@@ -158,7 +165,11 @@ func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string) {
 	default:
 		return
 	}
-	te.agentLoop.notifyTask(o.event(kind, final.ID, cause))
+	ev := o.event(kind, final.ID, cause)
+	if final.Status == task.StatusFailed && len(agentReason) > 0 {
+		ev.AgentReason = agentReason[0]
+	}
+	te.agentLoop.notifyTask(ev)
 }
 
 // publishOtherWriterOutcome is the one call for a run that finds another
@@ -167,8 +178,9 @@ func (te *TaskExecutor) publishTaskOutcome(final *task.Task, result string) {
 // 21:40Z, U1L-02): that writer (e.g. an agent's update_task) has no dispatch
 // origin and publishes nothing, so the run publishes once the status actually
 // written, with its own captured origin; a Stop (CancelReason) still gives
-// nothing. publishTaskOutcome uses the origin up, so a second close cannot
-// publish again and the origin does not stay behind.
+// nothing. A reason the run's agent gave does not belong to that writer's
+// outcome and is not passed on. publishTaskOutcome uses the origin up, so a
+// second close cannot publish again and the origin does not stay behind.
 func (te *TaskExecutor) publishOtherWriterOutcome(written *task.Task) {
 	te.publishTaskOutcome(written, written.Result)
 }

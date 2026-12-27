@@ -1,0 +1,297 @@
+package browser
+
+// file_picker.go: handing files to a page: into a file field, through a button
+// that opens a file picker, or dropped on an area.
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/chromedp/cdproto/dom"
+	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/cdproto/page"
+	"github.com/chromedp/cdproto/runtime"
+	"github.com/chromedp/chromedp"
+
+	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/tools"
+)
+
+// Upload limits are variables so that tests can lower them.
+var (
+	maxUploadFiles       = 20
+	maxUploadBytes int64 = 500 << 20
+	// filePickerTimeout is how long a clicked button has to open its picker.
+	filePickerTimeout = 5 * time.Second
+)
+
+// ---------------------------------------------------------------------------
+// Catching a file picker
+// ---------------------------------------------------------------------------
+
+// filePicker is the picker that a page tries to open while it is caught.
+type filePicker struct {
+	opened chan *page.EventFileChooserOpened
+}
+
+// catchFilePicker makes the browser report a file picker of the element's page
+// instead of showing it on this computer's screen. Call it before the click.
+// release must run when the click has been dealt with.
+func catchFilePicker(el *foundElement) (picker *filePicker, release func(), err error) {
+	listening, stop := context.WithCancel(el.ctx)
+	picker = &filePicker{opened: make(chan *page.EventFileChooserOpened, 1)}
+	listenTab(listening, func(ev any) {
+		if ev, ok := ev.(*page.EventFileChooserOpened); ok {
+			select {
+			case picker.opened <- ev:
+			default:
+			}
+		}
+	})
+	if err := interceptFilePicker(el.ctx, true); err != nil {
+		stop()
+		return nil, nil, err
+	}
+	return picker, func() {
+		stop()
+		off := make(chan struct{})
+		go func() {
+			defer close(off)
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(el.ctx), 2*time.Second)
+			defer cancel()
+			if err := interceptFilePicker(ctx, false); err != nil && !isPageGone(err) {
+				logger.WarnCF("browser", "File pickers of a page stay caught until it closes",
+					map[string]any{"error": err.Error()})
+			}
+		}()
+		// A page that is on its way out answers late, so don't outlast the call.
+		select {
+		case <-off:
+		case <-el.ctx.Done():
+		}
+	}, nil
+}
+
+func interceptFilePicker(ctx context.Context, on bool) error {
+	_, err := ask(ctx, page.SetInterceptFileChooserDialog, page.SetInterceptFileChooserDialogParams{Enabled: on})
+	return err
+}
+
+// caught returns the picker that the page has tried to open so far, or nil.
+func (p *filePicker) caught() *page.EventFileChooserOpened {
+	select {
+	case ev := <-p.opened:
+		return ev
+	default:
+		return nil
+	}
+}
+
+// wait returns the picker as soon as the page tries to open it, or nil when the
+// limit passes.
+func (p *filePicker) wait(ctx context.Context, limit time.Duration) (*page.EventFileChooserOpened, error) {
+	timeUp := time.NewTimer(limit)
+	defer timeUp.Stop()
+	select {
+	case ev := <-p.opened:
+		return ev, nil
+	case <-timeUp.C:
+		return nil, nil //nolint:nilnil // No picker within the limit is an answer, see above.
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// opensPickerErr is the answer of browser_click to such a button.
+func opensPickerErr(tool string) error {
+	return fmt.Errorf("%s: this button opens a file picker. Use browser_upload_file with the same locator to choose files.", tool)
+}
+
+// ---------------------------------------------------------------------------
+// The files
+// ---------------------------------------------------------------------------
+
+// uploadFile is one file that the agent may read.
+type uploadFile struct {
+	given    string // the path as the agent wrote it
+	resolved string
+	size     int64
+}
+
+// uploadRefusedError says why no file may be attached. file is the one that was
+// refused, code a word for the audit log.
+type uploadRefusedError struct {
+	file, code string
+	text       string
+}
+
+func (r *uploadRefusedError) Error() string { return r.text }
+
+// readableFiles checks all paths before any of them is handed to a page. What
+// the agent may upload is exactly what read_file opens for it.
+func readableFiles(ctx context.Context, tool string, files fileAccess, paths []string) ([]uploadFile, *uploadRefusedError) {
+	if len(paths) > maxUploadFiles {
+		return nil, &uploadRefusedError{code: "too_many_files", text: fmt.Sprintf(
+			"%s: %d files were given, at most %d can be attached at once. No file was attached.", tool, len(paths), maxUploadFiles)}
+	}
+	readable := make([]uploadFile, len(paths))
+	for i, given := range paths {
+		file, code, err := readableFile(ctx, tool, files, given)
+		if err != nil {
+			return nil, &uploadRefusedError{file: given, code: code, text: fmt.Sprintf(
+				"%s: %s can't be used: %s. No file was attached.", tool, quoted(given), err)}
+		}
+		if file.size > maxUploadBytes {
+			return nil, &uploadRefusedError{file: file.resolved, code: "too_large", text: fmt.Sprintf(
+				"%s: %s is %d MB, the limit is %d MB. No file was attached.",
+				tool, quoted(given), (file.size+1<<20-1)>>20, maxUploadBytes>>20)}
+		}
+		readable[i] = file
+	}
+	return readable, nil
+}
+
+func readableFile(ctx context.Context, tool string, files fileAccess, given string) (file uploadFile, code string, err error) {
+	handle, err := tools.ResolveReadablePath(ctx, files.agentHome, files.restrict, tool, given)
+	if err != nil {
+		return uploadFile{}, "path_refused", err
+	}
+	defer handle.Close()
+	info, err := handle.Stat()
+	if err != nil {
+		return uploadFile{}, "not_found", err
+	}
+	if !info.Mode().IsRegular() {
+		return uploadFile{}, "not_a_file", fmt.Errorf("it is not a file")
+	}
+	resolved, err := handle.RealPath()
+	if err != nil {
+		return uploadFile{}, "path_refused", err
+	}
+	return uploadFile{given: given, resolved: resolved, size: info.Size()}, "", nil
+}
+
+func resolvedPaths(files []uploadFile) []string {
+	paths := make([]string, len(files))
+	for i, f := range files {
+		paths[i] = f.resolved
+	}
+	return paths
+}
+
+// ---------------------------------------------------------------------------
+// Handing them to the page
+// ---------------------------------------------------------------------------
+
+// fileFieldJS runs on an element and says whether files can be put into it.
+const fileFieldJS = `function() {
+  var is = this.localName === 'input' && this.type === 'file';
+  var label = is && this.labels && this.labels.length ? this.labels[0].textContent : '';
+  var name = label.trim() || this.getAttribute('aria-label') || this.getAttribute('name') || this.id || '';
+  return {is: is, multiple: !!this.multiple, name: name.replace(/\s+/g, ' ').trim().slice(0, 80)};
+}`
+
+type fileField struct {
+	Is       bool   `json:"is"`
+	Multiple bool   `json:"multiple"`
+	Name     string `json:"name"`
+}
+
+// putFiles puts files into the element, or into the field whose picker a click
+// on it opens. It returns the name of the field. taken reports that a person took
+// the wheel; the action then ends before its next step.
+func putFiles(el *foundElement, tool string, files []uploadFile, taken func() bool) (field string, err error) {
+	var in fileField
+	if fieldErr := el.call(fileFieldJS, &in); fieldErr != nil {
+		return "", fieldErr
+	}
+	if in.Is {
+		if stopErr := goOn(el.ctx, taken); stopErr != nil {
+			return "", stopErr
+		}
+		return fillFileField(el, tool, el.id, in, files)
+	}
+
+	outcome, err := waitElementActionable(el, tool)
+	el.hitTest = outcome.HitTest
+	if err != nil {
+		return "", err
+	}
+	if el.page.parent != nil {
+		if _, _, pointErr := el.restingPoint(); pointErr != nil {
+			return "", pointErr
+		}
+	}
+	picker, release, err := catchFilePicker(el)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	if stopErr := goOn(el.ctx, taken); stopErr != nil {
+		return "", stopErr
+	}
+	el.sent = true
+	if clickErr := chromedp.Do(el.ctx, chromedp.Click(el.name(), el.byObject())); clickErr != nil {
+		return "", clickErr
+	}
+	opened, err := picker.wait(el.ctx, filePickerTimeout)
+	if err != nil {
+		return "", err
+	}
+	if opened == nil || opened.BackendNodeID == 0 {
+		return "", fmt.Errorf("%s: %s was clicked, but no file picker opened within %d seconds. No file was attached. "+
+			"Look at what the click did, then name the file field itself, or use drop: true for a drop area.",
+			tool, el.loc, int(filePickerTimeout/time.Second))
+	}
+	if taken() {
+		return "", &wheelTakenError{done: "The button was clicked, no file was attached."}
+	}
+	id, err := resolveNode(el.ctx, el.ctx, opened.BackendNodeID, el.page.group)
+	if err != nil {
+		return "", err
+	}
+	if err := callOn(el.ctx, id, fileFieldJS, &in); err != nil {
+		return "", err
+	}
+	in.Multiple = opened.Mode == page.FileChooserOpenedModeSelectMultiple
+	return fillFileField(el, tool, id, in, files)
+}
+
+func fillFileField(el *foundElement, tool string, id runtime.RemoteObjectID, in fileField, files []uploadFile) (string, error) {
+	if len(files) > 1 && !in.Multiple {
+		return "", fmt.Errorf("%s: this field takes one file, %d were given. No file was attached.", tool, len(files))
+	}
+	el.sent = true
+	_, err := ask(el.ctx, dom.SetFileInputFiles, dom.SetFileInputFilesParams{Files: resolvedPaths(files), ObjectID: id})
+	return in.Name, err
+}
+
+// dropFiles drops files on the element, as if dragged from a folder.
+func dropFiles(el *foundElement, files []uploadFile, taken func() bool) error {
+	x, y, err := el.restingPoint()
+	if err != nil {
+		return err
+	}
+	const copyThem = 1 // the operation that a drag from a folder offers
+	drag := func(kind input.DispatchDragEventType) error {
+		_, err := ask(el.ctx, input.DispatchDragEvent, input.DispatchDragEventParams{
+			Type: kind, X: x, Y: y,
+			Data: &input.DragData{Items: []*input.DragDataItem{}, Files: resolvedPaths(files), DragOperationsMask: copyThem},
+		})
+		return err
+	}
+	for _, kind := range []input.DispatchDragEventType{input.DispatchDragEventTypeDragEnter, input.DispatchDragEventTypeDragOver} {
+		if err := drag(kind); err != nil {
+			return err
+		}
+	}
+	if err := goOn(el.ctx, taken); err != nil {
+		if cancelErr := drag(input.DispatchDragEventTypeDragCancel); cancelErr != nil {
+			logger.WarnCF("browser", "A stopped drop could not be taken back", map[string]any{"error": cancelErr.Error()})
+		}
+		return err
+	}
+	el.sent = true
+	return drag(input.DispatchDragEventTypeDrop)
+}

@@ -52,7 +52,7 @@ func sinceLastClear(entries []TranscriptEntry) TranscriptView {
 }
 
 // ReadTranscriptView is the chat-view read: the transcript since the last /clear
-// marker with input-disposition labels applied and private saved inputs excluded,
+// marker with input-disposition labels applied and internal inputs excluded,
 // plus whether earlier entries exist. ReadTranscript retains those inputs for
 // consumption and recovery; the independently saved event row remains visible.
 func (us *UnifiedStore) ReadTranscriptView(sessionID string) (TranscriptView, error) {
@@ -61,6 +61,6 @@ func (us *UnifiedStore) ReadTranscriptView(sessionID string) (TranscriptView, er
 		return TranscriptView{}, err
 	}
 	view := sinceLastClear(entries)
-	view.Entries = slices.DeleteFunc(view.Entries, isSavedChatInput)
+	view.Entries = slices.DeleteFunc(view.Entries, isInternalInput)
 	return view, nil
 }

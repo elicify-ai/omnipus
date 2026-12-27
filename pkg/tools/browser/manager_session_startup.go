@@ -35,11 +35,8 @@ func (m *BrowserManager) ensureStartedContext(ctx context.Context) error {
 	if m.cfg.CDPURL != "" {
 		// US-6: Remote CDP mode — connect to external Chromium (operator
 		// override; the coordinator is bypassed entirely here). CDPURL is a
-		// browser WebSocket endpoint, so chromedp must not turn it into an
-		// HTTP-discovery exercise: default URL discovery can miss a direct
-		// /devtools/browser endpoint and turn attachment into a timeout.
-		allocCtx, cancel := chromedp.NewRemoteAllocator(
-			context.Background(), m.cfg.CDPURL, chromedp.NoModifyURL)
+		// browser WebSocket endpoint and is used exactly as configured.
+		allocCtx, cancel := newRemoteBrowserContext(context.Background(), m.cfg.CDPURL)
 		m.allocCtx = allocCtx
 		m.allocCancel = cancel
 		m.started = true
@@ -140,15 +137,6 @@ func (m *BrowserManager) resolveExecPath(ctx context.Context) (string, error) {
 	return m.execPath.resolve(ctx, m.cfg)
 }
 
-// chromiumProbeTimeout bounds each PATH-candidate `--version` probe in
-// resolveExecPath. Short enough that even a fully broken/hanging set of
-// candidates (all four names in the loop) adds at most ~20s to a single
-// first-time resolution — bounded, and no longer running with m.mu held
-// (see ensureStarted's doc comment) — while comfortably long enough for a
-// real Chromium/Chrome binary's `--version` to return (typically well under
-// a second).
-const chromiumProbeTimeout = 5 * time.Second
-
 // probeChromiumBinary reports whether path is a real, runnable
 // Chromium/Chrome binary by actually executing it (`--version`), not merely
 // checking that it exists and is executable — which exec.LookPath, the only
@@ -156,7 +144,7 @@ const chromiumProbeTimeout = 5 * time.Second
 // alone is insufficient: a distro package-manager stub can be a perfectly
 // valid, executable file on $PATH that nonetheless fails the moment it
 // actually runs (see resolveExecPath's doc comment for the motivating
-// Ubuntu snap-redirector case). Bounded by chromiumProbeTimeout so a
+// Ubuntu snap-redirector case). Bounded by managedChromiumProbeTimeout so a
 // hanging candidate cannot stall resolution indefinitely.
 //
 // MEDIUM fix: returns a human-readable reason alongside ok (empty when
@@ -168,12 +156,11 @@ const chromiumProbeTimeout = 5 * time.Second
 // different operational problems with different fixes — collapsing them
 // into one message hides which one actually applies.
 func probeChromiumBinary(ctx context.Context, path string) (ok bool, reason string) {
-	return probeChromiumBinaryWithTimeout(ctx, path, chromiumProbeTimeout)
+	return probeChromiumBinaryWithTimeout(ctx, path, managedChromiumProbeTimeout)
 }
 
 // probeChromiumBinaryWithTimeout is probeChromiumBinary with an explicit
-// budget — see managedChromiumProbeTimeout for why the managed binary needs
-// a different one from a PATH candidate.
+// budget.
 func probeChromiumBinaryWithTimeout(
 	ctx context.Context,
 	path string,
@@ -187,7 +174,12 @@ func probeChromiumBinaryWithTimeout(
 	if chromeStartObserver != nil {
 		chromeStartObserver("probe")
 	}
-	err := probeCmd.Run()
+	var err error
+	if runVersionProbe != nil {
+		err = runVersionProbe(probeCtx, probeCmd)
+	} else {
+		err = probeCmd.Run()
+	}
 	if err == nil {
 		return true, ""
 	}
@@ -210,10 +202,10 @@ func probeChromiumBinaryWithTimeout(
 // Session returns the ACTIVE tab's context for the given browsing context
 // (ADR-041 D1). If the browsing context does not exist, a new one is created
 // with a single tab (subject to the memory gate). The session key is
-// sessionKey(BrowsingKey, TabOwner) — never a shared constant. Used by
-// all tools unless a session_id is specified. Every existing browser tool
-// and the LiveView engine call this and therefore automatically follow
-// whichever tab is active — they never need to know about the tab SET.
+// sessionKey(BrowsingKey, TabOwner) — never a shared constant. Session is for
+// callers without a context of their own; the browser tools call SessionContext,
+// so that a Stop ends them. Both follow whichever tab is active, so callers
+// never need to know about the tab SET.
 //
 // ADR-038 DEADLOCK POSTMORTEM: creating a brand-new tab is the only path
 // here that talks to CDP (chromedp.Run below), and it used to run under m.mu
@@ -235,10 +227,9 @@ func probeChromiumBinaryWithTimeout(
 // ADR-041 fix F1: the "browsing context doesn't exist yet — create its
 // first tab" case is now entirely delegated to createFirstTab, the SAME
 // pending-dedup primitive OpenTab (when called on a not-yet-existing
-// sessionID) and CloseTab's last-tab-replacement also funnel through. Before
-// this fix, OpenTab and CloseTab's replacement each independently created a
-// tab and then unconditionally overwrote m.sessions[sessionID] on
-// completion — racing either of them against Session()'s own creation for a
+// sessionID) also funnels through. Before this fix, OpenTab independently
+// created a tab and then unconditionally overwrote m.sessions[sessionID] on
+// completion — racing it against Session()'s own creation for a
 // brand-new sessionID could leak a tab (whichever finished LAST won,
 // silently discarding, and permanently leaking, the other's freshly-created
 // tab and undercounting totalTabCountLocked). Routing every "create the
@@ -247,12 +238,7 @@ func probeChromiumBinaryWithTimeout(
 // concurrent caller waits and then observes the now-populated
 // m.sessions[sessionID] instead of creating a second one.
 func (m *BrowserManager) Session(sessionID string) (context.Context, error) {
-	release, err := m.acquireLegacyTabCommand(sessionID)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return m.sessionUnderGate(context.Background(), sessionID)
+	return m.SessionContext(context.Background(), sessionID)
 }
 
 func (m *BrowserManager) sessionWithContext(ctx context.Context, sessionID string) (context.Context, error) {
@@ -312,7 +298,7 @@ func (m *BrowserManager) sessionWithContext(ctx context.Context, sessionID strin
 		}
 		pendingCancels = nil
 
-		if err := m.createFirstTabContext(ctx, sessionID); err != nil {
+		if err := m.createFirstTab(ctx, sessionID); err != nil {
 			return nil, err
 		}
 		// Loop back to the top to read the freshly-created (or, if we lost
@@ -322,8 +308,7 @@ func (m *BrowserManager) sessionWithContext(ctx context.Context, sessionID strin
 
 // createFirstTab is the shared "ensure sessionID's browsing context has AT
 // LEAST ONE tab" primitive (ADR-041 fix F1), used by Session()'s
-// lazy-creation path, OpenTab() when sessionID has no tabs yet, and
-// CloseTab()'s last-tab-replacement. It reuses exactly the m.pending dedup
+// lazy-creation path and OpenTab() when sessionID has no tabs yet. It reuses exactly the m.pending dedup
 // loop Session() used to run inline: only one goroutine at a time creates
 // sessionID's next tab; every other concurrent caller waits on
 // m.pending[sessionID] and, on return, finds m.sessions[sessionID] already
@@ -338,8 +323,7 @@ func (m *BrowserManager) sessionWithContext(ctx context.Context, sessionID strin
 //     (bootstrapBrowserCtx) and registers a brand-new sessionEntry around it
 //     (registerFreshSessionLocked).
 //   - sessionID's sessionEntry already exists but currently has zero tabs
-//     (CloseTab's last-tab-replacement clears se.tabs to nil before calling
-//     here): REUSES the existing, still-running se.browserCtx instead of
+//     (they were closed in Chrome itself): REUSES the existing, still-running se.browserCtx instead of
 //     bootstrapping a second one — bootstrapping a second browser here would
 //     try to bind Chrome's fixed debug port a second time and fail. This is
 //     the browserCtx lifetime fix: the browser (and its browserCtx) now
@@ -350,11 +334,7 @@ func (m *BrowserManager) sessionWithContext(ctx context.Context, sessionID strin
 // while this call was waiting to acquire m.mu.
 //
 // Must be called with NO BrowserManager lock held.
-func (m *BrowserManager) createFirstTab(sessionID string) error {
-	return m.createFirstTabContext(context.Background(), sessionID)
-}
-
-func (m *BrowserManager) createFirstTabContext(ctx context.Context, sessionID string) error {
+func (m *BrowserManager) createFirstTab(ctx context.Context, sessionID string) error {
 	for {
 		m.mu.Lock()
 		if gate := m.tabCommands[sessionID]; gate != nil && gate.retired {
@@ -374,6 +354,10 @@ func (m *BrowserManager) createFirstTabContext(ctx context.Context, sessionID st
 		if se, ok := m.sessions[sessionID]; ok && len(se.tabs) > 0 {
 			m.mu.Unlock()
 			return nil
+		}
+		if m.sessions[sessionID] == nil && !mayCreateTabSet(ctx, sessionID) {
+			m.mu.Unlock()
+			return errOwnTabGone
 		}
 
 		if wait, ok := m.pending[sessionID]; ok {
@@ -418,7 +402,12 @@ func (m *BrowserManager) createFirstTabContext(ctx context.Context, sessionID st
 			browserCtx = existing.browserCtx
 			tab, err = m.createLiveTab(ctx, browserCtx)
 		} else {
-			browserCtx, browserCancel, err = m.bootstrapBrowserCtxContext(ctx, allocCtx)
+			parent := allocCtx
+			if allocCtx != nil && isTurnTabSet(sessionID) {
+				// A turn's own tabs open behind the tab a person looks at.
+				parent = context.WithValue(allocCtx, backgroundTabsKey{}, true)
+			}
+			browserCtx, browserCancel, err = m.bootstrapBrowserCtxContext(ctx, parent)
 			if err == nil {
 				tab, err = m.createLiveTab(ctx, browserCtx)
 				if err != nil {
@@ -496,12 +485,10 @@ func (m *BrowserManager) createFirstTabContext(ctx context.Context, sessionID st
 			// Tell Chrome which tab is active, BEFORE notifyTabsChanged fires
 			// the WebRTC recapture — the last of the five paths that moved
 			// se.activeIdx without stating its intent to Chrome (SwitchTab,
-			// OpenTab, CloseTab and adoptTarget are the other four). This one
-			// matters most on CloseTab's last-tab replacement: the tab the
-			// user was watching has just been destroyed, so Chrome's own
-			// active-tab answer at that instant is whatever it fell back to,
-			// and the encoder would bind to that instead of the replacement
-			// this call just created. Best-effort and no lock held, like every
+			// OpenTab, CloseTab and adoptTarget are the other four). When the
+			// tab the user was watching is gone, Chrome's own active-tab
+			// answer is whatever it fell back to, and the encoder would bind
+			// to that instead of the tab this call just created. Best-effort and no lock held, like every
 			// other call site.
 			_ = m.liveTabFocus(ctx, sessionID, newActiveCtx, nil)
 			m.notifyTabsChanged(sessionID, tabs, 0)
@@ -538,7 +525,7 @@ func (m *BrowserManager) registerFreshSessionLocked(
 // entire browser" — and here specifically, chromedp's attachTarget spawns
 // `go c.Target.run(ctx)`, a background goroutine that reads CDP events for
 // the tab's ENTIRE remaining lifetime using the exact ctx object handed to
-// Run (chromedp.go/target.go, chromedp v0.15.1). Wrapping that ctx itself in
+// Run (its chromedp.go and target.go). Wrapping that ctx itself in
 // context.WithTimeout would silently kill that goroutine — and therefore the
 // tab's own CDP event processing — the instant the bound elapsed, corrupting
 // an otherwise perfectly healthy, already-attached tab, not merely bounding
@@ -558,9 +545,9 @@ func runFirstAttach(fn func() error, timeout time.Duration) error {
 }
 
 // bootstrapBrowserCtx creates the ONE-TIME browser-owning chromedp context
-// for a brand-new browsing context: chromedp.NewContext(allocCtx) followed by
-// a forcing chromedp.Run (no actions) so the browser actually launches
-// (managed mode) or attaches (remote CDP mode). This is the ONLY context in
+// for a brand-new browsing context: a context bound to the browser that runs
+// already (managed mode), or one that connects to it and opens a blank tab
+// (remote CDP mode). This is the ONLY context in
 // this manager that may be created directly off allocCtx/m.allocCtx for a
 // tab-bearing purpose — every subsequent tab in the resulting browsing
 // context must be a CHILD of the returned context (chromedp.NewContext(
@@ -599,25 +586,31 @@ func (m *BrowserManager) bootstrapBrowserCtx(allocCtx context.Context) (context.
 	// the workspace's own Chrome process and profile directory (FR-037), not
 	// a context id.
 	//
-	// The browser-owning context is a brand-new tab like any other: created,
-	// ACTIVATED, then attached, inside one bounded budget (openNewTab). This is
-	// exactly where the Chrome 153 un-activated-tab stall surfaced in the field,
-	// as "failed to launch browser: ... timed out after 20s waiting for the
-	// browser to attach the tab" — see openActivatedTarget.
+	// Over the pipe the browser is connected already, so the context only has to
+	// belong to it. A tab of its own would cost one more page process before the
+	// first tab, and nothing uses it.
+	parent := chromedp.FromContext(allocCtx)
+	if parent != nil && parent.Browser != nil {
+		ctx, cancel := chromedp.NewContext(allocCtx)
+		return ctx, cancel, nil
+	}
+	// For a remote browser the context is a brand-new tab like any other: created,
+	// ACTIVATED, then attached, inside one bounded budget (openNewTab); see
+	// openActivatedTarget.
 	deadline := time.Now().Add(firstAttachTimeout)
 	remoteCancel := func() {}
-	parent := chromedp.FromContext(allocCtx)
 	if parent != nil && parent.Browser == nil {
-		if allocator, ok := parent.Allocator.(*chromedp.RemoteAllocator); ok {
-			// Remote allocators connect lazily. Allocate only the browser here:
+		if _, ok := parent.Allocator.(*remoteBrowser); ok {
+			// Remote allocators connect lazily. Connect only the browser here:
 			// chromedp.Run would create and attach a page before we activate it.
+			// ListenBrowser connects and opens nothing; its events are not needed.
 			// This bootstrap runs outside manager.mu and its parent already
 			// carries cancellation until the session has been accepted.
-			root, cancelRoot := chromedp.NewContext(allocCtx)
+			root, cancelRoot := chromedp.NewContext(allocCtx, chromedp.WithNewWindow(false))
 			var cancelOnce sync.Once
 			cancel := func() { cancelOnce.Do(cancelRoot) }
 			stop := time.AfterFunc(time.Until(deadline), cancel)
-			b, err := allocator.Allocate(root, chromedp.WithDialTimeout(time.Until(deadline)))
+			err := chromedp.ListenBrowser(root, func(any) {})
 			stopped := stop.Stop()
 			if err != nil || !stopped || root.Err() != nil {
 				cancel()
@@ -626,7 +619,6 @@ func (m *BrowserManager) bootstrapBrowserCtx(allocCtx context.Context) (context.
 				}
 				return nil, nil, fmt.Errorf("browser: failed to connect remote browser: %w", err)
 			}
-			chromedp.FromContext(root).Browser = b
 			allocCtx, remoteCancel = root, cancel
 		}
 	}

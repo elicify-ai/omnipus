@@ -27,11 +27,9 @@ import (
 // fabricates a tabEntry with a real (but never-dialed) chromedp context —
 // chromedp.NewContext allocates no browser and dials nothing; only Run does,
 // and this fake path never calls Run — instead of an ordinary
-// context.WithCancel context. installTargetListenerLocked's
-// chromedp.ListenTarget call panics with ErrInvalidContext on anything that
-// isn't FromContext-recognizable (see live_deadlock_test.go's identical
-// tabCtx, tabCancel := chromedp.NewContext(...) precedent), so this fake
-// factory must use the real constructor even though it never talks to CDP.
+// context.WithCancel context, so that code which reads the chromedp context of
+// a tab finds one, as in production (see live_deadlock_test.go's identical
+// tabCtx, tabCancel := chromedp.NewContext(...) precedent).
 // Each call gets a fresh, incrementing fake target ID unless targetID is
 // already non-empty (the ADR-041 D2 adoption path), in which case the
 // requested ID is preserved — mirroring createTab's real behavior of
@@ -83,7 +81,7 @@ func newTestManagerWithFakeTabs(t *testing.T) *BrowserManager {
 	// Fake tabs are chromedp contexts with no CDP connection behind them, so
 	// SwitchTab's real Page.bringToFront would block until PageTimeout. Same
 	// rationale as createTabFn — see tabFocusFn's doc comment.
-	m.tabFocusFn = func(context.Context, ...chromedp.Action) error { return nil }
+	m.tabFocusFn = func(context.Context, ...tabAction) error { return nil }
 	return m
 }
 

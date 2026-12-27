@@ -1538,6 +1538,12 @@ description read hundreds of tokens earlier is not.
 
 ### D2.6 Explicitly out of scope
 
+> **Amended 2026-12-25 (founder decision, #2306).** The second bullet below is
+> replaced by the [browser agent parity spec](../specs/browser-agent-parity-spec.md): imitated and
+> inspected network answers, elements inside embedded pages, drag and drop, and
+> saved website logins are now in scope. The first bullet stands: chromedp stays,
+> and no new runtime program is added. The original text is kept as history.
+
 - **Replacing chromedp with playwright-go.** The prior evaluation found only two
   benefits worth having, and D2.1/D2.2 deliver both without an engine swap or a
   new runtime dependency (Hard Constraint #1).

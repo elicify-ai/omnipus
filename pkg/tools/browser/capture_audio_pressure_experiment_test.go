@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser/captureext"
@@ -57,12 +56,12 @@ func TestCaptureAudioPressureExperiment(t *testing.T) {
 	t.Cleanup(srv.Close)
 	source, err := mgr.Session(mgr.OperatorSessionID())
 	require.NoError(t, err)
-	boundedRun := func(ctx context.Context, actions ...chromedp.Action) error {
+	boundedRun := func(ctx context.Context, actions ...tabAction) error {
 		ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
-		return chromedp.Run(ctx, actions...)
+		return runTab(ctx, actions...)
 	}
-	require.NoError(t, boundedRun(source, chromedp.Navigate(srv.URL+"/stimulus")))
+	require.NoError(t, boundedRun(source, tabStep(chromedp.Navigate(srv.URL+"/stimulus"))))
 	cs, err := NewCaptureSession(mgr, "audio-pressure-experiment", mgr.OperatorSessionID(), webrtc.Config{StunServer: ""}, func(string, []byte) {}, t.Logf)
 	require.NoError(t, err)
 	ingest.setSession(cs)
@@ -77,7 +76,7 @@ func TestCaptureAudioPressureExperiment(t *testing.T) {
 	cs.mu.Unlock()
 	require.NotNil(t, encoder)
 	eval := func(ctx context.Context, script string, result any) error {
-		return boundedRun(ctx, chromedp.Evaluate(script, result, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }))
+		return boundedRun(ctx, evaluateScript(script, result, chromedp.EvalAwaitPromise))
 	}
 	// Invalidate an in-flight adaptive tick before draining parameter operations.
 	// Keep the original functions/track parameters only inside this encoder page.
@@ -109,7 +108,7 @@ if(!encodingsNegotiated(p))throw Error('video encodings not negotiated');
 p.encodings[0].maxFramerate=%d;p.encodings[0].scaleResolutionDownBy=1;await e.sender.setParameters(p);});return true;})()`, fps, fps), nil))
 	}
 	setFPS(30)
-	require.NoError(t, boundedRun(source, chromedp.Click("#start", chromedp.ByQuery)))
+	require.NoError(t, boundedRun(source, tabStep(chromedp.Click(chromedp.CSS("#start")))))
 	t.Cleanup(func() {
 		if err := eval(source, `window.__stopAudioExperiment()`, nil); err != nil {
 			t.Errorf("stop diagnostic stimulus: %v", err)

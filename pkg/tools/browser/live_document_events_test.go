@@ -14,7 +14,6 @@ import (
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -43,9 +42,9 @@ func newDocumentEventFixture(t *testing.T) *documentEventFixture {
 			f.mu.Lock()
 			loader := f.loader
 			f.mu.Unlock()
-			fixtureValue[*page.GetFrameTreeReturns](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: loader}}
+			fixtureValue[*page.GetFrameTreeResult](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: loader}}
 		case "Page.createIsolatedWorld":
-			fixtureValue[*page.CreateIsolatedWorldReturns](result).ExecutionContextID = 71
+			fixtureValue[*page.CreateIsolatedWorldResult](result).ExecutionContextID = 71
 		case "Runtime.evaluate":
 			f.paintOnce.Do(func() { close(f.paintEntered) })
 			select {
@@ -54,7 +53,7 @@ func newDocumentEventFixture(t *testing.T) *documentEventFixture {
 			case <-f.paint:
 			}
 		case "Page.getNavigationHistory":
-			fixtureValue[*page.GetNavigationHistoryReturns](result).CurrentIndex = 0
+			fixtureValue[*page.GetNavigationHistoryResult](result).CurrentIndex = 0
 		case "Page.stopLoading":
 			f.stopCalls.Add(1)
 		default:
@@ -62,11 +61,11 @@ func newDocumentEventFixture(t *testing.T) *documentEventFixture {
 		}
 		return nil
 	})
-	f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+	f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
 			switch action.(type) {
-			case documentPaintAction, chromedp.ActionFunc, historyBackInputAction, *page.StopLoadingParams:
-				if err := action.Do(cdp.WithExecutor(ctx, executor)); err != nil {
+			case documentPaintAction, tabActionFunc, historyBackInputAction, *tabCommand[cdp.Empty]:
+				if err := action.Do(ctx, executor); err != nil {
 					return err
 				}
 			default:
@@ -237,21 +236,21 @@ func TestLiveDocumentInitializationRetainsItsOriginalWork(t *testing.T) {
 				f.lv.statusSinks = map[string]StatusSink{"viewer": func(message string) { statuses <- message }}
 				var first atomic.Bool
 				previous := f.lv.runCDP
-				f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+				f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 					if len(actions) == 1 {
-						if action, ok := actions[0].(chromedp.ActionFunc); ok && first.CompareAndSwap(false, true) {
+						if action, ok := actions[0].(tabActionFunc); ok && first.CompareAndSwap(false, true) {
 							close(entered)
 							<-finishRead
 							if scenario == "failure after replacement" {
 								return errors.New("original initialization failed")
 							}
-							return action.Do(cdp.WithExecutor(ctx, liveInputExecutor(func(_ context.Context, method string, params, result any) error {
+							return action.Do(ctx, liveInputExecutor(func(_ context.Context, method string, params, result any) error {
 								if method != "Page.getFrameTree" {
 									return fmt.Errorf("unexpected initial command %s", method)
 								}
-								fixtureValue[*page.GetFrameTreeReturns](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: "original"}}
+								fixtureValue[*page.GetFrameTreeResult](result).FrameTree = &page.FrameTree{Frame: &cdp.Frame{ID: "main", LoaderID: "original"}}
 								return nil
-							})))
+							}))
 						}
 					}
 					return previous(ctx, timeout, actions...)
@@ -299,9 +298,9 @@ func TestLiveDocumentTransitionCancelsAdmittedOldPictureInput(t *testing.T) {
 		f := newDocumentEventFixture(t)
 		entered := make(chan struct{})
 		previous := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			if len(actions) == 1 {
-				if _, ok := actions[0].(*input.InsertTextParams); ok {
+				if _, ok := commandParams[input.InsertTextParams](actions[0]); ok {
 					close(entered)
 					<-ctx.Done()
 					return ctx.Err()

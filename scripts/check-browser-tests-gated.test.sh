@@ -28,6 +28,10 @@
 #      (baseline non-regression: the original #615 case still works).
 #   4. A file with an unterminated string literal (malformed source) — the
 #      script fails LOUDLY (exit 2), not silently (exit 0).
+#   5. A helper that opens a browser without a gate — CAUGHT for the test two
+#      calls away, also through a method; the same helper with
+#      skipBrowserInCI(t) is NOT caught, but it is when the gate comes after
+#      the browser or stands only in a comment.
 #
 # Exit code: 0 if all assertions pass, 1 if any assertion fails.
 
@@ -180,6 +184,66 @@ OUTPUT=$(REPO_ROOT="$TMP_DIR" bash "$LINT_SCRIPT" 2>&1)
 EXIT_CODE=$?
 assert_exit_code "unterminated-string-exit" 2 "$EXIT_CODE"
 assert_output_not_contains "unterminated-string-not-silent-ok" "check-browser-tests-gated: OK" "$OUTPUT"
+
+# ─── Test 5: helpers are followed, and need the gate before the browser ────
+
+echo ""
+echo "Test 5: a helper that opens a browser needs a gate before it"
+# $1: lines before the browser, $2: lines after it, $3: how the test calls the helper
+helper_fixture() {
+  setup_fixture "
+package browser
+
+import \"testing\"
+
+func newKindOfConfig(t *testing.T) BrowserConfig {
+	t.Helper()
+	$1
+	cfg := BrowserConfig{
+		TrustPathChrome: true,
+	}
+	$2
+	return cfg
+}
+
+func newKindOfRegistry(
+	t *testing.T,
+	opts map[string]interface{},
+) BrowserConfig {
+	return newKindOfConfig(t)
+}
+
+func (p *pages) open(t *testing.T) { _ = newKindOfRegistry(t, nil) }
+
+func TestBehindHelpers(t *testing.T) {
+	$3
+}
+
+func TestWithoutBrowser(t *testing.T) {
+	_ = 1
+}
+"
+  OUTPUT=$(REPO_ROOT="$TMP_DIR" bash "$LINT_SCRIPT" 2>&1)
+  EXIT_CODE=$?
+}
+
+helper_fixture "" "" "_ = newKindOfRegistry(t, nil)"
+assert_exit_code "ungated-helper-exit" 1 "$EXIT_CODE"
+assert_output_contains "ungated-helper-finding" "TestBehindHelpers" "$OUTPUT"
+assert_output_contains "ungated-helper-named" "newKindOfRegistry > newKindOfConfig > TrustPathChrome" "$OUTPUT"
+assert_output_not_contains "ungated-helper-others-free" "TestWithoutBrowser" "$OUTPUT"
+
+helper_fixture "" "" "(&pages{}).open(t)"
+assert_exit_code "ungated-helper-method-exit" 1 "$EXIT_CODE"
+
+helper_fixture "skipBrowserInCI(t)" "" "_ = newKindOfRegistry(t, nil)"
+assert_exit_code "gated-helper-exit" 0 "$EXIT_CODE"
+
+helper_fixture "" "skipBrowserInCI(t)" "_ = newKindOfRegistry(t, nil)"
+assert_exit_code "gate-after-browser-exit" 1 "$EXIT_CODE"
+
+helper_fixture "// skipBrowserInCI(t) is missing" "" "_ = newKindOfRegistry(t, nil)"
+assert_exit_code "gate-in-comment-exit" 1 "$EXIT_CODE"
 
 # ─── Summary ────────────────────────────────────────────────────────────────
 

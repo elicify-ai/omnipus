@@ -36,11 +36,8 @@ encoder page. Landlock connect-rules only close that hole on Linux 6.7+.
 `/json`, no `ws://`**. CDP is reachable only through fd 3/4, which a co-tenant
 does not inherit, so the token is unrecoverable on **any** kernel.
 
-The in-memory `net.Pipe` + gobwas websocket bridge used to satisfy `chromedp`'s
-sealed transport (it can only be constructed by dialing a `ws://` URL) lives
-entirely in-process — it has no file descriptor, no port, and is invisible to
-other processes — so the no-TCP guarantee holds end to end. See `doc.go` for the
-full extension-point rationale.
+`chromedp` speaks over the pipe directly (`chromedp.NewBrowserTransport`), so no
+websocket and no address is involved. See `doc.go`.
 
 ## Entry point
 

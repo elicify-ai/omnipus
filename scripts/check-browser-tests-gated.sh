@@ -19,18 +19,24 @@
 # skipIfNoBrowser(t); this script makes sure a future test doesn't
 # reintroduce the same gap.
 #
-# What it checks: any pkg/tools/browser/*_test.go (top-level package only —
+# What it checks, in pkg/tools/browser/*_test.go (top-level package only —
 # these helpers are unexported and package-scoped, never used by the
-# subpackages) function whose body calls one of the real-Chrome-triggering
-# helpers (newCoordinatorTestConfig, resolveTestBinary,
-# resolveTestBinaryHeadlessShell) must also call skipIfNoBrowser(t)
-# somewhere in that same function body.
+# subpackages): no test may reach a real Chrome before a gate.
+#   - Reaching Chrome: calling newCoordinatorTestConfig, resolveTestBinary,
+#     resolveTestBinaryHeadlessShell or requireBrowserOrFail, or building a
+#     config with `TrustPathChrome: true`.
+#   - Gate: skipIfNoBrowser(t), skipBrowserInCI(t), or a test's own switch
+#     (OWN_SWITCH below).
+# Helpers are followed by name, however deep: a helper that reaches Chrome
+# without a gate of its own passes the duty on to its callers. A new helper
+# therefore needs no entry here, and one that loses its gate turns the guard
+# red for every test behind it. Calls through a method, or of a function kept
+# in a variable or struct, are followed by name too.
 #
 # This is deliberately a narrow, grep/python-based structural check (matches
 # this repo's established pattern — see check-no-handwritten-wire-types.sh),
-# not a full Go parse: it tracks brace depth per function body starting at
-# `func TestXxx(t *testing.T) {`, which is sufficient for this package's
-# actual code shape.
+# not a full Go parse: it tracks brace depth per top-level function, which is
+# sufficient for this package's actual code shape.
 #
 # F15 fix: brace-depth tracking is done on a STRING/COMMENT-STRIPPED copy of
 # each file's source, not the raw text. The original version counted `{`/`}`
@@ -82,13 +88,27 @@ import sys
 
 browser_dir = sys.argv[1]
 
-FUNC_START = re.compile(r'^func (Test\w+)\(t \*testing\.T\)\s*\{')
+FUNC_START = re.compile(r'^func (?:\([^)]*\) )?(\w+)[\[(]')
 REAL_CHROME_MARKERS = (
     'newCoordinatorTestConfig(',
     'resolveTestBinary(',
     'resolveTestBinaryHeadlessShell(',
+    'requireBrowserOrFail(',
 )
-GATE_MARKER = 'skipIfNoBrowser('
+CHROME = re.compile(
+    r'\b(' + '|'.join(m.rstrip('(') for m in REAL_CHROME_MARKERS) + r')\('
+    r'|(TrustPathChrome):\s*true\b'
+)
+GATE = re.compile(r'\b(?:skipIfNoBrowser|skipBrowserInCI)\(')
+OWN_SWITCH = re.compile(
+    r'os\.Getenv\("OMNIPUS_(?:BROWSER_E2E|BROWSER_TEST_MEASURE|WEBRTC_REPRO|AUDIO_CAPTURE_EXPERIMENT)"\)'
+)
+NAME = re.compile(r'\b[A-Za-z_]\w*\b')
+# Tests that match the rule and still start no Chrome.
+EXEMPT = {
+    'TestRequireBrowserOrFail_DeclaredChrome': 'tests requireBrowserOrFail itself, against stand-in programs',
+    'TestExecute_OpenTab_SSRFBlockedURL_NoTabConsumed': 'the address is refused before a browser starts',
+}
 
 
 class ParseError(Exception):
@@ -219,6 +239,7 @@ def strip_to_code(text):
     return ''.join(out)
 
 
+functions = []
 findings = []
 parse_errors = []
 
@@ -254,41 +275,45 @@ for fpath in sorted(glob.glob(os.path.join(browser_dir, '*_test.go'))):
             i += 1
             continue
 
-        test_name = m.group(1)
+        name = m.group(1)
         start_line = i + 1
-        depth = code_lines[i].count('{') - code_lines[i].count('}')
-        body_lines = [lines[i]]
-        j = i + 1
-        while j < len(lines) and depth > 0:
-            body_lines.append(lines[j])
-            depth += code_lines[j].count('{') - code_lines[j].count('}')
+        depth = parens = 0
+        opened = False
+        j = i
+        while j < len(lines):
+            code = code_lines[j]
+            depth += code.count('{') - code.count('}')
+            parens += code.count('(') - code.count(')')
+            opened = opened or '{' in code
             j += 1
-
-        if depth != 0:
+            if opened and depth == 0 and parens == 0:
+                break
+        else:
             # Ran off the end of the file with the function body still
             # "open". Either the source is malformed, or (more likely for
             # this narrow a scanner) a brace-counting edge case wasn't
             # accounted for. Either way, silently accepting a truncated body
             # is exactly the failure mode F15 closes — fail loudly instead.
             parse_errors.append(
-                f"{fname}:{start_line}: {test_name}'s braces never balanced "
+                f"{fname}:{start_line}: {name}'s braces never balanced "
                 f"before EOF (ended at depth {depth}) — cannot reliably "
                 "determine this function's body"
             )
             break
 
-        body = ''.join(body_lines)
-
-        has_marker = any(marker in body for marker in REAL_CHROME_MARKERS)
-        has_gate = GATE_MARKER in body
-
-        if has_marker and not has_gate:
-            matched = ', '.join(marker.rstrip('(') for marker in REAL_CHROME_MARKERS if marker in body)
-            findings.append(
-                f"{fname}:{start_line}: {test_name} calls a real-Chrome-triggering helper "
-                f"({matched}) but never calls skipIfNoBrowser(t)"
-            )
-
+        # Gates and calls are read from the stripped text, so a comment that
+        # mentions one does not count. strip_to_code keeps every position, so
+        # a switch name (a string) is read from the source at the same place.
+        raw, code = ''.join(lines[i:j]), ''.join(code_lines[i:j])
+        gates = [g.start() for g in GATE.finditer(code)]
+        gates += [g.start() for g in OWN_SWITCH.finditer(raw) if code.startswith('os.Getenv(', g.start())]
+        head = m.end()
+        functions.append({
+            'name': name, 'where': f"{fname}:{start_line}",
+            'gate': min(gates, default=len(code)),
+            'chrome': [(c.start(), c.group(1) or c.group(2)) for c in CHROME.finditer(code) if c.start() >= head],
+            'names': [(c.start(), c.group()) for c in NAME.finditer(code) if c.start() >= head],
+        })
         i = j
 
 if parse_errors:
@@ -296,6 +321,34 @@ if parse_errors:
     for e in parse_errors:
         print(e, file=sys.stderr)
     sys.exit(3)
+
+# A function is open when it reaches Chrome, itself or through another open
+# function, before its own gate. Repeat until nothing changes.
+opened_by = {}
+changed = True
+while changed:
+    changed = False
+    for f in functions:
+        if f['name'] in opened_by:
+            continue
+        via = [c for c in f['chrome'] if c[0] < f['gate']]
+        via += [c for c in f['names'] if c[0] < f['gate'] and c[1] != f['name']
+                and c[1] in opened_by and not c[1].startswith('Test')]
+        if via:
+            opened_by[f['name']] = min(via)[1]
+            changed = True
+
+for f in functions:
+    name = f['name']
+    if not name.startswith('Test') or name not in opened_by or name in EXEMPT:
+        continue
+    chain = [opened_by[name]]
+    while chain[-1] in opened_by and opened_by[chain[-1]] not in chain:
+        chain.append(opened_by[chain[-1]])
+    findings.append(
+        f"{f['where']}: {name} calls a real-Chrome-triggering helper "
+        f"({' > '.join(chain)}) but no skipIfNoBrowser(t) or skipBrowserInCI(t) comes before it"
+    )
 
 for f in findings:
     print(f)
@@ -314,14 +367,14 @@ if [[ $PY_EXIT -ne 0 ]]; then
 fi
 
 if [[ -z "$FINDINGS" ]]; then
-  echo "check-browser-tests-gated: OK (every real-Chrome test in pkg/tools/browser is gated by skipIfNoBrowser)"
+  echo "check-browser-tests-gated: OK (every real-Chrome test in pkg/tools/browser is gated)"
   exit 0
 fi
 
-echo "check-browser-tests-gated: FAIL — real-Chrome test(s) not gated by skipIfNoBrowser:"
+echo "check-browser-tests-gated: FAIL — real-Chrome test(s) without a gate:"
 echo ""
 echo "$FINDINGS" | sed 's/^/  /'
 echo ""
-echo "Fix: add skipIfNoBrowser(t) as (or near) the first line of the test function body."
-echo "See pkg/tools/browser/browser_e2e_test.go's skipIfNoBrowser for the convention."
+echo "Fix: add skipIfNoBrowser(t) as the first line of the test, or skipBrowserInCI(t) as the"
+echo "first line of the helper that opens the browser. Both are in pkg/tools/browser/browser_e2e_test.go."
 exit 1

@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +16,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/target"
-	"github.com/chromedp/chromedp"
+
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/security"
 )
@@ -156,11 +155,15 @@ type BrowserConfig struct {
 	// (pkg/gateway/browser_ws.go's own check), and this field is what lets
 	// the sweeper release an ALREADY-held wheel left over from before the
 	// flag flipped, on its own regardless of whether the panel is even
-	// attached — see LiveViewRegistry.sweepTick. A config reload rebuilds
-	// this manager wholesale (registerSharedTools' Shutdown-old/install-new
-	// pattern), so this value is as "live" as every other field on this
-	// struct: current as of the last reload, not baked in at process start.
+	// attached — see LiveViewRegistry.sweepTick. A config reload that changes
+	// it replaces this manager (SameSetup), so this value is as "live" as every
+	// other field on this struct: current as of the last reload, not baked in
+	// at process start.
 	TakeControlEnabled bool `json:"take_control_enabled,omitempty"`
+	// LiveViewEnabled mirrors config.BrowserToolConfig.LiveViewEnabled
+	// (tools.browser.live_view_enabled). Without the live view nobody can see
+	// the page, so a check that a person is there is not handed over.
+	LiveViewEnabled bool `json:"live_view_enabled,omitempty"`
 }
 
 // DefaultConfig returns a BrowserConfig with spec-defined defaults.
@@ -241,6 +244,9 @@ type tabEntry struct {
 	// for why). Guarded by BrowserManager.mu like every other tabEntry
 	// field — see touchTabLocked/touchAllTabsLocked.
 	lastActivity time.Time
+	// leaving says that the tab had started to go to another page when its last
+	// dialog opened.
+	leaving bool
 }
 
 // sessionEntry is a browsing context: an ordered set of tabs (chromedp
@@ -253,9 +259,9 @@ type sessionEntry struct {
 	tabs      []*tabEntry
 	activeIdx int
 	// browserCtx/browserCancel is the browsing context's browser-owning
-	// chromedp context — the ONE-TIME chromedp.NewContext(m.allocCtx) + Run
-	// that actually launches (managed mode) or attaches to (remote CDP mode)
-	// the running *Browser (see bootstrapBrowserCtx's doc comment for the
+	// chromedp context — the ONE-TIME chromedp.NewContext(m.allocCtx)
+	// that is bound to the running *Browser (managed mode) or attaches to it
+	// (remote CDP mode) (see bootstrapBrowserCtx's doc comment for the
 	// chromedp mechanics: a *Browser is bound to the FIRST context created
 	// from an allocator, never to the allocator context itself). EVERY tab in
 	// this browsing context — tab 0 included — is created as a CHILD of
@@ -266,14 +272,11 @@ type sessionEntry struct {
 	// Chromium on the same fixed debug port and fail — the live-UAT-caught
 	// bug this field's introduction fixes.
 	//
-	// browserCtx owns an "implicit" initial target (the about:blank tab
-	// Chrome opens on launch, which the bootstrap Run attaches browserCtx's
-	// OWN chromedp.Context.Target to as a side effect) that is deliberately
-	// NEVER exposed as a tabEntry/Tab — se.tabs holds only EXPLICITLY created
-	// children of browserCtx. That implicit target has no opener among our
-	// tabs (it's the browser's own default tab, not opened by any page), so
-	// ReconcileTabs/handleTargetEvent's existing "OpenerID == '' → not ours"
-	// filters already exclude it from adoption without any extra code.
+	// In managed mode browserCtx has no tab of its own. In remote CDP mode it
+	// owns a blank one that is deliberately NEVER exposed as a tabEntry/Tab;
+	// se.tabs holds only EXPLICITLY created children of browserCtx. That tab has
+	// no opener among our tabs, so ReconcileTabs/handleTargetEvent's existing
+	// "OpenerID == '' → not ours" filters exclude it from adoption.
 	//
 	// browserCancel MUST be called ONLY on whole-session teardown
 	// (CloseSession, Shutdown, Session()'s crash-recovery path) — never on an
@@ -327,7 +330,7 @@ type sessionEntry struct {
 	// it on se.tabs[0] whenever that differs from the tab the listener is
 	// currently bound to — most commonly once, at browsing-context creation,
 	// but also whenever tab 0 itself is closed (ADR-041 fix F3):
-	// chromedp.ListenTarget's registration is scoped to the ctx it was given,
+	// listenTab's registration is scoped to the ctx it was given,
 	// so closing the tab that ctx belongs to silently ends the listener
 	// forever unless it is re-armed on whichever tab becomes the new tab 0.
 	// See installTargetListenerLocked's doc comment for why this is
@@ -344,7 +347,7 @@ type sessionEntry struct {
 	// invisible — the tab is wedged and nothing anywhere records that a
 	// dialog exists. EVERY tab needs its own.
 	//
-	// The map exists because chromedp.ListenTarget is an APPEND: installing
+	// The map exists because listenTab is an APPEND: installing
 	// twice on one ctx stacks two handlers and records every dialog twice.
 	// Checked-and-set under m.mu immediately before the append.
 	dialogListeners map[target.ID]struct{}
@@ -367,6 +370,11 @@ type sessionEntry struct {
 	// A second concurrent tool on the same tab overwrites it, which is fine
 	// for wording and would not be for a decision.
 	lastActivation map[target.ID]string
+
+	// inUse is only meaningful for a turn's own extra tabs: the agent switched
+	// to one of them after the person had given the browser back, so its calls
+	// keep going there. Guarded by m.mu.
+	inUse bool
 }
 
 // PendingDialog is one JavaScript dialog blocking one tab.
@@ -381,6 +389,11 @@ type PendingDialog struct {
 	DefaultPrompt string
 	// OpenedAt is when the listener observed it.
 	OpenedAt time.Time
+	// ByAgent says that it opened in the active tab while an acting tool of the
+	// agent was running there.
+	ByAgent bool
+	// Leaving says that the tab had started to go to another page before.
+	Leaving bool
 }
 
 // Summary renders a pending dialog for an error message an agent reads.
@@ -441,7 +454,9 @@ type Tab struct {
 type BrowserManager struct {
 	cfg  BrowserConfig
 	ssrf *security.SSRFChecker // never nil — enforced by NewBrowserManager
-	mu   sync.Mutex
+	// addressRules is what ssrf was made from; see SetAddressRules.
+	addressRules addressRules
+	mu           sync.Mutex
 	// tabCommands serializes target operations and their observers; guarded by mu.
 	tabCommands map[string]*liveTabCommandGate
 	// At most one metadata publication waits for each exact session entry.
@@ -456,9 +471,18 @@ type BrowserManager struct {
 	// managed-mode fallback (tests + the legacy one-manager-one-Chrome path)
 	// this is the pipe allocator's own rootCtx (pipeLaunchResult.rootCtx) and
 	// allocCancel DOES kill this manager's own Chrome. In remote-CDP-override
-	// mode (cfg.CDPURL set) this is a chromedp.NewRemoteAllocator context.
+	// mode (cfg.CDPURL set) this is a newRemoteBrowserContext context.
 	allocCtx    context.Context
 	allocCancel context.CancelFunc
+	// turnEnds and startedBrowsers have locks of their own; see turn_end.go and
+	// tab_watch.go.
+	turnEnds        turnEnds
+	startedBrowsers startedBrowsers
+	// heldTabSets has the tab sets whose wheel a person holds. It is for the
+	// goroutine that reads the events of a tab, which must not take the locks of
+	// the live view; everybody else asks Live().IsStoodDown. Set by
+	// announceWheelLocked.
+	heldTabSets sync.Map
 	// instanceAudited is FR-027's once-only latch for the
 	// browser_instance_created audit event: the first tool call to resolve
 	// this manager records that the workspace's browser came into existence,
@@ -497,6 +521,10 @@ type BrowserManager struct {
 	// puts the session back on its own tabs instead of silently resurrecting
 	// a workspace-owned one.
 	tabFocus map[string]TabOwner
+	// turnTabsOpened counts, per running turn, the tabs browser_open_tab really
+	// opened. The turn engine reads it to end a turn's block on browser calls.
+	// Guarded by m.mu; CloseTurnTabs drops the turn's entry.
+	turnTabsOpened map[string]int
 	// inFlight counts browser tool calls currently executing against this
 	// manager. Guarded by m.mu — see InFlight()'s doc comment for why it is
 	// deliberately not an atomic.
@@ -646,7 +674,7 @@ type BrowserManager struct {
 	// (review finding F9, 2026-08-13) so a test can see WHICH treatment a tab
 	// got, not merely that some CDP call happened — the defect it closes was
 	// precisely a path that did half the treatment.
-	tabFocusFn func(tabCtx context.Context, actions ...chromedp.Action) error
+	tabFocusFn func(tabCtx context.Context, actions ...tabAction) error
 
 	// abandonCDPFn is the test seam for the two recovery CDP round trips
 	// abandonTabAfterFailedLoad makes (tools.go): the diagnostic location read
@@ -656,8 +684,8 @@ type BrowserManager struct {
 	// — the wedged-renderer case the whole helper exists for — deterministically
 	// and observe what context the NEXT step then received. Same rationale as
 	// tabFocusFn/LiveView.runCDP (see runCDPWithTimeout's doc comment); nil
-	// in production, where the calls go to chromedp.Run.
-	abandonCDPFn func(ctx context.Context, actions ...chromedp.Action) error
+	// in production, where the calls go to runTab.
+	abandonCDPFn func(ctx context.Context, actions ...tabAction) error
 
 	// nowFn overrides the clock for idle/TTL logic (ReapIdleSessions), so
 	// tests can age a session deterministically instead of sleeping. nil in
@@ -692,16 +720,16 @@ type BrowserManager struct {
 
 	// evalCDP executes a one-off, non-screencast chromedp action against a
 	// resolved tab context — currently only InspectPoint's (ADR-039 D-B3)
-	// chromedp.Evaluate call. A field rather than a direct chromedp.Run call,
+	// evaluateScript call. A field rather than a direct runTab call,
 	// mirroring LiveView.runCDP's rationale exactly (see runCDPWithTimeout's
 	// doc comment in live.go): it lets tests substitute a controllable
 	// stand-in to deterministically exercise InspectPoint's panic-recovery
 	// path (ADR-039 UAT BE-2) without a real Chromium/CDP connection — see
 	// inspect_test.go's TestInspectPoint_PanicDuringCDPCall_RecoversToSoftNoResult.
-	// nil-checked at the call site and defaults to chromedp.Run, so every
+	// nil-checked at the call site and defaults to runTab, so every
 	// existing hand-built &BrowserManager{} test literal that never calls
 	// InspectPoint is unaffected.
-	evalCDP func(ctx context.Context, actions ...chromedp.Action) error
+	evalCDP func(ctx context.Context, actions ...tabAction) error
 }
 
 // NewBrowserManager creates a manager. ssrf must be non-nil — SSRF protection
@@ -714,9 +742,10 @@ func NewBrowserManager(cfg BrowserConfig, ssrf *security.SSRFChecker) (*BrowserM
 		)
 	}
 	mgr := &BrowserManager{
-		cfg:      cfg,
-		ssrf:     ssrf,
-		sessions: make(map[string]*sessionEntry),
+		cfg:          cfg,
+		ssrf:         ssrf,
+		addressRules: addressRules{shared: ssrf},
+		sessions:     make(map[string]*sessionEntry),
 	}
 	mgr.live = newLiveViewRegistry(mgr)
 	return mgr, nil
@@ -960,83 +989,22 @@ func (m *BrowserManager) ClearCaptureSession(cur *CaptureSession) {
 	}
 }
 
-// errFileSchemeBlocked is the file:// refusal. It names the tool that DOES
-// work — serve_web, the actual registered name; there is no tool called
-// "web_serve" and pointing an agent at one would waste a whole turn — and the
-// URL shape it produces, so the agent's next move is obvious instead of being
-// a guess.
-var errFileSchemeBlocked = errors.New(
-	"file:// URLs are blocked: the browser cannot read the agent's filesystem. " +
-		"To look at a local file or a site you have built, serve it with the serve_web tool and " +
-		"navigate to the /preview/<agent>/<token>/ URL it returns (requires the serve_web tool and " +
-		"gateway.preview_enabled)")
-
-// blockedSchemes are URL schemes that bypass network-level SSRF and must be
-// denied at the application layer. file:// would bypass Landlock restrictions.
-var blockedSchemes = map[string]bool{
-	"file":             true,
-	"javascript":       true,
-	"data":             true,
-	"chrome":           true,
-	"chrome-extension": true,
-}
-
-// ValidateURL checks a URL against SSRF rules and blocked schemes.
-// Returns an error if navigation should be denied.
-func (m *BrowserManager) ValidateURL(ctx context.Context, rawURL string) error {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return fmt.Errorf("browser: invalid URL %q: %w", rawURL, err)
-	}
-
-	scheme := strings.ToLower(parsed.Scheme)
-	if scheme == "" {
-		return fmt.Errorf("browser: URL %q has no scheme — use http:// or https://", rawURL)
-	}
-	if blockedSchemes[scheme] {
-		// file:// gets its own message. The other four blocked schemes are
-		// things an agent tried and should stop trying; file:// is almost
-		// always an agent trying to LOOK AT SOMETHING IT JUST BUILT, and
-		// "blocked for security reasons" leaves it with nowhere to go. There
-		// is somewhere to go, so the error says where.
-		if scheme == "file" {
-			return fmt.Errorf("browser: %w", errFileSchemeBlocked)
-		}
-		return fmt.Errorf("browser: %s:// URLs are blocked for security reasons", scheme)
-	}
-	if scheme != "http" && scheme != "https" {
-		return fmt.Errorf("browser: only http:// and https:// URLs are permitted, got %s://", scheme)
-	}
-
-	// SSRF check: resolve host, block private IPs and cloud metadata (SEC-24)
-	if err := m.ssrf.CheckURL(ctx, rawURL); err != nil {
-		return fmt.Errorf("browser: navigation blocked by SSRF policy: %w", err)
-	}
-
-	return nil
-}
-
 // execPathNegativeCacheTTL bounds how long a failed resolution is remembered
 // (and returned verbatim, without re-probing) before resolveExecPath retries
 // the real PATH/managed resolution. Long enough that a dead host's repeated
-// browser_* calls do not each pay the full ~50s re-probe cost (4 PATH
-// candidates at up to chromiumProbeTimeout each + a CfT manifest fetch); short
+// browser_* calls do not each pay the full re-probe cost (a PATH search of up to
+// managedChromiumProbeTimeout + a CfT manifest fetch); short
 // enough that a transient failure (network flap, partial download) is retried
 // reasonably soon.
 const execPathNegativeCacheTTL = 60 * time.Second
 
-// managedChromiumProbeTimeout bounds the MANAGED binary's `--version` probe,
-// which is a fundamentally different situation from a PATH candidate and
-// needs a far longer budget (macOS, measured 2026-08-13).
+// managedChromiumProbeTimeout bounds every `--version` question to a Chrome
+// binary: the managed one, a packaged one, an exec_path and a trusted PATH
+// candidate. Whichever is asked may be starting for the first time, and a slow
+// answer then means "still starting", not "broken". Closing or stopping the
+// browser ends the wait at once.
 //
-// The short chromiumProbeTimeout above is sized for "is this one of four
-// unknown PATH candidates a real browser, or a hung stub?" — where being
-// wrong is cheap and the loop's total cost is what matters. The managed
-// binary is the opposite: exactly ONE candidate, one we downloaded and
-// extracted ourselves, with NO fallback after it. A slow answer there means
-// "still starting", not "wrong candidate".
-//
-// And on macOS the FIRST execution of a freshly-downloaded ~200MB app bundle
+// On macOS the FIRST execution of a freshly-downloaded ~200MB app bundle
 // is genuinely slow: Gatekeeper verifies the bundle's code signature before
 // letting it run, and that verification is cached only afterwards. Observed
 // on a 4-core Intel MacBook Pro: the first `--version` on a just-extracted
@@ -1155,18 +1123,8 @@ func (m *BrowserManager) CloseSession(sessionID string) {
 	// cancelBounded's doc comment), and doing that under m.mu freezes every
 	// browser tool call for every agent on this manager. Collect the cancels
 	// while holding the lock, drop it, then run them bounded.
-	var pending []func()
 	m.mu.Lock()
-	m.retireTabCommandsLocked(sessionID)
-	if se, ok := m.sessions[sessionID]; ok {
-		for _, t := range se.tabs {
-			pending = append(pending, t.cancel)
-		}
-		if se.browserCancel != nil {
-			pending = append(pending, se.browserCancel)
-		}
-		delete(m.sessions, sessionID)
-	}
+	pending := m.removeTabSetLocked(sessionID)
 	m.mu.Unlock()
 
 	for _, cancel := range pending {
@@ -1191,6 +1149,20 @@ func (m *BrowserManager) PageTimeout() time.Duration {
 func (m *BrowserManager) touchTabLocked(tab *tabEntry) {
 	if tab != nil {
 		tab.lastActivity = m.now()
+	}
+}
+
+// keepTabInUse records activity on the tab of tabCtx, for a call that waits for a
+// person and does nothing else meanwhile.
+func (m *BrowserManager) keepTabInUse(tabCtx context.Context) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, se := range m.sessions {
+		for _, tab := range se.tabs {
+			if tab.ctx == tabCtx {
+				m.touchTabLocked(tab)
+			}
+		}
 	}
 }
 
@@ -1323,13 +1295,18 @@ type reapedSessionInfo struct {
 // allocate/attach flow.
 //
 // Be precise about when that channel can actually block, because getting this
-// wrong in either direction is expensive. In chromedp v0.15.1 (chromedp.go),
+// wrong in either direction is expensive. In chromedp (chromedp.go),
 // `c.allocated` is created ONLY when `c.Browser == nil`, and both wait sites
 // guard on `if c.allocated != nil`. A TAB context is always a child of an
 // already-allocated browsing context (createTab is only ever called with
 // se.browserCtx as parent), so c.Browser is non-nil, c.allocated is nil, and
 // the wait is skipped entirely — tab cancels cannot hang on this mechanism at
 // all, however many times they are called.
+//
+// What a tab cancel does wait for is the close itself: chromedp detaches from
+// the target and closes it with its own limit of five seconds, plus up to half
+// a second for the tab to disappear. A page that hangs can use all of that; the
+// bound then ends the wait here and the close goes on in the background.
 //
 // The real exposure is narrow: a context that owns an allocation, whose
 // Allocate() never ran, canceled a SECOND time — the first call drains the
@@ -1457,17 +1434,13 @@ func (m *BrowserManager) ReapIdleSessions() []string {
 		// A session with NO tabs has no clock of its own, so without this it
 		// would be skipped by the per-tab loop below forever — a leak this
 		// rewrite would otherwise INTRODUCE, since the old session-level clock
-		// used to catch it. Reachable in production: CloseTab's last-tab path
-		// empties se.tabs and then calls createFirstTab to restore the
-		// "never zero tabs" invariant; if that replacement fails (Chrome under
-		// load — precisely the condition this reaper exists to survive) the
-		// entry stays in m.sessions with a live browserCtx and no tabs.
+		// used to catch it. Reachable in production: when the tabs of a set
+		// were closed in Chrome itself, the entry stays in m.sessions with a
+		// live browserCtx and no tabs.
 		//
-		// Stamped-then-judged rather than torn down on sight, because
-		// CloseTab's empty window is legitimate and momentary; tearing down
-		// inside it would race a normal tab replacement. A real replacement
-		// completes in milliseconds, so anything still empty a whole TTL later
-		// is genuinely stranded.
+		// Stamped-then-judged rather than torn down on sight, because the next
+		// call may be about to open a tab in it. Anything still empty a whole
+		// TTL later is genuinely stranded.
 		if len(se.tabs) == 0 {
 			if se.emptySince.IsZero() {
 				se.emptySince = now
@@ -1695,15 +1668,14 @@ func (m *BrowserManager) Preprovision(ctx context.Context) (string, error) {
 // gateway-request-path WebRTC capability classification, independent of
 // coordinator mode.
 //
-// pkg/agent/loop.go's registerSharedTools currently retires and replaces
-// the whole *BrowserManager on every hot reload (a fresh instance means a
-// fresh, empty execPath cache — see that function's doc comments), so in
-// today's wiring this call is a belt-and-braces no-op for the manager being
-// torn down: call it anyway, at the same reload trigger the coordinator's
-// ApplyRuntimeConfig responds to (right where the retired manager's
-// Shutdown() is invoked), so a future refactor that mutates an existing
-// manager's config in place — instead of always replacing the object —
-// does not silently reintroduce the staleness this closes.
+// A reload that changes the policy replaces the whole *BrowserManager (a fresh
+// instance means a fresh, empty execPath cache — see AgentLoop's
+// rewireBrowserManagerForKey), and one that doesn't keeps it with a cache that
+// is still right. So in today's wiring this call is a belt-and-braces no-op
+// for the manager being torn down: call it anyway, right where the retired
+// manager's Shutdown() is invoked, so a future refactor that mutates an
+// existing manager's config in place does not silently reintroduce the
+// staleness this closes.
 func (m *BrowserManager) InvalidateExecPathCache() {
 	m.execPath.invalidate()
 }
@@ -1720,7 +1692,13 @@ func (m *BrowserManager) InvalidateExecPathCache() {
 // pipe allocator's own cdppipe.CancelFunc and DOES kill this manager's own
 // Chrome. Either way the bookkeeping (sessions, started, allocCancel) is
 // reset cleanly and idempotently.
+//
+// What running turns still have open is undone first (endOpenTurns).
 func (m *BrowserManager) Shutdown() {
+	// First, while the tabs and the captures are still there: the last piece of a
+	// video comes from them.
+	m.endOpenTurns()
+
 	if m.live != nil {
 		m.live.Shutdown()
 	}

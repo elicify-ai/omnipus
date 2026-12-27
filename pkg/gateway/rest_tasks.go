@@ -761,6 +761,15 @@ func copyTaskCreateOrderingFields(t *task.Task, req *gen.TaskCreateRequest) {
 	if req.Tags != nil {
 		t.Tags = *req.Tags
 	}
+	if req.RunIsolated != nil {
+		t.RunIsolated = *req.RunIsolated
+	}
+	if req.Surface != nil {
+		t.Surface = task.Surface(*req.Surface)
+	}
+	if req.Due != nil {
+		t.Due = req.Due.UTC().Format(time.RFC3339)
+	}
 }
 
 // handleTaskCreate handles POST /api/v1/tasks → 201 Created. The task always
@@ -769,6 +778,9 @@ func (a *restAPI) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 	validateEnabled := a.agentLoop.GetConfig().Gateway.ValidateInbound
 	var req gen.TaskCreateRequest
 	if !decodeTaskTodoBody(w, r, "TaskCreateRequest", &req, validateEnabled) {
+		return
+	}
+	if refusedLoginApproval(w, r, req.ApprovedLoginReferences) {
 		return
 	}
 
@@ -825,9 +837,6 @@ func (a *restAPI) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		t.Priority = *req.Priority
-	}
-	if req.RunIsolated != nil {
-		t.RunIsolated = *req.RunIsolated
 	}
 	if req.AgentId != nil && *req.AgentId != "" {
 		agentID := *req.AgentId
@@ -892,12 +901,6 @@ func (a *restAPI) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 		v := *req.MaxAttempts
 		t.MaxAttempts = &v
 	}
-	if req.Surface != nil {
-		t.Surface = task.Surface(*req.Surface)
-	}
-	if req.Due != nil {
-		t.Due = req.Due.UTC().Format(time.RFC3339)
-	}
 	// source_channel/source_chat_id are internal routing, set ONLY server-side
 	// from the delegating turn context (the task_create tool sets them from
 	// ToolChannel/ToolChatID); never client-supplied.
@@ -923,6 +926,14 @@ func (a *restAPI) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 
+	if req.ApprovedLoginReferences != nil {
+		logins, ok := a.approvedLogins(w, *req.ApprovedLoginReferences, t.AgentID, t.WorkspaceID)
+		if !ok {
+			return
+		}
+		t.ApprovedLogins = logins
+	}
+
 	// FR-041 / S-77: a task a person creates on the Board is work with no
 	// starting message: its origin is independent.
 	t.Provenance = []string{string(bus.OriginIndependent)}
@@ -935,6 +946,7 @@ func (a *restAPI) handleTaskCreate(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusInternalServerError, "could not create task")
 		return
 	}
+	a.auditLoginApprovals(r, nil, t)
 
 	// ADR-086 D2/D5, GOAL-FR-003/FR-012/FR-021/FR-029: a task's Definition of
 	// Done is authored ahead of time onto its own paired goal record, which
@@ -1010,6 +1022,9 @@ func (a *restAPI) handleTaskPatch(w http.ResponseWriter, r *http.Request, id str
 	if tp.buildPatch() {
 		return
 	}
+	if tp.buildLoginApprovals() {
+		return
+	}
 	if tp.checkDefinitionOfDone() {
 		return
 	}
@@ -1038,6 +1053,9 @@ func (tp *taskPatch) validate() bool {
 	validateEnabled := tp.a.agentLoop.GetConfig().Gateway.ValidateInbound
 
 	if !decodeTaskTodoBody(tp.w, tp.r, "TaskUpdateRequest", &tp.req, validateEnabled) {
+		return true
+	}
+	if refusedLoginApproval(tp.w, tp.r, tp.req.ApprovedLoginReferences) {
 		return true
 	}
 
@@ -1496,6 +1514,9 @@ func (tp *taskPatch) applyUpdate() bool {
 		jsonErr(tp.w, http.StatusInternalServerError, "could not update task")
 		return true
 	}
+	// Recorded here, not in finish: a later stage may still answer an error,
+	// but the approvals are saved.
+	tp.a.auditLoginApprovals(tp.r, tp.priorForUpdate, tp.updated)
 	if tp.req.Trigger != nil && tp.priorForUpdate != nil {
 		tp.priorTriggerForAudit = tp.priorForUpdate.Trigger
 	}

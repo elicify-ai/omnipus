@@ -42,9 +42,12 @@ package browser
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/elicify-ai/omnipus/pkg/audit"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -75,26 +78,17 @@ func (t *HandoverTool) Name() string                 { return "browser_handover"
 func (t *HandoverTool) Scope() tools.ToolScope       { return tools.ScopeCore }
 func (t *HandoverTool) Category() tools.ToolCategory { return tools.CategoryBrowser }
 
-func (t *HandoverTool) Description() string {
-	return "Hand the browser over to the human operator when you reach a step you should not perform yourself " +
-		"— a sign-in page, a payment step, an MFA prompt, or anything else that needs a person rather than an " +
-		"agent. Pass `reason` explaining, in your own words, what you need the operator to do; it is shown to " +
-		"them. This tool puts the browser in the operator's hands and ends your turn normally — it is NOT an " +
-		"error and does not suspend or park your turn, so conclude your response right after calling it rather " +
-		"than attempting further browser actions (they will defer while the operator holds the wheel). The " +
-		"operator resumes your driving by sending you a new message; there is no way to ask for the wheel back " +
-		"in the same turn. If you have OTHER, unrelated browser work to do, open a new tab with " +
-		"browser_open_tab rather than waiting on this one."
-}
-
 func (t *HandoverTool) Parameters() map[string]any {
 	return map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"reason": map[string]any{
-				"type": "string",
-				"description": "Why you are handing the browser over, in your own words. Shown to the operator " +
-					"as-is (plain text, truncated to 200 characters) — say what you need them to do.",
+				"type":        "string",
+				"description": "What the person should do, in your own words.",
+			},
+			"person_asked": map[string]any{
+				"type":        "boolean",
+				"description": "The person wants to do this sign-in in the browser themselves.",
 			},
 		},
 	}
@@ -102,11 +96,17 @@ func (t *HandoverTool) Parameters() map[string]any {
 
 func (t *HandoverTool) Execute(ctx context.Context, args map[string]any) *tools.ToolResult {
 	rawReason, _ := args["reason"].(string)
-	reason := truncateRunes(strings.TrimSpace(rawReason), handoverReasonMaxRunes)
+	reason := truncateAtWord(strings.TrimSpace(rawReason), handoverReasonMaxRunes)
 
 	mgr, key, _, owner, sid, failure := resolveTurn(ctx, t.res, &t.browserAudit, t.Name())
 	if failure != nil {
 		return failure
+	}
+
+	// The person can't see one of the agent's own extra tabs, so there is nothing
+	// they could take over.
+	if owner.IsTurn() {
+		return tabNotSeenResult(mgr, sid, t.Name())
 	}
 
 	// BROWSER-FR-052: with take-control disabled, browser_handover MUST NOT
@@ -126,6 +126,22 @@ func (t *HandoverTool) Execute(ctx context.Context, args map[string]any) *tools.
 				"this to change and do not ask for it back. If you have other browser work to do, open a new tab " +
 				"with browser_open_tab rather than waiting on this one.",
 		)
+	}
+
+	note := ""
+	// While a person drives, nothing looks at the page.
+	if asked, _ := args["person_asked"].(bool); !asked && !personTookWheel(ctx, mgr, key, owner) {
+		way, err := t.wayInChat(ctx, mgr, sid)
+		switch {
+		case ctx.Err() != nil:
+			return tools.ErrorResult(t.Name() + ": the turn was stopped, so nothing was handed over.")
+		case err != nil:
+			// A page that doesn't answer is a reason to hand over, not to refuse.
+			note = " The page gave no answer, so it is not known whether it asks for a password or a code."
+		case way != "":
+			return tools.ErrorResult(fmt.Sprintf("%s: this page asks for a %s Only if the person wants to do it in the "+
+				"browser: call this again with person_asked: true.", t.Name(), way))
+		}
 	}
 
 	// BROWSER-FR-047: puts the browser in the operator's hands by setting
@@ -148,26 +164,91 @@ func (t *HandoverTool) Execute(ctx context.Context, args map[string]any) *tools.
 	// its turn with an explanation. ParksTurn is left at its zero value
 	// (false) — never set here, satisfying "MUST NOT set ParksTurn"
 	// structurally rather than by omission alone.
-	msg := "browser_handover: the browser has been handed to the operator"
+	// Every request ends with notes from Omnipus (the time, the tool list) in the
+	// place where a person's message stands, so the text says that they are none.
+	msg := "browser_handover: the person has the browser now"
 	if reason != "" {
 		msg += " (" + reason + ")"
 	}
-	msg += ". Conclude your turn now with a brief explanation of why you stopped. Do not attempt further " +
-		"browser actions this turn — they will defer while the operator holds the wheel. Do not wait for or " +
-		"ask for control back: the operator resumes your driving by sending a new message. If you have other, " +
-		"unrelated browser work to do, open a new tab with browser_open_tab rather than waiting on this one."
-	return tools.NewToolResult(msg)
+	msg += ". Conclude your turn: tell them in one short answer what to do, and call no more tools. Only a new " +
+		"chat message from them gives it back; notes from Omnipus at the end of the conversation are not one. " +
+		"For other browser work, open a tab of your own with browser_open_tab."
+	return tools.NewToolResult(msg + note)
 }
 
-// truncateRunes returns s unchanged if it has at most limit runes, otherwise
-// the first limit runes. Rune-based (not byte-based) so a multi-byte
+// wayInChat says how the person can give in the chat what the page asks for,
+// embedded pages included. It is "" when only the browser is left: the page has no
+// field for a password or a code, it has a check that a person is there, or it
+// wants a password that this agent can't ask for.
+func (t *HandoverTool) wayInChat(ctx context.Context, mgr *BrowserManager, sid string) (string, error) {
+	tab, err := mgr.activeTabContext(sid)
+	if err != nil {
+		return "", nil // no page is open
+	}
+	defer mgr.EnterCall()()
+	c, done := startTabCall(mgr, ctx, tab, embeddedPageTimeout+checkTimeout)
+	defer done()
+
+	check, err := findCheck(c.call)
+	if err != nil || check.state > checkHidden {
+		return "", err
+	}
+	pages := newPageFrames(c)
+	defer pages.close()
+	if err = pages.lookWhenLoaded(); err != nil {
+		return "", err
+	}
+	access, err := loginAccess(t.res)
+	mayAsk := err == nil && access.MayAskForLogin(ctx)
+	password, code := "", false
+	err = pages.eachWithFields(func(found signInFields) (enough bool) {
+		if site, ok := asSite(found.At); ok && found.Password && mayAsk {
+			password = site
+		}
+		code = code || found.Code
+		return password != ""
+	})
+	switch {
+	case err != nil:
+		return "", err
+	case password != "":
+		return fmt.Sprintf("password, and the person can give it in the chat. Ask with request_secret and website %q, "+
+			"then type saved_login.", password), nil
+	case code:
+		return "code, and the person can give it in the chat. Use browser_type with ask_person.", nil
+	}
+	return "", nil
+}
+
+// errTabNotSeen marks a result that is no error but asks the agent to stop,
+// because a person has to go on. Nobody holds the wheel then, so browser_steps
+// could not notice it otherwise.
+var errTabNotSeen = errors.New("the person can't see this tab")
+
+// tabNotSeenResult is the answer when a person is needed in one of the agent's
+// own extra tabs.
+func tabNotSeenResult(mgr *BrowserManager, sid, tool string) *tools.ToolResult {
+	address, err := mgr.ownTabAddress(sid)
+	if err != nil {
+		return tools.ErrorResult(fmt.Sprintf("%s: %s", tool, err))
+	}
+	result := tools.NewToolResult(fmt.Sprintf("%s: the person can't see this tab, so nothing was handed over. Give them "+
+		"this address in your answer: %s. When they have given the browser back, open it in the normal tabs and "+
+		"hand over there.", tool, address))
+	result.Err = errTabNotSeen
+	return result
+}
+
+// truncateAtWord returns s unchanged if it has at most limit runes, otherwise
+// as many whole words of it as fit into limit runes. A single word that is
+// longer than that is cut. Rune-based (not byte-based) so a multi-byte
 // character is never split mid-encoding — BROWSER-FR-048a's cap is stated
 // in runes ("200 runes"), not bytes.
 //
 // The parameter is named limit rather than max because max is a predeclared
 // identifier since Go 1.21 and golangci-lint's `predeclared` linter rejects
 // shadowing it.
-func truncateRunes(s string, limit int) string {
+func truncateAtWord(s string, limit int) string {
 	if s == "" {
 		return s
 	}
@@ -175,7 +256,14 @@ func truncateRunes(s string, limit int) string {
 	if len(r) <= limit {
 		return s
 	}
-	return string(r[:limit])
+	if unicode.IsSpace(r[limit]) {
+		return strings.TrimSpace(string(r[:limit]))
+	}
+	cut := string(r[:limit])
+	if i := strings.LastIndexFunc(cut, unicode.IsSpace); i > 0 {
+		return strings.TrimSpace(cut[:i])
+	}
+	return cut
 }
 
 // recordHandover writes the ADR-085 BROWSER-FR-062 audit record for one

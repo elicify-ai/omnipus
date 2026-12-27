@@ -31,11 +31,15 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
-// goldenAutoAskList is the founder file's 28 catalog "asks" entries (§3),
-// copied literally. Under Auto each still prompts.
+// goldenAutoAskList is the founder file's catalog "asks" entries (§3),
+// copied literally, as amended: minus DEL-23 and r15 §10's retired
+// create_skill/remove_skill (28 → 25), and minus browser_evaluate and
+// browser_upload_file, which FR-043 (browser parity #2306) moves to
+// AutoRuns — under Auto-approve on neither asks, so neither prompts here
+// (25 → 23). Under Auto each remaining entry still prompts.
 var goldenAutoAskList = []string{
 	"request_mount", "install_skill", "environment_setup", "serve_web",
-	"send_email", "reply", "delete_task", "browser_evaluate", "browser_upload_file",
+	"send_email", "reply", "delete_task",
 	"set_config", "run_doctor", "configure_provider", "test_provider",
 	"enable_channel", "disable_channel", "configure_channel", "test_channel",
 	"add_mcp_server", "remove_mcp_server", "create_agent", "update_agent", "delete_agent",
@@ -63,7 +67,7 @@ func runStubTurn(t *testing.T, autoApprove bool, names []string) (*autoRecording
 // T3: every ASKS tool on Ask with Auto on (kernel sandbox enforcing) still
 // prompts, exactly once, and runs only after that approval.
 func TestAutoApprove_T3_AskListToolsStillPrompt(t *testing.T) {
-	require.Len(t, goldenAutoAskList, 25, "28 historical asks minus DEL-23 and r15 §10 retired create_skill/remove_skill")
+	require.Len(t, goldenAutoAskList, 23, "28 historical asks minus DEL-23 and r15 §10's two retired verbs, minus browser_evaluate and browser_upload_file (FR-043 moves both to AutoRuns)")
 	withKernelSandbox(t)
 	approver, stubs, _ := runStubTurn(t, true, goldenAutoAskList)
 	assert.Len(t, approver.requests(), len(goldenAutoAskList))

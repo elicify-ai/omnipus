@@ -33,7 +33,7 @@ var TaskFieldSpec = FieldSpec{Object: "task", Identity: []string{"id"}, Valid: [
 	"due", "surface", "source_channel", "source_chat_id", "session_id",
 	"result", "artifacts", "owner", "created_by", "created_at", "updated_at",
 	"started_at", "completed_at", "last_activity_at", "assignee_warning",
-	"rollup",
+	"rollup", "approved_logins",
 }}
 
 // PlanFieldSpec is get_plan's selectable object (§7.13 get_plan row).

@@ -2454,7 +2454,7 @@ func (tu *taskUpdateToolExecute) persistUpdate() (*ToolResult, bool) {
 		joined := provenanceStrings(ToolTurnProvenance(tu.ctx))
 		tu.patch.JoinProvenance = &joined
 	}
-	req := TaskWriteRequest{Patch: tu.patch, Prior: tu.triggerSent, Provenance: ToolTurnProvenance(tu.ctx)}
+	req := TaskWriteRequest{Patch: tu.patch, Prior: tu.triggerSent || tu.patch.AgentID != nil, Provenance: ToolTurnProvenance(tu.ctx)}
 	if tu.triggerSent {
 		// r17 TK-30: every update that carries a trigger reconciles the live
 		// scheduler under the same lock hold (step 3).
@@ -2487,6 +2487,10 @@ func (tu *taskUpdateToolExecute) persistUpdate() (*ToolResult, bool) {
 		slog.Error("update_task: saved task but could not re-arm its schedule",
 			"task_id", tu.taskID, "error", out.ScheduleErr)
 		tu.scheduleSyncWarning = out.ScheduleErr.Error()
+	}
+	if out.Prior != nil {
+		// Another agent ends the website logins a person approved.
+		AuditLoginApprovals(tu.t.auditLogger, "", tu.callerID, tu.taskID, out.Prior.ApprovedLogins, out.Updated.ApprovedLogins)
 	}
 	if tu.triggerSent && out.Prior != nil {
 		AuditTriggerChange(tu.t.auditLogger, tu.callerID, tu.taskID,

@@ -2,11 +2,8 @@ package cdppipe
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"runtime"
@@ -18,8 +15,6 @@ import (
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
-	"github.com/gobwas/ws"
-	"github.com/gobwas/ws/wsutil"
 )
 
 // defaultDialTimeout bounds the CDP liveness probe that confirms the pipe is
@@ -82,8 +77,8 @@ type PipeOptions struct {
 // chromedp.Browser.LostConnection channel.
 //
 // The returned CancelFunc tears the browser down: it cancels the chromedp
-// context, closes the pipe (which makes Chrome exit), stops the in-memory
-// bridge, and reaps the process. It is idempotent.
+// context, closes the pipe (which makes the browser exit), and reaps the process.
+// It is idempotent.
 func NewPipeAllocator(
 	parent context.Context,
 	execPath string,
@@ -102,7 +97,6 @@ func newPipeAllocator(parent, startup context.Context, execPath string, opts Pip
 	if execPath == "" {
 		return nil, nil, errors.New("cdppipe: exec path is empty")
 	}
-	installDialer()
 
 	dialTimeout := opts.DialTimeout
 	if dialTimeout <= 0 {
@@ -122,7 +116,10 @@ func newPipeAllocator(parent, startup context.Context, execPath string, opts Pip
 		}
 		return parent.Err()
 	}
-	ctx, baseCancel := chromedp.NewContext(lifetime)
+	// Every tab of this browser is a tab of its one window: the capture and
+	// the viewport follow the tab that is active in that window. Child
+	// contexts inherit the choice.
+	ctx, baseCancel := chromedp.NewContext(lifetime, chromedp.WithNewWindow(false))
 
 	l := &launch{opts: opts, execPath: execPath, onExit: lifetimeCancel}
 	launchBegan := time.Now()
@@ -136,7 +133,7 @@ func newPipeAllocator(parent, startup context.Context, execPath string, opts Pip
 		return nil, nil, err
 	}
 
-	browserOpts := []chromedp.BrowserOption{chromedp.WithDialTimeout(dialTimeout)}
+	var browserOpts []chromedp.BrowserOption
 	if opts.Logf != nil {
 		browserOpts = append(browserOpts, chromedp.WithBrowserLogf(opts.Logf))
 	}
@@ -147,9 +144,9 @@ func newPipeAllocator(parent, startup context.Context, execPath string, opts Pip
 		browserOpts = append(browserOpts, chromedp.WithBrowserDebugf(opts.Debugf))
 	}
 
-	// chromedp dials the synthetic host, our NetDial hook returns the in-memory
-	// client conn, and the bridge completes the websocket handshake over it.
-	b, err := chromedp.NewBrowser(ctx, l.wsURL, browserOpts...)
+	// chromedp speaks CDP over the pipe and closes it when the connection or
+	// ctx ends, which makes the browser exit.
+	b, err := chromedp.NewBrowserTransport(ctx, l.pc, browserOpts...)
 	if err != nil {
 		err = l.startupError("connect browser over pipe", err, cancellationErr())
 		baseCancel()
@@ -167,7 +164,19 @@ func newPipeAllocator(parent, startup context.Context, execPath string, opts Pip
 	// Target.getTargets is a cheap browser-level round trip over the pipe.
 	probeBegan := time.Now()
 	probeCtx, probeCancel := context.WithTimeout(ctx, dialTimeout)
-	_, err = target.GetTargets().Do(cdp.WithExecutor(probeCtx, b))
+	_, err = cdp.Call(probeCtx, b, target.GetTargets, target.GetTargetsParams{})
+	if err != nil {
+		select {
+		case <-b.LostConnection:
+			// A browser that exits closes the pipe before its exit status is
+			// known. The status says why it stopped, so wait for it.
+			select {
+			case <-l.waitDone:
+			case <-probeCtx.Done():
+			}
+		default:
+		}
+	}
 	probeCancel()
 	if err != nil {
 		// Build the returned error BEFORE logging: a slow log sink must not let a
@@ -215,7 +224,7 @@ func newPipeAllocator(parent, startup context.Context, execPath string, opts Pip
 	return ctx, cancel, nil
 }
 
-// launch owns one Chrome process and its in-memory websocket bridge.
+// launch owns one browser process and the pipe to it.
 type launch struct {
 	opts     PipeOptions
 	execPath string
@@ -225,20 +234,14 @@ type launch struct {
 	waitErr  error         // read only after waitDone closes
 	onExit   context.CancelCauseFunc
 	stderr   diagnosticTail
-	pc       *PipeConn // parent-side NUL-framed pipe to Chrome (fd 3 out / fd 4 in)
-
-	serverConn net.Conn // bridge side of the in-memory ws link
-	clientConn net.Conn // chromedp side of the in-memory ws link (registered)
-	addr       string   // registry key + synthetic ws host:port
-	wsURL      string   // ws:// URL handed to chromedp.NewBrowser
+	pc       *chromedp.PipeConn // parent-side pipe to the browser (fd 3 out / fd 4 in)
 
 	tempDir string // non-empty when we created the profile dir
 
-	bridgeWG     sync.WaitGroup
 	teardownOnce sync.Once
 }
 
-// start launches Chrome over the pipe and spins up the in-memory ws bridge.
+// start launches the browser over the pipe.
 func (l *launch) start(ctx context.Context) error {
 	// fd 3: browser reads commands. Child gets the read end; parent writes.
 	browserInR, browserInW, err := os.Pipe()
@@ -253,7 +256,7 @@ func (l *launch) start(ctx context.Context) error {
 		return fmt.Errorf("cdppipe: create output pipe: %w", err)
 	}
 
-	l.pc = NewPipeConn(browserInW, browserOutR, l.opts.Debugf)
+	l.pc = chromedp.NewPipeConn(browserOutR, browserInW)
 
 	args, tempDir, err := l.buildArgs()
 	if err != nil {
@@ -311,19 +314,6 @@ func (l *launch) start(ctx context.Context) error {
 	// never observe the child's EOF.
 	browserInR.Close()
 	browserOutW.Close()
-
-	// In-memory ws bridge between chromedp (clientConn) and Chrome (l.pc).
-	l.serverConn, l.clientConn = net.Pipe()
-	idb := make([]byte, 16)
-	if _, err := rand.Read(idb); err != nil {
-		return fmt.Errorf("cdppipe: generate launch id: %w", err)
-	}
-	l.addr = hex.EncodeToString(idb) + magicHostSuffix + ":1"
-	l.wsURL = "ws://" + l.addr + "/devtools/browser/"
-	registry.register(l.addr, l.clientConn)
-
-	l.bridgeWG.Add(1)
-	go l.runBridge()
 	return nil
 }
 
@@ -356,81 +346,13 @@ func (l *launch) buildArgs() (args []string, tempDir string, err error) {
 	return args, tempDir, nil
 }
 
-// runBridge terminates the chromedp-side websocket over the in-memory pipe and
-// relays payloads to/from the Chrome pipe. If either direction fails (chromedp
-// disconnects OR Chrome dies) the whole bridge is stopped: serverConn is closed
-// so chromedp observes the drop and closes Browser.LostConnection, and the pipe
-// is closed so Chrome exits.
-func (l *launch) runBridge() {
-	defer l.bridgeWG.Done()
-
-	if _, err := ws.Upgrade(l.serverConn); err != nil {
-		l.errf("ws upgrade over in-memory pipe failed: %v", err)
-		l.serverConn.Close()
-		l.pc.Close()
-		return
-	}
-
-	var once sync.Once
-	stop := func() {
-		once.Do(func() {
-			l.serverConn.Close()
-			l.pc.Close()
-		})
-	}
-
-	done := make(chan struct{}, 2)
-
-	// Chrome (fd 4) -> chromedp: read NUL frames, write ws server text frames.
-	go func() {
-		for {
-			payload, err := l.pc.readRaw()
-			if err != nil {
-				break
-			}
-			if err := wsutil.WriteServerText(l.serverConn, payload); err != nil {
-				break
-			}
-		}
-		stop()
-		done <- struct{}{}
-	}()
-
-	// chromedp -> Chrome (fd 3): read ws client text frames, write NUL frames.
-	go func() {
-		for {
-			payload, err := wsutil.ReadClientText(l.serverConn)
-			if err != nil {
-				break
-			}
-			if err := l.pc.writeRaw(payload); err != nil {
-				break
-			}
-		}
-		stop()
-		done <- struct{}{}
-	}()
-
-	<-done
-	<-done
-}
-
-// teardown stops the bridge, closes the pipe (making Chrome exit), reaps the
-// process (cdppipe owns the single cmd.Wait, like chromedp's ExecAllocator), and
-// removes the temp profile dir. Idempotent.
+// teardown closes the pipe (making the browser exit), reaps the process (cdppipe owns
+// the single cmd.Wait, like chromedp's ExecAllocator), and removes the temp
+// profile dir. Idempotent.
 func (l *launch) teardown() {
 	l.teardownOnce.Do(func() {
-		if l.addr != "" {
-			registry.drop(l.addr)
-		}
 		if l.pc != nil {
 			l.pc.Close() // closing fd 3 makes Chrome observe EOF and exit
-		}
-		if l.serverConn != nil {
-			l.serverConn.Close()
-		}
-		if l.clientConn != nil {
-			l.clientConn.Close()
 		}
 
 		if l.waitDone != nil {
@@ -451,8 +373,6 @@ func (l *launch) teardown() {
 			}
 			<-l.waitDone
 		}
-
-		l.bridgeWG.Wait()
 
 		if l.tempDir != "" {
 			os.RemoveAll(l.tempDir)

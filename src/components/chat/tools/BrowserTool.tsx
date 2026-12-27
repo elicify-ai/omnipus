@@ -18,7 +18,7 @@ import { leaveGateThen } from '@/components/panel-shell/leaveGate'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
-import { PROTECTION_HIGH_HIDDEN_TEXT, stripUntrustedContentWrapper } from '@/lib/untrustedToolContent'
+import { PROTECTION_HIGH_HIDDEN_TEXT, stripUntrustedContentWrapper, withoutOmnipusNote } from '@/lib/untrustedToolContent'
 import { savedResultText } from '@/lib/savedToolResult'
 
 // ── Shared result parser ──────────────────────────────────────────────────────
@@ -45,7 +45,7 @@ const RAW_STRING_RESULT_TOOLS = new Set([
 function parseResult(saved: unknown, toolName: string): GenericBrowserResult {
   // A reloaded result is the saved { text } envelope; its text is what the
   // live frame carried, so it is parsed the same way (#2059).
-  const result = savedResultText(saved)
+  const result = savedResultText(withoutOmnipusNote(toolName, saved))
   if (!result) return {}
   if (typeof result === 'string') {
     // SEC-25: click/type/wait/evaluate/get_text/navigate are classified as

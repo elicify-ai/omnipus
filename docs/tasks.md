@@ -120,6 +120,8 @@ Only the agent that created a task may change what it asks for — its instructi
 - An agent cannot schedule a task in another workspace: creating one with a schedule there, or adding a schedule to one, is refused and nothing is saved. Only the assignee there or a person can schedule it.
 - To stop a schedule, send `{"type": "manual", "config": {}}`. The schedule is removed and the task keeps its current status.
 
+**Website logins.** An agent cannot approve a website login for a task; `create_task` and `update_task` refuse the option. You tick the logins a task may use when it runs by itself under **Website logins**, in the task detail panel or in its Calendar entry. Giving the task to another agent ends all its approvals. See [how to let a scheduled task sign in to a website](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website).
+
 **What you see in chat.** When an agent creates, changes, starts or deletes a task, the chat shows a short card instead of the raw tool result, both as it happens and when you reopen the chat later. The card's heading says what the agent did: "I scheduled the task" (a new task that has a schedule), "I created the task" (a new task without one), "I updated the task", "I started the task" or "I deleted the task". If the agent starts a task that is already running, the heading reads "The task is already running", because nothing new was started. The card shows the task's title when the agent's call includes one and, when the call carries a schedule, that schedule in plain words rather than as a raw rule. A one-time run is shown in your own local time, the same way the task detail panel shows it. A repeating schedule is shown in the schedule's own time zone: its clock time, the days it falls on and the date it ends. For example, a weekly report scheduled for Monday morning in Berlin reads:
 
 ```
@@ -172,6 +174,7 @@ Click or tap a card or List row and the task detail panel slides in. The separat
 
 - Change the status, assign a different agent, or move the task to another plan.
 - Edit the goal, priority, tags, dependencies, due date, and checklist.
+- Choose under **Website logins**, directly below **Agent**, which of the agent's website logins the task may use when it runs by itself. A tick is saved at once. If saving is refused, the tick goes back and the panel shows the reason. When you assign another agent, all approvals end. See [website logins in the Calendar](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website).
 - Press **Start Task** while it is idle, **Retry** after a failure, or **Stop/Clear goal loop** while it runs. Stop and Delete both ask for confirmation.
 - Press **Open in Chat** to read the run's conversation, once it has run.
 - Read the **Run history**: one row per attempt, its outcome, and a link into that run's chat. Above it sit the latest verdicts on each acceptance criterion, with the evidence behind them — the judge is explained in [goals](goals.md).

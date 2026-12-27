@@ -333,6 +333,19 @@ The same rules apply everywhere an agent is created or changed, including when y
 
 A change applies from the agent's next turn; a turn already running keeps the limit it started with.
 
+## Private secrets
+
+For a chat agent, open its profile's **Tools** tab and find **Private secrets**. Workers and system agents have no list here. It shows what is stored for this agent, by workspace, never the password.
+
+| Group | What each row shows |
+|---|---|
+| Private variables | The variable's name and version, whether it is in use, and the switch **Available in channel conversations**. Without any variable it says **No private secrets** |
+| **Website logins** | The website, the login's name, the user name, and **In use** or **Replaced**; a replaced login is greyed out. Without any login it says **No website logins** |
+
+A website login has no channel switch: the agent may use it in channel conversations too. To add or replace an entry, ask the agent in its chat; it asks you with a secure card. To remove one, ask Omnipus. If the list cannot be loaded, it shows an error with **Retry**; if only a refresh failed, the last list stays with a note that it may be out of date.
+
+A scheduled task may use a website login only after you approve it for that task; see [calendar](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website). For what the card promises, see [security](security.md#website-logins).
+
 ## Programs
 
 The **Programs** section at the end of an agent's **Basics** tab lists every connected program (see [settings](settings.md#programs)) with a switch named after the program and the agent, for example **GitHub for Dev**. Every program starts off for a new agent. Switched on, the agent's commands get the program's token in its variables. Each change saves on its own.

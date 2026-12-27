@@ -395,6 +395,10 @@ type Task struct { //nolint:revive // exported name matches package purpose
 	// Server-set only (the runtime engine writes it during Play); never
 	// accepted from the REST/PATCH wire surface.
 	ResumeFromCommit string `json:"resume_from_commit,omitempty"`
+	// ApprovedLogins are the website logins a person approved for this task's
+	// unattended runs. Set only from a signed-in person's request; a change of
+	// AgentID clears them (applyAgentAndLogins).
+	ApprovedLogins []ApprovedLogin `json:"approved_logins,omitempty"`
 	// Trigger is the task's time trigger (nil = manual).
 	Trigger *Trigger `json:"trigger,omitempty"`
 	// LastDeliveredAtMs is the scheduler-delivery marker (tool-parity spec r17

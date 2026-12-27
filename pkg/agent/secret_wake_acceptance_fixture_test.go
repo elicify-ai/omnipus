@@ -91,10 +91,10 @@ func newSecretWakeAcceptanceFixture(t *testing.T, blockFirst, askFirst bool) *se
 	cfg.Sandbox.ToolPolicies = config.DefaultConfig().Sandbox.ToolPolicies
 	cfg.Sandbox.ToolPolicies["request_secret"] = "allow"
 	cfg.Sandbox.ToolPolicies["message_parent"] = "allow"
-	// Skills & Tools C-6, D7 row 18: request_secret starts Hidden on a fresh
+	// Skills & Tools C-6, D7 row 18: request_secret starts Full on a fresh
 	// install, and this fixture's subject is the secret card / wake flow, not
 	// tool discovery. The fixture stores the fresh-install levels with
-	// request_secret raised to Full (message_parent keeps its Full start), so
+	// request_secret at Full (message_parent keeps its Full start), so
 	// the offer gate lets the card-request turn through.
 	cfg.Sandbox.ToolVisibility = freshInstallLevels(map[string]string{"request_secret": config.VisibilityFull})
 	cfg.Performance.MaxParallelAgents = 1 // Smallest positive cap forces genuine admission queueing.
