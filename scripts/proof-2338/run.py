@@ -116,6 +116,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mock_model
 import connected
+import removal_rows
 
 DATA_DIR_NAME = "data"
 CONTAINER_NAME = "omnipus-proof-2338"
@@ -3194,7 +3195,7 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
              mock_port, enforce, seccomp_profile=None, steps=None, mounted=True,
              tools_probe=True, restart=None, layout=None, sandbox_mode=None,
              reuse=None, keep=None, require_mode=None, public_url=False, mcp=False,
-             openat2_adaptive=False):
+             openat2_adaptive=False, removal=None):
     """One container, one data folder, the rows of one pass.
 
     Returns (passed, failed, not_judged, judged_tools, rows). Setup failure,
@@ -3411,6 +3412,10 @@ def run_pass(pass_name, judged, args, provider, model, key_ref, api_base, mock,
                     container, data_dir, sessions_dir, host_port, token,
                     page_base, layout["kind"])
             out(f"restart sandbox={pass_name} end")
+        if removal is not None:
+            removal["verdict"] = removal_rows.run(
+                docker, container, data_dir, layout["home"], host_port,
+                token, removal["variant"], out)
         out(f"SUMMARY sandbox={pass_name} label={args.label} sha={args.sha} "
             f"passed={passed} failed={failed} not_judged={not_judged}")
         return passed, failed, not_judged, judged_tools, rows
@@ -5255,12 +5260,14 @@ def main():
         args.passes in ("enforce", "extra") and expect_mode == "enforce")
     pass_extra = {"public_url": True, "mcp": True} if extra else {}
 
+    variant = removal_rows.select_variant(layout["kind"], args.passes, args.label)
+    removal = {"variant": variant, "verdict": "open"} if variant else None
     off_result = None
     if run_off:
         off_result = one_pass(
             PASS_OFF, judged=True, enforce=False, sandbox_mode="off",
             steps=enforce_steps, mounted=True, tools_probe=True,
-            restart=r2_steps, **pass_extra)
+            restart=r2_steps, removal=removal, **pass_extra)
         if off_result is None:
             void_exit()
 
@@ -5368,6 +5375,13 @@ def main():
         void_exit()
     passed, failed, not_judged, off_red, judged, row_tokens = reconcile(
         layout["kind"], off_result[4], right[4], right_label=right_label)
+    if removal is not None:
+        p, f, n = removal_rows.tally(variant, removal["verdict"])
+        passed += p
+        failed += f
+        not_judged += n
+        if p or f or n:
+            row_tokens.append(("remove-time", bool(n)))
     out(format_result(layout["kind"], args.label, args.sha,
                       passed, failed, not_judged, judged,
                       off_red=off_red, rows=row_tokens))
