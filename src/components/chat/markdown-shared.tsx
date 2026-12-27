@@ -284,6 +284,11 @@ export { MermaidDiagram }
 // render would rebuild it on every keystroke of a streaming message.
 const shikiRegexEngine = createJavaScriptRegexEngine({ forgiving: true })
 
+/** The code as a CSS string, for the `content` of a pseudo-element. */
+function cssString(code: string): string {
+  return `"${code.replace(/["\\]/g, '\\$&').replace(/\r\n|[\r\n\f]/g, '\\a ')}"`
+}
+
 export function ShikiCodeBlock({ language, code }: { language: string | undefined; code: string }) {
   return (
     <ShikiHighlighter
@@ -291,8 +296,14 @@ export function ShikiCodeBlock({ language, code }: { language: string | undefine
       engine={shikiRegexEngine}
       theme="vitesse-dark"
       addDefaultStyles={false}
-      className="!bg-[var(--color-surface-2)] !rounded-b-md overflow-x-auto block w-full"
+      className="!bg-[var(--color-surface-2)] !rounded-b-md overflow-x-auto block w-full [&:not(:has(pre))]:before:block [&:not(:has(pre))]:before:whitespace-pre [&:not(:has(pre))]:before:font-mono [&:not(:has(pre))]:before:content-[var(--code-to-come)]"
       style={{
+        // The highlighted code (a <pre>) arrives after the first paint, or never
+        // if highlighting fails. Until then the plain code stands in its exact
+        // place, with the scroll bar of a long line. An empty block would be
+        // shorter, and a list that draws the row again would take the next row
+        // for the reader's place.
+        ['--code-to-come' as string]: cssString(code),
         padding: 'var(--space-2-5) var(--space-3)',
         fontSize: 'var(--type-code-size)',
         // --font-line-height-body (1.6), not --type-code-line-height: the code
