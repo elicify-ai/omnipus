@@ -250,16 +250,36 @@ type BrowserInputControlAckFrame struct {
 	Type              string  `json:"type"`
 }
 
-// BrowserInputFrame — Client → server. A viewer input event to inject into the live browser via CDP Input.dispatch*. Only honoured while the viewer holds control (browser_control action=take). Coordinates are device (CSS) pixels of the WebRTC video frame, UNLESS capture_width/capture_height are present — then x/y are in that capture-frame pixel space and the server rescales them into the tab's real CSS viewport before dispatch (root cause 2026-07-31, fault 3).
+// BrowserInputDroppedFrame — Server -> client, only on the ordered input data channel (input-reliable, protocol omnipus.input.v2, binary kind 9); never on the WebSocket. Waiting inputs were dropped because they waited 3 s, because a running input reached its 3 s, because the queue was full, or because a control command discarded them; or a running input was cut off and nothing was waiting. Every button and key held by this viewer is released before a later input runs. The connection stays open, input is not paused, and nothing is sent again.
+type BrowserInputDroppedFrame struct {
+	// Control epoch whose reliable_seq numbering is meant. When a control command discards older waiting inputs, this is the epoch those inputs were sent in, not the new one.
+	ControlEpoch int `json:"control_epoch"`
+	// Input connection this report belongs to.
+	InputEpoch int `json:"input_epoch"`
+	// True when at least one input that had not started was dropped. False when only a running input was cut off.
+	LostUnstarted bool `json:"lost_unstarted"`
+	// Every input up to this reliable_seq is settled. With lost_unstarted false nothing was dropped.
+	ThroughSeq int    `json:"through_seq"`
+	Type       string `json:"type"`
+}
+
+// BrowserInputFinishedFrame — Server -> client, only on the ordered input data channel (input-reliable, protocol omnipus.input.v2, binary kind 8); never on the WebSocket. Every ordered input up to finished_through_seq has ended: carried out, cut off after starting, or refused for a reason other than too many at once. It never moves backwards within one control_epoch. Dropped inputs are reported with browser_input_dropped.
+type BrowserInputFinishedFrame struct {
+	// Control epoch whose reliable_seq numbering is meant.
+	ControlEpoch int `json:"control_epoch"`
+	// Highest reliable_seq that has ended.
+	FinishedThroughSeq int `json:"finished_through_seq"`
+	// Input connection this report belongs to.
+	InputEpoch int    `json:"input_epoch"`
+	Type       string `json:"type"`
+}
+
+// BrowserInputFrame — Client -> server. A viewer input event to inject into the live browser via CDP Input.dispatch*. Only honoured while the viewer holds control (browser_control action=take). Gestures travel only on the two dedicated input data channels (protocol omnipus.input.v2); navigate, navigate_back, reload and stop_loading travel on the WebSocket. For mouse_move, mouse_down, mouse_up and wheel the server requires x, y, capture_width and capture_height, all from the same measurement: x/y are in that picture's pixel space and the server rescales them into the tab's CSS viewport. A pointer input without them is refused on its own; the connection stays open. The frame names no picture: input never waits for, and is never refused because of, a picture number. See ADR-038 and ADR-081.
 type BrowserInputFrame struct {
 	Button *string `json:"button,omitempty"`
-	// Server-issued target and CSS geometry generation, scoped to the capture session. Input names the generation actually displayed; stale generations must be rejected. Viewer answers bind the negotiated stream to this value.
-	CaptureGeneration *int `json:"capture_generation,omitempty"`
 	// Intrinsic pixel height of the capture frame the client mapped x/y into. See capture_width.
 	CaptureHeight *float64 `json:"capture_height,omitempty"`
-	// Non-secret opaque capture-session identity. Generation claims are valid only within this capture; replacement invalidates all previous claims.
-	CaptureId *string `json:"capture_id,omitempty"`
-	// Intrinsic pixel width of the capture frame the client mapped x/y into (the <video>'s videoWidth in WebRTC mode). With capture_height, the server rescales x/y into the tab's actual CSS viewport before CDP dispatch. Absent (older client) means x/y are already CSS pixels.
+	// Intrinsic pixel width of the picture x/y were measured on (the <video> element's videoWidth), from the same measurement as x/y. Required by the server for mouse_move, mouse_down, mouse_up and wheel; the server rescales x/y from this space into the tab's CSS viewport before dispatch.
 	CaptureWidth   *float64 `json:"capture_width,omitempty"`
 	Code           *string  `json:"code,omitempty"`
 	ControlEpoch   *int     `json:"control_epoch,omitempty"`
@@ -292,7 +312,7 @@ type BrowserInputOfferFrame struct {
 	Type         string `json:"type"`
 }
 
-// BrowserInputStateFrame — ADR-081 attachment-scoped dedicated input signaling. Never starts or replaces media capture.
+// BrowserInputStateFrame — ADR-081 attachment-scoped dedicated input signaling. Never starts or replaces media capture. A page opened before an update offers protocol omnipus.input.v1 and gets state failed with a reason that asks to reload; it reads that reason only in this shape, so no field may be renamed or become required. Dropped inputs are not reported here but with browser_input_dropped.
 type BrowserInputStateFrame struct {
 	ControlEpoch int     `json:"control_epoch"`
 	InputEpoch   int     `json:"input_epoch"`
@@ -401,7 +421,7 @@ type BrowserWebRTCAnswerFrame struct {
 	Type      string  `json:"type"`
 }
 
-// BrowserWebRTCOfferFrame — Client → server. Viewer SDP offer to start (or restart) a WebRTC media session for a workspace's live browser, sent on the existing /api/v1/browser/ws channel after browser_attach. Non-trickle: the SPA gathers all ICE candidates locally before sending, so `sdp` is the complete offer. The gateway's Pion relay (ADR-047 D1) resolves the browsing context exactly as browser_attach does under ADR-075: session_id names the chat session whose workspace_id the gateway reads server-side, and the capture session it ensures/creates belongs to THAT WORKSPACE's browser — one capture per workspace browser, shared by every agent on the team (ADR-075 FR-016a), started on the first WebRTC-capable viewer offer (ADR-047 D2) and fed to each new viewer PeerConnection from the shared media tracks. agent_id names who is asking and is checked for membership of that workspace; it is NO LONGER the binding key, and two agents on one workspace no longer contend for a capture. See ADR-075 and ADR-047 D1/D4.
+// BrowserWebRTCOfferFrame — Client → server. Viewer SDP offer to start (or restart) a WebRTC media session for a workspace's live browser, sent on the existing /api/v1/browser/ws channel after browser_attach. Non-trickle: the SPA sends one offer, as soon as it holds a usable address, so `sdp` carries every candidate found up to then and no later candidate follows. The gateway's Pion relay (ADR-047 D1) resolves the browsing context exactly as browser_attach does under ADR-075: session_id names the chat session whose workspace_id the gateway reads server-side, and the capture session it ensures/creates belongs to THAT WORKSPACE's browser — one capture per workspace browser, shared by every agent on the team (ADR-075 FR-016a), started on the first WebRTC-capable viewer offer (ADR-047 D2) and fed to each new viewer PeerConnection from the shared media tracks. agent_id names who is asking and is checked for membership of that workspace; it is NO LONGER the binding key, and two agents on one workspace no longer contend for a capture. See ADR-075 and ADR-047 D1/D4.
 type BrowserWebRTCOfferFrame struct {
 	// The agent this panel is open on. It names WHO is asking and must be a member of the workspace session_id resolves to; it does not by itself select a capture session, because the capture belongs to the workspace's browser and every agent on that team shares it.
 	AgentId string `json:"agent_id"`
@@ -411,7 +431,7 @@ type BrowserWebRTCOfferFrame struct {
 	CaptureId *string `json:"capture_id,omitempty"`
 	// Viewer negotiation attempt identity, unique on this WebSocket connection. The server echoes the offer value in its answer. A client must reject an answer for another attempt even when the capture generation is unchanged.
 	OfferId *int `json:"offer_id,omitempty"`
-	// Complete SDP offer (application/sdp body), gathered with ICE candidates already resolved (non-trickle, ADR-047 D4).
+	// Single SDP offer (application/sdp body) with the ICE candidates found when it was sent (non-trickle, ADR-047 D4).
 	Sdp string `json:"sdp"`
 	// The client's chat session id. Exactly as in BrowserAttachFrame, it RESOLVES the browsing context under ADR-075 FR-017 — the gateway reads this session's own workspace_id server-side and targets that workspace's browser and its single capture session. It is still echoed back on browser_webrtc_answer / browser_webrtc_state so the client can match them to this offer. A session that names no workspace degrades to the agent's own unambiguous membership, and to FR-033's refusal when the agent is on more than one workspace. agent_id is no longer the binding key.
 	SessionId string `json:"session_id"`
@@ -432,9 +452,11 @@ type BrowserWebRTCStateFrame struct {
 		Urls       []string `json:"urls"`
 		Username   *string  `json:"username,omitempty"`
 	} `json:"ice_servers,omitempty"`
-	// Present when available=false (or when active unexpectedly drops to false): disabled = tools.browser.webrtc_enabled is off; not_capable = platform/managed-Chrome capability classification is below WebRTC eligibility (ADR-047 D5, e.g. chrome-headless-shell only, no full Chrome); lite_build = binary built with -tags lite (Pion compiled out, ADR-047 D7); error = a runtime failure (capture/encoder/ICE) took the WebRTC path out of service for this session; multi_agent_capture_denied = another agent's capture is already being viewed (ADR-048 condition 2; v1 is single-capture); ingest_timeout = the capture pipeline produced no video track within waitForTracksTimeout (webrtc.ErrNoIngestVideoTrack) — distinct from error because the cause sits UPSTREAM of ICE, the encoder page never delivered frames, so retrying the viewer connection is usually futile while restarting capture is not.
+	// The browser_webrtc_offer this frame is about. Always sent with reason offer_superseded; absent on frames about the connection as a whole. A client ignores a frame that names an offer it has already replaced.
+	OfferId *int `json:"offer_id,omitempty"`
+	// Present when available=false, when active unexpectedly drops to false, or with available=true for offer_superseded: disabled = tools.browser.webrtc_enabled is off; not_capable = platform/managed-Chrome capability classification is below WebRTC eligibility (ADR-047 D5, e.g. chrome-headless-shell only, no full Chrome); lite_build = binary built with -tags lite (Pion compiled out, ADR-047 D7); error = a runtime failure (capture/encoder/ICE) took the WebRTC path out of service for this session; multi_agent_capture_denied = another agent's capture is already being viewed (ADR-048 condition 2; v1 is single-capture); ingest_timeout = the capture pipeline produced no video track within waitForTracksTimeout (webrtc.ErrNoIngestVideoTrack) — distinct from error because the cause sits UPSTREAM of ICE, the encoder page never delivered frames, so retrying the viewer connection is usually futile while restarting capture is not. offer_superseded = the server discarded the viewer offer named by offer_id before it became a connection; WebRTC stays available (available=true) and the client offers again at once. It never names an offer that is already the live connection.
 	Reason *string `json:"reason,omitempty"`
-	// Optional free-text cause that accompanies `reason`, for the operator to read and act on. `reason` is a CLOSED enum and four of its six values collapse wildly different causes into one token, so on its own it cannot say WHY video failed — an operator saw "capture session: create encoder target: browser: timed out after 20s waiting for the browser to attach the tab" in gateway.log while the panel showed only "the live browser reported an error starting video". ADR-061 deleted the silent JPEG fallback precisely so a failure would be visible AND specific; a visible failure naming no cause gives back what that deletion bought. The browser_attach path already sends its full error chain as free text on browser_status; this field closes the same gap for the start-video route. Server-side the text is whitespace-collapsed, credential-redacted (labelled secrets, bearer tokens and bare long hex runs — the capture token's shape) and length-bounded before it is sent; URLs, CDP target ids, ports and timeouts are deliberately KEPT, because they are what makes the sentence actionable. Absent when the enum alone fully explains the state (disabled / lite_build / not_capable) or on a success frame.
+	// Optional free-text cause that accompanies `reason`, for the operator to read and act on. `reason` is a CLOSED enum and four of its seven values collapse wildly different causes into one token, so on its own it cannot say WHY video failed — an operator saw "capture session: create encoder target: browser: timed out after 20s waiting for the browser to attach the tab" in gateway.log while the panel showed only "the live browser reported an error starting video". ADR-061 deleted the silent JPEG fallback precisely so a failure would be visible AND specific; a visible failure naming no cause gives back what that deletion bought. The browser_attach path already sends its full error chain as free text on browser_status; this field closes the same gap for the start-video route. Server-side the text is whitespace-collapsed, credential-redacted (labelled secrets, bearer tokens and bare long hex runs — the capture token's shape) and length-bounded before it is sent; URLs, CDP target ids, ports and timeouts are deliberately KEPT, because they are what makes the sentence actionable. Absent when the enum alone fully explains the state (disabled / lite_build / not_capable) or on a success frame.
 	ReasonDetail *string `json:"reason_detail,omitempty"`
 	// Echoes the session_id from the triggering browser_webrtc_offer / browser_attach, for client-side correlation only.
 	SessionId *string `json:"session_id,omitempty"`
