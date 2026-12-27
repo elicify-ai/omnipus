@@ -288,20 +288,166 @@ func TestBrowserHistoryEventsOnlyOpensAfterMatchingReload(t *testing.T) {
 	})
 }
 
-func TestBrowserHistoryEventsOnlyOpensForLatestDocumentAtSameAddress(t *testing.T) {
+// historyPaintHold pauses the real document paint action at Chrome's evaluation
+// response, without blocking frame-tree reads or the next navigation event.
+func historyPaintHold(f *historyEventBrowser, loader cdp.LoaderID) (<-chan struct{}, func()) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var enterOnce, releaseOnce sync.Once
+	run := f.lv.runCDP
+	f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
+		for _, action := range actions {
+			paint, ok := action.(documentPaintAction)
+			if !ok || paint.loaderID != loader {
+				if err := run(ctx, timeout, action); err != nil {
+					return err
+				}
+				continue
+			}
+			err := paint.Do(ctx, liveInputExecutor(func(ctx context.Context, method string, params, result any) error {
+				if method == "Runtime.evaluate" {
+					enterOnce.Do(func() { close(entered) })
+					<-release
+				}
+				return f.protocol(ctx, method, params, result)
+			}))
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return entered, func() { releaseOnce.Do(func() { close(release) }) }
+}
+
+func historyPaintReached(t *testing.T, entered <-chan struct{}, loader cdp.LoaderID) bool {
+	t.Helper()
+	synctest.Wait()
+	select {
+	case <-entered:
+		t.Logf("%s paint evaluation held before the next restore", loader)
+		return true
+	default:
+		t.Logf("%s paint evaluation did not start before the next restore", loader)
+		return false
+	}
+}
+
+func restoreSameHistoryAddress(f *historyEventBrowser, loader cdp.LoaderID) {
+	f.show(loader, historyA)
+	f.end(loader, historyA, historyRestore, false)
+}
+
+func TestBrowserHistoryEventsConfirmsFinalDocumentAtSameAddress(t *testing.T) {
+	t.Run("after_first_picture", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := newHistoryEventBrowser(t, "D4", historyA, historyA, historyC)
+			for _, start := range []cdp.LoaderID{"D5", "D6"} {
+				f.back(t, historyA)
+				f.start(start, historyA, historyStart)
+			}
+			restoreSameHistoryAddress(f, "D3")
+			synctest.Wait()
+			// Chrome really shows D3 here. A picture of it is allowed, but
+			// not required. If requested, confirm it before Chrome shows D2.
+			prior := len(f.commands)
+			if prior != 0 {
+				require.Equal(t, []cdp.LoaderID{"D3"}, f.filmed, "any interim picture must be of the visible D3")
+				request := f.commands[0]
+				require.True(t, f.cs.CommitFrameBoundary(request.Generation, request.TargetID, 17), "the requested D3 picture can be confirmed while D3 is visible")
+			}
+			restoreSameHistoryAddress(f, "D2")
+			f.requireOpen(t, prior+1, "D2", "after the final restore at a")
+		})
+	})
+
+	t.Run("during_first_paint", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := newHistoryEventBrowser(t, "D4", historyA, historyA, historyC)
+			entered, release := historyPaintHold(f, "D3")
+			defer release()
+			for _, start := range []cdp.LoaderID{"D5", "D6"} {
+				f.back(t, historyA)
+				f.start(start, historyA, historyStart)
+			}
+			restoreSameHistoryAddress(f, "D3")
+			held := historyPaintReached(t, entered, "D3")
+			prior := len(f.commands)
+			restoreSameHistoryAddress(f, "D2")
+			// Consume D2's end before releasing D3. A frame-tree retry of
+			// D3 must not substitute for handling a received D2 end.
+			synctest.Wait()
+			release()
+			// The historical base may not start D3 at all. Still drive D2
+			// and fail at the final document oracle, not the fixture barrier.
+			f.requireOpen(t, prior+1, "D2", "after the final restore during D3 paint")
+			require.True(t, held, "D2 must have arrived while D3 was painting for this replay to prove the overlap")
+		})
+	})
+
+	t.Run("three_overlapping_restores", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			f := newHistoryEventBrowser(t, "D5", historyA, historyA, historyA, historyC)
+			enteredD4, releaseD4 := historyPaintHold(f, "D4")
+			defer releaseD4()
+			enteredD3, releaseD3 := historyPaintHold(f, "D3")
+			defer releaseD3()
+			enteredD2, releaseD2 := historyPaintHold(f, "D2")
+			defer releaseD2()
+			for _, start := range []cdp.LoaderID{"D6", "D7", "D8"} {
+				f.back(t, historyA)
+				f.start(start, historyA, historyStart)
+			}
+			restoreSameHistoryAddress(f, "D4")
+			heldD4 := historyPaintReached(t, enteredD4, "D4")
+			restoreSameHistoryAddress(f, "D3")
+			// Keep D4 blocked until D3 has had a chance to start its own paint.
+			heldD3 := historyPaintReached(t, enteredD3, "D3")
+			releaseD4()
+			synctest.Wait()
+			prior := len(f.commands)
+			restoreSameHistoryAddress(f, "D2")
+			if heldD4 {
+				require.True(t, heldD3, "the second page never reached its paint step while the first was preparing")
+				// Do not let a retry of D3 stand in for accepting D2's end.
+				// D2 must start its own paint before D3 can be released.
+				require.True(t, historyPaintReached(t, enteredD2, "D2"), "the final page never reached its paint step while the second was preparing")
+			}
+			releaseD3()
+			releaseD2()
+			f.requireOpen(t, prior+1, "D2", "after the third restore at a during D3 paint")
+			require.True(t, heldD4, "D3 must have arrived while D4 was painting")
+		})
+	})
+}
+
+// Guard: the ordinary end of the document being painted by initialization is
+// not a second restore and must not replace the record or request another picture.
+func TestBrowserHistoryEventsKeepsInitialPaintOnMatchingOrdinaryEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		f := newHistoryEventBrowser(t, "D4", historyA, historyA, historyC)
-		f.back(t, historyA)
-		f.start("D5", historyA, historyStart)
-		f.back(t, historyA)
-		f.start("D6", historyA, historyStart)
-		// The first document is briefly visible while the second Back is
-		// pending. An honest frame-tree read reports it, not D6 or D2.
-		f.show("D3", historyA)
-		f.end("D3", historyA, historyRestore, false)
-		f.requireClosed(t, 0, "after the first document at a")
-		f.show("D2", historyA)
-		f.end("D2", historyA, historyRestore, false)
-		f.requireOpen(t, 1, "D2", "after the second document at a")
+		f := newHistoryEventBrowser(t, "D2", historyA)
+		entered, release := historyPaintHold(f, "D2")
+		defer release()
+		f.watch.events = make(chan liveDocumentEvent, 1)
+		f.watch.initialize(true)
+		select {
+		case event := <-f.watch.events:
+			require.IsType(t, &liveDocumentInitial{}, event.value)
+			f.watch.onEvent(event.value)
+			f.watch.processed.Store(event.sequence)
+		default:
+			t.Fatal("fixture did not receive the initial document event")
+		}
+		require.True(t, historyPaintReached(t, entered, "D2"), "initial document paint must be held before the ordinary end")
+		f.watch.mu.Lock()
+		initial := f.watch.work
+		f.watch.mu.Unlock()
+		require.NotNil(t, initial, "initial paint must have a current document record")
+		f.end("D2", historyA, page.NavigationTypeNavigation, false)
+		f.watch.mu.Lock()
+		current := f.watch.work
+		f.watch.mu.Unlock()
+		require.Same(t, initial, current, "matching ordinary end must keep the initial document record")
+		release()
+		f.requireOpen(t, 1, "D2", "after the matching ordinary end during initial paint")
 	})
 }
