@@ -112,6 +112,9 @@ func TestDedicatedPayloadUsesRealSchemaAndChannelAdmission(t *testing.T) {
 			}
 			frame := generated.BrowserInputFrame{Type: "browser_input", Kind: tc.kind, Text: &tc.text, Modifiers: tc.modifiers,
 				InputEpoch: payloadInt(1), ControlEpoch: payloadInt(0), ReliableSeq: payloadInt(1), GestureBarrier: payloadInt(0)}
+			if tc.refuseOnly {
+				frame.GestureBarrier = payloadInt(1)
+			}
 			if tc.hover {
 				frame.ReliableSeq, frame.HoverSeq = nil, payloadInt(1)
 				// Keep button coordinates valid so the channel-kind guard is
@@ -128,7 +131,7 @@ func TestDedicatedPayloadUsesRealSchemaAndChannelAdmission(t *testing.T) {
 			require.NoError(t, channel.Send(packet))
 			if tc.refuseOnly {
 				good := frame
-				good.ReliableSeq, good.GestureBarrier = payloadInt(2), payloadInt(1)
+				good.ReliableSeq, good.GestureBarrier = payloadInt(2), payloadInt(2)
 				x, y, width, height := 1.0, 2.0, 800.0, 600.0
 				good.X, good.Y, good.CaptureWidth, good.CaptureHeight = &x, &y, &width, &height
 				packet, err = webrtc.EncodeInputPacket(good)
