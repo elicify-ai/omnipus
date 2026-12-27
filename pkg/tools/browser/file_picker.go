@@ -295,7 +295,7 @@ func checkHandOver(
 	defer cancel()
 	var names []string
 	if askErr := callOn(ctx, id, `function() { return Array.from(this.files, function(f) { return f.name; }); }`, &names); askErr != nil {
-		return "The field did not answer afterwards, so whether all of them arrived can't be checked.", nil //nolint:nilerr // The files were handed over, see above.
+		return "The field did not answer afterwards, so whether all of them arrived can't be checked.", nil // The files were handed over, see above.
 	}
 	if len(names) == 0 {
 		return "The page has already taken the files over and emptied the field, so whether all of them arrived can't be checked.", nil
