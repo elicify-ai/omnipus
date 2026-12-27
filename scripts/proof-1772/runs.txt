@@ -1,0 +1,17 @@
+# One run per line, one job per line:
+#   <name> <versions> <page|gateway|check> <command, to the end of the line>
+# versions: one or more, separated by commas, run one after the other on one machine:
+#   E        the commit in commit.txt
+#   release  E with its list and side panel files as in the release
+#   <other>  E with scripts/proof-1772/<other>.patch applied
+#   E*10     every test of the command ten times (--repeat-each), none left out
+# page: the test builds its own page. gateway: the app is built for each version first.
+# check: no browser test, only the exit code counts.
+
+# crash test: up to the oldest message and back
+crash-checks E check bash scripts/proof-1772/crash-checks.sh
+crash-short release,E page npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config tests/e2e/chat-crash-roundtrip.local.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|mixed saved answers'
+
+# side panels
+panel-row-2 release,E*10 gateway npx playwright test tests/e2e/chat-panel-keeps-place.spec.ts --config=tests/e2e/chat-panel-keeps-place.local.config.ts -g 'row 2 Library|row 2 Browser'
+panel-all-rows E gateway npx playwright test tests/e2e/chat-panel-keeps-place.spec.ts --config=tests/e2e/chat-panel-keeps-place.local.config.ts

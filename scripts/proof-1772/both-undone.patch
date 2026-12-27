@@ -1,0 +1,52 @@
+--- a/src/components/chat/useHistoryViewport.ts
++++ b/src/components/chat/useHistoryViewport.ts
+@@ -493,6 +493,7 @@
+   const fills = useRef<Record<FillDirection, FillOwner | null>>({ older: null, newer: null })
+   // Re-evaluates one direction's pixel trigger; assigned below, after requestFill.
+   const evaluateFill = useRef<(direction: FillDirection) => void>(() => {})
++  const [averageState, setAverage] = useState(80)
+   const [prefix, setPrefix] = useState(0)
+   const [widthGeneration, bumpWidthGeneration] = useState(0)
+   const current = useRef<ViewportState>({ sid, history, messages, verbose, anchorOffset, source })
+@@ -526,9 +527,15 @@
+     const state = current.current
+     if (!scroller || !state.sid) return
+     if (sampleHistoryRows(scroller, rows(), state.messages, state.verbose, samples.current, heights.current, priorWidth, drawn.current)) bumpWidthGeneration(value => value + 1)
++    const nextAverage = samples.current.average
++    setAverage(value => {
++      if (value === nextAverage) return value
++      console.log('[probe] average ' + value + ' -> ' + nextAverage)
++      return nextAverage
++    })
+     const content = scroller.querySelector('[data-history-content]')
+     setPrefix(content ? offset(content) : 0)
+-    state.source?.recordGeometry(scroller.clientHeight, samples.current.average)
++    state.source?.recordGeometry(scroller.clientHeight, nextAverage)
+   }, [offset, rows, scrollRef])
+ 
+   const requestFill = useCallback(async (direction: FillDirection, initial = false) => {
+@@ -688,7 +695,7 @@
+    * The running row average, read when it is needed and never render state: a
+    * measurement that redraws the list is measured again, without end (#1772).
+    */
+-  const average = useCallback(() => samples.current.average, [])
++  const average = useCallback(() => averageState, [averageState])
+   /** Where the held place is now: the row a person reads, or the live end the list is pinned to. Undefined holds nothing. */
+   const heldOffset = useCallback((): number | 'end' | undefined => {
+     const { history, source, anchorOffset } = current.current
+--- a/src/lib/chat-history-sizing.ts
++++ b/src/lib/chat-history-sizing.ts
+@@ -18,11 +18,11 @@
+   get count(): number { return this.samples.size }
+   observe(key: string, height: number, stable = true): boolean {
+     if (!stable || !Number.isFinite(height) || height <= 0) return false
+-    const changed = this.samples.get(key) !== height
++    if (this.samples.get(key) === height) return false
+     this.samples.delete(key)
+     this.samples.set(key, height)
+     if (this.samples.size > 100) this.samples.delete(this.samples.keys().next().value!)
+-    return changed
++    return true
+   }
+   retainPositions(positions: ReadonlySet<string>): void {
+     for (const key of this.samples.keys()) {

@@ -1,0 +1,91 @@
+name: Proof 1772 chat
+
+# Temporary browser proof for issue #1772 (long chats: scrolling, empty areas,
+# side panels). Every line of scripts/proof-1772/runs.txt is one job. A line can
+# name several versions of the product; they run one after the other on the same
+# machine, so that times and positions can be compared.
+#
+# Made-up data only. No key is needed and none is read. Nothing is uploaded.
+# Some runs are expected to be red (a version without the repair); they stay red.
+#
+# Trigger isolation: on push to this branch name only, or by hand; never on pull
+# requests. Every other push trigger in .github/workflows/ lists other branches,
+# so no other workflow starts through the push.
+
+on:
+  push:
+    branches:
+      - teamc/1772-chat-proof
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  plan:
+    name: Read the list
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      runs: ${{ steps.plan.outputs.runs }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Read the list
+        id: plan
+        run: |
+          set -euo pipefail
+          runs="$(awk '!/^#/ && NF { if (NF < 4 || $3 !~ /^(page|gateway|check)$/ || seen[$1]++) { print "bad line: " $0 > "/dev/stderr"; exit 1 }
+            printf "{\"name\":\"%s\",\"needs\":\"%s\"}\n", $1, $3 }' scripts/proof-1772/runs.txt | jq -sc .)"
+          echo "runs=$runs" | tee -a "$GITHUB_OUTPUT"
+
+  proof:
+    name: ${{ matrix.run.name }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(needs.plan.outputs.runs) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Install Playwright browsers
+        timeout-minutes: 6
+        run: bash scripts/ci-retry-once.sh npx playwright install chromium
+
+      - name: Setup Go
+        if: matrix.run.needs == 'gateway'
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Build the tool that writes the made-up chats
+        if: matrix.run.needs == 'gateway'
+        run: |
+          set -euo pipefail
+          python3 -I deploy/ci-worker/chat-history-ci.py fixtures
+          for tool in chat-history-fixture.test chat-history-seed; do test -s "build/tools/$tool"; chmod +x "build/tools/$tool"; done
+          printf 'OMNIPUS_CHAT_HISTORY_FIXTURE_BINARY=%s/build/tools/chat-history-fixture.test\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+          printf 'OMNIPUS_CHAT_HISTORY_SEED_BINARY=%s/build/tools/chat-history-seed\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+
+      - name: Run every version
+        env:
+          NAME: ${{ matrix.run.name }}
+          NODE_OPTIONS: "--max-old-space-size=4096"
+        run: bash scripts/proof-1772/run.sh "$NAME"
