@@ -65,7 +65,7 @@ function group(name: 'Tools' | 'Research') {
 }
 
 // JSDOM does not lay out or compile Tailwind utilities. These two narrow style
-// assertions are the R2 exception requested in the brief: frame vs divider is a
+// assertions are a deliberate exception for R2: frame vs divider is a
 // painted property with no accessible role. They inspect DOM classes ONLY for
 // the outer group/list, never row-card classes; browser geometry is not inferred.
 function assertNoClosedFrame(element: HTMLElement) {

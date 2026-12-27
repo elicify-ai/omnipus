@@ -3,7 +3,6 @@
 // scripted external edges. No REST interception, paid turn or product CSS injection.
 // CI assignment: ui-chat-links (same native/render character as skills-tools).
 // Add this filename once to tests/e2e/shards.json; e2e-shards.sh rejects omissions.
-// Browser execution, GREEN and mutation evidence are not claimed by this RED pack.
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, type Browser, type Locator, type Page, type TestInfo } from '@playwright/test'
@@ -16,7 +15,7 @@ import {
 
 test.describe.configure({ retries: 0 })
 test.setTimeout(240_000)
-const DESKTOP = { width: 1440, height: 900 } // brief §28
+const DESKTOP = { width: 1440, height: 900 }
 const PHONE = { width: 390, height: 844 } // R5 / spec S-68
 const EPSILON = 0.5 // CSS subpixel rounding only, not a layout tolerance.
 const PROSE = ('Read the permission before using this tool. Review the requested work and keep the result with your notes. ').repeat(8).trim()
@@ -239,7 +238,7 @@ test('R1: long desktop prose has a readable rendered measure and permission choi
 })
 
 test('R3: --sandbox is a single rendered line across phone and desktop wrap boundaries', async ({ browser, native }, info) => {
-  // 320 is the supported reflow minimum; 389/390/391 straddle the brief's phone
+  // 320 is the supported reflow minimum; 389/390/391 straddle the usual phone
   // width, and 759/760/761 straddle the reference's narrow-layout breakpoint.
   const receipts: unknown[] = []
   for (const width of [320, 389, 390, 391, 759, 760, 761, 1440]) {
