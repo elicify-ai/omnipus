@@ -91,6 +91,9 @@ jobs:
       - name: Check connected rows and current-message reads
         run: python3 -I tests/proof2338/test_connected_rows.py
 
+      - name: Check port controls and row reader
+        run: python3 -I tests/proof2338/test_port_rows.py
+
       - name: Plan the proof run
         id: plan
         run: python3 scripts/proof-2338/plan.py scripts/proof-2338 >> "$GITHUB_OUTPUT"
@@ -312,6 +315,68 @@ jobs:
             python3 scripts/proof-2338/run.py \
             --mode scripted --label "${{ matrix.label }}" --sha "${{ matrix.sha }}" \
             --repo src --image "$IMAGE_ID" --image-kind release --passes enforce \
+            | tee "$RUNNER_TEMP/proof-out.txt"
+          rc=${PIPESTATUS[0]}
+          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          exit "$rc"
+
+  proof-release-ports:
+    name: Release port controls (${{ matrix.label }})
+    needs: [plan, proof-release-build]
+    if: needs.plan.outputs.has_commits == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 29
+    outputs:
+      result_line: ${{ steps.run.outputs.result_line }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    steps:
+      - name: Checkout the proof scripts
+        uses: actions/checkout@v7
+      - name: Checkout the commit under test
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+      - name: Restore the release image
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            release-image.tar
+            release-image.ref
+            release-image.id
+          key: proof2338-release-${{ matrix.sha }}-${{ github.run_id }}
+      - name: Load the release image
+        run: |
+          set -euo pipefail
+          if [ ! -s release-image.tar ] || [ ! -s release-image.ref ] || [ ! -s release-image.id ]; then
+            echo "::error::saved image handoff is incomplete"
+            exit 1
+          fi
+          image_ref="$(< release-image.ref)"
+          saved_id="$(< release-image.id)"
+          if [[ "$image_ref" != *omnipus:*-amd64 ]] || [[ ! "$saved_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::saved image reference or id is invalid"
+            exit 1
+          fi
+          docker load -i release-image.tar
+          image_id="$(docker image inspect --format '{{.Id}}' "$image_ref")"
+          if [ "$image_id" != "$saved_id" ]; then
+            echo "::error::image id differs from saved id"
+            exit 1
+          fi
+          echo "IMAGE_ID=$image_id" >> "$GITHUB_ENV"
+      - name: Run the proof (scripted model)
+        id: run
+        run: |
+          set +e
+          sudo --preserve-env=GITHUB_STEP_SUMMARY \
+            python3 scripts/proof-2338/run.py \
+            --mode scripted --label "${{ matrix.label }}" --sha "${{ matrix.sha }}" \
+            --repo src --image "$IMAGE_ID" --image-kind release --passes ports \
             | tee "$RUNNER_TEMP/proof-out.txt"
           rc=${PIPESTATUS[0]}
           line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
@@ -676,7 +741,7 @@ jobs:
 
   verdict:
     name: Both images
-    needs: [plan, proof-release-enforce, proof-release-default, proof-release-openat2, proof-heavy-enforce, proof-heavy-default, proof-heavy-extra]
+    needs: [plan, proof-release-enforce, proof-release-default, proof-release-openat2, proof-heavy-enforce, proof-heavy-default, proof-heavy-extra, proof-release-ports]
     if: always() && needs.plan.outputs.has_commits == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -692,4 +757,5 @@ jobs:
             --result "${{ needs.proof-release-openat2.outputs.result_line }}" \
             --result "${{ needs.proof-heavy-enforce.outputs.result_line }}" \
             --result "${{ needs.proof-heavy-default.outputs.result_line }}" \
-            --result "${{ needs.proof-heavy-extra.outputs.result_line }}"
+            --result "${{ needs.proof-heavy-extra.outputs.result_line }}" \
+            --result "${{ needs.proof-release-ports.outputs.result_line }}"

@@ -25,6 +25,7 @@ LOAD_JOBS = {
     "proof-release-enforce": "release",
     "proof-release-default": "release",
     "proof-release-openat2": "release",
+    "proof-release-ports": "release",
     "proof-heavy-enforce": "heavy",
     "proof-heavy-default": "heavy",
     "proof-heavy-extra": "heavy",

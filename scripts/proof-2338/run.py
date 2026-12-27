@@ -5150,7 +5150,7 @@ def main():
     parser.add_argument("--image", default="")
     parser.add_argument(
         "--passes",
-        choices=("all", "enforce", "off", "default", "openat2", "extra"),
+        choices=("all", "enforce", "off", "default", "openat2", "extra", "ports"),
         default="all")
     parser.add_argument("--image-kind", choices=("release", "heavy"), default="release")
     parser.add_argument("--self-test", action="store_true")
@@ -5207,6 +5207,14 @@ def main():
     layout = image_layout(args.image_kind)
     out(f"commit label={args.label} sha={args.sha} model_mode={args.mode} "
         f"passes={args.passes} image={layout['kind']}")
+
+    if args.passes == "ports":
+        import port_rows
+        try:
+            code = port_rows.run(sys.modules[__name__], args, (provider, model, key_ref, api_base))
+        finally:
+            mock.stop()
+        sys.exit(code)
 
     expect_mode, _expect_active = image_default_expectation(args.label)
     out(f"sets release=today changed={'this-run' if args.label == 'changed' else 'prepared'}")

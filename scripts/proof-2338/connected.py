@@ -24,10 +24,14 @@ def read_json(port, token, path, payload=None, timeout=15):
 
 
 def server_name(step):
+    if step.get("server"):
+        return step["server"]
     return "proofecho" if step["answer"] == "echo" else "prooftime"
 
 
 def remote_name(step):
+    if step.get("remote"):
+        return step["remote"]
     return "echo" if step["answer"] == "echo" else "get_current_time"
 
 
