@@ -68,6 +68,29 @@ What does not change: a Deny, the settings Allow and Ask themselves, the protect
 | The second list for the Settings screen | `src/lib/autoApproveAskGroups.ts` | Built from the label the server sends |
 | Refusals in tasks because nobody can answer, and the choice of the chat a card goes to | `pkg/agent/turn_attendance.go` (`askApprovalSessionFor` and the routes to a person's chat) | Section 3 |
 
+**What happens to each reader of the old list.** On a new installation `set_channel_outbound` stays on Ask; the default doesn't change.
+
+| Place | Afterwards |
+|---|---|
+| Time choice on a card (`approval_offers.go`, `rest_tool_registry.go`) | `security.IsExactActionTool` decides. The card offers none, as today. Only a direct call can still ask for one: it is refused like for every exact-action tool, 409 "This choice is not available for this request." The card stays open, nothing is granted. The special 400 goes |
+| Stored allowance (`loop_policy.go::checkStandingGrant`, `rest_tool_registry.go::approvalGrantRecorder`) | `security.IsExactActionTool` decides. An allowance never replaces the card, and none is recorded |
+| Link from the approval to the call in the audit log (`approvals_consent.go`) | Stays; `security.IsExactActionTool` decides. A change that was approved still names its approval |
+| God Mode and the merge of the settings (`compositor.go::resolveEffectivePolicyWith`, `ResolveEffectivePolicyIfCovered`) | The exception goes. The tool follows the same rules as every other |
+| Refusal of Allow when an agent is created or changed and in the settings (`rest_omnipus_guards.go::alwaysAskAllowRefusal` and `refuseAlwaysAskAllow`; callers in `agent_create_core.go`, `rest_agents_update.go`, `rest_tools.go`; the same check in `rest_permissions.go`, and in `agent.go` and `agent_permissions.go` of `pkg/sysagent/tools`) | Goes completely, with its functions. Allow is stored |
+| Import of a package (`pkg/omnpkg/import_map.go::mapPolicies`) | Allow stays Allow, as for every other tool. The method `AlwaysAskTool` of the import target and the warning `tool_policy_tightened` go, because nothing else uses them |
+| Repair of damaged arguments (`pkg/tools/registry.go`, `alwaysAskRepairRefusal`) | The refusal stays as it is today, for `set_channel_outbound`, by name. The reason stands as a comment next to the check: the approval card shows exactly this one setting, so what runs must be what the card showed. The function moves, because its file goes |
+| A full settings map without this tool (`pkg/gateway/submitted_builtin_policy.go`) | Stays allowed, for `set_channel_outbound` only, by name. Reason: leaving it out must keep clearing the agent's own value, so that the setting for the whole installation counts again. The comment there says today that this never loosens anything; that sentence goes, because the whole installation can now be set to Allow |
+
+**Texts that would be wrong afterwards**
+
+| Text | Change |
+|---|---|
+| God Mode note (`pkg/agent/loop_env.go::omnipusGodModeNote`) | " — except set_channel_outbound, which always asks for approval —" goes; the rest stays word for word |
+| Description of `set_channel_outbound` | "It always shows an approval card, even in God Mode, and every approval applies to that one request only — it is never remembered." becomes: "When its permission is Ask and neither Auto-approve nor God Mode applies to this run, it shows an approval card with the exact change; where nobody can answer, it is refused instead. Every approval applies to that one request only — it is never remembered." |
+| Refusal of an Ask of Omnipus's own (`pkg/coreagent/omnipus_rules.go::OmnipusPerAgentAskRefusal`) | "and an always-ask tool asks again only while the global policy is not Deny" becomes "and the tool works again only while the global policy is not Deny" |
+| Reason why `set_config` can't change `channels.*.outbound` (`pkg/sysagent/tools/config.go`) | ", which always asks for approval" goes |
+| Refusal of a repair (`alwaysAskRepairRefusal`) | "after approval; an always-ask call runs only exactly what was approved, so nothing was saved" becomes "before it runs; this tool runs only exactly what was asked for, so nothing was saved". "; it will ask for a new approval" goes |
+
 `needs_internet`, the extra field on the shell tool planned in #2300, is **not built**. Its only job was to raise a question that no longer exists.
 
 ### God Mode (from #2300)
@@ -211,7 +234,7 @@ If the switch can't be stored when the run starts, the run doesn't start and rep
 
 Reading: `get_task` and `list_tasks` return it, as the API does.
 
-A task that is created from a run with the field on starts with the field on, also if the call says "off". The answer of `create_task` then says that the field is on and why, so the agent doesn't believe otherwise.
+A task that is created from a run with the field on starts with the field on, also if the call says "off". The answer of `create_task` then says that the field is on and why, so the agent doesn't believe otherwise: it carries `"ask_before_approval_steps": true` and, in the existing field `note`, `"Ask me before steps that need approval" is on for this task, because the run that created it has it on. Only a person can turn it off.` If the answer already has a note, for a task in another workspace, this sentence follows it after a space.
 
 If a run starts a task that **already exists**, that task's own field counts. Nothing is passed on.
 
@@ -270,7 +293,7 @@ This is why `turn_attendance.go` loses only the part about chats and refusals. W
 | Status | Failed, no attempt used (`task_interrupted.go::ReconcileInterruptedTasks`; after an ordinary stop `task_run_approval_wait.go::afterApprovalHold`) |
 | Reason today | After a crash: "interrupted: gateway restarted while task was running". After an ordinary stop, except for a one-time task: "Stopped: This turn was stopped before it finished.", which doesn't mention the restart at all |
 | **Reason afterwards**, in both cases | "Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning." |
-| Which step waited | After a crash one sentence is added: "It was waiting for your approval to use "delete_task"." The name comes from the call that the chat of the run or of its helper already holds as `pending`; no new store. If none is found there, the sentence is left out. This is the case for a question from inside the shell tool, whose call is saved as `running`, and after an ordinary stop, where the chat itself says that this step didn't run |
+| Which step waited | After a crash one sentence is added: "It was waiting for your approval to use "delete_task"." The name comes from the call that the chat of the run or of its helper already holds as `pending`; no new store. If several calls wait, the first one in the order of the chat is named, no list: the chat of the run comes first, then the chats of its helpers in the order they were started. If none is found there, the sentence is left out. This is the case for a question from inside the shell tool, whose call is saved as `running`, and after an ordinary stop, where the chat itself says that this step didn't run |
 | One-time Calendar task | Runs again by itself, once, from its first step, as today (`task_trigger.go::markBootOwedFires`). Finished steps are repeated, for example an email. The guide says so |
 | The old card | Gone. A yes to it is answered with 404 |
 | The old notification | Stays until somebody closes it, 30 days at most. It opens the chat of the run, but there is nothing left to answer. As today; nothing is built for it |
@@ -302,10 +325,12 @@ A waiting run holds a place today, in one of two pools: `dispatch_sema.go` for r
 | A yes stays valid while the run waits for a place. The step runs only when the place is there | The person doesn't have to answer twice |
 | Giving back a place doesn't end the run: its identity, its Stop and its entry in `te.running` stay | Stop must reach it at every moment |
 | Stop while it waits for a place: it leaves the queue, the approved step does **not** run | A yes never outlives a Stop |
+| If the task file can't be read while the run waits, for an answer or for a place, Omnipus looks once more at the next check, about 1 second later. If that fails too, the run ends as Failed: one line with the reason in the chat of the run, no attempt used, its history entry closed, its place free. The history entry closes even if the task file stays unreadable | One short read error must not end a run, and a broken file must not hold it forever |
+| If the task is deleted while its run waits, the wait ends and the place is free. The step doesn't run | Nothing is left to go on with |
 
-**What the person sees**: the card closes at once. Only if no place is free, Omnipus writes one line into the chat of the run: "Approved. The step starts as soon as another task is done." The board shows the task as "in progress" as before. No new state of a task and no new message type is needed. Usually a place is free and the line never appears.
+**What the person sees**: the card closes at once. Only if no place is free, Omnipus writes one line into the chat of the run: "Approved. The step starts as soon as a place is free." The board shows the task as "in progress" as before. No new state of a task and no new message type is needed. Usually a place is free and the line never appears.
 
-**Test**: S-28, S-41, S-42, S-72.
+**Test**: S-28, S-41, S-42, S-72, S-73.
 
 ### Point 4. The next time of a repeating task
 
@@ -352,9 +377,9 @@ It must not read `ToolAutoDenyAsk`: task runs no longer carry it, and every logi
 
 | On "not approved", in the run of a task | Rule |
 |---|---|
-| Card | Ordinary card in the chat of the run, same notification. Answers: approve, deny. No time choice. It says that the approval also counts for later runs of this task |
+| Card | Ordinary card in the chat of the run, same notification. Its `tool_name` is the tool that was called, `browser_type`; there is no name of its own for it. Answers: approve, deny. No time choice. It says that the approval also counts for later runs of this task |
 | Who may say yes | A signed-in person, as when the login is ticked in the Calendar entry. Otherwise 403 `person_session_required`, and the card stays open |
-| Yes | The entry is written by the same function that the Calendar entry uses (request field `approved_login_references`, stored and shown as `approved_logins`); there is no second kind of approval. If it can't be saved, nothing is typed and the error is shown. Then the check runs again. If the login was replaced meanwhile, a new card appears |
+| Yes | The entry is written by the same function that the Calendar entry uses (request field `approved_login_references`, stored and shown as `approved_logins`); there is no second kind of approval. If it can't be saved, nothing is typed and the error is shown: 500 with the existing text "Could not save the approval. Nothing was changed." (`approval_skill_cards.go::approvalSaveFailedText`). The card stays open and can be answered again, as for skills. After a saved approval the check runs again. If the login was replaced meanwhile, a new card appears |
 | No | Nothing is typed; text M-56 of #2306 |
 | Auto, Allow, a running time allowance, God Mode | Change nothing here: without this approval nothing is typed |
 | No login is saved at all, or the store can't be read | As in #2306 (M-75, M-57). There is nothing to approve |
@@ -412,6 +437,9 @@ The files under `contracts/` come first, then the generated code.
 | `ToolRegistryEntry.auto_approve` | Values `runs` and `asks`; `runs_if_args` goes. New description | `contracts/components/schemas/ToolRegistryEntry.yaml` |
 | `Task`, `TaskCreateRequest`, `TaskUpdateRequest` | New optional `ask_before_approval_steps` (boolean). In an update a missing field changes nothing | the three files of these names |
 | `ToolApprovalRequiredFrame`, `SessionStatePendingApproval` | `expires_in_ms` becomes optional. **Missing means: no time limit** | the two files, and the two copies in `contracts/asyncapi.yaml` |
+| Descriptions that name an "always-ask tool", together with the new exact-action tool | Only text: `set_channel_outbound` is one of the exact-action tools, a time choice gets 409 and no longer 400, Allow can be stored | `contracts/openapi.yaml` (creating and changing an agent, settings, answering a card), `ToolApprovalActionRequest.yaml`, `ToolApprovalOfferedAction.yaml`, `ToolApprovalRequiredFrame.yaml`, `SessionStatePendingApproval.yaml`, and their copies in `contracts/asyncapi.yaml` if there are any |
+| Answering a card, `POST /tool-approvals/{approval_id}` | New answer 403 `person_session_required` for the card of a website login. The description of 500 also names the approval of a login | `contracts/openapi.yaml` |
+| `PackageImportPreview`, `PackageImportResult` | The warning code `tool_policy_tightened` leaves the description | the two files |
 | The copies for incoming requests | Generated or mirrored as today | `pkg/gateway/inboundschemas/` |
 
 No new route, no new message, no new error code except the refusal texts named above. `approved_logins` and `approved_login_references` belong to #2306. `auto_approve_modifier` in `SessionStateFrame` keeps its form; for the chat of a task run it is now always sent.
@@ -422,7 +450,7 @@ No new route, no new message, no new error code except the refusal texts named a
 |---|---|
 | Stored tasks | Nothing. A missing field means off, so they run by themselves, also where Auto is off under Protection |
 | Stored tool settings, Auto switch, chat buttons | Nothing is changed. The meaning of Ask under Auto changes, and the switch no longer counts for tasks |
-| `set_channel_outbound` on Ask or Deny | Stays. Allow can now be stored |
+| `set_channel_outbound` on Ask or Deny | Stays. Allow can now be stored. A new installation starts with Ask, as today |
 | `gateway.tool_approval_timeout`, `gateway.tool_approval_max_pending` | Stay. The first counts for chats only, the second for each of the two groups |
 | Tasks that ended Failed because nobody could answer | Stay Failed. A person can start them again |
 
@@ -445,11 +473,11 @@ No new screen, no new component, no new look. The look of the card stays with th
 | New task (`CreateTaskSlideOver.tsx`), task panel (`TaskDetailPanel.tsx`), Calendar entry (`CalendarEventSlideOver.tsx`) | One tick box each, built like "Run isolated" in the Calendar entry. Label: **Ask me before steps that need approval**. Text below: "Off: the task runs by itself, even if Auto-approve is off, and waits only before it destroys something, for example deletes a task. On: it waits before every step that is set to Ask." Label and text belong to the box for screen readers, and the space key switches it. While it saves, the box is locked. If saving fails, it goes back to the stored value with the existing error line and can be tried again |
 | Card (`ToolApprovalPanel.tsx`, `ToolApprovalModal.tsx`, `src/store/toolApproval.ts`) | No countdown and no bar if `expires_in_ms` is missing; it never counts as expired. Titles for the kinds of card that no longer exist go. The notice "This approval applies to this one request." follows the answers the server offers, not a second list |
 | Line on the board and in the task panel (`TaskActivityChip.tsx`) | Also for a waiting helper. |
-| Settings, Protection (`SecuritySection.tsx`, `AutoApproveAskList.tsx`) | Text: "Tools set to “Ask” run without a question. Only actions that destroy something still ask. Each chat can turn this off with its Auto button. Tasks don't follow this switch. Each task has its own setting." The list "Always asks when set to Ask" is built from the label. Below it: "Shell commands ask before they throw away git work. Deleting files outside the workspace and its connected folders is refused; without operating system protection it asks first. Actions of connected services ask if the service marks them as destructive. Without a mark they run." |
+| Settings, Protection (`SecuritySection.tsx`, `AutoApproveAskList.tsx`) | Text: "Tools set to “Ask” run without a question. Only actions that destroy something still ask. Each chat can turn this off with its Auto button. Tasks don't follow this switch. Each task has its own setting." The list "Always asks when set to Ask" is built from the label. Below it: "Shell commands ask before they throw away git work. Deleting files outside the workspace and its connected folders is refused; without operating system protection it asks first. Actions of connected services ask if the service marks them as destructive. Without a mark they run." The sentence about missing operating system protection keeps today's colours: warning if the protection is missing, otherwise muted |
 | Markers in the lists of tools (`ToolPolicyEditor.tsx`) | "Auto: runs inside workspace" goes. Two are left |
 | Button **Auto** in the chat (`AutoApprovePicker.tsx`) | The caution for a computer without the lock says: "No operating system protection here. Shell commands run without a question." In the chat of a task run the button shows what counts for this run |
 | Agent page (`ToolsAndPermissions.tsx::displayedGlobal`, `AgentSkillsGroup.tsx`) | In God Mode a Deny for the whole installation and an agent's own Ask show as Allow. Both are shown wrongly today |
-| Skills & Tools (`skillsToolsModel.ts`) | `set_channel_outbound` can be set to Allow |
+| Skills & Tools (`skillsToolsModel.ts`) | `set_channel_outbound` can be set to Allow. No other tool refuses a value, so the field `refused`, the note "… skipped: … always asks." and the label "Set 11 of 12 to Allow" go (`PermissionCatalog.tsx`, `PermissionRow.tsx`). "Refused" as the state of a save stays |
 
 ---
 
@@ -476,7 +504,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | FR-017 | keep refusing at once what would ask: the Judge, heartbeats, `/loop`, schedules made only through the API, wake-ups of a plan's owner, finished runs that are woken. Under Auto that is only the destructive steps and a website login nobody approved |
 | FR-018 | keep `AskUserQuestion` and `request_secret` refused in a run with nobody there; let `browser_handle_dialog` dismiss there, and accept only a "leave this page?" dialog that its own step caused; and there show no card for the second step of a sign-in, hand no browser over and ask for no missing login, as in #2306 |
 | FR-020 | count waiting cards of chats and of task runs apart |
-| FR-021 | let other work go on while a run waits, never run more at once than the limit allows, and not run an approved step after a Stop |
+| FR-021 | let other work go on while a run waits, never run more at once than the limit allows, not run an approved step after a Stop, end a waiting run as Failed with the reason if its task file can't be read at two checks in a row, and end the wait if the task is deleted |
 | FR-022 | have at most one open run per repeating task |
 | FR-023 | end a waiting task cleanly on Stop: card and notification closed, no new attempt |
 | FR-024 | not let a plan expire or fail because a member waits |
@@ -543,7 +571,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-48 | happy | Auto off everywhere, box off; a helper and a helper of this helper | each sends an email; the first one's chat is closed for being idle in between | Sent, no card. The Auto button in the chat of the run shows "on", also after a reload |
 | S-49 | edge | a task with a check command, shell on Ask. Auto off everywhere, box off; Auto on, box on; Auto off, box on (three) | the task runs | The check runs; it runs, as today; the task ends before its first step with today's text |
 | S-50 | edge | an `ask` rule for `npm publish`, shell on Ask, then on Allow; box off (two) | a scheduled task runs the command | It waits. A yes runs it once; a no goes to the agent |
-| S-51 | error | a scheduled task waits before `delete_task`: `kill -9`, ordinary stop; the same for a one-time task; a one-time task that still has the old text; a person presses Stop shortly before the ordinary stop (six) | Omnipus starts again | Failed with the new text, after `kill -9` with the name of the step; nothing was deleted; "Run now" starts it from the beginning. One-time: runs again once, also with the old text. Stop by a person: never again |
+| S-51 | error | a scheduled task waits before `delete_task`: `kill -9`, ordinary stop; the same for a one-time task; a one-time task that still has the old text; a person presses Stop shortly before the ordinary stop; two calls wait, then `kill -9` (seven) | Omnipus starts again | Failed with the new text, after `kill -9` with the name of the step; nothing was deleted; "Run now" starts it from the beginning. One-time: runs again once, also with the old text. Stop by a person: never again. Two calls: only the first one in the order of the chat is named |
 | S-52 | happy | a chat with Auto off by its button, Auto on under Protection; then Auto off everywhere; the task is created and started by the agent of the chat, then by a helper of the chat (four). `create_task` and `run_task` on Allow, the call doesn't name the box | the task sends an email; then the chat itself sends one; then a person ticks the box and the task runs again | The new task is stored with the box off. Its email is sent, no card appears. The chat asks, as before. With the box ticked the task waits. Control: a task created from a run with the box on, the call doesn't name the box, is stored with the box on and waits before the email |
 | S-17 | happy | Auto off everywhere; a run in the main chat, a run in a fresh chat, a scheduled one, a plan member (four) | each sends an email | It is sent, no card |
 | S-18 | edge | Auto on under Protection, off in the main chat; then the other way round (two) | a task in the main chat sends an email; then the same with the box on | Box off: sent, no card. Box on: it waits. Both times the same |
@@ -554,13 +582,13 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-23 | happy | Auto on; a scheduled task, a plan member, a helper of a run | each calls `delete_task` | Card in the chat of the run, one notification, status stays "in progress". After a yes it runs, after a no the agent goes on |
 | S-24 | edge | the same, 11 minutes pass (clock moved) | the person says yes | It runs. A card in a chat has expired by then |
 | S-27 | edge | 64 task runs wait; then 64 chats as well | a chat asks; a 65th run asks; a 65th chat asks | The chat gets its card; the run is refused with `saturated`; so is the chat |
-| S-28 | edge | only 2 places; two tasks wait | a third task and a helper in a chat start; then a yes | Both run. The chat of the answered run says that the step waits for a place. It goes on as soon as one of them is done, before work that hasn't started. Never more than 2 at once |
+| S-28 | edge | only 2 places; two tasks wait | a third task and a helper in a chat start; then a yes | Both run. The chat of the answered run says once: "Approved. The step starts as soon as a place is free." It goes on as soon as one of them is done, before work that hasn't started. Never more than 2 at once |
 | S-29 | edge | a repeating task waits | its next time comes; "Run now" | Skipped and noted; refused. One open run |
 | S-30 | happy | a run waits; its helper waits (two) | Stop | Card and notification closed, "stopped", no new attempt. A late yes gets 410 while the settled card is kept, 404 later |
 | S-31 | edge | a member waits longer than the idle time of a plan (clock moved) | the plan is checked; then a yes | Neither expired nor failed; the plan goes on |
 | S-32 | error | `write_file` to an outside path nobody has allowed; Auto off with a yes; Auto on | both | The same refusal; with Auto no card |
 | S-33 | error | scheduled run, Auto on, login not approved | the agent types the login | Nothing typed, the task waits. Yes: typed, stored with the task, the next run doesn't ask. No: M-56 |
-| S-34 | error | as S-33 | the yes comes without a signed-in person; the login is replaced before the yes; a helper types it; the approval can't be saved after the yes (four) | 403 and the card stays; a new card; refused without a card; nothing typed, the error is shown, nothing counts as approved, and the next attempt checks again and shows a new card |
+| S-34 | error | as S-33 | the yes comes without a signed-in person; the login is replaced before the yes; a helper types it; the approval can't be saved after the yes (four) | 403 and the card stays; a new card; refused without a card; nothing typed, 500 with the text of point 8, nothing counts as approved, the same card stays open and the task keeps waiting; a second yes that is saved types the login |
 | S-35 | error | Auto on; the Judge, a heartbeat, `/loop`, a schedule made only through the API, a turn that wakes the owner of a plan, a finished run that is woken (six) | each reaches an action that asks | Refused at once, no card, nothing waits |
 | S-36 | error | a scheduled run | `AskUserQuestion`, `request_secret` | Refused as today. Browser dialogs: S-70, S-71 |
 | S-37 | edge | a waiting task run; the time limit for chats passes (clock moved) | the page is reloaded; the connection breaks and comes back | The server still sends the card, without `expires_in_ms`; it shows without a countdown and a yes works. A card of a chat is gone |
@@ -578,6 +606,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-70 | happy | after #2306: a run with nobody there; text was typed on a page that asks "leave this page?"; the agent's own step opens another page and causes the dialog. A scheduled task; a heartbeat (two) | `browser_handle_dialog` with `accept: true` | Accepted, M-100, the other page is there |
 | S-71 | error | after #2306: the same two runs; an alert, a confirm, a prompt, a "leave this page?" that the page caused itself (four dialogs) | `accept: true`; then `accept: false` | Accepting is refused and the dialog is still open; dismissing works |
 | S-72 | edge | 2 places, both taken; two waiting runs | one gets a yes; when it waits for a place, the other gets a yes; then the places come free one after the other | They go on in the order of the answers, each step once, never more than 2 at once |
+| S-73 | error | a run waits for an answer or for a place | its task file can't be read once, but can at the next check; it can't be read at the next check either; the task is deleted (three) | It keeps waiting and goes on after the yes, only with a place; Failed, one line with the reason in the chat of the run, no attempt used, history entry closed, place free, the step didn't run; the wait ends, place free, the step didn't run |
 
 ### Data sets
 
@@ -664,16 +693,17 @@ The failing tests come first. The names are proposals.
 | 9 | `TestTaskField_AskBeforeApprovalSteps`, and the parity cases with the text of schema and description | unit, integration | S-19, S-21, S-22 |
 | 9b | `TestHelperKeepsAskMeOverRestart` | whole program | S-20 |
 | 10 | `TestTaskRun_WaitsForApproval` for each way to start | integration | S-23, S-24, S-50 |
-| 11 | `TestLoginInScheduledRun_NotApproved_WaitsAndTypesNothing`, through the real caller; `LoginUseForRun` is not replaced by a stand-in | integration | S-33, S-34 |
+| 11 | `TestLoginInScheduledRun_NotApproved_WaitsAndTypesNothing`, through the real caller; `LoginUseForRun` is not replaced by a stand-in. If saving fails: 500, the same card is still open, nothing typed, no second card; then a yes that is saved: typed once, stored with the task | integration | S-33, S-34 |
 | 11b | `TestLogin_NotApproved_OutsideATaskIsRefusedAtOnce`, through the real caller | integration | S-69 |
 | 12 | `TestAskStaysRefused` | integration | S-35, S-36 |
 | 12b | `TestNobodyThere_SecondStepShowsNoCard` | integration | S-66 |
 | 12c | `TestNobodyThere_CheckIsNotHandedOver` | integration | S-67 |
 | 12d | `TestNobodyThere_MissingLoginIsNotAskedFor` | integration | S-68 |
 | 12e | `TestNobodyThere_OnlyOwnLeavePageDialogIsAccepted` | integration | S-70, S-71 |
-| 13 | `TestRestart_WaitingTaskFailsWithReason`, stop and start for real | whole program | S-51 |
+| 13 | `TestRestart_WaitingTaskFailsWithReason`, stop and start for real: the rows without a waiting question. Due with package 6 | whole program | S-51 |
+| 13b | The rows of the same test with a waiting question: the card rows, and the person who presses Stop. Due with package 5, because no run of a task waits before it; red until then | whole program | S-51 |
 | 14 | `TestApprovalLimit_ChatsAndRunsApart` | unit | S-27 |
-| 15 | `TestWaitingRun_FreesPlaceAndQueuesAgain` | integration | S-28, S-41, S-42, S-72 |
+| 15 | `TestWaitingRun_FreesPlaceAndQueuesAgain` | integration | S-28 (holds the exact text), S-41, S-42, S-72, S-73 |
 | 16 | `TestWaitingRun_Overlap`, `…_Stop`, `…_Plan` | integration | S-29 to S-31 |
 | 17 | Screen tests | component | S-10, S-38, S-46 |
 | 17b | `TestApprovalReconnect_NoTimeLimit`: server, message, store and card in one path | integration, end to end | S-37 |
@@ -700,9 +730,81 @@ The failing tests come first. The names are proposals.
 | Check command | `TestTaskReadiness_CheckRunnerPolicyMatchesTheJudge`: only rows for a task with Auto off. Its rule, that both places agree, stays |
 | Settings | `autoApproveAskGroups.test.ts`, `autoApproveAskGroups.q7.test.ts` go with the file they test. `src/lib/t8ToolNames.test.ts`: only the case that imports the same list and expects its 8 groups and 30 tools, because the list goes. Its cases for the names of tools stay |
 
-The author of the tests confirms this list before the build; a test that is found later is added here first.
+**More old tests, line by line.** They follow from the same rules. The last column may not be weakened. Lines found later are added to this table first.
 
-**Must stay green, unchanged**: refusals of the git protection (`gitguard_*_test.go`; a row for exactly the shape of FR-029 may change, nothing else), protected files, `TestAttendance_OrdinaryChatHelperUnchanged`, `task_run_approval_*_2181_test.go`, `pkg/gateway/run_chat_approval_target_2181_test.go`, `approval_stop_test.go`, every test about which one-time task runs again after a restart (`task_trigger_launcher_boot_*_test.go`, `task_trigger_boot_review_test.go`), all rows of the 41 commands under Allow.
+| File and test | Old | New | Rule | What stays |
+|---|---|---|---|---|
+| **Label and pin** | | | | |
+| `pkg/tools/mcp_tool_autoapprove_test.go`: `TestMCPTool_AutoApproveVerdict_T9`, the cases "no annotations at all" and "DestructiveHint nil, ReadOnlyHint false" | asks | runs | FR-003, D1 | Read-only runs, "not destructive" runs, destructive asks; every answer gives a reason |
+| `pkg/tools/auto_approve_test.go`: `TestClassifyAutoApprove_Dispatch`, the parts for `set_config` and `write_file` | `set_config` asks; `write_file` needs its own check of the arguments | both run | FR-001 | A tool without an entry asks; `bash` keeps its own way |
+| Same file: `TestAutoApprove_T2_ReadFile`, `TestAutoApprove_T7_BashPathGrantDoesNotWiden` | Uses the pin; T7 expects a question for the outside path and `ErrAutoPinMoved` | No pin; the real write to the outside path is refused | §1, FR-004, FR-025 | Reading outside works, protected files stay refused; an allowance for `bash` opens nothing for `write_file` |
+| `pkg/tools/readboundary_autopin_test.go`: `TestAutoPin_RunsClassSkipsRecheck`, `TestAutoPin_WritePinStillCatchesSwap` | Pin and second check of the path | The same reads and writes without a pin; the cases that check only the pin go | §1, FR-004 | Content and picture from outside are returned, `master.key` stays refused; a folder swapped for a link is refused as outside and nothing is written there |
+| Same file: `TestAutoApproveClasses_ReadToolsRun`, the five tools that write or send | `runs_if_args` | runs | §1, FR-001 | The three reading tools run |
+| `pkg/tools/resolvepath_test.go`: `TestGenericTools_PassDocumentedFSOp`, the rows for the file tools | The source calls `resolveAutoCheckedPath` | Only the name and form of the call may change, if this wrapper goes with the pin | §1 | The kind of access of each tool (read, write, list, send) |
+| `pkg/agent/auto_approve_gate_test.go`: `TestAutoApprove_T3_AskListToolsStillPrompt` | 25 tools ask | Exactly `delete_agent`, `delete_workspace` and `delete_task` ask, the others run | FR-001 | These three ask exactly once and run only after the yes |
+| Same file: `TestAutoApprove_T1_WriteFileInsideRunsOutsidePrompts`, `TestAutoApprove_T1b_NoKernelSandbox_WriteFileInsideRunsOutsidePrompts` | One card for the outside path | No card, refused at once | FR-004, FR-025 | The file inside is written, the one outside isn't created, `permission_denied`; both with and without the lock |
+| Same file: `…_T4_T11_T12_…`, `…_T5_…`, `…_T5b_…`, `…_T15_DelegateInheritsParentAuto`, `…_RuleC_MidTurnFlipChangesNextToolCall`, and the field `pinned` of the helper in `auto_approve_gate_helpers_test.go` | The call carries a pin, or none | Only the lines about `pinned` go | §1 | All numbers of cards and calls, the audit rows, no stored allowance; in T15 no question and one real call |
+| `pkg/agent/readboundary_loop_test.go`: `TestReadBoundary_AutoPolicyMatrix`, the case "write and send tools keep asking outside the workspace" | One card each for `write_file`, `edit_file`, `append_file` and `send_file` | No card. The three that write are refused at once and change nothing; `send_file` sends the file, because reading outside is allowed | FR-004, FR-025, point 7 | Sending from inside runs without a card; all rows for reading, with protected files, Deny and Auto off |
+| `pkg/agent/skills_policy_turn_red_test.go`: `TestSkillPolicy_RealLoopComposesBeforeGenericApproval`, row `skill-ask-auto-on` | One card | No card, the skill version is written | FR-001, FR-004 | The Deny row, the Allow row and the ordinary write |
+| `pkg/agent/set_agent_permissions_skill_change_asks_red_test.go`: the two rows with Auto on | One card before anything is stored | No card, the change is stored | §1, FR-001 | The two rows with Auto off: a card first, nothing stored before the yes or after a no |
+| **`set_channel_outbound` and the list of tools that always ask** | | | | |
+| `pkg/tools/channel_q7_policy_test.go`: `TestQ7T35_AlwaysAskMarkIsExactlyTheSpecifiedTool` | The list has this one name | Goes with the list | §1 | — |
+| Same file: `TestQ7T35_AlwaysAskNearMissesAreUnmarked_PositiveControl` | Asks `IsAlwaysAsk` | Asks `security.IsExactActionTool` | §1 | All near misses: exact name only, no other case, no spaces, no longer name |
+| Same file: `TestQ7T35_StoredPolicyTruthTable`, rows R03 off and on, and with God Mode on R02, R05, R07 (both), R07b, R08, R09, R10, R12 | ask or deny | allow | §1, §6, FR-006 | R01, R04, all R06 (the agent's own Deny), all other rows with God Mode off; stored values aren't rewritten |
+| Same file: `TestQ7T35_AutoClassificationHasAnExplicitAskEntry` | asks | runs | FR-001 | The entry exists |
+| `pkg/gateway/tool_approvals_exact_action_red_test.go`: `TestToolApprovals_ExactActionNoTimeChoice`, the list | Five names | Six, with `set_channel_outbound` | §1 | The five names of today |
+| Same test, the ten rows with Auto on | A card under Auto | The same rows with Auto off | FR-001 | No time choice, 409 for it, nothing stored, a new card for each call, also with a stored allowance |
+| `pkg/gateway/channel_q7_followup_agents_test.go`: `TestQ7FollowupQ4_ChatCapableAgentsAlwaysAskInEveryConsentMode`, rows GodMode, Auto, InheritedGrantGodAndAuto, StoredAllowStillAsksInGodMode | A card for each call | No card, saved | §1, FR-001, FR-006 | Rows Ask and RememberedGrant: a new card for each call, nothing new stored. A time choice gets 409 with the text of the exact-action tools, no longer 400 |
+| Same file: `TestQ7FollowupQ4_OrdinaryUnattendedRunRefusesEvenWithRememberedGrant` | Refused, with God Mode and Auto on | No card, saved | FR-001, FR-006, FR-017 | Never a waiting card. With both off the call stays refused, also with a stored allowance |
+| `pkg/gateway/channel_q7_followup_deny_test.go`: `TestQ7FollowupQ4_OrdinaryDenyBeatsGodAutoAndRememberedGrants`, rows R05, R07b, R08, R10, R12 | Refused | No card, saved | §1 God Mode | R04 (God Mode off) and R06 (the agent's own Deny) |
+| `pkg/gateway/channel_q7_turn_test.go`: `TestQ7T22_RealTurnsAlwaysAskAndApproveOnceRepeatsIdentically`, rows R02, R03 (both), R11, R14_inheritedGrant | A card for each call | No card, saved | §1, §6, FR-001, FR-006 | Rows R01 and R14_exactGrant: a new card for each call, no new allowance |
+| Same file: `TestQ7T35_RealDeniedTurnsReachNeitherAutoGrantNorCard`, rows R05, R07b, R08, R10, R12 | Refused | No card, saved | §1 God Mode | R04 and R06 |
+| Same file: `TestQ7T35_UnattendedRealTurnRefusesEvenWithMatchingGrant` | Refused, with Auto on | No card, saved | FR-001, FR-017 | Never a waiting card. With Auto off the call stays refused, also with a stored allowance |
+| `pkg/gateway/channel_q7_policy_writers_test.go`: `TestQ7T35_GlobalRegisteredWriterRejectsAllowWithoutSaving`; `TestQ7T35_PerAgentWriterMatrixUsesTheAlwaysAskAndExistingOmnipusRules`, the `allow` cases | 400, nothing saved | 200, and Allow is really stored. The checks are replaced, not only removed | §6 | Omnipus takes no Ask of its own; clearing a value restores inheritance; Ask and Deny are stored |
+| `pkg/gateway/channel_q7_approval_test.go`: `TestQ7T22_LastingAllowIsRefusedBeforePendingApprovalResolves` | 400 with its own text for a time choice | 409 "This choice is not available for this request." | §1 | Refused before the approval is answered; the card stays open and usable, nothing is granted |
+| `pkg/gateway/tool_approvals_timed_actions_red_test.go`: case S-125 | 400 "always asks for approval" | 409 "This choice is not available for this request." | §1 | No time choice on the card, the card stays open, nothing granted |
+| `pkg/gateway/security_permissions_red_test.go`: case D6#12 | 400 | 200, Allow is stored | §6 | All other cases of D6 |
+| `pkg/gateway/channel_q7_followup_create_test.go`: `TestQ7FollowupS4_RegisteredCreateRefusesAllowButAcceptsAskAndDeny`, both `allow` cases | 400, no agent | 201, Allow is stored | §6 | Ask and Deny |
+| `pkg/sysagent/tools/channel_q7_followup_create_test.go`: `TestQ7FollowupQ4_CreateToolAllowsChatCapableOutboundAskDenyAndInheritance`, case `allow`; `channel_q7_permission_writer_test.go`: `TestQ7T35_PermissionToolRejectsAllowBeforePersistence` | Refused, nothing saved | Allow is stored | §6 | Ask, Deny and clearing; Omnipus takes no Ask of its own; `create_agent` stays Deny |
+| `pkg/coreagent/channel_q7_followup_policy_test.go`: `…AlwaysAskOnFreshInstall` and the `missing` cases of `…UpgradeInheritsAskAndPreservesStoredDeny`; `l1_wu2_identity_grants_test.go`, the God Mode check for this tool | ask in God Mode | allow in God Mode | §1, FR-006 | Ask with God Mode off, a stored Deny in every mode, Deny for the Judge and the Plan Supervisor |
+| `pkg/omnpkg/b8_agent_policy_test.go`: `TestB8AgentReplace_PolicyMatrix`, row `always_ask_tool` | ask | allow | §1, §6 | The row itself and all others |
+| `pkg/omnpkg/field_mapping_import_test.go`: case D5-8, now with `set_channel_outbound` | Allow becomes Ask, with a warning | Allow stays Allow, no warning | §1 | All other cases of D5 |
+| `pkg/omnpkg/s1b_policy_seed_test.go`: `TestS1bExternalImportMapping_UsesTargetWorkerPolicySeed`, the native case | Allow for a listed tool becomes Ask, with a warning | Allow stays Allow, no such warning | §1 | The warning for a dropped tool, the Deny from the package, the external case, the uploaded bytes unchanged |
+| `pkg/agent/tool_source_safety_test.go`: `TestToolSourceDoc_PolicyClaimsHold`, the block that reads `tools.AlwaysAskTools` | A listed tool asks in God Mode | Without the list the file doesn't compile. The block is replaced: a tool from a source that the agent has on Ask runs in God Mode, and asks without it | §1 | All statements about tools from a source: no entry means Deny, God Mode doesn't lift an agent's own Deny, the wildcard rows |
+| Shared test data: `rest_tool_policy_write_guard_test.go::fullBuiltinPolicyMap`; `channel_q2b_fixture_test.go`, the check that the caller has Ask; `channel_q7_fixture_test.go::q7AlwaysAskText` | Turns Allow into Ask for this tool; expects Ask in God Mode too; the text of the old 400 | Allow stays Allow; Ask only with God Mode off, otherwise Allow; the text goes with its last user | §1, §6, FR-006 | Every test that uses them |
+| Stand-ins for the import target: `pkg/omnpkg/harness_test.go`, `b8_agent_services_fixture_test.go`, `pkg/programs/package_fixture_test.go` | Have the method `AlwaysAskTool` | Without it | §1 | Every test that uses them |
+| `pkg/agent/channel_q7_consent_test.go`: `TestQ7T35_GodModeNoteHasOnlyTheSpecifiedException` | The note names the exception | The note without it | §1, SC-6 | Every other word of the note |
+| `pkg/tools/channel_q7_provider_defs_test.go`: `TestQ7T27_ProviderDefinitionsIncludeTheNormativeOutboundEntry`, and the entry in `testdata/provider_defs.golden.json` | "always shows an approval card, even in God Mode" | The text of section 1 | §1, SC-6 | The exact comparison, exactly one entry, all other sentences |
+| **Shell, through the gateway** | | | | |
+| `pkg/gateway/adr092_preflight_turnid_test.go`: `TestADR092Preflight_BashD7Escalation_CarriesRealTurnID`; `stop_helper_shell_preflight_test.go`: `TestStopHelperShellPreflight_CancelsAndRetiresExecution` | A write outside shows a card | The test uses a command that still asks (section 2), and its kind of card | FR-008, FR-009 | The card carries the real turn; Stop ends the waiting helper, the command never runs, a late yes counts for nothing; after a yes the command really runs |
+| **Tasks, through the gateway** | | | | |
+| All rows of this block and the area "Tasks" above | Auto off under Protection makes a task ask | Only the box counts. A test whose task must ask for something that destroys nothing (`write_file`, `bash`, a skill) ticks the box; with the box off it runs | §3, FR-012 | What the test checks after the question |
+| `l1_1263b_runs_test.go`: `TestL11263B_TaskStart_…`, `…_CalendarRunNow_…`; `l1_1263b_roots_test.go`: `…_MainModeTask_…`; `l1_1263b_helpers_test.go`: `…_TaskNestedHelpers_…`; `l1_1263b_reentry_test.go`: `…_Reentry_PersonIntoBoardRoot_…`; `l1_1263b_settlement_test.go`: `…_RuleAndGrantSettledRuns`, the rows with a stored allowance; `train3_fix1_person_2181_test.go`: the two about the audit log; `task_run_end_person_message_2181_test.go` | Box off | Box on, nothing else | §3 | Everything they check |
+| `l1_1263b_runs_test.go`: `TestL11263B_ChatRunTask_AsksOnce_InChatOrigin`; `security_frozen_2181_test.go`: `Test2181Frozen_LegacyChatNoRecord_RunTaskAsksInChat` | The card comes in the chat that started the run | Box on; the card comes in the chat of the run | §3, X3 | Exactly one card, nothing written before the yes, the real write after it, the same run ends |
+| `l1_1263b_runs_test.go`: `…_PlanRunNeverPrompts`, `…_RefusalIsVisibleAndAudited`; `l1_1263b_roots_test.go`: `…_MainModePlanNeverPrompts`; `l1_1263b_helpers_test.go`: `…_PlanHelperNeverPrompts`, `…_PerChatAutoOffPlanRunNeverPrompts`; `l1_1263b_settlement_test.go`: `…_AutoDoesNotApproveAskListPlanRunNeverPrompts`; `l1_1263b_reentry_test.go`: `…_ReentryKeepsTaskAndPlanUnattended`, row plan/human, and `…_PlanHelperHumanReentryNeverPrompts` | Refused at once | One card in the chat of the member's run, the task waits. Box on, except where Auto is off in the chat of the run or the call is `delete_task` | §3, S-23 | Nothing runs before the yes; the chain of the chats; the origin of the task |
+| `task_scheduled_shapes_2181_test.go`, all four; `task_run_ask_approval_test.go`: `…_ScheduledRun_NeverAsks_…`, `…_ScheduledRun_NeverBroadcasts_…` | Refused, no card, nobody asked | One card in the chat of the run, the task waits; after a yes it runs once, after a no the run goes on. Box on only for `write_file`; the test tool of the second file has no entry and always asks | §3, S-23 | A real scheduled start; nothing runs before the yes; the second call of the same run is carried out; one line for the call in the chat |
+| `task_run_approval_hold_2181_test.go`, all except the next line; `run_chat_approval_target_2181_test.go`. They move from "must stay green" to "may change" | Box off, Auto off under Protection | Box on in the setup, nothing else. Reason: only the box on the task decides | §3, FR-012 | Every check: no new turn and no attempt used while the card waits, the end after a No, Stop, a task ended or moved by someone else, the card in the chat of the run |
+| `task_run_approval_hold_2181_test.go`: `…_CardExpiryEndsTheHold`. It moves too | The card expires and ends the wait | Box on; still waiting after 11 minutes (clock moved), then a No ends the wait. Reason: a task card has no time limit | §3, FR-016, S-24 | No turn and no attempt used while it waits; after it exactly one turn; the refused write never runs |
+| `task_run_approval_hold_caseb_2181_test.go`. It moves too | Box off; the helper's card comes in the person's chat | Box on; it comes in the chat of the run. Reason: only the box on the task decides, and a card of a run belongs in its chat | §3, FR-012, X3 | No new turn, no model call and no attempt used while the card waits; the same run goes on |
+| `l1_1263b_reentry_test.go`: `…_ReentryKeepsTaskAndPlanUnattended`, rows board/system and plan/system | Refused | Refused, box on | §3, finished run that is woken | Everything. These rows now also hold the exact text of the refusal, its line in the chat and its two entries in the audit log, which the rows above no longer reach |
+| `train3_fix1_audit_session_test.go`, both | A scheduled run is refused; the audit log names its own chat | The same check in a finished run, and in its helper, that the system wakes; box on | §3 | The audit log names the chat that acted |
+| `train3_fix1_auto_shell_refusal_test.go`; `train3_red_gaps_auto_shell_refusal_paths_test.go`, both | `curl`, `touch` and a rule `ask` are refused in a scheduled run | `curl` and `touch` run without a card; the rule `ask` waits | §2, §3, FR-011 | The command really runs, once; for the rule only after the yes |
+| `train3_fix1_person_2181_test.go` and `train3_shell_person_run_2181_test.go`: the rows with `curl` and `touch` | One card | No card, the command runs | §2 | The rows with a rule `ask`: one card in the chat of the run |
+| `timed_allowance_scheduled_red_test.go`: the rows that refuse without an allowance | A scheduled task skips the skill | Box on: it waits, the skill is loaded only after a yes | §3 | The allowance reaches the agent that has it and nobody else, and ends at its time; Allow loads without a card |
+| `pkg/agent/train3_fix1_continuation_attendance_test.go`; `train3_fix2_continuation_transcript_test.go`: the task row | A run that goes on after a message is refused | It asks in the chat of the run | §3 | The tool doesn't run before the yes; one line in the chat of the run; the row for an ordinary chat |
+| `pkg/agent/handback_875_followon_test.go`: `TestHandBackAuditReasonTaskRun_875` | After the helper is done, the run is refused | Box on: it asks in the chat of the run | §3 | The run that goes on follows the same rule as before the helper; the row for a chat |
+| **Screens** | | | | |
+| `SkillsToolsPage.setAll.test.tsx`: case S-84 | "Set 11 of 12 to Allow", one tool skipped with a note | All 12 are set and saved, no note | §6, §7 | One save for the group; all other cases |
+| `PermissionRow.unverified.r8.test.tsx` | The test data has the field `refused: []` | Without the field | §7 | Every check |
+| `ToolPolicyEditor.test.tsx`, `ToolsAndPermissions.test.tsx`: the cases with `runs_if_args` | "Auto: runs inside workspace" | "Auto: runs" | §6, §7, FR-007 | The marker shows only on Ask; none on Allow, Deny or `bash` |
+| `AutoApprovePicker.test.tsx`: the caution without a lock | "shell commands ask first …" | The text of section 7 | §7, SC-6 | Shown only with Auto on and no lock; Auto stays on |
+| `SecuritySection.test.tsx`: the summary, the sentence about a missing lock, and the opened list | Old texts; eight groups | The texts of section 7; the list names only what the server marks as asking | §7, FR-007, SC-6 | The list is closed at first; the switch opens no dialog; the retired texts don't come back; the colours of the sentence about missing protection |
+
+The author of the tests confirms both tables before the build; a test that is found later is added here first.
+
+**Check before package 5**: `pkg/agent/steer_autodeny_inheritance_891_test.go` and `i1_ordinary_revival_unattended_test.go`: what happens to the stored mark `Unattended`.
+
+**Must stay green, unchanged**: refusals of the git protection (`gitguard_*_test.go`; a row for exactly the shape of FR-029 may change, nothing else), protected files, `TestAttendance_OrdinaryChatHelperUnchanged`, `pkg/agent/task_run_approval_*_2181_test.go`, `approval_stop_test.go`, every test about which one-time task runs again after a restart (`task_trigger_launcher_boot_*_test.go`, `task_trigger_boot_review_test.go`), all rows of the 41 commands under Allow; for `set_channel_outbound` also `TestQ7T22_GrantRecorderCannotRememberTheAlwaysAskTool` (nothing is remembered), `TestQ7T22_RealApprovalPathAsksAgainWithMatchingAndInheritedGrants`, `TestQ7T35_ExistingGrantsCannotReplaceFreshApproval`, `TestQ7FollowupS1_ApprovalCannotRepairTheConnectionAfterConsent`, `TestQ7T35_ClearingOmnipusOverrideRestoresOnlyGlobalInheritance`, `TestQ7FollowupQ4_ChatCapableOwnConnectionRefusesBeforeAnyCard` and `TestQ7T35_OtherToolsKeepTheGodModeFloor_PositiveControl`; `TestAutoApprove_T1c_NoKernelSandbox_DeleteTaskStillPromptsOnce`, `TestAutoApprove_Reachability_ProductionWiring`, `TestAutoApprove_T8_HeadlessFollowsAutoRule`.
 
 ### Requirement, scenario, test
 
@@ -726,7 +828,7 @@ The author of the tests confirms this list before the build; a test that is foun
 | FR-017 | S-35, S-69 | 11b, 12 |
 | FR-018 | S-36, S-66, S-67, S-68, S-70, S-71 | 12, 12b, 12c, 12d, 12e |
 | FR-020 | S-27 | 14 |
-| FR-021 | S-28, S-41, S-42, S-72 | 15 |
+| FR-021 | S-28, S-41, S-42, S-72, S-73 | 15 |
 | FR-022 | S-29 | 16 |
 | FR-023 | S-30 | 16 |
 | FR-024 | S-31 | 16 |
@@ -736,7 +838,7 @@ The author of the tests confirms this list before the build; a test that is foun
 | FR-028 | — | check of the guide against the code |
 | FR-029 | S-44, S-45 | 7b |
 | FR-030 | S-37 | 17b |
-| FR-031 | S-51 | 13 |
+| FR-031 | S-51 | 13, 13b |
 | FR-032 | S-55, S-56, S-58 | 6c |
 | FR-033 | S-57 | 6d |
 | FR-034 | S-60, S-61, S-62, S-63, S-65 | 7c |
@@ -839,12 +941,12 @@ The author of the tests confirms this list before the build; a test that is foun
 | 3 | Queue: give the place back and take it again | `admission.go`, `dispatch_sema.go`, `task_run_approval_wait.go`, `loop_policy.go` (then handed to 1) | — | 2 |
 | 6 | Text after a restart | `task_interrupted.go`, `task_trigger.go` (then handed to 5), `task_trigger_once_settle.go`; `gateway_boot.go`, `rest_tasks.go` in `pkg/gateway` (then handed to 4) | — | 0.5 |
 | 0 | Contract and generated code, and the small repairs that keep the type check green: the value `runs_if_args` goes, a missing `expires_in_ms` counts as "never expires". The new look comes with 8 and 9 | `contracts/`, `pkg/api/generated/`, `src/lib/api/generated/`, `pkg/gateway/inboundschemas/`; `src/components/shared/ToolPolicyEditor.tsx`, `src/components/shared/ToolPolicyEditor.test.tsx`, `src/components/agents/ToolsAndPermissions.test.tsx` (then 8), `src/store/toolApproval.ts` (then 9) | #2306 | 0.75 |
-| 1 | Label, God Mode, skills | `pkg/tools/auto_approve.go`, `always_ask.go`, `mcp_tool.go`, `compositor.go`, `registry.go`, `skill_policy.go`, the file tools named in section 1; `pkg/security/approvalgrants.go`; `auto_approve_gate.go`, `skill_load_policy.go`, `skill_load_card.go`, `skill_slash_gate.go`, `skill_delegation_load.go`, `loop_policy.go`; the readers of `always_ask.go` in `pkg/gateway`, `pkg/sysagent/tools` and `pkg/omnpkg`; `pkg/audit/tool_auto_approve_events.go`; `cmd/docsref/main.go`; `src/lib/alwaysAskTools.q7.test.ts` | 0, 3 (only for `loop_policy.go`) | 3 |
+| 1 | Label, God Mode, skills | `pkg/tools/auto_approve.go`, `always_ask.go`, `mcp_tool.go`, `compositor.go`, `registry.go`, `skill_policy.go`, the file tools named in section 1; `pkg/security/approvalgrants.go`; `auto_approve_gate.go`, `skill_load_policy.go`, `skill_load_card.go`, `skill_slash_gate.go`, `skill_delegation_load.go`, `loop_policy.go`, `loop_env.go`; `pkg/coreagent/omnipus_rules.go`; `channel_outbound.go` and `config.go` in `pkg/sysagent/tools` (texts); the readers of `always_ask.go` in `pkg/gateway`, `pkg/sysagent/tools` and `pkg/omnpkg`; `pkg/audit/tool_auto_approve_events.go`; `cmd/docsref/main.go`; `src/lib/alwaysAskTools.q7.test.ts` | 0, 3 (only for `loop_policy.go`) | 3 |
 | 2b | Row 41 | `pkg/sandbox/gitguard.go` | #1979 | 1.5 |
 | 4 | Field on the task, set at the start of a run, only the box counts, "off" saved for helpers | `pkg/task/task.go`, `store.go`, `fieldrules.go`, `pkg/taskwire/task.go`, `pkg/tools/task.go`, `task_create_fields.go`, `task_update_fields.go`, `read_tools.go`, `pkg/gateway/rest_tasks.go`; `task_run_mode.go`, `steer_launcher.go`, `sessionmode_persist.go`, `loop_accessors.go`, `judge.go`, `task_assignee_readiness.go` | 0, 6 (only for `rest_tasks.go`) | 2.5 |
 | 5 | Waiting **and** login: new signal, all places that set or read the old one, login check. One developer, one commit for signal, readers and login. First the new search for readers (section 3) | `loop_run_turn_tools.go`, `turn_attendance.go`, `process_options.go`, `task_executor*.go`, `task_trigger.go`, `steer_reconstruct.go`, `verifier_adjudication.go`, `browser_signin_card.go`; `pkg/tools/base.go`, `ask_user_question.go`, `request_secret.go`, `browser/tools_dialog.go`, `browser/captcha.go`, `browser/saved_login.go`, `task_logins.go`; `approval_offers.go`, `rest_tool_registry.go` (after 1 is done with these two) | 4, 6 (only for `task_trigger.go`) | 4.75 |
 | 7 | Limit apart, no time limit, reconnect | `pkg/gateway/approvals.go`, `policy_approver.go`, `ws_tool_approval.go`, `notifications_producers.go` | 0; 4 for the value of the button | 1.5 |
-| 8 | Screens: Settings, markers, agent page, Auto button | `SecuritySection.tsx`, `AutoApproveAskList.tsx`, `autoApproveAskGroups.ts`, `ToolPolicyEditor.tsx`, `ToolsAndPermissions.tsx`, `AgentSkillsGroup.tsx`, `AutoApprovePicker.tsx`, `skillsToolsModel.ts` | 0 | 1.5 |
+| 8 | Screens: Settings, markers, agent page, Auto button | `SecuritySection.tsx`, `AutoApproveAskList.tsx`, `autoApproveAskGroups.ts`, `ToolPolicyEditor.tsx`, `ToolsAndPermissions.tsx`, `AgentSkillsGroup.tsx`, `AutoApprovePicker.tsx`, `skillsToolsModel.ts`, `PermissionCatalog.tsx`, `PermissionRow.tsx` | 0 | 1.5 |
 | 9 | Screens: field, card, board | `CreateTaskSlideOver.tsx`, `TaskDetailPanel.tsx`, `CalendarEventSlideOver.tsx`, `ToolApprovalPanel.tsx`, `ToolApprovalModal.tsx`, `alwaysAskTools.ts`, `TaskActivityChip.tsx`, `src/store/toolApproval.ts` | 0; 4 and 7 to try it | 2.5 |
 | 10 | Guide and ADR note | `docs/`, root `CLAUDE.md` and `AGENTS.md` | texts fixed | 1.5 |
 
