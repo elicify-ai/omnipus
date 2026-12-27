@@ -6,7 +6,7 @@ import { openSessionByDeepLink } from './fixtures/session-setup';
 import { createTerminalSession } from './fixtures/terminal-outcome-acceptance';
 
 const HAND_BACK = /^A delegated session handed back \(final\):/;
-const CRASH_ERROR = /\b185\b|Maximum update depth/i;
+const CRASH_ERROR = /\bReact error #185\b|\bMaximum update depth exceeded\b/i;
 const ERROR_PAGE = 'Something went wrong loading this page.';
 
 // A fresh browser and a private gateway; this row never sends a model request.
@@ -69,10 +69,12 @@ test('repeatedly opening a saved helper hand-back keeps the chat working', async
     const list = page.getByTestId('virtualized-message-list');
     const disclosure = list.getByTestId('helper-event-line').filter({ hasText: HAND_BACK });
     const summary = disclosure.locator('summary');
-    const assertHealthy = async (label: string) => {
+    const assertHealthy = async (label: string, requireList = false) => {
       const fallback = !page.isClosed() && await page.getByText(ERROR_PAGE, { exact: true }).count();
+      const listMissing = requireList && (page.isClosed() || await list.count() === 0);
       const signals = fallback ? [...errors, ERROR_PAGE] : errors;
       if (signals.length) throw new Error(`${label}: chat page crashed\n${signals.join('\n')}`);
+      if (listMissing) throw new Error(`${label}: the chat list is missing`);
     };
 
     await test.step('SETUP: open the saved chat at rest at its end', async () => {
@@ -101,10 +103,11 @@ test('repeatedly opening a saved helper hand-back keeps the chat working', async
     for (const [index, open] of states.entries()) {
       const click = index + 1;
       const label = `Click ${click} (${open ? 'open' : 'close'})`;
+      const checkClickHealth = () => assertHealthy(label, true);
       await test.step(label, async () => {
         try {
           await summary.click();
-          await waitForListRest(list, `${label}: the chat list comes to rest`, () => assertHealthy(label));
+          await waitForListRest(list, `${label}: the chat list comes to rest`, checkClickHealth);
           await expect(list, `${label}: the chat list stays visible`).toBeVisible();
           await expect(disclosure, `${label}: the disclosure has the requested state`).toHaveJSProperty('open', open);
           if (click === 5) {
@@ -115,12 +118,13 @@ test('repeatedly opening a saved helper hand-back keeps the chat working', async
           }
         } catch (error) {
           // A crash can remove the target before the click or a DOM check finishes.
-          await assertHealthy(label);
+          await checkClickHealth();
           throw new Error(`${label}: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
         }
-        await assertHealthy(label);
+        await checkClickHealth();
       });
     }
+    await assertHealthy('After the last click', true);
   } finally {
     await gateway.stop();
   }
