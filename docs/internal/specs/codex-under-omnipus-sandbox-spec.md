@@ -42,9 +42,11 @@ helpers on outside command-line programs are not restricted by the Omnipus sandb
 - Failed means: at least one command ran, and every command ended with the start error of
   Codex's own sandbox (the output begins with `bwrap:`), so none ran. The driver then sends a
   fatal error instead of the normal end, and the existing path shows the helper as failed.
-- This rule holds only while Codex runs with its own sandbox on (`workspace-write`). When the
-  condition of section 1 is true and Codex runs with `danger-full-access`, output that begins
-  with `bwrap:` comes from the command itself: such a command is an ordinary failed command.
+- This rule follows the sandbox setting the driver gives Codex (section 2): it holds only while
+  that setting leaves Codex its own sandbox (`workspace-write`). When the condition of section 1
+  is true and the setting is `danger-full-access`, output that begins with `bwrap:` comes from
+  the command itself: such a command is an ordinary failed command. A standard parameter that
+  switches Codex's sandbox off does not change this setting, so the rule still applies then.
 - Text for the person: "Codex couldn't run any command, because its own sandbox can't start
   on this computer."
 - Narrower than "all commands failed", on purpose: a command such as `grep` or `test` ends
