@@ -2687,10 +2687,10 @@ index 0000000000000000000000000000000000000000..adbd26c0304660202fca3477ba23588a
 +})
 diff --git a/tests/e2e/chat-code-block-keeps-place.spec.ts b/tests/e2e/chat-code-block-keeps-place.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0fea59cae6b21692451caeffb2a90b9fa3112ce3
+index 0000000000000000000000000000000000000000..11579f55c63f33d1bc09f386e5da31663ab6def4
 --- /dev/null
 +++ b/tests/e2e/chat-code-block-keeps-place.spec.ts
-@@ -0,0 +1,594 @@
+@@ -0,0 +1,596 @@
 +import { createReadStream } from 'node:fs'
 +import { mkdtemp } from 'node:fs/promises'
 +import { createServer, type Server } from 'node:http'
@@ -2872,11 +2872,13 @@ index 0000000000000000000000000000000000000000..0fea59cae6b21692451caeffb2a90b9f
 +      const code = getCode()
 +      const line = [...(findRow(linePosition)?.querySelectorAll('p') ?? [])].find(el => el.textContent === lineText)
 +      return {
-+        first, codeTop: code ? code.getBoundingClientRect().top - top : null,
-+        codeBottom: code ? code.getBoundingClientRect().bottom - top : null,
-+        highlighted: !!code?.querySelector('pre.shiki'), lineTop: line ? line.getBoundingClientRect().top - top : null,
-+        lineBottom: line ? line.getBoundingClientRect().bottom - top : null,
-+        viewport: scroller.clientHeight, scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight,
++        reading: {
++          first, codeTop: code ? code.getBoundingClientRect().top - top : null,
++          codeBottom: code ? code.getBoundingClientRect().bottom - top : null,
++          highlighted: !!code?.querySelector('pre.shiki'), lineTop: line ? line.getBoundingClientRect().top - top : null,
++          lineBottom: line ? line.getBoundingClientRect().bottom - top : null,
++          viewport: scroller.clientHeight, scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight,
++        },
 +        layout: drawn.map(el => `${el.dataset.historyPosition}:${el.getBoundingClientRect().height}:${el.getBoundingClientRect().top - top}`).join('|'),
 +      }
 +    }
@@ -2902,7 +2904,7 @@ index 0000000000000000000000000000000000000000..0fea59cae6b21692451caeffb2a90b9f
 +    requestAnimationFrame(tick)
 +    Reflect.set(window, '__codeReaderProbe', {
 +      read: () => {
-+        const { layout: _layout, ...reading } = snapshot()
++        const { reading } = snapshot()
 +        const rest = performance.now() - stableSince
 +        return { ...reading, ...observed, rest, frames, still: rest >= restMs && frames > 1 }
 +      },
@@ -3285,6 +3287,357 @@ index 0000000000000000000000000000000000000000..0fea59cae6b21692451caeffb2a90b9f
 +  expectPendingSource(pendingFrames, source, 'lone CR and form feed', withoutSeparators)
 +  expect.soft(withoutSeparators(last.text), 'every non-separator character remains after colouring').toBe(withoutSeparators(source))
 +})
+diff --git a/tests/e2e/chat-crash-measure-loop.spec.ts b/tests/e2e/chat-crash-measure-loop.spec.ts
+index c882637499d6e84fd36b4175da7b0ef013349f84..4f200a991a994a7fae19bea762bad40dc44f1047 100644
+--- a/tests/e2e/chat-crash-measure-loop.spec.ts
++++ b/tests/e2e/chat-crash-measure-loop.spec.ts
+@@ -2,8 +2,8 @@
+ // crash React or remove the conversation. Real list/store/virtualizer/highlighter;
+ // synthetic persisted records and network responses only. Every undeclared
+ // console/page error fails; the chat must remain covered and come to rest.
+-// The two dense/sparse growth journeys are guards. The natural multi-part
+-// saved-answer case reproduces React#185 on3849bbe916.
++// The dense-card and sparse late-resize journeys are guards. The multi-part
++// saved-answer journey exercises the original maximum-update-depth failure.
+ import { test, expect, type Browser } from '@playwright/test'
+ import type http from 'node:http'
+ // Type-only: the harness page's window.__store (set by
+@@ -36,7 +36,8 @@ declare global {
+     __scrollSettle: (request: SettleRequest) => Promise<SettleResult>
+     __buildId: string
+     __crashDrive: boolean
+-    __crashObserved: { maxCards: number; highlightedDuringDrive: number; grewDuringDrive: number }
++    __crashObserved: { maxCards: number; highlightedDuringDrive: number; untouchedCodeTransitions: number; maxColourHeightChange: number; lateCardGrowthPx: number }
++    __openLateCard: () => void
+   }
+ }
+ 
+@@ -47,8 +48,8 @@ const VIEWPORT = { width: 1100, height: 900 }
+ // Three natural-height blocks:21 saved rows,14+16+28+22=80 cards per block,
+ //240 total. The drive asserts more than100 cards are simultaneously drawn.
+ const CASE_CARDS = { rows: '@crashgrow:3', h: LIST_H, w: LIST_W }
+-// A sparse guard: the same asynchronous highlighting and multi-screen
+-// layout, but only48cards total, separating growth from high card density.
++// A sparse guard: open one real saved file card during the drive to grow its
++// row after drawing. Colours arrive separately; only 48 cards are in the fixture.
+ const CASE_HIGHLIGHT = { rows: '@crashfew:3', h: LIST_H, w: LIST_W }
+ 
+ // Console errors and page errors that reach the page during a healthy run.
+@@ -121,7 +122,7 @@ const SETTLE_PAGE_FN = `
+         if (!list) { done(null); return }
+         // Colouring-arrival marker: react-shiki renders the HIGHLIGHTED output as a
+         // <pre class="shiki <theme>"> element inside its container; before it
+-        // completes the container holds only the language label, no <pre>.
++        // completes the container has no highlighted <pre>.
+         if (list.querySelector('[data-index="' + req.codeIndex + '"] pre.shiki')) { done(performance.now() - started); return }
+         if (performance.now() - started > req.colouringTimeoutMs) { done(-1); return }
+         setTimeout(poll, 100)
+@@ -254,32 +255,58 @@ async function driveAndAssert(browser: Browser, rows: string): Promise<void> {
+   page.on('pageerror', e => errors.push(e.stack || String(e)))
+   try {
+     await page.addInitScript(`window.__scrollSettle = ${SETTLE_PAGE_FN}`)
+-    // Observe real mounted DOM/layout, not an instrumented average or cache.
+-    // Start at document load so even code that finishes between navigation
+-    // and the first wheel step is distinguishable from in-drive growth.
+-    await page.addInitScript(() => {
++    // Sample actual mounted row geometry from document load, so colouring
++    // before wheel input cannot be credited as a change during the drive.
++    const sparse = rows === CASE_HIGHLIGHT.rows
++    await page.addInitScript(({ sparse }) => {
+       window.__crashDrive = false
+-      window.__crashObserved = { maxCards: 0, highlightedDuringDrive: 0, grewDuringDrive: 0 }
+-      const previous = new Map<string, { height: number; highlighted: boolean }>()
++      const observed = window.__crashObserved = {
++        maxCards: 0, highlightedDuringDrive: 0, untouchedCodeTransitions: 0, maxColourHeightChange: 0, lateCardGrowthPx: 0,
++      }
++      let openRequested = false
++      let opened: { row: HTMLElement; toggle: HTMLButtonElement; height: number } | null = null
++      window.__openLateCard = () => { openRequested = true }
++      const previous = new WeakMap<HTMLElement, { pendingHeight: number | undefined; colouredBlocks: number }>()
+       const sample = () => {
+         const list = document.querySelector('[data-testid="virtualized-message-list"]')
+         if (list) {
+-          window.__crashObserved.maxCards = Math.max(window.__crashObserved.maxCards, list.querySelectorAll('[data-history-tool-row]').length)
++          observed.maxCards = Math.max(observed.maxCards, list.querySelectorAll('[data-history-tool-row]').length)
++          const viewport = openRequested && !opened ? list.getBoundingClientRect() : null
+           for (const row of list.querySelectorAll<HTMLElement>('[data-index]')) {
+-            const key = row.dataset.historyAnchor ?? row.dataset.index!
+-            const now = { height: row.getBoundingClientRect().height, highlighted: !!row.querySelector('pre.shiki') }
+-            const before = previous.get(key)
+-            if (window.__crashDrive && before && !before.highlighted && now.highlighted) {
+-              window.__crashObserved.highlightedDuringDrive++
+-              if (now.height > before.height) window.__crashObserved.grewDuringDrive++
++            const height = row.getBoundingClientRect().height
++            const colouredBlocks = row.querySelectorAll('pre.shiki').length
++            const before = previous.get(row)
++            if (window.__crashDrive && before && colouredBlocks > before.colouredBlocks) {
++              if (before.colouredBlocks === 0) observed.highlightedDuringDrive++
++              if (sparse && opened?.row !== row && before.pendingHeight !== undefined) {
++                if (colouredBlocks === 2) observed.untouchedCodeTransitions++
++                observed.maxColourHeightChange = Math.max(observed.maxColourHeightChange, Math.abs(height - before.pendingHeight))
++              }
++            }
++            if (window.__crashDrive && opened?.row === row && opened.toggle.getAttribute('aria-expanded') === 'true'
++                && opened.toggle.closest('[data-history-tool-row]')?.querySelector('pre')) {
++              observed.lateCardGrowthPx = Math.max(observed.lateCardGrowthPx, height - opened.height)
+             }
+-            previous.set(key, now)
++            // Both fixture fences must already be coloured on the growth row.
++            if (sparse && window.__crashDrive && viewport && !opened && before && colouredBlocks === 2) {
++              const toggle = [...row.querySelectorAll<HTMLButtonElement>('[data-testid="file-read-toggle"][aria-expanded="false"]')].find(button => {
++                const rect = button.getBoundingClientRect()
++                return rect.height > 0 && rect.top >= viewport.top && rect.bottom <= viewport.bottom && getComputedStyle(button).visibility === 'visible'
++              })
++              if (toggle) {
++                // Open the existing saved file preview, not a test height pin.
++                // Its content enters the real row and the list measures the resize.
++                opened = { row, toggle, height }
++                toggle.click()
++              }
++            }
++            previous.set(row, { pendingHeight: colouredBlocks === 0 ? height : before?.pendingHeight, colouredBlocks })
+           }
+         }
+         requestAnimationFrame(sample)
+       }
+       requestAnimationFrame(sample)
+-    })
++    }, { sparse })
+     const hash = encodeURIComponent(JSON.stringify({ rows, h: LIST_H, w: LIST_W }))
+     await page.goto(`${harnessUrl}#${hash}`)
+     await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
+@@ -312,6 +339,7 @@ async function driveAndAssert(browser: Browser, rows: string): Promise<void> {
+     // Phase 1 - five 800 px wheel steps.
+     for (let step = 0; step < 5; step++) {
+       await page.mouse.wheel(0, -800)
++      if (sparse && step === 0) await page.evaluate(() => window.__openLateCard())
+       await page.waitForTimeout(300)
+     }
+     // Phase 2 - 700 px every 250 ms, ten steps (the crash hit the 3rd-6th).
+@@ -319,6 +347,7 @@ async function driveAndAssert(browser: Browser, rows: string): Promise<void> {
+       await page.mouse.wheel(0, -700)
+       await page.waitForTimeout(250)
+     }
++    if (sparse) await page.evaluate(() => { window.__crashDrive = false })
+     // ---- The verdict -------------------------------------------------------
+     const crash185 = errors.filter(e => /#185|Maximum update depth/i.test(e))
+     expect(crash185, `React maximum-update-depth crash observed during the drive (${crash185.length} report(s)); first: ${crash185[0] ?? '(none captured)'}`).toEqual([])
+@@ -332,7 +361,9 @@ async function driveAndAssert(browser: Browser, rows: string): Promise<void> {
+     else {
+       expect(observed.maxCards, 'the height-change guard does not accidentally use the dense-card condition').toBeLessThan(100)
+       expect(observed.highlightedDuringDrive, 'code highlighting completed after the rows were drawn, during the wheel drive').toBeGreaterThan(0)
+-      expect(observed.grewDuringDrive, 'at least one already-drawn code row really grew during highlighting').toBeGreaterThan(0)
++      expect(observed.lateCardGrowthPx, 'at least one already-drawn row really grew when its saved file card opened during the wheel drive').toBeGreaterThan(0)
++      expect(observed.untouchedCodeTransitions, 'at least one drawn code row changed colour without opening a file card').toBeGreaterThan(0)
++      expect(observed.maxColourHeightChange, 'colouring alone changes a drawn code row height by at most 1 px').toBeLessThanOrEqual(1)
+     }
+     const afterDrive = await page.evaluate(sel => {
+       const list = document.querySelector(sel)
+@@ -479,7 +510,7 @@ test('(a) more than 100 cards drawn at once: a reloaded chat scrolled up while c
+   await driveAndAssert(browser, CASE_CARDS.rows)
+ })
+ 
+-test('(b) row heights still changing after drawing (few cards): the same drive stays inside what a person can see', async ({ browser }) => {
++test('(b) sparse late-resize guard: changing a drawn row’s height during scrolling keeps the visible area covered', async ({ browser }) => {
+   test.setTimeout(180_000)
+   await driveAndAssert(browser, CASE_HIGHLIGHT.rows)
+ })
+diff --git a/tests/e2e/chat-scroll-settle.spec.ts b/tests/e2e/chat-scroll-settle.spec.ts
+index ea8126a463524403e7989982c7777c5c8fbfd138..ee5262fb127c0b79bb1d2054b6a0a3a0c01b75d4 100644
+--- a/tests/e2e/chat-scroll-settle.spec.ts
++++ b/tests/e2e/chat-scroll-settle.spec.ts
+@@ -3,12 +3,10 @@
+ // User-facing behaviour under test: scrolling through saved messages never crashes
+ // the chat, and after one scroll the list comes to rest.
+ //
+-// The crash mechanism: a code block changes height every time it is drawn (empty
+-// until highlighted, then it grows), that changes the drawn-row average, the average
+-// change makes the virtualized list drop every measured row height and re-measure
+-// only mounted rows, rows above fall back to estimates, the drawn range moves so the
+-// code block unmounts, remounts empty, grows again — each pass leaving another update
+-// pending until React aborts with error #185 (Maximum update depth exceeded).
++// The original crash: a late row resize changed the drawn-row average, which
++// discarded measurements and moved the drawn range. Repeated remounts and
++// re-measurement could keep scheduling updates until React threw #185. Code
++// now keeps its height across colouring; this suite still drives the real list.
+ //
+ // Real layout is required (row heights, the highlight delay, the virtualizer's
+ // measurements), so these are browser tests against the REAL list, store,
+@@ -67,8 +65,8 @@ const VIEWPORT = { width: 1100, height: 900 }
+ 
+ // Case 1 — the reduced crashing list. Row 6's top lands 40 px below the top of the
+ // viewport (row 0 just outside the drawn range above), then one 100 px scroll down:
+-// row 12 (the code block) is then the last extra row below the drawn range, mounts
+-// empty, highlights, grows — and the update loop runs until React throws #185.
++// row 12 (the code block) is then the last extra row below the drawn range.
++// This case observes its colouring and waits for the real list to settle.
+ const CASE_13_ROWS = 'u75,0,0,0,0,0,u800,u800,0,0,0,0,k0'
+ const CASE_13 = { rows: CASE_13_ROWS, anchorRow: 6, targetY: 40, down: 100, codeIndex: 12 }
+ // Case 2 — a 29-row list of mixed real row heights (fractional pixel heights are
+@@ -105,8 +103,8 @@ function longListRows(lastCodeIndex: number): string {
+   // every 37th row after it and at lastCodeIndex, a delegate row every 4th
+   // row, u24 otherwise; the ":kt" tail makes the code row at lastCodeIndex a
+   // kt row (code PLUS one successful tool call), so the asserted code row is
+-  // itself re-wrapped by the verbose switch and the growth proof below can
+-  // watch THAT row grow. The 2,000 spelled-out tokens encode to an ~18-20 KB
++  // a natural-height code row we can track through window index changes. The
++  // read_file card is present even with verbose off. The spelled-out tokens encode to an ~18-20 KB
+   // URL hash — past Node's default 16 KB request-line limit, so the harness
+   // server refused the navigation and every long case died before first paint.
+   return `@long:2000:37:12:${lastCodeIndex}:kt`
+@@ -209,7 +207,7 @@ const SETTLE_PAGE_FN = `
+         if (!list) { done(null); return }
+         // Colouring-arrival marker: react-shiki renders the HIGHLIGHTED output as a
+         // <pre class="shiki <theme>"> element inside its container; before it
+-        // completes the container holds only the language label, no <pre>.
++        // completes the container shows plain code, with no highlighted <pre>.
+         if (list.querySelector('[data-index="' + req.codeIndex + '"] pre.shiki')) { done(performance.now() - started); return }
+         if (performance.now() - started > req.colouringTimeoutMs) { done(-1); return }
+         setTimeout(poll, 100)
+@@ -440,6 +438,32 @@ async function holdHighlightTheme(page: Page) {
+   return { requests, release, dispose: async () => { release(); await page.unroute(pattern, handler) } }
+ }
+ 
++async function readLastCodeRow(page: Page, position?: string) {
++  return page.evaluate(({ sel, position }) => {
++    const pos = position ?? window.__store.getState().messages.at(-1)?.historyPosition
++    if (!pos) return null
++    const row = document.querySelector<HTMLElement>(`${sel} [data-index][data-history-position="${pos}"]`)
++    if (!row) return null
++    const box = row.getBoundingClientRect()
++    const pre = row.querySelector('pre.shiki')
++    const code = pre ?? row.querySelector('[data-testid="shiki-container"]')
++    const codeBox = code?.getBoundingClientRect()
++    const fallback = !pre && code ? getComputedStyle(code, '::before') : null
++    return {
++      position: pos, index: Number(row.dataset.index), height: box.height, scrollHeight: row.scrollHeight,
++      highlighted: !!pre, visible: getComputedStyle(row).visibility === 'visible',
++      plainSource: fallback?.display === 'block' && fallback.visibility === 'visible' ? fallback.content : '',
++      codeInsideRow: !!codeBox && codeBox.height > 0 && codeBox.top >= box.top - 1 && codeBox.bottom <= box.bottom + 1,
++    }
++  }, { sel: LIST_SEL, position })
++}
++
++function expectNaturalLastCodeRow(row: NonNullable<Awaited<ReturnType<typeof readLastCodeRow>>>, phase: string) {
++  expect(row.height, `${phase}: the last code row must be at least 180 px, not another entry's 24 px pin (measured ${row.height} px)`).toBeGreaterThanOrEqual(180)
++  expect(row.height, `${phase}: the last code row must show its whole content, not clip it with overflow:hidden`).toBeGreaterThanOrEqual(row.scrollHeight - 2)
++  expect(row.codeInsideRow, `${phase}: the whole code body must sit inside the last row's own box`).toBe(true)
++}
++
+ /**
+  * Load a long list, enter history reading, scroll to the very end,
+  * prove the last rows are really drawn/highlighted/visible, flip the real
+@@ -462,38 +486,18 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
+     }
+     const servedBuildId = await page.evaluate(() => window.__buildId)
+     expect(servedBuildId, `the page under test is not the build of this run (its marker is ${servedBuildId}, this run is ${runBuildId}) — the harness output folder or build id collided with another run`).toBe(runBuildId)
+-    // Highlight growth, part 1 — the 'highlight' variant only,
+-    // captured at the earliest moment, BEFORE the older fills: the directive's
+-    // kt tail row (the last code row, with its tool card) exists from the latest
+-    // page on, and its code block is still unhighlighted. Its data-index SHIFTS
+-    // while the fills grow the reader window (the newest-100 slice renders it at
+-    // index 99; the full 500-row window at 499), so the row is tracked by its
+-    // stable data-history-position instead. Part 2 (after measure + growth
+-    // assert) runs after the tail asserts below. The real growth mechanism is
+-    // the highlight: a code block is empty until shiki lands, then it grows —
+-    // the same height change the crash mechanism turns into the update loop.
+-    // (The verbose switch is NOT a growth mechanism for this row: read_file is
+-    // not in toolVisibility's hide-by-default list, so its card renders with
+-    // verbose off too.) A misindexed windowed row
+-    // wears another entry's fixed height:overflow:hidden pin and cannot grow.
+-    let growthBefore: { position: string; height: number; highlighted: boolean } | null = null
+-    if (oneCase.growthProof === 'highlight') {
+-      for (let attempt = 0; attempt < 20; attempt++) {
+-        growthBefore = await page.evaluate(() => {
+-          const last = window.__store.getState().messages.at(-1)
+-          const pos = last?.historyPosition
+-          if (!pos) return null
+-          const row = document.querySelector(`[data-testid="virtualized-message-list"] [data-history-position="${pos}"]`)
+-          if (!row) return null
+-          return { position: pos, height: row.getBoundingClientRect().height, highlighted: !!row.querySelector('pre.shiki') }
+-        })
+-        if (growthBefore) break
+-        await page.waitForTimeout(100)
+-      }
+-      expect(growthBefore, 'setup: the latest page never rendered its last (kt) row before the older fills — the highlight growth proof cannot run').not.toBeNull()
+-      expect(growthBefore!.highlighted, 'setup: the kt row was already highlighted before the growth proof could measure it — the row grew before the proof started (fixture timing), so the growth assert below would compare two finished states').toBe(false)
+-      expect(themeGate!.requests.length, 'setup: the actual highlight theme request was held before the first physical height read').toBeGreaterThan(0)
+-      themeGate!.release()
++    // Follow the same saved row from the latest page into the shifted window.
++    // Keep the theme held until the row is measured at its new window index,
++    // where it could accidentally pick up a neighbour's fixed-height rule.
++    let lastCodePosition: string | undefined
++    if (themeGate) {
++      await expect.poll(async () => (await readLastCodeRow(page))?.index, {
++        message: 'setup: the latest page draws its last code row at index 99 before the older fills',
++      }).toBe(99)
++      const latest = await readLastCodeRow(page)
++      expect(latest, 'setup: the last code row remains drawn before the older fills').not.toBeNull()
++      expect(latest!.highlighted, 'setup: the latest code row must start before colouring').toBe(false)
++      lastCodePosition = latest!.position
+     }
+     await page.waitForTimeout(400)
+     await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
+@@ -527,6 +531,21 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
+     // the older fills), so the scroll-to-end can be a small correction; the end
+     // position itself is the oracle, not the distance moved.
+     expect(landed!.distanceToEnd, 'the reader never reached the end of the list — the settle verdict below would not describe an end reader').toBeLessThanOrEqual(1)
++    let pendingCodeRow: Awaited<ReturnType<typeof readLastCodeRow>> = null
++    if (themeGate) {
++      await expect.poll(async () => {
++        const row = await readLastCodeRow(page, lastCodePosition!)
++        return row?.visible ? row.index : null
++      }, { message: 'setup: the same last code row is visible at its new window index' }).toBe(oneCase.codeIndex)
++      pendingCodeRow = await readLastCodeRow(page, lastCodePosition!)
++      expect(pendingCodeRow, 'setup: the last code row is drawn after the window moves').not.toBeNull()
++      expect(pendingCodeRow!.highlighted, 'setup: the row must still be awaiting colouring for the first height measurement').toBe(false)
++      expect(themeGate.requests.length, 'setup: the actual highlight theme request is held').toBeGreaterThan(0)
++      expectNaturalLastCodeRow(pendingCodeRow!, 'before colouring')
++      expect(pendingCodeRow!.plainSource, 'before colouring the row shows the original plain code').toContain('one line')
++      themeGate.release()
++      await page.locator(`${LIST_SEL} [data-index="${oneCase.codeIndex}"] pre.shiki`).waitFor({ state: 'attached', timeout: 12_000 })
++    }
+     const tail = await page.evaluate(({ sel, codeIndex }) => {
+       const list = document.querySelector(sel)
+       if (!list) return null
+@@ -553,26 +572,17 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
+     expect(tail!.codeDrawn, 'the last code row is drawn').toBe(true)
+     expect(tail!.codeVisible, 'the last code row is inside the viewport').toBe(true)
+     expect(tail!.codeHighlighted, 'the last code row finished highlighting (pre.shiki present)').toBe(true)
+-    // Highlight growth, part 2 — the harness pins must map to
+-    // the window index so THIS code row carries its own kt shape. Two variants:
+-    // 'highlight' (the last-row case): the row tracked by its stable
+-    // data-history-position must have GROWN across its highlight (part 1
+-    // measured it unhighlighted, before the fills). A misindexed
+-    // windowed row wears another entry's fixed 24 px height:overflow:hidden pin
+-    // and cannot grow at all. 'unclipped' (the 11th-last case): the row mounts
+-    // mid-fill, so its unhighlighted state cannot be captured honestly; instead
+-    // the row must carry its own natural shape — no overflow:hidden clip
+-    // (rect.height ≥ scrollHeight − 2), a real code row's height (the u24-style
+-    // clip pins 24 px), and its highlighted code fully inside the row box.
+-    if (oneCase.growthProof === 'highlight') {
+-      const growthAfter = await page.evaluate(pos => {
+-        const row = document.querySelector(`[data-testid="virtualized-message-list"] [data-history-position="${pos}"]`)
+-        if (!row) return null
+-        return { height: row.getBoundingClientRect().height, highlighted: !!row.querySelector('pre.shiki') }
+-      }, growthBefore!.position)
+-      expect(growthAfter, 'the kt row left the drawn set before the growth proof finished').not.toBeNull()
+-      expect(growthAfter!.highlighted, 'the kt row never finished highlighting — the growth assert would compare two unhighlighted states').toBe(true)
+-      expect(growthAfter!.height - growthBefore!.height, `the last code row must really grow across its highlight (before ${growthBefore!.height} px, after ${growthAfter!.height} px) — a row that cannot grow is wearing another entry's fixed height:overflow:hidden pin (a misindexed pin: entry 1989 got entry 489's height), and the rest verdict below would not describe a list whose code rows re-wrap`).toBeGreaterThan(10)
++    // The last-row case checks its own natural geometry on both sides of
++    // colouring. The 11th-last case mounts mid-fill and checks its coloured shape.
++    if (themeGate) {
++      const after = await readLastCodeRow(page, lastCodePosition!)
++      expect(after, 'the same last code row stays drawn after colouring').not.toBeNull()
++      expect(after!.index, 'the same last code row is still at its shifted window index').toBe(oneCase.codeIndex)
++      expect(after!.highlighted, 'the last code row really finished colouring').toBe(true)
++      expectNaturalLastCodeRow(after!, 'after colouring')
++      const before = pendingCodeRow!.height
++      console.log(`last code row at shifted window index ${after!.index}: ${before} → ${after!.height} px across colouring`)
++      expect(Math.abs(after!.height - before), 'the last code row keeps its own natural height across colouring (within 1 px)').toBeLessThanOrEqual(1)
+     } else {
+       const own = await page.evaluate(({ sel, codeIdx }) => {
+         const row = document.querySelector(`${sel} [data-index="${codeIdx}"]`)
 diff --git a/tests/e2e/effort.spec.ts b/tests/e2e/effort.spec.ts
 index 506cc43e97b10d83c68e2c3a683de6f260155ee0..c5c22025155618b3450eda565f31c0989a11eb0a 100644
 --- a/tests/e2e/effort.spec.ts
@@ -3377,9 +3730,18 @@ index 506cc43e97b10d83c68e2c3a683de6f260155ee0..c5c22025155618b3450eda565f31c098
  // text and Retry, and the effort control and model button, must fit inside its
  // visible area without sideways scrolling; visibility alone does not prove it.
 diff --git a/tests/e2e/fixtures/chat-scroll-settle-harness/main.tsx b/tests/e2e/fixtures/chat-scroll-settle-harness/main.tsx
-index f619691a54d6971d4e766999602ceaffd67f2064..9dd9e5aca155ebef35a03dab46306a72b1b3814b 100644
+index f619691a54d6971d4e766999602ceaffd67f2064..6835a56dd9c1d51fd2cb676c51dbc0f548de22ac 100644
 --- a/tests/e2e/fixtures/chat-scroll-settle-harness/main.tsx
 +++ b/tests/e2e/fixtures/chat-scroll-settle-harness/main.tsx
+@@ -33,7 +33,7 @@ import '@/styles/globals.css'
+ // rows, one-line texts, pinned row heights). The store validates the real wire
+ // schema itself when it parses the mocked response; this type describes only what
+ // the fixture guarantees, not the wire schema.
+-type FixtureToolCall = { id: string; tool: string; status: string; duration_ms: number; parameters: { path?: string; prompt?: string; content?: string }; result: { output: string } } // not-wire-format
++type FixtureToolCall = { id: string; tool: string; status: string; duration_ms: number; parameters: { path?: string; prompt?: string; content?: string }; result: { output: string } | { text: string } } // not-wire-format
+ type FixtureEntry = { id: string; type: string; agent_id: string; timestamp: string; history_position: string; role: string; content: string; turn_id?: string; tool_calls?: FixtureToolCall[] } // not-wire-format
+ type FixturePage = {
+   session_id: string
 @@ -90,7 +90,7 @@ declare const __HARNESS_BUILD_ID__: string
  // code PLUS one successful tool call — so the row the specs assert
  // drawn/highlighted/visible can be tracked across its real highlight growth.
@@ -3389,7 +3751,28 @@ index f619691a54d6971d4e766999602ceaffd67f2064..9dd9e5aca155ebef35a03dab46306a72
  const expandLongRows = (directive: string): string[] => {
    const [tag, countS, everyS, firstS, lastS, growS] = directive.split(':')
    if (tag !== '@long') throw new Error(`HARNESS: unknown rows directive ${directive}`)
-@@ -227,7 +227,7 @@ document.adoptedStyleSheets = [sheet]
+@@ -173,11 +173,15 @@ const entries = rowTokens.map((r, i) => {
+     return {
+       ...base, role: 'assistant',
+       content: text(1) + '\n\n```text\none line\n```\n\n```text\nanother line\n```',
+-      tool_calls: Array.from({ length: cards }, (_, k) => ({
+-        id: `tc${i}_${k}`, tool: 'read_file', status: 'success', duration_ms: 5,
+-        parameters: { path: `folder/file-${i}-${k}.txt` },
+-        result: { output: `wrote ${20 + (k % 9) * 30} lines into file ${i}-${k}; synthetic output block for measurement` },
+-      })),
++      tool_calls: Array.from({ length: cards }, (_, k) => {
++        const output = `wrote ${20 + (k % 9) * 30} lines into file ${i}-${k}; synthetic output block for measurement`
++        return {
++          id: `tc${i}_${k}`, tool: 'read_file', status: 'success', duration_ms: 5,
++          parameters: { path: `folder/file-${i}-${k}.txt` },
++          // Only the sparse drive opens a card; use the server's saved text envelope there.
++          result: typeof spec.rows === 'string' && spec.rows.startsWith('@crashfew:') ? { text: output } : { output },
++        }
++      }),
+     }
+   }
+   if (r[0] === 'u') return { ...base, role: 'user', content: Array.from({ length: n }, (_, k) => `line ${k + 1}`).join('\n') }
+@@ -227,7 +231,7 @@ document.adoptedStyleSheets = [sheet]
  // every `before` request returns the page_limit entries immediately older, with
  // mode 'older' and no overlap with the before position (the store's
  // validateReadDomain checks both). has_earlier walks down to the first page.
@@ -3398,7 +3781,7 @@ index f619691a54d6971d4e766999602ceaffd67f2064..9dd9e5aca155ebef35a03dab46306a72
  function buildPage(start: number, end: number, mode: 'latest' | 'older', hasEarlier: boolean, hasLater: boolean): FixturePage {
    const slice = entries.slice(start, end)
    // next_before/next_after mirror has_earlier/has_later exactly as the
-@@ -252,10 +252,14 @@ function buildPage(start: number, end: number, mode: 'latest' | 'older', hasEarl
+@@ -252,10 +256,14 @@ function buildPage(start: number, end: number, mode: 'latest' | 'older', hasEarl
  // empty answer (the page renders and settles with empty data everywhere).
  const SESSIONS_PAGE = { sessions: [] } // not-wire-format: generated schema SessionPage — an empty first page, no cursor, no partial errors
  const EMPTY_LISTS = new Set(['/api/v1/skills', '/api/v1/commands', '/api/v1/agents', '/api/v1/workspaces'])
@@ -3414,7 +3797,7 @@ index f619691a54d6971d4e766999602ceaffd67f2064..9dd9e5aca155ebef35a03dab46306a72
      const before = url.searchParams.get('before')
      if (!before) return json(page)
      const boundary = entries.findIndex(entry => entry.history_position === before)
-@@ -297,8 +301,8 @@ void (async () => {
+@@ -297,8 +305,8 @@ void (async () => {
    useSessionStore.getState().setActiveSession(SID, 'mia')
    await useChatStore.getState().loadLatestHistory(SID, { limit: 100, min_rows: 20 })
    const loaded = useChatStore.getState()
