@@ -102,6 +102,47 @@ case "$1" in
     sha256sum "${specs[@]}"
     npx playwright test "${specs[@]}" --config "$here/final.config.ts" --grep "$only" --repeat-each=2 ${LIST:+--list}
     ;;
+  crash-state) # A|B|C crash|rest|hand-back: the same crash tests, three times each, on three versions of the product
+    # A: the final version. B: the final version with the list files of the release.
+    # C: the release itself, plus only the test files named below.
+    release=fb6df30c379e51c83e3e3db60dc4d38dfde3e1da
+    git cat-file -e "$release^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$release" || { echo "INVALID: the release is not available"; exit 1; }
+    tests=(tests/e2e/chat-crash-{measure-loop,roundtrip}.spec.ts tests/e2e/chat-scroll-settle.spec.ts tests/e2e/chat-helper-hand-back.spec.ts
+      tests/e2e/fixtures/chat-crash-roundtrip-harness tests/e2e/fixtures/chat-scroll-settle-harness tests/e2e/fixtures/helper-hand-back-transcript.{ts,jsonl})
+    case "$2" in
+      A) ;;
+      B)
+        old=(src/components/chat/{ChatMessageList.tsx,HistoryBoundary.tsx,useHistoryViewport.ts} src/lib/chat-history-sizing.ts src/components/panel-shell/SidePanelShell.tsx)
+        git checkout -q "$release" -- "${old[@]}" || { echo "INVALID: the files of the release could not be put in"; exit 1; }
+        [ "$(git diff --cached --name-only "$have" | wc -l)" = "${#old[@]}" ] || { echo "INVALID: not exactly these files changed"; exit 1; }
+        ;;
+      C)
+        git read-tree --reset -u "$release" && git checkout -q "$have" -- "${tests[@]}" || { echo "INVALID: the release could not be prepared"; exit 1; }
+        [ -z "$(git diff --cached --name-only "$release" -- . ':!tests/e2e')" ] || { echo "INVALID: a product file differs from the release"; exit 1; }
+        ;;
+      *) echo "INVALID: unknown version ${2:-}"; exit 1 ;;
+    esac
+    echo "version $2, different from the final version:"; git diff --cached --stat=160 "$have" -- src pkg cmd
+    echo "version $2, different from the release:"; git diff --cached --stat=160 "$release"
+    git diff --quiet "$have" -- "${tests[@]}" || { echo "INVALID: a test file differs"; exit 1; }
+    back
+    sha256sum src/components/chat/{ChatMessageList.tsx,HistoryBoundary.tsx,useHistoryViewport.ts,markdown-shared.tsx} src/lib/chat-history-sizing.ts src/store/chat/history.ts
+    git ls-files -- "${tests[@]}" | xargs sha256sum
+    case "$3" in
+      crash) specs=("${tests[@]:0:2}"); only=. ;;
+      rest) specs=("${tests[2]}"); only='maximum-update-depth|comes to rest' ;;
+      hand-back)
+        rm -f /tmp/omnipus-ci
+        npx vite build > "$keep/build.log" 2>&1 && rm -rf pkg/gateway/spa && cp -r dist/spa pkg/gateway/spa && [ -n "$(ls -A pkg/gateway/spa/assets)" ] &&
+          CGO_ENABLED=0 go build -tags goolm,stdjson -o /tmp/omnipus-ci ./cmd/omnipus || { tail -n 40 "$keep/build.log"; echo "INVALID: the app was not built"; exit 1; }
+        sha256sum /tmp/omnipus-ci
+        bash "$here/hand-back.sh" --repeat-each=3
+        exit $?
+        ;;
+      *) echo "INVALID: unknown tests ${3:-}"; exit 1 ;;
+    esac
+    npx playwright test "${specs[@]}" --config "$here/final.config.ts" --grep "$only" --repeat-each=3 ${LIST:+--list}
+    ;;
   streaming) # a measurement, no test: A is the final version, B the same with the repair taken out
     back
     build() {
