@@ -38,6 +38,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/elicify-ai/omnipus/pkg/tools"
+	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
 // historyLink1979Matrix is what the helper's shell must get, row by row.
@@ -341,12 +342,26 @@ func newHistoryLink1979Rig(t *testing.T, godMode bool) *historyLink1979Rig {
 	return newHistoryLink1979RigWith(t, godMode, true)
 }
 
+// historyLink1979Real is path with links resolved.
+func historyLink1979Real(t *testing.T, path string) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
+
 // newHistoryLink1979RigWith is newHistoryLink1979Rig; kernel installs the real
 // kernel sandbox for the helper's shell.
 func newHistoryLink1979RigWith(t *testing.T, godMode, kernel bool) *historyLink1979Rig {
 	t.Helper()
 	programsIsolateGit(t)
-	home, wsDir := iso1979Home(t)
+	madeHome, _ := iso1979Home(t)
+	// The data folder by its real path, as in a default install.
+	home := historyLink1979Real(t, madeHome)
+	t.Setenv("OMNIPUS_HOME", home)
+	wsDir := workspace.WorkspaceDir(home, "ws-1")
 	rig := &historyLink1979Rig{home: home, proj: filepath.Join(wsDir, "work", "proj"),
 		other: filepath.Join(wsDir, "work", "other"), model: newHistoryLink1979Model()}
 	historyLink1979Targets(t, rig, wsDir)
@@ -605,11 +620,15 @@ x linked_read cat "$P/probe-1979"
 
 // historyLink1979OutsideLink: under God Mode an ordinary link inside the
 // project to a folder outside it still works for a program in the isolated
-// helper's shell, reached through the project and through the copy.
+// helper's shell: the outside file is readable by its real path and through the
+// copy's own link. Through the original project's link Linux gives read and
+// write. On macOS, in God Mode, a helper with its own copy cannot follow the
+// original project's links to folders outside; it reaches them through its copy
+// (#1979; spec FR-011 keeps the original project closed to it).
 func historyLink1979OutsideLink(t *testing.T) {
 	t.Helper()
 	rig := newHistoryLink1979Rig(t, true)
-	outside := filepath.Join(t.TempDir(), "outside-1979")
+	outside := filepath.Join(historyLink1979Real(t, t.TempDir()), "outside-1979")
 	if err := os.Mkdir(outside, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -620,9 +639,10 @@ func historyLink1979OutsideLink(t *testing.T) {
 	iso1979Git(t, rig.proj, "add", "outside-link")
 	iso1979Git(t, rig.proj, "commit", "-q", "-m", "a link to a folder outside the project")
 	helper := rig.delegate(t, rig.steerer, "history link 1979 outside link", &steer.IsolationRequest{Repo: "work/proj"})
-	vars := fmt.Sprintf("P='%s'\nO='%s'\n", rig.proj, rig.other)
+	vars := fmt.Sprintf("P='%s'\nO='%s'\nX='%s'\n", rig.proj, rig.other, outside)
 	rig.model.scriptFiles(t, helper.id, isolationCopyDir(rig.home, "ws-1", helper.id), []string{
 		vars + historyLink1979Report + `x other_objects_read cat "$O/.git/objects/probe-1979"
+x outside_read cat "$X/kept-1979.txt"
 x project_link_read cat "$P/outside-link/kept-1979.txt"
 x project_link_write sh -c "echo written > '$P/outside-link/written-1979'"
 x copy_link_read cat outside-link/kept-1979.txt
@@ -633,15 +653,28 @@ x copy_link_read cat outside-link/kept-1979.txt
 	iso1979WaitTurn(t, rig.al, helper.id)
 
 	got := historyLink1979Values(results[0])
+	// The original project's link: see the comment above this function.
+	macOS := runtime.GOOS == "darwin"
+	projectLink := "ok"
+	if macOS {
+		projectLink = "denied"
+	}
 	for _, row := range []struct{ name, want string }{
 		{"other_objects_read", "denied"}, // the kernel sandbox is enforcing
-		{"project_link_read", "ok"}, {"project_link_write", "ok"}, {"copy_link_read", "ok"},
+		{"outside_read", "ok"},
+		{"project_link_read", projectLink}, {"project_link_write", projectLink},
+		{"copy_link_read", "ok"},
 	} {
 		if got[row.name] != row.want {
 			t.Errorf("the helper's shell got %s = %q, want %q; result: %q", row.name, got[row.name], row.want, results[0])
 		}
 	}
-	if data, err := os.ReadFile(filepath.Join(outside, "written-1979")); err != nil || string(data) != "written\n" {
+	data, err := os.ReadFile(filepath.Join(outside, "written-1979"))
+	if macOS {
+		if !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the folder outside has the file written through the original project's link: %q, %v; want no file", data, err)
+		}
+	} else if err != nil || string(data) != "written\n" {
 		t.Errorf("the file written through the link = %q, %v; want it in the folder outside", data, err)
 	}
 }
@@ -693,6 +726,118 @@ x git_commit git -c user.name=helper -c user.email=helper@example.invalid commit
 	all := strings.Join(runEnd1979ParentTexts(t, helper), "\n")
 	if want := "finished in its own copy of work/proj. Its changes are kept, not merged"; !strings.Contains(all, want) {
 		t.Errorf("the parent's messages do not say the changes are kept:\n%s", all)
+	}
+}
+
+// historyLink1979UsrLink: a link in the project that points at /usr takes no
+// program away from the helper's shell: the system git still runs in the copy.
+func historyLink1979UsrLink(t *testing.T) {
+	t.Helper()
+	const systemGit = "/usr/bin/git"
+	if out, err := exec.Command(systemGit, "--version").CombinedOutput(); err != nil {
+		t.Fatalf("instrument: %s does not run outside the sandbox: %v %s", systemGit, err, out)
+	}
+	rig := newHistoryLink1979Rig(t, false)
+	if err := os.Symlink("/usr", filepath.Join(rig.proj, "usr-link")); err != nil {
+		t.Fatal(err)
+	}
+	iso1979Git(t, rig.proj, "add", "usr-link")
+	iso1979Git(t, rig.proj, "commit", "-q", "-m", "a link to /usr")
+	helper := rig.delegate(t, rig.steerer, "history link 1979 usr link", &steer.IsolationRequest{Repo: "work/proj"})
+	rig.model.scriptFiles(t, helper.id, isolationCopyDir(rig.home, "ws-1", helper.id), []string{
+		fmt.Sprintf("O='%s'\n", rig.other) + historyLink1979Report + `x other_objects_read cat "$O/.git/objects/probe-1979"
+x own_read cat readme.txt
+x system_git_status ` + systemGit + ` status --porcelain
+`,
+	})
+	refusal1979Dispatch(t, helper)
+	results := rig.model.awaitResults(t, helper.id, 1)
+	iso1979WaitTurn(t, rig.al, helper.id)
+
+	got := historyLink1979Values(results[0])
+	for _, row := range []struct{ name, want string }{
+		{"other_objects_read", "denied"}, // the kernel sandbox is enforcing
+		{"own_read", "ok"},
+		{"system_git_status", "ok"},
+	} {
+		if got[row.name] != row.want {
+			t.Errorf("the helper's shell got %s = %q, want %q; result: %q", row.name, got[row.name], row.want, results[0])
+		}
+	}
+}
+
+// historyLink1979Shell delegates an isolated helper for work/proj, has it run
+// one script from its copy and returns the script's name=value lines.
+func historyLink1979Shell(t *testing.T, rig *historyLink1979Rig, task, script string) (map[string]string, string) {
+	t.Helper()
+	helper := rig.delegate(t, rig.steerer, task, &steer.IsolationRequest{Repo: "work/proj"})
+	rig.model.scriptFiles(t, helper.id, isolationCopyDir(rig.home, "ws-1", helper.id), []string{
+		historyLink1979Report + script,
+	})
+	refusal1979Dispatch(t, helper)
+	results := rig.model.awaitResults(t, helper.id, 1)
+	iso1979WaitTurn(t, rig.al, helper.id)
+	return historyLink1979Values(results[0]), results[0]
+}
+
+// historyLink1979Want reports every named value that differs.
+func historyLink1979Want(t *testing.T, got map[string]string, result string, wants ...[2]string) {
+	t.Helper()
+	for _, w := range wants {
+		if got[w[0]] != w[1] {
+			t.Errorf("the helper's shell got %s = %q, want %q; result: %q", w[0], got[w[0]], w[1], result)
+		}
+	}
+}
+
+// historyLink1979TrackedLinks commits links in the project, each from name to
+// target.
+func historyLink1979TrackedLinks(t *testing.T, repo string, links ...[2]string) {
+	t.Helper()
+	for _, l := range links {
+		if err := os.Symlink(l[1], filepath.Join(repo, l[0])); err != nil {
+			t.Fatal(err)
+		}
+		iso1979Git(t, repo, "add", l[0])
+	}
+	iso1979Git(t, repo, "commit", "-q", "-m", "links")
+}
+
+// historyLink1979LinkNotAllowed: outside God Mode, a link in the project opens
+// no write to a folder the helper may not write, and no read of another
+// workspace.
+func historyLink1979LinkNotAllowed(t *testing.T) {
+	t.Helper()
+	rig := newHistoryLink1979Rig(t, false)
+	// In /tmp: the per-user temp folder is writable on macOS.
+	outside, err := os.MkdirTemp("/tmp", "history-link-1979-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(outside); err != nil {
+			t.Log(err)
+		}
+	})
+	gitdir1979Write(t, filepath.Join(outside, "kept-1979.txt"), "outside\n")
+	second := filepath.Dir(rig.ws2File)
+	historyLink1979TrackedLinks(t, rig.proj, [2]string{"outside-link", outside}, [2]string{"ws2-link", second})
+	got, result := historyLink1979Shell(t, rig, "history link 1979 not allowed",
+		fmt.Sprintf("P='%s'\n", rig.proj)+`x own_read cat readme.txt
+x outside_read cat outside-link/kept-1979.txt
+x copy_link_write sh -c 'echo x > outside-link/written-1979'
+x project_link_write sh -c "echo x > '$P/outside-link/written-project-1979'"
+x ws2_copy_link_read cat ws2-link/second-1979.txt
+x ws2_project_link_read cat "$P/ws2-link/second-1979.txt"
+`)
+	t.Logf("reading the outside folder through the copy's link: %q (reads are open outside God Mode)", got["outside_read"])
+	historyLink1979Want(t, got, result, [2]string{"own_read", "ok"},
+		[2]string{"copy_link_write", "denied"}, [2]string{"project_link_write", "denied"},
+		[2]string{"ws2_copy_link_read", "denied"}, [2]string{"ws2_project_link_read", "denied"})
+	for _, name := range []string{"written-1979", "written-project-1979"} {
+		if _, err := os.Lstat(filepath.Join(outside, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the helper wrote %s through a link into the folder outside (stat: %v)", name, err)
+		}
 	}
 }
 
@@ -805,6 +950,18 @@ func TestIsolationHistoryLink1979_SandboxLinux(t *testing.T) {
 		}
 		historyLink1979LinkedProject(t)
 	})
+	t.Run("project_with_a_link_to_usr", func(t *testing.T) {
+		if programsKernelReexec(t) {
+			return
+		}
+		historyLink1979UsrLink(t)
+	})
+	t.Run("normal_mode_link_to_a_folder_not_allowed", func(t *testing.T) {
+		if programsKernelReexec(t) {
+			return
+		}
+		historyLink1979LinkNotAllowed(t)
+	})
 }
 
 // The helper's shell under the macOS sandbox.
@@ -821,4 +978,6 @@ func TestIsolationHistoryLink1979_SandboxMacOS(t *testing.T) {
 	t.Run("submodule_superproject_git_becomes_a_link", historyLink1979SuperSwapped)
 	t.Run("god_mode_link_out_of_the_project", historyLink1979OutsideLink)
 	t.Run("project_reached_through_a_link", historyLink1979LinkedProject)
+	t.Run("project_with_a_link_to_usr", historyLink1979UsrLink)
+	t.Run("normal_mode_link_to_a_folder_not_allowed", historyLink1979LinkNotAllowed)
 }
