@@ -32,7 +32,9 @@ func TestWU19_OfficePreviewPinScope(t *testing.T) {
 				// against the closed-environment rules; this control only has to show
 				// an unrelated declaration leaves the inventory unchanged, so the
 				// literal moves together with each reviewed spawn site.
-				require.Equal(t, 30, count, "the unrelated-function control retains the inventoried spawn sites")
+				// +1 (#1979): the engine's git call for isolated helper copies,
+				// pkg/gitevidence/childcopy.go::gitRun.command.
+				require.Equal(t, 31, count, "the unrelated-function control retains the inventoried spawn sites")
 				require.Empty(t, findings, "M10b control: the shared spawn inventory must stay green")
 			}
 		})
