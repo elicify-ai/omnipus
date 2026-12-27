@@ -742,38 +742,42 @@ func mergeEnv(env []string, lim Limits) []string {
 	return merged
 }
 
-// withProxyLoginNotStored appends proxyLoginNotStoredEnv to a child
-// environment that carries the proxy login (lim has a proxy and a token).
-// Callers apply it to the finished environment, after every other git
-// setting (the program variables included), so the entry is the last one.
+// withProxyLoginNotStored returns env with the proxyLoginNotStoredEnv
+// entries appended when lim has a proxy and a token. Callers apply it to the
+// finished environment, after every other git setting, so the entry is the
+// last one.
 func withProxyLoginNotStored(env []string, lim Limits) []string {
 	if lim.EgressProxyAddr == "" || lim.EgressProxyToken == "" {
 		return env
 	}
-	return append(env, proxyLoginNotStoredEnv(env, lim.EgressProxyAddr)...)
+	count, ok := gitSettingCount(env)
+	if !ok {
+		return env
+	}
+	return append(env, proxyLoginNotStoredEnv(count, lim.EgressProxyAddr)...)
 }
 
-// addProxyLoginNotStored appends proxyLoginNotStoredEnv to cmd's finished
-// environment when lim has a proxy and a token. It only appends: the
+// addProxyLoginNotStored appends the proxyLoginNotStoredEnv entries to cmd's
+// finished environment when lim has a proxy and a token. It only appends: the
 // environment cmd already has stays as it is, and it never starts cmd.
 func addProxyLoginNotStored(cmd *exec.Cmd, lim Limits) {
 	if lim.EgressProxyAddr == "" || lim.EgressProxyToken == "" {
 		return
 	}
-	cmd.Env = append(cmd.Env, proxyLoginNotStoredEnv(cmd.Env, lim.EgressProxyAddr)...)
+	count, ok := gitSettingCount(cmd.Env)
+	if !ok {
+		return
+	}
+	cmd.Env = append(cmd.Env, proxyLoginNotStoredEnv(count, lim.EgressProxyAddr)...)
 }
 
-// proxyLoginNotStoredEnv returns the git environment settings that give the
-// proxy's own address (protocol, host and port, as in the proxy variables)
-// an empty credential helper list, so no helper is asked to store or give
-// the run's proxy login. They are added after the git settings already in
-// env (GIT_CONFIG_COUNT and its entries, from the person or Omnipus's own
-// logins), which stay as they are; the child sees the last GIT_CONFIG_COUNT.
-// An empty count is read as 0, as git does. Any other count git cannot read
-// is left alone and nil returned: git then refuses to run, so no login is
-// kept either.
-func proxyLoginNotStoredEnv(env []string, proxyAddr string) []string {
-	count := 0
+// gitSettingCount reads the last GIT_CONFIG_COUNT in env, the one the child
+// sees (the git settings from the person or Omnipus's own logins). No count
+// is 0. Spaces around the value are allowed and an empty count is read as 0,
+// as git does. Any other count git cannot read, or a negative one, returns ok
+// false: git then refuses to run, so nothing is to be added.
+func gitSettingCount(env []string) (count int, ok bool) {
+	count, ok = 0, true
 	for _, kv := range env {
 		name, value, _ := strings.Cut(kv, "=")
 		if name != "GIT_CONFIG_COUNT" && (runtime.GOOS != "windows" || !strings.EqualFold(name, "GIT_CONFIG_COUNT")) {
@@ -781,19 +785,26 @@ func proxyLoginNotStoredEnv(env []string, proxyAddr string) []string {
 		}
 		value = strings.TrimSpace(value) // git reads the count with spaces around it
 		if value == "" {
-			count = 0 // git reads an empty count as no entries
+			count, ok = 0, true // git reads an empty count as no entries
 			continue
 		}
 		n, err := strconv.Atoi(value)
 		if err != nil || n < 0 {
-			count = -1
+			count, ok = 0, false
 			continue
 		}
-		count = n
+		count, ok = n, true
 	}
-	if count < 0 {
-		return nil
-	}
+	return count, ok
+}
+
+// proxyLoginNotStoredEnv returns the git environment settings that give the
+// proxy's own address (protocol, host and port, as in the proxy variables)
+// an empty credential helper list, so no helper is asked to store or give
+// the run's proxy login. count is the number of git settings already in the
+// environment (gitSettingCount); they stay as they are, and these entries
+// come after them.
+func proxyLoginNotStoredEnv(count int, proxyAddr string) []string {
 	return []string{
 		fmt.Sprintf("GIT_CONFIG_KEY_%d=credential.http://%s.helper", count, proxyAddr),
 		fmt.Sprintf("GIT_CONFIG_VALUE_%d=", count),
