@@ -66,14 +66,14 @@ Note: there is no `experimental.workspace_shell_enabled` feature flag. `bash` (A
 | Mode | Boot behavior | Runtime behavior |
 |---|---|---|
 | `enforce` | On Linux 6.7+ (Landlock ABI 4+) first reserve the gateway's loopback egress-proxy port (`127.0.0.1`, port chosen by the OS) so the proxy still has its listener after the bind-port rules apply; then build Landlock ruleset, add rules, `PR_SET_NO_NEW_PRIVS`, `landlock_restrict_self`, install seccomp BPF with `SECCOMP_RET_ERRNO(EPERM)`. | Filesystem violations return `EACCES`; blocked syscalls return `EPERM`. Production default on capable kernels. |
-| `permissive` | Build ruleset and add rules. Set `NNP`. **Skip** `landlock_restrict_self` on kernels < 6.12 (no native permissive Landlock). Install seccomp with `SECCOMP_RET_LOG`. | Policy is computed and audit-logged; nothing is blocked. `permissiveNagBanner` repeats every 60s. |
+| `permissive` | Build ruleset and add rules. Set `NNP`. **Skip** `landlock_restrict_self` on every kernel, because it would enforce the rules. Install seccomp with `SECCOMP_RET_LOG`. | Policy is computed and audit-logged; nothing is blocked. `permissiveNagBanner` repeats every 60s. |
 | `off` | No Apply, no Install. Logs `sandbox.disabled` at WARN. | No kernel enforcement. If `OMNIPUS_ENV=production`, `productionNagBanner` repeats every 60s. |
 
 Source: `pkg/sandbox/sandbox.go:83-102`, `pkg/sandbox/sandbox_linux.go:367-407`, `pkg/gateway/sandbox_apply.go:247-263`.
 
-An empty or missing `sandbox.mode` means `enforce` (`pkg/gateway/sandbox_apply.go::resolveMode`). That is the same on a fresh install and after you saved other sandbox fields, such as an allowed folder, and the same in a container and outside one. Only three things change it: a saved `mode`, the environment variable `OMNIPUS_SANDBOX_MODE`, which outranks the saved one, and `--sandbox`, which outranks both. To turn the sandbox off, save `off`; leaving the field empty does not do it.
+An empty or missing `sandbox.mode` means `enforce` (`pkg/gateway/sandbox_apply.go::resolveMode`). That is the same on a fresh install and after you saved other sandbox fields, such as an allowed folder, and the same in a container and outside one. Only three things change it: a saved `mode`, the environment variable `OMNIPUS_SANDBOX_MODE`, which outranks the saved one, and `--sandbox`, which outranks both. To turn the sandbox off, save `off`; leaving the field empty does not do it. The mode is what you chose; **Settings → Sandbox & network** shows whether the protection is active.
 
-Omnipus never switches from `enforce` to `permissive` by itself. If the kernel or the container does not offer Landlock, it starts with its own checks only and reports that (see [Boot failure modes](#boot-failure-modes)). If the container blocks the system call `openat2`, shell commands are not started and say why (see [the Docker guide](../docker.md#commands-are-not-started-in-the-container)).
+Omnipus never switches from `enforce` to `permissive` by itself. If the kernel or the container does not offer Landlock, it starts with its own checks only and reports that (see [Boot failure modes](#boot-failure-modes)). If the sandbox is active but the container blocks the system call `openat2`, a shell command that needs it is not started and says why (see [the Docker guide](../docker.md#commands-are-not-started-in-the-container)).
 
 ## CLI override
 

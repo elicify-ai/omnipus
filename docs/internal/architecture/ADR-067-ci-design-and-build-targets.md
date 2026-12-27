@@ -335,6 +335,11 @@ runs with kernel-level confinement disabled by default, and it compounds with AD
 reads-open model: inside the image, both layers are permissive. Recorded here so the
 choice is explicit rather than inherited.
 
+> **Correction 2026-12-26 (#2338):** no longer true. The heavy image sets no sandbox mode any more, and both
+> images start in Enforce by default. This also replaces the mention of "§9's permissive sandbox default" in
+> §6.2.1. Reasons and limits:
+> [ADR-20261226 — Containers start with the sandbox enforced by default](ADR-20261226-containers-start-with-the-sandbox-enforced-by-default.md).
+
 ## 10. Implementation order
 
 Trust before speed. Optimising a suite nobody believes optimises the wrong thing.
