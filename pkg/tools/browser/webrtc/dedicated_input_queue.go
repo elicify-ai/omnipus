@@ -193,8 +193,7 @@ func matchingPressRelease(press, release generated.BrowserInputFrame) bool {
 	if (press.Kind != "mouse_down" || release.Kind != "mouse_up") && (press.Kind != "key_down" || release.Kind != "key_up") {
 		return false
 	}
-	if press.CaptureId == nil || *press.CaptureId == "" || press.CaptureGeneration == nil || *press.CaptureGeneration <= 0 ||
-		press.ReliableSeq == nil || release.ReliableSeq == nil || *release.ReliableSeq != *press.ReliableSeq+1 ||
+	if press.ReliableSeq == nil || release.ReliableSeq == nil || *release.ReliableSeq != *press.ReliableSeq+1 ||
 		press.GestureBarrier == nil || release.GestureBarrier == nil || *release.GestureBarrier != *press.GestureBarrier+1 {
 		return false
 	}
@@ -308,10 +307,10 @@ func (q *dedicatedInputQueue) setTimingObserver(observer func(generated.BrowserI
 
 // Only a waiting tail can merge. Comparing the remaining complete frame also
 // fences optional geometry and any otherwise irrelevant claims; nothing crosses
-// an action, capture change, direction reversal, or held-input transition.
+// an action, direction reversal, or held-input transition.
 func mergePendingWheel(tail *queuedDedicatedInput, next generated.BrowserInputFrame) bool {
 	previous := tail.frame
-	if previous.Kind != "wheel" || next.Kind != "wheel" || previous.X == nil || previous.Y == nil || previous.CaptureId == nil || *previous.CaptureId == "" || previous.CaptureGeneration == nil || *previous.CaptureGeneration <= 0 || previous.DeltaX == nil || previous.DeltaY == nil || next.DeltaX == nil || next.DeltaY == nil || (previous.Modifiers != nil && *previous.Modifiers != 0) || (previous.Button != nil && *previous.Button != "none") {
+	if previous.Kind != "wheel" || next.Kind != "wheel" || previous.X == nil || previous.Y == nil || previous.DeltaX == nil || previous.DeltaY == nil || next.DeltaX == nil || next.DeltaY == nil || (previous.Modifiers != nil && *previous.Modifiers != 0) || (previous.Button != nil && *previous.Button != "none") {
 		return false
 	}
 	dx, dy := *previous.DeltaX+*next.DeltaX, *previous.DeltaY+*next.DeltaY

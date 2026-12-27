@@ -2,7 +2,6 @@ package gateway
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"log/slog"
 	"strings"
@@ -73,16 +72,8 @@ func makeBrowserInputTiming(in generated.BrowserInputFrame, received time.Time) 
 	p.reliableSeq, p.hoverSeq = boundedTimingCounter(in.ReliableSeq), boundedTimingCounter(in.HoverSeq)
 	p.firstReliableSeq, p.lastReliableSeq, p.inputCount = p.reliableSeq, p.reliableSeq, 1
 
-	// Frame identifiers are generated hex digests; never log arbitrary supplied
-	// strings, text, keys, coordinates, URLs, session IDs, or error messages.
-	if in.CaptureId != nil && len(*in.CaptureId) == 64 {
-		if _, err := hex.DecodeString(*in.CaptureId); err == nil {
-			p.captureID = *in.CaptureId
-		}
-	}
-	if in.CaptureGeneration != nil && *in.CaptureGeneration > 0 {
-		p.generation = *in.CaptureGeneration
-	}
+	// Never log arbitrary supplied strings, text, keys, coordinates, URLs,
+	// session IDs, or error messages.
 	return p
 }
 

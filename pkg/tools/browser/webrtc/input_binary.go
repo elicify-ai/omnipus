@@ -15,6 +15,9 @@ const InputBinaryProtocol = "omnipus.input.v1"
 const inputBinaryMaxBytes = 64 * 1024
 
 var inputBinaryKinds = [...]string{"mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text"}
+
+// capture_generation and capture_id left the message; their places keep the later
+// fields on their bits.
 var inputBinaryFields = [...]string{"x", "y", "capture_width", "capture_height", "button", "delta_x", "delta_y", "key", "code", "key_code", "text", "modifiers", "url", "capture_generation", "capture_id", "input_epoch", "control_epoch", "reliable_seq", "hover_seq", "gesture_barrier"}
 var errInputBinary = errors.New("invalid browser input binary packet")
 
@@ -42,7 +45,7 @@ func EncodeInputPacket(frame generated.BrowserInputFrame) ([]byte, error) {
 	if kind == 0 {
 		return nil, errInputBinary
 	}
-	for _, value := range []*string{frame.Button, frame.Key, frame.Code, frame.Text, frame.Url, frame.CaptureId} {
+	for _, value := range []*string{frame.Button, frame.Key, frame.Code, frame.Text, frame.Url} {
 		if value != nil && !utf8.ValidString(*value) {
 			return nil, errInputBinary
 		}
@@ -123,8 +126,6 @@ func DecodeInputPacket(packet []byte) (generated.BrowserInputFrame, error) {
 				frame.Text = &value
 			case "url":
 				frame.Url = &value
-			case "capture_id":
-				frame.CaptureId = &value
 			}
 
 			offset += size
@@ -160,8 +161,6 @@ func DecodeInputPacket(packet []byte) (generated.BrowserInputFrame, error) {
 					frame.KeyCode = &integer
 				case "modifiers":
 					frame.Modifiers = &integer
-				case "capture_generation":
-					frame.CaptureGeneration = &integer
 				case "input_epoch":
 					frame.InputEpoch = &integer
 				case "control_epoch":
