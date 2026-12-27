@@ -84,6 +84,8 @@ export type BrowserWebRTCState = 'idle' | 'offering' | 'connected' | 'fallback'
 /** What happened to the connection. `cause` groups the reasons for the log;
  * `reason` is the exact one and `detail` the server's own sentence, if any. */
 export type BrowserConnectionEvent = // not-wire-format: local callback between two files of the web app
+  /** A standing connection is interrupted; it may still heal by itself. */
+  | { kind: 'unsteady' }
   | {
       kind: 'dropped'
       cause: 'server_closed' | 'no_answer' | 'network_lost' | 'other'
@@ -94,7 +96,9 @@ export type BrowserConnectionEvent = // not-wire-format: local callback between 
     }
   /** `inMs` above 0: the try is planned. 0: it starts now. */
   | { kind: 'trying-again'; attempt: number; maxAttempts: number; inMs: number }
-  /** Connected again; the first picture comes a little later. */
+  /** Connected again, by a retry or because the same connection healed
+   * (`attempts: 0`). The first new picture comes a little later. `downMs`
+   * counts from the first `unsteady` or `dropped`. */
   | { kind: 'back'; attempts: number; downMs: number }
 
 type DropCause = Extract<BrowserConnectionEvent, { kind: 'dropped' }>['cause']
@@ -508,7 +512,8 @@ export class BrowserWebRTCSession {
   /** Changes with every `start()` and `stop()`, so code that has just called
    * out to the owner can tell whether it still speaks for the current run. */
   private run = 0
-  /** When the current outage began; null while there is none to report. */
+  /** When the current outage began (first `unsteady` or `dropped`); null
+   * while there is none to report. */
   private downSince: number | null = null
 
   private answerTimeoutTimer: ReturnType<typeof setTimeout> | null = null
@@ -598,10 +603,12 @@ export class BrowserWebRTCSession {
   }
 
   /**
-   * Reports outages in a fixed order: `dropped`, `trying-again` (planned),
-   * `trying-again` (starting), then `back` or the next `dropped`. A first
-   * connection that simply works, and a short interruption that heals within
-   * `disconnectedGraceMs`, report nothing. Nothing follows `stop()`.
+   * Reports outages in a fixed order. `unsteady`, once per interruption of a
+   * standing connection, ends with `back` (healed within
+   * `disconnectedGraceMs`) or `dropped`. After `dropped` come `trying-again`
+   * (planned), `trying-again` (starting), then `back` or the next `dropped`.
+   * A first connection that simply works reports nothing. Nothing follows
+   * `stop()`.
    */
   onConnectionEvent(cb: (event: BrowserConnectionEvent) => void): void {
     this.connectionEventCb = cb
@@ -933,6 +940,11 @@ export class BrowserWebRTCSession {
         this._fallback('ice-failed')
       } else if (iceState === 'disconnected') {
         this._startDisconnectedTimer()
+        if (this._state === 'connected' && this.downSince === null) {
+          this.downSince = performance.now()
+          console.info('[browserWebRTC] Connection interrupted; waiting for it to heal.')
+          this.connectionEventCb?.({ kind: 'unsteady' })
+        }
       }
     }
   }
