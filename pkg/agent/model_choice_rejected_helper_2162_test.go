@@ -92,18 +92,78 @@ func choiceRefusedWorkingHelper(t *testing.T, provider, model string) {
 	}
 }
 
-func TestModelChoice2162Row37_RefusedFinishedHelperReplacementLeavesPreviousPick(t *testing.T) {
-	choiceRefusedFinishedHelper(t, choiceP2, choiceY)
+func TestModelChoice2162Row37_RefusedStoppedHelperReplacementLeavesPreviousPick(t *testing.T) {
+	choiceRefusedStillStoppingHelper(t, choiceP2, choiceY)
 }
 
-func TestModelChoice2162Row37b_RefusedFinishedHelperOmissionLeavesPreviousPick(t *testing.T) {
-	choiceRefusedFinishedHelper(t, "", "")
+func TestModelChoice2162Row37b_RefusedStoppedHelperOmissionLeavesPreviousPick(t *testing.T) {
+	choiceRefusedStillStoppingHelper(t, "", "")
 }
 
-func choiceRefusedFinishedHelper(t *testing.T, provider, model string) {
+func choiceRefusedStillStoppingHelper(t *testing.T, provider, model string) {
 	t.Helper()
 	f, p, rec := choiceRejectedHelperWithPick(t)
-	bad := choiceChat(rec.SessionID, "finished-helper-input-too-large-to-store", provider, model)
+	sid := rec.SessionID
+	ctx, cancel := context.WithTimeout(t.Context(), choiceWait)
+	defer cancel()
+	entered := make(chan *turnState, 1)
+	release := make(chan struct{})
+	open := sync.OnceFunc(func() { close(release) })
+	turnRegisteredTestHook = func(id string, ts *turnState) {
+		if id == sid {
+			entered <- ts
+			<-release
+		}
+	}
+	oldDone := make(chan error, 1)
+	go func() {
+		_, err := f.al.ReviveStoppedSession(ctx, sid, steer.Principal{Kind: steer.PrincipalKindAgent, ID: choiceAgent}, "Old helper turn")
+		oldDone <- err
+		close(oldDone)
+	}()
+	defer func() { open(); <-oldDone; turnRegisteredTestHook = nil }()
+	var old *turnState
+	select {
+	case old = <-entered:
+	case <-ctx.Done():
+		t.Fatal("the old helper must reach its real turn registration")
+	}
+	by := steer.Principal{Kind: steer.PrincipalKindHuman, ID: "daniel"}
+	stop, err := f.al.StopSession(ctx, StopRequest{SessionID: sid, By: by, Channel: "webchat"})
+	require.NoError(t, err)
+	require.NoError(t, stop.RootErr)
+	require.Empty(t, stop.Report.Unreachable)
+	selected, ok := stop.Selected[sid]
+	require.True(t, ok, "the real Stop selected the old execution")
+	// Land that accepted Stop through the real durable boundary while the
+	// previous turn remains registered at its barrier, before deregistration.
+	require.NoError(t, f.al.landSteeredStopReport(withStopSelection(ctx, selected), sid, selected.Effect.Target.Generation, steer.OutcomeInterrupted))
+	stopped, err := f.al.GetSessionLifecycleStore().Load(sid)
+	require.NoError(t, err)
+	require.Equal(t, session.LifecycleStopped, stopped.State)
+	require.Nil(t, stopped.Stop, "this is a landed Stop, not an earlier in-flight fence")
+	require.Same(t, old, f.al.getActiveTurnState(sid), "the previous turn is still registered")
+	bad := choiceChat(sid, "message-while-old-helper-exits", provider, model)
+	refusal := choiceObserveHelperRefusal(t, f, p, bad)
+	assert.Contains(t, refusal, "still stopping", "the refusal came from the late Stop check")
+	choiceAssertHelperNotRevived(t, f, stopped)
+	choiceAssertHelperPick(t, f, sid, choiceP2, choiceX)
+	after, err := f.store.ReadTranscript(sid)
+	require.NoError(t, err)
+	for _, entry := range after {
+		if entry.Role == "user" {
+			assert.NotContains(t, entry.Content, bad.Content, "the rejected instruction never entered the helper archive")
+		}
+	}
+	open()
+	require.Error(t, <-oldDone, "the stopped old execution cannot start")
+	turnRegisteredTestHook = nil
+	choiceContinueRejectedHelper(t, f, p, stopped, choiceX, choiceExtClamped)
+}
+
+func TestModelChoice2162Row37f_RefusedOversizedReviveLeavesPreviousPick(t *testing.T) {
+	f, p, rec := choiceRejectedHelperWithPick(t)
+	bad := choiceChat(rec.SessionID, "finished-helper-input-too-large-to-store", choiceP2, choiceY)
 	// The history archive rejects a model record larger than its encoded
 	// boundary. The prefix plus the raw body already exceed it, before JSON.
 	bad.Content += strings.Repeat("a", memory.EncodedLineBound)
@@ -119,32 +179,13 @@ func choiceRefusedFinishedHelper(t *testing.T, provider, model string) {
 }
 
 func TestModelChoice2162Row37c_FailedReviveRestoresPreviousPick(t *testing.T) {
-	choiceReviveWithHistoryFault(t, false)
-}
-
-func TestModelChoice2162Row37d_FailedRevivePreservesNewerSavedPick(t *testing.T) {
-	choiceReviveWithHistoryFault(t, true)
-}
-
-func choiceReviveWithHistoryFault(t *testing.T, newer bool) {
-	t.Helper()
 	f, p, rec := choiceRejectedHelperWithPick(t)
 	bad := choiceChat(rec.SessionID, "failed-after-revive-checks", choiceP2, choiceY)
-	wantModel, wantLimit := choiceX, choiceExtClamped
 	var restore func()
 	reviveAfterAvailabilityTestHook = func(id string) {
 		require.Equal(t, rec.SessionID, id)
-		if newer {
-			// Prove the interleaving: the failing message has saved Y; then a
-			// newer person input crosses the real durable model-choice intake.
-			// Its own execution is deliberately not started at this barrier.
-			choiceRequireHelperPick(t, f, id, choiceP2, choiceY)
-			in := choiceChat(id, "newer-person-saves-z", choiceP2, choiceRejectedZ)
-			require.NoError(t, f.al.saveJoiningModelPick(in, id))
-			choiceRequireHelperPick(t, f, id, choiceP2, choiceRejectedZ)
-			wantModel, wantLimit = choiceRejectedZ, choiceExtLimit
-		}
-		restore = choiceBlockHelperArchive(t, f, id)
+		// Fail the next history append regardless of when the pick is saved.
+		restore = choiceBlockHelperFile(t, filepath.Join(f.store.BaseDir(), id, "transcript.day"))
 	}
 	defer func() { reviveAfterAvailabilityTestHook = nil }()
 	choiceObserveHelperRefusal(t, f, p, bad)
@@ -152,16 +193,56 @@ func choiceReviveWithHistoryFault(t *testing.T, newer bool) {
 	reviveAfterAvailabilityTestHook = nil
 	restore()
 	choiceAssertHelperNotRevived(t, f, rec)
-	choiceAssertHelperPick(t, f, rec.SessionID, choiceP2, wantModel)
-	choiceContinueRejectedHelper(t, f, p, rec, wantModel, wantLimit)
+	choiceAssertHelperPick(t, f, rec.SessionID, choiceP2, choiceX)
+	choiceContinueRejectedHelper(t, f, p, rec, choiceX, choiceExtClamped)
 }
 
-func choiceBlockHelperArchive(t *testing.T, f *choiceExtFixture, sid string) func() {
+func TestModelChoice2162Row37d_FailedRevivePreservesNewerSavedPick(t *testing.T) {
+	f, p, rec := choiceRejectedHelperWithPick(t)
+	bad := choiceChat(rec.SessionID, "failed-while-starting-helper", choiceP2, choiceY)
+	var restore func()
+	dispatchStateWriteTestHook = func(id string, gen int) {
+		require.Equal(t, rec.SessionID, id)
+		require.Equal(t, rec.Generation+1, gen)
+		// The restart is already trying to commit its running state. This
+		// barrier is outside the archive and lifecycle locks and after the
+		// part of admission that needs the choice, even if Y is saved after
+		// the earlier availability hook. Use the real durable writer for Z.
+		choiceRequireHelperPick(t, f, id, choiceP2, choiceY)
+		in := choiceChat(id, "newer-person-saves-z", choiceP2, choiceRejectedZ)
+		require.NoError(t, f.al.SavePersonModelPick(in.SessionID, in.Metadata))
+		choiceRequireHelperPick(t, f, id, choiceP2, choiceRejectedZ)
+		restore = choiceBlockHelperFile(t, filepath.Join(f.al.GetSessionLifecycleStore().Dir(), id+".jsonl"))
+	}
+	defer func() { dispatchStateWriteTestHook = nil }()
+	choiceObserveHelperRefusal(t, f, p, bad)
+	require.NotNil(t, restore, "the real dispatch must reach its running-state write after Z was saved")
+	dispatchStateWriteTestHook = nil
+	restore()
+	choiceAssertHelperPick(t, f, rec.SessionID, choiceP2, choiceRejectedZ)
+	current, err := f.al.GetSessionLifecycleStore().Load(rec.SessionID)
+	require.NoError(t, err)
+	if current.Terminal() || current.Stopped() {
+		choiceContinueRejectedHelper(t, f, p, rec, choiceRejectedZ, choiceExtLimit)
+		return
+	}
+	// If the failed dispatch left a live generation but no execution, retry
+	// it after restoring storage, without a person changing the pick.
+	require.Contains(t, []session.LifecycleState{session.LifecycleQueued, session.LifecycleRunning}, current.State)
+	require.Nil(t, f.al.getActiveTurnState(rec.SessionID), "failed dispatch did not leave an active turn")
+	before := len(p.snapshot())
+	dispatched, err := NewSteerLauncher(f.al).Dispatch(t.Context(), rec.SessionID, current.Generation)
+	require.NoError(t, err, "retry of the unstarted generation once its storage is available")
+	require.Equal(t, steer.DispatchRunning, dispatched.State)
+	joinGoalFixtureRuns(t, f.al)
+	calls := p.snapshot()[before:]
+	require.Len(t, calls, 1, "one real provider request from the later non-person retry")
+	assert.Equal(t, choiceExtExpected(choiceP2, choiceRejectedZ, choiceExtLimit), calls[0].pair, "the later retry must use the newer Z, not restored X")
+}
+
+func choiceBlockHelperFile(t *testing.T, path string) func() {
 	t.Helper()
-	// Block the archive's actual partition-marker read during append. This
-	// cannot roll into a fresh daily partition and accidentally admit the turn.
-	path := filepath.Join(f.store.BaseDir(), sid, "transcript.day")
-	require.NoError(t, os.Rename(path, path+".fixture-original"), "the helper has a real archive day marker")
+	require.NoError(t, os.Rename(path, path+".fixture-original"), "the helper has a real persisted file at %s", path)
 	installed := false
 	restore := sync.OnceFunc(func() {
 		if installed {
@@ -170,7 +251,7 @@ func choiceBlockHelperArchive(t *testing.T, f *choiceExtFixture, sid string) fun
 		assert.NoError(t, os.Rename(path+".fixture-original", path))
 	})
 	t.Cleanup(restore)
-	require.NoError(t, os.Mkdir(path, 0o700), "the archive append will fail even when run as root")
+	require.NoError(t, os.Mkdir(path, 0o700), "the file operation will fail even when run as root")
 	installed = true
 	return restore
 }
@@ -218,7 +299,7 @@ func choiceRejectedHelperWithPick(t *testing.T) (*choiceExtFixture, *choiceReten
 	return f, p, finished
 }
 
-func choiceObserveHelperRefusal(t *testing.T, f *choiceExtFixture, p *choiceRetentionPeer, in bus.InboundMessage) {
+func choiceObserveHelperRefusal(t *testing.T, f *choiceExtFixture, p *choiceRetentionPeer, in bus.InboundMessage) string {
 	t.Helper()
 	before := len(p.snapshot())
 	out := f.bus.OutboundChan()
@@ -228,8 +309,10 @@ func choiceObserveHelperRefusal(t *testing.T, f *choiceExtFixture, p *choiceRete
 		<-out
 	}
 	require.True(t, f.al.deliverHumanHelperInput(in), "the real person-to-helper entry handled this input")
+	var refusal string
 	select {
 	case msg := <-out:
+		refusal = msg.Content
 		assert.Equal(t, in.Channel, msg.Channel)
 		assert.Equal(t, in.SessionID, msg.SessionID, "the refusal must appear in the affected helper's chat")
 		assert.Equal(t, in.ChatID, msg.ChatID)
@@ -239,6 +322,7 @@ func choiceObserveHelperRefusal(t *testing.T, f *choiceExtFixture, p *choiceRete
 		t.Error("no visible refusal was delivered to the helper's chat")
 	}
 	assert.Len(t, p.snapshot(), before, "the refused input cannot send any model request")
+	return refusal
 }
 
 func choiceHelperPickOnDisk(t *testing.T, f *choiceExtFixture, sid string) session.ModelPick {
