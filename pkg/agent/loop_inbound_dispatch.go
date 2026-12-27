@@ -174,8 +174,8 @@ func (al *AgentLoop) processMessage(ctx context.Context, msg bus.InboundMessage)
 	}
 
 	// Saved only for a message that reaches the model (a command that answered
-	// above is none), and before the turn is active, so a message that joins the
-	// running turn always saves after this one.
+	// above is none). A message that joins this turn while the steps above still
+	// run saves first, and this older pick then replaces its pick.
 	pm.opts.modelPickErr = savePersonModelPick(pm.msg, pm.transcriptStore, pm.transcriptSessionID)
 
 	// ADR-088 D1/D9: the ADR-074 D4a pending-goal reply-routing hook

@@ -76,10 +76,12 @@ func saveModelPick(pick session.ModelPick, store *session.UnifiedStore, sessionI
 	return nil
 }
 
-// saveJoiningModelPick is savePersonModelPick for a message that joins the turn
-// running under sessionKey. A channel message can arrive without a session id;
-// the running turn knows its chat.
-func (al *AgentLoop) saveJoiningModelPick(msg bus.InboundMessage, sessionKey string) error {
+// joiningModelPickSaver returns savePersonModelPick for a message that joins the
+// turn running under sessionKey, or nil when it has nothing to save. The queue
+// runs it under its own lock, so everything but the save is looked up here. A
+// channel message can arrive without a session id; the running turn knows its
+// chat.
+func (al *AgentLoop) joiningModelPickSaver(msg bus.InboundMessage, sessionKey string) func() error {
 	if !msg.OperatorPrompt {
 		return nil
 	}
@@ -92,7 +94,8 @@ func (al *AgentLoop) saveJoiningModelPick(msg bus.InboundMessage, sessionKey str
 	if sessionID == "" {
 		return nil
 	}
-	return savePersonModelPick(msg, al.ResolveSessionStore(sessionID), sessionID)
+	store := al.ResolveSessionStore(sessionID)
+	return func() error { return savePersonModelPick(msg, store, sessionID) }
 }
 
 func storedModelPick(store *session.UnifiedStore, sessionID string) (session.ModelPick, error) {

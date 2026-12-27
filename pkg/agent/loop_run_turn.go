@@ -496,6 +496,12 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 	// S-15: a frame naming only the provider asks for the loaded model on
 	// that provider.
 	pairProvider := frameProvider(rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata)
+	if requested != "" || pairProvider != "" {
+		// A picked model holds for the whole turn, also when it is the loaded one:
+		// the turn runs on its own copy, which a later change of the shared agent
+		// does not reach. The copy keeps the open provider connections.
+		rp.rc.rx.rr.rq.ri.rf.rt.ts.agent = rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.snapshotForExternalDispatch()
+	}
 	if requested == "" && pairProvider != "" {
 		requested = rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model
 	}
