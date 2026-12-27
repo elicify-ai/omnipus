@@ -155,7 +155,7 @@ func newViewportCDPEndpointWithInput(t *testing.T, pending bool, holdMethods []s
 		mu.Lock()
 		connections = append(connections, conn)
 		mu.Unlock()
-		nextSession := 0
+		nextSession, nextTarget := 0, 0
 		for {
 			var command struct {
 				ID      int64                      `json:"id"`
@@ -169,7 +169,12 @@ func newViewportCDPEndpointWithInput(t *testing.T, pending bool, holdMethods []s
 			result := map[string]any{}
 			switch command.Method {
 			case "Target.createTarget":
-				result["targetId"] = "verified-target"
+				nextTarget++
+				if nextTarget == 1 {
+					result["targetId"] = "verified-target"
+				} else {
+					result["targetId"] = fmt.Sprintf("verified-target-%d", nextTarget)
+				}
 			case "Target.createBrowserContext":
 				result["browserContextId"] = "fixture-context"
 			case "Target.attachToTarget":

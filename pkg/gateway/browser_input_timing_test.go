@@ -132,13 +132,34 @@ func TestBrowserInputTimingQueuedDiscardIsReported(t *testing.T) {
 	}
 }
 
-func TestBrowserInputTimingReachesLiveAdmission(t *testing.T) {
+func newChangedTabTimingFixture(t *testing.T) handlerContextFixture {
+	t.Helper()
 	f := newHandlerContextFixture(t, false)
+	first, err := f.manager.SessionContext(f.original, "panel")
+	require.NoError(t, err)
+	frame := f.capture.FrameState()
+	require.True(t, f.capture.CommitFrameBoundary(frame.Generation, frame.TargetID, 99))
+	// Keep the attached view on its first tab while the manager selects a
+	// genuinely different Chrome target. Only the test controls notification.
+	f.manager.SetTabsChangedFunc(nil)
+	second, err := f.manager.OpenTabContext(f.original, "panel")
+	require.NoError(t, err)
+	require.Equal(t, 1, second.Index)
+	require.True(t, second.Active)
+	current, err := f.manager.SessionContext(f.original, "panel")
+	require.NoError(t, err)
+	require.True(t, first != current, "the manager must select the other tab")
+	require.NoError(t, first.Err(), "the live view's original tab must still be alive")
+	return f
+}
+
+func TestBrowserInputTimingReachesLiveAdmission(t *testing.T) {
+	f := newChangedTabTimingFixture(t)
 	attachment := f.state.commandAttachment()
 	var seq atomic.Uint64
 	p := newBrowserInputTiming(true, &seq, generated.BrowserInputFrame{Kind: "mouse_down"}, time.Now())
-	// Missing picture is deliberately rejected by real live admission. Timing
-	// must reach that boundary and must never invent CDP success for a refusal.
+	// Another tab is active. Timing must reach the real live admission refusal
+	// and must never invent CDP success for it.
 	f.handler.handleInputContext(attachment.ctx, f.conn, f.state, attachment, "fixture-viewer", []byte(`{"type":"browser_input","kind":"mouse_down","button":"left","x":10,"y":10}`), p)
 	require.Contains(t, p.offsets, "live_entry")
 	require.NotContains(t, p.offsets, "cdp_start")
