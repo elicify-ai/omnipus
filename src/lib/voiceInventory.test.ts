@@ -12,8 +12,9 @@
 //
 // The strings reach the guard as in its self-test: it reads under REPO_ROOT, so
 // each check builds a root that links to the real tree and holds a private copy
-// of the message catalogue with the strings added to one in-chat and one
-// outside sentence.
+// of the message catalogue with each string added as a sentence line of its own,
+// in chat or outside. The guard's exact-sentence exceptions match a whole
+// sentence only (notifications spec §13.4; #1604).
 
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -149,13 +150,12 @@ function runGuard(found: Emitted[]): { passed: boolean; output: string } {
   const catalogue = path.join(root, CATALOGUE)
   let text = fs.readFileSync(catalogue, 'utf-8')
   for (const [key, inChat] of [['message', true], ['neutral', false]] as const) {
-    const parts = found.filter((item) => item.inChat === inChat)
-      .map((item) => JSON.stringify(item.text).slice(1, -1))
-    if (parts.length === 0) continue
+    const lines = found.filter((item) => item.inChat === inChat)
+      .map((item) => `    ${key}: ${JSON.stringify(item.text)}\n`)
+    if (lines.length === 0) continue
     const at = new RegExp(`^    ${key}: "`, 'm').exec(text)
     if (!at) throw new Error(`setup: no ${key} sentence in ${CATALOGUE}`)
-    const insert = at.index + at[0].length
-    text = `${text.slice(0, insert)}${parts.join(' | ')} | ${text.slice(insert)}`
+    text = `${text.slice(0, at.index)}${lines.join('')}${text.slice(at.index)}`
   }
   fs.writeFileSync(catalogue, text)
   try {
