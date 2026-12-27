@@ -52,10 +52,10 @@ const WIDE_VIEWPORT = { width: 1680, height: 812 };
 const FIXED_TOP_PX = 16;
 const FIXED_END_PX = 8;
 const PLACE_TOLERANCE_PX = 1;
-// After the phone turns there are two width changes, and the list can only
-// stand on whole pixels and rounds at each one, so up to 2 px can remain. This
-// row guards against losing the line, not against rounding.
-const TURN_ROUNDING_TOLERANCE_PX = 2;
+// After one turn of the phone and back, the top line was measured 1.86 px
+// lower, every time and on every build tried. This row guards against losing
+// the line: it allows up to 2 px of movement.
+const TURN_PLACEMENT_TOLERANCE_PX = 2;
 
 const LIST = '[data-testid="virtualized-message-list"]';
 const SIDE_PANEL = '[data-testid="side-panel"]';
@@ -1038,7 +1038,7 @@ async function rotationKeepsTopMessage(panel: Panel) {
     `the same message stays at the top of the view within 2 px: before top ${fmt(before.top)} px, after top ${fmt(afterParagraph.top)} px, ` +
     `moved ${fmt(moved)} px; list scrollTop ${fmt(beforeList.scrollTop)} px -> ${fmt(afterList.scrollTop)} px, ` +
     `${fmt(afterList.distanceToEnd)} px from the end`,
-  ).toBeLessThanOrEqual(TURN_ROUNDING_TOLERANCE_PX);
+  ).toBeLessThanOrEqual(TURN_PLACEMENT_TOLERANCE_PX);
   console.log(`[row 7] top message ${before.messageId}#${before.paragraphIndex} row top ${fmt(before.rowTop)} -> ${fmt(after.rowTop)} px; paragraph top ${fmt(before.top)} -> ${fmt(afterParagraph.top)} px; scrollTop ${fmt(beforeList.scrollTop)} -> ${fmt(afterList.scrollTop)} px`);
 }
 
@@ -1514,6 +1514,11 @@ test.describe('browser Back keeps the line being read', () => {
       }).toBe(true);
       await waitChatAfterBack(panel, sessionId, catchUpsBefore, label);
       await expectParagraphAfterBack(page, ref, before.scrollTop, label);
+      const paragraphEl = page.locator(`${LIST} [data-index] [data-message-id="${ref.messageId}"] p`).nth(ref.paragraphIndex);
+      await expect(
+        paragraphEl,
+        `${label}: after the side panel closes, the same paragraph (message ${ref.messageId}, paragraph ${ref.paragraphIndex}) is visible`,
+      ).toBeVisible();
     });
   });
 
@@ -1654,7 +1659,23 @@ async function scrollToEnd(page: Page) {
     const state = await listState(page);
     const button = page.locator(`${LIST} button[aria-label="Return to latest"]`);
     if (state.distanceToEnd > PLACE_TOLERANCE_PX && (await button.count())) {
-      await button.first().click({ timeout: 2_000 }).catch(() => {});
+      try {
+        await button.first().click({ timeout: 2_000 });
+      } catch (err) {
+        // The button can vanish between the count and the click only when the
+        // list reached its end by itself; any other failed click is a setup
+        // failure with the click's original error.
+        const now = await listState(page);
+        if (now.distanceToEnd > PLACE_TOLERANCE_PX) {
+          const why = err instanceof Error ? err.message : String(err);
+          throw new Error(
+            `SETUP: the chat could not be scrolled to its end: the "Return to latest" button click failed; ` +
+            `the list is at scrollTop ${fmt(now.scrollTop)} px, scrollHeight ${fmt(now.scrollHeight)} px, ` +
+            `clientHeight ${fmt(now.clientHeight)} px, ${fmt(now.distanceToEnd)} px from the end. ${why}`,
+            { cause: err },
+          );
+        }
+      }
     }
     return (await listState(page)).distanceToEnd;
   }, { message: 'SETUP: the chat is at its end', timeout: 20_000 }).toBeLessThanOrEqual(PLACE_TOLERANCE_PX);
@@ -1878,8 +1899,22 @@ test.describe('a second side panel round on a long chat', () => {
 
     // Second panel round: the same panels-menu entry, open for 2.5 s while
     // scrollTop is read in steps and on every frame.
+    const roundTwo = await listState(page);
+    expect(
+      roundTwo.distanceToEnd,
+      `SETUP: ${label}: the person reads away from the end before the second panel opens: scrollTop ${fmt(roundTwo.scrollTop)} px, ` +
+      `scrollHeight ${fmt(roundTwo.scrollHeight)} px, clientHeight ${fmt(roundTwo.clientHeight)} px, ${fmt(roundTwo.distanceToEnd)} px from the end`,
+    ).toBeGreaterThan(PLACE_TOLERANCE_PX);
+    await expect(
+      page.getByTestId('stop-btn'),
+      `SETUP: ${label}: no answer is being written before the second panel opens`,
+    ).toHaveCount(0);
     await startScrollSampler(page);
     await openLibraryThroughTheMenu(page);
+    await expect(
+      page.getByTestId('chat-column'),
+      `SETUP: ${label}: the open panel covers the chat at phone width in the second round`,
+    ).toBeHidden();
     const openedAt = Date.now();
     const steps: { ms: number; scrollTop: number }[] = [{ ms: 0, scrollTop: (await listState(page)).scrollTop }];
     while (Date.now() - openedAt < 2500) {
@@ -1887,6 +1922,10 @@ test.describe('a second side panel round on a long chat', () => {
       steps.push({ ms: Date.now() - openedAt, scrollTop: (await listState(page)).scrollTop });
     }
     const trace = await stopScrollSampler(page);
+    expect(
+      trace.samples.length,
+      `SETUP: ${label}: the scrollTop sampler recorded readings while the second panel was open: ${trace.samples.length} readings over ${Math.round(trace.elapsed)} ms`,
+    ).toBeGreaterThanOrEqual(1);
     await closePanelLikeAPerson(page);
     const closeAt = Date.now();
     const waitUntil = async (ms: number) => {
@@ -1936,6 +1975,11 @@ test.describe('a second side panel round on a long chat', () => {
         );
       }
       expect(shot.text, `the same saved text line ${when} after the second side panel round`).toBe(line.text);
+      const paragraphEl = page.locator(`${LIST} [data-index] [data-message-id="${line.messageId}"] p`).nth(line.paragraphIndex);
+      await expect(
+        paragraphEl,
+        `${when} after the second side panel round closes, the paragraph being read (message ${line.messageId}, paragraph ${line.paragraphIndex}) is visible`,
+      ).toBeVisible();
       const moved = shot.top - line.top;
       expect(
         Math.abs(moved),
@@ -2037,7 +2081,24 @@ test.describe('menu click on the chat being read', () => {
     await expect(sessions, `${label}: the sessions menu opens`).toBeVisible({ timeout: 15_000 });
     const row = sessions.locator(`[data-testid="session-row"][data-session-id="${sessionId}"]`);
     await expect(row, `${label}: the chat being read is listed in the sessions menu`).toBeVisible({ timeout: 15_000 });
+    const directlyBefore = await readParagraphPlace(page, ref);
+    const samePlace =
+      directlyBefore.present
+      && directlyBefore.text === ref.text
+      && Math.abs(directlyBefore.top - ref.top) <= PLACE_TOLERANCE_PX;
+    expect(
+      samePlace,
+      `SETUP: ${label}: the reading place is still the same directly before choosing the chat from the menu: ` +
+      `paragraph ${ref.messageId}#${ref.paragraphIndex} was at top ${fmt(ref.top)} px before the menu opened (scrollTop ${fmt(before.scrollTop)} px); ` +
+      `directly before the click it is ${directlyBefore.present ? `at top ${fmt(directlyBefore.top)} px` : `not drawn (${directlyBefore.reason})`}, ` +
+      `text ${directlyBefore.text === ref.text ? 'the same' : `changed: "${directlyBefore.text.slice(0, 60)}…"`}, ` +
+      `list ${whereIsList(directlyBefore)} (scrollTop ${fmt(directlyBefore.scrollTop)} px, ${fmt(directlyBefore.distanceToEnd)} px from the end)`,
+    ).toBe(true);
     await row.getByRole('button', { name: /^Open / }).click({ timeout: 15_000 });
+    await expect(
+      sessions,
+      `${label}: the sessions menu closes after choosing the chat from the menu`,
+    ).toBeHidden({ timeout: 15_000 });
     await waitChatAfterMenuChoice(panel, sessionId, catchUpsBefore, label);
     await expectParagraphAfterMenuChoice(page, ref, before.scrollTop, label);
   });
@@ -2092,6 +2153,12 @@ test.describe('reload while reading', () => {
       `clientHeight ${fmt(end.clientHeight)} px, ${fmt(end.distanceToEnd)} px from the end`,
     ).toBeLessThanOrEqual(PLACE_TOLERANCE_PX);
 
+    const newestRow = page.locator(`${LIST} [data-index] [data-message-id="${NEWEST_SAVED_MESSAGE_ID}"]`);
+    await expect(
+      newestRow,
+      `${label}: the newest message ${NEWEST_SAVED_MESSAGE_ID} is visible after the reload`,
+    ).toBeVisible();
+
     const newest = await page.evaluate(({ listSel, messageId }) => {
       const list = document.querySelector<HTMLElement>(listSel);
       if (!list) return { found: false as const, reason: 'the chat list is not in the page' };
@@ -2105,7 +2172,7 @@ test.describe('reload while reading', () => {
         };
       }
       const r = el.getBoundingClientRect();
-      return { found: true as const, top: r.top, bottom: r.bottom, text: (el.textContent ?? '').trim(), listTop: lr.top, listBottom: lr.bottom };
+      return { found: true as const, top: r.top, bottom: r.bottom, height: r.height, text: (el.textContent ?? '').trim(), listTop: lr.top, listBottom: lr.bottom };
     }, { listSel: LIST, messageId: NEWEST_SAVED_MESSAGE_ID });
     if (!newest.found) {
       const digest = await visibleDigest(page);
@@ -2115,6 +2182,11 @@ test.describe('reload while reading', () => {
       newest.text.includes(NEWEST_SAVED_MESSAGE_ID),
       `${label}: the newest message row shows the newest saved message ${NEWEST_SAVED_MESSAGE_ID}: its text starts "${newest.text.slice(0, 60)}…"`,
     ).toBe(true);
+    expect(
+      newest.height,
+      `${label}: the newest message ${NEWEST_SAVED_MESSAGE_ID} has a height above 0 after the reload: row top ${fmt(newest.top)} px, ` +
+      `row bottom ${fmt(newest.bottom)} px, height ${fmt(newest.height)} px`,
+    ).toBeGreaterThan(0);
     expect(
       newest.top,
       `${label}: the newest message ${NEWEST_SAVED_MESSAGE_ID} is inside the visible chat list: row top ${fmt(newest.top)} px, row bottom ${fmt(newest.bottom)} px, ` +
