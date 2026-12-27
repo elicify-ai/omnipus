@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test'
 import type { SessionHistoryResponse } from '../../src/lib/api/generated/openapi-types'
 
 const SID = 'reduced-scroll-settle'
@@ -388,12 +388,12 @@ test('a fenced code block is readable and keeps its first-frame height when colo
   }
 })
 
-async function expectClipboard(page: Page, phase: string) {
+async function expectClipboard(page: Page, phase: string, expected = SINGLE_LINE) {
   const baseline = 'clipboard test control'
   await page.evaluate(text => navigator.clipboard.writeText(text), baseline)
   await page.getByRole('button', { name: 'Copy code to clipboard', exact: true }).click()
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { message: `Copy ${phase} gives exactly one copy of the original source` })
-    .toBe(SINGLE_LINE)
+    .toBe(expected)
 }
 
 test('code can be read and copied before and after colouring', async ({ browser }, info) => {
@@ -459,4 +459,67 @@ test('code remains readable and copyable when the colouring asset cannot load', 
   } finally {
     await context.close()
   }
+})
+
+async function readAndCopySpecialCode(browser: Browser, info: TestInfo, source: string) {
+  const context = await browser.newContext({ viewport: DESKTOP })
+  let release!: () => void
+  const held = new Promise<void>(done => { release = done })
+  try {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+    const page = await context.newPage()
+    let themeRequests = 0
+    await page.route(THEME, async route => { themeRequests++; await held; await route.continue() })
+    await watchBlockBeforeNavigation(page)
+    await routeSavedPages(page, savedPage(0, 1, 'latest', 0, source))
+    await openChat(page, DESKTOP)
+    await expect.poll(() => themeRequests, { message: 'SETUP: hold the real theme asset while inspecting plain code' }).toBe(1)
+    await expect.poll(async () => (await blockFrames(page))[0]?.coloured, {
+      message: 'SETUP: observe the first frame before the real colouring completes',
+    }).toBe(false)
+    const first = (await blockFrames(page))[0]!
+    const block = page.locator(`${LIST} ${COPY}`).locator('../..')
+    const screenshot = info.outputPath('special-characters-before-colouring.png')
+    await block.screenshot({ path: screenshot })
+    await info.attach('special-characters-before-colouring', { path: screenshot, contentType: 'image/png' })
+    await expectClipboard(page, 'while special characters await colouring', source)
+    release()
+    const last = await lastColouredFrame(page)
+    await expectClipboard(page, 'after special characters are coloured', source)
+    return { first, last }
+  } finally {
+    release()
+    await context.close()
+  }
+}
+
+test('special characters and CRLF stay exact without changing the coloured code height', async ({ browser }, info) => {
+  // The separators are literal fenced-source characters, not Markdown escapes.
+  const source = [
+    String.raw`const message = "say \"hello\"";`, '\r\n',
+    'note ends with a backslash\\', '\n',
+    '\t{ literal </style>; 🌱 }',
+  ].join('')
+  const { first, last } = await readAndCopySpecialCode(browser, info, source)
+  // CRLF and LF each describe one displayed line break. The separate Copy
+  // assertions require the original clipboard bytes, including CRLF.
+  const displayed = source.replace(/\r\n/g, '\n')
+  const codeText = (text: string) => {
+    const normalized = text.replace(/\r\n/g, '\n')
+    return normalized === `${displayed}\n` ? normalized.slice(0, -1) : normalized
+  }
+  expect.soft(codeText(first.paintedText), 'the first frame shows the exact source at its original displayed line breaks').toBe(displayed)
+  expect.soft(codeText(last.text), 'the coloured block contains the exact source at its original displayed line breaks').toBe(displayed)
+  expect.soft(Math.abs(last.height - first.height), `special characters keep the same height: ${first.height.toFixed(2)} → ${last.height.toFixed(2)} px`)
+    .toBeLessThanOrEqual(BLOCK_TOLERANCE_PX)
+})
+
+test('lone CR and form feed preserve readable characters and exact Copy; height is not checked', async ({ browser }, info) => {
+  const source = 'before lone CR\rafter lone CR\nbefore form feed\fafter form feed'
+  const { first, last } = await readAndCopySpecialCode(browser, info, source)
+  // Line placement for these two separators is not part of this test. All
+  // other characters must appear exactly once, in order, and Copy stays exact.
+  const withoutSeparators = (text: string) => text.replace(/[\r\n\f]/g, '')
+  expect.soft(withoutSeparators(first.paintedText), 'every non-separator character is visible before colouring').toBe(withoutSeparators(source))
+  expect.soft(withoutSeparators(last.text), 'every non-separator character remains after colouring').toBe(withoutSeparators(source))
 })
