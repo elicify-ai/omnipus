@@ -322,3 +322,30 @@ func TestLaneB12310ImageProviderFactsExplainsStoreFailures(t *testing.T) {
 		})
 	}
 }
+
+// B1 §4: an address for an uncatalogued provider is its own address;
+// a stored key still makes that configured row connected.
+func TestLaneB12310ImageProviderFactsTreatsUncataloguedAddressAsOwn(t *testing.T) {
+	laneB1BlockHTTP(t)
+	const provider, ref = "b1-fixture-uncatalogued-provider", "B1_UNCATALOGUED_FIXTURE_KEY"
+	if _, ok := CatalogEndpoint(provider, ""); ok {
+		t.Fatalf("fixture provider %q must be absent from the embedded catalog", provider)
+	}
+	store := laneB1FactsStore(t)
+	laneB1StoreValue(t, store, ref, laneB1FakeKey)
+	row := laneB1FactRow(provider, ref, laneB1FactsOwnAddress)
+	laneB1AssertProviderFacts(t, store, provider, images.ProviderFacts{Configured: true, Connected: true, OwnAddress: true}, row)
+}
+
+func TestLaneB12310ImageProviderFactsReturnsZeroForNilConfig(t *testing.T) {
+	laneB1BlockHTTP(t)
+	store := laneB1FactsStore(t)
+	defer func() {
+		if failure := recover(); failure != nil {
+			t.Fatalf("ImageProviderFacts(nil, …) panicked: %v; want zero facts", failure)
+		}
+	}()
+	if got := ImageProviderFacts(nil, store, laneB1FactsProvider); got != (images.ProviderFacts{}) {
+		t.Errorf("ImageProviderFacts(nil, …) = %+v, want zero facts", got)
+	}
+}

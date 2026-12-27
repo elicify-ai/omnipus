@@ -47,4 +47,45 @@ func TestLaneB12310ProviderDependentsNamesOnlyTheChosenProvider(t *testing.T) {
 			t.Errorf("other provider lists an image-model dependent: %+v; want none", dep)
 		}
 	}
+
+	// B1 §1 / §8 N2: a half pair is not a choice; padding a complete
+	// pair's provider does not change which provider the dependent names.
+	for _, tc := range []struct {
+		name, jsonPair string
+		storedPair     config.ImageCreationModel
+		wantImage      bool
+	}{
+		{"missing_model", `{"provider":"openrouter"}`, config.ImageCreationModel{Provider: "openrouter"}, false},
+		{"blank_model", `{"provider":"openrouter","model":"  "}`, config.ImageCreationModel{Provider: "openrouter", Model: "  "}, false},
+		{"padded_provider", `{"provider":" openrouter ","model":"same-slug"}`, config.ImageCreationModel{Provider: " openrouter ", Model: "same-slug"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			casePath := filepath.Join(t.TempDir(), "config.json")
+			data := `{"version":1,"agents":{"defaults":{"image_creation_model":` + tc.jsonPair + `}}}`
+			if writeErr := os.WriteFile(casePath, []byte(data), 0600); writeErr != nil {
+				t.Fatal(writeErr)
+			}
+			caseCfg, loadErr := config.LoadConfig(casePath)
+			if loadErr != nil {
+				t.Fatalf("load image model fixture: %v", loadErr)
+			}
+			if pair := caseCfg.Agents.Defaults.ImageCreationModel; pair == nil || *pair != tc.storedPair {
+				t.Fatalf("loaded fixture pair = %+v, want %+v", pair, tc.storedPair)
+			}
+			for _, provider := range []string{"openrouter", "anthropic"} {
+				var got, expected []gen.ProviderDependent
+				if tc.wantImage && provider == "openrouter" {
+					expected = want
+				}
+				for _, dep := range computeProviderDependents(caseCfg, provider) {
+					if dep.Role == gen.ProviderDependentRoleImage || dep.Id == id || dep.Name == "Image model" {
+						got = append(got, dep)
+					}
+				}
+				if !reflect.DeepEqual(got, expected) {
+					t.Errorf("%s image-model dependents = %+v, want %+v", provider, got, expected)
+				}
+			}
+		})
+	}
 }
