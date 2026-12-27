@@ -83,6 +83,5 @@ func assertInstalledMode1969(t *testing.T, boot, saved sandbox.Mode, want bool) 
 
 func installedEnforce1969(t *testing.T) bool {
 	t.Helper()
-	t.Fatal("BLOCKED: sandbox.SeccompEnforceInstalled() not implemented — required by spec section 1, T2")
-	return false
+	return sandbox.SeccompEnforceInstalled()
 }
