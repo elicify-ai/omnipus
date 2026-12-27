@@ -113,13 +113,33 @@ def toggle(driver, port, enabled, restart):
             and (not enabled or (state["available"] and state["supported"])))
 
 
+def approval_kind(frame):
+    args = frame.get("args") if isinstance(frame, dict) else None
+    kind = args.get("adr092_kind") if isinstance(args, dict) else None
+    return kind if kind in ("network_preflight", "blind_preflight") else "none"
+
+
+def approval_refusal(frame, session, agent, command):
+    if not isinstance(frame, dict) or frame.get("type") != "tool_approval_required":
+        return "no-card"
+    if frame.get("session_id") != session:
+        return "session"
+    if frame.get("agent_id") != agent:
+        return "agent"
+    args, actions = frame.get("args"), frame.get("offered_actions")
+    if (approval_kind(frame) == "none" or frame.get("tool_name") != "bash"
+            or not frame.get("approval_id") or not isinstance(actions, list) or "allow_once" not in actions):
+        return "kind"
+    if args.get("command") != command:
+        return "command"
+    hosts = args.get("hosts")
+    if not isinstance(hosts, list) or port_io.HOST not in hosts:
+        return "host"
+    return "none"
+
+
 def approval_matches(frame, session, agent, command):
-    args = frame.get("args")
-    return (frame.get("type") == "tool_approval_required" and frame.get("session_id") == session
-        and frame.get("agent_id") == agent and frame.get("tool_name") == "bash"
-        and bool(frame.get("approval_id")) and "allow_once" in frame.get("offered_actions", [])
-        and isinstance(args, dict) and args.get("command") == command
-        and args.get("adr092_kind") == "network_preflight")
+    return approval_refusal(frame, session, agent, command) == "none"
 
 
 def connected_step():
@@ -152,19 +172,25 @@ def drive(driver, host_port, container, data, services, port, label, mcp=False):
     if mcp:
         state = connected.prepare(host_port, token, step, driver.AGENT_ID)
         if state != "ready":
-            return "connected-not-ready", False
+            return "connected-not-ready", False, "none", "no-card"
     status, session = api(host_port, token, "POST", "/api/v1/sessions", {"agent_id": driver.AGENT_ID})
     if status != 201 or not isinstance(session, dict) or not session.get("id"):
-        return "chat-not-created", False
-    sid, approved = session["id"], [False]
+        return "chat-not-created", False, "none", "no-card"
+    sid, approved, diagnostic = session["id"], [False], ["none", "no-card"]
 
     def answer(frame):
-        if mcp or not approval_matches(frame, sid, driver.AGENT_ID, step["command"]):
+        diagnostic[:] = [approval_kind(frame), "kind"]
+        if mcp:
+            return False
+        diagnostic[1] = approval_refusal(frame, sid, driver.AGENT_ID, step["command"])
+        if not approval_matches(frame, sid, driver.AGENT_ID, step["command"]):
             return False
         status, body = api(host_port, token, "POST", "/api/v1/tool-approvals/" + frame["approval_id"],
                            {"action": "allow_once"})
         approved[0] = (status == 200 and isinstance(body, dict) and body.get("status") == "ok"
                        and body.get("action") == "allow_once")
+        if not approved[0]:
+            diagnostic[1] = "no-card"
         return approved[0]
 
     try:
@@ -176,13 +202,15 @@ def drive(driver, host_port, container, data, services, port, label, mcp=False):
                                      local_exec=execute)
             after = services.count(port)
     except (OSError, ValueError):
-        return "chat-failed", approved[0]
+        return "chat-failed", approved[0], *diagnostic
     _tries, call, text, rc, _ms, _lost = result
     if rc != 0 or call is None or text is None:
-        return "call-unverified", approved[0]
+        return "call-unverified", approved[0], *diagnostic
     if mcp and not driver.mock_model.mcp_call_offered(call.get("id")):
-        return "tool-not-offered", approved[0]
-    return seen_result(text, after - before), approved[0]
+        return "tool-not-offered", approved[0], *diagnostic
+    if diagnostic == ["none", "no-card"] and label not in ("blocked", "reblocked"):
+        diagnostic[1] = "none"
+    return seen_result(text, after - before), approved[0], *diagnostic
 
 
 def mode_matches(driver, port, mode):
@@ -224,11 +252,11 @@ def start(driver, args, pair, mode):
     return port, container, data
 
 
-def record(driver, results, row, seen, control, capable, approved):
+def record(driver, results, row, seen, control, capable, approved, card="none", refusal="none"):
     verdict, reason = judge(row, seen, control, capable, approved)
     results.append(verdict)
     driver.out(f"port-row name={row} seen={seen} network_approved={'yes' if approved else 'no'} "
-               f"result={verdict} reason={reason}")
+               f"card={card} refusal={refusal} result={verdict} reason={reason}")
     return verdict == "PASS"
 
 
@@ -244,14 +272,14 @@ def enforced(driver, context, off, services, off_ok, results):
     if (not isinstance(raw, dict) or raw.get("mode") != "enforce"
             or raw.get("kernel_sandbox_active") is not True):
         reason = capable if capable != "ready" else "mode-unverified"
-        driver.out("port-row name=blocked result=OPEN reason=" + reason)
+        driver.out("port-row name=blocked card=none refusal=no-card result=OPEN reason=" + reason)
         results.append("OPEN")
         return
     if not fresh_state(driver, port):
         results.append("OPEN")
         return
-    seen, approved = drive(driver, port, container, data, services, 5433, "blocked")
-    record(driver, results, "blocked", seen, off_ok, capable, approved)
+    seen, approved, card, refusal = drive(driver, port, container, data, services, 5433, "blocked")
+    record(driver, results, "blocked", seen, off_ok, capable, approved, card, refusal)
 
     def restart():
         return (driver.restart_container(container) and driver.wait_health(port)
@@ -264,25 +292,25 @@ def enforced(driver, context, off, services, off_ok, results):
         if not mode_matches(driver, port, "enforce"):
             results.append("OPEN")
             return
-        seen, approved = drive(driver, port, container, data, services, 5433, "enabled")
-        record(driver, results, "enabled", seen, off_ok, capable, approved)
-        seen, approved = drive(driver, port, container, data, services, 443, "web-control")
-        record(driver, results, "web-control", seen, off_ok, capable, approved)
+        seen, approved, card, refusal = drive(driver, port, container, data, services, 5433, "enabled")
+        record(driver, results, "enabled", seen, off_ok, capable, approved, card, refusal)
+        seen, approved, card, refusal = drive(driver, port, container, data, services, 443, "web-control")
+        record(driver, results, "web-control", seen, off_ok, capable, approved, card, refusal)
         off_port, off_container, off_data = off
-        seen, approved = drive(driver, off_port, off_container, off_data, services, 5433, "connected-off", mcp=True)
-        connector_ok = record(driver, results, "connected-off", seen, False, capable, approved)
-        seen, approved = drive(driver, port, container, data, services, 5433, "connected-enabled", mcp=True)
-        record(driver, results, "connected-enabled", seen, connector_ok, capable, approved)
+        seen, approved, card, refusal = drive(driver, off_port, off_container, off_data, services, 5433, "connected-off", mcp=True)
+        connector_ok = record(driver, results, "connected-off", seen, False, capable, approved, card, refusal)
+        seen, approved, card, refusal = drive(driver, port, container, data, services, 5433, "connected-enabled", mcp=True)
+        record(driver, results, "connected-enabled", seen, connector_ok, capable, approved, card, refusal)
     finally:
         disabled = toggle(driver, port, False, restart)
         driver.out("ports-toggle inactive_after_disable=" + ("yes" if disabled else "unknown"))
         if not disabled:
             results.append("OPEN")
     if disabled and mode_matches(driver, port, "enforce"):
-        seen, approved = drive(driver, port, container, data, services, 5433, "reblocked")
-        record(driver, results, "reblocked", seen, off_ok, capable, approved)
+        seen, approved, card, refusal = drive(driver, port, container, data, services, 5433, "reblocked")
+        record(driver, results, "reblocked", seen, off_ok, capable, approved, card, refusal)
     else:
-        driver.out("port-row name=reblocked result=OPEN reason=mode-unverified")
+        driver.out("port-row name=reblocked card=none refusal=no-card result=OPEN reason=mode-unverified")
         results.append("OPEN")
 
 
@@ -303,8 +331,8 @@ def run(driver, args, pair):
                 raise OSError("control mode unverified")
             if not fresh_state(driver, port):
                 raise OSError("control state unverified")
-            seen, approved = drive(driver, port, container, data, services, 5433, "off-control")
-            off_ok = record(driver, results, "off-control", seen, False, "ready", approved)
+            seen, approved, card, refusal = drive(driver, port, container, data, services, 5433, "off-control")
+            off_ok = record(driver, results, "off-control", seen, False, "ready", approved, card, refusal)
             active = start(driver, args, pair, "enforce")
             if active is None:
                 raise OSError("enforced setup failed")

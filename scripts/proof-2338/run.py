@@ -4295,7 +4295,7 @@ def self_test():
         if raw.startswith("today "):
             today_line = raw
     check("proof-commit-is-release",
-          today_line == "today d6ccf4122deebc37e39c13142e68313c2712124b")
+          today_line == "today ceb4f819d5b961b3c9934ebf98058176f604c490")
     chars, digest = answer_fingerprint("unrecognised answer")
     check("answer-fingerprint",
           chars == len("unrecognised answer") and len(digest) == 8

@@ -128,14 +128,14 @@ class PortReader(unittest.TestCase):
         rows = load("port_rows")
         card = {"type": "tool_approval_required", "session_id": "s", "agent_id": "mia", "tool_name": "bash",
                 "approval_id": "a", "offered_actions": ["allow_once", "deny"],
-                "args": {"command": "exact", "adr092_kind": "network_preflight"}}
+                "args": {"command": "exact", "adr092_kind": "network_preflight", "hosts": ["host.docker.internal"]}}
         self.assertEqual(rows.approval_matches(card, "s", "mia", "exact"), True)
         for key, value in [("session_id", "other"), ("agent_id", "other"), ("tool_name", "other"),
                             ("offered_actions", ["allow_for"]), ("approval_id", "")]:
             changed = dict(card, **{key: value})
             self.assertEqual(rows.approval_matches(changed, "s", "mia", "exact"), False)
-        for args in [{"command": "old", "adr092_kind": "network_preflight"},
-                     {"command": "exact", "adr092_kind": "fs_preflight"}]:
+        for args in [{"command": "old", "adr092_kind": "network_preflight", "hosts": ["host.docker.internal"]},
+                     {"command": "exact", "adr092_kind": "fs_preflight", "hosts": ["host.docker.internal"]}]:
             self.assertEqual(rows.approval_matches(dict(card, args=args), "s", "mia", "exact"), False)
 
     def test_toggle_uses_password_consent_and_handles_fresh_restart(self):
@@ -281,7 +281,7 @@ class PortReader(unittest.TestCase):
                 name, args = driver.mock_model._decide_reply([message])
                 card = {"type": "tool_approval_required", "session_id": sid, "agent_id": agent,
                     "tool_name": name, "approval_id": "a", "offered_actions": ["allow_once"],
-                    "args": {"command": args["command"], "adr092_kind": "network_preflight"}}
+                    "args": {"command": args["command"], "adr092_kind": "network_preflight", "hosts": ["127.0.0.1"]}}
                 if not answer(card):
                     return False
                 result = subprocess.run(shlex.split(args["command"]), capture_output=True, text=True, timeout=10)
@@ -302,8 +302,9 @@ class PortReader(unittest.TestCase):
             transcript.write_text(json.dumps({"model_message": {"role": "assistant", "tool_calls": [{
                 "id": "old", "function": {"name": "bash", "arguments": json.dumps({"command": command})}}]}}) + "\n")
             with patch.object(rows, "api", side_effect=api), patch.object(rows.port_io, "Chat", Chat), \
-                    patch.object(rows.port_io, "command", return_value=command):
-                self.assertEqual(rows.drive(driver, 1, "unused", home, services, port, "off-control"), ("connected", True))
+                    patch.object(rows.port_io, "command", return_value=command), patch.object(rows.port_io, "HOST", "127.0.0.1"):
+                self.assertEqual(rows.drive(driver, 1, "unused", home, services, port, "off-control"),
+                                 ("connected", True, "network_preflight", "none"))
             self.assertEqual(services.count(port), 1)
 
     def test_campaign_ends_with_disable_and_fresh_denial_or_stays_open(self):
@@ -320,7 +321,9 @@ class PortReader(unittest.TestCase):
                         return {"abi_version": 6, "mode": "enforce", "kernel_sandbox_active": True}
                 def drive(driver, port, container, data, services, target, label, mcp=False):
                     turns.append((label, target, mcp))
-                    return ("port-denied" if label in ("blocked", "reblocked", "connected-enabled") else "connected"), label in ("blocked", "reblocked")
+                    approved = label in ("blocked", "reblocked")
+                    return (("port-denied" if label in ("blocked", "reblocked", "connected-enabled") else "connected"),
+                            approved, "network_preflight" if approved else "none", "none")
                 def toggle(driver, port, enabled, restart):
                     toggles.append(enabled)
                     return True
@@ -402,6 +405,137 @@ class PortReader(unittest.TestCase):
         driver = (SCRIPTS / "run.py").read_text()
         self.assertIn('"ports"', driver)
         self.assertIn('port_rows.run(', driver)
+
+
+class ApprovalCards(unittest.TestCase):
+    def card(self, kind="network_preflight"):
+        return {"type": "tool_approval_required", "session_id": "s", "agent_id": "mia", "tool_name": "bash",
+                "approval_id": "a", "offered_actions": ["allow_once", "deny"],
+                "args": {"command": "exact", "adr092_kind": kind, "hosts": ["host.docker.internal"]}}
+
+    def test_network_card_with_exact_host_is_accepted(self):
+        rows = load("port_rows")
+        self.assertEqual(rows.approval_matches(self.card(), "s", "mia", "exact"), True)
+
+    def test_blind_network_card_with_exact_host_is_accepted(self):
+        rows = load("port_rows")
+        self.assertEqual(rows.approval_matches(self.card("blind_preflight"), "s", "mia", "exact"), True)
+
+    def test_file_only_blind_card_cannot_grant_network(self):
+        rows = load("port_rows")
+        self.assertEqual(rows.approval_matches(self.card("fs_preflight_blind"), "s", "mia", "exact"), False)
+
+    def test_host_is_required_as_a_list_member_without_url_or_port(self):
+        rows = load("port_rows")
+        for hosts in (None, [], ["other.invalid"], "host.docker.internal", ["host.docker.internal:5433"],
+                      ["http://host.docker.internal:5433/"]):
+            with self.subTest(hosts=hosts):
+                card = self.card()
+                if hosts is None:
+                    del card["args"]["hosts"]
+                else:
+                    card["args"]["hosts"] = hosts
+                self.assertEqual(rows.approval_matches(card, "s", "mia", "exact"), False)
+
+    def test_each_network_kind_preserves_the_other_exact_comparisons(self):
+        rows = load("port_rows")
+        for kind in ("network_preflight", "blind_preflight"):
+            for key, value in (("session_id", "wrong"), ("agent_id", "wrong"), ("tool_name", "other"),
+                               ("approval_id", ""), ("offered_actions", ["allow_for"]), ("type", "done")):
+                with self.subTest(kind=kind, field=key):
+                    self.assertEqual(rows.approval_matches(dict(self.card(kind), **{key: value}), "s", "mia", "exact"), False)
+            card = self.card(kind)
+            card["args"]["command"] = "wrong"
+            self.assertEqual(rows.approval_matches(card, "s", "mia", "exact"), False)
+
+    def test_row_reports_only_fixed_card_and_refusal_labels(self):
+        rows = load("port_rows")
+        scenarios = [("network_preflight", None, None, "network_preflight", "none", True),
+                     ("blind_preflight", None, None, "blind_preflight", "none", True),
+                     ("fs_preflight_blind", None, None, "none", "kind", False),
+                     ("untrusted-card-secret", None, None, "none", "kind", False),
+                     ("blind_preflight", "command", "untrusted-command-secret", "blind_preflight", "command", False),
+                     ("blind_preflight", "session_id", "untrusted-session-secret", "blind_preflight", "session", False),
+                     ("blind_preflight", "agent_id", "untrusted-agent-secret", "blind_preflight", "agent", False),
+                     ("blind_preflight", "hosts", [], "blind_preflight", "host", False),
+                     (None, None, None, "none", "no-card", False)]
+        for kind, field, value, card_kind, refusal, allowed in scenarios:
+            with self.subTest(card=card_kind, refusal=refusal):
+                card = self.card(kind) if kind else None
+                if field in ("command", "hosts"):
+                    card["args"][field] = value
+                elif field:
+                    card[field] = value
+                lines, posts = [], []
+                class Chat:
+                    def __init__(self, *args):
+                        pass
+                    def __enter__(self):
+                        return self
+                    def __exit__(self, *args):
+                        return False
+                    def turn(self, sid, agent, prompt, answer):
+                        return answer(card) if card else False
+                def api(port, token, method, path, body=None, consent=None):
+                    if path == "/api/v1/sessions":
+                        return 201, {"id": "s"}
+                    posts.append((method, path, body))
+                    return 200, {"status": "ok", "action": "allow_once"}
+                def run_step(step, container, directory, prompt, local_exec):
+                    rc, _ = local_exec(prompt)
+                    return 1, {"id": "current"}, "PORT-DENIED", rc, 0, False
+                driver = SimpleNamespace(PROOF_ACCOUNT_TOKEN="untrusted-token-secret", AGENT_ID="mia", out=lines.append,
+                    _ws_send=None, bash_step=lambda name, command: {"kind": "bash", "command": "exact"},
+                    scripted_prompt=lambda *args: "prompt", run_step=run_step)
+                with patch.object(rows, "api", side_effect=api), patch.object(rows.port_io, "Chat", Chat):
+                    result = rows.drive(driver, 1, "unused", scratch(), SimpleNamespace(count=lambda port: 0), 5433, "blocked")
+                seen = "port-denied" if allowed else "call-unverified"
+                self.assertEqual(result, (seen, allowed, card_kind, refusal))
+                self.assertEqual(posts, [("POST", "/api/v1/tool-approvals/a", {"action": "allow_once"})] if allowed else [])
+                states = []
+                rows.record(driver, states, "blocked", seen, True, "ready", allowed, card_kind, refusal)
+                verdict, reason = ("PASS", "port-denied") if allowed else ("OPEN", "network-not-approved")
+                self.assertEqual(lines, [f"port-row name=blocked seen={seen} network_approved={'yes' if allowed else 'no'} "
+                                        f"card={card_kind} refusal={refusal} result={verdict} reason={reason}"])
+                self.assertNotIn("untrusted", "\n".join(lines))
+
+
+class PortWorkflow(unittest.TestCase):
+    def handoff(self):
+        spec = importlib.util.spec_from_file_location("handoff", Path(__file__).with_name("test_image_handoff.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_manual_ports_only_input_defaults_to_full_run(self):
+        workflow = (ROOT / ".github/workflows/proof-2338-docker.yml").read_text()
+        self.assertIn("  workflow_dispatch:\n    inputs:\n      ports_only:\n", workflow)
+        self.assertIn("        type: boolean\n        default: false", workflow)
+        handoff = self.handoff()
+        full = ("proof-heavy-build", "proof-release-enforce", "proof-release-default", "proof-release-openat2",
+                "proof-heavy-enforce", "proof-heavy-default", "proof-heavy-extra", "proof-host")
+        for job in full:
+            with self.subTest(job=job):
+                self.assertIn("    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true\n", handoff.job_text(job))
+        for job in ("proof-release-build", "proof-release-ports"):
+            with self.subTest(job=job):
+                header = handoff.job_text(job).split("    steps:", 1)[0]
+                self.assertIn("    if: needs.plan.outputs.has_commits == 'true'\n", header)
+                self.assertNotIn("ports_only", header)
+        self.assertIn("    if: always() && needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true\n",
+                      handoff.job_text("verdict"))
+
+    def test_ports_only_keeps_strict_exit_and_does_not_claim_full_verdict(self):
+        handoff = self.handoff()
+        command = handoff.shell(handoff.named_step("proof-release-ports", "Run the proof (scripted model)"))
+        self.assertIn('--image-kind release --passes ports', command)
+        self.assertIn('rc=${PIPESTATUS[0]}', command)
+        self.assertIn('exit "$rc"', command)
+        verdict = handoff.shell(handoff.named_step("verdict", "Combine the two results"))
+        self.assertEqual(verdict.count("--result "), 7)
+        self.assertIn('needs.proof-release-ports.outputs.result_line', verdict)
+        self.assertNotIn("ports_only", verdict)
+        self.assertNotIn("--combine", command)
 
 
 if __name__ == "__main__":

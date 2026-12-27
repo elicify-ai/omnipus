@@ -60,6 +60,12 @@ on:
     branches:
       - teama/2338-docker-proof
   workflow_dispatch:
+    inputs:
+      ports_only:
+        description: "Run only the release image and port rows"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -218,7 +224,7 @@ jobs:
   proof-heavy-build:
     name: Build heavy image (${{ matrix.label }})
     needs: plan
-    if: needs.plan.outputs.has_commits == 'true'
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     strategy:
@@ -262,7 +268,7 @@ jobs:
   proof-release-enforce:
     name: Release rows (${{ matrix.label }})
     needs: [plan, proof-release-build]
-    if: needs.plan.outputs.has_commits == 'true'
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
@@ -386,7 +392,7 @@ jobs:
   proof-release-default:
     name: Release image default (${{ matrix.label }})
     needs: [plan, proof-release-build]
-    if: needs.plan.outputs.has_commits == 'true'
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
@@ -448,7 +454,7 @@ jobs:
   proof-release-openat2:
     name: Release openat2 and saved folder (${{ matrix.label }})
     needs: [plan, proof-release-build]
-    if: needs.plan.outputs.has_commits == 'true'
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
@@ -510,7 +516,7 @@ jobs:
   proof-heavy-enforce:
     name: Heavy rows (${{ matrix.label }})
     needs: [plan, proof-heavy-build]
-    if: needs.plan.outputs.has_commits == 'true'
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
@@ -572,7 +578,7 @@ jobs:
   proof-heavy-default:
     name: Heavy image default (${{ matrix.label }})
     needs: [plan, proof-heavy-build]
-    if: needs.plan.outputs.has_commits == 'true'
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
@@ -634,7 +640,7 @@ jobs:
   proof-heavy-extra:
     name: Heavy connected servers (${{ matrix.label }})
     needs: [plan, proof-heavy-build]
-    if: needs.plan.outputs.has_commits == 'true'
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
@@ -696,7 +702,7 @@ jobs:
   proof-host:
     name: Temp rows on the machine (${{ matrix.label }})
     needs: plan
-    if: needs.plan.outputs.has_commits == 'true'
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     strategy:
@@ -742,7 +748,7 @@ jobs:
   verdict:
     name: Both images
     needs: [plan, proof-release-enforce, proof-release-default, proof-release-openat2, proof-heavy-enforce, proof-heavy-default, proof-heavy-extra, proof-release-ports]
-    if: always() && needs.plan.outputs.has_commits == 'true'
+    if: always() && needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
