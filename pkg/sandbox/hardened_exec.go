@@ -62,6 +62,7 @@ import (
 	"log/slog"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -735,7 +736,51 @@ func mergeEnv(env []string, lim Limits) []string {
 		)
 	}
 
+	// The proxy login above is for this run only: git must not hand it to
+	// a credential helper to keep. Last, so it follows every git setting
+	// already in the environment.
+	if lim.EgressProxyAddr != "" && lim.EgressProxyToken != "" {
+		merged = append(merged, proxyLoginNotStoredEnv(merged, lim.EgressProxyAddr)...)
+	}
+
 	return merged
+}
+
+// proxyLoginNotStoredEnv returns the git environment settings that give the
+// proxy's own address (protocol, host and port, as in the proxy variables)
+// an empty credential helper list, so no helper is asked to store or give
+// the run's proxy login. They are added after the git settings already in
+// env (GIT_CONFIG_COUNT and its entries, from the person or Omnipus's own
+// logins), which stay as they are; the child sees the last GIT_CONFIG_COUNT.
+// An empty count is read as 0, as git does. Any other count git cannot read
+// is left alone and nil returned: git then refuses to run, so no login is
+// kept either.
+func proxyLoginNotStoredEnv(env []string, proxyAddr string) []string {
+	count := 0
+	for _, kv := range env {
+		name, value, _ := strings.Cut(kv, "=")
+		if name != "GIT_CONFIG_COUNT" && (runtime.GOOS != "windows" || !strings.EqualFold(name, "GIT_CONFIG_COUNT")) {
+			continue
+		}
+		if strings.TrimSpace(value) == "" {
+			count = 0 // git reads an empty count as no entries
+			continue
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 0 {
+			count = -1
+			continue
+		}
+		count = n
+	}
+	if count < 0 {
+		return nil
+	}
+	return []string{
+		fmt.Sprintf("GIT_CONFIG_KEY_%d=credential.http://%s.helper", count, proxyAddr),
+		fmt.Sprintf("GIT_CONFIG_VALUE_%d=", count),
+		"GIT_CONFIG_COUNT=" + strconv.Itoa(count+1),
+	}
 }
 
 // cappedBuffer is a bytes.Buffer wrapper that enforces a hard ceiling on
