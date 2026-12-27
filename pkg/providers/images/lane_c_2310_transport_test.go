@@ -20,8 +20,8 @@ func laneCFailure(t *testing.T, got Result, err error, wantCase FailureCase, wan
 	if got.Data != nil || got.Usage != (Usage{}) {
 		t.Errorf("refused response retained %d image bytes or token data, want zero Result", len(got.Data))
 	}
-	e, ok := err.(*Error)
-	if !ok || e == nil {
+	e, ok := errors.AsType[*Error](err)
+	if !ok || e == nil || reflect.TypeOf(err) != reflect.TypeFor[*Error]() {
 		t.Fatalf("Create error = %T %v, want *Error with case %s", err, err, wantCase)
 	}
 	if e.Case != wantCase || e.Kind() != wantKind {
@@ -365,7 +365,7 @@ func TestLaneC2310RecheckVetoReturnsSameErrorWithoutSending(t *testing.T) {
 			}
 			c.Recheck = func() error { order = append(order, "recheck"); return veto }
 			got, err := laneCCaller(t, c, old.URL, laneCGuard).Create(laneCWithGuard(t), laneCRequest(p))
-			if err != veto || got.Data != nil || got.Usage != (Usage{}) {
+			if err != veto || got.Data != nil || got.Usage != (Usage{}) { //nolint:errorlint // FR-16 requires the exact error, not an errors.Is match through a wrapper.
 				t.Errorf("got %d bytes, usage %v and error %p/%v, want no result and identical veto %p", len(got.Data), got.Usage, err, err, veto)
 			}
 			if !reflect.DeepEqual(order, []string{"signin", "recheck"}) {

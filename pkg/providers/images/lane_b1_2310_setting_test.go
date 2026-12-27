@@ -1,6 +1,7 @@
 package images
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,8 +70,8 @@ func laneB1Snapshot(pair *config.ImageCreationModel) *config.ImageCreationModel 
 	if pair == nil {
 		return nil
 	}
-	copy := *pair
-	return &copy
+	snapshot := *pair
+	return &snapshot
 }
 
 func laneB1AssertCheck(t *testing.T, old, next *config.ImageCreationModel, facts ProviderFacts, field, message string, wantFacts bool) {
@@ -97,8 +98,9 @@ func laneB1AssertCheck(t *testing.T, old, next *config.ImageCreationModel, facts
 		}
 		return
 	}
-	e, ok := err.(*SettingError)
-	if !ok || e == nil {
+	// The contract returns *SettingError itself, not a wrapper around it.
+	e, ok := errors.AsType[*SettingError](err)
+	if !ok || e == nil || reflect.TypeOf(err) != reflect.TypeFor[*SettingError]() {
 		t.Fatalf("check returned %T %v, want *SettingError{%q, %q}", err, err, field, message)
 	}
 	if e.Field != field || e.Message != message || e.Error() != message {
@@ -213,7 +215,11 @@ func TestLaneB12310UnrelatedSaveKeepsSignedOutModelWithoutLookingUpFacts(t *test
 		ProviderFacts{Configured: true, Connected: false}, "", "", false)
 	const nextPort = 17311
 	write, err := config.UpdateConfigFile(path, func(doc map[string]any) error {
-		doc["gateway"].(map[string]any)["port"] = nextPort
+		gateway, ok := doc["gateway"].(map[string]any)
+		if !ok || gateway == nil {
+			return errors.New("save fixture must have a gateway object")
+		}
+		gateway["port"] = nextPort
 		return nil
 	})
 	if err != nil || !write.Committed {
