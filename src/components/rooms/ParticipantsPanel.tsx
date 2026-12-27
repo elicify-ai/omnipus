@@ -12,9 +12,9 @@
 //   - Delete group (squads and ad-hoc groups);
 //   - "Invitation context": generating, the summary text, or
 //     "Invitation context: unavailable" (D20). The text is read only through
-//     the group record (getRoom): the panel refetches it when the live status
-//     turns ready and after every re-attach while the text may be stale; a
-//     failed fetch shows an error with Retry.
+//     the group record (getRoom): the panel refetches it when ready without
+//     text on open or on a status change, and after every re-attach while the
+//     text may be stale. A failed fetch shows an error with Retry.
 
 import { useEffect, useRef, useState } from 'react'
 import type { PanelContentProps } from '@/components/panel-shell/types'
@@ -150,17 +150,20 @@ function ParticipantsContent({ roomId, workspaceId }: { roomId: string; workspac
   const room = view.room
   const membership = useMembership({ id: roomId, workspace_id: workspaceId })
 
-  // FR-045 / FR-079: the live status wins over the record's; the text is
-  // refetched through getRoom when the status turns ready, and after every
-  // re-attach while it was generating or the text was never loaded.
+  // FR-045 / FR-079: the live status wins over the record's. A ready status
+  // can already be present on open, before the cached record has the text.
   const status: InvitationStatus | undefined = view.live?.invitationContextStatus ?? room?.invitation_context_status
   const snapshots = view.live?.snapshotCount ?? 0
-  const seen = useRef<{ status?: InvitationStatus; snapshots: number }>({ status, snapshots })
+  const seen = useRef<{ status?: InvitationStatus; snapshots: number } | null>(null)
   const refetch = view.roomQuery.refetch
   const hasText = !!room?.invitation_context?.text
   useEffect(() => {
     const previous = seen.current
     seen.current = { status, snapshots }
+    if (!previous) {
+      if (status === 'ready' && !hasText) void refetch({ cancelRefetch: false })
+      return
+    }
     const turnedReady = status === 'ready' && previous.status !== 'ready'
     const reattached = snapshots !== previous.snapshots && (status === 'generating' || (status === 'ready' && !hasText))
     if ((turnedReady && !hasText) || reattached) void refetch()

@@ -12,6 +12,7 @@ import userEvent from '@testing-library/user-event'
 import type { RoomDeliveryState, RoomEntryFrame, RoomMetaFrame } from '@/lib/api/generated/asyncapi-types'
 import type { PanelContentProps } from '@/components/panel-shell/types'
 import type { WsConnection } from '@/lib/ws'
+import { roomsQueryKeys } from '@/lib/api/rooms'
 import { queryClient } from '@/lib/queryClient'
 import { useConnectionStore } from '@/store/connection'
 import {
@@ -19,6 +20,7 @@ import {
   mountAt, openRoom, requiredExport, resetRealStores, ROOM_ID, room, snapshot, stopHarness, WS,
 } from '../../../tests/l1-room-ui/harness'
 
+const roomQueryStaleTime = queryClient.getDefaultOptions().queries?.staleTime
 let net: Network
 let connection: WsConnection | undefined
 let panelRoot: Root | undefined
@@ -119,6 +121,50 @@ describe('RoomScreen header and request states — FR-171/175/201; §6.11', () =
     expect(await within(jim).findByText('muted', { exact: true })).toBeVisible()
     expect(panel).not.toHaveTextContent(/\$/)
     expect(panel).not.toHaveTextContent(/incomplete/i)
+  })
+
+  it.each([
+    { scenario: 'reads and displays the ready summary once', text: 'The launch plan needs a second reviewer.' },
+    { scenario: 'does not keep reading when the ready record has no text', text: undefined },
+  ])('[#2310; FR-045] G3 late-open $scenario', async ({ text }) => {
+    // The harness removes the production freshness window; keep the first room read fresh on panel mount.
+    const testDefaults = queryClient.getDefaultOptions()
+    queryClient.setDefaultOptions({ ...testDefaults, queries: { ...testDefaults.queries, staleTime: roomQueryStaleTime } })
+    const detailKey = roomsQueryKeys.detail(ROOM_ID)
+    const roomReads = () => net.requests.filter(({ method, path }) => method === 'GET' && path === `/api/v1/rooms/${ROOM_ID}`).length
+    const generating = room({ invitation_context_status: 'generating' })
+    net.currentRoom = generating
+    const harness = await open(snapshot())
+    await waitFor(() => expect(queryClient.getQueryData(detailKey)).toEqual(generating))
+    expect(roomReads()).toBe(1)
+    expect(screen.queryByTestId('participants-panel')).not.toBeInTheDocument()
+
+    const ready = room({
+      invitation_context_status: 'ready',
+      invitation_context: { status: 'ready', author_agent_id: 'mia', ...(text === undefined ? {} : { text }) },
+    })
+    net.currentRoom = ready
+    await harness.emit(meta({ invitation_context_status: 'ready' }))
+    expect(roomReads()).toBe(1)
+    expect(queryClient.getQueryData(detailKey)).toEqual(generating)
+
+    await showParticipants()
+    const context = await screen.findByTestId('invitation-context')
+    expect(context).toHaveAttribute('data-status', 'ready')
+    await userEvent.setup().click(within(context).getByRole('button', { name: 'Invitation context' }))
+    const loadingBar = () => context.querySelector('[aria-hidden="true"][data-visible="true"]')
+    await waitFor(() => expect(roomReads(), `Group reads after opening; loading bar visible: ${!!loadingBar()}`).toBe(2))
+    await waitFor(() => expect(queryClient.getQueryState(detailKey)).toMatchObject({ data: ready, fetchStatus: 'idle' }))
+
+    if (text !== undefined) {
+      expect(await within(context).findByText(text, { exact: true })).toBeVisible()
+    } else {
+      await waitFor(() => expect(loadingBar()).toBeVisible())
+      await harness.emit(meta({ seq: 3, invitation_context_status: 'ready', muted: ['jim'] }))
+      expect(await screen.findByText('muted', { exact: true })).toBeVisible()
+      expect(within(context).queryByTestId('invitation-context-text')).not.toBeInTheDocument()
+    }
+    expect(roomReads(), 'One initial group read and one late-open read').toBe(2)
   })
 
   const labels: Array<{ state: RoomDeliveryState['state']; reason?: string; label: string }> = [
