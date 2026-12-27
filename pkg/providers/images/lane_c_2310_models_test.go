@@ -15,7 +15,8 @@ import (
 )
 
 type laneCModelRecord struct {
-	ID, Name     string
+	ID           string                `json:"id"`
+	Name         string                `json:"name"`
 	Architecture json.RawMessage       `json:"architecture"`
 	Params       map[string]laneCParam `json:"supported_parameters"`
 }

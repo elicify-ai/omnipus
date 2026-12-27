@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -89,8 +90,13 @@ func laneB1WriteAndReload(t *testing.T, path string, cfg *Config, want *ImageCre
 	// raw JSON: this catches a lost pair and a null erroneously written out.
 	defaults := laneB1Object(t, cfg.Agents.Defaults)
 	write, err := UpdateConfigFile(path, func(doc map[string]any) error {
-		doc["agents"].(map[string]any)["defaults"] = defaults
-		doc["gateway"].(map[string]any)["port"] = newPort
+		agents, agentsOK := doc["agents"].(map[string]any)
+		gateway, gatewayOK := doc["gateway"].(map[string]any)
+		if !agentsOK || agents == nil || !gatewayOK || gateway == nil {
+			return errors.New("save fixture must have agents and gateway objects")
+		}
+		agents["defaults"] = defaults
+		gateway["port"] = newPort
 		return nil
 	})
 	if err != nil || !write.Committed {
@@ -101,8 +107,8 @@ func laneB1WriteAndReload(t *testing.T, path string, cfg *Config, want *ImageCre
 			Defaults map[string]json.RawMessage `json:"defaults"`
 		} `json:"agents"`
 	}
-	if err := json.Unmarshal(write.Bytes, &wire); err != nil {
-		t.Fatalf("read actual saved JSON: %v", err)
+	if decodeErr := json.Unmarshal(write.Bytes, &wire); decodeErr != nil {
+		t.Fatalf("read actual saved JSON: %v", decodeErr)
 	}
 	raw, present := wire.Agents.Defaults[laneB1ImageKey]
 	if want == nil {
@@ -111,8 +117,8 @@ func laneB1WriteAndReload(t *testing.T, path string, cfg *Config, want *ImageCre
 		}
 	} else {
 		var pair map[string]any
-		if err := json.Unmarshal(raw, &pair); err != nil || !present || !reflect.DeepEqual(pair, map[string]any{"provider": want.Provider, "model": want.Model}) {
-			t.Errorf("saved pair = %s (%v), want a pair with exact provider and model %+v", raw, err, want)
+		if decodeErr := json.Unmarshal(raw, &pair); decodeErr != nil || !present || !reflect.DeepEqual(pair, map[string]any{"provider": want.Provider, "model": want.Model}) {
+			t.Errorf("saved pair = %s (%v), want a pair with exact provider and model %+v", raw, decodeErr, want)
 		}
 	}
 	loaded, err := LoadConfig(path)
@@ -154,8 +160,8 @@ func TestLaneB12310LegacyImageValuesDoNotChooseOrReplaceTheNewPair(t *testing.T)
 					if got.Agents.Defaults.MaxTokens != 3371 || got.Gateway.Port != 17310 {
 						t.Errorf("unrelated sentinels = (%d, %d), want (3371, 17310)", got.Agents.Defaults.MaxTokens, got.Gateway.Port)
 					}
-					if !reflect.DeepEqual(laneB1WithoutOldImage(t, got), laneB1WithoutOldImage(t, control)) {
-						t.Error("legacy inputs changed some serialized setting other than the two old fields")
+					if !reflect.DeepEqual(laneB1ComparableConfig(t, got), laneB1ComparableConfig(t, control)) {
+						t.Error("legacy inputs changed a serialized setting outside the two legacy fields and tools.web.roles_migrated_at")
 					}
 				})
 			}
@@ -163,12 +169,37 @@ func TestLaneB12310LegacyImageValuesDoNotChooseOrReplaceTheNewPair(t *testing.T)
 	}
 }
 
-func laneB1WithoutOldImage(t *testing.T, cfg *Config) map[string]any {
+func laneB1ComparableConfig(t *testing.T, cfg *Config) map[string]any {
 	t.Helper()
 	doc := laneB1Object(t, cfg)
-	defaults := doc["agents"].(map[string]any)["defaults"].(map[string]any)
+	defaults := laneB1NestedObject(t, doc, "agents", "defaults")
 	delete(defaults, "image_model")
 	delete(defaults, "image_model_fallbacks")
+
+	// Fresh defaults generate a timestamp on every load. Check the key and
+	// format on each side, then omit only its value from the comparison.
+	web := laneB1NestedObject(t, doc, "tools", "web")
+	const stamp = "roles_migrated_at"
+	saved, ok := web[stamp].(string)
+	if !ok {
+		t.Fatalf("tools.web.%s missing or not a string: %T", stamp, web[stamp])
+	}
+	if _, parseErr := time.Parse(time.RFC3339, saved); parseErr != nil {
+		t.Fatalf("tools.web.%s is not an RFC3339 time: %v", stamp, parseErr)
+	}
+	delete(web, stamp)
+	return doc
+}
+
+func laneB1NestedObject(t *testing.T, doc map[string]any, keys ...string) map[string]any {
+	t.Helper()
+	for _, key := range keys {
+		child, ok := doc[key].(map[string]any)
+		if !ok || child == nil {
+			t.Fatalf("serialized path %q: %q is missing or not an object", keys, key)
+		}
+		doc = child
+	}
 	return doc
 }
 

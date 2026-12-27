@@ -267,7 +267,7 @@ func TestLaneC2310RefreshFailureIsLoggedUnlessRecheckVetoWins(t *testing.T) {
 				t.Errorf("requests on sign-in failure = %d, want 0", n)
 			}
 			if veto {
-				if err != block || res.Data != nil || res.Usage != (Usage{}) {
+				if err != block || res.Data != nil || res.Usage != (Usage{}) { //nolint:errorlint // FR-16 requires the exact Recheck error even when sign-in failed.
 					t.Errorf("veto = %v with %d image bytes, want identical Recheck error and zero Result", err, len(res.Data))
 				}
 				return

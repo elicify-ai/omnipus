@@ -292,8 +292,9 @@ func TestLaneC2310GapRecheckLogsCleanCauseBeforeSending(t *testing.T) {
 	conn := laneCConnection(p.provider, 1024)
 	conn.Recheck = func() error { return veto }
 	got, err := laneCCaller(t, conn, srv.URL, laneCGuard).Create(laneCWithGuard(t), r)
-	if err != veto || got.Data != nil || got.Usage != (Usage{}) || count.Load() != 0 {
-		t.Errorf("after Recheck veto: unchanged error=%t data=%d usage=%+v requests=%d; want true/0/empty/0", err == veto, len(got.Data), got.Usage, count.Load())
+	sameError := err == veto //nolint:errorlint // FR-16 requires the exact Recheck error, not a wrapper.
+	if !sameError || got.Data != nil || got.Usage != (Usage{}) || count.Load() != 0 {
+		t.Errorf("after Recheck veto: unchanged error=%t data=%d usage=%+v requests=%d; want true/0/empty/0", sameError, len(got.Data), got.Usage, count.Load())
 	}
 	text := log()
 	laneCNoLogStrings(t, text, r.Prompt, laneCToken, laneCAccount)
