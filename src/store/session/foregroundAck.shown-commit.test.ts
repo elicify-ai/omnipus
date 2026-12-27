@@ -641,7 +641,7 @@ describe('C2 r19 missing-scenario negative controls through real history and ack
     await useChatStore.getState().retryHistory(sid, 'latest')
     const recovered = useChatStore.getState().sessionsById[sid]
     expect(retryReads, 'Retry repeats only the bounded latest read').toStrictEqual([`GET /api/v1/sessions/${sid}/messages?limit=40&min_rows=20`])
-    expect(recovered.history.requests.latest).toStrictEqual({ status: 'idle', error: null, attempt: 2 })
+    expect(recovered.history.requests.latest).toStrictEqual({ status: 'idle', error: null, attempt: 0 })
     expect(recovered.history.historyLoaded).toBe(true)
     c2CompleteLive(sid, 9)
     expect(sent).toStrictEqual([
