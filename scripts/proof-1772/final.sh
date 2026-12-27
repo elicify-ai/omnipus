@@ -146,6 +146,13 @@ case "$1" in
     esac
     npx playwright test "${specs[@]}" --config "$here/final.config.ts" --grep "$only" --repeat-each=3 ${LIST:+--list}
     ;;
+  app) # the app for a hands-on check, built with the Makefile of the repository
+    rm -rf pkg/gateway/spa build
+    npx vite build && cp -r dist/spa pkg/gateway/spa && [ -n "$(ls -A pkg/gateway/spa/assets)" ] || { echo "INVALID: the web part was not built"; exit 1; }
+    GOOS=linux GOARCH=amd64 make -o spa-embed build "VERSION=${commit:0:10}" "GIT_COMMIT=${commit:0:8}" || { echo "INVALID: the app was not built"; exit 1; }
+    (cd build && sha256sum omnipus-linux-amd64 | tee omnipus-linux-amd64.sha256) && ls -l build && build/omnipus-linux-amd64 version
+    go version -m build/omnipus-linux-amd64 | grep -E 'CGO_ENABLED|GOARCH|GOOS|-tags'
+    ;;
   fault) # no-growth|wrong-pin: the same test with a planted fault, which it must find: expected red
     back
     case "$2" in

@@ -5,7 +5,8 @@ name: Proof 1772 chat
 # name several versions of the product; they run one after the other on the same
 # machine, so that times and positions can be compared.
 #
-# Made-up data only. No key is needed and none is read. Nothing is uploaded.
+# Made-up data only. No key is needed and none is read. Only the job "final-app" uploads
+# something: the app it built from the public source, kept for one day.
 # Some runs are expected to be red (a version without the repair); they stay red.
 #
 # Trigger isolation: on push to this branch name only, or by hand; never on pull
@@ -40,7 +41,7 @@ jobs:
         id: plan
         run: |
           set -euo pipefail
-          runs="$(awk '!/^#/ && NF { if (NF < 4 || $3 !~ /^(page|gateway|check|unit|unit-go)$/ || seen[$1]++) { print "bad line: " $0 > "/dev/stderr"; exit 1 }
+          runs="$(awk '!/^#/ && NF { if (NF < 4 || $3 !~ /^(page|gateway|check|unit|unit-go|app)$/ || seen[$1]++) { print "bad line: " $0 > "/dev/stderr"; exit 1 }
             printf "{\"name\":\"%s\",\"needs\":\"%s\"}\n", $1, $3 }' scripts/proof-1772/runs.txt | jq -sc .)"
           echo "runs=$runs" | tee -a "$GITHUB_OUTPUT"
 
@@ -66,12 +67,12 @@ jobs:
         run: npm ci ${{ startsWith(matrix.run.needs, 'unit') && '--ignore-scripts' || '' }}
 
       - name: Install Playwright browsers
-        if: ${{ !startsWith(matrix.run.needs, 'unit') }}
+        if: ${{ !startsWith(matrix.run.needs, 'unit') && matrix.run.needs != 'app' }}
         timeout-minutes: 6
         run: bash scripts/ci-retry-once.sh npx playwright install chromium
 
       - name: Setup Go
-        if: matrix.run.needs == 'gateway' || matrix.run.needs == 'unit-go'
+        if: matrix.run.needs == 'gateway' || matrix.run.needs == 'unit-go' || matrix.run.needs == 'app'
         uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -90,3 +91,14 @@ jobs:
           NAME: ${{ matrix.run.name }}
           NODE_OPTIONS: "--max-old-space-size=4096"
         run: bash scripts/proof-1772/run.sh "$NAME"
+
+      - name: Keep the built app for one day
+        if: matrix.run.needs == 'app'
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-linux-amd64
+          path: |
+            build/omnipus-linux-amd64
+            build/omnipus-linux-amd64.sha256
+          if-no-files-found: error
+          retention-days: 1
