@@ -160,7 +160,9 @@ func goalReminderExecutionSettled(execution *executionDisposition) (bool, error)
 
 func (al *AgentLoop) reportGoalReminderAssessment(sessionID string, rec *goal.Goal, err error) {
 	if err != nil {
-		if !errors.Is(err, errGoalReminderObsolete) {
+		// An unread isolated copy is logged once per goal where it is read
+		// (goalCopyLook), not on every sweep (#1979 FR-032).
+		if !errors.Is(err, errGoalReminderObsolete) && !errors.Is(err, errGoalCopyUnread) {
 			al.reportGoalReadError(sessionID, "assess completed goal reminder (no new reminder dispatched)", err)
 		}
 		return

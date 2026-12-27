@@ -314,6 +314,25 @@ func (al *AgentLoop) wakePublicationInFlight(sessionID, outcomeID string) bool {
 	return inFlight
 }
 
+// sessionWakeInFlight reports whether any wake this process published for
+// sessionID has not been received yet (#1979: a completed helper keeps its
+// copy while its next input is on the way, as for finishingPending).
+func (al *AgentLoop) sessionWakeInFlight(sessionID string) bool {
+	if al.asyncNotifier == nil {
+		return false
+	}
+	prefix := sessionID + "\x00"
+	found := false
+	al.asyncNotifier.sessionWakes.Range(func(key, _ any) bool {
+		if k, ok := key.(string); ok && strings.HasPrefix(k, prefix) {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
+}
+
 func visibleSteeringReceiptIDs(ids []string) []string {
 	out := make([]string, len(ids))
 	for i, id := range ids {

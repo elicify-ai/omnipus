@@ -71,3 +71,28 @@ properties:
       Optional goal: criteria + Definition of Done for this delegation.
       Reuses the shape `create_task` already validates. The delegated session
       becomes goal-bearing when provided (ADR-091 I-2, D6).
+  isolation:
+    type: object
+    additionalProperties: false
+    required:
+      - repo
+    description: >
+      Optional (action="run" only). When present, the child works in its own
+      linked git worktree copy of the named repository instead of the shared
+      workspace folder. When absent, today's behaviour applies unchanged
+      (ADR-032): the child works in the shared workspace folder — or in the
+      parent's isolated copy when the parent has one and the child inherits
+      it (S8); native helper concurrency is unchanged, and the per-path run
+      lock applies to third-party program dispatches only. There is no "off"
+      value and no mode enum — absence is the off switch (CA-3).
+    properties:
+      repo:
+        type: string
+        minLength: 1
+        description: >
+          A path relative to the workspace root naming a git repository
+          inside that workspace, for example "work/my-project". Absolute
+          paths, ".." segments, paths that resolve outside the workspace,
+          and paths inside the isolated-copies folder are refused before
+          the child starts.
+        example: "work/my-project"

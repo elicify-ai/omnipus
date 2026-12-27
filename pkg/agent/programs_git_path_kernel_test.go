@@ -39,6 +39,7 @@ func TestProgramGitVersion_ActualRuntimePATH(t *testing.T) {
 		require.NoError(t, err)
 		prefix := places.Env
 		calls := filepath.Join(observe, "runtime-calls")
+		gitSettings := filepath.Join(observe, "git-settings")
 		probeDenial, runDenial := filepath.Join(observe, "probe-denial"), filepath.Join(observe, "command-denial")
 		canary := programsEnforceKernel(t, f)
 		old := programsWriteGit(t, filepath.Join(prefix, "bin"), fmt.Sprintf(`if [ "$#:$1" = 1:--version ]; then
@@ -47,11 +48,11 @@ printf 'git version 2.30.2\n'
 exit 0
 fi
 [ "$#" -eq 2 ] && [ "$1" = ls-remote ] && [ "$2" = https://github.com/o/r ] || exit 81
-[ "${GIT_CONFIG_COUNT+x}" != x ] || exit 82
+{ env | grep -E '^GIT_CONFIG_(COUNT|PARAMETERS|KEY_[0-9]+|VALUE_[0-9]+)=' | sort; printf 'proxy=%%s\n' "${HTTPS_PROXY##*@}"; } > %q
 [ "$GH_TOKEN" = tok_valid_12345 ] || exit 83
 %sprintf 'command\n' >> %q
 printf 'S27_RUNTIME_COMMAND\n'
-`, programsKernelReadAttempt(canary, probeDenial), calls, programsKernelReadAttempt(canary, runDenial), calls))
+`, programsKernelReadAttempt(canary, probeDenial), calls, gitSettings, programsKernelReadAttempt(canary, runDenial), calls))
 		view, err := environmentsetup.RuntimeEnvPaths(f.home, work)
 		require.NoError(t, err)
 		require.NotEmpty(t, view.BinDirs, "Given: actual runtime discovery, not a test-authored child PATH")
@@ -66,9 +67,21 @@ printf 'S27_RUNTIME_COMMAND\n'
 		require.Equal(t, "probe\ncommand\n", string(raw), "actual runtime executable was probed before the actual command")
 		programsAssertKernelDenied(t, canary, probeDenial)
 		programsAssertKernelDenied(t, canary, runDenial)
+		// #1979: the run's proxy login is never stored. Git gets one setting, for
+		// the proxy's own address (the last line: the proxy the command really
+		// has), an empty credential helper list. No login for github.com.
+		raw, err = os.ReadFile(gitSettings)
+		require.NoError(t, err)
+		require.Equal(t, []string{
+			"GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=credential.http://" + x.proxy.Addr() + ".helper",
+			"GIT_CONFIG_VALUE_0=",
+			"proxy=" + x.proxy.Addr(),
+		}, strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n"), "S27: the only git setting of an old runtime git")
+		require.NotContains(t, string(raw), "github.com", "S27: no managed login for an old runtime git")
 		raw, err = os.ReadFile(gatewayLog)
 		require.NoError(t, err)
 		require.Equal(t, "gateway-version\n", string(raw), "the control ran host git once; the real turn did NOT probe host git")
-		t.Log("S27 runtime_PATH_version=2.30.2 gateway_PATH_version=2.43.0 config_count_absent=true actual_probe_kernel_denied=true actual_command_kernel_denied=true")
+		t.Log("S27 runtime_PATH_version=2.30.2 gateway_PATH_version=2.43.0 managed_git_login_absent=true actual_probe_kernel_denied=true actual_command_kernel_denied=true")
 	})
 }
