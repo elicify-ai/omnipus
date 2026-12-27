@@ -1,0 +1,7 @@
+tree f67f766bdeee04b2b767b8c991cb3fb1d0ab0ae1
+parent c1ef269c6a4e3a5080bfd9f79e6c14878b141391
+parent 100c0e5695e3afb2649b993b2d8b06b9816650cf
+author Daniel Piatkowski <10800669+daniel-piatkowski-ai@users.noreply.github.com> 1798379929 +0000
+committer Daniel Piatkowski <10800669+daniel-piatkowski-ai@users.noreply.github.com> 1798379929 +0000
+
+Merge branch 'release/v0.1.1' into fix/1772-long-chat-scroll

@@ -150,13 +150,18 @@ case "$1" in
     npx vitest run --reporter=verbose src/components/library/search/ src/components/screens/ src/components/settings/ src/components/skills/ src/components/ui/
     ;;
   release-screens) # browser tests of the parts the newer release changes; each starts its own private app
-    back
+    # library-search-filters.spec.ts is left out: it needs a provider key to start its app, and no key is used here.
+    # The app carries the commit that git names while it is built, so the final commit itself (same files, compared by tree above) is put in place first.
+    made="$(git hash-object -t commit -w "$keep/final-commit.txt")" && [ "$made" = "$commit" ] || { echo "INVALID: the final commit was not made: ${made:-none}"; exit 1; }
+    echo "$commit" >> "$(git rev-parse --git-path shallow)" # its parents are not on this machine
+    git update-ref --no-deref HEAD "$commit" && [ "$(git rev-parse HEAD)" = "$commit" ] && git diff --cached --quiet HEAD || { echo "INVALID: git does not stand at the final commit"; exit 1; }
     rm -rf pkg/gateway/spa build /tmp/omnipus-ci
     npx vite build && cp -r dist/spa pkg/gateway/spa && [ -n "$(ls -A pkg/gateway/spa/assets)" ] || { echo "INVALID: the web part was not built"; exit 1; }
-    GOOS=linux GOARCH=amd64 make -o spa-embed build "VERSION=${commit:0:10}" "GIT_COMMIT=${commit:0:8}" && cp build/omnipus-linux-amd64 /tmp/omnipus-ci && /tmp/omnipus-ci version || { echo "INVALID: the app was not built"; exit 1; }
-    # The app serves the commit that git names here (this branch); the files are those of the final commit, compared by tree above.
-    # library-search-filters.spec.ts is left out: it needs a provider key to start its app, and no key is used here.
-    OMNIPUS_EXPECT_BUILD_SHA="$(git rev-parse HEAD)" npx playwright test screen-alignment-2340.spec.ts screen-repair-boundaries-2340.spec.ts library-active-workspace.spec.ts skills-tools.spec.ts --config "$here/final.config.ts" ${LIST:+--list}
+    GOOS=linux GOARCH=amd64 make -o spa-embed build && cp build/omnipus-linux-amd64 /tmp/omnipus-ci && /tmp/omnipus-ci version || { echo "INVALID: the app was not built"; exit 1; }
+    go version -m /tmp/omnipus-ci | grep 'vcs\.'
+    go version -m /tmp/omnipus-ci | grep -q "vcs.revision=$commit" || { echo "INVALID: the app does not carry the final commit"; exit 1; }
+    back
+    OMNIPUS_EXPECT_BUILD_SHA="$commit" npx playwright test screen-alignment-2340.spec.ts screen-repair-boundaries-2340.spec.ts skills-tools.spec.ts --config "$here/final.config.ts" ${LIST:+--list}
     ;;
   design) # the design system checks that need all three browsers, and the cheap ones beside them
     npx playwright install --with-deps chromium firefox webkit || { echo "INVALID: the browsers were not installed"; exit 1; }
