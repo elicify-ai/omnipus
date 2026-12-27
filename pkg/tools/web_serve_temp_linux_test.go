@@ -335,3 +335,69 @@ func TestWebServeKeepsExplicitAndInheritedTempControl(t *testing.T) {
 		})
 	}
 }
+
+func TestWebServePreparedChildUsesGatewayTMPDIROrWorkFolderDefault(t *testing.T) {
+	if linkRuleSandboxedTool(t) {
+		return
+	}
+	if !sandbox.StartLockedConfines() {
+		t.Fatal("the preview child must start with kernel confinement active")
+	}
+	for _, tc := range []struct {
+		name       string
+		gatewaySet bool
+	}{
+		{name: "gateway_temp_inherited_and_writable", gatewaySet: true},
+		{name: "unset_gateway_temp_gets_work_folder_default"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home, work, _ := cacheToolFixture(t)
+			linkRuleRegisterBase(t, home)
+			want, _, _ := devTempPaths(home)
+			script := `printf '%s' "${TMPDIR-}" > observed-temp` + "\n"
+			const marker, markerBytes = "preview-temp-proof", "dev-temp-ready"
+			if tc.gatewaySet {
+				want = filepath.Join(work, "chosen-temp")
+				if err := os.Mkdir(want, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("TMPDIR", want)
+				// Write only when the child receives the requested fixture path.
+				script += fmt.Sprintf("if [ \"${TMPDIR-}\" = %q ]; then printf '%%s' %q > \"$TMPDIR/%s\"; fi\n",
+					want, markerBytes, marker)
+			} else {
+				t.Setenv("TMPDIR", "") // Preserve the original value for cleanup.
+				if err := os.Unsetenv("TMPDIR"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cacheToolWrite(t, filepath.Join(work, "read-prepared-temp.sh"), script)
+			tempEnv, policy, err := prepareDevServer(fspolicy.FSPolicy{WorkDir: work, Scope: fspolicy.FSScopeConfined})
+			if err != nil || policy == nil {
+				t.Fatalf("prepare confined preview: policy=%v err=%v", policy != nil, err)
+			}
+			const port int32 = 18000
+			env := append([]string{fmt.Sprintf("PORT=%d", port), "HOST=127.0.0.1"}, tempEnv...)
+			cmd, err := (&WebServeTool{}).spawnDevChild("sh read-prepared-temp.sh", work, env, port, policy)
+			if err != nil {
+				t.Fatalf("start prepared preview child: %v", err)
+			}
+			if err = cmd.Wait(); err != nil {
+				t.Fatalf("prepared preview child failed: %v", err)
+			}
+			got, err := os.ReadFile(filepath.Join(work, "observed-temp"))
+			if err != nil {
+				t.Fatalf("read TMPDIR reported by preview child: %v", err)
+			}
+			if string(got) != want {
+				t.Fatalf("dev-server TMPDIR = %q, want %q", got, want)
+			}
+			if tc.gatewaySet {
+				if len(tempEnv) != 0 {
+					t.Errorf("configured TMPDIR must be inherited without a prepared override, got %q", tempEnv)
+				}
+				cacheToolBytes(t, filepath.Join(want, marker), markerBytes)
+			}
+		})
+	}
+}

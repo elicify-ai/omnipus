@@ -140,7 +140,10 @@ func TestMCPRetrySlowAnswerSurvivesActualHTTPWriteDeadline(t *testing.T) {
 	}
 	api, work := retryFixture(t, "permissive")
 	// The actual TCP server's 30-second ceiling is scaled to 50 ms.
-	const former, delay, stdio, slack = 50 * time.Millisecond, 250 * time.Millisecond, time.Second, 300 * time.Millisecond
+	const former, delay, stdio = 50 * time.Millisecond, 250 * time.Millisecond, time.Second
+	// A server built with -race waits about one second before it exits. The
+	// slowest measured answer took 1.4 s; the write deadline here is 5 s.
+	const slack = 4 * time.Second
 	retryLimits(t, stdio, 100*time.Millisecond, slack)
 	cfg := retryCfg(t, filepath.Join(work, "write-deadline"), "serve", delay, false)
 	retryConfigure(t, api, "write-deadline", cfg, false)
@@ -158,7 +161,7 @@ func TestMCPRetrySlowAnswerSurvivesActualHTTPWriteDeadline(t *testing.T) {
 	url := startReloadWaitDeadlineTestServer(t, handler, former, 3*time.Second)
 	transport := &http.Transport{DisableKeepAlives: true}
 	t.Cleanup(transport.CloseIdleConnections)
-	client := &http.Client{Transport: transport, Timeout: 3 * time.Second}
+	client := &http.Client{Transport: transport, Timeout: stdio + slack + 3*time.Second}
 	control, controlErr := client.Get(url + "/unextended-control")
 	if control != nil {
 		require.NoError(t, control.Body.Close())

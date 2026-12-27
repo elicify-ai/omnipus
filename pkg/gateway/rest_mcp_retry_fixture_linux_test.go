@@ -344,7 +344,7 @@ func retryFixture(t *testing.T, mode string) (*restAPI, string) {
 		cmd.Env = sandbox.ScrubGatewayEnv()
 		var output bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &output, &output
-		require.NoError(t, sandbox.StartLocked(cmd), output.String())
+		require.NoError(t, sandbox.StartLocked(cmd))
 		require.NoError(t, cmd.Wait(), "actual allowed-workspace / denied-HOME control: %s", output.String())
 	}
 	return api, work
