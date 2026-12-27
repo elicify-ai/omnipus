@@ -53,7 +53,7 @@ const FIXED_TOP_PX = 16;
 const FIXED_END_PX = 8;
 const PLACE_TOLERANCE_PX = 1;
 // After one turn of the phone and back, the top line was measured 1.86 px
-// lower, every time and on every build tried. This row guards against losing
+// lower in every try on the version that lands. This row guards against losing
 // the line: it allows up to 2 px of movement.
 const TURN_PLACEMENT_TOLERANCE_PX = 2;
 
@@ -916,9 +916,7 @@ async function olderPageUnderPanel(panel: Panel) {
       `paragraph ${ref.messageId}#${ref.paragraphIndex} at top ${fmt(ref.top)} px`,
     );
     await openNamedPanel(page, 'library', beforeList);
-    const olderPages = () => traffic.pages.filter((p) => {
-      try { return p.status === 200 && new URL(p.url).searchParams.has('before'); } catch { return false; }
-    });
+    const olderPages = () => traffic.pages.filter((p) => p.status === 200 && new URL(p.url).searchParams.has('before'));
     const olderBefore = olderPages().length;
     held.release();
     await expect.poll(
@@ -1662,14 +1660,21 @@ async function scrollToEnd(page: Page) {
       try {
         await button.first().click({ timeout: 2_000 });
       } catch (err) {
-        // The button can vanish between the count and the click only when the
-        // list reached its end by itself; any other failed click is a setup
-        // failure with the click's original error.
+        // A click may fail only because the button vanished when the list
+        // reached its end by itself: the button must be gone and the list at
+        // its end. Any other failed click is a setup failure.
         const now = await listState(page);
-        if (now.distanceToEnd > PLACE_TOLERANCE_PX) {
+        const buttonsLeft = await button.count();
+        if (buttonsLeft === 0 && now.distanceToEnd <= PLACE_TOLERANCE_PX) {
+          console.log(
+            `[scrollToEnd] the "Return to latest" click failed but the button is gone and the list is at its end: ` +
+            `scrollTop ${fmt(now.scrollTop)} px, ${fmt(now.distanceToEnd)} px from the end`,
+          );
+        } else {
           const why = err instanceof Error ? err.message : String(err);
           throw new Error(
             `SETUP: the chat could not be scrolled to its end: the "Return to latest" button click failed; ` +
+            `${buttonsLeft} "Return to latest" button(s) in the list; ` +
             `the list is at scrollTop ${fmt(now.scrollTop)} px, scrollHeight ${fmt(now.scrollHeight)} px, ` +
             `clientHeight ${fmt(now.clientHeight)} px, ${fmt(now.distanceToEnd)} px from the end. ${why}`,
             { cause: err },
