@@ -76,6 +76,32 @@ case "$1" in
     sha256sum src/components/chat/markdown-shared.tsx tests/e2e/chat-scroll-settle.spec.ts tests/e2e/chat-message-order.late-pages.spec.ts
     npx playwright test tests/e2e/chat-scroll-settle.spec.ts tests/e2e/chat-message-order.late-pages.spec.ts --config "$here/final.config.ts" ${LIST:+--list}
     ;;
+  old-list) # crash|rest|hand-back [without]: the list as the release has it, to see that the crash tests turn red; without: the repair taken out as well
+    back
+    release=ceb4f819d5b961b3c9934ebf98058176f604c490
+    old=(src/components/chat/{ChatMessageList.tsx,HistoryBoundary.tsx,useHistoryViewport.ts} src/lib/chat-history-sizing.ts src/components/panel-shell/SidePanelShell.tsx)
+    [ "${3:-}" != without ] || old+=(src/components/chat/markdown-shared.tsx)
+    git checkout -q "$release" -- "${old[@]}" || { echo "INVALID: the files of the release could not be put in"; exit 1; }
+    echo "from the release:"; git diff --stat "$have" -- . ":!$here"
+    [ "$(git diff --name-only "$have" -- . ":!$here" | wc -l)" = "${#old[@]}" ] || { echo "INVALID: not exactly these files changed"; exit 1; }
+    sha256sum "${old[@]}"
+    case "$2" in
+      crash) specs=(tests/e2e/chat-crash-{measure-loop,roundtrip}.spec.ts); only=. ;;
+      rest) specs=(tests/e2e/chat-scroll-settle.spec.ts); only='maximum-update-depth|comes to rest' ;;
+      hand-back)
+        sha256sum tests/e2e/chat-helper-hand-back.spec.ts
+        rm -f /tmp/omnipus-ci
+        npx vite build > "$keep/build.log" 2>&1 && rm -rf pkg/gateway/spa && cp -r dist/spa pkg/gateway/spa && [ -n "$(ls -A pkg/gateway/spa/assets)" ] &&
+          CGO_ENABLED=0 go build -tags goolm,stdjson -o /tmp/omnipus-ci ./cmd/omnipus || { tail -n 40 "$keep/build.log"; echo "INVALID: the app was not built"; exit 1; }
+        sha256sum /tmp/omnipus-ci
+        bash "$here/hand-back.sh" --repeat-each=3
+        exit $?
+        ;;
+      *) echo "INVALID: unknown tests ${2:-}"; exit 1 ;;
+    esac
+    sha256sum "${specs[@]}"
+    npx playwright test "${specs[@]}" --config "$here/final.config.ts" --grep "$only" --repeat-each=2 ${LIST:+--list}
+    ;;
   streaming) # a measurement, no test: A is the final version, B the same with the repair taken out
     back
     build() {
