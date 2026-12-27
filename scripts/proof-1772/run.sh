@@ -94,6 +94,7 @@ for entry in "${list[@]}"; do
     export OMNIPUS_BINARY="$PWD/$here/server.sh"
     rm -rf /tmp/proof-servers
   fi
+  export PROOF_VERSION="$version"
   log="$RUNNER_TEMP/$version.log"
   echo "$run"
   bash -c "$run" 2>&1 | tee "$log" | cut -c1-3000 # one test prints very long lines
@@ -104,7 +105,7 @@ for entry in "${list[@]}"; do
     [ "$needs" != gateway ] || show_servers
   fi
   counts=""
-  [ "$needs" = check ] || counts="$(python3 -I "$here/count.py" "$log" && python3 -I "$here/tries.py" "$log")"
+  [ "$needs" = check ] || counts="$(python3 -I "$here/count.py" "$log" && python3 -I "$here/tries.py" "$log" && python3 -I "$here/ends.py" "$log")"
   summary+=("$entry: exit=$code $counts")
 done
 

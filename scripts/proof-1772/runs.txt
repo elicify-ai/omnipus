@@ -30,3 +30,7 @@
 #ready crash-long-two release*5,ours*20 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|two large saved answers'
 #ready crash-long-mixed release*5,ours*20 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|mixed saved answers'
 #ready panel-last release*2,ours*10,release,ours gateway bash scripts/proof-1772/panel.sh
+
+# an answer ends close to the moment a side panel is closed; first a short trial
+end-trial-second E gateway PANEL=browser SECOND=yes STEPS=-150,0,150 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+end-trial-none E gateway PANEL=browser SECOND=no STEPS=-150,0,150 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts

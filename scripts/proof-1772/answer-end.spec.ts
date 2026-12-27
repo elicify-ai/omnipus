@@ -1,0 +1,309 @@
+// Issue #1772: does the line a person reads jump when an answer ends close to
+// the moment a side panel is closed?
+//
+// 375 px wide, a saved chat with rows of very different heights and tool cards,
+// real app and real server. The model is a local stand-in with made-up text.
+// One test is one step: the answer ends STEP ms after the panel is closed
+// (negative: before). Two answers finish while the person reads before the first
+// measured one. A try whose answer did not end within 25 ms of the wanted moment
+// is invalid: it is printed and counted, and another one is made (six at most).
+//
+// PANEL=browser|library  SECOND=yes|no (a second message waits and goes out when
+// the first answer ends)  STEPS=-300,-250,...
+//
+// "The answer ends" is the moment its last message reaches the page: the frame
+// "done", or with a second message waiting the frame with the last words, because
+// "done" then comes only after the second answer.
+
+import { execFileSync } from 'node:child_process'
+import path from 'node:path'
+import { expect, test, type Page } from '@playwright/test'
+import { GatewayProcess } from '../../tests/e2e/fixtures/gateway-process'
+import { E2E_FALLBACK } from '../../tests/e2e/fixtures/e2e-model'
+import { startHeldStreamProvider, type HeldStreamProvider } from '../../tests/e2e/fixtures/held-stream-provider'
+import { createTerminalSession } from '../../tests/e2e/fixtures/terminal-outcome-acceptance'
+import { openSessionByDeepLink } from '../../tests/e2e/fixtures/session-setup'
+import { chatInput, openSidebar } from '../../tests/e2e/fixtures/selectors'
+
+const LIST = '[data-testid="virtualized-message-list"]'
+const LAST_WORD = 'ANSWERENDSHERE'
+const PANEL = process.env.PANEL === 'library' ? 'library' : 'browser'
+const SECOND = process.env.SECOND === 'yes'
+const STEPS = (process.env.STEPS ?? '0').split(',').map(Number)
+const WINDOW_MS = 25
+const VALID_WANTED = 3
+const TRIES_MAX = 6
+const READ_ABOVE_END_PX = 4800
+const answerPrompt = (n: number) => `stand-in answer ${String(n).padStart(2, '0')}`
+const secondPrompt = (n: number) => `stand-in follow-up ${String(n).padStart(2, '0')}`
+
+interface Shot { st: number; sh: number; ch: number; w: number; moved: number | null; drawnRows: number }
+interface Recorder {
+  frames: { type: string; at: number; last: boolean }[]
+  line?: HTMLElement
+  lineAt: { id: string; index: number; text: string; top: number }
+  run(offset: number, latency: number, second: boolean): Promise<{ close: number; end: number; release: number; done: number | null; firstMove: number | null; maxMove: number; at1: Shot; at5: Shot; lastEvents: string }>
+  shot(): Shot
+  onEnd?: () => void
+}
+declare global { interface Window { __rec: Recorder; __finishAnswer(): Promise<void> } }
+
+test.describe.configure({ retries: 0 })
+test.use({ viewport: { width: 375, height: 812 }, storageState: { cookies: [], origins: [] } })
+
+function installRecorder(lastWord: string, listSel: string) {
+  const rec = { frames: [] as { type: string; at: number; last: boolean }[], lineAt: { id: '', index: 0, text: '', top: 0 } } as Recorder
+  window.__rec = rec
+  const Native = window.WebSocket
+  // Only listens: every socket and every message stays the real one.
+  window.WebSocket = class extends Native {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(url, protocols)
+      this.addEventListener('message', event => {
+        if (typeof event.data !== 'string') return
+        const type = /"type":"([a-z_]+)"/.exec(event.data.slice(-4000))?.[1] ?? '?'
+        const real = (() => { try { return String((JSON.parse(event.data) as { type?: string }).type) } catch { return type } })()
+        rec.frames.push({ type: real, at: performance.now(), last: event.data.includes(lastWord) && real !== 'message' })
+        rec.onEnd?.()
+      })
+    }
+  }
+  const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
+  const lineTop = () => {
+    let element = rec.line
+    if (!element?.isConnected) {
+      const message = [...document.querySelectorAll<HTMLElement>(`${listSel} [data-index] [data-message-id]`)].find(row => row.dataset.messageId === rec.lineAt.id)
+      element = message ? [...message.querySelectorAll('p')][rec.lineAt.index] : undefined
+      if (element && element.textContent !== rec.lineAt.text) element = undefined
+    }
+    const box = element?.getBoundingClientRect()
+    return box && box.height > 0 ? box.top : null
+  }
+  rec.shot = () => {
+    const list = document.querySelector<HTMLElement>(listSel)
+    const top = lineTop()
+    return { st: list?.scrollTop ?? -1, sh: list?.scrollHeight ?? -1, ch: list?.clientHeight ?? -1, w: list?.clientWidth ?? -1,
+      moved: top === null ? null : Math.round((top - rec.lineAt.top) * 100) / 100, drawnRows: list?.querySelectorAll('[data-index]').length ?? 0 }
+  }
+  rec.run = async (offset, latency, second) => {
+    const button = document.querySelector<HTMLElement>('[data-testid="panel-close"]')
+    if (!button) throw new Error('SETUP: no close button')
+    rec.frames.length = 0
+    let close = 0, end = 0, release = 0
+    const ended = new Promise<void>(resolve => {
+      rec.onEnd = () => {
+        const frame = rec.frames.at(-1)!
+        if (end || !(second ? frame.last : frame.type === 'done')) return
+        end = frame.at
+        resolve()
+      }
+    })
+    const click = () => { close = performance.now(); button.click() }
+    const finish = () => { release = performance.now(); void window.__finishAnswer() }
+    if (offset > 0) {
+      const lead = offset - latency
+      if (lead >= 0) { click(); await sleep(lead); finish() }
+      else { finish(); await sleep(-lead); click() }
+      await ended
+    } else {
+      finish()
+      await ended
+      await sleep(-offset)
+      click()
+    }
+    let firstMove: number | null = null, maxMove = 0
+    const from = Math.max(close, performance.now() - 2000)
+    const watch = async (until: number) => {
+      while (performance.now() < until) {
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        const top = lineTop()
+        if (top === null) continue
+        const moved = top - rec.lineAt.top
+        if (Math.abs(moved) > Math.abs(maxMove)) maxMove = moved
+        if (Math.abs(moved) > 1 && firstMove === null) firstMove = performance.now() - close
+      }
+    }
+    await watch(from + 1000)
+    const at1 = rec.shot()
+    await watch(from + 5000)
+    const at5 = rec.shot()
+    rec.onEnd = undefined
+    const kinds = rec.frames.filter((frame, i, all) => frame.type !== all[i - 1]?.type || frame.last).slice(-12)
+    return { close, end, release, done: rec.frames.find(frame => frame.type === 'done')?.at ?? null, firstMove, maxMove: Math.round(maxMove * 100) / 100,
+      at1, at5, lastEvents: kinds.map(frame => `${frame.type}${frame.last ? '*' : ''}@${Math.round(frame.at - close)}`).join(' ') }
+  }
+}
+
+const place = (page: Page) => page.evaluate(sel => {
+  const list = document.querySelector<HTMLElement>(sel)!
+  return { st: list.scrollTop, sh: list.scrollHeight, gap: list.scrollHeight - list.scrollTop - list.clientHeight }
+}, LIST)
+
+async function goToEnd(page: Page) {
+  await expect(page.getByTestId('stop-btn'), 'SETUP: no answer is running').toHaveCount(0, { timeout: 30_000 })
+  await expect.poll(async () => {
+    const button = page.locator(`${LIST} button[aria-label="Return to latest"]`)
+    if ((await place(page)).gap > 1 && await button.count()) await button.first().click({ timeout: 2_000 }).catch(() => {})
+    return (await place(page)).gap
+  }, { message: 'SETUP: back at the end of the chat', timeout: 20_000 }).toBeLessThanOrEqual(1)
+}
+
+async function readFurtherUp(page: Page, px: number) {
+  const box = (await page.locator(LIST).boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  for (let i = 0; i < 80 && (await place(page)).gap < px; i += 1) {
+    await page.mouse.wheel(0, -400)
+    await page.waitForTimeout(50)
+  }
+  expect((await place(page)).gap, 'SETUP: the person reads further up').toBeGreaterThanOrEqual(px)
+}
+
+async function pickLine(page: Page) {
+  for (let i = 0; i < 12; i += 1) {
+    const picked = await page.evaluate(async sel => {
+      const list = document.querySelector<HTMLElement>(sel)!
+      const box = list.getBoundingClientRect()
+      const middle = (box.top + box.bottom) / 2
+      const lines = [...list.querySelectorAll<HTMLElement>('[data-index] [data-message-id]')].flatMap(message =>
+        [...message.querySelectorAll('p')].map((p, index) => ({ p, index, id: message.dataset.messageId!, box: p.getBoundingClientRect() })))
+        .filter(line => line.box.height > 0 && line.box.top >= box.top && line.box.bottom <= box.bottom)
+        .sort((a, b) => Math.abs(a.box.top - middle) - Math.abs(b.box.top - middle))
+      const line = lines[0]
+      if (!line) return null
+      await new Promise(resolve => setTimeout(resolve, 200))
+      const top = line.p.getBoundingClientRect().top
+      if (!line.p.isConnected || Math.abs(top - line.box.top) > 0.1) return null
+      window.__rec.line = line.p
+      window.__rec.lineAt = { id: line.id, index: line.index, text: line.p.textContent ?? '', top }
+      return { id: line.id, top }
+    }, LIST)
+    if (picked) return picked
+    await page.waitForTimeout(80)
+  }
+  throw new Error('SETUP: no line held still before the panel was opened')
+}
+
+async function openPanel(page: Page) {
+  if (PANEL === 'library') {
+    await openSidebar(page)
+    await page.getByTestId('sidebar-library-button').click({ timeout: 15_000 })
+  } else {
+    await page.getByRole('button', { name: 'Open browser', exact: true }).click({ timeout: 15_000 })
+  }
+  await expect(page.locator(`#side-panel-title-${PANEL}`), 'SETUP: the panel is open').toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId('panel-close'), 'SETUP: the panel can be closed').toBeVisible()
+}
+
+async function startAnswer(page: Page, model: HeldStreamProvider, n: number, second: boolean) {
+  const record = model.evidence.promptRecords.find(entry => entry.promptIncludes === answerPrompt(n))!
+  await chatInput(page).fill(answerPrompt(n))
+  await chatInput(page).press('Enter')
+  await expect.poll(() => record.chunksSent, { message: 'SETUP: the answer is being written', timeout: 20_000 }).toBeGreaterThanOrEqual(3)
+  if (!second) return
+  await chatInput(page).fill(secondPrompt(n))
+  await chatInput(page).press('Enter')
+  await expect(chatInput(page), 'SETUP: the second message is sent').toHaveValue('')
+}
+
+for (const step of STEPS) {
+  test(`${PANEL}, second message ${SECOND ? 'waiting' : 'none'}, answer ends ${step} ms after closing`, async ({ page }) => {
+    test.setTimeout(420_000)
+    const total = 2 + TRIES_MAX
+    const model = await startHeldStreamProvider({
+      promptIncludes: 'unused',
+      chunkIntervalMs: 100,
+      chunkText: '\n\nA made-up paragraph of the running answer, long enough to wrap over several lines on a narrow screen and to make the chat longer.',
+      releaseText: `\n\n${LAST_WORD}`,
+      scripts: Array.from({ length: total }, (_, i) => i + 1).flatMap(n => [
+        { promptIncludes: answerPrompt(n), behavior: 'hold' as const },
+        { promptIncludes: secondPrompt(n), behavior: 'answer' as const, answerText: 'A short made-up second answer. '.repeat(24) },
+      ]),
+    })
+    let gateway: GatewayProcess | undefined
+    try {
+      gateway = await GatewayProcess.start({ apiBase: model.url, model: E2E_FALLBACK.model, adminUsername: 'panel-reader' })
+      const ids = await createTerminalSession(gateway)
+      await gateway.kill9()
+      gateway.assertStoppedForFixture()
+      const seed = process.env.OMNIPUS_CHAT_HISTORY_SEED_BINARY
+      if (!seed) throw new Error('SETUP: the tool that writes the saved chat is missing')
+      let start = 0
+      for (const [shape, count, bytes] of [['varied', 60, 0], ['tools', 25, 320], ['varied', 40, 0], ['tools', 30, 320], ['varied', 55, 0]] as const) {
+        execFileSync(seed, ['--sessions-root', path.join(gateway.homeDir, 'sessions'), '--session', ids.session.id, '--label', 'end',
+          '--count', String(count), '--start', String(start), '--shape', shape, '--body-bytes', String(bytes)])
+        start += count
+      }
+      await gateway.restart()
+
+      let current = 0
+      await page.exposeFunction('__finishAnswer', () => { model.release(answerPrompt(current)) })
+      await page.addInitScript(`(${installRecorder.toString()})(${JSON.stringify(LAST_WORD)}, ${JSON.stringify(LIST)})`)
+      await page.goto(gateway.baseURL)
+      await page.locator('#login-username').pressSequentially(gateway.adminUsername)
+      await page.locator('#login-password').pressSequentially(gateway.adminPassword)
+      await page.getByRole('button', { name: 'Sign in' }).click()
+      await expect(page.locator('#login-username'), 'SETUP: signed in').toBeHidden({ timeout: 20_000 })
+      await openSessionByDeepLink(page, ids.session.id, gateway.baseURL)
+      await expect(page.locator(`${LIST} [data-index]`).first(), 'SETUP: the saved chat is open').toBeVisible({ timeout: 20_000 })
+      await page.waitForTimeout(1500)
+
+      // Older messages are loaded first, so that many rows above are not drawn.
+      const box = (await page.locator(LIST).boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      for (let i = 0; i < 40 && (await place(page)).sh < 50_000; i += 1) { await page.mouse.wheel(0, -1500); await page.waitForTimeout(150) }
+      const loaded = await place(page)
+      await goToEnd(page)
+
+      const latencies: number[] = []
+      const latency = () => [...latencies].sort((a, b) => a - b)[Math.floor(latencies.length / 2)]!
+      for (let warm = 1; warm <= 2; warm += 1) {
+        current = warm
+        await startAnswer(page, model, warm, SECOND)
+        await readFurtherUp(page, 2000)
+        await page.waitForTimeout(1500)
+        latencies.push(await page.evaluate(async second => {
+          const rec = window.__rec
+          rec.frames.length = 0
+          const from = performance.now()
+          const end = new Promise<number>(resolve => { rec.onEnd = () => { const f = rec.frames.at(-1)!; if (second ? f.last : f.type === 'done') resolve(f.at) } })
+          void window.__finishAnswer()
+          const at = await end
+          rec.onEnd = undefined
+          return at - from
+        }, SECOND))
+        await page.waitForTimeout(500)
+        await goToEnd(page)
+      }
+      console.log(`setup: loaded ${loaded.sh} px, before the first try ${(await place(page)).sh} px, answer end arrives after ${latencies.map(Math.round).join(' and ')} ms`)
+
+      let valid = 0
+      const jumps: string[] = []
+      for (let n = 3; n <= total && valid < VALID_WANTED; n += 1) {
+        current = n
+        const record = model.evidence.promptRecords.find(entry => entry.promptIncludes === answerPrompt(n))!
+        await startAnswer(page, model, n, SECOND)
+        await readFurtherUp(page, READ_ABOVE_END_PX)
+        await pickLine(page)
+        const before = await page.evaluate(() => window.__rec.shot())
+        await openPanel(page)
+        await page.waitForTimeout(400)
+        const held = record.held
+        const got = await page.evaluate(([offset, ms, second]) => window.__rec.run(offset as number, ms as number, second as boolean), [step, latency(), SECOND] as const)
+        latencies.push(got.end - got.release)
+        const reached = Math.round(got.end - got.close)
+        const why = !held ? 'the answer had ended before' : Math.abs(reached - step) > WINDOW_MS ? `ended at ${reached} ms`
+          : before.moved !== 0 ? 'the line moved before the panel was opened' : ''
+        const jumped = [got.at1, got.at5].some(shot => shot.moved === null || Math.abs(shot.moved) > 1)
+        if (!why) { valid += 1; if (jumped) jumps.push(`try ${n - 2}: ${got.at1.moved ?? 'line gone'} / ${got.at5.moved ?? 'line gone'} px`) }
+        console.log(`TRY ${JSON.stringify({ version: process.env.PROOF_VERSION ?? '?', panel: PANEL, second: SECOND, step, reached, try: n - 2, invalid: why || undefined, jumped,
+          before, at1: got.at1, at5: got.at5, firstMove: got.firstMove, maxMove: got.maxMove, done: got.done === null ? null : Math.round(got.done - got.close), events: got.lastEvents })}`)
+        await goToEnd(page)
+      }
+      console.log(`model: ${JSON.stringify({ errors: model.evidence.errors.slice(0, 5), unmatched: model.evidence.unmatchedStreams })}`)
+      expect(jumps, 'the line a person reads stays where it was within 1 px').toEqual([])
+      expect(valid, `SETUP: ${VALID_WANTED} valid tries`).toBe(VALID_WANTED)
+    } finally {
+      try { if (gateway) { await gateway.kill9(); await gateway.stop() } } finally { await model.close() }
+    }
+  })
+}
