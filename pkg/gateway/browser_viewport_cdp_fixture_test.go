@@ -168,6 +168,10 @@ func newViewportCDPEndpointWithHolds(t *testing.T, pending bool, holdMethods []s
 				result["sessionId"] = fmt.Sprintf("fixture-session-%d", nextSession)
 			case "Target.getTargets":
 				result["targetInfos"] = []any{}
+			case "Target.getTargetInfo":
+				var id string
+				_ = json.Unmarshal(command.Params["targetId"], &id)
+				result["targetInfo"] = map[string]any{"targetId": id, "type": "page", "title": "Fixture", "url": "about:blank", "attached": true}
 			case "Page.addScriptToEvaluateOnNewDocument":
 				result["identifier"] = "fixture-script"
 			case "Page.getFrameTree":
