@@ -1949,3 +1949,185 @@ test.describe('a second side panel round on a long chat', () => {
     await lineAfter(at5, '5 s');
   });
 });
+
+// Choosing the chat being read again from the sessions menu (the sidebar's
+// Search sessions list) must not move the reader: the same paragraph stays
+// within 1 px and the list does not jump to the top.
+
+async function readWhileReading(panel: Panel, label: string, scrollPx = 400) {
+  const { page, traffic } = panel;
+  await scrollUpByWheel(page, scrollPx);
+  await waitHistoryQuiet(page, traffic);
+  expect(await waitForListRest(page), `SETUP: ${label}: the chat list is at rest while the person is reading`).toBe(true);
+  const before = await listState(page);
+  const ref = await readableParagraph(page);
+  expect(ref.top, `positive control: ${label}: the paragraph sits inside the visible list`).toBeGreaterThanOrEqual(before.top - 1);
+  expect(ref.top + ref.height, `positive control: ${label}: the paragraph sits inside the visible list`).toBeLessThanOrEqual(before.bottom + 1);
+  console.log(
+    `[read] ${label}: start ${fmt(before.distanceToEnd)} px from the end (scrollTop ${fmt(before.scrollTop)} px, ` +
+    `scrollHeight ${fmt(before.scrollHeight)} px, list width ${fmt(before.width)} px); paragraph ${ref.messageId}#${ref.paragraphIndex} at top ${fmt(ref.top)} px`,
+  );
+  return { before, ref };
+}
+
+async function waitChatAfterMenuChoice(panel: Panel, sessionId: string, catchUpsBefore: number, label: string) {
+  const { page, traffic } = panel;
+  await expect(page.locator(`[data-active-session-id="${sessionId}"]`), `${label}: the chat is shown after choosing it from the menu`).toBeVisible({ timeout: 20_000 });
+  await expect(chatInput(page), `${label}: the chat composer is shown after choosing it from the menu`).toBeVisible({ timeout: 20_000 });
+  await expect(chatInput(page), `${label}: the chat finished replaying after choosing it from the menu`).toBeEnabled({ timeout: 30_000 });
+  await expect(page.getByTestId('chat-open-cover'), `${label}: the chat opening cover is gone after choosing it from the menu`).toHaveCount(0);
+  let sawCatchUp = catchUpCount(traffic, sessionId) > catchUpsBefore;
+  const frameDeadline = Date.now() + 8000;
+  while (!sawCatchUp && Date.now() < frameDeadline) {
+    await page.waitForTimeout(50);
+    sawCatchUp = catchUpCount(traffic, sessionId) > catchUpsBefore;
+  }
+  await waitHistoryQuiet(page, traffic);
+  await waitForListRest(page);
+  // The router hands the saved place back after the route renders; wait for a
+  // second steady pass before the place is read.
+  await page.waitForTimeout(400);
+  await waitHistoryQuiet(page, traffic);
+  const rest = await waitForListRest(page);
+  console.log(`[menu] ${label}: catchUp=${sawCatchUp} rest=${rest} url=${page.url()}`);
+  expect(rest, `${label}: the chat list comes to rest after choosing the same chat from the menu`).toBe(true);
+}
+
+async function expectParagraphAfterMenuChoice(page: Page, ref: ParagraphRef, beforeScrollTop: number, label: string) {
+  const after = await readParagraphPlace(page, ref);
+  if (!after.present) {
+    const digest = await visibleDigest(page);
+    throw new Error(
+      `${label}: the paragraph (message ${ref.messageId}, paragraph ${ref.paragraphIndex}, "${ref.text.slice(0, 60)}…") ` +
+      `was at ${fmt(ref.top)} px from the top of the screen before the menu opened. ` +
+      `After choosing the same chat from the menu the paragraph is not back in the view: ${after.reason}. ` +
+      `The list is ${whereIsList(after)} (scrollTop ${fmt(after.scrollTop)} px, scrollHeight ${fmt(after.scrollHeight)} px, ` +
+      `clientHeight ${fmt(after.clientHeight)} px, ${fmt(after.distanceToEnd)} px from the end). Visible now: ${digest}.`,
+    );
+  }
+  expect(after.text, `${label}: the same saved paragraph text after choosing the same chat from the menu`).toBe(ref.text);
+  const moved = after.top - ref.top;
+  expect(
+    Math.abs(moved),
+    `${label}: after choosing the same chat from the menu the same paragraph must sit within 1 px of where it was on the screen: ` +
+    `before top ${fmt(ref.top)} px (scrollTop ${fmt(beforeScrollTop)} px), after top ${fmt(after.top)} px, moved ${fmt(moved)} px. ` +
+    `The list is ${whereIsList(after)} (scrollTop ${fmt(after.scrollTop)} px, scrollHeight ${fmt(after.scrollHeight)} px, ` +
+    `clientHeight ${fmt(after.clientHeight)} px, ${fmt(after.distanceToEnd)} px from the end).`,
+  ).toBeLessThanOrEqual(PLACE_TOLERANCE_PX);
+  console.log(
+    `[menu] ${label}: paragraph ${ref.messageId}#${ref.paragraphIndex} top ${fmt(ref.top)} -> ${fmt(after.top)} px, moved ${fmt(moved)} px; ` +
+    `scrollTop ${fmt(beforeScrollTop)} -> ${fmt(after.scrollTop)} px, ${fmt(after.distanceToEnd)} px from the end`,
+  );
+  return after;
+}
+
+test.describe('menu click on the chat being read', () => {
+  test.use({ viewport: PHONE_VIEWPORT });
+
+  test('menu click on the chat being read: the same paragraph stays within 1 px and the list does not jump to the top', async ({ panel }) => {
+    test.setTimeout(300_000);
+    const { page, traffic, sessionId } = panel;
+    const label = 'menu click on the chat being read';
+    const { before, ref } = await readWhileReading(panel, label);
+    const catchUpsBefore = catchUpCount(traffic, sessionId);
+    await openSidebar(page);
+    const nav = page.locator('nav[aria-label="Main navigation"]');
+    await nav.getByRole('button', { name: 'Search sessions', exact: true }).click({ timeout: 15_000 });
+    const sessions = page.getByRole('dialog', { name: 'Sessions' });
+    await expect(sessions, `${label}: the sessions menu opens`).toBeVisible({ timeout: 15_000 });
+    const row = sessions.locator(`[data-testid="session-row"][data-session-id="${sessionId}"]`);
+    await expect(row, `${label}: the chat being read is listed in the sessions menu`).toBeVisible({ timeout: 15_000 });
+    await row.getByRole('button', { name: /^Open / }).click({ timeout: 15_000 });
+    await waitChatAfterMenuChoice(panel, sessionId, catchUpsBefore, label);
+    await expectParagraphAfterMenuChoice(page, ref, before.scrollTop, label);
+  });
+});
+
+// Reloading the page while reading a long saved chat opens the chat at its end
+// again: the newest saved message is visible.
+//
+// The three saved batches hold 210 messages, numbered keep-000000 to
+// keep-000209, so the newest saved message is keep-000209.
+
+const NEWEST_SAVED_MESSAGE_ID = 'keep-000209';
+
+test.describe('reload while reading', () => {
+  test.use({ viewport: PHONE_VIEWPORT });
+
+  test('reload while reading: the chat opens at its end and the newest message is visible', async ({ panel }) => {
+    test.setTimeout(300_000);
+    const { page, traffic, sessionId } = panel;
+    const label = 'reload while reading';
+    const { before } = await readWhileReading(panel, label);
+    expect(
+      before.distanceToEnd,
+      `positive control: ${label}: the person is reading away from the end before the reload (${fmt(before.distanceToEnd)} px from the end)`,
+    ).toBeGreaterThan(PLACE_TOLERANCE_PX);
+    const catchUpsBefore = catchUpCount(traffic, sessionId);
+    await page.reload();
+    await expect(page.locator(`[data-active-session-id="${sessionId}"]`), `${label}: the chat is shown again after the reload`).toBeVisible({ timeout: 20_000 });
+    await expect(chatInput(page), `${label}: the chat composer is shown after the reload`).toBeVisible({ timeout: 20_000 });
+    await expect(chatInput(page), `${label}: the chat finished replaying after the reload`).toBeEnabled({ timeout: 30_000 });
+    await expect(page.getByTestId('chat-open-cover'), `${label}: the chat opening cover is gone after the reload`).toHaveCount(0);
+    let sawCatchUp = catchUpCount(traffic, sessionId) > catchUpsBefore;
+    const frameDeadline = Date.now() + 8000;
+    while (!sawCatchUp && Date.now() < frameDeadline) {
+      await page.waitForTimeout(50);
+      sawCatchUp = catchUpCount(traffic, sessionId) > catchUpsBefore;
+    }
+    await waitHistoryQuiet(page, traffic);
+    await waitForListRest(page);
+    // The router hands a saved place back after the route renders; wait for a
+    // second steady pass before the place is read.
+    await page.waitForTimeout(400);
+    await waitHistoryQuiet(page, traffic);
+    const rest = await waitForListRest(page);
+    console.log(`[reload] ${label}: catchUp=${sawCatchUp} rest=${rest} url=${page.url()}`);
+    expect(rest, `${label}: the chat list comes to rest after the reload`).toBe(true);
+
+    const end = await listState(page);
+    expect(
+      end.distanceToEnd,
+      `${label}: the chat opens at its end within 1 px: scrollTop ${fmt(end.scrollTop)} px, scrollHeight ${fmt(end.scrollHeight)} px, ` +
+      `clientHeight ${fmt(end.clientHeight)} px, ${fmt(end.distanceToEnd)} px from the end`,
+    ).toBeLessThanOrEqual(PLACE_TOLERANCE_PX);
+
+    const newest = await page.evaluate(({ listSel, messageId }) => {
+      const list = document.querySelector<HTMLElement>(listSel);
+      if (!list) return { found: false as const, reason: 'the chat list is not in the page' };
+      const lr = list.getBoundingClientRect();
+      const rows = [...list.querySelectorAll<HTMLElement>('[data-index] [data-message-id]')];
+      const el = rows.find((row) => row.dataset.messageId === messageId);
+      if (!el) {
+        return {
+          found: false as const,
+          reason: `the newest message ${messageId} is not drawn; drawn messages: ${rows.map((row) => row.dataset.messageId).join(', ') || 'none'}`,
+        };
+      }
+      const r = el.getBoundingClientRect();
+      return { found: true as const, top: r.top, bottom: r.bottom, text: (el.textContent ?? '').trim(), listTop: lr.top, listBottom: lr.bottom };
+    }, { listSel: LIST, messageId: NEWEST_SAVED_MESSAGE_ID });
+    if (!newest.found) {
+      const digest = await visibleDigest(page);
+      throw new Error(`${label}: the newest message is not visible after the reload: ${newest.reason}. Visible now: ${digest}.`);
+    }
+    expect(
+      newest.text.includes(NEWEST_SAVED_MESSAGE_ID),
+      `${label}: the newest message row shows the newest saved message ${NEWEST_SAVED_MESSAGE_ID}: its text starts "${newest.text.slice(0, 60)}…"`,
+    ).toBe(true);
+    expect(
+      newest.top,
+      `${label}: the newest message ${NEWEST_SAVED_MESSAGE_ID} is inside the visible chat list: row top ${fmt(newest.top)} px, row bottom ${fmt(newest.bottom)} px, ` +
+      `list top ${fmt(newest.listTop)} px, list bottom ${fmt(newest.listBottom)} px`,
+    ).toBeGreaterThanOrEqual(newest.listTop - PLACE_TOLERANCE_PX);
+    expect(
+      newest.bottom,
+      `${label}: the newest message ${NEWEST_SAVED_MESSAGE_ID} is inside the visible chat list: row top ${fmt(newest.top)} px, row bottom ${fmt(newest.bottom)} px, ` +
+      `list top ${fmt(newest.listTop)} px, list bottom ${fmt(newest.listBottom)} px`,
+    ).toBeLessThanOrEqual(newest.listBottom + PLACE_TOLERANCE_PX);
+    console.log(
+      `[reload] ${label}: end ${fmt(end.distanceToEnd)} px from the end; newest message ${NEWEST_SAVED_MESSAGE_ID} at ${fmt(newest.top)}..${fmt(newest.bottom)} px ` +
+      `in list ${fmt(newest.listTop)}..${fmt(newest.listBottom)} px`,
+    );
+  });
+});

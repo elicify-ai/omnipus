@@ -1,7 +1,7 @@
 """Counts the tries in a Playwright list log and names the invalid ones.
 
 A try is invalid, not red, when it never reached its starting point: its error
-message starts with SETUP: (or OPEN:, BLOCKED:, INVALID:), or it broke off
+message starts with SETUP: (or OPEN:, BLOCKED:, INVALID:, positive control:), or it broke off
 without a failed assertion because the message list never appeared or in a helper
 that only prepares. Every other failed assertion is red. Quoted source lines are
 not looked at. The first error line of every try that is not green is printed.
@@ -17,7 +17,7 @@ for word in ("passed", "failed", "flaky", "skipped", "did not run"):
     found = re.search(rf"^ +(\d+) {word}\b", text, re.M)
     counts[word] = int(found.group(1)) if found else 0
 blocks = re.split(r"^ +\d+\) ", text, flags=re.M)[1:]
-marked = re.compile(r"(SETUP|OPEN|BLOCKED|INVALID):")
+marked = re.compile(r"(SETUP|OPEN|BLOCKED|INVALID|positive control):")
 broke_off = re.compile(
     r"(waitForSelector|waitFor|waitForFunction): (Timeout|Test timeout)[\s\S]{0,400}virtualized-message-list"
     r"|\bat (async )?(signInThroughTheForm|openSavedChatAtTheEnd|seedSavedMessages|scrollUpByWheel|(Function\.|new )?GatewayProcess)\b"

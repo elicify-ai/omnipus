@@ -84,7 +84,11 @@
 #done long-chat-short-scroll release*2 gateway FROM=0,41,81,117,137,0c,117c,137c npx playwright test scripts/proof-1772/long-chat.spec.ts --config scripts/proof-1772/answer-end.config.ts
 #done phone-back release*3,ours*3 gateway ROWS="back button pressed while" bash scripts/proof-1772/back.sh
 #done phone-turn ours*3 gateway ROWS="row 7: turning the phone" bash scripts/proof-1772/back.sh
-row-a-back-closes release*3,ours*5 gateway ROWS="back button pressed while" bash scripts/proof-1772/back.sh
-row-b-turned ours*5 gateway ROWS="row 7: turning the phone" bash scripts/proof-1772/back.sh
-row-c-again-old release*3,E*3 gateway ROWS="side panel opened again while reading" bash scripts/proof-1772/back.sh
-row-c-again ours*5 gateway ROWS="side panel opened again while reading" bash scripts/proof-1772/back.sh
+#done row-a-back-closes release*3,ours*5 gateway ROWS="back button pressed while" bash scripts/proof-1772/back.sh
+#done row-b-turned ours*5 gateway ROWS="row 7: turning the phone" bash scripts/proof-1772/back.sh
+#done row-c-again-old release*3,E*3 gateway ROWS="side panel opened again while reading" bash scripts/proof-1772/back.sh
+#done row-c-again ours*5 gateway ROWS="side panel opened again while reading" bash scripts/proof-1772/back.sh
+row-menu-click release*3,ours*5 gateway ROWS="menu click on the chat being read" bash scripts/proof-1772/back.sh
+row-reload release*3,ours*5 gateway ROWS="reload while reading" bash scripts/proof-1772/back.sh
+row-hand-back-release release*5 gateway bash scripts/proof-1772/hand-back.sh
+row-hand-back ours*10 gateway bash scripts/proof-1772/hand-back.sh
