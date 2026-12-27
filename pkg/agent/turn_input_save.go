@@ -52,11 +52,13 @@ func (rp *agentLoopRunTurnPrepare) saveRefusedInput() (flow agentLoopRunTurnCond
 	return rp.saveTurnInput()
 }
 
-// newestLineIsInput reports whether input is the newest line of the model window.
+// newestLineIsInput reports whether input is the newest line of the model
+// window. Spaces around the text do not count: a restarted helper's instruction
+// is stored trimmed, while the chat keeps it as typed.
 func newestLineIsInput(history []providers.Message, input string) bool {
 	if len(history) == 0 {
 		return false
 	}
 	last := history[len(history)-1]
-	return last.Role == "user" && last.Content == input
+	return last.Role == "user" && strings.TrimSpace(last.Content) == strings.TrimSpace(input)
 }
