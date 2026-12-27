@@ -143,17 +143,27 @@ case "$1" in
     esac
     npx playwright test "${specs[@]}" --config "$here/final.config.ts" --grep "$only" --repeat-each=3 ${LIST:+--list}
     ;;
-  streaming) # a measurement, no test: A is the final version, B the same with the repair taken out
+  streaming | stream-after) # stream-after 1|4|trace: the work during and after the answer, normal, slowed down four times, or recorded
+    # a measurement, no test: A is the final version, B the same with the repair taken out
     back
     build() {
       sha256sum src/components/chat/markdown-shared.tsx
-      HARNESS_SCROLL_SETTLE_OUT="$keep/page-$1" HARNESS_BUILD_ID="$1" npx vite build --config tests/e2e/fixtures/chat-scroll-settle-harness/vite.config.ts --logLevel error && [ -s "$keep/page-$1/index.html" ]
+      HARNESS_SCROLL_SETTLE_OUT="$keep/page-$1" HARNESS_BUILD_ID="$1" npx vite build --config tests/e2e/fixtures/chat-scroll-settle-harness/vite.config.ts --logLevel error ${plain:-} && [ -s "$keep/page-$1/index.html" ]
     }
+    [ "${2:-}" != trace ] || plain="--minify false" # so that the functions keep their names
     build A || { echo "INVALID: page A was not built"; exit 1; }
     git checkout -q "$joined" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: the repair could not be taken out"; exit 1; }
     ! git diff --quiet "$have" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: there was no repair to take out"; exit 1; }
     build B || { echo "INVALID: page B was not built"; exit 1; }
     nproc; uptime
+    if [ "$1" = stream-after ]; then
+      case "$2" in
+        1 | 4) SLOW=$2 node "$here/stream-after.mjs" ABVVBA "A=$keep/page-A" "B=$keep/page-B" "V=$keep/page-A" ;;
+        trace) TRACE=1 node "$here/stream-after.mjs" ABV "A=$keep/page-A" "B=$keep/page-B" "V=$keep/page-A" ;;
+        *) echo "INVALID: unknown measurement ${2:-}"; exit 1 ;;
+      esac
+      exit $?
+    fi
     code=0
     for slow in 1 4; do
       echo "processor slowed down $slow times"
