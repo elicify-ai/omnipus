@@ -73,8 +73,8 @@ case "$1" in
   scroll-rest) # the scroll tests, with the repair or (second word: without) with it taken out
     back
     if [ "${2:-}" = without ]; then git checkout -q "$joined" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: the repair could not be taken out"; exit 1; }; fi
-    sha256sum src/components/chat/markdown-shared.tsx tests/e2e/chat-scroll-settle.spec.ts
-    npx playwright test tests/e2e/chat-scroll-settle.spec.ts --config "$here/final.config.ts" ${LIST:+--list}
+    sha256sum src/components/chat/markdown-shared.tsx tests/e2e/chat-scroll-settle.spec.ts tests/e2e/chat-message-order.late-pages.spec.ts
+    npx playwright test tests/e2e/chat-scroll-settle.spec.ts tests/e2e/chat-message-order.late-pages.spec.ts --config "$here/final.config.ts" ${LIST:+--list}
     ;;
   streaming) # a measurement, no test: A is the final version, B the same with the repair taken out
     back
