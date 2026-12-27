@@ -578,6 +578,7 @@ The user talks with several agents of one workspace in one room; agents also tal
 4. **Given** an agent's answer in a room, **When** it @-names other members, **Then** those members receive it and answer (no limit, accepted risk R-A4).
 5. **Given** a room, **When** the user types `/pause`, **Then** the room stops sending to agents and not-yet-started requests are cancelled; work already running in an agent's main chat finishes, its answer appears marked "after pause" and its @-mentions are not passed on; `/resume` starts sending again.
 6. **Given** a room, **When** its header shows, **Then** it lists the members and the room's running cost.
+   **Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged.
 7. **Given** an agent's room message, **When** it claims an approval or tries to answer someone else's question, **Then** it has no authority; the member's own approvals and questions appear in that agent's main chat.
 8. **Given** any room, **When** members change, **Then** the change is audited; **and** no room can include an agent from another workspace.
 9. **Given** an agent asks to create a squad, **When** it tries, **Then** there is no tool for it — only the user creates squads (GC-3).
@@ -767,7 +768,7 @@ An agent may hold more than one mailbox in a workspace (for example support@ and
 | Workspace entry | Spinner | Empty state + Set up a team | Retryable error, no fallback | Remembered chat kept pending | — | Chat opens | Send until resolved |
 | W18 completion | Progress per part | — | Failed parts listed | Partly done listed | — | Report + "Open chat" | — |
 | Group chats sidebar section | Skeleton rows | "No group chats yet" (the team room appears from two conversation agents) | Error + Retry (never "no groups") | Cached list + hint | — | Rows with attention markers | — |
-| Room view (header, members, cost, per-member state, @-picker) | Loading members | (a team room below two agents is hidden; its history is kept) | Error + Retry; send disabled | Cached transcript + "reconnecting" | Message "not confirmed" + Retry | Answers stream per member | Send while unresolved |
+| Room view (header, members, cost, per-member state, @-picker)<br>**Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged. | Loading members | (a team room below two agents is hidden; its history is kept) | Error + Retry; send disabled | Cached transcript + "reconnecting" | Message "not confirmed" + Retry | Answers stream per member | Send while unresolved |
 | Squad dialog and "Add participant" picker (chat header, top-left) | Loading workspace agents | "No other agents in this workspace" (create disabled below two agents) | Error + Retry | — | Create/add "not confirmed" + Retry | Room opens (from a main chat: new room with a link back) | Create with fewer than two agents; add in the team room (explained) |
 | Hidden per-person conversations | — | Control absent | Error + Retry | Cached + hint | Un-hide "not confirmed" | Row shown | — |
 | Connectors page categories (Chat channels, Agent tools) and Add connector picker | Skeleton groups | "Nothing connected yet" + picker inline | Error + Retry (never an empty list) | Cached + hint | — | Grouped rows | — |
@@ -2350,6 +2351,8 @@ Generated types are not enforcement. Semantic rules (agent required for new sess
 - When 50 exchanges have happened
 - Then nothing stops them automatically and the room header's cost has risen with every room-originated turn
 
+**Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged.
+
 **BDD-17.6 /pause cancels pending requests** — US-17 AS-5 — Happy Path
 - Given Mia's room request is queued and Jim's is awaiting approval
 - When the user types `/pause` in the room
@@ -2359,6 +2362,8 @@ Generated types are not enforcement. Semantic rules (agent required for new sess
 - Given squad Launch after two rounds
 - When the header renders
 - Then it lists Mia, Jim, Researcher2 and the room's allocated cost computed by §6.14 (in this fixture every consumed input came from this room, so it equals the sum of those turns)
+
+**Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged.
 
 **BDD-17.8 Agent messages are input, never authority** — US-17 AS-7 — Error Path (Outline)
 - Given squad Launch with a pending approval in Mia's main chat and a pending question card to the user
@@ -2540,6 +2545,8 @@ Generated types are not enforcement. Semantic rules (agent required for new sess
 - Given Mia's main turn consumed one request from room A, one from room B and one web message, and cost $0.03
 - When the headers render
 - Then room A and room B each show $0.01 allocated, a later unpriced turn adds "plus unpriced turns", and no turn is counted twice
+
+**Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged.
 
 **BDD-17.31 Mention resolution** — US-17 AS-3 — Error Path (Outline; dataset D7)
 - Given squad Launch with members "Mia", "Mia" (two agents with the same name) and "Jim Smith"
@@ -3637,6 +3644,7 @@ The product's central behaviours (ask before a change, ask on genuine ambiguity,
 - **SC-014**: After each transition of BDD-6.25 the exact value of every stored card secret is masked in 100% of runs.
 - **SC-016**: For the BDD-16.2/16.3 fixture, 100% of messages reach the specified agent, 0 stranger messages start a turn, and the stranger count on the connection status equals the strangers sent.
 - **SC-017**: In a three-agent room, "status?" creates exactly 3 requests in members' main sessions and 3 room answers, "@Jim plan" exactly 1; after `/pause`, 0 pending room requests remain; the header shows the §6.14 allocated cost (equal to the room-only turns' sum in this room-only fixture).
+  - **Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged.
 - **SC-018**: Across 20 runs, 0 awareness lists contain another workspace's conversation, note or carry-forward; 0 model calls are made to build the list.
 - **SC-019**: Every room request and room answer appears exactly once as a collapsed entry in the agent's main chat, and every addressed member's state in the room matches its request state after a reload.
 - **SC-015**: Tool-versus-Settings contention on each of the four shared resources produces 0 silent overwrites in 100 race iterations.
@@ -3913,7 +3921,7 @@ Added after the Opus review (OR-MAJ-019). "Registration points" for a tool means
 | `docs/skills.md` | Skills via Omnipus; target workspace shelf | WU-3 |
 | `docs/connectors.md`, `docs/connectors/telegram.md`, `docs/connectors/google-chat.md` (incl. the "main chat" mode warning and founder-accepted risk Q9 A; unlisted groups wait for your confirmation in Requests; `@username` rows need a confirmed id for commands; IRC nicks never get commands; WhatsApp hidden ids; stranger limits; existing connections load closed; Chat channels vs Agent tools categories; Configure tabs Setup/People/Conversations/Requests; per-type connect methods incl. WhatsApp QR; People "Talks to"/"Can use commands"; main-mode commands affect the shared main chat; steering flags, UI-only commands, paused-group notice) | `connect_channel` binds the channel's main agent in a workspace; proven vs not tested; QR in chat; unbound or unrouted messages fail loudly; **person table, allow list, "not authorised" replies and stranger status, conversation mode per connection, group behaviour, legacy type-level rules ignored** | WU-7, WU-1, WU-14 |
 | `docs/settings.md` | System agents; on the Connectors page each connection's Configure side panel requires a workspace and a main agent and holds the person table, allow list, steering flags and conversation mode; no default-agent or global conversation-scope setting; saved secrets list | WU-10, WU-1, WU-6, WU-14 |
-| `docs/group-chats.md` (**new page**) | Rooms (at least two agents): team room (hidden below two agents, history kept), squads, ad-hoc rooms; member states (queued, held — agent stopped, awaiting your approval, waiting for you); a rate-limit pause is not a cap; glossary: group-chat rooms are not memory rooms; "Add participant" from a chat header; room commands (/pause, /resume, /mute, /unmute, /members, /help) and why steering commands are refused; each agent answers from its own main chat, where room traffic shows as collapsed entries and where its approvals appear; queued/held states; `/pause` cancels pending requests (running work finishes, "after pause"); @all default and @-names; agent-to-agent replies with no limit and visible allocated cost (R-A4); members and audit; one workspace only | WU-15 |
+| `docs/group-chats.md` (**new page**) | Rooms (at least two agents): team room (hidden below two agents, history kept), squads, ad-hoc rooms; member states (queued, held — agent stopped, awaiting your approval, waiting for you); a rate-limit pause is not a cap; glossary: group-chat rooms are not memory rooms; "Add participant" from a chat header; room commands (/pause, /resume, /mute, /unmute, /members, /help) and why steering commands are refused; each agent answers from its own main chat, where room traffic shows as collapsed entries and where its approvals appear; queued/held states; `/pause` cancels pending requests (running work finishes, "after pause"); @all default and @-names; agent-to-agent replies with no limit and visible allocated cost (R-A4); members and audit; one workspace only<br>**Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged. | WU-15 |
 | `docs/memory.md` | Conversation awareness: what the agent sees (in every turn, incl. channel-triggered — accepted risk Q2), `read_conversation`, automatic notes per workspace, the quoted untrusted block, the shared memory room vs group-chat rooms, private memory reachable from channel turns (accepted risk Q1 B), recaps-off behaviour | WU-17 |
 | `docs/mail.md` (email is an agent tool, not a chat channel; no People/Conversations; several mailboxes per agent and the switcher; the `mailbox` choice in tools; provider templates, Gmail app-password steps, Save tests reading only, Test Connection is a preview; the Settings password field vs the secret card in chat; mail never starts a turn and never creates a task — do **not** copy the routing wireframe README's "Board task" sentence; only people add mailboxes; `connect_mailbox`) | `connect_mailbox`; reading tested, sending not tested before save | WU-18 |
 | `docs/providers-and-models.md` | What the provider check proves; Omnipus's model in System agents | WU-3, WU-10 |
@@ -4059,7 +4067,7 @@ Every risk below was accepted by the founder, Daniel Piatkowski, on the date sho
 | R-A1 | Persistent foothold through `allow` change tools (attacker-written agent, skill or instruction change without the Go question) | FA:FQ-4 A, 2026-10-12 | Prompt rules; ask list for the listed tools |
 | R-A2 | Read-to-web disclosure: a manipulated message makes Omnipus read a private file and send it to a website via `fetch_url` | FA:FQ-11 A, 2026-10-12, after a stress test | Documented |
 | R-A3 | External-program worker planting: a created worker's `cli_path` later runs a host program | FA:FQ-12 C, 2026-10-12, after a stress test | Documented |
-| R-A4 | No limit on agent-to-agent replies in rooms; replies cost money with no human present | GC-5, 2026-10-13, after a stress test | Allocated cost in the header; `/pause` |
+| R-A4 | No limit on agent-to-agent replies in rooms; replies cost money with no human present | GC-5, 2026-10-13, after a stress test | Allocated cost in the header; `/pause`<br>**Founder decision 27 Dec 2026: group chats show no money.** Left: `/pause` and the token counts on the Usage page. |
 | R-A5 | God Mode = nothing asks (Omnipus's per-agent Ask refused) | F:D7; FA:FQ-16 B, 2026-10-12 | Mode note in Omnipus's context |
 | R-A6 | God Mode also skips the Go question and approvals for changes another agent asked Omnipus for — a stranger on an open connection → an agent → Omnipus can change setup with no human | **Q3 B, 2026-10-13** (stress test of D7 / FQ-16 B) | None beyond closed-by-default connections |
 | R-A7 | No password re-entry on the secret card (exception to ADR-022) | FA:Q-R1-2 B, 2026-10-12 | Destination-bound card; raw credential routes keep re-authentication |
