@@ -42,7 +42,7 @@
 // proof; this file proves only what the page shows from it. The permissions
 // double rejects every request except GET and PATCH /security/permissions.
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, within, waitFor } from '@testing-library/react'
+import { act, render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { AppState, McpServer, RegistryTool } from '@/lib/api'
@@ -88,6 +88,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
 })
 
 import * as api from '@/lib/api'
+import { ApiError } from '@/lib/api-error'
 import { useUiStore } from '@/store/ui'
 import { expectPermissionPatches, useSkillPermissionNetwork } from '../../../tests/helpers/skill-permission-network'
 
@@ -145,6 +146,9 @@ function pageWrapper({ children }: { children: React.ReactNode }) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(api.addMcpServer).mockReset()
+  vi.mocked(api.updateMcpServer).mockReset()
+  vi.mocked(api.deleteMcpServer).mockReset()
   vi.mocked(api.testMcpServer).mockReset()
   useUiStore.setState({ toasts: [] })
   world.servers = []
@@ -319,15 +323,17 @@ const HEALTHY: McpServer = {
 
 function serviceWriteControls(server: McpServer): HTMLElement[] {
   const group = within(groupOf(server.id))
+  // A modal sheet marks the page behind it aria-hidden, so these queries include
+  // hidden elements: the page controls are still physically disabled and must stay so.
   return [
-    screen.getByRole('button', { name: 'Add service' }),
-    group.getByRole('switch', { name: `${server.name} on` }),
-    group.getByRole('button', { name: `Test ${server.name}` }),
-    group.getByRole('button', { name: `Edit ${server.name}` }),
-    group.getByRole('button', { name: `Remove ${server.name}` }),
+    screen.getByRole('button', { name: 'Add service', hidden: true }),
+    group.getByRole('switch', { name: `${server.name} on`, hidden: true }),
+    group.getByRole('button', { name: `Test ${server.name}`, hidden: true }),
+    group.getByRole('button', { name: `Edit ${server.name}`, hidden: true }),
+    group.getByRole('button', { name: `Remove ${server.name}`, hidden: true }),
     ...(server.status === 'error' ? [
-      group.getByRole('button', { name: 'Retry' }),
-      group.getByRole('button', { name: /^Edit$/ }),
+      group.getByRole('button', { name: 'Retry', hidden: true }),
+      group.getByRole('button', { name: /^Edit$/, hidden: true }),
     ] : []),
   ]
 }
@@ -510,5 +516,219 @@ describe('SkillsToolsPage — External tools tab, service groups', () => {
     expect(media!.querySelector('svg')).not.toBeNull()
     // One or more: the page toolbar's button and, if the empty state draws its own, that one too.
     expect(screen.getAllByRole('button', { name: 'Add service' })).not.toHaveLength(0)
+  })
+})
+
+// Order 14 U1, U2 and 07-a. Oracle sources:
+//   docs/tools.md ("While gateway.dev_mode_bypass is on, the External tools (MCP)
+//   tab disables Add service, the on/off switch, Test, Edit, Remove, and Retry...
+//   The REST API also refuses direct requests to add, edit, delete, or test an
+//   MCP server, including turning one on or off.")
+//   docs/troubleshooting.md ("While bypass is on, the REST API returns HTTP 503
+//   on protected /api/v1/ admin routes, including requests to add, edit, delete,
+//   or test an MCP server. The Skills & Tools screen disables those controls while
+//   bypass is on.")
+// The UI keeps a control usable while AppState is unknown; a request started in
+// that window (or from a dialog opened in it) can still reach the server and be
+// refused with HTTP 503. The refusal must surface as an error, make no success
+// claim, leave the services unchanged, settle the pending action, and keep the
+// entered add/edit values. The screen disables writes while a list request has
+// failed (FR-050 / UI Screens and States). A 503 that is not the bypass refusal
+// must show an error without switching the screen into the bypass-disabled state.
+
+async function refusal503(error: string): Promise<ApiError> {
+  return ApiError.fromResponse(new Response(JSON.stringify({ error }), {
+    status: 503,
+    headers: { 'Content-Type': 'application/json' },
+  }))
+}
+
+function expectSingleErrorToast(): void {
+  const toasts = useUiStore.getState().toasts
+  expect(toasts, 'one refused write shows one error toast').toHaveLength(1)
+  expect(toasts[0].variant, 'the refused write shows an error, not a success').toBe('error')
+  expect(toasts[0].message.trim().length).toBeGreaterThan(0)
+  expect(toasts[0].message, 'no success claim appears').not.toMatch(/MCP server (added|updated)|connected:|Removed /)
+}
+
+describe('SkillsToolsPage — External tools refusals, page load and unexpected 503 (order 14)', () => {
+  it('U1: a refused Test while app state is unknown shows an error and settles', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api.fetchAppState).mockReturnValue(new Promise(() => {}))
+    world.servers = [HEALTHY]
+    world.tools = [SEND_EMAIL, ...serviceTools(HEALTHY.id, ['qa_probe'])]
+    vi.mocked(api.testMcpServer).mockRejectedValueOnce(
+      await refusal503('this action is disabled while dev_mode_bypass is active'),
+    )
+    render(<SkillsToolsPage />, { wrapper: pageWrapper })
+
+    await openTab(/external tools/i)
+    const testButton = await screen.findByRole('button', { name: 'Test Healthy connector' })
+    await waitFor(() => expect(testButton).toBeEnabled())
+    expect(screen.queryByTestId('mcp-bypass-unavailable-note')).not.toBeInTheDocument()
+
+    await user.click(testButton)
+    await waitFor(() => expect(api.testMcpServer).toHaveBeenCalledExactlyOnceWith(HEALTHY.id))
+    await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1))
+
+    expectSingleErrorToast()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Test Healthy connector' }), 'the Test action settles').toBeEnabled()
+    })
+    expect(screen.getByRole('button', { name: 'Test Healthy connector' })).not.toHaveTextContent(/testing/i)
+    expect(world.servers).toEqual([HEALTHY])
+  })
+
+  it('U1: a refused add with its form already open shows an error and keeps the entered values', async () => {
+    const user = userEvent.setup()
+    let resolveAppState!: (state: AppState) => void
+    vi.mocked(api.fetchAppState).mockReturnValue(new Promise((resolve) => { resolveAppState = resolve }))
+    world.servers = []
+    world.tools = [SEND_EMAIL]
+    vi.mocked(api.addMcpServer).mockRejectedValueOnce(
+      await refusal503('this action is disabled while dev_mode_bypass is active'),
+    )
+    render(<SkillsToolsPage />, { wrapper: pageWrapper })
+
+    await openTab(/external tools/i)
+    await user.click(await screen.findByRole('button', { name: 'Add service' }))
+    expect(await screen.findByTestId('mcp-sheet')).toBeVisible()
+    await user.type(screen.getByPlaceholderText('my-mcp-server'), 'notion')
+    await user.type(screen.getByTestId('network-url'), 'https://mcp.example.com/sse')
+
+    await act(async () => {
+      resolveAppState({ ...APP_STATE, dev_mode_bypass: true })
+    })
+    await waitFor(() => expect(screen.getByTestId('mcp-bypass-unavailable-note')).toBeVisible())
+    expect(screen.getByRole('button', { name: 'Add service', hidden: true })).toBeDisabled()
+
+    await user.click(screen.getByTestId('submit-add'))
+    await waitFor(() => expect(api.addMcpServer).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1))
+
+    expectSingleErrorToast()
+    expect(api.addMcpServer).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'notion',
+      url: 'https://mcp.example.com/sse',
+    }))
+    expect(world.servers).toEqual([])
+    expect(screen.getByTestId('mcp-sheet'), 'the form stays open after the refusal').toBeVisible()
+    expect(screen.getByPlaceholderText('my-mcp-server')).toHaveValue('notion')
+    expect(screen.getByTestId('network-url')).toHaveValue('https://mcp.example.com/sse')
+    await waitFor(() => {
+      expect(screen.getByTestId('submit-add'), 'the add action settles').toHaveTextContent('Add server')
+      expect(screen.getByTestId('submit-add')).toBeEnabled()
+    })
+  })
+
+  it('U1: a refused edit with its form already open shows an error and keeps the entered values', async () => {
+    const user = userEvent.setup()
+    let resolveAppState!: (state: AppState) => void
+    vi.mocked(api.fetchAppState).mockReturnValue(new Promise((resolve) => { resolveAppState = resolve }))
+    world.servers = [HEALTHY]
+    world.tools = [SEND_EMAIL, ...serviceTools(HEALTHY.id, ['qa_probe'])]
+    vi.mocked(api.updateMcpServer).mockRejectedValueOnce(
+      await refusal503('this action is disabled while dev_mode_bypass is active'),
+    )
+    render(<SkillsToolsPage />, { wrapper: pageWrapper })
+
+    await openTab(/external tools/i)
+    await user.click(await screen.findByRole('button', { name: 'Edit Healthy connector' }))
+    expect(await screen.findByTestId('mcp-sheet')).toBeVisible()
+    await user.type(screen.getByTestId('network-url'), 'https://mcp.example.com/updated')
+
+    await act(async () => {
+      resolveAppState({ ...APP_STATE, dev_mode_bypass: true })
+    })
+    await waitFor(() => expect(screen.getByTestId('mcp-bypass-unavailable-note')).toBeVisible())
+    for (const control of serviceWriteControls(HEALTHY)) expect(control).toBeDisabled()
+
+    await user.click(screen.getByTestId('submit-add'))
+    await waitFor(() => expect(api.updateMcpServer).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1))
+
+    expectSingleErrorToast()
+    expect(api.updateMcpServer).toHaveBeenCalledWith(HEALTHY.id, { url: 'https://mcp.example.com/updated' })
+    expect(world.servers).toEqual([HEALTHY])
+    expect(screen.getByTestId('mcp-sheet'), 'the form stays open after the refusal').toBeVisible()
+    expect(screen.getByTestId('network-url')).toHaveValue('https://mcp.example.com/updated')
+    await waitFor(() => {
+      expect(screen.getByTestId('submit-add'), 'the edit action settles').toHaveTextContent('Save changes')
+      expect(screen.getByTestId('submit-add')).toBeEnabled()
+    })
+  })
+
+  it('U1: a refused remove with its confirmation already open shows an error and keeps the service', async () => {
+    const user = userEvent.setup()
+    let resolveAppState!: (state: AppState) => void
+    vi.mocked(api.fetchAppState).mockReturnValue(new Promise((resolve) => { resolveAppState = resolve }))
+    world.servers = [HEALTHY]
+    world.tools = [SEND_EMAIL, ...serviceTools(HEALTHY.id, ['qa_probe'])]
+    vi.mocked(api.deleteMcpServer).mockRejectedValueOnce(
+      await refusal503('this action is disabled while dev_mode_bypass is active'),
+    )
+    render(<SkillsToolsPage />, { wrapper: pageWrapper })
+
+    await openTab(/external tools/i)
+    await user.click(await screen.findByRole('button', { name: 'Remove Healthy connector' }))
+    const dialog = await screen.findByRole('alertdialog')
+    expect(within(dialog).getByRole('heading', { name: 'Remove Healthy connector?' })).toBeVisible()
+
+    await act(async () => {
+      resolveAppState({ ...APP_STATE, dev_mode_bypass: true })
+    })
+    await waitFor(() => expect(screen.getByTestId('mcp-bypass-unavailable-note')).toBeVisible())
+    expect(screen.getByRole('alertdialog'), 'the open confirmation is not closed by the app-state result').toBeVisible()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(api.deleteMcpServer).toHaveBeenCalledExactlyOnceWith(HEALTHY.id))
+    await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1))
+
+    expectSingleErrorToast()
+    expect(world.servers).toEqual([HEALTHY])
+    expect(screen.getByTestId('service-switch-qa-healthy-connector')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  })
+
+  it('U2: a failed page load disables every service write control', async () => {
+    const cause = 'The skills folder could not be read'
+    vi.mocked(api.fetchSkills).mockRejectedValueOnce(new ApiError(500, cause))
+    world.servers = [HEALTHY]
+    world.tools = [SEND_EMAIL, ...serviceTools(HEALTHY.id, ['qa_probe'])]
+    render(<SkillsToolsPage />, { wrapper: pageWrapper })
+
+    expect(await screen.findByText(cause)).toBeInTheDocument()
+    await openTab(/external tools/i)
+    await screen.findByTestId('service-switch-qa-healthy-connector')
+
+    const controls = serviceWriteControls(HEALTHY)
+    expect(controls, 'Add, switch, Test, Edit and Remove are all present').toHaveLength(5)
+    for (const control of controls) expect(control, 'a failed page load keeps every service write disabled').toBeDisabled()
+  })
+
+  it('07-a: a 503 that is not the bypass refusal shows an error without locking the service controls', async () => {
+    const user = userEvent.setup()
+    world.servers = [HEALTHY]
+    world.tools = [SEND_EMAIL, ...serviceTools(HEALTHY.id, ['qa_probe'])]
+    vi.mocked(api.testMcpServer).mockRejectedValueOnce(await refusal503('maintenance in progress'))
+    render(<SkillsToolsPage />, { wrapper: pageWrapper })
+
+    await openTab(/external tools/i)
+    const testButton = await screen.findByRole('button', { name: 'Test Healthy connector' })
+    await waitFor(() => expect(testButton).toBeEnabled())
+    expect(screen.queryByTestId('mcp-bypass-unavailable-note')).not.toBeInTheDocument()
+
+    await user.click(testButton)
+    await waitFor(() => expect(api.testMcpServer).toHaveBeenCalledExactlyOnceWith(HEALTHY.id))
+    await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1))
+
+    expectSingleErrorToast()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Test Healthy connector' }), 'the Test action settles').toBeEnabled()
+    })
+    expect(screen.queryByTestId('mcp-bypass-unavailable-note'), 'no bypass note appears').not.toBeInTheDocument()
+    for (const control of serviceWriteControls(HEALTHY)) {
+      expect(control, 'a different 503 does not disable the service controls').toBeEnabled()
+    }
   })
 })
