@@ -134,7 +134,14 @@ func TestBrowserInputTimingQueuedDiscardIsReported(t *testing.T) {
 
 func newChangedTabTimingFixture(t *testing.T) handlerContextFixture {
 	t.Helper()
-	f := newHandlerContextFixture(t, false)
+	var openingOther atomic.Bool
+	url, observe, discovered, queried, _ := newViewportCDPEndpointWithTarget(t, false, nil, nil, func() string {
+		if openingOther.Load() {
+			return "other-timing-target"
+		}
+		return "verified-target"
+	})
+	f := newHandlerContextAtCDP(t, false, url, observe, discovered, queried)
 	first, err := f.manager.SessionContext(f.original, "panel")
 	require.NoError(t, err)
 	frame := f.capture.FrameState()
@@ -142,6 +149,7 @@ func newChangedTabTimingFixture(t *testing.T) handlerContextFixture {
 	// Keep the attached view on its first tab while the manager selects a
 	// genuinely different Chrome target. Only the test controls notification.
 	f.manager.SetTabsChangedFunc(nil)
+	openingOther.Store(true)
 	second, err := f.manager.OpenTabContext(f.original, "panel")
 	require.NoError(t, err)
 	require.Equal(t, 1, second.Index)
