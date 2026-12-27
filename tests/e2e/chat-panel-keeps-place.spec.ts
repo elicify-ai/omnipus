@@ -1379,6 +1379,16 @@ async function closeLibraryPanel(page: Page) {
   await expect(page.getByTestId('side-panel'), 'the Library panel closes').toHaveCount(0);
 }
 
+// Opens Library through the workspace's panels menu, the way a person does on a
+// phone: the workspace name button, then the Library entry.
+async function openLibraryThroughTheMenu(page: Page) {
+  await page.getByRole('button', { name: 'Open panels menu', exact: true }).click({ timeout: 15_000 });
+  await page.waitForTimeout(400);
+  await page.getByRole('menuitem', { name: 'Library', exact: true }).click({ timeout: 15_000 });
+  await expect(page.locator('#side-panel-title-library'), 'the Library panel opens from the panels menu').toHaveText('Library', { timeout: 15_000 });
+  await expect(page.getByTestId('side-panel'), 'the Library panel is shown').toBeVisible({ timeout: 15_000 });
+}
+
 // Presses Back until the chat column is on screen (at phone width a panel left
 // open comes back over the chat first), then waits for the chat to settle.
 async function backUntilChatShows(panel: Panel, sessionId: string, catchUpsBefore: number, label: string) {
@@ -1458,20 +1468,26 @@ test.describe('browser Back keeps the line being read', () => {
       });
     });
 
-    test('back button with a side panel left open at phone width: the same paragraph stays within 1 px', async ({ panel }) => {
+    test('back button pressed while the side panel is open at phone width: the panel closes, the chat comes back and the same paragraph stays within 1 px', async ({ panel }) => {
       test.setTimeout(300_000);
-      await backKeepsTheLine(panel, 'side panel left open at phone width', async () => {
-        await openLibraryPanel(panel.page);
-        await panel.page.waitForTimeout(200);
-        await expect(panel.page.getByTestId('chat-column'), 'positive control: the open panel covers the chat at phone width').toBeHidden();
-        // The menu is reached by the sidebar's keyboard shortcut while the
-        // panel covers the chat.
-        await panel.page.keyboard.press('Control+b');
-        await panel.page.locator('nav[aria-label="Main navigation"]').waitFor({ state: 'visible', timeout: 5_000 });
-        await navLink(panel.page, '/#/skills').click({ timeout: 15_000 });
-        await expect(panel.page.getByRole('heading', { name: 'Skills & Tools', exact: true }), 'the menu opens the Skills & Tools screen').toBeVisible({ timeout: 20_000 });
-        await panel.page.waitForTimeout(250);
-      }, { backs: true });
+      const { page, traffic, sessionId } = panel;
+      const label = 'back pressed while the side panel is open at phone width';
+      const { before, ref } = await readInTheMiddle(panel);
+      const catchUpsBefore = catchUpCount(traffic, sessionId);
+      await openLibraryThroughTheMenu(page);
+      await page.waitForTimeout(250);
+      await expect(page.getByTestId('chat-column'), 'positive control: the open panel covers the chat at phone width').toBeHidden();
+      await page.goBack();
+      await expect(
+        page.getByTestId('side-panel'),
+        `${label}: the side panel is closed after the browser's Back button`,
+      ).toHaveCount(0, { timeout: 20_000 });
+      await expect.poll(() => chatShowsOnScreen(page, sessionId), {
+        message: `${label}: the chat is visible after the browser's Back button closed the side panel`,
+        timeout: 20_000,
+      }).toBe(true);
+      await waitChatAfterBack(panel, sessionId, catchUpsBefore, label);
+      await expectParagraphAfterBack(page, ref, before.scrollTop, label);
     });
   });
 
