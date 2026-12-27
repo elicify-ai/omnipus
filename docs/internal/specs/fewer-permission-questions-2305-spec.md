@@ -298,14 +298,14 @@ A waiting run holds a place today, in one of two pools: `dispatch_sema.go` for r
 | Rule | Why |
 |---|---|
 | The one that waits gives its place back. The run above it does so too while it only waits for its helper (`holdWhileTreeApprovalWaits`) | Otherwise one waiting tree holds two places |
-| After the answer it goes to the **front** of the queue, before work that hasn't started. Several answered runs keep the order of their answers | It is the shortest wait without breaking the limit |
+| After the answer it goes to the **front** of the queue, before work that hasn't started. Several answered runs go on in the order of their answers. For answers at the same moment no order is promised, but every run gets its turn | It is the shortest wait without breaking the limit |
 | A yes stays valid while the run waits for a place. The step runs only when the place is there | The person doesn't have to answer twice |
 | Giving back a place doesn't end the run: its identity, its Stop and its entry in `te.running` stay | Stop must reach it at every moment |
 | Stop while it waits for a place: it leaves the queue, the approved step does **not** run | A yes never outlives a Stop |
 
 **What the person sees**: the card closes at once. Only if no place is free, Omnipus writes one line into the chat of the run: "Approved. The step starts as soon as another task is done." The board shows the task as "in progress" as before. No new state of a task and no new message type is needed. Usually a place is free and the line never appears.
 
-**Test**: S-28, S-41, S-42.
+**Test**: S-28, S-41, S-42, S-72.
 
 ### Point 4. The next time of a repeating task
 
@@ -565,7 +565,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-36 | error | a scheduled run | `AskUserQuestion`, `request_secret` | Refused as today. Browser dialogs: S-70, S-71 |
 | S-37 | edge | a waiting task run; the time limit for chats passes (clock moved) | the page is reloaded; the connection breaks and comes back | The server still sends the card, without `expires_in_ms`; it shows without a countdown and a yes works. A card of a chat is gone |
 | S-38 | happy | a waiting helper of a task | the board is open | The line names the tool |
-| S-41 | edge | 2 places, both taken; two waiting runs | both get a yes at the same moment; one of them has two waiting helpers and later asks a second time | Never more than 2 at once, order of the answers, each step runs once |
+| S-41 | edge | 2 places, both taken; two waiting runs | both get a yes at the same moment; one of them has two waiting helpers and later asks a second time | Never more than 2 at once, each step runs exactly once, no waiting run is left behind: both finish. No order is promised |
 | S-42 | error | an approved run waits for a place | Stop | It ends, the approved step doesn't run, the queue goes on |
 | S-43 | happy | the operator has allowed an outside path; Auto on | `write_file` to it; to a path beside it | Written without a card; refused without a card |
 | S-44 | happy | after #1979: `project` has its own git history; start in the workspace, start in a connected folder (two) | `cd project && git commit -m x` | Really runs, the commit is there |
@@ -577,6 +577,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-69 | error | after #2306: a heartbeat, Auto on; a login is saved for the page and nobody approved it | the agent types the saved login, then does another step | Refused at once with M-56, nothing typed, no card, nothing waits. The turn goes on and the other step runs |
 | S-70 | happy | after #2306: a run with nobody there; text was typed on a page that asks "leave this page?"; the agent's own step opens another page and causes the dialog. A scheduled task; a heartbeat (two) | `browser_handle_dialog` with `accept: true` | Accepted, M-100, the other page is there |
 | S-71 | error | after #2306: the same two runs; an alert, a confirm, a prompt, a "leave this page?" that the page caused itself (four dialogs) | `accept: true`; then `accept: false` | Accepting is refused and the dialog is still open; dismissing works |
+| S-72 | edge | 2 places, both taken; two waiting runs | one gets a yes; when it waits for a place, the other gets a yes; then the places come free one after the other | They go on in the order of the answers, each step once, never more than 2 at once |
 
 ### Data sets
 
@@ -672,7 +673,7 @@ The failing tests come first. The names are proposals.
 | 12e | `TestNobodyThere_OnlyOwnLeavePageDialogIsAccepted` | integration | S-70, S-71 |
 | 13 | `TestRestart_WaitingTaskFailsWithReason`, stop and start for real | whole program | S-51 |
 | 14 | `TestApprovalLimit_ChatsAndRunsApart` | unit | S-27 |
-| 15 | `TestWaitingRun_FreesPlaceAndQueuesAgain` | integration | S-28, S-41, S-42 |
+| 15 | `TestWaitingRun_FreesPlaceAndQueuesAgain` | integration | S-28, S-41, S-42, S-72 |
 | 16 | `TestWaitingRun_Overlap`, `…_Stop`, `…_Plan` | integration | S-29 to S-31 |
 | 17 | Screen tests | component | S-10, S-38, S-46 |
 | 17b | `TestApprovalReconnect_NoTimeLimit`: server, message, store and card in one path | integration, end to end | S-37 |
@@ -725,7 +726,7 @@ The author of the tests confirms this list before the build; a test that is foun
 | FR-017 | S-35, S-69 | 11b, 12 |
 | FR-018 | S-36, S-66, S-67, S-68, S-70, S-71 | 12, 12b, 12c, 12d, 12e |
 | FR-020 | S-27 | 14 |
-| FR-021 | S-28, S-41, S-42 | 15 |
+| FR-021 | S-28, S-41, S-42, S-72 | 15 |
 | FR-022 | S-29 | 16 |
 | FR-023 | S-30 | 16 |
 | FR-024 | S-31 | 16 |
