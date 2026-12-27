@@ -56,7 +56,27 @@ def observe(mode):
     if (not isinstance(pids, list) or len(pids) != 2 or pids[0] == pids[1]
             or any(type(pid) is not int or pid <= 1 for pid in pids)):
         raise ValueError("invalid fixture receipt")
-    return [read_stat(pid) for pid in pids]
+    pair = [read_stat(pid) for pid in pids]
+    if mode == "after60":  # four more removals have left their own helpers
+        return pair
+    return pair + [entry for entry in map(read_stat, others(pids)) if entry is not None]
+
+
+def others(pids):
+    """Any further process of this fixture, found by its command line."""
+    found = []
+    for path in PROC.iterdir():
+        if not path.name.isdigit() or int(path.name) in pids:
+            continue
+        try:
+            args = (path / "cmdline").read_bytes().split(b"\0")
+        except OSError as error:
+            if error.errno in (errno.ENOENT, errno.ESRCH):
+                continue
+            raise
+        if __file__.encode() in args and args[-2:-1][0] in (b"helper", b"record", b"serve"):
+            found.append(int(path.name))
+    return found
 
 
 def serve(record):
@@ -98,7 +118,7 @@ def main():
             time.sleep(3600)
     elif mode in ("record", "serve"):
         serve(mode == "record")
-    elif mode in ("count", "before", "after"):
+    elif mode in ("count", "before", "after", "after60"):
         print(json.dumps(observe(mode)))
     else:
         raise ValueError("unknown fixture mode")

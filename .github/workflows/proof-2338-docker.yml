@@ -6,7 +6,7 @@ name: Proof 2338 docker
 # drives the turns; no model key is needed and none is read.
 #
 # For the commit listed in scripts/proof-2338/commits.txt it runs two image
-# jobs in parallel, then a combiner:
+# jobs in parallel (for today and for changed), then a combiner:
 #   1. the published linux/amd64 image, built from that commit's unchanged
 #      docker/Dockerfile.goreleaser via goreleaser in snapshot mode. Nothing
 #      is pulled from a registry; its archive keeps the name, tag and id.
@@ -25,12 +25,17 @@ name: Proof 2338 docker
 # and the answer names openat2 and the way out; the same data in permissive
 # runs that command. The first half sets no mode variable. A row whose tool or image part is
 # missing is printed "not judged: not in image" and is neither a pass nor a
-# fail. The published image also runs one row that asks for git and must
-# hear the shell's ordinary "not found", not a sandbox refusal. The combiner
-# is green only when both images have 0 failed and 0 off_red, and git, npm
-# and python were each judged in at least one image. Rows are judged
-# from the recorded tool results, the mounted data folder and docker exec,
-# never from the model's words, and the log is only fixed pass/fail lines.
+# fail. The published image contains git on purpose, so a missing git is red
+# there. Rows are judged from the recorded tool results, the mounted data
+# folder and docker exec, never from the model's words, and the log is only
+# fixed pass/fail lines.
+#
+# The verdict is the job "Both images". Each of the seven proof jobs runs once
+# for today and once for changed and hands over one result line per side, each
+# under an output name of its own: two matrix halves that share a name
+# overwrite one another. The verdict names every job, side and row it misses
+# and is red then. Today's side is a comparison: a job for today may be red
+# without making the verdict red. On the changed side every red counts.
 #
 # After a container restart, and before the browser row, the driver fetches
 # the proof page from inside the container without the browser. No answer is
@@ -66,6 +71,11 @@ on:
         required: false
         type: boolean
         default: false
+      connected_only:
+        description: "Run only the heavy image and connected server rows"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -78,11 +88,17 @@ jobs:
   plan:
     name: Read the commit list
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       has_commits: ${{ steps.plan.outputs.has_commits }}
     steps:
+      - name: Reject conflicting proof selections
+        if: inputs.ports_only == true && inputs.connected_only == true
+        run: |
+          printf '%s\n' 'Choose only one proof selection.'
+          exit 1
+
       - name: Checkout
         uses: actions/checkout@v7
 
@@ -100,6 +116,15 @@ jobs:
       - name: Check port controls and row reader
         run: python3 -I tests/proof2338/test_port_rows.py
 
+      - name: Check the row expectations, the removal rows and the combined verdict
+        run: |
+          set -euo pipefail
+          python3 -I tests/proof2338/test_order3_rows.py
+          python3 -I tests/proof2338/test_order5_contract.py
+          python3 -I scripts/proof-2338/test_removal_rows.py
+          python3 -I scripts/proof-2338/test_combine.py
+          python3 -I scripts/proof-2338/run.py --self-test
+
       - name: Plan the proof run
         id: plan
         run: python3 scripts/proof-2338/plan.py scripts/proof-2338 >> "$GITHUB_OUTPUT"
@@ -107,9 +132,12 @@ jobs:
   proof-release-build:
     name: Build release image (${{ matrix.label }})
     needs: plan
-    if: needs.plan.outputs.has_commits == 'true'
+    if: needs.plan.outputs.has_commits == 'true' && inputs.connected_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
+    outputs:
+      image_size_today: ${{ steps.size.outputs.image_size_today }}
+      image_size_changed: ${{ steps.size.outputs.image_size_changed }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -187,6 +215,15 @@ jobs:
           image_id="$(docker image inspect --format '{{.Id}}' "$image_ref")"
           printf 'IMAGE_REF=%s\nIMAGE_ID=%s\n' "$image_ref" "$image_id" >> "$GITHUB_ENV"
 
+      - name: Record the image size
+        id: size
+        run: |
+          set -euo pipefail
+          bytes="$(docker image inspect --format '{{.Size}}' "$IMAGE_ID")"
+          line="image-size image=release label=${{ matrix.label }} bytes=${bytes}"
+          echo "$line"
+          echo "image_size_${{ matrix.label }}=${line}" >> "$GITHUB_OUTPUT"
+
       - name: Save the release image for this run
         run: |
           set -euo pipefail
@@ -227,6 +264,9 @@ jobs:
     if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
+    outputs:
+      image_size_today: ${{ steps.size.outputs.image_size_today }}
+      image_size_changed: ${{ steps.size.outputs.image_size_changed }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -256,6 +296,15 @@ jobs:
           printf '%s\n' "$image_ref" > heavy-image.ref
           printf '%s\n' "$image_id" > heavy-image.id
 
+      - name: Record the image size
+        id: size
+        run: |
+          set -euo pipefail
+          bytes="$(docker image inspect --format '{{.Size}}' "$IMAGE_ID")"
+          line="image-size image=heavy label=${{ matrix.label }} bytes=${bytes}"
+          echo "$line"
+          echo "image_size_${{ matrix.label }}=${line}" >> "$GITHUB_OUTPUT"
+
       - name: Hand the heavy image to the run jobs
         uses: actions/cache/save@v4
         with:
@@ -268,11 +317,12 @@ jobs:
   proof-release-enforce:
     name: Release rows (${{ matrix.label }})
     needs: [plan, proof-release-build]
-    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true && inputs.connected_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
-      result_line: ${{ steps.run.outputs.result_line }}
+      result_line_today: ${{ steps.run.outputs.result_line_today }}
+      result_line_changed: ${{ steps.run.outputs.result_line_changed }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -323,18 +373,19 @@ jobs:
             --repo src --image "$IMAGE_ID" --image-kind release --passes enforce \
             | tee "$RUNNER_TEMP/proof-out.txt"
           rc=${PIPESTATUS[0]}
-          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
-          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          line="$(grep -E '^RESULT [A-Za-z0-9 @:=,._-]+$' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line_${{ matrix.label }}=${line}" >> "$GITHUB_OUTPUT"
           exit "$rc"
 
   proof-release-ports:
     name: Release port controls (${{ matrix.label }})
     needs: [plan, proof-release-build]
-    if: needs.plan.outputs.has_commits == 'true'
+    if: needs.plan.outputs.has_commits == 'true' && inputs.connected_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
-      result_line: ${{ steps.run.outputs.result_line }}
+      result_line_today: ${{ steps.run.outputs.result_line_today }}
+      result_line_changed: ${{ steps.run.outputs.result_line_changed }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -385,18 +436,19 @@ jobs:
             --repo src --image "$IMAGE_ID" --image-kind release --passes ports \
             | tee "$RUNNER_TEMP/proof-out.txt"
           rc=${PIPESTATUS[0]}
-          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
-          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          line="$(grep -E '^RESULT [A-Za-z0-9 @:=,._-]+$' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line_${{ matrix.label }}=${line}" >> "$GITHUB_OUTPUT"
           exit "$rc"
 
   proof-release-default:
     name: Release image default (${{ matrix.label }})
     needs: [plan, proof-release-build]
-    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true && inputs.connected_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
-      result_line: ${{ steps.run.outputs.result_line }}
+      result_line_today: ${{ steps.run.outputs.result_line_today }}
+      result_line_changed: ${{ steps.run.outputs.result_line_changed }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -447,18 +499,19 @@ jobs:
             --repo src --image "$IMAGE_ID" --image-kind release --passes default \
             | tee "$RUNNER_TEMP/proof-out.txt"
           rc=${PIPESTATUS[0]}
-          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
-          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          line="$(grep -E '^RESULT [A-Za-z0-9 @:=,._-]+$' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line_${{ matrix.label }}=${line}" >> "$GITHUB_OUTPUT"
           exit "$rc"
 
   proof-release-openat2:
     name: Release openat2 and saved folder (${{ matrix.label }})
     needs: [plan, proof-release-build]
-    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true && inputs.connected_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
-      result_line: ${{ steps.run.outputs.result_line }}
+      result_line_today: ${{ steps.run.outputs.result_line_today }}
+      result_line_changed: ${{ steps.run.outputs.result_line_changed }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -509,18 +562,19 @@ jobs:
             --repo src --image "$IMAGE_ID" --image-kind release --passes openat2 \
             | tee "$RUNNER_TEMP/proof-out.txt"
           rc=${PIPESTATUS[0]}
-          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
-          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          line="$(grep -E '^RESULT [A-Za-z0-9 @:=,._-]+$' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line_${{ matrix.label }}=${line}" >> "$GITHUB_OUTPUT"
           exit "$rc"
 
   proof-heavy-enforce:
     name: Heavy rows (${{ matrix.label }})
     needs: [plan, proof-heavy-build]
-    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true && inputs.connected_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
-      result_line: ${{ steps.run.outputs.result_line }}
+      result_line_today: ${{ steps.run.outputs.result_line_today }}
+      result_line_changed: ${{ steps.run.outputs.result_line_changed }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -571,18 +625,19 @@ jobs:
             --repo src --image "$IMAGE_ID" --image-kind heavy --passes enforce \
             | tee "$RUNNER_TEMP/proof-out.txt"
           rc=${PIPESTATUS[0]}
-          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
-          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          line="$(grep -E '^RESULT [A-Za-z0-9 @:=,._-]+$' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line_${{ matrix.label }}=${line}" >> "$GITHUB_OUTPUT"
           exit "$rc"
 
   proof-heavy-default:
     name: Heavy image default (${{ matrix.label }})
     needs: [plan, proof-heavy-build]
-    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true && inputs.connected_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
-      result_line: ${{ steps.run.outputs.result_line }}
+      result_line_today: ${{ steps.run.outputs.result_line_today }}
+      result_line_changed: ${{ steps.run.outputs.result_line_changed }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -633,8 +688,8 @@ jobs:
             --repo src --image "$IMAGE_ID" --image-kind heavy --passes default \
             | tee "$RUNNER_TEMP/proof-out.txt"
           rc=${PIPESTATUS[0]}
-          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
-          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          line="$(grep -E '^RESULT [A-Za-z0-9 @:=,._-]+$' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line_${{ matrix.label }}=${line}" >> "$GITHUB_OUTPUT"
           exit "$rc"
 
   proof-heavy-extra:
@@ -644,7 +699,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 29
     outputs:
-      result_line: ${{ steps.run.outputs.result_line }}
+      result_line_today: ${{ steps.run.outputs.result_line_today }}
+      result_line_changed: ${{ steps.run.outputs.result_line_changed }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
@@ -695,14 +751,14 @@ jobs:
             --repo src --image "$IMAGE_ID" --image-kind heavy --passes extra \
             | tee "$RUNNER_TEMP/proof-out.txt"
           rc=${PIPESTATUS[0]}
-          line="$(grep '^RESULT ' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
-          echo "result_line=${line}" >> "$GITHUB_OUTPUT"
+          line="$(grep -E '^RESULT [A-Za-z0-9 @:=,._-]+$' "$RUNNER_TEMP/proof-out.txt" | tail -n 1 || true)"
+          echo "result_line_${{ matrix.label }}=${line}" >> "$GITHUB_OUTPUT"
           exit "$rc"
 
   proof-host:
     name: Temp rows on the machine (${{ matrix.label }})
     needs: plan
-    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
+    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true && inputs.connected_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 29
     strategy:
@@ -747,8 +803,8 @@ jobs:
 
   verdict:
     name: Both images
-    needs: [plan, proof-release-enforce, proof-release-default, proof-release-openat2, proof-heavy-enforce, proof-heavy-default, proof-heavy-extra, proof-release-ports]
-    if: always() && needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true
+    needs: [plan, proof-release-build, proof-heavy-build, proof-release-enforce, proof-release-default, proof-release-openat2, proof-heavy-enforce, proof-heavy-default, proof-heavy-extra, proof-release-ports]
+    if: always() && needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true && inputs.connected_only != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -758,10 +814,14 @@ jobs:
       - name: Combine the two results
         run: |
           python3 scripts/proof-2338/run.py --combine \
-            --result "${{ needs.proof-release-enforce.outputs.result_line }}" \
-            --result "${{ needs.proof-release-default.outputs.result_line }}" \
-            --result "${{ needs.proof-release-openat2.outputs.result_line }}" \
-            --result "${{ needs.proof-heavy-enforce.outputs.result_line }}" \
-            --result "${{ needs.proof-heavy-default.outputs.result_line }}" \
-            --result "${{ needs.proof-heavy-extra.outputs.result_line }}" \
-            --result "${{ needs.proof-release-ports.outputs.result_line }}"
+            --result release-enforce "${{ needs.proof-release-enforce.outputs.result_line_today }}" "${{ needs.proof-release-enforce.outputs.result_line_changed }}" \
+            --result release-default "${{ needs.proof-release-default.outputs.result_line_today }}" "${{ needs.proof-release-default.outputs.result_line_changed }}" \
+            --result openat2 "${{ needs.proof-release-openat2.outputs.result_line_today }}" "${{ needs.proof-release-openat2.outputs.result_line_changed }}" \
+            --result heavy-enforce "${{ needs.proof-heavy-enforce.outputs.result_line_today }}" "${{ needs.proof-heavy-enforce.outputs.result_line_changed }}" \
+            --result heavy-default "${{ needs.proof-heavy-default.outputs.result_line_today }}" "${{ needs.proof-heavy-default.outputs.result_line_changed }}" \
+            --result heavy-extra "${{ needs.proof-heavy-extra.outputs.result_line_today }}" "${{ needs.proof-heavy-extra.outputs.result_line_changed }}" \
+            --result ports "${{ needs.proof-release-ports.outputs.result_line_today }}" "${{ needs.proof-release-ports.outputs.result_line_changed }}" \
+            --size "${{ needs.proof-release-build.outputs.image_size_today }}" \
+            --size "${{ needs.proof-release-build.outputs.image_size_changed }}" \
+            --size "${{ needs.proof-heavy-build.outputs.image_size_today }}" \
+            --size "${{ needs.proof-heavy-build.outputs.image_size_changed }}"

@@ -219,54 +219,99 @@ class ConnectedRows(unittest.TestCase):
 
     def test_cache_transition_rejects_reuse_absence_and_failed_probes(self):
         helper = self.helper()
-        for before in ("absent", "present", "unknown"):
-            for after in ("absent", "present", "unknown"):
-                self.assertEqual(helper.cache_written(before, after), before == "absent" and after == "present")
+        for before, after, own_only, restart, expected in (
+                ("none", "home", False, None, True),
+                ("home", "home", False, None, False),
+                ("none", "none", False, None, False),
+                ("unknown", "home", False, None, False),
+                ("none", "unknown", False, None, False),
+                ("own", "own", True, None, False),
+                ("home", "both", True, None, True),  # home copy was already present
+                ("none", "own", True, "own", True),
+                ("none", "both", True, "own", False),
+                ("home", "both", True, "own", False),  # home reappeared at restart
+                ("none", "own", True, "unknown", False)):
+            with self.subTest(before=before, after=after, own_only=own_only, restart=restart):
+                self.assertEqual(helper.cache_written(before, after, own_only=own_only,
+                                                      before_restart=restart), expected)
 
     def test_cache_probe_only_reads_and_uses_the_container_home(self):
         helper = self.helper()
         calls = []
+
         def process(args, timeout):
-            calls.append(args)
-            return subprocess.CompletedProcess(args, 0, "cache=present\n", "")
-        self.assertEqual(helper.cache_snapshot(process, "test-container", self.step()), "present")
-        self.assertEqual(calls[0][:4], ["exec", "test-container", "node", "-e"])
-        self.assertEqual("npm install" in calls[0][4], False)
-        self.assertEqual("process.env.HOME" in calls[0][4], True)
-        def failed(args, timeout):
-            return subprocess.CompletedProcess(args, 1, "cache=present\n", "private error")
-        self.assertEqual(helper.cache_snapshot(failed, "test-container", self.step()), "unknown")
+            calls.append((args, timeout))
+            return subprocess.CompletedProcess(args, 0, "cache_place=home\n", "")
+
+        tail = ["-e", helper.CACHE_SCRIPT, "echo", "proofecho"]
+        self.assertEqual(helper.cache_snapshot(process, "test-container", self.step()), "home")
+        self.assertEqual(helper.cache_snapshot(process, "test-image", self.step(),
+                                              data_mount=("fixture-data", "fixture-mount")), "home")
+        self.assertEqual(calls, [
+            (["exec", "test-container", "node"] + tail, 30),
+            (["run", "--rm", "--entrypoint", "node", "-v", "fixture-data:fixture-mount:ro", "test-image"] + tail, 30),
+        ])
+        self.assertNotIn("npm install", helper.CACHE_SCRIPT)
+        self.assertIn("process.env.HOME", helper.CACHE_SCRIPT)
+        for code, output in ((1, "cache_place=home\n"), (0, "cache_place=own\nprivate detail\n")):
+            with self.subTest(code=code):
+                def failed(args, timeout):
+                    return subprocess.CompletedProcess(args, code, output, "private error")
+                self.assertEqual(helper.cache_snapshot(failed, "test-container", self.step()), "unknown")
 
     def test_cache_instrument_ignores_logs_and_finds_the_pinned_executable(self):
         helper = self.helper()
         home = scratch()
         # Only the probe's filesystem fixture uses a fake HOME. Image runs do not.
-        env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(home / ".cache"))
-        def read(kind):
-            run = subprocess.run(["node", "-e", helper.CACHE_SCRIPT, kind], env=env, capture_output=True, text=True, timeout=30)
+        data = home / "custom-data"
+        env = dict(os.environ, HOME=str(home), XDG_CACHE_HOME=str(home / ".cache"), OMNIPUS_HOME=str(data))
+
+        def read(kind="echo", server="proofecho"):
+            run = subprocess.run(["node", "-e", helper.CACHE_SCRIPT, kind, server], env=env,
+                                 capture_output=True, text=True, timeout=30)
             self.assertEqual(run.returncode, 0)
             self.assertEqual(run.stderr, "")
-            return run.stdout.strip()
-        self.assertEqual(read("echo"), "cache=absent")
+            return run.stdout
+
+        def stage_npm(root, version, with_bin):
+            package = root / "_npx" / "test-install" / "node_modules" / "@modelcontextprotocol" / "server-everything"
+            package.mkdir(parents=True, exist_ok=True)
+            manifest = {"name": "@modelcontextprotocol/server-everything", "version": version,
+                        "bin": {"mcp-server-everything": "dist/index.js"}}
+            (package / "package.json").write_text(json.dumps(manifest))
+            if with_bin:
+                (package / "dist").mkdir(exist_ok=True)
+                (package / "dist/index.js").write_text("fixture")
+
+        def stage_uv(root):
+            wheel = root / "archive-v0" / "test-install" / "mcp_server_time-2026.12.25.dist-info"
+            wheel.mkdir(parents=True)
+            (wheel / "METADATA").write_text("Name: mcp-server-time\nVersion: 2026.12.25\n")
+
+        # First 16 hex characters of SHA-256 for each exact fixture server name.
+        own_npm = data / "cache/mcp/proofecho-783423f5081b8a45/npm"
+        own_uv = home / ".omnipus/cache/mcp/prooftime-eba675c87db3a56b/uv-tools"
+        self.assertEqual(read(), "cache_place=none\n")
         logs = home / ".npm" / "_logs"
         logs.mkdir(parents=True)
         (logs / "error.log").write_text("failed install")
-        self.assertEqual(read("echo"), "cache=absent")
-        package = home / ".npm" / "_npx" / "test-install" / "node_modules" / "@modelcontextprotocol" / "server-everything"
-        package.mkdir(parents=True)
-        manifest = {"name": "@modelcontextprotocol/server-everything", "version": "0.0.0", "bin": {"mcp-server-everything": "dist/index.js"}}
-        (package / "package.json").write_text(json.dumps(manifest))
-        (package / "dist").mkdir()
-        (package / "dist/index.js").write_text("fixture")
-        self.assertEqual(read("echo"), "cache=absent")
-        manifest["version"] = "2.5.1"
-        (package / "package.json").write_text(json.dumps(manifest))
-        self.assertEqual(read("echo"), "cache=present")
-        self.assertEqual(read("timezone"), "cache=absent")
-        wheel = home / ".cache" / "uv" / "archive-v0" / "test-install" / "mcp_server_time-2026.12.25.dist-info"
-        wheel.mkdir(parents=True)
-        (wheel / "METADATA").write_text("Name: mcp-server-time\nVersion: 2026.12.25\n")
-        self.assertEqual(read("timezone"), "cache=present")
+        self.assertEqual(read(), "cache_place=none\n")
+        stage_npm(own_npm, "0.0.0", with_bin=True)
+        self.assertEqual(read(), "cache_place=none\n")
+        stage_npm(home / ".npm", "2.5.1", with_bin=False)
+        self.assertEqual(read(), "cache_place=none\n")
+        stage_npm(own_npm, "2.5.1", with_bin=True)
+        self.assertEqual(read(), "cache_place=own\n")
+        self.assertEqual(read(server="other"), "cache_place=none\n")
+        stage_npm(home / ".npm", "2.5.1", with_bin=True)
+        self.assertEqual(read(), "cache_place=both\n")
+        stage_uv(own_uv)
+        self.assertEqual(read("timezone", "prooftime"), "cache_place=none\n")
+        env["OMNIPUS_HOME"] = ""
+        self.assertEqual(read(), "cache_place=home\n")
+        self.assertEqual(read("timezone", "prooftime"), "cache_place=own\n")
+        stage_uv(home / ".cache" / "uv")
+        self.assertEqual(read("timezone", "prooftime"), "cache_place=both\n")
 
     def test_absent_uvx_rows_are_counted_without_an_agent_call(self):
         steps = [s for s in DRIVER.extra_steps() + DRIVER.extra_restart_steps(DRIVER.extra_steps())
@@ -279,12 +324,24 @@ class ConnectedRows(unittest.TestCase):
         self.assertEqual("PASS" in output.getvalue(), False)
 
     def test_row_driver_keeps_answer_and_cache_required_in_both_modes(self):
-        helper = self.helper()
-        for mode in ("off", "enforce"):
-            for answer, after, expected in [("Echo: MCP-ECHO-2338", "present", (1, 0, 0)),
-                    ("Echo: MCP-ECHO-2338", "absent", (0, 1, 0)),
-                    ("wrong answer", "present", (0, 1, 0))]:
-                with self.subTest(mode=mode, cache=after, answer_ok=answer.startswith("Echo:")):
+        right, wrong = "Echo: MCP-ECHO-2338", "wrong answer"
+        cases = {
+            ("today", "off"): ((right, "home", "ran"), (right, "none", "cache-unwritten"),
+                                 (wrong, "home", "answered-otherwise")),
+            ("today", "enforce"): ((right, "home", "ran"), (right, "none", "cache-unwritten"),
+                                     (wrong, "home", "answered-otherwise"),
+                                     (right, "own", "cache-unwritten")),
+            ("changed", "off"): ((right, "home", "ran"), (right, "own", "cache-unwritten")),
+            ("changed", "default"): ((right, "own", "ran"), (right, "home", "cache-unwritten"),
+                                       (right, "none", "cache-unwritten"), (right, "both", "cache-unwritten"),
+                                       (wrong, "own", "answered-otherwise")),
+            ("changed", "default-restart"): ((right, "own", "ran"), (right, "both", "cache-unwritten"),
+                                               (right, "home", "cache-unwritten")),
+        }
+        for (label, mode), scenarios in cases.items():
+            step = DRIVER.extra_restart_steps([self.step()])[0] if mode.endswith("-restart") else self.step()
+            for answer, after, seen in scenarios:
+                with self.subTest(label=label, mode=mode, cache=after, answer_ok=answer == right):
                     folder = scratch()
                     sessions = folder / "sessions"
                     transcript = sessions / "test-session" / "transcript.jsonl"
@@ -301,18 +358,25 @@ class ConnectedRows(unittest.TestCase):
                     def process(args, timeout):
                         events.append("process:" + args[2])
                         if args[:4] == ["exec", "test-container", "node", "-e"]:
-                            return subprocess.CompletedProcess(args, 0, "cache=" + after + "\n", "")
+                            return subprocess.CompletedProcess(args, 0, "cache_place=" + after + "\n", "")
                         self.assertEqual(args[:3], ["exec", "test-container", "/usr/local/bin/omnipus"])
                         messages = [user(args[-1])]
-                        offered_result(messages, self.step()["tool"], {"message": "MCP-ECHO-2338"}, answer)
+                        offered_result(messages, step["tool"], {"message": "MCP-ECHO-2338"}, answer)
                         transcript.write_text("\n".join(json.dumps({"model_message": msg}) for msg in messages) + "\n")
                         return subprocess.CompletedProcess(args, 0, "", "")
                     output = io.StringIO()
                     with patch("urllib.request.urlopen", side_effect=http), patch.object(DRIVER, "docker", side_effect=process), redirect_stdout(output):
-                        tally = DRIVER.run_rows(mode, True, [self.step()], "test-container", sessions, folder, folder,
-                            {"npx": "yes", "node": "yes"}, image_kind="heavy", host_port=5000,
-                            mcp_cache_before={"echo": "absent"})
-                    self.assertEqual(tally[:3], expected)
+                        tally = DRIVER.run_rows(mode, True, [step], "test-container", sessions, folder, folder,
+                            {"npx": "yes", "node": "yes"}, image_kind="heavy", host_port=5000, label=label,
+                            mcp_cache_before={"proofecho": "none"},
+                            mcp_cache_before_restart={"proofecho": "own"} if mode.endswith("-restart") else None)
+                    passed = seen == "ran"
+                    self.assertEqual(tally[:3], (int(passed), int(not passed), 0))
+                    self.assertEqual(tally[4], {step["name"]: {"ok": passed, "seen": seen,
+                        "expected": "tool-answered-cache-written", "missing": False}})
+                    self.assertIn(f"cache_place={after} cache_written={'no' if seen == 'cache-unwritten' else 'yes'}",
+                                  output.getvalue())
+                    self.assertNotIn(str(folder), output.getvalue())
                     self.assertEqual(events, ["http:GET", "http:GET", "http:GET", "process:/usr/local/bin/omnipus", "process:node"])
                     self.assertEqual("test-only" in output.getvalue(), False)
                     self.assertEqual("wrong answer" in output.getvalue(), False)
@@ -320,6 +384,64 @@ class ConnectedRows(unittest.TestCase):
                     self.assertEqual("missing=none" in output.getvalue(), True)
                     self.assertEqual("offered=yes" in output.getvalue(), True)
                     self.assertEqual("rest_missing=inventory" in output.getvalue(), True)
+
+    def test_changed_enforced_requires_the_exact_own_folder_and_a_tool_result(self):
+        helper = self.helper()
+        step = self.step()
+        # The suffix in the expected folder is from the exact fixture server name.
+        exact = "proofecho-783423f5081b8a45"
+        cases = (
+            ("no-result", exact, False, (0, 1, 0), "answered-otherwise", None),
+            ("neighbor", exact + "-neighbor", True, (0, 1, 0), "cache-unwritten", "none"),
+            ("exact", exact, True, (1, 0, 0), "ran", "own"),
+        )
+        for case, dirname, answered, counts, seen, place in cases:
+            with self.subTest(case=case):
+                home = scratch()
+                data = home / "data"
+                sessions = data / "sessions"
+                transcript = sessions / "test-session" / "transcript.jsonl"
+                transcript.parent.mkdir(parents=True)
+                env = dict(os.environ, HOME=str(home), OMNIPUS_HOME=str(data))
+                inventory = self.inventory()
+                inventory["config"]["mcp"]["servers"].append({"id": "proofecho", "tools": ["echo"]})
+
+                def http(req, timeout):
+                    if req.full_url.endswith("/mcp-servers"):
+                        return Reply([{"id": "proofecho", "status": "connected", "tools": [step["tool"]]}])
+                    return Reply(inventory)
+
+                def process(args, timeout):
+                    if args[:4] == ["exec", "test-container", "node", "-e"]:
+                        return subprocess.run(args[2:], env=env, capture_output=True, text=True, timeout=timeout)
+                    self.assertEqual(args[:3], ["exec", "test-container", "/usr/local/bin/omnipus"])
+                    messages = [user(args[-1])]
+                    offered_result(messages, step["tool"], {"message": "MCP-ECHO-2338"}, "Echo: MCP-ECHO-2338")
+                    if not answered:
+                        messages.pop()  # The offered call exists, but no tool result arrived.
+                    transcript.write_text("\n".join(json.dumps({"model_message": msg}) for msg in messages) + "\n")
+                    return subprocess.CompletedProcess(args, 0, "", "")
+
+                before = helper.cache_snapshot(process, "test-container", step)
+                self.assertEqual(before, "none", "fixture must start with neither cache")
+                cache = data / "cache" / "mcp" / dirname / "npm" / "_npx" / "install"
+                package = cache / "node_modules" / "@modelcontextprotocol" / "server-everything"
+                (package / "dist").mkdir(parents=True)
+                (package / "package.json").write_text(json.dumps({
+                    "name": "@modelcontextprotocol/server-everything", "version": "2.5.1", "bin": "dist/index.js",
+                }))
+                (package / "dist" / "index.js").write_text("fixture")
+
+                output = io.StringIO()
+                with patch("urllib.request.urlopen", side_effect=http), patch.object(DRIVER, "docker", side_effect=process), redirect_stdout(output):
+                    tally = DRIVER.run_rows("default", True, [step], "test-container", sessions, data, home,
+                                            {"npx": "yes", "node": "yes"}, image_kind="heavy", host_port=5000,
+                                            label="changed", mcp_cache_before={"proofecho": before})
+                verdict = {step["name"]: {"ok": counts[0] == 1, "expected": "tool-answered-cache-written",
+                                          "seen": seen, "missing": False}}
+                self.assertEqual((tally[:3], tally[4]), (counts, verdict))
+                places = [word for word in output.getvalue().split() if word.startswith("cache_place=")]
+                self.assertEqual(places, [] if place is None else [f"cache_place={place}"])
 
     def test_unconnected_row_is_red_without_invoking_an_agent(self):
         self.helper()

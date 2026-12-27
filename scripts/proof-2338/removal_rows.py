@@ -16,6 +16,7 @@ SERVER = "proof-removal"
 ROUTE = "/api/v1/mcp-servers"
 FIXTURE = "removal_fixture.py"
 BUDGET_S = 25
+LATE_LOOK_S = 60
 
 
 def select_variant(image, mode, label):
@@ -24,19 +25,26 @@ def select_variant(image, mode, label):
     return None
 
 
-def judge(variant, ms, running):
-    if variant == "release":
-        return "observed"
-    return "pass" if ms < 1000 and running == 0 else "fail"
+def judge(variant, ms, server_running, helper_running):
+    """The server must have ended and exactly the one known helper is left. No
+    helper is better than known. The time bound is for the change only."""
+    if server_running or helper_running > 1 or (variant == "change" and ms >= 1000):
+        return "fail"
+    return "pass" if helper_running else "better-than-known"
 
 
 def tally(variant, verdict):
-    if variant == "change":
-        return (1, 0, 0) if verdict == "pass" else (0, 1, 0)
-    return (0, 0, int(verdict == "open"))
+    if verdict in ("pass", "better-than-known"):
+        return 1, 0, 0
+    # Today without evidence is not judged; the combined step makes that red.
+    if verdict == "open" and variant == "release":
+        return 0, 0, 1
+    return 0, 1, 0
 
 
 def same_group_pair(entries):
+    if len(entries) != 2:
+        return False
     server, helper = entries
     return (server is not None and helper is not None and server.pid != helper.pid
             and server.state not in ENDED and helper.state not in ENDED
@@ -47,6 +55,13 @@ def running_after(before, after):
     return sum(current is not None and current.state not in ENDED
                and (current.pid, current.start) == (initial.pid, initial.start)
                for initial, current in zip(before, after, strict=True))
+
+
+def left_after(before, after):
+    """(server, helpers) still running; an extra process counts as a helper."""
+    extra = sum(entry is not None and entry.state not in ENDED for entry in after[2:])
+    return (running_after(before[:1], after[:1]),
+            running_after(before[1:], after[1:2]) + extra)
 
 
 def install_fixture(data_dir):
@@ -73,7 +88,7 @@ def snapshot(docker, container, script, mode):
         if type(value) is not int or value < 0:
             raise ValueError("invalid process count")
         return value
-    if not isinstance(value, list) or len(value) != 2:
+    if not isinstance(value, list) or len(value) < 2:
         raise ValueError("invalid process pair")
     return tuple(map(read_process, value))
 
@@ -146,12 +161,22 @@ def run(docker, container, data_dir, home, port, token, variant, out):
                 return open_evidence(phase)
             if measured:
                 phase = "pair-after"
-                running = running_after(pair, inspect("after"))
+                removed_at = time.monotonic()
+                server_running, helper_running = left_after(pair, inspect("after"))
     except (OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError):
         return open_evidence(phase)
     # Publish only once all five removals are confirmed. The census remains observational.
-    out(f"case=remove-time variant={variant} ms={ms} running_after={running}")
+    verdict = judge(variant, ms, server_running, helper_running)
+    out(f"case=remove-time variant={variant} ms={ms} server_running={server_running} "
+        f"helper_running={helper_running} verdict={verdict}")
     after = count("count-after")
     if before is not None and after is not None:
         out(f"case=ended-left variant={variant} before={before} after={after}")
-    return judge(variant, ms, running)
+    time.sleep(max(0, removed_at + LATE_LOOK_S - time.monotonic()))
+    try:
+        late = snapshot(docker, container, script, "after60")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return open_evidence("helper-after-60s")
+    still = "yes" if running_after(pair[1:], late[1:2]) else "no"
+    out(f"case=remove-time-60s variant={variant} still_running_60s={still}")
+    return verdict

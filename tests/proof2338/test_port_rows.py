@@ -595,21 +595,38 @@ class PortWorkflow(unittest.TestCase):
 
     def test_manual_ports_only_input_defaults_to_full_run(self):
         workflow = (ROOT / ".github/workflows/proof-2338-docker.yml").read_text()
-        self.assertIn("  workflow_dispatch:\n    inputs:\n      ports_only:\n", workflow)
-        self.assertIn("        type: boolean\n        default: false", workflow)
+        inputs = workflow.split("  workflow_dispatch:\n    inputs:\n", 1)[1].split("\npermissions:", 1)[0]
+        for name in ("ports_only", "connected_only"):
+            with self.subTest(input=name):
+                self.assertRegex(inputs, rf"(?m)^      {name}:\n        description: [^\n]+\n"
+                                         r"        required: false\n        type: boolean\n        default: false$")
+
         handoff = self.handoff()
-        full = ("proof-heavy-build", "proof-release-enforce", "proof-release-default", "proof-release-openat2",
-                "proof-heavy-enforce", "proof-heavy-default", "proof-heavy-extra", "proof-host")
-        for job in full:
-            with self.subTest(job=job):
-                self.assertIn("    if: needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true\n", handoff.job_text(job))
-        for job in ("proof-release-build", "proof-release-ports"):
+        has_commits = "needs.plan.outputs.has_commits == 'true'"
+        not_ports = " && inputs.ports_only != true"
+        not_connected = " && inputs.connected_only != true"
+        full_only = has_commits + not_ports + not_connected
+        jobs = {job: full_only for job in (
+            "proof-release-enforce", "proof-release-default", "proof-release-openat2",
+            "proof-heavy-enforce", "proof-heavy-default", "proof-host",
+        )}
+        jobs.update({
+            "proof-heavy-build": has_commits + not_ports,
+            "proof-heavy-extra": has_commits + not_ports,
+            "proof-release-build": has_commits + not_connected,
+            "proof-release-ports": has_commits + not_connected,
+            "verdict": "always() && " + full_only,
+        })
+        for job, guard in jobs.items():
             with self.subTest(job=job):
                 header = handoff.job_text(job).split("    steps:", 1)[0]
-                self.assertIn("    if: needs.plan.outputs.has_commits == 'true'\n", header)
-                self.assertNotIn("ports_only", header)
-        self.assertIn("    if: always() && needs.plan.outputs.has_commits == 'true' && inputs.ports_only != true\n",
-                      handoff.job_text("verdict"))
+                self.assertEqual([line for line in header.splitlines() if line.startswith("    if: ")],
+                                 ["    if: " + guard])
+        self.assertIn("    needs: [plan, proof-heavy-build]\n", handoff.job_text("proof-heavy-extra"))
+        self.assertIn("    needs: [plan, proof-release-build]\n", handoff.job_text("proof-release-ports"))
+        conflict = handoff.named_step("plan", "Reject conflicting proof selections")
+        self.assertIn("if: inputs.ports_only == true && inputs.connected_only == true", conflict)
+        self.assertIn("exit 1", handoff.shell(conflict))
 
     def test_ports_only_keeps_strict_exit_and_does_not_claim_full_verdict(self):
         handoff = self.handoff()

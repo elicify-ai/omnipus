@@ -15,6 +15,22 @@ import port_io
 
 # These are observations, not an expectation that enabling changes the result.
 OBSERVATIONS = {"enabled", "connected-enabled"}
+ROWS = ("off-control", "blocked", "enabled", "web-control", "connected-off",
+        "connected-enabled", "reblocked")
+
+
+class Results(list):
+    """The verdicts in order, and each named row's own verdict."""
+
+    def __init__(self):
+        super().__init__()
+        self.by_row = {}
+
+    def states(self):
+        """Row states for the result line. A row with no measurement is not
+        judged, which the combined step does not accept on either side."""
+        words = {"PASS": False, "OBSERVED": False, "FAIL": "failed"}
+        return [("port-" + row, words.get(self.by_row.get(row), True)) for row in ROWS]
 
 
 def capability(kernel, abi):
@@ -269,6 +285,8 @@ def start(driver, args, pair, mode):
 def record(driver, results, row, seen, control, capable, approved, card="none", refusal="none"):
     verdict, reason = judge(row, seen, control, capable, approved)
     results.append(verdict)
+    if isinstance(results, Results):
+        results.by_row[row] = verdict
     driver.out(f"port-row name={row} seen={seen} network_approved={'yes' if approved else 'no'} "
                f"card={card} refusal={refusal} result={verdict} reason={reason}")
     return verdict == "PASS"
@@ -330,7 +348,7 @@ def enforced(driver, context, off, services, off_ok, results):
 
 def run(driver, args, pair):
     """The image id and published Dockerfile are provided by the existing handoff."""
-    results, started = [], []
+    results, started = Results(), []
     if args.image_kind != "release":
         driver.out("ports-setup result=OPEN reason=published-image-required")
         return 2
@@ -361,5 +379,5 @@ def run(driver, args, pair):
     failed, opened = results.count("FAIL"), results.count("OPEN")
     driver.out(f"PORT-RESULT passed={results.count('PASS')} observed={results.count('OBSERVED')} failed={failed} open={opened}")
     driver.out(driver.format_result("release", args.label, args.sha, results.count("PASS"), failed + opened,
-                                     opened, set(), role="ports"))
+                                     opened, set(), rows=results.states(), role="ports"))
     return 0 if results and failed == 0 and opened == 0 else 1

@@ -1,11 +1,14 @@
-"""Readiness, assignment and read-only cache evidence for connected proof rows."""
+"""Readiness, assignment, cache and removal evidence for connected proof rows."""
 
 import copy
+import http.client
 import json
 import subprocess
 import time
 import urllib.error
 import urllib.request
+
+import removal_rows
 
 
 def read_json(port, token, path, payload=None, timeout=15):
@@ -173,66 +176,255 @@ def prepare(port, token, step, agent_id, diagnostic=None):
     return "ready"
 
 
-# The probe never runs a package manager or creates a file. It looks for the
-# pinned installed package, not npm's own log (a diagnostic can create a log).
-# HOME and XDG_CACHE_HOME are read, never replaced or printed.
+# Read-only evidence of the pinned installed package, not package-manager logs.
+# Mirrors config.OmnipusHomeDir and environmentsetup.serverCacheRel for the
+# image's Linux user. No path, package content or error detail is printed.
 CACHE_SCRIPT = r"""
 const fs = require('fs');
 const path = require('path');
-const home = process.env.HOME;
-if (!home) { console.log('cache=unknown'); process.exit(0); }
-const kind = process.argv[1];
-let found = false;
-try {
-  if (kind === 'echo') {
-    const root = path.join(home, '.npm', '_npx');
-    if (fs.existsSync(root)) {
-      for (const entry of fs.readdirSync(root)) {
-        const folder = path.join(root, entry, 'node_modules', '@modelcontextprotocol', 'server-everything');
-        const manifest = path.join(folder, 'package.json');
-        if (!fs.existsSync(manifest)) continue;
-        const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-        const bins = typeof pkg.bin === 'string' ? [pkg.bin] : Object.values(pkg.bin || {});
-        if (pkg.name === '@modelcontextprotocol/server-everything' && pkg.version === '2.5.1'
-            && bins.some(bin => fs.existsSync(path.join(folder, bin)))) found = true;
-      }
-    }
-  } else {
-    const root = path.join(process.env.XDG_CACHE_HOME || path.join(home, '.cache'), 'uv');
-    const pending = fs.existsSync(root) ? [root] : [];
-    let visited = 0;
-    while (pending.length && !found) {
-      if (++visited > 30000) { console.log('cache=unknown'); process.exit(0); }
-      const folder = pending.pop();
-      for (const entry of fs.readdirSync(folder, {withFileTypes: true})) {
-        const file = path.join(folder, entry.name);
-        if (entry.isDirectory()) pending.push(file);
-        else if (entry.name === 'METADATA' && path.basename(folder).startsWith('mcp_server_time-')) {
-          const text = fs.readFileSync(file, 'utf8');
-          if (/^Name: mcp[-_]server[-_]time\r?$/m.test(text)
-              && /^Version: 2026\.12\.25\r?$/m.test(text)) found = true;
-        }
+const {createHash} = require('crypto');
+
+function entries(root) {
+  try { return fs.readdirSync(root, {withFileTypes: true}); }
+  catch (err) { if (err.code === 'ENOENT') return []; throw err; }
+}
+
+function isFile(file) {
+  return fs.statSync(file, {throwIfNoEntry: false})?.isFile() === true;
+}
+
+function hasNpm(root) {
+  const installs = path.join(root, '_npx');
+  for (const entry of entries(installs)) {
+    if (!entry.isDirectory()) continue;
+    const folder = path.join(installs, entry.name, 'node_modules', '@modelcontextprotocol', 'server-everything');
+    const manifest = path.join(folder, 'package.json');
+    if (!isFile(manifest)) continue;
+    const pkg = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    const bins = typeof pkg.bin === 'string' ? [pkg.bin] : Object.values(pkg.bin || {});
+    if (pkg.name === '@modelcontextprotocol/server-everything' && pkg.version === '2.5.1'
+        && bins.some(bin => isFile(path.join(folder, bin)))) return true;
+  }
+  return false;
+}
+
+function hasUv(roots) {
+  const pending = [...roots];
+  let visited = 0;
+  while (pending.length) {
+    if (++visited > 30000) throw new Error('scan limit');
+    const folder = pending.pop();
+    for (const entry of entries(folder)) {
+      const file = path.join(folder, entry.name);
+      if (entry.isDirectory()) pending.push(file);
+      else if (entry.name === 'METADATA' && path.basename(folder).startsWith('mcp_server_time-')) {
+        const text = fs.readFileSync(file, 'utf8');
+        if (/^Name: mcp[-_]server[-_]time\r?$/m.test(text)
+            && /^Version: 2026\.12\.25\r?$/m.test(text)) return true;
       }
     }
   }
-  console.log(found ? 'cache=present' : 'cache=absent');
-} catch (_) { console.log('cache=unknown'); }
+  return false;
+}
+
+try {
+  const home = process.env.HOME;
+  const [kind, server] = process.argv.slice(1);
+  if (!home || !server || !['echo', 'timezone'].includes(kind)) throw new Error('probe input');
+  const data = path.resolve(process.env.OMNIPUS_HOME || path.join(home, '.omnipus'));
+  const clean = server.replace(/[^a-zA-Z0-9_-]/gu, '-').slice(0, 40);
+  const hash = createHash('sha256').update(server).digest('hex').slice(0, 16);
+  const own = path.join(data, 'cache', 'mcp', clean + '-' + hash);
+  const inOwn = kind === 'echo' ? hasNpm(path.join(own, 'npm'))
+    : hasUv(['uv-tools', 'uv-python', 'uv'].map(dir => path.join(own, dir)));
+  const inHome = kind === 'echo' ? hasNpm(path.join(home, '.npm'))
+    : hasUv([path.join(process.env.XDG_CACHE_HOME || path.join(home, '.cache'), 'uv')]);
+  console.log('cache_place=' + (inOwn ? (inHome ? 'both' : 'own') : (inHome ? 'home' : 'none')));
+} catch (_) { console.log('cache_place=unknown'); }
 """
 
 
-def cache_snapshot(process, target, step, image=False):
-    args = (["run", "--rm", "--entrypoint", "node", target] if image
-            else ["exec", target, "node"])
+CACHE_PLACES = {
+    "none": frozenset(), "own": frozenset({"own"}),
+    "home": frozenset({"home"}), "both": frozenset({"own", "home"}),
+}
+
+
+def cache_snapshot(process, target, step, data_mount=None):
+    if data_mount is None:
+        args = ["exec", target, "node"]
+    else:
+        source, destination = data_mount
+        args = ["run", "--rm", "--entrypoint", "node", "-v", f"{source}:{destination}:ro", target]
     try:
-        result = process(args + ["-e", CACHE_SCRIPT, step["answer"]], timeout=30)
+        result = process(args + ["-e", CACHE_SCRIPT, step["answer"], server_name(step)], timeout=30)
     except subprocess.TimeoutExpired:
         return "unknown"
     if result.returncode == 0:
-        for state in ("absent", "present"):
-            if (result.stdout or "").strip() == "cache=" + state:
-                return state
+        for place in CACHE_PLACES:
+            if (result.stdout or "").strip() == "cache_place=" + place:
+                return place
     return "unknown"
 
 
-def cache_written(before, after):
-    return before == "absent" and after == "present"
+def cache_written(before, after, *, own_only=False, before_restart=None):
+    initial = CACHE_PLACES.get(before)
+    final = CACHE_PLACES.get(after)
+    if initial is None or final is None:
+        return False
+    new = final - initial
+    if not own_only:
+        return "home" in new
+    # A restart may reuse the install proved at the initial start; it must
+    # still be present, and neither start may add a home copy.
+    recent = initial if before_restart is None else CACHE_PLACES.get(before_restart)
+    return (recent is not None and "own" in new
+            and "home" not in new and "home" not in (final - recent))
+
+
+# With npx or uvx the process Omnipus starts is only the launcher; the real
+# server is its descendant, often with a shell between them. A process is
+# found by the package name in its command line, and later recognised by pid
+# plus start time, so a reused pid is not mistaken for it. Only numbers and
+# fixed words leave the container.
+PROCESS_SCRIPT = r"""
+const fs = require('fs');
+const [marker, ...known] = process.argv.slice(1);
+const word = args => {
+  if (/^(npm|npx)( |$)/.test(args[0]) || /\/(npm|npx)(-cli\.js)?$/.test(args[1] || '')) return 'npm-exec';
+  const name = args[0].split('/').pop();
+  if (/^(uvx?)$/.test(name)) return 'uv';
+  if (/^(sh|bash|dash)$/.test(name)) return 'shell';
+  if (/^(node|python[0-9.]*)$/.test(name)) return name.startsWith('node') ? 'node' : 'python';
+  return 'other';
+};
+const found = [];
+for (const entry of fs.readdirSync('/proc')) {
+  if (!/^[0-9]+$/.test(entry) || Number(entry) === process.pid) continue;
+  let stat, args;
+  try {
+    stat = fs.readFileSync('/proc/' + entry + '/stat', 'utf8');
+    args = fs.readFileSync('/proc/' + entry + '/cmdline', 'utf8').split('\0');
+  } catch (err) {
+    if (err.code === 'ENOENT' || err.code === 'ESRCH') continue;
+    throw err;
+  }
+  const rest = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+  // Z is also shown when only the main thread has ended.
+  if (/^[ZXx]$/.test(rest[0]) && Number(rest[17]) <= 1) continue;
+  const id = entry + ':' + rest[19];
+  if (!known.includes(id) && !args.join(' ').includes(marker)) continue;
+  found.push([word(args), Number(entry), Number(rest[19]), Number(rest[1])]);
+}
+console.log(JSON.stringify(found));
+"""
+PROCESS_WORDS = ("npm-exec", "uv", "shell", "node", "python", "other")
+LOOKS_S = (0, 10, 60)
+
+
+def package_marker(step):
+    return "server-everything" if step["answer"] == "echo" else "mcp-server-time"
+
+
+def processes(process, container, step, known=()):
+    """Running processes of this server as (word, pid, start, parent), or None
+    when the container could not be read."""
+    args = ["exec", container, "node", "-e", PROCESS_SCRIPT, package_marker(step)]
+    try:
+        result = process(args + [f"{pid}:{start}" for _word, pid, start, _parent in known], timeout=30)
+        found = json.loads(result.stdout) if result.returncode == 0 else None
+    except (subprocess.SubprocessError, OSError, ValueError, TypeError):
+        return None
+    if not isinstance(found, list):
+        return None
+    for entry in found:
+        if (not isinstance(entry, list) or len(entry) != 4 or entry[0] not in PROCESS_WORDS
+                or any(type(number) is not int or number < 0 for number in entry[1:])):
+            return None
+    return [tuple(entry) for entry in found]
+
+
+def server_roles(found):
+    """Launchers have a descendant here, real servers have none, and whatever
+    stands between them is neither."""
+    pids = {pid for _word, pid, _start, _parent in found}
+    parents = {parent for _word, _pid, _start, parent in found}
+    roles = {"launcher": [], "real-server": [], "between": []}
+    for entry in found:
+        _word, pid, _start, parent = entry
+        if pid not in parents:
+            roles["real-server"].append(entry)
+        elif parent not in pids:
+            roles["launcher"].append(entry)
+        else:
+            roles["between"].append(entry)
+    return roles
+
+
+def judge_connected_removal(label, before, looks):
+    """before and every look are (launcher, real server), each (name, pid,
+    start) or None. Returns (verdict, which one is left). Both sides are
+    judged alike; the combined step treats today as a comparison."""
+    if label not in ("today", "changed"):
+        raise ValueError("unknown side")
+    if not before or any(entry is None for entry in before):
+        return "fail", "missing-before"
+    if looks.get(LOOKS_S[-1]) is None:
+        return "fail", "missing-look"
+    left = [name for name, first, now in zip(("launcher", "real-server"), before,
+                                             looks[LOOKS_S[-1]], strict=True)
+            if now is not None and now[1:] == first[1:]]
+    return ("fail", "+".join(left)) if left else ("pass", "neither")
+
+
+def _still(entries, found):
+    """The first of these processes that still runs, as (name, pid, start)."""
+    running = {entry[1:3] for entry in found}
+    return next((entry[:3] for entry in entries if entry[1:3] in running), None)
+
+
+def remove_and_look(process, restart, container, port, token, step, label, out):
+    """Remove one connected server the way a person does and look at once,
+    after 10 and after 60 seconds. Returns the row's (ok, seen)."""
+    name = server_name(step)
+    if wait_connection(port, token, step) != "connected":
+        return False, "not-connected"
+    found = processes(process, container, step)
+    if found is None:
+        return False, "missing-before"
+    roles = server_roles(found)
+    before = tuple(roles[role][0][:3] if roles[role] else None for role in ("launcher", "real-server"))
+    for role in roles:
+        for word, pid, start, _parent in roles[role]:
+            out(f"removal-before server={name} role={role} process={word} pid={pid} start={start}")
+    if None in before:
+        return False, judge_connected_removal(label, before, {})[1]
+    try:
+        status, body = removal_rows.request(port, token, "DELETE", removal_rows.ROUTE + "/" + name, None, 60)
+    except (OSError, ValueError, http.client.HTTPException):
+        status, body = 0, None
+    removed_at = time.monotonic()
+    if status != 200 or body != {"status": "removed", "id": name}:
+        return False, "remove-unconfirmed"
+    looks, others = {}, None
+    for after in LOOKS_S:
+        time.sleep(max(0, removed_at + after - time.monotonic()))
+        now = processes(process, container, step, found)
+        if now is None:
+            looks[after] = others = None
+            out(f"removal-look server={name} after_s={after} result=unreadable")
+            continue
+        looks[after] = tuple(_still(roles[role], now) for role in ("launcher", "real-server"))
+        known = {entry[1:3] for role in ("launcher", "real-server") for entry in roles[role]}
+        others = sum(entry[1:3] not in known for entry in now)
+        shown = ["yes" if entry else "no" for entry in looks[after]]
+        out(f"removal-look server={name} after_s={after} launcher_running={shown[0]} "
+            f"real_server_running={shown[1]} other_running={others}")
+    verdict, seen = judge_connected_removal(label, before, looks)
+    if verdict == "pass" and others:
+        verdict, seen = "fail", "other-process"
+    if "real-server" in seen:
+        after_restart = processes(process, container, step) if restart() else None
+        state = "unknown" if after_restart is None else ("yes" if after_restart else "no")
+        out(f"removal-restart server={name} left_after_restart={state}")
+    return verdict == "pass", seen
