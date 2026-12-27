@@ -211,6 +211,24 @@ func TestBrowserHistoryEventsOpensAfterCachedBack(t *testing.T) {
 	})
 }
 
+const historySectionFragment = "#section"
+
+func TestBrowserHistoryEventsOpensAfterCachedBackToFragment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		address := historyA + historySectionFragment
+		f := newHistoryEventBrowser(t, "D3", address, historyB)
+		f.back(t, address)
+		f.start("D4", address, historyStart)
+		f.show("D2", historyA)
+		f.mu.Lock()
+		f.visible.URLFragment = historySectionFragment
+		shown := f.visible
+		f.mu.Unlock()
+		f.watch.onEvent(&page.EventFrameNavigated{Frame: &shown, Type: historyRestore})
+		f.requireOpen(t, 1, "D2", "after cached Back to a#section")
+	})
+}
+
 func TestBrowserHistoryEventsOpensAfterEachSequentialBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newHistoryEventBrowser(t, "D4", historyA, historyB, historyC)
