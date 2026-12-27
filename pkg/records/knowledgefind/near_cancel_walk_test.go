@@ -69,8 +69,8 @@ func nearWalkCorpus(t *testing.T) propindex.Store {
 // resolver's only possible answer to a cancelled read is "not resolved", the
 // streams themselves all end cleanly, and no index fault is ever recorded —
 // so the walk must look at its own context before it calls the graph
-// complete. Today it does not, and the walk returns success with the last
-// edge silently missing; that is exactly the fault this test exists to keep
+// complete. Without that look the walk would return success with the last
+// edge silently missing — that is exactly the fault this test exists to keep
 // out.
 func TestNearWalk_CancelledDuringTheLastTargetLookupRefusesTheWalk(t *testing.T) {
 	store := nearWalkCorpus(t)

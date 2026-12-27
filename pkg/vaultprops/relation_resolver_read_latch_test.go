@@ -239,8 +239,8 @@ func exactLookupFixture(t *testing.T, pathA, pathB string) *RelationResolver {
 // a second indexed note differs from it only in ways a PATTERN would also
 // match: letter case (SQLite's LIKE folds ASCII case, `path = ?` does not)
 // and wildcard characters (`%` and `_` mean "any" to LIKE, nothing to `=`).
-// The Go-side c.Path == path final check also carries that exactness over the
-// LIKE prefix.
+// The lookup uses `path = ?`, and identityAt also compares the returned
+// note's path with the asked one.
 //
 // identityAt is called directly because these rows are about THE LOOKUP seam
 // (the statement the SQL gate guards), not about the NoteIndex's name-matching
