@@ -92,6 +92,10 @@ func TestDedicatedControlDamageStillFailsConnection(t *testing.T) {
 	}{
 		{"missing identity", func(f *generated.BrowserInputFrame) { f.ControlEpoch = nil }, "invalid input identity"},
 		{"sequence gap", func(f *generated.BrowserInputFrame) { seq := 2; f.ReliableSeq = &seq }, "invalid reliable sequence"},
+		{"press did not advance barrier", func(f *generated.BrowserInputFrame) {
+			*f = releaseBudgetFrame("mouse_down", 1, 0)
+			f.Type = "browser_input"
+		}, "invalid gesture barrier"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			seen := make(chan generated.BrowserInputFrame, 1)
