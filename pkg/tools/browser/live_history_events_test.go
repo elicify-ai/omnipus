@@ -451,3 +451,72 @@ func TestBrowserHistoryEventsKeepsInitialPaintOnMatchingOrdinaryEnd(t *testing.T
 		f.requireOpen(t, 1, "D2", "after the matching ordinary end during initial paint")
 	})
 }
+
+// Guard: Stop retires the old picture before it knows the current document's
+// identity. The ordinary end must not replace that still-unidentified work.
+func TestBrowserHistoryEventsKeepsStopRecoveryOnOrdinaryEndBeforeTreeReply(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newHistoryEventBrowser(t, "D2", historyA)
+		entered, release := make(chan struct{}), make(chan struct{})
+		var enterOnce, releaseOnce sync.Once
+		unblock := func() { releaseOnce.Do(func() { close(release) }) }
+		defer unblock()
+		stopCalls := 0
+		run := f.lv.runCDP
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
+			for _, action := range actions {
+				_, treeRead := action.(tabActionFunc)
+				if !treeRead && !isPlainCommand(action, page.StopLoading.Method) {
+					if err := run(ctx, timeout, action); err != nil {
+						return err
+					}
+					continue
+				}
+				err := action.Do(ctx, liveInputExecutor(func(ctx context.Context, method string, params, result any) error {
+					switch method {
+					case page.StopLoading.Method:
+						stopCalls++
+						return nil
+					case page.GetFrameTree.Method:
+						enterOnce.Do(func() { close(entered) })
+						<-release
+					}
+					return f.protocol(ctx, method, params, result)
+				}))
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+
+		// No navigation-start event sets a loader before Stop creates the work.
+		require.NoError(t, f.lv.dispatchInputContext(context.Background(), "viewer", LiveInput{Kind: "stop_loading"}), "fixture Stop command")
+		synctest.Wait()
+		require.Equal(t, 1, stopCalls, "Stop must reach Chrome exactly once")
+		select {
+		case <-entered:
+		default:
+			t.Fatal("Stop recovery did not reach the held page-tree read")
+		}
+		f.watch.mu.Lock()
+		stopped := f.watch.work
+		var loader cdp.LoaderID
+		var settling bool
+		if stopped != nil {
+			loader, settling = stopped.loaderID, stopped.settling
+		}
+		f.watch.mu.Unlock()
+		require.NotNil(t, stopped, "Stop must create a document record")
+		require.True(t, settling, "Stop recovery must be preparing a picture while the tree reply is held")
+		require.Empty(t, loader, "Stop recovery's document number must still be empty while the tree reply is held")
+
+		f.end("D2", historyA, page.NavigationTypeNavigation, false)
+		f.watch.mu.Lock()
+		current := f.watch.work
+		f.watch.mu.Unlock()
+		require.Same(t, stopped, current, "ordinary end must keep the still-unidentified Stop recovery record")
+		unblock()
+		f.requireOpen(t, 1, "D2", "after the ordinary end during Stop's page-tree read")
+	})
+}
