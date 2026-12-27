@@ -29,6 +29,8 @@ const (
 	signInLookTimeout  = 3 * time.Second
 
 	notChangedNote = "The person says it is done, but the page has not changed yet. Look at the page before you go on."
+	notSeenNote    = "The person says it is done, but the page could not be read, so it is not known whether it has changed. " +
+		"Look at the page before you go on."
 )
 
 // personAsk reads the option ask_person. asked is false without it. It goes with
@@ -771,7 +773,12 @@ func (t *WaitTool) askForApproval(ctx context.Context, loc Locator, state, words
 		step.close(end)
 		return step.withoutCard(tools.NewSignInAnswer(end, 0, ""))
 	}
-	if met, err := a.look(); met && err == nil {
+	movedOn, err := a.look()
+	switch {
+	case err != nil:
+		a.result = map[string]any{}
+		return a.done(notSeenNote)
+	case movedOn:
 		return a.done(a.movedOnNote())
 	}
 	what := "found"
