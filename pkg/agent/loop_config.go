@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
+	"github.com/elicify-ai/omnipus/pkg/security"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
@@ -157,7 +159,7 @@ func (al *AgentLoop) ReloadProviderAndConfig(
 	oldCfg := al.cfg
 
 	// Store new values
-	al.cfg = cfg
+	al.setConfigLocked(cfg)
 	al.registry = registry
 	// DEFECT 2 fix (concurrency review): keep configGen in lockstep with
 	// every al.cfg replacement, not only a bare SwapConfig — see configGen's
@@ -240,6 +242,55 @@ func (al *AgentLoop) ReloadProviderAndConfig(
 	return nil
 }
 
+// setConfigLocked makes cfg the running configuration, together with the
+// protections that hold a copy of their setting. Every publisher of a new
+// configuration goes through here, so a saved level or address list is in use
+// from the next check on, in running turns too. The caller holds al.mu.
+func (al *AgentLoop) setConfigLocked(cfg *config.Config) {
+	al.cfg = cfg
+	if cfg == nil {
+		return
+	}
+	if al.promptGuard != nil {
+		before := al.promptGuard.Strictness()
+		al.promptGuard.SetStrictness(security.Strictness(cfg.Sandbox.PromptInjectionLevel))
+		if after := al.promptGuard.Strictness(); after != before {
+			logger.WarnCF("agent", "Defense level changed",
+				map[string]any{"from": string(before), "to": string(after)})
+		}
+	}
+	if al.ssrfChecker != nil {
+		list := allowedInternalAddresses(cfg)
+		if before, changed := al.ssrfChecker.SetAllowInternal(list); changed {
+			logAllowListChange(before, list)
+		}
+	}
+}
+
+// logAllowListChange records a changed list of allowed internal addresses. The
+// list is used as it is; entries that open everything or never match are named.
+// Like the defense level line it is a warning, because the log setting we ship
+// leaves out everything below that.
+func logAllowListChange(before int, list []string) {
+	logger.WarnCF("agent", "Allowed internal addresses changed",
+		map[string]any{"entries_before": before, "entries_after": len(list)})
+	openAll, unreadable := security.AllowListNotes(list)
+	if len(openAll) > 0 {
+		logger.WarnCF("agent", "Allowed internal addresses: the list opens every address",
+			map[string]any{"entries": openAll})
+	}
+	for _, entry := range unreadable {
+		logger.WarnCF("agent", "Allowed internal addresses: an entry cannot be read and is not used",
+			map[string]any{"entry": entry})
+	}
+}
+
+// allowedInternalAddresses is the address checker's allow list: both lists an
+// operator can keep, sandbox.ssrf.allow_internal and sandbox.egress_allow_cidrs.
+func allowedInternalAddresses(cfg *config.Config) []string {
+	return slices.Concat(cfg.Sandbox.SSRF.AllowInternal, cfg.Sandbox.EgressAllowCIDRs)
+}
+
 // SwapConfig atomically replaces the in-memory config with the supplied,
 // fully-initialized *config.Config (credentials resolved, sensitive values
 // registered). Callers are responsible for calling credentials.ResolveBundle
@@ -251,7 +302,7 @@ func (al *AgentLoop) SwapConfig(newCfg *config.Config) {
 		al.bindAgentEnvSensitive(newCfg)
 	}
 	al.mu.Lock()
-	al.cfg = newCfg
+	al.setConfigLocked(newCfg)
 	// DEFECT 2 fix (concurrency review): bump configGen so a concurrent
 	// UpsertAgentFast in-flight against the PRE-swap cfg detects this write
 	// even though al.registry is untouched — see configGen's doc comment on
@@ -334,7 +385,7 @@ func (al *AgentLoop) mutateConfigLocked(fn func(*config.Config) error) (*config.
 	// use — so a concurrent UpsertAgentFast sees this change via its configGen
 	// CAS and rebases rather than silently reverting it (DEFECT 2 family).
 	oldCfg := al.cfg
-	al.cfg = clone
+	al.setConfigLocked(clone)
 	al.configGen.Add(1)
 	return oldCfg, clone, nil
 }
@@ -345,8 +396,8 @@ func (al *AgentLoop) mutateConfigLocked(fn func(*config.Config) error) (*config.
 // in-memory conversation state and avoids a config hot-reload that would drop
 // the WebSocket (#73). The new model must already be persisted to config (the
 // REST handler writes config.json first) so resolution observes it. Returns the
-// previous primary model. Shared by the switch_model tool and the
-// PUT /api/v1/agents/{id} model-change path.
+// previous primary model. Used by the /model command; a model picked for one
+// message never comes here (handleModelSwitch works on a private copy).
 func (al *AgentLoop) ApplyAgentModel(agentID, model string) (string, error) {
 	return al.ApplyAgentModelPair(agentID, "", model)
 }
@@ -366,22 +417,43 @@ func (al *AgentLoop) ApplyAgentModelPair(agentID, provider, model string) (strin
 	if !ok {
 		return "", fmt.Errorf("agent %q not found", agentID)
 	}
+	oldModel, replaced, err := al.switchInstanceModel(agent, provider, model)
+	if err != nil {
+		return "", err
+	}
+	// Close the replaced provider if it holds resources (e.g. a stateful
+	// session).
+	if stateful, ok := replaced.(providers.StatefulProvider); ok {
+		stateful.Close()
+	}
+	return oldModel, nil
+}
 
+// switchInstanceModel resolves the exact (provider, model) pair and sets it on
+// agent as one unit: model, provider, candidates, provider pool, window and
+// answer limit. agent is the shared instance (ApplyAgentModelPair) or one
+// turn's private copy (handleModelSwitch). It returns the model and the
+// provider it replaced (nil when the provider stayed) and closes nothing: only
+// the caller knows whether the old provider is still in use. On error agent is
+// unchanged.
+func (al *AgentLoop) switchInstanceModel(
+	agent *AgentInstance, provider, model string,
+) (oldModel string, replaced providers.LLMProvider, err error) {
 	al.mu.RLock()
 	cfg := al.cfg
 	al.mu.RUnlock()
 
 	modelCfg, err := ResolveModelPairCfg(cfg, provider, model, agent.Home)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	nextProvider, _, err := providers.CreateProviderFromConfig(modelCfg)
 	if err != nil {
-		return "", fmt.Errorf("failed to initialize model %q: %w", model, err)
+		return "", nil, fmt.Errorf("failed to initialize model %q: %w", model, err)
 	}
 	nextCandidates := switchCandidates(cfg, provider, modelCfg.Model, agent)
 	if len(nextCandidates) == 0 {
-		return "", fmt.Errorf("model %q did not resolve to any provider candidates", model)
+		return "", nil, fmt.Errorf("model %q did not resolve to any provider candidates", model)
 	}
 
 	// FR-007: rebuild the provider pool so the new model switch has every
@@ -399,7 +471,7 @@ func (al *AgentLoop) ApplyAgentModelPair(agentID, provider, model string) (strin
 	window := ResolveWindow(cfg, windowProvider, windowModel, agent.ID)
 
 	agent.mu.Lock()
-	oldModel := agent.Model
+	oldModel = agent.Model
 	oldProvider := agent.Provider
 	agent.Model = model
 	agent.Provider = nextProvider
@@ -430,14 +502,10 @@ func (al *AgentLoop) ApplyAgentModelPair(agentID, provider, model string) (strin
 	agent.needsProviderID = newBuild.primaryProvider
 	agent.mu.Unlock()
 
-	// Close the previous provider if it holds resources (e.g. a stateful
-	// session) and is actually being replaced.
-	if oldProvider != nil && oldProvider != nextProvider {
-		if stateful, ok := oldProvider.(providers.StatefulProvider); ok {
-			stateful.Close()
-		}
+	if oldProvider == nextProvider {
+		return oldModel, nil, nil
 	}
-	return oldModel, nil
+	return oldModel, oldProvider, nil
 }
 
 // SetReloadFunc sets the callback function for triggering config reload.

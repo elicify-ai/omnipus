@@ -190,6 +190,8 @@ func TestGateG1_B2_RetentionPutUpdatesExistingAgentRecallWindow(t *testing.T) {
 	}
 }
 
+// The save has to be one that a reload puts in use: the rate limits. (The
+// defense level is in use without one, so its save has no such late failure.)
 func TestGateG1_B5_LateFailedReloadCannotResurrectNewerSuccessfulApply(t *testing.T) {
 	h := newGateG1API(t)
 	firstEntered := make(chan struct{})
@@ -208,7 +210,7 @@ func TestGateG1_B5_LateFailedReloadCannotResurrectNewerSuccessfulApply(t *testin
 	})
 	firstDone := make(chan int, 1)
 	go func() {
-		firstDone <- h.do(http.MethodPut, "/api/v1/security/prompt-guard", `{"level":"high"}`).Code
+		firstDone <- h.do(http.MethodPut, "/api/v1/security/rate-limits", `{"max_agent_llm_calls_per_hour":41}`).Code
 	}()
 	select {
 	case <-firstEntered:
@@ -217,7 +219,7 @@ func TestGateG1_B5_LateFailedReloadCannotResurrectNewerSuccessfulApply(t *testin
 	}
 	secondDone := make(chan int, 1)
 	go func() {
-		secondDone <- h.do(http.MethodPut, "/api/v1/security/prompt-guard", `{"level":"low"}`).Code
+		secondDone <- h.do(http.MethodPut, "/api/v1/security/rate-limits", `{"max_agent_llm_calls_per_hour":42}`).Code
 	}()
 	select {
 	case code := <-secondDone:
@@ -231,11 +233,11 @@ func TestGateG1_B5_LateFailedReloadCannotResurrectNewerSuccessfulApply(t *testin
 		require.Equal(t, http.StatusOK, <-firstDone)
 		require.Equal(t, http.StatusOK, <-secondDone)
 	}
-	require.Equal(t, "low", string(h.api.agentLoop.GetConfig().Sandbox.PromptInjectionLevel))
+	require.Equal(t, 42, h.api.agentLoop.GetConfig().Sandbox.RateLimits.MaxAgentLLMCallsPerHour)
 	stored, err := os.ReadFile(h.api.configPath())
 	require.NoError(t, err)
 	var disk map[string]any
 	require.NoError(t, json.Unmarshal(stored, &disk))
-	assert.Equal(t, "low", getAtSegments(disk, canonicalConfigKeys("sandbox.prompt_injection_level")[0]))
+	assert.Equal(t, float64(42), getAtSegments(disk, canonicalConfigKeys("sandbox.rate_limits.max_agent_llm_calls_per_hour")[0]))
 	assert.Empty(t, gateG1FailedEntries(t, h), "B5/M-8: an older failed completion must not resurrect apply_failed after a newer successful apply of the same key")
 }

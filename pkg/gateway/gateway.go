@@ -1508,7 +1508,7 @@ func sysagentFastUpsert(al *agent.AgentLoop, home string, reloadTrigger func() e
 				"agent_id", agentID, "error", err)
 			return reloadTrigger()
 		}
-		if _, err := al.UpsertAgentFast(al.GetConfig(), agentID); err != nil {
+		if _, err := al.UpsertLiveAgentFast(agentID); err != nil {
 			slog.Warn("gateway: sysagent fast agent upsert failed; falling back to full reload",
 				"agent_id", agentID, "error", err)
 			return reloadTrigger()
