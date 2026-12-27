@@ -284,7 +284,8 @@ func TestParity_S052_1_WholeWay_CodeCard_WrongThenRight_TicksRemember_AccountNam
 	e := step52Start(t)
 	sid := e.w.chatSession(t)
 	owner := step52Owner(t, e, sid)
-	const code = "481516"
+	const code = step52CodeLetters
+	step52KeepWhenRed(t, e, code)
 
 	// The person saved the login in its card first (the password step); the
 	// site is on the code page now.
@@ -554,7 +555,8 @@ func TestParity_S052_17_ConversationAndLoadedChatAndSavedCards_CodeNowhere(t *te
 	e := step52Start(t)
 	sid := e.w.chatSession(t)
 	owner := step52Owner(t, e, sid)
-	const code = "481516"
+	const code = step52CodeLetters
+	step52KeepWhenRed(t, e, code)
 
 	e.w.provider.setScript(sid, s052HappyScript(e))
 	parityFireDispatchChatTurn(t, e.w.al, sid, "finish the sign-in on "+e.site)
@@ -654,12 +656,10 @@ func s052HappyScript(e *step52World) []providers.LLMResponse {
 
 // step52ThreeShapes runs the three shapes the "after" sweeps cover: the happy
 // way (S-052.1), the wrong code with the late answer (S-052.3), and the closed
-// tab (S-052.10). It returns the three sessions' ids; every flow has run to
-// its end when it returns.
-func step52ThreeShapes(t *testing.T, e *step52World) (sid1, sid2, sid3 string) {
+// tab (S-052.10), with code as the right one. It returns the three sessions' ids;
+// every flow has run to its end when it returns.
+func step52ThreeShapes(t *testing.T, e *step52World, code string) (sid1, sid2, sid3 string) {
 	t.Helper()
-	const code = "481516"
-
 	// Shape 1: the happy way.
 	sid1 = e.w.chatSession(t)
 	owner1 := step52Owner(t, e, sid1)
@@ -727,14 +727,15 @@ func step52ThreeShapes(t *testing.T, e *step52World) (sid1, sid2, sid3 string) {
 
 func TestParity_S052_19_LogsAtMostDetailedLevel_CodeNowhere(t *testing.T) {
 	e := step52Start(t)
-	step52ThreeShapes(t, e)
+	step52KeepWhenRed(t, e, step52CodeLetters)
+	step52ThreeShapes(t, e, step52CodeLetters)
 
 	// The most detailed level: the capture runs at LevelDebug, and it holds
 	// program output, or the sweep proves nothing.
 	require.NotEmpty(t, e.logBuf.String(), "the detailed log holds records to search (S-052.19)")
-	parityFireNoSecretIn(t, "S-052.19: the detailed log", e.logBuf.String(), "481516")
+	parityFireNoSecretIn(t, "S-052.19: the detailed log", e.logBuf.String(), step52CodeLetters)
 	parityFireNoSecretIn(t, "S-052.19: the detailed log", e.logBuf.String(), "000000")
-	step52SweepHome(t, e, "481516", "S-052.19")
+	step52SweepHome(t, e, step52CodeLetters, "S-052.19")
 }
 
 // ---------------------------------------------------------------------------
@@ -745,7 +746,7 @@ func TestParity_S052_19_LogsAtMostDetailedLevel_CodeNowhere(t *testing.T) {
 
 func TestParity_S052_20_AuditOneEntryPerCardChange_NoValue(t *testing.T) {
 	e := step52Start(t)
-	step52ThreeShapes(t, e)
+	step52ThreeShapes(t, e, "481516")
 
 	rows := e.readAudit()
 	var cardRows []map[string]any
