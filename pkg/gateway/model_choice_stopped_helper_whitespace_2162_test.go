@@ -155,7 +155,7 @@ func stoppedChoiceProvider(t *testing.T, route, model string, calls chan<- stopp
 			return
 		}
 		if err = json.Unmarshal(raw, &request); err != nil {
-			t.Errorf("decode helper request: %v", err)
+			t.Errorf("decode helper request: fixture requires string content and cannot count multipart content: %v", err)
 			http.Error(w, "invalid request", http.StatusBadRequest)
 			return
 		}
@@ -164,12 +164,9 @@ func stoppedChoiceProvider(t *testing.T, route, model string, calls chan<- stopp
 			if msg.Role != "user" {
 				continue
 			}
-			switch strings.TrimSpace(msg.Content) {
-			case stoppedChoiceInput:
-				call.Copies++
-			case stoppedChoiceStart:
-				call.Initial = true
-			}
+			// Provider normalization can join several user inputs into one message.
+			call.Copies += strings.Count(msg.Content, stoppedChoiceInput)
+			call.Initial = call.Initial || strings.Contains(msg.Content, stoppedChoiceStart)
 		}
 		select {
 		case calls <- call:
@@ -256,6 +253,7 @@ func (f *stoppedChoiceFixture) countSaved(t *testing.T, want int, step string) {
 	history, err := f.al.GetSessionStore().ReadArchive(t.Context(), f.child.SessionID)
 	require.NoError(t, err)
 	copies := 0
+	// ReadArchive returns individual stored model rows, without the provider's joins.
 	for _, msg := range history {
 		if msg.Role == "user" && strings.TrimSpace(msg.Content) == stoppedChoiceInput {
 			copies++
