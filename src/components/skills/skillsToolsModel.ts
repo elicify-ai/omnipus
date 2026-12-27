@@ -6,6 +6,9 @@ import type {
 } from '@/lib/api/generated/openapi-types'
 import type { PermissionSaveQueue, PermissionSection } from '@/lib/permissionSaveQueue'
 
+/** Line length of running text on this page: about 65 to 75 characters in its small text sizes. */
+export const PROSE_MEASURE = 'max-w-[28rem]'
+
 export const POLICIES: readonly ToolPolicy[] = ['allow', 'ask', 'deny']
 
 export const POLICY_WORDS: Record<ToolPolicy, string> = { allow: 'Allow', ask: 'Ask', deny: 'Deny' }

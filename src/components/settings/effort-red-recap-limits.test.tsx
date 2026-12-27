@@ -149,7 +149,7 @@ const user = userEvent.setup()
 /** Loads the section, then opens the collapsed "Recap limits" area. */
 async function openRecapLimits() {
   renderSection()
-  await screen.findByText('Memory & Recap')
+  await screen.findByRole('button', { name: /recap limits/i })
   await user.click(screen.getByRole('button', { name: /recap limits/i }))
 }
 
@@ -171,7 +171,7 @@ describe('MemorySection — S-60 recap presentation', () => {
     })
     vi.mocked(fetchMemorySettings).mockResolvedValue(given)
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
     expect(screen.getByTestId('recap-model-trigger')).toHaveTextContent('deepseek/deepseek-v4.1-flash')
     expect(screen.getByTestId('recap-fallback-row-openai/gpt-6.1-sol')).toBeInTheDocument()
     expect(screen.queryAllByText(
@@ -194,7 +194,7 @@ describe('MemorySection — S-60 recap presentation', () => {
       if (storage === 'absent') Reflect.deleteProperty(given, 'recap_reasoning_effort')
       vi.mocked(fetchMemorySettings).mockResolvedValue(given)
       renderSection()
-      await screen.findByText('Memory & Recap')
+      await screen.findByRole('switch', { name: /^Auto recap$/i })
       const model = screen.getByTestId('recap-model-trigger')
       const fallback = screen.getByTestId('recap-fallback-row-openai/gpt-6.1-sol')
       const chips = screen.queryAllByRole('button', { name: /^Effort/ })
@@ -235,7 +235,7 @@ describe('MemorySection — T-L4 "Recap limits" area', () => {
   // summary "all at defaults"; opening shows all ten fields in the two groups).
   it('S-82: collapsed by default with "all at defaults"; opening shows ten fields in two groups', async () => {
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
     expect(screen.getByText('all at defaults')).toBeInTheDocument()
     expect(screen.queryByLabelText(/^Summary length/)).toBeNull() // collapsed: fields hidden
 
@@ -306,7 +306,7 @@ describe('MemorySection — T-L4 "Recap limits" area', () => {
   it('S-82: a saved non-default reads "1 changed" clean; typing the default over it reads "all at defaults" dirty', async () => {
     vi.mocked(fetchMemorySettings).mockResolvedValue(settings({ recap_summary_words: 200 }))
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
     expect(screen.getByText('1 changed')).toBeInTheDocument()
     expect(screen.queryByText(/^Saved$/)).toBeNull() // clean: nothing unsaved presented
 
@@ -469,7 +469,7 @@ describe('MemorySection — T-L7 recap-slot autosave with unsaved limit drafts',
     vi.mocked(updateMemorySettings).mockImplementationOnce(()=>new Promise(resolve=>{releaseFirst=resolve}))
       .mockResolvedValueOnce(settings({recap_fallback_models:final}))
     const view=renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
     const rowA=screen.getByTestId('recap-fallback-row-openai/gpt-6.1-sol')
     await user.click(within(rowA).getByRole('combobox'))
     await user.click(await screen.findByText('deepseek/deepseek-v4.1-flash',{exact:true}))

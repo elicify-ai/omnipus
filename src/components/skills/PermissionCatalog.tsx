@@ -7,9 +7,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Reac
 import { CaretDown, ShieldWarning } from '@phosphor-icons/react'
 import type { ModelVisibility, ToolPolicy } from '@/lib/api/generated/openapi-types'
 import { Button } from '@/components/ui/button'
+import { ListGroup } from '@/components/ui/list-group'
 import { SearchField } from '@/components/ui/search-field'
 import { FilterMenu } from '@/components/ui/filter-menu'
-import { DisclosureRow } from '@/components/ui/disclosure-row'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import {
@@ -25,6 +25,7 @@ import {
   LEVEL_WORDS,
   POLICIES,
   POLICY_WORDS,
+  PROSE_MEASURE,
   filtersActive,
   groupItems,
   levelOf,
@@ -234,7 +235,7 @@ export function PermissionCatalog({
         {toolbarAction}
       </div>
       {filters.level !== null && (
-        <p className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">
+        <p className={`text-[length:var(--type-caption-size)] text-[var(--color-muted)] ${PROSE_MEASURE}`}>
           Denied items are not loaded, so this filter leaves them out. Use the Permission filter to find them.
         </p>
       )}
@@ -253,36 +254,45 @@ export function PermissionCatalog({
           <Button variant="outline" size="sm" className="pointer-coarse:min-h-[var(--target-touch-minimum)]" onClick={clearAll}>Clear search and filters</Button>
         </div>
       ) : (
-        <div ref={(node) => { focusRef(node); listRoot.current = node }} className="flex flex-col gap-[var(--space-1)]">
+        // One flat list: a divider under each group, no box around it (R35, the wireframe's .st-group).
+        <div ref={(node) => { focusRef(node); listRoot.current = node }} className="flex flex-col">
           {visibleGroups.map((group, index) => {
             const open = active || expanded.has(group.id)
-            const bodyId = `${baseId}-group-${index}`
+            const controls = groupControls?.(group.id)
+            const openActions = open ? groupActions?.(group.id) : undefined
+            const setAllShown = open && group.items.length > 0
             return (
-              <section key={group.id} data-group-id={group.id} className="rounded-md border border-[var(--color-border)] px-[var(--space-2)]">
-                <div className="flex flex-wrap items-center gap-[var(--space-2)]">
-                  <DisclosureRow expanded={open} expandable onExpandedChange={(next) => toggleGroup(group.id, next)} aria-controls={bodyId} data-group-header="">
-                    {/* The name stays in normal case; the capitals are a style (architect ruling F5). */}
-                    <span className="font-medium uppercase tracking-wide text-[var(--color-secondary)]">{group.label}</span>
-                    <span className="text-[var(--color-muted)]">{active ? `${group.rows.length} of ${group.items.length}` : group.items.length}</span>
-                  </DisclosureRow>
-                  {groupControls?.(group.id)}
-                  {open && groupActions?.(group.id)}
-                  {open && group.items.length > 0 && (
-                    <SetAllMenu
-                      rows={group.rows}
-                      label={setAllLabel(group.rows, active)}
-                      disabled={disabled}
-                      onChoose={(policy) => setAll(group.id, group.rows, policy)}
-                    />
+              <ListGroup
+                key={group.id}
+                groupId={group.id}
+                id={`${baseId}-group-${index}`}
+                label={group.label}
+                count={active ? `${group.rows.length} of ${group.items.length}` : String(group.items.length)}
+                expanded={open}
+                onExpandedChange={(next) => toggleGroup(group.id, next)}
+                wrapHeader
+                className="border-b border-[var(--color-border)] py-[var(--space-1)] first:border-t"
+                actions={controls || openActions || setAllShown ? (
+                  <>
+                    {controls}
+                    {openActions}
+                    {setAllShown && (
+                      <SetAllMenu
+                        rows={group.rows}
+                        label={setAllLabel(group.rows, active)}
+                        disabled={disabled}
+                        onChoose={(policy) => setAll(group.id, group.rows, policy)}
+                      />
+                    )}
+                  </>
+                ) : undefined}
+              >
+                <div className="sm:pl-[var(--space-4)]">
+                  {skipNote?.group === group.id && (
+                    <p role="status" className={`text-[length:var(--type-caption-size)] text-[var(--color-muted)] ${PROSE_MEASURE}`}>{skipNote.text}</p>
                   )}
-                </div>
-                {/* Always mounted, so the header's aria-controls names a real element. */}
-                <div id={bodyId}>
-                  {open && skipNote?.group === group.id && (
-                    <p role="status" className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">{skipNote.text}</p>
-                  )}
-                  {open && groupNotice?.(group.id)}
-                  {open && group.rows.map((item) => (
+                  {groupNotice?.(group.id)}
+                  {group.rows.map((item) => (
                     <PermissionRow
                       key={item.key}
                       item={item}
@@ -297,7 +307,7 @@ export function PermissionCatalog({
                     />
                   ))}
                 </div>
-              </section>
+              </ListGroup>
             )
           })}
         </div>

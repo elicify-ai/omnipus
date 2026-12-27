@@ -36,7 +36,10 @@ func curateSteerRefusal(scope string, err error) error {
 	if errors.As(err, &already) {
 		return err
 	}
+	var removing *isolationCopyRemovingError
 	switch {
+	case errors.As(err, &removing):
+		return &steerRefusalError{text: removing.Error(), cause: err}
 	case errors.Is(err, errSteeringScopeClosed):
 		return &steerRefusalError{
 			text:  "that helper has already finished; use action=\"resume\" to continue it",

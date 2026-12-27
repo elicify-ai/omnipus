@@ -170,6 +170,7 @@ import { chatInput, assistantMessages } from './fixtures/selectors';
 import { freshChat, type FreshChat } from './fixtures/session-setup';
 import { completedDelegation, type DelegationFrame } from './fixtures/delegation-completion';
 import { requireLiveModelKeys } from './fixtures/e2e-model-keys';
+import { expectSelected, levelOption } from './fixtures/detail-level';
 
 // Global storageState provides pre-authenticated session (see playwright.config.ts + global-setup.ts).
 // Deliberately does NOT call enableVerboseChat — this spec asserts the
@@ -203,7 +204,7 @@ test.beforeEach(async ({ page }) => {
     socket.on('framereceived', ({ payload }) => {
       let frame: DelegationFrame;
       try { frame = JSON.parse(payload.toString()) as DelegationFrame; } catch { return; }
-      if (['subagent_start', 'subagent_end', 'done'].includes(String(frame.type))) frames.push(frame);
+      if (['subagent_start', 'subagent_end', 'done', 'tool_call_start'].includes(String(frame.type))) frames.push(frame);
     });
   });
   await page.goto('/');
@@ -287,12 +288,14 @@ test(
     // one. The delegating agent's OWN id keeps the child the same agent the
     // old untargeted call ran (the seeded self-edge,
     // pkg/coreagent/seed.go), so the child's no-tool task is unchanged.
+    // The child writes about 200 words first (no tool), so the Activity bar stays open
+    // long enough for the test to open it (CI run 51703692446; a one-word reply could end first).
     await input.fill(
       [
         'Call the `delegate` tool exactly once, right now, with these arguments:',
         `  agent_id: "${chat.agentId}"`,
         `  label: "${label}"`,
-        '  task: "You are the subagent. Reply with the single word \\"done\\". Do not use any tool."',
+        '  task: "You are the subagent. Write a plain text of about 200 words about the weather, then end it with the single word \\"done\\". Do not use any tool."',
         'Do not reply in prose. Do not call any other tool. Call delegate now.',
       ].join('\n'),
     );
@@ -350,7 +353,8 @@ test(
     // Require the matching child to succeed and its parent turn to complete;
     // neither model prose nor a bubble count proves that contract.
     await expect.poll(() => completedDelegation(frames, label), { timeout: 240_000 }).not.toBeNull();
-    await expect(page.getByTestId('stop-btn')).not.toBeVisible();
+    // The turn may still be closing after a longer child text: 30 s, still red if the button stays (CA ruling 25 Dec 03:57Z).
+    await expect(page.getByTestId('stop-btn')).not.toBeVisible({ timeout: 30_000 });
 
     // Then: the thread renders no subagent-collapsed card by default, even
     // though a real delegation genuinely happened (the differentiation this
@@ -379,7 +383,7 @@ test(
     await expect(row).toHaveAttribute('data-status', 'success', { timeout: 15_000 });
     await expect(row.locator('[data-testid="activity-row-open"]')).toBeVisible();
 
-    // When: verbose chat is turned ON via the real user-facing toggle. The
+    // When: the Detail level is set to Verbose with the real control. The
     // old Settings "Chat" tab is Profile → Chat display now (Settings
     // redesign D-3 row 10): the legacy /#/settings?tab=chat link the spec
     // itself keeps ("also the chat leave-search link") makes the router
@@ -390,11 +394,11 @@ test(
     // (see file header).
     await page.goto('/#/settings?tab=chat');
 
-    const verboseSwitch = page.getByRole('switch', { name: 'Verbose chat' });
-    await expect(verboseSwitch).toBeVisible({ timeout: 10_000 });
-    await expect(verboseSwitch).toHaveAttribute('aria-checked', 'false');
-    await verboseSwitch.click();
-    await expect(verboseSwitch).toHaveAttribute('aria-checked', 'true');
+    const verboseLevel = levelOption(page, 'Verbose');
+    await expect(verboseLevel).toBeVisible({ timeout: 10_000 });
+    await expectSelected(levelOption(page, 'Normal'));
+    await verboseLevel.click();
+    await expectSelected(verboseLevel);
 
     // And when: navigating back to the SAME chat (browser back — restores
     // the chat route this test's session was opened at by freshChat's deep
@@ -424,9 +428,48 @@ test(
     // toggle actually flipping the badge surface OFF→ON; the grey event line
     // renders in BOTH halves (independent of the toggle), which is why the
     // line carries the default-view guarantee on its own.
-    await expect(
-      page.locator('[data-testid="tool-call-badge"][data-tool="delegate"]'),
-    ).toHaveCount(1);
+    //
+    // The count is the number of DIFFERENT delegate calls the agent made in
+    // this chat (distinct call_id on tool_call_start), at least 1: after its
+    // one delegation the agent may legitimately call delegate again to ask for
+    // the status (CI run 51703692446, job 159831882433: "completed, done"), and
+    // each call is its own badge. The delegation itself stays pinned to exactly
+    // one: one distinct span_id on subagent_start. The 0 before the toggle is
+    // unchanged.
+    // Both sets are read from the CURRENT frames each time they are used (the
+    // agent's status call can arrive late), only from this chat's session, and
+    // only valid non-empty ids count.
+    const validId = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
+    const delegateCallIds = (): Set<string> =>
+      new Set(
+        frames
+          .filter(f => f.type === 'tool_call_start' && f.tool === 'delegate' && f.session_id === chat.sessionId)
+          .map(f => f.call_id)
+          .filter(validId),
+      );
+    // Exactly one child in this chat, whatever its label (a second child with
+    // another label must fail too).
+    const delegateSpanIds = (): Set<string> =>
+      new Set(
+        frames
+          .filter(f => f.type === 'subagent_start' && f.session_id === chat.sessionId)
+          .map(f => f.span_id)
+          .filter(validId),
+      );
+    const delegateBadges = page.locator('[data-testid="tool-call-badge"][data-tool="delegate"]');
+    // At least one delegate call, exactly one child in this chat, and one badge
+    // per different delegate call. The badges are counted first, the calls
+    // after, so a call that arrives late just makes the poll try again.
+    await expect
+      .poll(
+        async () => {
+          const badges = await delegateBadges.count();
+          const calls = delegateCallIds().size;
+          return { atLeastOne: calls >= 1, badgesEqualCalls: badges === calls, spans: delegateSpanIds().size };
+        },
+        { timeout: 30_000 },
+      )
+      .toEqual({ atLeastOne: true, badgesEqualCalls: true, spans: 1 });
 
     // The panel is deliberately NOT re-opened after the toggle: the
     // settings round-trip is a cross-pattern route swap that unmounts

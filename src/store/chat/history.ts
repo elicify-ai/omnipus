@@ -2,7 +2,7 @@ import { fetchSessionMessages } from '@/lib/api/sessions'
 import { advanceHistoryEntryGenerations, releaseHistoryEntryReads } from '@/lib/historyEntryReads'
 import type { HistorySlice, HistorySliceContext, HistoryActionKind, HistoryPageSizing } from './types'
 import type { SessionHistoryPage, SessionHistoryQuery } from '@/lib/api/history-types'
-import type { ChatStore, ChatMessage } from './types'
+import type { ChatStore, ChatMessage, SessionHistoryState } from './types'
 import { queryClient } from '@/lib/queryClient'
 import { useConnectionStore } from '@/store/connection'
 import { mergeRecordedSessionTokens } from './session-usage'
@@ -32,6 +32,18 @@ const copy: Record<HistoryActionKind, string> = {
   older: 'Could not load earlier messages.', newer: 'Could not load newer messages.', latest: 'Could not load latest messages.', refresh: 'Could not refresh loaded messages.',
 }
 
+/**
+ * A page belongs to the edge it was asked from. Once another read has moved
+ * that edge (#1772: "latest" replaced the window while "newer" was on its way)
+ * there is an unknown gap in between, so the page must not be joined.
+ */
+function stillConnects(history: SessionHistoryState, kind: HistoryActionKind, query: SessionHistoryQuery): boolean {
+  if (kind === 'newer') return query.after === history.newerBoundary
+  if (kind === 'older') return query.before === history.olderBoundary
+  if (kind === 'refresh') return query.window_start === history.readerRange?.window_start && query.window_end === history.readerRange?.window_end
+  return true // latest replaces the whole window
+}
+
 export function createHistorySlice(context: HistorySliceContext): HistorySlice {
   const { get, withBucket } = context
   const state = (sid: string) => get().sessionsById[sid]
@@ -40,6 +52,24 @@ export function createHistorySlice(context: HistorySliceContext): HistorySlice {
     if (!failed.has(sid)) failed.set(sid, new Map())
     failed.get(sid)!.set(kind, { ...query })
     withBucket(sid, b => ({ history: { ...b.history, requests: { ...b.history.requests, [kind]: { ...b.history.requests[kind], status: 'error', error } } } }))
+  }
+  /**
+   * End a read without an error; its next failure counts as the first again.
+   * A joined "latest" replaced the window, so failures of the old one go too.
+   */
+  function settleRead(sid: string, kind: HistoryActionKind): void {
+    const settled = (Object.keys(copy) as HistoryActionKind[]).filter(name => name === kind || (kind === 'latest' && state(sid)?.history.requests[name].status === 'error'))
+    for (const name of settled) failed.get(sid)?.delete(name)
+    withBucket(sid, b => ({ history: { ...b.history, requests: { ...b.history.requests, ...Object.fromEntries(settled.map(name => [name, { status: 'idle', error: null, attempt: 0 }])) } } }))
+  }
+  /**
+   * Drop a read whose edge moved meanwhile. Scrolling asks for older and newer
+   * pages again from the current edge, but nothing repeats a refresh: a reader
+   * still in history would keep outdated rows, so it runs for the current range.
+   */
+  function dropOvertaken(sid: string, kind: HistoryActionKind): Promise<void> {
+    settleRead(sid, kind)
+    return kind === 'refresh' && state(sid)?.history.viewMode === 'historical' ? refreshLoaded(sid) : Promise.resolve()
   }
   function request(sid: string, kind: HistoryActionKind, query: SessionHistoryQuery): Promise<void> {
     const bucket = state(sid)
@@ -53,24 +83,24 @@ export function createHistorySlice(context: HistorySliceContext): HistorySlice {
     owners.get(sid)!.set(kind, owner)
     const valid = () => !controller.signal.aborted && state(sid)?.history.viewGeneration === generation && owners.get(sid)?.get(kind) === owner
     owner.promise = (async () => {
+      let joining = false
       try {
-        if (kind === 'refresh') await refresh(sid, query, owner, valid)
-        else {
-          const page = await fetchSessionMessages(sid, { ...query, signal: controller.signal })
-          if (!valid()) return
-          validateReadDomain(page, query, kind)
-          withBucket(sid, b => applyHistoryPageToBucket(b, page, kind, owner.baseline, owner.readTick))
-          // #1452 D2 A2.4: an authoritative commit voids older full-content reads.
-          advanceHistoryEntryGenerations(sid, page.entries.map(entry => entry.historyPosition))
-        }
+        const join = kind === 'refresh' ? await readRefresh(sid, query, owner, valid) : await readPage(sid, kind, query, owner, valid)
+        if (!join || !valid()) return
+        if (!stillConnects(state(sid)!.history, kind, query)) { await dropOvertaken(sid, kind); return }
+        joining = true
+        join()
         if (!valid()) return
-        failed.get(sid)?.delete(kind)
-        withBucket(sid, b => ({ history: { ...b.history, requests: { ...b.history.requests, [kind]: { ...b.history.requests[kind], status: 'idle', error: null } } } }))
+        settleRead(sid, kind)
       } catch (error) {
         if (!valid()) return
+        // Nobody waits for an overtaken page any more, so its failure is not
+        // shown. An internal bug (TypeError) still rejects loudly below.
+        const overtaken = !joining && !stillConnects(state(sid)!.history, kind, query)
         // Protocol/transport errors have an action-owned, persistent recovery
         // surface. Do not print content, positions or unredacted causes.
-        failRead(sid, kind, query, error instanceof HistoryPageDeferredError ? error.message : copy[kind])
+        if (overtaken) await dropOvertaken(sid, kind)
+        else failRead(sid, kind, query, error instanceof HistoryPageDeferredError ? error.message : copy[kind])
         // A raw TypeError is an internal bug: it still rejects loudly, but only
         // after the read shows its error and Retry, never a stuck 'loading'
         // (final gate fg2-scsfh F1).
@@ -89,7 +119,19 @@ export function createHistorySlice(context: HistorySliceContext): HistorySlice {
     return owner.promise
   }
 
-  async function refresh(sid: string, query: SessionHistoryQuery, owner: ReadOwner, valid: () => boolean): Promise<void> {
+  /** Read one page; the returned function joins it. Undefined: superseded. */
+  async function readPage(sid: string, kind: HistoryActionKind, query: SessionHistoryQuery, owner: ReadOwner, valid: () => boolean): Promise<(() => void) | undefined> {
+    const page = await fetchSessionMessages(sid, { ...query, signal: owner.controller.signal })
+    if (!valid()) return
+    validateReadDomain(page, query, kind)
+    return () => {
+      withBucket(sid, b => applyHistoryPageToBucket(b, page, kind, owner.baseline, owner.readTick))
+      // #1452 D2 A2.4: an authoritative commit voids older full-content reads.
+      advanceHistoryEntryGenerations(sid, page.entries.map(entry => entry.historyPosition))
+    }
+  }
+  /** Read the whole saved interval; the returned function replaces it. */
+  async function readRefresh(sid: string, query: SessionHistoryQuery, owner: ReadOwner, valid: () => boolean): Promise<(() => void) | undefined> {
     const old = state(sid)!.history.readerPositions.slice()
     const staged = owner.staged
     const seen = new Set<string>()
@@ -118,8 +160,10 @@ export function createHistorySlice(context: HistorySliceContext): HistorySlice {
     if (!valid()) return
     const ordered = old.filter(position => seen.has(position))
     if (ordered.join() !== staged.map(entry => entry.historyPosition).join()) throw new Error('Contradictory refresh order.')
-    commitRefresh(sid, ordered, staged, contexts, recordedTokens, owner, old.length)
-    advanceHistoryEntryGenerations(sid, ordered)
+    return () => {
+      commitRefresh(sid, ordered, staged, contexts, recordedTokens, owner, old.length)
+      advanceHistoryEntryGenerations(sid, ordered)
+    }
   }
   function commitRefresh(sid: string, ordered: string[], staged: SessionHistoryPage['entries'], contexts: SessionHistoryPage['page_info']['context'][], recordedTokens: number | undefined, owner: ReadOwner, oldLength: number): void {
     withBucket(sid, original => {
@@ -160,6 +204,21 @@ export function createHistorySlice(context: HistorySliceContext): HistorySlice {
     if (!bucket || !bucket.history.hasEarlier || !bucket.history.olderBoundary || bucket.history.requests.refresh.status !== 'idle' || (!cross && reachedClosedClear(bucket))) return Promise.resolve()
     return request(sid, 'older', { before: bucket.history.olderBoundary, ...sizing(size) })
   }
+  function refreshLoaded(sid: string): Promise<void> {
+    const range = state(sid)?.history.readerRange
+    return range ? request(sid, 'refresh', { ...range, limit: 100, min_rows: 20 }) : Promise.resolve()
+  }
+  /** Repeat a failed read from the current edge: the saved one may have moved. */
+  function retryFailed(sid: string, kind: HistoryActionKind, saved: SessionHistoryQuery): Promise<void> {
+    const history = state(sid)?.history
+    const size = { limit: saved.limit, min_rows: saved.min_rows }
+    if (kind === 'latest') return request(sid, kind, saved)
+    if (kind === 'refresh' && history?.readerRange) return refreshLoaded(sid)
+    if (kind === 'newer' && history?.newerBoundary) return request(sid, kind, { after: history.newerBoundary, ...size })
+    if (kind === 'older' && history?.olderBoundary) return request(sid, kind, { before: history.olderBoundary, ...size })
+    settleRead(sid, kind) // nothing is loaded any more, so there is no edge to ask from
+    return Promise.resolve()
+  }
   return {
     loadLatestHistory: (sid, size) => request(sid, 'latest', size ?? { limit: 40, min_rows: 20 }),
     loadOlderHistory: older,
@@ -176,10 +235,7 @@ export function createHistorySlice(context: HistorySliceContext): HistorySlice {
       return older(sid, size, true)
     },
     returnToLatestHistory: (sid, size) => request(sid, 'latest', size ?? { limit: 40, min_rows: 20 }),
-    refreshLoadedHistory: sid => {
-      const range = state(sid)?.history.readerRange
-      return range ? request(sid, 'refresh', { ...range, limit: 100, min_rows: 20 }) : Promise.resolve()
-    },
+    refreshLoadedHistory: refreshLoaded,
     retryHistory: (sid, kind) => {
       if (kind === 'latest' && state(sid)?.history.serverState?.status === 'unavailable') {
         const active = state(sid)!
@@ -189,7 +245,7 @@ export function createHistorySlice(context: HistorySliceContext): HistorySlice {
         return Promise.resolve()
       }
       const query = failed.get(sid)?.get(kind)
-      return query ? request(sid, kind, query) : kind === 'latest' ? request(sid, 'latest', { limit: 40, min_rows: 20 }) : Promise.resolve()
+      return query ? retryFailed(sid, kind, query) : kind === 'latest' ? request(sid, 'latest', { limit: 40, min_rows: 20 }) : Promise.resolve()
     },
     expandHistoryText: (sid, position) => withBucket(sid, b => ({ historyExpandedText: { ...b.historyExpandedText, [position]: true } })),
     enterHistoryReading: sid => withBucket(sid, b => b.history.viewMode === 'historical' || !b.messageOrder.length ? {} : { history: { ...b.history, viewMode: 'historical' } }),

@@ -281,9 +281,12 @@ export function SidePanelShell({ panels, username, sidebarWidth = 0, chat }: Sid
       className="relative flex h-full min-w-0 flex-1 overflow-hidden bg-[var(--color-surface-1)]"
       style={rowStyle}
     >
+      {/* The chat keeps its size under the panel: with display:none its list
+          would measure every row as 0 px and lose the reader's place (#1772).
+          `invisible` and `inert` still keep it unseen and out of reach. */}
       <div
         data-testid="chat-column"
-        className={cn('flex h-full min-w-0 flex-1 flex-col', takeover && panelOpen && 'hidden')}
+        className={cn('flex h-full min-w-0 flex-1 flex-col', takeover && panelOpen && 'invisible')}
         inert={takeover && panelOpen}
       >
         {chat}

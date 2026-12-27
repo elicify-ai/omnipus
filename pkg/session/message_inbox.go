@@ -248,6 +248,53 @@ func classifyEnvelope(peek envelopePeek) SessionMessageDeliveryClass {
 	return class
 }
 
+// IsolationNoticeID is the fixed message id of the notice a helper's round
+// sends its parent about the helper's own isolated copy (#1979). Being fixed
+// per round, a repeated delivery is deduplicated, so there is at most one.
+func IsolationNoticeID(sessionID string, generation int) string {
+	return fmt.Sprintf("%s:%d:isolation", sessionID, generation)
+}
+
+// IsReservedMessageID reports whether id has the form of a message id Omnipus
+// gives its own messages to a parent: a round's final hand-back
+// ("<session>:<n>:final"), its isolated copy notice ("<session>:<n>:isolation"),
+// a stopped notice ("stopped-notice:...") or a goal verdict
+// ("<goal>-verdict-<n>"). The inbox drops a second message with an id it
+// already holds, so a helper that took one of these ids first would make the
+// real message vanish; message_parent refuses them.
+func IsReservedMessageID(id string) bool {
+	if strings.HasSuffix(id, ":final") || strings.HasSuffix(id, ":isolation") || strings.HasPrefix(id, "stopped-notice:") {
+		return true
+	}
+	i := strings.LastIndex(id, "-verdict-")
+	if i < 0 {
+		return false
+	}
+	round := id[i+len("-verdict-"):]
+	return round != "" && strings.Trim(round, "0123456789") == ""
+}
+
+// isIsolationNotice reports whether peek is a round's isolated copy notice: a
+// non-fatal error (a kind only the system sends, never message_parent) whose
+// id is IsolationNoticeID of its own session. It is the one message exempt
+// from the child-send rate limit, so a helper that used up its messages for
+// the minute does not lose it; dedupe by id keeps it to one per round.
+func isIsolationNotice(peek envelopePeek) bool {
+	if peek.Kind != "error" || peek.Fatal || peek.SessionID == "" {
+		return false
+	}
+	rest, ok := strings.CutPrefix(peek.MessageID, peek.SessionID+":")
+	if !ok {
+		return false
+	}
+	round, ok := strings.CutSuffix(rest, ":isolation")
+	if !ok {
+		return false
+	}
+	n, err := strconv.Atoi(round)
+	return err == nil && n >= 0 && strconv.Itoa(n) == round
+}
+
 // LifecycleNoticeReasonPrefixToolIterations is the exact failureReason
 // prefix pkg/agent/steer_completion.go::completionDisposition stamps on a
 // steered child's `error` message when its turn hits the tool-iteration
@@ -701,7 +748,7 @@ func (s *MessageInboxStore) appendMessage(ownerKey string, msg generated.Session
 			return nil, fmt.Errorf("%w (%d/%d for session %s)", ErrInboxSessionFull, openTotalCount, unackedMax, peek.SessionID)
 		}
 
-		if !s.rateAllow(ownerKey, peek.SessionID) {
+		if !isIsolationNotice(peek) && !s.rateAllow(ownerKey, peek.SessionID) {
 			limit := s.ChildSendRatePerMinute
 			if limit <= 0 {
 				limit = DefaultChildSendRatePerMinute

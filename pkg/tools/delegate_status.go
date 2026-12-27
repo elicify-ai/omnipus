@@ -126,7 +126,7 @@ func (t *DelegateTool) executeDurableStatus(ctx context.Context, sessionID strin
 	// delegateStatusExtra's own doc comment. Computed once and appended to
 	// whichever of the return points below fires; "" for every non-running
 	// state, so it is a no-op append there.
-	extra := t.delegateStatusExtra(rec, sessionID) + t.notDeliveredClause(rec)
+	extra := t.delegateStatusExtra(rec, sessionID) + t.notDeliveredClause(rec) + isolationStatusClause(rec)
 	if t.inbox == nil {
 		return NewToolResult(fmt.Sprintf("%s, no message yet, started %s ago", state, formatDelegateStatusAge(t.now().Sub(rec.CreatedAt))) + extra)
 	}
@@ -662,6 +662,7 @@ func (t *DelegateTool) executePeek(ctx context.Context, args map[string]any) *To
 		resp.LatestProgressText = &text
 		resp.LatestProgressPct = snap.LatestProgressPct
 	}
+	resp.IsolationPath, resp.IsolationBranch, resp.IsolationChanged = isolationReportFields(rec)
 	payload, merr := json.Marshal(resp)
 	if merr != nil {
 		return NewToolResult(fmt.Sprintf("session %s: state=%s", sessionID, state))
@@ -691,4 +692,130 @@ func (t *DelegateTool) notDeliveredClause(rec *session.LifecycleRecord) string {
 	nd := rec.NotDelivered
 	return fmt.Sprintf("; %d report(s) not delivered (last: %s, %s ago)",
 		nd.Count, nd.LastReason, formatDelegateStatusAge(t.now().Sub(nd.LastAt)))
+}
+
+// isolationReportFields returns the recorded copy facts both status and peek
+// report (#1979 FR-014, FR-031): the path while a binding is recorded, the
+// branch only once the end-of-run fetch took it into the project (before
+// that it exists only in the helper's copy), and the end-of-copy check
+// result once a disposition decided one. They are read from the record
+// only, never from the disk, so a lifecycle transition or a later manual
+// change does not alter them. A session that never had a copy, or whose
+// copy was fully removed, gets none of the three.
+func isolationReportFields(rec *session.LifecycleRecord) (path, branch *string, changed *bool) {
+	if rec == nil || !rec.Isolation.Bound() {
+		return nil, nil, nil
+	}
+	p := rec.Isolation.Path
+	if rec.Isolation.EndUnsettled() {
+		// The run end marked the copy and no result followed (a restart
+		// in between): nothing is claimed about the branch or changes.
+		return &p, nil, nil
+	}
+	if rec.Isolation.BranchFetched {
+		b := rec.Isolation.Branch
+		branch = &b
+	}
+	if rec.Isolation.Changed != nil {
+		c := *rec.Isolation.Changed
+		changed = &c
+	}
+	return &p, branch, changed
+}
+
+// IsolationPartlyRemovedSentence is the hand-back and status sentence of a
+// removal that stopped partway: what remains is the folder at path.
+func IsolationPartlyRemovedSentence(path string) string {
+	return fmt.Sprintf("Its isolated copy was only partly removed (the folder %s). Nothing else was deleted.", path)
+}
+
+// IsolationOutsideBranchSentence is added wherever a text says the
+// helper's work is on its branch in the project, when some of that work
+// stayed in the copy only: the end-of-run fetch takes only the commits of
+// that one branch.
+const IsolationOutsideBranchSentence = "Some of its work is only in that folder, not on the branch: uncommitted files or commits on another branch."
+
+// IsolationOutsideUncheckedSentence stands in the same place as
+// IsolationOutsideBranchSentence when it could not be checked whether all
+// of the helper's work is on the branch.
+const IsolationOutsideUncheckedSentence = "It could not be checked whether all its work is on the branch, so please look in that folder too."
+
+// IsolationWorkOnBranchSentence is the recorded all-work-on-branch result
+// as the hand-back and status both say it: IsolationOutsideBranchSentence
+// for "no", IsolationOutsideUncheckedSentence for "not checked", and ""
+// for "yes" or when no branch was handed over.
+func IsolationWorkOnBranchSentence(c *session.IsolationCopy) string {
+	switch {
+	case c == nil || !c.BranchFetched || c.EndUnsettled():
+		return ""
+	case c.WorkOutsideBranch:
+		return IsolationOutsideBranchSentence
+	case c.WorkOutsideUnchecked:
+		return IsolationOutsideUncheckedSentence
+	}
+	return ""
+}
+
+// IsolationInUseSentence is the hand-back and status sentence for a copy
+// that something still ran in at the helper's final end.
+func IsolationInUseSentence(helper, repo, path string) string {
+	return fmt.Sprintf("%s finished, but something is still running in its own copy of %s. The copy was not checked and nothing was handed over, so its work may be only there: folder %s.",
+		helper, repo, path)
+}
+
+// isolationStatusClause is the status-text form of isolationReportFields
+// (#1979 FR-014): the same recorded facts, worded as recorded rather than
+// checked. Before the end-of-run fetch only the folder is named; after a
+// successful fetch the folder and the branch (plus
+// IsolationOutsideBranchSentence when some work stayed in the copy only);
+// after a failed fetch the folder and the reason. A partial removal names
+// the surviving artifact. Empty for a session without a recorded binding, so the prose of a
+// non-isolated child is unchanged.
+func isolationStatusClause(rec *session.LifecycleRecord) string {
+	if rec == nil || rec.Isolation == nil {
+		return ""
+	}
+	if outcome := rec.Isolation.AdmissionOutcome; outcome != "" {
+		// FR-030: a deferred admission outcome is repeated as recorded.
+		return "; " + outcome
+	}
+	if !rec.Isolation.Bound() {
+		return ""
+	}
+	c := rec.Isolation
+	if c.Survivor() {
+		return "; " + IsolationPartlyRemovedSentence(c.Path)
+	}
+	if c.EndUnsettled() {
+		return fmt.Sprintf("; isolated copy recorded: folder %s; no isolation result was recorded for this round", c.Path)
+	}
+	if c.InUse {
+		return "; " + IsolationInUseSentence(c.Helper, c.Repo, c.Path)
+	}
+	var text string
+	switch {
+	case c.BranchFetched:
+		text = fmt.Sprintf("; isolated copy recorded: folder %s, branch %s in the project", c.Path, c.Branch)
+	case c.FetchFailure != "":
+		text = fmt.Sprintf("; isolated copy recorded: folder %s; its work could not be brought into the project (%s)", c.Path, c.FetchFailure)
+	default:
+		text = fmt.Sprintf("; isolated copy recorded: folder %s", c.Path)
+	}
+	switch {
+	case c.Changed == nil:
+	case *c.Changed:
+		text += ", changes kept, not merged"
+	default:
+		text += ", found clean, not removed"
+	}
+	switch {
+	case c.CheckFailure != "":
+		text += "; the end-of-copy check could not decide (" + c.CheckFailure + ")"
+	case c.NotRemoved != "":
+		text += "; not removed (" + c.NotRemoved + ")"
+	}
+	if sentence := IsolationWorkOnBranchSentence(c); sentence != "" {
+		text += ". " + sentence
+	}
+	return text
 }

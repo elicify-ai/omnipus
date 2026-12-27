@@ -171,6 +171,43 @@ function captureAnchor(scroller: HTMLElement, rows: HTMLElement[], offset: (elem
 // the same delta twice. The outer correction settles it instead.
 const correcting = new WeakSet<HTMLElement>()
 
+// Per conversation, the row a reader left at. In memory only, used once.
+const leftPlaces = new Map<string, { top: number; anchor: Anchor }>()
+const LEFT_PLACES = 20
+
+/** Remember the row the reader leaves at; a conversation left at its end keeps none. */
+function rememberPlace(sid: string, refs: AnchorRefs, reading: boolean): void {
+  leftPlaces.delete(sid)
+  const held = refs.anchor.current
+  const top = refs.settledTop.current
+  if (!reading || !held || top === null) return
+  leftPlaces.set(sid, { top, anchor: { ...held, part: held.part && { ...held.part, element: undefined } } })
+  if (leftPlaces.size > LEFT_PLACES) leftPlaces.delete(leftPlaces.keys().next().value!)
+}
+
+/**
+ * A list that starts in the middle of a conversation holds the row the reader
+ * left at (#1772). It is new and only estimates the rows above, so the old
+ * scrollTop alone would show another row.
+ */
+function holdLeftPlace(scroller: HTMLElement, sid: string, refs: AnchorRefs): void {
+  const left = leftPlaces.get(sid)
+  leftPlaces.delete(sid)
+  if (!left) return
+  scroller.scrollTop = left.top
+  // A shorter list ends the scroll earlier; the correction makes up for it.
+  const moved = scroller.scrollTop - left.top
+  const { anchor } = left
+  refs.anchor.current = { ...anchor, offset: anchor.offset + moved, part: anchor.part && { ...anchor.part, offset: anchor.part.offset + moved } }
+  refs.settledTop.current = scroller.scrollTop
+}
+
+// Names for the router, never the same twice, also not after a reload: it keeps
+// the names it noted in the browser's session storage.
+const namedSince = Date.now().toString(36)
+let names = 0
+const newListName = () => `conversation-${namedSince}-${++names}`
+
 /** Signed compensation: put the held anchor back where the reader saw it. */
 function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset: (element: Element) => number, refs: AnchorRefs,
   anchorOffset: ((position: string) => number | undefined) | undefined, capture: () => void, partRow?: (position: string) => string | undefined): void {
@@ -185,7 +222,10 @@ function correctAnchor(scroller: HTMLElement, rows: () => HTMLElement[], offset:
   // that the clamp already compensated is not corrected a second time).
   if (refs.settledTop.current !== null) {
     const moved = scroller.scrollTop - refs.settledTop.current
-    if (moved < 0 && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1) held.offset += moved
+    if (moved < 0 && scroller.scrollTop >= scroller.scrollHeight - scroller.clientHeight - 1) {
+      held.offset += moved
+      if (held.part) held.part.offset += moved
+    }
   }
   const observedTop = scroller.scrollTop
   // Listing every drawn row is only needed when the held part is not drawn
@@ -477,6 +517,8 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   // Last scrollTop an application-owned placement produced (latest pin,
   // virtualizer adjustment). Such movement never ends follow-latest.
   const ownedTop = useRef<number | null>(null)
+  // Whether this list already has a position: it was scrolled, or its page was rendered.
+  const arrived = useRef(false)
   const opening = useRef(true)
   // Armed when the reader LEAVES follow-latest (the view mode changes from
   // latest to historical) and cleared when follow-latest resumes. Only a
@@ -491,7 +533,6 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   const fills = useRef<Record<FillDirection, FillOwner | null>>({ older: null, newer: null })
   // Re-evaluates one direction's pixel trigger; assigned below, after requestFill.
   const evaluateFill = useRef<(direction: FillDirection) => void>(() => {})
-  const [average, setAverage] = useState(80)
   const [prefix, setPrefix] = useState(0)
   const [widthGeneration, bumpWidthGeneration] = useState(0)
   const current = useRef<ViewportState>({ sid, history, messages, verbose, anchorOffset, source })
@@ -525,11 +566,9 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
     const state = current.current
     if (!scroller || !state.sid) return
     if (sampleHistoryRows(scroller, rows(), state.messages, state.verbose, samples.current, heights.current, priorWidth, drawn.current)) bumpWidthGeneration(value => value + 1)
-    const next = samples.current.average
-    setAverage(value => value === next ? value : next)
     const content = scroller.querySelector('[data-history-content]')
     setPrefix(content ? offset(content) : 0)
-    state.source?.recordGeometry(scroller.clientHeight, next)
+    state.source?.recordGeometry(scroller.clientHeight, samples.current.average)
   }, [offset, rows, scrollRef])
 
   const requestFill = useCallback(async (direction: FillDirection, initial = false) => {
@@ -596,6 +635,7 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
       const size = historyPageSizing(scroller.clientHeight, samples.current.average, HISTORY_OPENING_SCREENS)
       void state.source?.returnToLatest(size).catch(error => logViewportReadRejection('latest', error))
     }
+    arrived.current = true
     lastTop.current = scroller.scrollTop
     if (own && state.history.viewMode === 'historical') correct()
     else {
@@ -613,9 +653,14 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
   // The source of THIS opened conversation, for the reset's cleanup below.
   const sourceRef = useRef(source)
   sourceRef.current = source
+  // Before the reset below: its cleanup drops the anchor this one keeps.
+  useLayoutEffect(() => {
+    arrived.current = false
+    return () => { if (sid) rememberPlace(sid, anchorRefs, current.current.history.viewMode === 'historical') }
+  }, [sid, anchorRefs])
   useLayoutEffect(() => {
     samples.current.reset(); heights.current.clear(); drawn.current.disconnect(); anchor.current = null; settledTop.current = null; ownedTop.current = null; opening.current = true
-    priorFocus.current = null; priorWidth.current = 0; lastTop.current = 0; leftFollowLatest.current = false; downward.current = false; setAverage(80); setPrefix(0)
+    priorFocus.current = null; priorWidth.current = 0; lastTop.current = 0; leftFollowLatest.current = false; downward.current = false; setPrefix(0)
     const opened = sourceRef.current
     return () => {
       cancelFill(); samples.current.reset(); heights.current.clear(); drawn.current.disconnect(); anchor.current = null; priorFocus.current = null
@@ -660,30 +705,52 @@ export function useHistoryViewport(scrollRef: RefObject<HTMLDivElement | null>, 
     const settle = () => { correct(); measure() }
     return observeHistoryLayout(scroller, rows, () => { drawn.current.invalidate(); settle() }, settle)
   }, [messages, correct, measure, rows, scrollRef])
-  // TanStack Router (main.tsx scrollRestoration) writes back the saved
-  // scrollTop of every element that scrolled on a location when it renders
-  // that location again. For the conversation that write is application-owned
-  // placement, never reader movement (D8 T21 clarification), and this hook is
-  // the one coordinator of the position (D8; D9: returning opens the newest
-  // page). Our listener runs after the router's restorer in the same emit.
+  // This hook is the one coordinator of the list's position (D8; D9: returning
+  // opens the newest page). TanStack Router (main.tsx scrollRestoration) would
+  // write back a scrollTop too, also when only the address of a page that stays
+  // changes (a side panel adds one), and that number can be outdated. The router
+  // finds an element by the name it noted before the change, so the list takes
+  // a new name at every change, after the router's own note in the same emit.
   const router = useRouter({ warn: false })
   useLayoutEffect(() => {
     // No router (routerless render) or a partial router stand-in: nothing restores scroll.
     if (typeof router?.subscribe !== 'function') return
-    return router.subscribe('onRendered', () => {
+    const rename = () => { scrollRef.current?.setAttribute('data-scroll-restoration-id', newListName()) }
+    rename()
+    const stopRenaming = router.subscribe('onBeforeLoad', rename)
+    const stopPlacing = router.subscribe('onRendered', () => {
       const scroller = scrollRef.current
-      if (!scroller || !current.current.sid) return
-      if (current.current.history.viewMode === 'historical') { correct(); return }
+      const { sid: shown, history: { viewMode } } = current.current
+      const first = !arrived.current
+      if (!scroller || !shown) return
+      arrived.current = true
+      if (viewMode === 'historical') {
+        if (first) holdLeftPlace(scroller, shown, anchorRefs)
+        correct()
+        return
+      }
       scroller.scrollTop = scroller.scrollHeight
       ownedTop.current = scroller.scrollTop
       lastTop.current = scroller.scrollTop
     })
-  }, [router, correct, scrollRef])
+    return () => { stopRenaming(); stopPlacing() }
+  }, [router, correct, scrollRef, anchorRefs])
   const busy = Object.values(history.requests).some(request => request.status === 'loading')
   /** Record a placement the list itself made (e.g. a virtualizer size adjustment). */
   const claimScroll = useCallback(() => {
     const scroller = scrollRef.current
     if (scroller) ownedTop.current = scroller.scrollTop
   }, [scrollRef])
-  return { average, prefix, widthGeneration, onScroll, claimScroll, busy, historical: history.viewMode === 'historical' }
+  /**
+   * The running row average, read when it is needed and never render state: a
+   * measurement that redraws the list is measured again, without end (#1772).
+   */
+  const average = useCallback(() => samples.current.average, [])
+  /** Where the held place is now: the row a person reads, or the live end the list is pinned to. Undefined holds nothing. */
+  const heldOffset = useCallback((): number | 'end' | undefined => {
+    const { history, source, anchorOffset } = current.current
+    if (history.viewMode === 'historical') return anchor.current ? anchorOffset?.(anchor.current.position) : undefined
+    return history.historyLoaded && !source?.catchingUp ? 'end' : undefined
+  }, [])
+  return { average, heldOffset, prefix, widthGeneration, onScroll, claimScroll, busy, historical: history.viewMode === 'historical' }
 }

@@ -513,6 +513,10 @@ func (mt *messageParentToolExecute) prepareMessage() (*ToolResult, bool) {
 	mt.messageID, _ = stringArg(mt.args, "message_id")
 	if strings.TrimSpace(mt.messageID) == "" {
 		mt.messageID = uuid.NewString()
+	} else if session.IsReservedMessageID(mt.messageID) {
+		return ErrorResult(fmt.Sprintf("message_parent: message_id %q has a form Omnipus keeps for its own messages "+
+			"(ending in \":final\", \":isolation\" or \"-verdict-\" and a number, or starting with \"stopped-notice:\"). "+
+			"Nothing was sent. Send the message again with another message_id, or leave message_id out.", mt.messageID)), true
 	}
 
 	mt.now = mt.t.now().UTC()

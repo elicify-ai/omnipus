@@ -16,7 +16,6 @@
  * Retry, Saved) belong to the shared editor.
  */
 import { useQuery } from '@tanstack/react-query'
-import { Robot } from '@phosphor-icons/react'
 import type { Agent } from '@/lib/api'
 import { fetchAgents } from '@/lib/api'
 import { JUDGE_AGENT_ID, OMNIPUS_AGENT_ID, PLAN_SUPERVISOR_AGENT_ID, SYSTEM_AGENT_IDS } from '@/lib/omnipus'
@@ -49,18 +48,7 @@ export function SystemAgentsSection(): React.ReactElement {
   })
 
   return (
-    <section className="space-y-[var(--space-3)]" data-testid="settings-system-agents" aria-labelledby="settings-system-agents-heading">
-      <div className="flex items-center gap-[var(--space-2)]">
-        <Robot size={18} className="text-[var(--color-secondary)]" aria-hidden="true" />
-        <h3 id="settings-system-agents-heading" className="text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">
-          System agents
-        </h3>
-      </div>
-      <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)]">
-        The agents the system itself runs on. They are not part of any team and cannot be deleted.
-        Edit opens the same agent editor every agent uses.
-      </p>
-
+    <section className="space-y-[var(--space-3)]" data-testid="settings-system-agents" aria-label="System agents">
       {isPending ? (
         <SectionLoading label="System agents" cards={SYSTEM_AGENT_IDS.length} data-testid="system-agents-loading" />
       ) : isError && !data ? (
