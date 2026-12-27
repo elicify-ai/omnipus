@@ -303,6 +303,19 @@ Product owner: whatever recovers on its own is not displayed. Four messages, nev
 
 At 2 s on the clock the last picture dims, but only when the picture is missing; at 15 s P3 shows. If only input is missing: nothing until 15 s, then P3. Both go once picture and input work again ("back" plus a new picture of the current page). A gap shorter than 2 s shows nothing (a page change with 1 s without a picture shows nothing). A sign that never stopped anything (both still work) clears the clock at once.
 
+**A size change and the clock** (architect 22:42Z). Asking the server for a new size (`browser_viewport`) never starts the clock by itself. Only a new `capture_generation` without a confirmed picture does. The panel does not wait for an answer to a size request, because not every request gets one:
+
+| Size request | What the server sends |
+|---|---|
+| Size and sharpness are already the current ones, and Chrome still measures them | Nothing |
+| Another viewer has control | A status message, no new `capture_generation`. The same message is not sent again within 2 s |
+| A newer size request arrives while this one is still waiting its turn | Nothing for the older one; only the newest is carried out |
+| Chrome does not take the requested size, also when it ends up at the same size as before | A new `capture_generation`, with the size Chrome really has |
+| The page is showing its own view (for example a phone size) | A new `capture_generation`, with the size of that view, also when that size did not change. The requested size is kept for the time after the view. A view that sets no size of its own takes the requested one |
+| The change fails | A status message. If the change had already begun, a new `capture_generation` without a size came before it, and the clock runs |
+
+A change that is carried out can give two new numbers in a row: first one without a size (the old picture is out of date), then one with the measured size. The panel goes by the newest. `css_width` and `css_height` are the measured size and can differ from the requested one; the panel never waits for the two to be equal.
+
 **What goes on while P3 shows** (architect 22:07Z, 22:09Z, 22:19Z and 22:21Z). It is not the same for every cause:
 
 | What is missing | What happens by itself | Afterwards |
