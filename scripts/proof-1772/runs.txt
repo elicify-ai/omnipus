@@ -74,5 +74,8 @@
 #next g-panel-all ours gateway bash scripts/proof-1772/panel.sh
 #next g-row-7 release,ours*10 gateway ROWS="row 7" bash scripts/proof-1772/back.sh
 #next g-late-height release*3,F*3,ours*10 gateway npx playwright test tests/e2e/chat-late-height.spec.ts --config tests/e2e/chat-late-height.local.config.ts
-long-chat-1 release*5,ours*10 gateway npx playwright test scripts/proof-1772/long-chat.spec.ts --config scripts/proof-1772/answer-end.config.ts
-long-chat-2 ours*10 gateway START=10 npx playwright test scripts/proof-1772/long-chat.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#done long-chat-1 release*5,ours*10 gateway npx playwright test scripts/proof-1772/long-chat.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#done long-chat-2 ours*10 gateway START=10 npx playwright test scripts/proof-1772/long-chat.spec.ts --config scripts/proof-1772/answer-end.config.ts
+browser-live release*2,E*2,ours*3 gateway CHROME=$(ls -d ~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | tail -n 1) npx playwright test scripts/proof-1772/browser-panel.spec.ts --config scripts/proof-1772/answer-end.config.ts
+browser-empty release*2,ours*3 gateway npx playwright test scripts/proof-1772/browser-panel.spec.ts --config scripts/proof-1772/answer-end.config.ts
+browser-library ours*2 gateway PANEL=library CHROME=$(ls -d ~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | tail -n 1) npx playwright test scripts/proof-1772/browser-panel.spec.ts --config scripts/proof-1772/answer-end.config.ts
