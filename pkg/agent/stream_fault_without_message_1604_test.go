@@ -110,7 +110,8 @@ func TestStreamFault_LineQuotesOnlyWhatTheProviderSaidAndNeverTheAddress(t *test
 		"Anthropic answered with an error. Fix: retry in a moment; if it repeats, switch model.",
 	}
 	// wantRetry is empty for the unknown type: it is not a named server fault,
-	// so no retry is demanded of it.
+	// so it is not retryable. Only the line changed for it, not whether the
+	// call is retried (notifications spec §5).
 	for _, row := range []struct {
 		name      string
 		errType   string
@@ -166,6 +167,8 @@ func TestStreamFault_LineQuotesOnlyWhatTheProviderSaidAndNeverTheAddress(t *test
 			if row.wantRetry != "" {
 				assert.True(t, wire.Retryable, "a server fault can be retried")
 				require.NotEmpty(t, retries, "SETUP: a server fault is retried, and the retry lines are checked too")
+			} else {
+				assert.False(t, wire.Retryable, "an event type that is not known is not retryable")
 			}
 			assert.Contains(t, row.wantFinal, wire.Message, "the final line")
 			if row.message == "" {

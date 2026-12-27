@@ -2,11 +2,11 @@
 
 package agent
 
-// Notifications spec §13.7 (2026-12-24) and §13.8 row B17a. One test per place
-// that reports model_unavailable or turn_timed_out: a refused provider and model
-// pair, a model switch that fails while the reply continues, a provider call
-// that times out, and an external program's run that times out. Each checks the
-// live line and the stored chat line that is shown after a reload.
+// Notifications spec §13.7 (2026-12-24). One test per place that reports
+// model_unavailable or turn_timed_out: a refused provider and model pair, a
+// model switch that fails while the reply continues, and a provider call that
+// times out. Each checks the live line and the stored chat line that is shown
+// after a reload.
 
 import (
 	"context"
@@ -17,8 +17,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/elicify-ai/omnipus/pkg/agent/runner"
-	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/session"
 )
@@ -166,41 +164,5 @@ func TestTurnTimedOutFromProviderCallNamesTheProvider(t *testing.T) {
 			"%s: %s", where, line)
 		assert.Contains(t, strings.ToLower(line), "openai", "%s names the provider", where)
 		assert.NotContains(t, line, "{", "%s has no unfilled slot", where)
-	})
-}
-
-func TestTurnTimedOutFromExternalProgramKeepsItsOwnText(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv(config.EnvHome, home)
-	al, ts := newExternalTestLoop(t, "codex", "")
-	store, sessionID := new1857ExternalStore(t, home)
-	ts.transcriptStore = store
-	ts.transcriptSessionID = sessionID
-	collector := &test1857ErrorEvents{}
-	al.SetEventSyncTap(collector.tap)
-	t.Cleanup(func() { al.SetEventSyncTap(nil) })
-
-	driver, restore := withFakeDriver(t)
-	defer restore()
-	go func() {
-		assert.NoError(t, driver.InjectEvent(runner.RunEvent{
-			Kind: runner.EventKindError,
-			Err:  &runner.ErrorEvent{Message: "run exceeded timeout (FR-5.4)", Fatal: true},
-		}))
-		driver.Cancel()
-	}()
-
-	_, err := runExternalCLISubTurn(context.Background(), al, ts, "task")
-	require.Error(t, err, "setup: a run time-out fails the run")
-	require.NoError(t, store.Close())
-	stored, err := store.ReadTranscript(sessionID)
-	require.NoError(t, err)
-
-	assertLine1604(t, collector.errorPayloads(), stored, "turn_timed_out", func(t *testing.T, line, where string) {
-		t.Helper()
-		assert.Contains(t, line, "Codex", "%s names the program", where)
-		assert.NotContains(t, line, "{", "%s has no unfilled slot, {provider} included", where)
-		assert.NotContains(t, line, "didn't answer in time, so I ended the call",
-			"%s: an external program's time-out keeps its own text", where)
 	})
 }

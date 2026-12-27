@@ -88,6 +88,7 @@ const ALL_CODES: LLMErrorCode[] = [
   'agent_request_limit',
   'tool_assembly_duplicate',
   'transcript_save_failed',
+  'reply_not_saved',
   'goal_state_unavailable',
   'external_cli_not_found',
   'external_cli_invalid_config',

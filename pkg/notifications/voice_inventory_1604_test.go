@@ -21,6 +21,7 @@ package notifications
 
 import (
 	"encoding/json"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -210,7 +211,7 @@ func goSources(t *testing.T, root string) []string {
 	var out []string
 	for _, top := range []string{"pkg", "cmd", "internal"} {
 		start := filepath.Join(root, top)
-		if _, err := os.Stat(start); os.IsNotExist(err) {
+		if _, err := os.Stat(start); errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		require.NoError(t, filepath.WalkDir(start, func(path string, d fs.DirEntry, err error) error {
