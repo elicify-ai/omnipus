@@ -44,17 +44,17 @@ type stoppedChoiceFixture struct {
 func TestModelChoice2162Row40_RefusedRevivalKeepsPaddedPersonInputOnce(t *testing.T) {
 	f := newStoppedChoiceFixture(t)
 	generation := f.child.Generation
-	f.send(t, stoppedChoicePad, "removed-provider", "removed-model", "refused", generation+1, agent.TurnEndStatusError, string(agent.CodeModelUnavailable))
+	f.send(t, stoppedChoicePad, "removed-provider", "removed-model", "refused", generation, agent.TurnEndStatusError, string(agent.CodeModelUnavailable))
 	assert.Empty(t, f.calls, "the restarted helper's refused selection must not call a model")
 	f.countSaved(t, 1, "after unavailable-model refusal")
-	f.send(t, "[scope2162:next-valid-after-helper-refusal]", choice26PickRoute, choice26X, "next-valid", generation+2, agent.TurnEndStatusCompleted, "")
+	f.send(t, "[scope2162:next-valid-after-helper-refusal]", choice26PickRoute, choice26X, "next-valid", generation+1, agent.TurnEndStatusCompleted, "")
 	f.countRequest(t, 1, "later valid request")
 	f.countSaved(t, 1, "after the later valid request")
 }
 
 func TestModelChoice2162Row40b_ValidRevivalSendsPaddedPersonInputOnce(t *testing.T) {
 	f := newStoppedChoiceFixture(t)
-	f.send(t, stoppedChoicePad, choice26PickRoute, choice26X, "valid", f.child.Generation+1, agent.TurnEndStatusCompleted, "")
+	f.send(t, stoppedChoicePad, choice26PickRoute, choice26X, "valid", f.child.Generation, agent.TurnEndStatusCompleted, "")
 	f.countRequest(t, 1, "valid restart request")
 	f.countSaved(t, 1, "after valid restart")
 }
@@ -62,10 +62,10 @@ func TestModelChoice2162Row40b_ValidRevivalSendsPaddedPersonInputOnce(t *testing
 func TestModelChoice2162Row40c_SeparateEqualPersonInputsBothReachModel(t *testing.T) {
 	f := newStoppedChoiceFixture(t)
 	generation := f.child.Generation
-	f.send(t, stoppedChoicePad, choice26PickRoute, choice26X, "first-deliberate", generation+1, agent.TurnEndStatusCompleted, "")
+	f.send(t, stoppedChoicePad, choice26PickRoute, choice26X, "first-deliberate", generation, agent.TurnEndStatusCompleted, "")
 	f.countRequest(t, 1, "first deliberate message")
 	f.countSaved(t, 1, "after first deliberate message")
-	f.send(t, "\n "+stoppedChoiceInput+" \n", choice26PickRoute, choice26X, "second-deliberate", generation+2, agent.TurnEndStatusCompleted, "")
+	f.send(t, "\n "+stoppedChoiceInput+" \n", choice26PickRoute, choice26X, "second-deliberate", generation+1, agent.TurnEndStatusCompleted, "")
 	f.countRequest(t, 2, "second deliberate message")
 	f.countSaved(t, 2, "after second deliberate message")
 }
@@ -197,6 +197,10 @@ func (f *stoppedChoiceFixture) send(t *testing.T, text, provider, model, clientI
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	sid := f.child.SessionID
+	lifecycle := f.al.GetSessionLifecycleStore()
+	before, err := lifecycle.Load(sid)
+	require.NoError(t, err)
+	require.NotNil(t, before)
 	sub := f.al.SubscribeEvents(256)
 	defer f.al.UnsubscribeEvents(sub.ID)
 	f.handler.handleChatMessageWithChoice(ctx, "scope2162-stopped-helper-chat", sid, text, choice26HelperAgent,
@@ -217,7 +221,7 @@ func (f *stoppedChoiceFixture) send(t *testing.T, text, provider, model, clientI
 				}
 			case agent.TurnEndPayload:
 				if event.Kind == agent.EventKindTurnEnd {
-					require.Equal(t, outcome, payload.Status, "the new helper generation must enter its turn, not refuse at admission")
+					require.Equal(t, outcome, payload.Status, "the restarted helper must enter its turn, not refuse at admission")
 					done = true
 				}
 			}
@@ -231,10 +235,17 @@ func (f *stoppedChoiceFixture) send(t *testing.T, text, provider, model, clientI
 		require.Contains(t, codes, wantCode, "refusal must come from model selection after revival")
 	}
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		record, err := f.al.GetSessionLifecycleStore().Load(sid)
-		if assert.NoError(c, err) && assert.NotNil(c, record) {
+		record, loadErr := lifecycle.Load(sid)
+		if assert.NoError(c, loadErr) && assert.NotNil(c, record) {
+			// D2: resume from a landed Stop keeps the generation but runs anew.
 			assert.Equal(c, generation, record.Generation)
 			assert.True(c, record.Terminal(), "the actual new execution must settle")
+			if assert.NotNil(c, record.ExecutionID, "the completed run must have a durable execution identity") {
+				assert.NotEmpty(c, record.ExecutionID.RunID)
+				if before.ExecutionID != nil {
+					assert.NotEqual(c, before.ExecutionID.RunID, record.ExecutionID.RunID, "a new execution must not reuse the previous run's ID")
+				}
+			}
 		}
 		assert.Nil(c, f.al.GetActiveTurnBySession(sid), "no old turn may remain registered before the next send")
 	}, 5*time.Second, 10*time.Millisecond, "helper %s must finish generation %d", clientID, generation)
