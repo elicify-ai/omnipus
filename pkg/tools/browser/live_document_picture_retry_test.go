@@ -52,6 +52,11 @@ func TestRefusedDocumentPictureStartsBoundedRecovery(t *testing.T) {
 				if alwaysRefused {
 					require.Len(t, attempts, 1+maxIngestRecoveryAttempts, "one refused original plus the existing retry budget")
 					require.Equal(t, 1, health.count(VideoHealthUnrecoverable))
+					terminal, ok := health.last(VideoHealthUnrecoverable)
+					require.True(t, ok, "exhaustion must emit the terminal video-health state")
+					require.Equal(t, attempts[0].Generation, terminal.Frame.Generation, "the failure must name the still-missing picture")
+					require.Equal(t, attempts[0].TargetID, terminal.Frame.TargetID)
+					require.Equal(t, maxIngestRecoveryAttempts, terminal.MaxAttempts)
 					require.False(t, f.cs.FrameState().Ready)
 				} else {
 					require.Len(t, attempts, 2, "confirmed picture stops retries")
