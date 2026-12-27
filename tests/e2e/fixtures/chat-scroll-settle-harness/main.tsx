@@ -33,7 +33,7 @@ import '@/styles/globals.css'
 // rows, one-line texts, pinned row heights). The store validates the real wire
 // schema itself when it parses the mocked response; this type describes only what
 // the fixture guarantees, not the wire schema.
-type FixtureToolCall = { id: string; tool: string; status: string; duration_ms: number; parameters: { path?: string; prompt?: string; content?: string }; result: { output: string } } // not-wire-format
+type FixtureToolCall = { id: string; tool: string; status: string; duration_ms: number; parameters: { path?: string; prompt?: string; content?: string }; result: { output: string } | { text: string } } // not-wire-format
 type FixtureEntry = { id: string; type: string; agent_id: string; timestamp: string; history_position: string; role: string; content: string; turn_id?: string; tool_calls?: FixtureToolCall[] } // not-wire-format
 type FixturePage = {
   session_id: string
@@ -173,11 +173,15 @@ const entries = rowTokens.map((r, i) => {
     return {
       ...base, role: 'assistant',
       content: text(1) + '\n\n```text\none line\n```\n\n```text\nanother line\n```',
-      tool_calls: Array.from({ length: cards }, (_, k) => ({
-        id: `tc${i}_${k}`, tool: 'read_file', status: 'success', duration_ms: 5,
-        parameters: { path: `folder/file-${i}-${k}.txt` },
-        result: { output: `wrote ${20 + (k % 9) * 30} lines into file ${i}-${k}; synthetic output block for measurement` },
-      })),
+      tool_calls: Array.from({ length: cards }, (_, k) => {
+        const output = `wrote ${20 + (k % 9) * 30} lines into file ${i}-${k}; synthetic output block for measurement`
+        return {
+          id: `tc${i}_${k}`, tool: 'read_file', status: 'success', duration_ms: 5,
+          parameters: { path: `folder/file-${i}-${k}.txt` },
+          // Only the sparse drive opens a card; use the server's saved text envelope there.
+          result: typeof spec.rows === 'string' && spec.rows.startsWith('@crashfew:') ? { text: output } : { output },
+        }
+      }),
     }
   }
   if (r[0] === 'u') return { ...base, role: 'user', content: Array.from({ length: n }, (_, k) => `line ${k + 1}`).join('\n') }

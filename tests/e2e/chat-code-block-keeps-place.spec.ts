@@ -179,11 +179,13 @@ async function watchReader(page: Page, codePosition: string, linePosition: strin
       const code = getCode()
       const line = [...(findRow(linePosition)?.querySelectorAll('p') ?? [])].find(el => el.textContent === lineText)
       return {
-        first, codeTop: code ? code.getBoundingClientRect().top - top : null,
-        codeBottom: code ? code.getBoundingClientRect().bottom - top : null,
-        highlighted: !!code?.querySelector('pre.shiki'), lineTop: line ? line.getBoundingClientRect().top - top : null,
-        lineBottom: line ? line.getBoundingClientRect().bottom - top : null,
-        viewport: scroller.clientHeight, scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight,
+        reading: {
+          first, codeTop: code ? code.getBoundingClientRect().top - top : null,
+          codeBottom: code ? code.getBoundingClientRect().bottom - top : null,
+          highlighted: !!code?.querySelector('pre.shiki'), lineTop: line ? line.getBoundingClientRect().top - top : null,
+          lineBottom: line ? line.getBoundingClientRect().bottom - top : null,
+          viewport: scroller.clientHeight, scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight,
+        },
         layout: drawn.map(el => `${el.dataset.historyPosition}:${el.getBoundingClientRect().height}:${el.getBoundingClientRect().top - top}`).join('|'),
       }
     }
@@ -209,7 +211,7 @@ async function watchReader(page: Page, codePosition: string, linePosition: strin
     requestAnimationFrame(tick)
     Reflect.set(window, '__codeReaderProbe', {
       read: () => {
-        const { layout: _layout, ...reading } = snapshot()
+        const { reading } = snapshot()
         const rest = performance.now() - stableSince
         return { ...reading, ...observed, rest, frames, still: rest >= restMs && frames > 1 }
       },
