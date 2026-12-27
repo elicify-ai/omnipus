@@ -206,19 +206,23 @@ func (f *stoppedChoiceFixture) send(t *testing.T, text, provider, model, clientI
 	for !done {
 		select {
 		case event := <-sub.C:
+			// Use the producing helper, not the payload's routing session.
+			if event.Meta.SessionKey != sid || event.Meta.AgentID != f.child.AgentID {
+				continue
+			}
 			switch payload := event.Payload.(type) {
 			case agent.ErrorPayload:
-				if event.Kind == agent.EventKindError && payload.SessionID == sid && payload.Message != "" {
+				if event.Kind == agent.EventKindError && payload.Message != "" {
 					codes = append(codes, payload.Code)
 				}
 			case agent.TurnEndPayload:
-				if event.Kind == agent.EventKindTurnEnd && payload.SessionID == sid {
+				if event.Kind == agent.EventKindTurnEnd {
 					require.Equal(t, outcome, payload.Status, "the new helper generation must enter its turn, not refuse at admission")
 					done = true
 				}
 			}
 		case <-ctx.Done():
-			t.Fatalf("no real helper turn end for %s: %v", clientID, ctx.Err())
+			t.Fatalf("never saw the helper's turn end for %s (child %s, generation %d): %v", clientID, sid, generation, ctx.Err())
 		}
 	}
 	if wantCode == "" {
