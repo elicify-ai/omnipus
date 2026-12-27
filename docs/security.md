@@ -10,7 +10,7 @@ Secret filtering adds another layer. It replaces registered credential values be
 
 ## When you would use it
 
-Review security settings before agents handle private files or untrusted content. Set stricter tool policies for actions that could change data, spend money, or contact another service.
+Review security settings before agents handle private files or content from outside. Set stricter tool policies for actions that could change data, spend money, or contact another service.
 
 Use the credential vault when you add an application programming interface key, connector token, or another secret. Review the audit log when you need to understand an allowed, denied, or failed action.
 
