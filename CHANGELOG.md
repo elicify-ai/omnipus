@@ -29,6 +29,7 @@ Pre-1.0 versions are tracked by the active release branch rather than by tagged 
 - `tools.browser.actionability_gate` (`full` | `visible_only`, default `full`) — a temporary revert switch for the stricter element-actionability check, to be removed once it has soaked.
 - A startup warning when running in a container with no memory limit set: available-memory readings then reflect the node rather than the container, and the kernel may OOM-kill the process. Naming the remedy (`resources.limits.memory`). Never a refusal.
 - Real memory readers for macOS (`sysctl`), so the memory mechanism is measurable on the primary development platform for the first time.
+- **A helper that works in a Git project can get its own copy of it.** When an agent starts a helper in its own copy, the helper works there on its own branch, so the helper, other helpers and you don't change each other's files. When the helper finishes, a copy with no changes is removed; a copy with changes is kept and its branch is added to the project for you to review and merge yourself. Nothing is merged for you. If something still runs in the copy, or the copy cannot be checked, the copy stays and the agent that started the helper is told where it is. This has not been tested on Windows yet. See [Agents](docs/agents.md). (#1979)
 
 ### Security
 
