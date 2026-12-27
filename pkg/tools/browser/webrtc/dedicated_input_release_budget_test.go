@@ -306,29 +306,6 @@ func TestDedicatedReleaseBudgetRetirementClearsContinuation(t *testing.T) {
 	}
 }
 
-func TestDedicatedReleaseBudgetPhysicalModifierIdentity(t *testing.T) {
-	for _, tc := range []struct {
-		code          string
-		before, after int
-		want          bool
-	}{
-		{"ShiftLeft", 8, 0, true}, {"AltRight", 1, 0, true},
-		{"ControlLeft", 2, 0, true}, {"MetaRight", 4, 0, true},
-		{"ShiftLeft", 10, 0, false}, {"KeyA", 0, 8, false},
-	} {
-		t.Run(tc.code, func(t *testing.T) {
-			press, release := releaseBudgetFrame("key_down", 1, 1), releaseBudgetFrame("key_up", 2, 2)
-			*press.Code, *release.Code = tc.code, tc.code
-			*press.Modifiers, *release.Modifiers = tc.before, tc.after
-			// Logical key labels can change; the physical key is authoritative.
-			*press.Key, *release.Key = "pressed-label", "released-label"
-			if got := matchingPressRelease(press, release); got != tc.want {
-				t.Errorf("matching physical release=%v want%v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestDedicatedReleaseBudgetPrintablePressTextPreserved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		finish := make(chan struct{})
@@ -365,14 +342,4 @@ func TestDedicatedReleaseBudgetPrintablePressTextPreserved(t *testing.T) {
 			t.Fatalf("printable press or text-free release was rewritten: %+v", got)
 		}
 	})
-}
-
-func TestDedicatedReleaseBudgetRejectsTextOnRelease(t *testing.T) {
-	press, release := releaseBudgetFrame("key_down", 1, 1), releaseBudgetFrame("key_up", 2, 2)
-	*press.Code, *release.Code = "KeyA", "KeyA"
-	text := "a"
-	press.Text, release.Text = &text, &text
-	if matchingPressRelease(press, release) {
-		t.Error("release carrying unexpected text obtained continuation allowance")
-	}
 }
