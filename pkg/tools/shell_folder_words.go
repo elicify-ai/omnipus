@@ -97,31 +97,42 @@ func (w folderWords) at(start, end int) (word folderWord, ok bool) {
 }
 
 // targetAt returns the write target that is the word beginning at wordStart. A
-// folder whose name ends at or before the offset covered is passed over.
+// folder whose name ends at or before the offset covered is passed over. A
+// folder in another spelling that the file system accepts (an accent, upper or
+// lower case, a link) is found by identity, in the same order, when no folder
+// matched as text; the target is then judged under the folder's own path.
 func (w folderWords) targetAt(wordStart, covered int) (word folderWord, ok bool) {
 	path, ends, literal := literalWord(w.text.cmd, wordStart)
-	if !literal || slices.Contains(strings.Split(path, "/"), "..") {
+	if !literal || covered >= ends[len(ends)-1] || slices.Contains(strings.Split(path, "/"), "..") {
 		return folderWord{}, false
 	}
-	for _, root := range w.roots {
-		if path != root && !strings.HasPrefix(path, root+"/") || covered >= ends[len(root)-1] {
-			continue
+	folderItself, isTarget := w.writeTarget(filepath.Clean(path), wordStart)
+	if !isTarget {
+		return folderWord{}, false
+	}
+	for _, asText := range []bool{true, false} {
+		for _, root := range w.roots {
+			named := 0 // how much of the word names the folder
+			if !asText {
+				_, named = fspolicy.GrantedRootOf(path, []string{root})
+			} else if path == root || strings.HasPrefix(path, root+"/") {
+				named = len(root)
+			}
+			if named == 0 || covered >= ends[named-1] {
+				continue
+			}
+			target := filepath.Clean(root + path[named:])
+			last := named - 1
+			if len(ends) > named && !strings.Contains(target[len(root):], ":/") {
+				last++ // the slash
+			}
+			return folderWord{
+				path:    target,
+				rootEnd: ends[last],
+				inside: (folderItself || target != root) && staysInFolder(target, root) &&
+					(w.home == "" || !fspolicy.CoversForDeny(target, w.home)),
+			}, true
 		}
-		path = filepath.Clean(path)
-		folderItself, isTarget := w.writeTarget(path, wordStart)
-		if !isTarget {
-			return folderWord{}, false
-		}
-		last := len(root) - 1
-		if len(ends) > len(root) && !strings.Contains(path[len(root):], ":/") {
-			last++ // the slash
-		}
-		return folderWord{
-			path:    path,
-			rootEnd: ends[last],
-			inside: (folderItself || path != root) && staysInFolder(path, root) &&
-				(w.home == "" || !fspolicy.CoversForDeny(path, w.home)),
-		}, true
 	}
 	return folderWord{}, false
 }
@@ -195,8 +206,10 @@ func (w folderWords) plainCommand() bool {
 		for end < len(c.cmd) && (c.mask[end] || !endsLiteralWord(c.cmd[end])) {
 			end++
 		}
-		if _, isTarget := w.targetAt(i, 0); !isTarget && !c.plainWord(i, end) {
-			return false
+		if !c.plainWord(i, end) {
+			if _, isTarget := w.targetAt(i, 0); !isTarget {
+				return false
+			}
 		}
 		i = end
 	}

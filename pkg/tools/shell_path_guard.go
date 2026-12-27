@@ -771,8 +771,16 @@ func (t *ExecTool) checkPathSegment(raw, cwdPath string, mountRoots []string, tu
 		// its lexical form alone — i.e. exactly the pre-ADR-068 behaviour — and
 		// never aborts the command. This can only ADD a mount match, never
 		// remove one, because the lexical match above has already been tried.
-		if resolved, rerr := resolvePathAgainstExistingAncestor(p); rerr == nil && resolved != p {
+		//
+		// GrantedRootOf compares the folder itself, not its text: resolving
+		// links keeps the caller's spelling of an accent or of upper and lower
+		// case, which macOS accepts for the same folder. The resolved path has
+		// no links left, so an ancestor that is the mount means it lies inside.
+		if resolved, rerr := resolvePathAgainstExistingAncestor(p); rerr == nil {
 			if _, ok := matchedAllowedRoot(resolved, mountRoots); ok {
+				return ""
+			}
+			if _, named := fspolicy.GrantedRootOf(resolved, mountRoots); named > 0 {
 				return ""
 			}
 		}
