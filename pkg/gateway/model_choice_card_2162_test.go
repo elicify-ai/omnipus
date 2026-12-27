@@ -33,9 +33,12 @@ func TestModelChoice2162Row12_QuestionAnswerKeepsPickedModel(t *testing.T) {
 	calls := make(chan call, 8)
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
-			Model    string                           `json:"model"`
-			Stream   bool                             `json:"stream"`
-			Messages []struct{ Role, Content string } `json:"messages"`
+			Model    string `json:"model"`
+			Stream   bool   `json:"stream"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
 		} // not-wire-format: test at an external model API boundary
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Errorf("decode provider request: %v", err)

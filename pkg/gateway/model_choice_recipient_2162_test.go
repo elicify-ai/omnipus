@@ -37,9 +37,12 @@ func TestModelChoice2162Row25_ReplyToModelLessAddressedMessageUsesOwnerDefault(t
 		t.Helper()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			var req struct {
-				Model    string                           `json:"model"`
-				Stream   bool                             `json:"stream"`
-				Messages []struct{ Role, Content string } `json:"messages"`
+				Model    string `json:"model"`
+				Stream   bool   `json:"stream"`
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
 			} // not-wire-format: external provider wire fixture
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Errorf("decode provider input: %v", err)
