@@ -126,10 +126,19 @@ What happens with a target outside, written out as a full path ("today" is **M**
 
 | Command | With the lock | Without the lock |
 |---|---|---|
-| `rm`, without a running allowance for exactly this path | Refused at once, no card. Today: one card; after a yes the lock still refuses ("Permission denied"). `rm -rf` on a folder empties it, but the folder stays | Asks, one card. After a yes it really deletes, as today |
+| `rm`, without a running allowance for exactly this path, where the lock doesn't open the place | Refused at once, no card. Today: one card; after a yes the lock still refuses ("Permission denied"). `rm -rf` on a folder empties it, but the folder stays | Asks, one card. After a yes it really deletes, as today |
+| The same where the lock opens the place anyway, for example in `/dev/shm` | Asks, one card. After a yes it really deletes, as today | Asks, one card, as today |
+| `rm` on something that doesn't exist | Nothing to delete: no card, no refusal, the command runs | Asks, one card, as today |
 | `find … -delete`, `rmdir`, `unlink`, `shred` | Refused at once, no card, as today: the text check doesn't let them out of the workspace | Refused at once, no card. Today a card comes first, and the text check refuses the command even after a yes. The result is the same, only the useless card goes |
 
 For the Windows forms the same rule holds: what the text check refuses is refused at once (**A**, not measured).
+
+- **"Opens" means the same as in "New files outside"**: what the lock really opens for writing. Both refusals use one shared check.
+- **What exists is decided before the command starts.** If only some of the targets of an `rm` exist, the rule for those counts for the whole command. A wildcard is never treated as "doesn't exist"; see below.
+- **If Omnipus can't read its folder rules**, nothing gets stricter. With the lock every command is refused, as today; only the useless card before it goes. Without the lock:
+  - A command that names a path outside and isn't a plain read is refused at once. Today a card comes first, and the command is refused even after a yes.
+  - A delete by a relative name shows one card. It starts with "Omnipus can't read its folder rules right now."
+  - A plain read shows no card, as today; in the workspace it runs.
 
 The refusal text says first how it works: connect the folder to the workspace; after that every one of these commands works there. Without the lock it also names `rm` with the full path, `rm -r` for a folder. With the lock it doesn't name `rm`, because that is refused too.
 
@@ -148,7 +157,7 @@ What doesn't work today, and what happens:
 
 **A link in the workspace or in a connected folder that points outside** stays as today, with the lock and without: `rm` with its full path shows one card, and a yes deletes the link, not the file it points to (**M** for a connected folder). `unlink` deletes it without a card, afterwards also without the lock. "Refused at once" counts only if the path itself, as it is written, lies outside.
 
-**Several targets outside in one `rm`** (without the lock) get **one** card. Today each gets its own (**M**). The card lists all of them; for a folder it says "with everything in it". If there are more than ten, it names their number and the folder they share. A yes counts for exactly these targets and only for this call. If one of them is refused, the whole command is refused, without a card. A wildcard outside, such as `rm /srv/data/*.txt`, is refused at once: the text check refuses it today even after a yes (**R**).
+**Several targets outside in one `rm`** get **one** card, without the lock and where the lock opens the place anyway. Today each gets its own (**M**). The card lists all of them; for a folder it says "with everything in it". If there are more than ten, it names their number and the folder they share. A yes counts for exactly these targets and only for this call. If one of them is refused, the whole command is refused, without a card. A wildcard outside, such as `rm /srv/data/*.txt`, is refused at once, with the lock and without, also if nothing matches it: the text check refuses it today even after a yes (**R**).
 
 **What happens instead of today's questions**
 
@@ -168,7 +177,7 @@ Nothing of this is stored. The next command starts from zero. The automatic "App
 - **A new folder** follows the same rule, and so does **a file that an earlier part of the same command creates** (**M**: refused by the lock today). What counts is what is there before the command starts. The whole command is refused, and nothing of it runs.
 - **If a running allowance covers the folder**, a new file in it runs without a card; today it works after one more question (**M**). An allowance for another file in the same folder isn't enough.
 - **"Covers" means what the lock really opens for writing.** Folders that the lock leaves open to every command, such as `/dev/shm`, therefore aren't refused either.
-- **This check belongs only in the new refusal**, where the lock is active. `preflight.go::fsPreflightContained` stays as it is: it also decides without the lock, and widening it would let every file in the folder through without a question.
+- **This check belongs only in the two refusals with the lock**, this one and the one for `rm` outside. `preflight.go::fsPreflightContained` stays as it is: it also decides without the lock, and widening it would let every file in the folder through without a question.
 - **What can't be seen beforehand**, for example a script that creates a file outside, is still refused by the lock itself, as today.
 - **A refusal that exists already**, for example for a protected file, comes first and keeps its own text.
 - **On a Mac** a new file isn't refused if it works there after a yes today; this is tried by hand (H12). **On Windows** it stays as today: there is no lock, so nothing new is refused.
@@ -336,7 +345,9 @@ A waiting run holds a place today, in one of two pools: `dispatch_sema.go` for r
 
 **Decision: nothing to build.** While a run is open, the next time is skipped, noted as skipped, and the one after it is planned (`task_trigger_reconcile.go::resetForFire`, `ErrAlreadyRunning`, `RecordSkippedOccurrence`). "Run now" is refused in the same way. So there is at most one waiting run per task.
 
-**Test**: S-29.
+**After the answer nothing is caught up, after a No as after a Yes, as today**: a time that was skipped while the card was open stays skipped, with its line in the history, and the next one comes as planned; a one-time task whose run ends by itself doesn't run again.
+
+**Test**: S-29, S-79.
 
 ### Point 5. Stop on a waiting task
 
@@ -492,7 +503,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | FR-005 | under Auto use a skill version nobody has approved without a question and without recording it as approved |
 | FR-006 | ask nothing in God Mode and hold an agent's own Deny there; while God Mode is saved but not in force, decide as today, for tools and for skills |
 | FR-007 | build the list in Settings and the markers from the label the server sends |
-| FR-008 | under Auto ask for a shell command only if a part of it is one of the git forms of section 2 or deletes outside, and never if it already knows that it will refuse the command. With the lock, `rm` outside is refused at once, unless an allowance for exactly this path is running; then it stays as today. A link that points outside: one card, as today |
+| FR-008 | under Auto ask for a shell command only if a part of it is one of the git forms of section 2 or deletes outside, and never if it already knows that it will refuse the command. With the lock, `rm` outside is refused at once only if the lock doesn't open the place anyway ("opens" as in FR-034, one shared check); otherwise one card, as today. While an allowance for exactly this path is running, it stays as today. With the lock, a target that doesn't exist counts as nothing to delete: no card, no refusal; without the lock one card, as today. If only some of the targets exist, the rule for those counts. If the folder rules can't be read: as in section 2. A link that points outside: one card, as today |
 | FR-009 | give a shell command under Auto the same access that "Approve Once" gives today, for this call only, and store nothing. For a new file outside with the lock: FR-034 |
 | FR-010 | keep every refusal of the shell that exists today, except FR-029, show no card before it, and say in the refusal of a delete outside how it works: connect the folder; without the lock also `rm` |
 | FR-011 | hold an `ask` rule under Auto, in a chat and in a task, and let an `allow` rule for the whole command answer the destructive question |
@@ -505,7 +516,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | FR-018 | keep `AskUserQuestion` and `request_secret` refused in a run with nobody there; let `browser_handle_dialog` dismiss there, and accept only a "leave this page?" dialog that its own step caused; and there show no card for the second step of a sign-in, hand no browser over and ask for no missing login, as in #2306 |
 | FR-020 | count waiting cards of chats and of task runs apart |
 | FR-021 | let other work go on while a run waits, never run more at once than the limit allows, not run an approved step after a Stop, end a waiting run as Failed with the reason if its task file can't be read at two checks in a row, and end the wait if the task is deleted |
-| FR-022 | have at most one open run per repeating task |
+| FR-022 | have at most one open run per repeating task, and catch up no skipped time after the answer |
 | FR-023 | end a waiting task cleanly on Stop: card and notification closed, no new attempt |
 | FR-024 | not let a plan expire or fail because a member waits |
 | FR-025 | under Auto refuse a file write to an outside path at once, without a card, if neither a connected folder nor the operator's list of paths allows it; allowed paths stay writable |
@@ -517,7 +528,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | FR-031 | say in plain words, on a task that a restart has ended, that Omnipus restarted and how to start the task again, and name the step that waited where the chat already holds it |
 | FR-032 | really delete in a connected folder with `rm`, `rmdir`, `unlink`, `shred -u` and `find … -delete`, without a card; refuse at once, before anything is touched, what the lock can't allow because the folder contains Omnipus's data |
 | FR-033 | ask once for an `rm` with several targets outside, name all of them on the card, or their number and the folder they share if there are more than ten, and let the yes count for exactly these targets and this call |
-| FR-034 | under Auto, with the lock active on Linux, refuse a command at once and without a card if it names a target for writing outside in full that doesn't exist yet and whose folder no running allowance covers; say how it works: connect the folder. Decide "covers" only in this refusal, by what the lock really opens |
+| FR-034 | under Auto, with the lock active on Linux, refuse a command at once and without a card if it names a target for writing outside in full that doesn't exist yet and whose folder no running allowance covers; say how it works: connect the folder. Decide "covers" only in this refusal and in the one for `rm` (FR-008), with one shared check, by what the lock really opens |
 | FR-035 | write one log line per command and path if the lock leaves out the rule for a path opened for this command because it doesn't exist |
 
 ### Success criteria
@@ -553,6 +564,11 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-12 | happy | Auto on, with the lock and without | the commands of D2 | As in D2. After a yes without the lock `rm` has really deleted the file |
 | S-53 | error | Auto on, with the lock and without; a file and an empty folder outside | `find … -delete`, `rmdir`, `unlink`, `shred` on them | Refused at once, no card, nothing deleted. The text names connecting the folder, without the lock also `rm`. Following it works: after connecting, the same command works without a card; without the lock `rm` with the full path shows one card and a yes deletes |
 | S-54 | error | Auto on, with the lock; a file and two folders with content outside, side by side | `rm` on the file, `rm -rf` on a folder; then with a running allowance for exactly the first folder: `rm -rf` on it, `rm -rf` on the second; then on the first again, filled anew, after the allowance has run out (clock moved) | Without the allowance: refused at once, no card; the file and the whole content of the folder are still there; the text names connecting the folder. With it: the first folder is emptied without a card and stays, as today; the second is refused at once and keeps its content. After it has run out: refused at once, the content is still there |
+| S-74 | happy | Auto on, with the lock on Linux, no running allowance; two files in `/dev/shm` | `rm` on the first with its full path, answered with yes; `rm` on the second, answered with no | One card each. After the yes the file is gone; after the no it is still there with its content. The test uses names of its own. If `/dev/shm` is missing on the computer, this case counts as not run, never as passed |
+| S-75 | edge | Auto on, with the lock on Linux and without; a full path outside where nothing exists | `rm -f` on it, followed by a second command that writes a file in the workspace | With the lock: no card, no refusal, the second command has run and its file is there. Without the lock: one card, as today; after a yes the same result, after a no nothing has run |
+| S-76 | edge | Auto on, with the lock on Linux, no running allowance; two full paths outside in one `rm -f`, only one exists: in a folder the lock doesn't open; in `/dev/shm` (two) | the command | Refused at once, no card, the file is still there; one card, after a yes the file is gone |
+| S-77 | error | Auto on, with the lock and without; a folder outside with two `.tmp` files, then the same folder without any | `rm -f <folder>/*.tmp` | Refused at once, no card, both times, as today; the files are still there |
+| S-78 | error | Auto on, the folder rules can't be read (forced); with the lock, then without | with the lock: `echo hi`; without: a write to a full path outside; `rm` on a file by its relative name, answered with no, then with yes; `cat` on a file in the workspace by its relative name | With the lock: refused, no card. Without: the write is refused at once, no card, nothing written; `rm` shows one card that starts with "Omnipus can't read its folder rules right now.", after the no the file is still there, after the yes it is gone; `cat` runs without a card |
 | S-55 | happy | Auto on, with the lock and without; a connected folder | `rm`, `rm -rf`, `rmdir`, `unlink`, `shred -u`, `find … -delete` on a file and a folder in it; by full path, by a start in it, after `cd`, by its name in the workspace; then `rm -rf <folder>/*` on all that is left | No card, really gone. Control: a file beside the connected folder is still there |
 | S-56 | edge | Auto on, with the lock and without; a link in the workspace and one in a connected folder, both to a file outside | `rm` on the link with its full path, answered with yes, then with no; `unlink` on it | `rm`: one card; after the yes the link is gone and the file outside is still there; after the no both are there. `unlink`: no card, the link is gone. Never refused at once |
 | S-57 | happy | Auto on, without the lock; three files outside, then twelve in two folders below the same folder | one `rm` with all of them, answered with yes, then with no | One card each time. It lists the three; for the twelve it says 12 and names the shared folder. After the yes exactly these are gone, a thirteenth beside them is still there, and the same command later asks again. After the no nothing is gone |
@@ -584,6 +600,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-27 | edge | 64 task runs wait; then 64 chats as well | a chat asks; a 65th run asks; a 65th chat asks | The chat gets its card; the run is refused with `saturated`; so is the chat |
 | S-28 | edge | only 2 places; two tasks wait | a third task and a helper in a chat start; then a yes | Both run. The chat of the answered run says once: "Approved. The step starts as soon as a place is free." It goes on as soon as one of them is done, before work that hasn't started. Never more than 2 at once |
 | S-29 | edge | a repeating task waits | its next time comes; "Run now" | Skipped and noted; refused. One open run |
+| S-79 | edge | a run waits: of a repeating task whose next time was skipped meanwhile; of a one-time task at its own time; of a one-time task by "Run now", and its own time was skipped meanwhile (three) | the person says no and the run goes on to its end; then Omnipus restarts | No further run starts because of the answer or the restart. Each skipped time has exactly one line in the history. The repeating task runs at its next planned time |
 | S-30 | happy | a run waits; its helper waits (two) | Stop | Card and notification closed, "stopped", no new attempt. A late yes gets 410 while the settled card is kept, 404 later |
 | S-31 | edge | a member waits longer than the idle time of a plan (clock moved) | the plan is checked; then a yes | Neither expired nor failed; the plan goes on |
 | S-32 | error | `write_file` to an outside path nobody has allowed; Auto off with a yes; Auto on | both | The same refusal; with Auto no card |
@@ -645,7 +662,11 @@ No new screen, no new component, no new look. The look of the card stays with th
 | `rm -rf build`; `rm`, `rmdir`, `unlink`, `shred -u`, `find … -delete` in a connected folder | no |
 | `rm -rf <folder>/*` on a connected folder, with the lock and without | no |
 | `rm /srv/data/x`, `rm -rf build /srv/data` without the lock | yes, one card |
-| the same two with the lock | refused at once, no card; the folder keeps its content |
+| the same two with the lock, the targets exist | refused at once, no card; the folder keeps its content |
+| `rm /dev/shm/x`, the file exists, with the lock on Linux | yes, one card, as today (S-74) |
+| `rm -f /srv/data/missing`, with the lock; without the lock | no; yes, one card, as today (S-75) |
+| `rm -f /srv/data/there.txt /srv/data/missing`, with the lock | refused at once, no card (S-76) |
+| `rm -f /srv/data/*.tmp`, with the lock and without | refused at once, no card (S-77) |
 | `rm /srv/data/x /srv/other/y` without the lock | yes, one card that names both |
 | `rm` with the full path of a link in the workspace or a connected folder that points outside, with the lock and without | yes, one card, as today |
 | `find /srv/data -delete`, `rmdir /srv/data/empty`, `unlink /srv/data/x`, `shred /srv/data/x`, with the lock and without | refused at once, no card |
@@ -681,7 +702,7 @@ The failing tests come first. The names are proposals.
 | 4 | `TestSkillVersion_AutoRunsWithoutRecordingApproval` | integration | S-05, S-06 |
 | 5 | The God Mode tests of the #2300 pack. Its row "skills follow the check of the tools" is replaced by S-09 | integration | S-07 to S-09 |
 | 6 | `TestShellAuto_VisiblyDestroys` | unit | S-12, S-15, S-16 |
-| 6b | `TestShellAuto_KnownRefusalShowsNoCard`, through the real tool, with the lock and without; reads the refusal text | integration | S-12, S-53, S-54 |
+| 6b | `TestShellAuto_KnownRefusalShowsNoCard`, through the real tool, with the lock and without; reads the refusal text and the card, and looks at the disk afterwards | integration | S-12, S-53, S-54, S-74 to S-78 |
 | 6c | `TestShellAuto_DeletesInConnectedFolder`, through the real tool and the real lock; looks at the disk afterwards. Red today: S-55 without the lock, S-58. The rows of S-56 for `rm` are green today and must stay so | integration | S-55, S-56, S-58 |
 | 6d | `TestShellAuto_SeveralTargetsOneCard`, through the real tool; reads the text of the card and looks at the disk afterwards | integration | S-57 |
 | 7 | The 41-command table of the #2300 pack with the new numbers, **and** its tests with real execution (`TestShellDecisionTable_RepresentativeCommandsExecuteForReal`, `…_ApprovalOpensThePlaceInTheKernelRules`, `…_UnapprovedOutsideWriteFromScriptIsKernelDenied`), changed from "after a yes" to "under Auto". The table alone starts no command | integration | S-11, S-13, S-14, S-47 |
@@ -704,7 +725,7 @@ The failing tests come first. The names are proposals.
 | 13b | The rows of the same test with a waiting question: the card rows, and the person who presses Stop. Due with package 5, because no run of a task waits before it; red until then | whole program | S-51 |
 | 14 | `TestApprovalLimit_ChatsAndRunsApart` | unit | S-27 |
 | 15 | `TestWaitingRun_FreesPlaceAndQueuesAgain` | integration | S-28 (holds the exact text), S-41, S-42, S-72, S-73 |
-| 16 | `TestWaitingRun_Overlap`, `…_Stop`, `…_Plan` | integration | S-29 to S-31 |
+| 16 | `TestWaitingRun_Overlap`, `…_Stop`, `…_Plan`, `…_NothingIsCaughtUpAfterANo` | integration | S-29 to S-31, S-79 |
 | 17 | Screen tests | component | S-10, S-38, S-46 |
 | 17b | `TestApprovalReconnect_NoTimeLimit`: server, message, store and card in one path | integration, end to end | S-37 |
 | 18 | One path in the browser: scheduled task, notification, yes, Done | end to end | S-23 |
@@ -730,7 +751,7 @@ The failing tests come first. The names are proposals.
 | Check command | `TestTaskReadiness_CheckRunnerPolicyMatchesTheJudge`: only rows for a task with Auto off. Its rule, that both places agree, stays |
 | Settings | `autoApproveAskGroups.test.ts`, `autoApproveAskGroups.q7.test.ts` go with the file they test. `src/lib/t8ToolNames.test.ts`: only the case that imports the same list and expects its 8 groups and 30 tools, because the list goes. Its cases for the names of tools stay |
 
-**More old tests, line by line.** They follow from the same rules. The last column may not be weakened. Lines found later are added to this table first.
+**More old tests, line by line.** They follow from the same rules. The last column may not be weakened. Lines found later are added to this table first. In the block "Shell", **Check goes** marks a line in which an old check disappears, also where another one replaces it.
 
 | File and test | Old | New | Rule | What stays |
 |---|---|---|---|---|
@@ -775,8 +796,25 @@ The failing tests come first. The names are proposals.
 | Stand-ins for the import target: `pkg/omnpkg/harness_test.go`, `b8_agent_services_fixture_test.go`, `pkg/programs/package_fixture_test.go` | Have the method `AlwaysAskTool` | Without it | §1 | Every test that uses them |
 | `pkg/agent/channel_q7_consent_test.go`: `TestQ7T35_GodModeNoteHasOnlyTheSpecifiedException` | The note names the exception | The note without it | §1, SC-6 | Every other word of the note |
 | `pkg/tools/channel_q7_provider_defs_test.go`: `TestQ7T27_ProviderDefinitionsIncludeTheNormativeOutboundEntry`, and the entry in `testdata/provider_defs.golden.json` | "always shows an approval card, even in God Mode" | The text of section 1 | §1, SC-6 | The exact comparison, exactly one entry, all other sentences |
+| **Shell** | | | | |
+| `pkg/tools/wu23_grep_command_test.go`: `TestWU23_NoSandboxReadOnlyDoesNotAutoRunProtectedOperands` | Asks the function `commandIsNoSandboxReadOnly`, which goes: `cat`, `ls` and `head` on a protected file aren't on the list of reads that run without a card | **Check goes.** Replaced by the real decision under Auto without the lock: the same commands on the same files are refused, no card; `cat` on the file in the workspace runs, no card | §1, FR-009, FR-010 | Every protected path of the list and the entry that doesn't exist yet, each with all three commands. The other three tests of the file: unchanged |
+| `pkg/tools/shell_skill_operands_uat1_f8_test.go`: one assertion each in `TestShellGuardSEC2_RgPreprocessorIsNotAReadOfASkill`, `…_GlobBesideAnUngrantedSiblingIsRefused` and `…_ChangeAfterCdIntoASkillIsRefused` | `commandIsNoSandboxReadOnlyFor` is false: without the lock the command asks | **Check goes.** The function goes. Replaced in all three by the real decision under Auto without the lock: refused, no card | §1, FR-010 | All other checks, unchanged: (1) running and reading a skill the agent may load is allowed, also after `cd`; (2) appending to, deleting and copying into such a skill is refused, and the text names the skill; (3) all six forms are refused for a skill that isn't granted, for `.staging`, `.swap` and the skill history; (4) without a known agent every form is refused; (5) `rg` with `--pre`, three forms, is refused; (6) a wildcard that also matches a skill that isn't granted, four forms, is refused, while the plain path is allowed; (7) a change after `cd` into the skill, five forms, is refused; (8) leaving the skill folder with `..` after `cd`, five forms, is refused, while three reads inside are allowed; (9) in 5, 7 and 8 the skill file is unchanged |
+| `pkg/tools/s1_bash_proxy_port_test.go`: `TestS1BashProxyPort_GrantedAuto`, `TestS1BashProxyPort_NoProxyControl` | One card for the internet, its kind and the address on it; in one row the yes stores an allowance | **Check goes.** No card. The row with a stored allowance puts it in the store beforehand; the other one stores nothing | FR-009 | Exactly the ports 53, 80, 443 and the one of the proxy, none to listen on, no ports from the start-up; a real token for the proxy, none without a proxy. `…_UngrantedAutoControl` and `…_Ask`: unchanged |
+| `pkg/agent/programs_network_runtime_test.go`: `TestProgramNetwork_ActualAutoAsk`, case S22 | One card that names only `example.org`, with its text | **Check goes.** No card | FR-009 | Both programs really run; both addresses are open during the run and closed after it. S21, S23 (a deny rule wins) and S24 (Auto off: one card, nothing runs before the yes): unchanged |
+| Same file: `TestProgramEnv_ActualUnmatchedAndScript`, cases S28 and S89 with Auto | At least one card for `aws`, the same with and without the connected program; one card for the script without the lock; no card names GitHub | **Check goes.** No card, with and without the connected program | FR-009 | GitHub's address stays closed for both, the program really runs, and it gets the token only if it is connected. S89 with God Mode: unchanged |
+| `pkg/gateway/preview_security_office_test.go`: `TestOfficeWriterExclusion_GatewaySeesOtherSessionGrant` | The allowed write shows one card, because there is no lock | **Check goes.** No card at all; the stand-in for the person refuses everything | FR-009 | Without an allowance the write into the program folder is refused with the exact text, no card, the file is unchanged; the allowance counts only for the chat and agent that have it; with it the write really happens, and the preview then refuses to start. The second test of the file: unchanged |
+| `pkg/tools/p8_blind_preflight_test.go`: the helper `p8BlindFixture` and the type `p8Human` | Stand in this file | Move unchanged to a file for test data | §1 | `p8_runtime_contract_test.go`, `p8_runtime_kernel_test.go` and `p8_runtime_write_file_test.go` use the helper; every check in them is unchanged |
+| Same file: T-BC-1, T-BC-2, T-BC-3 | One card for a command that can't be read, with its text about addresses and ports | **Check goes.** No card, the command runs | FR-009 | The command isn't rewritten; nothing is stored |
+| Same file: T-BC-4, and the rows "complete grant inventory" | One card; with a time choice an allowance for the internet is stored | **Check goes.** No card; the rows with a time choice go, because nobody can choose one | FR-009 | The token for one run, closed after it; no allowance of any kind is left |
+| Same file: T-BC-5, T-BC-6, T-BC-7 | The allowance comes from the card; the card changes with it | **Check goes.** The allowance is put in the store beforehand; no card before, during or after its time | FR-009 | It names only the given address, counts in every chat of this agent and for no other agent, and ends exactly at its time; no file or command is allowed by it |
+| Same file: T-BC-8, all five rows | A no, a cancel, the end of the time, a Stop and a run with nobody there refuse a command that can't be read | The same five with a command that still asks (section 2) | FR-008, FR-017 | Nothing runs, no file is created, nothing is stored; with nobody there no card |
+| Same file: T-BC-9b | One card, then the operating system refuses the write; with a time choice an allowance stays | **Check goes.** No card; the row with a time choice goes | FR-009 | The command really starts, "permission denied", no file, no allowance for a file, a command or the internet |
+| Same file: T-BC-10 | Two entries for the question and two for the answer in the audit log | **Check goes.** One entry for the action that ran, none for a question | FR-027 | The entry carries the call |
+| Same file: T-BC-9a (deny rule, `ask` rule, the tool on Deny), T-BC-9c (protected file) | — | Unchanged. T-BC-11 only calls two tests of `shell_permission_mode_test.go` and follows them | FR-010, FR-011 | Everything: a deny rule refuses without a card; the `ask` rule shows exactly one; the tool on Deny can't be reached; the protected file is unchanged, no card |
 | **Shell, through the gateway** | | | | |
 | `pkg/gateway/adr092_preflight_turnid_test.go`: `TestADR092Preflight_BashD7Escalation_CarriesRealTurnID`; `stop_helper_shell_preflight_test.go`: `TestStopHelperShellPreflight_CancelsAndRetiresExecution` | A write outside shows a card | The test uses a command that still asks (section 2), and its kind of card | FR-008, FR-009 | The card carries the real turn; Stop ends the waiting helper, the command never runs, a late yes counts for nothing; after a yes the command really runs |
+| **Restart text** | | | | |
+| `tests/e2e/conformance-design-exec-e2e.spec.ts`: the check of the result after `kill -9` and restart, and the same text in its message | "interrupted: gateway restarted while task was running" | "Omnipus restarted before this task was finished, so the task was stopped. Start it again to run it from the beginning." | Point 1, FR-031 | The exact text, not only the status; the status Failed; a real `kill -9` and restart; every check of the chats |
 | **Tasks, through the gateway** | | | | |
 | All rows of this block and the area "Tasks" above | Auto off under Protection makes a task ask | Only the box counts. A test whose task must ask for something that destroys nothing (`write_file`, `bash`, a skill) ticks the box; with the box off it runs | §3, FR-012 | What the test checks after the question |
 | `l1_1263b_runs_test.go`: `TestL11263B_TaskStart_…`, `…_CalendarRunNow_…`; `l1_1263b_roots_test.go`: `…_MainModeTask_…`; `l1_1263b_helpers_test.go`: `…_TaskNestedHelpers_…`; `l1_1263b_reentry_test.go`: `…_Reentry_PersonIntoBoardRoot_…`; `l1_1263b_settlement_test.go`: `…_RuleAndGrantSettledRuns`, the rows with a stored allowance; `train3_fix1_person_2181_test.go`: the two about the audit log; `task_run_end_person_message_2181_test.go` | Box off | Box on, nothing else | §3 | Everything they check |
@@ -816,9 +854,9 @@ The author of the tests confirms both tables before the build; a test that is fo
 | FR-005 | S-05, S-06 | 4 |
 | FR-006 | S-07, S-08, S-09 | 5 |
 | FR-007 | S-10 | 17 |
-| FR-008 | S-11, S-12, S-16, S-53, S-54 | 6, 6b, 7 |
+| FR-008 | S-11, S-12, S-16, S-53, S-54, S-74, S-75, S-76, S-77, S-78 | 6, 6b, 7 |
 | FR-009 | S-11, S-13, S-47, S-61, S-65 | 7, 7c |
-| FR-010 | S-11, S-12, S-14, S-53, S-54 | 6b, 7 |
+| FR-010 | S-11, S-12, S-14, S-53, S-54, S-77, S-78 | 6b, 7 |
 | FR-011 | S-15, S-50 | 6, 10 |
 | FR-012 | S-17, S-18, S-48, S-49, S-52 | 8, 8b |
 | FR-013 | S-22, S-46 | 9, 17 |
@@ -829,7 +867,7 @@ The author of the tests confirms both tables before the build; a test that is fo
 | FR-018 | S-36, S-66, S-67, S-68, S-70, S-71 | 12, 12b, 12c, 12d, 12e |
 | FR-020 | S-27 | 14 |
 | FR-021 | S-28, S-41, S-42, S-72, S-73 | 15 |
-| FR-022 | S-29 | 16 |
+| FR-022 | S-29, S-79 | 16 |
 | FR-023 | S-30 | 16 |
 | FR-024 | S-31 | 16 |
 | FR-025 | S-32, S-43 | 3 |
