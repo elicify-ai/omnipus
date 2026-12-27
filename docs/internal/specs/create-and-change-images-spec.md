@@ -967,7 +967,7 @@ The owner of a lane writes its pages; `docs-verifier` checks them.
 
 | TODO | Lane | Page | What changes |
 |---|---|---|---|
-| DOC-01 | B | `docs/providers-and-models.md` | "Choosing an image model": which connections, what each can do, ChatGPT uses the plan and may choose another shape or quality, no own addresses |
+| DOC-01 | B | `docs/providers-and-models.md` | "Choosing an image model": which connections, what each can do, ChatGPT uses the plan and may choose another shape or quality, with some models low and medium quality give the same picture size, no own addresses |
 | DOC-02 | B | `docs/settings.md` | Card "Image model"; pictures in Usage, "tokens not reported" |
 | DOC-03 | A | `docs/tools.md`, `docs/reference/built-in-tools.md` | Only the new tool: what it does, its permission, and that agents working alone can make pictures without a question |
 | DOC-04 | D | `docs/using-omnipus-ui.md` | "The chat area": waiting frame, row, "Change this picture", "Try again", the "Stopped" line |
