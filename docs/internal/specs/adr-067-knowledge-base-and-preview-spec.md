@@ -1,10 +1,12 @@
 # Feature Specification: Omnipus knowledge base and render-first preview
 
+Status: Draft
+
 - **Implements:** [ADR-067](../architecture/ADR-067-omnipus-knowledge-base-and-render-first-preview.md) (20 decisions, 43 acceptance criteria)
 - **Origin:** [issue #632](https://github.com/elicify-ai/omnipus/issues/632); founder interview 2026-08-21 ([requirements](library-improvements-requirements-2026-08-21.md))
 - **Branch:** `feat/library-improvements`
 - **Date:** 2026-08-22
-- **Status:** Draft — implementation-ready for stages 1 and 2; stages 3 and 4 specified in full but gated.
+- **Status note:** implementation-ready for stages 1 and 2; stages 3 and 4 specified in full but gated.
 
 Structured by ADR-067 D20's four stages. Every acceptance criterion in the ADR
 (`AC-x.y`) maps to at least one named test in §12; the mapping is asserted in §16.
