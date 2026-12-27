@@ -155,7 +155,7 @@ type ContextBuilder struct {
 	// SAME resolution steps pkg/agent/loop.go's re-rooting block uses,
 	// including the MkdirAll fallback) so the advertised directory matches
 	// the one actually applied.
-	workingDirInjector func(workspaceID string) string
+	workingDirInjector func(workspaceID, sessionID string) string
 
 	// modeNoteInjector is an optional per-turn callback returning a one-line
 	// mode note (or "" for none). It runs in buildDynamicContext (the
@@ -217,7 +217,7 @@ func (cb *ContextBuilder) WithDelegationInjector(fn func(workspaceID string, cur
 // may be "") and is called on every turn from buildDynamicContext (the
 // UN-CACHED path), returning the "## Working Directory" block text (or "" to
 // omit it). Passing nil disables the block.
-func (cb *ContextBuilder) WithWorkingDirInjector(fn func(workspaceID string) string) *ContextBuilder {
+func (cb *ContextBuilder) WithWorkingDirInjector(fn func(workspaceID, sessionID string) string) *ContextBuilder {
 	cb.workingDirInjector = fn
 	return cb
 }
@@ -1528,7 +1528,7 @@ func (cb *ContextBuilder) buildDynamicContextFor(sessionID string, delegationDep
 	// as the delegation block above — CoreTeam membership (and therefore the
 	// re-rooted working directory) can change at runtime.
 	if cb.workingDirInjector != nil {
-		if block := cb.workingDirInjector(workspaceID); block != "" {
+		if block := cb.workingDirInjector(workspaceID, sessionID); block != "" {
 			fmt.Fprintf(&sb, "\n\n%s", block)
 		}
 	}

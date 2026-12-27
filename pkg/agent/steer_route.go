@@ -11,6 +11,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -149,6 +150,10 @@ func (al *AgentLoop) enqueueHelperSteeringFromMessage(msg bus.InboundMessage, ag
 	}
 	if is3P {
 		if derr := al.deliverHumanExternalCLIInput(msg, agentID); derr != nil {
+			var removing *isolationCopyRemovingError
+			if errors.As(derr, &removing) {
+				return personSteeringRefusal(derr)
+			}
 			return fmt.Errorf("deliver message to external-CLI helper %q: %w", msg.SessionID, derr)
 		}
 		return nil
@@ -158,7 +163,7 @@ func (al *AgentLoop) enqueueHelperSteeringFromMessage(msg bus.InboundMessage, ag
 	_, _, err = al.enqueueSteeringMessageWithPick(msg.SessionID, agentID, providers.Message{
 		Role: "user", Content: msg.Content, Media: append([]string(nil), msg.Media...),
 	}, "", msg.TranscriptEntryID, inboundInputOrigin(msg), al.joiningModelPickSaver(msg, msg.SessionID))
-	return err
+	return personSteeringRefusal(err)
 }
 
 // liveExternalTaskRecord returns the lifecycle record of sessionID when it is a

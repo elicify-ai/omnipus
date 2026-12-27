@@ -81,7 +81,15 @@ func r4ChildBodyCapControl(t *testing.T, overCap, finalShapedID bool) {
 		t.Fatalf("CONTROL child observed %d actual tool results, want one: %q", len(results), results)
 	}
 	result := results[0]
-	if overCap {
+	if overCap && finalShapedID {
+		// #1979: a message_id of a form kept for Omnipus's own messages is
+		// refused before the size check, and nothing is sent.
+		for _, want := range []string{fmt.Sprintf("message_id %q", messageID), "has a form Omnipus keeps for its own messages", "Nothing was sent"} {
+			if !strings.Contains(result, want) {
+				t.Errorf("G12 child send with a reserved message_id: result=%q, want the refusal saying %q", result, want)
+			}
+		}
+	} else if overCap {
 		if !strings.Contains(result, "reason=body_too_large") || !strings.Contains(result, session.ErrInboxBodyTooLarge.Error()) {
 			t.Errorf("G12 child-send control bypassed the 32-KiB cap (final-shaped ID=%v): result=%q, want the specific body_too_large refusal", finalShapedID, result)
 		}

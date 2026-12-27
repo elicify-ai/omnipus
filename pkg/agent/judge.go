@@ -348,6 +348,20 @@ func (al *AgentLoop) JudgeCriteria(ctx context.Context, in JudgeCriteriaInput) J
 		return r0
 	}
 
+	// #1979 FR-032: a goal whose helper works in an isolated copy (its own
+	// or one it inherits) is judged in that copy: the machine checks and
+	// the verifier turn take it from the context, before any workspace
+	// choice. A copy that cannot be used leaves the goal unverified for
+	// now; it is never judged in the shared folder instead.
+	copyCtx, copyErr := al.goalCopyContext(ctx, in)
+	if copyErr != nil {
+		return JudgeCriteriaResult{
+			Unavailable: true,
+			Reason:      "unable_to_verify: " + copyErr.Error(),
+		}
+	}
+	jc.ctx = copyCtx
+
 	if r0, stop := jc.runDeterministicRungs(); stop {
 		return r0
 	}
