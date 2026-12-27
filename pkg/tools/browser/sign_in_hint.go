@@ -230,7 +230,7 @@ func (f *pageFrame) asksForSignIn(limit context.Context) (signInAsks, error) {
 	if err := callOn(ctx, f.doc, signInFieldsJS, &found, minCodeBoxes, maxShortPage); err != nil {
 		return signInAsks{}, err
 	}
-	asks := signInAsks{code: found.Code || found.Boxes, fields: found.Fields, chars: found.Chars}
+	asks := signInAsks{code: found.asksForCode(), fields: found.Fields, chars: found.Chars}
 	if site, ok := asSite(found.At); ok && found.Password {
 		asks.passwordAt = site
 	}
@@ -248,6 +248,8 @@ type signInFields struct {
 	Chars int    `json:"chars"`
 	At    string `json:"at"`
 }
+
+func (f signInFields) asksForCode() bool { return f.Code || f.Boxes }
 
 // signInFieldsJS runs on the document of a page. A field for a one-time code is not
 // one for a password, whatever its type.
