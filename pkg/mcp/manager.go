@@ -586,6 +586,9 @@ type Manager struct {
 	// ingestBound is ADR-066 D10's ingest_bound_bytes applied to every
 	// server connected AFTER it is set (the transport is built at connect).
 	ingestBound atomic.Int64
+	// trial is set by RetryServer before its one connect. Its connection is
+	// closed again at once and stays inside this attempt until then.
+	trial *connectAttempt
 }
 
 // NewManager creates a new MCP manager bounded at the config default
@@ -774,6 +777,7 @@ func (m *Manager) connect(
 	// Create transport based on configuration
 	// Auto-detect transport type if not explicitly specified
 	var transport mcp.Transport
+	var attempt *connectAttempt // remote servers only
 	transportType := cfg.Type
 	ingest := newIngestGuard(name, m.ingestBound.Load())
 
@@ -820,6 +824,10 @@ func (m *Manager) connect(
 		// http.MaxBytesReader at the ingest bound. Custom headers, when
 		// configured, are injected beneath it.
 		var rt = http.DefaultTransport
+		if shared, ok := rt.(*http.Transport); ok {
+			rt = shared.Clone() // connections of its own, so that they can be closed
+		}
+		closeIdle := (&http.Client{Transport: rt}).CloseIdleConnections
 		if len(cfg.Headers) > 0 {
 			rt = &headerTransport{base: rt, headers: cfg.Headers}
 			logger.DebugCF("mcp", "Added custom HTTP headers",
@@ -828,8 +836,16 @@ func (m *Manager) connect(
 					"header_count": len(cfg.Headers),
 				})
 		}
+		attempt = m.trial
+		if attempt == nil {
+			attempt = newConnectAttempt(ctx)
+			defer attempt.end()
+		}
 		sseTransport.HTTPClient = &http.Client{
-			Transport: &ingestBoundTransport{base: rt, guard: ingest},
+			Transport: &ingestBoundTransport{
+				base:  &connectAttemptTransport{base: rt, closeIdle: closeIdle, attempt: attempt, server: name},
+				guard: ingest,
+			},
 		}
 
 		transport = sseTransport
@@ -934,6 +950,16 @@ func (m *Manager) connect(
 				})
 		}
 		return fmt.Errorf("manager is closed")
+	}
+	// From here on the connection has no limit. If its requests were already
+	// cut off, it is broken and must not be stored as connected.
+	if m.trial == nil && !attempt.stand() {
+		m.mu.Unlock()
+		if cerr := session.Close(); cerr != nil {
+			logger.WarnCF("mcp", "Failed to close session after the connection attempt was cut off",
+				map[string]any{"server": name, "error": cerr.Error()})
+		}
+		return fmt.Errorf("failed to connect: the server stopped answering: %w", ctx.Err())
 	}
 	m.servers[name] = &ServerConnection{
 		Name:    name,

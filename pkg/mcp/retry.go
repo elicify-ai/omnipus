@@ -185,6 +185,8 @@ func startOnce(
 	ctx context.Context, name string, cfg config.MCPServerConfig,
 ) (tools []string, program *sandboxedCommandTransport, err error) {
 	m := NewManager()
+	m.trial = newConnectAttempt(ctx)
+	defer m.trial.end() // after the closing below
 	defer func() {
 		closeErr := m.Close()
 		if program != nil && program.opened != nil {
