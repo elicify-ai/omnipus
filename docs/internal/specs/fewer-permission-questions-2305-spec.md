@@ -53,7 +53,7 @@ A task whose box is off counts as "Auto on" everywhere in this text, whatever th
 | An own tool without an entry in the table | Asks | A test makes sure that this never happens for a tool we ship |
 | Connected services (MCP) | An action labelled destructive, unless the same action is also labelled read-only | Runs, **also without any label** |
 | Shell (`bash`) | A command that visibly destroys something; see section 2 | Runs |
-| A website login in a scheduled run | Always, until a person has approved this login for this task; see point 8 | — |
+| A website login in the scheduled run of a task | Always, until a person has approved this login for this task; see point 8 | — |
 
 What does not change: a Deny, the settings Allow and Ask themselves, the protected files of Omnipus, and the operator's own shell rules.
 
@@ -144,7 +144,7 @@ Nothing of this is stored. The next command starts from zero. The automatic "App
 
 - **A new folder** follows the same rule, and so does **a file that an earlier part of the same command creates** (**M**: refused by the lock today). What counts is what is there before the command starts. The whole command is refused, and nothing of it runs.
 - **If a running allowance covers the folder**, a new file in it runs without a card; today it works after one more question (**M**). An allowance for another file in the same folder isn't enough.
-- **"Covers" means what the lock really opens for writing.** Folders that the lock leaves open to every command, such as `/dev/shm`, therefore aren't refused either (**A**).
+- **"Covers" means what the lock really opens for writing.** Folders that the lock leaves open to every command, such as `/dev/shm`, therefore aren't refused either.
 - **This check belongs only in the new refusal**, where the lock is active. `preflight.go::fsPreflightContained` stays as it is: it also decides without the lock, and widening it would let every file in the folder through without a question.
 - **What can't be seen beforehand**, for example a script that creates a file outside, is still refused by the lock itself, as today.
 - **A refusal that exists already**, for example for a protected file, comes first and keeps its own text.
@@ -234,9 +234,20 @@ Parity test: a row in `pkg/task/fieldrules.go::taskFieldRules` and the cases in 
 - **One switch point.** `loop_run_turn_tools.go::resolveAskPolicy` chooses `autoDenyHeadlessAsk` for a task run today and will choose `requestAskApproval`. The other places that refuse for the same reason (`skill_slash_gate.go`, `skill_delegation_load.go`, two in `shell_permission_mode.go`) read the same signal and follow.
 - **Two facts instead of one.** `ToolAutoDenyAsk` means two things today: "an approval is refused at once" and "nobody is there". They are split. `ToolAutoDenyAsk` keeps the first meaning and is no longer set for task runs. A new fact "scheduled run" (`ToolScheduledRun`), worked out by `applyTurnAttendance` from the same stored data as today, keeps the second one.
 - **All places that set the old signal change together**: `task_executor.go`, `task_executor_run.go` (new attempt), `task_trigger.go`, and helpers, which read it from their stored record (`steer_reconstruct.go`, field `Unattended`). A helper stored before the update is classified anew by `applyTurnAttendance`.
-- **Who reads the new fact.** `AskUserQuestion` and `request_secret` stay refused in a scheduled run, and `browser_handle_dialog` may still only dismiss. They are questions of their own, not approvals. The login check of point 8 reads it too.
+- **Who reads the new fact.** `AskUserQuestion` and `request_secret` stay refused in a scheduled run, and `browser_handle_dialog` may dismiss there, and accept only a "leave this page?" dialog that its own step caused, as in #2306. They are questions of their own, not approvals. The login check of point 8 reads it too, and so do three places that come with #2306; see the table below.
+- **Where `ToolAutoDenyAsk` stays set, `ToolScheduledRun` is set too**: the Judge, heartbeats, `/loop`, schedules made only through the API, wake-ups of a plan's owner, finished runs that are woken. Nobody is there either, so every reader of the new fact answers there as it does today.
 - **The Judge** gets its refusal today from the run that started it (`verifier_adjudication.go`). It must set it itself, otherwise it would start to wait.
 - A run that is already finished and is woken by the system still refuses (`rootFinishedRefusal`).
+
+**Three more readers come with #2306.** They read `ToolAutoDenyAsk` as "nobody is there" and aren't in this tree yet (read in the difference of #2306). They switch to `ToolScheduledRun` in the same commit as the rest of package 5. The texts M-… are those of #2306.
+
+| Place | Nobody there | A person is there, as in #2306 | If it kept reading the old signal |
+|---|---|---|---|
+| `pkg/agent/browser_signin_card.go::OpenSignInCard`, the second step of a sign-in | No card, no waiting, M-106 at once | A card; the call waits for the answer | A scheduled task shows a card nobody sees and waits until `gateway.tool_approval_timeout` is over |
+| `pkg/tools/browser/captcha.go::handOverCheck`, a check that a person is there | No handover, M-35 at once | The browser is handed over, M-34 | A scheduled task hands the browser to nobody |
+| `pkg/tools/browser/saved_login.go::noneFor`, no login is saved for the website | M-75: nobody can be asked | M-40: ask for it with `request_secret` | The agent is told to ask with `request_secret`, which is refused in this run |
+
+**The list isn't the proof.** Once #2306 has landed, and before package 5 is built, all readers of the old signal are searched again (`ToolAutoDenyAsk` and `opts.AutoDenyAsk`). Each one found is either about an approval and stays, or means "nobody is there" and switches.
 
 This is why `turn_attendance.go` loses only the part about chats and refusals. Who started a run must still be known, for the new fact.
 
@@ -324,7 +335,7 @@ Reading and sending a file from outside works after a yes today and runs under A
 
 ### Point 8. A website login that isn't approved for the task
 
-**Decision: the run waits. The card asks whether this login may be used by this task. A yes saves the approval with the task, for this login in its present version, and the login is typed.**
+**Decision: the run of a task waits. The card asks whether this login may be used by this task. A yes saves the approval with the task, for this login in its present version, and the login is typed.**
 
 `pkg/tools/task_logins.go::LoginUseForRun` isn't in this tree. It comes with #2306 (**A**, from FR-051 of its specification). It then decides like this:
 
@@ -337,7 +348,9 @@ Reading and sending a file from outside works after a yes today and runs under A
 
 It must not read `ToolAutoDenyAsk`: task runs no longer carry it, and every login would silently become usable. **The new signal, all places that set the old one, and this function are therefore one commit by one developer** (package 5).
 
-| On "not approved" | Rule |
+**The card waits only in the run of a task.** Where `ToolAutoDenyAsk` is still set (heartbeats, `/loop`, schedules made only through the API, wake-ups of a plan's owner, finished runs that are woken, the Judge), "not approved" is refused at once with M-56 of #2306, without a card, and the turn goes on. The caller checks this after `LoginUseForRun` has answered.
+
+| On "not approved", in the run of a task | Rule |
 |---|---|
 | Card | Ordinary card in the chat of the run, same notification. Answers: approve, deny. No time choice. It says that the approval also counts for later runs of this task |
 | Who may say yes | A signed-in person, as when the login is ticked in the Calendar entry. Otherwise 403 `person_session_required`, and the card stays open |
@@ -346,7 +359,7 @@ It must not read `ToolAutoDenyAsk`: task runs no longer carry it, and every logi
 | Auto, Allow, a running time allowance, God Mode | Change nothing here: without this approval nothing is typed |
 | No login is saved at all, or the store can't be read | As in #2306 (M-75, M-57). There is nothing to approve |
 
-**Test, red first**: S-33.
+**Test, red first**: S-33. S-69 is green on #2306 and must stay so.
 
 ---
 
@@ -460,15 +473,15 @@ No new screen, no new component, no new look. The look of the card stays with th
 | FR-014 | let a run with this field and its helpers on every level behave like a chat with Auto off, also after a restart, and not start a helper for which this can't be saved |
 | FR-015 | let every task run, plan member and helper that needs an approval wait, with a card in the chat of the run and a notification |
 | FR-016 | set no time limit for a card of a task run, and keep it for chats |
-| FR-017 | keep refusing at once what would ask: the Judge, heartbeats, `/loop`, schedules made only through the API, wake-ups of a plan's owner, finished runs that are woken. Under Auto that is only the destructive steps |
-| FR-018 | keep `AskUserQuestion`, `request_secret` and accepting a browser dialog as they are in a scheduled run |
+| FR-017 | keep refusing at once what would ask: the Judge, heartbeats, `/loop`, schedules made only through the API, wake-ups of a plan's owner, finished runs that are woken. Under Auto that is only the destructive steps and a website login nobody approved |
+| FR-018 | keep `AskUserQuestion` and `request_secret` refused in a run with nobody there; let `browser_handle_dialog` dismiss there, and accept only a "leave this page?" dialog that its own step caused; and there show no card for the second step of a sign-in, hand no browser over and ask for no missing login, as in #2306 |
 | FR-020 | count waiting cards of chats and of task runs apart |
 | FR-021 | let other work go on while a run waits, never run more at once than the limit allows, and not run an approved step after a Stop |
 | FR-022 | have at most one open run per repeating task |
 | FR-023 | end a waiting task cleanly on Stop: card and notification closed, no new attempt |
 | FR-024 | not let a plan expire or fail because a member waits |
 | FR-025 | under Auto refuse a file write to an outside path at once, without a card, if neither a connected folder nor the operator's list of paths allows it; allowed paths stay writable |
-| FR-026 | in a scheduled run type a website login only if a person approved it for this task, and wait for this approval |
+| FR-026 | in a scheduled run type a website login only if a person approved it for this task. The run of a task waits for this approval; every other run with nobody there is refused at once, without a card |
 | FR-027 | write one entry in the audit log for each action Auto let run, as today, and one for each question and answer |
 | FR-028 | say the changed behaviour in the user guide in the same landing |
 | FR-029 | run `cd <name> && git …` in an existing project folder with its own git history (row 41 of #2300). Depends on #1979 |
@@ -549,7 +562,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-33 | error | scheduled run, Auto on, login not approved | the agent types the login | Nothing typed, the task waits. Yes: typed, stored with the task, the next run doesn't ask. No: M-56 |
 | S-34 | error | as S-33 | the yes comes without a signed-in person; the login is replaced before the yes; a helper types it; the approval can't be saved after the yes (four) | 403 and the card stays; a new card; refused without a card; nothing typed, the error is shown, nothing counts as approved, and the next attempt checks again and shows a new card |
 | S-35 | error | Auto on; the Judge, a heartbeat, `/loop`, a schedule made only through the API, a turn that wakes the owner of a plan, a finished run that is woken (six) | each reaches an action that asks | Refused at once, no card, nothing waits |
-| S-36 | error | a scheduled run | `AskUserQuestion`, `request_secret`, accept a dialog | Refused as today |
+| S-36 | error | a scheduled run | `AskUserQuestion`, `request_secret` | Refused as today. Browser dialogs: S-70, S-71 |
 | S-37 | edge | a waiting task run; the time limit for chats passes (clock moved) | the page is reloaded; the connection breaks and comes back | The server still sends the card, without `expires_in_ms`; it shows without a countdown and a yes works. A card of a chat is gone |
 | S-38 | happy | a waiting helper of a task | the board is open | The line names the tool |
 | S-41 | edge | 2 places, both taken; two waiting runs | both get a yes at the same moment; one of them has two waiting helpers and later asks a second time | Never more than 2 at once, order of the answers, each step runs once |
@@ -558,6 +571,12 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-44 | happy | after #1979: `project` has its own git history; start in the workspace, start in a connected folder (two) | `cd project && git commit -m x` | Really runs, the commit is there |
 | S-45 | error | the same | the shapes of section 2 that stay refused, for example `cd .. && cd work && git reset --hard`, `cd "$D" && git commit -m x` | Refused as today |
 | S-46 | error | the box in the task panel; saving fails | the person ticks it, then tries again | The stored value comes back with the error; the second try is saved |
+| S-66 | error | after #2306: a page asks for the second step of a sign-in. A scheduled task; a heartbeat; a task a person started (three) | the agent asks for it with `ask_person` | The first two: no card, no waiting, M-106 at once. The third: the card appears and the call waits; after the answer the agent goes on, as in #2306 |
+| S-67 | error | after #2306: a page with a known check that a person is there; live view and handover are allowed. The same three runs | the agent opens the page | The first two: M-35 at once, "Nobody is there in this run", the browser isn't handed over. The third: M-34, the browser is handed over, as in #2306 |
+| S-68 | error | after #2306: a login page, no login saved for it; the agent may use `request_secret`. The same three runs | the agent types the saved login | Nothing typed in any. The first two: M-75 at once, no card. The third: M-40, and the card appears when the agent asks with `request_secret`, as in #2306 |
+| S-69 | error | after #2306: a heartbeat, Auto on; a login is saved for the page and nobody approved it | the agent types the saved login, then does another step | Refused at once with M-56, nothing typed, no card, nothing waits. The turn goes on and the other step runs |
+| S-70 | happy | after #2306: a run with nobody there; text was typed on a page that asks "leave this page?"; the agent's own step opens another page and causes the dialog. A scheduled task; a heartbeat (two) | `browser_handle_dialog` with `accept: true` | Accepted, M-100, the other page is there |
+| S-71 | error | after #2306: the same two runs; an alert, a confirm, a prompt, a "leave this page?" that the page caused itself (four dialogs) | `accept: true`; then `accept: false` | Accepting is refused and the dialog is still open; dismissing works |
 
 ### Data sets
 
@@ -645,7 +664,12 @@ The failing tests come first. The names are proposals.
 | 9b | `TestHelperKeepsAskMeOverRestart` | whole program | S-20 |
 | 10 | `TestTaskRun_WaitsForApproval` for each way to start | integration | S-23, S-24, S-50 |
 | 11 | `TestLoginInScheduledRun_NotApproved_WaitsAndTypesNothing`, through the real caller; `LoginUseForRun` is not replaced by a stand-in | integration | S-33, S-34 |
+| 11b | `TestLogin_NotApproved_OutsideATaskIsRefusedAtOnce`, through the real caller | integration | S-69 |
 | 12 | `TestAskStaysRefused` | integration | S-35, S-36 |
+| 12b | `TestNobodyThere_SecondStepShowsNoCard` | integration | S-66 |
+| 12c | `TestNobodyThere_CheckIsNotHandedOver` | integration | S-67 |
+| 12d | `TestNobodyThere_MissingLoginIsNotAskedFor` | integration | S-68 |
+| 12e | `TestNobodyThere_OnlyOwnLeavePageDialogIsAccepted` | integration | S-70, S-71 |
 | 13 | `TestRestart_WaitingTaskFailsWithReason`, stop and start for real | whole program | S-51 |
 | 14 | `TestApprovalLimit_ChatsAndRunsApart` | unit | S-27 |
 | 15 | `TestWaitingRun_FreesPlaceAndQueuesAgain` | integration | S-28, S-41, S-42 |
@@ -654,11 +678,15 @@ The failing tests come first. The names are proposals.
 | 17b | `TestApprovalReconnect_NoTimeLimit`: server, message, store and card in one path | integration, end to end | S-37 |
 | 18 | One path in the browser: scheduled task, notification, yes, Done | end to end | S-23 |
 
+11b and 12b to 12e start each run the way it really starts and never set the signal themselves; otherwise they couldn't notice that a run no longer carries it. They are green on #2306 alone and must stay green. 12b to 12e are each shown red once with their place still on the old signal, 11b with a card that waits in every run.
+
+17b and 18 cross server and screens. The author of the tests for packages 4, 5 and 7 writes them.
+
 **Tests that fix the old behaviour and change with this decision.** Only these may be changed, each with the reason in the commit:
 
 | Area | Tests |
 |---|---|
-| Label and pin | `auto_approve_test.go` (T1, T6, T10, other file tools, scope of the pin, class table), `auto_approve_mail_test.go`, `l1_wu2_auto_ask_list_test.go`, the golden list and the "runs if arguments" cases in `auto_approve_classification_test.go`, `TestGetTools_MCPAutoApproveMapsFromAnnotations`, `browser/screenshot_autoapprove_test.go`, `alwaysAskTools.q7.test.ts` |
+| Label and pin | `auto_approve_test.go` (T1, T6, T10, other file tools, scope of the pin, class table), `auto_approve_mail_test.go`, `l1_wu2_auto_ask_list_test.go`, the golden list and the "runs if arguments" cases in `auto_approve_classification_test.go`, `TestGetTools_MCPAutoApproveMapsFromAnnotations`, `browser/screenshot_autoapprove_test.go`. `alwaysAskTools.q7.test.ts` goes with `always_ask.go`, which it reads (package 1) |
 | Shell | `shell_no_sandbox_gate_test.go`, `p8_blind_preflight_test.go`, `p8_gate_blind_reach_test.go`, `p8_blind_note_test.go`, the questions in `preflight_r4_test.go` |
 | Shell, `shell_permission_mode_test.go` | The tests that expect a question, or a refusal after a no, for an outside write, the internet or an unreadable command, with and without the lock, and the one for a chained command: these run without a card now, except a new file outside with the lock, which is refused at once (FR-034). The access for this one call stays, and so do all tests of operator rules, God Mode, Ask mode and the network rules of the lock |
 | Shell, `shell_permission_mode_turnid_test.go` | The two for an outside write and for the internet: no card is left that could carry the turn. The one for an operator's `ask` rule stays |
@@ -669,7 +697,7 @@ The failing tests come first. The names are proposals.
 | Tasks | `TestAttendance_WhoStartedRoot_Table`, `task_unattended_autodeny_test.go`, `unattended_task_run_helper_test.go`, `plan_member_origin_2181_test.go`, `timed_allowance_unattended_red_test.go`, `skill_load_unattended_red_test.go`: the rows for task runs. The rows for the Judge, heartbeats and chats stay |
 | Restart text | `pkg/gateway/bootsweep_task_session_test.go`: only the expected sentence. All others compare with the constant and stay |
 | Check command | `TestTaskReadiness_CheckRunnerPolicyMatchesTheJudge`: only rows for a task with Auto off. Its rule, that both places agree, stays |
-| Settings | `autoApproveAskGroups.test.ts`, `autoApproveAskGroups.q7.test.ts` go with the file they test |
+| Settings | `autoApproveAskGroups.test.ts`, `autoApproveAskGroups.q7.test.ts` go with the file they test. `src/lib/t8ToolNames.test.ts`: only the case that imports the same list and expects its 8 groups and 30 tools, because the list goes. Its cases for the names of tools stay |
 
 The author of the tests confirms this list before the build; a test that is found later is added here first.
 
@@ -694,15 +722,15 @@ The author of the tests confirms this list before the build; a test that is foun
 | FR-014 | S-19, S-20, S-21 | 9, 9b |
 | FR-015 | S-23, S-38 | 10, 17, 18 |
 | FR-016 | S-24, S-37 | 10, 17b |
-| FR-017 | S-35 | 12 |
-| FR-018 | S-36 | 12 |
+| FR-017 | S-35, S-69 | 11b, 12 |
+| FR-018 | S-36, S-66, S-67, S-68, S-70, S-71 | 12, 12b, 12c, 12d, 12e |
 | FR-020 | S-27 | 14 |
 | FR-021 | S-28, S-41, S-42 | 15 |
 | FR-022 | S-29 | 16 |
 | FR-023 | S-30 | 16 |
 | FR-024 | S-31 | 16 |
 | FR-025 | S-32, S-43 | 3 |
-| FR-026 | S-33, S-34 | 11 |
+| FR-026 | S-33, S-34, S-69 | 11, 11b |
 | FR-027 | S-01, S-12, S-23, S-33 | 1, 6, 10, 11 (each reads the audit log) |
 | FR-028 | — | check of the guide against the code |
 | FR-029 | S-44, S-45 | 7b |
@@ -730,7 +758,7 @@ The author of the tests confirms this list before the build; a test that is foun
 | Markers | Row "Auto: runs inside workspace" | Goes |
 | "What Auto-approve runs and what still asks" | The writing rule; "Email is different"; the whole table "These registered tools keep asking"; "(MCP) mostly still ask"; "It still asks when the command" writes outside or needs the network; the paragraphs about network and unreadable cards under Auto | Three tools, the lists of section 2. About writing outside with a shell command: "A command can change a file outside the workspace that already exists. On Linux with operating system protection it can't create new files there; connect the folder first." And plainly: **an action of a connected service without a label runs without asking. If you don't want that, set it to Deny or turn Auto off** |
 | "Auto-approve does not check what a command means" | "A command that deletes files inside your workspace … runs" stays true, the first sentence doesn't | The check of section 2 with its limits |
-| "Task, plan, scheduled and other unattended runs" | Nearly everything: who started the run, the texts for refused calls, the table, apply workflows, Windows | The run waits, without a time limit, with a notification. The Judge, heartbeats, `/loop` and schedules made only through the API still refuse, under Auto only destructive steps. The box on the task, and that nothing else decides: also with Auto off a task runs by itself. An operator's `ask` rule makes a task wait |
+| "Task, plan, scheduled and other unattended runs" | Nearly everything: who started the run, the texts for refused calls, the table, apply workflows, Windows | The run waits, without a time limit, with a notification. The Judge, heartbeats, `/loop` and schedules made only through the API still refuse, under Auto only destructive steps and a website login nobody approved. The box on the task, and that nothing else decides: also with Auto off a task runs by itself. An operator's `ask` rule makes a task wait |
 | "Approve a request" | "Some cards have no time choice. `set_channel_outbound` always asks" | It has no time choice |
 | Skill cards | "they never approve a version" stays; "an open trust check still shows the trust card" | Only with Auto off |
 | Command rules, `deny` | "This is the one check God Mode does not turn off" (wrong today) | One of several |
@@ -768,6 +796,7 @@ The author of the tests confirms this list before the build; a test that is foun
 | After a yes a task still waits, because all places are taken | The line in the chat of the run | It goes to the front of the queue |
 | The answer comes days later, and the page or the file has changed meanwhile | The result of the step | The step reports the real result; nothing is retried without the agent looking |
 | The login check still reads the old signal, and logins are typed without approval | S-33 is red | One commit for both; the test comes first |
+| A place that asks "is somebody there?" still reads the old signal, and a scheduled task shows a card nobody sees or hands over the browser | S-66, S-67 or S-68 is red | The same commit; all readers are searched again once #2306 has landed |
 | A waiting task fails in a restart | Status Failed with the new reason. After a crash no notification says so, and the old one still says that the task waits | The Board shows Failed; the guide says it. Start it again |
 | A one-time task that waited runs again from the start after a restart and sends the same email twice | Two entries in the history of the task | As today, and the guide says it. It matters more than today, because a task can now wait for days |
 | Somebody turns Auto off and believes that tasks ask as well | A task did something without a question | The sentence at the switch, the text at the box, the guide |
@@ -787,7 +816,7 @@ The author of the tests confirms this list before the build; a test that is foun
 | One God Mode check for tools and skills | It would refuse skills that load today |
 | Passing Auto off from a chat on to a task its agent creates | The setting is on the task, and a task doesn't ask unless its box is ticked (O10) |
 | Passing the field on to an existing task that a run starts | That task has its own setting, chosen by its owner |
-| Waiting for heartbeats, `/loop` and schedules made only through the API | Heartbeats and `/loop` run in a person's chat; a waiting one would block that chat. All of them run inside the scheduler and hold one of its places (`pkg/cron/service.go::dispatch`), and they have no task to show the wait on. Under Auto only destructive steps are refused there, and the turn goes on. What people know as a schedule is a task in the Calendar; it waits. The API schedules have no screen (`src/lib/api/system.ts`) |
+| Waiting for heartbeats, `/loop` and schedules made only through the API | Heartbeats and `/loop` run in a person's chat; a waiting one would block that chat. All of them run inside the scheduler and hold one of its places (`pkg/cron/service.go::dispatch`), and they have no task to show the wait on. Under Auto only destructive steps and a website login nobody approved are refused there, and the turn goes on. What people know as a schedule is a task in the Calendar; it waits. The API schedules have no screen (`src/lib/api/system.ts`) |
 | `needs_internet` | See section 1 |
 | Reminder for a card that waits long | Not asked for; the entry stays open |
 | New levels of permission, an editor for rules, approvals that survive a restart | Outside of the epic |
@@ -800,7 +829,7 @@ The author of the tests confirms this list before the build; a test that is foun
 
 | Epic | Shared files | Effect |
 |---|---|---|
-| #2306, logins and browser | `pkg/tools/auto_approve.go`, `autoApproveAskGroups.ts`, `pkg/tools/browser/`, `request_secret.go`, all of `contracts/`, `docs/`, the files of the task field, the Calendar entry, the task panel, and `loop_run_turn_tools.go` | Packages 0, 1, 4, 5, 7, 8, 9 and 10 start from its landed state. Its rows that say "refused, the task ends Failed" (S-023.6, S-043.4, S-051.2) become "waits" |
+| #2306, logins and browser | `pkg/tools/auto_approve.go`, `autoApproveAskGroups.ts`, `pkg/tools/browser/`, `request_secret.go`, `browser_signin_card.go`, all of `contracts/`, `docs/`, the files of the task field, the Calendar entry, the task panel, and `loop_run_turn_tools.go` | Packages 0, 1, 4, 5, 7, 8, 9 and 10 start from its landed state. Its rows that say "refused, the task ends Failed" (S-023.6, S-043.4, S-051.2) become "waits" |
 | #1979, own work folder per helper | `gitguard.go`, `steer_launcher.go`, `task_executor.go`, `task_run_mode.go`, `boot_sweep.go`, `verifier_adjudication.go`, `pkg/tools/base.go`, `pkg/tools/task.go` (**R**, its branches of 26 December) | Package 2b waits for it. For the others: whoever lands second brings both together |
 
 | No. | Package | Files | After | Days |
@@ -808,11 +837,11 @@ The author of the tests confirms this list before the build; a test that is foun
 | 2 | Shell | `shell_permission_mode.go`, `shell_no_sandbox_gate.go`, `shell_blind_preflight.go`, `preflight.go`, `shell_path_guard.go` (refusal text), new `shell_destructive.go`; for S-58 `turnKernelPolicy` in `shell.go`; for the log line `sandbox_linux.go` and `no_link_roots_linux.go` in `pkg/sandbox` | the change for folder names, which lands before | 4.5 |
 | 3 | Queue: give the place back and take it again | `admission.go`, `dispatch_sema.go`, `task_run_approval_wait.go`, `loop_policy.go` (then handed to 1) | — | 2 |
 | 6 | Text after a restart | `task_interrupted.go`, `task_trigger.go` (then handed to 5), `task_trigger_once_settle.go`; `gateway_boot.go`, `rest_tasks.go` in `pkg/gateway` (then handed to 4) | — | 0.5 |
-| 0 | Contract and generated code | `contracts/`, `pkg/api/generated/`, `src/lib/api/generated/`, `pkg/gateway/inboundschemas/` | #2306 | 0.5 |
-| 1 | Label, God Mode, skills | `pkg/tools/auto_approve.go`, `always_ask.go`, `mcp_tool.go`, `compositor.go`, `registry.go`, `skill_policy.go`, the file tools named in section 1; `pkg/security/approvalgrants.go`; `auto_approve_gate.go`, `skill_load_policy.go`, `skill_load_card.go`, `skill_slash_gate.go`, `skill_delegation_load.go`, `loop_policy.go`; the readers of `always_ask.go` in `pkg/gateway`, `pkg/sysagent/tools` and `pkg/omnpkg`; `pkg/audit/tool_auto_approve_events.go`; `cmd/docsref/main.go` | 0, 3 (only for `loop_policy.go`) | 3 |
+| 0 | Contract and generated code, and the small repairs that keep the type check green: the value `runs_if_args` goes, a missing `expires_in_ms` counts as "never expires". The new look comes with 8 and 9 | `contracts/`, `pkg/api/generated/`, `src/lib/api/generated/`, `pkg/gateway/inboundschemas/`; `src/components/shared/ToolPolicyEditor.tsx`, `src/components/shared/ToolPolicyEditor.test.tsx`, `src/components/agents/ToolsAndPermissions.test.tsx` (then 8), `src/store/toolApproval.ts` (then 9) | #2306 | 0.75 |
+| 1 | Label, God Mode, skills | `pkg/tools/auto_approve.go`, `always_ask.go`, `mcp_tool.go`, `compositor.go`, `registry.go`, `skill_policy.go`, the file tools named in section 1; `pkg/security/approvalgrants.go`; `auto_approve_gate.go`, `skill_load_policy.go`, `skill_load_card.go`, `skill_slash_gate.go`, `skill_delegation_load.go`, `loop_policy.go`; the readers of `always_ask.go` in `pkg/gateway`, `pkg/sysagent/tools` and `pkg/omnpkg`; `pkg/audit/tool_auto_approve_events.go`; `cmd/docsref/main.go`; `src/lib/alwaysAskTools.q7.test.ts` | 0, 3 (only for `loop_policy.go`) | 3 |
 | 2b | Row 41 | `pkg/sandbox/gitguard.go` | #1979 | 1.5 |
 | 4 | Field on the task, set at the start of a run, only the box counts, "off" saved for helpers | `pkg/task/task.go`, `store.go`, `fieldrules.go`, `pkg/taskwire/task.go`, `pkg/tools/task.go`, `task_create_fields.go`, `task_update_fields.go`, `read_tools.go`, `pkg/gateway/rest_tasks.go`; `task_run_mode.go`, `steer_launcher.go`, `sessionmode_persist.go`, `loop_accessors.go`, `judge.go`, `task_assignee_readiness.go` | 0, 6 (only for `rest_tasks.go`) | 2.5 |
-| 5 | Waiting **and** login: new signal, all places that set the old one, login check. One developer, one commit for signal and login | `loop_run_turn_tools.go`, `turn_attendance.go`, `process_options.go`, `task_executor*.go`, `task_trigger.go`, `steer_reconstruct.go`, `verifier_adjudication.go`; `pkg/tools/base.go`, `ask_user_question.go`, `request_secret.go`, `browser/tools_dialog.go`, `task_logins.go`; `approval_offers.go`, `rest_tool_registry.go` (after 1 is done with these two) | 4, 6 (only for `task_trigger.go`) | 4.5 |
+| 5 | Waiting **and** login: new signal, all places that set or read the old one, login check. One developer, one commit for signal, readers and login. First the new search for readers (section 3) | `loop_run_turn_tools.go`, `turn_attendance.go`, `process_options.go`, `task_executor*.go`, `task_trigger.go`, `steer_reconstruct.go`, `verifier_adjudication.go`, `browser_signin_card.go`; `pkg/tools/base.go`, `ask_user_question.go`, `request_secret.go`, `browser/tools_dialog.go`, `browser/captcha.go`, `browser/saved_login.go`, `task_logins.go`; `approval_offers.go`, `rest_tool_registry.go` (after 1 is done with these two) | 4, 6 (only for `task_trigger.go`) | 4.75 |
 | 7 | Limit apart, no time limit, reconnect | `pkg/gateway/approvals.go`, `policy_approver.go`, `ws_tool_approval.go`, `notifications_producers.go` | 0; 4 for the value of the button | 1.5 |
 | 8 | Screens: Settings, markers, agent page, Auto button | `SecuritySection.tsx`, `AutoApproveAskList.tsx`, `autoApproveAskGroups.ts`, `ToolPolicyEditor.tsx`, `ToolsAndPermissions.tsx`, `AgentSkillsGroup.tsx`, `AutoApprovePicker.tsx`, `skillsToolsModel.ts` | 0 | 1.5 |
 | 9 | Screens: field, card, board | `CreateTaskSlideOver.tsx`, `TaskDetailPanel.tsx`, `CalendarEventSlideOver.tsx`, `ToolApprovalPanel.tsx`, `ToolApprovalModal.tsx`, `alwaysAskTools.ts`, `TaskActivityChip.tsx`, `src/store/toolApproval.ts` | 0; 4 and 7 to try it | 2.5 |
@@ -824,7 +853,7 @@ Files without a folder are in `pkg/agent`, for package 2 in `pkg/tools` unless t
 
 | Who | Before #2306 has landed | After it has landed |
 |---|---|---|
-| Backend 1 | 3, then 6: 2.5 days | 0, 4, 5: **7.5 days** |
+| Backend 1 | 3, then 6: 2.5 days | 0, 4, 5: **8 days** |
 | Backend 2 | 2: 4.5 days | 1, 2b, 7: 6 days |
 | Frontend | — (all screens need the contract) | 8, 9: 4 days |
 | Tests | Tests for 2, 3 and 6 now; drafts for the rest | rest |
@@ -838,14 +867,16 @@ Developer 1 follows the longest chain, and it can't be divided: field, then sign
 | Part | Work days, sum |
 |---|---|
 | Correction and check of this spec | 1.5 |
-| Failing tests | 7.5 |
-| Build, server | 20.5 |
+| Failing tests | 8 |
+| Build, server | 21 |
 | Build, screens | 4 |
 | Guide | 1.5 |
 | Checks, by hand and full test run, repairs; the extra security review for row 41; the Mac and Windows by hand | 8 |
-| **Sum** | **43** |
+| **Sum** | **44** |
 
-**Longest chain: 16 work days**, counted as if #2306 and #1979 had already landed: check of the spec 1.5, first failing tests 3, chain of backend 1 7.5, checks 4. Waiting for the two epics comes on top. After #2306 has landed, it is at least 11.5 days, if everything before it is done.
+**Longest chain: 16.5 work days**, counted as if #2306 and #1979 had already landed: check of the spec 1.5, first failing tests 3, chain of backend 1 8, checks 4. Waiting for the two epics comes on top. After #2306 has landed, it is at least 12 days, if everything before it is done.
+
+The three readers from #2306 cost a quarter of a day in package 5: each is one condition to switch, plus the new search. Their tests and those for a login outside a task and for browser dialogs cost half a day, because #2306 already has the pages and cards they need. The repairs in package 0 cost a quarter of a day.
 
 The most uncertain package is 5.
 
