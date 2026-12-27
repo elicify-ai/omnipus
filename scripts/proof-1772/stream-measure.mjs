@@ -1,6 +1,7 @@
 // A measurement, not a test: one code block grows line by line through the live
 // path of the chat (answer frames into the real store, the real message list and
 // highlighter). Made-up code only.
+// SLOW=4 makes the processor of the page four times slower.
 // node stream-measure.mjs LINES ORDER NAME=FOLDER...   e.g. 500 ABBA A=/tmp/a B=/tmp/b
 import { createReadStream } from 'node:fs'
 import { createServer } from 'node:http'
@@ -40,6 +41,8 @@ async function run(browser, url) {
     await page.goto(`${url}#${encodeURIComponent(JSON.stringify({ rows: ['u68'], h: 800, w: 1440 }))}`)
     await page.waitForFunction(() => window.__ready && document.querySelector('[data-testid="virtualized-message-list"] [data-index]'))
     await page.waitForTimeout(1500)
+    const slow = Number(process.env.SLOW ?? 1)
+    if (slow > 1) await (await context.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: slow })
     const result = await page.evaluate(async ({ pieces, code }) => {
       const list = document.querySelector('[data-testid="virtualized-message-list"]')
       const wait = ms => new Promise(done => setTimeout(done, ms))
@@ -61,6 +64,12 @@ async function run(browser, url) {
         requestAnimationFrame(tick)
       }
       requestAnimationFrame(tick)
+      // the instrument itself: one block of 200 ms on purpose must be seen, as a long task and as a frame gap
+      await wait(300)
+      const busy = performance.now()
+      while (performance.now() - busy < 200);
+      await wait(500)
+      const seen = { task: Math.round(Math.max(0, ...tasks.map(task => task[1]))), gap: Math.round(Math.max(...frames.map(frame => frame[1]))) }
       const store = window.__store.getState()
       const base = { session_id: 'reduced-scroll-settle', turn_id: 'live-turn', message_id: 'live-answer' }
       const start = performance.now()
@@ -81,7 +90,9 @@ async function run(browser, url) {
       const gaps = frames.filter(([at]) => at > start && at <= end).map(([, gap]) => gap).sort((a, b) => a - b)
       const during = tasks.filter(([at, length]) => at + length > start && at <= end)
       const round = value => value === null ? null : Math.round(value)
+      const biggest = frames.filter(([at]) => at > start && at <= end).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([at, gap]) => `${Math.round(gap)} ms at ${Math.round(at - start)} ms`)
       return {
+        seen, biggest,
         longestTask: round(Math.max(0, ...during.map(task => task[1]))), tasksOver50: during.length, sumTasks: round(during.reduce((sum, task) => sum + task[1], 0)),
         longestGap: round(gaps.at(-1)), gap95: Number(gaps[Math.ceil(gaps.length * 0.95) - 1].toFixed(1)), frames: gaps.length,
         lastPieceSent: round(sent - start), lastLineShown: round(shownAt === null ? null : shownAt - start), total: round(colouredAt === null ? null : colouredAt - start),

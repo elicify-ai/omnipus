@@ -154,7 +154,13 @@ case "$1" in
     ! git diff --quiet "$have" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: there was no repair to take out"; exit 1; }
     build B || { echo "INVALID: page B was not built"; exit 1; }
     nproc; uptime
-    node "$here/stream-measure.mjs" 500 ABBA "A=$keep/page-A" "B=$keep/page-B"
+    code=0
+    for slow in 1 4; do
+      echo "processor slowed down $slow times"
+      SLOW=$slow node "$here/stream-measure.mjs" 500 ABBAABBA "A=$keep/page-A" "B=$keep/page-B" || code=1
+    done
+    uptime
+    exit "$code"
     ;;
   panel)
     back
