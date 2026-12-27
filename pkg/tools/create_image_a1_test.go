@@ -197,7 +197,7 @@ func (a *a1Rig) success(res *ToolResult, path, savedAs, text string) {
 	if pic.Path != path || pic.Shown {
 		a.t.Fatalf("path=%q shown=%t, want %q and false", pic.Path, pic.Shown, path)
 	}
-	if savedAs == "" && pic.SavedAs != nil || savedAs != "" && (pic.SavedAs == nil || string(*pic.SavedAs) != savedAs) {
+	if savedAs == "" && pic.SavedAs != nil || savedAs != "" && (pic.SavedAs == nil || *pic.SavedAs != savedAs) {
 		a.t.Fatalf("SavedAs=%v, want %q (empty means absent)", pic.SavedAs, savedAs)
 	}
 	if res.ForLLM != text {
@@ -215,8 +215,9 @@ func a1PutStarts(t *testing.T, dir string, entries ...images.Input) []any {
 	paths := make([]any, len(entries))
 	for i, v := range entries {
 		// Deliberately misleading endings prove that type comes from content.
-		paths[i] = fmt.Sprintf("starting-%d.txt", i+1)
-		a1Write(t, filepath.Join(dir, paths[i].(string)), v.Data)
+		path := fmt.Sprintf("starting-%d.txt", i+1)
+		paths[i] = path
+		a1Write(t, filepath.Join(dir, path), v.Data)
 	}
 	return paths
 }
@@ -305,7 +306,7 @@ func TestA1CreateImageAcceptsAndNumbersAnOccupied255ByteName(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := strings.Repeat("😀", 62) + "äz.png"
-	want := strings.Repeat("😀", 61) + "ä (1).png"
+	want := strings.Repeat("😀", 61) + " (1).png"
 	a1Write(t, filepath.Join(a.outputDir(), original), []byte("original"))
 	args := a.args()
 	args["name"] = original

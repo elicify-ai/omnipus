@@ -3,11 +3,13 @@ package tools
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/elicify-ai/omnipus/pkg/providers/images"
 )
@@ -85,41 +87,104 @@ func TestA1CreateImageClassifiesUntypedCallerBuildFailureAsNotReached(t *testing
 	a1OneLogLine(t, logPath, "private proxy detail")
 }
 
-// FR-17–18, T-19/T-21: the log contains one call-correlated diagnostic
-// but not user descriptions, raw keys or picture bytes. Request-written
-// instrumentation, including its checksum, belongs to the provider lane.
+// FR-17–18, T-19/T-21: Create logs typed errors itself. The tool owns
+// the diagnostic for construction errors and untyped Create errors only.
 func TestA1CreateImageLogsSanitizedDiagnosticWithoutInputs(t *testing.T) {
-	a := a1NewRig(t)
-	logPath := a1Log(t)
 	const (
-		rawKey        = "sk-proj-SyntheticA1LoggingKeyNeverUsable"
-		prompt        = "A1_PRIVATE_PROMPT_9D702"
-		pictureMarker = "A1_PRIVATE_STARTING_PICTURE_BYTES_47D11"
-		diagnostic    = "A1_UPSTREAM_DIAGNOSTIC_074B6"
-		overLimit     = "A1_BEYOND_THE_DIAGNOSTIC_LIMIT_679A0"
+		keySuffix     = "SyntheticA1LoggingKeyNeverUsable"
+		rawKey        = "sk-proj-" + keySuffix
+		prompt        = "private test description for this picture"
+		pictureMarker = "private bytes in the starting picture"
+		diagnostic    = "test provider diagnostic with spaces"
+		overLimit     = "this marker is beyond the diagnostic limit"
+		providerError = "OpenRouter answered with an error. The picture may have been charged, so I didn't try again."
+		dropped       = "The connection to OpenRouter dropped before the picture arrived. It may have been charged, so I didn't try again."
 	)
-	body := append(a1PNG(t, 1, 1), pictureMarker...)
-	input := images.Input{Data: body, MIMEType: "image/png"}
-	args := a.args()
-	args["prompt"] = prompt
-	args["images"] = a1PutStarts(t, a.workDir(), input)
-	a.reply = func(context.Context) (images.Result, error) {
-		cause := fmt.Sprintf("%s %s %s %s", diagnostic, rawKey, strings.Repeat("a", 310), overLimit)
-		return images.Result{}, images.NewError(images.CaseProviderError, 502, cause)
+	cause := fmt.Sprintf("%s %s %s %s", diagnostic, rawKey, strings.Repeat("more details ", 30), overLimit)
+	for _, tc := range []struct {
+		name                               string
+		build, typed                       bool
+		logs                               int
+		kind, reason, instruction, outcome string
+	}{
+		{"typed Create", false, true, 0, "other", providerError, a1After, ""},
+		{"untyped Create", false, false, 1, "connection_dropped", dropped, a1After, "dropped"},
+		{"typed Caller", true, true, 1, "connection_dropped", a1NotReached, a1Before, "not_reached"},
+		{"untyped Caller", true, false, 1, "connection_dropped", a1NotReached, a1Before, "not_reached"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := a1NewRig(t)
+			logPath := a1Log(t)
+			body := append(a1PNG(t, 1, 1), pictureMarker...)
+			input := images.Input{Data: body, MIMEType: "image/png"}
+			args := a.args()
+			args["prompt"] = prompt
+			args["images"] = a1PutStarts(t, a.workDir(), input)
+			failure := errors.New(cause)
+			if tc.typed {
+				if tc.build {
+					failure = images.NewError(images.CaseNotReached, 0, cause)
+				} else {
+					failure = images.NewError(images.CaseProviderError, 502, cause)
+				}
+			}
+			if tc.build {
+				a.buildErr = failure
+			} else {
+				a.reply = func(context.Context) (images.Result, error) { return images.Result{}, failure }
+			}
+			a1Failure(t, a.run(args), tc.kind, tc.reason, tc.instruction)
+			if tc.build {
+				a.noSend(1, 0)
+			} else {
+				req := a1WantRequest("square", "medium", input)
+				req.Prompt = prompt
+				a.request(req)
+			}
+			a.noSavedFile()
+			if len(a.records) != 0 {
+				t.Fatal("a failed provider call was counted")
+			}
+			data, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, forbidden := range []string{rawKey, keySuffix, prompt, pictureMarker, base64.StdEncoding.EncodeToString(body), overLimit} {
+				if strings.Contains(string(data), forbidden) {
+					t.Errorf("log contains prohibited fixture marker %q", forbidden)
+				}
+			}
+			a1CheckToolDiagnostics(t, string(data), tc.logs, tc.outcome, diagnostic)
+		})
 	}
-	const reason = "OpenRouter answered with an error. The picture may have been charged, so I didn't try again."
-	a1Failure(t, a.run(args), "other", reason, a1After)
-	req := a1WantRequest("square", "medium", input)
-	req.Prompt = prompt
-	a.request(req)
-	a1OneLogLine(t, logPath, a1CallID, diagnostic, "502")
-	data, err := os.ReadFile(logPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, forbidden := range []string{rawKey, "SyntheticA1LoggingKeyNeverUsable", prompt, pictureMarker, base64.StdEncoding.EncodeToString(body), overLimit} {
-		if strings.Contains(string(data), forbidden) {
-			t.Errorf("log contains prohibited fixture marker %q", forbidden)
+}
+
+func a1CheckToolDiagnostics(t *testing.T, data string, wantCount int, outcome, marker string) {
+	t.Helper()
+	count := 0
+	for line := range strings.SplitSeq(data, "\n") {
+		if line == "" {
+			continue
 		}
+		var event struct {
+			Component string `json:"component"`
+			CallID    string `json:"call_id"`
+			Outcome   string `json:"outcome"`
+			Text      string `json:"provider_text"`
+		}
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatalf("fixture log must contain JSON lines: %v", err)
+		}
+		if event.Component != "create_image" {
+			continue
+		}
+		count++
+		// FR-18 limits the provider diagnostics to 300 characters after cleaning.
+		if event.CallID != a1CallID || event.Outcome != outcome || !strings.Contains(event.Text, marker) || utf8.RuneCountInString(event.Text) != 300 {
+			t.Errorf("tool diagnostic: call id %q, outcome %q, marker %t, %d characters; want %q/%q, marker and 300 characters", event.CallID, event.Outcome, strings.Contains(event.Text, marker), utf8.RuneCountInString(event.Text), a1CallID, outcome)
+		}
+	}
+	if count != wantCount {
+		t.Fatalf("tool diagnostic count = %d, want %d", count, wantCount)
 	}
 }

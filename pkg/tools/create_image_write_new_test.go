@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -37,11 +37,11 @@ func a1Entries(t *testing.T, dir string, want ...string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	for _, entry := range entries {
-		names = append(names, entry.Name())
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = entry.Name()
 	}
-	if !reflect.DeepEqual(names, want) {
+	if !slices.Equal(names, want) {
 		t.Fatalf("directory entries = %q, want %q", names, want)
 	}
 }
@@ -90,8 +90,8 @@ func TestA1WriteNewShortensOnlyTheStemAtRuneAndByteLimits(t *testing.T) {
 	for _, tc := range []struct{ label, asked, free, taken string }{
 		{"character limit", strings.Repeat("ä", 97) + ".png", strings.Repeat("ä", 96) + ".png", strings.Repeat("ä", 92) + " (1).png"},
 		{"exactly 100 characters", strings.Repeat("ä", 96) + ".png", strings.Repeat("ä", 96) + ".png", strings.Repeat("ä", 92) + " (1).png"},
-		{"byte limit", strings.Repeat("😀", 62) + "ää.png", strings.Repeat("😀", 62) + "ä.png", strings.Repeat("😀", 61) + "ä (1).png"},
-		{"exactly 255 bytes", strings.Repeat("😀", 62) + "äz.png", strings.Repeat("😀", 62) + "äz.png", strings.Repeat("😀", 61) + "ä (1).png"},
+		{"byte limit", strings.Repeat("😀", 62) + "ää.png", strings.Repeat("😀", 62) + "ä.png", strings.Repeat("😀", 61) + " (1).png"},
+		{"exactly 255 bytes", strings.Repeat("😀", 62) + "äz.png", strings.Repeat("😀", 62) + "äz.png", strings.Repeat("😀", 61) + " (1).png"},
 	} {
 		t.Run(tc.label, func(t *testing.T) {
 			dir := t.TempDir()

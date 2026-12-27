@@ -130,13 +130,11 @@ func TestA1CheckPictureRefusesAtTheFirstFailedValidation(t *testing.T) {
 	}
 }
 
-// FR-22, T-25, Created picture #6: without a GIF decoder, a real GIF
-// must be refused at the header stage.
-func TestA1CheckPictureRefusesGIFAsAnInvalidHeader(t *testing.T) {
-	// Use an encoded fixture instead of registering the GIF decoder in this
-	// package's test binary: registration changes which stage is observable.
+// FR-22, T-25, Created picture #6: the registered GIF decoder recognizes
+// the header, but GIF is not one of the allowed picture formats.
+func TestA1CheckPictureRefusesGIFAsAFormatMismatch(t *testing.T) {
 	_, err := checkPicture(a1GIF(t), "png", "jpeg", "webp")
-	if err == nil || err.Error() != "invalid image: image: unknown format" {
-		t.Fatalf("GIF error=%v, want invalid image header", err)
+	if want := "invalid image: format mismatch"; err == nil || err.Error() != want {
+		t.Fatalf("GIF error=%v, want %q", err, want)
 	}
 }

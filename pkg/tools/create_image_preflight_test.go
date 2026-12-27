@@ -75,12 +75,9 @@ func TestA1CreateImageRefusesBadParametersBeforeReadingSettings(t *testing.T) {
 		{"prompt", nil}, {"prompt", " \t\n"}, {"prompt", 3},
 		{"shape", "round"}, {"shape", 3}, {"quality", "ultra"}, {"quality", 3},
 		{"name", 3}, {"images", "one.jpg"}, {"images", []any{3}},
-	}
-	for _, name := range []string{"../boat.png", "a/b.png", `a\b.png`, "/tmp/b.png", "CON.png", "boat?.png", "boat .", "boat ", ".png", ".."} {
-		cases = append(cases, struct {
-			field string
-			value any
-		}{"name", name})
+		{"name", "../boat.png"}, {"name", "a/b.png"}, {"name", `a\b.png`},
+		{"name", "/tmp/b.png"}, {"name", "CON.png"}, {"name", "boat?.png"},
+		{"name", "boat ."}, {"name", "boat "}, {"name", ".png"}, {"name", ".."},
 	}
 	for _, tc := range cases {
 		t.Run(fmt.Sprintf("%s=%v", tc.field, tc.value), func(t *testing.T) {
@@ -208,7 +205,8 @@ func TestA1CreateImagePreflightChoosesEarlierOfTwoFailures(t *testing.T) {
 		}},
 		{"total before content", "other", a1Total, func(a *a1Rig, args map[string]any) {
 			p := make([]byte, (20<<20)/2)
-			args["images"] = a1PutStarts(a.t, a.workDir(), images.Input{Data: p}, images.Input{Data: p}, images.Input{Data: p}, images.Input{Data: append(p, 0)})
+			last := make([]byte, len(p)+1)
+			args["images"] = a1PutStarts(a.t, a.workDir(), images.Input{Data: p}, images.Input{Data: p}, images.Input{Data: p}, images.Input{Data: last})
 		}},
 		{"invalid content before output folder", "other", a1BadType, func(a *a1Rig, args map[string]any) {
 			args["images"] = a1PutStarts(a.t, a.workDir(), images.Input{Data: []byte("not PNG")})
@@ -282,17 +280,28 @@ func a1Permission(t *testing.T, res *ToolResult, wantCode string) {
 	}
 }
 
+func a1RelativeStartLink(t *testing.T, target, link string) {
+	t.Helper()
+	relative, err := filepath.Rel(filepath.Dir(link), target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linkErr := os.Symlink(relative, link); linkErr != nil {
+		t.Fatal(linkErr)
+	}
+}
+
 // FR-19, Starting pictures #7: a real image in a protected
 // fixture is refused under the unrestricted posture, by direct path and link.
 func TestA1CreateImageNeverSendsProtectedStartingPictures(t *testing.T) {
-	for _, route := range []string{"plain", "link", "allowed link control", "outside confined"} {
+	for _, route := range []string{"plain", "link", "allowed link control", "absolute link to allowed file", "outside confined"} {
 		t.Run(route, func(t *testing.T) {
 			a := a1NewRig(t)
 			args := a.args()
 			imagePath := filepath.Join(a.layout.Home, "master.key")
 			code := "protected_internal_file"
 			switch route {
-			case "allowed link control":
+			case "allowed link control", "absolute link to allowed file":
 				imagePath = filepath.Join(a.workDir(), "allowed.png")
 			case "outside confined":
 				imagePath = filepath.Join(a.layout.Outside, "not-in-work.png")
@@ -301,7 +310,11 @@ func TestA1CreateImageNeverSendsProtectedStartingPictures(t *testing.T) {
 			}
 			a1Write(t, imagePath, a.output)
 			arg := imagePath
-			if route == "link" || route == "allowed link control" {
+			switch route {
+			case "link", "allowed link control":
+				arg = "starting-link.png"
+				a1RelativeStartLink(t, imagePath, filepath.Join(a.workDir(), arg))
+			case "absolute link to allowed file":
 				arg = "starting-link.png"
 				if err := os.Symlink(imagePath, filepath.Join(a.workDir(), arg)); err != nil {
 					t.Fatal(err)
@@ -314,7 +327,11 @@ func TestA1CreateImageNeverSendsProtectedStartingPictures(t *testing.T) {
 				a.request(a1WantRequest("square", "medium", images.Input{Data: a.output, MIMEType: "image/png"}))
 				return
 			}
-			a1Permission(t, res, code)
+			if route == "absolute link to allowed file" {
+				a1Failure(t, res, "other", a1Open, a1Before)
+			} else {
+				a1Permission(t, res, code)
+			}
 			a.noSend(0, 0)
 			a.noSavedFile()
 			a1File(t, imagePath, a.output)
@@ -343,8 +360,8 @@ func TestA1CreateImageRefusesStartingPictureChangedBetweenCheckAndRead(t *testin
 				t.Fatal(err)
 			}
 			stamp := originalInfo.ModTime()
-			if err := os.Chtimes(alternate, stamp, stamp); err != nil {
-				t.Fatal(err)
+			if timeErr := os.Chtimes(alternate, stamp, stamp); timeErr != nil {
+				t.Fatal(timeErr)
 			}
 			alternateInfo, err := os.Stat(alternate)
 			if err != nil {
@@ -357,9 +374,7 @@ func TestA1CreateImageRefusesStartingPictureChangedBetweenCheckAndRead(t *testin
 			checkedPath := original
 			if route != "file exchanged" {
 				checkedPath = filepath.Join(a.workDir(), "starting-link.png")
-				if err := os.Symlink(original, checkedPath); err != nil {
-					t.Fatal(err)
-				}
+				a1RelativeStartLink(t, original, checkedPath)
 			}
 			tool := NewCreateImageTool(a.deps)
 			checked, refusal := tool.checkStartingPictures(a.ctx, []string{filepath.Base(checkedPath)})
@@ -374,9 +389,7 @@ func TestA1CreateImageRefusesStartingPictureChangedBetweenCheckAndRead(t *testin
 				}
 			case "link retargeted inside workspace", "link retargeted to protected fixture":
 				replacementLink := filepath.Join(a.workDir(), "replacement-link.png")
-				if err := os.Symlink(alternate, replacementLink); err != nil {
-					t.Fatal(err)
-				}
+				a1RelativeStartLink(t, alternate, replacementLink)
 				if err := os.Rename(replacementLink, checkedPath); err != nil {
 					t.Fatal(err)
 				}
