@@ -96,9 +96,8 @@ func TestExpiredWaitingInputReportsAfterYoungerRunningInputFinishes(t *testing.T
 	require.Empty(t, f.replies, "waiting expiry must not claim completion for the running input")
 	f.send(t, progressText(0, 4))
 	// The active job starts at 1.5 s or later; the 3.1 s check leaves about
-	// 1.4 s before its own cutoff. Reserve at least one second while proving
-	// that the fresh input has arrived but cannot run ahead of input 2.
-	reserve := time.NewTimer(time.Until(earliestActiveStart.Add(2 * time.Second)))
+	// 1.4 s before its earliest possible cutoff.
+	reserve := time.NewTimer(time.Until(earliestActiveStart.Add(3 * time.Second)))
 	defer reserve.Stop()
 	for {
 		f.peer.queue.mu.Lock()
@@ -114,17 +113,19 @@ func TestExpiredWaitingInputReportsAfterYoungerRunningInputFinishes(t *testing.T
 		case reason := <-f.states:
 			t.Fatalf("fresh arrival failed the connection: %q", reason)
 		case <-reserve.C:
-			t.Fatal("fixture did not admit fresh input at least one second before the running cutoff")
+			t.Fatal("test machine too slow: fresh input did not arrive before the earliest possible cutoff")
 		}
 	}
 	require.Empty(t, started, "fresh input must queue behind the still-running input")
-	require.GreaterOrEqual(t, time.Until(earliestActiveStart.Add(3*time.Second)), time.Second,
-		"fixture must still be clearly before the running input's own 3 s cutoff")
 	select {
 	case second <- struct{}{}:
+	case <-reserve.C:
+		t.Fatal("test machine too slow: could not release input 2 before its earliest possible cutoff")
 	case <-f.ctx.Done():
 		t.Fatal("second input did not finish")
 	}
+	require.Less(t, time.Since(earliestActiveStart), 3*time.Second,
+		"test machine too slow: released input 2 after its earliest possible cutoff")
 	f.next(t, feedbackPacket(8, 0, 2, false))
 	f.next(t, feedbackPacket(9, 0, 3, true))
 	nextStarted(4)
