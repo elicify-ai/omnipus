@@ -667,7 +667,7 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 **Calling the provider**
 - **FR-12**: Creating and changing MUST work with each offered connection.
 - **FR-13**: Each row MUST translate `shape` and `quality` for its provider and leave out what it does not support. MiniMax always gets a size. No provider's result is promised: if the saved picture has another shape than asked, the text for the agent MUST say so in one line, as in S-48. Square means that the sides differ by at most 5 %.
-- **FR-14**: One tool call MUST send at most one picture request: no repeat by the tool, redirect, `Idempotency-Key`, other provider or key; a new connection each time.
+- **FR-14**: One tool call MUST send at most one picture request: no repeat by the tool, redirect, `Idempotency-Key`, other provider or key; a new connection each time. OpenRouter may choose between its own hosts for the same model; that is not another provider in this sense.
 - **FR-15**: The whole picture request, the answer's content included, MUST take at most 660 seconds.
 - **FR-16**: Provider, account and address MUST be checked again right before sending, and Stop again after a sign-in refresh.
 - **FR-17**: Only the picture and three token numbers MUST be taken from an answer. An address in it is never opened.
@@ -973,7 +973,7 @@ The owner of a lane writes its pages; `docs-verifier` checks them.
 | DOC-04 | D | `docs/using-omnipus-ui.md` | "The chat area": waiting frame, row, "Change this picture", "Try again", the "Stopped" line |
 | DOC-05 | A | `docs/library.md` | Folder "images" of the working folder; no link for a picture outside a Library; the agent gets the path of an attached file |
 | DOC-06 | A | `docs/connectors.md`, `docs/connectors/` pages `line`, `wecom`, `dingtalk`, `google-chat`, `irc`, `whatsapp_native`, `feishu` | What arrives there, and that the picture is always saved in "images" of the working folder |
-| DOC-07 | A | `docs/security.md` | What is sent to the image provider |
+| DOC-07 | A | `docs/security.md` | What is sent to the image provider. With OpenRouter: it decides which host makes the picture, and the description and the starting pictures go to that host |
 | DOC-08 | B | `docs/operations/configuration.md`, `docs/operations/observability.md` | New key, removed keys and variable; entry type `image_call` |
 | DOC-09 | A | `docs/troubleshooting.md` | The lines of "Error lines" and what to do; provider text is in the log |
 | DOC-10 | A | `docs/calendar.md` | A one-time job that a restart interrupts runs again, and may make and charge a picture again |
