@@ -247,6 +247,7 @@ var errFieldLocked = errors.New("the field can't be edited right now (it is read
 // the code is only emptied: it gets keys, so that the page can move on to the next
 // field. The answer says what happened and never holds the code.
 const fillCodeJS = `function(site, code, keys) {
+  this.focus();
   if ((` + pageSiteJS + `)() !== site || !this.isConnected) { return 'changed'; }
   var tag = this.localName, kind = tag === 'textarea' ? HTMLTextAreaElement : HTMLInputElement;
   if (!(this instanceof kind)) { return 'other'; }
@@ -256,10 +257,9 @@ const fillCodeJS = `function(site, code, keys) {
     write.call(field, value);
     field.dispatchEvent(new Event('input', {bubbles: true}));
   }
-  this.focus();
   if (keys || this.maxLength > 0 && code.length > this.maxLength) {
     if (this.value !== '') { put(''); }
-    return 'keys';
+    return this.isConnected ? 'keys' : 'changed';
   }
   put(code);
   this.dispatchEvent(new Event('change', {bubbles: true}));
@@ -271,15 +271,27 @@ const fillCodeJS = `function(site, code, keys) {
 const plainCodeJS = `function(text) { return text.replace(/[\s\u2010-\u2015-]/g, '').toLowerCase(); }`
 
 // heldCodeJS says whether the page has the code: 'right', 'empty' or 'other'. A code
-// can also be spread over this field and the ones after it. A field that is gone
-// says nothing: the page went on.
-const heldCodeJS = `function(code) {
-  var plain = ` + plainCodeJS + `, holds = plain(this.value), all = plain(code);
-  if (!this.isConnected || holds === all) { return 'right'; }
-  if (holds === '') { return 'empty'; }
-  var fields = [...this.getRootNode().querySelectorAll('input:not([type=hidden])')];
-  var spread = plain(fields.slice(fields.indexOf(this)).map(field => field.value).join(''));
-  return all.startsWith(holds) && spread.startsWith(all) ? 'right' : 'other';
+// can also be spread over this field and the ones after it. When the field is gone, the
+// page went on, unless it shows a new field of the same kind without the code: 'new'.
+const heldCodeJS = `function(code) {` + domHelpersJS + `
+  var plain = ` + plainCodeJS + `, all = plain(code), gone = this, field = this;
+  function kind(el) { return [el.localName, el.type, el.name, el.maxLength, el.autocomplete].join(); }
+  if (!this.isConnected) {
+    field = null;
+    eachElement(this.ownerDocument, function(el) {
+      if (!field && kind(el) === kind(gone) && seen(el)) { field = el; }
+    });
+    if (!field) { return 'right'; }
+  }
+  var holds = plain(field.value);
+  if (holds === all) { return 'right'; }
+  if (holds !== '') {
+    var fields = [...field.getRootNode().querySelectorAll('input:not([type=hidden])')];
+    var spread = plain(fields.slice(fields.indexOf(field)).map(field => field.value).join(''));
+    if (all.startsWith(holds) && spread.startsWith(all)) { return 'right'; }
+  }
+  if (field !== this) { return 'new'; }
+  return holds === '' ? 'empty' : 'other';
 }`
 
 // fitsJoinedJS gets how many characters the code has as it was entered, and how
@@ -424,6 +436,13 @@ func (a *askedField) put(el *foundElement, p *pointer, text string, slowly bool)
 		return 0, codeError(why)
 	}
 
+	// Some pages put another field in this place once it has the focus.
+	if err = el.call(`function() { this.focus(); }`, nil); err != nil {
+		if isPageGone(err) {
+			err = errFieldChanged
+		}
+		return 0, err
+	}
 	var became string
 	el.sent = true
 	err = el.call(fillCodeJS, &became, a.site, text, slowly)
@@ -462,7 +481,7 @@ func (a *askedField) holds(el *foundElement, code string) error {
 		return nil
 	case errors.Is(err, context.Canceled), isCDPTimeout(err):
 		return err
-	case err != nil:
+	case err != nil, held == "new":
 		return codeError("the field could not be read afterwards. It is not known whether it holds the code")
 	case held == "empty":
 		return errors.New("the page emptied the field again")
