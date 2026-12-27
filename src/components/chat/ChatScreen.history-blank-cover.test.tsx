@@ -8,12 +8,10 @@
 // content) and its tail are not blank areas: coverage is demanded of the
 // content the list draws.
 //
-// The states below are the ones a person can come back to: the held row is
-// the first visible one (guard), the held row is row 0 while the view sits
-// further down (two row sizes), the view is at the end of the chat (guard),
-// and nothing is held at all with the history not marked loaded (scrolled
-// down, not at the end), and the browser cutting the real position off when
-// content shrinks. A new displayed message loads through the real newer-page
+// The cases hold the first visible row in place, reopen at two reading depths,
+// follow the live end, scroll with no certified history, or clamp a stale
+// browser position when content shrinks. A separate opening case combines an
+// older page with simultaneous growth. A new displayed message loads through the real newer-page
 // action in historical mode and the live frame handler when following latest;
 // neither path sets an average or calls an internal measurement function.
 // A minimal real memory router renders the route. The test emits a legal
@@ -26,20 +24,23 @@ import { AssistantRuntimeProvider, ThreadPrimitive } from '@assistant-ui/react'
 import { useOmnipusRuntime } from '@/lib/omnipus-runtime'
 import { queryClient } from '@/lib/queryClient'
 import { useChatStore } from '@/store/chat'
+import { useSessionStore } from '@/store/session'
 import { historyAttachSizing } from '@/lib/chat-history-sizing'
 import { VirtualizedMessageList } from './ChatMessageList'
 import { MAIN_ID, json } from '../../../tests/l1-room-ui/harness'
 import { resetStage1App, Stage1Network, stopStage1App } from '../../../tests/l1-room-ui/stage1-harness'
-import { drainVirtualScrollTimer, entry, expectValidPage, page, pos } from '../../../tests/chat-history-paging/fixtures'
+import { deferred, drainVirtualScrollTimer, entry, expectValidPage, page, pos } from '../../../tests/chat-history-paging/fixtures'
 import { installHistoryLayout } from '../../../tests/chat-history-paging/measurement-layout'
 import type { ServerFrame } from '@/lib/ws'
 
 let network: Stage1Network
 let layout: ReturnType<typeof installHistoryLayout>
+let deliverScrollWrites: boolean
 const path = `/api/v1/sessions/${MAIN_ID}/messages`
 
 beforeEach(() => {
   resetStage1App()
+  deliverScrollWrites = false
   network = new Stage1Network()
   layout = installHistoryLayout({ virtual: true, hidden: true })
   // Browsers emit a later scroll only for an actual position change, and
@@ -65,7 +66,16 @@ beforeEach(() => {
       if (clamped !== current) { scroll.set!.call(this, clamped); notifyScroll(this) }
       return clamped
     },
-    set(this: HTMLElement, value: number) { scroll.set!.call(this, value) },
+    set(this: HTMLElement, value: number) {
+      if (!deliverScrollWrites || this.getAttribute('aria-label') !== 'Conversation history') {
+        scroll.set!.call(this, value)
+        return
+      }
+      // A browser sends a scroll event for a changed scrollTop assignment too.
+      const before = this.scrollTop
+      scroll.set!.call(this, value)
+      if (this.scrollTop !== before) notifyScroll(this)
+    },
   })
   // A browser delivers programmatic scroll events after the layout call.
   Object.defineProperty(Element.prototype, 'scrollTo', { configurable: true, value(this: HTMLElement, first: ScrollToOptions | number, second?: number) {
@@ -97,11 +107,12 @@ async function renderWithRouter() {
   // RouterProvider renders its route, not arbitrary children. Loading the real
   // root route gives the list a genuine router subscription before the drive.
   const router = createRouter({ routeTree: createRootRoute({ component: RealRows }), history: createMemoryHistory({ initialEntries: ['/'] }) })
+  let mounted!: ReturnType<typeof render>
   await act(async () => {
     await router.load()
-    render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
+    mounted = render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>)
   })
-  return { emitRendered: () => router.emit({
+  return { unmount: mounted.unmount, emitRendered: () => router.emit({
     type: 'onRendered', fromLocation: router.state.location, toLocation: router.state.location,
     pathChanged: false, hrefChanged: false, hashChanged: false,
   }) }
@@ -143,36 +154,37 @@ function savedRows(topHeight: number, restHeight: number) {
   return sources
 }
 
-async function openReadingList(sources: ReturnType<typeof savedRows>, historical = true) {
+async function openReadingList(sources: ReturnType<typeof savedRows>, historical = true, sessionId = MAIN_ID) {
   const positions = Array.from({ length: ROWS }, (_, index) => pos(index + 1))
-  const response = page(sources, { sessionId: MAIN_ID, later: true, rows: ROWS, info: { limit: 100, min_rows: 20 } })
+  const response = page(sources, { sessionId, later: true, rows: ROWS, info: { limit: 100, min_rows: 20 } })
   expectValidPage(response, positions, ROWS)
-  network.respond('GET', path, () => json(response))
+  network.respond('GET', `/api/v1/sessions/${sessionId}/messages`, () => json(response))
   await act(async () => {
-    await useChatStore.getState().loadLatestHistory(MAIN_ID, { limit: 100, min_rows: 20 })
-    if (historical) useChatStore.getState().enterHistoryReading(MAIN_ID)
+    if (sessionId !== MAIN_ID) useSessionStore.setState({ activeSessionId: sessionId })
+    await useChatStore.getState().loadLatestHistory(sessionId, { limit: 100, min_rows: 20 })
+    if (historical) useChatStore.getState().enterHistoryReading(sessionId)
   })
-  const { emitRendered } = await renderWithRouter()
+  const { unmount } = await renderWithRouter()
   await observeLayout()
   const region = screen.getByRole('region', { name: 'Conversation history' })
   const content = region.querySelector<HTMLElement>('[data-history-content]')!
   const mounted = () => [...region.querySelectorAll<HTMLElement>('[data-index]')]
-  return { region, content, mounted, emitRendered }
+  return { region, content, mounted, unmount }
 }
 
 /** A displayed load, not a detached live arrival while reading history. */
-async function arriveOneMore(id: string) {
+async function arriveOneMore(id: string, sessionId = MAIN_ID) {
   const before = useChatStore.getState().messages.length
   if (useChatStore.getState().history.viewMode === 'historical') {
-    const newer = page([entry(101, { id })], { sessionId: MAIN_ID, earlier: true, rows: 1, info: { mode: 'newer', limit: 20, min_rows: 1, stop_reason: 'end' } })
+    const newer = page([entry(101, { id })], { sessionId, earlier: true, rows: 1, info: { mode: 'newer', limit: 20, min_rows: 1, stop_reason: 'end' } })
     expectValidPage(newer, [pos(101)], 1)
-    network.respond('GET', path, () => json(newer))
-    await act(async () => { await useChatStore.getState().loadNewerHistory(MAIN_ID, { limit: 20, min_rows: 1 }) })
+    network.respond('GET', `/api/v1/sessions/${sessionId}/messages`, () => json(newer))
+    await act(async () => { await useChatStore.getState().loadNewerHistory(sessionId, { limit: 20, min_rows: 1 }) })
     expect(useChatStore.getState().history.requests.newer, 'setup: the saved new message committed').toMatchObject({ status: 'idle', error: null })
   } else {
     await act(async () => {
       useChatStore.getState().handleFrame({
-        type: 'user_message', session_id: MAIN_ID, id, client_message_id: id,
+        type: 'user_message', session_id: sessionId, id, client_message_id: id,
         content: 'One more arrived row for the blank-cover control', timestamp: '2026-12-26T13:00:00Z', seq: 101,
       } as ServerFrame)
     })
@@ -212,41 +224,59 @@ it('guard: the held row is the first visible one and keeps its height on screen 
   assertVisibleCover(region, content, 'after the settled resizes')
 })
 
-it('row 0 held while the view is further down: the rows drawn cover the view when a message arrives', async () => {
-  const { region, content, mounted, emitRendered } = await openReadingList(savedRows(100, 300))
-  expect(region.scrollTop, 'setup: the list opens at the top with row 0 drawn').toBe(0)
-  expect(mounted().length, 'setup: rows are drawn at the top').toBeGreaterThan(0)
-  // In one act: the view is placed further down, the router reports the chat
-  // rendered, and the scroll event arrives — row 0 stays the held place.
+// Chat now opens at the recent end or restores the reader's visible message, so the router no longer moves a top-starting list far down while row 0 stays held.
+async function reopenAtReadingPlace(topHeight: number, restHeight: number, readerTop: number, sessionId: string) {
+  deliverScrollWrites = true
+  const opened = await openReadingList(savedRows(topHeight, restHeight), false, sessionId)
+  expect(opened.region.scrollTop, 'setup: the reader starts at the recent end').toBe(opened.region.scrollHeight - opened.region.clientHeight)
+  expect(opened.region.scrollTop, 'setup: the reading depth is above the recent end').toBeGreaterThan(readerTop)
   await act(async () => {
-    region.scrollTop = 5000
-    emitRendered()
-    fireEvent.scroll(region)
+    opened.region.scrollTop = readerTop
+    expect(opened.region.scrollTop, 'setup: the browser reached the specified depth without clamping').toBe(readerTop)
   })
+  // The reader's row is the invariant, not its estimated offset once the
+  // newly visible rows have been measured.
   await observeLayout()
+  expect(useChatStore.getState().history.viewMode, 'setup: scrolling up entered history reading').toBe('historical')
+  const original = firstVisibleRow(opened.region)
+  expect(Number(original?.dataset.index), 'setup: the held visible message is below row 0').toBeGreaterThan(0)
+  const held = original?.dataset.historyPosition
+  expect(held, 'setup: the held message is a saved occurrence').toMatch(/^hp1_/)
+  await act(async () => { opened.unmount() })
+  expect(screen.queryByRole('region', { name: 'Conversation history' }), 'setup: the reader left the chat').toBeNull()
+
+  const { emitRendered } = await renderWithRouter()
+  await act(async () => { emitRendered() })
+  await observeLayout()
+  const region = screen.getByRole('region', { name: 'Conversation history' })
+  const content = region.querySelector<HTMLElement>('[data-history-content]')!
+  return { region, content, held }
+}
+
+it('the same message is held on return further down: the rows drawn cover the view when a message arrives', async () => {
+  const sessionId = 'blank-cover-tall'
+  const { region, content, held } = await reopenAtReadingPlace(100, 300, 5000, sessionId)
   assertVisibleCover(region, content, 'after the view is placed, before the arrival')
-  await arriveOneMore('blank-cover-row0-tall-1')
+  expect(firstVisibleRow(region)?.dataset.historyPosition, 'reopening restores the same visible message').toBe(held)
+  await arriveOneMore('blank-cover-tall-1', sessionId)
   assertVisibleCover(region, content, 'when the message arrives')
   await observeLayout()
   await observeLayout()
   assertVisibleCover(region, content, 'after the settled resizes')
+  expect(firstVisibleRow(region)?.dataset.historyPosition, 'the newer page leaves the reader on the same message').toBe(held)
 })
 
-it('row 0 held far down in a much taller list: the rows drawn cover the view when a message arrives', async () => {
-  const { region, content, emitRendered } = await openReadingList(savedRows(400, 1400))
-  expect(region.scrollTop, 'setup: the list opens at the top').toBe(0)
-  await act(async () => {
-    region.scrollTop = 36512
-    emitRendered()
-    fireEvent.scroll(region)
-  })
-  await observeLayout()
+it('the same message is held on return far down in a much taller list: the rows drawn cover the view when a message arrives', async () => {
+  const sessionId = 'blank-cover-taller'
+  const { region, content, held } = await reopenAtReadingPlace(400, 1400, 36512, sessionId)
   assertVisibleCover(region, content, 'after the view is placed, before the arrival')
-  await arriveOneMore('blank-cover-row0-taller-1')
+  expect(firstVisibleRow(region)?.dataset.historyPosition, 'reopening restores the same visible message').toBe(held)
+  await arriveOneMore('blank-cover-taller-1', sessionId)
   assertVisibleCover(region, content, 'when the message arrives')
   await observeLayout()
   await observeLayout()
   assertVisibleCover(region, content, 'after the settled resizes')
+  expect(firstVisibleRow(region)?.dataset.historyPosition, 'the newer page leaves the reader on the same message').toBe(held)
 })
 
 it('guard: at the end of the chat the rows cover the view when a message arrives', async () => {
@@ -264,6 +294,70 @@ it('guard: at the end of the chat the rows cover the view when a message arrives
   await observeLayout()
   await observeLayout()
   assertVisibleCover(region, content, 'after the settled resizes')
+})
+
+// This is a constructed case: no cause is known in the product for the newest
+// 30 messages to grow together just as the first older page arrives.
+it('rows cover the view when an opening older page arrives as the newest messages grow', async () => {
+  deliverScrollWrites = true
+  layout.state.height = 749
+  layout.state.width = 1180
+  const all = savedRows(20, 20)
+  const olderRows = all.slice(0, 60)
+  const latestRows = all.slice(60)
+  const growing = new Set(all.slice(70).map(source => source.history_position!))
+  const latest = page(latestRows, { sessionId: MAIN_ID, earlier: true })
+  const older = page(olderRows, { sessionId: MAIN_ID, later: true, info: { mode: 'older', limit: 100, min_rows: 75 } })
+  expectValidPage(latest, latestRows.map(source => source.history_position!), 40)
+  expectValidPage(older, olderRows.map(source => source.history_position!), 60)
+
+  const olderResponse = deferred<Response>()
+  const olderCursors: string[] = []
+  network.respond('GET', path, ({ query }) => {
+    const before = new URLSearchParams(query).get('before')
+    if (!before) return json(latest)
+    olderCursors.push(before)
+    return olderResponse.promise
+  })
+  await act(async () => { await useChatStore.getState().loadLatestHistory(MAIN_ID) })
+  const { emitRendered } = await renderWithRouter()
+  await act(async () => { emitRendered(); layout.visibility(false) })
+  await observeLayout()
+  const region = screen.getByRole('region', { name: 'Conversation history' })
+  const content = region.querySelector<HTMLElement>('[data-history-content]')!
+  const visiblePositions = () => useChatStore.getState().messages.map(message => message.historyPosition)
+  const expectLatest = () => expect(useChatStore.getState().history.viewMode, 'opening without reader input stays in latest mode').toBe('latest')
+  expectLatest()
+  expect(visiblePositions(), 'setup: only the newest 40 messages have loaded').toStrictEqual(latestRows.map(source => source.history_position))
+  expect(olderCursors, 'setup: opening requested one contiguous older page without a reader scroll').toStrictEqual([pos(61)])
+  expect([...layout.state.rowHeights.values()], 'setup: all 100 physical heights start at 20 px').toStrictEqual(Array(100).fill(20))
+  expect(region.scrollTop, 'setup: the open is at the recent end').toBe(region.scrollHeight - region.clientHeight)
+
+  // Model one browser layout turn: the saved response and physical size
+  // changes become available together, before delivering any resize entries.
+  await act(async () => {
+    for (const position of growing) layout.state.rowHeights.set(position, 80)
+    olderResponse.resolve(json(older))
+  })
+  expect(visiblePositions(), 'the older page produced all 100 ordered messages').toStrictEqual(all.map(source => source.history_position))
+  expect([...layout.state.rowHeights.values()], 'only the 30 newest messages have grown to 80 px').toStrictEqual([...Array(70).fill(20), ...Array(30).fill(80)])
+  expect(useChatStore.getState().history.requests.older, 'the older read committed successfully').toMatchObject({ status: 'idle', error: null })
+  await observeLayout()
+  expectLatest()
+  assertVisibleCover(region, content, 'when the older page and growth arrive')
+
+  // Give the scroll-end timer and deferred layout time to settle, then
+  // sample through another second without moving the viewport by hand.
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 2000)) })
+  const drawnRange = () => [...region.querySelectorAll<HTMLElement>('[data-history-position]')].map(row => row.dataset.historyPosition)
+  const rested = drawnRange()
+  for (let sample = 0; sample <= 4; sample++) {
+    if (sample > 0) await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)) })
+    await observeLayout()
+    expectLatest()
+    assertVisibleCover(region, content, `at rest, sample ${sample + 1}`)
+    expect(drawnRange(), 'the rest window keeps the same ordered drawn messages').toStrictEqual(rested)
+  }
 })
 
 // Learn300px from real tall rows BEFORE loading the short tail. Reading mode
