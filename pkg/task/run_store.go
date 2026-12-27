@@ -545,6 +545,59 @@ func (s *Store) OpenRunForSession(taskID, sessionID string) (*TaskRun, error) {
 	return found, nil
 }
 
+// RebindOpenRun moves the open run of taskID bound to fromSession onto
+// toSession and returns the run as rebound (#1261, FR-022: the automatic
+// retry of a run continues that same run in the retry's session, so the
+// attendance router, the redirect stop and the screens find the run by the
+// session that is running now). Only SessionID changes: run id, start time,
+// kind, occurrence and recipients are carried forward, and the record is a
+// full copy, as CloseRun writes it.
+//
+// It runs under the per-task lock. A run bound to fromSession that is
+// already closed is refused with ErrRunAlreadyClosed; no run bound to
+// fromSession at all is ErrRunNotFound.
+func (s *Store) RebindOpenRun(taskID, fromSession, toSession string) (*TaskRun, error) {
+	if err := validateID(taskID); err != nil {
+		return nil, err
+	}
+	if fromSession == "" || toSession == "" {
+		return nil, fmt.Errorf("task: rebind run of task %q: session ids must not be empty", taskID)
+	}
+	mu := s.lock.Get(taskID)
+	mu.Lock()
+	defer mu.Unlock()
+	folded, err := s.foldRunsLocked(taskID)
+	if err != nil {
+		return nil, err
+	}
+	var open *TaskRun
+	closed := false
+	for _, r := range folded {
+		if r.SessionID != fromSession {
+			continue
+		}
+		if !r.IsOpen() {
+			closed = true
+			continue
+		}
+		if open == nil || r.StartedAt > open.StartedAt {
+			open = &r
+		}
+	}
+	if open == nil {
+		if closed {
+			return nil, fmt.Errorf("task: rebind run of task %q from session %q: %w", taskID, fromSession, ErrRunAlreadyClosed)
+		}
+		return nil, fmt.Errorf("task: rebind run of task %q from session %q: %w", taskID, fromSession, ErrRunNotFound)
+	}
+	rebound := *open
+	rebound.SessionID = toSession
+	if err := s.appendRunRecord(taskID, rebound, time.Now().UTC()); err != nil {
+		return nil, err
+	}
+	return &rebound, nil
+}
+
 // CloseRun appends the terminal record for runID: the SAME RunID with status
 // (must be StatusDone or StatusFailed — IsTerminal and IsValidRunStatus,
 // H4), result, and EndedAt stamped to now. The close record is a full copy

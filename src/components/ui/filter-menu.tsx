@@ -44,7 +44,7 @@ export function FilterMenu({ label, icon, options, align = 'start', disabled, cl
             <CaretDown size={11} className="shrink-0 opacity-60" aria-hidden="true" />
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align={align} className="max-h-64 max-w-[calc(100vw-var(--space-4))] overflow-y-auto">
+        <DropdownMenuContent align={align} collisionPadding={8} className="max-h-64 max-w-[calc(100vw-var(--space-4))] overflow-y-auto">
           {props.mode === 'single' && (
             <>
               <DropdownMenuItem onClick={() => props.onChange(null)} className="gap-[var(--space-2)]">

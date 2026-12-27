@@ -204,26 +204,19 @@ export function ModelPicker({
   }, [activeSessionId, activeAgentId, transcriptLastModel, historyLoaded, lastUserMessageAt,
     nextModel, activeAgentModel, activeAgentProvider, setNextModel, setNextEffort, modelOpening])
 
-  function onPickerChange(model: string) {
-    // provider clears here (omitted second arg → null); a grouped pick's
-    // onPairChange (below) immediately re-sets it in the same handler tick.
-    setNextModel(model || null, null, 'user')
-    // Either a non-empty pick (pin this model) or an explicit revert to ''
-    // (hand back to auto-follow) is the user's OWN action, not a derived
-    // seed — record which, so the re-seed effect above knows whether a later
-    // agent-only change is allowed to overwrite it.
-    modelOpening.current.source = model ? 'user' : 'auto'
-    // #1436: persist the session's latest explicit choice at pick time — no
-    // send or assistant response required. An empty pick clears the stored
-    // choice and keeps the field empty, using the agent default on send.
+  function clearModelField() {
+    setNextModel(null, null, 'user')
+    // Clearing is the user's own action, not a derived seed. Return to
+    // auto-follow so a later agent-only change may apply its default.
+    modelOpening.current.source = 'auto'
+    // Clear the session's explicit choice at once; no send or response required.
+    // Keep the field empty, using the agent default on send.
     // History and late agents must not refill it during this opening.
-    warnModelChoiceStorageFailure(writeSessionModelChoice(activeSessionId, model ? { model, provider: null } : null))
-    if (model === '') {
-      modelOpening.current.historyComplete = true
-      modelOpening.current.modelFilled = true
-      setNextEffort('', false)
-      addToast({ message: 'Reverted to agent default for next message', variant: 'default' })
-    }
+    warnModelChoiceStorageFailure(writeSessionModelChoice(activeSessionId, null))
+    modelOpening.current.historyComplete = true
+    modelOpening.current.modelFilled = true
+    setNextEffort('', false)
+    addToast({ message: 'Reverted to agent default for next message', variant: 'default' })
   }
 
   // H6 (provider hotfix 2026-10-13): the pick is the (provider, model) PAIR —
@@ -261,7 +254,7 @@ export function ModelPicker({
   function onSelectorChange(model: string) {
     // An empty pick hands the chat back to auto-follow (no switch to map).
     if (model === '') {
-      onPickerChange('')
+      clearModelField()
       return
     }
     effort.switcher.selectorHandlers.onChange(model)

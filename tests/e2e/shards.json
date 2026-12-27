@@ -249,7 +249,24 @@
         "tests/e2e/skills-tools-surfaces.spec.ts",
         "tests/e2e/mcp-learn-more-touch.spec.ts",
         "tests/e2e/library-active-workspace.spec.ts",
-        "tests/e2e/library-search-filters.spec.ts"
+        "tests/e2e/library-search-filters.spec.ts",
+        "tests/e2e/chat-scroll-settle.spec.ts",
+        "tests/e2e/chat-crash-measure-loop.spec.ts",
+        "tests/e2e/chat-hidden-measurement.spec.ts",
+        "tests/e2e/chat-code-block-keeps-place.spec.ts",
+        "tests/e2e/chat-message-order.late-pages.spec.ts",
+        "tests/e2e/chat-panel-keeps-place.spec.ts",
+        "tests/e2e/chat-helper-hand-back.spec.ts",
+        "tests/e2e/screen-alignment-2340.spec.ts",
+        "tests/e2e/screen-repair-boundaries-2340.spec.ts"
+      ]
+    },
+    {
+      "group": "ui-chat-roundtrip",
+      "key_slot": "a",
+      "port": 6086,
+      "specs": [
+        "tests/e2e/chat-crash-roundtrip.spec.ts"
       ]
     },
     {

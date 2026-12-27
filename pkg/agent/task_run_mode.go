@@ -147,6 +147,15 @@ func (te *TaskExecutor) captureRunRecipients(ctx context.Context, t *task.Task, 
 // captured recipients before the child is dispatched. Returns the child's
 // session id. A dispatch failure closes the opened run as failed.
 func (te *TaskExecutor) launchMainTaskRun(ctx context.Context, t *task.Task, occurrenceMs *int64, kind task.RunKind, initiatedBy *session.InitiatedBy) (string, error) {
+	return te.launchMainTaskRunFrom(ctx, t, occurrenceMs, kind, initiatedBy, "")
+}
+
+// launchMainTaskRunFrom is launchMainTaskRun for an automatic start:
+// failedSession is the session the task was bound to when the start claimed
+// it, so the automatic retry continues the failed attempt's open run in the
+// new child's session (#1261, FR-022; task_retry_starter.go::continueRetriedRun).
+// "" (a person's start) leaves runs as they are.
+func (te *TaskExecutor) launchMainTaskRunFrom(ctx context.Context, t *task.Task, occurrenceMs *int64, kind task.RunKind, initiatedBy *session.InitiatedBy, failedSession string) (string, error) {
 	if te == nil || te.launcher == nil {
 		return "", errors.New("task_executor: no session launcher configured")
 	}
@@ -179,6 +188,7 @@ func (te *TaskExecutor) launchMainTaskRun(ctx context.Context, t *task.Task, occ
 		return "", err
 	}
 	_ = te.activateTaskGoal(updated, launched.SessionID)
+	te.continueRetriedRun(t, failedSession, launched.SessionID)
 	run := te.openRun(t.ID, occurrenceMs, kind, launched.SessionID, recipients...)
 	te.captureTaskOrigin(updated, launched.SessionID, kind, run)
 	if _, err := te.launcher.Dispatch(ctx, launched.SessionID, launched.Generation); err != nil {

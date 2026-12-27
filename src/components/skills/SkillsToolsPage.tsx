@@ -25,7 +25,7 @@ import { PermissionCatalog } from './PermissionCatalog'
 import { SkillBrowser } from './SkillBrowser'
 import { SkillRowActions } from './SkillRowActions'
 import { TrustBlock } from './TrustBlock'
-import { skillItems, toolItems } from './skillsToolsModel'
+import { PROSE_MEASURE, skillItems, toolItems } from './skillsToolsModel'
 import { useSkillInstall } from './useSkillInstall'
 import { useExternalServices } from './useExternalServices'
 import { useSkillsTabNotices } from './useSkillsTabNotices'
@@ -139,7 +139,10 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
   )
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-[var(--space-3)] overflow-y-auto p-[var(--space-4)]">
+    <div className="h-full min-h-0 overflow-y-auto">
+      {/* The wireframe's page box: 1080 px with its margins, 16 px margins on a
+          phone and 24 px from there up; centred like the other pages. */}
+      <div className="mx-auto flex w-full max-w-[1080px] flex-col gap-[var(--space-3)] p-[var(--space-3)] sm:p-[var(--space-4)]">
       <PageHeader
         // The shell hamburger: shown while the sidebar is off screen, as on
         // every other screen (the release ScreenHeader carried it here).
@@ -173,10 +176,10 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
         }}
       />
       {install.cancelNotice && (
-        <Callout variant="info"><CalloutDescription>{install.cancelNotice}</CalloutDescription></Callout>
+        <Callout variant="info"><CalloutDescription className={PROSE_MEASURE}>{install.cancelNotice}</CalloutDescription></Callout>
       )}
       {install.stageError && (
-        <Callout variant="error"><CalloutDescription>{install.stageError}</CalloutDescription></Callout>
+        <Callout variant="error"><CalloutDescription className={PROSE_MEASURE}>{install.stageError}</CalloutDescription></Callout>
       )}
       {install.staging && (
         <section aria-label="Checking the skill" className="flex flex-wrap items-center gap-[var(--space-2)] rounded-md border border-[var(--color-border)] p-[var(--space-3)]">
@@ -210,7 +213,7 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
       )}
       {failures.length > 0 && (
         <Callout variant="error">
-          <CalloutDescription>{failureText}</CalloutDescription>
+          <CalloutDescription className={PROSE_MEASURE}>{failureText}</CalloutDescription>
           <CalloutActions>
             <Button size="sm" variant="outline" onClick={retryLoads}>Retry</Button>
           </CalloutActions>
@@ -323,7 +326,7 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
             {services.bypassNote}
             {services.serversQuery.isError && (
               <Callout variant="error">
-                <CalloutDescription>{`Could not load the services: ${loadErrorText(services.serversQuery.error).replace(/\.+$/, '')}.`}</CalloutDescription>
+                <CalloutDescription className={PROSE_MEASURE}>{`Could not load the services: ${loadErrorText(services.serversQuery.error).replace(/\.+$/, '')}.`}</CalloutDescription>
                 <CalloutActions>
                   <Button size="sm" variant="outline" onClick={() => void services.serversQuery.refetch()}>Retry</Button>
                 </CalloutActions>
@@ -355,6 +358,7 @@ export function SkillsToolsPage({ focusTool, focusSkill }: SkillsToolsPageProps 
           {webSettingsOpen && <IntegrationsSection part="search" />}
         </SheetContent>
       </Sheet>
+      </div>
     </div>
   )
 }

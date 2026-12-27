@@ -69,6 +69,16 @@ type LaunchRequest struct {
 	// Authorization.RemainingDepth. Nil means a person or the scheduler
 	// started the run.
 	Initiator *session.InitiatedBy
+	// Isolation is delegate.run's optional isolation request (#1979, the
+	// DelegateRunAction isolation field). Nil means no isolation was
+	// requested. Only a steered delegate launch honours it.
+	Isolation *IsolationRequest
+}
+
+// IsolationRequest names the repository a delegated child gets its own
+// isolated copy of (#1979 FR-001). Repo is relative to the workspace root.
+type IsolationRequest struct {
+	Repo string
 }
 
 // LaunchResult is SessionLauncher.Launch's output (I-2).

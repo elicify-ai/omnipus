@@ -573,13 +573,14 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
   // entries, never make an arbitrary slug selectable.
   if (catalogEmpty && constrainToCatalog && !allowFreeTextWhenEmpty && !manualOverride && catalogStatus !== 'loading') {
     const isGhost = variant === 'ghost'
+    const hint = emptyCatalogHint ?? 'No models available — connect a provider first'
     return (
       <div
         data-testid={triggerTestId}
-        aria-disabled="true"
+        aria-disabled={isGhost ? undefined : true}
         className={
           isGhost
-            ? 'flex items-center gap-[var(--space-1)] h-7 rounded-md px-[var(--space-1)] text-[length:var(--type-utility-xs-size)] cursor-not-allowed opacity-70'
+            ? 'flex w-full min-w-0 items-center gap-[var(--space-1)] h-7 pointer-coarse:min-h-[var(--target-touch-minimum)] rounded-md px-[var(--space-1)] text-[length:var(--type-utility-xs-size)] cursor-not-allowed opacity-70'
             : 'flex w-full items-center gap-[var(--space-2)] h-10 rounded-md border px-[var(--space-2-5)] py-[var(--space-2)] text-[length:var(--type-body-compact-size)] cursor-not-allowed opacity-70'
         }
         style={
@@ -592,8 +593,8 @@ export function ModelSelector({ models, value, valueProvider, onChange, placehol
               }
         }
       >
-        <span className="truncate text-[length:var(--type-utility-xs-size)] flex-1">
-          {emptyCatalogHint ?? 'No models available — connect a provider first'}
+        <span title={isGhost ? hint : undefined} className="truncate text-[length:var(--type-utility-xs-size)] flex-1">
+          {hint}
         </span>
         {onRetryCatalog && (
           <Button

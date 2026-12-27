@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Brain, ArrowUp, ArrowDown, X, Warning } from '@phosphor-icons/react'
+import { ArrowUp, ArrowDown, X, Warning } from '@phosphor-icons/react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { IconButton } from '@/components/ui/icon-button'
@@ -554,16 +554,8 @@ export function MemorySection(): React.ReactElement {
 
   return (
     <section className="space-y-[var(--space-2-5)]">
-      <div className="flex items-center justify-between">
-        <h3 className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)] flex items-center gap-[var(--space-1)]">
-          <Brain size={14} className="text-[var(--color-muted)]" />
-          Memory &amp; Recap
-        </h3>
-      </div>
-
       <Card className="p-[var(--space-3)] space-y-[var(--space-3)]">
         <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-relaxed">
-          Global settings for automatic session recap (context compaction).
           These settings apply across all workspaces and agents.
         </p>
 

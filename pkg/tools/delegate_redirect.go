@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 )
 
@@ -87,6 +88,12 @@ func (t *DelegateTool) executeRedirect(ctx context.Context, args map[string]any)
 	// D2's preserved row; the same non-error reasoning as executeStopAll's
 	// "already terminal": an error here drives agents into retry loops).
 	if rec.Terminal() {
+		// #1979 C-1 / S-1: a helper whose isolated copy is gone cannot be
+		// resumed, so the advice below would be wrong; it gets the refusal
+		// resume gives. A helper that never had a copy keeps today's text.
+		if refusal := session.FinalEndRefusalFor(rec); refusal != nil {
+			return ErrorResult("delegate: redirect: " + refusal.ToolText("redirect"))
+		}
 		return NewToolResult(fmt.Sprintf(
 			"Session %s has already finished (%s) — nothing was replaced. Use action=\"resume\" to start its next round.",
 			sessionID, rec.State,

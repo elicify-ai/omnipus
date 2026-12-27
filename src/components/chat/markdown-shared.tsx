@@ -23,7 +23,8 @@
 // live path is handled by memoizeMarkdownComponents wrapping these — not by the
 // renderer — so no prop forwarding is required here.
 
-import type { ComponentPropsWithoutRef, CSSProperties, ReactNode } from 'react'
+import { createContext, useContext } from 'react'
+import type { ComponentPropsWithoutRef, ComponentPropsWithRef, CSSProperties, ReactNode } from 'react'
 import type { Components } from 'react-markdown'
 import { ShikiHighlighter, createJavaScriptRegexEngine } from 'react-shiki'
 import { ChatImage } from './ChatImage'
@@ -284,29 +285,51 @@ export { MermaidDiagram }
 // render would rebuild it on every keystroke of a streaming message.
 const shikiRegexEngine = createJavaScriptRegexEngine({ forgiving: true })
 
+const PlainCode = createContext('')
+
+/**
+ * The box of a code block. The highlighted code, its second child, arrives after
+ * the first paint, or never if highlighting fails. Until then the plain code
+ * stands in its exact place, with the scroll bar of a long line. An empty box
+ * would be shorter, and a list that draws the row again would take the next row
+ * for the reader's place.
+ */
+function CodeBox({ children, ...box }: ComponentPropsWithRef<'div'>) {
+  const plain = useContext(PlainCode)
+  const highlighted = Array.isArray(children) && children[1]
+  return (
+    <div {...box} data-plain-code={highlighted ? undefined : plain}>
+      {children}
+    </div>
+  )
+}
+
 export function ShikiCodeBlock({ language, code }: { language: string | undefined; code: string }) {
   return (
-    <ShikiHighlighter
-      language={language || 'text'}
-      engine={shikiRegexEngine}
-      theme="vitesse-dark"
-      addDefaultStyles={false}
-      className="!bg-[var(--color-surface-2)] !rounded-b-md overflow-x-auto block w-full"
-      style={{
-        padding: 'var(--space-2-5) var(--space-3)',
-        fontSize: 'var(--type-code-size)',
-        // --font-line-height-body (1.6), not --type-code-line-height: the code
-        // token resolves to --font-line-height-compact (1.4), which visibly
-        // crowds a code block against the 1.65 this replaced. Checked by
-        // rendering all three side by side. LibraryCodePreview made the same
-        // call for the same reason, so both code surfaces now agree.
-        lineHeight: 'var(--font-line-height-body)',
-        fontFamily: 'var(--type-code-family)',
-        margin: 0,
-      }}
-    >
-      {code}
-    </ShikiHighlighter>
+    <PlainCode value={code}>
+      <ShikiHighlighter
+        as={CodeBox}
+        language={language || 'text'}
+        engine={shikiRegexEngine}
+        theme="vitesse-dark"
+        addDefaultStyles={false}
+        className="!bg-[var(--color-surface-2)] !rounded-b-md overflow-x-auto block w-full data-plain-code:before:block data-plain-code:before:whitespace-pre data-plain-code:before:font-mono data-plain-code:before:content-[attr(data-plain-code)]"
+        style={{
+          padding: 'var(--space-2-5) var(--space-3)',
+          fontSize: 'var(--type-code-size)',
+          // --font-line-height-body (1.6), not --type-code-line-height: the code
+          // token resolves to --font-line-height-compact (1.4), which visibly
+          // crowds a code block against the 1.65 this replaced. Checked by
+          // rendering all three side by side. LibraryCodePreview made the same
+          // call for the same reason, so both code surfaces now agree.
+          lineHeight: 'var(--font-line-height-body)',
+          fontFamily: 'var(--type-code-family)',
+          margin: 0,
+        }}
+      >
+        {code}
+      </ShikiHighlighter>
+    </PlainCode>
   )
 }
 

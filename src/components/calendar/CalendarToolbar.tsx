@@ -11,6 +11,8 @@
  * Layout (container-query breakpoint relative to the `@container` wrapper the
  * host CalendarScreen provides):
  *   Wide (≥42rem, @2xl): ONE ROW — [prev today next] [title] ·· [Month Week Day] [New task]
+ *                       The actions take a second row when the whole title would not fit
+ *                       beside them (touch-size controls in a docked panel).
  *   Narrow (<42rem):     nav+title row; actions below: [views] [agent filter] [New task]
  *                       The action group wraps when its controls cannot fit one row.
  *   42rem is 588px at the default 14px root; its pixel equivalent changes
@@ -171,7 +173,9 @@ export function CalendarToolbar({
           // line and the view tabs/New-task overflowed off-screen (FR-007/I-9).
           'w-full min-w-0',
           // Wide (@2xl+): grow to push the view tabs + New-task to the far right.
-          '@2xl:flex-1 @2xl:w-auto',
+          // Never narrower than its content, so the period stays whole and the
+          // action group moves to its own row when both do not fit (touch sizes).
+          '@2xl:flex-1 @2xl:w-auto @2xl:min-w-max',
         )}
       >
         {/* prev */}
@@ -233,13 +237,14 @@ export function CalendarToolbar({
           <CaretRight size={15} weight="bold" />
         </IconButton>
 
-        {/* Period title — grows to consume remaining space in row 1 */}
+        {/* Period title — grows to consume remaining space in row 1. Always
+            readable in full: on a narrow row it wraps, it is never cut off. */}
         <h2
           data-testid="calendar-title"
           className={cn(
-            'ml-[var(--space-1)] flex-1 min-w-0',
+            'ml-[var(--space-1)] flex-1 min-w-0 @2xl:min-w-max',
             'text-[length:var(--type-body-compact-size)] font-headline font-semibold',
-            'text-[var(--color-secondary)] truncate',
+            'text-[var(--color-secondary)] @2xl:whitespace-nowrap',
           )}
         >
           {title}
@@ -249,11 +254,12 @@ export function CalendarToolbar({
       {/* ── Row 2: view switcher + agent filter + New task ──────────────────
           `order-3` keeps this group after row 1 in document order.
           On narrow: `w-full` → own row; wrap controls rather than clip them.
-          On wide (@2xl+): `w-auto` → same row as the nav group. */}
+          On wide (@2xl+): `w-auto` → same row as the nav group when both fit,
+          otherwise its own row, kept at the right edge. */}
       <div
         className={cn(
           'flex flex-wrap items-center gap-[var(--space-1)] order-3',
-          'w-full @2xl:w-auto',
+          'w-full @2xl:w-auto @2xl:ml-auto',
           'justify-between @2xl:justify-end',
         )}
       >

@@ -89,15 +89,15 @@ describe('MemorySection', () => {
   it('renders a loading skeleton while fetching', () => {
     vi.mocked(fetchMemorySettings).mockReturnValue(new Promise(() => {}))
     renderSection()
-    // Skeleton is rendered via animate-pulse — check the section heading is absent
-    expect(screen.queryByText('Memory & Recap')).toBeNull()
+    // The loaded form control stays absent while the settings fetch is pending.
+    expect(screen.queryByRole('switch', { name: /^Auto recap$/i })).toBeNull()
   })
 
   it('renders all settings fields once data loads', async () => {
     renderSection()
 
-    // Section heading
-    await screen.findByText('Memory & Recap')
+    // Wait for the loaded form control.
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     // Toggle fields (rendered as buttons with role=switch)
     expect(screen.getByRole('switch', { name: /auto recap/i })).toBeInTheDocument()
@@ -128,7 +128,7 @@ describe('MemorySection', () => {
 
   it('does NOT render the allow-list editor or USD budget field', async () => {
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     expect(screen.queryByText(/recap model allow-list/i)).toBeNull()
     expect(screen.queryByLabelText(/daily budget/i)).toBeNull()
@@ -137,7 +137,7 @@ describe('MemorySection', () => {
 
   it('shows idle-timeout field only when auto_recap_enabled is true', async () => {
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     // Initially hidden
     expect(screen.queryByLabelText('Idle timeout')).toBeNull()
@@ -151,7 +151,7 @@ describe('MemorySection', () => {
 
   it('shows bootstrap rate-limit field only when bootstrap_recap_enabled is true', async () => {
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     // Initially hidden
     expect(screen.queryByLabelText('Bootstrap recap rate limit')).toBeNull()
@@ -173,7 +173,7 @@ describe('MemorySection', () => {
     })
 
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     // Turn on auto recap
     const autoRecapToggle = screen.getByRole('switch', { name: /auto recap/i })
@@ -206,7 +206,7 @@ describe('MemorySection', () => {
     vi.mocked(fetchMemorySettings).mockResolvedValue(initial)
 
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     expect(screen.getByTestId('recap-model-trigger')).toHaveTextContent('google/gemini-2.5-flash')
     expect(screen.getByTestId('recap-fallback-row-anthropic/claude-3.5-haiku')).toBeInTheDocument()
@@ -235,7 +235,7 @@ describe('MemorySection', () => {
     })
 
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     // F1 / FR-011/015: a clean form has no Save; make a real scalar draft.
     fireEvent.click(screen.getByRole('switch', { name: /auto recap/i }))
@@ -256,7 +256,7 @@ describe('MemorySection', () => {
     })
 
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     fireEvent.click(screen.getByRole('switch', { name: /auto recap/i }))
     fireEvent.change(screen.getByLabelText('Idle timeout'), { target: { value: '45' } })
@@ -292,7 +292,7 @@ describe('MemorySection', () => {
     })
 
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     // The fallback row should be visible
     expect(screen.getByTestId('recap-fallback-row-anthropic/claude-3.5-haiku')).toBeInTheDocument()
@@ -306,7 +306,7 @@ describe('MemorySection', () => {
     })
 
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     const removeBtn = screen.getByTestId('recap-fallback-remove-anthropic/claude-3.5-haiku')
     fireEvent.click(removeBtn)
@@ -324,7 +324,7 @@ describe('MemorySection', () => {
     })
 
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     // Open the primary model selector popover
     const trigger = screen.getByTestId('recap-model-trigger')
@@ -353,7 +353,7 @@ describe('MemorySection', () => {
     })
 
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     // Open the "add fallback" ModelSelector popover
     const addTrigger = screen.getByTestId('recap-fallback-add-trigger')
@@ -400,7 +400,7 @@ describe('MemorySection', () => {
     })
 
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     // auto_recap_enabled=true means the toggle is checked
     const autoRecapToggle = screen.getByRole('switch', { name: /auto recap/i })
@@ -459,7 +459,7 @@ describe('MemorySection — H6 R2 duplicate-provider picks', () => {
       acknowledge = resolve
     }))
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     // Pick gpt-6.1-sol under openai-chatgpt (the second row).
     fireEvent.click(screen.getByTestId('recap-model-trigger'))
@@ -515,7 +515,7 @@ describe('MemorySection — H6 R2 duplicate-provider picks', () => {
     })
 
     renderSection()
-    await screen.findByText('Memory & Recap')
+    await screen.findByRole('switch', { name: /^Auto recap$/i })
 
     fireEvent.click(screen.getByTestId('recap-fallback-add-trigger'))
     const rows = await vi.waitFor(() => optionRowsFor('gpt-6.1-sol'))
