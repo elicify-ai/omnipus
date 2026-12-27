@@ -253,6 +253,8 @@ While the full content loads, the preview stays visible. If loading fails for a 
 
 Full content you load is kept only while you stay in the chat. Leaving the chat releases it, and opening the item again reads it afresh. When the chat's history is refreshed or reloaded, an open item is read again so you always see the current saved version.
 
+If a result shows the label **Hidden** or the sentence **This text is hidden because Protection is set to High.**, loading did not fail and nothing needs a retry. With the **Defense level** at **High**, text from files, web pages and searches is hidden from you and from the agent. Opening the row does not bring it back. To read such text again, an admin chooses **Low** or **Medium** under **Settings → Protection** and the agent repeats the step. Results that are already hidden stay hidden.
+
 ### Answering a question card
 
 When an agent asks you questions, a card docks above the message box with one tab per question. The card shows the name of the agent that asks; if the name is not available, it shows the agent's internal id instead. Every question can be answered with the keyboard alone:
