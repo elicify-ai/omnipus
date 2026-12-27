@@ -127,9 +127,12 @@
 #done final-without-repair ours page bash scripts/proof-1772/final.sh without-repair
 #done final-other-screens ours unit bash scripts/proof-1772/final.sh other-screens
 #not-started final-chat-tests ours unit bash scripts/proof-1772/final.sh chat-tests
-final-types-lint-guards ours unit-go bash scripts/proof-1772/final.sh types-lint-guards
+#done final-types-lint-guards ours unit-go bash scripts/proof-1772/final.sh types-lint-guards
 #not-started final-pages ours page bash scripts/proof-1772/final.sh pages
 #not-started final-panel ours gateway bash scripts/proof-1772/final.sh panel
-final-without-repair ours page bash scripts/proof-1772/final.sh without-repair
-final-code-block ours page bash scripts/proof-1772/final.sh code-block
+#done final-without-repair ours page bash scripts/proof-1772/final.sh without-repair
+#done final-code-block ours page bash scripts/proof-1772/final.sh code-block
 #not-started final-other-screens ours unit bash scripts/proof-1772/final.sh other-screens
+final-streaming ours page bash scripts/proof-1772/final.sh streaming
+final-scroll-rest ours page bash scripts/proof-1772/final.sh scroll-rest
+final-scroll-rest-without ours page bash scripts/proof-1772/final.sh scroll-rest without

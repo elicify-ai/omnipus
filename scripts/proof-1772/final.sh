@@ -70,6 +70,25 @@ case "$1" in
     ! git diff --quiet "$have" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: there was no repair to take out"; exit 1; }
     npx playwright test tests/e2e/chat-code-block-keeps-place.spec.ts --config "$here/final.config.ts" ${LIST:+--list}
     ;;
+  scroll-rest) # the scroll tests, with the repair or (second word: without) with it taken out
+    back
+    if [ "${2:-}" = without ]; then git checkout -q "$joined" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: the repair could not be taken out"; exit 1; }; fi
+    sha256sum src/components/chat/markdown-shared.tsx tests/e2e/chat-scroll-settle.spec.ts
+    npx playwright test tests/e2e/chat-scroll-settle.spec.ts --config "$here/final.config.ts" ${LIST:+--list}
+    ;;
+  streaming) # a measurement, no test: A is the final version, B the same with the repair taken out
+    back
+    build() {
+      sha256sum src/components/chat/markdown-shared.tsx
+      HARNESS_SCROLL_SETTLE_OUT="$keep/page-$1" HARNESS_BUILD_ID="$1" npx vite build --config tests/e2e/fixtures/chat-scroll-settle-harness/vite.config.ts --logLevel error && [ -s "$keep/page-$1/index.html" ]
+    }
+    build A || { echo "INVALID: page A was not built"; exit 1; }
+    git checkout -q "$joined" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: the repair could not be taken out"; exit 1; }
+    ! git diff --quiet "$have" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: there was no repair to take out"; exit 1; }
+    build B || { echo "INVALID: page B was not built"; exit 1; }
+    nproc; uptime
+    node "$here/stream-measure.mjs" 500 ABBA "A=$keep/page-A" "B=$keep/page-B"
+    ;;
   panel)
     back
     sha256sum tests/e2e/chat-panel-keeps-place.spec.ts
