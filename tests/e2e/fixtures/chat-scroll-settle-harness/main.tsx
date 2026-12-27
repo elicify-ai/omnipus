@@ -90,7 +90,7 @@ declare const __HARNESS_BUILD_ID__: string
 // code PLUS one successful tool call — so the row the specs assert
 // drawn/highlighted/visible can be tracked across its real highlight growth.
 // Its read_file card is visible even before the verbose switch.
-const spec = JSON.parse(decodeURIComponent(location.hash.slice(1))) as { rows: string | string[]; h: number; w: number; olderDelayMs?: number }
+const spec = JSON.parse(decodeURIComponent(location.hash.slice(1))) as { rows: string | string[]; h: number; w: number; olderDelayMs?: number; routeHistory?: boolean }
 const expandLongRows = (directive: string): string[] => {
   const [tag, countS, everyS, firstS, lastS, growS] = directive.split(':')
   if (tag !== '@long') throw new Error(`HARNESS: unknown rows directive ${directive}`)
@@ -227,7 +227,7 @@ document.adoptedStyleSheets = [sheet]
 // every `before` request returns the page_limit entries immediately older, with
 // mode 'older' and no overlap with the before position (the store's
 // validateReadDomain checks both). has_earlier walks down to the first page.
-const page: FixturePage = window.__page ?? buildPage(entries.length - Math.min(100, entries.length), entries.length, 'latest', entries.length > 100, false)
+const page = spec.routeHistory ? undefined : window.__page ?? buildPage(entries.length - Math.min(100, entries.length), entries.length, 'latest', entries.length > 100, false)
 function buildPage(start: number, end: number, mode: 'latest' | 'older', hasEarlier: boolean, hasLater: boolean): FixturePage {
   const slice = entries.slice(start, end)
   // next_before/next_after mirror has_earlier/has_later exactly as the
@@ -252,10 +252,14 @@ function buildPage(start: number, end: number, mode: 'latest' | 'older', hasEarl
 // empty answer (the page renders and settles with empty data everywhere).
 const SESSIONS_PAGE = { sessions: [] } // not-wire-format: generated schema SessionPage — an empty first page, no cursor, no partial errors
 const EMPTY_LISTS = new Set(['/api/v1/skills', '/api/v1/commands', '/api/v1/agents', '/api/v1/workspaces'])
-window.fetch = async (input) => {
+const browserFetch = window.fetch.bind(window)
+window.fetch = async (input, init) => {
   const url = new URL(String(input instanceof Request ? input.url : input), location.origin)
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
   if (url.pathname === `/api/v1/sessions/${SID}/messages`) {
+    // Opt-in: put the synthetic history response on the browser transport so a
+    // spec can release it on an observed condition instead of a fixed delay.
+    if (spec.routeHistory) return browserFetch(input, init)
     const before = url.searchParams.get('before')
     if (!before) return json(page)
     const boundary = entries.findIndex(entry => entry.history_position === before)
@@ -297,8 +301,8 @@ void (async () => {
   useSessionStore.getState().setActiveSession(SID, 'mia')
   await useChatStore.getState().loadLatestHistory(SID, { limit: 100, min_rows: 20 })
   const loaded = useChatStore.getState()
-  if (!loaded.history.historyLoaded || loaded.history.readerPositions.length !== page.entries.length) {
-    throw new Error(`HARNESS: history failed to load its ${page.entries.length} fixture sources (${loaded.history.readerPositions.length} loaded; ${loaded.messages.length} display rows; latest status ${loaded.history.requests.latest.status})`)
+  if (!loaded.history.historyLoaded || (page && loaded.history.readerPositions.length !== page.entries.length)) {
+    throw new Error(`HARNESS: history failed to load its ${page?.entries.length ?? 'routed'} fixture sources (${loaded.history.readerPositions.length} loaded; ${loaded.messages.length} display rows; latest status ${loaded.history.requests.latest.status})`)
   }
   ;window.__store = useChatStore
   ;window.__prefs = useChatPreferencesStore
