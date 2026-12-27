@@ -434,9 +434,6 @@ func TestNear_NoResolverIsARefusalNotASilentEmptyNeighbourhood(t *testing.T) {
 // missing-Resolve case it must be REFUSED, with code index_unavailable and the
 // same wording as the missing-Resolve refusal (#2362),
 // never answered as a "complete" neighbourhood of the start note alone.
-//
-// Red until the product code refuses this state (#2362; the near.go change
-// accompanies these tests).
 func TestNear_SeedFoundByRecordNumberButNoPathLookupRefuses(t *testing.T) {
 	f := gardenCorpus(t)
 	d := f.deps()
@@ -557,6 +554,14 @@ func TestNear_ExceedingTheBoundRefusesNamingTheRemedy(t *testing.T) {
 		t.Fatalf("the remedy names a filter, which does not shrink a scan `type`/`kind` cannot "+
 			"narrow in the first place: %q", *p.Fix)
 	}
+	// The advice on what helps above the link limit (docs/knowledge.md,
+	// "Notes around a note"; the hop_traversal_bound_exceeded contract text):
+	// a smaller knowledge base, or reading the neighbourhood a few
+	// knowledge_read calls at a time.
+	if !containsFold(*p.Fix, "smaller knowledge base") || !containsFold(*p.Fix, "knowledge_read") {
+		t.Fatalf("the remedy must say what helps above the link limit — a smaller knowledge "+
+			"base, or reading the neighbourhood a few knowledge_read calls at a time: %q", *p.Fix)
+	}
 }
 
 // bulkAttachments writes n attachment rows (indexed non-note files) directly,
@@ -594,8 +599,8 @@ func bulkAttachments(t *testing.T, store propindex.Store, n int) {
 
 // TestNear_FiftyThousandAttachmentsDoNotTripTheEdgeBound — the attachment
 // row: the hop bound counts STORED EDGE ROWS
-// the walk reads — relations, and after the fix ordinary links in bodies and
-// header fields — never FILES. A knowledge base holding more attachments than
+// the walk reads — relations and ordinary links in bodies and header fields —
+// never FILES. A knowledge base holding more attachments than
 // the bound allows edges, with only a few notes and links, must answer a
 // `near` asked with a record type normally, never refuse for a file count.
 //

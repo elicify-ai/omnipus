@@ -1,7 +1,7 @@
 // Omnipus — issue #2362: `near`/hops must walk by NOTE PATH and follow
 // ordinary links (body and undeclared header fields), and relation identity
 // must be TYPE-qualified, not the bare record number. This file is the shared
-// fixture for the green and red test files beside it.
+// fixture for the companion test files beside it.
 //
 // ORACLE SOURCES (never the code's own output):
 //   - issue #2362 body + comments (fault reports: near/filter/grouping all

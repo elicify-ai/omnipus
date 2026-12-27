@@ -4,10 +4,9 @@
 // with a neighbourhood that is silently one edge short.
 //
 // The walk-level half lives in pkg/records/knowledgefind
-// (near_cancel_walk_test.go), at the walk's own context check. This row stays
-// green today — a later step happens to notice the dead context and refuses —
-// and must stay green after the walk learns to notice it itself, so the two
-// halves pin the same contract from both heights.
+// (near_cancel_walk_test.go), at the walk's own context check. This row pins
+// the same contract from the caller's side, so the two halves agree from both
+// heights.
 //
 // The index is real; the only injection is the moment of the cancellation:
 // the shared context is cancelled from inside the notes-only point lookup of

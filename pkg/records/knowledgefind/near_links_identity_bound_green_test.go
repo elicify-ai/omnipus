@@ -1,7 +1,7 @@
-// Omnipus — issue #2362, design-note row 9, GREEN-today half: exactly the
-// permitted number of stored edge rows — relations AND ordinary links read
-// together — must still answer. The companion red file
-// (near_links_identity_bound_red_test.go) holds the over-bound refusal.
+// Omnipus — issue #2362: at exactly the permitted number of stored edge rows
+// — relations AND ordinary links read together — the query must still answer.
+// The companion file (near_links_identity_bound_red_test.go) holds the
+// over-bound refusal.
 //
 // The bound is exercised the way near_test.go's own bound tests exercise it:
 // MaxHopTraversalEdges is a package var precisely so a bound test can shrink
@@ -104,9 +104,9 @@ func boundEdgeRows(t *testing.T, mLinksToN int) Deps {
 // side, stated with BOTH edge sources: two relation rows plus one link row
 // (the m-n pair joined by a relation AND a link) is exactly the permitted
 // number of stored rows at a bound of three, and must answer — never refuse
-// defensively early. After the fix this is also the assertion that a pair
-// joined by both edge kinds still walks as ONE neighbour (bound/m.md's link
-// to N adds no second node).
+// defensively early. It is also the assertion that a pair joined by both edge
+// kinds still walks as ONE neighbour (bound/m.md's link to N adds no second
+// node).
 func TestNearBound_AtBoundWithLinksAndRelationsSucceeds(t *testing.T) {
 	f := boundEdgeRows(t, 1) // 2 relation rows + 1 link row = 3 stored rows
 	withHopBound(t, 3)

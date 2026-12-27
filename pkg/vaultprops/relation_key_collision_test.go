@@ -1,19 +1,19 @@
 // Omnipus — the relation identity key must be written so that two DIFFERENT
 // records can never produce the same string. Two collisions are constructible
-// with today's join spelling (declared type, a colon, the number unchanged):
+// when the key joins declared type and number with a bare colon:
 //
 //   a record of type `path` numbered `Ordinary.md` and the ordinary note
-//   `Ordinary.md` both key as `path:Ordinary.md`;
+//   `Ordinary.md` would both key as `path:Ordinary.md`;
 //   a record of type `a:b` numbered `c` and a record of type `a` numbered
-//   `b:c` both key as `a:b:c`.
+//   `b:c` would both key as `a:b:c`.
 //
 // Each row observes the collision through the ANSWER — a relation filter, a
 // relation grouping and a distinct count — never through the key text, which
-// stays internal. The rows are red until the resolver writes the type quoted
-// (the agreed form), and the third corpus adds a type whose NAME carries a
-// quotation mark so that hand-added quotation marks (instead of proper
-// quoting with escapes) collide where the agreed form does not — that is the
-// only input that can tell the two spellings apart through an answer.
+// stays internal. The resolver writes the type quoted (the agreed form), and
+// the third corpus adds a type whose NAME carries a quotation mark so that
+// hand-added quotation marks (instead of proper quoting with escapes) collide
+// where the agreed form does not — that is the only input that can tell the
+// two spellings apart through an answer.
 //
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
@@ -315,8 +315,8 @@ func TestRelationKey_PathNumberedLikeANoteStaysDistinct(t *testing.T) {
 }
 
 // TestRelationKey_ColonCarvingStaysDistinct: type `a:b` numbered `c` and type
-// `a` numbered `b:c` are two different records; today both key as the same
-// string because the colon belongs to neither of them alone.
+// `a` numbered `b:c` are two different records; a bare-colon key would give
+// both the same string because the colon belongs to neither of them alone.
 func TestRelationKey_ColonCarvingStaysDistinct(t *testing.T) {
 	deps := collisionEnv(t, []collisionNote{
 		typedRecord("A Rec.md", "a", "b:c"),
@@ -335,10 +335,10 @@ func TestRelationKey_ColonCarvingStaysDistinct(t *testing.T) {
 // TestRelationKey_QuotedTypeEscapesItsOwnQuoteMark: a declared type whose
 // NAME carries a quotation mark, beside a type whose name carries colon and
 // quote so that hand-added quotation marks collide where proper quoting with
-// escapes does not. Both answers are correct today (the two keys differ), and
-// both must stay correct under the agreed quoted form — this row is the one
-// that can tell the two spellings apart, because hand-added marks cannot
-// escape a quote that is part of the name.
+// escapes does not. Both answers are correct (the two keys differ), and both
+// stay correct under the agreed quoted form — this row is the one that can
+// tell the two spellings apart, because hand-added marks cannot escape a
+// quote that is part of the name.
 func TestRelationKey_QuotedTypeEscapesItsOwnQuoteMark(t *testing.T) {
 	deps := collisionEnv(t, []collisionNote{
 		typedRecord("A Quote.md", "a", `b":c`),

@@ -1,14 +1,16 @@
-// Omnipus — issue #2362, the RED tests: failing today on the unreleased code,
-// each for the reason the issue reports. Expected values come from the issue,
-// #2362's accepted row set and the ratified relation-identity spec — see
+// Omnipus — issue #2362, the near/link/identity tests: each pins one of the
+// three faults the issue reports, all with one cause (bare record number as
+// identity). Expected values come from the issue, #2362's accepted row set
+// and the ratified relation-identity spec — see
 // near_links_identity_fixture_test.go for the full oracle list.
 //
-// The three faults, one cause (bare record number as identity):
-//   1. `near` walks typed relations keyed by the bare record number, and
-//      follows no ordinary links (body or undeclared header fields).
-//   2. The relation filter compares link targets by the bare number, so two
-//      records of different types that share a number compare equal.
-//   3. Grouping and distinct-value counts bucket by the same bare number.
+// The three behaviours pinned here:
+//   1. `near` walks note paths and follows typed relations and ordinary
+//      links (body and undeclared header fields) together.
+//   2. A relation filter compares link targets by record identity (type plus
+//      number, or path), so two records of different types that share a
+//      number stay apart.
+//   3. Grouping and distinct-value counts bucket by the same identity.
 //
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
@@ -112,7 +114,7 @@ func groupCounterEnv(t *testing.T) *linkEnv {
 // noSchemaCounterEnv is the #2362 fault's own shape: the two colliding
 // records are notes of types that have NO schema at all, so the index stores
 // an EMPTY record type for them (a record type is stored only from a schema)
-// and their whole identity on today's code is the bare number. Two declared
+// and the bare number is the only identity they could share. Two declared
 // items point at one each.
 //
 //	Alpha Note (type noschema-alpha, no schema, id 0002)
@@ -295,7 +297,7 @@ func TestRelationFilter_UnprefixedSameNumber_OtherTypeNumberMatchesNothing(t *te
 		return generated.VaultFindRequest{Type: &typ, Filter: relationFilter("partner", target)}
 	}
 
-	// Control: the issue reports this leg correct today ("partner is Partner
+	// Control: the issue reports this leg correct ("partner is Partner
 	// Two: correct in both") — stated here so the fault leg cannot pass by an
 	// answer that quietly stopped resolving at all.
 	resp := linkFind(t, env.deps, ask("Partner Two"))
@@ -321,7 +323,7 @@ func TestRelationFilter_UnprefixedSameNumber_FilterSeparatesTheTwoTargets(t *tes
 		return generated.VaultFindRequest{Type: &typ, Filter: relationFilter("partner", target)}
 	}
 
-	// The control leg, correct today: the filter that names Partner One gets
+	// The control leg: the filter that names Partner One gets
 	// only Item A. Stated so the fault legs cannot pass by an answer that
 	// quietly stopped resolving relation values at all.
 	resp := linkFind(t, env.deps, ask("Partner One"))
@@ -341,11 +343,11 @@ func TestRelationFilter_UnprefixedSameNumber_FilterSeparatesTheTwoTargets(t *tes
 
 // TestRelationFilterAndGrouping_NoSchemaTypesSameNumber_KeptSeparate is the
 // fault's own population: two notes whose types have NO schema, both carrying
-// id 0002. The index stores an empty record type for them, so a number is all
-// the identity they have on today's code — and a filter and a grouping by a
+// id 0002. The index stores an empty record type for them, so the bare number
+// is the only identity they could share — a filter and a grouping by a
 // relation must still keep the two records apart: each names its own referrer.
-// A later fix that identifies these records by their path (or by type plus
-// number) satisfies this; identifying them by the bare number does not.
+// Identifying these records by their path (or by type plus number) satisfies
+// this; identifying them by the bare number does not.
 func TestRelationFilterAndGrouping_NoSchemaTypesSameNumber_KeptSeparate(t *testing.T) {
 	t.Run("precondition_the_index_stores_an_empty_record_type", func(t *testing.T) {
 		env := noSchemaCounterEnv(t)
@@ -532,7 +534,7 @@ func TestNearLinks_EmbedOfANoteIsAnEdge(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // near together with words, type and filter, over link
-// steps (composition as today, over the wider graph)
+// steps (composition over the wider graph)
 // ---------------------------------------------------------------------------
 
 func TestNearCompose_WordsTypeAndFilter_OverLinkSteps(t *testing.T) {
@@ -605,8 +607,8 @@ func TestNearLinks_HeaderFieldLinksAreNeighbours(t *testing.T) {
 	})
 
 	// An UNQUOTED link is stored as the text
-	// "[[X]]", so it is a normal row of this test — red today, green with the
-	// header read, exactly like the quoted forms.
+	// "[[X]]", so it is a normal row of this test, exactly like the quoted
+	// forms.
 	t.Run("unquoted_single_value_field", func(t *testing.T) {
 		resp := linkFind(t, env.deps, nearRequest("Tide Table", 1))
 		assertExactRows(t, "near Tide Table hops=1 (related: [[Bell Rock]], unquoted)", resp,

@@ -26,7 +26,7 @@ import (
 
 // sameNumberFixture holds two records of two DIFFERENT types that share the
 // number 0002 — the issue's own invented vocabulary ("Partner 0002" and
-// "Item 0002" count as the same record today).
+// "Item 0002" would count as the same record under a bare number).
 func sameNumberFixture(t *testing.T) *RelationResolver {
 	t.Helper()
 	ctx := context.Background()

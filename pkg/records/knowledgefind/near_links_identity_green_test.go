@@ -1,5 +1,5 @@
-// Omnipus — issue #2362, GREEN-today companions of the near/link/identity
-// fix: the behaviour that must be UNCHANGED by it. Each test states its
+// Omnipus — issue #2362 companion tests of the near/link/identity behaviour:
+// the cases that are unchanged beside the fixes. Each test states its
 // expected rows from the issue and its accepted row set, never from the
 // code's output. See near_links_identity_fixture_test.go for the oracle
 // sources and the wiring.
@@ -22,7 +22,7 @@ import (
 // "The same notes in types with a prefix: 0 records, correct" (filter) and
 // "The same notes with prefixes give 3 correct groups" (grouping). Types WITH
 // a prefix number their records HP-0001, HI-0002, ... — globally unique — so
-// neighbours, filter and grouping are exact today and must stay exact.
+// neighbours, filter and grouping are exact and must stay exact.
 // ---------------------------------------------------------------------------
 
 // prefixedCounterEnv is the issue's counter shape with prefixes:
@@ -42,8 +42,8 @@ func prefixedCounterEnv(t *testing.T) *linkEnv {
 }
 
 // TestNearLinks_PrefixedTypes_NearExactNeighbourSets is the near control:
-// with prefixed ids the neighbour sets are exact today (no number collision
-// is possible) and the fix must not disturb them.
+// with prefixed ids the neighbour sets are exact (no number collision is
+// possible) and the fix must not disturb them.
 func TestNearLinks_PrefixedTypes_NearExactNeighbourSets(t *testing.T) {
 	env := prefixedCounterEnv(t)
 
@@ -66,7 +66,7 @@ func TestNearLinks_PrefixedTypes_NearExactNeighbourSets(t *testing.T) {
 // TestNearLinks_PrefixedTypes_FilterExactRows is the filter control: the
 // filter that points at the right record matches exactly, and the
 // filter that points at a record nobody relates to answers 0 — with prefixes
-// both are correct today.
+// both are correct.
 func TestNearLinks_PrefixedTypes_FilterExactRows(t *testing.T) {
 	env := prefixedCounterEnv(t)
 	req := func(target string) generated.VaultFindRequest {
@@ -156,8 +156,7 @@ func assertExactGroups(t *testing.T, label string, resp generated.VaultFindRespo
 
 // ---------------------------------------------------------------------------
 // the skip cases: a link that leads nowhere, and two notes that embed the
-// same picture, are NOT neighbours — today (nothing reads links) and, the
-// part that matters, AFTER the fix (a skipped target adds no edge).
+// same picture, are NOT neighbours — a skipped target adds no edge.
 // ---------------------------------------------------------------------------
 
 func TestNearLinks_UnresolvedLinkLeadsNowhere(t *testing.T) {
@@ -201,8 +200,8 @@ func TestNearLinks_SelfLinkAddsNothing(t *testing.T) {
 // ---------------------------------------------------------------------------
 // kept case: two notes joined by BOTH a declared relation
 // and an ordinary body link are ONE neighbour, once in the answer, in both
-// directions. Green today (the relation alone already answers it); the point
-// is that the fix's second edge source must not duplicate the neighbour.
+// directions. The relation alone already answers it; the point is that the
+// second edge source (ordinary links) must not duplicate the neighbour.
 // ---------------------------------------------------------------------------
 
 func TestNearLinks_RelationAndLinkSamePairIsOneNeighbour(t *testing.T) {
@@ -224,10 +223,9 @@ func TestNearLinks_RelationAndLinkSamePairIsOneNeighbour(t *testing.T) {
 // ---------------------------------------------------------------------------
 // kept case: an UNQUOTED link in a
 // field DECLARED as a relation is parsed and stored like the quoted form
-// already today (FR-030a) — neighbour, filter and grouping answer exactly as
-// they would with quotes. Green already today; if this is red, report it at
-// once. Prefixed types keep the unprefixed-number identity fault out of the
-// picture, so the only variable here is the file-side spelling.
+// (FR-030a) — neighbour, filter and grouping answer exactly as they would
+// with quotes. Prefixed types keep the unprefixed-number identity fault out
+// of the picture, so the only variable here is the file-side spelling.
 // ---------------------------------------------------------------------------
 
 func TestNearLinks_UnquotedDeclaredRelation_AnswersAsWithQuotes(t *testing.T) {
@@ -269,11 +267,10 @@ func TestNearLinks_UnquotedDeclaredRelation_AnswersAsWithQuotes(t *testing.T) {
 
 // ---------------------------------------------------------------------------
 // two links to the SAME unprefixed numbered note count as one group. The
-// companion of the 0002-collision rows in the red file: whatever identity a
-// numbered note of a type without an identity prefix ends up with, two links
-// that name the same note must still bucket together, with both rows in it.
-// Green today (the bare number already dedupes same-note links) and green
-// after the fix (the path fallback dedupes the same note the same way).
+// companion of the 0002-collision rows in near_links_identity_red_test.go:
+// whatever identity a numbered note of a type without an identity prefix ends
+// up with, two links that name the same note must still bucket together, with
+// both rows in it — the path fallback dedupes the same note.
 // ---------------------------------------------------------------------------
 
 // sameNoteLinksEnv:

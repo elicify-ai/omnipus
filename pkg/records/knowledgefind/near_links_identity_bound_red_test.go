@@ -1,14 +1,12 @@
-// Omnipus — issue #2362, RED half: the edge limit must
+// Omnipus — issue #2362: the edge limit must
 // cover the ordinary-link rows and the relation rows TOGETHER, and reaching
-// it must refuse with no shortened answer. Today the walk reads only the
-// relation rows, so links never push a query over the bound — that is the
-// fault. The counting unit is pinned: every STORED link that is read
-// counts once, so the m-n pair joined by a relation AND a link contributes
-// two rows, not one neighbour-counted-once.
+// it must refuse with no shortened answer. The counting unit is pinned:
+// every STORED link that is read counts once, so the m-n pair joined by a
+// relation AND a link contributes two rows, not one neighbour-counted-once.
 //
 // The corpus: s -relation-> m, m -relation-> n, m -link-> n (the duplicate
-// pair), m -link-> q. Four stored rows. At a bound of three the fixed walk
-// must refuse; today it reads two relation rows and answers instead.
+// pair), m -link-> q. Four stored rows. At a bound of three the walk must
+// refuse.
 //
 // License: MIT
 // Copyright (c) 2026 Omnipus contributors
@@ -120,12 +118,11 @@ func TestNearBound_LinksAndRelationsTogetherOverBoundRefuses(t *testing.T) {
 	}
 }
 
-// refusalWordingRows is a corpus that crosses the edge bound on TODAY'S code
-// (relation rows alone, so the refusal fires before any link row is read):
-// four stored relation rows against a bound of three. The bound must stay
-// crossed after the fix too, when link rows join the count — four stored
-// rows are four either way — so the wording assertion observes the refusal
-// on both sides of the change.
+// refusalWordingRows is a corpus that crosses the edge bound through relation
+// rows alone (so the refusal fires before any link row is read): four stored
+// relation rows against a bound of three. Four stored rows cross the bound
+// whether or not link rows join the count, so the wording assertion observes
+// the same refusal either way.
 func refusalWordingRows(t *testing.T) Deps {
 	t.Helper()
 	store, err := propindex.Open(context.Background(), filepath.Join(t.TempDir(), "properties.db"), propindex.Options{})

@@ -2,8 +2,7 @@
 // instrument for `near`. It generates about 1,300 notes chained by a declared
 // relation AND an ordinary body link (both edge sources the fixed walk reads),
 // runs `near` with 1 and with 2 hops ten times each, and prints the MIDDLE
-// value of the ten runs. Today's run is the BEFORE figure of the fix; the same
-// helper re-run on the fixed code is the AFTER figure.
+// value of the ten runs.
 //
 // It is a measurement instrument, not a verdict: #2362 sets no pass/fail
 // limit, so nothing here asserts a duration. The only assertions are the
