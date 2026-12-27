@@ -322,11 +322,116 @@ Today the server sends nothing to the panel on the input channels, so the panel 
 | # | Message | Direction, path | Fields |
 |---|---|---|---|
 | M1 | Inputs finished | server → panel, on the ordered input channel; protocol becomes `omnipus.input.v2`, server-to-panel kinds added | `input_epoch`, `control_epoch`, `finished_through_seq` (highest ordered sequence that ended: carried out, or refused for a reason other than too many at once; early-review point 4) |
-| M2 | Inputs dropped | same path | `input_epoch`, `control_epoch`, `through_seq` (everything up to here is settled), `lost_unstarted` (true when at least one dropped input had not started; no per-kind counts). Everything held is released before a later input runs. Sent when waiting inputs have waited 3 s, when a running input reaches its 3 s (`lost_unstarted` is false if nothing was waiting), when the queue is full, when a command such as "Back" discards older waiting inputs (then with the OLD `control_epoch`), and when an input is refused for too many at once. The waited time goes to the server log only (18:10Z) |
+| M2 | Inputs dropped | same path | `input_epoch`, `control_epoch`, `through_seq` (everything up to here is settled), `lost_unstarted` (true when at least one dropped input had not started; no per-kind counts). Everything held is released before a later input runs. Sent when waiting inputs have waited 3 s, when a running input reaches its 3 s (`lost_unstarted` is false if nothing was waiting), when the queue is full, when a command such as "Back" discards older waiting inputs (then with the OLD `control_epoch`), when an input's command does not come within 3 s (then with the input's own `control_epoch`), and when an input is refused for too many at once. The waited time goes to the server log only (18:10Z) |
 | M3 | Input frame | panel → server | `capture_generation` and `capture_id` are removed from the input frame at once. `x`, `y` are always sent with `capture_width`, `capture_height` taken from the same measurement; the server places the click by that size. |
 | M4 | Input state | server → panel (socket) | Reason `reliable input queue expired` is no longer sent; M2 replaces it. No pause, so no "take control again" after a drop. M4 may take a reason out, but no field of `browser_input_state` may be renamed or become required (an old page reads P4 only in the shape it knows). |
 | M6 | Old protocol | server → old page | A channel opened with `omnipus.input.v1` is refused, and the server sends the input state `failed` with P4 as its reason. Never a silent failure |
 | M5 | Video connection closed by the server | server → panel | Decided: existing `browser_webrtc_state`, reason `offer_superseded`, field `offer_id`. Team C writes the contract change, with the server work. It is sent with `available: true` and never names an offer that is already the live connection (Part C S13). The panel shows no text from it; cause and attempt numbers go to the log |
+
+#### 3a. Packet layout `omnipus.input.v2` for M1, M2 and M3
+
+The example bytes were worked out by hand from these tables, not with an encoder.
+
+##### Common rules
+
+| Rule | Value |
+|---|---|
+| Channels | M1 and M2: server to panel, only on `input-reliable`. M3: panel to server, on `input-reliable` and `input-hover` |
+| Numbers | 64-bit float, little-endian, 8 bytes |
+| Text | Length in bytes as a 16-bit whole number, little-endian, then UTF-8 |
+| `lost_unstarted` | One byte: `00` = false, `01` = true. Any other value is refused |
+| Order | Present fields follow each other in bit order, without gaps |
+| Refused | Any version byte other than `02`, unknown kind, a set bit that the kind does not have, missing or extra bytes, more than 65536 bytes |
+
+The kind byte replaces the field `type` for M1 and M2, and `kind` for M3.
+
+##### Header (all packets, 9 bytes)
+
+| Offset | Length | Content |
+|---|---|---|
+| 0 | 3 | `4f 42 49` ("OBI") |
+| 3 | 1 | Version `02` |
+| 4 | 1 | Kind: 1 `mouse_move`, 2 `mouse_down`, 3 `mouse_up`, 4 `wheel`, 5 `key_down`, 6 `key_up`, 7 `text`, 8 = M1 finished, 9 = M2 dropped |
+| 5 | 4 | Field mask, 32 bits, little-endian |
+
+##### M1 `browser_input_finished`: 33 bytes, kind 8, mask always `0x00118000`
+
+| Offset | Length | Field | Bit |
+|---|---|---|---|
+| 9 | 8 | `input_epoch` | 15 |
+| 17 | 8 | `control_epoch` | 16 |
+| 25 | 8 | `finished_through_seq` | 20 |
+
+Example: `input_epoch` 1, `control_epoch` 4, `finished_through_seq` 17
+
+```
+4f4249 02 08 00801100 000000000000f03f 0000000000001040 0000000000003140
+```
+
+##### M2 `browser_input_dropped`: 34 bytes, kind 9, mask always `0x00618000`
+
+| Offset | Length | Field | Bit |
+|---|---|---|---|
+| 9 | 8 | `input_epoch` | 15 |
+| 17 | 8 | `control_epoch` | 16 |
+| 25 | 8 | `through_seq` | 21 |
+| 33 | 1 | `lost_unstarted` | 22 |
+
+Example: `input_epoch` 1, `control_epoch` 4, `through_seq` 23, `lost_unstarted` true. With false only the last byte changes to `00`.
+
+```
+4f4249 02 09 00806100 000000000000f03f 0000000000001040 0000000000003740 01
+```
+
+##### M3 `browser_input`: kinds 1 to 7, length depends on the fields
+
+| Bit | Field | Type |
+|---|---|---|
+| 0 | `x` | number |
+| 1 | `y` | number |
+| 2 | `capture_width` | number |
+| 3 | `capture_height` | number |
+| 4 | `button` | text |
+| 5 | `delta_x` | number |
+| 6 | `delta_y` | number |
+| 7 | `key` | text |
+| 8 | `code` | text |
+| 9 | `key_code` | number |
+| 10 | `text` | text |
+| 11 | `modifiers` | number |
+| 12 | `url` | text |
+| 13 | was `capture_generation` | refused when set |
+| 14 | was `capture_id` | refused when set |
+| 15 | `input_epoch` | number |
+| 16 | `control_epoch` | number |
+| 17 | `reliable_seq` | number |
+| 18 | `hover_seq` | number |
+| 19 | `gesture_barrier` | number |
+| 20 to 31 | not in M3 | refused when set |
+
+Bits 0 to 12 and 15 to 19 are the same as in v1.
+
+Example: a left mouse press, 79 bytes, mask `0x000b801f`
+
+| Offset | Length | Field | Value | Bytes |
+|---|---|---|---|---|
+| 9 | 8 | `x` | 412 | `0000000000c07940` |
+| 17 | 8 | `y` | 96 | `0000000000005840` |
+| 25 | 8 | `capture_width` | 1280 | `0000000000009440` |
+| 33 | 8 | `capture_height` | 720 | `0000000000808640` |
+| 41 | 6 | `button` | "left" | `0400 6c656674` |
+| 47 | 8 | `input_epoch` | 1 | `000000000000f03f` |
+| 55 | 8 | `control_epoch` | 4 | `0000000000001040` |
+| 63 | 8 | `reliable_seq` | 18 | `0000000000003240` |
+| 71 | 8 | `gesture_barrier` | 2 | `0000000000000040` |
+
+```
+4f4249 02 02 1f800b00 0000000000c07940 0000000000005840 0000000000009440 0000000000808640 04006c656674 000000000000f03f 0000000000001040 0000000000003240 0000000000000040
+```
+
+##### Shared golden file
+
+`contracts/testdata/browser-input-v2-packets.json` holds these examples (M2 with true and with false). The server test and the panel test both read it. It is never regenerated from an encoder.
 
 ### 4. The video connection's four reports (architect: B, 07:40Z)
 
@@ -582,7 +687,7 @@ Owner: Team C, for the contract, the generated files and the server code. Starts
 | S8 | An old page (protocol v1) gets the input state `failed` with the reason text P4 "The live browser was updated. Reload the page to use it again." (message M6) | Product owner 07:26Z | Never a silent failure after an update |
 | S9 | Remove the reason `reliable input queue expired` from the input state (message M4). The server log keeps its line for an expired queue | 07:14Z; 18:14Z | No pause and no "take control again" after a drop |
 | S10 | Repair for "Back" (repair 4 of the brief, `live_document_frame.go`): first prove the cause (record the number at the start as well), then repair. Two causes are in view: the start and the end carry different numbers, or the start is reported after the end. A page that Chrome takes back out of its memory (`BackForwardCacheRestore`) counts as a finished page change; the picture is confirmed like after a followed link | Review of the merged spec, point 1; 09:01Z; 18:10Z | After "Back" a correct picture is not dimmed, no P3 shows, and a click arrives (S4b) |
-| S11 | Input around "Back", reload, opening an address, tab change and resize: inputs made after the command wait until it is done, under the 3 s rule, and then run in order. This also holds when they arrive before the command itself, because the two travel on different connections. If a command discards older waiting inputs, M2 is sent with the OLD `control_epoch`. An input that is dropped while the queue is held still counts in the numbering, so it never leaves a gap | 18:10Z, 18:14Z | A click made right after "Back" is carried out (B/S4), and the connection stays up |
+| S11 | Input around "Back", reload, opening an address, tab change and resize. The command and the inputs travel on different connections, so an input can arrive before its command. An input with any higher `control_epoch` of the same connection waits, under the 3 s rule, and runs after its own command; there is no separate limit, because the 3 s and the full queue already limit it. If its command does not come within 3 s, the input is dropped and reported (M2) with its own `control_epoch`; the connection stays open. Inputs run in the order they arrived on the ordered channel. If a command discards older waiting inputs, M2 is sent with the OLD `control_epoch`. An input that is dropped while the queue is held still counts in the numbering, so it never leaves a gap. A gap inside one `control_epoch` still fails the connection; a lower `control_epoch` is refused as today | 18:10Z, 18:14Z, 18:24Z, 18:25Z | A click made right after "Back" is carried out (B/S4), and the connection stays up |
 | S12 | A click, key or text refused by the limit on inputs per second counts as "too many at once": it is reported as dropped (M2), not as finished | 18:14Z | The person is told that it was not carried out |
 | S13 | M5 never names an offer that is already the live connection | 18:10Z | A working picture is never closed by a late report |
 | S14 | A new picture that is always refused stays inside the existing limit for repeats and does not loop | 18:10Z | The repeats end; P3 shows |
@@ -602,7 +707,10 @@ Server acceptance (added 27 December 2026; the numbers K1 to K14 are only for th
 | K6 | The queue is full | One more input arrives | M2 with `through_seq` = that input; the next input runs; same connection | S3 |
 | K7 | A button and a key are held; an input is dropped | The next input runs | Both are released before it; nothing was pressed again | S15 |
 | K8 | As K7, but the release fails | The next input arrives | It does not run before a release has worked | S15 |
-| K9 | "Back" runs | Clicks 1 and 2 of the new round arrive, click 1 before the command, or while it runs | Both run after the command, in order; the connection stays up | S11 |
+| K9a | "Back" was applied | A click of the new round arrives after it | The click runs; the connection stays up | S11 |
+| K9b | "Back" has not arrived yet | The click of the new round arrives first, "Back" within 3 s | The click runs after "Back"; the next click runs too; the connection stays up | S11 |
+| K9c | The command never comes | A click with a higher `control_epoch` waits 3 s | It is not carried out; M2 names its own `control_epoch`; the connection stays open and the next valid input runs | S11 |
+| K9d | "Back" was pressed twice quickly | A click arrives before both commands, two rounds ahead | It runs once, after the second "Back" | S11 |
 | K10 | Two older inputs wait | "Back" discards them | M2 with the old `control_epoch` | S11 |
 | K11 | More than 100 clicks or keys within one second | The limit refuses one | It is reported as dropped, never as finished | S12 |
 | K12 | An offer has become the live connection | The server throws away another offer | M5 names only the other one | S7, S13 |
