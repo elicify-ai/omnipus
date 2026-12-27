@@ -117,6 +117,12 @@
 #done observed-measurement-lifecycle ours unit bash scripts/proof-1772/unit.sh observed measurement-lifecycle
 #done joined-list-offset joined-fault-list-offset page sha256sum tests/e2e/chat-hidden-measurement.spec.ts && npx playwright test tests/e2e/chat-hidden-measurement.spec.ts --config scripts/proof-1772/hidden.config.ts --workers 1 --retries 0 --reporter list
 #done joined-list-watch joined,joined-fault-list-offset page npx playwright test scripts/proof-1772/hidden-watch.spec.ts --config scripts/proof-1772/hidden.config.ts --workers 1 --retries 0 --reporter list
-average-plain ours unit bash scripts/proof-1772/average.sh plain
-average-planted ours unit bash scripts/proof-1772/average.sh planted
-average-types-lint ours unit bash scripts/proof-1772/average.sh types-lint
+#done average-plain ours unit bash scripts/proof-1772/average.sh plain
+#done average-planted ours unit bash scripts/proof-1772/average.sh planted
+#done average-types-lint ours unit bash scripts/proof-1772/average.sh types-lint
+final-chat-tests ours unit bash scripts/proof-1772/final.sh chat-tests
+final-types-lint-guards ours unit-go bash scripts/proof-1772/final.sh types-lint-guards
+final-pages ours page bash scripts/proof-1772/final.sh pages
+final-panel ours gateway bash scripts/proof-1772/final.sh panel
+final-without-repair ours page bash scripts/proof-1772/final.sh without-repair
+final-other-screens ours unit bash scripts/proof-1772/final.sh other-screens

@@ -1,0 +1,82 @@
+#!/usr/bin/env bash
+# final.sh chat-tests|types-lint-guards|pages|panel|without-repair|other-screens|tree: the final version, checked the way
+# the pull request workflow does it (the test group src/components/chat/, npm run
+# typecheck, npm run lint, every script guard). final.patch leads from the joined
+# version to the final commit; final-version.txt holds that commit and the git
+# tree it must give, so the files checked are exactly those of that commit.
+# "pages" runs the browser tests that need no gateway (the code block test only if the version has it), "panel" the side
+# panel tests against the app built from the final version; every test runs once,
+# without a second try. "without-repair" runs the code block test with the
+# repair taken out and is expected to be red. "tree" only prepares the version and compares the tree.
+# LIST=1 only lists the browser tests.
+set -uo pipefail
+here=scripts/proof-1772
+joined=64c951af3490228e4651816830b077a88d4cfc64
+read -r commit want < "$here/final-version.txt"
+keep="$(mktemp -d)"
+cp -r "$here/." "$keep/" || { echo "INVALID: the patch is missing"; exit 1; }
+git read-tree --reset -u "$joined" && { [ ! -s "$keep/final.patch" ] || git apply --index "$keep/final.patch"; } ||
+  { echo "INVALID: the version could not be prepared"; exit 1; }
+have="$(git write-tree)"
+echo "final commit $commit"
+echo "git tree $have (expected $want)"
+[ "$have" = "$want" ] || { echo "INVALID: another tree"; exit 1; }
+git diff --quiet || { echo "INVALID: files on disk differ from the tree"; exit 1; }
+echo "changed against $joined:"
+git diff --cached --stat "$joined"
+back() { mkdir -p "$here" && cp -r "$keep/." "$here/"; } # the proof's own files, for the browser tests only
+
+case "$1" in
+  tree) ;;
+  chat-tests) node scripts/check-vitest-coverage.mjs && npx vitest run --reporter=verbose src/components/chat/ ;;
+  types-lint-guards) # all three, also after a red one
+    bad=0
+    npm run typecheck; code=$?; echo "RESULT types exit=$code"; [ "$code" = 0 ] || bad=1
+    npm run lint; code=$?; echo "RESULT lint exit=$code"; [ "$code" = 0 ] || bad=1
+    # as on a pull request that leaves the dispatcher alone
+    GUARD_TESTS=none bash scripts/guards.sh; code=$?; echo "RESULT guards exit=$code"; [ "$code" = 0 ] || bad=1
+    exit "$bad"
+    ;;
+  pages)
+    back
+    specs=(tests/e2e/chat-{crash-measure-loop,crash-roundtrip,hidden-measurement}.spec.ts)
+    if [ -f tests/e2e/chat-code-block-keeps-place.spec.ts ]; then specs+=(tests/e2e/chat-code-block-keeps-place.spec.ts)
+    else echo "this version has no code block test"; fi
+    sha256sum "${specs[@]}" || { echo "INVALID: a test file is missing"; exit 1; }
+    npx playwright test "${specs[@]}" --config "$here/final.config.ts" ${LIST:+--list}
+    ;;
+  other-screens) # the unit tests of the other screens that show the same code block
+    shift
+    others=(src/components/library/preview/ src/components/library/LibraryPreviewPane.test.tsx
+      src/components/library/knowledge/KnowledgeNoteView.test.tsx src/components/library/knowledge/KnowledgeReader.test.tsx
+      src/components/workspaces/mail/ src/components/rooms/)
+    if [ $# -gt 0 ]; then # only the named files, with the repair taken out, to compare a red one
+      others=("$@")
+      git checkout -q "$joined" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: the repair could not be taken out"; exit 1; }
+    fi
+    sha256sum src/components/chat/markdown-shared.tsx
+    if [ -n "${LIST:-}" ]; then npx vitest list --filesOnly "${others[@]}"; else npx vitest run --reporter=verbose "${others[@]}"; fi
+    ;;
+  without-repair) # expected red, and it stays red: only the code block repair is taken out
+    back
+    git checkout -q "$joined" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: the repair could not be taken out"; exit 1; }
+    echo "taken out:"; git diff --stat "$have" -- . ":!$here"
+    sha256sum src/components/chat/markdown-shared.tsx tests/e2e/chat-code-block-keeps-place.spec.ts
+    ! git diff --quiet "$have" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: there was no repair to take out"; exit 1; }
+    npx playwright test tests/e2e/chat-code-block-keeps-place.spec.ts --config "$here/final.config.ts" ${LIST:+--list}
+    ;;
+  panel)
+    back
+    sha256sum tests/e2e/chat-panel-keeps-place.spec.ts
+    if [ -z "${LIST:-}" ]; then # run.sh built the app before the final version was in place
+      rm -f /tmp/omnipus-ci
+      npx vite build && rm -rf pkg/gateway/spa && cp -r dist/spa pkg/gateway/spa && [ -n "$(ls -A pkg/gateway/spa/assets)" ] &&
+        CGO_ENABLED=0 go build -tags goolm,stdjson -o /tmp/omnipus-ci ./cmd/omnipus &&
+        python3 -I deploy/ci-worker/chat-history-ci.py fixtures && chmod +x build/tools/chat-history-seed ||
+        { echo "INVALID: the app was not built"; exit 1; }
+      sha256sum /tmp/omnipus-ci
+    fi
+    npx playwright test tests/e2e/chat-panel-keeps-place.spec.ts --config tests/e2e/chat-panel-keeps-place.local.config.ts ${LIST:+--list}
+    ;;
+  *) echo "INVALID: unknown check $1"; exit 1 ;;
+esac
