@@ -571,6 +571,9 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 			return Result{}, fmt.Errorf("hardened_exec: attach program variables: %w", err)
 		}
 	}
+	// After the program variables, which add their own git settings: the
+	// run's proxy login is not given to a credential helper to keep.
+	cmd.Env = withProxyLoginNotStored(cmd.Env, lim)
 
 	// Apply platform-specific hardening (Setpgid+Pdeathsig+prlimit on
 	// Linux, rlimit on darwin, Job Object on windows). Failure to apply
@@ -736,14 +739,18 @@ func mergeEnv(env []string, lim Limits) []string {
 		)
 	}
 
-	// The proxy login above is for this run only: git must not hand it to
-	// a credential helper to keep. Last, so it follows every git setting
-	// already in the environment.
-	if lim.EgressProxyAddr != "" && lim.EgressProxyToken != "" {
-		merged = append(merged, proxyLoginNotStoredEnv(merged, lim.EgressProxyAddr)...)
-	}
-
 	return merged
+}
+
+// withProxyLoginNotStored appends proxyLoginNotStoredEnv to a child
+// environment that carries the proxy login (lim has a proxy and a token).
+// Callers apply it to the finished environment, after every other git
+// setting (the program variables included), so the entry is the last one.
+func withProxyLoginNotStored(env []string, lim Limits) []string {
+	if lim.EgressProxyAddr == "" || lim.EgressProxyToken == "" {
+		return env
+	}
+	return append(env, proxyLoginNotStoredEnv(env, lim.EgressProxyAddr)...)
 }
 
 // proxyLoginNotStoredEnv returns the git environment settings that give the
@@ -762,7 +769,8 @@ func proxyLoginNotStoredEnv(env []string, proxyAddr string) []string {
 		if name != "GIT_CONFIG_COUNT" && (runtime.GOOS != "windows" || !strings.EqualFold(name, "GIT_CONFIG_COUNT")) {
 			continue
 		}
-		if strings.TrimSpace(value) == "" {
+		value = strings.TrimSpace(value) // git reads the count with spaces around it
+		if value == "" {
 			count = 0 // git reads an empty count as no entries
 			continue
 		}

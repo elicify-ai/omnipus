@@ -106,6 +106,9 @@ func SpawnBackgroundChild(
 	// the injected proxy/cache vars, and these two pins, in one unconditional
 	// assignment.
 	cmd.Env = append(mergeEnv(env, limits), bgPortHostAdditions(port)...)
+	// Last git setting: the run's proxy login is not given to a credential
+	// helper to keep.
+	cmd.Env = withProxyLoginNotStored(cmd.Env, limits)
 
 	// Stdio: bind stdin to an empty reader, and route stdout/stderr to a
 	// log file inside the workspace so operators can debug a silently-dying
