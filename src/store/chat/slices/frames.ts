@@ -34,6 +34,7 @@ import { handleMailPanelObserverFrame } from './mail-panel-observer-frames'
 import { handleBoundSendFrame } from './bound-send-frames'
 import { handleCancelIdleFrame } from './cancel-idle-frames'
 import { assertedWorkspaceRefusalText } from '@/lib/asserted-workspace-refusal'
+import { displayToolResultText } from '@/lib/untrustedToolContent'
 import { handleTurnStartedFrame } from './turn-started-frames'
 import { handleOpenInLibraryFrame } from './open-in-library-frames'
 import { handleSecretRequestFrame } from './secret-request-frames'
@@ -395,7 +396,7 @@ export function applyToolCallResultFrame(
           tc.result = clampedResult
           tc.status = frame.status ?? 'success'
           tc.duration_ms = frame.duration_ms
-          tc.error = frame.error
+          tc.error = typeof frame.error === 'string' ? displayToolResultText(frame.error) : frame.error
         }) as Partial<SessionChatState>),
         idleArmedToolCalls,
       }
@@ -407,7 +408,7 @@ export function applyToolCallResultFrame(
     tc.result = clampedResult
     tc.status = frame.status ?? 'success'
     tc.duration_ms = frame.duration_ms
-    tc.error = frame.error
+    tc.error = typeof frame.error === 'string' ? displayToolResultText(frame.error) : frame.error
     // A start that re-armed an idle flag (a straggler from a turn that already
     // ended) leaves nothing else to clear it. A call that started while the
     // flag was already up belongs to a turn in flight: leave the flag to that
@@ -449,7 +450,7 @@ function appendUnmatchedToolError(
         result,
         status: 'error',
         duration_ms: frame.duration_ms,
-        error: frame.error,
+        error: typeof frame.error === 'string' ? displayToolResultText(frame.error) : frame.error,
       }],
     }
     draft.messagesById[notice.id] = notice

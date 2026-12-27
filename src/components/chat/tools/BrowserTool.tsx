@@ -18,7 +18,7 @@ import { leaveGateThen } from '@/components/panel-shell/leaveGate'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
-import { stripUntrustedContentWrapper } from '@/lib/untrustedToolContent'
+import { PROTECTION_HIGH_HIDDEN_TEXT, stripUntrustedContentWrapper } from '@/lib/untrustedToolContent'
 import { savedResultText } from '@/lib/savedToolResult'
 
 // ── Shared result parser ──────────────────────────────────────────────────────
@@ -55,7 +55,7 @@ function parseResult(saved: unknown, toolName: string): GenericBrowserResult {
     const unwrapped = stripUntrustedContentWrapper(result)
     if (unwrapped === null) {
       // High-strictness install: the backend fully redacted this result.
-      return { text: '(content withheld by security policy)' }
+      return { text: PROTECTION_HIGH_HIDDEN_TEXT }
     }
     try {
       return JSON.parse(unwrapped) as GenericBrowserResult

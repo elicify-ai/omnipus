@@ -372,7 +372,7 @@ describe('BrowserToolBlock — SEC-25 [UNTRUSTED_CONTENT] wrapper handling', () 
 
     expect(warnSpy).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: /browser\.click/ }))
-    expect(screen.getByText('(content withheld by security policy)')).toBeInTheDocument()
+    expect(screen.getByText('This text is hidden because Protection is set to High.')).toBeInTheDocument()
   })
 
   it('still warns and surfaces an error for genuinely malformed, non-wrapped JSON (no false negatives)', () => {

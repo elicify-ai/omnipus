@@ -5,6 +5,7 @@ import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { useSessionStore } from '@/store/session'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus } from '@/lib/toolStatusConfig'
+import { PROTECTION_HIGH_HIDDEN_TEXT } from '@/lib/untrustedToolContent'
 import {
   ToolResultSentinelBody,
   isSentinelResolution,
@@ -88,8 +89,7 @@ export function FileReadBlock({
   // a genuinely empty file (previously silent: no text shown at all when
   // content was falsy). Running/error/cancelled show the shared status label
   // instead, matching BashOutput/WebFetchPreview.
-  const countOrStatusLabel =
-    isRunning || isError || isCancelled ? statusConfig.label : `${lineCount} lines`
+  const countOrStatusLabel = isRunning || isError || isCancelled ? statusConfig.label : content === PROTECTION_HIGH_HIDDEN_TEXT ? 'Hidden' : `${lineCount} lines`
 
   return (
     // Flat text-line design (ticket "Tool components in chat", P2): no card
