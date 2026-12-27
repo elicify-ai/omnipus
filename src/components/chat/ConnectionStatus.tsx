@@ -208,7 +208,7 @@ function deliveryStateCopy(
   if (state === 'received') {
     return {
       label: 'Received',
-      tooltip: `Received by Omnipus. ${agentName} will pick it up after finishing the current step.`,
+      tooltip: `Received. ${agentName} will pick it up after finishing the current step.`,
       icon: <Check size={14} aria-hidden="true" />,
     }
   }

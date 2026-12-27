@@ -443,13 +443,24 @@ export function SystemLineAnnouncer() {
     .filter((line) => (line.line_type === 'error') === urgent)
     .slice(-ANNOUNCED_LINES_KEPT)
     .map((line) => <span key={line.line_id}>{systemLineAnnouncement(line)}</span>)
+  const urgent = spoken(true)
+  // The urgent region is a live region from the start (aria-live), so a
+  // reader already watches it when the first red line lands. It is an alert
+  // only while it holds one: an empty alert is a false alert to anything
+  // that lists the page's alerts.
   return (
     <>
       <div role="status" aria-live="polite" aria-atomic="false" className="sr-only" data-testid="system-line-announcer">
         {spoken(false)}
       </div>
-      <div role="alert" aria-live="assertive" aria-atomic="false" className="sr-only" data-testid="system-line-announcer-alert">
-        {spoken(true)}
+      <div
+        role={urgent.length > 0 ? 'alert' : undefined}
+        aria-live="assertive"
+        aria-atomic="false"
+        className="sr-only"
+        data-testid="system-line-announcer-alert"
+      >
+        {urgent}
       </div>
     </>
   )
