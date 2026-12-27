@@ -32,6 +32,12 @@ func sandboxLimitsEnv(lim sandbox.Limits) []string {
 	scrubbed := sandbox.ScrubGatewayEnv()
 	if lim.EgressProxyAddr != "" {
 		proxyURL := "http://" + lim.EgressProxyAddr
+		if lim.EgressProxyToken != "" {
+			// Same login form as the foreground runner (sandbox mergeEnv), so
+			// websites approved for this command are reachable here too.
+			proxyURL = "http://" + lim.EgressProxyToken + ":@" + lim.EgressProxyAddr
+			scrubbed = append(scrubbed, "GIT_HTTP_PROXY_AUTHMETHOD=basic")
+		}
 		scrubbed = append(scrubbed,
 			"HTTP_PROXY="+proxyURL,
 			"HTTPS_PROXY="+proxyURL,
