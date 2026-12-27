@@ -298,7 +298,7 @@ async function waitForListRest(page: Page, maxMs = 8000): Promise<boolean> {
 // so the final distance can land anywhere at or above the target; the start
 // point is printed and must keep the reader at least 400 px from the end and
 // 400 px from the top of the loaded chat.
-async function scrollUpByWheel(page: Page, px: number): Promise<number> {
+async function scrollUpByWheel(page: Page, px: number, options: { whileAnswerStreams?: boolean } = {}): Promise<number> {
   const scroller = page.getByTestId('virtualized-message-list');
   await scroller.hover();
   const before = await listState(page);
@@ -311,7 +311,12 @@ async function scrollUpByWheel(page: Page, px: number): Promise<number> {
     await page.mouse.wheel(0, -step);
     await page.waitForTimeout(120);
   }
-  expect(await waitForListRest(page), 'SETUP: the chat list comes to rest after scrolling up, before the panel opens').toBe(true);
+  const rest = await waitForListRest(page);
+  // While an answer is still being written the list keeps changing, so rest is
+  // not a precondition there; the paragraph being read must be steady instead.
+  if (!options.whileAnswerStreams) {
+    expect(rest, 'SETUP: the chat list comes to rest after scrolling up, before the panel opens').toBe(true);
+  }
   const state = await listState(page);
   const moved = before.scrollTop - state.scrollTop;
   const where =
@@ -702,7 +707,7 @@ async function waitForFinishedAnswer(panel: Panel) {
 async function streamingWhileReading(panel: Panel) {
   const { page, traffic } = panel;
   await startHeldAnswer(panel);
-  const moved = await scrollUpByWheel(page, 400);
+  const moved = await scrollUpByWheel(page, 400, { whileAnswerStreams: true });
   const ref = await pickSteadyParagraph(page);
   const beforeList = await listState(page);
   console.log(
