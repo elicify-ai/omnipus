@@ -40,7 +40,7 @@ jobs:
         id: plan
         run: |
           set -euo pipefail
-          runs="$(awk '!/^#/ && NF { if (NF < 4 || $3 !~ /^(page|gateway|check)$/ || seen[$1]++) { print "bad line: " $0 > "/dev/stderr"; exit 1 }
+          runs="$(awk '!/^#/ && NF { if (NF < 4 || $3 !~ /^(page|gateway|check|unit)$/ || seen[$1]++) { print "bad line: " $0 > "/dev/stderr"; exit 1 }
             printf "{\"name\":\"%s\",\"needs\":\"%s\"}\n", $1, $3 }' scripts/proof-1772/runs.txt | jq -sc .)"
           echo "runs=$runs" | tee -a "$GITHUB_OUTPUT"
 
@@ -63,9 +63,10 @@ jobs:
           node-version: "24"
 
       - name: Install Node dependencies
-        run: npm ci
+        run: npm ci ${{ matrix.run.needs == 'unit' && '--ignore-scripts' || '' }}
 
       - name: Install Playwright browsers
+        if: matrix.run.needs != 'unit'
         timeout-minutes: 6
         run: bash scripts/ci-retry-once.sh npx playwright install chromium
 

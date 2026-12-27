@@ -27,7 +27,7 @@ if ! git fetch -q --depth=1 origin "$base" "$release" "$earlier" "$previous"; th
   exit 1
 fi
 if ! changed="$(git diff --name-only "$base" HEAD -- . ':!tests' ":!$here" \
-  ':!.github/workflows/proof-1772-chat.yml' ':(exclude,glob)**/*.test.ts' ':(exclude,glob)**/*.test.tsx')" || [ -n "$changed" ]; then
+  ':!.github/workflows/proof-1772-chat.yml' ':!scratch-d5-20261227' ':(exclude,glob)**/*.test.ts' ':(exclude,glob)**/*.test.tsx')" || [ -n "$changed" ]; then
   printf 'INVALID: product files differ from %s:\n%s\nexit=1\n' "$base" "$changed"
   exit 1
 fi
@@ -124,7 +124,7 @@ for entry in "${list[@]}"; do
     [ "$needs" != gateway ] || show_servers
   fi
   counts=""
-  [ "$needs" = check ] || counts="$(python3 -I "$here/count.py" "$log" && python3 -I "$here/tries.py" "$log" && python3 -I "$here/ends.py" "$log")"
+  [ "$needs" = check ] || [ "$needs" = unit ] || counts="$(python3 -I "$here/count.py" "$log" && python3 -I "$here/tries.py" "$log" && python3 -I "$here/ends.py" "$log")"
   summary+=("$entry: exit=$code $counts")
 done
 

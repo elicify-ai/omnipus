@@ -105,4 +105,7 @@
 #done f-row-c ours*3 gateway ROWS="side panel opened again while reading" bash scripts/proof-1772/back.sh
 #done fault-chat-again fault-chat-again*1 gateway ROWS="menu click on the chat being read" bash scripts/proof-1772/back.sh
 #done fault-reload-again fault-reload-again*1 gateway ROWS="reload while reading" bash scripts/proof-1772/back.sh
-f-row-c ours*3 gateway ROWS="side panel opened again while reading" bash scripts/proof-1772/back.sh
+#done f-row-c ours*3 gateway ROWS="side panel opened again while reading" bash scripts/proof-1772/back.sh
+unit-average-above-reader ours unit bash scripts/proof-1772/unit.sh average-above-reader
+unit-average-only ours unit bash scripts/proof-1772/unit.sh average-only
+unit-measurement-lifecycle ours unit bash scripts/proof-1772/unit.sh measurement-lifecycle
