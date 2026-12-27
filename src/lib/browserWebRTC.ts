@@ -243,6 +243,9 @@ interface LocalAddresses { // not-wire-format: local result of reading candidate
    * TCP-active ones, which rarely help but may be all there is. */
   any: boolean
   relay: boolean
+  /** For the log: address lines seen, and how many were loopback or unspecified. */
+  lines: number
+  unusable: number
 }
 
 /**
@@ -261,14 +264,19 @@ function addressSection(sdp: string): string {
 }
 
 function readLocalAddresses(pc: RTCPeerConnection): LocalAddresses {
-  const found: LocalAddresses = { usable: false, any: false, relay: false }
+  const found: LocalAddresses = { usable: false, any: false, relay: false, lines: 0, unusable: 0 }
   for (const line of addressSection(pc.localDescription?.sdp ?? '').split('\n')) {
     // a=candidate:<foundation> <component> <transport> <priority> <address> <port> typ <type> …
     const fields = line.trim().toLowerCase().split(/\s+/)
-    if (!fields[0].startsWith('a=candidate:') || fields.length < 8 || fields[6] !== 'typ') continue
+    if (!fields[0].startsWith('a=candidate:')) continue
+    found.lines++
+    if (fields.length < 8 || fields[6] !== 'typ') continue
     const address = fields[4]
     // Loopback and unspecified addresses mean nothing to another machine.
-    if (/^127\./.test(address) || ['0.0.0.0', '::', '::1'].includes(address)) continue
+    if (/^127\./.test(address) || ['0.0.0.0', '::', '::1'].includes(address)) {
+      found.unusable++
+      continue
+    }
     found.any = true
     const linkLocal = /^169\.254\./.test(address) || /^fe[89ab][0-9a-f]:/.test(address)
     // The server never dials a TCP-active address; the browser can still dial out.
@@ -328,8 +336,9 @@ export function waitForIceGatheringComplete(
     }
     const searchOver = () => {
       tearDown()
-      if (readLocalAddresses(pc).any) resolve()
-      else reject(new Error('no usable network address found'))
+      const found = readLocalAddresses(pc)
+      if (found.any) resolve()
+      else reject(new Error(`no usable network address: ${found.lines} found, ${found.unusable} of them loopback or unspecified`))
     }
     const check = () => {
       if (pc.iceGatheringState === 'complete') {
@@ -864,9 +873,11 @@ export class BrowserWebRTCSession {
     this.cancelIceGathering = gathering.cancel
     try {
       await gathering.promise
-    } catch {
+    } catch (err) {
+      if (this.pc !== pc) return
       // On macOS usually slow or blocked mDNS (.local) name registration.
-      if (this.pc === pc) this._fallback('ice-gathering-empty')
+      console.warn(`[browserWebRTC] Offer not sent: ${err instanceof Error ? err.message : String(err)}.`)
+      this._fallback('ice-gathering-empty')
       return
     }
     if (this.pc === pc) this.cancelIceGathering = null
