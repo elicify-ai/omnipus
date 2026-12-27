@@ -6,12 +6,13 @@ here=scripts/proof-1772
 name="$1"
 base="$(cat "$here/commit.txt")"
 release=ceb4f819d5b961b3c9934ebf98058176f604c490
-swapped=(
+swapped=( # the release has these files as they were; src/main.tsx holds the scroll restoring
   src/components/chat/ChatMessageList.tsx
   src/components/chat/HistoryBoundary.tsx
   src/components/chat/useHistoryViewport.ts
   src/lib/chat-history-sizing.ts
   src/components/panel-shell/SidePanelShell.tsx
+  src/main.tsx
 )
 read -r _ versions needs command < <(awk -v n="$name" '$1 == n' "$here/runs.txt")
 
@@ -42,7 +43,7 @@ prepare() { # puts the product files of version $1 in place, and builds the app 
   local f now want from="$base"
   git checkout -q HEAD -- src || return 1
   case "$1" in
-    E) ;;
+    E | ours) ;;
     release)
       from="$release"
       git checkout -q "$release" -- "${swapped[@]}" || return 1
@@ -56,7 +57,7 @@ prepare() { # puts the product files of version $1 in place, and builds the app 
       echo "sha256 $now $f (equal to ${from:0:10})"
     else
       echo "sha256 $now $f (differs from ${from:0:10})"
-      case "$1" in E | release) return 1 ;; esac
+      case "$1" in E | ours | release) return 1 ;; esac
     fi
   done
   [ "$needs" = gateway ] || return 0
