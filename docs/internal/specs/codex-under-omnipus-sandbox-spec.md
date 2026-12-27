@@ -31,17 +31,17 @@ helpers on outside command-line programs are not restricted by the Omnipus sandb
 
 - One helper function returns the value for both lines.
 - `--ask-for-approval never` stays.
-- The filter for an agent's own arguments (`argsafety.go`) stays: an agent cannot switch
-  Codex's sandbox off itself. A person's own parameters under Third-party agents still come
-  last, as today.
+- The filter for an agent's own arguments (`argsafety.go`) stays. A person's own parameters
+  under Third-party agents still come last, as today.
 - `pkg/gateway/rest_agents.go::listExecutorDefaults` shows the same value (its test compares
   it with the real arguments). The command preview follows, because it uses `buildArgs`.
 
 ## 3. "Finished" although nothing could run
 
-- Failed means: at least one command ran, and every command ended with the start error of
-  Codex's own sandbox (the output begins with `bwrap:`), so none ran. The driver then sends a
-  fatal error instead of the normal end, and the existing path shows the helper as failed.
+- Failed means: at least one command ran, every command ended with a nonzero exit code and
+  output beginning with `bwrap:` (the start error of Codex's own sandbox), so none ran, and
+  the run otherwise ended cleanly. The driver then sends a fatal error instead of the normal
+  end, and the existing path shows the helper as failed.
 - This rule follows the sandbox setting the driver gives Codex (section 2): it holds only while
   that setting leaves Codex its own sandbox (`workspace-write`). When the condition of section 1
   is true and the setting is `danger-full-access`, output that begins with `bwrap:` comes from
@@ -59,7 +59,9 @@ helpers on outside command-line programs are not restricted by the Omnipus sandb
 
 - Settings, Sandbox & network, below "writes stay inside the workspace and any folders you
   have mounted" (`SandboxSection.tsx`): "Helpers that run on Claude Code, Codex or OpenCode
-  are not restricted by this sandbox. They can change any file your account can change."
+  are not restricted by this sandbox. They can read and change any file your account can.
+  Only Codex has a sandbox of its own that limits what it can change; on Linux with this
+  sandbox set to Enforce, it runs without it."
 - `docs/operations/sandbox-limitations.md`, section on outside command-line workers: when
   Codex keeps its own sandbox and when not.
 
@@ -78,7 +80,7 @@ helpers on outside command-line programs are not restricted by the Omnipus sandb
 |---|---|---|
 | T1 | Arguments of first start and resumed run, condition true and false (four rows) | the two "true" rows |
 | T2 | The condition: Enforce, Permissive, off; setting changed without a restart. In a child process, because the filter cannot be removed again | new function |
-| T3 | An agent's own argument cannot switch Codex's sandbox off, in both states | no, guard |
+| T3 | The refusals of an agent's own arguments that exist today stay as they are. | no, guard |
 | T4 | Recorded output, every command ends with `bwrap:`: failed, with the text above | yes |
 | T5 | One command ends with exit code 1 and the answer is right: finished. One `bwrap:` failure and one success: finished | no, guards |
 | T6 | Defaults and preview show the value that is really used | the "true" rows |
