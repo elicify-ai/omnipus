@@ -137,8 +137,43 @@ func (al *AgentLoop) upwardModelInput(child *session.LifecycleRecord, msg genera
 	if hasMore {
 		reports = append(reports, "Additional inbox entries remain; use delegate inbox to read the complete retained report history.")
 	}
+	// #1979: the round's isolated copy notice did not wake the parent; it
+	// goes in here, ahead of the reports and outside their size budget.
+	notice, err := roundIsolationNotice(inbox, recipient, child)
+	if err != nil {
+		return "", err
+	}
+	if notice != "" {
+		body += "\n\n" + notice
+	}
 	if len(reports) != 0 {
 		body += "\n\nStored reports from helper " + child.SessionID + " (these reports did not wake the parent):\n" + strings.Join(reports, "\n")
 	}
 	return body, nil
+}
+
+// roundIsolationNotice is the text of child's isolated copy notice for its
+// current round as saved for recipient, found by the round's fixed id (not
+// the drain page, which a full inbox can push it off), or "" when there is
+// none.
+func roundIsolationNotice(inbox *session.MessageInboxStore, recipient string, child *session.LifecycleRecord) (string, error) {
+	entries, err := inbox.Entries(recipient)
+	if err != nil {
+		return "", fmt.Errorf("helper input: read the isolated copy notice: %w", err)
+	}
+	id := isolationNoticeID(child.SessionID, child.Generation)
+	for _, e := range entries {
+		if e.Kind != session.InboxEntryMessage || e.Message == nil || messageIDOf(*e.Message) != id {
+			continue
+		}
+		if kind, err := e.Message.Discriminator(); err != nil || kind != "error" {
+			continue
+		}
+		v, err := e.Message.AsSessionMessageError()
+		if err != nil || v.Fatal || v.SessionId != child.SessionID {
+			continue
+		}
+		return v.Text, nil
+	}
+	return "", nil
 }

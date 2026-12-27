@@ -160,7 +160,7 @@ func helperFinalSender(m generated.SessionMessage) (string, bool) {
 // isolationNoticeID is the deterministic id of a round's isolation notice,
 // so a repeated delivery is deduplicated by the parent's inbox.
 func isolationNoticeID(sessionID string, generation int) string {
-	return fmt.Sprintf("%s:%d:isolation", sessionID, generation)
+	return session.IsolationNoticeID(sessionID, generation)
 }
 
 // runIsolationEnd settles the copy whose end mark the committed final
@@ -264,7 +264,33 @@ func (al *AgentLoop) runIsolationEnd(ctx context.Context, rec *session.Lifecycle
 	if recordErr != nil {
 		recordErr = fmt.Errorf("steer: complete: isolated copy at %s: the result could not be recorded: %w", c.Path, recordErr)
 	}
-	return errors.Join(recordErr, deliverIsolationNotice(ctx, al.getUpwardDeliverer(), cur, line))
+	noticeErr := deliverIsolationNotice(ctx, al.getUpwardDeliverer(), cur, line)
+	if !res.removed {
+		al.saveIsolationNoticeLine(cur, line)
+	}
+	return errors.Join(recordErr, noticeErr)
+}
+
+// saveIsolationNoticeLine gives the person's chat the notice of a copy that
+// stays, as one "finished" helper line per round (the round's fixed notice id
+// keeps it to one). It runs before the hand-back is published. A line that
+// cannot be saved is logged with the helper's session id and the cause and is
+// deliberately not returned: the hand-back must still reach the parent, whose
+// input carries the notice anyway.
+func (al *AgentLoop) saveIsolationNoticeLine(rec *session.LifecycleRecord, line string) {
+	id := isolationNoticeID(rec.SessionID, rec.Generation)
+	if err := al.saveHelperEvent(steerParentSessionID(rec), id, isolationNoticeEvent(rec, line)); err != nil {
+		logger.WarnCF("agent", "isolated copy: the notice line for the person could not be saved", map[string]any{
+			"helper_session_id": rec.SessionID, "notice_id": id, "error": err.Error(),
+		})
+	}
+}
+
+// isolationNoticeEvent is the person's helper line for the round's notice.
+func isolationNoticeEvent(rec *session.LifecycleRecord, line string) generated.HelperEvent {
+	return generated.HelperEvent{
+		HelperSessionId: rec.SessionID, Kind: generated.HelperEventKindFinished, Text: line, CreatedAt: time.Now().UTC(),
+	}
 }
 
 // isolationCopyRemovingTestHook is a test-only seam fired once the run end
@@ -352,13 +378,14 @@ func (r *SteerBootRecovery) recoverIsolationEnd(ctx context.Context, id string, 
 		return
 	}
 	var line string
+	stays := true
 	switch {
 	case rec.Isolation.EndUnsettled():
 		line = fmt.Sprintf("Its isolated copy stays at folder %s. No isolation result was recorded for this round.", rec.Isolation.Path)
 	case rec.Isolation != nil && rec.Isolation.EndMark != nil && rec.Isolation.EndNotice != "":
 		line = rec.Isolation.EndNotice
 	case rec.Isolation == nil && rec.IsolationCopyRemoved != nil && rec.IsolationCopyRemoved.EndNotice != "":
-		line = rec.IsolationCopyRemoved.EndNotice
+		line, stays = rec.IsolationCopyRemoved.EndNotice, false
 	default:
 		return
 	}
@@ -368,6 +395,16 @@ func (r *SteerBootRecovery) recoverIsolationEnd(ctx context.Context, id string, 
 		return
 	}
 	r.deliver(ctx, rec, steer.OutcomeLifecycleNotice, message, notice)
+	if stays {
+		// The person's line of a copy that stays, under the round's fixed
+		// id: a line saved before the restart is kept as it is.
+		event := isolationNoticeEvent(rec, line)
+		parent := steerParentSessionID(rec)
+		rowID := helperEventMessageID(parent, isolationNoticeID(id, rec.Generation), event.Kind)
+		if _, err := appendHelperEventEntry(r.Sessions, parent, rowID, &event); err != nil {
+			notice("isolation-line:"+id, fmt.Sprintf("session %s: the isolated copy notice line for the person could not be saved: %v", id, err))
+		}
+	}
 }
 
 // isolationCopyUsers names what still uses owner's copy (FR-025): its own

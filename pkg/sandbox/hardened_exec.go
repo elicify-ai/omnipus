@@ -705,8 +705,12 @@ func mergeEnv(env []string, lim Limits) []string {
 			// Proxy-Authorization header (RFC 7617) that curl, wget, npm,
 			// and Go's own http.ProxyFromEnvironment all send automatically
 			// — no child-side configuration needed beyond the env var it
-			// was already reading.
-			proxyURL = "http://" + lim.EgressProxyToken + "@" + lim.EgressProxyAddr
+			// was already reading. The empty password (":@") keeps git from
+			// asking for one, and GIT_HTTP_PROXY_AUTHMETHOD=basic makes git
+			// send the header with its first request instead of waiting for
+			// a 407 challenge the proxy never sends (#1979).
+			proxyURL = "http://" + lim.EgressProxyToken + ":@" + lim.EgressProxyAddr
+			merged = append(merged, "GIT_HTTP_PROXY_AUTHMETHOD=basic")
 		}
 		merged = append(merged,
 			"HTTP_PROXY="+proxyURL,

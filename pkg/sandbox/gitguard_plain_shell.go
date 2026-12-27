@@ -267,6 +267,11 @@ func (g *GitGuard) plainGitInit(args []string, effCwd string) ExecDecision {
 			operand, haveOperand = a, true
 		}
 	}
+	if !haveOperand {
+		// Without a folder argument git makes the repository in the folder
+		// it runs in (git-init(1)): the start folder, moved by -C.
+		operand = "."
+	}
 	if hasDotDotElement(operand) {
 		return refuse(where)
 	}

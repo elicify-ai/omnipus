@@ -55,6 +55,17 @@ var historyLink1979Matrix = []struct{ name, want string }{
 	{"relink_write", "ok"}, {"relink_read", "denied"},
 }
 
+// historyLink1979MacOSWant holds the only rows whose value differs on macOS
+// (spec FR-008: "On macOS, a helper's shell can also list the names directly
+// inside the project folder, its .git folder and the folder that holds the
+// copies, and it can run a program that lies in the read-only history. It
+// cannot read other files there or change anything."). The matrix above, and
+// the file comment on running nothing from the history, hold as written on
+// Linux; every other row, refs_list included, is the same on macOS.
+var historyLink1979MacOSWant = map[string]string{
+	"objects_exec": "ok", "git_list": "ok", "project_list": "ok", "children_list": "ok",
+}
+
 const historyLink1979Report = `x() { n="$1"; shift; if err=$("$@" 2>&1 >/dev/null); then echo "$n=ok"; else case "$err" in *"ermission denied"*|*"peration not permitted"*) echo "$n=denied";; *) echo "$n=failed: $err";; esac; fi; }
 rn() { perl -e 'rename($ARGV[0],$ARGV[1]) or die "$!\n"' "$1" "$2"; }
 `
@@ -408,12 +419,16 @@ func historyLink1979Check(t *testing.T, rig *historyLink1979Rig, results []strin
 	got := historyLink1979Values(results...)
 	var wrong []string
 	for _, row := range historyLink1979Matrix {
+		want := row.want
+		if macOS, differs := historyLink1979MacOSWant[row.name]; differs && runtime.GOOS == "darwin" {
+			want = macOS
+		}
 		value, reported := got[row.name]
 		if row.name == "relink_read" && !reported && strings.Contains(results[2], historyLink1979Changed) {
 			continue // the whole call was refused because the link was changed
 		}
-		if value != row.want {
-			wrong = append(wrong, fmt.Sprintf("%s = %q, want %q", row.name, value, row.want))
+		if value != want {
+			wrong = append(wrong, fmt.Sprintf("%s = %q, want %q", row.name, value, want))
 		}
 	}
 	if len(wrong) > 0 {
