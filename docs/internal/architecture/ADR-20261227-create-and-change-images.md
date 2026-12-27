@@ -135,8 +135,8 @@ For LINE and WeCom the result says "saved" and never claims that the picture arr
 |---|---|
 | Waiting frame in the right shape | `shape` in the tool call's parameters; absent means square. The frame keeps its height and the picture fits into it |
 | Running, finished, stopped | The tool call's status |
-| "This is a created picture" | `MediaFrame.tool_call_id`. The app looks up that call in the same turn and checks that it is `create_image`; previews and browser screenshots never match |
-| Small row | Two or more created pictures in one turn; one picture is shown large |
+| "This is a created picture" | `MediaFrame.tool_call_id`. The app looks up that call and checks that it is `create_image`; previews and browser screenshots never match |
+| Small row | Two or more created pictures in one turn; while the turn is not known, only those in the same bubble. One picture is shown large. An opened picture has its own two actions in the existing viewer |
 | Error line and its link | `image_failed` with its `kind` (below) |
 | Path of the file; shown or not; other file type | `CreateImageResult`: `path`, `shown`, optional `library_ref` and `saved_as` (Chief Architect, 27 Dec, 14:52Z). Not in the result union, like `BashSessionResult`. A call ended by Stop has only its status; the app shows one line without a path |
 
@@ -188,9 +188,9 @@ The path comes from the file's real place (`library/resolve.go::ResolveHostPath`
 
 | Moment | What happens |
 |---|---|
-| Before it | Stop wins. The request ends when Stop cancels the turn, up to about 3 seconds after the click (`cancel.go`); an answer that is complete before that cut counts as "after it". No file, no entry |
+| Before it | Stop wins. The request ends at today's hard cut, up to about 3 seconds after the click (`cancel.go`); an answer that is complete before that cut counts as "after it". No file, no entry |
 | After it | Checking, saving and counting finish inside the same call, on a context that Stop does not cancel, with no further network. We wait at most 10 seconds (assumption); a stuck disk may take longer |
-| Showing | No picture is delivered once Stop was accepted, also in the first 3 seconds, where today only the later hard stop is checked (`loop_run_turn_tools.go::guardAndDispatch`). One line for every Stop: "Stopped. The picture may still be charged. If it was finished and saved, it is in the folder "images"." (Chief Architect, 27 Dec, 15:10Z; "and saved" added by the lead) |
+| Showing | No picture is handed over and no waiting call starts once Stop was accepted, also in the first 3 seconds, where today only the later hard stop is checked (`loop_run_turn_tools.go::guardAndDispatch`). A call that ends before the cut is a success and gets the "saved, not shown" line; for every call that Stop has ended there is one line: "Stopped. The picture may still be charged. If it was finished and saved, it is in the folder "images"." (Chief Architect, 27 Dec, 15:10Z; "and saved" added by the lead) |
 | Shutdown | The normal drain time applies; if it runs out, the picture can be lost |
 
 - **Saving fails after a valid picture:** `image_failed`, kind "other". The person reads that it was made, may be charged and could not be saved; "Do not try again unless the user asks" stands only in `message`. The picture is counted.
@@ -203,7 +203,7 @@ The path comes from the file's real place (`library/resolve.go::ResolveHostPath`
 - Decode only the picture and the three token numbers; drop everything else at once, unknown fields included. Token numbers must be whole, from 0 to 1 billion (assumption), otherwise they count as not reported. Test: a large extra field appears in no history, log or model call.
 - **A web address instead of data** is refused and never fetched. That OpenAI, MiniMax and ChatGPT always return data is Unmeasured; one that does not needs a new decision.
 - `common.GuardTransport` applies on the hosted edition.
-- **Errors** use the seven kinds of D5. A timeout is "connection dropped"; too many requests, a provider error and an answer that is not a picture are "other", each with its own fixed sentence. The log gets the kind, the status number and the provider's own error text: at most 300 characters, through the existing cleaning of secrets. That text never goes to the model or into the chat. Without it nobody could solve "other", for example an account that must be verified first.
+- **Errors** use the seven kinds of D5. A timeout is "connection dropped"; too many requests, a provider error and an answer that is not a picture are "other", each with its own fixed sentence. If it is certain that nothing was sent, "not reached" always wins. No file name or other text from outside gets into `image_failed`, because the existing warning for suspicious text would break it. The log gets the kind, the status number and the provider's own error text: at most 300 characters, through the existing cleaning of secrets. That text never goes to the model or into the chat. Without it nobody could solve "other", for example an account that must be verified first.
 - Descriptions and starting pictures go to the image provider, which may differ from the chat provider. The Settings card says so.
 
 ### D9. ChatGPT sign-in
@@ -236,6 +236,7 @@ The brief counts on parts that cannot be reused unchanged: handing the picture t
 | A row does not show which calls reported tokens; a reported 0 looks like "not reported" | One number per model, no second counter |
 | A period counts whole chats by last use; picture input slightly lowers the cache-hit percentage | This is how Usage works for all tokens |
 | A saved Omnipus agent can use the tool | See D1 |
+| If the limit for tool texts is set below the length of the result line, or the model has almost no room left, the line can be missing after reopening; the file is still in "images" | The normal limit is 64,000 characters; no new code path (lead, 27 Dec) |
 
 ## Risks
 
@@ -266,13 +267,13 @@ The Chief Architect's map (`decisions/2026-12-27-ca-2310-parallel-map.md`) decid
 | Contracts | `contracts/openapi.yaml`, `asyncapi.yaml` (`image_failed` inline and in the result union, `CreateImageResult` inline, text of `MediaFrame`); schemas: new `ImageModel.yaml`, `ImageModelUpdateRequest.yaml`, `ImageModelList.yaml`; `ModelTokens.yaml`, `MediaFrame.yaml`; all generated files, `pkg/gateway/inboundschemas/` |
 | Calling | new `pkg/providers/images/` (`images.go`, `images_api.go`, `rows.go`, `chatgpt.go`, `google.go`) |
 | Tool (`pkg/tools`) | new `create_image.go`; `send_file.go`, `send_file_answer.go`, `read_image.go`, `resolvepath.go`, `result.go`, `auto_approve.go`, `general_builtin_catalog.go` |
-| Loop (`pkg/agent`) | `loop_wire.go`, `loop_run_turn_tools.go`, `hooks.go`, `tool_result_admit.go`, `tool_result_transcript.go`, `loop_media.go`, one new small file for the recorder; check only: `session_end.go`, `upload_workpath.go` |
+| Loop (`pkg/agent`) | `loop_wire.go`, `loop_run_turn_tools.go`, `hooks.go`, `loop_media.go`, one new small file for the recorder; check only: `session_end.go`, `upload_workpath.go` |
 | Record (`pkg/session`) | `daypartition.go`, `entry_stats.go`, `usage.go`, `transcript_effects.go`, `chat_history_reduce.go`, `chat_history_build.go`; check only: `unified.go`, `unified_stats_flush.go`, `unified_meta_files.go` |
 | Gateway (`pkg/gateway`) | `rest.go`, new `rest_image_model.go`, `rest_default_model.go`, `rest_config.go`, `provider_dependents.go`, `rest_providers_delete.go`, `rest_stats.go`, `webchat_channel.go`, `replay.go`, `history_page_media.go`; check only: `central_builtin_registry.go`, `rest_sessions.go`, `history_page_prepare.go`, `tool_result_store.go` |
 | Setting and permission | `pkg/config/config.go`, `defaults.go`, `tool_visibility.go`; `pkg/coreagent/seed.go`, `role_policies_adr090.go`; `pkg/sysagent/tools/config.go`, `provider.go`, `diag.go` |
 | Guard, old-field tests | `scripts/check-no-handwritten-wire-types.sh` (failure register); `provider_dependents_test.go`, `deps_restore_test.go` |
 | Screens: settings, usage | new `src/components/settings/ImageModelCard.tsx`; `ProvidersSection.tsx`, `savePlanner.ts`, `RemoveProviderDialog.tsx`, `src/lib/api/providers.ts`, `UsageScreen.tsx` |
-| Screens: chat | new `src/components/chat/tools/CreateImageToolUI.tsx`; `OmnipusRuntimeProvider.tsx`, `HistoricalToolCallBlock.tsx`, `toolResultSentinels.ts`, `GenericToolCall.tsx`, `ToolCallBadge.tsx`, `ChatScreen.tsx`, `toolVisibility.ts`, `AssistantMediaList.tsx`, `AssistantMediaItem.tsx`, `previewGroups.ts`, `media-frames.ts` |
+| Screens: chat | new `src/components/chat/tools/CreateImageToolUI.tsx`; `OmnipusRuntimeProvider.tsx`, `HistoricalToolCallBlock.tsx`, `toolResultSentinels.ts`, `GenericToolCall.tsx`, `ToolCallBadge.tsx`, `ChatScreen.tsx`, `toolVisibility.ts`, `AssistantMediaList.tsx`, `AssistantMediaItem.tsx`, `MediaLightbox.tsx`, `image-lightbox.tsx`, `src/store/ui.ts`, `previewGroups.ts`, `media-frames.ts` |
 | Screens: change link | `src/lib/library-attachment.ts`, `ComposerMediaLibrary.tsx` |
 
 ## User documentation to change
