@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/stretchr/testify/require"
 )
 
 // R2 in docs/plan/browser-input-connection/spec.md permits loss and sequence
@@ -184,50 +185,110 @@ func TestDedicatedInputInvalidCountersCancelBeforeDispatch(t *testing.T) {
 	}
 }
 
-// R1/R3 require saturation to retire the source even when browser execution is
-// blocked holding a button. Actual Chrome key/button release is covered by
-// live_input_drain_test.go; this test proves the prerequisite cancellation.
-func TestDedicatedInputSaturationCancelsHeldButtonSource(t *testing.T) {
-	entered := make(chan struct{})
-	var kinds []string
-	failures := make(chan string, 2)
-	q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
-		kinds = append(kinds, f.Kind)
-		close(entered)
-		<-ctx.Done()
-	}, func(reason string) { failures <- reason })
-	t.Cleanup(q.close)
-	down := boundaryInput("mouse_down", 1, 1)
-	button := "left"
-	down.Button = &button
-	q.submit(false, down)
-	awaitInputSignal(t, entered, "held button dispatch")
-	for seq := 2; seq <= inputQueueCapacity+1; seq++ {
-		q.submit(false, boundaryInput("mouse_move", seq, 1))
-	}
-	select {
-	case reason := <-failures:
-		t.Fatalf("queue failed before capacity: %s", reason)
-	default:
-	}
-	up := boundaryInput("mouse_up", inputQueueCapacity+2, 2)
-	up.Button = &button
-	q.submit(false, up)
-	select {
-	case reason := <-failures:
-		if reason != "reliable input queue full" {
-			t.Fatalf("failure=%q, want queue full", reason)
+// Saturation must preserve the running input, settle the dropped backlog,
+// and release the held button before dispatching the next admitted input.
+func TestDedicatedInputSaturationReleasesHeldButtonAndContinues(t *testing.T) {
+	events := make(chan string, 8)
+	finish := make(chan struct{})
+	defer close(finish)
+	f := openInputFeedbackConnection(t, InputBinaryProtocol, func(ctx context.Context, frame generated.BrowserInputFrame) {
+		events <- fmt.Sprintf("%s:%d", frame.Kind, *frame.ReliableSeq)
+		if *frame.ReliableSeq == 2 {
+			select {
+			case <-finish:
+			case <-ctx.Done():
+				t.Error("overflow canceled the running input")
+			}
 		}
-	case <-time.After(time.Second):
-		t.Fatal("full reliable queue did not fail")
+	})
+	// Use the announced hook if it exists. The old queue's fatal overflow is
+	// checked first; an implementation that survives it must prove release too.
+	peer, hasRelease := any(f.peer).(interface {
+		SetHeldRelease(func(context.Context, context.Context) error)
+	})
+	if hasRelease {
+		peer.SetHeldRelease(func(_, retired context.Context) error {
+			if retired.Err() == nil {
+				t.Error("release needs the retired source")
+			}
+			events <- "release"
+			return nil
+		})
 	}
-	awaitInputSignal(t, q.done, "held button source cancellation")
-	if !reflect.DeepEqual(kinds, []string{"mouse_down"}) {
-		t.Fatalf("executed kinds=%v, want only held mouse_down", kinds)
+	require.Equal(t, "ready", f.state(t))
+	next := func(want string) {
+		t.Helper()
+		select {
+		case got := <-events:
+			require.Equal(t, want, got)
+		case <-f.ctx.Done():
+			t.Fatalf("missing action %q", want)
+		}
 	}
-	if q.ctx.Err() != context.Canceled {
-		t.Fatalf("source error=%v, want context.Canceled", q.ctx.Err())
+	down := releaseBudgetFrame("mouse_down", 1, 1)
+	down.Type = "browser_input"
+	f.send(t, down)
+	next("mouse_down:1")
+	// Let the command complete before stalling sequence 2.
+	stalled := progressText(0, 2)
+	barrier := 1
+	stalled.GestureBarrier = &barrier
+	f.send(t, stalled)
+	next("text:2")
+	overflow := 2 + inputQueueCapacity + 1
+	for seq := 3; seq <= overflow; seq++ {
+		frame := progressText(0, seq)
+		frame.GestureBarrier = &barrier
+		f.send(t, frame)
 	}
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		f.peer.queue.mu.Lock()
+		admitted := f.peer.queue.reliable == overflow
+		f.peer.queue.mu.Unlock()
+		if admitted {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case state := <-f.states:
+			t.Fatalf("overflow failed the connection: %q", state)
+		case <-f.ctx.Done():
+			t.Fatal("overflow input was not received")
+		}
+	}
+	if !hasRelease {
+		t.Fatal("BLOCKED: SetHeldRelease not implemented — required by live-browser-view-recovery-spec.md (overflow releases held input)")
+	}
+	require.Empty(t, events)
+	select {
+	case finish <- struct{}{}:
+	case <-f.ctx.Done():
+		t.Fatal("running input did not finish")
+	}
+	// The initial finished cursor may be sent by itself or cumulated with 2.
+	select {
+	case msg := <-f.replies:
+		require.False(t, msg.IsString)
+		if reflect.DeepEqual(msg.Data, feedbackPacket(8, 0, 1, false)) {
+			f.next(t, feedbackPacket(8, 0, 2, false))
+		} else {
+			require.Equal(t, feedbackPacket(8, 0, 2, false), msg.Data)
+		}
+	case state := <-f.states:
+		t.Fatalf("overflow failed the connection: %q", state)
+	case <-f.ctx.Done():
+		t.Fatal("the running input did not get a finished receipt")
+	}
+	f.next(t, feedbackPacket(9, 0, overflow, true))
+	fresh := progressText(0, overflow+1)
+	fresh.GestureBarrier = &barrier
+	f.send(t, fresh)
+	next("release")
+	next(fmt.Sprintf("text:%d", overflow+1))
+	f.next(t, feedbackPacket(8, 0, overflow+1, false))
+	require.Empty(t, events, "overflow must not replay an old press or queued input")
 }
 
 func boundaryInt(value int) *int { return &value }

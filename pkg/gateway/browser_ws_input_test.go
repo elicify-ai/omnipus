@@ -86,11 +86,9 @@ func TestBrowserInputFrameToLiveInput_TableParity(t *testing.T) {
 			},
 		},
 		{
-			// Omitted capture_width/capture_height (older client, or a
-			// server that never populated them) must convert to the zero
-			// value, not some sentinel — dispatchInput's rescale gate
-			// (CaptureWidth > 0 && CaptureHeight > 0) relies on exactly
-			// this to mean "dispatch unscaled".
+			// This tests conversion only: absent geometry stays absent (zero)
+			// when converting a frame. It is not a valid pointer on the
+			// dedicated input channel, whose admission is checked separately.
 			name:  "mouse_down with capture_width/capture_height omitted",
 			frame: generated.BrowserInputFrame{Kind: "mouse_down", X: f64(5), Y: f64(6), Button: str("left")},
 			want: browser.LiveInput{

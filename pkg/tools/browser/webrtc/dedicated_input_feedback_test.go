@@ -95,13 +95,14 @@ type inputFeedbackConnection struct {
 	states          chan string
 	replies         chan pion.DataChannelMessage
 	opened          chan struct{}
+	hoverOpened     chan struct{}
 }
 
 func openInputFeedbackConnection(t *testing.T, protocol string, sink func(context.Context, generated.BrowserInputFrame)) *inputFeedbackConnection {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
 	t.Cleanup(cancel)
-	f := &inputFeedbackConnection{ctx: ctx, states: make(chan string, 8), replies: make(chan pion.DataChannelMessage, inputQueueCapacity+8), opened: make(chan struct{})}
+	f := &inputFeedbackConnection{ctx: ctx, states: make(chan string, 8), replies: make(chan pion.DataChannelMessage, inputQueueCapacity+8), opened: make(chan struct{}), hoverOpened: make(chan struct{})}
 	f.peer = NewDedicatedInputPeer(ctx, Config{}, 1, 0, sink, nil, func(reason string) { f.states <- reason })
 	settings := pion.SettingEngine{}
 	settings.SetIncludeLoopbackCandidate(true)
@@ -126,6 +127,7 @@ func openInputFeedbackConnection(t *testing.T, protocol string, sink func(contex
 	f.hover, err = client.CreateDataChannel("input-hover", &pion.DataChannelInit{Protocol: &protocol, Ordered: &ordered, MaxRetransmits: &retries})
 	require.NoError(t, err)
 	f.reliable.OnOpen(func() { close(f.opened) })
+	f.hover.OnOpen(func() { close(f.hoverOpened) })
 	f.reliable.OnMessage(func(msg pion.DataChannelMessage) { f.replies <- msg })
 	f.hover.OnMessage(func(msg pion.DataChannelMessage) { t.Error("server sent an input receipt on hover") })
 	offer, err := client.CreateOffer(nil)
@@ -323,9 +325,34 @@ func TestDedicatedInputDropsAtCapacityPlusOneWithoutClosing(t *testing.T) {
 	for seq := 2; seq <= overflow; seq++ {
 		f.send(t, progressText(0, seq))
 	}
-	f.next(t, feedbackPacket(9, 0, overflow, true))
-	finish <- struct{}{}
 	f.send(t, progressText(0, overflow+1))
+	// Use the queue only to synchronize with receipt of the last ordered
+	// packet. The timing and content of feedback are checked on the wire.
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	for {
+		f.peer.queue.mu.Lock()
+		admitted := f.peer.queue.reliable == overflow+1
+		f.peer.queue.mu.Unlock()
+		if admitted {
+			break
+		}
+		select {
+		case state := <-f.states:
+			t.Fatalf("queue overflow failed the connection: %q", state)
+		case msg := <-f.replies:
+			t.Fatalf("reported work settled while input 1 was running: %x", msg.Data)
+		case <-ticker.C:
+		case <-f.ctx.Done():
+			t.Fatal("the input after the drop did not reach admission")
+		}
+	}
+	require.Empty(t, f.replies, "no receipt may overtake the still-running input")
+	require.Empty(t, seen, "the input arriving after the drop must wait for input 1")
+	finish <- struct{}{}
+	f.next(t, feedbackPacket(8, 0, 1, false))
+	f.next(t, feedbackPacket(9, 0, overflow, true))
+	f.next(t, feedbackPacket(8, 0, overflow+1, false))
 	select {
 	case seq := <-seen:
 		require.Equal(t, overflow+1, seq)

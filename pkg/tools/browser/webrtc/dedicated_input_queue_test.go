@@ -88,13 +88,10 @@ func TestDedicatedInputQueueWheelNonMergeBoundaries(t *testing.T) {
 	}{
 		{"position", func(f *generated.BrowserInputFrame) { x := 121.0; f.X = &x }},
 		{"modifiers", func(f *generated.BrowserInputFrame) { m := 2; f.Modifiers = &m }},
-		{"capture", func(f *generated.BrowserInputFrame) {}},
-		{"generation", func(f *generated.BrowserInputFrame) {}},
 		{"capture_dimensions", func(f *generated.BrowserInputFrame) { w := 900.0; f.CaptureWidth = &w }},
 		{"reverse_y", func(f *generated.BrowserInputFrame) { d := -10.0; f.DeltaY = &d }},
 		{"reverse_x", func(f *generated.BrowserInputFrame) { d := -10.0; f.DeltaX = &d }},
 		{"button", func(f *generated.BrowserInputFrame) { b := "left"; f.Button = &b }},
-		{"missing_capture", func(f *generated.BrowserInputFrame) {}},
 		{"nonfinite", func(f *generated.BrowserInputFrame) { d := math.Inf(1); f.DeltaY = &d }},
 		{"overflow", func(f *generated.BrowserInputFrame) { d := math.MaxFloat64; f.DeltaY = &d }},
 	} {
@@ -189,29 +186,45 @@ func TestDedicatedInputQueueWheelDoesNotCrossActionsOrHeldInput(t *testing.T) {
 
 func TestDedicatedInputQueueWheelMergedOldestExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		entered := make(chan struct{})
-		failed := make(chan string, 1)
-		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, _ generated.BrowserInputFrame) { close(entered); <-ctx.Done() }, func(reason string) { failed <- reason })
-		defer q.close()
-		q.submit(false, pressureWheel(1, 0, 10))
-		<-entered
-		q.submit(false, pressureWheel(2, 0, 10))
-		time.Sleep(900 * time.Millisecond)
-		q.submit(false, pressureWheel(3, 0, 10))
-		time.Sleep(100 * time.Millisecond)
-		synctest.Wait()
-		select {
-		case reason := <-failed:
-			if reason != "reliable input queue expired" {
-				t.Fatalf("failure=%s", reason)
+		var started []int
+		first, second := make(chan struct{}), make(chan struct{})
+		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, frame generated.BrowserInputFrame) {
+			seq := *frame.ReliableSeq
+			started = append(started, seq)
+			var wait <-chan struct{}
+			switch seq {
+			case 1:
+				wait = first
+			case 2:
+				wait = second
+			default:
+				return
 			}
-		default:
-			t.Fatal("merging refreshed the oldest waiting deadline")
-		}
-		select {
-		case <-q.done:
-		default:
-			t.Fatal("expired source remains active")
+			select {
+			case <-wait:
+			case <-ctx.Done():
+				t.Errorf("waiting wheel canceled unrelated running input %d", seq)
+			}
+		}, func(reason string) { t.Errorf("wait expiry failed the connection: %q", reason) })
+		defer q.close()
+		q.setActiveDispatchBudget(3 * time.Second)
+		q.submit(false, progressText(0, 1))
+		synctest.Wait()
+		q.submit(false, progressText(0, 2))
+		q.submit(false, pressureWheel(3, 0, 10))
+		time.Sleep(500 * time.Millisecond)
+		close(first)
+		synctest.Wait()
+		time.Sleep(400 * time.Millisecond)
+		q.submit(false, pressureWheel(4, 0, 10))
+		time.Sleep(2100 * time.Millisecond)
+		synctest.Wait()
+		close(second)
+		synctest.Wait()
+		q.submit(false, progressText(0, 5))
+		synctest.Wait()
+		if !reflect.DeepEqual(started, []int{1, 2, 5}) {
+			t.Fatalf("merge refreshed the oldest waiting deadline or stopped later input: %v", started)
 		}
 	})
 }
@@ -408,32 +421,38 @@ func TestDedicatedInputQueueRejectsHoverActionsAndSaturation(t *testing.T) {
 			}
 		})
 	}
-	t.Run("saturation cancels blocked sink", func(t *testing.T) {
-		entered := make(chan struct{})
-		failed := make(chan string, 1)
-		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, _ generated.BrowserInputFrame) { close(entered); <-ctx.Done() }, func(s string) { failed <- s })
-		defer q.close()
-		e, c, b := 1, 0, 0
-		for i := 1; i <= inputQueueCapacity+2; i++ {
-			seq := i
-			q.submit(false, generated.BrowserInputFrame{Kind: "text", InputEpoch: &e, ControlEpoch: &c, ReliableSeq: &seq, GestureBarrier: &b})
-			if i == 1 {
-				<-entered
+	t.Run("saturation drops waiting input without canceling the running sink", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			release := make(chan struct{})
+			var started []int
+			q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, frame generated.BrowserInputFrame) {
+				seq := *frame.ReliableSeq
+				started = append(started, seq)
+				if seq == 1 {
+					select {
+					case <-release:
+					case <-ctx.Done():
+						t.Error("overflow canceled running input")
+					}
+				}
+			}, func(reason string) { t.Errorf("overflow failed the connection: %q", reason) })
+			defer q.close()
+			q.submit(false, progressText(0, 1))
+			synctest.Wait()
+			overflow := 1 + inputQueueCapacity + 1
+			for seq := 2; seq <= overflow+1; seq++ {
+				q.submit(false, progressText(0, seq))
 			}
-		}
-		select {
-		case s := <-failed:
-			if s != "reliable input queue full" {
-				t.Fatalf("reason %q", s)
+			synctest.Wait()
+			if !reflect.DeepEqual(started, []int{1}) {
+				t.Fatalf("waiting input overtook the running sink: %v", started)
 			}
-		case <-time.After(time.Second):
-			t.Fatal("overflow did not fail")
-		}
-		select {
-		case <-q.done:
-		case <-time.After(time.Second):
-			t.Fatal("overflow did not cancel blocked dispatch")
-		}
+			close(release)
+			synctest.Wait()
+			if !reflect.DeepEqual(started, []int{1, overflow + 1}) {
+				t.Fatalf("backlog replayed or new input lost: %v", started)
+			}
+		})
 	})
 }
 
@@ -532,73 +551,55 @@ func TestDedicatedInputQueueControlOvertakesReliablePacket(t *testing.T) {
 // ordering, cancellation and failure delivery remain the production paths.
 func TestDedicatedInputQueueReliableAgeBoundary(t *testing.T) {
 	for _, sample := range []struct {
-		name    string
-		age     time.Duration
-		expires bool
+		name string
+		age  time.Duration
+		want []int
 	}{
-		{"before deadline", time.Second - time.Nanosecond, false},
-		{"at deadline", time.Second, true},
-		{"after deadline", time.Second + time.Nanosecond, true},
+		{"before deadline", 3*time.Second - time.Nanosecond, []int{1, 2, 3}},
+		{"at deadline", 3 * time.Second, []int{1}},
+		{"after deadline", 3*time.Second + time.Nanosecond, []int{1}},
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				entered, release := make(chan struct{}), make(chan struct{})
-				dispatched := make(chan int, 4)
-				failed := make(chan string, 2)
-				active := make(chan context.Context, 1)
+				var started []int
+				var ended bool
+				release := make(chan struct{})
 				q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, frame generated.BrowserInputFrame) {
-					if *frame.ReliableSeq == 1 {
-						active <- ctx
-						close(entered)
-						<-release
+					seq := *frame.ReliableSeq
+					started = append(started, seq)
+					if seq == 1 {
+						select {
+						case <-release:
+						case <-ctx.Done():
+							ended = true
+						}
 					}
-					dispatched <- *frame.ReliableSeq
-				}, func(reason string) { failed <- reason })
+				}, func(reason string) { t.Errorf("waiting pressure failed the connection: %q", reason) })
 				defer q.close()
-				frame := func(kind string, sequence, barrier int) generated.BrowserInputFrame {
-					epoch, control, key := 1, 0, "ArrowLeft"
-					return generated.BrowserInputFrame{Kind: kind, InputEpoch: &epoch, ControlEpoch: &control, ReliableSeq: &sequence, GestureBarrier: &barrier, Key: &key}
-				}
-				q.submit(false, frame("key_down", 1, 1))
-				<-entered
-				activeCtx := <-active
-				q.submit(false, frame("key_up", 2, 2))
-				q.submit(false, frame("text", 3, 2))
+				q.setActiveDispatchBudget(3 * time.Second)
+				q.submit(false, releaseBudgetFrame("key_down", 1, 1))
+				synctest.Wait()
+				q.submit(false, releaseBudgetFrame("key_up", 2, 2))
+				third := progressText(0, 3)
+				barrier := 2
+				third.GestureBarrier = &barrier
+				q.submit(false, third)
 				time.Sleep(sample.age)
+				synctest.Wait()
+				if ended != (sample.age >= 3*time.Second) {
+					t.Fatalf("running command cutoff at %s = %t", sample.age, ended)
+				}
 				close(release)
 				synctest.Wait()
-				if sample.expires {
-					select {
-					case reason := <-failed:
-						if reason != "reliable input queue expired" {
-							t.Fatalf("failure=%q", reason)
-						}
-					default:
-						t.Fatal("expired reliable backlog did not explicitly fail")
-					}
-					if activeCtx.Err() != context.Canceled {
-						t.Fatal("expired peer source was not canceled for held-input cleanup")
-					}
-					if len(dispatched) != 1 {
-						t.Fatalf("expired actions reached browser: %d dispatches", len(dispatched))
-					}
-					if len(failed) != 0 {
-						t.Fatal("failure emitted more than once")
-					}
-				} else {
-					for _, want := range []int{1, 2, 3} {
-						select {
-						case got := <-dispatched:
-							if got != want {
-								t.Fatalf("dispatch=%d want=%d", got, want)
-							}
-						default:
-							t.Fatalf("missing ordered input %d", want)
-						}
-					}
-					if activeCtx.Err() != nil || len(failed) != 0 {
-						t.Fatal("fresh reliable input was canceled")
-					}
+				if !reflect.DeepEqual(started, sample.want) {
+					t.Fatalf("dispatch=%v, want %v", started, sample.want)
+				}
+				fresh := progressText(0, 4)
+				fresh.GestureBarrier = &barrier
+				q.submit(false, fresh)
+				synctest.Wait()
+				if want := append(sample.want, 4); !reflect.DeepEqual(started, want) {
+					t.Fatalf("same-round fresh input did not continue: dispatch=%v, want %v", started, want)
 				}
 			})
 		})
@@ -607,36 +608,35 @@ func TestDedicatedInputQueueReliableAgeBoundary(t *testing.T) {
 
 func TestDedicatedInputQueueExpiryCancelsBlockedSourceWithoutMoreArrivals(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		entered := make(chan struct{})
-		failed := make(chan string, 2)
-		dispatched := make(chan int, 2)
+		var started []int
+		var canceled bool
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, frame generated.BrowserInputFrame) {
-			dispatched <- *frame.ReliableSeq
-			close(entered)
-			<-ctx.Done()
-		}, func(reason string) { failed <- reason })
-		defer q.close()
-		epoch, control, barrier, first, second := 1, 0, 0, 1, 2
-		q.submit(false, generated.BrowserInputFrame{Kind: "text", InputEpoch: &epoch, ControlEpoch: &control, GestureBarrier: &barrier, ReliableSeq: &first})
-		<-entered
-		q.submit(false, generated.BrowserInputFrame{Kind: "text", InputEpoch: &epoch, ControlEpoch: &control, GestureBarrier: &barrier, ReliableSeq: &second})
-		time.Sleep(time.Second)
-		synctest.Wait()
-		select {
-		case reason := <-failed:
-			if reason != "reliable input queue expired" {
-				t.Fatalf("failure=%q", reason)
+			seq := *frame.ReliableSeq
+			started = append(started, seq)
+			if seq == 1 {
+				<-ctx.Done()
+				canceled = true
 			}
-		default:
-			t.Fatal("waiting backlog did not fail at its age bound without new arrivals")
+		}, func(reason string) { t.Errorf("queue timer failed the connection: %q", reason) })
+		defer q.close()
+		q.setActiveDispatchBudget(3 * time.Second)
+		q.submit(false, progressText(0, 1))
+		synctest.Wait()
+		q.submit(false, progressText(0, 2))
+		time.Sleep(3*time.Second - time.Nanosecond)
+		synctest.Wait()
+		if canceled || !reflect.DeepEqual(started, []int{1}) {
+			t.Fatalf("early cutoff or reordered dispatch: canceled=%t started=%v", canceled, started)
 		}
-		select {
-		case <-q.done:
-		default:
-			t.Fatal("blocked source was not canceled and joined")
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		if !canceled || !reflect.DeepEqual(started, []int{1}) {
+			t.Fatalf("timer did not cut off the active command and discard waiting work: canceled=%t started=%v", canceled, started)
 		}
-		if len(dispatched) != 1 || len(failed) != 0 {
-			t.Fatal("expired action dispatched or failure duplicated")
+		q.submit(false, progressText(0, 3))
+		synctest.Wait()
+		if !reflect.DeepEqual(started, []int{1, 3}) {
+			t.Fatalf("fresh input failed to dispatch without replay: %v", started)
 		}
 	})
 }
@@ -681,92 +681,44 @@ func TestDedicatedInputQueueRetirementStopsExpiry(t *testing.T) {
 	}
 }
 
-// A bounded Chrome-command stall must retire the stale source, not make the
-// healthy peer permanently unusable. Recovery requires an explicit next control
-// epoch and joined dispatch; queued actions are never replayed into that epoch.
-func TestDedicatedInputQueueExpiryAllowsExplicitControlRecovery(t *testing.T) {
+// A bounded browser-command stall must end the work without a new control
+// command or replaying anything from the discarded backlog.
+func TestDedicatedInputQueueExpiryContinuesWithoutControl(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		entered, canceled, finish := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		var finishOnce sync.Once
 		release := func() { finishOnce.Do(func() { close(finish) }) }
 		defer release()
-		failures := make(chan string, 4)
 		var dispatched [][2]int
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, frame generated.BrowserInputFrame) {
 			dispatched = append(dispatched, [2]int{*frame.ControlEpoch, *frame.ReliableSeq})
-			if *frame.ControlEpoch == 0 {
+			if *frame.ReliableSeq == 1 {
 				close(entered)
-				select {
-				case <-time.After(1500 * time.Millisecond):
-					t.Error("stale source survived its queue deadline")
-				case <-ctx.Done():
-					close(canceled)
-				}
+				<-ctx.Done()
+				close(canceled)
 				<-finish
 			}
-		}, func(reason string) { failures <- reason })
+		}, func(reason string) { t.Errorf("drop failed the connection: %q", reason) })
 		defer q.close()
-		frame := func(control, seq int, kind string) generated.BrowserInputFrame {
-			f := pressureWheel(seq, 0, 0)
-			f.Kind = kind
-			f.ControlEpoch = &control
-			key, code := "a", "KeyA"
-			f.Key, f.Code = &key, &code
-			barrier := seq
-			f.GestureBarrier = &barrier
-			return f
-		}
-		q.submit(false, frame(0, 1, "key_down"))
+		q.setActiveDispatchBudget(3 * time.Second)
+		q.submit(false, releaseBudgetFrame("key_down", 1, 1))
 		<-entered
-		q.submit(false, frame(0, 2, "key_up"))
-		time.Sleep(time.Second)
+		q.submit(false, releaseBudgetFrame("key_up", 2, 2))
+		time.Sleep(3 * time.Second)
 		synctest.Wait()
 		select {
 		case <-canceled:
 		default:
-			t.Fatal("expired queue did not cancel its active source")
-		}
-		select {
-		case reason := <-failures:
-			if reason != "reliable input queue expired" {
-				t.Fatalf("failure=%q", reason)
-			}
-		default:
-			t.Fatal("queued actions were discarded without explicit failure")
-		}
-		if len(dispatched) != 1 {
-			t.Fatalf("expired key release was replayed: %v", dispatched)
-		}
-		// A same-epoch resume must not reopen old identity/sequence admission.
-		if err := q.resume(0); err == nil {
-			t.Fatal("expiry resumed without an explicit next control")
-		}
-		source, done, err := q.pause(1)
-		if err != nil {
-			release()
-			t.Fatalf("expiry destroyed explicit recovery: %v", err)
-		}
-		if source.Err() == nil {
-			t.Fatal("old source was not retired")
-		}
-		if err := q.resume(1); err == nil {
-			t.Fatal("new control resumed before old dispatch joined")
+			t.Fatal("expired running input was not canceled")
 		}
 		release()
-		<-done
-		if err := q.resume(1); err != nil {
-			t.Fatal(err)
-		}
-		q.submit(false, frame(0, 3, "key_down"))
-		q.submit(false, frame(1, 1, "key_down"))
-		q.submit(false, frame(1, 2, "key_up"))
+		fresh := progressText(0, 3)
+		barrier := 2
+		fresh.GestureBarrier = &barrier
+		q.submit(false, fresh)
 		synctest.Wait()
-		want := [][2]int{{0, 1}, {1, 1}, {1, 2}}
-		if !reflect.DeepEqual(dispatched, want) {
-			t.Fatalf("dispatch=%v want=%v", dispatched, want)
-		}
-		if len(failures) != 0 {
-			t.Fatal("expiry failure reported more than once")
+		if want := [][2]int{{0, 1}, {0, 3}}; !reflect.DeepEqual(dispatched, want) {
+			t.Fatalf("same-round dispatch=%v, want %v", dispatched, want)
 		}
 	})
 }
@@ -822,6 +774,19 @@ func TestDedicatedInputQueueWheelCapacityAdmission(t *testing.T) {
 				next := pressureWheel(seq, 0, tc.delta)
 				next.Kind = tc.kind
 				q.submit(false, next)
+				if tc.wantFailure == "reliable input queue full" {
+					synctest.Wait()
+					if len(failures) != 0 || len(delivered) != 0 {
+						t.Fatalf("overflow failed or ran work early: failures=%v delivered=%d", failures, len(delivered))
+					}
+					q.submit(false, pressureWheel(seq+1, 0, 5))
+					close(release)
+					synctest.Wait()
+					if len(delivered) != 2 || *delivered[0].ReliableSeq != 1 || *delivered[1].ReliableSeq != seq+1 || *delivered[1].DeltaY != 5 {
+						t.Fatalf("overflow replayed pending wheels or lost fresh input: %+v", delivered)
+					}
+					return
+				}
 				if tc.wantFailure != "" {
 					if !reflect.DeepEqual(failures, []string{tc.wantFailure}) {
 						t.Fatalf("failures=%v want [%s]", failures, tc.wantFailure)

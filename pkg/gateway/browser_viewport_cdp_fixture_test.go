@@ -115,6 +115,15 @@ func newViewportCDPEndpoint(t *testing.T, pending bool, metricsHooks ...func(int
 // makes the ordering deterministic instead of timed.
 func newViewportCDPEndpointWithHolds(t *testing.T, pending bool, holdMethods []string, metricsHooks ...func(int, int, float64)) (string, func(int, int, float64), <-chan struct{}, <-chan struct{}, *cdpAnswerHold) {
 	t.Helper()
+	return newViewportCDPEndpointWithInput(t, pending, holdMethods, nil, metricsHooks...)
+}
+
+// A hook can leave a single input unanswered or return a CDP error while
+// keeping the browser connection available for subsequent release commands.
+type fixtureCDPInputHook func(method string, params map[string]json.RawMessage) (skipResponse bool, errorMessage string)
+
+func newViewportCDPEndpointWithInput(t *testing.T, pending bool, holdMethods []string, inputHook fixtureCDPInputHook, metricsHooks ...func(int, int, float64)) (string, func(int, int, float64), <-chan struct{}, <-chan struct{}, *cdpAnswerHold) {
+	t.Helper()
 	hold := newCDPAnswerHold(holdMethods...)
 	lifetime, cancel := context.WithCancel(context.Background())
 	var observationMu sync.Mutex
@@ -247,6 +256,15 @@ func newViewportCDPEndpointWithHolds(t *testing.T, pending bool, holdMethods []s
 				})
 			}
 			response := map[string]any{"id": command.ID, "result": result}
+			if inputHook != nil && strings.HasPrefix(command.Method, "Input.") {
+				skip, failure := inputHook(command.Method, command.Params)
+				if skip {
+					continue
+				}
+				if failure != "" {
+					response = map[string]any{"id": command.ID, "error": map[string]any{"code": -32000, "message": failure}}
+				}
+			}
 			if command.Session != "" {
 				response["sessionId"] = command.Session
 			}
