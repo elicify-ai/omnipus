@@ -5,6 +5,7 @@
 package gateway
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -202,7 +203,12 @@ func (a *restAPI) putSandboxConfig(w http.ResponseWriter, r *http.Request) {
 		oldAutoApprove = true
 	)
 
-	if err := ps.a.safeUpdateConfigJSON(func(m map[string]any) error {
+	var written []configKeyPath
+	_, writeErr := ps.a.safeUpdateConfigJSONRecorded(applyFailedSourceRefresh, func(m map[string]any) error {
+		before, err := deepCopyJSONMap(m)
+		if err != nil {
+			return err
+		}
 		sandbox := ensureMap(m, "sandbox")
 
 		// Snapshot old values from the just-read map so the audit diff is
@@ -271,9 +277,12 @@ func (a *restAPI) putSandboxConfig(w http.ResponseWriter, r *http.Request) {
 			}
 			sandbox["workspace_path_guard"] = *ps.body.WorkspacePathGuard
 		}
+		written = changedConfigKeys(before, m)
 		return nil
-	}); err != nil {
-		writeSandboxSaveError(ps.w, err)
+	}, func() []configKeyPath { return written })
+	var refreshErr *configRefreshError
+	if writeErr != nil && !errors.As(writeErr, &refreshErr) {
+		writeSandboxSaveError(ps.w, writeErr)
 		return
 	}
 
@@ -348,6 +357,13 @@ func (a *restAPI) putSandboxConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if refreshErr != nil {
+		// Saved, but the running settings are still the previous ones. The
+		// changed keys were recorded as apply_failed inside the write lock.
+		logsafeError("rest: sandbox config saved but not refreshed", "cause", configWriteFailureKind(writeErr))
+		writeSavedNotRefreshed(ps.w, savedNotRefreshedText, written)
+		return
+	}
 	ps.respond()
 }
 
@@ -458,8 +474,8 @@ func (ps *restAPIPutSandboxConfig) resolveAndValidate() bool {
 func (ps *restAPIPutSandboxConfig) respond() {
 	// mode, allowed_paths, workspace_path_guard and filesystem_model are
 	// restart-gated (each is consumed at boot or agent-wiring time).
-	// ssrf.allow_internal and auto_approve are hot-reload via the config-poll
-	// loop.
+	// ssrf.allow_internal and auto_approve are in use as soon as the save has
+	// published the new configuration.
 	// S-15 F8: a restart-gated value saved back to the one running needs no
 	// restart, so only keys that still differ from the running gateway count.
 	var gatedKeys []config.ConfigKey
