@@ -13,8 +13,8 @@ import (
 func TestDedicatedWheelContinuationSurvivesSlowAcknowledgement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		entered := make(chan struct{})
-		var delivered []generated.BrowserInputFrame
-		var failures []string
+		var deliveredRecord inputObservationLog[generated.BrowserInputFrame]
+		var failuresRecord inputObservationLog[string]
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
 			if *f.ReliableSeq == 1 {
 				close(entered)
@@ -24,8 +24,8 @@ func TestDedicatedWheelContinuationSurvivesSlowAcknowledgement(t *testing.T) {
 					return
 				}
 			}
-			delivered = append(delivered, f)
-		}, func(reason string) { failures = append(failures, reason) })
+			deliveredRecord.add(f)
+		}, func(reason string) { failuresRecord.add(reason) })
 		defer q.close()
 		q.setActiveDispatchBudget(3 * time.Second)
 		q.submit(false, pressureWheel(1, 0, 10))
@@ -35,6 +35,7 @@ func TestDedicatedWheelContinuationSurvivesSlowAcknowledgement(t *testing.T) {
 		}
 		time.Sleep(2*time.Second + time.Nanosecond)
 		synctest.Wait()
+		failures, delivered := failuresRecord.snapshot(), deliveredRecord.snapshot()
 		require.Empty(t, failures)
 		require.Len(t, delivered, 2)
 		require.Equal(t, 10.0, *delivered[0].DeltaY)
@@ -42,20 +43,21 @@ func TestDedicatedWheelContinuationSurvivesSlowAcknowledgement(t *testing.T) {
 		require.Equal(t, 1, *delivered[0].ReliableSeq, "active wheel must not be replayed")
 		q.submit(false, pressureWheel(22, 0, 10))
 		synctest.Wait()
+		delivered = deliveredRecord.snapshot()
 		require.Len(t, delivered, 3, "merged sequence must preserve next input admission")
 	})
 }
 
 func TestDedicatedWheelContinuationRetainsActiveDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var started []int
-		var ended bool
+		var startedRecord inputObservationLog[int]
+		var endedRecord inputObservationCell[bool]
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
 			seq := *f.ReliableSeq
-			started = append(started, seq)
+			startedRecord.add(seq)
 			if seq == 1 {
 				<-ctx.Done()
-				ended = true
+				endedRecord.store(true)
 			}
 		}, func(reason string) { t.Errorf("wheel cutoff failed the connection: %q", reason) })
 		defer q.close()
@@ -67,14 +69,17 @@ func TestDedicatedWheelContinuationRetainsActiveDeadline(t *testing.T) {
 		q.submit(false, pressureWheel(3, 0, 20))
 		time.Sleep(2*time.Second - time.Nanosecond)
 		synctest.Wait()
+		ended, started := endedRecord.snapshot(), startedRecord.snapshot()
 		require.False(t, ended, "compatible merge shortened the active deadline")
 		require.Equal(t, []int{1}, started)
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
+		ended, started = endedRecord.snapshot(), startedRecord.snapshot()
 		require.True(t, ended, "compatible merge extended the active deadline")
 		require.Equal(t, []int{1}, started, "waiting batch must not run")
 		q.submit(false, pressureWheel(4, 0, 30))
 		synctest.Wait()
+		started = startedRecord.snapshot()
 		require.Equal(t, []int{1, 4}, started, "same connection continues without replay")
 	})
 }
@@ -92,16 +97,16 @@ func TestDedicatedWheelContinuationBoundariesRemainStrict(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				var started []int
-				var failures []string
-				ended := 0
+				var startedRecord inputObservationLog[int]
+				var failuresRecord inputObservationLog[string]
+				var endedRecord inputObservationCell[int]
 				q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
-					started = append(started, *f.ReliableSeq)
+					startedRecord.add(*f.ReliableSeq)
 					if *f.ReliableSeq == 1 {
 						<-ctx.Done()
-						ended++
+						endedRecord.update(func(value int) int { return value + 1 })
 					}
-				}, func(reason string) { failures = append(failures, reason) })
+				}, func(reason string) { failuresRecord.add(reason) })
 				defer q.close()
 				q.setActiveDispatchBudget(3 * time.Second)
 				q.submit(false, pressureWheel(1, 0, 10))
@@ -111,11 +116,13 @@ func TestDedicatedWheelContinuationBoundariesRemainStrict(t *testing.T) {
 				q.submit(false, next)
 				time.Sleep(3*time.Second - time.Nanosecond)
 				synctest.Wait()
+				ended, started, failures := endedRecord.snapshot(), startedRecord.snapshot(), failuresRecord.snapshot()
 				require.Zero(t, ended, "incompatible waiting input shortened the running budget")
 				require.Equal(t, []int{1}, started)
 				require.Empty(t, failures)
 				time.Sleep(time.Nanosecond)
 				synctest.Wait()
+				ended, started, failures = endedRecord.snapshot(), startedRecord.snapshot(), failuresRecord.snapshot()
 				require.Equal(t, 1, ended, "the dissimilar input must not extend the budget")
 				require.Equal(t, []int{1}, started, "waiting input must not run")
 				require.Empty(t, failures, "a scoped drop is not a connection failure")
@@ -123,6 +130,7 @@ func TestDedicatedWheelContinuationBoundariesRemainStrict(t *testing.T) {
 				fresh.GestureBarrier = next.GestureBarrier
 				q.submit(false, fresh)
 				synctest.Wait()
+				started, failures = startedRecord.snapshot(), failuresRecord.snapshot()
 				require.Equal(t, []int{1, 3}, started)
 				require.Empty(t, failures)
 			})
@@ -132,14 +140,14 @@ func TestDedicatedWheelContinuationBoundariesRemainStrict(t *testing.T) {
 
 func TestDedicatedWheelAndLateMixedActionShareUniformDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var ended bool
-		var dispatched []int
+		var endedRecord inputObservationCell[bool]
+		var dispatchedRecord inputObservationLog[int]
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, frame generated.BrowserInputFrame) {
 			seq := *frame.ReliableSeq
-			dispatched = append(dispatched, seq)
+			dispatchedRecord.add(seq)
 			if seq == 1 {
 				<-ctx.Done()
-				ended = true
+				endedRecord.store(true)
 			}
 		}, func(reason string) { t.Errorf("mixed input failed the connection: %q", reason) })
 		defer q.close()
@@ -151,10 +159,12 @@ func TestDedicatedWheelAndLateMixedActionShareUniformDeadline(t *testing.T) {
 		q.submit(false, releaseBudgetFrame("key_down", 3, 1))
 		time.Sleep(1900*time.Millisecond - time.Nanosecond)
 		synctest.Wait()
+		ended, dispatched := endedRecord.snapshot(), dispatchedRecord.snapshot()
 		require.False(t, ended, "late mixed input shortened the running deadline")
 		require.Equal(t, []int{1}, dispatched)
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
+		ended, dispatched = endedRecord.snapshot(), dispatchedRecord.snapshot()
 		require.True(t, ended, "late mixed input extended the running deadline")
 		require.Equal(t, []int{1}, dispatched, "waiting wheel and key must be dropped, not replayed")
 	})
@@ -162,13 +172,13 @@ func TestDedicatedWheelAndLateMixedActionShareUniformDeadline(t *testing.T) {
 
 func TestDedicatedWheelWithHeldInputUsesUniformDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var delivered []string
-		var ended bool
+		var deliveredRecord inputObservationLog[string]
+		var endedRecord inputObservationCell[bool]
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
-			delivered = append(delivered, f.Kind)
+			deliveredRecord.add(f.Kind)
 			if f.Kind == "wheel" {
 				<-ctx.Done()
-				ended = true
+				endedRecord.store(true)
 			}
 		}, func(reason string) { t.Errorf("wheel with held input failed the connection: %q", reason) })
 		defer q.close()
@@ -184,15 +194,18 @@ func TestDedicatedWheelWithHeldInputUsesUniformDeadline(t *testing.T) {
 		}
 		time.Sleep(3*time.Second - time.Nanosecond)
 		synctest.Wait()
+		ended, delivered := endedRecord.snapshot(), deliveredRecord.snapshot()
 		require.False(t, ended, "held input must not shorten the wheel's budget")
 		require.Equal(t, []string{"key_down", "wheel"}, delivered)
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
+		ended = endedRecord.snapshot()
 		require.True(t, ended)
 		fresh := progressText(0, 4)
 		fresh.GestureBarrier = &barrier
 		q.submit(false, fresh)
 		synctest.Wait()
+		delivered = deliveredRecord.snapshot()
 		require.Equal(t, []string{"key_down", "wheel", "text"}, delivered)
 	})
 }
