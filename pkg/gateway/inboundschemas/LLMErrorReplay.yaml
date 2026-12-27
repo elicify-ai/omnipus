@@ -388,9 +388,9 @@ x-user-messages:
       no_final_reply: "The record of this turn, which ended without a final reply, could not be saved. Check what already ran before deciding to repeat anything."
   reply_not_saved:
     # Notifications spec §13.8.5 row B7: the sender's message could not be saved. Main sentence: the mid-turn steering admission (claims only the save failure, never that nothing ran). Variant not_sent (W9): the root admission, before any work ran in the turn.
-    message: "I couldn't add your message to this conversation: it couldn't be saved. What ran earlier in this turn is unaffected. Try sending it again."
+    message: "I couldn't save your message, so I stopped without acting on it. Earlier steps may already have run. Try sending it again."
     attribution: ambiguous
-    neutral: "The message could not be added to this conversation because it could not be saved. What ran earlier in this turn is unaffected. Try sending it again."
+    neutral: "The message could not be saved, so the agent stopped without acting on it. Earlier steps may already have run. Try sending it again."
     variants:
       not_sent: "I couldn't save your message, so it wasn't sent. Try sending it again."
     neutral_variants:

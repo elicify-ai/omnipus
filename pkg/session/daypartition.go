@@ -417,6 +417,13 @@ type TranscriptEntry struct {
 	// "api" (notifications spec §7.4, §11.4 item 5); replayed as
 	// failure_class.
 	ErrorFailureClass string `json:"error_failure_class,omitempty"`
+	// ErrorProviderSays is the provider's own words on an error entry:
+	// extracted, masked and capped (notifications spec §13.3), the same
+	// bytes the live frame showed; replayed as provider_says. It is for
+	// display only: the entry is a chat record and never part of what the
+	// model reads. Empty, and absent from older entries, when the provider
+	// said nothing.
+	ErrorProviderSays string `json:"error_provider_says,omitempty"`
 	// CacheReadTokens and CacheWriteTokens carry the provider cache split for
 	// this assistant turn. Both are 0 for non-assistant entries and for legacy
 	// entries written before Wave 1 token tracking. Used to accumulate

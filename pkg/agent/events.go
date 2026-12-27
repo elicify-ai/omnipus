@@ -769,6 +769,18 @@ type ErrorPayload struct {
 	// WireLLMError builds the Verbose-only wire detail from it (scrubbed,
 	// length-bounded) instead of from Message. Never shown as ordinary copy.
 	Detail string
+	// ProviderSays is the provider's own words the agent already extracted
+	// and masked for the final failure (notifications spec §13.3), for a
+	// failure with no HTTP answer for WireLLMError to re-read: a stream
+	// error event, whose own error.message it is. Empty when the provider
+	// said nothing.
+	ProviderSays string
+	// Retryable is the agent's own verdict on whether the final failure can
+	// be retried, decided once in TranslateTurnError (a server fault inside
+	// a stream has no HTTP status from which to read it again). WireLLMError
+	// takes it as is; nil means no verdict, and the frame works it out from
+	// the code and status as before.
+	Retryable *bool
 	// ChatID is needed so the WS event forwarder can route this event to the
 	// originating connection via matchesChatID.
 	ChatID string

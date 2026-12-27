@@ -254,6 +254,10 @@ func attemptIdentity(err error) (provider, model, host string) {
 	if provider == "" && errors.As(err, &fe) && fe != nil {
 		provider, model = fe.Provider, fe.Model
 	}
+	var ue *providers.UnclassifiedAttemptError
+	if provider == "" && errors.As(err, &ue) && ue != nil {
+		provider, model = ue.Provider, ue.Model
+	}
 	if host == "" {
 		host = common.FailureHost(err)
 	}

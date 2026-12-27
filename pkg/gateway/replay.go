@@ -1692,6 +1692,12 @@ func buildReplayErrorFrame(sessionID string, entry session.TranscriptEntry) gene
 			// the live frame did.
 			MessageAssembled: llmErrorReplayFlag(entry.ProviderMessage),
 		}
+		if entry.ErrorProviderSays != "" {
+			// Notifications spec §11.4 item 5: the provider's words are
+			// persisted and replayed, the same bytes as the live frame.
+			says := entry.ErrorProviderSays
+			replay.ProviderSays = &says
+		}
 		if entry.ErrorFailureClass != "" {
 			class := entry.ErrorFailureClass
 			replay.FailureClass = &class

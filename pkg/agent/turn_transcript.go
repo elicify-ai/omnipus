@@ -573,6 +573,15 @@ func (ts *turnState) appendClassifiedError(kind, stage string, llm LLMError) {
 	ts.writeErrorTranscriptFlagged(kind, stage, llm.Message, llm.Code, llm.ProviderMessage)
 }
 
+// appendFinalFailureError persists the provider failure that ends the turn
+// (translateFinalFailure) through the provider stage, with the agent's own
+// retryable verdict, so a reload offers Retry exactly when the live line
+// did (ErrorPayload.Retryable).
+func (ts *turnState) appendFinalFailureError(llm LLMError) {
+	providerMessage, retryable := llm.ProviderMessage, llm.Retryable
+	ts.writeErrorTranscriptVerdict(EventKindError.String(), "provider", llm.Message, llm.Code, false, &providerMessage, &retryable, llm.ProviderSays)
+}
+
 // writeErrorTranscriptFlagged persists an already-classified error whose
 // provider_message flag the CALLER computed with the full error chain in
 // hand. Gate finding F7: appendClassifiedError used to drop llm.ProviderMessage,
@@ -600,6 +609,23 @@ func (ts *turnState) writeErrorTranscriptCore(
 	providerMessageOverride *bool,
 	pe ...*ProviderError,
 ) {
+	ts.writeErrorTranscriptVerdict(kind, stage, message, code, allowAbandoned, providerMessageOverride, nil, "", pe...)
+}
+
+// writeErrorTranscriptVerdict is writeErrorTranscriptCore with the
+// caller's retryable verdict for a coded entry: nil works it out from the
+// code and status, non-nil is the agent's own verdict and wins.
+// providerSays is the provider's words the live frame showed; non-empty
+// wins over a fresh extraction, so a reload shows the same bytes.
+func (ts *turnState) writeErrorTranscriptVerdict(
+	kind, stage, message string,
+	code LLMErrorCode,
+	allowAbandoned bool,
+	providerMessageOverride *bool,
+	retryableOverride *bool,
+	providerSays string,
+	pe ...*ProviderError,
+) {
 	if !ts.canWriteErrorTranscript(kind, stage, message, allowAbandoned) {
 		return
 	}
@@ -622,6 +648,9 @@ func (ts *turnState) writeErrorTranscriptCore(
 	// classifier still stamps a typed code on the entry for replay routing,
 	// but the user-visible text is the caller-provided copy verbatim.
 	llm := TranslateLLMError(providerErr, message)
+	if providerSays != "" {
+		llm.ProviderSays = providerSays
+	}
 	trustedMessage := isTrustedInternalStage(stage, kind)
 
 	// Prefer the caller's already-classified code. Catalogue sentences do
@@ -630,6 +659,9 @@ func (ts *turnState) writeErrorTranscriptCore(
 	if code != "" {
 		llm.Code = code
 		llm.Retryable = retryableFor(code, providerErr)
+		if retryableOverride != nil {
+			llm.Retryable = *retryableOverride
+		}
 		if allowAbandoned || trustedMessage {
 			llm.Message = message
 		} else {
@@ -735,6 +767,7 @@ func (ts *turnState) persistErrorTranscript(kind, stage string, llm LLMError, co
 		ProviderMessage:   providerMessage,
 		ErrorHost:         llm.Host,
 		ErrorFailureClass: llm.FailureClass,
+		ErrorProviderSays: llm.ProviderSays,
 		// Status="error" lets the replay path distinguish error entries from
 		// informational system entries (e.g. compaction summaries) without
 		// parsing the free-text Content.

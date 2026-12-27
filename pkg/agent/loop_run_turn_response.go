@@ -730,6 +730,8 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 				Code:          string(llm.Code),
 				Message:       llm.Message,
 				Detail:        llm.Detail,
+				ProviderSays:  llm.ProviderSays,
+				Retryable:     &llm.Retryable,
 				ProviderError: pe,
 				SessionID:     string(rr.rq.ri.rf.rt.ts.routingSessionID),
 			},
@@ -740,7 +742,7 @@ func (rr *agentLoopRunTurnResponse) handleProviderResponse() agentLoopRunTurnRes
 		// (MAJ-001/C-13) and persistErrorTranscript flags the entry
 		// (MAJ-104/C-14). pe threaded through so the classifier sees
 		// status/body, not the stringified err.
-		rr.rq.ri.rf.rt.ts.appendClassifiedError(EventKindError.String(), "provider", llm)
+		rr.rq.ri.rf.rt.ts.appendFinalFailureError(llm)
 		logger.ErrorCF("agent", "LLM call failed",
 			map[string]any{
 				"agent_id":  rr.rq.ri.rf.rt.ts.agent.ID,

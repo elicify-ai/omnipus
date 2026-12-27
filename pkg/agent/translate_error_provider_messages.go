@@ -195,6 +195,10 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 		code = LLMErrorCode(p.Code)
 		message = p.Message
 		retryable = retryableFor(code, p.ProviderError)
+		if p.Retryable != nil {
+			// The agent decided it with the whole error chain in hand.
+			retryable = *p.Retryable
+		}
 		detail = BuildDetail(p.ProviderError, message)
 		if p.Detail != "" {
 			// The agent's own detail already holds the status and body, and
@@ -227,6 +231,12 @@ func WireLLMError(p ErrorPayload) generated.LLMError {
 	host, status, says := "", 0, ""
 	if p.ProviderError != nil {
 		host, status, says = translated.Host, translated.HTTPStatus, translated.ProviderSays
+	}
+	if p.ProviderSays != "" {
+		// The agent's own extraction (§13.3), also saved on the entry, so a
+		// reload shows the same bytes; for a stream error event it is the
+		// only source, as there is no HTTP answer to re-read.
+		says = p.ProviderSays
 	}
 	if says != "" {
 		out.ProviderSays = &says
