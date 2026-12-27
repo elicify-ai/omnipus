@@ -4,6 +4,7 @@
 // delegated helper with its result. Up to the top, to the end, up again, five
 // speeds in turn; at last the helper line is expanded and collapsed.
 // CLICK_ONLY=yes: only the last part, right after opening the chat.
+// FROM=0,41,...: leaves out that many entries at the start; with a c also those only the model reads.
 // START=n: continue with the speeds from try n + 1.
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
@@ -28,7 +29,7 @@ const look = (page: Page) => page.evaluate(sel => {
   return { st: Math.round(list.scrollTop), sh: list.scrollHeight, view: list.clientHeight, width: list.clientWidth, drawn: rows.length, mean, rows }
 }, LIST)
 
-test('the page stays while a long saved chat is scrolled', async ({ browser }, testInfo) => {
+for (const from of (process.env.FROM ?? '0').split(',')) test(`the page stays while a long saved chat is scrolled, from entry ${from}`, async ({ browser }, testInfo) => {
   test.setTimeout(600_000)
   const n = testInfo.repeatEachIndex + 1 + Number(process.env.START ?? 0)
   const version = process.env.PROOF_VERSION ?? '?'
@@ -39,7 +40,7 @@ test('the page stays while a long saved chat is scrolled', async ({ browser }, t
     await gateway.kill9()
     gateway.assertStoppedForFixture()
     const place = [path.join(HERE, 'place-chat.py'), path.join(HERE, 'long-chat.jsonl'), path.join(gateway.homeDir, 'sessions', made.session.id, 'transcript.jsonl')]
-    console.log('chat:', execFileSync('python3', ['-I', ...place, made.session.id, made.agent.id], { encoding: 'utf8' }).trim())
+    console.log('chat:', execFileSync('python3', ['-I', ...place, made.session.id, made.agent.id, from], { encoding: 'utf8' }).trim())
     await gateway.restart()
     const first = await gateway.apiFetch('GET', `/api/v1/sessions/${made.session.id}/messages?limit=20&min_rows=20`)
     expect(first.ok, 'SETUP: the server reads the saved chat').toBe(true)
@@ -64,7 +65,7 @@ test('the page stays while a long saved chat is scrolled', async ({ browser }, t
     })
     const crash = async () => errors.find(error => /#185|Maximum update depth/i.test(error))
       ?? (await page.getByText('Something went wrong loading this page.').count() ? 'the error page is shown' : undefined)
-    const receipt: Record<string, unknown> = { version, try: n, px, pause, state: 'stayed', pages }
+    const receipt: Record<string, unknown> = { version, try: n, px, pause, state: 'stayed', from, pages }
     const heights: Record<string, number> = {}
     const trail: string[] = []
     const clicks: { open?: boolean; height: number }[] = []
@@ -100,7 +101,7 @@ test('the page stays while a long saved chat is scrolled', async ({ browser }, t
       receipt.top = await look(page)
       receipt.lineSeen = lineSeen
       if (ok) {
-        if (process.env.CLICK_ONLY !== 'yes') await drive('to-line', 250, 900, view => view.rows.some(row => row.line && row.y > 100 && row.y < 600), 0)
+        if (process.env.CLICK_ONLY !== 'yes') await drive('to-line', 250, 80, view => view.rows.some(row => row.line && row.y > 100 && row.y < 600), 0)
         for (let click = 1; click <= 5 && !(await crash()); click += 1) {
           receipt.step = `click:${click}`
           await line.locator('summary').click({ timeout: 8000 })
@@ -118,7 +119,7 @@ test('the page stays while a long saved chat is scrolled', async ({ browser }, t
     if (found) Object.assign(receipt, { state: 'CRASH', error: found.slice(0, 1500) })
     else if (failure) Object.assign(receipt, { state: 'not finished', error: String(failure).slice(0, 400) })
     receipt.heights = Object.values(heights)
-    console.log(`SCROLL ${version} try ${n}, wheel ${px} px every ${pause} ms: ${String(receipt.state)} at ${String(receipt.step)}`)
+    console.log(`SCROLL ${version} from ${from}${process.env.CLICK_ONLY === 'yes' ? ', clicks only' : ''} try ${n}, wheel ${px} px every ${pause} ms: ${String(receipt.state)} at ${String(receipt.step)}`)
     console.log('SCROLLDATA ' + JSON.stringify({ ...receipt, clicks, trail }))
     expect(found, `the page stays while scrolling, at ${String(receipt.step)}`).toBeUndefined()
     if (failure) throw failure
