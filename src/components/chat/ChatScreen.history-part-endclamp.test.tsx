@@ -1,38 +1,13 @@
-// CHECK3 requirement (report 45 Q5 survivors M7/M8; audit 46j T3): the end
-// clamp branch of correctAnchor (useHistoryViewport.ts — "Content shrinking at
-// the scroll end makes the browser clamp scrollTop") must also keep the held
-// SOURCE PART in place, not only the held row. 83866015a8 added
-// `held.part.offset += moved` next to the row line that 19a2d78541 already
-// had; report 45's M7 (sign flipped) and M8 (clamp recognised at the wrong
-// edge) both survive today because no test holds a data-history-part while
-// the browser clamps at the end.
+// A browser clamp after content shrinks at the latest end must preserve both
+// the held outer row and the source part being read, within 1px on screen.
+// The last virtual row is a folded turn with real source-part markers. Mounted
+// overscan rows above it shrink while the reader remains pinned to the end.
+// The browser's already-applied clamp must not be compensated a second time.
 //
-// The watching scenario (46g "Additional OPEN proof needed"): a person reads
-// the last row of the loaded window — a folded turn whose drawn row carries
-// real data-history-part markers (S11) — pinned to the very end. Rows above
-// them that are still mounted (virtualizer overscan) shrink; the browser
-// clamps scrollTop against the shrunken canvas (moved < 0, reader at the
-// end). The product must count the clamp as already-applied movement and add
-// it to BOTH held offsets, so the read part stays within 1 px on screen and
-// the reader stays pinned at the end.
-//
-// Red shape: the case is red on the code BEFORE 83866015a8 (19a2d78541 — the
-// part line missing: the row is restored but the part drifts by exactly the
-// clamp), red under M7 (part offset moved the wrong way: the part drifts by
-// twice the clamp) and red under M8 (the clamp is not recognised at the end:
-// the correction fights the clamp and both the part and the end pin move);
-// green on 83866015a8 and on head.
-//
-// Browser boundary: installHistoryLayout models the browser's set-time clamp
-// only (scrollTop is clamped when WRITTEN, never re-clamped on read when
-// content above shrinks), and jsdom has no layout engine, so the shrink pass
-// below replays the real browser's exact order — the committed layout shrinks
-// the canvas (the harness writes the same physical shrink to the real canvas
-// spacer), the browser clamps the pinned scrollTop (a write against the
-// shrunken canvas, no scroll event — the clamp's own event arrives after the
-// layout pass that produced it), and only then do the resize observers
-// deliver. correctAnchor therefore runs with a negative moved since its
-// settled top, at the scroll end: the clamp branch of 83866015a8.
+// Browser boundary: jsdom has no layout engine. The fixture therefore applies
+// the independently supplied canvas shrink, writes the browser's clamped
+// scrollTop against that smaller canvas, and only then delivers resize
+// observations. No scroll event is fired before that layout pass settles.
 import { afterAll, afterEach, beforeEach, expect, it } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
