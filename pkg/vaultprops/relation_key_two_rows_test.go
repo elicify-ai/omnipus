@@ -1,4 +1,4 @@
-// Omnipus — the Chief Architect's two collision rows, seen through GROUPING,
+// Omnipus — two records with the same number and different types, seen through GROUPING,
 // and the key written out by hand once.
 //
 // Each row puts two ledgers beside two targets whose OLD identity key
