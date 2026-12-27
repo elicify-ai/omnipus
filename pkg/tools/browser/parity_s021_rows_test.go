@@ -122,6 +122,17 @@ func s021PageParts(t *testing.T, registry *tools.ToolRegistry, tool string,
 				partName = text[idx+2 : len(text)-1]
 				text = text[:idx]
 			}
+			// A part that starts in the middle of a line begins with the mark
+			// "...". The mark is not text of the page and doesn't count towards
+			// the limit. No other part may begin with it.
+			if at > 0 && !strings.HasSuffix(parts[len(parts)-1], "\n") {
+				require.True(t, strings.HasPrefix(text, "..."),
+					"the part from %d starts in the middle of a line and says so; got: %.80q", at, text)
+				text = strings.TrimPrefix(text, "...")
+			} else {
+				require.False(t, strings.HasPrefix(text, "..."),
+					"the part from %d starts a line, so it has no mark; got: %.80q", at, text)
+			}
 			part = text
 		}
 		if limits.Text > 0 {
