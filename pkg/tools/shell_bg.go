@@ -36,6 +36,8 @@ func sandboxLimitsEnv(lim sandbox.Limits) []string {
 			// Same login form as the foreground runner (sandbox mergeEnv), so
 			// websites approved for this command are reachable here too.
 			proxyURL = "http://" + lim.EgressProxyToken + ":@" + lim.EgressProxyAddr
+			// As in mergeEnv: git sends the login with its first request
+			// instead of waiting for a challenge the proxy never sends.
 			scrubbed = append(scrubbed, "GIT_HTTP_PROXY_AUTHMETHOD=basic")
 		}
 		scrubbed = append(scrubbed,
