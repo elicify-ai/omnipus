@@ -624,7 +624,9 @@ func TestEditConfigFile_NewDefenseLevelCounts(t *testing.T) {
 	require.NoError(t, err)
 	var doc map[string]any
 	require.NoError(t, json.Unmarshal(raw, &doc))
-	doc["sandbox"].(map[string]any)["prompt_injection_level"] = "high"
+	sandbox, ok := doc["sandbox"].(map[string]any)
+	require.True(t, ok, "the file has a sandbox section")
+	sandbox["prompt_injection_level"] = "high"
 	edited, err := json.Marshal(doc)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(f.configPath, edited, 0o600))

@@ -129,24 +129,24 @@ func TestAllowedInternalAddresses_ChangeReachesEveryHolder(t *testing.T) {
 			}}}
 
 			get := func(c *http.Client) (int, error) {
-				resp, err := c.Get(srv.URL)
-				if err != nil {
-					return 0, err
+				resp, getErr := c.Get(srv.URL)
+				if getErr != nil {
+					return 0, getErr
 				}
 				defer resp.Body.Close()
-				_, err = io.Copy(io.Discard, resp.Body)
-				return resp.StatusCode, err
+				_, getErr = io.Copy(io.Discard, resp.Body)
+				return resp.StatusCode, getErr
 			}
 			assertReachable := func(when string) {
 				t.Helper()
 				assert.NoError(t, checker.CheckURL(context.Background(), srv.URL), when)
 				assert.NoError(t, browserMgr.ValidateURL(context.Background(), srv.URL), when)
 				before := hits.Load()
-				code, err := get(client)
-				assert.NoError(t, err, when)
+				code, getErr := get(client)
+				assert.NoError(t, getErr, when)
 				assert.Equal(t, http.StatusOK, code, when)
-				code, err = get(viaProxy)
-				assert.NoError(t, err, when)
+				code, getErr = get(viaProxy)
+				assert.NoError(t, getErr, when)
 				assert.Equal(t, http.StatusOK, code, when)
 				assert.Equal(t, before+2, hits.Load(), when)
 			}

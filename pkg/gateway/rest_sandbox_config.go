@@ -344,23 +344,32 @@ func (a *restAPI) putSandboxConfig(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Wildcard SSRF entries (0.0.0.0/0, ::/0) validate successfully but
-	// effectively disable internal-block protection. Log each one with
-	// the actor username so security review catches the divergence.
-	if len(ps.ssrfWarnings) > 0 {
-		actor := actorUsername(ps.r)
-		for _, warn := range ps.ssrfWarnings {
-			slog.Warn("ssrf: wildcard allow_internal accepted",
-				"event", "ssrf_wildcard_accepted",
-				"entry", warn,
-				"actor", actor)
-		}
-	}
+	ps.logWildcardEntries()
+	ps.finish(writeErr, written)
+}
 
+// logWildcardEntries logs each wildcard SSRF entry (0.0.0.0/0, ::/0) of the
+// request. They validate successfully but effectively disable internal-block
+// protection; the actor username lets a security review catch the divergence.
+func (ps *restAPIPutSandboxConfig) logWildcardEntries() {
+	if len(ps.ssrfWarnings) == 0 {
+		return
+	}
+	actor := actorUsername(ps.r)
+	for _, warn := range ps.ssrfWarnings {
+		slog.Warn("ssrf: wildcard allow_internal accepted",
+			"event", "ssrf_wildcard_accepted",
+			"entry", warn,
+			"actor", actor)
+	}
+}
+
+// finish answers a save that reached the file. A non-nil refreshErr means the
+// running settings are still the previous ones; the changed keys were recorded
+// as apply_failed inside the write lock.
+func (ps *restAPIPutSandboxConfig) finish(refreshErr error, written []configKeyPath) {
 	if refreshErr != nil {
-		// Saved, but the running settings are still the previous ones. The
-		// changed keys were recorded as apply_failed inside the write lock.
-		logsafeError("rest: sandbox config saved but not refreshed", "cause", configWriteFailureKind(writeErr))
+		logsafeError("rest: sandbox config saved but not refreshed", "cause", configWriteFailureKind(refreshErr))
 		writeSavedNotRefreshed(ps.w, savedNotRefreshedText, written)
 		return
 	}

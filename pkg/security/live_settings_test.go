@@ -6,6 +6,7 @@ package security
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -52,7 +53,8 @@ func TestSafeClient_KeptConnectionFollowsTheList(t *testing.T) {
 	var opened, hits atomic.Int32
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		hits.Add(1)
-		_, _ = io.WriteString(w, "ok")
+		_, err := io.WriteString(w, "ok")
+		assert.NoError(t, err)
 	}))
 	srv.Config.ConnState = func(_ net.Conn, s http.ConnState) {
 		if s == http.StateNew {
@@ -69,9 +71,8 @@ func TestSafeClient_KeptConnectionFollowsTheList(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
 		_, err = io.Copy(io.Discard, resp.Body)
-		return err
+		return errors.Join(err, resp.Body.Close())
 	}
 	require.NoError(t, get())
 	checker.SetAllowInternal([]string{"127.0.0.1"})
@@ -104,7 +105,8 @@ func TestSetStrictness_UnknownMeansMedium(t *testing.T) {
 type twoListResolver struct{ changeList func() }
 
 func (r twoListResolver) LookupIPAddr(context.Context, string) ([]net.IPAddr, error) {
-	addrs := []net.IPAddr{{IP: net.ParseIP("10.1.0.1")}}
+	addrs := make([]net.IPAddr, 0, 20002)
+	addrs = append(addrs, net.IPAddr{IP: net.ParseIP("10.1.0.1")})
 	for range 20000 {
 		addrs = append(addrs, net.IPAddr{IP: net.ParseIP("10.2.0.1")})
 	}
@@ -149,7 +151,8 @@ func TestAllowListNotes(t *testing.T) {
 // TestLiveSettings_ChangeWhileInUse is for the race detector.
 func TestLiveSettings_ChangeWhileInUse(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "ok")
+		_, err := io.WriteString(w, "ok")
+		assert.NoError(t, err)
 	}))
 	defer srv.Close()
 	checker := NewSSRFChecker([]string{"127.0.0.1"})
@@ -175,8 +178,10 @@ func TestLiveSettings_ChangeWhileInUse(t *testing.T) {
 				}
 				// Allowed or refused, depending on the moment: only races count here.
 				if resp, err := client.Get(srv.URL); err == nil {
-					_, _ = io.Copy(io.Discard, resp.Body)
-					_ = resp.Body.Close()
+					_, err = io.Copy(io.Discard, resp.Body)
+					if err = errors.Join(err, resp.Body.Close()); err != nil {
+						t.Log("answer cut off by a change:", err)
+					}
 				}
 				_ = guard.Sanitize("text", false)
 				if first {
