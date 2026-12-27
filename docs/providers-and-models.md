@@ -61,7 +61,7 @@ The chat's model picker remembers the model you picked **for that one conversati
 
 If a chat has no remembered choice, the agent's default is shown until its earlier messages load; then the model last used in that chat takes over. A model or effort you choose, or a model you send a message with, while those messages are loading is kept instead.
 
-Emptying the model field clears that chat's saved choice; the next message then uses the agent's default.
+To go back to the agent's default, pick the row with the **Default** chip. If the list of models can't be loaded or is empty, choose **Enter manually** to type a model name instead. Emptying that text field clears the chat's saved choice, and the next message uses the agent's default.
 
 The picker also marks the conversation agent's **default model**: the row that carries the **Default** chip is the model the agent uses when you have not picked one. The chip follows the provider too: when the agent's default was saved together with a provider, only that provider's row for the model carries the chip — the same model name under a second provider is not marked. If the agent's model was saved without a provider, the chip marks the model name under every provider that offers it. To go back to the default, pick the **Default**-marked row deliberately; the conversation then keeps that choice like any other.
 
