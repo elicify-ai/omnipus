@@ -499,6 +499,13 @@ function expectRevertedToast(): void {
   expect(useUiStore.getState().toasts.some((t) => t.message === 'Reverted to agent default for next message')).toBe(true)
 }
 
+function expectNoRevertedToast(when: string): void {
+  expect(
+    useUiStore.getState().toasts.some((t) => t.message === 'Reverted to agent default for next message'),
+    `no reverted notice appears ${when}`,
+  ).toBe(false)
+}
+
 function expectClearedChoice(sessionId: string, placeholder: string): void {
   const field = screen.getByRole('textbox', { name: 'Model slug' })
   expect(field).toHaveValue('')
@@ -1078,7 +1085,8 @@ describe('ModelPicker — back to the agent default while the history is loading
 //   - The screen requirements for the model/effort picker: emptying the field
 //     clears the chosen model and effort, shows the notice "Reverted to agent
 //     default for next message", and makes the next message carry no model
-//     choice.
+//     choice. The notice must not appear without a clear: opening a chat where
+//     nothing was picked, or emptying an already-empty field, shows no notice.
 describe('ModelPicker — emptying the model field', () => {
   it('drops the chosen effort and the model, so the next message carries neither', async () => {
     const user = userEvent.setup()
@@ -1163,6 +1171,37 @@ describe('ModelPicker — emptying the model field', () => {
     expect(nextMessages[0].content).toBe('next message after the notice')
     expect(nextMessages[0].metadata?.model_name, 'the next request names no model').toBeUndefined()
     expect(nextMessages[0].metadata?.reasoning_effort, 'the next request carries no effort').toBeUndefined()
+  })
+
+  it('shows no reverted notice when a chat opens with nothing picked or when an already-empty field is emptied', async () => {
+    const user = userEvent.setup()
+    const client = makeClient()
+    await stageWarmEmptyModelList(client)
+
+    // Open a chat where nothing was picked: the agent default is seeded, but
+    // no reverted notice appears.
+    openChat('sess-no-reverted-open')
+    renderPicker(client)
+    await settleWithinAct()
+    expect(useChatStore.getState().nextModel, 'instrument: the chat opened on the agent default').toBe('z-ai/glm-5.2')
+    expectNoRevertedToast('when a chat with nothing picked opens')
+
+    // Open a chat whose agent has no model so the manual field starts empty.
+    openChat('sess-no-reverted-empty', 'jim')
+    await settleWithinAct()
+    expect(useChatStore.getState().nextModel, 'instrument: this chat has no model').toBeNull()
+    expectNoRevertedToast('when a chat with no model opens')
+
+    const field = await openManualModelField(user)
+    expect(field, 'instrument: the field is already empty').toHaveValue('')
+    expectNoRevertedToast('when the already-empty field is shown')
+
+    // Emptying a field that is already empty changes nothing and shows no notice.
+    await user.clear(field)
+    await settleWithinAct()
+    expect(field, 'the field is still empty').toHaveValue('')
+    expect(useChatStore.getState().nextModel, 'still no model').toBeNull()
+    expectNoRevertedToast('when an already-empty field is emptied')
   })
 })
 
