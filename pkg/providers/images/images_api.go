@@ -1,0 +1,451 @@
+package images
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptrace"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/providers/common"
+)
+
+const (
+	// requestTimeLimit covers the whole picture request, the answer's content
+	// included, but not the sign-in refresh before it (FR-15).
+	requestTimeLimit = 660 * time.Second
+
+	// extraAnswerBytes is the room in an answer for fields that are dropped,
+	// beside the encoded picture (FR-22).
+	extraAnswerBytes = 16 << 20
+
+	// maxErrorAnswerBytes is the most that is read of an error answer.
+	maxErrorAnswerBytes = 1 << 20
+
+	// maxTokens is the largest token number that counts as reported (FR-17).
+	maxTokens = 1_000_000_000
+)
+
+const logComponent = "images"
+
+// Connection says which provider is called and as whom.
+type Connection struct {
+	Provider string // the provider id
+	APIKey   string // for a connection with a key
+
+	// SignIn returns token and account from one read, for a connection with a
+	// sign-in.
+	SignIn func() (accessToken, accountID string, err error)
+
+	Proxy           string // empty = the environment's proxy settings
+	MaxPictureBytes int64  // the largest picture that is accepted (FR-22)
+
+	// Recheck checks provider, account and address once more, right before
+	// sending (FR-16). Required. Create returns its error unchanged.
+	Recheck func() error
+}
+
+// String names the provider only, so that no key reaches a log line.
+func (c Connection) String() string { return c.Provider }
+
+// GoString is String for %#v.
+func (c Connection) GoString() string { return c.Provider }
+
+// NewCaller returns the Caller of a connection. It refuses a provider that
+// cannot make pictures (FR-08) and an incomplete Connection.
+func NewCaller(c Connection) (Caller, error) {
+	return newCaller(c, "", requestTimeLimit)
+}
+
+// newCaller is NewCaller with two parts exchangeable for tests. A baseURL
+// replaces scheme and host of the row's addresses; "" keeps them.
+func newCaller(c Connection, baseURL string, limit time.Duration) (Caller, error) {
+	r := rowFor(c.Provider)
+	switch {
+	case r == nil:
+		return nil, fmt.Errorf("provider %q cannot make pictures", c.Provider)
+	case c.Recheck == nil:
+		return nil, errors.New("image connection has no Recheck")
+	case r.signIn && c.SignIn == nil:
+		return nil, errors.New("image connection has no SignIn")
+	case !r.signIn && c.APIKey == "":
+		return nil, errors.New("image connection has no key")
+	case c.MaxPictureBytes <= 0:
+		return nil, errors.New("image connection has no picture size limit")
+	}
+	if _, err := newHTTPClient(c.Proxy); err != nil {
+		return nil, err
+	}
+	createURL, err := atBase(r.createURL, baseURL)
+	if err != nil {
+		return nil, err
+	}
+	changeURL, err := atBase(r.changeURL, baseURL)
+	if err != nil {
+		return nil, err
+	}
+	return &caller{conn: c, row: r, createURL: createURL, changeURL: changeURL, limit: limit}, nil
+}
+
+func atBase(address, baseURL string) (string, error) {
+	if baseURL == "" {
+		return address, nil
+	}
+	u, err := url.Parse(address)
+	if err != nil {
+		return "", fmt.Errorf("image address: %w", err)
+	}
+	base, err := url.Parse(baseURL)
+	if err != nil {
+		return "", fmt.Errorf("image base address: %w", err)
+	}
+	u.Scheme, u.Host = base.Scheme, base.Host
+	return u.String(), nil
+}
+
+// newHTTPClient returns a client for exactly one request: its own transport, so
+// that no connection is reused; no redirects; no time limit of its own (FR-14,
+// FR-15).
+func newHTTPClient(proxy string) (*http.Client, error) {
+	client, err := common.NewHTTPClient(proxy)
+	if err != nil {
+		// The cause quotes the proxy address, which can hold a password.
+		return nil, errors.New("the proxy address of the image connection is not valid")
+	}
+	client.Timeout = 0
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	return client, nil
+}
+
+// caller speaks the Images interface: JSON out, base64 picture data in.
+type caller struct {
+	conn      Connection
+	row       *row
+	createURL string
+	changeURL string
+	limit     time.Duration
+}
+
+// String and GoString keep the key in conn out of a printed caller.
+func (c *caller) String() string   { return c.conn.String() }
+func (c *caller) GoString() string { return c.conn.String() }
+
+// Create implements Caller.
+func (c *caller) Create(ctx context.Context, r Request) (res Result, err error) {
+	token, accountID := c.conn.APIKey, ""
+	defer func() { c.logEnd(r, err, token, accountID) }()
+
+	var signInErr error
+	if c.row.signIn {
+		token, accountID, signInErr = c.conn.SignIn()
+		if signInErr == nil && token == "" {
+			signInErr = errors.New("the sign-in returned no token")
+		}
+	}
+	if recheckErr := c.conn.Recheck(); recheckErr != nil {
+		return Result{}, recheckErr
+	}
+	if ctx.Err() != nil { // the refresh above does not listen to Stop
+		return Result{}, stopped(ctx)
+	}
+	if signInErr != nil {
+		return Result{}, NewError(CaseSignInEnded, 0, signInErr.Error())
+	}
+
+	status, answer, err := c.send(ctx, r, token, accountID)
+	if err != nil {
+		return Result{}, err
+	}
+	if status != http.StatusOK {
+		e := parseError(answer)
+		// The shared content rule knows chat refusals. No refusal of a picture
+		// interface has been recorded yet.
+		failure := CaseContentRules
+		if !common.IsContentPolicyRejection(status, string(answer)) {
+			failure = c.row.failure(status, e)
+		}
+		return Result{}, NewError(failure, status, c.logText(e.message, r.Prompt, token, accountID))
+	}
+	return c.parsePicture(answer, r.Prompt, token, accountID)
+}
+
+// stopped is the error for every end of the caller's ctx, also by a deadline:
+// it always matches context.Canceled.
+func stopped(ctx context.Context) error {
+	return fmt.Errorf("image request stopped (%s): %w", ctx.Err().Error(), context.Canceled)
+}
+
+// send makes the one request and reads the complete answer. Its error is final.
+// From client.Do on, every error is an *Error or stopped; logEnd relies on it.
+func (c *caller) send(ctx context.Context, r Request, token, accountID string) (int, []byte, error) {
+	body, err := json.Marshal(c.requestBody(r))
+	if err != nil {
+		return 0, nil, fmt.Errorf("image request body: %w", err)
+	}
+	address := c.createURL
+	if len(r.Images) > 0 {
+		address = c.changeURL
+	}
+	client, err := newHTTPClient(c.conn.Proxy)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer client.CloseIdleConnections()
+
+	limited, cancel := context.WithTimeout(ctx, c.limit)
+	defer cancel()
+	var connected atomic.Bool
+	traced := httptrace.WithClientTrace(limited, &httptrace.ClientTrace{
+		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
+		WroteRequest: func(info httptrace.WroteRequestInfo) {
+			if info.Err == nil {
+				c.logWritten(r)
+			}
+		},
+	})
+	req, err := http.NewRequestWithContext(traced, http.MethodPost, address, bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, fmt.Errorf("image request: %w", err)
+	}
+	req.GetBody = nil // Go can't send the body a second time (FR-14)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "omnipus")
+	if c.row.signIn {
+		setChatGPTHeaders(req.Header, accountID)
+	}
+
+	broken := func(err error) error {
+		failure := CaseDropped
+		switch {
+		case ctx.Err() != nil:
+			return stopped(ctx)
+		case !connected.Load():
+			failure = CaseNotReached
+		case limited.Err() != nil:
+			failure = CaseTimeout
+		}
+		return NewError(failure, 0, c.logText(err.Error(), r.Prompt, token, accountID))
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, nil, broken(err)
+	}
+	defer resp.Body.Close()
+
+	most := int64(maxErrorAnswerBytes)
+	if resp.StatusCode == http.StatusOK {
+		most = (c.conn.MaxPictureBytes+2)/3*4 + extraAnswerBytes
+	}
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, most+1))
+	if err != nil {
+		return 0, nil, broken(err)
+	}
+	if int64(len(answer)) > most {
+		if resp.StatusCode == http.StatusOK {
+			return 0, nil, NewError(CaseNoUsablePicture, resp.StatusCode, "")
+		}
+		answer = nil // the status alone names the case
+	}
+	return resp.StatusCode, answer, nil
+}
+
+func (c *caller) requestBody(r Request) map[string]any {
+	body := map[string]any{
+		"model":          r.Model,
+		"prompt":         r.Prompt,
+		c.row.shapeField: c.row.shapes[r.Shape],
+	}
+	for field, value := range c.row.fixed {
+		body[field] = value
+	}
+	if c.row.quality != nil {
+		if field, value := c.row.quality(r.Model, r.Quality); field != "" {
+			body[field] = value
+		}
+	}
+	if len(r.Images) > 0 {
+		images := make([]any, 0, len(r.Images))
+		for _, in := range r.Images {
+			dataURL := "data:" + in.MIMEType + ";base64," + base64.StdEncoding.EncodeToString(in.Data)
+			images = append(images, c.row.image(dataURL))
+		}
+		body[c.row.imagesField] = images
+	}
+	return body
+}
+
+// parsePicture takes the picture and three numbers out of a complete answer and
+// drops the rest (FR-17). Pixel size and full decoding are the tool's check.
+func (c *caller) parsePicture(answer []byte, prompt, token, accountID string) (Result, error) {
+	var a struct {
+		Data []struct {
+			B64JSON string         `json:"b64_json"`
+			Error   map[string]any `json:"error"`
+		} `json:"data"`
+		Usage json.RawMessage `json:"usage"`
+	}
+	if err := json.NewDecoder(bytes.NewReader(answer)).Decode(&a); errors.Is(err, io.ErrUnexpectedEOF) {
+		return Result{}, NewError(CaseDropped, http.StatusOK, "") // the answer is cut off
+	} else if err != nil {
+		return Result{}, NewError(CaseNoUsablePicture, http.StatusOK, "")
+	}
+	if len(a.Data) == 0 || a.Data[0].B64JSON == "" {
+		e := parseError(answer)
+		if len(a.Data) > 0 && a.Data[0].Error != nil {
+			e = errorFields(a.Data[0].Error)
+		}
+		failure := c.row.failure(http.StatusOK, e)
+		if failure == CaseProviderError { // no reason that the row knows
+			failure = CaseNoUsablePicture
+		}
+		return Result{}, NewError(failure, http.StatusOK, c.logText(e.message, prompt, token, accountID))
+	}
+	data, err := base64.StdEncoding.DecodeString(a.Data[0].B64JSON)
+	if err != nil || int64(len(data)) > c.conn.MaxPictureBytes || !isPicture(data) {
+		return Result{}, NewError(CaseNoUsablePicture, http.StatusOK, "")
+	}
+	return Result{Data: data, Usage: c.parseUsage(a.Usage)}, nil
+}
+
+func isPicture(data []byte) bool {
+	switch http.DetectContentType(data) {
+	case "image/png", "image/jpeg", "image/webp":
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *caller) parseUsage(raw json.RawMessage) Usage {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return Usage{} // absent or not an object: nothing is reported
+	}
+	return Usage{
+		Input:  tokenNumber(fields[c.row.inputTokens]),
+		Output: tokenNumber(fields[c.row.outputTokens]),
+		Total:  tokenNumber(fields["total_tokens"]),
+	}
+}
+
+// tokenNumber returns nil for anything but a whole number from 0 to maxTokens.
+func tokenNumber(raw json.RawMessage) *int {
+	n, err := strconv.Atoi(string(raw))
+	if err != nil || n < 0 || n > maxTokens {
+		return nil
+	}
+	return &n
+}
+
+// errorAnswer is what the rows read of an error answer.
+type errorAnswer struct {
+	kind        string // error.type
+	code        string // error.code
+	message     string
+	limitSource string // error.metadata.limit_source (OpenRouter)
+	flagged     bool   // error.metadata names flagged input (OpenRouter)
+}
+
+// parseError reads the known fields only. The other fields of an error answer
+// can quote the description, which must not reach the log (FR-18).
+func parseError(answer []byte) errorAnswer {
+	var top map[string]any
+	if json.Unmarshal(answer, &top) != nil {
+		return errorAnswer{message: string(answer)}
+	}
+	switch inner := top["error"].(type) {
+	case map[string]any:
+		return errorFields(inner)
+	case string:
+		return errorAnswer{message: inner}
+	}
+	return errorFields(top)
+}
+
+func errorFields(fields map[string]any) errorAnswer {
+	var e errorAnswer
+	switch code := fields["code"].(type) {
+	case string:
+		e.code = code
+	case float64:
+		e.code = strconv.FormatFloat(code, 'f', -1, 64)
+	}
+	e.kind, _ = fields["type"].(string)
+	e.message, _ = fields["message"].(string)
+	if e.message == "" {
+		e.message, _ = fields["detail"].(string)
+	}
+	metadata, _ := fields["metadata"].(map[string]any)
+	e.limitSource, _ = metadata["limit_source"].(string)
+	_, e.flagged = metadata["flagged_input"]
+	return e
+}
+
+// logText prepares foreign text for NewError: without this call's own secrets,
+// also unregistered ones, and without the description (FR-18).
+func (c *caller) logText(text, prompt string, secrets ...string) string {
+	for _, s := range secrets {
+		if s != "" {
+			text = strings.ReplaceAll(text, s, logger.MaskReplacement)
+		}
+	}
+	// Secrets go first: taking out a short description could otherwise split a
+	// key so that the cleaning no longer recognizes it.
+	if masked, ok := logger.MaskSecretText(text); ok && prompt != "" {
+		text = strings.ReplaceAll(masked, prompt, "[description]")
+	}
+	return text
+}
+
+// logWritten is the line that a request has left completely (FR-18).
+func (c *caller) logWritten(r Request) {
+	sums := make([]string, 0, len(r.Images))
+	for _, in := range r.Images {
+		sum := sha256.Sum256(in.Data)
+		sums = append(sums, hex.EncodeToString(sum[:]))
+	}
+	logger.InfoCF(logComponent, "picture request written out", map[string]any{
+		"call_id":       r.CallID,
+		"connection":    c.conn.Provider,
+		"model":         r.Model,
+		"images_sha256": sums,
+	})
+}
+
+// logEnd is the one line at the end of every call (FR-18).
+func (c *caller) logEnd(r Request, err error, token, accountID string) {
+	fields := map[string]any{"call_id": r.CallID, "connection": c.conn.Provider}
+	var failure *Error
+	switch {
+	case err == nil:
+		fields["outcome"] = "picture received"
+		logger.InfoCF(logComponent, "picture call ended", fields)
+		return
+	case errors.As(err, &failure):
+		fields["outcome"] = string(failure.Case)
+		fields["kind"] = string(failure.Kind())
+		fields["status"] = failure.Status
+		fields["provider_text"] = failure.ProviderTextForLog()
+	case errors.Is(err, context.Canceled):
+		fields["outcome"] = "stopped"
+	default: // Recheck, or the request could not be built
+		cause := c.logText(err.Error(), r.Prompt, token, accountID)
+		fields["outcome"] = "failed before sending"
+		fields["cause"] = NewError(CaseProviderError, 0, cause).ProviderTextForLog()
+	}
+	logger.WarnCF(logComponent, "picture call ended", fields)
+}

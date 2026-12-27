@@ -1,0 +1,224 @@
+package images
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// Model is one image model of a connection with a fixed list.
+type Model struct {
+	ID        string
+	Name      string
+	CanChange *bool // nil = not known, never "no"
+}
+
+// Offer is what the list, the setting and the tool may know about a connection
+// that can be chosen. A provider without an Offer cannot make pictures (FR-08).
+type Offer struct {
+	Provider string  // the provider id
+	Name     string  // the fixed {provider} of the spec's "Error lines"
+	Models   []Model // nil = the list is live: OpenRouterModels
+}
+
+// Offers returns every connection that can be chosen, in the order of the list.
+func Offers() []Offer {
+	out := make([]Offer, 0, len(rows))
+	for i := range rows {
+		out = append(out, rows[i].offer())
+	}
+	return out
+}
+
+// OfferFor returns the Offer of one provider id, or false if that provider
+// cannot make pictures.
+func OfferFor(provider string) (Offer, bool) {
+	if r := rowFor(provider); r != nil {
+		return r.offer(), true
+	}
+	return Offer{}, false
+}
+
+// row describes one connection. A row exists only if a real create with exactly
+// this connection is recorded and its change was measured (FR-08).
+type row struct {
+	provider string
+	name     string
+	models   []Model
+
+	createURL string
+	changeURL string
+	signIn    bool // a sign-in instead of a key
+
+	fixed      map[string]any    // sent with every request
+	shapeField string            // the field that carries the shape
+	shapes     map[string]string // shape -> value of shapeField
+
+	// quality translates the common quality for a model; an empty field means
+	// that nothing is sent (FR-13). nil = the connection has no such setting.
+	quality func(model, quality string) (field, value string)
+
+	imagesField string                   // the field that carries the starting pictures
+	image       func(dataURL string) any // one entry of imagesField
+
+	inputTokens  string // names of the fields in the answer's "usage"
+	outputTokens string
+
+	// failure names the case of an error answer. It maps only what a real or a
+	// documented answer shows; everything else is CaseProviderError.
+	failure func(status int, e errorAnswer) FailureCase
+}
+
+func (r *row) offer() Offer {
+	return Offer{Provider: r.provider, Name: r.name, Models: slices.Clone(r.models)}
+}
+
+func rowFor(provider string) *row {
+	for i := range rows {
+		if rows[i].provider == provider {
+			return &rows[i]
+		}
+	}
+	return nil
+}
+
+var pixelShapes = map[string]string{
+	"square":    "1024x1024",
+	"landscape": "1536x1024",
+	"portrait":  "1024x1536",
+}
+
+var rows = []row{
+	{
+		provider:     "openrouter",
+		name:         "OpenRouter",
+		createURL:    "https://openrouter.ai/api/v1/images",
+		changeURL:    "https://openrouter.ai/api/v1/images",
+		fixed:        map[string]any{"n": 1},
+		shapeField:   "aspect_ratio",
+		shapes:       map[string]string{"square": "1:1", "landscape": "3:2", "portrait": "2:3"},
+		quality:      openRouterQuality,
+		imagesField:  "input_references",
+		image:        openRouterImage,
+		inputTokens:  "prompt_tokens",
+		outputTokens: "completion_tokens",
+		failure:      openRouterFailure,
+	},
+	{
+		provider:     "openai-chatgpt",
+		name:         "ChatGPT",
+		models:       []Model{{ID: "gpt-image-2", Name: "ChatGPT images", CanChange: new(true)}},
+		createURL:    "https://chatgpt.com/backend-api/codex/images/generations",
+		changeURL:    "https://chatgpt.com/backend-api/codex/images/edits",
+		signIn:       true,
+		shapeField:   "size",
+		shapes:       pixelShapes,
+		quality:      sameQuality,
+		imagesField:  "images",
+		image:        plainImage,
+		inputTokens:  "input_tokens",
+		outputTokens: "output_tokens",
+		failure:      chatGPTFailure,
+	},
+	{
+		provider:  "minimax-coding-plan",
+		name:      "MiniMax",
+		models:    []Model{{ID: "MiniMax-H3-Image", Name: "MiniMax-H3-Image", CanChange: new(true)}},
+		createURL: "https://api.minimax.io/v1/images/generations",
+		changeURL: "https://api.minimax.io/v1/images/edits",
+		// Without response_format MiniMax answers with an address, which is
+		// never opened (FR-17).
+		fixed:        map[string]any{"response_format": "b64_json", "output_format": "png"},
+		shapeField:   "size",
+		shapes:       pixelShapes,
+		imagesField:  "images",
+		image:        plainImage,
+		inputTokens:  "input_tokens",
+		outputTokens: "output_tokens",
+		failure:      miniMaxFailure,
+	},
+}
+
+func sameQuality(_, quality string) (field, value string) { return "quality", quality }
+
+func plainImage(dataURL string) any { return map[string]any{"image_url": dataURL} }
+
+func openRouterImage(dataURL string) any {
+	return map[string]any{"type": "image_url", "image_url": map[string]any{"url": dataURL}}
+}
+
+// openRouterQuality sends only what OpenRouter's model list names for the model,
+// because another value can be refused. Of makers that are not named here
+// nothing is sent, so the provider's own default applies.
+func openRouterQuality(model, quality string) (field, value string) {
+	switch model {
+	case "google/gemini-2.5-flash-image": // no resolution
+		return "", ""
+	case "google/gemini-3.1-flash-lite-image": // no other resolution
+		return "resolution", "1K"
+	}
+	maker, _, _ := strings.Cut(model, "/")
+	switch maker {
+	case "openai":
+		return "quality", quality
+	case "google", "minimax":
+		if quality == "high" {
+			return "resolution", "2K"
+		}
+		return "resolution", "1K"
+	default:
+		return "", ""
+	}
+}
+
+// openRouterFailure follows https://openrouter.ai/docs/api/reference/errors-and-debugging.
+func openRouterFailure(status int, e errorAnswer) FailureCase {
+	switch {
+	case status == 401:
+		return CaseKeyRejected
+	case status == 402 && e.limitSource == "openrouter_in_flight_budget":
+		return CaseTooManyRequests // clears by itself after a moment
+	case status == 402:
+		return CaseOutOfCredit
+	case status == 403 && e.flagged:
+		return CaseContentRules
+	case status == 429:
+		return CaseTooManyRequests
+	default:
+		return CaseProviderError
+	}
+}
+
+// miniMaxCode is the code at the end of MiniMax's error message: "... (1008)".
+// In an answer with status 200 the code is a field of its own.
+var miniMaxCode = regexp.MustCompile(`\((\d{4})\)\s*$`)
+
+// miniMaxFailure follows https://platform.minimax.io/docs/api-reference/image-generation-h3
+// and https://platform.minimax.io/docs/api-reference/errorcode. "Usage limit"
+// means the plan's own quota: https://platform.minimax.io/docs/token-plan/faq.
+func miniMaxFailure(status int, e errorAnswer) FailureCase {
+	code := e.code
+	if m := miniMaxCode.FindStringSubmatch(e.message); m != nil {
+		code = m[1]
+	}
+	switch code {
+	case "2056", "2067": // usage limit reached; 2067: and credits are not used automatically
+		return CasePlanUsedUp
+	case "1008", "2053":
+		return CaseOutOfCredit
+	case "1026", "1027":
+		return CaseContentRules
+	case "2068": // the plan does not include this model
+		return CaseProviderError
+	}
+	switch status {
+	case 401:
+		return CaseKeyRejected
+	case 402:
+		return CaseOutOfCredit
+	case 429:
+		return CaseTooManyRequests
+	default:
+		return CaseProviderError
+	}
+}
