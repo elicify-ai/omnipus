@@ -5,6 +5,7 @@
 package tools
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -254,7 +255,7 @@ func staysInFolder(path, root string) bool {
 		return false
 	}
 	info, err := os.Lstat(resolved)
-	return os.IsNotExist(err) || (err == nil && info.Mode()&os.ModeSymlink == 0)
+	return errors.Is(err, os.ErrNotExist) || (err == nil && info.Mode()&os.ModeSymlink == 0)
 }
 
 // literalWord returns the value of the shell word that begins at start, and
