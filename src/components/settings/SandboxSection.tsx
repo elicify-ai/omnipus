@@ -1246,6 +1246,10 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                 What an agent may READ and RUN. Neither option changes what it may WRITE —
                 writes stay inside the workspace and any folders you have mounted.
               </p>
+              <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-snug">
+                Helpers that run on Claude Code, Codex or OpenCode are not restricted by this
+                sandbox. They can change any file your account can change.
+              </p>
               <RadioGroup
                 orientation="vertical"
                 aria-label="Filesystem model"
