@@ -92,7 +92,9 @@ func TestFinalFailure_FollowsTheLastFailureNotAnEarlierImageRetry(t *testing.T) 
 	}{
 		{"format failure, no image retry", false, errSchemaReply, CodeProviderError, "schema_enforcement_failed: none of its tool calls ran and it is not added to the agent's conversation history", ""},
 		{"format failure", true, errSchemaReply, CodeProviderError, "schema_enforcement_failed: none of its tool calls ran and it is not added to the agent's conversation history", ""},
-		{"unknown stream code", true, &common.StreamProviderError{Code: "some_new_code", Message: "odd"}, CodeProviderError, "some_new_code", ""},
+		// A type the kind table does not know still names the provider and quotes
+		// its words (notifications spec §13.8 row A3).
+		{"unknown stream code", true, &common.StreamProviderError{Code: "some_new_code", Message: "odd"}, CodeProviderError, "some_new_code", providerAnswerSentence("odd")},
 		{"overload, HTTP 529", true, &common.ProviderError{Status: 529, Body: "Overloaded"}, CodeProviderError, "529", providerAnswerSentence("Overloaded")},
 		{"overload in the stream", true, &common.StreamProviderError{Code: "overloaded_error", Message: "Overloaded"}, CodeProviderError, "overloaded_error", providerAnswerSentence("Overloaded")},
 		{"connection dropped before the reply", true, &url.Error{Op: "Post", URL: "https://x", Err: io.EOF}, CodeNetwork, "EOF", "I couldn't reach OpenRouter (x): the connection dropped. Fix: check your network or proxy."},

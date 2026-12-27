@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -19,14 +20,21 @@ import (
 // typed code reply_not_saved (attribution: ambiguous) with a sentence for each
 // stage. "Wasn't sent" is true only when the first message of a turn is refused
 // before any work ran (wording W9, §13.8.3). When a steering message cannot be
-// saved after earlier work ran, the line claims only the failed save.
+// saved after earlier work ran, the line says the turn stopped without acting on
+// it and that earlier steps may already have run (#1604).
+//
+// The chat sentences are read from the catalogue (no hand copies of a main
+// sentence: pkg/api/generated's guard); the neutral forms are written out. The
+// steering sentence and its neutral form differ only in who stopped.
+var (
+	b7NotSent  = generated.LLMErrorMessageVariants["reply_not_saved"]["not_sent"]
+	b7Steering = generated.LLMErrorUserMessages["reply_not_saved"]
+)
+
 const (
-	b7NotSent        = "I couldn't save your message, so it wasn't sent. Try sending it again."
-	b7NotSentNeutral = "The message could not be saved, so it was not sent. Try sending it again."
-	b7Steering       = "I couldn't add your message to this conversation: it couldn't be saved. " +
-		"What ran earlier in this turn is unaffected. Try sending it again."
-	b7SteeringNeutral = "The message could not be added to this conversation because it could not be saved. " +
-		"What ran earlier in this turn is unaffected. Try sending it again."
+	b7NotSentNeutral  = "The message could not be saved, so it was not sent. Try sending it again."
+	b7SteeringShared  = "stopped without acting on it. Earlier steps may already have run. Try sending it again."
+	b7SteeringNeutral = "The message could not be saved, so the agent " + b7SteeringShared
 )
 
 // b7ChatLine is what the web chat shows for a failure line (notifications spec
@@ -175,7 +183,7 @@ func TestMessageNotSavedAtAdmissionSaysItWasNotSent(t *testing.T) {
 	assert.Equal(t, b7NotSentNeutral, turnErrorUserText(err), "task and notification body")
 }
 
-func TestSteeringMessageNotSavedSaysEarlierWorkIsUnaffected(t *testing.T) {
+func TestSteeringMessageNotSavedSaysItStoppedAndEarlierStepsMayHaveRun(t *testing.T) {
 	h := wu22NewHarness(t, wu22HealthyProvider())
 	// An earlier tool round already ran and is saved.
 	for _, earlier := range []providers.Message{
@@ -211,4 +219,6 @@ func TestSteeringMessageNotSavedSaysEarlierWorkIsUnaffected(t *testing.T) {
 		"chat line after a reload")
 	assert.Equal(t, b7Steering, userVisibleTurnError(ri.ret1), "published reply")
 	assert.Equal(t, b7SteeringNeutral, turnErrorUserText(ri.ret1), "task and notification body")
+	assert.True(t, strings.HasSuffix(b7Steering, "so I "+b7SteeringShared),
+		"the chat sentence %q says the agent stopped, like its neutral form", b7Steering)
 }

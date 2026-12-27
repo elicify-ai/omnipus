@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
@@ -17,21 +18,23 @@ import (
 // shows the code's main sentence instead. The code's main sentence, another
 // code's variant and free text under the same code stay unmarked.
 //
-// The sentences are typed from the approved wording
-// (docs/internal/specs/notifications-1857-pending-wording.md W17, W19 to W21)
-// and from notifications spec §13.8.5 row B21.
+// The two sentences typed out below are from the approved wording
+// (docs/internal/specs/notifications-1857-pending-wording.md W19) and from
+// notifications spec §13.8.5 row B21. The others are that document's W17, W20
+// and W21, read from the catalogue: pkg/api/generated's guard allows no hand
+// copy of a code's main sentence, and the MCP variant opens with the same words
+// as one.
 const (
 	namedNoFinalReply = "I couldn't save the record of this turn, which ended without a final reply. " +
 		"Check what already ran before deciding to repeat anything."
-	namedSaveMain = "This turn finished, but I couldn't save its final state. Recent messages may be " +
-		"missing from your history; check the answer above before repeating anything."
-	namedMCPDuplicate = "I couldn't get my tools ready: two tools have the same name, and one comes from " +
-		"a connected MCP server. Check this agent's tools and MCP servers."
-	namedDuplicateMain = "I couldn't get my tools ready because two of them have the same name, so this " +
-		"turn didn't run. We don't know why this happened; if it keeps happening, please report it to " +
-		"the Omnipus.ai team."
 	namedNoProgram = "I couldn't start the coding program: its settings for this agent are missing or " +
 		"invalid. Check the agent's coding program settings."
+)
+
+var (
+	namedSaveMain      = generated.LLMErrorUserMessages["transcript_save_failed"]
+	namedMCPDuplicate  = generated.LLMErrorMessageVariants["tool_assembly_duplicate"]["mcp"]
+	namedDuplicateMain = generated.LLMErrorUserMessages["tool_assembly_duplicate"]
 )
 
 // namedVariantSavedEntry returns the one saved error record under code.

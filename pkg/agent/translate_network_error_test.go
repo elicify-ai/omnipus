@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/providers/common"
 )
@@ -67,8 +68,7 @@ func TestTranslateTurnError_MidStreamProviderErrorIsNamed(t *testing.T) {
 	bare := TranslateTurnError(fmt.Errorf("LLM call failed: %w",
 		&common.StreamProviderError{Code: "server_error", Message: "Provider disconnected unexpectedly"}))
 	assert.Equal(t, CodeProviderError, bare.Code)
-	assert.Equal(t, "The model provider answered with an error. Retry in a moment; if it repeats, switch model.",
-		bare.Message)
+	assert.Equal(t, generated.LLMErrorUserMessages[string(CodeProviderError)], bare.Message)
 	assert.NotContains(t, bare.Message, "Provider disconnected")
 	assert.True(t, bare.Retryable)
 }

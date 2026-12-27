@@ -287,7 +287,7 @@ func TestEventForwarder_ErrorFrame_DetailScrubsRegisteredCredential(t *testing.T
 		"the detail must show where the credential was masked (notifications spec §15.1)")
 	assert.Equal(t, string(agent.CodeProviderError), frame.Payload.LlmError.Code,
 		"an HTTP 503 answer is the provider's own error, not a network failure")
-	assert.Equal(t, "The model provider answered with an error. Retry in a moment; if it repeats, switch model.",
+	assert.Equal(t, generated.LLMErrorUserMessages[string(agent.CodeProviderError)],
 		frame.Payload.LlmError.Message, "the frame's message is the plain message for the error's code")
 }
 
@@ -315,7 +315,7 @@ func TestEventForwarder_ErrorFrame_PrefersPayloadCodeAndMessage(t *testing.T) {
 				Message: curated,
 				ChatID:  "chat-1",
 			},
-			wantMessage: "This reply failed with an error. Retry, or switch model if it repeats.",
+			wantMessage: generated.LLMErrorUserMessages[string(agent.CodeUnknown)],
 			wantCode:    string(agent.CodeUnknown), // never content_policy: the text is not reclassified
 		},
 		{
@@ -326,7 +326,7 @@ func TestEventForwarder_ErrorFrame_PrefersPayloadCodeAndMessage(t *testing.T) {
 				ProviderError: &agent.ProviderError{Status: 500, Body: "internal server error"},
 				ChatID:        "chat-1",
 			},
-			wantMessage: "The model provider answered with an error. Retry in a moment; if it repeats, switch model.",
+			wantMessage: generated.LLMErrorUserMessages[string(agent.CodeProviderError)],
 			wantCode:    string(agent.CodeProviderError),
 		},
 		{

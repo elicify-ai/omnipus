@@ -73,7 +73,7 @@ func TestTranslateTurnError_WebMessageNotSavedPublishesTheFixedReply(t *testing.
 	case out := <-msgBus.OutboundChan():
 		// The first message was refused before any work ran, so the reply says
 		// it was not sent (notifications spec §13.8.5 row B7).
-		const notSent = "I couldn't save your message, so it wasn't sent. Try sending it again."
+		notSent := b7NotSent
 		if out.Content != notSent {
 			t.Errorf("web frame content = %q, want exactly %q", out.Content, notSent)
 		}

@@ -1,11 +1,10 @@
 package agent
 
-// The Retry action on a failed turn follows the retryable flag (#1604). A
-// provider that answers 503 on the final attempt is a passing failure, so the
-// turn is retryable on the live error and on the saved entry that a reload
-// reads. Splitting provider_error out of the network code (notification spec,
-// section 14.1) must not take Retry away from it. A 501 answer is a refusal,
-// so it stays not retryable in both places.
+// A failed turn carries a can-be-retried flag (#1604). A provider that answers
+// with a server error on the final attempt is a passing failure, so the turn is
+// flagged can-be-retried on the live error and on the saved entry that a reload
+// reads. Every 5xx answer counts, a 501 included. Splitting provider_error out
+// of the network code (notification spec, section 14.1) must not drop the flag.
 
 import (
 	"context"
@@ -27,7 +26,7 @@ func TestProviderErrorRetryableLiveAndSaved(t *testing.T) {
 		retryable bool
 	}{
 		{name: "a final 503 is retryable", status: 503, body: `{"error":{"message":"service unavailable"}}`, retryable: true},
-		{name: "a 501 refusal is not retryable", status: 501, body: `{"error":{"message":"not implemented"}}`},
+		{name: "a final 501 is retryable, like every 5xx", status: 501, body: `{"error":{"message":"not implemented"}}`, retryable: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider := &issue1478Provider{script: func(context.Context, int) (*providers.LLMResponse, error) {

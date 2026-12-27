@@ -69,7 +69,7 @@ func TestStopRedirectRoot_R3_ChannelChatMessageNotSavedRefusesTurnWithFixedReply
 	out := r2AwaitOutbound(t, al, "the fixed not-saved reply", func(o bus.OutboundMessage) bool {
 		return o.ChatID == r2Chat
 	})
-	const notSent = "I couldn't save your message, so it wasn't sent. Try sending it again."
+	notSent := b7NotSent
 	if out.Content != notSent {
 		t.Errorf("reply = %q, want exactly %q", out.Content, notSent)
 	}
