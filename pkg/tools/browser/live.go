@@ -766,8 +766,9 @@ type LiveView struct {
 	// time, so one shared counter per LiveView is sufficient — no per-viewer
 	// bookkeeping needed.
 	inputWindowStart time.Time
-	inputCount       int // coalescible kinds (mouse_move, wheel)
-	discreteCount    int // button/key transitions
+	inputRateClock   func() time.Time // nil means time.Now; set only by tests
+	inputCount       int              // coalescible kinds (mouse_move, wheel)
+	discreteCount    int              // button/key transitions
 
 	// runCDP executes a bounded chromedp CDP round trip. See
 	// runCDPWithTimeout's doc comment for why this is a field instead of a

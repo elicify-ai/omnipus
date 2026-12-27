@@ -12,6 +12,14 @@ import (
 )
 
 const InputBinaryProtocol = "omnipus.input.v2"
+
+// inputBinaryRetiredProtocol is what a page from before v2 asks for.
+const inputBinaryRetiredProtocol = "omnipus.input.v1"
+
+// InputClientOutdated is the reason a page sees when it was opened before an
+// update and still speaks the retired protocol.
+const InputClientOutdated = "The live browser was updated. Reload the page to use it again."
+
 const inputBinaryMaxBytes = 64 * 1024
 
 var inputBinaryKinds = [...]string{"mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text"}
@@ -92,6 +100,50 @@ func EncodeInputPacket(frame generated.BrowserInputFrame) ([]byte, error) {
 		}
 	}
 	binary.LittleEndian.PutUint32(packet[5:9], mask)
+	return packet, nil
+}
+
+const (
+	inputBinaryFinishedKind = 8
+	inputBinaryDroppedKind  = 9
+	inputBinaryFinishedMask = 1<<15 | 1<<16 | 1<<20
+	inputBinaryDroppedMask  = 1<<15 | 1<<16 | 1<<21 | 1<<22
+)
+
+// EncodeInputFinished encodes the report that every input up to a number has
+// ended.
+func EncodeInputFinished(frame generated.BrowserInputFinishedFrame) ([]byte, error) {
+	if frame.Type != "browser_input_finished" {
+		return nil, errInputBinary
+	}
+	return encodeInputReport(inputBinaryFinishedKind, inputBinaryFinishedMask, frame.InputEpoch, frame.ControlEpoch, frame.FinishedThroughSeq)
+}
+
+// EncodeInputDropped encodes the report that the inputs up to a number were
+// dropped.
+func EncodeInputDropped(frame generated.BrowserInputDroppedFrame) ([]byte, error) {
+	if frame.Type != "browser_input_dropped" {
+		return nil, errInputBinary
+	}
+	packet, err := encodeInputReport(inputBinaryDroppedKind, inputBinaryDroppedMask, frame.InputEpoch, frame.ControlEpoch, frame.ThroughSeq)
+	if err != nil {
+		return nil, err
+	}
+	lost := byte(0)
+	if frame.LostUnstarted {
+		lost = 1
+	}
+	return append(packet, lost), nil
+}
+
+func encodeInputReport(kind byte, mask uint32, inputEpoch, controlEpoch, seq int) ([]byte, error) {
+	if !validInputCounter(&inputEpoch, 1) || !validInputCounter(&controlEpoch, 0) || !validInputCounter(&seq, 1) {
+		return nil, errInputBinary
+	}
+	packet := binary.LittleEndian.AppendUint32([]byte{'O', 'B', 'I', inputBinaryVersion, kind}, mask)
+	for _, value := range []int{inputEpoch, controlEpoch, seq} {
+		packet = binary.LittleEndian.AppendUint64(packet, math.Float64bits(float64(value)))
+	}
 	return packet, nil
 }
 

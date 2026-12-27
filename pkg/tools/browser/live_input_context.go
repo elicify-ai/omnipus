@@ -13,7 +13,12 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
-const interactiveInputTimeout = 2 * time.Second
+// interactiveInputTimeout is the longest one input may run.
+const interactiveInputTimeout = 3 * time.Second
+
+// navigationInputTimeout bounds "Back", reload, stop and opening an address,
+// which arrive as commands and not on the input channels.
+const navigationInputTimeout = 2 * time.Second
 
 // InteractiveInputDispatchBudget is the existing bound shared with input transport admission.
 const InteractiveInputDispatchBudget = interactiveInputTimeout
@@ -101,7 +106,7 @@ func (lv *LiveView) dispatchInputContext(caller context.Context, viewerID string
 	if in, result = lv.preflightNavigate(caller, viewerID, in); result != nil {
 		return result
 	}
-	budget := lv.inputBudget(caller)
+	budget := lv.inputBudget(caller, in.Kind)
 	lv.mu.Lock()
 	targetCtx := lv.inputTargetLocked(in)
 	state := lv.inputStateLocked()
@@ -208,7 +213,31 @@ func inputRateLimitError(kind string) error {
 	if isCoalescibleInputKind(kind) {
 		limit = maxCoalescibleInputEventsPerSecond
 	}
-	return benignInputError("browser live: input rate limit exceeded for %s (%d/s)", kind, limit)
+	return benignInputError("%w for %s (%d/s)", errInputRateLimited, kind, limit)
+}
+
+var errInputRateLimited = errors.New("browser live: input rate limit exceeded")
+
+// IsInputRateLimited reports whether err refused an input because too many
+// came at once.
+func IsInputRateLimited(err error) bool { return errors.Is(err, errInputRateLimited) }
+
+// SetInputRateClockForTest replaces the clock of one view's one-second input
+// rate window. ok is false when there is no such view; stop puts time.Now back
+// and may be called twice. The rate limits, deadlines and timestamps are not
+// affected. Test only: no production path calls it.
+func (r *LiveViewRegistry) SetInputRateClockForTest(sessionID string, now func() time.Time) (stop func(), ok bool) {
+	lv, ok := r.lookup(r.resolveSessionID(sessionID))
+	if !ok {
+		return nil, false
+	}
+	set := func(clock func() time.Time) {
+		lv.mu.Lock()
+		defer lv.mu.Unlock()
+		lv.inputRateClock = clock
+	}
+	set(now)
+	return func() { set(nil) }, true
 }
 
 func acquireInputGate(ctx context.Context, gate chan struct{}) error {
@@ -227,10 +256,13 @@ func inputRemaining(ctx context.Context) time.Duration {
 	return interactiveInputTimeout
 }
 
-// inputBudget is the interactive dispatch budget: interactiveInputTimeout,
-// lowered to a shorter configured page timeout and to the caller's deadline.
-func (lv *LiveView) inputBudget(caller context.Context) time.Duration {
+// inputBudget is the dispatch budget for one kind of input, lowered to a
+// shorter configured page timeout and to the caller's deadline.
+func (lv *LiveView) inputBudget(caller context.Context, kind string) time.Duration {
 	budget := interactiveInputTimeout
+	if navigationInputKind(kind) {
+		budget = navigationInputTimeout
+	}
 	if lv.mgr != nil {
 		if configured := lv.mgr.PageTimeout(); configured > 0 && configured < budget {
 			budget = configured
@@ -289,7 +321,7 @@ func (lv *LiveView) inputTargetLocked(in LiveInput) context.Context {
 // validateNavigateURL runs a live navigate's SSRF/scheme pre-check
 // (BrowserManager.ValidateURL, the same gate browser_navigate applies) on the
 // page-load budget, before the interactive input budget and the tab/input
-// gates. The host check resolves DNS; inside the 2s interactive budget —
+// gates. The host check resolves DNS; inside the 2s navigation budget —
 // shared with the gate waits — a lookup slower than that refused the user's
 // navigation as "blocked by SSRF policy" (release run 39029558027, UAT-09b).
 // The check stays bounded: by the caller (the gateway's command deadline),
@@ -309,7 +341,7 @@ func (lv *LiveView) validateNavigateURL(caller context.Context, viewerID string,
 	}
 	timeout := lv.mgr.PageTimeout()
 	if timeout <= 0 {
-		timeout = interactiveInputTimeout
+		timeout = navigationInputTimeout
 	}
 	ctx, cancel := context.WithTimeout(caller, timeout)
 	defer cancel()
@@ -885,6 +917,9 @@ const (
 // reports whether it may proceed. Both buckets share one fixed window.
 func (lv *LiveView) allowInputLocked(kind string) bool {
 	now := time.Now()
+	if lv.inputRateClock != nil {
+		now = lv.inputRateClock()
+	}
 	if now.Sub(lv.inputWindowStart) >= time.Second {
 		lv.inputWindowStart = now
 		lv.inputCount = 0
