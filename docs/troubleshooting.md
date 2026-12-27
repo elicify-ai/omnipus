@@ -314,7 +314,7 @@ The model cannot call tools, and Omnipus sends its tool list with every request,
 
 ### "model … is offered by several providers; choose the provider"
 
-The server log shows this when more than one connected provider offers the model and Omnipus does not know which one you mean, for example because you typed the model name by hand. The reply then uses the agent's own model. Pick the model from the list in the chat instead: its provider goes along with it. Pin agents' models to a provider in general: a model saved without one can start on the default provider when its name is ambiguous.
+The server log shows this when a name without a provider, for example one you typed by hand, would switch models and more than one configured provider offers it. Omnipus then tries the agent's configured models. To use a specific account, pick the model from the list in the chat, in that provider's row. Pin agents' models to a provider in general: a model saved without one can start on the default provider when its name is ambiguous.
 
 ### "The model returned an empty response"
 
