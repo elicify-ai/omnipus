@@ -83,6 +83,9 @@ func (al *AgentLoop) finishExecutionDisposition(d *executionDisposition) error {
 	if d == nil {
 		return nil
 	}
+	if d.steered && steeredSlotReleaseTestHook != nil {
+		steeredSlotReleaseTestHook(d.claim.SessionID)
+	}
 	gate := al.steerAdmission()
 	gate.entryMu.Lock()
 	entryLocked := true
@@ -133,6 +136,11 @@ func (al *AgentLoop) finishExecutionDisposition(d *executionDisposition) error {
 	d.mu.Unlock()
 	return err
 }
+
+// steeredSlotReleaseTestHook is a test-only seam fired when a steered turn
+// is over and its execution is about to release the admission slot: the
+// gap in which a wake for the same session finds the slot still held.
+var steeredSlotReleaseTestHook func(sessionID string)
 
 // retainSelectedStop discovers the actual admission owner even after runTurn
 // removed its compute handle. A genuinely disposed/never-admitted target lands
