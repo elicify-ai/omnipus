@@ -49,7 +49,7 @@ A task whose box is off counts as "Auto on" everywhere in this text, whatever th
 
 | Kind | Asks | Everything else |
 |---|---|---|
-| Own tools | `delete_agent`, `delete_workspace`, `delete_task` | Runs. This includes `remove_secret`, email, installs, connectors, settings and agent permissions |
+| Own tools | `delete_agent`, `delete_workspace`, `delete_task` | Runs. This includes `remove_secret`, email, installs, connectors, settings, agent permissions and connecting a folder (`request_mount`) |
 | An own tool without an entry in the table | Asks | A test makes sure that this never happens for a tool we ship |
 | Connected services (MCP) | An action labelled destructive, unless the same action is also labelled read-only | Runs, **also without any label** |
 | Shell (`bash`) | A command that visibly destroys something; see section 2 | Runs |
@@ -57,13 +57,36 @@ A task whose box is off counts as "Auto on" everywhere in this text, whatever th
 
 What does not change: a Deny, the settings Allow and Ask themselves, the protected files of Omnipus, and the operator's own shell rules.
 
+### Connecting a folder
+
+Under Auto, `request_mount` connects a folder without a card, in a chat and in a task whose box is off. With Auto off, or with the box on, the card comes as today. In every mode it stays refused, with today's texts, to connect Omnipus's own folder, a system folder or a program folder of the document preview (`pkg/workspace/mount.go::CheckMountTarget`). Whoever doesn't want agents to connect folders themselves sets `request_mount` to Deny.
+
+A connected folder counts for all agents of the workspace, and it stays connected until a person unmounts it. A very wide folder, such as the whole home folder, is allowed today with a warning, and that stays so. Under Auto nobody sees the warning beforehand; the agent gets it in its result, and the Library marks the folder "Broad grant".
+
+**"Connect the folder first" is therefore a way, not a protection.** Where this text refuses something outside and names that way, the agent may take it itself under Auto. No text in the app or the guide may say or suggest that an unconnected folder is safe from an agent.
+
+### Files of a skill
+
+A skill has a folder with more files, such as scripts and templates. **One rule for loading a skill and for these files**: if the skill may be loaded without a question now, its files can be read and run; otherwise they are closed.
+
+| | Skill nobody has approved in this version, or skill on Ask | Files in its folder |
+|---|---|---|
+| Auto on | Loads without a card | Open, for this call; nothing is recorded as approved |
+| Auto off | Asks | Closed until there is an answer that counts, as today |
+| Unapproved skills on Deny, or the skill on Deny | Refused | Closed, also under Auto |
+| God Mode in force | Loads without a card | Open |
+
+What does not change: a skill that wasn't given to the agent stays closed, and an agent that may edit skills can read their files, as today.
+
+**In the code.** `pkg/tools/skill_consent.go::skillUsableWithoutCard` decides about the files. It has two callers: `filterLoadableByOutcome` for installed skills (reached through `skill_turn_authority.go::resolveTurnSkillAuthority`, which file tools, the shell's check and the lock all use) and `project_skill_gate.go::projectSkillGates` for skills in a connected folder. Neither knows Auto today. So the files are closed today although the skill loads; this is read, not measured (**A**), and test 4b shows it first. The build: `loop_run_turn.go` puts the answer to "are questions about skills settled here?" on the context of the turn, next to the ID of the chat. It is asked anew for each call, and it is yes if Auto is on for this chat or run (`auto_approve_gate.go::autoApproveActive`) or God Mode is in force. `skillUsableWithoutCard` gets it from both callers and, after the check for a refusal, answers yes. If the answer is missing, it counts as no.
+
 ### What goes away
 
 | Part | Where | Replaced by |
 |---|---|---|
 | Class "runs if arguments" (`AutoRunsIfArgs`) with the path rule and the pin (`AutoWorkspacePath`, `AutoPin`, `RecheckAutoPin`, `ErrAutoPinMoved`) | `pkg/tools/auto_approve.go`; users `edit.go`, `filesystem.go`, `send_file.go`, `send_file_answer.go`, `email_attachments.go`, `preview_document.go`, `browser/tools.go` | Folder access alone decides where a file tool may write (`pkg/tools/resolvepath.go::resolveValidatedPath`) |
 | The list of tools that always ask | `pkg/tools/always_ask.go` and all its readers in `pkg/tools`, `pkg/agent`, `pkg/gateway`, `pkg/sysagent/tools` and `pkg/omnpkg/import_map.go`; `src/lib/alwaysAskTools.ts` | The one table. `set_channel_outbound` moves to the existing list of tools without a time choice (`pkg/security/approvalgrants.go::exactActionTools`), so its card stays as it is when Auto is off. It can then be set to Allow like any other tool |
-| The separate question for a skill version nobody has approved, when Auto is on | `loop_run_turn_tools.go::resolveAskPolicy`, `skill_slash_gate.go`, `skill_delegation_load.go` | Nothing. The version is used but is **not** recorded as approved; with Auto off it asks again |
+| The separate question for a skill version nobody has approved, when Auto is on | `loop_run_turn_tools.go::resolveAskPolicy`, `skill_slash_gate.go`, `skill_delegation_load.go` | Nothing. The version is used, with the files in its folder, but is **not** recorded as approved; with Auto off it asks again |
 | Questions for internet, outside writes, unreadable commands and a missing lock | `shell_no_sandbox_gate.go` (whole file), the card in `shell_blind_preflight.go`, the two cards in `shell_permission_mode.go` | Section 2 |
 | The second list for the Settings screen | `src/lib/autoApproveAskGroups.ts` | Built from the label the server sends |
 | Refusals in tasks because nobody can answer, and the choice of the chat a card goes to | `pkg/agent/turn_attendance.go` (`askApprovalSessionFor` and the routes to a person's chat) | Section 3 |
@@ -90,6 +113,13 @@ What does not change: a Deny, the settings Allow and Ask themselves, the protect
 | Refusal of an Ask of Omnipus's own (`pkg/coreagent/omnipus_rules.go::OmnipusPerAgentAskRefusal`) | "and an always-ask tool asks again only while the global policy is not Deny" becomes "and the tool works again only while the global policy is not Deny" |
 | Reason why `set_config` can't change `channels.*.outbound` (`pkg/sysagent/tools/config.go`) | ", which always asks for approval" goes |
 | Refusal of a repair (`alwaysAskRepairRefusal`) | "after approval; an always-ask call runs only exactly what was approved, so nothing was saved" becomes "before it runs; this tool runs only exactly what was asked for, so nothing was saved". "; it will ask for a new approval" goes |
+| Description of `request_mount` (`pkg/tools/request_mount.go`) | "Ask the operator for write access to a folder on their computer, mounted into this workspace. Requires their explicit approval." becomes "Connect a folder on the operator's computer to this workspace, so that you can write there. Depending on the settings the operator is asked first, or the folder is connected at once. It stays connected until the operator unmounts it, so choose the smallest folder that does the job." "because that reason is what they are judging" becomes "because the operator sees that reason when they are asked". "ask only when you need to WRITE" becomes "use it only when you need to WRITE". Field `reason`: "Shown to the operator with the request — it is the main thing they weigh." becomes "Shown to the operator when they are asked." |
+| Description of `list_mounts` (`pkg/tools/list_mounts.go`) | "Use request_mount to ask the operator for a new one." becomes "Use request_mount to connect a new one." |
+| Description of `browser_upload_file` (`pkg/tools/browser/tools_interact.go`) | "inside an approved mount" becomes "inside a connected folder" |
+| Refusal of the shell's path check (`pkg/tools/shell_path_guard.go`) | "needs an approved workspace mount" becomes "needs a folder connected to the workspace"; "stay inside the working directory and approved mounts" becomes "stay inside the working directory and connected folders". "To work in that folder, request a mount for it (request_mount)." stays |
+| Description of `bash` (`pkg/tools/shell.go`) | "and, under Auto, a check for writes outside the workspace and network access" becomes "and, under Auto, a check for commands that delete outside the workspace or throw away work in git". "requires a mount first (see list_mounts / request_mount)" stays |
+| Description of `workspace_path_guard` in the settings of the sandbox (`contracts/components/schemas/SandboxConfig.yaml`, `SandboxConfigUpdate.yaml`) | "needs an approved workspace mount" becomes "needs a folder connected to the workspace" |
+| Comments in the code that give the approval of each folder as the protection (`pkg/coreagent/seed.go`, `pkg/agent/instance.go`, `pkg/tools/request_mount.go`, `list_mounts.go`) | They name the setting of the tool instead: Ask asks with Auto off, Deny forbids it |
 
 `needs_internet`, the extra field on the shell tool planned in #2300, is **not built**. Its only job was to raise a question that no longer exists.
 
@@ -140,7 +170,7 @@ For the Windows forms the same rule holds: what the text check refuses is refuse
   - A delete by a relative name shows one card. It starts with "Omnipus can't read its folder rules right now."
   - A plain read shows no card, as today; in the workspace it runs.
 
-The refusal text says first how it works: connect the folder to the workspace; after that every one of these commands works there. Without the lock it also names `rm` with the full path, `rm -r` for a folder. With the lock it doesn't name `rm`, because that is refused too.
+The refusal text says first how it works: connect the folder to the workspace; after that every one of these commands works there. Without the lock it also names `rm` with the full path, `rm -r` for a folder. With the lock it doesn't name `rm`, because that is refused too. Under Auto the agent may connect the folder itself, without a card (section 1); the refusal only makes sure that this happens first and that a person can see and undo it in the Library.
 
 **Deleting in a connected folder** must really work, with all these commands and without a card. Most of it works today (**M** on Linux, with the lock and without): full path, a start inside the folder, `cd` first, the name of the folder in the workspace, wildcards. Without the lock a card comes today; it goes. `shred` without `-u` only overwrites the file; that is what the program does. The rights of the person who runs Omnipus still count: what the disk makes read-only can't be deleted. Omnipus itself knows no read-only connection.
 
@@ -364,7 +394,7 @@ A waiting run holds a place today, in one of two pools: `dispatch_sema.go` for r
 
 ### Point 7. An approved file write outside the workspace
 
-**Answer: it doesn't work today.** The card appears, the person says yes, and `resolvepath.go::resolveValidatedPath` still refuses the write (`ErrOutsideScope`). Free are the workspace, connected folders, and paths the operator has allowed in the configuration (`allow_write_paths`, `resolvepath.go::ResolvePathAllowingPatterns`). **Decision: those stay writable, and under Auto without a card. For every other path the same refusal comes, without the useless card.** The text names the way out: connect the folder. The shell is different: it may write to a file outside that already exists, and with the lock on Linux not create a new one (section 2).
+**Answer: it doesn't work today.** The card appears, the person says yes, and `resolvepath.go::resolveValidatedPath` still refuses the write (`ErrOutsideScope`). Free are the workspace, connected folders, and paths the operator has allowed in the configuration (`allow_write_paths`, `resolvepath.go::ResolvePathAllowingPatterns`). **Decision: those stay writable, and under Auto without a card. For every other path the same refusal comes, without the useless card.** The text names the way out: connect the folder; under Auto the agent may do that itself (section 1). The shell is different: it may write to a file outside that already exists, and with the lock on Linux not create a new one (section 2).
 
 Reading and sending a file from outside works after a yes today and runs under Auto.
 
@@ -501,7 +531,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | FR-002 | ask for an own tool that has no entry |
 | FR-003 | under Auto ask for an action of a connected service only if it is labelled destructive and not read-only |
 | FR-004 | under Auto let folder access alone decide where a file tool writes, also in skill folders |
-| FR-005 | under Auto use a skill version nobody has approved without a question and without recording it as approved |
+| FR-005 | under Auto use a skill version nobody has approved without a question and without recording it as approved; and decide about the files in a skill's folder by the same rule as about loading it, for installed skills and for those in a connected folder |
 | FR-006 | ask nothing in God Mode and hold an agent's own Deny there; while God Mode is saved but not in force, decide as today, for tools and for skills |
 | FR-007 | build the list in Settings and the markers from the label the server sends |
 | FR-008 | under Auto ask for a shell command only if a part of it is one of the git forms of section 2 or deletes outside, and never if it already knows that it will refuse the command. With the lock, `rm` outside is refused at once only if the lock doesn't open the place anyway ("opens" as in FR-034, one shared check); otherwise one card, as today. While an allowance for exactly this path is running, it stays as today. With the lock, a target that doesn't exist counts as nothing to delete: no card, no refusal; without the lock one card, as today. If only some of the targets exist, the rule for those counts. If the folder rules can't be read: as in section 2. A link that points outside: one card, as today |
@@ -531,6 +561,7 @@ No new screen, no new component, no new look. The look of the card stays with th
 | FR-033 | ask once for an `rm` with several targets outside, name all of them on the card, or their number and the folder they share if there are more than ten, and let the yes count for exactly these targets and this call |
 | FR-034 | under Auto, with the lock active on Linux, refuse a command at once and without a card if it names a target for writing outside in full that doesn't exist yet and whose folder no running allowance covers; say how it works: connect the folder. Decide "covers" only in this refusal and in the one for `rm` (FR-008), with one shared check, by what the lock really opens |
 | FR-035 | write one log line per command and path if the lock leaves out the rule for a path opened for this command because it doesn't exist |
+| FR-036 | under Auto let `request_mount` connect a folder without a card, in a chat and in a task whose box is off; with Auto off or the box on show the card, as today; refuse Omnipus's own folder, system folders and program folders in every mode; and present connecting a folder nowhere as a protection |
 
 ### Success criteria
 
@@ -555,8 +586,8 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-02 | error | a tool without an entry | it is called | It asks; the coverage test names it |
 | S-03 | happy | Auto on, a connected service | actions with the labels of data set D1 | As in D1 |
 | S-04 | happy | Auto on | `write_file` inside, in a connected folder, in a skill folder | Runs, no card |
-| S-05 | edge | Auto on, a skill version nobody approved | it is loaded; then Auto off and loaded again | Runs without a card; then asks for this version |
-| S-06 | error | the same, and unapproved skills on Deny | it is loaded | Refused |
+| S-05 | edge | Auto on, a skill version nobody approved, once installed and once in a connected folder; the agent may not edit skills | it is loaded, a file in its folder is read with `read_file` and a script in it is run with `bash`; then Auto off, and all three again, the files first | Without a card, the content and the output are there; nothing is recorded as approved. Then the files are refused with today's text, and loading asks for this version |
+| S-06 | error | the same, and unapproved skills on Deny | it is loaded, a file in its folder is read, a script in it is run | All refused, with Auto on and off |
 | S-07 | happy | God Mode; the agent has `send_email` on Ask | it sends | Runs |
 | S-08 | error | God Mode; the agent has `bash` on Deny | it runs a command | Refused |
 | S-09 | edge | God Mode saved but not in force, Auto off, the agent has the skill, unapproved skills on Allow. Skill for the whole installation on Ask, on Deny; the agent's own setting for the skill on Ask; `bash` on Ask (four) | each is used | Loads, loads, asks, asks: all as today |
@@ -564,6 +595,8 @@ No new screen, no new component, no new look. The look of the card stays with th
 | S-11 | happy | Auto on, with the lock and without | the 41 commands | No card; the same ones refused as today after a yes. Selected ones really run: a download, a write to an outside file that already exists, a commit; the effect is there |
 | S-12 | happy | Auto on, with the lock and without | the commands of D2 | As in D2. After a yes without the lock `rm` has really deleted the file |
 | S-53 | error | Auto on, with the lock and without; a file and an empty folder outside | `find … -delete`, `rmdir`, `unlink`, `shred` on them | Refused at once, no card, nothing deleted. The text names connecting the folder, without the lock also `rm`. Following it works: after connecting, the same command works without a card; without the lock `rm` with the full path shows one card and a yes deletes |
+| S-80 | happy | Auto on, with the lock and without; a folder outside that isn't connected, with a file in it; in a chat, then in a scheduled task without the box | the agent calls `find <file> -delete`, then `request_mount` for the folder, then the same `find` again | The first is refused at once and the file is still there. The folder is connected and appears among the mounted folders. The second really deletes the file. No card at any time |
+| S-81 | error | `request_mount`: with Auto off in a chat, and in a task with the box on (two); then with Auto on for Omnipus's own folder, a system folder and a program folder (three) | the call; the card is answered with no, then with yes | One card with the folder and the reason, the task waits; after the no nothing is connected, after the yes the folder is. The three: refused with today's text, no card, nothing connected |
 | S-54 | error | Auto on, with the lock; a file and two folders with content outside, side by side | `rm` on the file, `rm -rf` on a folder; then with a running allowance for exactly the first folder: `rm -rf` on it, `rm -rf` on the second; then on the first again, filled anew, after the allowance has run out (clock moved) | Without the allowance: refused at once, no card; the file and the whole content of the folder are still there; the text names connecting the folder. With it: the first folder is emptied without a card and stays, as today; the second is refused at once and keeps its content. After it has run out: refused at once, the content is still there |
 | S-74 | happy | Auto on, with the lock on Linux, no running allowance; two files in `/dev/shm` | `rm` on the first with its full path, answered with yes; `rm` on the second, answered with no | One card each. After the yes the file is gone; after the no it is still there with its content. The test uses names of its own. If `/dev/shm` is missing on the computer, this case counts as not run, never as passed |
 | S-75 | edge | Auto on, with the lock on Linux and without; a full path outside where nothing exists | `rm -f` on it, followed by a second command that writes a file in the workspace | With the lock: no card, no refusal, the second command has run and its file is there. Without the lock: one card, as today; after a yes the same result, after a no nothing has run |
@@ -701,9 +734,11 @@ The failing tests come first. The names are proposals.
 | 2 | `TestMCPAutoApprove_Labels` | unit | S-03 |
 | 3 | `TestAutoApprove_FileTools_FolderAccessDecides` | unit | S-04, S-32, S-43 |
 | 4 | `TestSkillVersion_AutoRunsWithoutRecordingApproval` | integration | S-05, S-06 |
+| 4b | `TestSkillFiles_SameAnswerAsLoading`, through the real loop and the real tools, with the lock and without; installed skill and skill in a connected folder; `edit_skill` on Deny, because an agent that may edit skills can read the files anyway. First run with Auto on on the code before the change, to show whether the files are closed today; expected red. If they are open, the row stays as it is and the build for it goes | integration | S-05, S-06 |
 | 5 | The God Mode tests of the #2300 pack. Its row "skills follow the check of the tools" is replaced by S-09 | integration | S-07 to S-09 |
 | 6 | `TestShellAuto_VisiblyDestroys` | unit | S-12, S-15, S-16 |
 | 6b | `TestShellAuto_KnownRefusalShowsNoCard`, through the real tool, with the lock and without; reads the refusal text and the card, and looks at the disk afterwards | integration | S-12, S-53, S-54, S-74 to S-78 |
+| 6e | `TestAuto_AgentConnectsTheFolderItself`, through the real loop, `request_mount`, the real shell and the real lock; looks at the disk and at the list of mounted folders afterwards. Red today: a card for `request_mount`. S-80 is due with package 1, after 2; the task with the box on in S-81 with package 5 | integration | S-80, S-81 |
 | 6c | `TestShellAuto_DeletesInConnectedFolder`, through the real tool and the real lock; looks at the disk afterwards. Red today: S-55 without the lock, S-58. The rows of S-56 for `rm` are green today and must stay so | integration | S-55, S-56, S-58 |
 | 6d | `TestShellAuto_SeveralTargetsOneCard`, through the real tool; reads the text of the card and looks at the disk afterwards | integration | S-57 |
 | 7 | The 41-command table of the #2300 pack with the new numbers, **and** its tests with real execution (`TestShellDecisionTable_RepresentativeCommandsExecuteForReal`, `…_ApprovalOpensThePlaceInTheKernelRules`, `…_UnapprovedOutsideWriteFromScriptIsKernelDenied`), changed from "after a yes" to "under Auto". The table alone starts no command | integration | S-11, S-13, S-14, S-47 |
@@ -808,7 +843,7 @@ The failing tests come first. The names are proposals.
 | `pkg/agent/godmode_boot_order_test.go`: `TestGodMode_BootOrder_AvailabilityPublishedBeforeConstruction`, the tool the agent has on Ask itself | ask | **Check goes.** allow. A tool the agent has on Deny itself is added: deny | FR-006 | Right after the start, without a reload; the tool that is on Ask only for the whole installation: allow, in both places that are read |
 | `pkg/sysagent/tools/wu3_r3_effective_policies_test.go`: `TestWU3EffectivePoliciesMatchTheRuntimeResolver`, case "god mode on", `edit_file` | ask | **Check goes.** allow | FR-006 | The own Deny of `write_file`; the whole case "god mode off"; the stored values don't change; the answer is the same as in a real call. In `wu3_fix_clamp_god_mode_test.go` only a comment about the own Ask changes |
 | `pkg/tools/email_mail_red_test.go`, the class of `send_email`; `pkg/sysagent/tools/l1_wu2_permission_boundaries_test.go`: `TestL1WU2PermissionTool_IsExecutableAndAskGatedNotOnlyMetadata`, the class of `set_agent_permissions` | asks | **Check goes.** runs | FR-001 | Both have an entry in the table; the stored setting Ask of both; all other checks |
-| `pkg/agent/office_uat_b10_test.go`: `TestOfficeUAT_B10`, "auto-on/control" | One card for `request_mount`, then the folder is connected | **Check goes** for Auto. No card, the folder is connected | FR-001 | "auto-off/control": one card with exactly these values. A program folder is refused with the exact text in both modes: no card, nothing connected |
+| `pkg/agent/office_uat_b10_test.go`: `TestOfficeUAT_B10`, "auto-on/control" | One card for `request_mount`, then the folder is connected | **Check goes** for Auto. No card, the folder is connected | FR-001, FR-036 | "auto-off/control": one card with exactly these values. A program folder is refused with the exact text in both modes: no card, nothing connected |
 | `pkg/agent/t8_permission_loop_test.go`: `TestT8Permissions_RealLoopDefaultHolderGrantedJimAndDeniedMia`; `pkg/agent/programs_approval_test.go`: `TestAgentPrograms_RealLoopApproval`; `pkg/gateway/wu6_secret_removal_test.go`: the three `TestWU6RemoveSecret_…` | One card. The tests don't name Auto, and it is on by default | Auto off in the setup, nothing else | FR-001 | Every check: the card and what it shows, nothing changed before the yes or after a no, the real change after a yes, Mia's refusal without a card |
 | **Shell** | | | | |
 | `pkg/tools/preflight_classify_test.go`: `TestEnforceShellPermissionMode_D7ClassifiesCommonWriteCommands`, the rows with a target outside | The target doesn't exist; after a yes its path is open for this call | The target exists beforehand: no card, its path is open for this call. **Check goes** for `mkdir` and `ln`, which create their target: with the lock on Linux refused at once, no card | FR-009, FR-034 | Every command is recognised as one that writes; the rows inside the workspace, and `sed` without `-i`, open nothing. The test for commands that only read: unchanged |
@@ -880,7 +915,7 @@ The author of the tests confirms both tables before the build; a test that is fo
 | FR-001, FR-002 | S-01, S-02 | 1 |
 | FR-003 | S-03 | 2 |
 | FR-004 | S-04 | 3 |
-| FR-005 | S-05, S-06 | 4 |
+| FR-005 | S-05, S-06 | 4, 4b |
 | FR-006 | S-07, S-08, S-09 | 5 |
 | FR-007 | S-10 | 17 |
 | FR-008 | S-11, S-12, S-16, S-53, S-54, S-74, S-75, S-76, S-77, S-78 | 6, 6b, 7 |
@@ -910,6 +945,7 @@ The author of the tests confirms both tables before the build; a test that is fo
 | FR-033 | S-57 | 6d |
 | FR-034 | S-60, S-61, S-62, S-63, S-65 | 7c |
 | FR-035 | S-64 | 7d |
+| FR-036 | S-80, S-81 | 6e; the guide and the texts of section 1 with FR-028 |
 
 ---
 
@@ -926,11 +962,11 @@ The author of the tests confirms both tables before the build; a test that is fo
 | "What the composer shows" | "Safe calls run; the rest ask"; the row about the missing sandbox | The rule; the new caution |
 | "God Mode", table | Rows "Tool policies", "Shell approval", "An agent's own tool policy"; the paragraph about scheduled runs | God Mode asks nothing; an agent's own Deny holds |
 | Markers | Row "Auto: runs inside workspace" | Goes |
-| "What Auto-approve runs and what still asks" | The writing rule; "Email is different"; the whole table "These registered tools keep asking"; "(MCP) mostly still ask"; "It still asks when the command" writes outside or needs the network; the paragraphs about network and unreadable cards under Auto | Three tools, the lists of section 2. About writing outside with a shell command: "A command can change a file outside the workspace that already exists. On Linux with operating system protection it can't create new files there; connect the folder first." And plainly: **an action of a connected service without a label runs without asking. If you don't want that, set it to Deny or turn Auto off** |
+| "What Auto-approve runs and what still asks" | The writing rule; "Email is different"; the whole table "These registered tools keep asking"; "(MCP) mostly still ask"; "It still asks when the command" writes outside or needs the network; the paragraphs about network and unreadable cards under Auto | Three tools, the lists of section 2. About writing outside with a shell command: "A command can change a file outside the workspace that already exists. On Linux with operating system protection it can't create new files there until the folder is connected. With Auto-approve on, the agent can connect it itself." And plainly: **an action of a connected service without a label runs without asking. If you don't want that, set it to Deny or turn Auto off** |
 | "Auto-approve does not check what a command means" | "A command that deletes files inside your workspace … runs" stays true, the first sentence doesn't | The check of section 2 with its limits |
 | "Task, plan, scheduled and other unattended runs" | Nearly everything: who started the run, the texts for refused calls, the table, apply workflows, Windows | The run waits, without a time limit, with a notification. The Judge, heartbeats, `/loop` and schedules made only through the API still refuse, under Auto only destructive steps and a website login nobody approved. The box on the task, and that nothing else decides: also with Auto off a task runs by itself. An operator's `ask` rule makes a task wait |
 | "Approve a request" | "Some cards have no time choice. `set_channel_outbound` always asks" | It has no time choice |
-| Skill cards | "they never approve a version" stays; "an open trust check still shows the trust card" | Only with Auto off |
+| Skill cards | "they never approve a version" stays; "an open trust check still shows the trust card" | Only with Auto off. With Auto on the skill loads, and the agent can also read and run the files in its folder |
 | Command rules, `deny` | "This is the one check God Mode does not turn off" (wrong today) | One of several |
 | Command rules, `allow` | "does **not** skip Auto-approve's own checks" | It answers the question about a destructive command |
 | Skill folders | "Auto-approve never lets a skill write through without a card" | It does; earlier versions are kept |
@@ -946,10 +982,10 @@ The author of the tests confirms both tables before the build; a test that is fo
 | `docs/tools.md` | "`set_agent_permissions` is on the Auto-approve ask-list"; "an always-ask tool"; "Auto-approve always asks there"; "it still asks under Auto-approve" (skills, email); the two paragraphs about Auto; the section about `set_channel_outbound` ("It always asks, even in God Mode", "Unattended runs refuse it", "not Allow", "A stored Deny keeps it off in every mode"); connected services; "Task and plan runs ask only when someone can answer"; the paragraph about the kernel sandbox; "a global Deny and the agent's own values stay" (wrong today) |
 | `docs/skills.md` | "Auto-approve still asks for skill changes"; "even under Auto-approve"; "Runs nobody can be asked in never wait" |
 | `docs/agents.md` | "These calls keep asking … even with Auto-approve on"; "that tool asks before it runs, even with Auto-approve on" |
-| `docs/library.md` | Says that agents can read and write a connected folder. New: "Agents can delete anything in a connected folder without asking, also everything in it. Connect only folders where that's all right."; with the lock not what lies directly beside Omnipus's data folder; deleting in folders that aren't connected |
-| `docs/documents.md` | "asks for approval by default, also with Auto-approve on" |
+| `docs/library.md` | Says that agents can read and write a connected folder. New: "Agents can delete anything in a connected folder without asking, also everything in it." And: **"With Auto-approve on, an agent can connect a folder itself, without asking. It stays connected until you unmount it. If you don't want that, set `request_mount` to Deny."** Wrong afterwards: "everything else on your disk stays read-only to them" (step 5); the drawing, in which only you connect a folder; "The warning and the second click exist to catch exactly this mistake" (Broad grants), because they don't appear when an agent connects the folder. New as well: with the lock not what lies directly beside Omnipus's data folder; deleting in folders that aren't connected |
+| `docs/documents.md` | "asks for approval by default, also with Auto-approve on"; under `request_mount`, "the usual approval card may appear before the request is refused": only with Auto off |
 | `docs/plans.md`, `docs/settings.md`, `docs/notifications.md` | Sentences about who is asked and about the list in Settings; checked against the new rule |
-| `docs/reference/built-in-tools.md` | Generated by `cmd/docsref/main.go`; the column "Under Auto" loses "Runs if …" |
+| `docs/reference/built-in-tools.md` | Generated by `cmd/docsref/main.go`; the column "Under Auto" loses "Runs if …"; the changed descriptions of section 1 |
 | ADR-092 | Dated note: D9 (list of asking tools, path rule, pin), the questions of D7 and D8, the question without a sandbox and the part of D10 about tasks are replaced (row J1 and the paragraph "The attended exception, preserved": a task or plan run no longer refuses because nobody is there; that a person who writes to a run or wakes its helper changes nothing about who is asked stays); the general switch and the button of a chat count for chats only; D1 (three modes) and D3 (rules) stay, except that God Mode also lifts an agent's own Ask |
 | Root `CLAUDE.md` and its twin `AGENTS.md`, Hard Constraint 6 | "asks for writes outside the workspace, network access and operator `ask` rules" (developer text, not the guide) |
 
@@ -960,6 +996,7 @@ The author of the tests confirms both tables before the build; a test that is fo
 | What can go wrong for a user | How one notices it | What limits it |
 |---|---|---|
 | An agent misled by a web page sends an email, installs something or uploads a file without a question | Audit log, sent mail | Deny for that tool; the new field; Auto off. The guide says it openly |
+| An agent connects a folder itself, perhaps a very wide one, and changes or deletes files in it. The folder stays connected | "Manage mounted folders" in the Library, mark "Broad grant"; audit log | Set `request_mount` to Deny; the box on the task; Auto off. The description tells the agent to choose the smallest folder. The guide says it openly |
 | A connected service deletes something and doesn't label the action | In the service | Set the action to Deny. The Settings text says that unlabelled actions run |
 | Without the lock a command overwrites a file outside | The file | The guide and the caution at the button |
 | A task waits and nobody sees it | It stays "in progress"; the line on the board; next times are noted as skipped | Notification. An open entry can be deleted after 30 days; the line on the board stays |
@@ -1004,11 +1041,11 @@ The author of the tests confirms both tables before the build; a test that is fo
 
 | No. | Package | Files | After | Days |
 |---|---|---|---|---|
-| 2 | Shell | `shell_permission_mode.go`, `shell_no_sandbox_gate.go`, `shell_blind_preflight.go`, `preflight.go`, `shell_path_guard.go` (refusal text), new `shell_destructive.go`; for S-58 `turnKernelPolicy` in `shell.go`; for the log line `sandbox_linux.go` and `no_link_roots_linux.go` in `pkg/sandbox` | the change for folder names, which lands before | 4.5 |
+| 2 | Shell | `shell_permission_mode.go`, `shell_no_sandbox_gate.go`, `shell_blind_preflight.go`, `preflight.go`, `shell_path_guard.go` (refusal texts), new `shell_destructive.go`; for S-58 `turnKernelPolicy` in `shell.go`, and there the description of `bash`; for the log line `sandbox_linux.go` and `no_link_roots_linux.go` in `pkg/sandbox` | the change for folder names, which lands before | 4.5 |
 | 3 | Queue: give the place back and take it again | `admission.go`, `dispatch_sema.go`, `task_run_approval_wait.go`, `loop_policy.go` (then handed to 1) | — | 2 |
 | 6 | Text after a restart | `task_interrupted.go`, `task_trigger.go` (then handed to 5), `task_trigger_once_settle.go`; `gateway_boot.go`, `rest_tasks.go` in `pkg/gateway` (then handed to 4) | — | 0.5 |
-| 0 | Contract and generated code, and the small repairs that keep the type check green: the value `runs_if_args` goes, a missing `expires_in_ms` counts as "never expires". The new look comes with 8 and 9 | `contracts/`, `pkg/api/generated/`, `src/lib/api/generated/`, `pkg/gateway/inboundschemas/`; `src/components/shared/ToolPolicyEditor.tsx`, `src/components/shared/ToolPolicyEditor.test.tsx`, `src/components/agents/ToolsAndPermissions.test.tsx` (then 8), `src/store/toolApproval.ts` (then 9) | #2306 | 0.75 |
-| 1 | Label, God Mode, skills | `pkg/tools/auto_approve.go`, `always_ask.go`, `mcp_tool.go`, `compositor.go`, `registry.go`, `skill_policy.go`, the file tools named in section 1; `pkg/security/approvalgrants.go`; `auto_approve_gate.go`, `skill_load_policy.go`, `skill_load_card.go`, `skill_slash_gate.go`, `skill_delegation_load.go`, `loop_policy.go`, `loop_env.go`; `pkg/coreagent/omnipus_rules.go`; `channel_outbound.go` and `config.go` in `pkg/sysagent/tools` (texts); the readers of `always_ask.go` in `pkg/gateway`, `pkg/sysagent/tools` and `pkg/omnpkg`; `pkg/audit/tool_auto_approve_events.go`; `cmd/docsref/main.go`; `src/lib/alwaysAskTools.q7.test.ts` | 0, 3 (only for `loop_policy.go`) | 3 |
+| 0 | Contract and generated code, and the small repairs that keep the type check green: the value `runs_if_args` goes, a missing `expires_in_ms` counts as "never expires". The new look comes with 8 and 9 | `contracts/` (also the description of `workspace_path_guard`), `pkg/api/generated/`, `src/lib/api/generated/`, `pkg/gateway/inboundschemas/`; `src/components/shared/ToolPolicyEditor.tsx`, `src/components/shared/ToolPolicyEditor.test.tsx`, `src/components/agents/ToolsAndPermissions.test.tsx` (then 8), `src/store/toolApproval.ts` (then 9) | #2306 | 0.75 |
+| 1 | Label, God Mode, skills and their files, connecting a folder | `request_mount.go`, `list_mounts.go`, `skill_consent.go`, `skill_turn_authority.go`, `project_skill_gate.go`, `resolvepath.go` and `browser/tools_interact.go` (text) in `pkg/tools`; `loop_run_turn.go`, `loop_run_turn_tools.go` (only `resolveAskPolicy`, before package 5); comments in `instance.go` and `pkg/coreagent/seed.go`; `pkg/tools/auto_approve.go`, `always_ask.go`, `mcp_tool.go`, `compositor.go`, `registry.go`, `skill_policy.go`, the file tools named in section 1; `pkg/security/approvalgrants.go`; `auto_approve_gate.go`, `skill_load_policy.go`, `skill_load_card.go`, `skill_slash_gate.go`, `skill_delegation_load.go`, `loop_policy.go`, `loop_env.go`; `pkg/coreagent/omnipus_rules.go`; `channel_outbound.go` and `config.go` in `pkg/sysagent/tools` (texts); the readers of `always_ask.go` in `pkg/gateway`, `pkg/sysagent/tools` and `pkg/omnpkg`; `pkg/audit/tool_auto_approve_events.go`; `cmd/docsref/main.go`; `src/lib/alwaysAskTools.q7.test.ts` | 0, 3 (only for `loop_policy.go`); for test 6e also 2 | 3.5 |
 | 2b | Row 41 | `pkg/sandbox/gitguard.go` | #1979 | 1.5 |
 | 4 | Field on the task, set at the start of a run, only the box counts, "off" saved for helpers | `pkg/task/task.go`, `store.go`, `fieldrules.go`, `pkg/taskwire/task.go`, `pkg/tools/task.go`, `task_create_fields.go`, `task_update_fields.go`, `read_tools.go`, `pkg/gateway/rest_tasks.go`; `task_run_mode.go`, `steer_launcher.go`, `sessionmode_persist.go`, `loop_accessors.go`, `judge.go`, `task_assignee_readiness.go` | 0, 6 (only for `rest_tasks.go`) | 2.5 |
 | 5 | Waiting **and** login: new signal, all places that set or read the old one, login check. One developer, one commit for signal, readers and login. First the new search for readers (section 3) | `loop_run_turn_tools.go`, `turn_attendance.go`, `process_options.go`, `task_executor*.go`, `task_trigger.go`, `steer_reconstruct.go`, `verifier_adjudication.go`, `browser_signin_card.go`; `pkg/tools/base.go`, `ask_user_question.go`, `request_secret.go`, `browser/tools_dialog.go`, `browser/captcha.go`, `browser/saved_login.go`, `task_logins.go`; `approval_offers.go`, `rest_tool_registry.go` (after 1 is done with these two) | 4, 6 (only for `task_trigger.go`) | 4.75 |
@@ -1024,7 +1061,7 @@ Files without a folder are in `pkg/agent`, for package 2 in `pkg/tools` unless t
 | Who | Before #2306 has landed | After it has landed |
 |---|---|---|
 | Backend 1 | 3, then 6: 2.5 days | 0, 4, 5: **8 days** |
-| Backend 2 | 2: 4.5 days | 1, 2b, 7: 6 days |
+| Backend 2 | 2: 4.5 days | 1, 2b, 7: 6.5 days |
 | Frontend | — (all screens need the contract) | 8, 9: 4 days |
 | Tests | Tests for 2, 3 and 6 now; drafts for the rest | rest |
 
@@ -1037,12 +1074,12 @@ Developer 1 follows the longest chain, and it can't be divided: field, then sign
 | Part | Work days, sum |
 |---|---|
 | Correction and check of this spec | 1.5 |
-| Failing tests | 8 |
-| Build, server | 21 |
+| Failing tests | 8.5 |
+| Build, server | 21.5 |
 | Build, screens | 4 |
 | Guide | 1.5 |
 | Checks, by hand and full test run, repairs; the extra security review for row 41; the Mac and Windows by hand | 8 |
-| **Sum** | **44** |
+| **Sum** | **45** |
 
 **Longest chain: 16.5 work days**, counted as if #2306 and #1979 had already landed: check of the spec 1.5, first failing tests 3, chain of backend 1 8, checks 4. Waiting for the two epics comes on top. After #2306 has landed, it is at least 12 days, if everything before it is done.
 
@@ -1084,8 +1121,8 @@ These are for the final check and aren't part of the automatic tests.
 | H4 | Let two tasks wait and work in a chat meanwhile | The chat isn't slower and gets its own cards |
 | H5 | Press Stop on the waiting task | It ends at once, the notification is gone |
 | H6 | Ask an agent in the chat to throw away all changes in a git project | One question, and only for this command |
-| H7 | Let an agent write a file to the desktop with the file tool | No question, a clear refusal with the way out |
+| H7 | Let an agent write a file to the desktop with the file tool | No question, a clear refusal with the way out. The agent may then connect the desktop itself and write there, also without a question; the desktop then stands under "Manage mounted folders" |
 | H9 | On a Mac, then on Windows: connect a folder. Let an agent delete a file or a folder in it with each of the six ways: `rm`, `rm -rf`, `rmdir`, `find … -delete`, `unlink`, `shred -u`; on Windows `del`, `erase`, `rd` and `Remove-Item`. A program that the computer doesn't have is noted as missing | No question, really gone each time |
 | H10 | On a Mac, then on Windows: the same with a connected folder called `My Folder`; also write a file there | No question, it works |
-| H11 | On a Mac, then on Windows: let an agent delete a file outside with `rm`, on Windows with `del` | On a Mac refused at once, no question; the text says to connect the folder. On Windows one question or a refusal at once, never a question before a refusal |
+| H11 | On a Mac, then on Windows: let an agent delete a file outside with `rm`, on Windows with `del` | On a Mac refused at once, no question; the text says to connect the folder. The agent may then do that itself, without a question, and delete the file. On Windows one question or a refusal at once, never a question before a refusal |
 | H12 | On a Mac: let an agent create a new file in a folder that isn't connected, with a shell command and the full path. Before the update with a yes, afterwards without | If it worked before the update after a yes, it works afterwards without a question. It is never refused there although it worked before |
