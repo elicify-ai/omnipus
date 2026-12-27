@@ -289,18 +289,19 @@ func wireWorkingDirInjectors(al *AgentLoop, registry *AgentRegistry) {
 
 		id := agentID
 		agentInst.ContextBuilder.WithWorkingDirInjector(func(workspaceID, sessionID string) string {
-			// A helper in its own copy of a project works in that copy, not in
-			// the shared directory: say so first. The copy lookup is the one
-			// the turn roots in (isolationTurnRoot); on an error that turn is
-			// refused anyway, so no block is given.
-			if block, isolated := isolationWorkingDirBlock(al, id, sessionID); isolated {
-				return block
-			}
 			// Omnipus operates from its agent home although it is a member of
 			// the default workspace (L1 amendment §2.2 D4). Keep context
 			// consistent with turn admission.
 			if coreagent.CoreAgentID(id) == coreagent.IDOmnipus {
 				return ""
+			}
+			// A helper in its own copy of a project works in that copy, not in
+			// the shared directory: say so before the team lookup, after the
+			// Omnipus check, in the order the turn roots in
+			// (resolveTurnWorkDirAndWorkspaceOrRefuse). On an error that turn
+			// is refused anyway, so no block is given.
+			if block, isolated := isolationWorkingDirBlock(al, id, sessionID); isolated {
+				return block
 			}
 			home := omnipusHome()
 			// FindForAgentPreferring — NOT FindForAgent — so that an agent
