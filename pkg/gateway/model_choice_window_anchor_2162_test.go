@@ -259,14 +259,7 @@ func (f *windowChoiceGateway) stoppedHelper(t *testing.T) (*session.LifecycleRec
 	require.NoError(t, result.RootErr)
 	require.Empty(t, result.Report.Unreachable)
 	require.Empty(t, f.al.AwaitStoppedTurns(f.ctx, []string{child.SessionID}))
-	var landed *session.LifecycleRecord
-	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		record, err := f.al.GetSessionLifecycleStore().Load(child.SessionID)
-		if assert.NoError(c, err) && assert.NotNil(c, record) &&
-			assert.Equal(c, session.LifecycleStopped, record.State) && assert.Nil(c, record.Stop) {
-			landed = record
-		}
-	}, 5*time.Second, 10*time.Millisecond, "the actual Stop must land and clear its fence before the person writes")
+	landed := await2162LandedStop(t, f.al.GetSessionLifecycleStore(), child.SessionID)
 	conn := makeTestConn()
 	conn.userID, conn.sendCh = f.wc.userID, make(chan []byte, 1024)
 	t.Cleanup(conn.close)

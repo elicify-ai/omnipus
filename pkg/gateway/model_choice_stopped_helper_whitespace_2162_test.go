@@ -124,15 +124,30 @@ func newStoppedChoiceFixture(t *testing.T) *stoppedChoiceFixture {
 	require.NoError(t, stopped.RootErr)
 	require.Empty(t, stopped.Report.Unreachable)
 	require.Empty(t, f.al.AwaitStoppedTurns(ctx, []string{child.SessionID}), "the old execution must exit before the person writes")
-	record, err := f.al.GetSessionLifecycleStore().Load(child.SessionID)
-	require.NoError(t, err)
-	require.Equal(t, session.LifecycleStopped, record.State, "the real Stop must land before the test restarts the helper")
-	require.Nil(t, record.Stop, "the Stop fence must have landed")
+	record := await2162LandedStop(t, f.al.GetSessionLifecycleStore(), child.SessionID)
 	conn := makeTestConn()
 	conn.userID, conn.sendCh = f.wc.userID, make(chan []byte, 1024)
 	t.Cleanup(conn.close)
 	bindTestConnToSession(f.handler, "scope2162-stopped-helper-chat", child.SessionID, conn)
 	return &stoppedChoiceFixture{effortProductionTurn: f, child: record, conn: conn, calls: calls}
+}
+
+// AwaitStoppedTurns observes execution exit; the lifecycle commit can follow it.
+func await2162LandedStop(t *testing.T, lifecycle *session.LifecycleStore, sid string) *session.LifecycleRecord {
+	t.Helper()
+	var landed *session.LifecycleRecord
+	require.EventuallyWithT(t, func(c *assert.CollectT) {
+		record, err := lifecycle.Load(sid)
+		if !assert.NoError(c, err) || !assert.NotNil(c, record) {
+			return
+		}
+		stopped := assert.Equal(c, session.LifecycleStopped, record.State, "the real Stop must land before the test restarts the helper")
+		fenceCleared := assert.Nil(c, record.Stop, "the Stop fence must have landed")
+		if stopped && fenceCleared {
+			landed = record
+		}
+	}, 5*time.Second, 10*time.Millisecond, "the actual Stop must land and clear its fence before the person writes")
+	return landed
 }
 
 func stoppedChoiceProvider(t *testing.T, route, model string, calls chan<- stoppedChoiceCall, initialRelease <-chan struct{}) *config.ModelConfig {
