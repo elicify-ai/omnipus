@@ -53,6 +53,14 @@ type sandboxedCommandTransport struct {
 	// terminateDuration is how long Close waits after closing stdin for the
 	// child to exit before sending SIGTERM, then SIGKILL. Defaults to 5s.
 	terminateDuration time.Duration
+	// ownGroup starts the child in a process group of its own, which is ended
+	// as a whole when the connection closes (RetryServer).
+	ownGroup bool
+	// endedByItself is set on Close when the child exited without a signal.
+	endedByItself atomic.Bool
+	// opened is the connection Connect returned. The library can report a
+	// failed start without closing it.
+	opened *sandboxedStdioConn
 }
 
 var _ mcp.Transport = (*sandboxedCommandTransport)(nil)
@@ -91,8 +99,21 @@ func (t *sandboxedCommandTransport) Connect(ctx context.Context) (mcp.Connection
 	// ADR-019: route the spawn through StartLocked so the forked child
 	// runs under the gateway's Landlock rules. On non-Linux / fallback
 	// sandbox this is a thin wrapper around cmd.Start().
+	if t.ownGroup {
+		startInOwnGroup(t.cmd)
+	}
 	if err = sandbox.StartLocked(t.cmd); err != nil {
 		return nil, fmt.Errorf("mcp stdio: sandboxed start: %w", err)
+	}
+	stopKill := func() bool { return true }
+	if t.ownGroup {
+		// A canceled RetryServer gets no time to finish: the server's folder is
+		// deleted next, or Omnipus ends. A time limit ends it the normal way.
+		stopKill = context.AfterFunc(ctx, func() {
+			if errors.Is(ctx.Err(), context.Canceled) {
+				killGroup(t.cmd.Process)
+			}
+		})
 	}
 
 	// Build the Connection via the SDK's exported IOTransport (newIOConn is
@@ -104,13 +125,18 @@ func (t *sandboxedCommandTransport) Connect(ctx context.Context) (mcp.Connection
 		// leak a process. Best-effort; logged by the caller.
 		_ = t.cmd.Process.Kill()
 		_, _ = t.cmd.Process.Wait()
+		stopKill()
 		return nil, fmt.Errorf("mcp stdio: io transport connect: %w", err)
 	}
-	return &sandboxedStdioConn{
+	t.opened = &sandboxedStdioConn{
 		Connection:        baseConn,
 		cmd:               t.cmd,
 		terminateDuration: t.terminateDuration,
-	}, nil
+		ownGroup:          t.ownGroup,
+		stopKill:          stopKill,
+		endedByItself:     &t.endedByItself,
+	}
+	return t.opened, nil
 }
 
 // sandboxedStdioConn wraps the mcp.IOTransport Connection and adds process
@@ -121,14 +147,23 @@ type sandboxedStdioConn struct {
 	mcp.Connection
 	cmd               *exec.Cmd
 	terminateDuration time.Duration
+	ownGroup          bool         // see sandboxedCommandTransport
+	stopKill          func() bool  // ends the wait for a canceled RetryServer
+	endedByItself     *atomic.Bool // see sandboxedCommandTransport; may be nil
+	closeOnce         sync.Once
+	closeErr          error
 }
 
 // Close closes the underlying pipes (EOF to child via stdin) and then reaps
-// the process. Errors from both phases are joined.
+// the process. Errors from both phases are joined. A second call waits for the
+// first and returns its result.
 func (s *sandboxedStdioConn) Close() error {
-	innerErr := s.Connection.Close()
-	reapErr := s.reap()
-	return errors.Join(innerErr, reapErr)
+	s.closeOnce.Do(func() {
+		innerErr := s.Connection.Close()
+		reapErr := s.reap()
+		s.closeErr = errors.Join(innerErr, reapErr)
+	})
+	return s.closeErr
 }
 
 // reap waits for the child to exit, escalating to SIGTERM then SIGKILL if it
@@ -137,6 +172,15 @@ func (s *sandboxedStdioConn) Close() error {
 func (s *sandboxedStdioConn) reap() error {
 	if s.cmd == nil || s.cmd.Process == nil {
 		return nil
+	}
+	if s.ownGroup {
+		defer func() {
+			// The child is gone and its number can be given to another program:
+			// a later cancel must not signal it.
+			s.stopKill()
+			// What the child started must not outlive it.
+			endGroup(s.cmd.Process)
+		}()
 	}
 	td := s.terminateDuration
 	if td <= 0 {
@@ -153,6 +197,9 @@ func (s *sandboxedStdioConn) reap() error {
 		return nil, false
 	}
 	if err, ok := wait(); ok {
+		if s.endedByItself != nil {
+			s.endedByItself.Store(true)
+		}
 		return err
 	}
 	if err := s.cmd.Process.Signal(syscall.SIGTERM); err == nil {
@@ -450,19 +497,21 @@ func buildStdioServerEnv(name string, cfg config.MCPServerConfig) ([]string, err
 	return env, nil
 }
 
+// npmCacheVariable tells npm and npx where to keep downloads and installs.
+const npmCacheVariable = "npm_config_cache"
+
 // addServerCache sets the four variables that tell npx and uvx where to keep
 // what they download, to folders below the data folder. By default both write
 // below HOME, which a confined server may not do, so it would not start. HOME
 // itself stays as it is. A variable that env already has is the person's own
 // value and stays; when all four are set, no folder is created.
 func addServerCache(name string, env map[string]string) error {
-	const npmCache = "npm_config_cache"
 	isSet := func(key string) bool {
 		if _, ok := env[key]; ok {
 			return true
 		}
 		// npm reads its variables in any case; Windows reads all of them so.
-		if key != npmCache && runtime.GOOS != "windows" {
+		if key != npmCacheVariable && runtime.GOOS != "windows" {
 			return false
 		}
 		for k := range env {
@@ -473,7 +522,7 @@ func addServerCache(name string, env map[string]string) error {
 		return false
 	}
 	var missing []string
-	for _, key := range []string{npmCache, "UV_CACHE_DIR", "UV_TOOL_DIR", "UV_PYTHON_INSTALL_DIR"} {
+	for _, key := range []string{npmCacheVariable, "UV_CACHE_DIR", "UV_TOOL_DIR", "UV_PYTHON_INSTALL_DIR"} {
 		if !isSet(key) {
 			missing = append(missing, key)
 		}
@@ -486,7 +535,7 @@ func addServerCache(name string, env map[string]string) error {
 		return fmt.Errorf("the server was not started: its download folder could not be prepared: %w", err)
 	}
 	dirs := map[string]string{
-		npmCache:                cache.NPM,
+		npmCacheVariable:        cache.NPM,
 		"UV_CACHE_DIR":          cache.UV,
 		"UV_TOOL_DIR":           cache.UVTools,
 		"UV_PYTHON_INSTALL_DIR": cache.UVPython,
@@ -675,11 +724,31 @@ func (m *Manager) LoadFromMCPConfig(
 	return nil
 }
 
-// ConnectServer connects to a single MCP server
+// ConnectServer connects to a single MCP server. A server that keeps its
+// downloads in a folder of its own waits, up to the end of ctx, for another
+// start of the same server: two npx runs in one folder break each other.
 func (m *Manager) ConnectServer(
 	ctx context.Context,
 	name string,
 	cfg config.MCPServerConfig,
+) error {
+	if ownsDownloadFolder(cfg) {
+		release, err := startsOf(config.OmnipusHomeDir(), name).take(ctx)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
+	return m.connect(ctx, name, cfg, nil)
+}
+
+// connect is ConnectServer without waiting for other starts. prepare, when set,
+// gets the transport of a stdio server before the program is started.
+func (m *Manager) connect(
+	ctx context.Context,
+	name string,
+	cfg config.MCPServerConfig,
+	prepare func(*sandboxedCommandTransport),
 ) error {
 	// Belt-and-braces: reject up front on an already-closed manager so a
 	// racing reconcile pass cannot start a connect attempt against a
@@ -798,6 +867,9 @@ func (m *Manager) ConnectServer(
 
 		stdioTransport := newSandboxedCommandTransport(cmd)
 		stdioTransport.ingest = ingest
+		if prepare != nil {
+			prepare(stdioTransport)
+		}
 		transport = stdioTransport
 	default:
 		return fmt.Errorf(

@@ -118,3 +118,33 @@ func RemoveServerCache(appDataRoot, name string) error {
 	}
 	return nil
 }
+
+// ClearServerInstall removes what npx installed for the connected server called
+// name and reports whether there was anything. The downloaded packages stay, so
+// the next start does not load them again. Links are treated as in
+// RemoveServerCache.
+func ClearServerInstall(appDataRoot, name string) (bool, error) {
+	realData, err := resolveExistingDir("data root", appDataRoot)
+	if err != nil {
+		return false, err
+	}
+	root, err := openConfinedRoot("data root", realData)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	rel := serverCacheRel(name) + "/npm/_npx"
+	if present, err := plainParents(root, rel); err != nil || !present {
+		return false, err
+	}
+	if _, err := root.Lstat(rel); err != nil {
+		if fsErrorIsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("clear server install: %w", err)
+	}
+	if err := root.RemoveAll(rel); err != nil {
+		return false, fmt.Errorf("clear server install: %w", err)
+	}
+	return true, nil
+}

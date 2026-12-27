@@ -26,7 +26,7 @@ func TestDeleteMCPServer_RemovesItsCacheFolder(t *testing.T) {
 	add := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/mcp-servers", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
-	api.HandleMCPServers(add, req)
+	serveMCPServersWithSnapshot(api, add, req)
 	require.Equal(t, http.StatusCreated, add.Code, add.Body.String())
 	own, err := environmentsetup.EnsureServerCache(api.homePath, "wiki")
 	require.NoError(t, err)
@@ -34,7 +34,7 @@ func TestDeleteMCPServer_RemovesItsCacheFolder(t *testing.T) {
 	require.NoError(t, err)
 
 	del := httptest.NewRecorder()
-	api.HandleMCPServers(del, httptest.NewRequest(http.MethodDelete, "/api/v1/mcp-servers/wiki", nil))
+	serveMCPServersWithSnapshot(api, del, httptest.NewRequest(http.MethodDelete, "/api/v1/mcp-servers/wiki", nil))
 
 	require.Equal(t, http.StatusOK, del.Code, del.Body.String())
 	require.NoDirExists(t, filepath.Dir(own.NPM))
