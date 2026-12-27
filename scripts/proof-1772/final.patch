@@ -2632,17 +2632,17 @@ index 0000000000000000000000000000000000000000..adbd26c0304660202fca3477ba23588a
 +})
 diff --git a/tests/e2e/chat-code-block-keeps-place.spec.ts b/tests/e2e/chat-code-block-keeps-place.spec.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6cb0a3eea84170c1173e9e8b8e2e217fddbb1546
+index 0000000000000000000000000000000000000000..0fea59cae6b21692451caeffb2a90b9fa3112ce3
 --- /dev/null
 +++ b/tests/e2e/chat-code-block-keeps-place.spec.ts
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,594 @@
 +import { createReadStream } from 'node:fs'
 +import { mkdtemp } from 'node:fs/promises'
 +import { createServer, type Server } from 'node:http'
 +import { tmpdir } from 'node:os'
 +import { extname, join, resolve, sep } from 'node:path'
 +import { fileURLToPath } from 'node:url'
-+import { expect, test, type Page } from '@playwright/test'
++import { expect, test, type Browser, type Page, type TestInfo } from '@playwright/test'
 +import type { SessionHistoryResponse } from '../../src/lib/api/generated/openapi-types'
 +
 +const SID = 'reduced-scroll-settle'
@@ -2930,7 +2930,10 @@ index 0000000000000000000000000000000000000000..6cb0a3eea84170c1173e9e8b8e2e217f
 +  })
 +}
 +
-+type BlockFrame = { height: number; coloured: boolean; text: string; paintedText: string; horizontalScroll: boolean }
++type BlockFrame = {
++  height: number; coloured: boolean; text: string; paintedText: string; horizontalScroll: boolean;
++  visible: boolean; visibility: string; generatedCharacters: number;
++}
 +
 +async function watchBlockBeforeNavigation(page: Page) {
 +  await page.addInitScript(({ list, copy }) => {
@@ -2968,13 +2971,23 @@ index 0000000000000000000000000000000000000000..6cb0a3eea84170c1173e9e8b8e2e217f
 +          }
 +        }
 +        const body = block.querySelector('[data-testid="shiki-container"]')
-+        if (body && body.getBoundingClientRect().height > 0 && visible(getComputedStyle(body))) {
-+          const generated = getComputedStyle(body, '::before')
-+          if (visible(generated)) paintedText = cssText(generated.content) + paintedText
++        const generated = body && getComputedStyle(body, '::before')
++        const generatedText = generated ? cssText(generated.content) : ''
++        if (body && generated && body.getBoundingClientRect().height > 0 && visible(getComputedStyle(body)) && visible(generated)) {
++          paintedText = generatedText + paintedText
 +        }
 +        const horizontalScroll = [...block.querySelectorAll<HTMLElement>('*')].some(el =>
 +          /^(auto|scroll)$/.test(getComputedStyle(el).overflowX) && el.clientWidth > 0 && el.scrollWidth > el.clientWidth)
-+        const sample = { height: block.getBoundingClientRect().height, coloured: !!block.querySelector('pre.shiki'), text, paintedText, horizontalScroll }
++        const bounds = block.getBoundingClientRect()
++        const view = block.closest(list)!.getBoundingClientRect()
++        const css = getComputedStyle(block)
++        const onScreen = css.visibility === 'visible' && Number(css.opacity) !== 0
++          && bounds.width > 0 && bounds.bottom > Math.max(0, view.top) && bounds.top < Math.min(innerHeight, view.bottom)
++        const sample: BlockFrame = {
++          height: bounds.height, coloured: !!block.querySelector('pre.shiki'), text, paintedText, horizontalScroll,
++          visible: onScreen, visibility: css.visibility, generatedCharacters: generatedText.length,
++        }
++        // Include hidden frames for the height measurement, not for what is readable.
 +        if (sample.height > 0) frames.push(sample)
 +      }
 +      requestAnimationFrame(tick)
@@ -2984,6 +2997,55 @@ index 0000000000000000000000000000000000000000..6cb0a3eea84170c1173e9e8b8e2e217f
 +}
 +
 +const blockFrames = (page: Page) => page.evaluate((): BlockFrame[] => Reflect.get(window, '__codeBlockFrames'))
++
++function logPendingFrames(frames: BlockFrame[], phase: string) {
++  const pending = frames.filter(frame => !frame.coloured)
++  const onScreen = pending.filter(frame => frame.visible)
++  console.log(`${phase}: ${pending.length - onScreen.length} hidden pending frames, ${onScreen.length} visible pending frames`)
++  for (const [index, frame] of pending.entries()) {
++    console.log(`${phase} pending frame ${index + 1}: visibility=${frame.visibility}, visible=${frame.visible}, height=${frame.height.toFixed(2)}, generated=${frame.generatedCharacters}, painted=${frame.paintedText.length}`)
++  }
++  return onScreen
++}
++
++function expectPendingSource(frames: BlockFrame[], source: string, phase: string, normalize = (text: string) => text) {
++  const visible = logPendingFrames(frames, phase)
++  expect.soft(visible.length, `SETUP: ${phase} must include a visible frame before colouring`).toBeGreaterThan(0)
++  const expected = normalize(source)
++  const displayed = visible.map(frame => {
++    const text = normalize(frame.paintedText)
++    // Permit only the closing fence's one separator, not missing code or an
++    // extra copy. The first visible frame and all later pending frames count.
++    return text === `${expected}\n` ? text.slice(0, -1) : text
++  })
++  expect.soft(displayed, `${phase}: every visible pending frame shows the original code`)
++    .toEqual(visible.map(() => expected))
++}
++
++async function waitForVisiblePendingCode(page: Page, phase: string) {
++  await expect.poll(async () => (await blockFrames(page)).some(frame => frame.visible && !frame.coloured), {
++    message: `SETUP: ${phase} must render a visible pending frame`,
++  }).toBe(true)
++}
++
++async function checkPendingWithThemeHeld(page: Page, source: string, phase: string) {
++  let release!: () => void
++  const held = new Promise<void>(done => { release = done })
++  try {
++    let themeRequests = 0
++    await page.route(THEME, async route => { themeRequests++; await held; await route.continue() })
++    await watchBlockBeforeNavigation(page)
++    await routeSavedPages(page, savedPage(0, 1, 'latest', 0, source))
++    await openChat(page, DESKTOP)
++    await expect.poll(() => themeRequests, { message: `SETUP: ${phase} holds the real colouring asset` }).toBe(1)
++    await waitForVisiblePendingCode(page, phase)
++    release()
++    await lastColouredFrame(page)
++    expectPendingSource(await blockFrames(page), source, phase)
++  } finally {
++    release()
++  }
++}
 +
 +async function lastColouredFrame(page: Page) {
 +  await page.evaluate(() => document.fonts.ready.then(() => undefined))
@@ -3012,11 +3074,17 @@ index 0000000000000000000000000000000000000000..6cb0a3eea84170c1173e9e8b8e2e217f
 +        expect.soft(first.coloured, `SETUP: ${shape.name} must be observed before any colouring, not measured twice after completion`).toBe(false)
 +        expect.soft(Math.abs(first.height - last.height), `${shape.name}: ${first.height.toFixed(2)} px on the first frame and ${last.height.toFixed(2)} px after colouring`)
 +          .toBeLessThanOrEqual(BLOCK_TOLERANCE_PX)
-+        // Markdown adds one line break for the closing fence. Exclude only it;
-+        // the interior blank line, tabs and any user-supplied final line stay exact.
-+        const original = first.paintedText === `${shape.code}\n` ? first.paintedText.slice(0, -1) : first.paintedText
-+        expect.soft(original, `${shape.name}: the first frame shows the original code rather than an empty box`).toBe(shape.code)
 +        if (shape.wide) expect.soft(last.horizontalScroll, 'the wide line has a real horizontal scrolling area after colouring').toBe(true)
++        if (frames.some(frame => frame.visible && !frame.coloured)) {
++          expectPendingSource(frames, shape.code, shape.name)
++        } else {
++          // Colour finished under the opening cover. Keep the unmodified
++          // natural-height receipt and separately exercise visible plain code
++          // with the real asset held until the cover has lifted.
++          logPendingFrames(frames, `${shape.name} (natural height run)`)
++          await page.close()
++          await checkPendingWithThemeHeld(await context.newPage(), shape.code, `${shape.name} (held theme)`)
++        }
 +      } catch (error) {
 +        expect.soft(error, `SETUP: ${shape.name} could not reach measurement`).toBeUndefined()
 +      } finally {
@@ -3026,12 +3094,12 @@ index 0000000000000000000000000000000000000000..6cb0a3eea84170c1173e9e8b8e2e217f
 +  }
 +})
 +
-+async function expectClipboard(page: Page, phase: string) {
++async function expectClipboard(page: Page, phase: string, expected = SINGLE_LINE) {
 +  const baseline = 'clipboard test control'
 +  await page.evaluate(text => navigator.clipboard.writeText(text), baseline)
 +  await page.getByRole('button', { name: 'Copy code to clipboard', exact: true }).click()
 +  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText()), { message: `Copy ${phase} gives exactly one copy of the original source` })
-+    .toBe(SINGLE_LINE)
++    .toBe(expected)
 +}
 +
 +test('code can be read and copied before and after colouring', async ({ browser }, info) => {
@@ -3047,18 +3115,19 @@ index 0000000000000000000000000000000000000000..6cb0a3eea84170c1173e9e8b8e2e217f
 +    await routeSavedPages(page, savedPage(0, 1, 'latest', 0, SINGLE_LINE))
 +    await openChat(page, DESKTOP)
 +    await expect.poll(() => requested, { message: 'SETUP: the browser is waiting for the real colouring asset' }).toBe(1)
++    await waitForVisiblePendingCode(page, 'Copy before colouring')
 +    const first = (await blockFrames(page))[0]!
-+    expect(first?.coloured, 'SETUP: the pending block has been drawn but is not yet coloured').toBe(false)
++    expect(first.coloured, 'SETUP: the first block frame is not yet coloured').toBe(false)
 +    const block = page.locator(`${LIST} ${COPY}`).locator('../..')
 +    const screenshot = info.outputPath('code-before-colouring.png')
 +    await block.screenshot({ path: screenshot })
 +    await info.attach('code-before-colouring', { path: screenshot, contentType: 'image/png' })
-+    expect.soft(first.paintedText.trimEnd(), 'the first frame has the readable source, not a blank box').toBe(SINGLE_LINE)
 +    await expectClipboard(page, 'while colouring is pending')
 +    console.log('Copy while colouring is pending returned exactly the source')
 +    release()
 +    const last = await lastColouredFrame(page)
-+    expect.soft(Math.abs(last.height - first.height), 'the visible pending block has the same height as the coloured block').toBeLessThanOrEqual(BLOCK_TOLERANCE_PX)
++    expectPendingSource(await blockFrames(page), SINGLE_LINE, 'Copy before colouring')
++    expect.soft(Math.abs(last.height - first.height), 'the first block frame has the same height as the coloured block').toBeLessThanOrEqual(BLOCK_TOLERANCE_PX)
 +    expect.soft(last.text.trimEnd(), 'after colouring there is exactly one copy of the source in the block').toBe(SINGLE_LINE)
 +    expect.soft(last.paintedText.trimEnd(), 'after colouring exactly one copy of the source is painted').toBe(SINGLE_LINE)
 +    console.log(`After colouring, DOM and painted source each match once: ${last.text.trimEnd() === SINGLE_LINE && last.paintedText.trimEnd() === SINGLE_LINE}`)
@@ -3082,21 +3151,84 @@ index 0000000000000000000000000000000000000000..6cb0a3eea84170c1173e9e8b8e2e217f
 +    await openChat(page, DESKTOP)
 +    const request = await failed
 +    expect(request.failure()?.errorText, 'SETUP: the real colouring asset failed at the browser transport').toBe('net::ERR_FAILED')
-+    await expect.poll(async () => (await blockFrames(page)).length, { message: 'SETUP: the failed-asset block is drawn across several frames' }).toBeGreaterThan(2)
++    await expect.poll(async () => (await blockFrames(page)).filter(frame => frame.visible && !frame.coloured).length, {
++      message: 'SETUP: the failed-asset block is visible across several uncoloured frames',
++    }).toBeGreaterThan(2)
 +    const block = page.locator(`${LIST} ${COPY}`).locator('../..')
 +    const screenshot = info.outputPath('code-with-colouring-unavailable.png')
 +    await block.screenshot({ path: screenshot })
 +    await info.attach('code-with-colouring-unavailable', { path: screenshot, contentType: 'image/png' })
++    await expectClipboard(page, 'after colouring failed')
++    console.log('Copy after colouring failed returned exactly the source')
 +    const frames = await blockFrames(page)
 +    const [first, last] = [frames[0]!, frames.at(-1)!]
 +    expect.soft(last.coloured, 'SETUP: the aborted asset never yielded coloured code').toBe(false)
-+    expect.soft(last.paintedText.trimEnd(), 'the original source is still readable after the asset failed').toBe(SINGLE_LINE)
++    expectPendingSource(frames, SINGLE_LINE, 'after the colouring asset failed')
 +    expect.soft(Math.abs(last.height - first.height), 'failure to colour does not change the block height').toBeLessThanOrEqual(BLOCK_TOLERANCE_PX)
-+    await expectClipboard(page, 'after colouring failed')
-+    console.log('Copy after colouring failed returned exactly the source')
 +  } finally {
 +    await context.close()
 +  }
++})
++
++async function readAndCopySpecialCode(browser: Browser, info: TestInfo, source: string) {
++  const context = await browser.newContext({ viewport: DESKTOP })
++  let release!: () => void
++  const held = new Promise<void>(done => { release = done })
++  try {
++    await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
++    const page = await context.newPage()
++    let themeRequests = 0
++    await page.route(THEME, async route => { themeRequests++; await held; await route.continue() })
++    await watchBlockBeforeNavigation(page)
++    await routeSavedPages(page, savedPage(0, 1, 'latest', 0, source))
++    await openChat(page, DESKTOP)
++    await expect.poll(() => themeRequests, { message: 'SETUP: hold the real theme asset while inspecting plain code' }).toBe(1)
++    await waitForVisiblePendingCode(page, 'special characters before colouring')
++    const first = (await blockFrames(page))[0]!
++    expect(first.coloured, 'SETUP: the first block frame is not yet coloured').toBe(false)
++    const block = page.locator(`${LIST} ${COPY}`).locator('../..')
++    const screenshot = info.outputPath('special-characters-before-colouring.png')
++    await block.screenshot({ path: screenshot })
++    await info.attach('special-characters-before-colouring', { path: screenshot, contentType: 'image/png' })
++    await expectClipboard(page, 'while special characters await colouring', source)
++    release()
++    const last = await lastColouredFrame(page)
++    await expectClipboard(page, 'after special characters are coloured', source)
++    return { first, last, pendingFrames: await blockFrames(page) }
++  } finally {
++    release()
++    await context.close()
++  }
++}
++
++test('special characters and CRLF stay exact without changing the coloured code height', async ({ browser }, info) => {
++  // The separators are literal fenced-source characters, not Markdown escapes.
++  const source = [
++    String.raw`const message = "say \"hello\"";`, '\r\n',
++    'note ends with a backslash\\', '\n',
++    '\t{ literal </style>; 🌱 }',
++  ].join('')
++  const { first, last, pendingFrames } = await readAndCopySpecialCode(browser, info, source)
++  // CRLF and LF each describe one displayed line break. The separate Copy
++  // assertions require the original clipboard bytes, including CRLF.
++  const normalize = (text: string) => text.replace(/\r\n/g, '\n')
++  const displayed = normalize(source)
++  expectPendingSource(pendingFrames, source, 'special characters and CRLF', normalize)
++  const coloured = normalize(last.text)
++  expect.soft(coloured === `${displayed}\n` ? coloured.slice(0, -1) : coloured,
++    'the coloured block contains the exact source at its original displayed line breaks').toBe(displayed)
++  expect.soft(Math.abs(last.height - first.height), `special characters keep the same height: ${first.height.toFixed(2)} → ${last.height.toFixed(2)} px`)
++    .toBeLessThanOrEqual(BLOCK_TOLERANCE_PX)
++})
++
++test('lone CR and form feed preserve readable characters and exact Copy; height is not checked', async ({ browser }, info) => {
++  const source = 'before lone CR\rafter lone CR\nbefore form feed\fafter form feed'
++  const { last, pendingFrames } = await readAndCopySpecialCode(browser, info, source)
++  // Line placement for these two separators is not part of this test. All
++  // other characters must appear exactly once, in order, and Copy stays exact.
++  const withoutSeparators = (text: string) => text.replace(/[\r\n\f]/g, '')
++  expectPendingSource(pendingFrames, source, 'lone CR and form feed', withoutSeparators)
++  expect.soft(withoutSeparators(last.text), 'every non-separator character remains after colouring').toBe(withoutSeparators(source))
 +})
 diff --git a/tests/e2e/effort.spec.ts b/tests/e2e/effort.spec.ts
 index 506cc43e97b10d83c68e2c3a683de6f260155ee0..c5c22025155618b3450eda565f31c0989a11eb0a 100644

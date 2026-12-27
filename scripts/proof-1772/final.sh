@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# final.sh chat-tests|types-lint-guards|pages|panel|without-repair|other-screens|tree: the final version, checked the way
+# final.sh chat-tests|types-lint-guards|pages|panel|code-block|without-repair|other-screens|tree: the final version, checked the way
 # the pull request workflow does it (the test group src/components/chat/, npm run
 # typecheck, npm run lint, every script guard). final.patch leads from the joined
 # version to the final commit; final-version.txt holds that commit and the git
@@ -44,6 +44,11 @@ case "$1" in
     else echo "this version has no code block test"; fi
     sha256sum "${specs[@]}" || { echo "INVALID: a test file is missing"; exit 1; }
     npx playwright test "${specs[@]}" --config "$here/final.config.ts" ${LIST:+--list}
+    ;;
+  code-block) # with the repair, the counterpart of without-repair
+    back
+    sha256sum src/components/chat/markdown-shared.tsx tests/e2e/chat-code-block-keeps-place.spec.ts
+    npx playwright test tests/e2e/chat-code-block-keeps-place.spec.ts --config "$here/final.config.ts" ${LIST:+--list}
     ;;
   other-screens) # the unit tests of the other screens that show the same code block
     shift
