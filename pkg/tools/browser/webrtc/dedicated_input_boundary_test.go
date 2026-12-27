@@ -204,7 +204,7 @@ func TestDedicatedInputSaturationReleasesHeldButtonAndContinues(t *testing.T) {
 	// Use the announced hook if it exists. The old queue's fatal overflow is
 	// checked first; an implementation that survives it must prove release too.
 	peer, hasRelease := any(f.peer).(interface {
-		SetHeldRelease(func(context.Context, context.Context) error)
+		SetHeldRelease(release func(ctx, retired context.Context) error)
 	})
 	if hasRelease {
 		peer.SetHeldRelease(func(_, retired context.Context) error {

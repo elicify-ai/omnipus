@@ -10,7 +10,7 @@ import (
 func freezeGatewayInputRateWindow(t *testing.T, c *gatewayInputClient) {
 	t.Helper()
 	type inputRateClock interface {
-		SetInputRateClockForTest(string, func() time.Time) (func(), bool)
+		SetInputRateClockForTest(sessionID string, now func() time.Time) (func(), bool)
 	}
 	clock, ok := any(c.fixture.manager.Live()).(inputRateClock)
 	if !ok {
