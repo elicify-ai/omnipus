@@ -344,6 +344,9 @@ function VirtualizedMessageListInner({
   // The average the estimates of unmeasured rows are made with. It changes only
   // together with reestimateRows, which keeps the reader's rows drawn.
   const estimatedWith = useRef(80)
+  // A list that starts in the middle of a conversation has only a guess for the
+  // rows above and below: there the first real average counts at once.
+  const awaitsAverage = useRef(viewport.historical)
 
   const virtualizer = useVirtualizer({
     count: historicalMessages.length,
@@ -401,7 +404,8 @@ function VirtualizedMessageListInner({
     // cause the next (#1772). While a person reads older messages it waits:
     // the list would change its height under a scroll bar they hold.
     const average = averageRow()
-    if (average === estimatedWith.current || viewport.historical) return
+    if (average === estimatedWith.current || (viewport.historical && !awaitsAverage.current)) return
+    awaitsAverage.current = false
     estimatedWith.current = average
     reestimateRows(virtualizer, heldOffset)
   }, [virtualizer, measuredHeights, averageRow, heldOffset, viewport.historical, rowKeys, rowsDrawn])
