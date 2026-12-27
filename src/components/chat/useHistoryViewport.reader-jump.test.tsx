@@ -60,3 +60,28 @@ it('holds the new reading row after a no-wheel jump redraw removes the previous 
   reader.expectPlace(destination, target + growth, 'the correction notification never applies that growth twice')
   reader.expectOnePage()
 })
+
+it('holds the jumped-to text through growth above it before the scroll notification', async () => {
+  const reader = await startReaderJump()
+  reader.expectPlace(initialRow, initialRow * rowHeight, 'setup: the reader starts at the old saved line')
+  expect(reader.row(destination), 'setup: the destination is not drawn yet').toBeNull()
+  expect(initialRow * rowHeight - target, 'setup: the jump spans more than one screen').toBeGreaterThan(reader.region.clientHeight)
+
+  reader.region.scrollTop = target
+  await reader.redraw(destinationRange)
+  expect(reader.row(initialRow), 'the destination redraw has removed the previous row').toBeNull()
+  expect(reader.events(), 'the destination redraw preceded all input notifications').toStrictEqual({ scroll: 0, wheel: 0 })
+  reader.expectPlace(destination, target, 'the first redraw puts the chosen saved text at the top')
+
+  reader.grow(destination - 1)
+  await reader.redraw(destinationRange)
+  expect(reader.events(), 'growth directly above the destination redraws before the scroll notification').toStrictEqual({ scroll: 0, wheel: 0 })
+  reader.expectPlace(destination, target + growth, 'before the scroll notification, growth above the jump keeps the chosen text at the top')
+
+  await reader.notifyScroll()
+  expect(reader.events(), 'only the delayed scroll was delivered, without a wheel').toStrictEqual({ scroll: 1, wheel: 0 })
+  reader.expectPlace(destination, target + growth, 'delivering the scroll notification does not move the saved line')
+  await reader.redraw(destinationRange)
+  reader.expectPlace(destination, target + growth, 'the next redraw does not apply the growth twice')
+  reader.expectOnePage()
+})
