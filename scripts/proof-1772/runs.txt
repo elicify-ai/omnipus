@@ -92,9 +92,10 @@
 #done row-reload release*3,ours*5 gateway ROWS="reload while reading" bash scripts/proof-1772/back.sh
 #done row-hand-back-release release*5 gateway bash scripts/proof-1772/hand-back.sh
 #done row-hand-back ours*10 gateway bash scripts/proof-1772/hand-back.sh
-fault-chat-again fault-chat-again*3,ours*3 gateway ROWS="menu click on the chat being read" bash scripts/proof-1772/back.sh
-fault-reload fault-reload*3,ours*3 gateway ROWS="reload while reading" bash scripts/proof-1772/back.sh
-f-row-a ours*3 gateway ROWS="back button pressed while" bash scripts/proof-1772/back.sh
-f-row-b ours*3 gateway ROWS="row 7: turning the phone" bash scripts/proof-1772/back.sh
-f-row-c ours*3 gateway ROWS="side panel opened again while reading" bash scripts/proof-1772/back.sh
-fault-line-opened fault-line-opened*3 gateway bash scripts/proof-1772/hand-back.sh
+#done fault-chat-again fault-chat-again*3,ours*3 gateway ROWS="menu click on the chat being read" bash scripts/proof-1772/back.sh
+#done fault-reload fault-reload*3,ours*3 gateway ROWS="reload while reading" bash scripts/proof-1772/back.sh
+#done f-row-a ours*3 gateway ROWS="back button pressed while" bash scripts/proof-1772/back.sh
+#done f-row-b ours*3 gateway ROWS="row 7: turning the phone" bash scripts/proof-1772/back.sh
+#done f-row-c ours*3 gateway ROWS="side panel opened again while reading" bash scripts/proof-1772/back.sh
+#done fault-line-opened fault-line-opened*3 gateway bash scripts/proof-1772/hand-back.sh
+fault-line-crash fault-line-crash*3,ours*5 gateway bash scripts/proof-1772/hand-back.sh

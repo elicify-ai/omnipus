@@ -1,0 +1,52 @@
+diff --git a/src/components/chat/ChatMessageList.tsx b/src/components/chat/ChatMessageList.tsx
+--- a/src/components/chat/ChatMessageList.tsx
++++ b/src/components/chat/ChatMessageList.tsx
+@@ -379,7 +379,7 @@
+     },
+   })
+ 
+-  const { average: averageRow, heldOffset } = viewport
++  const { average: averageRow, averageState, heldOffset } = viewport
+   const rowsDrawn = virtualizer.getVirtualItems().length > 0
+   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => !viewport.historical
+   useLayoutEffect(() => {
+@@ -408,7 +408,7 @@
+     awaitsAverage.current = false
+     estimatedWith.current = average
+     reestimateRows(virtualizer, heldOffset)
+-  }, [virtualizer, measuredHeights, averageRow, heldOffset, viewport.historical, rowKeys, rowsDrawn])
++  }, [virtualizer, measuredHeights, averageRow, heldOffset, viewport.historical, rowKeys, rowsDrawn, averageState])
+   useLayoutEffect(() => {
+     // Know the height of every drawn row before the browser paints. While the
+     // list scrolls, the virtualizer leaves a newly drawn row to its resize
+diff --git a/src/components/chat/useHistoryViewport.ts b/src/components/chat/useHistoryViewport.ts
+--- a/src/components/chat/useHistoryViewport.ts
++++ b/src/components/chat/useHistoryViewport.ts
+@@ -532,6 +532,7 @@
+   const fills = useRef<Record<FillDirection, FillOwner | null>>({ older: null, newer: null })
+   // Re-evaluates one direction's pixel trigger; assigned below, after requestFill.
+   const evaluateFill = useRef<(direction: FillDirection) => void>(() => {})
++  const [averageState, setAverage] = useState(80)
+   const [prefix, setPrefix] = useState(0)
+   const [widthGeneration, bumpWidthGeneration] = useState(0)
+   const current = useRef<ViewportState>({ sid, history, messages, verbose, anchorOffset, source })
+@@ -565,9 +566,11 @@
+     const state = current.current
+     if (!scroller || !state.sid) return
+     if (sampleHistoryRows(scroller, rows(), state.messages, state.verbose, samples.current, heights.current, priorWidth, drawn.current)) bumpWidthGeneration(value => value + 1)
++    const next = samples.current.average
++    setAverage(value => value === next ? value : next)
+     const content = scroller.querySelector('[data-history-content]')
+     setPrefix(content ? offset(content) : 0)
+-    state.source?.recordGeometry(scroller.clientHeight, samples.current.average)
++    state.source?.recordGeometry(scroller.clientHeight, next)
+   }, [offset, rows, scrollRef])
+ 
+   const requestFill = useCallback(async (direction: FillDirection, initial = false) => {
+@@ -751,5 +754,5 @@
+     if (history.viewMode === 'historical') return anchor.current ? anchorOffset?.(anchor.current.position) : undefined
+     return history.historyLoaded && !source?.catchingUp ? 'end' : undefined
+   }, [])
+-  return { average, heldOffset, prefix, widthGeneration, onScroll, claimScroll, busy, historical: history.viewMode === 'historical' }
++  return { average, averageState, heldOffset, prefix, widthGeneration, onScroll, claimScroll, busy, historical: history.viewMode === 'historical' }
+ }
