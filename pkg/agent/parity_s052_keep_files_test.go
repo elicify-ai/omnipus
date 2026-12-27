@@ -36,10 +36,12 @@ func step52KeepWhenRed(t *testing.T, e *step52World, code string) {
 		t.Logf("the files of this red run are kept in %s", kept)
 		keep := func(name string, content []byte) {
 			to := filepath.Join(kept, name)
-			if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
-				t.Logf("not kept: %v", err)
-			} else if err := os.WriteFile(to, content, 0o600); err != nil {
-				t.Logf("not kept: %v", err)
+			saveErr := os.MkdirAll(filepath.Dir(to), 0o700)
+			if saveErr == nil {
+				saveErr = os.WriteFile(to, content, 0o600)
+			}
+			if saveErr != nil {
+				t.Logf("not kept: %v", saveErr)
 			}
 			for from := 0; ; {
 				at := bytes.Index(content[from:], []byte(code))
