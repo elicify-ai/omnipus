@@ -43,18 +43,14 @@ type LiveInput struct {
 	// SourceContext is the original connection or input-channel lifetime.
 	// It is assigned by the gateway, never decoded from a client payload.
 	SourceContext context.Context
-	// CaptureID and CaptureGeneration are the viewer's claim about the
-	// displayed picture.
-	CaptureID         string
-	CaptureGeneration uint64
-	Kind              string
-	X, Y              float64
-	HasXY             bool   // ADR-038 finding #5: whether X/Y were actually present on the wire — see buildInputAction.
-	Button            string // none|left|middle|right|back|forward ("" treated as none)
-	DeltaX            float64
-	DeltaY            float64
-	Key               string
-	Code              string
+	Kind          string
+	X, Y          float64
+	HasXY         bool   // ADR-038 finding #5: whether X/Y were actually present on the wire — see buildInputAction.
+	Button        string // none|left|middle|right|back|forward ("" treated as none)
+	DeltaX        float64
+	DeltaY        float64
+	Key           string
+	Code          string
 	// KeyCode is the Windows virtual key code for key_down/key_up (the DOM
 	// KeyboardEvent.keyCode, e.g. Backspace=8, Enter=13, Delete=46,
 	// arrows=37-40). CDP's Input.dispatchKeyEvent needs it to actually PERFORM
@@ -770,8 +766,9 @@ type LiveView struct {
 	// time, so one shared counter per LiveView is sufficient — no per-viewer
 	// bookkeeping needed.
 	inputWindowStart time.Time
-	inputCount       int // coalescible kinds (mouse_move, wheel)
-	discreteCount    int // button/key transitions
+	inputRateClock   func() time.Time // nil means time.Now; set only by tests
+	inputCount       int              // coalescible kinds (mouse_move, wheel)
+	discreteCount    int              // button/key transitions
 
 	// runCDP executes a bounded chromedp CDP round trip. See
 	// runCDPWithTimeout's doc comment for why this is a field instead of a

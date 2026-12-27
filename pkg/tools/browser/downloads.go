@@ -12,8 +12,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -183,36 +181,6 @@ func (d *downloads) changedLocked() {
 	d.changed = make(chan struct{})
 }
 
-// clearLeftDownloads empties the staging folders that an earlier run of the
-// program left behind. refused names the workspaces that another running program
-// holds; theirs stay.
-func (p *BrowserPool) clearLeftDownloads(refused []string) {
-	root := p.profileRoot()
-	profiles, err := os.ReadDir(root)
-	if errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	if err != nil {
-		logger.WarnCF("browser", "Could not look for unfinished downloads of an earlier run",
-			map[string]any{"error": err.Error()})
-		return
-	}
-	for _, profile := range profiles {
-		workspace, ok := strings.CutPrefix(profile.Name(), browsingProfileSegmentPrefix)
-		if !ok || !profile.IsDir() {
-			continue
-		}
-		key, err := newBrowsingKey(workspace)
-		if err != nil || slices.Contains(refused, key.String()) {
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(root, profile.Name(), downloadStagingFolder)); err != nil {
-			logger.WarnCF("browser", "Could not remove unfinished downloads of an earlier run",
-				map[string]any{"workspace": workspace, "error": err.Error()})
-		}
-	}
-}
-
 // unfinished reports whether a wait has to go on for this download.
 func (it *download) unfinished() bool {
 	return it.state == downloadRuns || it.state == downloadComplete && it.owner != nil
@@ -311,12 +279,7 @@ func (d *downloads) unavailable(scope turnScope) string {
 }
 
 func (d *downloads) follow(ctx, life context.Context, b *chromedp.Browser, first bool) error {
-	if first {
-		if err := os.RemoveAll(d.staging); err != nil {
-			return fmt.Errorf("unfinished downloads of an earlier run could not be removed: %w", err)
-		}
-	}
-	if err := os.MkdirAll(d.staging, 0o700); err != nil {
+	if err := makeStaging(d.staging, first); err != nil {
 		return err
 	}
 	listening, stop := context.WithCancel(life)
@@ -601,16 +564,6 @@ func (d *downloads) end(it *download, path string, size int64, problem string) {
 	if err != nil {
 		logger.ErrorCF("browser", "The audit entry of a download could not be written",
 			map[string]any{"file": it.name, "error": err.Error()})
-	}
-}
-
-// removeStaged removes what the browser wrote for a download, complete or not.
-func (d *downloads) removeStaged(it *download) {
-	for _, name := range []string{it.guid, it.guid + ".crdownload"} {
-		if err := os.Remove(filepath.Join(d.staging, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			logger.WarnCF("browser", "An unfinished download could not be removed from the staging folder",
-				map[string]any{"file": it.name, "error": err.Error()})
-		}
 	}
 }
 
@@ -1005,7 +958,7 @@ func moveToDownloads(owner *downloadOwner, staged, name string) (path string, si
 	path = downloadsFolder + "/" + file
 	// First the name in the browser profile goes: the path check refuses a file
 	// that has a second name elsewhere in the data folder.
-	if err = os.Remove(staged); err == nil {
+	if err = removeStagedFile(staged); err == nil {
 		// The folder may have been replaced by a link in the meantime.
 		var check *tools.PathHandle
 		if check, err = resolve(path); err == nil {
@@ -1014,92 +967,9 @@ func moveToDownloads(owner *downloadOwner, staged, name string) (path string, si
 		}
 	}
 	if err != nil {
-		return "", 0, errors.Join(err, os.Remove(filepath.Join(place, file)))
+		return "", 0, errors.Join(err, unpublish(place, file))
 	}
 	return path, info.Size(), nil
-}
-
-// Variables so that a test can act as another disk.
-var (
-	linkFile   = os.Link
-	renameFile = os.Rename
-)
-
-// publish gives a complete file the first free name in folder and returns that
-// name. It appears there only when the whole file is there, also when the folder
-// is on another disk. staged may still be there afterwards.
-func publish(staged, folder, name string) (file string, err error) {
-	from, give := staged, linkFile
-	file = name
-	for n := 1; ; {
-		err := give(from, filepath.Join(folder, file))
-		switch {
-		case err == nil:
-			return file, nil
-		case errors.Is(err, fs.ErrExist):
-			file = shortened(name, fmt.Sprintf(" (%d)", n))
-			n++
-		case from == staged: // another disk, or a file system without links
-			if from, err = copyInto(folder, staged); err != nil {
-				return "", err
-			}
-			defer removeCopy(from)
-			give = nameCopy
-		default:
-			return "", err
-		}
-	}
-}
-
-// copyInto copies a file into folder under a hidden name, which it returns.
-func copyInto(folder, from string) (hidden string, err error) {
-	in, err := os.Open(from)
-	if err != nil {
-		return "", err
-	}
-	defer in.Close()
-	out, err := os.CreateTemp(folder, ".omnipus-download-*")
-	if err != nil {
-		return "", err
-	}
-	_, err = io.Copy(out, in)
-	if err == nil {
-		err = out.Sync()
-	}
-	if err = errors.Join(err, out.Close()); err != nil {
-		return "", errors.Join(err, os.Remove(out.Name()))
-	}
-	return out.Name(), nil
-}
-
-// nameCopy names a complete file in the folder where it lies. The error is
-// fs.ErrExist when the name is taken. Only without links an empty file holds the
-// name for a moment, between two calls.
-func nameCopy(from, to string) error {
-	err := linkFile(from, to)
-	if err == nil || errors.Is(err, fs.ErrExist) {
-		return err
-	}
-	// A file system without links: take the name and put the file there at once.
-	taken, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return err
-	}
-	if err = taken.Close(); err == nil {
-		err = renameFile(from, to)
-	}
-	if err != nil {
-		return errors.Join(err, os.Remove(to))
-	}
-	return nil
-}
-
-// removeCopy removes the hidden name, which is gone already after a rename.
-func removeCopy(hidden string) {
-	if err := os.Remove(hidden); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		logger.WarnCF("browser", "The hidden copy of a download could not be removed",
-			map[string]any{"error": err.Error()})
-	}
 }
 
 // ---------------------------------------------------------------------------

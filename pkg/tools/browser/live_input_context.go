@@ -13,7 +13,12 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
-const interactiveInputTimeout = 2 * time.Second
+// interactiveInputTimeout is the longest one input may run.
+const interactiveInputTimeout = 3 * time.Second
+
+// navigationInputTimeout bounds "Back", reload, stop and opening an address,
+// which arrive as commands and not on the input channels.
+const navigationInputTimeout = 2 * time.Second
 
 // InteractiveInputDispatchBudget is the existing bound shared with input transport admission.
 const InteractiveInputDispatchBudget = interactiveInputTimeout
@@ -101,7 +106,7 @@ func (lv *LiveView) dispatchInputContext(caller context.Context, viewerID string
 	if in, result = lv.preflightNavigate(caller, viewerID, in); result != nil {
 		return result
 	}
-	budget := lv.inputBudget(caller)
+	budget := lv.inputBudget(caller, in.Kind)
 	lv.mu.Lock()
 	targetCtx := lv.inputTargetLocked(in)
 	state := lv.inputStateLocked()
@@ -163,41 +168,11 @@ func (lv *LiveView) dispatchInputContext(caller context.Context, viewerID string
 	_, tracked := state.held[heldInputID{target: targetCtx, viewer: viewerID, key: inputHoldKey(in), source: in.SourceContext}]
 	releasing := in.Kind == "key_up" || in.Kind == "mouse_up"
 	lv.mu.Unlock()
-	// Ordinary interaction must describe the committed picture. Navigation
-	// controls and an already-owned release do not depend on that picture.
-	var frameLifetime context.Context
-	if (!tracked || !releasing) && !navigationInputKind(in.Kind) {
-		lv.mu.Lock()
-		document := lv.documentWatch
-		lv.mu.Unlock()
-		if document.inputPending() {
-			return benignInputError("browser live: page change pending; wait for the current picture")
-		}
-		if lv.mgr == nil {
-			return benignInputError("browser live: no capture for this panel; wait for the current picture")
-		}
-		cs := lv.mgr.CaptureSessionForPanel(lv.sessionID)
-		if cs == nil {
-			return benignInputError("browser live: no capture for this panel; wait for the current picture")
-		}
-		frame := cs.FrameState()
-		activeCtx, activeID, err := lv.mgr.activeTargetSnapshot(lv.sessionID)
-		if err != nil || activeCtx != targetCtx || activeID == "" || string(activeID) != frame.TargetID {
-			return benignInputError("browser live: displayed target changed; wait for the current picture")
-		}
-		if !frame.Ready || in.CaptureID == "" || in.CaptureID != frame.CaptureID || in.CaptureGeneration == 0 || in.CaptureGeneration != frame.Generation {
-			return benignInputError("browser live: displayed frame changed; wait for the current picture")
-		}
-		var current bool
-		frameLifetime, current = cs.inputFrameLifetime(in.CaptureID, in.CaptureGeneration)
-		if !current {
-			return benignInputError("browser live: displayed frame retired before input admission")
-		}
-		stopFrame := context.AfterFunc(frameLifetime, cancel)
-		defer stopFrame()
-		if frameLifetime.Err() != nil {
-			cancel()
-		}
+	// The displayed picture never decides whether input runs: a page change or a
+	// missing capture leaves it on the same tab. Navigation controls and an
+	// already-owned release do not depend on which tab is active either.
+	if (!tracked || !releasing) && !navigationInputKind(in.Kind) && lv.inputTargetReplaced(targetCtx) {
+		return inputTargetChangedError(in.Kind)
 	}
 	lv.mu.Lock()
 	allowed := tracked && releasing || lv.allowInputLocked(in.Kind)
@@ -215,10 +190,20 @@ func (lv *LiveView) dispatchInputContext(caller context.Context, viewerID string
 		// coordinate mapping) still owes cleanup of any previously accepted hold.
 		lv.recordHeldInput(targetCtx, viewerID, in, false)
 	}
-	if errors.Is(err, context.Canceled) && frameLifetime != nil && frameLifetime.Err() != nil && caller.Err() == nil && targetCtx.Err() == nil && !inputSourceEnded(in.SourceContext) {
-		return benignInputError("browser live: displayed picture retired during input: %w", context.Canceled)
-	}
 	return err
+}
+
+// inputTargetReplaced reports whether target is no longer known to be the
+// panel's active tab. That includes a panel without an entry, without an active
+// tab, or with one that has ended: the manager drops its entry before it closes
+// the tabs, so an old tab can still look usable. This is about the tab only,
+// never about the picture.
+func (lv *LiveView) inputTargetReplaced(target context.Context) bool {
+	if lv.mgr == nil {
+		return true
+	}
+	active, _, err := lv.mgr.activeTargetSnapshot(lv.sessionID)
+	return err != nil || active != target
 }
 
 // Rate admission follows serialized press completion so an in-flight press
@@ -228,7 +213,31 @@ func inputRateLimitError(kind string) error {
 	if isCoalescibleInputKind(kind) {
 		limit = maxCoalescibleInputEventsPerSecond
 	}
-	return benignInputError("browser live: input rate limit exceeded for %s (%d/s)", kind, limit)
+	return benignInputError("%w for %s (%d/s)", errInputRateLimited, kind, limit)
+}
+
+var errInputRateLimited = errors.New("browser live: input rate limit exceeded")
+
+// IsInputRateLimited reports whether err refused an input because too many
+// came at once.
+func IsInputRateLimited(err error) bool { return errors.Is(err, errInputRateLimited) }
+
+// SetInputRateClockForTest replaces the clock of one view's one-second input
+// rate window. ok is false when there is no such view; stop puts time.Now back
+// and may be called twice. The rate limits, deadlines and timestamps are not
+// affected. Test only: no production path calls it.
+func (r *LiveViewRegistry) SetInputRateClockForTest(sessionID string, now func() time.Time) (stop func(), ok bool) {
+	lv, ok := r.lookup(r.resolveSessionID(sessionID))
+	if !ok {
+		return nil, false
+	}
+	set := func(clock func() time.Time) {
+		lv.mu.Lock()
+		defer lv.mu.Unlock()
+		lv.inputRateClock = clock
+	}
+	set(now)
+	return func() { set(nil) }, true
 }
 
 func acquireInputGate(ctx context.Context, gate chan struct{}) error {
@@ -247,10 +256,13 @@ func inputRemaining(ctx context.Context) time.Duration {
 	return interactiveInputTimeout
 }
 
-// inputBudget is the interactive dispatch budget: interactiveInputTimeout,
-// lowered to a shorter configured page timeout and to the caller's deadline.
-func (lv *LiveView) inputBudget(caller context.Context) time.Duration {
+// inputBudget is the dispatch budget for one kind of input, lowered to a
+// shorter configured page timeout and to the caller's deadline.
+func (lv *LiveView) inputBudget(caller context.Context, kind string) time.Duration {
 	budget := interactiveInputTimeout
+	if navigationInputKind(kind) {
+		budget = navigationInputTimeout
+	}
 	if lv.mgr != nil {
 		if configured := lv.mgr.PageTimeout(); configured > 0 && configured < budget {
 			budget = configured
@@ -309,7 +321,7 @@ func (lv *LiveView) inputTargetLocked(in LiveInput) context.Context {
 // validateNavigateURL runs a live navigate's SSRF/scheme pre-check
 // (BrowserManager.ValidateURL, the same gate browser_navigate applies) on the
 // page-load budget, before the interactive input budget and the tab/input
-// gates. The host check resolves DNS; inside the 2s interactive budget —
+// gates. The host check resolves DNS; inside the 2s navigation budget —
 // shared with the gate waits — a lookup slower than that refused the user's
 // navigation as "blocked by SSRF policy" (release run 39029558027, UAT-09b).
 // The check stays bounded: by the caller (the gateway's command deadline),
@@ -329,7 +341,7 @@ func (lv *LiveView) validateNavigateURL(caller context.Context, viewerID string,
 	}
 	timeout := lv.mgr.PageTimeout()
 	if timeout <= 0 {
-		timeout = interactiveInputTimeout
+		timeout = navigationInputTimeout
 	}
 	ctx, cancel := context.WithTimeout(caller, timeout)
 	defer cancel()
@@ -381,8 +393,8 @@ func (lv *LiveView) dispatchTrackedInput(ctx, targetCtx context.Context, viewerI
 	if skip {
 		return nil
 	}
-	// The input connection itself establishes human ownership after picture,
-	// source, coordinate and action validation. A separate WS take could race
+	// The input connection itself establishes human ownership after source,
+	// coordinate and action validation. A separate WS take could race
 	// the first data-channel event. Hover and matching releases never take over.
 	if in.SourceContext != nil && lv.mgr.cfg.TakeControlEnabled {
 		switch in.Kind {
@@ -905,6 +917,9 @@ const (
 // reports whether it may proceed. Both buckets share one fixed window.
 func (lv *LiveView) allowInputLocked(kind string) bool {
 	now := time.Now()
+	if lv.inputRateClock != nil {
+		now = lv.inputRateClock()
+	}
 	if now.Sub(lv.inputWindowStart) >= time.Second {
 		lv.inputWindowStart = now
 		lv.inputCount = 0

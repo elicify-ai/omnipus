@@ -11,6 +11,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/chromedp/cdproto/cdp"
@@ -256,7 +257,7 @@ const fillCodeJS = `function(site, code, keys) {
     field.dispatchEvent(new Event('input', {bubbles: true}));
   }
   this.focus();
-  if (keys || this.maxLength > 0 && (` + plainCodeJS + `)(code).length > this.maxLength) {
+  if (keys || this.maxLength > 0 && code.length > this.maxLength) {
     if (this.value !== '') { put(''); }
     return 'keys';
   }
@@ -281,17 +282,50 @@ const heldCodeJS = `function(code) {
   return all.startsWith(holds) && spread.startsWith(all) ? 'right' : 'other';
 }`
 
-// fill puts the code into the element, if that is still the asked field, and
-// returns how many characters went out. No error holds the code.
-func (a *askedField) fill(el *foundElement, p *pointer, code string, slowly bool) (typed int, err error) {
+// fitsJoinedJS gets how many characters the code has as it was entered, and how
+// many without spaces and hyphens. It says whether only the second fits: into the
+// boxes from this field on, one character each, or into this field with its limit.
+const fitsJoinedJS = `function(entered, joined) {` + domHelpersJS + boxRunJS + `
+  var boxes = this.localName === 'input' ? boxRun(this).length : 0, limit = this.maxLength;
+  function fits(count) { return boxes > 1 && boxes === count || limit > 0 && count <= limit; }
+  return !fits(entered) && fits(joined);
+}`
+
+// check makes sure that the element is still the asked field. It returns the code
+// as it goes into the page: as entered, or without spaces and hyphens if it only
+// fits like that.
+func (a *askedField) check(el *foundElement, code string) (string, error) {
 	var same bool
-	err = el.call(`function(asked) { return this === asked; }`, &same, a.id)
+	err := el.call(`function(asked) { return this === asked; }`, &same, a.id)
 	if isPageGone(err) || isOtherPage(err) || err == nil && !same {
-		return 0, errFieldChanged
+		return code, errFieldChanged
 	}
 	if err != nil {
-		return 0, err
+		return code, err
 	}
+	joined := strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) || r == '-' || r >= '\u2010' && r <= '\u2015' {
+			return -1
+		}
+		return r
+	}, code)
+	if joined == code || joined == "" {
+		return code, nil
+	}
+	var fits bool
+	err = el.call(fitsJoinedJS, &fits, utf8.RuneCountInString(code), utf8.RuneCountInString(joined))
+	if isPageGone(err) {
+		return code, errFieldChanged
+	}
+	if err != nil || !fits {
+		return code, err
+	}
+	return joined, nil
+}
+
+// fill puts the code into the element, which check has looked at, and returns how
+// many characters went out. No error holds the code.
+func (a *askedField) fill(el *foundElement, p *pointer, code string, slowly bool) (typed int, err error) {
 	total := utf8.RuneCountInString(code)
 	boxes, err := el.codeBoxes(total)
 	if err != nil {
@@ -350,13 +384,11 @@ func (el *foundElement) codeBoxes(count int) ([]runtime.RemoteObjectID, error) {
 	return objectsIn(el.ctx, found, "boxes")
 }
 
-// boxesChangedError ends the filling of several boxes in the middle.
-type boxesChangedError struct{ typed, total int }
+// codeError says all that the agent has to know about a code that is not in the page.
+// The result adds the name of the tool and nothing else.
+type codeError string
 
-func (e *boxesChangedError) Error() string {
-	return fmt.Sprintf("the page changed after %d of %d characters of the code were entered. Look at the page before you ask again",
-		e.typed, e.total)
-}
+func (e codeError) Error() string { return string(e) }
 
 // fillBoxes puts one character into each box and doesn't wait for the page to go on
 // to the next one. The website is checked again for each.
@@ -366,8 +398,10 @@ func (a *askedField) fillBoxes(el *foundElement, boxes []runtime.RemoteObjectID,
 		box.id, box.sent = boxes[i], false
 		n, err := a.put(&box, p, string(char), slowly)
 		el.sent = el.sent || box.sent
-		if i > 0 && (isPageGone(err) || errors.Is(err, errFieldChanged) || errors.Is(err, errFieldLocked)) {
-			return i, &boxesChangedError{typed: i, total: len(boxes)}
+		var madeUp codeError
+		if i > 0 && (isPageGone(err) || errors.Is(err, errFieldChanged) || errors.Is(err, errFieldLocked) || errors.As(err, &madeUp)) {
+			return i, codeError(fmt.Sprintf("the page changed after %d of %d characters of the code were entered. "+
+				"Look at the page before you ask again", i, len(boxes)))
 		}
 		if err != nil {
 			return i + n, err
@@ -387,7 +421,7 @@ func (a *askedField) put(el *foundElement, p *pointer, text string, slowly bool)
 		return 0, err
 	}
 	if why := notFullyReal(a.tab, "Nothing was entered. "); why != "" {
-		return 0, errors.New(why)
+		return 0, codeError(why)
 	}
 
 	var became string
@@ -429,11 +463,11 @@ func (a *askedField) holds(el *foundElement, code string) error {
 	case errors.Is(err, context.Canceled), isCDPTimeout(err):
 		return err
 	case err != nil:
-		return errors.New("the field could not be read afterwards. It is not known whether it holds the code")
+		return codeError("the field could not be read afterwards. It is not known whether it holds the code")
 	case held == "empty":
 		return errors.New("the page emptied the field again")
 	case held != "right":
-		return errors.New("the page changed what was entered, so the field does not hold the person's code. " +
+		return codeError("the page changed what was entered, so the field does not hold the person's code. " +
 			"Look at the page before you ask again")
 	}
 	return nil

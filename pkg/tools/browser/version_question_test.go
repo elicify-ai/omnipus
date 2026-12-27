@@ -3,9 +3,7 @@ package browser
 import (
 	"context"
 	"errors"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -25,21 +23,17 @@ const versionQuestionLogText = "did not answer the version question in time"
 func answerVersionAfter(t *testing.T, delay func(program string) time.Duration) *int {
 	t.Helper()
 	asked := 0
-	previous := runVersionProbe
-	runVersionProbe = func(ctx context.Context, cmd *exec.Cmd) error {
+	previous := answerVersionQuestion
+	answerVersionQuestion = func(ctx context.Context, program string) (string, error) {
 		asked++
 		select {
-		case <-time.After(delay(cmd.Path)):
-			if cmd.Stdout != nil {
-				_, err := io.WriteString(cmd.Stdout, "Google Chrome for Testing 151.0.7922.77\n")
-				return err
-			}
-			return nil
+		case <-time.After(delay(program)):
+			return "Google Chrome for Testing 151.0.7922.77\n", nil
 		case <-ctx.Done():
-			return ctx.Err()
+			return "", ctx.Err()
 		}
 	}
-	t.Cleanup(func() { runVersionProbe = previous })
+	t.Cleanup(func() { answerVersionQuestion = previous })
 	return &asked
 }
 

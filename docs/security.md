@@ -374,7 +374,7 @@ Cards no longer offer **Always Allow**. A lasting Allow is a stored setting: set
 - **It ends** when the time is up, when Omnipus restarts, or when that tool's or skill's stored permission changes (on **Skills & Tools**, on an agent's Tools tab, through a chat with Omnipus, or by editing `config.json`). Saving the same value again ends nothing. Deleting the agent ends its allowances too.
 - **Who ended it.** A permission change that ends a running allowance writes an audit entry. A screen change names the signed-in person. A change through a chat names its recorded owner, not always the person who wrote the message. For a new chat through a connected channel, this is the operator account; for a new scheduled run, the person who created the schedule. An existing conversation keeps its owner. Without a recorded owner, or for a background configuration reload, the entry names `system`. A time limit running out adds no new entry; the original approval already records its end time.
 - **Nothing is saved.** A time choice lives in memory only and is never written to `config.json`. There is no list of running allowances to review.
-- **Some cards have no time choice.** `set_channel_outbound` always asks. `environment_setup`, `request_mount`, `send_email`, `browser_evaluate` and `set_config` offer **Approve Once** and **Deny** only. Page scripts (`browser_evaluate`) often run without a card: they are set to Allow on a fresh install, and with Auto-approve on they also run when set to Ask.
+- **Some cards have no time choice.** `set_channel_outbound` always asks. `environment_setup`, `request_mount`, `send_email`, `browser_evaluate` and `set_config` offer **Approve Once** and **Deny** only. Page scripts (`browser_evaluate`) run without a card when they are set to Allow, as on a fresh install, or when they are set to Ask and Auto-approve is on.
 
 #### Skill cards
 
@@ -637,7 +637,7 @@ Agents can never get write access to the folder that holds the PDF renderer. A s
 
 ## Entering a secret from a chat
 
-When an agent needs a provider key, an MCP server environment secret, a channel credential or a program's token (see [Settings → Programs](settings.md#programs)), it can open a **secure secret card** in the web app. A program card can only be submitted from a signed-in browser session, not with an API token, and uses the program token rules (8 to 16,384 characters). Type the value into that card, not into the chat. The card names the acting agent, explains why the secret is needed, and shows its destination. An Omnipus helper's card appears in Omnipus's main chat; other helpers must ask their parent. The card for the [second step of a website's sign-in](browser.md#when-the-website-asks-for-a-second-step) is different: what you enter goes into the open page and is never saved, and every helper may ask for it in the main chat.
+When an agent needs a provider key, an MCP server environment secret, a channel credential or a program's token (see [Settings → Programs](settings.md#programs)), it can open a **secure secret card** in the web app. A program card can only be submitted from a signed-in browser session, not with an API token, and uses the program token rules (8 to 16,384 characters). Type the value into that card, not into the chat. The card names the acting agent, explains why the secret is needed, and shows its destination. An Omnipus helper's card appears in Omnipus's main chat; other helpers must ask their parent. The card for the [second step of a website's sign-in](browser.md#when-the-website-asks-for-a-second-step) is different: what you enter goes into the open page and Omnipus does not save it, but a screenshot or a recording of that page can show it. Helpers may ask for it too; the card then appears in the main chat.
 
 Each value must contain 4–16,384 bytes of UTF-8 text and no NUL character, and the complete submission is limited to 65,536 bytes. A card holds at most eight fields; the server chooses them, including Slack's required bot-token and app-token pair. Only one secret request may be pending in a chat session, and at most 64 may be pending across the installation; finish or cancel an existing request before asking for another when a limit is reached.
 
@@ -664,11 +664,11 @@ Submitted values are not included in card frames, the conversation, or the conti
 
 ### The card for the second step of a sign-in
 
-A website can ask for a code or for an approval on your phone after the password. The card marked "Sign-in step" is for that ([how it works](browser.md#when-the-website-asks-for-a-second-step)). It looks like the other secure cards, but **nothing you enter there is saved**: Omnipus keeps the code in memory only until it is in the page. The code goes into no conversation, result, log or audit entry. The audit log notes only what became of the card. The code is not added to the values that are masked elsewhere, because a short number would hide unrelated text.
+A website can ask for a code or for an approval on your phone after the password. The card marked "Sign-in step" is for that ([how it works](browser.md#when-the-website-asks-for-a-second-step)). It looks like the other secure cards, but **Omnipus saves nothing you enter there**: it passes the code on to the page and writes it into no conversation, result, log or audit entry. The audit log notes only what became of the card. The code is not added to the values that are masked elsewhere, because a short number would hide unrelated text.
 
-The code is typed only into the field and on the website (same scheme, host and port) the card was opened for. An agent that reads the page while the code stands there can see it.
+The code is typed only into the field and on the website (same scheme, host and port) the card was opened for. While the code stands on the page, the agent can read it there, and page text, a screenshot or a recording made at that moment can contain it.
 
-Every agent that may type in the browser, or wait for a page, can raise this card, helpers too. It doesn't need the permission for `request_secret`. A helper's card appears in the main chat with the helper's name.
+In a chat of the web app, every agent that may type in the browser, or wait for a page, can raise this card, helpers too. It doesn't need the permission for `request_secret`. A helper's card appears in the main chat with the helper's name.
 
 ### Saving is separate from selecting
 
@@ -726,13 +726,13 @@ When an agent needs to sign in to a website, it asks with a secure card for a **
 | What counts as the same website | Exactly the same scheme, host and port. `https://shop.example` is not `https://www.shop.example`, `http://shop.example` or `https://shop.example:8443` |
 | What you enter | A user name of 1 to 200 characters, shown while you type, and a hidden password. The card checks their length before saving |
 | Replacing it | Fill in a new card for the same website and name. The new login replaces the old one |
-| A code or an approval as second step | A card **Sign-in step** asks for it. Omnipus puts the code straight into the open page and does not keep it: not in the vault, the chat, the logs or the audit log. While the code stands on the page, the agent could read it. See [the second step](browser.md#when-the-website-asks-for-a-second-step) |
+| A code or an approval as second step | A card **Sign-in step** asks for it. Omnipus puts the code straight into the open page and does not keep it: not in the vault, the chat, the logs or the audit log. While the code stands on the page, the agent could read it, and a screenshot or a recording could show it. See [the second step](browser.md#when-the-website-asks-for-a-second-step) |
 | Scheduled tasks | A task that runs by itself may use a login only if you [approved it for that task](calendar.md#how-to-let-a-scheduled-task-sign-in-to-a-website). A helper that such a task starts cannot use it |
 | Deleting the agent or the workspace | Deletes the logins with it |
 
 The passwords are kept in the encrypted vault. The user name is not treated as a secret: you and the agent can see it in the list of secrets. On profiles with [Private secrets](agents.md#private-secrets), find website logins in the **Tools** tab.
 
-Omnipus does not pass the password on itself, but an agent working on that page could see it, for example with a script. Agents using this workspace's browser share an active sign-in until someone signs out or the website expires it. How signing in works, and how an agent keeps a signed-in website for later, is under [logins in the live browser](browser.md#logins).
+Omnipus does not pass the password on itself, but an agent working on that page could see it, for example with a script. Agents using this workspace's browser share an active sign-in until someone signs out, the website expires it, or an agent loads or clears a kept sign-in for that website. How signing in works, and how an agent keeps a signed-in website for later, is under [logins in the live browser](browser.md#logins).
 
 The audit log records who did what with a login; the entries are under [how to review security activity](#how-to-review-security-activity).
 
@@ -794,11 +794,11 @@ The audit log records browser action attempts, not proof that each action finish
 | Event | When | What it names |
 |---|---|---|
 | `browser_upload_file` | Files were attached, or refused | The files and the website |
-| `browser_download` | A download ended, was refused or broke off | The file, its size, the website and, if it failed, the reason |
+| `browser_download` | A download in an agent's tabs ended, was refused or broke off | The file, its size, the website and, if it failed, the reason |
 | `browser_recording` | A recording began or ended | Its folder, and the host of the page the tab showed at that moment (empty when there was none, or when a person was driving at the end) |
 | `browser_password_filled` | A password fill was sent; check the result if completion is unconfirmed | The website and the login's name |
 | `browser_login_saved`, `browser_login_loaded`, `browser_login_cleared`, `browser_login_deleted` | A saved sign-in was stored, loaded or deleted, or the browser was signed out | The website; the saved name except for Clear |
-| `task_login_approved`, `task_login_removed` | A person added or removed an approval while saving a task | The person, the task, the website and the login's name |
+| `task_login_approved`, `task_login_removed` | A change to a task added or removed an approval | The person who saved it, or the agent whose change ended the approval; the task, the website and the login's name |
 
 These browser entries describe the action, not password, sign-in code or cookie values.
 

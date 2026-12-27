@@ -689,8 +689,7 @@ func (ff *formFill) reason(f *formField, err error) string {
 		return text + f.done()
 	}
 	text := strings.TrimRight(ff.c.actionError(ff.sid, ff.tool, f.loc, err), ".")
-	var between *boxesChangedError
-	if f.sent && !errors.As(err, &between) { // that one says itself how far it came
+	if f.sent {
 		text += f.done()
 	}
 	return text
@@ -735,6 +734,9 @@ func (ff *formFill) fill(el *foundElement, f *formField) (err error) {
 	case "checked":
 		return el.setChecked(f.checked, before, p)
 	case "ask_person":
+		if f.text, err = ff.asked.check(el, f.text); err != nil {
+			return err
+		}
 		if f.typed, err = ff.asked.fill(el, p, f.text, ff.slowly); err != nil {
 			return err
 		}

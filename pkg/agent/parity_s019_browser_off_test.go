@@ -46,6 +46,7 @@ func TestParity_S019_2_BrowserSwitchedOff_NoChromeProcessLeft(t *testing.T) {
 	cfg.Tools.Browser.Enabled = true
 	cfg.Tools.Browser.Headless = true
 	cfg.Tools.Browser.CDPURL = ""
+	cfg.Tools.Browser.ExecPath = parityS022ChromePath(t)
 	cfg.Tools.Browser.ProfileDir = configured
 
 	al := mustNewAgentLoop(t, cfg, bus.NewMessageBus(), &mockProvider{})

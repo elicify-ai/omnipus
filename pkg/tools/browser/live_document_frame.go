@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -55,6 +56,7 @@ type liveDocumentWork struct {
 	committed       bool
 	reconciled      bool
 	failureReported bool
+	historyURL      string // where a history navigation goes, without its fragment
 	phase           uint64
 	phaseCancel     context.CancelFunc
 }
@@ -237,6 +239,12 @@ func (w *liveDocumentWatch) watchDeadline(work *liveDocumentWork, phase uint64, 
 	}
 }
 
+// A page that Chrome takes back out of its memory keeps the loader of its first
+// load, so its end never carries the loader of the start. The address ties them.
+func (work *liveDocumentWork) restoredBy(e *page.EventFrameNavigated) bool {
+	return e.Type == page.NavigationTypeBackForwardCacheRestore && work.historyURL != "" && work.historyURL == e.Frame.URL
+}
+
 func (w *liveDocumentWatch) onEvent(event any) {
 	if !w.active() {
 		return
@@ -255,6 +263,9 @@ func (w *liveDocumentWatch) onEvent(event any) {
 	case *page.EventFrameStartedNavigating:
 		if w.frameID != "" && e.FrameID == w.frameID {
 			work, err = w.beginLocked(e.LoaderID)
+			if work != nil && e.NavigationType == page.FrameStartedNavigatingNavigationTypeHistoryDifferentDocument {
+				work.historyURL, _, _ = strings.Cut(e.URL, "#")
+			}
 		}
 	case *network.EventRequestWillBeSent:
 		if e.Type == network.ResourceTypeDocument && w.frameID != "" && e.FrameID == w.frameID {
@@ -287,12 +298,20 @@ func (w *liveDocumentWatch) onEvent(event any) {
 		work = w.work
 		// A commit for an older provisional document cannot complete the
 		// newer navigation that has already retired it.
-		if work != nil && work.cs.documentTransitionCurrent(work.token) && work.loaderID != "" && work.loaderID != e.Frame.LoaderID {
+		if work != nil && work.cs.documentTransitionCurrent(work.token) && work.loaderID != "" && work.loaderID != e.Frame.LoaderID && !work.restoredBy(e) {
 			break
 		}
+		// Another restored page has replaced the one being painted. That paint
+		// proof can only fail now, so prove the new page. It keeps the address:
+		// one more restore for it may still follow.
+		replaced := work != nil && work.cs.documentTransitionCurrent(work.token) && work.settling && work.loaderID != "" && work.loaderID != e.Frame.LoaderID
 		w.loaderID = e.Frame.LoaderID
-		if work == nil || !work.cs.documentTransitionCurrent(work.token) {
+		if work == nil || !work.cs.documentTransitionCurrent(work.token) || replaced {
+			previous := work
 			work, err = w.beginLocked(e.Frame.LoaderID)
+			if work != nil && replaced {
+				work.historyURL = previous.historyURL
+			}
 		}
 		if work != nil {
 			work.loaderID = e.Frame.LoaderID

@@ -109,7 +109,7 @@ Both `list_secrets` and `request_secret` are implemented built-in tools. Main ag
 | List and read workspace details: `list_workspaces`, `get_workspace` | Allow | Allow |
 | Set up an execution environment: `environment_setup` | Ask | Ask |
 
-`browser_steps` runs up to 25 browser steps in one call. Each step needs its own tool permission: a Deny or an Ask with no approval already covering it refuses the call before it starts. Permissions are checked again before each step; sending a message can interrupt the batch.
+`browser_steps` runs up to 25 browser steps in one call. Each step needs its own tool permission. The call is refused before it starts if a step is denied, or if it still needs your approval because neither Auto-approve nor an earlier approval covers it. Permissions are checked again before each step; sending a message can interrupt the batch. A step that fails or is only half done, such as a form that a dialog interrupts, stops the rest. A batch has 3 minutes in total. If it stops early, look at its result before you let the agent repeat anything: it says which steps are done, not finished or not run.
 
 On a new installation, uploads and saved browser sessions are set to Ask; page scripts (`browser_evaluate`) are set to Allow for agents allowed to browse. Auto-approve lets those Ask calls run without a card. Turning it off does not change Allow or Deny.
 

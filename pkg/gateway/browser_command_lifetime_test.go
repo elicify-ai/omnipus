@@ -106,23 +106,6 @@ func TestBrowserConnectionCloseUnblocksReaderWithoutPeerCooperation(t *testing.T
 	}
 }
 
-func TestBrowserInputConverterPreservesPositiveCaptureClaims(t *testing.T) {
-	id := "capture-proof"
-	for _, n := range []int{-1, 0, 37} {
-		frame := generated.BrowserInputFrame{Kind: "mouse_move"}
-		in := browserInputFrameToLiveInput(frame)
-		require.Equal(t, id, in.CaptureID)
-		want := uint64(0)
-		if n == 37 {
-			want = 37
-		}
-		require.Equal(t, want, in.CaptureGeneration, "negative generation must not wrap to a large unsigned value")
-	}
-	missing := browserInputFrameToLiveInput(generated.BrowserInputFrame{Kind: "text"})
-	require.Zero(t, missing.CaptureGeneration)
-	require.Empty(t, missing.CaptureID)
-}
-
 func TestBrowserCommandFailurePreservesAttachmentWithTypedStatus(t *testing.T) {
 	wc, state := newTabActionTestFixtures(t)
 	before, chat, panel := state.attachment()

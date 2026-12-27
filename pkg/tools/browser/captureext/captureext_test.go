@@ -401,6 +401,8 @@ func TestSeed_AtomicNoPartialLeftovers(t *testing.T) {
 // embedded/manifest.json's "version" together, then ADD a new entry here —
 // never edit an existing entry, the history is the point.
 var versionContentHashes = map[string]string{
+	// 1.0.29: wording of comments in encoder.js.
+	"1.0.29": "4ac02ebf387ad0e5b90c1aef9021c3305c856a8adfa31316a13d6572c700b89f",
 	// 1.0.28: record the live-view picture of a tab as video (#2306).
 	"1.0.28": "5e118e51082221e134cbc26b88383448ddd5bf27e9da09fd08fc0a378e6ccb03",
 	// 1.0.27: deliver queued capture failures through their executing socket.

@@ -283,8 +283,10 @@ func chromeMajorVersion(ctx context.Context, path string) string {
 	// itself was stopped; do not wait for it.
 	versionCmd.WaitDelay = time.Second
 	var err error
-	if runVersionProbe != nil {
-		err = runVersionProbe(probeCtx, versionCmd)
+	if answerVersionQuestion != nil {
+		var answer string
+		answer, err = answerVersionQuestion(probeCtx, path)
+		out.WriteString(answer)
 	} else {
 		err = versionCmd.Run()
 	}
@@ -303,9 +305,10 @@ func chromeMajorVersion(ctx context.Context, path string) string {
 	return major
 }
 
-// runVersionProbe is test-only (nil in production): it answers a prepared
-// `--version` command bound to ctx, so a test can be late on a simulated clock.
-var runVersionProbe func(ctx context.Context, cmd *exec.Cmd) error
+// answerVersionQuestion is test-only (nil in production): it answers for the
+// Chrome at path instead of starting it, so a test can be late on a simulated
+// clock. It never gets the command itself.
+var answerVersionQuestion func(ctx context.Context, path string) (output string, err error)
 
 // chromeMajorFromVersionOutput extracts the major version from `chrome
 // --version` output ("Google Chrome for Testing 151.0.7922.71" → "151").
