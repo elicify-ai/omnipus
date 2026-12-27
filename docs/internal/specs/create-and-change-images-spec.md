@@ -186,7 +186,7 @@ Wireframe part 6.
 
 **Why this priority**: the founder named the connections. **Independent Test**: one connection at a time.
 
-1. **Given** OpenRouter, OpenAI (key), OpenAI (ChatGPT sign-in), Google (key) or MiniMax (key), **When** a person creates and then changes a picture, **Then** both work with a real account.
+1. **Given** OpenRouter, OpenAI (key), OpenAI (ChatGPT sign-in), Google (key) or MiniMax (key), **When** a person creates and then changes a picture, **Then** both work with a real account. If the lead's measurement shows that a connection can only create, creating works and a change is refused with "{model} can only create pictures, not change them. Choose another image model."
 2. **Given** a connection for which this is not proven, **When** the list opens, **Then** it is not offered.
 
 ---
@@ -406,7 +406,7 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 
 | asked | line |
 |---|---|
-| square | holds "The picture is 1536 × 1024, not square as asked." |
+| square | holds "The picture is 1536 × 1024, not square." |
 | landscape | holds no such line |
 
 ### Feature: Change a picture
@@ -635,9 +635,10 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 - **Then** address, method, sign-in, shape, quality and starting picture are what the test itself lists for it, and the file is valid
 
 **S-44 Not proven, not offered** — US-8.2, Edge
-- **Given** a connection without a recorded real create and change of its own (`minimax` does not prove `minimax-coding-plan`)
+- **Given** a connection without a recorded real create of its own, or whose change was not measured (`minimax` does not prove `minimax-coding-plan`)
 - **When** the list is opened, or the connection is written or used in another way
 - **Then** it is not offered, and refused as "provider cannot make pictures"
+- **But** a connection with a recorded create, whose measurement shows that changing does not work, is offered and marked "can only create"; a starting picture is refused as in S-46, with 0 requests
 
 **S-45 Provider text only in the log** — US-4.1, Error
 - **Given** an error answer of 5,000 characters with harmless text, the saved key within the first 300, and a second key that crosses character 300
@@ -658,7 +659,7 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 - **FR-05**: Every writer MUST use the same check with the same texts, only when the pair changes, without a network call.
 - **FR-06**: The old fields and the old variable MUST have no effect and MUST NOT stop the start; no code reads them.
 - **FR-07**: Removing a provider MUST name the image model in the dialog and clear the pair.
-- **FR-08**: A connection MUST be selectable only when a real create and change of it are recorded from the lead's calls before the build. One rule in the row table decides this for list, setting, tool and `set_config`. OpenRouter's list is live, the others are fixed, ChatGPT is one entry. A failed OpenRouter list MUST allow a typed id for OpenRouter only.
+- **FR-08**: A connection MUST be selectable only when a real create of it is recorded and its change was measured by the lead before the build. If the measurement shows that changing does not work, its models MUST be marked "can only create". Using a picture only as a reference to a person does not count as changing. One rule in the row table decides this for list, setting, tool and `set_config`. OpenRouter's list is live, the others are fixed, ChatGPT is one entry. A failed OpenRouter list MUST allow a typed id for OpenRouter only.
 - **FR-09**: The card MUST follow "Settings card". "Remove" MUST clear the pair.
 - **FR-10**: `image-model` and `image-models` MUST never be accepted as provider names.
 - **FR-11**: An agent with `set_config` and `list_models` MUST be able to do what the table "Agent parity" says.
@@ -764,7 +765,7 @@ Go packages are written without `pkg/`; "images" is `pkg/providers/images`. T-05
 | T-05 one check | B, gateway, sysagent/tools | FR-05 | S-32 | All values × all writers; stored file unchanged; 0 network calls; unrelated save and clearing while signed out succeed |
 | T-06 old file | B, config, gateway | FR-06 | S-31 | Real loader, old fields as text and as list, variable set; other settings equal; a search finds no reader |
 | T-07 provider removed | B, gateway | FR-07 | S-29 | Dependent with role `image`; pair gone from the file |
-| T-08 list | B, gateway | FR-08 | S-28, S-30, S-44 | At the registered address: the set of S-28 exactly; an unproven row is missing and refused by `PUT` and `set_config`; a failed list keeps the other groups; empty but loaded differs from failed; `can_change` absent stays absent; 401 and 503 before OpenRouter is asked |
+| T-08 list | B, gateway | FR-08 | S-28, S-30, S-44 | At the registered address: the set of S-28 exactly; an unproven row is missing and refused by `PUT` and `set_config`; a measured create-only row is offered and marked; a failed list keeps the other groups; empty but loaded differs from failed; `can_change` absent stays absent; 401 and 503 before OpenRouter is asked |
 | T-09 reserved names | B, gateway | FR-10 | S-32 | Both words refused wherever a provider id is taken; similar names still work |
 | T-10 card | D, Vitest settings | FR-04, FR-08, FR-09 | S-27, S-28, S-29, S-30, S-33 | Position, every row of "Settings card" and of S-29, note on data; typed id with OpenRouter while Google stays selectable; "Remove" with the keyboard |
 | T-11 removal dialog | D, Vitest settings | FR-07 | S-29 | The dialog names "Image model" |
@@ -904,7 +905,7 @@ A row whose cause did not happen is **OPEN**, not passed. Every row has screensh
 | H-11 | US-6.1 to 6.4 | Note Usage before H-03. After H-06 make one picture in a group chat; open Library and Usage, view by model | Files downloadable; the increase equals the "yes" lines of the tester's list, tokens equal the provider's page where it shows them; no money for pictures | yes |
 | H-12 | US-7.1 | Ask for a picture in Telegram and in Discord | It arrives once in each; in Discord as an uploaded file. Opened in the real app, it shows the picture of the file | one named app; for the other he checks the evidence |
 | H-13 | US-7.3 | Auto-approve off; schedule "Make a picture of a lighthouse" in two minutes; close the browser | No question; file in "images". Run list and file time | no |
-| H-14 | US-8.1 | OpenAI key, ChatGPT, Google, MiniMax, MiniMax coding plan, one after the other: create "a small red boat at sunrise, a white lighthouse on the left"; change it: "make the boat blue" | A good picture, then the same scene with a blue boat and the lighthouse still there. Checksum of the original equals the one in the log line of the change; Usage row; cost page or plan display | OpenAI key and Google |
+| H-14 | US-8.1 | OpenAI key, ChatGPT, Google, MiniMax, MiniMax coding plan, one after the other: create "a small red boat at sunrise, a white lighthouse on the left"; change it: "make the boat blue" | A good picture, then the same scene with a blue boat and the lighthouse still there. For a connection marked "can only create": the picture, and for the change the sentence of S-46, no request and no second picture. Checksum of the original equals the one in the log line of the change; Usage row; cost page or plan display | OpenAI key and Google |
 | H-15 | US-5.5 | Start the frozen commit with the old settings file | Normal start; case 1; other settings the same. File before and after | yes |
 | H-16 | US-5.3 | Remove the provider of the image model | Dialog names the image model; case 1 | no |
 | H-17 | US-4.5 | From Telegram, ask an agent whose Main conversation is fed by that bot for a picture, without asking it to send it | In the agent's Main conversation in the web chat: the request, the picture, and a reply that it is saved, not sent; file in "images". Then no picture in that Telegram chat | no |
@@ -931,7 +932,7 @@ Failures that can't be caused by hand: T-16, T-17, T-26 to T-28. Can later run a
 
 ## Success Criteria
 
-- **SC-01**: Before the landing each offered connection has one real created and one real changed picture on the frozen commit, with proof that the original was sent. If the commit changes later, the proof of a connection is made again only if the difference touches `pkg/providers/images`, the tool, or the way a starting picture reaches the provider; otherwise it stands and the landing request names the difference. A row without it is taken out before; for one of the five named connections the founder decides.
+- **SC-01**: Before the landing each offered connection has one real created and, unless it is marked "can only create", one real changed picture on the frozen commit, with proof that the original was sent. If the commit changes later, the proof of a connection is made again only if the difference touches `pkg/providers/images`, the tool, or the way a starting picture reaches the provider; otherwise it stands and the landing request names the difference. A row without it is taken out before; for one of the five named connections the founder decides.
 - **SC-02**: Over all fault tests the stand-in counts 1 request per call for faults after sending, 0 where a check before sending fails.
 - **SC-03**: Movement of the reading place is at most 1 px in all cases of T-40.
 - **SC-04**: The increase on the Usage page equals the calls marked "counted: yes" in the tester's list, difference 0.
@@ -1033,13 +1034,13 @@ The owner of a lane writes its pages; `docs-verifier` checks them.
 - #1604, #2162 and #2305 (not read) land before the lanes that touch the same files.
 - Keys for OpenAI and Google and an agreed time with the founder's ChatGPT account are there before 4 Jan.
 - 4 pictures, 40 MB, 16 megapixels, 16 MB and 10 seconds are assumptions, not measurements.
-- The lead's recordings (one real create and change per connection) exist before lane C writes a **[U]** row. They are not the proof for landing.
+- The lead's recordings (one real create and one tried change per connection) exist before lane C writes a **[U]** row. They are not the proof for landing.
 
 ## Clarifications
 
 ### 2026-12-27
 
-- Worked in: founder and Chief Architect 14:16Z; Chief Architect 14:47Z, 14:52Z, 15:09Z, 15:10Z, 15:31Z, and his check of 15:44Z (fits with three changes: signed-out card, viewer, SC-01). After the ChatGPT measurement, 16:00Z: S-48, and shape and quality are not promised.
+- Worked in: founder and Chief Architect 14:16Z; Chief Architect 14:47Z, 14:52Z, 15:09Z, 15:10Z, 15:31Z, and his check of 15:44Z (fits with three changes: signed-out card, viewer, SC-01). After the ChatGPT measurement, 16:00Z: S-48, and shape and quality are not promised. 16:04Z: a connection that can only create stays and is marked so (FR-08, S-44, US-8.1, H-14).
 - Q: Saving failed after Stop? → A: "If it was finished and saved" (lead, after attack round 2).
 
 Small choices made here, open to objection: two log lines per request; `shown` is always no for WeCom, also after a successful upload; the "Signed out here" and "Starting pictures" lines; the text "provider not connected"; frame shapes 3:2 and 2:3; default file name from the description; 16 megapixels counted as 16,777,216; audit event for a changed image model; reserving twice a measured cost.

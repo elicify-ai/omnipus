@@ -210,7 +210,7 @@ The path comes from the file's real place (`library/resolve.go::ResolveHostPath`
 
 Its own row and its own test. If the lead's measurement fails, or it cannot create **and** change, the lead asks the founder. Leaving it out is his decision, because he named it for the first version. No hidden switch and no fallback to the key.
 
-**Condition for landing:** a connection row can be selected once a real create **and** a real change with it are recorded, before the build. It lands only if both also worked on the frozen commit (a later commit needs it again only where the way to the provider changed: spec, SC-01); otherwise it is taken out, or the founder decides. The five connections the founder named need both. The two MiniMax rows are proven separately; if one is unproven, that row is left out. Also the hands-on test on the exact commit. The founder's limit for all proof is 5 USD; it is tracked in the proof file, not in the product.
+**Condition for landing:** a connection row can be selected once a real create with it is recorded and its change was measured, before the build. If changing does not work, the row stays and is marked "can only create" (Chief Architect, 27 Dec, 16:04Z). It lands only if what it offers also worked on the frozen commit (a later commit needs it again only where the way to the provider changed: spec, SC-01); otherwise it is taken out, or the founder decides. The five connections the founder named need creating; if one can only create, the founder is told. The two MiniMax rows are proven separately; if one is unproven, that row is left out. Also the hands-on test on the exact commit. The founder's limit for all proof is 5 USD; it is tracked in the proof file, not in the product.
 
 ## Where the brief and the code disagree
 
