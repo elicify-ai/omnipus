@@ -73,7 +73,7 @@ func TestBrowserInputTimingCounterBoundaries(t *testing.T) {
 func TestBrowserInputTimingUsesLocalOffsetsAndRedactsPayload(t *testing.T) {
 	var seq atomic.Uint64
 	sensitive := "private URL, typed text, or supplied capture identifier"
-	frame := generated.BrowserInputFrame{Kind: "mouse_up", CaptureId: &sensitive, Text: &sensitive, Url: &sensitive}
+	frame := generated.BrowserInputFrame{Kind: "mouse_up", Text: &sensitive, Url: &sensitive}
 	origin := time.Unix(100, 0)
 	p := newBrowserInputTiming(true, &seq, frame, origin)
 	require.NotNil(t, p)
@@ -100,7 +100,6 @@ func TestBrowserInputTimingUsesLocalOffsetsAndRedactsPayload(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), sensitive)
 	valid := strings.Repeat("a", 64)
-	frame.CaptureId = &valid
 	require.Equal(t, valid, newBrowserInputTiming(true, &seq, frame, origin).captureID)
 }
 

@@ -41,10 +41,10 @@ func TestInputBinaryGoldenAndStrictFraming(t *testing.T) {
 
 func TestInputBinaryPreservesUnicodeAndAllFields(t *testing.T) {
 	for _, text := range []string{"", "Zażółć 世界 👋", strings.Repeat("🙂", 8192)} {
-		one, zero, maxSafeInteger, code, mods := 1, 0, 9007199254740991, 76, 1
+		one, zero, code, mods := 1, 0, 76, 1
 		x, y, width, height, dx, dy := -0.5, 0.0, 640.5, 480.0, -1.25, 0.0
-		key, physical, button, url, capture := "@", "KeyL", "left", "", "capture"
-		want := generated.BrowserInputFrame{Type: "browser_input", Kind: "key_down", Text: &text, InputEpoch: &one, ControlEpoch: &zero, ReliableSeq: &one, HoverSeq: &one, GestureBarrier: &zero, X: &x, Y: &y, CaptureWidth: &width, CaptureHeight: &height, DeltaX: &dx, DeltaY: &dy, Key: &key, Code: &physical, KeyCode: &code, Modifiers: &mods, Button: &button, Url: &url, CaptureId: &capture, CaptureGeneration: &maxSafeInteger}
+		key, physical, button, url := "@", "KeyL", "left", ""
+		want := generated.BrowserInputFrame{Type: "browser_input", Kind: "key_down", Text: &text, InputEpoch: &one, ControlEpoch: &zero, ReliableSeq: &one, HoverSeq: &one, GestureBarrier: &zero, X: &x, Y: &y, CaptureWidth: &width, CaptureHeight: &height, DeltaX: &dx, DeltaY: &dy, Key: &key, Code: &physical, KeyCode: &code, Modifiers: &mods, Button: &button, Url: &url}
 		encoded, err := EncodeInputPacket(want)
 		require.NoError(t, err)
 		actual, err := DecodeInputPacket(encoded)

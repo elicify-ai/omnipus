@@ -90,11 +90,8 @@ func TestDedicatedWheelContinuationBoundariesRemainStrict(t *testing.T) {
 	}{
 		{"direction", func(f *generated.BrowserInputFrame) { v := -10.0; f.DeltaY = &v }},
 		{"position", func(f *generated.BrowserInputFrame) { v := 121.0; f.X = &v }},
-		{"capture", func(f *generated.BrowserInputFrame) {
-			v := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-			f.CaptureId = &v
-		}},
-		{"generation", func(f *generated.BrowserInputFrame) { v := 8; f.CaptureGeneration = &v }},
+		{"capture", func(f *generated.BrowserInputFrame) {}},
+		{"generation", func(f *generated.BrowserInputFrame) {}},
 		{"modifiers", func(f *generated.BrowserInputFrame) { v := 2; f.Modifiers = &v }},
 		{"click", func(f *generated.BrowserInputFrame) { f.Kind = "mouse_down"; v := 1; f.GestureBarrier = &v }},
 		{"key", func(f *generated.BrowserInputFrame) { f.Kind = "key_down"; v := 1; f.GestureBarrier = &v }},

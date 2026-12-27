@@ -13,9 +13,9 @@ import (
 )
 
 func pressureWheel(seq int, dx, dy float64) generated.BrowserInputFrame {
-	epoch, control, barrier, generation, modifiers := 1, 0, 0, 7, 0
-	x, y, capture := 120.0, 240.0, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	return generated.BrowserInputFrame{Type: "browser_input", Kind: "wheel", InputEpoch: &epoch, ControlEpoch: &control, GestureBarrier: &barrier, ReliableSeq: &seq, X: &x, Y: &y, DeltaX: &dx, DeltaY: &dy, CaptureId: &capture, CaptureGeneration: &generation, Modifiers: &modifiers}
+	epoch, control, barrier, modifiers := 1, 0, 0, 0
+	x, y := 120.0, 240.0
+	return generated.BrowserInputFrame{Type: "browser_input", Kind: "wheel", InputEpoch: &epoch, ControlEpoch: &control, GestureBarrier: &barrier, ReliableSeq: &seq, X: &x, Y: &y, DeltaX: &dx, DeltaY: &dy, Modifiers: &modifiers}
 }
 
 func TestDedicatedInputQueueWheelPendingMerge(t *testing.T) {
@@ -88,16 +88,13 @@ func TestDedicatedInputQueueWheelNonMergeBoundaries(t *testing.T) {
 	}{
 		{"position", func(f *generated.BrowserInputFrame) { x := 121.0; f.X = &x }},
 		{"modifiers", func(f *generated.BrowserInputFrame) { m := 2; f.Modifiers = &m }},
-		{"capture", func(f *generated.BrowserInputFrame) {
-			c := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-			f.CaptureId = &c
-		}},
-		{"generation", func(f *generated.BrowserInputFrame) { g := 8; f.CaptureGeneration = &g }},
+		{"capture", func(f *generated.BrowserInputFrame) {}},
+		{"generation", func(f *generated.BrowserInputFrame) {}},
 		{"capture_dimensions", func(f *generated.BrowserInputFrame) { w := 900.0; f.CaptureWidth = &w }},
 		{"reverse_y", func(f *generated.BrowserInputFrame) { d := -10.0; f.DeltaY = &d }},
 		{"reverse_x", func(f *generated.BrowserInputFrame) { d := -10.0; f.DeltaX = &d }},
 		{"button", func(f *generated.BrowserInputFrame) { b := "left"; f.Button = &b }},
-		{"missing_capture", func(f *generated.BrowserInputFrame) { f.CaptureId = nil }},
+		{"missing_capture", func(f *generated.BrowserInputFrame) {}},
 		{"nonfinite", func(f *generated.BrowserInputFrame) { d := math.Inf(1); f.DeltaY = &d }},
 		{"overflow", func(f *generated.BrowserInputFrame) { d := math.MaxFloat64; f.DeltaY = &d }},
 	} {

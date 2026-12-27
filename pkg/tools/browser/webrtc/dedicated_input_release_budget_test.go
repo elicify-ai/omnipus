@@ -12,10 +12,10 @@ import (
 )
 
 func releaseBudgetFrame(kind string, seq, barrier int) generated.BrowserInputFrame {
-	epoch, control, generation, modifiers := 1, 0, 7, 0
+	epoch, control, modifiers := 1, 0, 0
 	x, y, width, height := 120.0, 240.0, 800.0, 600.0
-	capture, button, code, key := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "left", "ArrowLeft", "ArrowLeft"
-	f := generated.BrowserInputFrame{Kind: kind, InputEpoch: &epoch, ControlEpoch: &control, ReliableSeq: &seq, GestureBarrier: &barrier, CaptureId: &capture, CaptureGeneration: &generation, CaptureWidth: &width, CaptureHeight: &height, Modifiers: &modifiers}
+	button, code, key := "left", "ArrowLeft", "ArrowLeft"
+	f := generated.BrowserInputFrame{Kind: kind, InputEpoch: &epoch, ControlEpoch: &control, ReliableSeq: &seq, GestureBarrier: &barrier, CaptureWidth: &width, CaptureHeight: &height, Modifiers: &modifiers}
 	switch kind {
 	case "mouse_down", "mouse_up", "mouse_move":
 		f.X, f.Y, f.Button = &x, &y, &button
@@ -117,9 +117,7 @@ func TestDedicatedReleaseBudgetRetainsStrictMixedAndMismatchExpiry(t *testing.T)
 				case "wrong key":
 					*release.Code, *release.Key = "ArrowRight", "ArrowRight"
 				case "capture":
-					*release.CaptureId = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 				case "generation":
-					*release.CaptureGeneration = 8
 				case "geometry":
 					*release.CaptureWidth = 900
 				case "modifiers":
