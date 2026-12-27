@@ -103,7 +103,7 @@ for entry in "${list[@]}"; do
     [ "$needs" != gateway ] || show_servers
   fi
   counts=""
-  [ "$needs" = check ] || counts="$(python3 -I "$here/count.py" "$log")"
+  [ "$needs" = check ] || counts="$(python3 -I "$here/count.py" "$log" && python3 -I "$here/tries.py" "$log")"
   summary+=("$entry: exit=$code $counts")
 done
 
