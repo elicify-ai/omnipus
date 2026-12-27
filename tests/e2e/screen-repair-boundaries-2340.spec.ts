@@ -3,9 +3,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, type Browser, type Locator, type Page, type TestInfo } from '@playwright/test'
-import type { McpServerCreate, TaskCreateRequest } from '../../src/lib/api/generated/openapi-types'
+import type { AuditLogToggleRequest, McpServerCreate, TaskCreateRequest } from '../../src/lib/api/generated/openapi-types'
 import * as wire from '../../src/lib/api/generated/schemas'
-import { test, nativeGet, nativeWrite, openPage, workspaceFor, type SkillsToolsNative } from './fixtures/skills-tools-native'
+import { test, nativeGet, nativeWrite, openPage, responseFor, workspaceFor, type SkillsToolsNative } from './fixtures/skills-tools-native'
 
 test.describe.configure({ retries: 0 })
 test.setTimeout(120_000)
@@ -193,5 +193,59 @@ for (const width of [320, 390]) test(`External tools paints a long service name 
     }
     await noSidewaysScroll(page, width)
     await record(info, 'external-service-name-bounds', { width, measured, panelBounds, controls })
+  })
+})
+
+// #2360: observe Settings' own request on a fresh page, not an intercepted
+// response or a separate API request that the banner never sees.
+async function pendingRestartViaSettings(page: Page, native: SkillsToolsNative) {
+  const [response] = await Promise.all([
+    responseFor(page, 'GET', '/api/v1/config/pending-restart'),
+    page.goto(`${native.gateway.baseURL}/#/settings?tab=sandbox`),
+  ])
+  expect(response.status(), 'the real Settings pending-restart request succeeds').toBe(200)
+  const entries = wire.PendingRestartEntry.array().parse(await response.json())
+  await expect(page.getByRole('heading', { name: 'Sandbox & network', exact: true })).toBeVisible()
+  await expect(page.getByTestId('settings-restart-banner-error')).toHaveCount(0)
+  return entries
+}
+
+test('#2360: Settings shows no restart notice on either unchanged boot but names a saved audit-log change', async ({ browser, native }, info) => {
+  const auditLog = '/api/v1/security/audit-log'
+  for (const phase of ['first boot', 'after restart'] as const) {
+    await test.step(phase, async () => {
+      await usingWidth(browser, native, 1280, async (page) => {
+        const entries = await pendingRestartViaSettings(page, native)
+        await record(info, `${phase} pending restart`, entries)
+        expect(entries.filter(({ key }) => key === 'sandbox.workspace_path_guard'),
+          `${phase}: unchanged Shell workspace limit must not be pending`).toEqual([])
+        expect(entries, `${phase}: no pending restart changes on an unchanged boot`).toEqual([])
+        await expect(page.getByTestId('settings-restart-banner'), `${phase}: no restart notice`).toHaveCount(0)
+      })
+      if (phase === 'first boot') {
+        // Restart the owned process on the same home/port, then use its fresh login jar.
+        await native.gateway.kill9()
+        native.gateway.assertStoppedForFixture()
+        await native.gateway.restart()
+      }
+    })
+  }
+  await test.step('saving an actual restart-gated setting shows the notice', async () => {
+    const { enabled } = await nativeGet(native, auditLog, wire.AuditLogToggle)
+    const edit: AuditLogToggleRequest = { enabled: !enabled }
+    const saved = await nativeWrite(native, 'PUT', auditLog, edit, wire.AuditLogUpdateResponse)
+    expect(saved).toMatchObject({ saved: true, requires_restart: true, applied_enabled: enabled })
+    await usingWidth(browser, native, 1280, async (page) => {
+      const entries = await pendingRestartViaSettings(page, native)
+      await record(info, 'positive control pending restart', entries)
+      expect(entries).toEqual([{
+        key: 'sandbox.audit_log', reason: 'restart_required', applied_value: enabled, persisted_value: edit.enabled,
+      }])
+      const banner = page.getByTestId('settings-restart-banner')
+      await expect(banner).toBeVisible()
+      await banner.getByRole('button', { name: 'Show changes', exact: true }).click()
+      await expect(banner.getByRole('listitem')).toHaveCount(1)
+      await expect(banner.getByText('Audit log', { exact: true })).toBeVisible()
+    })
   })
 })

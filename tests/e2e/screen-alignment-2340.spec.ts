@@ -293,18 +293,57 @@ for (const viewport of [DESKTOP, PHONE]) {
   })
 }
 
-test('CONTROL R4: next/previous still update the complete Calendar range across a year boundary', async ({ browser, native }) => {
+test('CONTROL R4: next/previous still update the complete Calendar range across a year boundary', async ({ browser, native }, info) => {
   const workspace = await workspaceFor(native, 'mia')
-  for (const viewport of [PHONE, DESKTOP]) await usingPage(browser, native, viewport, async (page) => {
-    await page.goto(`${native.gateway.baseURL}/#/workspaces/${workspace.id}/calendar?at=${Date.UTC(2026, 11, 24, 12)}`)
-    const toolbar = page.getByTestId('calendar-toolbar'), title = page.getByTestId('calendar-title')
-    await expect(toolbar).toBeVisible()
-    await toolbar.getByRole('button', { name: 'Go to next period', exact: true }).click()
-    await expect(title).toHaveText(/Dec(?:ember)?\s+28,?\s+2026\s*[–—-]\s*Jan(?:uary)?\s+3,?\s+2027/)
-    await fullyPainted(title, `R4 complete year-crossing date at ${viewport.width}px`)
-    await toolbar.getByRole('button', { name: 'Go to previous period', exact: true }).click()
-    await expect(title).toHaveText(/Dec(?:ember)?\s+21\s*[–—-]\s*27,?\s+2026/)
-  })
+  const at = Date.UTC(2026, 11, 24, 12) // Start within the week before the cross-year week.
+  const priorWeek = /Dec(?:ember)?\s+21\s*[–—-]\s*27,?\s+2026/
+  const workspaceURL = `${native.gateway.baseURL}/#/workspaces/${workspace.id}`
+  const viewports = [PHONE, DESKTOP, { width: 320, height: PHONE.height },
+    { width: 768, height: DESKTOP.height }, { width: 1280, height: DESKTOP.height }]
+  const failures: Error[] = []
+  for (const viewport of viewports) {
+    for (const entry of ['date-link', 'docked'] as const) {
+      const label = `R4 ${entry} ${viewport.width}px`
+      await usingPage(browser, native, viewport, async (page) => {
+        try {
+          if (entry === 'date-link') {
+            await page.goto(`${workspaceURL}/calendar?at=${at}`)
+          } else {
+            // Chat's panel deep link takes no date; control only the browser's clock.
+            await page.clock.setFixedTime(at)
+            await page.goto(`${workspaceURL}/chat?panel=calendar`)
+            await expect(page).toHaveURL(`${workspaceURL}/chat?panel=calendar`)
+          }
+          const scope = entry === 'docked' ? page.getByRole('complementary', { name: 'Calendar', exact: true }) : page
+          const toolbar = scope.getByTestId('calendar-toolbar'), title = scope.getByTestId('calendar-title')
+          await expect(toolbar).toBeVisible()
+          await touchReceipt(page)
+          await expect(title).toHaveText(priorWeek)
+          await toolbar.getByRole('button', { name: 'Go to next period', exact: true }).click()
+          await expect(title).toHaveText(/Dec(?:ember)?\s+28,?\s+2026\s*[–—-]\s*Jan(?:uary)?\s+3,?\s+2027/)
+          await settled(page)
+          const measured = await textGeometry(title)
+          const bounds = await box(toolbar)
+          await attach(info, `${label} date geometry`, { measured, bounds })
+          await fullyPainted(title, `${label}: complete year-crossing date`)
+          expect(measured.glyphs.map(({ char }) => char).join('').replace(/\s/g, ''),
+            `${label}: every date glyph has a nonzero rendered rectangle`).toBe(measured.text.replace(/\s/g, ''))
+          const outside = [measured.bounds, ...measured.glyphs.filter(({ char }) => char.trim())].filter((rect) => (
+            rect.left < bounds.left - EPSILON || rect.right > bounds.right + EPSILON ||
+            rect.top < bounds.top - EPSILON || rect.bottom > bounds.bottom + EPSILON
+          ))
+          expect(outside, `${label}: the title and every date glyph stay inside the toolbar`).toEqual([])
+          await toolbar.getByRole('button', { name: 'Go to previous period', exact: true }).click()
+          await expect(title).toHaveText(priorWeek)
+        } catch (error) {
+          failures.push(new Error(`${label}: ${String(error)}`))
+          await info.attach(`${label} failure`, { contentType: 'image/png', body: await page.screenshot() })
+        }
+      })
+    }
+  }
+  // Visit every width even if one clips. The collected failures still fail the test.
+  if (failures.length) throw new AggregateError(failures, failures.map((error) => error.message).join('\n'))
 })
 
 test('R5/R6: phone gutters, full labels and reachable 44px targets survive every Skills & Tools tab', async ({ browser, native }, info) => {
