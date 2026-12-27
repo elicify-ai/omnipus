@@ -52,6 +52,10 @@ const WIDE_VIEWPORT = { width: 1680, height: 812 };
 const FIXED_TOP_PX = 16;
 const FIXED_END_PX = 8;
 const PLACE_TOLERANCE_PX = 1;
+// After the phone turns there are two width changes, and the list can only
+// stand on whole pixels and rounds at each one, so up to 2 px can remain. This
+// row guards against losing the line, not against rounding.
+const TURN_ROUNDING_TOLERANCE_PX = 2;
 
 const LIST = '[data-testid="virtualized-message-list"]';
 const SIDE_PANEL = '[data-testid="side-panel"]';
@@ -1009,10 +1013,10 @@ async function rotationKeepsTopMessage(panel: Panel) {
   const moved = afterParagraph.top - before.top;
   expect(
     Math.abs(moved),
-    `the same message stays at the top of the view within 1 px: before top ${fmt(before.top)} px, after top ${fmt(afterParagraph.top)} px, ` +
+    `the same message stays at the top of the view within 2 px: before top ${fmt(before.top)} px, after top ${fmt(afterParagraph.top)} px, ` +
     `moved ${fmt(moved)} px; list scrollTop ${fmt(beforeList.scrollTop)} px -> ${fmt(afterList.scrollTop)} px, ` +
     `${fmt(afterList.distanceToEnd)} px from the end`,
-  ).toBeLessThanOrEqual(PLACE_TOLERANCE_PX);
+  ).toBeLessThanOrEqual(TURN_ROUNDING_TOLERANCE_PX);
   console.log(`[row 7] top message ${before.messageId}#${before.paragraphIndex} row top ${fmt(before.rowTop)} -> ${fmt(after.rowTop)} px; paragraph top ${fmt(before.top)} -> ${fmt(afterParagraph.top)} px; scrollTop ${fmt(beforeList.scrollTop)} -> ${fmt(afterList.scrollTop)} px`);
 }
 
