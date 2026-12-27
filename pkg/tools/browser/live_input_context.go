@@ -11,10 +11,11 @@ import (
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
 	"github.com/elicify-ai/omnipus/pkg/logger"
+	"github.com/elicify-ai/omnipus/pkg/tools/browser/webrtc"
 )
 
 // interactiveInputTimeout is the longest one input may run.
-const interactiveInputTimeout = 3 * time.Second
+const interactiveInputTimeout = webrtc.InputLimit
 
 // navigationInputTimeout bounds "Back", reload, stop and opening an address,
 // which arrive as commands and not on the input channels.

@@ -22,9 +22,9 @@ import (
 // control epoch counts reliable, hover, and barrier from zero.
 const maxInputSequence int64 = 1<<53 - 1
 
-// dedicatedInputLimit is the longest an input may wait, and the longest it may
-// run. It is one limit for every kind of input.
-const dedicatedInputLimit = 3 * time.Second
+// InputLimit is the longest an input may wait, and the longest it may run. It is
+// one limit for every kind of input, also where the input is carried out.
+const InputLimit = 3 * time.Second
 
 const (
 	inputDropExpired  = "reliable input queue expired"
@@ -218,7 +218,7 @@ func (q *dedicatedInputQueue) dispatchNext(work context.Context) bool {
 	}
 	budget := q.activeDispatchBudget
 	if budget <= 0 {
-		budget = dedicatedInputLimit
+		budget = InputLimit
 	}
 	q.active, q.activeDeadline = next, time.Now().Add(budget)
 	q.rateRefused.refused.Store(false)
@@ -389,7 +389,7 @@ func (q *dedicatedInputQueue) releaseRetired(work context.Context) bool {
 		if retired == nil || release == nil {
 			return true
 		}
-		ctx, cancel := context.WithTimeout(work, dedicatedInputLimit)
+		ctx, cancel := context.WithTimeout(work, InputLimit)
 		err := release(ctx, retired)
 		cancel()
 		if work.Err() != nil {
@@ -421,61 +421,6 @@ func (q *dedicatedInputQueue) failWith(reason string) {
 	}
 }
 
-// matchingPressRelease reports whether release ends exactly this press and
-// nothing else happened in between.
-func matchingPressRelease(press, release generated.BrowserInputFrame) bool {
-	if (press.Kind != "mouse_down" || release.Kind != "mouse_up") && (press.Kind != "key_down" || release.Kind != "key_up") {
-		return false
-	}
-	if press.ReliableSeq == nil || release.ReliableSeq == nil || *release.ReliableSeq != *press.ReliableSeq+1 ||
-		press.GestureBarrier == nil || release.GestureBarrier == nil || *release.GestureBarrier != *press.GestureBarrier+1 {
-		return false
-	}
-	a, b := press, release
-	if press.Kind == "mouse_down" {
-		if press.Button == nil || (*press.Button != "left" && *press.Button != "middle" && *press.Button != "right") || press.X == nil || press.Y == nil {
-			return false
-		}
-	} else {
-		// Physical identity survives layout-dependent changes to key/keyCode.
-		// Without it, retain the ordinary queue deadline instead of guessing.
-		if press.Code == nil || *press.Code == "" || release.Code == nil || *press.Code != *release.Code {
-			return false
-		}
-		a.Key, b.Key, a.KeyCode, b.KeyCode = nil, nil, nil, nil
-		if release.Text != nil {
-			return false
-		}
-		// Printable text belongs to the press; compare without changing delivery.
-		a.Text = nil
-		modifier := 0
-		switch *press.Code {
-		case "AltLeft", "AltRight":
-			modifier = 1
-		case "ControlLeft", "ControlRight":
-			modifier = 2
-		case "MetaLeft", "MetaRight":
-			modifier = 4
-		case "ShiftLeft", "ShiftRight":
-			modifier = 8
-		}
-		before, after := 0, 0
-		if press.Modifiers != nil {
-			before = *press.Modifiers
-		}
-		if release.Modifiers != nil {
-			after = *release.Modifiers
-		}
-		if before&^modifier != after&^modifier {
-			return false
-		}
-		a.Modifiers, b.Modifiers = nil, nil
-	}
-	a.Kind, b.Kind = "", ""
-	a.ReliableSeq, b.ReliableSeq, a.GestureBarrier, b.GestureBarrier = nil, nil, nil, nil
-	return reflect.DeepEqual(a, b)
-}
-
 // expiryDeadlineLocked is when the running input or the oldest waiting one
 // reaches its limit. An input canceled earlier has no deadline left.
 func (q *dedicatedInputQueue) expiryDeadlineLocked() time.Time {
@@ -484,7 +429,7 @@ func (q *dedicatedInputQueue) expiryDeadlineLocked() time.Time {
 		deadline = q.activeDeadline
 	}
 	if len(q.frames) > 0 {
-		if waiting := q.frames[0].enqueued.Add(dedicatedInputLimit); deadline.IsZero() || waiting.Before(deadline) {
+		if waiting := q.frames[0].enqueued.Add(InputLimit); deadline.IsZero() || waiting.Before(deadline) {
 			deadline = waiting
 		}
 	}
@@ -502,7 +447,7 @@ func (q *dedicatedInputQueue) expireLocked(now time.Time) bool {
 		q.cutOff = true
 		q.cancel()
 		q.dropWaitingLocked(inputDropExpired, now.Sub(q.active.enqueued))
-	case len(q.frames) > 0 && !now.Before(q.frames[0].enqueued.Add(dedicatedInputLimit)):
+	case len(q.frames) > 0 && !now.Before(q.frames[0].enqueued.Add(InputLimit)):
 		q.dropWaitingLocked(inputDropExpired, now.Sub(q.frames[0].enqueued))
 	default:
 		return false
