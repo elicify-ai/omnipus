@@ -21,6 +21,9 @@
 # tool_assembly_duplicate (approved wording,
 # docs/internal/specs/notifications-1857-pending-wording.md), each matched as
 # the exact whole sentence. Anything added around them is checked.
+# The approved server-connection sentence (spec §11.1 LK-8, FR-034) names
+# Omnipus as the thing to check, not as an actor; it is an exception too,
+# in both apostrophe forms, matched as the exact whole sentence.
 #
 # Sentence length, sentence case and units are self-check items of the
 # omnipus-voice skill, not guard checks (VS-6).
@@ -55,6 +58,10 @@ my %w21 = map { $_ => 1 } (
   "The agent\x{2019}s tools could not be made ready because two of them have the same name, so the turn didn\x{2019}t run. Why this happened is not known; if it keeps happening, please report it to the Omnipus.ai team.",
   "The agent'"'"'s tools could not be made ready because two of them have the same name, so the turn didn'"'"'t run. Why this happened is not known; if it keeps happening, please report it to the Omnipus.ai team.",
 );
+my %lk8 = map { $_ => 1 } (
+  "Can\x{2019}t reach the server, and this page has stopped trying. Check that Omnipus is running, then try again.",
+  "Can'"'"'t reach the server, and this page has stopped trying. Check that Omnipus is running, then try again.",
+);
 my $emoji = qr/[\x{1F000}-\x{1FAFF}\x{2600}-\x{27BF}\x{2B00}-\x{2BFF}\x{FE0F}\x{200D}]/;
 
 my ($in_block, $code, $map, $lineno, $scanned, $bad) = (0, "", "", 0, 0, 0);
@@ -84,6 +91,7 @@ while (my $line = <$fh>) {
   elsif ($value =~ /^'"'"'(.*)'"'"'\s*$/) { $value = $1; $value =~ s/'"'"''"'"'/'"'"'/g; }
   $scanned++;
   next if $w21{$value};
+  next if $lk8{$value};
 
   my $text = $value;
   $text =~ s/\Q$d48\E//g;
