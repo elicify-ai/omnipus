@@ -251,6 +251,7 @@ A person in an agent's main chat wants to add another agent; this starts a new g
 5. **Given** the model provider is down, **When** a group is started, **Then** the group opens, the first message goes out at once and the panel says "Invitation context: unavailable".
 6. **Given** the origin chat contains a recognised key or credential, **When** the summary is made, **Then** the recognised value is not in the summary.
 7. **Given** a summary was made, **When** the panel shows "Cost so far", **Then** it includes the summary's cost once.
+   **Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged.
 8. **Given** the summary is still being made, **When** the person sends the first message, **Then** the message is never held; the invited agent simply goes without the summary.
 9. **Given** the first request to a member could not be stored and is retried, or another request reaches the member meanwhile, **When** the requests are delivered, **Then** the member receives the summary exactly once and a request that went out without it never gets it later.
 
@@ -394,7 +395,7 @@ Frames refer to the approved wireframe (`docs/internal/design/1449/`): 1 normal 
 | Attention avatar + "Open <Agent>'s main chat" | - | - | link target unknown: line without link (as the existing "Open main chat" rule: shown when Omnipus can find that main chat) | - | animation while waiting; stops when resolved |
 | Group message box (shared composer, group profile) | disabled with reason "waiting for the group" until the first live view | placeholder "Message the group - type @ to address someone" | blocked reasons (reconnecting, read-only, snapshot pending) in the notice area; upload error on the chip; nothing-to-send refusal | attachments chips with some failed: failed chips marked, others kept | message posted, box cleared |
 | Header Participants button, frame 3 | rendered once the group is known | n/a (a group has at least two agents; the team room may be hidden below two) | - | members unknown: button hidden | avatar stack (3 + "+N") and count; pressed state while the panel is open |
-| Participants panel, frame 4 | skeleton rows while the group record loads | - | group record failed: error line with Retry | cost unpriced: "incomplete" marker; invitation context "generating..." | status per member, links, menu, Add participant, cost, invitation context |
+| Participants panel, frame 4 | skeleton rows while the group record loads | - | group record failed: error line with Retry | cost unpriced: "incomplete" marker; invitation context "generating..." | status per member, links, menu, Add participant, cost, invitation context<br>**Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged. |
 | Invitation context disclosure | "Invitation context: generating..." | n/a | "Invitation context: unavailable" | - | summary text rendered through the shared markdown pipeline |
 | Approval / question cards in the group | as in the normal chat | none | as in the normal chat (expired, cancelled) | several pending: shown one at a time with "+N more" as in the normal chat | card shown with "for group <name>" origin; resolved card closes |
 | Library panel delete confirmation (existing panel, D26) | "Deleting..." on the confirm button, as today | - | partial failure: error naming the file, the file stays listed, Delete can be repeated | - | file without a chat copy: today's dialog; file with a chat copy: the dialog adds that the copy used in chats is deleted too and chats will show the file as unavailable |
@@ -1249,6 +1250,8 @@ Expected values come from this spec, the cited contract schemas and the ADR; nev
 - **Given** the group's allocated cost is flagged unpriced
 - **When** the panel shows "Cost so far"
 - **Then** it shows the amount and an "incomplete" marker
+
+**Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged.
 
 #### Scenario: S-58 The panel closes when the person leaves the group
 **Traces to**: User Story 7, Acceptance Scenario 7
@@ -2238,6 +2241,7 @@ Retired by D21 (stop request and stop outcome datasets); ids are not reused.
 - **FR-044**: System MUST expose the summary text only through the group read used by the panel, and MUST NOT put it into any entry, live update or mirrored chat.
 - **FR-045**: System MUST publish summary status changes (not text) on the group's live metadata, and the open panel MUST refetch the group record on a `ready` change and after every reconnect while its detail may be stale (FR-079), showing "generating", the text, or "Invitation context: unavailable".
 - **FR-046**: System MUST count the summary's cost once into the group's allocated cost ("Cost so far") and record it once in the call-accounting log attributed to the origin agent and its model, only when the call ran. It MUST NOT write any entry, visible or hidden, into the origin chat to carry this cost (D9: the original chat stays unchanged), so per-agent usage totals that are summed from chat sessions do not include it (TD-9, 2026-10-29).
+  **Founder decision 27 Dec 2026: group chats show no money.** This changes only what is shown; server accounting stays unchanged.
 - **FR-047**: System MUST NOT state in the UI, documentation or tests that passwords written in plain prose are removed from the summary (D18).
 
 **Approvals and questions**

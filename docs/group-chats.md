@@ -193,18 +193,21 @@ The **Participants** button at the right end of the header line (up to three mem
 
 The panel shows:
 
-- each member with its [state](#member-states), whether it is muted, and a link to its own main chat;
+- each member with its [state](#member-states), whether it is muted, and a link to its main chat when that chat can be found;
+- former members marked "left the group", without a member menu;
 - a menu per member with **Mute** or **Unmute** and **Remove from group** (not in the team room);
 - **Ask again** for a member whose request was interrupted;
 - **Add participant** (disabled in the team room, with its explanation) and **Delete group** (squads and ad-hoc rooms);
-- **Invitation context**, for a group started from an agent's main chat.
+- **Invitation context**, a summary for a group started from an agent's main chat, or "Invitation context: unavailable" for other groups.
+
+Group chats show no amounts of money. The tokens of the agents' turns are on the [Usage page](using-omnipus-ui.md#where-settings-and-account-live).
 
 ## Invitation context
 
 When you start a group from an agent's main chat with **Add participant**, Omnipus writes a short background summary of that chat (about 200 words) with the starting agent's model, so the invited agents know what the conversation is about. The summary is never posted in the group or in any chat. It is sent once, as quoted background, with each invited agent's first request in the group; the agent you started from does not get it (it already has its chat).
 
-- **Where to read it.** Open the Participants panel: **Invitation context** shows "Invitation context: generating…" while it is being written, then the summary itself (it appears without reloading the page, also if the connection dropped in between). If the summary cannot be fetched, the panel shows an error with **Retry**.
-- **Unavailable.** If it cannot be written — the model provider is down or over quota, it takes longer than 45 seconds, Omnipus restarted while writing it, the group or the starting agent was removed meanwhile, or the chat had nothing to summarise — the panel shows "Invitation context: unavailable" and the group works without it. Groups not started with Add participant show "unavailable" too. Your first message is never held back while the summary is being written; an agent whose first request goes out before the summary is ready simply goes without it.
+- **Where to read it.** Open the Participants panel. It shows "Invitation context: generating…" while the summary is being written. When it is ready, open the **Invitation context** row to read it. You do not need to reload the page, even if the connection dropped while it was being written. If the summary cannot be fetched, opening the row shows an error with **Retry**.
+- **Unavailable.** If it cannot be written — the model provider is down or over quota, it takes longer than 45 seconds, Omnipus restarted while writing it, the starting agent was removed from the group meanwhile, or the chat had nothing to summarise — the panel shows "Invitation context: unavailable" and the group works without it. Groups not started with Add participant show "unavailable" too. Your first message is never held back while the summary is being written; an agent whose first request goes out before the summary is ready simply goes without it.
 - **What it can contain.** The summary is made from at most the newest 40 messages and 16 KiB of the starting chat, of the same workspace only. Secret cards, the results of secret tools and vault content are left out, and recognised keys and credentials (registered secret values and known key formats) are removed before and after the summary is written. **Anything else written in the original chat may appear in it** — including a password typed in plain words, which these filters do not recognise (tracked as issue #1467).
 
 ## Deleting a group
