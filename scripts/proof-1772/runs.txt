@@ -13,7 +13,9 @@
 #done crash-checks E check bash scripts/proof-1772/crash-checks.sh
 #done crash-short release,E page npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config tests/e2e/chat-crash-roundtrip.local.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|mixed saved answers'
 # DEBUG=pw:browser and crash.config.ts only add the page's console to the log. "average changes seen" has a meaning for both-undone only.
-crash-three release*3,both-undone*3,E*3 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line
+#done crash-three release*3,both-undone*3,E*3 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line
+# crash-four: the mixed shape now has separate paragraphs. all-undone is both-undone plus the wait while a person reads older messages.
+crash-four release*3,both-undone*3,all-undone*3,E*3 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line
 
 # side panels
 #done panel-row-2 release,E*10 gateway npx playwright test tests/e2e/chat-panel-keeps-place.spec.ts --config=tests/e2e/chat-panel-keeps-place.local.config.ts -g 'row 2 Library|row 2 Browser'
