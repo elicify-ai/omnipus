@@ -312,7 +312,7 @@ func TestLiveDocumentTransitionCancelsAdmittedOldPictureInput(t *testing.T) {
 		defer cancel()
 		result := make(chan error, 1)
 		go func() {
-			result <- f.lv.dispatchInputContext(ctx, "viewer", inputWithTestPicture(f.before, LiveInput{Kind: "text", Text: "old picture"}))
+			result <- f.lv.dispatchInputContext(ctx, "viewer", LiveInput{Kind: "text", Text: "old picture"})
 		}()
 		<-entered
 		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "next"})

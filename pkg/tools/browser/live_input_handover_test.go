@@ -38,7 +38,7 @@ func TestDedicatedInputHandoverAdmission(t *testing.T) {
 				require.Equal(t, tc.wantHold, held, "ownership must be established before browser dispatch")
 				return nil
 			})
-			picture := installInputTestPicture(t, lv)
+			installInputTestPicture(t, lv)
 			lv.mgr.cfg.TakeControlEnabled = !tc.disabled
 			if !tc.detached {
 				lv.viewers["human"] = struct{}{}
@@ -55,7 +55,7 @@ func TestDedicatedInputHandoverAdmission(t *testing.T) {
 			if tc.stale {
 				cancel()
 			}
-			in := inputWithTestPicture(picture, LiveInput{Kind: tc.kind, Text: "x", Key: "a", Code: "KeyA", KeyCode: 65, Button: "left", HasXY: true, X: 10, Y: 10, CaptureWidth: 800, CaptureHeight: 600, DeltaY: 1, SourceContext: source})
+			in := LiveInput{Kind: tc.kind, Text: "x", Key: "a", Code: "KeyA", KeyCode: 65, Button: "left", HasXY: true, X: 10, Y: 10, CaptureWidth: 800, CaptureHeight: 600, DeltaY: 1, SourceContext: source}
 			err := lv.dispatchInputContext(context.Background(), "human", in)
 			if tc.wantDispatch {
 				require.NoError(t, err)
@@ -84,7 +84,7 @@ func TestDedicatedInputHandoverAdmission(t *testing.T) {
 
 func TestDedicatedInputHandoverNotifiesOwnViewerAcrossRelease(t *testing.T) {
 	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { return nil })
-	picture := installInputTestPicture(t, lv)
+	installInputTestPicture(t, lv)
 	lv.mgr.cfg.TakeControlEnabled = true
 	lv.viewers["human"] = struct{}{}
 	lv.mgr.live.views[lv.sessionID] = lv
@@ -100,7 +100,7 @@ func TestDedicatedInputHandoverNotifiesOwnViewerAcrossRelease(t *testing.T) {
 			t.Fatalf("missing %s notification", want)
 		}
 	}
-	in := inputWithTestPicture(picture, LiveInput{Kind: "text", Text: "x", SourceContext: context.Background()})
+	in := LiveInput{Kind: "text", Text: "x", SourceContext: context.Background()}
 	require.NoError(t, lv.dispatchInputContext(context.Background(), "human", in))
 	next("controlling")
 	require.NoError(t, lv.dispatchInputContext(context.Background(), "human", in))
