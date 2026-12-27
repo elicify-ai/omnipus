@@ -199,40 +199,47 @@ func TestLiveDocumentQueuedEventRetiresPictureWhenProcessed(t *testing.T) {
 }
 
 func TestLiveDocumentListenerNeverWaitsForManagerAndFailsClosedOnOverflow(t *testing.T) {
-	f := newDocumentEventFixture(t)
-	f.watch.events = make(chan liveDocumentEvent, 1)
-	ctx, cancel := context.WithCancel(f.watch.ctx)
-	defer cancel()
-	f.watch.ctx, f.watch.cancel = ctx, cancel
-	f.mgr.mu.Lock()
-	done := make(chan struct{})
-	go func() {
-		f.watch.enqueue(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "first"})
-		f.watch.enqueue(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "second"})
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(time.Second):
+	synctest.Test(t, func(t *testing.T) {
+		f := newDocumentEventFixture(t)
+		f.watch.events = make(chan liveDocumentEvent, 1)
+		ctx, cancel := context.WithCancel(f.watch.ctx)
+		defer cancel()
+		f.watch.ctx, f.watch.cancel = ctx, cancel
+		f.mgr.mu.Lock()
+		done := make(chan struct{})
+		go func() {
+			f.watch.enqueue(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "first"})
+			f.watch.enqueue(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "second"})
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			f.mgr.mu.Unlock()
+			t.Fatal("protocol reader waited for a browser command's manager lock")
+		}
 		f.mgr.mu.Unlock()
-		t.Fatal("protocol reader waited for a browser command's manager lock")
-	}
-	f.mgr.mu.Unlock()
-	require.True(t, f.watch.failed.Load())
-	require.ErrorIs(t, f.watch.ctx.Err(), context.Canceled)
-	require.Len(t, f.watch.events, 1, "overflow must leave the admitted event visible to the stopped observer")
+		synctest.Wait()
+		require.True(t, f.watch.failed.Load())
+		require.ErrorIs(t, f.watch.ctx.Err(), context.Canceled)
+		require.Len(t, f.watch.events, 1, "overflow must leave the admitted event visible to the stopped observer")
+		require.True(t, documentChangeOpen(f.cs), "overflow must open a page change before marking the watcher stopped")
+	})
 }
 
 func TestLiveDocumentInitializationRetainsItsOriginalWork(t *testing.T) {
 	for _, scenario := range []string{"new input", "ignored subframe", "no history", "failure after replacement"} {
 		t.Run(scenario, func(t *testing.T) {
+			const failure = "original initialization failed"
+			var logs string
+			if scenario == "failure after replacement" {
+				logs = recordDocumentDiagnostics(t)
+			}
 			synctest.Test(t, func(t *testing.T) {
 				f := newDocumentEventFixture(t)
 				f.watch.frameID, f.watch.loaderID = "", ""
 				f.watch.events = make(chan liveDocumentEvent, 16)
 				entered, finishRead, initialized := make(chan struct{}), make(chan struct{}), make(chan struct{})
-				statuses := make(chan string, 4)
-				f.lv.statusSinks = map[string]StatusSink{"viewer": func(message string) { statuses <- message }}
 				var first atomic.Bool
 				previous := f.lv.runCDP
 				f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
@@ -241,7 +248,7 @@ func TestLiveDocumentInitializationRetainsItsOriginalWork(t *testing.T) {
 							close(entered)
 							<-finishRead
 							if scenario == "failure after replacement" {
-								return errors.New("original initialization failed")
+								return errors.New(failure)
 							}
 							return action.Do(ctx, liveInputExecutor(func(_ context.Context, method string, params, result any) error {
 								if method != "Page.getFrameTree" {
@@ -285,7 +292,8 @@ func TestLiveDocumentInitializationRetainsItsOriginalWork(t *testing.T) {
 				case "ignored subframe", "no history":
 					require.Len(t, f.commands, 1, "initial discovery left a safe unchanged page pending")
 				case "failure after replacement":
-					require.Empty(t, statuses, "old initialization error was reported against replacement capture")
+					require.Zero(t, countDocumentDiagnostics(t, logs, documentDiagnosticContains(failure)), "obsolete discovery failure must not be logged as the replacement's failure")
+					require.Empty(t, f.commands, "obsolete discovery sent a capture request after replacement")
 				}
 			})
 		})

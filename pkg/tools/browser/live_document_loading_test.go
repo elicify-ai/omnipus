@@ -13,12 +13,11 @@ import (
 func TestLiveDocumentProvisionalWaitIsNotPictureFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newDocumentEventFixture(t)
-		statuses := make(chan string, 4)
-		f.lv.statusSinks = map[string]StatusSink{"viewer": func(message string) { statuses <- message }}
 		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "pending"})
-		time.Sleep(15 * time.Second)
+		<-time.After(15 * time.Second)
 		synctest.Wait()
-		require.Empty(t, statuses, "provisional navigation emitted a persistent error")
+		require.True(t, documentChangeOpen(f.cs), "provisional navigation must still own its unfinished page change")
+		require.Empty(t, documentRecaptures(f), "provisional navigation must not request a picture")
 		f.watch.mu.Lock()
 		reported := f.watch.work.failureReported
 		f.watch.mu.Unlock()
@@ -54,18 +53,20 @@ func TestLiveDocumentLateCommitGetsFreshBoundedPaintBudget(t *testing.T) {
 }
 
 func TestLiveDocumentOldNavigationTimerCannotFailFreshPaint(t *testing.T) {
+	logs := recordDocumentDiagnostics(t)
 	synctest.Test(t, func(t *testing.T) {
 		f := newDocumentEventFixture(t)
-		statuses := make(chan string, 4)
-		f.lv.statusSinks = map[string]StatusSink{"viewer": func(message string) { statuses <- message }}
 		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "pending"})
-		time.Sleep(14 * time.Second)
+		<-time.After(14 * time.Second)
 		f.commit("pending")
 		<-f.paintEntered
-		time.Sleep(2 * time.Second)
+		<-time.After(2 * time.Second)
 		synctest.Wait()
-		require.Empty(t, statuses, "old provisional timer reported against current paint")
+		require.Zero(t, countDocumentDiagnostics(t, logs, documentPaintTimedOut), "old provisional timer failed current paint before its own deadline")
+		require.True(t, documentChangeOpen(f.cs), "the current paint must retain the open page change")
 		close(f.paint)
+		synctest.Wait()
+		confirmOneRecoveryPicture(t, f)
 	})
 }
 

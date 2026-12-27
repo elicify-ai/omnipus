@@ -10,10 +10,12 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestLiveDocumentStaleRecoveryIsBoundedAndFailureReportedOnce(t *testing.T) {
+func TestLiveDocumentStalePaintReconcilesOnceAndLogsOncePerRound(t *testing.T) {
+	logs := recordDocumentDiagnostics(t)
 	synctest.Test(t, func(t *testing.T) {
 		f := newDocumentEventFixture(t)
 		statuses := make(chan string, 4)
@@ -34,11 +36,21 @@ func TestLiveDocumentStaleRecoveryIsBoundedAndFailureReportedOnce(t *testing.T) 
 		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "first"})
 		f.commit("first")
 		synctest.Wait()
-		require.Equal(t, int32(2), paints.Load(), "reconciliation must attempt fresh paint once, not abandon or loop")
-		require.Len(t, statuses, 1, "terminal paint failure not reported exactly once")
-		time.Sleep(15 * time.Second)
+		<-time.After(pagePicturePaintWindow - time.Nanosecond)
 		synctest.Wait()
-		require.Len(t, statuses, 1, "watchdog repeated an already reported terminal failure")
+		require.Equal(t, int32(2), paints.Load(), "reconciliation must attempt fresh paint once, not abandon or loop")
+		cause := documentDiagnosticContains(ErrStaleCaptureFrame.Error())
+		assert.Equal(t, 1, countDocumentDiagnostics(t, logs, cause), "the failed reconciliation round must log its cause exactly once")
+		assert.Empty(t, statuses, "the failed reconciliation round must not send a viewer error")
+		<-time.After(time.Nanosecond)
+		synctest.Wait()
+		assert.Equal(t, int32(4), paints.Load(), "the deadline must give the second round one paint and one reconciliation")
+		<-time.After(2 * pagePicturePaintWindow)
+		synctest.Wait()
+		assert.Equal(t, int32(4), paints.Load(), "no third round may follow the second failed reconciliation")
+		assert.Equal(t, 2, countDocumentDiagnostics(t, logs, cause), "log exactly once for each failed round even after the timer")
+		assert.Empty(t, statuses, "neither round may send a viewer error")
+		require.True(t, documentChangeOpen(f.cs), "the failed page change must stay open for Retry")
 		require.False(t, f.cs.FrameState().Ready)
 	})
 }
