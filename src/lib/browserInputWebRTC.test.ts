@@ -2,10 +2,12 @@ import { browserInputProtocol, decodeBrowserInput } from './browserInputCodec'
 import { describe, it, expect, vi } from 'vitest'
 import { BrowserInputWebRTCSession } from './browserInputWebRTC'
 
+const inputOfferWithAddress = 'offer-sdp\r\na=candidate:1 1 UDP 2122260223 192.0.2.10 12345 typ host\r\n'
+
 function setup(onFailure?: () => boolean, automatic: { automaticRecoveryIdentity?: () => string | null; onAutomaticRecovery?: () => void } = {}) {
   const channels: Record<string, { readyState: string; bufferedAmount: number; send: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; onopen?: () => void; onclose?: () => void }> = {}
   const pc = {
-    iceGatheringState: 'complete', connectionState: 'new', localDescription: { sdp: 'offer-sdp' },
+    iceGatheringState: 'complete', connectionState: 'new', localDescription: { sdp: inputOfferWithAddress },
     createDataChannel: vi.fn((label: string) => channels[label] = { readyState: 'open', bufferedAmount: 0, send: vi.fn(), close: vi.fn() }),
     createOffer: vi.fn(async () => ({ type: 'offer', sdp: 'offer-sdp' })),
     setLocalDescription: vi.fn(async () => {}), setRemoteDescription: vi.fn(async () => {}),
@@ -33,7 +35,7 @@ function pendingGatherPc() {
   return {
     iceGatheringState: 'gathering' as string,
     connectionState: 'new',
-    localDescription: { sdp: 'offer-sdp' },
+    localDescription: { sdp: inputOfferWithAddress },
     createDataChannel: vi.fn(() => ({ readyState: 'connecting', bufferedAmount: 0, send: vi.fn(), close: vi.fn() })),
     createOffer: vi.fn(async () => ({ type: 'offer', sdp: 'offer-sdp' })),
     setLocalDescription: vi.fn(async () => {}),
@@ -45,7 +47,7 @@ function pendingGatherPc() {
 }
 
 describe('BrowserInputWebRTCSession — ICE gathering bound (parity with the media path)', () => {
-  it('sends the offer after the ICE-gathering bound elapses even if gathering never completes', async () => {
+  it('sends the offer with a gathered address after the deadline even if gathering never completes', async () => {
     vi.useFakeTimers()
     try {
       const pc = pendingGatherPc()
@@ -65,9 +67,37 @@ describe('BrowserInputWebRTCSession — ICE gathering bound (parity with the med
 
       await vi.advanceTimersByTimeAsync(50)
 
-      expect(offer).toHaveBeenCalledWith({ sdp: 'offer-sdp', offer_id: 1, input_epoch: 1, control_epoch: 0 })
+      expect(offer).toHaveBeenCalledWith({ sdp: inputOfferWithAddress, offer_id: 1, input_epoch: 1, control_epoch: 0 })
       machine.stop()
     } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('fails without sending an offer when no address is found by twelve seconds', async () => {
+    vi.useFakeTimers()
+    const pc = Object.assign(pendingGatherPc(), { localDescription: { sdp: 'offer-sdp' } })
+    const pcFactory = vi.fn(() => pc as unknown as RTCPeerConnection)
+    const offer = vi.fn(() => true)
+    const onState = vi.fn()
+    const machine = new BrowserInputWebRTCSession({ pcFactory, sendOffer: offer, onState })
+    try {
+      machine.start()
+      await vi.advanceTimersByTimeAsync(11_999)
+      expect(offer.mock.calls, 'offers before the gathering deadline').toEqual([])
+      expect(onState.mock.calls).toEqual([['connecting', undefined]])
+
+      await vi.advanceTimersByTimeAsync(1)
+      expect(offer.mock.calls, 'offers at the deadline with no address').toEqual([])
+      expect(onState.mock.calls).toEqual([
+        ['connecting', undefined], ['failed', 'Could not negotiate the input connection. Retry input.'],
+      ])
+      expect(machine.state).toBe('failed')
+      expect(pcFactory).toHaveBeenCalledTimes(1)
+      expect(pc.close).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      machine.stop()
       vi.useRealTimers()
     }
   })
@@ -91,7 +121,7 @@ describe('BrowserInputWebRTCSession — ICE gathering bound (parity with the med
       await vi.advanceTimersByTimeAsync(0)
 
       expect(offer).toHaveBeenCalledTimes(1)
-      expect(offer).toHaveBeenCalledWith({ sdp: 'offer-sdp', offer_id: 1, input_epoch: 1, control_epoch: 0 })
+      expect(offer).toHaveBeenCalledWith({ sdp: inputOfferWithAddress, offer_id: 1, input_epoch: 1, control_epoch: 0 })
 
       // The 5s bound must never fire on top of the already-sent offer.
       await vi.advanceTimersByTimeAsync(5000)
@@ -132,7 +162,7 @@ it('uses the same default STUN path as video without a gateway relay', async () 
   const pc = {
     iceGatheringState: 'complete',
     connectionState: 'new',
-    localDescription: { sdp: 'offer-sdp' },
+    localDescription: { sdp: inputOfferWithAddress },
     createDataChannel: vi.fn(() => ({ readyState: 'connecting', bufferedAmount: 0, send: vi.fn(), close: vi.fn() })),
     createOffer: vi.fn(async () => ({ type: 'offer', sdp: 'offer-sdp' })),
     setLocalDescription: vi.fn(async () => {}),
@@ -156,7 +186,7 @@ it('uses the same default STUN path as video without a gateway relay', async () 
 it('keeps default STUN while replacing gateway relays and ignoring empty URLs', async () => {
   const seen: RTCConfiguration[] = []
   const pc = {
-    iceGatheringState: 'complete', connectionState: 'new', localDescription: { sdp: 'offer-sdp' },
+    iceGatheringState: 'complete', connectionState: 'new', localDescription: { sdp: inputOfferWithAddress },
     createDataChannel: vi.fn(() => ({ readyState: 'connecting', bufferedAmount: 0, send: vi.fn(), close: vi.fn() })),
     createOffer: vi.fn(async () => ({ type: 'offer', sdp: 'offer-sdp' })),
     setLocalDescription: vi.fn(async () => {}), close: vi.fn(),
@@ -189,7 +219,7 @@ describe('dedicated input contract', () => {
   it('negotiates only the two specified data channels and applies an exact answer', async () => {
     const s = setup(); await s.connect()
     expect(s.pc.createDataChannel.mock.calls).toEqual([['input-reliable', { ordered: true, protocol: browserInputProtocol }], ['input-hover', { ordered: false, maxRetransmits: 0, protocol: browserInputProtocol }]])
-    expect(s.offer.mock.calls).toEqual([[{ sdp: 'offer-sdp', offer_id: 1, input_epoch: 1, control_epoch: 0 }]])
+    expect(s.offer.mock.calls).toEqual([[{ sdp: inputOfferWithAddress, offer_id: 1, input_epoch: 1, control_epoch: 0 }]])
     expect(s.pc.setRemoteDescription.mock.calls).toEqual([[{ type: 'answer', sdp: 'answer-sdp' }]])
     s.machine.stop()
   })
@@ -250,7 +280,7 @@ it('ignores an old offer rejection after a fresh peer starts', async () => {
   rejectOld(new Error('retired transport'))
   await Promise.resolve(); await Promise.resolve()
   expect(s.machine.state).toBe('connecting')
-  expect(s.offer.mock.calls[0]).toEqual([{ sdp: 'offer-sdp', offer_id: 2, input_epoch: 2, control_epoch: 0 }])
+  expect(s.offer.mock.calls[0]).toEqual([{ sdp: inputOfferWithAddress, offer_id: 2, input_epoch: 2, control_epoch: 0 }])
   s.machine.stop()
 })
 
@@ -340,7 +370,7 @@ it.each(['createOffer', 'setLocalDescription', 'gather'] as const)('acknowledges
   s.pc.iceGatheringState = 'complete'
   expect(s.machine.applyControlAck({ type: 'browser_input_control_ack', session_id: 'session', input_epoch: 0, control_epoch: 1, ok: true })).toBe(true)
   release()
-  await vi.waitFor(() => expect(s.offer.mock.calls).toEqual([[{ sdp: 'offer-sdp', offer_id: 2, input_epoch: 2, control_epoch: 1 }]]))
+  await vi.waitFor(() => expect(s.offer.mock.calls).toEqual([[{ sdp: inputOfferWithAddress, offer_id: 2, input_epoch: 2, control_epoch: 1 }]]))
   s.machine.applyAnswer({ type: 'browser_input_answer', session_id: 'session', offer_id: 1, input_epoch: 1, control_epoch: 0, sdp: 'retired' })
   expect(s.pc.setRemoteDescription).not.toHaveBeenCalled()
   s.machine.applyAnswer({ type: 'browser_input_answer', session_id: 'session', offer_id: 2, input_epoch: 2, control_epoch: 1, sdp: 'fresh' })
@@ -383,7 +413,7 @@ describe('failed input retirement over the ordered control socket', () => {
     expect(s.offer).toHaveBeenCalledTimes(1)
     s.machine.start()
     await vi.waitFor(() => expect(s.offer).toHaveBeenCalledTimes(2))
-    expect(s.offer.mock.calls.at(-1)).toEqual([{ sdp: 'offer-sdp', offer_id: 2, input_epoch: 2, control_epoch: 1 }])
+    expect(s.offer.mock.calls.at(-1)).toEqual([{ sdp: inputOfferWithAddress, offer_id: 2, input_epoch: 2, control_epoch: 1 }])
     s.machine.stop()
   })
   it('queues explicit Retry behind only the matching retirement acknowledgment', async () => {

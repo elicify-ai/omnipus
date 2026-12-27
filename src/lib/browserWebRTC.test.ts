@@ -176,14 +176,17 @@ function makeFakeDataChannel(): FakeDataChannel {
   }
 }
 
-function makeFakePc(): FakePc {
+const fakeHostCandidate = 'a=candidate:1 1 UDP 2122260223 192.0.2.10 12345 typ host'
+const fakeMediaOfferSdp = `fake-offer-sdp\r\n${fakeHostCandidate}\r\n`
+
+function makeFakePc(gatheredSdp = fakeMediaOfferSdp): FakePc {
   const dc = makeFakeDataChannel()
   const pc: FakePc = {
     addTransceiver: vi.fn(),
     createDataChannel: vi.fn(() => dc),
     createOffer: vi.fn(async () => ({ type: 'offer', sdp: 'fake-offer-sdp' })),
     setLocalDescription: vi.fn(async (desc: { sdp: string; type: string }) => {
-      pc.localDescription = desc
+      pc.localDescription = desc.sdp === 'fake-offer-sdp' ? { ...desc, sdp: gatheredSdp } : desc
     }),
     setRemoteDescription: vi.fn(async () => undefined),
     close: vi.fn(),
@@ -253,7 +256,7 @@ describe('BrowserWebRTCSession — happy path', () => {
     pc.onicegatheringstatechange?.()
     await flush()
 
-    expect(sendOffer).toHaveBeenCalledWith({ sdp: 'fake-offer-sdp', offer_id: 1 })
+    expect(sendOffer).toHaveBeenCalledWith({ sdp: fakeMediaOfferSdp, offer_id: 1 })
     expect(machine.state).toBe('offering') // still waiting for the answer
 
     machine.applyAnswer({ type: 'browser_webrtc_answer', sdp: 'fake-answer-sdp', capture_id: 'capture-1', capture_generation: 1, offer_id: 1 })
@@ -1053,7 +1056,7 @@ describe('BrowserWebRTCSession — sendOffer failure (MED, fix-wave B)', () => {
     machine.start(sendOffer)
     await driveToOfferSent(pc)
 
-    expect(sendOffer).toHaveBeenCalledWith({ sdp: 'fake-offer-sdp', offer_id: 1 })
+    expect(sendOffer).toHaveBeenCalledWith({ sdp: fakeMediaOfferSdp, offer_id: 1 })
     expect(onFallback).toHaveBeenCalledWith('offer-send-failed')
     expect(machine.state).toBe('fallback')
     expect(pc.close).toHaveBeenCalled()
@@ -1112,7 +1115,7 @@ describe('BrowserWebRTCSession — ICE gathering timeout (LOW, fix-wave B)', () 
   it('refuses to ship an offer with ZERO gathered candidates — falls back honestly instead of shipping it', async () => {
     vi.useFakeTimers()
     try {
-      const pc = makeFakePc() // default fake offer sdp has no a=candidate: lines at all
+      const pc = makeFakePc('fake-offer-sdp')
       const sendOffer = vi.fn(() => true)
       const onFallback = vi.fn()
       const machine = new BrowserWebRTCSession({
@@ -1176,7 +1179,7 @@ describe('BrowserWebRTCSession — ICE gathering timeout (LOW, fix-wave B)', () 
       pc.onicegatheringstatechange?.()
       await vi.advanceTimersByTimeAsync(0)
 
-      expect(sendOffer).toHaveBeenCalledWith({ sdp: 'fake-offer-sdp', offer_id: 1 })
+      expect(sendOffer).toHaveBeenCalledWith({ sdp: fakeMediaOfferSdp, offer_id: 1 })
     } finally {
       vi.useRealTimers()
     }
@@ -1453,7 +1456,7 @@ describe('BrowserWebRTCSession — capture and attempt identity', () => {
     expected.captureId = 'mutated-by-caller'
     expected.generation = 3
     await driveToOfferSent(pc)
-    expect(send.mock.calls).toEqual([[{ sdp: 'fake-offer-sdp', offer_id: 1, capture_id: 'capture-current', capture_generation: 2 }]])
+    expect(send.mock.calls).toEqual([[{ sdp: fakeMediaOfferSdp, offer_id: 1, capture_id: 'capture-current', capture_generation: 2 }]])
     const answer = { type: 'browser_webrtc_answer' as const, sdp: 'answer', offer_id: 1, capture_id: 'capture-current', capture_generation: 2 }
     expect(machine.applyAnswer({ ...answer, capture_id: 'capture-old' })).toBe(false)
     expect(machine.applyAnswer({ ...answer, capture_generation: 1 })).toBe(false)
@@ -1595,4 +1598,670 @@ it('owns opt-in receiver diagnostics for exactly the media peer lifetime', async
     machine.stop(); vi.useRealTimers(); window.history.replaceState({}, '', '/')
     delete window.__omnipusVideoDiagnostics
   }
+})
+
+const gatheringDeadlineMs = 12_000
+const addressGraceMs = 500
+const firstRetryMs = 1_000
+const retryDelaysMs = [1_000, 2_000, 4_000, 8_000, 16_000, 32_000, 64_000, 128_000, 256_000]
+const maxAttempts = 9
+const disconnectedGraceMs = 15_000
+const relayConfig: RTCConfiguration = { iceServers: [{ urls: ['turn:relay.example.test:3478'] }] }
+const stunCandidate = 'a=candidate:2 1 UDP 1686052607 198.51.100.10 12345 typ srflx raddr 192.0.2.10 rport 12345'
+const relayCandidate = 'a=candidate:3 1 UDP 16777215 203.0.113.10 12345 typ relay raddr 198.51.100.10 rport 12345'
+
+function candidateSdp(...addresses: string[]) {
+  return ['fake-offer-sdp', ...addresses].join('\r\n') + (addresses.length ? '\r\n' : '')
+}
+
+function makeGatheringPeer(config: RTCConfiguration) {
+  const pc = Object.assign(new EventTarget(), makeFakePc(candidateSdp()), {
+    iceGatheringState: 'gathering',
+    onicecandidate: null as ((event: RTCPeerConnectionIceEvent) => void) | null,
+    getConfiguration: () => config,
+  })
+  const channel = Object.assign(new EventTarget(), pc.dataChannel)
+  pc.createDataChannel.mockReturnValue(channel)
+  pc.setLocalDescription.mockImplementation(async (description: NonNullable<FakePc['localDescription']>) => {
+    pc.localDescription = description
+  })
+  return Object.assign(pc, { dataChannel: channel })
+}
+
+type GatheringPeer = ReturnType<typeof makeGatheringPeer>
+type ConnectionEvent =
+  | { kind: 'unsteady' }
+  | { kind: 'dropped'; reason: string; cause: 'network_lost' | 'no_answer' | 'server_closed' | 'other'; retrying: boolean; detail?: string }
+  | { kind: 'trying-again'; attempt: number; maxAttempts: number; inMs: number }
+  | { kind: 'back'; attempts: number; downMs: number }
+
+const unsteady: ConnectionEvent = { kind: 'unsteady' }
+const drop = (reason: string, cause: Extract<ConnectionEvent, { kind: 'dropped' }>['cause'], retrying = true): ConnectionEvent =>
+  ({ kind: 'dropped', reason, cause, retrying })
+const retry = (attempt: number, inMs: number): ConnectionEvent => ({ kind: 'trying-again', attempt, maxAttempts, inMs })
+const back = (attempts: number, downMs: number): ConnectionEvent => ({ kind: 'back', attempts, downMs })
+const advance = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+
+function updateGathering(peer: GatheringPeer, ...addresses: string[]) {
+  peer.localDescription = { type: 'offer', sdp: candidateSdp(...addresses) }
+  const line = addresses.at(-1)
+  const event = Object.assign(new Event('icecandidate'), {
+    candidate: line ? { candidate: line.slice(2) } : null,
+  }) as RTCPeerConnectionIceEvent
+  peer.onicecandidate?.(event)
+  peer.dispatchEvent(event)
+}
+
+async function finishGathering(peer: GatheringPeer) {
+  peer.iceGatheringState = 'complete'
+  peer.onicegatheringstatechange?.()
+  peer.dispatchEvent(new Event('icegatheringstatechange'))
+  const event = Object.assign(new Event('icecandidate'), { candidate: null }) as RTCPeerConnectionIceEvent
+  peer.onicecandidate?.(event)
+  peer.dispatchEvent(event)
+  await advance(0)
+}
+
+function reportIce(peer: GatheringPeer, state: RTCIceConnectionState) {
+  peer.iceConnectionState = state
+  peer.oniceconnectionstatechange?.()
+  peer.dispatchEvent(new Event('iceconnectionstatechange'))
+}
+
+function closeInputChannel(peer: GatheringPeer) {
+  peer.dataChannel.readyState = 'closed'
+  peer.dataChannel.onclose?.()
+  peer.dataChannel.dispatchEvent(new Event('close'))
+}
+
+describe('live browser connection', () => {
+  const sessions: BrowserWebRTCSession[] = []
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  })
+
+  afterEach(() => {
+    try {
+      sessions.forEach(session => session.stop())
+      expect(vi.getTimerCount(), 'timers still running after stop').toBe(0)
+    } finally {
+      sessions.length = 0
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
+
+  function harness({ config = {}, ...options }: { config?: RTCConfiguration; retryDelayMs?: number } = {}) {
+    const peers: GatheringPeer[] = []
+    const createPeer = vi.fn(() => {
+      const peer = makeGatheringPeer(config)
+      peers.push(peer)
+      return asRTCPeerConnection(peer)
+    })
+    const session = new BrowserWebRTCSession({ ...options, pcFactory: createPeer })
+    sessions.push(session)
+    const send = vi.fn(() => true)
+    const events: ConnectionEvent[] = []
+    const peerCountsAtEvent: number[] = []
+    const closedPeersAtEvent: number[] = []
+    const timersAtEvent: number[] = []
+    // The test can load before the callback exists, but an absent callback cannot prove silence.
+    const observer = session as BrowserWebRTCSession & { onConnectionEvent?: (cb: (event: ConnectionEvent) => void) => void }
+    let onEvent: ((event: ConnectionEvent) => void) | undefined
+    observer.onConnectionEvent?.(event => {
+      events.push(event)
+      peerCountsAtEvent.push(peers.length)
+      closedPeersAtEvent.push(peers.filter(peer => peer.close.mock.calls.length > 0).length)
+      timersAtEvent.push(vi.getTimerCount())
+      onEvent?.(event)
+    })
+    function expectEvents(expected: ConnectionEvent[]) {
+      expect(typeof observer.onConnectionEvent, 'no connection events are reported').toBe('function')
+      expect(events, 'complete connection event sequence').toStrictEqual(expected)
+    }
+    function expectOffers(...sdps: string[]) {
+      expect(send.mock.calls, 'offers sent').toEqual(sdps.map((sdp, i) => [{ sdp, offer_id: i + 1 }]))
+    }
+    async function start() {
+      session.start(send)
+      await advance(0)
+      expect(createPeer).toHaveBeenCalledTimes(1)
+      return peers[0]
+    }
+    async function readyOffer(peer: GatheringPeer) {
+      updateGathering(peer, fakeHostCandidate)
+      await finishGathering(peer)
+    }
+    async function answer(peer: GatheringPeer, offerId: number) {
+      expect(session.applyAnswer({
+        type: 'browser_webrtc_answer', sdp: 'answer', offer_id: offerId,
+        capture_id: 'picture', capture_generation: 1,
+      }), 'the answer belongs to this attempt').toBe(true)
+      await advance(0)
+      expect(peer.setRemoteDescription.mock.calls).toEqual([[{ type: 'answer', sdp: 'answer' }]])
+    }
+    return {
+      session, send, peers, peerCountsAtEvent, closedPeersAtEvent, timersAtEvent,
+      start, expectEvents, expectOffers, readyOffer, answer,
+      reportsConnectionEvents: typeof observer.onConnectionEvent === 'function',
+      onEvent: (callback: (event: ConnectionEvent) => void) => { onEvent = callback },
+    }
+  }
+
+  it('sends one offer at one second when the first address arrives at half a second and gathering never ends', async () => {
+    const h = harness()
+    const peer = await h.start()
+    await advance(500)
+    updateGathering(peer, fakeHostCandidate)
+    await advance(499)
+    h.expectOffers()
+    await advance(1)
+    h.expectOffers(fakeMediaOfferSdp)
+    await advance(gatheringDeadlineMs)
+    h.expectOffers(fakeMediaOfferSdp)
+    expect(h.peers).toHaveLength(1)
+  })
+
+  it('does not send another offer when further addresses arrive after twelve seconds', async () => {
+    const h = harness()
+    const peer = await h.start()
+    await advance(500)
+    updateGathering(peer, fakeHostCandidate)
+    await advance(499)
+    h.expectOffers()
+    await advance(1)
+    h.expectOffers(fakeMediaOfferSdp)
+    await advance(gatheringDeadlineMs - 1_000 + 1)
+    updateGathering(peer, fakeHostCandidate, stunCandidate)
+    await finishGathering(peer)
+    h.expectOffers(fakeMediaOfferSdp)
+    expect(h.peers).toHaveLength(1)
+  })
+
+  it('sends one offer as soon as gathering ends inside the address grace period', async () => {
+    const h = harness()
+    const peer = await h.start()
+    updateGathering(peer, fakeHostCandidate)
+    await advance(addressGraceMs - 1)
+    h.expectOffers()
+    await finishGathering(peer)
+    h.expectOffers(fakeMediaOfferSdp)
+    await advance(gatheringDeadlineMs)
+    h.expectOffers(fakeMediaOfferSdp)
+    expect(h.peers).toHaveLength(1)
+  })
+
+  it('includes an address found at eleven point eight seconds in the offer at twelve seconds', async () => {
+    const h = harness()
+    const peer = await h.start()
+    await advance(11_800)
+    updateGathering(peer, fakeHostCandidate)
+    await advance(199)
+    h.expectOffers()
+    await advance(1)
+    h.expectOffers(fakeMediaOfferSdp)
+    await advance(1)
+    h.expectOffers(fakeMediaOfferSdp)
+    expect(h.peers).toHaveLength(1)
+  })
+
+  it('refuses an empty offer at the deadline and does not report failure before it', async () => {
+    const h = harness()
+    // The existing observer exposes this guard on versions without connection events.
+    const fallback = vi.fn()
+    if (!h.reportsConnectionEvents) {
+      const legacy = h.session as { onFallback?: (cb: (reason: string) => void) => void }
+      expect(typeof legacy.onFallback, 'no connection events or fallback reports').toBe('function')
+      legacy.onFallback?.(fallback)
+    }
+    const peer = await h.start()
+    await advance(gatheringDeadlineMs - 1)
+    h.expectOffers()
+    if (h.reportsConnectionEvents) h.expectEvents([])
+    else expect(fallback.mock.calls).toEqual([])
+    await advance(1)
+    h.expectOffers()
+    if (h.reportsConnectionEvents) h.expectEvents([drop('ice-gathering-empty', 'network_lost'), retry(1, firstRetryMs)])
+    else expect(fallback.mock.calls).toEqual([['ice-gathering-empty']])
+    expect(peer.close).toHaveBeenCalledTimes(1)
+    expect(h.peers).toHaveLength(1)
+    h.session.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('refuses an empty offer immediately when gathering ends at one second', async () => {
+    const h = harness()
+    const peer = await h.start()
+    await advance(999)
+    h.expectOffers()
+    await advance(1)
+    await finishGathering(peer)
+    h.expectOffers()
+    h.expectEvents([drop('ice-gathering-empty', 'network_lost'), retry(1, firstRetryMs)])
+    expect(peer.close).toHaveBeenCalledTimes(1)
+    expect(h.peers).toHaveLength(1)
+  })
+
+  it.each([
+    { kind: 'loopback', addresses: ['127.0.0.2', '::1'] },
+    { kind: 'the IPv4 unspecified address', addresses: ['0.0.0.0'] },
+    { kind: 'the IPv6 unspecified address', addresses: ['::'] },
+  ])('refuses an offer with only $kind', async ({ addresses }) => {
+    const h = harness()
+    const peer = await h.start()
+    updateGathering(peer, ...addresses.map(address => fakeHostCandidate.replace('192.0.2.10', address)))
+    await advance(gatheringDeadlineMs - 1)
+    h.expectOffers()
+    await advance(1)
+    h.expectOffers()
+    h.expectEvents([drop('ice-gathering-empty', 'network_lost'), retry(1, firstRetryMs)])
+    expect(peer.close).toHaveBeenCalledTimes(1)
+    expect(h.peers).toHaveLength(1)
+  })
+
+  it.each([
+    ['a hidden local name', fakeHostCandidate.replace('192.0.2.10', 'camera.local')],
+    ['a STUN address', stunCandidate],
+    ['a relay address', relayCandidate],
+  ])('sends after half a second with only %s', async (_label, address) => {
+    const h = harness()
+    const peer = await h.start()
+    updateGathering(peer, address)
+    await advance(addressGraceMs - 1)
+    h.expectOffers()
+    await advance(1)
+    h.expectOffers(candidateSdp(address))
+    await finishGathering(peer)
+    h.expectOffers(candidateSdp(address))
+    expect(h.peers).toHaveLength(1)
+  })
+
+  it('waits for gathering to end when the only address uses active TCP', async () => {
+    const h = harness()
+    const peer = await h.start()
+    const address = 'a=candidate:4 1 TCP 1518280447 192.0.2.10 9 typ host tcptype active'
+    updateGathering(peer, address)
+    await advance(addressGraceMs)
+    h.expectOffers()
+    await advance(500)
+    h.expectOffers()
+    await finishGathering(peer)
+    h.expectOffers(candidateSdp(address))
+    await advance(gatheringDeadlineMs)
+    h.expectOffers(candidateSdp(address))
+    expect(h.peers).toHaveLength(1)
+  })
+
+  it('sends at three seconds when the configured relay address arrives after the grace period', async () => {
+    const h = harness({ config: relayConfig })
+    const peer = await h.start()
+    updateGathering(peer, fakeHostCandidate)
+    await advance(addressGraceMs)
+    h.expectOffers()
+    await advance(2_999 - addressGraceMs)
+    h.expectOffers()
+    await advance(1)
+    updateGathering(peer, fakeHostCandidate, relayCandidate)
+    await advance(0)
+    h.expectOffers(candidateSdp(fakeHostCandidate, relayCandidate))
+    await finishGathering(peer)
+    h.expectOffers(candidateSdp(fakeHostCandidate, relayCandidate))
+    expect(h.peers).toHaveLength(1)
+  })
+
+  it('sends the available address at twelve seconds when the configured relay never arrives', async () => {
+    const h = harness({ config: relayConfig })
+    const peer = await h.start()
+    updateGathering(peer, fakeHostCandidate)
+    await advance(addressGraceMs)
+    h.expectOffers()
+    await advance(gatheringDeadlineMs - addressGraceMs - 1)
+    h.expectOffers()
+    await advance(1)
+    h.expectOffers(fakeMediaOfferSdp)
+    await finishGathering(peer)
+    h.expectOffers(fakeMediaOfferSdp)
+    expect(h.peers).toHaveLength(1)
+  })
+
+  it('waits for all addresses after an answered attempt fails and uses the short wait again after success', async () => {
+    const h = harness({ retryDelayMs: firstRetryMs })
+    const first = await h.start()
+    await h.readyOffer(first)
+    h.expectOffers(fakeMediaOfferSdp)
+    await h.answer(first, 1)
+    reportIce(first, 'failed')
+    expect(first.close).toHaveBeenCalledTimes(1)
+    await advance(firstRetryMs)
+    expect(h.peers).toHaveLength(2)
+    const second = h.peers[1]
+    updateGathering(second, fakeHostCandidate)
+    await advance(addressGraceMs)
+    h.expectOffers(fakeMediaOfferSdp)
+    await advance(gatheringDeadlineMs - addressGraceMs - 1)
+    updateGathering(second, fakeHostCandidate, stunCandidate)
+    h.expectOffers(fakeMediaOfferSdp)
+    await advance(1)
+    const fullOffer = candidateSdp(fakeHostCandidate, stunCandidate)
+    h.expectOffers(fakeMediaOfferSdp, fullOffer)
+    await h.answer(second, 2)
+    reportIce(second, 'connected')
+    reportIce(second, 'failed')
+    await advance(firstRetryMs)
+    expect(h.peers).toHaveLength(3)
+    updateGathering(h.peers[2], fakeHostCandidate)
+    await advance(addressGraceMs - 1)
+    h.expectOffers(fakeMediaOfferSdp, fullOffer)
+    await advance(1)
+    h.expectOffers(fakeMediaOfferSdp, fullOffer, fakeMediaOfferSdp)
+  })
+
+  it('reports the drop, planned retry, retry start, and recovery in order', async () => {
+    const h = harness()
+    const first = await h.start()
+    await h.readyOffer(first)
+    await h.answer(first, 1)
+    reportIce(first, 'connected')
+    reportIce(first, 'failed')
+    expect(first.close).toHaveBeenCalledTimes(1)
+    const planned = [drop('ice-failed', 'network_lost'), retry(1, firstRetryMs)]
+    h.expectEvents(planned)
+    expect(h.closedPeersAtEvent).toEqual([1, 1])
+    expect(h.timersAtEvent).toEqual([1, 1])
+    await advance(firstRetryMs - 1)
+    h.expectEvents(planned)
+    expect(h.peers).toHaveLength(1)
+    await advance(1)
+    const started = [...planned, retry(1, 0)]
+    h.expectEvents(started)
+    expect(h.peerCountsAtEvent).toEqual([1, 1, 1])
+    expect(h.peers).toHaveLength(2)
+    const second = h.peers[1]
+    await h.readyOffer(second)
+    await h.answer(second, 2)
+    await advance(250)
+    h.expectEvents(started)
+    reportIce(second, 'completed')
+    h.expectEvents([...started, back(1, firstRetryMs + 250)])
+    h.expectOffers(fakeMediaOfferSdp, fakeMediaOfferSdp)
+  })
+
+  it('reports nothing on a successful first connection', async () => {
+    const h = harness()
+    const peer = await h.start()
+    await h.readyOffer(peer)
+    await h.answer(peer, 1)
+    reportIce(peer, 'connected')
+    await advance(1_000)
+    expect(h.session.state).toBe('connected')
+    h.expectOffers(fakeMediaOfferSdp)
+    h.expectEvents([])
+    expect(h.peers).toHaveLength(1)
+  })
+
+  it('tries exactly nine times at increasing delays and stays quiet after giving up', async () => {
+    const h = harness()
+    const first = await h.start()
+    await h.readyOffer(first)
+    reportIce(first, 'failed')
+    const expected = [drop('ice-failed', 'network_lost')]
+    for (const [index, delay] of retryDelaysMs.entries()) {
+      const attempt = index + 1
+      expected.push(retry(attempt, delay))
+      await advance(delay - 1)
+      expect(h.peers, `peers one millisecond before retry ${attempt}`).toHaveLength(attempt)
+      await advance(1)
+      expect(h.peers, `peers when retry ${attempt} starts`).toHaveLength(attempt + 1)
+      expected.push(retry(attempt, 0))
+      const peer = h.peers[attempt]
+      await h.readyOffer(peer)
+      reportIce(peer, 'disconnected')
+      reportIce(peer, 'failed')
+      expect(peer.close).toHaveBeenCalledTimes(1)
+      expected.push(drop('ice-failed', 'network_lost', attempt < maxAttempts))
+    }
+    h.expectEvents(expected)
+    await advance(512_000)
+    h.expectEvents(expected)
+    expect(h.peers).toHaveLength(10)
+    h.expectOffers(...Array<string>(10).fill(fakeMediaOfferSdp))
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('stops cleanly during a retry wait and when stopped from inside the drop callback', async () => {
+    for (const stopInCallback of [false, true]) {
+      const h = harness()
+      const peer = await h.start()
+      await h.readyOffer(peer)
+      if (stopInCallback) h.onEvent(event => { if (event.kind === 'dropped') h.session.stop() })
+      reportIce(peer, 'failed')
+      if (!stopInCallback) {
+        await advance(firstRetryMs - 1)
+        h.session.stop()
+      }
+      const dropped = drop('ice-failed', 'network_lost')
+      const expected = stopInCallback ? [dropped] : [dropped, retry(1, firstRetryMs)]
+      h.expectEvents(expected)
+      expect(vi.getTimerCount()).toBe(0)
+      await advance(gatheringDeadlineMs)
+      h.expectEvents(expected)
+      h.expectOffers(fakeMediaOfferSdp)
+      expect(h.peers).toHaveLength(1)
+      expect(peer.close).toHaveBeenCalledTimes(1)
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  })
+
+  it('starts the still-unused first retry immediately when the hidden tab becomes visible', async () => {
+    const h = harness({ retryDelayMs: firstRetryMs })
+    const peer = await h.start()
+    await h.readyOffer(peer)
+    await h.answer(peer, 1)
+    reportIce(peer, 'connected')
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(peer.close).toHaveBeenCalledTimes(0)
+    reportIce(peer, 'failed')
+    const planned = [drop('ice-failed', 'network_lost'), retry(1, firstRetryMs)]
+    await advance(firstRetryMs - 1)
+    expect(h.peers).toHaveLength(1)
+    await advance(1)
+    expect(h.peers, 'peers when the retry falls due in a hidden tab').toHaveLength(1)
+    await advance(firstRetryMs)
+    h.expectEvents(planned)
+    expect(h.peers).toHaveLength(1)
+    h.expectOffers(fakeMediaOfferSdp)
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(h.peers).toHaveLength(2)
+    const second = h.peers[1]
+    await advance(0)
+    await h.readyOffer(second)
+    h.expectEvents([...planned, retry(1, 0)])
+    h.expectOffers(fakeMediaOfferSdp, fakeMediaOfferSdp)
+  })
+
+  it('reports a server close on the input channel only after the video connection stands', async () => {
+    const h = harness()
+    const offering = await h.start()
+    await h.readyOffer(offering)
+    closeInputChannel(offering)
+    expect(offering.close).toHaveBeenCalledTimes(0)
+    expect(h.session.state).toBe('offering')
+    h.session.stop()
+    h.session.start(h.send)
+    await advance(0)
+    const connected = h.peers[1]
+    await h.readyOffer(connected)
+    await h.answer(connected, 2)
+    connected.dataChannel.readyState = 'open'
+    connected.dataChannel.onopen?.()
+    reportIce(connected, 'connected')
+    closeInputChannel(connected)
+    expect(connected.close).toHaveBeenCalledTimes(1)
+    h.expectEvents([drop('closed-by-server', 'server_closed'), retry(1, firstRetryMs)])
+    h.expectOffers(fakeMediaOfferSdp, fakeMediaOfferSdp)
+    expect(h.peers).toHaveLength(2)
+  })
+
+  it('omits both picture source fields from an automatic retry', async () => {
+    const h = harness({ retryDelayMs: firstRetryMs })
+    h.session.start(h.send, { captureId: 'original-picture', generation: 3 })
+    await advance(0)
+    await h.readyOffer(h.peers[0])
+    const firstOffer = { sdp: fakeMediaOfferSdp, offer_id: 1, capture_id: 'original-picture', capture_generation: 3 }
+    expect(h.send.mock.calls).toStrictEqual([[firstOffer]])
+    reportIce(h.peers[0], 'failed')
+    await advance(firstRetryMs - 1)
+    expect(h.peers).toHaveLength(1)
+    await advance(1)
+    expect(h.peers).toHaveLength(2)
+    await h.readyOffer(h.peers[1])
+    expect(h.send.mock.calls).toStrictEqual([[firstOffer], [{ sdp: fakeMediaOfferSdp, offer_id: 2 }]])
+  })
+
+  it('ignores a discarded old offer and drops the current offer immediately', async () => {
+    const h = harness()
+    const old = await h.start()
+    await h.readyOffer(old)
+    h.session.stop()
+    h.session.start(h.send)
+    await advance(0)
+    const current = h.peers[1]
+    await h.readyOffer(current)
+    const stale = { available: true, reason: 'offer_superseded', offer_id: 1 }
+    h.session.applyState(stale)
+    expect(current.close, 'current peer closes caused by a stale offer status').toHaveBeenCalledTimes(0)
+    h.expectEvents([])
+    const matching = { ...stale, offer_id: 2 }
+    h.session.applyState(matching)
+    h.expectEvents([drop('offer_superseded', 'server_closed'), retry(1, firstRetryMs)])
+    expect(current.close).toHaveBeenCalledTimes(1)
+    h.expectOffers(fakeMediaOfferSdp, fakeMediaOfferSdp)
+    expect(h.peers).toHaveLength(2)
+  })
+
+  it('reports the specified cause for each reason and uses other for an unknown reason', async () => {
+    const cases = [
+      ['closed-by-server', 'server_closed'], ['stream-stopped', 'server_closed'], ['offer_superseded', 'server_closed'],
+      ['answer-timeout', 'no_answer'],
+      ['ice-failed', 'network_lost'], ['ice-disconnected-timeout', 'network_lost'], ['connection-failed', 'network_lost'],
+      ['ice-gathering-empty', 'network_lost'], ['offer-send-failed', 'network_lost'], ['future-reason', 'other'],
+    ] as const
+    for (const [reason, cause] of cases) {
+      const h = harness()
+      const peer = await h.start()
+      await h.readyOffer(peer)
+      h.session.applyState({ available: true, reason, reason_detail: 'A reported detail.' })
+      h.expectEvents([{ kind: 'dropped', reason, cause, detail: 'A reported detail.', retrying: true }, retry(1, firstRetryMs)])
+      expect(peer.close).toHaveBeenCalledTimes(1)
+      h.expectOffers(fakeMediaOfferSdp)
+      expect(h.peers).toHaveLength(1)
+      h.session.stop()
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  })
+
+  it.each(['169.254.1.2', 'fe80::a'])('uses a lone link-local address %s only at the end of gathering', async address => {
+    const candidate = fakeHostCandidate.replace('192.0.2.10', address)
+    for (const ends of ['signal', 'deadline'] as const) {
+      const h = harness()
+      const peer = await h.start()
+      updateGathering(peer, candidate)
+      await advance(addressGraceMs)
+      h.expectOffers()
+      if (ends === 'signal') {
+        await advance(500)
+        h.expectOffers()
+        await finishGathering(peer)
+      } else {
+        await advance(gatheringDeadlineMs - addressGraceMs - 1)
+        h.expectOffers()
+        await advance(1)
+      }
+      h.expectOffers(candidateSdp(candidate))
+      await advance(gatheringDeadlineMs)
+      h.expectOffers(candidateSdp(candidate))
+      expect(h.peers).toHaveLength(1)
+      h.session.stop()
+      expect(vi.getTimerCount()).toBe(0)
+    }
+  })
+
+  async function connectedPeer() {
+    const h = harness()
+    const peer = await h.start()
+    await h.readyOffer(peer)
+    await h.answer(peer, 1)
+    reportIce(peer, 'connected')
+    return { h, peer }
+  }
+
+  it('reports an interruption and healing on the same connection after 14.9 seconds', async () => {
+    const { h, peer } = await connectedPeer()
+    reportIce(peer, 'disconnected')
+    h.expectEvents([unsteady])
+    await advance(14_900)
+    h.expectEvents([unsteady])
+    reportIce(peer, 'connected')
+    await advance(100)
+    h.expectEvents([unsteady, back(0, 14_900)])
+    expect(peer.close).toHaveBeenCalledTimes(0)
+    expect(h.peers).toHaveLength(1)
+    h.expectOffers(fakeMediaOfferSdp)
+  })
+
+  it('reports a separate interruption and recovery for each of two gaps in the connection', async () => {
+    const { h, peer } = await connectedPeer()
+    reportIce(peer, 'disconnected')
+    await advance(250)
+    reportIce(peer, 'connected')
+    h.expectEvents([unsteady, back(0, 250)])
+    await advance(100)
+    reportIce(peer, 'disconnected')
+    await advance(400)
+    reportIce(peer, 'completed')
+    h.expectEvents([unsteady, back(0, 250), unsteady, back(0, 400)])
+    expect(h.peers).toHaveLength(1)
+    h.expectOffers(fakeMediaOfferSdp)
+  })
+
+  it('reports only one interruption when ICE reports disconnected twice', async () => {
+    const { h, peer } = await connectedPeer()
+    reportIce(peer, 'disconnected')
+    h.expectEvents([unsteady])
+    await advance(100)
+    reportIce(peer, 'disconnected')
+    h.expectEvents([unsteady])
+    await advance(100)
+    reportIce(peer, 'connected')
+    h.expectEvents([unsteady, back(0, 200)])
+    expect(h.peers).toHaveLength(1)
+    h.expectOffers(fakeMediaOfferSdp)
+  })
+
+  it('reports the interruption immediately and drops the peer at fifteen seconds', async () => {
+    const { h, peer } = await connectedPeer()
+    reportIce(peer, 'disconnected')
+    h.expectEvents([unsteady])
+    await advance(disconnectedGraceMs - 1)
+    h.expectEvents([unsteady])
+    expect(peer.close).toHaveBeenCalledTimes(0)
+    await advance(1)
+    expect(peer.close).toHaveBeenCalledTimes(1)
+    const planned = [unsteady, drop('ice-disconnected-timeout', 'network_lost'), retry(1, firstRetryMs)]
+    h.expectEvents(planned)
+    expect(h.peers).toHaveLength(1)
+    await advance(firstRetryMs)
+    expect(h.peers).toHaveLength(2)
+    const second = h.peers[1]
+    await h.readyOffer(second)
+    await h.answer(second, 2)
+    reportIce(second, 'connected')
+    h.expectEvents([...planned, retry(1, 0), back(1, disconnectedGraceMs + firstRetryMs)])
+    h.expectOffers(fakeMediaOfferSdp, fakeMediaOfferSdp)
+  })
 })
