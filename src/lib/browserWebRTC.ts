@@ -692,7 +692,7 @@ export class BrowserWebRTCSession {
     void pc.setRemoteDescription({ type: 'answer', sdp: frame.sdp }).then(() => {
       if (this.pc !== pc) return
       this._clearAnswerTimeout()
-      if (this._state === 'offering') this._startConnectTimeout()
+      if (!['connected', 'completed'].includes(pc.iceConnectionState)) this._startConnectTimeout()
       this.peerIdentity = identity
       if (this.remoteStream) this.streamCb?.(this.remoteStream, identity)
     }).catch((err: unknown) => {
