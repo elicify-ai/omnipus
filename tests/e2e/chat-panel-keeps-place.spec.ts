@@ -158,7 +158,7 @@ async function openSavedChatAtTheEnd(panel: Panel) {
   await expect(page.getByTestId('chat-open-cover'), 'the chat opening cover is gone').toHaveCount(0);
   expect(traffic.failures, 'the real gateway frames keep the shared contract').toEqual([]);
   await waitHistoryQuiet(page, traffic);
-  await waitForListRest(page);
+  expect(await waitForListRest(page), 'SETUP: the chat list comes to rest after the saved chat opens').toBe(true);
   const state = await listState(page);
   expect(state.distanceToEnd, 'positive control: the saved chat opens at its end').toBeLessThanOrEqual(PLACE_TOLERANCE_PX);
   expect(state.clientHeight, 'positive control: the chat list has a visible height').toBeGreaterThan(0);
@@ -311,7 +311,7 @@ async function scrollUpByWheel(page: Page, px: number): Promise<number> {
     await page.mouse.wheel(0, -step);
     await page.waitForTimeout(120);
   }
-  await waitForListRest(page);
+  expect(await waitForListRest(page), 'SETUP: the chat list comes to rest after scrolling up, before the panel opens').toBe(true);
   const state = await listState(page);
   const moved = before.scrollTop - state.scrollTop;
   const where =
@@ -608,7 +608,10 @@ async function panelKeepsPlace(panel: Panel, kind: PanelKind, scrollPx: number) 
   await page.waitForTimeout(200); // let the covered layout settle while the panel is open
   await closePanel(page);
   await waitHistoryQuiet(page, traffic);
-  await waitForListRest(page);
+  expect(
+    await waitForListRest(page),
+    `the ${kind} panel after scrolling up ${scrollPx} px: the list comes to rest after the panel closes`,
+  ).toBe(true);
   const after = await expectParagraphAtPlace(page, ref, `${kind} panel after scrolling up ${scrollPx} px`);
   console.log(`[${kind} ${scrollPx}px] scrolled ${fmt(moved)} px; paragraph ${ref.messageId}#${ref.paragraphIndex} top ${fmt(ref.top)} -> ${fmt(after.top)} px`);
   await expectNoEmptyArea(page, `${kind} panel after scrolling up ${scrollPx} px`);
@@ -624,7 +627,7 @@ async function endStaysAtEnd(panel: Panel) {
   await page.waitForTimeout(200);
   await closePanel(page);
   await waitHistoryQuiet(page, traffic);
-  await waitForListRest(page);
+  expect(await waitForListRest(page), 'at the end of the chat: the list comes to rest after the panel closes').toBe(true);
   const after = await listState(page);
   expect(
     after.distanceToEnd,
@@ -713,7 +716,7 @@ async function streamingWhileReading(panel: Panel) {
   await page.waitForTimeout(250);
   await closePanel(page);
   await waitHistoryQuiet(page, traffic);
-  await waitForListRest(page);
+  expect(await waitForListRest(page), 'while an answer is written and finished: the list comes to rest after the panel closes').toBe(true);
   const after = await expectParagraphAtPlace(page, ref, 'answer written and finished while the panel is open');
   console.log(`[row 4] scrolled ${fmt(moved)} px while writing; paragraph ${ref.messageId}#${ref.paragraphIndex} top ${fmt(ref.top)} -> ${fmt(after.top)} px`);
 }
@@ -843,7 +846,7 @@ async function olderPageUnderPanel(panel: Panel) {
     await waitForListRest(page);
     await closePanel(page);
     await waitHistoryQuiet(page, traffic);
-    await waitForListRest(page);
+    expect(await waitForListRest(page), 'while older messages arrive: the list comes to rest after the panel closes').toBe(true);
     const after = await expectParagraphAtPlace(page, ref, 'older messages arrive while the Library panel is open');
     console.log(`[row 6] older page entries ${parsed.entries.length}; paragraph ${ref.messageId}#${ref.paragraphIndex} top ${fmt(ref.top)} -> ${fmt(after.top)} px`);
   } finally {
@@ -911,7 +914,7 @@ async function rotationKeepsTopMessage(panel: Panel) {
   await page.waitForTimeout(250);
   await closePanel(page);
   await waitHistoryQuiet(page, traffic);
-  await waitForListRest(page);
+  expect(await waitForListRest(page), 'when the phone turns while the panel is open: the list comes to rest after the panel closes').toBe(true);
   const afterList = await listState(page);
   const after = await topOfView(page);
   if (!after) {
@@ -1074,7 +1077,7 @@ async function scrollDownToEnd(page: Page) {
     await page.mouse.wheel(0, Math.min(4000, before.distanceToEnd + 200));
     await page.waitForTimeout(80);
   }
-  await waitForListRest(page);
+  expect(await waitForListRest(page), 'SETUP: the chat list comes to rest at its end before the panel opens').toBe(true);
   const after = await listState(page);
   expect(after.distanceToEnd, 'positive control: the chat can be wheeled back to its end').toBeLessThanOrEqual(PLACE_TOLERANCE_PX);
 }
@@ -1131,7 +1134,7 @@ async function wideViewportChecks(panel: Panel) {
   console.log('[768] result: the Library panel covers the chat at 768 px; running rows 1 and 3 at 768 px');
   await closePanel(page);
   await waitHistoryQuiet(page, traffic);
-  await waitForListRest(page);
+  expect(await waitForListRest(page), 'at 768 px: the list comes to rest after the panel closes').toBe(true);
   await scrollDownToEnd(page);
   await panelKeepsPlace(panel, 'library', 400);
   await scrollDownToEnd(page);
