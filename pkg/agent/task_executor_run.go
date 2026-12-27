@@ -477,10 +477,12 @@ func (te *TaskExecutor) emitRunStatus(taskID, runID string, occurrenceMs *int64,
 // PATCH→in_progress→StartTaskNow→runTaskFromInProgress, making this the most
 // common launch path in practice; leaving it unrecorded meant the majority
 // of real runs recorded no history at all. kind is always RunKindManual
-// (every launch through here is user-initiated) with occurrenceMs always nil
-// (no recurring-fire context reaches this entry point). StartOccurrenceRun
-// below is the OTHER run-aware manual entry point — the calendar's
-// per-occurrence Run-now.
+// (every launch through here is user-initiated) for a run it opens itself.
+// A run its dispatcher already opened (a MAIN run, launchMainTaskRunFrom) is
+// picked up as it is, date included — a calendar fire or a calendar Run-now
+// under the assignee's main arrives here with a dated run, and the automatic
+// retry keeps that date (#1604). StartOccurrenceRun below is the OTHER
+// run-aware manual entry point — the calendar's per-occurrence Run-now.
 func (te *TaskExecutor) runTaskFromInProgress(
 	ctx context.Context,
 	t *task.Task,
@@ -489,6 +491,12 @@ func (te *TaskExecutor) runTaskFromInProgress(
 	release func(),
 ) {
 	var redispatchTaskID string
+	// run is populated once runForSession below succeeds. Declared here
+	// (rather than via := at that call site) so both deferred closures below
+	// close over this SAME variable: the redispatch reads the run's date, and
+	// the panic-recovery defer closes it — see runTask's identical declaration
+	// for the full rationale (no reaper backstop).
+	var run *activeRun
 	defer func() {
 		// Outermost defer within this closure: fires LAST, after the
 		// redispatch call below (if any) has already run — see
@@ -502,26 +510,29 @@ func (te *TaskExecutor) runTaskFromInProgress(
 		delete(te.running, t.ID)
 		te.mu.Unlock()
 		if redispatchTaskID != "" {
-			// occurrenceMs is always nil here — see this function's own doc
-			// comment (no recurring-fire context reaches StartTaskNow).
-			//
+			// #1604: the redispatch carries the date of the run this attempt
+			// continued (a calendar fire or a calendar Run-now launched under
+			// the assignee's main reaches here with a dated run), so the
+			// retry's openRun reuses that dated entry instead of opening a
+			// second, undated one — the same (taskID, occurrenceMs)
+			// idempotency runTask's redispatch relies on. nil for an undated
+			// run, as before.
+			var occurrenceMs *int64
+			if run != nil {
+				occurrenceMs = run.occurrenceMs
+			}
 			// D-08/FR-057: carry this run's own AutoDenyAsk (read off ctx, the
 			// attempt this goroutine was launched with — StartTaskNow already
 			// stamped it before detaching) into the redispatch — see runTask's
 			// identical redispatch fix for the full rationale.
 			redispatchCtx := tools.WithAutoDenyAsk(context.Background(), tools.ToolAutoDenyAsk(ctx))
-			if err := te.ExecuteTask(redispatchCtx, redispatchTaskID, nil); err != nil && !isRoutineAutoDispatchRefusal(err) {
+			if err := te.ExecuteTask(redispatchCtx, redispatchTaskID, occurrenceMs); err != nil && !isRoutineAutoDispatchRefusal(err) {
 				logger.WarnCF("task_executor", "goal-loop: re-dispatch failed",
 					map[string]any{"task_id": redispatchTaskID, "error": err.Error()})
 			}
 		}
 	}()
 
-	// run is populated once openRun below succeeds. Declared here (rather than
-	// via := at the openRun call site) so the panic-recovery defer immediately
-	// below closes over this SAME variable — see runTask's identical
-	// declaration for the full rationale (no reaper backstop).
-	var run *activeRun
 	defer func() {
 		if r := recover(); r != nil {
 			logger.ErrorCF("task_executor",
