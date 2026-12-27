@@ -250,8 +250,8 @@ func staysInFolder(path, root string) bool {
 	if err != nil {
 		return false
 	}
-	resolvedRoot, err := filepath.EvalSymlinks(root)
-	if err != nil || !isWithinWorkspace(resolved, resolvedRoot) {
+	resolvedRoot, err := resolvePathAgainstExistingAncestor(root)
+	if err != nil || !resolvedExistingRoot(root, resolvedRoot) || !isWithinWorkspace(resolved, resolvedRoot) {
 		return false
 	}
 	info, err := os.Lstat(resolved)
