@@ -112,7 +112,7 @@ case "$1" in
     case "$2" in
       A) ;;
       B)
-        old=(src/components/chat/{ChatMessageList.tsx,HistoryBoundary.tsx,useHistoryViewport.ts} src/lib/chat-history-sizing.ts src/components/panel-shell/SidePanelShell.tsx)
+        old=(src/components/chat/{ChatMessageList.tsx,HistoryBoundary.tsx,useHistoryViewport.ts} src/lib/chat-history-sizing.ts)
         git checkout -q "$release" -- "${old[@]}" || { echo "INVALID: the files of the release could not be put in"; exit 1; }
         [ "$(git diff --cached --name-only "$have" | wc -l)" = "${#old[@]}" ] || { echo "INVALID: not exactly these files changed"; exit 1; }
         ;;

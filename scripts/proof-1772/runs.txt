@@ -171,9 +171,32 @@
 #not-started final-B-crash ours page bash scripts/proof-1772/final.sh crash-state B crash
 #not-started final-B-rest ours page bash scripts/proof-1772/final.sh crash-state B rest
 #not-started final-B-hand-back ours gateway bash scripts/proof-1772/final.sh crash-state B hand-back
-final-C-crash ours page bash scripts/proof-1772/final.sh crash-state C crash
-final-C-rest ours page bash scripts/proof-1772/final.sh crash-state C rest
-final-C-hand-back ours gateway bash scripts/proof-1772/final.sh crash-state C hand-back
+#done final-C-crash ours page bash scripts/proof-1772/final.sh crash-state C crash
+#done final-C-rest ours page bash scripts/proof-1772/final.sh crash-state C rest
+#done final-C-hand-back ours gateway bash scripts/proof-1772/final.sh crash-state C hand-back
+#not-started final-scroll-rest ours page bash scripts/proof-1772/final.sh scroll-rest
+#not-started final-old-list-hand-back ours gateway bash scripts/proof-1772/final.sh old-list hand-back
+#not-started final-scroll-rest-without ours page bash scripts/proof-1772/final.sh scroll-rest without
+#not-started final-chat-tests ours unit bash scripts/proof-1772/final.sh chat-tests
+#not-started final-types-lint-guards ours unit-go bash scripts/proof-1772/final.sh types-lint-guards
+#not-started final-pages ours page bash scripts/proof-1772/final.sh pages
+#not-started final-panel ours gateway bash scripts/proof-1772/final.sh panel
+#not-started final-without-repair ours page bash scripts/proof-1772/final.sh without-repair
+#not-started final-code-block ours page bash scripts/proof-1772/final.sh code-block
+#not-started final-other-screens ours unit bash scripts/proof-1772/final.sh other-screens
+#not-started final-old-list-crash ours page bash scripts/proof-1772/final.sh old-list crash
+#not-started final-old-list-crash-without ours page bash scripts/proof-1772/final.sh old-list crash without
+#not-started final-old-list-rest ours page bash scripts/proof-1772/final.sh old-list rest
+#not-started final-old-list-rest-without ours page bash scripts/proof-1772/final.sh old-list rest without
+final-A-crash ours page bash scripts/proof-1772/final.sh crash-state A crash
+final-A-rest ours page bash scripts/proof-1772/final.sh crash-state A rest
+final-A-hand-back ours gateway bash scripts/proof-1772/final.sh crash-state A hand-back
+final-B-crash ours page bash scripts/proof-1772/final.sh crash-state B crash
+final-B-rest ours page bash scripts/proof-1772/final.sh crash-state B rest
+final-B-hand-back ours gateway bash scripts/proof-1772/final.sh crash-state B hand-back
+#not-started final-C-crash ours page bash scripts/proof-1772/final.sh crash-state C crash
+#not-started final-C-rest ours page bash scripts/proof-1772/final.sh crash-state C rest
+#not-started final-C-hand-back ours gateway bash scripts/proof-1772/final.sh crash-state C hand-back
 #not-started final-scroll-rest ours page bash scripts/proof-1772/final.sh scroll-rest
 #not-started final-old-list-hand-back ours gateway bash scripts/proof-1772/final.sh old-list hand-back
 #not-started final-scroll-rest-without ours page bash scripts/proof-1772/final.sh scroll-rest without
