@@ -539,6 +539,7 @@ describe('useFileSearch: snapshot and previous results (T-I-15, BS-45, D-18)', (
     renderBar({ info: plainFolderInfo(), filesRes: searchFilesFn })
 
     await setFilters(user, { size: 'Under 100 KB' })
+    await waitFor(() => expect(searchFilesFn).toHaveBeenCalledTimes(1), WAIT)
     type('report')
     const row = await screen.findByTestId('file-search-name-hit', undefined, WAIT)
     expect(row).toHaveTextContent('small-report.txt')

@@ -224,7 +224,7 @@ test('S-21: saved answers keep exact mapped note, no note for exact High, and re
 })
 test('S-41: web /effort max stays local, sends no server message, and resets in another conversation',async({page,effort})=>{
  const sends=observeSends(page);let writes=0;await page.route('**/api/v1/agents/**',async route=>{if(route.request().method()!=='GET')writes++;await route.continue()})
- await open(page,effort);await page.getByTestId('chat-input').fill('/effort max');await page.getByTestId('chat-input').press('Enter')
+ await open(page,effort);await expect(page.getByTestId('effort-chip')).toBeVisible();await page.getByTestId('chat-input').fill('/effort max');await page.getByTestId('chat-input').press('Enter')
  // Founder 2026-11-07 C2: visible text is the level; the sentence is the accessible name, with the gold command dot.
  const commanded=page.getByTestId('effort-chip')
  await expect(commanded).toHaveText('Max')
@@ -237,6 +237,47 @@ test('S-41: web /effort max stays local, sends no server message, and resets in 
  await expect(reset).toBeVisible()
  await expect(reset.locator('[data-effort-mark="command"]')).toHaveCount(0)
  await expect(reset).not.toHaveAccessibleName(/set for this conversation/)
+})
+// A saved chat that belongs to no workspace opens from its link without
+// waiting for the agent list. While that list is held back no model is set
+// yet: /effort answers that the effort options are still loading, sends
+// nothing, and works once the list arrives.
+test('S-41: /effort typed in a saved chat while the agent list is loading says the options are loading, sends nothing, and sets Max once the list lands',async({page,effort})=>{
+ const created=await effort.gateway.apiFetch('POST','/api/v1/sessions',{type:'chat',agent_id:effort.agentId})
+ expect(created.ok,created.raw).toBe(true)
+ const saved=(created.body as {id?:string}).id
+ expect(saved,'fixture: a saved chat without a workspace').toBeTruthy()
+ if(!saved)throw new Error('fixture: no saved chat id')
+ const sends=observeSends(page)
+ let releaseAgents!:()=>void
+ const agentsGate=new Promise<void>(resolve=>{releaseAgents=resolve})
+ let sawAgentsRequest!:()=>void
+ const agentsRequested=new Promise<void>(resolve=>{sawAgentsRequest=resolve})
+ await page.route('**/api/v1/agents',async route=>{
+  sawAgentsRequest()
+  await agentsGate
+  await route.continue()
+ })
+ try{
+  const opened=openSessionByDeepLink(page,saved,effort.origin)
+  await agentsRequested
+  await expect(page.locator(`[data-active-session-id="${saved}"]`)).toBeVisible()
+  await expect(page.getByTestId('effort-chip')).toHaveCount(0)
+  const input=page.getByTestId('chat-input')
+  await input.fill('/effort max')
+  await input.press('Enter')
+  await expect(page.getByText("This model's effort options are still loading. Try again in a moment.",{exact:true})).toBeVisible()
+  await expect(page.getByText('Pick a model for this chat first; effort belongs to a model.',{exact:true})).toHaveCount(0)
+  expect(sends,'no message goes to the server while the agent list is loading').toEqual([])
+  releaseAgents()
+  await opened
+  const commanded=page.getByTestId('effort-chip')
+  await expect(commanded).toBeVisible()
+  await input.fill('/effort max')
+  await input.press('Enter')
+  await expect(commanded).toHaveText('Max')
+  expect(sends,'the /effort command stays local once the agent list lands').toEqual([])
+ }finally{releaseAgents()}
 })
 test('S-95: scrolling real history viewport and reloading preserves all three recorded-answer notes and counts',async({page,effort})=>{
  const history=await recordedHistory(page,effort,true);await open(page,effort)
@@ -359,6 +400,29 @@ for(const action of ['Cancel','Escape'])test(`S-86 chat: ${action} on nothing se
  await expect(trigger).toContainText(MODEL);await expectOfferedInheritedOff(page);expect(sends).toEqual([])
  await page.getByTestId('effort-chip').click();await expect(page.getByRole('radio',{name:/^(Not set|Agent's setting)/i})).toHaveAttribute('aria-checked','true')
 })
+
+for(const viewport of [{width:1280,height:900},PHONE]){
+ test.describe(`${viewport.width} px with no models`,()=>{
+  test.use({viewport,hasTouch:viewport===PHONE})
+
+  test('an empty model list keeps Enter manually inside the model field and clickable',async({page,effort})=>{
+   await page.route('**/api/v1/providers',route=>route.fulfill({json:[]}))
+   await open(page,effort)
+   const empty=page.getByTestId('composer-model-selector')
+   const enter=empty.getByRole('button',{name:'Enter manually',exact:true})
+   const chip=page.getByTestId('effort-chip')
+   await expect(enter).toBeVisible()
+   await expect(chip).toHaveText('Provider default')
+   const enterBox=await boxOf(enter,'Enter manually')
+   const chipBox=await boxOf(chip,'effort control')
+   expect(enterBox.x+enterBox.width,'Enter manually ends before the effort control').toBeLessThanOrEqual(chipBox.x)
+   expectInside(enterBox,await boxOf(empty.locator('xpath=..'),'model field'),'Enter manually in the model field')
+   if(viewport===PHONE)await expectFullyInsideRow(page,enter,'Enter manually')
+   await enter.click()
+   await expect(page.getByRole('textbox',{name:'Model slug',exact:true})).toBeVisible()
+  })
+ })
+}
 
 // At phone width the composer context row scrolls sideways. The model-details
 // text and Retry, and the effort control and model button, must fit inside its

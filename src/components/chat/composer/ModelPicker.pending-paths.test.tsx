@@ -12,6 +12,13 @@
 //     that chat's FIRST successful history arrives with a different last
 //     model, the chat derives its own history model — neither the pending
 //     draft nor the older timestamp may suppress that initial read.
+//   Row 3 — a NEW chat with chosen model X = openai/gpt-4o passes through
+//     "__pending" with no first-send record, then an EXISTING task chat is
+//     opened through the real attachToSession action: the opened chat shows
+//     ITS OWN stored model O = anthropic/claude-sonnet-4-5 (neither the agent
+//     default z-ai/glm-5.2 nor X) in state, field and next message, never X.
+//     The opened chat shows its own model because a pick belongs to the chat it
+//     was made in, and attachToSession only opens an EXISTING chat/task.
 //
 // Specification source (the oracles, NOT the implementation):
 //   - The requirement values above are requirements, not observations.
@@ -30,8 +37,9 @@
 // setActiveSession / enterNewChat / sendMessage / startOrdinaryFirstSend /
 // handleFrame / loadLatestHistory. Substituted: the HTTP edge (@/lib/api and
 // the fetchSessionMessages seam, staged answers), the socket sender (a
-// send-only stand-in recording frames and returning true), and ONE planted
-// bucket field (row 2's lastUserMessageAt — see the fixture comment).
+// send-only stand-in recording frames and returning true), and two documented-
+// shape fixtures: row 2's bucket field (lastUserMessageAt) and row 3's stored
+// per-chat model choice in browser storage (omnipus.sessionModelChoice.v1).
 //
 // Rows on the pre-change code:
 //   Row 1 is a GUARD — the effect's non-ordinary materialization branch
@@ -40,6 +48,8 @@
 //   Row 2 is RED — the seed-key guard burns the key while the draft is
 //   outstanding, so B's first loaded transcript model never applies (the
 //   interim agent default stays). The repair must turn it green.
+//   Row 3 (GUARD): an EXISTING task chat opened from the new chat shows its
+//   own stored model, never the new chat's pick.
 //
 // Mutation notes (failability, verified later):
 //   - a repair that treats EVERY pending→real transition as ordinary (seeding
@@ -50,7 +60,9 @@
 //     (the current guard's behaviour), or that consults lastUserMessageAt as
 //     a suppression reason, fails row 2;
 //   - one that re-seeds B from the AGENT default instead of the transcript
-//     fails row 2's provider oracle (the default carries 'openrouter').
+//     fails row 2's provider oracle (the default carries 'openrouter');
+//   - one that lets a new chat's explicit pick survive opening another chat
+//     (skipping the session-change reseed) fails row 3 by showing X there.
 //
 // Known gaps (deliberate): the ordinary materialization with a record is
 // covered by the late-agents file; the deadline itself is the first-send
@@ -65,12 +77,14 @@
 // open one (session.ts keepAttachedOwner), a second setActiveSession call on
 // the same session never changes the agent. No expectation changed.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useChatStore } from '@/store/chat'
 import { useSessionStore } from '@/store/session'
 import { useWorkspacesStore } from '@/store/workspacesStore'
 import { useConnectionStore } from '@/store/connection'
+import { useUiStore } from '@/store/ui'
+import { modelChoiceNow } from '@/lib/bound-send'
 import { enterNewChat } from '@/store/session/newChatKey'
 import type { ClientFrame, ServerFrame, WsConnection } from '@/lib/ws'
 import type { ProvidersCatalog } from '@/lib/api'
@@ -203,6 +217,18 @@ function fakeConnection(sent: ClientFrame[]): WsConnection {
     connect: () => {},
     isConnected: true,
   } as unknown as WsConnection
+}
+
+/** The message frames the real send path put on the test socket (exact wire values). */
+interface RecordedMessage {
+  type?: string
+  content?: string
+  metadata?: { model_name?: string }
+}
+function recordedMessages(sent: ClientFrame[]): RecordedMessage[] {
+  return sent
+    .filter((frame) => (frame as { type?: string }).type === 'message')
+    .map((frame) => frame as unknown as RecordedMessage)
 }
 
 // A plain client-clock epoch one minute before row 2's planted user row
@@ -423,5 +449,99 @@ describe('ModelPicker — a pending draft in another chat, and an existing chat 
     expect(useChatStore.getState().nextModel).toBe('openai/gpt-4o')
     expect(useChatStore.getState().nextModelProvider).toBeNull()
     expect(screen.getByTestId('effort-chip')).toBeInTheDocument()
+  })
+})
+
+// ── Opening another chat shows its own model ────────────────────────────────
+//
+// Contract: a pick belongs to the chat it was made in. `attachToSession` only
+// runs when an EXISTING chat or task is opened, so the transition from the new
+// chat (chosen X = openai/gpt-4o) to `sess-row5-typed-arrival` is switching to
+// another chat, not the new chat's first send. The opened chat shows its OWN
+// model, never X.
+//
+// The opened chat is given its own stored pick in the documented model-choice
+// shape: O = anthropic/claude-sonnet-4-5, neither the agent default
+// z-ai/glm-5.2 nor the new chat's pick X, so the test tells "own model" from
+// "default".
+//
+// Real action paths: enterNewChat mints the new-chat key and seeds the agent
+// default; the selector is what `/model` opens and the person picks X; the
+// pending pass has pendingFirstSend === null (the non-ordinary shape of this
+// file's row 1); attachToSession is the real action that opens a REAL session
+// id and sets attachedSessionType = 'task' in the same transition. The only
+// planted value is the documented stored choice for the opened chat's id.
+describe('ModelPicker — a model picked in a new chat stays there; opening another chat shows that chat\'s own model', () => {
+  it('shows the opened task chat\'s own stored model anthropic/claude-sonnet-4-5 after attach and never the new chat pick openai/gpt-4o', async () => {
+    const CHOSEN_X = 'openai/gpt-4o'
+    const OWNED_O = 'anthropic/claude-sonnet-4-5'
+    const OPENED_SID = 'sess-row5-typed-arrival'
+    localStorage.setItem('omnipus.sessionModelChoice.v1', JSON.stringify({
+      [OPENED_SID]: { model: OWNED_O, provider: null },
+    }))
+
+    const client = makeClient()
+    await stageWarmCache(client)
+    act(() => { enterNewChat('ws-pending', 'mia') })
+    renderPicker(client)
+    await waitForChip()
+    expect(useSessionStore.getState().activeSessionId, 'instrument: new chat has no session yet').toBeNull()
+    expect(useSessionStore.getState().newChatKey, 'instrument: the new-chat key was minted').not.toBeNull()
+    expect(useChatStore.getState().nextModel, 'instrument: default seeded before the pick').toBe('z-ai/glm-5.2')
+
+    // Choose X = openai/gpt-4o in the new chat before it is real; X is shown
+    // there and stays there (a pick belongs to the chat it was made in).
+    act(() => { useUiStore.getState().setModelSelectorOpen(true) })
+    fireEvent.click(await vi.waitFor(() => screen.getByText(CHOSEN_X)))
+    await vi.waitFor(() => {
+      expect(useChatStore.getState().nextModel).toBe(CHOSEN_X)
+      expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+    })
+    const draftTrigger = screen.getByTestId('composer-model-selector')
+    expect(draftTrigger.getAttribute('aria-label'), 'instrument: new chat field shows X').toBe(`Model selector, currently ${CHOSEN_X}`)
+    expect(draftTrigger.textContent, 'instrument: new chat text shows X').toBe(CHOSEN_X)
+    expect(JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}'), 'instrument: opened chat own stored pick intact').toEqual({
+      [OPENED_SID]: { model: OWNED_O, provider: null },
+    })
+
+    // Pass through the pending state WITHOUT a first-send record, keeping X.
+    openChat('__pending', 'mia')
+    expect(useChatStore.getState().pendingFirstSend, 'instrument: no first-send record exists').toBeNull()
+    expect(useChatStore.getState().nextModel).toBe(CHOSEN_X)
+    expect(useChatStore.getState().nextModelProvider).toBe('openrouter')
+
+    // Open an EXISTING task chat through the real attach action — the opened
+    // chat's own stored model O must show, NOT the new chat's X.
+    const sent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(sent), isConnected: true }) })
+    let attached = false
+    act(() => {
+      attached = useSessionStore.getState().attachToSession(OPENED_SID, 'task', 'Row 5 task', 'mia')
+    })
+    expect(attached, 'instrument: the typed attach succeeded').toBe(true)
+    expect(useSessionStore.getState().activeSessionId, 'instrument: the real chat is open').toBe(OPENED_SID)
+    expect(useSessionStore.getState().attachedSessionType, 'instrument: a chat type is attached').toBe('task')
+    expect(useChatStore.getState().pendingFirstSend, 'instrument: still no first-send record').toBeNull()
+    await settleWithinAct()
+
+    // Opened chat's own model O — in state and field, explicitly NOT X.
+    const trigger = screen.getByTestId('composer-model-selector')
+    expect.soft(useChatStore.getState().nextModel, 'opened chat state shows its own model anthropic/claude-sonnet-4-5').toBe(OWNED_O)
+    expect.soft(trigger.getAttribute('aria-label'), 'opened chat field shows its own model anthropic/claude-sonnet-4-5').toBe(`Model selector, currently ${OWNED_O}`)
+    expect.soft(trigger.textContent, 'opened chat field text shows its own model anthropic/claude-sonnet-4-5').toBe(OWNED_O)
+    expect.soft(useChatStore.getState().nextModel, 'never the new chat pick openai/gpt-4o').not.toBe(CHOSEN_X)
+    expect.soft(trigger.getAttribute('aria-label'), 'field never shows the new chat pick openai/gpt-4o').not.toContain(CHOSEN_X)
+    expect.soft(trigger.textContent, 'field text never shows the new chat pick openai/gpt-4o').not.toContain(CHOSEN_X)
+
+    // And on the next message sent in the opened chat.
+    const nextSent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(nextSent), isConnected: true }) })
+    act(() => { useChatStore.getState().sendMessage('row 5 opened chat next message', modelChoiceNow()) })
+    const messages = recordedMessages(nextSent)
+    expect.soft(messages, 'one message frame sent').toHaveLength(1)
+    const message = messages[0]
+    expect.soft(message?.content).toBe('row 5 opened chat next message')
+    expect.soft(message?.metadata?.model_name, 'opened chat next message uses its own model anthropic/claude-sonnet-4-5').toBe(OWNED_O)
+    expect.soft(message?.metadata?.model_name, 'next message never uses the new chat pick openai/gpt-4o').not.toBe(CHOSEN_X)
   })
 })

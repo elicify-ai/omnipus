@@ -60,6 +60,15 @@ function isValidSsrfEntry(entry: string): boolean {
   return hostnameRe.test(trimmed)
 }
 
+/**
+ * Text that names a start option such as --sandbox=off, with the option kept
+ * on one line. A browser may otherwise break the line after a hyphen.
+ */
+function OptionText({ text }: { text: string }) {
+  return text.split(/(--[a-z][\w-]*(?:=\w+)?)/).map((part, i) =>
+    i % 2 === 1 ? <span key={i} className="whitespace-nowrap">{part}</span> : part)
+}
+
 /** Why the sandbox is off, from SandboxStatus.disabled_by (S-06). */
 function sandboxOffReason(disabledBy: string | undefined): string {
   switch (disabledBy) {
@@ -1065,14 +1074,14 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
         </div>
 
         {description && (
-          <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-relaxed">{description}</p>
+          <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-relaxed"><OptionText text={description} /></p>
         )}
 
         {statusData.notes && statusData.notes.length > 0 && (
           <div className="mt-[var(--space-2)] rounded-md border border-[var(--color-warning)]/30 bg-[var(--color-warning)]/5 p-[var(--space-2)] space-y-[var(--space-1)]">
             {statusData.notes.map((note, i) => (
               <p key={i} className="text-[length:var(--type-caption-size)] text-[var(--color-warning)] leading-relaxed">
-                <span className="font-semibold">Note:</span> {note}
+                <span className="font-semibold">Note:</span> <OptionText text={note} />
               </p>
             ))}
           </div>
@@ -1180,8 +1189,8 @@ const WORKSPACE_LIMIT_OPTIONS: Array<{ value: 'on' | 'off'; label: string; desc:
                       <code className="font-mono">{shownMode(configData)}</code> but the gateway is
                       currently running with{' '}
                       <code className="font-mono">{configData?.applied_mode || 'none'}</code>.{' '}
-                      The gateway was started with a mode that outranks the saved one (the --sandbox start
-                      option or the OMNIPUS_SANDBOX_MODE variable). The saved mode applies at the next start
+                      The gateway was started with a mode that outranks the saved one (the{' '}
+                      <span className="whitespace-nowrap">--sandbox</span> start option or the OMNIPUS_SANDBOX_MODE variable). The saved mode applies at the next start
                       without them.
                     </>
                   ) : (
