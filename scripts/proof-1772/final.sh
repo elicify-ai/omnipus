@@ -33,6 +33,9 @@ case "$1" in
     bad=0
     npm run typecheck; code=$?; echo "RESULT types exit=$code"; [ "$code" = 0 ] || bad=1
     npm run lint; code=$?; echo "RESULT lint exit=$code"; [ "$code" = 0 ] || bad=1
+    for part in tokens:check lint:design-system-locks test:design-system:locks test:design-system:application-styles; do
+      npm run "$part"; code=$?; echo "RESULT $part exit=$code"; [ "$code" = 0 ] || bad=1
+    done
     # as on a pull request that leaves the dispatcher alone
     GUARD_TESTS=none bash scripts/guards.sh; code=$?; echo "RESULT guards exit=$code"; [ "$code" = 0 ] || bad=1
     exit "$bad"
@@ -143,14 +146,28 @@ case "$1" in
     esac
     npx playwright test "${specs[@]}" --config "$here/final.config.ts" --grep "$only" --repeat-each=3 ${LIST:+--list}
     ;;
+  fault) # no-growth|wrong-pin: the same test with a planted fault, which it must find: expected red
+    back
+    case "$2" in
+      no-growth) spec=tests/e2e/chat-crash-measure-loop.spec.ts; only='sparse late-resize guard' ;;
+      wrong-pin) spec=tests/e2e/chat-scroll-settle.spec.ts; only='last code block at the last row' ;;
+      *) echo "INVALID: unknown fault ${2:-}"; exit 1 ;;
+    esac
+    git apply -v "$here/fault-$2.patch" || { echo "INVALID: the fault could not be planted"; exit 1; }
+    git diff "$have" -- . ":!$here"
+    npx playwright test "$spec" --config "$here/final.config.ts" --grep "$only" ${LIST:+--list}
+    ;;
   streaming | stream-after) # stream-after 1|4|trace: the work during and after the answer, normal, slowed down four times, or recorded
-    # a measurement, no test: A is the final version, B the same with the repair taken out
+    # a measurement, no test: D is the final version, A the same with the earlier repair (the code in a variable), B with the repair taken out
     back
     build() {
       sha256sum src/components/chat/markdown-shared.tsx
       HARNESS_SCROLL_SETTLE_OUT="$keep/page-$1" HARNESS_BUILD_ID="$1" npx vite build --config tests/e2e/fixtures/chat-scroll-settle-harness/vite.config.ts --logLevel error ${plain:-} && [ -s "$keep/page-$1/index.html" ]
     }
     [ "${2:-}" != trace ] || plain="--minify false" # so that the functions keep their names
+    build D || { echo "INVALID: page D was not built"; exit 1; }
+    cp "$here/repair-variable.txt" src/components/chat/markdown-shared.tsx
+    ! git diff --quiet "$have" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: the earlier repair is the final one"; exit 1; }
     build A || { echo "INVALID: page A was not built"; exit 1; }
     git checkout -q "$joined" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: the repair could not be taken out"; exit 1; }
     ! git diff --quiet "$have" -- src/components/chat/markdown-shared.tsx || { echo "INVALID: there was no repair to take out"; exit 1; }
@@ -158,8 +175,11 @@ case "$1" in
     nproc; uptime
     if [ "$1" = stream-after ]; then
       case "$2" in
-        1 | 4) SLOW=$2 node "$here/stream-after.mjs" ABVVBA "A=$keep/page-A" "B=$keep/page-B" "V=$keep/page-A" ;;
-        trace) TRACE=1 node "$here/stream-after.mjs" ABV "A=$keep/page-A" "B=$keep/page-B" "V=$keep/page-A" ;;
+        1 | 4) SLOW=$2 node "$here/stream-after.mjs" ABDDBAABDDBA "A=$keep/page-A" "B=$keep/page-B" "D=$keep/page-D" ;;
+        trace) code=0
+          node "$here/separators.mjs" "A=$keep/page-A" "D=$keep/page-D" "B=$keep/page-B" || code=1
+          TRACE=1 node "$here/stream-after.mjs" ABDDBA "A=$keep/page-A" "B=$keep/page-B" "D=$keep/page-D" || code=1
+          exit "$code" ;;
         *) echo "INVALID: unknown measurement ${2:-}"; exit 1 ;;
       esac
       exit $?
@@ -167,7 +187,7 @@ case "$1" in
     code=0
     for slow in 1 4; do
       echo "processor slowed down $slow times"
-      SLOW=$slow node "$here/stream-measure.mjs" 500 ABBAABBA "A=$keep/page-A" "B=$keep/page-B" || code=1
+      SLOW=$slow node "$here/stream-measure.mjs" 500 ABDDBAABDDBA "A=$keep/page-A" "B=$keep/page-B" "D=$keep/page-D" || code=1
     done
     uptime
     exit "$code"

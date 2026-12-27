@@ -1,0 +1,11 @@
+--- a/tests/e2e/chat-crash-measure-loop.spec.ts
++++ b/tests/e2e/chat-crash-measure-loop.spec.ts
+@@ -339,7 +339,7 @@
+     // Phase 1 - five 800 px wheel steps.
+     for (let step = 0; step < 5; step++) {
+       await page.mouse.wheel(0, -800)
+-      if (sparse && step === 0) await page.evaluate(() => window.__openLateCard())
++      // Proof only: leave every saved file card closed.
+       await page.waitForTimeout(300)
+     }
+     // Phase 2 - 700 px every 250 ms, ten steps (the crash hit the 3rd-6th).

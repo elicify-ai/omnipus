@@ -1,0 +1,10 @@
+--- a/tests/e2e/chat-scroll-settle.spec.ts
++++ b/tests/e2e/chat-scroll-settle.spec.ts
+@@ -537,6 +537,7 @@
+         const row = await readLastCodeRow(page, lastCodePosition!)
+         return row?.visible ? row.index : null
+       }, { message: 'setup: the same last code row is visible at its new window index' }).toBe(oneCase.codeIndex)
++      await page.evaluate(index => window.__setRowHeight(index, 24), oneCase.codeIndex)
+       pendingCodeRow = await readLastCodeRow(page, lastCodePosition!)
+       expect(pendingCodeRow, 'setup: the last code row is drawn after the window moves').not.toBeNull()
+       expect(pendingCodeRow!.highlighted, 'setup: the row must still be awaiting colouring for the first height measurement').toBe(false)
