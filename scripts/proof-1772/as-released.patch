@@ -1,0 +1,61 @@
+--- a/src/components/chat/ChatMessageList.tsx
++++ b/src/components/chat/ChatMessageList.tsx
+@@ -401,10 +401,10 @@
+     // cause the next (#1772). While a person reads older messages it waits:
+     // the list would change its height under a scroll bar they hold.
+     const average = averageRow()
+-    if (average === estimatedWith.current || viewport.historical) return
++    if (average === estimatedWith.current) return
+     estimatedWith.current = average
+     reestimateRows(virtualizer, heldOffset)
+-  }, [virtualizer, measuredHeights, averageRow, heldOffset, viewport.historical, rowKeys, rowsDrawn])
++  }, [virtualizer, measuredHeights, averageRow, heldOffset, viewport.historical, rowKeys, rowsDrawn, viewport.averageState])
+   useLayoutEffect(() => {
+     // Know the height of every drawn row before the browser paints. While the
+     // list scrolls, the virtualizer leaves a newly drawn row to its resize
+--- a/src/components/chat/useHistoryViewport.ts
++++ b/src/components/chat/useHistoryViewport.ts
+@@ -493,6 +493,7 @@
+   const fills = useRef<Record<FillDirection, FillOwner | null>>({ older: null, newer: null })
+   // Re-evaluates one direction's pixel trigger; assigned below, after requestFill.
+   const evaluateFill = useRef<(direction: FillDirection) => void>(() => {})
++  const [averageState, setAverage] = useState(80)
+   const [prefix, setPrefix] = useState(0)
+   const [widthGeneration, bumpWidthGeneration] = useState(0)
+   const current = useRef<ViewportState>({ sid, history, messages, verbose, anchorOffset, source })
+@@ -526,9 +527,11 @@
+     const state = current.current
+     if (!scroller || !state.sid) return
+     if (sampleHistoryRows(scroller, rows(), state.messages, state.verbose, samples.current, heights.current, priorWidth, drawn.current)) bumpWidthGeneration(value => value + 1)
++    const nextAverage = samples.current.average
++    setAverage(value => value === nextAverage ? value : nextAverage)
+     const content = scroller.querySelector('[data-history-content]')
+     setPrefix(content ? offset(content) : 0)
+-    state.source?.recordGeometry(scroller.clientHeight, samples.current.average)
++    state.source?.recordGeometry(scroller.clientHeight, nextAverage)
+   }, [offset, rows, scrollRef])
+ 
+   const requestFill = useCallback(async (direction: FillDirection, initial = false) => {
+@@ -695,5 +698,5 @@
+     if (history.viewMode === 'historical') return anchor.current ? anchorOffset?.(anchor.current.position) : undefined
+     return history.historyLoaded && !source?.catchingUp ? 'end' : undefined
+   }, [])
+-  return { average, heldOffset, prefix, widthGeneration, onScroll, claimScroll, busy, historical: history.viewMode === 'historical' }
++  return { average, averageState, heldOffset, prefix, widthGeneration, onScroll, claimScroll, busy, historical: history.viewMode === 'historical' }
+ }
+--- a/src/lib/chat-history-sizing.ts
++++ b/src/lib/chat-history-sizing.ts
+@@ -18,11 +18,11 @@
+   get count(): number { return this.samples.size }
+   observe(key: string, height: number, stable = true): boolean {
+     if (!stable || !Number.isFinite(height) || height <= 0) return false
+-    const changed = this.samples.get(key) !== height
++    if (this.samples.get(key) === height) return false
+     this.samples.delete(key)
+     this.samples.set(key, height)
+     if (this.samples.size > 100) this.samples.delete(this.samples.keys().next().value!)
+-    return changed
++    return true
+   }
+   retainPositions(positions: ReadonlySet<string>): void {
+     for (const key of this.samples.keys()) {

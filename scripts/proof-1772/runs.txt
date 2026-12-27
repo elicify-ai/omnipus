@@ -16,9 +16,11 @@
 #done crash-three release*3,both-undone*3,E*3 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line
 # crash-four: the mixed shape now has separate paragraphs. all-undone is both-undone plus the wait while a person reads older messages.
 #done crash-four release*3,both-undone*3,all-undone*3,E*3 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line
+# crash-five: as-released takes the three protections out like all-undone, but a new average only makes new estimates; it does not forget the measured heights.
+crash-five release*3,as-released*3,E*3 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line
 
 # side panels
 #done panel-row-2 release,E*10 gateway npx playwright test tests/e2e/chat-panel-keeps-place.spec.ts --config=tests/e2e/chat-panel-keeps-place.local.config.ts -g 'row 2 Library|row 2 Browser'
 #done panel-all-rows E gateway npx playwright test tests/e2e/chat-panel-keeps-place.spec.ts --config=tests/e2e/chat-panel-keeps-place.local.config.ts
 # panel-rest: the list must also come to rest after the panel closes. Row 2 for release and E*10, then all rows once.
-panel-rest release*2,E*10,E gateway bash scripts/proof-1772/panel.sh
+#done panel-rest release*2,E*10,E gateway bash scripts/proof-1772/panel.sh
