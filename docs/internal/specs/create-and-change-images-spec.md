@@ -7,65 +7,67 @@ Author: architect, Claude Opus 5.6
 # Feature Specification: Create and change images
 
 **Created**: 2026-12-27
-**Input**: founder answers and Chief Architect rulings of 27 Dec 2026 (listed in the ADR, "Context: already decided"); the agreed wireframe "Pictures in Omnipus: screens"
+**Input**: founder answers and Chief Architect rulings of 27 Dec 2026 (ADR, "Context: already decided"); the agreed wireframe "Pictures in Omnipus: screens"
 **Epic**: [#2310](https://github.com/elicify-ai/omnipus/issues/2310)
-**Parallel map**: Chief Architect, 27 Dec 2026, step 0 and lanes A to D (see "Building order")
+**Parallel map**: Chief Architect, 27 Dec 2026 ("Building order")
 **Riders**: none named in the parallel map
-**Agent tool field table**: see "Agent parity" below
+**Agent tool field table**: "Agent parity"
 
-The ADR holds the design and its reasons. This spec says what must be true and how it is proven. "ADR D5" means decision D5 there.
+The ADR holds the design and its reasons; "ADR D5" means decision D5 there.
 
-**Certainty.** OpenRouter answers were measured (ADR, "Context"). Everything about answers from **OpenAI, Google, MiniMax and ChatGPT pictures is Unmeasured** and marked **[U]**. Tests for those rows are written against recorded answers from one real call, never against an invented shape.
+**Certainty.** OpenRouter answers were measured (ADR, "Context"). Everything about answers from **OpenAI, Google, MiniMax and ChatGPT pictures is Unmeasured** and marked **[U]**. Their tests use recorded real answers, never an invented shape.
 
 ---
 
 ## Overview
 
-A person picks one image model in Settings. From then on, any agent can make a picture or change one when asked in normal words. The picture appears in the chat, is an ordinary file in the Library, and can be changed again with one click. The Usage page counts pictures and, where the provider reports them, tokens. No money is shown.
-
-It is for people without technical knowledge: ask, get a picture, ask for a change.
+A person picks one image model in Settings. From then on, agents with the permission can make a picture or change one when asked in normal words. The picture appears in the chat and in the Library, and can be changed again with one click. Usage counts pictures and, where reported, tokens. No money is shown.
 
 ## Existing Codebase Context
 
-There is no GitNexus index in this worktree, so the impact was read from the code (ADR, both attack rounds), not computed: **Inferred**. Each developer runs `impact` before the first edit of a symbol below and reports HIGH or CRITICAL.
+No GitNexus index here, so the impact was read from the code, not computed: **Inferred**. Each developer runs `impact` before the first edit of a symbol and reports HIGH or CRITICAL.
 
 | Symbol | Role | Expected risk |
 |---|---|---|
-| `pkg/agent/loop_run_turn_tools.go::deliverToolOutput`, `::guardAndDispatch` | Changed: a failed delivery keeps the success; nothing is shown after Stop | High: every tool with media |
-| `pkg/gateway/websocket_forward_hub.go::hubToolExecEnd`, `pkg/agent/started_tool_outcome.go::cancel`, `::complete`, `pkg/gateway/replay.go::buildResultFrame` | Changed: a success sends only text today, and a stopped call is closed without a result; both must carry `CreateImageResult` | High: every tool result |
-| `pkg/agent/loop_media.go::buildUploadAnnouncement` | Changed: path of an attached Library file | High: every message with a file |
-| `pkg/session/transcript_effects.go::readTranscriptEffective`, `chat_history_reduce.go::historyReduceArchive`, `chat_history_build.go::PrepareChatHistoryIndex` | Changed: leave `image_call` out | High: every chat history |
+| `pkg/agent/loop_run_turn_tools.go::deliverToolOutput`, `::guardAndDispatch`, `::recordToolResult` | Changed: a failed delivery keeps the success; after Stop nothing is shown and no call starts; the result line | High |
+| `pkg/agent/tool_result_admit.go::admitToolResult`, `tool_result_transcript.go::projectRecordedResult`, `hooks.go::cloneToolResult` | Changed: the line is kept whole; the copy for hooks copies the object too | High |
+| `pkg/agent/loop_media.go::buildUploadAnnouncement` | Changed: path of an attached Library file | High |
+| `pkg/session/transcript_effects.go::readTranscriptEffective`, `chat_history_reduce.go::historyReduceArchive`, `chat_history_build.go::PrepareChatHistoryIndex` | Changed: leave `image_call` out | High |
 | `pkg/session/entry_stats.go::accumulateEntryStats`, `usage.go::AggregateUsage` | Changed: count pictures | Medium |
 | `pkg/tools/send_file.go::Execute` | Its store-and-pin part becomes a shared helper | Medium |
 | `src/lib/library-attachment.ts::addLibraryAttachment` | Reused as it is | Low |
-
-Files and owners: "Building order" below.
 
 ---
 
 ## Contract Changes
 
-Step 0, one owner, one commit, before any other code. The Chief Architect sees the difference before anybody builds on it.
+Step 0, one commit, before any other code; the Chief Architect sees it first.
 
 | Schema | New / changed | File | Carries (required unless it says otherwise) |
 |---|---|---|---|
-| `ImageModel` | new | `contracts/components/schemas/ImageModel.yaml` | `provider`, `model`, `state` (`ready`, `unavailable`), and only with `unavailable` a `reason` (`provider_missing`, `not_connected`, `address_changed`). It holds no "checked" mark: the screen compares with the list |
+| `ImageModel` | new | `contracts/components/schemas/ImageModel.yaml` | `provider`, `model`, `state` (`ready`, `unavailable`), and only with `unavailable` a `reason` (`provider_missing`, `not_connected`, `address_changed`). No origin is stored |
 | `ImageModelUpdateRequest` | new | `…/ImageModelUpdateRequest.yaml` | `provider`, `model`, both required and not empty; nothing else |
-| `ImageModelList` | new | `…/ImageModelList.yaml` | `groups`, may be empty. Each: provider id, provider name, `list_failed` (yes or no), `models` (may be empty). Each model: id, name, optional `can_change`. **Absent means unknown, never "no"** |
-| `ModelTokens` | changed | `…/ModelTokens.yaml` | Optional whole number `pictures`, 0 or more. `total` stays required; its description changes: with pictures it is the provider's own total and need not be the sum of the parts (dataset "Tokens", rows 3, 4 and 6) |
+| `ImageModelList` | new | `…/ImageModelList.yaml` | `groups`, may be empty. Each: provider id, provider name, `list_failed` (yes: not loaded or failed; no: `models` is the complete list, even if empty), `models`. Each model: id, name, optional `can_change`. **Absent means unknown, never "no"** |
+| `ModelTokens` | changed | `…/ModelTokens.yaml` | Optional whole number `pictures`, 0 or more. `total` stays required; its description changes: with pictures it need not be the sum of the parts (dataset "Tokens", rows 3, 4, 6). Usage, `/stats/tokens` and the chat details use it |
 | `MediaFrame` | text only, **both places** | `…/MediaFrame.yaml` and inline in `contracts/asyncapi.yaml` | `tool_call_id` is also present on created pictures |
 | `ImageFailed` | new | inline in `contracts/asyncapi.yaml` (ADR-060, D4) | `error` = `image_failed`, `kind`, `reason`, `message`, `tool`; all required, nothing else allowed |
 | `CreateImageResult` | new | inline in `contracts/asyncapi.yaml`, not in the result union, like `BashSessionResult` | `path`, `shown` (yes or no). Optional: `library_ref` if there is one; `saved_as` (`PNG`, `JPEG`, `WebP`), the real type, only if it differs from the asked one |
-| Routes | new | `contracts/openapi.yaml` | The four of "API and Data", with every status and `ErrorResponse` |
+| Routes | new | `contracts/openapi.yaml` | The four of "API and Data", with every status and `ErrorResponse`. `ConfigView` is an open map and stays |
 | Generated | regenerated in the same commit | `pkg/api/generated/`, `src/lib/api/generated/`, `pkg/gateway/inboundschemas/` | `scripts/gen-contracts.sh`, then `make verify-contracts` |
 
-`kind` is one of `not_set_up`, `sign_in_again`, `no_credit`, `plan_used_up`, `refused`, `connection_dropped`, `other`. `reason` is the sentence for the person. `message` is the instruction for the agent, as in `PermissionDenied`. "Do not try again" stands only in `message`.
+`kind` is one of the seven in "Error lines". `reason` is the sentence for the person, `message` the instruction for the agent, as in `PermissionDenied`.
 
-**How `CreateImageResult` travels.** The tool hands it over in a field of its own, separate from the text the model reads, because the loop adds notes to that text. Live it is the `result` of the tool call's message. In the saved call it stands under its own key, next to `media` and `text`, and reconnect, reopening and older pages send the same object. It holds no ready-made sentence: the app writes the lines.
+**How `CreateImageResult` travels** (Chief Architect, 27 Dec, 15:10Z). `ToolResult` in `pkg/tools/result.go` gets one internal field, a pointer to this object, which is not itself saved as JSON. The tool sets it as soon as the file is saved; a failing registration, pinning or sending can't replace it. If it is set, the loop
 
-- `shown` = yes: published without an error for the chat that was addressed, also with no tab open. It does not mean that somebody saw it. Always no for LINE, WeCom, apps without media and a Main conversation fed by an app: there it did not arrive, or nobody can tell.
-- If publishing failed, or the call was stopped before it, the saved call holds **no** `media`. Otherwise the picture would come back after reopening.
-- Finished before Stop has no field: the call's status is `cancelled` and the result has a `path`.
+1. fills in `shown` after sending;
+2. writes the object as one JSON line, ended by a line break, at the top of the text for the agent. The line is written after the cleaning of secrets and before any shortening. It stays whole in the live and the saved text, whatever the budget;
+3. leaves out the "Local artifact paths" note. The text names no other tool for sending.
+
+The app opens a plain text or the `text` of a saved `{media,text}` and takes the **first line that is a valid `CreateImageResult`**, so a warning above or a note below does no harm. Today's `savedResultText` can't open that object.
+
+- `shown` = yes: handed over for sending without an error, also with no tab open. Always no for LINE, WeCom, apps without media and a Main conversation fed by an app.
+- If Stop or an error prevented the handing over, the saved call holds no `media`, so the picture can't come back after reopening. In a Main conversation fed by an app it stays visible in the web chat, as today.
+- A call that Stop has ended is `cancelled` and has no result; the app shows the "Stopped" line. If the call finishes before the hard stop, up to about 3 seconds after the click, the code records a success, as today: then `shown` is no and the "Saved, not shown" line appears.
 
 ## API and Data
 
@@ -76,21 +78,23 @@ Step 0, one owner, one commit, before any other code. The Chief Architect sees t
 | `DELETE` same address | 204, also when none was chosen; 500 as above |
 | `GET /api/v1/providers/image-models` | 200 `ImageModelList`; a failed live list is `list_failed` in its group, not an error |
 
-All four have the same access rules as `/api/v1/providers/default-model`: 401 without sign-in, 503 under dev-mode bypass, both before any provider is asked or anything is changed. The general `PUT /api/v1/config` can also write the pair and uses the same check. A change writes an audit event like the default model does. It counts from the next picture on.
+All four have the same access rules as `/api/v1/providers/default-model`: 401 without sign-in, 503 under dev-mode bypass, both before any provider is asked or anything is changed. A change writes an audit event like the default model does.
 
-**Stored:** the pair `agents.defaults.image_creation_model`; the picture file; one `image_call` entry per picture call (provider, model, reported token numbers). Never stored in a chat: price, provider error text, unknown answer fields.
+**Writing in other ways** (`PUT /api/v1/config`, `set_config`): the pair is checked only if it changes, and then as a whole. The first time needs both fields. Null clears it. An unrelated save never fails because of the image model, also when its provider is signed out. As for every default, a `PUT` of the whole `agents.defaults` without the pair removes it.
+
+**Stored:** the pair `agents.defaults.image_creation_model`; the picture file; one `image_call` entry per picture (provider, model, reported token numbers).
 
 ### Agent parity: who can set and read what
 
 | Object and property | User | Agent | If different, why |
 |---|---|---|---|
-| Image model: provider, model | Settings card, `PUT` | `set_config` on the pair, on one field, or on `agents.defaults` | Same check. Needs `set_config`, which no seeded agent holds, as for the default chat model. A person grants it on the agent's **Tools** tab (`PUT /api/v1/agents/{id}/tools`); an agent can't grant it to a new agent |
+| Image model: provider, model | Settings card, `PUT` | `set_config` on the pair, on one field, or on `agents.defaults` | Needs `set_config`, which no seeded agent holds. A person grants it on the agent's **Tools** tab (`PUT /api/v1/agents/{id}/tools`); an agent can't grant it to a new agent |
 | Image model: clear | Settings card, "Remove", `DELETE` | `set_config` with null on the pair | Same |
 | Image model: read, with its state | Settings card, `GET` | `list_models`, field `image_model` | Same |
 | Possible models | Picker, `GET …/image-models` | `list_models`, field `image_models` | Same |
 | Pictures and tokens per model | Usage page | `get_usage`, field `pictures`, for every grouping | Usage shows them per model; `get_usage` also per agent and per chat, as the sum of the models |
 
-Parity test: `TestImageModel_AgentAndRESTParity` (T-15). Both tool descriptions change in the same commit.
+Parity test: `TestImageModel_AgentAndRESTParity` (T-15). Tool descriptions change in the same commit.
 
 ---
 
@@ -98,24 +102,24 @@ Parity test: `TestImageModel_AgentAndRESTParity` (T-15). Both tool descriptions 
 
 ### User Story 1 — Make a picture (Priority: P0)
 
-A person asks for a picture in normal words and gets it in the chat (wireframe part 1).
+Wireframe part 1.
 
-**Why this priority**: it is the feature. **Independent Test**: one connection, one chat, one picture.
+**Why this priority**: the feature. **Independent Test**: one connection, one picture.
 
 1. **Given** an image model is chosen, **When** the agent starts a picture, **Then** a frame in the asked shape shows "Making the picture…".
 2. **Given** the frame is on screen, **When** the picture arrives, **Then** it fills the same space, with its file name and the links "Open in Library" and "Change this picture", and what the person was reading does not move.
 3. **Given** a fresh installation, **When** an agent makes a picture, **Then** nobody is asked for permission.
 4. **Given** a phone, **When** the picture is shown, **Then** it fits the screen and every link can be tapped.
-5. **Given** only a keyboard, **When** the person tabs through the reply, **Then** picture and links can be reached and used.
+5. **Given** only a keyboard, **When** the person tabs, **Then** picture and links can be reached and used.
 6. **Given** a finished picture, **When** the chat is reopened or the connection comes back, **Then** it looks the same.
 
 ### User Story 2 — Change a picture (Priority: P0)
 
-A person changes a created picture, a photo they sent, or one from the Library. The original always stays (wireframe part 2).
+Wireframe part 2.
 
-**Why this priority**: named in the goal of the epic. **Independent Test**: change one existing file.
+**Why this priority**: goal of the epic. **Independent Test**: change one file.
 
-1. **Given** a created picture, **When** the person selects "Change this picture", **Then** it is attached to the message box, text already typed stays, and typing can start at once.
+1. **Given** a created picture, **When** the person selects "Change this picture", **Then** it is attached to the message box, typed text stays, and typing can start at once.
 2. **Given** the attached picture, **When** the person sends "Make the boat blue", **Then** a new file appears and the original file is unchanged.
 3. **Given** a photo sent by the person or picked from the Library, **When** they ask for a change, **Then** it works the same way.
 4. **Given** an attached Library file, picture or PDF, **When** the message is sent, **Then** the agent knows its real path; if the file can no longer be used, the agent is told to ask for it again.
@@ -123,23 +127,23 @@ A person changes a created picture, a photo they sent, or one from the Library. 
 
 ### User Story 3 — Pictures as part of bigger work (Priority: P1)
 
-Several pictures in one reply do not push the conversation away (wireframe part 3).
+Several pictures in one reply stay small (wireframe part 3).
 
-**Why this priority**: comfort, not function. **Independent Test**: a reply with two pictures.
+**Why this priority**: comfort. **Independent Test**: a reply with two pictures.
 
-1. **Given** a reply with two or more created pictures, **When** it is shown, **Then** they form one small row with "3 pictures" and "Open in Library"; one picture is shown large. One reply is everything between one message of the person and the next, however many bubbles it has.
+1. **Given** a reply with two or more created pictures, **When** it is shown, **Then** they form one small row with "3 pictures" and "Open in Library"; one picture is shown large. One reply is one turn of the agent, however many bubbles it has.
 2. **Given** the agent also sent the same file as an attachment, **When** the chat is reopened, **Then** the created picture is the one that remains, with its link.
 
 ### User Story 4 — Something goes wrong (Priority: P0)
 
-One small line says what happened and what to do. A picture is never made a second time by itself (wireframe part 4).
+One small line says what happened and what to do (wireframe part 4).
 
-**Why this priority**: each picture costs money. **Independent Test**: a stand-in provider that fails in each way.
+**Why this priority**: pictures cost money. **Independent Test**: a stand-in that fails in each way.
 
-1. **Given** no picture could be made, **When** the reply is shown, **Then** the matching line from "Error lines" appears, with the link its kind has.
-2. **Given** the connection dropped, **When** the person selects "Try again", **Then** a normal message asks for this one picture again, with everything that was asked; without the click nothing is sent.
-3. **Given** the picture is being made, **When** the person presses Stop before the complete answer is there, **Then** no file appears and the line says it may still be charged.
-4. **Given** the complete answer is there, **When** the person presses Stop, **Then** the file is kept, nothing more is shown, also after reopening, and the line names the file. Pictures shown before stay, and pictures still waiting are not started.
+1. **Given** no picture could be made, **When** the reply is shown, **Then** the matching line from "Error lines" appears.
+2. **Given** the connection dropped, **When** the person selects "Try again", **Then** a normal message asks for this one picture again; without the click nothing is sent.
+3. **Given** the picture is being made, **When** the person presses Stop and the complete answer does not come before the request has ended, **Then** no file appears and the "Stopped" line is shown.
+4. **Given** the complete answer came before the request has ended, **When** the person presses Stop, **Then** the picture is in the folder "images" but is not shown, also not after reopening. Pictures shown before stay, and pictures still waiting are not started.
 5. **Given** the picture is saved but cannot be shown, **When** the reply ends, **Then** the line says so and leads to the Library.
 6. **Given** a finished picture cannot be saved, **When** the reply ends, **Then** the line says it may be charged, and it is counted.
 7. **Given** the provider sent another file type than asked, **When** the picture is shown, **Then** the line names the real file.
@@ -147,13 +151,13 @@ One small line says what happened and what to do. A picture is never made a seco
 
 ### User Story 5 — Choose the image model (Priority: P0)
 
-A person picks one image model for all agents (wireframe part 5).
+Wireframe part 5.
 
 **Why this priority**: nothing works without it. **Independent Test**: Settings only.
 
 1. **Given** nothing is chosen, **When** Settings, Providers opens, **Then** the card "Image model" sits right below "Default model" and says that agents can't make pictures yet.
 2. **Given** connected providers, **When** the list opens, **Then** it shows only those, only models that make pictures, and one entry "ChatGPT images" for the ChatGPT sign-in.
-3. **Given** a chosen model, **When** its provider is signed out or gets another address, **Then** the card says it can't be used any more; when the provider is removed, the person is warned first and the card then says "Not chosen"; when the model is only missing from the list, it says "Not checked".
+3. **Given** a chosen model, **When** its provider is signed out or gets another address, **Then** the card says it can't be used any more; before a provider is removed, the person is warned; a model that is only missing from the list may still work.
 4. **Given** OpenRouter's list can't be loaded, **When** the list opens, **Then** it says so and takes a typed model id for OpenRouter, shown as "Not checked".
 5. **Given** a settings file from before, with the old image fields, **When** Omnipus starts, **Then** it starts normally and no image model is chosen.
 6. **Given** a chosen model, **When** the person selects "Remove", **Then** the card says "Not chosen" and agents can't make pictures.
@@ -161,9 +165,9 @@ A person picks one image model for all agents (wireframe part 5).
 
 ### User Story 6 — Find and count pictures (Priority: P1)
 
-Pictures are ordinary files and appear on the Usage page (wireframe part 6).
+Wireframe part 6.
 
-**Why this priority**: trust in what was used. **Independent Test**: one chat with one picture.
+**Why this priority**: trust. **Independent Test**: one picture.
 
 1. **Given** created pictures, **When** the Library opens, **Then** they are in the folder "images" and can be downloaded.
 2. **Given** pictures and reported tokens, **When** Usage opens, **Then** the model's row shows both, added up over all agents.
@@ -189,22 +193,23 @@ Pictures are ordinary files and appear on the Usage page (wireframe part 6).
 
 ## Error lines
 
-Exact texts. `{provider}` is the provider's real name. The link depends on the kind only. Links go to Settings, Providers (`/settings?tab=providers`); "Choose an image model" also moves to the card "Image model".
+Exact texts; the rest of this spec names them by their "When". `{provider}` is the provider's real name. The link depends on the kind only. Links go to Settings, Providers (`/settings?tab=providers`); "Choose an image model" also moves to the card "Image model".
 
 | Kind | When | Text for the person | Link |
 |---|---|---|---|
 | `not_set_up` | No model chosen | I can't make pictures yet: no image model is chosen. | Choose an image model |
 | `not_set_up` | Provider removed | I can't make pictures with {provider}: it is no longer connected. | Choose an image model |
 | `not_set_up` | Own address | I can't make pictures with {provider}: it uses its own address, and pictures only work with the original one. | Choose an image model |
-| `not_set_up` (kind **open until the Chief Architect objects**) | Starting picture, but the model is known to only create | {model} can only create pictures, not change them. Choose another image model. | Choose an image model |
+| `not_set_up` | Can only create: starting picture, model known to only create | {model} can only create pictures, not change them. Choose another image model. | Choose an image model |
 | `sign_in_again` | ChatGPT sign-in ended | Your ChatGPT sign-in has ended, so I can't make pictures. Sign in again. | Open provider settings |
+| `sign_in_again` | Signed out here: no sign-in or key stored, noticed before sending | {provider} is signed out in Omnipus, so no picture was made. Sign in or enter the key again. | Open provider settings |
 | `sign_in_again` | Key rejected | {provider} did not accept the saved key, so I can't make pictures. Enter a new key. | Open provider settings |
 | `no_credit` | Out of credit | {provider} says your account is out of credit. Top it up, or choose another image model. | Choose an image model |
 | `plan_used_up` | ChatGPT plan | Your ChatGPT plan has no pictures left for now. Wait, or choose another image model. | Choose an image model |
 | `refused` | Content rules | {provider} declined this picture because of its content rules. Describe it differently and ask again. | none |
-| `connection_dropped` | Not reached, and it is certain that nothing was sent | I can't reach {provider}, so no picture was made. Check your network or proxy. | Try again |
-| `connection_dropped` | Dropped while or after sending, unclear whether it was sent, or the answer is cut off | The connection to {provider} dropped while the picture was being made. It may have been charged, so I didn't try again. | Try again |
-| `connection_dropped` | Timeout | {provider} did not answer within 11 minutes. The picture may have been charged, so I didn't try again. | Try again |
+| `connection_dropped` | Not reached: certain that nothing was sent | I can't reach {provider}, so no picture was made. Check your network or proxy. | Try again |
+| `connection_dropped` | Dropped: while or after sending, unclear whether it was sent, or the answer is cut off | The connection to {provider} dropped before the picture arrived. It may have been charged, so I didn't try again. | Try again |
+| `connection_dropped` | Timeout | The complete picture from {provider} did not arrive within 11 minutes. It may have been charged, so I didn't try again. | Try again |
 | `other` | Too many requests | {provider} is getting too many requests right now. Wait a moment, then ask again. | none |
 | `other` | Provider error | {provider} answered with an error. The picture may have been charged, so I didn't try again. | none |
 | `other` | Complete answer, but no usable picture | {provider} did not send a usable picture. It may have been charged, so I didn't try again. | none |
@@ -212,30 +217,32 @@ Exact texts. `{provider}` is the provider's real name. The link depends on the k
 | `other` | Starting picture | I can't use {file} as a starting picture: {reason}. | none |
 | `other` | Not saved | The picture was made and may be charged, but I couldn't save it. | none |
 
-**Charged or not.** "No picture was made" needs proof that nothing was sent: the address was not found or the connection was never opened. In every unclear case the text says "may have been charged".
+**Charged or not.** "No picture was made" needs proof that nothing was sent: the address was not found, the connection was never opened, or a check before sending failed. A missing log line is no proof. In every unclear case the text says "may have been charged".
 
-`{reason}` is one of: "the file can't be opened", "it is not a PNG, JPEG or WebP picture", "it is larger than {limit}", "all starting pictures together are larger than 40 MB", "at most 4 are possible". A path the agent may not read gives the existing `permission_denied`, as for `send_file`.
+`{reason}` is one of: "the file can't be opened", "it is not a PNG, JPEG or WebP picture", "it is larger than {limit}", "all starting pictures together are larger than 40 MB", "at most 4 are possible". A path the agent may not read gives `permission_denied`, as for `send_file`.
 
 **Lines that are not failures** (small grey line, no `image_failed`):
 
 | When | Text | Link |
 |---|---|---|
-| Stop before the complete answer | Stopped. The picture may still be charged. | none |
-| Stop after it, file saved | Stopped. The picture was already finished and is saved as {path}. | none |
-| `shown` is no and this chat shows no picture of the call | The picture is ready, but I could not show it here. It is saved as {file}. | Open in Library, if it is in one |
+| Stopped: every call that Stop has ended | Stopped. The picture may still be charged. If it was finished and saved, it is in the folder "images". | none |
+| Saved, not shown: `shown` is no and this chat shows no picture of the call | The picture is ready, but I could not show it here. It is saved as {path}. | Open in Library, if it is in one |
 | Other file type | The provider sent a {type}, so I saved it as {file}. | none |
 
 **For the agent** (`message`): after sending, "The picture may already be charged. Do not try again unless the user asks." Before sending, "No picture was requested. Tell the user what to do." For `not_set_up` it adds "Settings, Providers, Image model".
 
 **Settings card.** The first row that fits counts:
 
-| Case | Text |
-|---|---|
-| No pair | Not chosen. Agents can't make pictures yet. |
-| `unavailable`: signed out, own address, provider missing | Can't be used any more. Choose another image model. |
-| Model not in the loaded list, or the list could not be loaded | Not checked |
-| In the list, `can_change` yes | Can create and change pictures |
-| In the list, `can_change` no or absent | Can create pictures |
+| # | Case | Decided from | Text |
+|---|---|---|---|
+| 1 | No pair | the setting | Not chosen. Agents can't make pictures yet. |
+| 2 | Signed out, own address, provider missing | `state` | Can't be used any more. Choose another image model. |
+| 3 | List failed or not loaded, or a provider without a list | `list_failed` | Not checked |
+| 4 | List loaded, model not in it | `models` | Not in {provider}'s list. It may not work. |
+| 5 | `can_change` yes | `models` | Can create and change pictures |
+| 6 | `can_change` no or absent | `models` | Can create pictures |
+
+Fixed lists (Google, MiniMax, OpenAI, ChatGPT) always count as loaded; otherwise the last load must have worked. Card and tool use this one source in the server.
 
 Always: "Your descriptions and starting pictures are sent to this provider." List failure, inside the OpenRouter group: "Could not load OpenRouter's list. Enter a model id instead." A chosen model has the actions "Change" and "Remove".
 
@@ -245,68 +252,49 @@ Always: "Your descriptions and starting pictures are sent to this provider." Lis
 
 | Screen | Loading | Empty | Error | Partial | Success |
 |---|---|---|---|---|---|
-| Created picture in the chat | Frame with picture sign and "Making the picture…" | – | Frame goes, one error line stays | "Saved, not shown" line | Picture, file name, links |
+| Created picture | Frame with "Making the picture…" | – | One error line instead of the frame | "Saved, not shown" line | Picture, file name, links |
 | Row of pictures | A frame per running picture | – | Finished pictures stay; the error line stands below the row | – | Thumbnails, "{n} pictures", "Open in Library" |
-| Card "Image model" | Same as "Default model" | "Not chosen. Agents can't make pictures yet." and "Choose" | "Can't be used any more. Choose another image model." | "Not checked" | Provider, model, "Change", "Remove", and what it can do |
-| List of models | Same as the default model's list | No usable connection: the card says to connect a provider first | "Could not load OpenRouter's list. Enter a model id instead." with a text field in that group only; the provider is fixed to OpenRouter | Other connections stay selectable | Groups per connection |
-| Usage, list of models | As today | Empty only if there are neither tokens nor pictures | As today | "tokens not reported" | Tokens and "3 pictures" |
+| Card "Image model" | Same as "Default model"; provider and model without a statement | "Choose" | Texts: "Settings card" | Texts: "Settings card" | Provider, model, "Change", "Remove", what it can do |
+| List of models | Same as the default model's list | The card says to connect a provider first | The list failure text, with a text field in the OpenRouter group only; the provider is fixed | Other connections stay selectable | Groups per connection |
+| Usage, list of models | As today | Neither tokens nor pictures | As today | "tokens not reported" | Tokens and "3 pictures" |
 
-**Sizes.** The longer side of the frame is 300 px: square 300 × 300, landscape 300 × 200, portrait 200 × 300, and never wider than the message. The picture fits inside without being cut. Thumbnails in a row are 92 × 92 px and the row wraps.
+**Sizes.** Frame as in S-01, never wider than the message. The picture is not cut. Thumbnails are 92 × 92 px; the row wraps.
 
 ## User Journey
 
-1. Settings, Providers, card "Image model", choose one (US-5).
-2. In a chat: "Make a picture of a small red boat at sunrise" (US-1).
-3. "Change this picture", type "Make the boat blue", send (US-2).
-4. Open the Library, folder "images", download (US-6).
-5. Usage shows two pictures (US-6). If something fails, one line says what to do (US-4).
+Choose the image model (US-5), ask for a picture (US-1), change it (US-2), find it in Library and Usage (US-6). If something fails, one line says what to do (US-4).
 
 ## Accessibility and Keyboard
 
-- Order with Tab: picture, "Open in Library", "Change this picture". Enter opens or activates; Escape closes the enlarged picture and returns to it.
-- The picture's text alternative is its file name. The frame is announced once, as "Making the picture"; its end is announced once. No counter.
-- After "Change this picture" the focus is in the message box. Selecting it twice attaches the file once.
-- In the row, each thumbnail is a button of its own with its file name. If the focus is on a picture when the row forms, it stays on that picture; if a frame fails, the focus goes to its error line's link, or to the next picture. It never falls back to the page.
-- Error links, the model list, its text field and "Remove" work with Tab and Enter.
+- Tab order: picture, "Open in Library", "Change this picture". Enter opens or activates; Escape closes the enlarged picture and returns to it.
+- The picture's text alternative is its file name. A frame's start ("Making the picture") and its end are announced once each; old messages are not.
+- "Change this picture" moves the focus to the message box; selecting it twice attaches the file once.
+- Each thumbnail in a row is a button with its file name. If the focus is on a picture when the row forms, it stays there; if a frame fails, it goes to the link of its error line, else to the next picture, else to the message box.
+- Error links, model list, text field and "Remove" work with Tab and Enter.
 - On touch screens every link and thumbnail has the touch area the design system asks for. At 360 px width and at 200 % zoom nothing is cut off and nothing scrolls sideways.
 
 ## Design-System Components
 
-No new catalogued component. The card and its list reuse what `DefaultModelCard.tsx` uses (`Card`, `Button`, `ModelSelector`), fed with the image groups. `ModelSelector` takes free text only for an empty list and then gives no provider, so the text field for OpenRouter is a small one of the card itself. The picture, viewer, copy, share and download are the existing ones of `AssistantMediaItem.tsx`; error lines use the parts of #1604. `CreateImageToolUI.tsx` and `ImageModelCard.tsx` are ordinary feature components, not design-system parts.
+No new catalogued component. The card and its list reuse what `DefaultModelCard.tsx` uses (`Card`, `Button`, `ModelSelector`), fed with the image groups. `ModelSelector` takes free text only for an empty list and then gives no provider, so the text field for OpenRouter is a small one of the card itself. Picture, viewer, copy, share and download are those of `AssistantMediaItem.tsx`; error lines use the parts of #1604.
 
 ## Security and User Promises
 
-- **For security-lead:** tool policy and Auto-approve class (`pkg/config`, `pkg/coreagent`, `auto_approve.go`), use of stored keys and the ChatGPT sign-in, reading starting pictures and announcing paths, the new outgoing connection, and provider text in the log.
-- **Promise that changes:** descriptions and starting pictures go to the image provider, which can be another one than the chat provider. The card and `docs/security.md` say so.
-- **Promise that stays:** `deny` always wins; `ask` still asks when Auto-approve is off; a key only goes to the provider's original address.
+- **For security-lead:** tool policy and Auto-approve class, use of stored keys and the ChatGPT sign-in, reading starting pictures and announcing paths, the new outgoing connection, provider text in the log, the result line.
+- **Promise that changes:** descriptions and starting pictures go to the image provider, which can differ from the chat provider. The card and `docs/security.md` say so.
+- **Promise that stays:** a key only goes to the provider's original address. `deny` and `ask` count as for every tool: with God Mode on, a **global** Deny or Ask does not count, an agent's own does.
 
 ---
 
 ## Behavioral Contract
 
-Primary flows:
-- When a person asks for a picture and a model is chosen, the system saves one new file in "images" and shows it in the chat.
-- When starting pictures are given, the system makes a changed copy and leaves the originals as they are.
-- When a picture call was answered with a valid picture, the system counts exactly one picture.
-
-Error flows:
-- When no picture could be made, the system shows one line with one of seven kinds and sends nothing more to the provider.
-- When the picture is saved but cannot be shown, the system reports a success and says where the file is.
-
-Boundary conditions:
-- When Stop comes before the complete answer, nothing is saved and nothing is counted. When it comes after, the file is saved and counted but not shown. Calls still waiting are not started; the calls of one turn run one after the other today.
-- When a file name is taken, the new file gets a number.
+Primary flows: FR-01, FR-19 to FR-23, FR-39. Error flows: FR-29, FR-34, FR-35, FR-38. Boundary conditions: FR-21, FR-36, FR-37.
 
 ## Edge Cases
 
-- What happens when no name is given? Expected: the name comes from the description (lower case, words joined by hyphens, at most 40 characters); without usable letters it is "picture".
-- What happens when `Boat.png` exists and `boat.png` is asked for? Expected: `boat (1).png`.
-- What happens when the starting picture is replaced or removed between attaching and changing? Expected: the current file under that name is used (accepted limit); if there is none, the agent asks to attach it again.
-- What happens when the model answers with an address instead of a picture? Expected: "did not send a usable picture"; the address is never opened.
-- What happens when the image model is changed while a picture is being made? Expected: the running one finishes with the old model.
-- What happens when the agent also sends the file as an attachment? Expected: live it can appear twice (accepted limit); after reopening once, with its link.
-- What happens when a picture is sent again in a later reply? Expected: after reopening the later copy is gone, as for every file today.
-- What happens when a one-time scheduled job is interrupted by a restart? Expected: it runs again as today and may make the picture again (accepted limit, Chief Architect, 27 Dec).
+- What happens when no name is given? Expected: it comes from the description (lower case, hyphens, at most 40 characters); without usable letters it is "picture".
+- What happens when the starting picture is replaced before the change? Expected: the current file under that name is used (accepted limit).
+- What happens when the image model is changed while a picture is being made? Expected: the running one finishes with the old model; the next one uses the new.
+- What happens when a row is split at the border of an older page? Expected: it can show as two rows until both pages are loaded (accepted limit); every picture keeps its link.
 
 All other accepted limits: ADR, "Accepted limits".
 
@@ -314,17 +302,14 @@ All other accepted limits: ADR, "Accepted limits".
 
 ### Qualitative Prohibitions
 
-- The system must not repeat a picture request by itself, switch to another provider, or go from the ChatGPT sign-in to a key, because each picture costs money the person did not agree to.
+- The system must not switch to another provider, or from the ChatGPT sign-in to a key, because that spends money the person did not agree to (FR-14).
 - The system must not show, store or read any price, because the founder decided so.
-- The system must not replace or change an existing file.
-- The system must not open an address that a provider sends.
-- The system must not put the provider's own error text into the chat or give it to the model.
-- The system must not claim that a picture arrived when the app only got a text.
-- Not in this version: drawing on a picture, several variants per call, a gallery, a model per agent, other providers, videos, a spending limit.
+- The system must not replace an existing file (FR-21), open an address from a provider (FR-17) or give the provider's error text to the chat or the model (FR-18).
+- Not in this version: drawing on a picture, variants, a gallery, a model per agent, other providers, videos, a spending limit.
 
 ### Machine-Verifiable Constraints
 
-**Requests to the provider:** exactly 1 per tool call, whatever happens. 0 if a check before sending fails.
+**Requests to the provider:** 1 per tool call, 0 if a check fails or Stop comes before sending; never more.
 
 **Error messages of the setting:** 400 with `field`: `provider` "provider not configured", "provider cannot make pictures", "provider uses its own address"; `model` "model is required".
 
@@ -333,7 +318,7 @@ All other accepted limits: ADR, "Accepted limits".
 | What | Limit |
 |---|---|
 | Whole picture request, the answer's content included | at most 660 s; the sign-in refresh before it is not part of it |
-| Check, save and count after the answer | 10 s, no network |
+| Check, save and count after the answer | We wait at most 10 s, no network. A stuck disk may take longer |
 | Starting pictures | At most 4; each up to `GetMaxMediaSize` (20 MB by default); together 40 MB |
 | Created picture | `GetMaxMediaSize`, and at most 16 megapixels (16,777,216 pixels, so 4096 × 4096 passes) |
 | Whole answer | Encoded size of the largest allowed picture plus 16 MB |
@@ -343,44 +328,32 @@ All other accepted limits: ADR, "Accepted limits".
 
 ## Integration Boundaries
 
-### Image providers
-
-- **Data out**: description, starting pictures, shape, quality, model. **Data in**: the picture and up to three token numbers.
-- **Contract**: one row per connection (ADR D2). OpenRouter measured; the others **[U]**.
-- **On failure**: "Error lines". An error answer is read only to choose the kind and to write the log line.
-- **Development**: a local stand-in server in Go tests, with answers recorded from one real call per connection. Real calls in the hands-on test.
-
-### Chat model
-
-- **Data out**: the tool result, and the picture if that model can read pictures. **On failure**: as today.
-
-### Chat apps
-
-- **Data out**: the file, through the existing sending path. **On failure**: "saved, not shown". Two real apps in the hands-on test.
+- **Image providers.** Out: description, starting pictures, shape, quality, model. In: the picture and up to three token numbers. One row per connection (ADR D2); OpenRouter measured, the others **[U]**. On failure: "Error lines". In development a local stand-in server with recorded real answers.
+- **Chat model.** Out: the tool result, and the picture if that model can read pictures. On failure: as today.
+- **Chat apps.** Out: the file, through the existing sending path. On failure: "Saved, not shown".
 
 ---
 
 ## Ambiguity Warnings
 
+C-1 to C-4 and C-6 are decided.
+
 | # | What's ambiguous | Likely assumption | Question to resolve |
 |---|---|---|---|
-| C-1 to C-3 | **Decided** by the Chief Architect, 27 Dec: total from two parts, repeated one-time job, `CreateImageResult` | – | Closed, see "Clarifications" |
-| C-4 | Whether OpenRouter's list says that a model can also change pictures | Showing "create and change" for every model | Wording **decided** (Chief Architect, 14:52Z): without that information the card says only "Can create pictures", and a change is still sent |
 | C-5 | Which status or code means "no credit", "plan used up" or "refused" at OpenAI, Google, MiniMax and ChatGPT **[U]** | Guessing from the number alone | Each row maps only what a real or documented answer shows; the rest is `other` |
-| C-6 | Kind of the "can only create" refusal | `other`, which has no link | Proposed at 14:53Z: `not_set_up`, because the link depends on the kind only. **Open until the Chief Architect objects** |
 
 ---
 
 ## BDD Scenarios
 
-Each line names the scenario, the acceptance scenario it traces to (US-1.2 = User Story 1, Acceptance Scenario 2) and its category. "Stand-in" is a local server in the place of the provider.
+US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in the place of the provider.
 
 ### Feature: Make a picture
 
 **S-01 Waiting frame in the asked shape** — US-1.1, Happy Path
 - **Given** a chat with a chosen image model
 - **When** the agent calls the tool with shape `<shape>`
-- **Then** a frame of `<size>` with "Making the picture…" is on screen until the call ends
+- **Then** a frame of `<size>` with "Making the picture…" stays until the call ends
 
 | shape | size |
 |---|---|
@@ -389,15 +362,14 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 | portrait | 200 × 300 px |
 
 **S-02 The picture takes the frame's place and nothing moves** — US-1.2, Happy Path
-- **Given** the frame is above the line the person is reading, and the person has scrolled up
+- **Given** the person has scrolled up and the frame is above the line they read
 - **When** the picture arrives
-- **Then** the frame keeps its height and the line moves by at most 1 px
-- **And** the file name, "Open in Library" and "Change this picture" are below the picture
+- **Then** the frame keeps its height, the line moves by at most 1 px, and file name, "Open in Library" and "Change this picture" are below the picture
 
 **S-03 No question on a fresh installation** — US-1.3, Happy Path
-- **Given** a new Main agent, a new Worker and Auto-approve `<auto>`
+- **Given** a new Main agent and a new Worker, Auto-approve on or off
 - **When** each makes a picture
-- **Then** no permission card appears and the file exists (auto: on, off)
+- **Then** no permission card appears and the file exists
 
 **S-04 A stricter permission counts** — US-1.3, Alternate Path
 - **Given** the permission `<policy>` and Auto-approve `<auto>`
@@ -410,6 +382,8 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 | ask | off | card; nothing is sent before the yes |
 | ask, scheduled run | off | refused, nothing is sent |
 | deny | on or off | the agent does not get the tool, nothing is sent |
+| global deny, God Mode on, the agent itself allows | – | picture is made, as for every tool today |
+| the agent's own deny, God Mode on | – | the agent does not get the tool |
 
 **S-05 Phone** — US-1.4, Happy Path
 - **Given** a screen 360 px wide with touch
@@ -417,12 +391,12 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 - **Then** nothing scrolls sideways and every link and thumbnail has a touch area of at least 44 × 44 px
 
 **S-06 Keyboard** — US-1.5, Happy Path
-- **Given** a created picture and only a keyboard
-- **When** the person presses Tab from the reply's start
-- **Then** picture, "Open in Library" and "Change this picture" get the focus in this order, each works with Enter, and Escape closes the enlarged picture and returns to it
+- **Given** a created picture
+- **When** the person uses only the keyboard
+- **Then** it works as in "Accessibility and Keyboard"
 
 **S-07 Same after reopening** — US-1.6, Alternate Path
-- **Given** a reply with one created picture, a reply with three, a failed call, and a call stopped after its picture was finished
+- **Given** a reply with one created picture, a reply with three, a failed call and a stopped call
 - **When** the chat is `<way>`
 - **Then** each looks the same as live (way: reconnected, reopened, reached by scrolling up through older pages)
 
@@ -431,32 +405,32 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 **S-08 "Change this picture" attaches the file** — US-2.1, Happy Path
 - **Given** the text "for my card" is in the message box
 - **When** the person selects "Change this picture"
-- **Then** the file is attached once, the text is still there and the focus is in the message box
+- **Then** the file is attached once, the text stays, the box has the focus
 
 **S-09 A change makes a new file** — US-2.2, Happy Path
 - **Given** `images/red-boat.png`
-- **When** the agent changes it and asks for the name `red-boat.png`
-- **Then** `images/red-boat (1).png` exists and the content of `red-boat.png` is the same, byte by byte
+- **When** the agent changes it and asks for the same name
+- **Then** `images/red-boat (1).png` exists and `red-boat.png` is the same, byte by byte
 
 **S-10 Photo sent by the person or from the Library** — US-2.3, Alternate Path
-- **Given** a starting picture of type `<type>` that was sent, or picked from the Library
+- **Given** a PNG, JPEG or WebP that was sent, or picked from the Library
 - **When** the agent changes it
-- **Then** the provider receives exactly its content and a new file is saved (type: PNG, JPEG, WebP)
+- **Then** the provider receives exactly its content and a new file is saved
 
 **S-11 The agent is told the real path** — US-2.4, Happy Path
-- **Given** `<file>` in the Library of this chat's workspace
+- **Given** `images/boat.png` or `documents/offer.pdf` in the Library of this chat's workspace
 - **When** the person attaches it and sends the message
-- **Then** the message for the agent holds `[user uploaded: <file>]` and the agent can open that path (file: `images/boat.png`, `documents/offer.pdf`)
+- **Then** the message for the agent holds `[user uploaded: <file>]` and the agent can open that path
 
 **S-12 A file that can't be used** — US-2.4, Error Path
-- **Given** an attached Library file that is `<state>`
+- **Given** an attached Library file that is deleted, a folder, not readable for this turn, or in another workspace
 - **When** the message is sent
-- **Then** no path is announced and the agent is told to have it attached again (state: deleted, a folder, not readable for this turn, in another workspace)
+- **Then** no path is announced and the agent is told to have it attached again
 
 **S-13 No link where it does not belong** — US-2.5, Edge Case
-- **Given** `<media>` in a chat
+- **Given** document preview pages, a browser screenshot, a file sent with `send_file`, or a created picture outside a Library
 - **When** it is shown live and after reopening
-- **Then** there is no "Change this picture" link (media: document preview pages, browser screenshot, file sent with `send_file`, created picture outside a Library)
+- **Then** there is no "Change this picture" link
 
 ### Feature: Several pictures
 
@@ -464,19 +438,19 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 - **Given** a reply with `<n>` created pictures, live and after reopening
 - **When** it is shown
 - **Then** `<n>` = 1 is large; 2 and 3 are one row with "{n} pictures" and "Open in Library"; a screenshot in the same reply is not counted
-- **And** with the calls finished, failed, finished and text between them, there is still one row of exactly those two pictures with one error line below it, and a picture of the next reply is not in it
+- **And** with the calls finished, failed, finished and text between them, there is still one row of exactly those two pictures with one error line below it, and a picture of the next turn is not in it
 
 **S-15 Created and also sent** — US-3.2, Edge Case
-- **Given** a reply in which the agent created a picture and also sent the same file
+- **Given** the agent created a picture and also sent the same file
 - **When** the chat is reopened
 - **Then** the file is there once, as the created picture with "Change this picture"
 
 ### Feature: Something goes wrong
 
 **S-16 One line per reason** — US-4.1, Error Path
-- **Given** the stand-in or the set-up causes `<case>`
+- **Given** each case of the table in "Error lines"
 - **When** the reply ends
-- **Then** the exact text and link of that row in "Error lines" appear, live and after reopening (case: every row of that table)
+- **Then** exactly that text and link appear, live and after reopening
 
 **S-17 The link follows the kind, not the text** — US-4.1, Edge Case
 - **Given** a failure of kind `refused` whose text contains "Try again" and "Choose an image model"
@@ -484,33 +458,33 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 - **Then** it has no link
 
 **S-18 "Try again" asks for this one picture** — US-4.2, Alternate Path
-- **Given** a reply in which one picture was made and a second, with starting pictures, landscape, high quality and a name, was dropped
+- **Given** one picture was made and a second, with starting pictures, landscape, high quality and a name, was dropped
 - **When** the person selects "Try again"
-- **Then** one normal message goes to the chat of that failed picture: "Make this picture again:" with the second one's description and, each on its own line and only if it was given, shape, quality, name and starting paths
-- **And** the usual checks of paths and files apply again; a starting picture that is gone gives its error line, never another picture
+- **Then** one normal message goes to the chat of that failed picture: "Make this picture again:" with its description and, each on its own line and only if given, shape, quality, name and starting paths
+- **And** the agent reads it freely, like any message (accepted limit); a starting picture that is gone gives its error line
 - **But** without the click nothing is sent
 
 **S-19 No repeat by itself** — US-4.2, Error Path
-- **Given** the stand-in answers with `<fault>`
+- **Given** the stand-in answers with a drop before or in the middle of the answer, a timeout, 429, 500, or 307 and 308 to itself
 - **When** the agent makes one picture
-- **Then** the stand-in has counted exactly 1 request (fault: dropped before the answer, dropped in the middle, timeout, 429, 500, 307 and 308 to itself)
+- **Then** the stand-in has counted exactly 1 request
 - **And** two calls one after the other use two different connections
 
 **S-20 Stop before the complete answer** — US-4.3, Alternate Path
-- **Given** the stand-in has sent all but the last byte
+- **Given** the stand-in holds the last byte until the request has ended
 - **When** the person presses Stop
-- **Then** there is no file, no counted picture, and "Stopped. The picture may still be charged."
+- **Then** there is no file, no counted picture, and the "Stopped" line
 
 **S-21 Stop after the complete answer** — US-4.4, Edge Case
-- **Given** the complete answer was read and saving is held
-- **When** the person presses Stop and saving goes on
-- **Then** the file exists and one picture is counted
-- **And** no picture is sent to the chat or the chat app, none appears after reconnecting or reopening, and the line is "Stopped. The picture was already finished and is saved as images/boat.png."
+- **Given** saving is held after the complete answer, or the last byte arrives after Stop but before the request has ended
+- **When** the person presses Stop and the call goes on
+- **Then** the file exists and one picture is counted, but none is sent to the chat or the chat app, and none appears after reconnecting or reopening; the line is "Stopped" or "Saved, not shown", as the call ended
+- **But** what was handed over for sending before Stop is not taken back
 
 **S-22 Saved, not shown** — US-4.5, Error Path
-- **Given** the picture is saved and showing it fails
+- **Given** the picture is saved, and registering, pinning or sending fails
 - **When** the reply ends, and again after reopening
-- **Then** the tool call is a success, "The picture is ready, but I could not show it here. It is saved as red-boat.png." appears with "Open in Library", and the agent is told that the picture exists
+- **Then** the call is a success, the "Saved, not shown" line appears with `images/red-boat.png` and "Open in Library", and the agent knows that the picture exists
 
 **S-23 Finished, not saved** — US-4.6, Error Path
 - **Given** a valid picture and a disk that is full when writing
@@ -518,19 +492,19 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 - **Then** the "Not saved" line appears, one picture is counted and no part of a file is left
 
 **S-24 Other file type** — US-4.7, Alternate Path
-- **Given** the name `red-boat.png` and an answer that is a JPEG
-- **When** it is saved
-- **Then** the file is `red-boat.jpg` and the line "The provider sent a JPEG, so I saved it as red-boat.jpg." appears
+- **Given** the name `red-boat.png`
+- **When** the answer is a JPEG
+- **Then** the file is `red-boat.jpg` and the "Other file type" line names both
 
 **S-25 A large extra field** — US-4.1, Edge Case
 - **Given** a valid picture of 1 MB and an unknown extra field of 8 MB
 - **When** the picture is made
-- **Then** it succeeds and no part of the field is in the chat record, the log or a request to the chat model
+- **Then** it succeeds, and nothing of the field is in the chat record, the log or a request to the chat model
 
 **S-26 Checks before paying** — US-4.1, Error Path
-- **Given** `<problem>`
+- **Given** a row marked refused in the datasets "Names" and "Starting pictures", a folder that can't be written, no model, signed out, or an own address
 - **When** the agent calls the tool
-- **Then** the stand-in has counted 0 requests (problem: every row of datasets "Names" and "Starting pictures" marked refused, a folder that can't be written, no model, signed out, own address)
+- **Then** the stand-in has counted 0 requests
 
 **S-46 A model that can only create** — US-4.8, Error Path
 - **Given** a chosen model for which `can_change` is `<known>`
@@ -540,8 +514,8 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 | known | call | result |
 |---|---|---|
 | no | without a starting picture | picture is made |
-| no | with a starting picture | 0 requests, nothing counted, "{model} can only create pictures, not change them. Choose another image model." |
-| absent, or list not loaded in this process | with a starting picture | sent once; the provider decides |
+| no | with a starting picture | 0 requests, nothing counted, the "Can only create" line with its link, live and after reopening |
+| absent, list not loaded yet, or the last load failed | with a starting picture | sent once; the provider decides |
 | yes | with a starting picture | sent once |
 
 **S-47 Stop with several pictures** — US-4.4, Edge Case
@@ -553,47 +527,48 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 
 **S-27 Card and choice** — US-5.1, Happy Path
 - **Given** nothing is chosen
-- **When** the person opens Settings, Providers, picks a model and restarts Omnipus
-- **Then** the card is right below "Default model", first with "Not chosen…", then with provider and model, also after the restart
+- **When** the person picks a model on the card and restarts Omnipus
+- **Then** the card, right below "Default model", was in case 1 of "Settings card" before and shows provider and model, also after the restart
 
 **S-28 What the list shows** — US-5.2, Happy Path
-- **Given** OpenRouter and MiniMax connected, Google not connected, ChatGPT signed in, and OpenAI with an own address
+- **Given** OpenRouter, MiniMax and the ChatGPT sign-in connected, Google not, and OpenAI with an own address
 - **When** the list opens
-- **Then** it shows OpenRouter, MiniMax and ChatGPT with the single entry "ChatGPT images", and neither Google nor OpenAI
+- **Then** it shows OpenRouter, MiniMax and the single entry "ChatGPT images", and neither Google nor OpenAI
 
 **S-29 No longer available** — US-5.3, Error Path
 - **Given** a chosen model
-- **When** its provider `<change>`
-- **Then** `<card>`
+- **When** `<change>`
+- **Then** the card shows `<case>` of "Settings card"
 
-| change | card |
+| change | case |
 |---|---|
-| is removed | the removal dialog named the image model; the card says "Not chosen" |
-| is signed out | "Can't be used any more. Choose another image model." |
-| gets its own address | the same |
-| no longer lists the model | "Not checked", also after a restart |
-
-- **And** when the list or the sign-in is back, the card says again what the model can do
+| the provider is removed | 1; the removal dialog named the image model |
+| the provider is signed out, also while the list fails | 2 |
+| the provider gets its own address | 2 |
+| the list fails | 3 |
+| a loaded list, also an empty one, lacks the model | 4 |
+| sign-in and list are back | 5 or 6 |
 
 **S-30 OpenRouter's list fails** — US-5.4, Error Path
 - **Given** the live list can't be loaded and Google is connected
 - **When** the person types a model id in the OpenRouter group and saves
-- **Then** provider OpenRouter and this id are saved without a call to the provider, the card says "Not checked", and Google's models can still be selected
+- **Then** it is saved with provider OpenRouter without a call to the provider, the card is in case 3, and Google's models stay selectable
 
 **S-31 Old settings file** — US-5.5, Edge Case
 - **Given** a file with `image_model`, `image_model_fallbacks` and the old variable set
 - **When** Omnipus starts
-- **Then** it starts, no image model is chosen, and all other settings are unchanged
+- **Then** it starts, no image model is chosen, all other settings are unchanged
 
 **S-32 Same check for every writer** — US-5.7, Error Path
-- **Given** `<value>` written through the screen's address, the general settings address and `set_config` (pair, one field, whole section)
-- **When** it is written
-- **Then** each refuses with the same text, and the stored pair is unchanged (value: unknown provider, provider without pictures, not connected, own address, empty model)
+- **Given** an unknown provider, one without pictures, not connected or with an own address, an empty model, or only one field when none was chosen
+- **When** it is written through the screen's address, the general settings address or `set_config` (pair, one field, whole section)
+- **Then** each refuses with the same text, and the stored pair is unchanged
+- **But** with a signed-out provider an unrelated setting can still be saved in each of these ways, and the pair can be cleared
 
 **S-33 An agent sets, reads and clears** — US-5.6, US-5.7, Alternate Path
-- **Given** an agent to which a person gave `set_config` on its Tools tab, and an installation where no image model was ever chosen
+- **Given** an agent to which a person gave `set_config` on its Tools tab, and no image model was ever chosen
 - **When** it sets, reads and clears the pair through its real tools
-- **Then** the screen shows the same each time, and the agent reads what the person set or removed on the screen
+- **Then** the screen shows the same each time, and the agent reads what the person set or removed there
 - **But** a new agent without that permission does not get the tool
 
 ### Feature: Find and count
@@ -604,19 +579,19 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 - **Then** the Library opens at `images/red-boat.png` and the download has the same content
 
 **S-35 Tokens and pictures in one row** — US-6.2, Happy Path
-- **Given** agent A made 2 pictures and agent B 1 with the same model, which A also uses for chatting
+- **Given** agent A made 2 pictures and agent B 1 with a model that A also chats with
 - **When** Usage opens
-- **Then** the model has one row with the sum of the reported tokens and "3 pictures"
+- **Then** the model has one row with all reported tokens and "3 pictures"
 
 **S-36 Tokens not reported** — US-6.3, Edge Case
 - **Given** the answers of dataset "Tokens"
 - **When** Usage opens
-- **Then** the row shows the text of the dataset, and a page with only such pictures is not empty
+- **Then** the row shows the dataset's text; a page with only such pictures is not empty
 
 **S-37 Nothing else counts it** — US-6.4, Edge Case
 - **Given** a chat and a group chat with known message count, group cost and last-used model
 - **When** a picture is made in each
-- **Then** these are the same as after any other tool call, and recap, history pages and `inspect_session` show no extra entry
+- **Then** these are as after any other tool call, and recap, history pages and `inspect_session` show no extra entry
 
 **S-38 The agent's usage tool** — US-6.2, Alternate Path
 - **Given** the pictures of S-35
@@ -636,29 +611,29 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 - **Then** it is sent once as an image to that conversation
 
 **S-41 Apps that can't** — US-7.2, Error Path
-- **Given** a chat through `<app>`
+- **Given** a chat through LINE, WeCom with a failed upload, or IRC, or a Main conversation fed by an app
 - **When** the picture is ready
-- **Then** the agent is told that it is saved and did not arrive or may not have arrived, never that it is shown (app: LINE, WeCom with a failed upload, IRC; Main conversation fed by an app: with the way to send it)
+- **Then** the agent is told that it is saved and did not or may not have arrived, never that it is shown; for the Main conversation also how to send it
 
 **S-42 Scheduled** — US-7.3, Alternate Path
 - **Given** a scheduled task "make a picture of the week" and Auto-approve off
 - **When** it runs with nobody present
-- **Then** no question is asked and the file is in the workspace's "images"
+- **Then** no question is asked and the file is in "images" of the task's working folder
 
 **S-43 Create and change with every connection** — US-8.1, Happy Path
-- **Given** connection `<c>` with a recorded real answer
+- **Given** a recorded real answer of the connection: OpenRouter; **[U]** OpenAI key, ChatGPT, Google, `minimax`, `minimax-coding-plan`
 - **When** a picture is created and then changed
-- **Then** the request has the address, method, sign-in, shape, quality and starting picture that the test itself lists for this connection, and the file is valid (c: OpenRouter; OpenAI key **[U]**; ChatGPT **[U]**; Google **[U]**; `minimax` **[U]**; `minimax-coding-plan` **[U]**)
+- **Then** address, method, sign-in, shape, quality and starting picture are what the test itself lists for it, and the file is valid
 
 **S-44 Not proven, not offered** — US-8.2, Edge Case
-- **Given** a connection without a real create and a real change of its own in the proof file (`minimax` does not prove `minimax-coding-plan`)
-- **When** the list of the landing commit is read
-- **Then** the connection is not in it
+- **Given** a connection without a recorded real create and change of its own (`minimax` does not prove `minimax-coding-plan`)
+- **When** the list is opened, or the connection is written or used in another way
+- **Then** it is not offered, and refused as "provider cannot make pictures"
 
 **S-45 Provider text only in the log** — US-4.1, Error Path
 - **Given** an error answer of 5,000 characters with harmless text, the saved key within the first 300, and a second key that crosses character 300
 - **When** the call fails
-- **Then** the log line has at most 300 characters of it, with the harmless text and no part of a key, and neither the chat nor the chat model gets any of it
+- **Then** the log has at most 300 characters of it, with the harmless text and no part of a key, and neither chat nor chat model gets any of it
 
 ---
 
@@ -666,60 +641,60 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 
 **Tool and permission**
 - **FR-01**: There MUST be one tool, `create_image`, with `prompt` (required), `images`, `shape`, `quality` and `name`. No shape means square, no quality means medium. An unknown value is refused before anything is sent.
-- **FR-02**: The global ceiling MUST be `allow`; new Main and Worker agents and the five ordinary built-in agents get `allow`; Omnipus, Judge and PlanSupervisor get `deny`. The agent MUST see name and short description from the start of a chat.
-- **FR-03**: `allow` MUST never ask, also in scheduled runs. `ask` and `deny` MUST behave as in S-04.
+- **FR-02**: The global ceiling MUST be `allow`. New Main and Worker agents and the five ordinary built-in agents get `allow`; Omnipus, Judge and PlanSupervisor get `deny`. The agent MUST see name and short description from the start of a chat.
+- **FR-03**: Permissions MUST behave as in S-03, S-04 and S-42.
 
 **Setting**
-- **FR-04**: The image model MUST be one pair of provider and model for all agents, changed as in "API and Data", kept over a restart, and used from the next picture on.
-- **FR-05**: Every way to write the pair MUST use the same check with the same texts and make no network call.
-- **FR-06**: The old fields and the old variable MUST have no effect and MUST NOT stop the start. No code reads them.
+- **FR-04**: The image model MUST be one pair of provider and model for all agents, kept over a restart and used from the next picture on.
+- **FR-05**: Every writer MUST use the same check with the same texts, only when the pair changes, without a network call.
+- **FR-06**: The old fields and the old variable MUST have no effect and MUST NOT stop the start; no code reads them.
 - **FR-07**: Removing a provider MUST name the image model in the dialog and clear the pair.
-- **FR-08**: The list MUST show only usable, proven connections: OpenRouter live, others fixed, ChatGPT as one entry. A failed OpenRouter list MUST allow a typed id for OpenRouter only.
-- **FR-09**: The card MUST show the texts of "Settings card" by its order, and the note on what is sent to the provider. "Remove" MUST clear the pair. It MUST say "create and change" only when the list says so.
+- **FR-08**: A connection MUST be selectable only when a real create and change of it are recorded from the lead's calls before the build. One rule in the row table decides this for list, setting, tool and `set_config`. OpenRouter's list is live, the others are fixed, ChatGPT is one entry. A failed OpenRouter list MUST allow a typed id for OpenRouter only.
+- **FR-09**: The card MUST follow "Settings card". "Remove" MUST clear the pair.
 - **FR-10**: `image-model` and `image-models` MUST never be accepted as provider names.
 - **FR-11**: An agent with `set_config` MUST be able to do what the table "Agent parity" says.
 
 **Calling the provider**
 - **FR-12**: Creating and changing MUST work with each offered connection.
-- **FR-13**: Each row MUST translate `shape` and `quality` into the provider's own words and leave out what it does not support. MiniMax MUST always get a size.
-- **FR-14**: One tool call MUST send at most one picture request: no repeat, no redirect, no `Idempotency-Key`, no other provider or key, a new connection for each call.
-- **FR-15**: The whole picture request, the answer's content included, MUST take at most 660 seconds. It ends earlier with the answer, an error or Stop. No shorter limit of the ordinary web client applies.
-- **FR-16**: Provider, account and address MUST be checked again right before sending; Stop MUST be checked again after a sign-in was refreshed.
-- **FR-17**: Only the picture and three token numbers MUST be taken from an answer. An address instead of a picture is refused and never opened.
-- **FR-18**: The provider's error text MUST go only into the log, first cleaned of secrets, then cut to 300 characters. When a connection is open and a picture request really goes out, the log MUST name the call id, connection and model, never the description.
+- **FR-13**: Each row MUST translate `shape` and `quality` for its provider and leave out what it does not support. MiniMax always gets a size.
+- **FR-14**: One tool call MUST send at most one picture request: no repeat by the tool, redirect, `Idempotency-Key`, other provider or key; a new connection each time.
+- **FR-15**: The whole picture request, the answer's content included, MUST take at most 660 seconds.
+- **FR-16**: Provider, account and address MUST be checked again right before sending, and Stop again after a sign-in refresh.
+- **FR-17**: Only the picture and three token numbers MUST be taken from an answer. An address in it is never opened.
+- **FR-18**: The provider's error text MUST go only into the log, first cleaned of secrets, then cut to 300 characters. The log MUST have one line when a picture request has been written out completely (call id, connection, model) and one when the call ends (call id, outcome), without the description.
 
 **Saving**
-- **FR-19**: Name, folder and starting pictures MUST be checked before anything is sent. A starting picture for a model known to only create MUST be refused there; if unknown, it is sent. Known means: the row's fixed list, or for OpenRouter the last list loaded in this process. No request is made just to find out.
-- **FR-20**: The ending MUST come from the content: PNG, JPEG or WebP.
-- **FR-21**: A file MUST never be replaced; a taken name gets a number, without regard to upper and lower case.
-- **FR-22**: An answer over a limit, or that is not a picture, MUST be refused without saving.
+- **FR-19**: Name, folder and starting pictures MUST be checked before anything is sent. A starting picture for a model known to only create MUST be refused there; if unknown, it is sent. "Known" means: the last load of the list worked and says so ("Settings card"). No request is made just to find out.
+- **FR-20**: The ending MUST come from the content (PNG, JPEG, WebP).
+- **FR-21**: A file MUST never be replaced; a taken name gets a number, whatever the case of its letters (accepted limit for two such names at the same moment: ADR).
+- **FR-22**: An answer over a limit, or without a usable picture, MUST be refused without saving.
 - **FR-23**: The file MUST be saved in "images" of the turn's working folder. If that is not in a Library, the agent is told so.
 
 **Showing**
-- **FR-24**: The waiting frame MUST have the asked shape, keep its height and move the reading place by at most 1 px.
-- **FR-25**: Only created pictures in a Library MUST have "Change this picture", live and after reopening.
-- **FR-26**: Two or more created pictures in one reply MUST be a row; one is large. One reply is all bubbles from one message of the person to the next. A picture belongs to the reply of its call.
-- **FR-27**: After reopening, a picture that was also sent MUST remain once, as the created one.
+- **FR-24**: The waiting frame MUST have the asked shape, keep its height and not move the reading place.
+- **FR-25**: Only created pictures in a Library MUST have "Change this picture".
+- **FR-26**: Two or more created pictures of one turn MUST be a row; one is large. A picture belongs to the turn of the bubble that holds its call (`ChatMessage.turnId`; live, the call itself carries no turn). This also covers a run without a person.
+- **FR-27**: After reopening, a picture that was also sent MUST be there once, as the created one.
 - **FR-28**: Phone, touch, zoom and keyboard MUST work as in "Accessibility and Keyboard".
-- **FR-29**: A saved picture that can't be shown MUST be a success with its path, for the agent and on the screen. `CreateImageResult` MUST be the same live, after a reconnect, after reopening and in older pages.
-- **FR-30**: For LINE, WeCom, apps without media and the Main conversation fed by an app, the result MUST NOT claim that the picture arrived.
+- **FR-29**: A saved picture that can't be shown MUST be a success with its path. The result line MUST work as in "How `CreateImageResult` travels", live, after a reconnect, after reopening and in older pages.
+- **FR-30**: Where `shown` is always no, the result MUST NOT claim that the picture arrived.
 
 **Changing**
-- **FR-31**: "Change this picture" MUST attach the file to the message box without losing text.
-- **FR-32**: For every attached Library file, picture or PDF, the agent MUST get the real path, or none and a clear text, by the rule in ADR D5.
+- **FR-31**: "Change this picture" MUST attach the file without losing text.
+- **FR-32**: For every attached Library file the agent MUST get the real path, or none and a clear text (ADR D5).
 
 **Failures and Stop**
-- **FR-33**: `image_failed` MUST fulfil every point of the ADR-060 D1 checklist (table below).
+- **FR-33**: `image_failed` MUST fulfil the ADR-060 D1 checklist (below).
 - **FR-34**: Each case MUST show exactly the text and link of "Error lines", live and after reopening; the link depends on the kind only.
-- **FR-35**: "Try again" MUST send one normal message with everything that was asked for this one picture, to its chat, only on a click.
-- **FR-36**: Stop before the complete answer was read MUST end the request, save nothing and count nothing. Calls of the turn that still wait MUST NOT start.
-- **FR-37**: After it, checking, saving and counting MUST finish within 10 seconds, nothing MUST be shown or sent, no `media` MUST be saved for the call, and the line MUST name the file. Pictures shown before Stop stay. If the turn is already cut off, the line may be missing (accepted limit).
-- **FR-38**: If saving fails, only the file just created MUST be removed, the picture MUST be counted, and the agent MUST be told not to try again.
+- **FR-35**: "Try again" MUST send one normal message for this one picture, to its chat, only on a click.
+- **FR-36**: Stop pressed MUST close the door for showing at once: nothing that was not already handed over is shown or sent, no `media` is saved for it, and waiting calls of the turn MUST NOT start. What was shown before stays.
+- **FR-37**: The end of the request MUST decide about the file. No complete answer by then: nothing saved or counted. Complete answer: check, save and count, and wait at most 10 seconds for it.
+- **FR-38**: If saving fails, only the file just created MUST be removed, and the picture MUST be counted.
 
 **Counting**
-- **FR-39**: Each valid picture MUST be counted once, with its model and the tokens by dataset "Tokens". If counting fails, the picture is still a success.
+- **FR-39**: Each valid picture MUST be counted once, with its model and the tokens by dataset "Tokens"; if that fails, the picture is still a success.
 - **FR-40**: The entry MUST NOT appear in history, recap, message count, `inspect_session`, the target of a cancel mark or a request to the chat model.
-- **FR-41**: Usage MUST keep a row with tokens or pictures, add up pictures over agents, and show "tokens not reported" only for pictures above 0 with total 0.
+- **FR-41**: Usage MUST keep a row with tokens or pictures, add up over agents, and show "tokens not reported" only for pictures above 0 with total 0.
 - **FR-42**: `pictures` MUST survive a restart after an orderly stop and be the same in Usage, chat details and `get_usage`.
 - **FR-43**: The group chat cost and the chat model's last use MUST NOT change through a picture.
 
@@ -727,6 +702,15 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 
 | Point | What must exist | Test |
 |---|---|---|
+| 1 Inline schema | `ImageFailed` in `contracts/asyncapi.yaml` | T-34 |
+| 2 Constant | `ImageFailedCode` in `pkg/tools/result.go`, in `AllStructuredFailureCodes` | T-34 |
+| 3 One producer | `marshalWithinBudget`; `reason` is shortened before `message`, `kind` never | T-34 |
+| 4 Register | `KNOWN_STRUCTURED_FAILURE_DISCRIMINATORS` in `scripts/check-no-handwritten-wire-types.sh` | T-35 |
+| 5a Allow-list | From the constant list; its test needs a fixture | T-34 |
+| 5b Result union | Entry in `ToolCallResultFrame.result`; refused without `kind` | T-34 |
+| 5c Detector | `toolResultSentinels.ts`; an unknown `kind` shows the sentence without a link | T-36 |
+
+---|---|---|
 | 1 Inline schema | `ImageFailed` in `contracts/asyncapi.yaml`, nothing else allowed, `error` fixed | T-34 |
 | 2 Constant | `ImageFailedCode` in `pkg/tools/result.go`, in `AllStructuredFailureCodes` | T-34 |
 | 3 One producer | Through `marshalWithinBudget`; `reason` is shortened before `message`, `kind` never | T-34 |
@@ -739,21 +723,21 @@ Each line names the scenario, the acceptance scenario it traces to (US-1.2 = Use
 
 ## Test-Driven Development Plan
 
-One test author for all lanes, on another model than the developers. The audit of the tests is done by a third (Chief Architect's map).
+One test author for all lanes, on another model than the developers; a third audits the tests.
 
 **Two rules for every row below.**
 
-1. **"0 requests", "nothing there" and "not in the log" count only after a control:** in the same set-up one case that does arrive is shown first (model, made-up key and picture content seen at the stand-in). Then one thing is changed and the check runs again, at the allowed and the forbidden address.
-2. **Expected values are written in the test itself,** never read from the row table or the constant that is being tested.
+1. **"0", "nothing there" and "not in the log" count only after a control:** in the same set-up, one case that does arrive is shown first **at the place that is measured** (server, log, chat record, screen).
+2. **Expected values are written in the test itself,** never read from the code that is tested.
 
 ### Test Hierarchy
 
-| Level | Where | Purpose |
-|---|---|---|
-| Unit and server | Go tests in the packages below, with a stand-in provider passed through the constructor | Rules, limits, request count, records |
-| Screen | Vitest in `src/components/{chat,settings,screens}/`, `src/lib/`, `src/store/` | What is shown, from generated types and recorded messages |
-| Browser | `tests/e2e/create-image.spec.ts` (new; it must be entered in `tests/e2e/shards.json`) with recorded messages, because a changed provider address is refused | Pixels, focus, phone width |
-| Hands-on | Below | The real thing |
+| Level | Where |
+|---|---|
+| Unit and server | Go tests in the packages below, with a stand-in provider passed through the constructor |
+| Screen | Vitest in `src/components/{chat,settings,screens}/`, `src/lib/`, `src/store/` |
+| Browser | `tests/e2e/create-image.spec.ts` (new; it must be entered in `tests/e2e/shards.json`) with recorded messages, because a changed provider address is refused |
+| Hands-on | Below |
 
 ### Test packages per lane
 
@@ -765,194 +749,191 @@ One test author for all lanes, on another model than the developers. The audit o
 | C | `pkg/providers/images`, `pkg/providers` (`TestFactory_NoVendorCases`) |
 | D | CI groups `components-chat`, `components-agents-settings`, `components-misc`, `lib-store`; `typecheck`; `design-system-locks`; the new browser test in shard `ui-render` |
 
-On the pod only the test named by the row runs; whole packages and groups run in CI.
+Whole packages and groups run in CI only.
 
 ### Test Implementation Order
 
-Names are placeholders. T-05, T-24, T-26, T-27 and T-45 also run with `-race`, three times.
+Go packages are written without `pkg/`; "images" is `pkg/providers/images`. T-05, T-24, T-26, T-27 and T-45 also run with `-race`, three times. A row fails if one of its checks does not hold.
 
-| Test | Lane, level | Requirement | Scenario | Checks | Fails if |
-|---|---|---|---|---|---|
-| T-01 parameters | A, `pkg/tools` | FR-01 | S-01, S-26 | Defaults reach the caller as square and medium; `shape: "round"` is refused with 0 calls | a default changes or an unknown value is passed on |
-| T-02 who has the tool | A, `pkg/coreagent`, `pkg/config` | FR-02 | S-03, S-04 | Effective permission of each seeded agent through the real registration; tool in the first list the model sees | the tool is registered but not allowed, or a system agent gets it |
-| T-03 permission in the loop | A, `pkg/agent` | FR-03 | S-03, S-04, S-42 | Every row of S-04; count of cards and of requests | Auto-approve or a scheduled run is treated wrongly |
-| T-04 setting over REST | B, `pkg/gateway` | FR-04 | S-27 | `GET`, `PUT`, `DELETE` at the registered address, not through the handler: success, 404, then 401 and 503 with file unchanged; read again from a newly loaded file; next call uses the new pair | the pair lives only in memory, or a route lacks the guard |
-| T-05 one check | B, `pkg/gateway`, `pkg/sysagent/tools` | FR-05 | S-32 | All values × all writers; stored file unchanged; 0 network calls | one writer goes past the check |
-| T-06 old file | B, `pkg/config`, `pkg/gateway` | FR-06 | S-31 | Real loader with text and list in the old fields and the variable set; other settings equal; a search finds no reader | the old text is read as a pair, or the start fails |
-| T-07 provider removed | B, `pkg/gateway` | FR-07 | S-29 | Dependent with role `image`; pair gone from the file | the pair stays and points to nothing |
-| T-08 list | B, `pkg/gateway` | FR-08 | S-28, S-30, S-44 | At the registered address: the set of S-28 exactly; a failed list keeps the other groups; `can_change` absent stays absent; 401 and 503 before OpenRouter is asked | a connection without account, or with own address, is offered, or a stranger can start the request |
-| T-09 reserved names | B, `pkg/gateway` | FR-10 | S-32 | Both words refused at each place that takes a provider id; similar names still work | one place forgets the check |
-| T-10 card | D, Vitest settings | FR-04, FR-08, FR-09 | S-27, S-28, S-29, S-30, S-33 | Position, every row of "Settings card" in its order, note on data; typed id with OpenRouter while Google stays selectable; list back after a failure; "Remove" with the keyboard, "Not chosen" after reload | a state is mixed up, a claim is invented, or the pair can't be removed |
-| T-11 removal dialog | D, Vitest settings | FR-07 | S-29 | The dialog names "Image model" | the person is not warned |
-| T-12 call per connection | C, `pkg/providers/images` | FR-12 | S-43 | Against recorded real answers, create and change separately, each connection by itself: address, method, sign-in, field and content of the starting picture, picture and tokens read | a row has a wrong address or answer shape, or drops the starting picture. **[U]** rows can't be written before the real call |
-| T-13 shape and quality | C, `pkg/providers/images` | FR-13 | S-43 | 3 shapes × 3 qualities per row; unsupported field absent; MiniMax always with size | a value is lost or a wrong field is sent |
-| T-14 no switch | C, A, `pkg/providers/images`, `pkg/tools` | FR-14 | S-19 | ChatGPT fails while an OpenAI key exists: 0 requests with the key | the key is used silently |
-| T-15 agent parity | B, `pkg/sysagent/tools`, `pkg/gateway` | FR-11 | S-33, S-32 | `TestImageModel_AgentAndRESTParity` through the real registration. The grant is made as a person does it, `PUT /api/v1/agents/{id}/tools`; control: a new agent does not get `set_config`. Set, one field, section, null, read, list, in both directions; also where never set before | a field the person can set has no way for the agent, or the test invents a permission |
-| T-16 request count | C, `pkg/providers/images` | FR-14 | S-19 | Every fault of S-19; count at the server is 1; header absent; redirect target gets 0; two calls use two connections | Go or our code sends again |
-| T-17 time limit | C, `pkg/providers/images` | FR-15 | S-16, S-19 | The constant is 660 s, and the client of the product's own constructor has no other limit. The same constructor with a short limit: late first byte ends it, slow content ends it, Stop ends it at once, a quick answer succeeds at once | the ordinary client with 120 s is used, or only a test timer is measured |
-| T-18 last check | A, C, `pkg/tools`, `pkg/providers/images` | FR-16 | S-26, S-20 | Provider removed, signed out, address changed after choosing, Stop during sign-in refresh: 0 requests; token and account from one read | the key goes to another address |
-| T-19 only four things | C, A, `pkg/providers/images`, `pkg/agent` | FR-17 | S-25 | A marker in the 8 MB field is searched in chat record, log and chat request. Control, one per place: the file path in the record and the chat request, the call id in the log. The log need not hold the description | unknown fields are kept, or the search sees nothing |
-| T-20 address instead of picture | C, `pkg/providers/images` | FR-17 | S-16 | A second server behind the address gets 0 requests; kind `other` | the address is opened |
-| T-21 error text | C, A, `pkg/providers/images`, `pkg/agent` | FR-18 | S-45 | S-45 with made-up keys: harmless text there, no part of either key, at most 300 characters, kind and status there; live, saved and chat request without any of it; line of a sent request there | the text leaks, half a key stays at the cut, or the log line is missing |
-| T-22 checks before sending | A, `pkg/tools` | FR-19 | S-26, S-46 | Datasets "Names" and "Starting pictures", every row of S-46; count at the server | money is spent on a request that can't succeed, or an unknown model is blocked |
-| T-23 ending | A, `pkg/tools` | FR-20 | S-24 | PNG, JPEG, WebP under each wrong name; content readable | the asked ending wins |
-| T-24 never replace | A, `pkg/tools` | FR-21 | S-09 | Original equal byte by byte; numbers 1 and 2; `Boat.png`; name of 255 bytes; 8 calls at once give 8 files | a file is lost |
-| T-25 output limits | C, A, `pkg/providers/images`, `pkg/tools` | FR-22 | S-25, S-16 | Dataset "Created picture"; folder empty after a refusal | a limit is missing or counts the extra field |
-| T-26 Stop before | A, `pkg/agent` | FR-36 | S-20, S-47 | Stop only once the stand-in has this call's request and holds the last byte: no file, no entry, connection closed, status `cancelled`. Same set-up without Stop makes the picture. S-47: done, running, waiting | Stop waits, a half picture is used, or nothing had been sent |
-| T-27 Stop after | A, `pkg/agent`, `pkg/gateway` | FR-37 | S-21 | Saving held: file, one entry, nothing sent also in the first 3 seconds; path in the stopped result; no picture after reconnect, reopening and in older pages; path only if saving worked; longer than 10 s ends | Stop loses a paid picture, or it is shown now or later |
-| T-28 save fails | A, `pkg/tools`, `pkg/agent` | FR-38 | S-23 | Failing write: no rest of a file, neighbour files there, one entry, text for the agent | a paid picture vanishes without a word |
-| T-29 where it is saved | A, `pkg/tools`, `pkg/agent` | FR-23 | S-34, S-13 | Workspace chat, chat without a workspace, turn moved into a team workspace | the chat's label decides instead of the working folder |
-| T-30 saved, not shown | A, `pkg/agent`, `pkg/gateway` | FR-29 | S-22 | One call each: sending fails; sent with a tab open; sent with none. Status, `path`, `shown`, `saved_as` are the same object live, after reconnect, replay and in older pages, also when the loop added a note to the model's text | the failure replaces the result, or the object is lost in the text or on reopening |
-| T-31 chat apps | A, `pkg/agent` | FR-30 | S-40, S-41 | Result per app of S-41; one that can show it is sent once | "shown" is claimed for LINE |
-| T-32 announced path | A, `pkg/agent` | FR-32 | S-11, S-12 | Picture **and** PDF: the announced path is opened with `read_file`; each state of S-12; real upload and Telegram photo as before | the path is guessed from the name, or another workspace's path is told |
-| T-33 id on the picture | A, `pkg/gateway` | FR-25, FR-27 | S-07, S-13, S-15 | Call id on created pictures live, replay and pages; not on screenshots and sent files; created and sent: one remains, with id | the link disappears after reopening |
-| T-34 failure family | 0, `pkg/tools`, `pkg/gateway`, `pkg/api/generated` | FR-33 | S-16 | New fixture in `TestStructuredFailureDiscriminators_HaveSchemaAndBudgetBoundedProducer` and `…_ValidateThroughToolCallResultFrame`; `TestToolCallResultFrame_GenericResultShapes_StillValidate` stays; 7 kinds valid, an eighth and a missing kind refused; very long reason stays in the limit with the kind | a point of the checklist is forgotten |
-| T-35 guard | 0, `scripts/check-no-handwritten-wire-types.sh` | FR-33 | S-16 | Its self-check with an `image_failed` text passes, with an unknown one fails | the register is not extended |
-| T-36 error lines | D, Vitest chat | FR-33, FR-34 | S-16, S-17, S-20, S-21, S-22, S-24 | Every row of both tables: exact text and link target, from a live message and from a saved one | a text differs, or the link is read from the text |
-| T-37 kind per case | A, C, `pkg/tools`, `pkg/providers/images`, `pkg/agent`, `pkg/gateway` | FR-33, FR-34 | S-16 | Each case gives its kind and text: nothing sent for sure, unclear, content cut, complete but no picture, not saved. "Do not try again" only in `message`. One failure of the real registered tool through the loop: the same object, sentence and link kind live and saved, with a quote and a line break in {file} | a refusal looks like a network fault, or the chat shows raw data |
-| T-38 "Try again" | D, Vitest chat | FR-35 | S-18 | One message with the exact text of S-18, to the failed picture's chat; two quick clicks send one; a later click after a new failure sends again; without a click none, also after a reconnect | the whole turn is repeated, or shape, quality or name is lost |
-| T-39 frame and picture | D, Vitest chat | FR-24, FR-25 | S-01, S-02, S-13 | Frame per shape; gone when finished, stopped or failed; links by the looked-up call; id of a `preview_document` or unknown call: no link | a preview gets the link |
-| T-40 reading place | D, browser | FR-24 | S-02, S-07 | Reader scrolled up, picture above and below, 3 shapes, success and failure, row forming: position of a marked line before and after differs by at most 1 px; a control with a frame of wrong height must fail the measurement | the chat jumps |
-| T-41 row | D, Vitest chat and `src/store` | FR-26, FR-27 | S-14, S-15 | Real start, picture and result messages for finished, failed, finished, text between, then a new turn with one picture: exactly the two ids in the row, one error below. Same live, after catch-up, reopening and in older pages; screenshot not counted | live and reopened group differently, or two replies are mixed |
-| T-42 phone and keyboard | D, browser | FR-28 | S-05, S-06 | Real Tab, Enter, Escape at 360 px and with the page laid out at 200 % (not only a sharper screen). One picture, a row, an error link, the model list, "Remove"; focus when the row forms and when a frame fails; one announcement per call, none for old ones; a tap in the middle and near each edge hits its own target | a link can't be reached, two targets overlap, or the focus is lost |
-| T-43 change link | D, Vitest chat, `src/lib` | FR-31 | S-08 | Attached once after two clicks, text stays, focus; with two pictures on screen the message sent holds exactly the reference of the clicked one's `MediaFrame` | a new kind of attachment, the wrong picture or lost text |
-| T-44 change, end to end | A, `pkg/gateway` | FR-31, FR-32, FR-12 | S-09, S-10, S-11 | One flow through the real gateway: the registered tool makes two different pictures; the reference is taken from the `MediaFrame` that really went out for the second; a person's message carries it; the scripted chat model uses only the announced path; the stand-in gets exactly the second picture's content. Controls: a sent photo and a Library file work; a reference that leads nowhere gives 0 requests | the parts work alone but not together, or the wrong picture is changed |
-| T-45 entry and tokens | B, A, `pkg/session`, `pkg/agent` | FR-39 | S-35, S-36, S-39 | Dataset "Tokens"; one entry per picture; written before saving ends; failed write keeps the success | tokens are estimated, or counted twice |
-| T-46 invisible entry | B, A, `pkg/session`, `pkg/agent`, `pkg/gateway` | FR-40 | S-37 | Same chat with and without the entry gives equal pages, page borders, recap and its fallback, message count, cancel target, chat request; running and rebuilt history | one reader is forgotten |
-| T-47 Usage screen | D, Vitest screens | FR-41 | S-35, S-36 | Tokens only, pictures only, both, neither; "1 picture", "3 pictures"; sum over two agents; page with pictures only | rows without tokens are dropped |
-| T-48 same number everywhere | B, `pkg/session`, `pkg/gateway`, `pkg/sysagent/tools` | FR-42 | S-35, S-38 | Written, stopped in order, opened from disk: Usage, chat details, `get_usage` in three groupings; no picture count in `by_provider`; reported tokens in the page total | a copy drops the field |
-| T-49 group cost, last use | A, `pkg/agent` | FR-43 | S-37 | Group cost, its unpriced count and the chat model's last use are equal before and after | the chat accounting is used |
+| Test | Lane, level | Requirement | Scenario | Checks |
+|---|---|---|---|---|
+| T-01 parameters | A, tools | FR-01 | S-01, S-26 | Defaults arrive as square and medium; `shape: "round"` is refused with 0 calls |
+| T-02 who has the tool | A, coreagent, config | FR-02 | S-03, S-04 | Effective permission of each seeded agent through the real registration; tool in the first list the model sees |
+| T-03 permission in the loop | A, agent | FR-03 | S-03, S-04, S-42 | Every row of S-04; count of cards and of requests |
+| T-04 setting over REST | B, gateway | FR-04 | S-27 | All routes at the registered address: success, 404, then 401 and 503 with the file unchanged; read again from a newly loaded file; next call uses the new pair |
+| T-05 one check | B, gateway, sysagent/tools | FR-05 | S-32 | All values × all writers; stored file unchanged; 0 network calls; unrelated save and clearing while signed out succeed |
+| T-06 old file | B, config, gateway | FR-06 | S-31 | Real loader with text and list in the old fields and the variable set; other settings equal; a search finds no reader |
+| T-07 provider removed | B, gateway | FR-07 | S-29 | Dependent with role `image`; pair gone from the file |
+| T-08 list | B, gateway | FR-08 | S-28, S-30, S-44 | At the registered address: the set of S-28 exactly; an unproven row is missing and refused by `PUT`, `set_config` and the tool; a failed list keeps the other groups; empty but loaded differs from failed; `can_change` absent stays absent; 401 and 503 before OpenRouter is asked |
+| T-09 reserved names | B, gateway | FR-10 | S-32 | Both words refused wherever a provider id is taken; similar names still work |
+| T-10 card | D, Vitest settings | FR-04, FR-08, FR-09 | S-27, S-28, S-29, S-30, S-33 | Position, every row of "Settings card" and of S-29, note on data; typed id with OpenRouter while Google stays selectable; "Remove" with the keyboard |
+| T-11 removal dialog | D, Vitest settings | FR-07 | S-29 | The dialog names "Image model" |
+| T-12 call per connection | C, images | FR-12 | S-43 | Recorded real answers, create and change separately, each connection by itself: address, method, sign-in, field and content of the starting picture, picture and tokens read |
+| T-13 shape and quality | C, images | FR-13 | S-43 | 3 shapes × 3 qualities per row; unsupported field absent; MiniMax always with size |
+| T-14 no switch | C, A, images, tools | FR-14 | S-19 | ChatGPT fails while an OpenAI key exists: 0 requests with the key. Control: with OpenAI chosen, the key arrives |
+| T-15 agent parity | B, sysagent/tools, gateway | FR-11 | S-33, S-32 | `TestImageModel_AgentAndRESTParity` through the real registration, with an ordinary Main agent granted by `PUT /api/v1/agents/{id}/tools`; control: a new agent does not get `set_config`. Set, one field, section, null, read, list, in both directions; also where never set before |
+| T-16 request count | C, images | FR-14 | S-19 | Every fault of S-19: 1 request at the server, header absent, 0 at the redirect's target (control: a direct call reaches it). Two calls use two connections |
+| T-17 time limit | C, images | FR-15 | S-16, S-19 | The constant is 660 s and the product's own constructor has no other limit. With a short limit: late first byte ends it, slow content ends it, Stop ends it at once, a quick answer succeeds |
+| T-18 last check | A, C, tools, images | FR-16 | S-26, S-20 | Provider removed, signed out or address changed after choosing, Stop during sign-in refresh: 0 requests; token and account from one read |
+| T-19 only four things | C, A, images, agent | FR-17 | S-25 | A marker in the 8 MB field is in neither chat record, log nor chat request. Control, one per place: the file path in record and chat request, the call id in the log |
+| T-20 address instead of picture | C, images | FR-17 | S-16 | A second server behind the address gets 0 requests (control: a direct call reaches it); kind `other` |
+| T-21 error text | C, A, images, agent | FR-18 | S-45 | S-45 with made-up keys; kind and status in the log; live, saved and chat request without any of it. The "written out" line exists after a complete write, not after none or half a write |
+| T-22 checks before sending | A, tools, agent | FR-19 | S-26, S-46 | Datasets "Names" and "Starting pictures", every row of S-46, also a list that worked first and failed later; count at the server; S-46's refusal through the real tool, live and saved, with kind |
+| T-23 ending | A, tools | FR-20 | S-24 | PNG, JPEG, WebP under each wrong name; content readable |
+| T-24 never replace | A, tools | FR-21 | S-09 | Original equal byte by byte; numbers 1 and 2; `Boat.png` exists and `boat.png` is asked: `boat (1).png`; name of 255 bytes; 8 calls at once give 8 files |
+| T-25 output limits | C, A, images, tools | FR-22 | S-25, S-16 | Dataset "Created picture"; folder empty after a refusal |
+| T-26 Stop before | A, agent | FR-36, FR-37 | S-20, S-47 | Stop once the stand-in has this call's request; the last byte is held until the request has ended: no file, no entry, connection closed, status `cancelled`. Control: the same without Stop makes the picture. S-47: done, running, waiting |
+| T-27 Stop after | A, agent, gateway | FR-36, FR-37 | S-21 | Two cases: saving held; last byte released after Stop but before the end of the request. File, one entry, nothing sent, no picture after reconnect, reopening and in older pages. Control: without Stop it is sent. A picture handed over just before Stop stays |
+| T-28 save fails | A, tools, agent | FR-38 | S-23 | Failing write: no rest of a file, neighbour files there, one entry, text for the agent; with Stop as well: "Stopped" line |
+| T-29 where it is saved | A, tools, agent | FR-23 | S-34, S-13 | Workspace chat, chat without a workspace, turn moved into a team workspace |
+| T-30 result line | A, agent, gateway | FR-29 | S-22 | The line is found and complete, live, after reconnect, reopening and in older pages: plain; warning above (a file name that sets it off); note below; smallest result budget with a long name; saved as `{media,text}`; no media. Registering, pinning and sending fail once each: success, path, `shown` no, no media saved. No tab open: `shown` yes. The text has no "Local artifact paths" and no "send_file". Changing the hook's copy does not change the original |
+| T-31 chat apps | A, agent | FR-30 | S-40, S-41 | Result per app of S-41, `shown` no; one that can show it is sent once |
+| T-32 announced path | A, agent | FR-32 | S-11, S-12 | Picture **and** PDF: the announced path opens with `read_file`; each state of S-12; real upload and Telegram photo as before |
+| T-33 id on the picture | A, gateway | FR-25, FR-27 | S-07, S-13, S-15 | Call id on created pictures live, in replay and pages; not on screenshots and sent files; created and sent: one remains, with id |
+| T-34 failure family | 0, tools, gateway, api/generated | FR-33 | S-16 | New fixture in `TestStructuredFailureDiscriminators_HaveSchemaAndBudgetBoundedProducer` and `…_ValidateThroughToolCallResultFrame`; `TestToolCallResultFrame_GenericResultShapes_StillValidate` stays; 7 kinds valid, an eighth and a missing one refused; a very long reason stays in the limit with the kind |
+| T-35 guard | 0, `scripts/check-no-handwritten-wire-types.sh` | FR-33 | S-16 | Its self-check with an `image_failed` text passes, with an unknown one fails |
+| T-36 lines | D, Vitest chat | FR-29, FR-33, FR-34 | S-16, S-17, S-20, S-21, S-22, S-24, S-46 | Every row of both tables of "Error lines", live and saved, in the ordinary chat view. The text shapes of T-30 from the example file of step 0 |
+| T-37 kind per case | A, C, tools, images, agent, gateway | FR-33, FR-34 | S-16 | Each "When" gives its kind and text; "Do not try again" only in `message`. One failure of the real registered tool through the loop: same object, sentence and kind live and saved, with a quote and a line break in {file} |
+| T-38 "Try again" | D, Vitest chat | FR-35 | S-18 | One message with the exact text of S-18, to the failed picture's chat; two quick clicks send one; after a new failure a click sends again; without a click none, also after a reconnect |
+| T-39 frame and picture | D, Vitest chat | FR-24, FR-25 | S-01, S-02, S-13 | Frame per shape; gone when finished, stopped or failed; links by the looked-up call; id of a `preview_document` or unknown call: no link |
+| T-40 reading place | D, browser | FR-24 | S-02, S-07 | Reader scrolled up, picture above and below, 3 shapes, success and failure, row forming: a marked line moves by at most 1 px. A frame of wrong height must fail the measurement |
+| T-41 row | D, Vitest chat and `src/store` | FR-26, FR-27 | S-07, S-14, S-15 | Real start, picture and result messages for finished, failed, finished, text between, then a new turn with one picture; a turn without a person; a message typed during the turn; a turn across a page border. The right ids in the row, one error below, every picture with its link. Same live, after catch-up and reopening; screenshot not counted |
+| T-42 phone and keyboard | D, browser | FR-28 | S-05, S-06 | Real Tab, Enter, Escape at 360 px and with the page laid out at 200 %. A picture, a row, an error link, the model list, "Remove"; focus when the row forms, a frame fails, or a lone picture fails without a link; announcements; a tap in the middle and near each edge hits its own target |
+| T-43 change link | D, Vitest chat, `src/lib` | FR-31 | S-08 | Attached once after two clicks, text stays, focus; with two pictures the message holds exactly the reference of the clicked one's `MediaFrame` |
+| T-44 change, end to end | A, gateway | FR-31, FR-32, FR-12 | S-09, S-10, S-11 | One flow through the real gateway: the registered tool makes two different pictures; the reference is taken from the `MediaFrame` that went out for the second; a person's message carries it; the scripted chat model uses only the announced path; the stand-in gets exactly the second picture. Controls: a sent photo and a Library file work; a dead reference gives 0 requests |
+| T-45 entry and tokens | B, A, session, agent | FR-39 | S-35, S-36, S-39 | Dataset "Tokens"; one entry per picture; written before saving ends; failed write keeps the success |
+| T-46 invisible entry | B, A, session, agent, gateway | FR-40 | S-37 | Same chat with and without the entry gives equal pages, page borders, recap and its fallback, message count, cancel target and chat request; running and rebuilt history. Control: the entry is in the stored file |
+| T-47 Usage screen | D, Vitest screens | FR-41 | S-35, S-36 | Starts at the page as it opens, also with pictures only, and reaches the model row with the keyboard. Tokens only, pictures only, both, neither; "1 picture", "3 pictures"; sum over two agents |
+| T-48 same number everywhere | B, session, gateway, sysagent/tools | FR-42 | S-35, S-38 | Written, stopped in order, opened from disk: Usage, chat details, `get_usage` in three groupings; no picture count in `by_provider`; reported tokens in the page total |
+| T-49 group cost, last use | A, agent | FR-43 | S-37 | Group cost, its unpriced count and the chat model's last use are equal before and after |
 
 ### Test Datasets
 
 #### Dataset: Tokens (T-45, S-36)
 
-| # | Reported (input, output, total) | Boundary | Stored total | Text on Usage |
-|---|---|---|---|---|
-| 1 | 10, 20, 30 | normal | 30 | 30 |
-| 2 | 10, 20, none | no total | 30 | 30 |
-| 3 | 10, 20, 25 | total differs from sum | 25 | 25 |
-| 4 | 10, none, none | one part | 0, input 10 kept | tokens not reported |
-| 5 | none | nothing | 0 | tokens not reported |
-| 6 | none, none, 500 | total only | 500 | 500 |
-| 7 | 0, 0, 0 | zero | 0 | tokens not reported (accepted limit) |
-| 8 | none, none, 1,000,000,000 | highest | 1,000,000,000 | the number |
-| 9 | none, none, 1,000,000,001 | one above | 0 | tokens not reported |
-| 10 | none, none, −1, or 1.5, or the text "12" | not a whole number | 0 | tokens not reported |
-| 11 | none, on a model with 900 chat tokens | mixed row | 900 | 900 and "1 picture" |
+| # | Reported (input, output, total) | Stored total | Text on Usage |
+|---|---|---|---|
+| 1 | 10, 20, 30 | 30 | 30 |
+| 2 | 10, 20, none | 30 | 30 |
+| 3 | 10, 20, 25 | 25 | 25 |
+| 4 | 10, none, none | 0, input 10 kept | tokens not reported |
+| 5 | none | 0 | tokens not reported |
+| 6 | none, none, 500 | 500 | 500 |
+| 7 | 0, 0, 0 | 0 | tokens not reported (accepted limit) |
+| 8 | none, none, 1,000,000,000 | 1,000,000,000 | the number |
+| 9 | none, none, 1,000,000,001 | 0 | tokens not reported |
+| 10 | none, none, −1, or 1.5, or the text "12" | 0 | tokens not reported |
+| 11 | none, on a model with 900 chat tokens | 900 | 900 and "1 picture" |
 
 #### Dataset: Names (T-22, T-24)
 
-| # | Asked name | Boundary | Result |
-|---|---|---|---|
-| 1 | `red-boat.png` | normal | `red-boat.png` |
-| 2 | none, "A small red boat!" | default | `a-small-red-boat.png` |
-| 3 | `red-boat` | no ending | `red-boat.png` |
-| 4 | `boat.tar.png` | two dots | `boat.tar.png` |
-| 5 | `../boat.png`, `a/b.png`, `a\b.png`, `/tmp/b.png` | a path | refused, 0 requests |
-| 6 | `CON.png`, `boat?.png`, `boat .` | not valid on Windows | refused, 0 requests |
-| 7 | 255 bytes, name taken | longest | shortened before the ending, number added |
+| # | Asked name | Result |
+|---|---|---|
+| 1 | `red-boat.png` | `red-boat.png` |
+| 2 | none, "A small red boat!" | `a-small-red-boat.png` |
+| 3 | `red-boat` | `red-boat.png` |
+| 4 | `boat.tar.png` | `boat.tar.png` |
+| 5 | `../boat.png`, `a/b.png`, `a\b.png`, `/tmp/b.png` | refused, 0 requests |
+| 6 | `CON.png`, `boat?.png`, `boat .` | refused, 0 requests |
+| 7 | 255 bytes, name taken | shortened before the ending, number added |
 
 #### Dataset: Starting pictures (T-22)
 
-| # | Input | Boundary | Result |
-|---|---|---|---|
-| 1 | 0, 1, 4 files | allowed | sent |
-| 2 | 5 files | one too many | refused |
-| 3 | exactly `GetMaxMediaSize` | limit | sent |
-| 4 | one byte more | above | refused |
-| 5 | together 40 MB, and one byte more | limit | sent; refused |
-| 6 | GIF; text file named `.png`; PDF | wrong content | refused |
-| 7 | missing; folder; path outside the allowed folders | not readable | refused; the last as `permission_denied` |
-| 8 | path leads to another file between check and reading | swapped | refused |
+| # | Input | Result |
+|---|---|---|
+| 1 | 0, 1, 4 files | sent |
+| 2 | 5 files | refused |
+| 3 | exactly `GetMaxMediaSize` | sent |
+| 4 | one byte more | refused |
+| 5 | together 40 MB, and one byte more | sent; refused |
+| 6 | GIF; text file named `.png`; PDF | refused |
+| 7 | missing; folder; path outside the allowed folders | refused; the last as `permission_denied` |
+| 8 | path leads to another file between check and reading | refused |
 
 #### Dataset: Created picture (T-25)
 
-| # | Answer | Boundary | Result |
-|---|---|---|---|
-| 1 | valid PNG, JPEG, WebP | normal | saved |
-| 2 | exactly `GetMaxMediaSize`, and one byte more | limit | saved; refused |
-| 3 | 4096 × 4096, and 4097 × 4096 | 16 megapixels | saved; refused before full decoding |
-| 4 | picture at the size limit plus extra field of 15 MB | whole answer | saved |
-| 5 | whole answer one byte over the cap | above | refused |
-| 6 | complete answer with an empty picture, text, GIF, broken encoding or half a picture | not usable | refused, kind `other` |
-| 7 | the answer itself is cut off | dropped | refused, kind `connection_dropped` |
+| # | Answer | Result |
+|---|---|---|
+| 1 | valid PNG, JPEG, WebP | saved |
+| 2 | exactly `GetMaxMediaSize`, and one byte more | saved; refused |
+| 3 | 4096 × 4096, and 4097 × 4096 | saved; refused before full decoding |
+| 4 | picture at the size limit plus extra field of 15 MB | saved |
+| 5 | whole answer one byte over the cap | refused |
+| 6 | complete answer with an empty picture, text, GIF, broken encoding or half a picture | refused, kind `other` |
+| 7 | the answer itself is cut off | refused, kind `connection_dropped` |
 
 ### Regression Test Requirements
 
 | Existing behaviour | Existing test | New test or change |
 |---|---|---|
-| "What uses this provider" lists the image model | `pkg/gateway/provider_dependents_test.go::TestProviderDependents` (row 10), `::TestProviderDependents_EnumeratesEveryModelField` | Row 10: new key `agents.defaults.image_creation_model`; name "Image model" and role `image` stay. Field list: `ImageModel` gets the new name, `ImageModelFallbacks` goes. **Written yes of the Chief Architect, 27 Dec, 14:52Z, for exactly this** |
+| "What uses this provider" lists the image model | `pkg/gateway/provider_dependents_test.go::TestProviderDependents` (row 10), `::TestProviderDependents_EnumeratesEveryModelField` | Row 10: new key `agents.defaults.image_creation_model`; name "Image model" and role `image` stay. Field list: `ImageModel` gets the new name, `ImageModelFallbacks` goes. **Yes of the Chief Architect, 14:52Z, for exactly this** |
 | Config write operation keeps a removed key empty | `pkg/sysagent/tools/deps_restore_test.go::TestWithConfigOperation_ClearedOmitemptyScalarDoesNotSurvivePublication`, `::TestWithConfigOperation_PublicationKeepsRuntimeOnlyState` | `recap_model` as example in both; every check stays, also the control on `max_tokens`. The first is shown red once with the old value left in place. **Same yes** |
 | A failed attachment of `send_file` is an error | `pkg/tools/send_file_test.go`, `pkg/agent/loop_tool_media_test.go` | Unchanged and green |
-| Real uploads are announced; PDFs, resizing | `pkg/agent/loop_media_*_test.go` | Unchanged and green |
-| Pages of a document preview stay a group | `pkg/gateway`, `src/components/chat/AssistantMediaList.preview-groups.test.tsx` | Unchanged and green |
-| `read_image` takes PNG and JPEG only | `pkg/tools/read_image*_test.go` | Unchanged: WebP is new in the shared check, not in `read_image` |
-| Usage without pictures | `UsageScreen*.test.tsx`, `rest_stats_test.go`, `get_usage_test.go` | Unchanged and green |
-| No provider names in the chat factory | `TestFactory_NoVendorCases` | Unchanged and green |
+| Uploads announced; preview pages stay a group | `pkg/agent/loop_media_*_test.go`, `src/components/chat/AssistantMediaList.preview-groups.test.tsx` | Unchanged and green |
+| `read_image` takes PNG and JPEG only | `pkg/tools/read_image*_test.go` | Unchanged, no WebP |
+| Usage without pictures; no provider names in the chat factory | `UsageScreen*.test.tsx`, `rest_stats_test.go`, `get_usage_test.go`, `TestFactory_NoVendorCases` | Unchanged and green |
 
 ### Hands-on UAT rows (written at spec time)
 
-**Set-up, the same for tester and validator, on two separate instances with their own account and browser:**
+**Set-up,** the same for tester and validator, each with an own instance, account and browser:
 
 | What | Which |
 |---|---|
 | Version | The exact frozen commit; app name and version on top of both reports |
 | Chat model | `deepseek/deepseek-v4.1-flash` on OpenRouter |
 | Workspace | "Boat trips" with one Main agent "Mia", permissions as installed |
-| Accounts and keys | OpenRouter, OpenAI and Google key, MiniMax key (normal and coding plan), the founder's ChatGPT sign-in |
-| Chat apps | One Telegram and one Discord bot, bound to "Boat trips" and Mia. The report names each chat and whether it feeds Mia's Main conversation (H-17) or not (H-12); the tester checks this before asking |
-| Image model | Provider `openrouter`, saved model id `openai/gpt-image-2.6-flare` (the list may show a shorter name), unless the row says otherwise. The saved pair and the model in the log line are noted in H-01 and H-03. Quality low, asked for in the message, except one medium picture per connection (H-03, and the created one in H-14) |
-| Files | `photo.jpg` (a real photo, under 5 MB), `logo.webp`, `offer.pdf` (2 pages with the word "Lighthouse"), and an old settings file with `image_model: "old-model"`, `image_model_fallbacks: ["old-two"]` |
-| Cost | "Pictures and cost of the proof" below. Each report lists connection, model, number of pictures and the provider's own cost page |
-| Tester's list | One line per picture call: call id, connection, model, answer (picture, refused, stopped, none), **expected to be counted: yes or no, and why**, tokens in the provider's answer |
+| Accounts | OpenRouter, OpenAI, Google, MiniMax (normal and coding plan), the founder's ChatGPT sign-in |
+| Chat apps | One Telegram and one Discord bot, bound to "Boat trips" and Mia. The report names each chat and whether it feeds Mia's Main conversation (H-17) or not (H-12) |
+| Image model | `openrouter` with the saved id `openai/gpt-image-2.6-flare` (the list may show a shorter name), unless the row says otherwise. Quality low, asked for in the message; medium only where a price is published or measured |
+| Files | `photo.jpg` (a real photo, under 5 MB), `logo.webp`, `offer.pdf` (2 pages with the word "Lighthouse"), an old settings file with `image_model: "old-model"`, `image_model_fallbacks: ["old-two"]` |
+| Tester's list | One line per picture call: call id, connection, model, answer, **expected to be counted: yes or no, and why**, tokens by the provider's own page. OpenRouter's activity page shows them per request; where a provider shows none, the line says so and T-45 is the proof |
 
-A row whose cause did not happen (no request went out, no refusal came) is **OPEN**, not passed. The person using the ChatGPT account and the founder agree on the time first. MiniMax pictures are made once, by the tester; the validator checks their files, tool call and Usage row.
+A row whose cause did not happen is **OPEN**, not passed. Every row has screenshots. MiniMax and ChatGPT pictures are made once, by the tester; the validator checks their files, tool call and Usage row.
 
-| Row | Acceptance | Steps | Seen | How it is proven | Area | Validator does it again |
-|---|---|---|---|---|---|---|
-| H-01 | US-5.1, 5.2, 5.6 | New installation; open Settings, Providers; choose the image model; "Remove" it and choose it again | Card below "Default model"; only connected providers; then provider and model; "Not chosen" in between | Screenshots; saved pair read once | setting | yes |
-| H-02 | US-4.1 | Before H-01, ask Mia for a picture | "no image model is chosen", link leads to the card | Screenshot of the line and of the page it opens | errors | yes |
-| H-03 | US-1.1 to 1.3, 1.6 | "Make a picture of a small red boat at sunrise", scroll up while it runs; reload the page | Frame, no question, picture with name and links, nothing jumps; same after reload | Screen recording; screenshot after reload; file in "images" | chat | yes |
-| H-04 | US-2.1, 2.2 | With the keyboard only: "Change this picture" on H-03's picture, "Make the boat blue" | New file: the same scene with a blue boat; first picture unchanged | Checksum of the first file before and after; both side by side; the tool call shows its path | change, access | yes |
-| H-05 | US-2.3, 2.4 | Send `photo.jpg` and ask for a change; attach `logo.webp` from the Library and ask for a change; attach `offer.pdf` from the Library and ask what it says | Two new pictures that still show the original's subject; the answer names "Lighthouse" | Files; tool call shows the real paths | change, path | yes |
-| H-06 | US-3.1 | "Write a short text about our boat trips with three pictures" | One small row, "3 pictures"; click enlarges | Screenshots live and after reload | row | no |
-| H-07 | US-1.4, 1.5 | No new picture: open the chats of H-03, H-04, H-06 and the error line of H-02 at 360 px with touch, and at 200 % zoom; go through them with Tab and Enter | Nothing cut off; every picture, link and error link reached and used; focus always visible | Screenshots; list of Tab stops | access | yes |
-| H-08 | US-4.3 | Ask for a picture; press Stop as soon as the log shows that this call's request went out | "Stopped. The picture may still be charged."; no file; no new picture after 2 minutes | Screenshot; log line with the call id before the time of Stop; exactly 1 such line; folder list. If the picture was finished first, repeat once, else OPEN | Stop | yes |
-| H-09 | US-4.1 | Send the request that the lead tried before and that the **image provider** declines, nothing offensive | The "declined" line, no second attempt | Screenshot; exactly 1 log line of a sent request and its refusal. If the chat model itself declines, the row is OPEN | errors | no |
-| H-10 | US-4.1, 4.2 | Image model: OpenAI with key, because the chat model needs OpenRouter. The lead blocks OpenAI's address on this test machine only; ask for a landscape picture with a name; unblock; select "Try again" | "can't reach" line; then one picture, landscape and with that name | Screenshots; the log shows no sent request before and one after; one file; note of the block and its removal | errors | yes |
-| H-11 | US-6.1 to 6.4 | After H-03 to H-06 open Library and Usage; make one picture in a group chat | Files downloadable. Usage, view by model: increase since the first note equals the "yes" lines of the tester's list, tokens equal the answers' numbers. No money for pictures | Usage noted before H-03 and now; tester's list; the provider's page is for cost only | Usage | yes |
-| H-12 | US-7.1 | Ask for a picture in Telegram and in Discord | The picture arrives once in each; in Discord as an uploaded file that the app shows | The attachment is opened in the real app and compared with the file in "images"; log line per call | chat apps | one of the two |
-| H-13 | US-7.3 | Auto-approve off; schedule "Make a picture of a lighthouse" in two minutes; close the browser | No question; file in "images" | Run list and file time | scheduled | no |
-| H-14 | US-8.1 | With OpenAI key, ChatGPT, Google, MiniMax, MiniMax coding plan, one after the other: create "a small red boat at sunrise, a white lighthouse on the left", then change it: "make the boat blue" | Per connection: a good picture, then the same scene with a blue boat and the lighthouse still there | Per connection: checksum of the original; record of the change request without keys (address, model, checksum of the picture sent, equal to the original's); both pictures; Usage row; cost page or plan display | connections | OpenAI key and Google; the others from the evidence |
-| H-15 | US-5.5 | Start the frozen commit with the old settings file | Normal start; "Not chosen"; other settings the same | Settings file before and after; screenshot | upgrade | yes |
-| H-16 | US-5.3 | Remove the provider of the image model | Dialog names the image model; card says "Not chosen" | Screenshots | setting | no |
-| H-17 | US-4.5 | From Telegram, ask an agent whose Main conversation is fed by that bot for a picture, without asking it to send the picture | The reply says it is saved and does not claim it was sent; no picture in Telegram | Kind of conversation noted; screenshot of both sides; file in "images" | chat apps | no |
+| Row | Acceptance | Steps | Seen and proven by | Validator does it again |
+|---|---|---|---|---|
+| H-01 | US-5.1, 5.2, 5.6 | New installation; open Settings, Providers; choose the image model; "Remove" it; choose it again | Card right below "Default model"; only connected providers; case 5 or 6, and 1 after "Remove". Saved pair read once | yes |
+| H-02 | US-4.1 | Before H-01, ask Mia for a picture | "No model chosen" line; its link leads to the card | yes |
+| H-03 | US-1.1 to 1.3, 1.6 | "Make a picture of a small red boat at sunrise"; scroll up while it runs; reload | Frame, no question, picture with name and links, nothing jumps, same after reload. Screen recording; file in "images"; model in the log line | yes |
+| H-04 | US-2.1, 2.2 | With the keyboard only: "Change this picture" on H-03's picture, "Make the boat blue" | New file with the same scene and a blue boat; checksum of the first file unchanged; path in the tool call | yes |
+| H-05 | US-2.3, 2.4 | Send `photo.jpg` and ask for a change; the same with `logo.webp` from the Library; attach `offer.pdf` from the Library and ask what it says | Two new pictures that still show the original's subject; the answer names "Lighthouse"; real paths in the tool calls | yes |
+| H-06 | US-3.1 | "Write a short text about our boat trips with three pictures" | One small row, "3 pictures", also after reload; click enlarges | yes |
+| H-07 | US-1.4, 1.5 | No new picture: the chats of H-02, H-03, H-04 and H-06 at 360 px with touch and at 200 % zoom, with Tab and Enter | Nothing cut off; every picture and link reached and used; focus always visible. List of Tab stops | yes |
+| H-08 | US-4.3 | Ask for a picture; press Stop as soon as the log shows this call's request; wait until the log shows the end of this call | "Stopped" line and no file, or, if the answer still came in time, the file and one picture counted, but not shown. Exactly 1 request line, earlier than Stop. If the picture was shown before Stop: repeat once, else OPEN | yes |
+| H-09 | US-4.1 | Send the harmless request that the **image provider** declined when the lead tried it before | "Content rules" line; exactly 1 request line with its refusal. If the chat model itself declines: OPEN | no |
+| H-10 | US-4.1, 4.2 | Image model: OpenAI with key, because the chat model needs OpenRouter. The lead blocks OpenAI's address on this test machine; ask for a landscape picture with a name; unblock; "Try again" | "Not reached" line; then one picture, landscape, with that name. Note of the block and its removal; one request line, after it | yes |
+| H-11 | US-6.1 to 6.4 | Note Usage before H-03. After H-06 make one picture in a group chat; open Library and Usage, view by model | Files downloadable; the increase equals the "yes" lines of the tester's list, tokens equal the provider's page; no money for pictures | yes |
+| H-12 | US-7.1 | Ask for a picture in Telegram and in Discord | It arrives once in each; in Discord as an uploaded file. The attachment is opened in the real app and compared with the file | one of the two |
+| H-13 | US-7.3 | Auto-approve off; schedule "Make a picture of a lighthouse" in two minutes; close the browser | No question; file in "images". Run list and file time | no |
+| H-14 | US-8.1 | OpenAI key, ChatGPT, Google, MiniMax, MiniMax coding plan, one after the other: create "a small red boat at sunrise, a white lighthouse on the left"; change it: "make the boat blue" | A good picture, then the same scene with a blue boat and the lighthouse still there. Checksum of the original equals the one in the record of the change request (without keys); Usage row; cost page or plan display | OpenAI key and Google |
+| H-15 | US-5.5 | Start the frozen commit with the old settings file | Normal start; case 1; other settings the same. File before and after | yes |
+| H-16 | US-5.3 | Remove the provider of the image model | Dialog names the image model; case 1 | no |
+| H-17 | US-4.5 | From Telegram, ask an agent whose Main conversation is fed by that bot for a picture, without asking it to send it | The reply says it is saved and does not claim it was sent; no picture in Telegram; file in "images" | no |
 
 #### Pictures and cost of the proof
 
-Limit 5.00 USD for everything (founder). Prices only where a source exists: with OpenRouter at **medium** quality a created picture cost 0.044 and a changed one 0.037 and 0.052 USD (lead's measurement, 27 Dec). Everything else is **Unknown: measure with the first call**.
+Limit 5.00 USD (founder); 0.13 USD used. Known prices, OpenRouter, **medium** quality, one call each (lead, 27 Dec): created with `openai/gpt-image-2.6-flare` 0.044, created with `google/gemini-nano-banana-3` 0.037, changed with the first 0.052 USD. All others are **Unknown**; ChatGPT is expected to use the plan **[U]**.
 
-| Connection | Tester | Validator | Highest expected per picture | Together |
-|---|---|---|---|---|
-| OpenRouter | 14: H-03, H-04, H-05 (2), H-06 (3), H-08, H-09, H-11, H-12 (2), H-13, H-17 | 7: H-03, H-04, H-05 (2), H-08, H-11, H-12 | 0.052 USD | 1.10 USD |
-| OpenAI key | 3: H-10, H-14 (2) | 3: the same | Unknown | Unknown |
-| Google key | 2: H-14 | 2: the same | Unknown | Unknown |
-| ChatGPT sign-in | 2: H-14 | – | Unknown; expected from the plan **[U]** | Unknown |
-| `minimax`, `minimax-coding-plan` | 2 each: H-14 | – | Unknown | Unknown |
-| Recorded answers for T-12, by the lead | 2 for each connection above except OpenRouter, 10 together | – | Unknown | Unknown |
+| Connection | Tester | Validator | Lead, before the build |
+|---|---|---|---|
+| OpenRouter | 14: H-03, H-04, H-05 (2), H-06 (3), H-08, H-09, H-11, H-12 (2), H-13, H-17 | 10: H-03, H-04, H-05 (2), H-06 (3), H-08, H-11, H-12 | at most 2, to find the refusal for H-09 |
+| OpenAI key | 3: H-10, H-14 (2) | 3: the same | 2 recordings |
+| Google key | 2: H-14 | 2: H-14 | 2 recordings |
+| ChatGPT sign-in | 2: H-14 | – | 2 recordings |
+| `minimax`, `minimax-coding-plan` | 2 each: H-14 | – | 2 recordings each |
+| **Together** | 25 | 15 | 12 |
 
-That is 25 calls for the tester, 12 for the validator and 10 recordings. Used: 0.13 USD. Reserve for repeats and the chat model: 1.00 USD, only with the lead's yes. So 2.77 USD remain for everything marked Unknown.
+- **One shared list for all paid calls**, kept by the lead: also recordings, refusal search, repeats and the chat model.
+- **Before each call its highest cost is reserved:** the provider's published price for that size and quality times two. Without a published price: twice the highest measured cost of the same kind of call, or 0.25 USD for a first low-quality call. The real cost replaces this reservation afterwards.
+- If used plus reserved would pass 5.00 USD, the call is **not made**, its row is OPEN and the lead tells the founder.
+- Where a provider lets a test key have a spending limit, it is set.
 
-- **Before each paid call:** used so far + highest expected cost of this call must stay under 4.00 USD, or under 5.00 USD with the lead's yes. If not, the call is **not made**, the row stays OPEN and the lead tells the founder.
-- **Unknown price:** the first call uses low quality and one picture. Its cost on the provider's page, rounded up, is then the highest expected cost for low quality; the first medium call is treated as unknown again.
-
-**Later automatic:** H-01 to H-04, H-06 to H-08 and H-11 with recorded messages in the browser test; the rest needs real accounts. Failures that can't be caused by hand (full disk, Stop after the answer, timeout) are proven by T-26 to T-28, T-16 and T-17. For every row both reports answer: "Does it make sense to a person?"
+Failures that can't be caused by hand are proven by T-16, T-17 and T-26 to T-28. H-01 to H-04, H-06 to H-08 and H-11 can later run automatically. For every row both reports answer: "Does it make sense to a person?"
 
 ## Success Criteria
 
-- **SC-01**: For each offered connection the proof file holds one real created and one real changed picture, made on the frozen commit, with proof that the original was sent. All five named connections have both, or the founder has decided otherwise.
-- **SC-02**: Over all fault tests the stand-in counts exactly 1 request per call.
+- **SC-01**: Before the landing each offered connection has one real created and one real changed picture on the frozen commit, with proof that the original was sent. A row without it is taken out before; for one of the five named connections the founder decides.
+- **SC-02**: Over all fault tests the stand-in counts 1 request per call for faults after sending, 0 where a check before sending fails.
 - **SC-03**: Movement of the reading place is at most 1 px in all cases of T-40.
 - **SC-04**: The increase on the Usage page equals the calls marked "counted: yes" in the tester's list, difference 0.
 - **SC-05**: No test finds a price, a provider's error text or an unknown answer field in a chat or in a request to the chat model.
@@ -962,23 +943,22 @@ That is 25 calls for the tester, 12 for the validator and 10 recordings. Used: 0
 
 ## Building order
 
-One landing, one branch, no second writer in a file (Chief Architect's parallel map, 27 Dec 2026). His step 0 and lanes replace the ADR's earlier steps 1 to 3.
+One landing, one branch, no second writer in a file.
 
 | Step or lane | Owner | Content | Files that need special care |
 |---|---|---|---|
-| **0** | Backend 1 | Contracts and generated files, `images.go`, recorder interface, "saved, but not shown" flag | After #1604 has landed; difference to the Chief Architect |
-| **A** Make, save, show, stop | Backend 1 | Tool, loop, media in the chat, permission | `auto_approve.go` on top of #2305 |
+| **0** | Backend 1 | Contracts and generated files, `images.go`, recorder interface, the one field in `result.go`, example file of the result line for A and D | After #1604 has landed |
+| **A** Make, save, show, stop | Backend 1 | Tool, loop, result line, media in the chat, permission | `hooks.go`, `tool_result_admit.go`, `tool_result_transcript.go`; `auto_approve.go` on top of #2305. `websocket_forward_hub.go` and `started_tool_outcome.go` stay as they are |
 | **B** Setting and counting | Backend 2 | Setting, removal, Usage, `pkg/session`, `pkg/sysagent/tools` | The function that writes the entry is named in step 0 |
 | **C** Providers | Backend 3, or backend 2 after B | `images_api.go`, `rows.go`, `google.go`, `chatgpt.go` | One owner for `rows.go` from the start |
-| **D** Screens | Frontend | First settings and Usage, then the chat | Chat part after #1604 |
+| **D** Screens | Frontend | Settings and Usage, then the chat; reads the result line | Chat part after #1604 |
 
 ---
 
 ## Reachability
 
-- **Tool registration**: new tool `create_image`, registered in `pkg/agent/loop_wire.go::registerHandoffAndSkills`, listed in `pkg/tools/general_builtin_catalog.go`. Policy entries: `pkg/config/defaults.go` (ceiling), `pkg/coreagent/seed.go` and `role_policies_adr090.go` (agents). Visibility: `pkg/config/tool_visibility.go`. Auto-approve class: `pkg/tools/auto_approve.go`. T-02 proves it through the real registration.
-- **Screens**: workspace chat (`CreateImageToolUI.tsx`), Settings, Providers (`ImageModelCard.tsx`), Usage (`UsageScreen.tsx`), Library (as it is).
-- **Test plan execution**: failing tests by the test author before each lane; the gate runs the packages of "Test packages per lane"; the audit follows; H-01 to H-17 run on the frozen commit.
+- **Tool registration**: `pkg/agent/loop_wire.go::registerHandoffAndSkills`, `pkg/tools/general_builtin_catalog.go`; ceiling `pkg/config/defaults.go`; agents `pkg/coreagent/seed.go`, `role_policies_adr090.go`; visibility `pkg/config/tool_visibility.go`; Auto-approve `pkg/tools/auto_approve.go`. T-02 proves it.
+- **Screens**: `CreateImageToolUI.tsx` (chat), `ImageModelCard.tsx` (Settings), `UsageScreen.tsx`.
 
 ## User-facing documentation
 
@@ -986,89 +966,82 @@ The owner of a lane writes its pages; `docs-verifier` checks them.
 
 | TODO | Lane | Page | What changes |
 |---|---|---|---|
-| DOC-01 | B | `docs/providers-and-models.md` | New section "Choosing an image model": which connections, what each can do, ChatGPT uses the plan, own addresses are not supported |
-| DOC-02 | B | `docs/settings.md` | Card "Image model", its states and "Remove"; pictures in Usage, "tokens not reported" |
-| DOC-03 | A | `docs/tools.md`, `docs/reference/built-in-tools.md` | The tool and its permission. One sentence: scheduled and other agents working alone can also make pictures without a question |
-| DOC-04 | D | `docs/using-omnipus-ui.md` | Section "The chat area": waiting frame, row, "Change this picture", "Try again", and what Stop does to a finished, a running and a waiting picture |
-| DOC-05 | A | `docs/library.md` | Folder "images" of the workspace; a chat without a workspace saves in the agent's own folder, which is not in the Library and has no "Change this picture"; the agent is told the path of an attached file |
-| DOC-06 | A | `docs/connectors.md` and `docs/connectors/` pages `line`, `wecom`, `dingtalk`, `google-chat`, `irc`, `whatsapp_native`, `feishu` | What arrives there, and that the picture is saved in "images" of the workspace the chat works in, also when the app can't show it |
+| DOC-01 | B | `docs/providers-and-models.md` | "Choosing an image model": which connections, what each can do, ChatGPT uses the plan, no own addresses |
+| DOC-02 | B | `docs/settings.md` | Card "Image model"; pictures in Usage, "tokens not reported" |
+| DOC-03 | A | `docs/tools.md`, `docs/reference/built-in-tools.md` | The tool and its permission, also with God Mode; agents working alone can make pictures without a question |
+| DOC-04 | D | `docs/using-omnipus-ui.md` | "The chat area": waiting frame, row, "Change this picture", "Try again", the "Stopped" line |
+| DOC-05 | A | `docs/library.md` | Folder "images" of the working folder; no link for a picture outside a Library; the agent gets the path of an attached file |
+| DOC-06 | A | `docs/connectors.md`, `docs/connectors/` pages `line`, `wecom`, `dingtalk`, `google-chat`, `irc`, `whatsapp_native`, `feishu` | What arrives there, and that the picture is always saved in "images" of the working folder |
 | DOC-07 | A | `docs/security.md` | What is sent to the image provider |
-| DOC-08 | B | `docs/operations/configuration.md`, `docs/operations/observability.md` | New key, removed keys and variable; entry type `image_call`, how pictures and tokens are counted |
-| DOC-09 | A | `docs/troubleshooting.md` | The error lines and what to do, also "can only create pictures"; "no picture was made" against "may have been charged"; charged but not saved; saved but not shown; provider text is in the log |
-| DOC-10 | A | `docs/calendar.md` | One sentence: a one-time job that a restart interrupts runs again, and may make and charge a picture again |
+| DOC-08 | B | `docs/operations/configuration.md`, `docs/operations/observability.md` | New key, removed keys and variable; entry type `image_call` |
+| DOC-09 | A | `docs/troubleshooting.md` | The lines of "Error lines" and what to do; provider text is in the log |
+| DOC-10 | A | `docs/calendar.md` | A one-time job that a restart interrupts runs again, and may make and charge a picture again |
 
 ## Traceability Matrix
 
-| Requirement | User story | Scenarios | Tests | Documentation |
-|---|---|---|---|---|
-| FR-01 | US-1, US-4 | S-01, S-26 | T-01 | DOC-03 |
-| FR-02 | US-1 | S-03, S-04 | T-02 | DOC-03 |
-| FR-03 | US-1, US-7 | S-03, S-04, S-42 | T-03 | DOC-03 |
-| FR-04 | US-5 | S-27, S-28, S-29, S-30, S-33 | T-04, T-10 | DOC-01, DOC-02 |
-| FR-05 | US-5 | S-32 | T-05 | none: same refusals, shown on the card |
-| FR-06 | US-5 | S-31 | T-06 | DOC-08 |
-| FR-07 | US-5 | S-29 | T-07, T-11 | DOC-02 |
-| FR-08 | US-5, US-8 | S-27, S-28, S-29, S-30, S-33, S-44 | T-08, T-10 | DOC-01, DOC-02 |
-| FR-09 | US-5 | S-27, S-28, S-29, S-30, S-33 | T-10 | DOC-02, DOC-07 |
-| FR-10 | US-5 | S-32 | T-09 | none: internal names |
-| FR-11 | US-5 | S-32, S-33 | T-15 | DOC-03 |
-| FR-12 | US-2, US-8 | S-09, S-10, S-11, S-43 | T-12, T-44 | DOC-01 |
-| FR-13 | US-8 | S-43 | T-13 | none: values a person does not see |
-| FR-14 | US-4 | S-19 | T-14, T-16 | DOC-09, DOC-10 |
-| FR-15 | US-4 | S-16, S-19 | T-17 | DOC-09 |
-| FR-16 | US-4 | S-20, S-26 | T-18 | DOC-07 |
-| FR-17 | US-4 | S-16, S-25 | T-19, T-20 | DOC-07 |
-| FR-18 | US-4 | S-45 | T-21 | DOC-08 |
-| FR-19 | US-4 | S-26, S-46 | T-22 | DOC-07 |
-| FR-20 | US-4 | S-24 | T-23 | DOC-05 |
-| FR-21 | US-2 | S-09 | T-24 | DOC-05 |
-| FR-22 | US-4 | S-16, S-25 | T-25 | DOC-09 |
-| FR-23 | US-2, US-6 | S-13, S-34 | T-29 | DOC-05 |
-| FR-24 | US-1, US-2 | S-01, S-02, S-07, S-13 | T-39, T-40 | DOC-04 |
-| FR-25 | US-1, US-2, US-3 | S-01, S-02, S-07, S-13, S-15 | T-33, T-39 | DOC-04 |
-| FR-26 | US-3 | S-14, S-15 | T-41 | DOC-04 |
-| FR-27 | US-1, US-2, US-3 | S-07, S-13, S-14, S-15 | T-33, T-41 | DOC-04 |
-| FR-28 | US-1 | S-05, S-06 | T-42 | DOC-04 |
-| FR-29 | US-4 | S-22 | T-30 | DOC-06, DOC-09 |
-| FR-30 | US-7 | S-40, S-41 | T-31 | DOC-06 |
-| FR-31 | US-2 | S-08, S-09, S-10, S-11 | T-43, T-44 | DOC-04 |
-| FR-32 | US-2 | S-09, S-10, S-11, S-12 | T-32, T-44 | DOC-05 |
-| FR-33 | US-4 | S-16, S-17, S-20, S-21, S-22, S-24 | T-34, T-35, T-36, T-37 | none: carrier of FR-34 |
-| FR-34 | US-4 | S-16, S-17, S-20, S-21, S-22, S-24 | T-36, T-37 | DOC-09 |
-| FR-35 | US-4 | S-18 | T-38 | DOC-09 |
-| FR-36 | US-4 | S-20, S-47 | T-26 | DOC-04 |
-| FR-37 | US-4 | S-21 | T-27 | DOC-04 |
-| FR-38 | US-4 | S-23 | T-28 | DOC-09 |
-| FR-39 | US-6 | S-35, S-36, S-39 | T-45 | DOC-08 |
-| FR-40 | US-6 | S-37 | T-46 | none: nothing visible changes |
-| FR-41 | US-6 | S-35, S-36 | T-47 | DOC-02 |
-| FR-42 | US-6 | S-35, S-38 | T-48 | DOC-08 |
-| FR-43 | US-6 | S-37 | T-49 | none: nothing visible changes |
+| Requirement | Tests (their rows name the scenarios) | Documentation |
+|---|---|---|
+| FR-01 | T-01 | DOC-03 |
+| FR-02 | T-02 | DOC-03 |
+| FR-03 | T-03 | DOC-03 |
+| FR-04 | T-04, T-10 | DOC-01, DOC-02 |
+| FR-05 | T-05 | none |
+| FR-06 | T-06 | DOC-08 |
+| FR-07 | T-07, T-11 | DOC-02 |
+| FR-08 | T-08, T-10 | DOC-01, DOC-02 |
+| FR-09 | T-10 | DOC-02, DOC-07 |
+| FR-10 | T-09 | none |
+| FR-11 | T-15 | DOC-03 |
+| FR-12 | T-12, T-44 | DOC-01 |
+| FR-13 | T-13 | none |
+| FR-14 | T-14, T-16 | DOC-09, DOC-10 |
+| FR-15 | T-17 | DOC-09 |
+| FR-16 | T-18 | DOC-07 |
+| FR-17 | T-19, T-20 | DOC-07 |
+| FR-18 | T-21 | DOC-08 |
+| FR-19 | T-22 | DOC-07 |
+| FR-20 | T-23 | DOC-05 |
+| FR-21 | T-24 | DOC-05 |
+| FR-22 | T-25 | DOC-09 |
+| FR-23 | T-29 | DOC-05 |
+| FR-24 | T-39, T-40 | DOC-04 |
+| FR-25 | T-33, T-39 | DOC-04 |
+| FR-26 | T-41 | DOC-04 |
+| FR-27 | T-33, T-41 | DOC-04 |
+| FR-28 | T-42 | DOC-04 |
+| FR-29 | T-30, T-36 | DOC-06, DOC-09 |
+| FR-30 | T-31 | DOC-06 |
+| FR-31 | T-43, T-44 | DOC-04 |
+| FR-32 | T-32, T-44 | DOC-05 |
+| FR-33 | T-34, T-35, T-36, T-37 | none |
+| FR-34 | T-36, T-37 | DOC-09 |
+| FR-35 | T-38 | DOC-09 |
+| FR-36 | T-26, T-27 | DOC-04 |
+| FR-37 | T-26, T-27 | DOC-04 |
+| FR-38 | T-28 | DOC-09 |
+| FR-39 | T-45 | DOC-08 |
+| FR-40 | T-46 | none |
+| FR-41 | T-47 | DOC-02 |
+| FR-42 | T-48 | DOC-08 |
+| FR-43 | T-49 | none |
 
-**Completeness check** (counted by script): 43 requirements, 47 scenarios, 49 test rows. Every requirement has at least one test row, every scenario is used, every acceptance scenario has a scenario.
+**Completeness check** (counted by script): 43 requirements, 47 scenarios, 49 test rows. Each requirement has a test row, each scenario a test, each acceptance scenario a scenario. None = nothing changes that a person reads about.
 
 ---
 
 ## Assumptions
 
-- #1604, #2162 and #2305 land before the lanes that touch the same files. Their changes were not read.
-- Keys for OpenAI and Google and five minutes with the founder's ChatGPT account are there before 4 Jan.
+- #1604, #2162 and #2305 (not read) land before the lanes that touch the same files.
+- Keys for OpenAI and Google and an agreed time with the founder's ChatGPT account are there before 4 Jan.
 - ChatGPT pictures work as the epic's sources describe **[U]**. If not, the founder decides (ADR D9).
-- The numbers 4 pictures, 40 MB, 16 megapixels, 16 MB and 10 seconds are assumptions of the ADR, not measurements.
-- The recorded answers for the **[U]** rows of T-12 need one real call per connection first. The lead makes these calls before lane C writes the row. They are not the proof for landing.
-- No template section was removed.
+- 4 pictures, 40 MB, 16 megapixels, 16 MB and 10 seconds are assumptions, not measurements.
+- The lead's recordings (one real create and change per connection) exist before lane C writes a **[U]** row. They are not the proof for landing.
 
 ## Clarifications
 
 ### 2026-12-27
 
-- Q: Price or tokens? → A: Only pictures and tokens, no money (founder and Chief Architect, 14:16Z).
-- Q: C-1, is input plus output the total? → A: Yes, it is a sum, not an estimate (Chief Architect's check).
-- Q: C-2, a one-time job that runs again? → A: Accepted limit, one sentence in the guide (same).
-- Q: The same file created and sent? → A: No rule live; after reopening the created one stays (same).
-- Q: Provider's error text? → A: Log only, 300 characters, cleaned (same).
-- Q: Text for Stop when the picture was finished? → A: As in "Error lines" (same).
-- Q: C-3, C-4 and `message`? → A: Yes to `CreateImageResult`, `reason` plus `message` and the card texts; a model known to only create is refused before sending (Chief Architect, 14:52Z).
-- Q: A chosen model that is missing from the list? → A: "Not checked" (lead, after attack round 1; for the Chief Architect to see, because ADR D3 said otherwise).
-- Small choices made in this spec, open to objection: the log line for a sent request; `shown` is always no for WeCom, also after a successful upload; frame shapes 3:2 and 2:3; default file name from the description; 16 megapixels counted as 16,777,216; `message` next to `reason` in `image_failed`; audit event for a changed image model, as for the default model; "can't reach" without the sentence about charging, because nothing was sent.
+- Worked in: founder and Chief Architect 14:16Z; Chief Architect 14:47Z, 14:52Z, 15:09Z, 15:10Z.
+- Q: Saving failed after Stop? → A: "If it was finished and saved" (lead, after attack round 2).
 
+Small choices made here, open to objection: two log lines per request; `shown` is always no for WeCom, also after a successful upload; the "Signed out here" line; frame shapes 3:2 and 2:3; default file name from the description; 16 megapixels counted as 16,777,216; audit event for a changed image model, as for the default model; reserving twice a measured cost.

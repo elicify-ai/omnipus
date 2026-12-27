@@ -27,7 +27,7 @@ Existing code is reused, with small changes where it does not fit: a failed deli
 | Waiting frame, "Change this picture" link, small row for two or more pictures | Founder, 14:15Z |
 | Tokens only, no money. From an answer take only the picture and the input, output and total tokens if reported. Missing stays missing | Founder and Chief Architect, 14:16Z |
 | One Usage row per bare model name, with `pictures` added; `MediaFrame.tool_call_id` plus a check that the call is `create_image`; one failure member `image_failed` with fixed reasons, and the link depends on the reason; the server announces the path of every attached Library file | Chief Architect, 14:27Z (message 1586752414004813978) |
-| No rule of our own for duplicates; the provider's error text goes into the log only; a Stop line for a finished picture; the parallel map | Chief Architect, 14:47Z: `decisions/2026-12-27-ca-2310-parallel-map.md` in the coordination repo |
+| No rule of our own for duplicates; the provider's error text goes into the log only; a Stop line for a finished picture (replaced at 15:10Z, see D7); the parallel map | Chief Architect, 14:47Z: `decisions/2026-12-27-ca-2310-parallel-map.md` in the coordination repo |
 | Group chats show no money, and a picture does not touch the group chat cost at all. The visible cost line goes in a separate small fix | Founder, 14:19Z; Chief Architect, 14:20Z |
 
 Measured by the lead with OpenRouter: 6 to 7 seconds and 0.6 to 1.1 MB per picture, plus 0.8 to 1.4 MB of encrypted `image_edit_details` per answer. ChatGPT sign-in pictures are **Unmeasured**.
@@ -47,7 +47,7 @@ Measured by the lead with OpenRouter: 6 to 7 seconds and 0.6 to 1.1 MB per pictu
 | Starting visibility | Name and short description, as a one-line exception in `tool_visibility.go::nameAndDescriptionStartingTools`. #2388 makes this the default; the line then goes |
 
 - **`allow` never asks,** with Auto-approve on or off (`loop_run_turn_tools.go::resolveAskPolicy`). So scheduled and other unattended agents can also make pictures without a question; the user guide says this in one sentence.
-- **If the user sets `ask`:** with Auto-approve on there is no card. With it off a card appears, unless an earlier approval covers the call; unattended runs refuse instead of asking. Approvals given for one set of arguments do not cover another description (`loop_policy.go::checkStandingGrant`), so "ask once per chat" does not exist. `deny` always wins.
+- **If the user sets `ask`:** with Auto-approve on there is no card. With it off a card appears, unless an earlier approval covers the call; unattended runs refuse instead of asking. Approvals given for one set of arguments do not cover another description (`loop_policy.go::checkStandingGrant`), so "ask once per chat" does not exist. God Mode works as for every tool today: a global Deny or Ask does not count then, an agent's own does (`compositor.go::resolveEffectivePolicyWith`).
 - **A saved Omnipus agent** has no entry for the new tool and follows the ceiling, so it could use it (Inferred). No code for this: there are no installations to carry over, and Omnipus may already write files and use a paid chat model. System agents get their policies again at every start (`seed_system.go::systemAgentSeed`).
 
 **Parameters:** `prompt` (required), `images` (paths, optional), `shape` (square, landscape, portrait; default square), `quality` (low, medium, high; default medium), `name` (optional). No provider words.
@@ -79,7 +79,7 @@ type Caller  interface { Create(ctx context.Context, r Request) (Result, error) 
 5. Removing a provider clears the pair and reports the role `image`, which `ProviderDependent` already has.
 6. Model list: OpenRouter live, others from the row, ChatGPT one entry "ChatGPT images". If the live list fails, the screen says so and allows a typed model id.
 
-**States on the card:** not chosen; chosen; no longer available (provider removed, signed out, or address changed); not checked (the model is not in the loaded list, or the list could not be loaded). "Can create and change pictures" appears only for a model from the list. No origin of the choice is stored, so a typed id and a model gone from the list look the same (changed after the attack on the spec, 27 Dec; for the Chief Architect to see). The live list is read for display, never for the write.
+**States on the card:** not chosen; chosen; no longer available (provider missing, signed out, or address changed); "Not in OpenRouter's list. It may not work." (list loaded, model missing); not checked (list not loaded, or a provider without a list). "Can create and change pictures" appears only for a model from the list. No origin of the choice is stored, so a typed id and a model gone from the list look the same (Chief Architect, 27 Dec, 15:10Z). The live list is read for display, never for the write.
 
 **Agent tools (parity).** An agent that holds `set_config` may do what the user can do:
 
@@ -116,7 +116,7 @@ No seeded agent holds `set_config`, exactly as for the default chat model. An ag
 
 **Decision.** Reuse the path of `send_file` (`ToolResult.Media`); its store-and-pin part becomes a shared helper. The picture also goes to the chat model as today (`loop_media.go::attachToolResultMedia`), when that model can read pictures and it fits. Reason: the agent can check and describe what it made. The result text always names the file path and says when the picture is already shown.
 
-**Saved and delivered are two facts.** Today a failed `SendMedia` replaces the whole result with "failed to deliver attachment", so the model would think nothing was made and may pay again. A new internal flag on `ToolResult` keeps the success: "saved as …, but could not be shown here", with the Library link where there is one.
+**Saved and delivered are two facts.** Today a failed `SendMedia` replaces the whole result with "failed to deliver attachment", so the model would think nothing was made and may pay again. One new internal field on `ToolResult`, a pointer to `CreateImageResult`, keeps the success. The loop fills in `shown`, writes the object as one line at the top of the text for the agent, and leaves out the "Local artifact paths" note; the app reads that line live and saved (Chief Architect, 27 Dec, 15:10Z; details in the spec).
 
 | Chat | What the code does |
 |---|---|
@@ -135,10 +135,10 @@ For LINE and WeCom the result says "saved" and never claims that the picture arr
 |---|---|
 | Waiting frame in the right shape | `shape` in the tool call's parameters; absent means square. The frame keeps its height and the picture fits into it |
 | Running, finished, stopped | The tool call's status |
-| "This is a created picture" | `MediaFrame.tool_call_id`. The app looks up that call in the same reply and checks that it is `create_image`; previews and browser screenshots never match |
-| Small row | Two or more created pictures in one reply; one picture is shown large |
+| "This is a created picture" | `MediaFrame.tool_call_id`. The app looks up that call in the same turn and checks that it is `create_image`; previews and browser screenshots never match |
+| Small row | Two or more created pictures in one turn; one picture is shown large |
 | Error line and its link | `image_failed` with its `kind` (below) |
-| Path of the file; shown or not; other file type; finished before Stop | `CreateImageResult`: `path`, `shown`, optional `library_ref` and `saved_as` (Chief Architect, 27 Dec, 14:52Z). Not in the result union, like `BashSessionResult`. After Stop: status stopped plus `path` |
+| Path of the file; shown or not; other file type | `CreateImageResult`: `path`, `shown`, optional `library_ref` and `saved_as` (Chief Architect, 27 Dec, 14:52Z). Not in the result union, like `BashSessionResult`. A call ended by Stop has only its status; the app shows one line without a path |
 
 - **Duplicates: no rule of our own.** A picture is created before it can be sent, and reopening already keeps the first copy of a path (`history_page_media.go::filtered`, `replay.go::buildMediaFrame`), so the created one stays, with its link. One row proves it. `buildMediaFrame` sets the call id only for page thumbnails today; that line changes.
 - **`image_failed` only means that no picture was made or saved.** Its `kind` is one of seven: not set up, sign in again, no credit, plan used up, refused, connection dropped, other. The link depends on `kind`, never on the text; the sentence for the person is in `reason`, the instruction for the agent in `message`; `reason` is what live and replay already lift into the error line (`parseStructuredToolFailure`, `applyPersistedFailureReason`). The spec goes through every point of the membership checklist in ADR-060, D1.
@@ -188,9 +188,9 @@ The path comes from the file's real place (`library/resolve.go::ResolveHostPath`
 
 | Moment | What happens |
 |---|---|
-| Before it | Stop wins. The request ends when Stop cancels the turn, up to about 3 seconds after the click (`cancel.go`); an answer that is complete before that cut counts as "after it". No file, no entry; the chat shows "Stopped. The picture may still be charged." |
-| After it | Checking, saving and counting finish inside the same call, on a context that Stop does not cancel, with their own limit of 10 seconds (assumption) and no further network |
-| Showing | No picture is delivered once Stop was accepted, also in the first 3 seconds, where today only the later hard stop is checked (`loop_run_turn_tools.go::guardAndDispatch`). The tool line says "Stopped. The picture was already finished and is saved as images/boat.png." |
+| Before it | Stop wins. The request ends when Stop cancels the turn, up to about 3 seconds after the click (`cancel.go`); an answer that is complete before that cut counts as "after it". No file, no entry |
+| After it | Checking, saving and counting finish inside the same call, on a context that Stop does not cancel, with no further network. We wait at most 10 seconds (assumption); a stuck disk may take longer |
+| Showing | No picture is delivered once Stop was accepted, also in the first 3 seconds, where today only the later hard stop is checked (`loop_run_turn_tools.go::guardAndDispatch`). One line for every Stop: "Stopped. The picture may still be charged. If it was finished and saved, it is in the folder "images"." (Chief Architect, 27 Dec, 15:10Z; "and saved" added by the lead) |
 | Shutdown | The normal drain time applies; if it runs out, the picture can be lost |
 
 - **Saving fails after a valid picture:** `image_failed`, kind "other". The person reads that it was made, may be charged and could not be saved; "Do not try again unless the user asks" stands only in `message`. The picture is counted.
@@ -210,7 +210,7 @@ The path comes from the file's real place (`library/resolve.go::ResolveHostPath`
 
 Its own row and its own test. If the lead's measurement fails, or it cannot create **and** change, the lead asks the founder. Leaving it out is his decision, because he named it for the first version. No hidden switch and no fallback to the key.
 
-**Condition for landing:** a connection row is offered only if a real create **and** a real change worked with it. The five connections the founder named need both. The two MiniMax rows are proven separately; if one is unproven, that row is left out. Also the hands-on test on the exact commit. The founder's limit for all proof is 5 USD; it is tracked in the proof file, not in the product.
+**Condition for landing:** a connection row can be selected once a real create **and** a real change with it are recorded, before the build. It lands only if both also worked on the frozen commit; otherwise it is taken out, or the founder decides. The five connections the founder named need both. The two MiniMax rows are proven separately; if one is unproven, that row is left out. Also the hands-on test on the exact commit. The founder's limit for all proof is 5 USD; it is tracked in the proof file, not in the product.
 
 ## Where the brief and the code disagree
 
@@ -228,7 +228,7 @@ The brief counts on parts that cannot be reused unchanged: handing the picture t
 |---|---|
 | Stop or a crash before the complete answer, or an answer without a usable picture, leaves no usage entry, although the provider may charge | A record before sending would need a journal for a rare case |
 | The model may ask again, for example in a continued helper; an interrupted one-time scheduled job runs again and may make the picture again | Only our code's own repeats are prevented; the scheduler works like this for every job |
-| After Stop, a finished picture is in `images/` but not in the chat; if the turn is already cut off, the line naming the file is missing too. At shutdown or in a crash the picture can be lost | Stop ends the turn; no journal |
+| After Stop, a finished picture is in `images/` but not in the chat, and the line names the folder, not the file. At shutdown or in a crash the picture can be lost | Stop ends the turn; no journal |
 | If the agent also sends the same file with `send_file`, the picture can appear twice until the chat is reopened. A file sent again in a later reply disappears after reopening | Rare, and the second part is so today for every file; the result text tells the agent that the picture is already shown |
 | For a few milliseconds a half-written file is visible; a crash in that moment can leave one | Simpler than publishing in two steps, and nothing is ever replaced |
 | Two names that differ only in upper and lower case, made at the same moment on a case-sensitive disk, can both exist | Very rare, and no file is lost |
@@ -243,7 +243,7 @@ The brief counts on parts that cannot be reused unchanged: handing the picture t
 |---|---|
 | ChatGPT pictures Unmeasured, address not documented | D9 |
 | OpenAI, Google and MiniMax answers Unmeasured, including which token numbers they report | Build against recorded answers; no landing without real calls |
-| Live and reopened chats may put several pictures of one reply into different messages | Unmeasured; one spec row compares both |
+| Live and reopened chats may put several pictures of one turn into different messages | Unmeasured; one spec row compares both |
 | The frame may move the reading place | One spec row measures it |
 
 ## Overlaps with other epics
@@ -266,9 +266,9 @@ The Chief Architect's map (`decisions/2026-12-27-ca-2310-parallel-map.md`) decid
 | Contracts | `contracts/openapi.yaml`, `asyncapi.yaml` (`image_failed` inline and in the result union, `CreateImageResult` inline, text of `MediaFrame`); schemas: new `ImageModel.yaml`, `ImageModelUpdateRequest.yaml`, `ImageModelList.yaml`; `ModelTokens.yaml`, `MediaFrame.yaml`; all generated files, `pkg/gateway/inboundschemas/` |
 | Calling | new `pkg/providers/images/` (`images.go`, `images_api.go`, `rows.go`, `chatgpt.go`, `google.go`) |
 | Tool (`pkg/tools`) | new `create_image.go`; `send_file.go`, `send_file_answer.go`, `read_image.go`, `resolvepath.go`, `result.go`, `auto_approve.go`, `general_builtin_catalog.go` |
-| Loop (`pkg/agent`) | `loop_wire.go`, `loop_run_turn_tools.go`, `started_tool_outcome.go`, `loop_media.go`, one new small file for the recorder; check only: `session_end.go`, `upload_workpath.go` |
+| Loop (`pkg/agent`) | `loop_wire.go`, `loop_run_turn_tools.go`, `hooks.go`, `tool_result_admit.go`, `tool_result_transcript.go`, `loop_media.go`, one new small file for the recorder; check only: `session_end.go`, `upload_workpath.go` |
 | Record (`pkg/session`) | `daypartition.go`, `entry_stats.go`, `usage.go`, `transcript_effects.go`, `chat_history_reduce.go`, `chat_history_build.go`; check only: `unified.go`, `unified_stats_flush.go`, `unified_meta_files.go` |
-| Gateway (`pkg/gateway`) | `rest.go`, new `rest_image_model.go`, `rest_default_model.go`, `rest_config.go`, `provider_dependents.go`, `rest_providers_delete.go`, `rest_stats.go`, `webchat_channel.go`, `websocket_forward_hub.go`, `replay.go`, `history_page_media.go`; check only: `central_builtin_registry.go`, `rest_sessions.go`, `history_page_prepare.go`, `tool_result_store.go` |
+| Gateway (`pkg/gateway`) | `rest.go`, new `rest_image_model.go`, `rest_default_model.go`, `rest_config.go`, `provider_dependents.go`, `rest_providers_delete.go`, `rest_stats.go`, `webchat_channel.go`, `replay.go`, `history_page_media.go`; check only: `central_builtin_registry.go`, `rest_sessions.go`, `history_page_prepare.go`, `tool_result_store.go` |
 | Setting and permission | `pkg/config/config.go`, `defaults.go`, `tool_visibility.go`; `pkg/coreagent/seed.go`, `role_policies_adr090.go`; `pkg/sysagent/tools/config.go`, `provider.go`, `diag.go` |
 | Guard, old-field tests | `scripts/check-no-handwritten-wire-types.sh` (failure register); `provider_dependents_test.go`, `deps_restore_test.go` |
 | Screens: settings, usage | new `src/components/settings/ImageModelCard.tsx`; `ProvidersSection.tsx`, `savePlanner.ts`, `RemoveProviderDialog.tsx`, `src/lib/api/providers.ts`, `UsageScreen.tsx` |
