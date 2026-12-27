@@ -81,6 +81,68 @@ func TestMCPServers_RealMux_DevModeBypass(t *testing.T) {
 	}
 }
 
+// U8: the four MCP write routes must fail closed when the config snapshot
+// middleware has not put a config into the request context. The live config
+// keeps dev_mode_bypass off, so the 503 can only come from the missing snapshot;
+// withAuth authenticates the bearer token against the live config, then
+// requireAdminAuthz's RequireNotBypass sees no snapshot and refuses before the
+// handler runs. Every route returns 503 and writes nothing.
+func TestMCPServers_RealMux_MissingConfigSnapshot_Refused(t *testing.T) {
+	const (
+		path     = "/api/v1/mcp-servers"
+		bearer   = "mcp-missing-snapshot-bearer"
+		seedBody = `{"name":"existing","transport":"stdio","command":"/nonexistent-mcp-test-bin"}`
+		addBody  = `{"name":"new-server","transport":"stdio","command":"/nonexistent-mcp-test-bin"}`
+	)
+	api := newTestRestAPIWithHome(t)
+	mux := http.NewServeMux()
+	api.registerAdditionalEndpoints(&testMuxRegistrar{mux: mux})
+
+	t.Setenv("OMNIPUS_BEARER_TOKEN", bearer)
+	seedReq := httptest.NewRequest(http.MethodPost, path, strings.NewReader(seedBody))
+	seedReq.Header.Set("Content-Type", "application/json")
+	seedReq.Header.Set("Authorization", "Bearer "+bearer)
+	seedRec := httptest.NewRecorder()
+	api.configSnapshotMiddleware(mux).ServeHTTP(seedRec, seedReq)
+	require.Equal(t, http.StatusCreated, seedRec.Code, seedRec.Body.String())
+	require.NotEmpty(t, readPersistedMCPServer(t, api.homePath, "existing"))
+
+	before, err := os.ReadFile(api.configPath())
+	require.NoError(t, err)
+	liveBefore, err := json.Marshal(api.agentLoop.GetConfig())
+	require.NoError(t, err)
+	servers := api.agentLoop.MCPServersSnapshot()
+
+	// No configSnapshotMiddleware on these requests: the context has no config
+	// snapshot, even though the live config has dev_mode_bypass=false.
+	for _, route := range []bypassGatedRoute{
+		{http.MethodPost, path, addBody},
+		{http.MethodPatch, path + "/existing", `{"enabled":false}`},
+		{http.MethodPost, path + "/existing/test", ""},
+		{http.MethodDelete, path + "/existing", ""},
+	} {
+		t.Run(route.method+" "+route.path, func(t *testing.T) {
+			r := httptest.NewRequest(route.method, route.path, strings.NewReader(route.body))
+			if route.body != "" {
+				r.Header.Set("Content-Type", "application/json")
+			}
+			r.Header.Set("Authorization", "Bearer "+bearer)
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, r)
+
+			assert.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+			assert.JSONEq(t, `{"error":"this action is disabled while dev_mode_bypass is active"}`, w.Body.String())
+			after, err := os.ReadFile(api.configPath())
+			require.NoError(t, err)
+			assert.True(t, bytes.Equal(before, after), "stored config changed")
+			liveAfter, err := json.Marshal(api.agentLoop.GetConfig())
+			require.NoError(t, err)
+			assert.True(t, bytes.Equal(liveBefore, liveAfter), "live config changed")
+			assert.Equal(t, servers, api.agentLoop.MCPServersSnapshot(), "live MCP config changed")
+		})
+	}
+}
+
 func TestConfigMCPServers_RealMux_DevModeBypass(t *testing.T) {
 	const (
 		path   = "/api/v1/config"
@@ -124,20 +186,40 @@ func TestConfigMCPServers_RealMux_DevModeBypass(t *testing.T) {
 	require.NoError(t, err)
 	servers := api.agentLoop.MCPServersSnapshot()
 
+	// U7: two kinds of refusal for the parent `tools` key.
+	//   - Clearing `tools` under any key case (`tools`, `TOOLS`, `Tools`) is
+	//     refused by touchesMCPConfig (case-folded nil tools key) + RejectIfBypass
+	//     -> 503 and nothing written.
+	//   - Replacing `tools` with a list or a string has no tools.mcp path and a
+	//     non-nil tools value, so touchesMCPConfig does not match; the write is
+	//     refused later by checkConfigEffectUnchanged, whose decodeConfigEffect
+	//     fails on the merged config -> 400 "this write does not decode: ...",
+	//     and nothing is written.
 	for _, tt := range []struct {
-		name string
-		body string
+		name          string
+		body          string
+		status        int
+		bypassRefusal bool
 	}{
-		{"nested servers and allowed sibling", `{"tools":{"mcp":{"servers":{}},"filter_min_length":27}}`},
-		{"case folded", `{"TOOLS":{"MCP":{"enabled":false}}}`},
-		{"dotted descendant", `{"tools.mcp.enabled":false}`},
-		{"parent cleared", `{"tools":null}`},
-		{"credential sibling", `{"tools":{"mcp":{}},"providers":[]}`},
+		{"nested servers and allowed sibling", `{"tools":{"mcp":{"servers":{}},"filter_min_length":27}}`, http.StatusServiceUnavailable, true},
+		{"case folded", `{"TOOLS":{"MCP":{"enabled":false}}}`, http.StatusServiceUnavailable, true},
+		{"dotted descendant", `{"tools.mcp.enabled":false}`, http.StatusServiceUnavailable, true},
+		{"parent cleared", `{"tools":null}`, http.StatusServiceUnavailable, true},
+		{"parent cleared upper case", `{"TOOLS":null}`, http.StatusServiceUnavailable, true},
+		{"parent cleared mixed case", `{"Tools":null}`, http.StatusServiceUnavailable, true},
+		{"credential sibling", `{"tools":{"mcp":{}},"providers":[]}`, http.StatusServiceUnavailable, true},
+		{"parent replaced by list", `{"tools":[]}`, http.StatusBadRequest, false},
+		{"parent replaced by string", `{"tools":"disabled"}`, http.StatusBadRequest, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			rec := put(tt.body, "")
-			if assert.Equal(t, http.StatusServiceUnavailable, rec.Code) {
+			require.Equal(t, tt.status, rec.Code, rec.Body.String())
+			if tt.bypassRefusal {
 				assert.JSONEq(t, `{"error":"this action is disabled while dev_mode_bypass is active"}`, rec.Body.String())
+			} else {
+				var refusal map[string]string
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &refusal))
+				assert.Contains(t, refusal["error"], "this write does not decode:")
 			}
 			after, err := os.ReadFile(api.configPath())
 			require.NoError(t, err)

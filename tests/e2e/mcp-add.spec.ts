@@ -57,6 +57,7 @@
 import type { Route } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { stubAppStateWithoutDevModeBypass } from './fixtures/app-state'
+import { AppState } from '../../src/lib/api/generated/schemas'
 
 const BASE_URL = process.env.OMNIPUS_URL || 'http://localhost:6060'
 
@@ -123,6 +124,18 @@ async function gotoMcpServersTab(page: import('@playwright/test').Page) {
 }
 
 test('Add service is disabled while development-mode bypass is active', async ({ page }) => {
+  // Starting-point check: the shared gateway must really report bypass on
+  // before the UI check below. The real /api/v1/state response is validated by
+  // the generated schema, so a gateway started without bypass fails here
+  // explicitly instead of as a disabled-button timeout later.
+  const stateResponse = await page.request.get(`${BASE_URL}/api/v1/state`)
+  expect(
+    stateResponse.ok(),
+    `GET /api/v1/state must answer 200 before this bypass UI test (got ${stateResponse.status()})`,
+  ).toBe(true)
+  const appState = AppState.parse(await stateResponse.json())
+  expect(appState.dev_mode_bypass, 'the shared gateway must report dev_mode_bypass=true').toBe(true)
+
   // Read bypass mode from the shared gateway's app state.
   await stubEmptyMcpServerList(page)
 
