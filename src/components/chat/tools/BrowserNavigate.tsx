@@ -10,7 +10,7 @@ import { leaveGateThen } from '@/components/panel-shell/leaveGate'
 import { useChatPreferencesStore } from '@/store/chatPreferences'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus, type ToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
-import { stripUntrustedContentWrapper } from '@/lib/untrustedToolContent'
+import { PROTECTION_HIGH_HIDDEN_TEXT, stripUntrustedContentWrapper } from '@/lib/untrustedToolContent'
 import { savedResultText } from '@/lib/savedToolResult'
 
 interface BrowserNavigateArgs {
@@ -50,7 +50,7 @@ function parseResult(saved: unknown): BrowserResult {
     const unwrapped = stripUntrustedContentWrapper(result)
     if (unwrapped === null) {
       // High-strictness install: the backend fully redacted this result.
-      return { content: '(content withheld by security policy)' }
+      return { content: PROTECTION_HIGH_HIDDEN_TEXT }
     }
     // Try JSON first
     try {

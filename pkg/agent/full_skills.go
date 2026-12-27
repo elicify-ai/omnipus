@@ -18,9 +18,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/providers"
 	"github.com/elicify-ai/omnipus/pkg/skills"
+	"github.com/elicify-ai/omnipus/pkg/tools"
 )
 
 // fullSkillsContext renders the instructions of every Full skill whose
@@ -35,13 +37,34 @@ func (cb *ContextBuilder) fullSkillsContext(workspaceID string) string {
 // InstalledFullSkillsTokens is what this agent's next turn would charge for
 // its Full skills among the installed ones (ruling spec-gaps-1, C-14 "Page
 // warning"): the turn's own selection and estimator with no project shelf.
-// The error reports stored skill levels that cannot be read.
-func (cb *ContextBuilder) InstalledFullSkillsTokens() (int, error) {
-	text, err := cb.renderFullSkills("", nil)
+// The error reports stored skill levels that cannot be read. An agent without
+// a granted skill set to Full reads no skill folder. shared, which may be nil,
+// is the reads of one request over many agents.
+func (cb *ContextBuilder) InstalledFullSkillsTokens(shared *skills.SharedReads) (int, error) {
+	if cb.skillsLoader == nil {
+		return 0, nil
+	}
+	view, err := cb.skillMenuView("")
 	if err != nil {
 		return 0, err
 	}
-	return fullSkillsTokens(text), nil
+	if !cb.holdsFullSkill(view) {
+		return 0, nil
+	}
+	return fullSkillsTokens(cb.renderFullSkillsOf(view, nil, shared)), nil
+}
+
+// holdsFullSkill reports whether a skill in the agent's allowlist is set to
+// Full. Without one no installed skill, whatever its folder, can be injected:
+// every installed candidate must be in the allowlist, and an unset level is
+// never Full.
+func (cb *ContextBuilder) holdsFullSkill(view tools.SkillMenuView) bool {
+	for name := range cb.skillAllowlist {
+		if view.Level(name) == config.VisibilityFull {
+			return true
+		}
+	}
+	return false
 }
 
 // FullSkillBlockTokens is the estimate the turn charges for one skill's Full
@@ -64,28 +87,34 @@ func (cb *ContextBuilder) renderFullSkills(workspaceID string, shelf skills.Proj
 	if err != nil {
 		return "", err
 	}
-	all := cb.skillsLoader.ListSkills()
-	eligible, isProject := cb.skillsLoader.MenuCandidates(cb.grantedPredicate(all), shelf)
+	return cb.renderFullSkillsOf(view, shelf, nil), nil
+}
+
+// renderFullSkillsOf is renderFullSkills with the agent's levels already read.
+func (cb *ContextBuilder) renderFullSkillsOf(view tools.SkillMenuView, shelf skills.ProjectShelf, shared *skills.SharedReads) string {
+	view = view.WithSharedReads(shared)
+	all := cb.skillsLoader.ListSkillsShared(shared)
+	eligible, isProject := skills.MenuCandidatesOf(all, cb.grantedPredicate(all), shelf)
 	var parts []string
 	for _, s := range eligible {
 		if !view.FullInjected(s, isProject[strings.ToLower(s.ID)]) {
 			continue
 		}
-		body, ok := skills.LoadSkillFile(s.Path)
+		body, ok := shared.LoadSkillFile(s.Path)
 		if !ok {
 			continue // LoadSkillFile logs a file it cannot serve
 		}
 		parts = append(parts, fullSkillBlock(s.ID, body))
 	}
 	if len(parts) == 0 {
-		return "", nil
+		return ""
 	}
 	// The same header the Skill tool's active skills use (no new agent text).
 	return fmt.Sprintf(`# Active Skills
 
 The following skills are active for this request. Follow them when relevant.
 
-%s`, strings.Join(parts, "\n\n---\n\n")), nil
+%s`, strings.Join(parts, "\n\n---\n\n"))
 }
 
 // fullSkillsTokens is the estimated cost of the Full skills block.

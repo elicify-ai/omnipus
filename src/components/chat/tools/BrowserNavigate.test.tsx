@@ -60,7 +60,7 @@ function parseResult(result: unknown): BrowserResult {
   if (!result) return {}
   if (typeof result === 'string') {
     const unwrapped = stripUntrustedContentWrapper(result)
-    if (unwrapped === null) return { content: '(content withheld by security policy)' }
+    if (unwrapped === null) return { content: 'This text is hidden because Protection is set to High.' }
     try {
       return JSON.parse(unwrapped) as BrowserResult
     } catch {
@@ -205,7 +205,7 @@ describe('parseResult — result parsing helper', () => {
 
   it('returns a withheld-content notice for the High-strictness redaction placeholder', () => {
     expect(parseResult('[UNTRUSTED_CONTENT_REDACTED_FOR_SUMMARIZATION]')).toEqual({
-      content: '(content withheld by security policy)',
+      content: 'This text is hidden because Protection is set to High.',
     })
   })
 })
