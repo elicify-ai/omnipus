@@ -552,7 +552,7 @@ function expectSingleErrorToast(): void {
 }
 
 describe('SkillsToolsPage — External tools refusals, page load and unexpected 503', () => {
-  it('U1: a refused Test while app state is unknown shows an error and settles', async () => {
+  it('a refused Test while app state is unknown shows an error and settles', async () => {
     const user = userEvent.setup()
     vi.mocked(api.fetchAppState).mockReturnValue(new Promise(() => {}))
     world.servers = [HEALTHY]
@@ -579,7 +579,7 @@ describe('SkillsToolsPage — External tools refusals, page load and unexpected 
     expect(world.servers).toEqual([HEALTHY])
   })
 
-  it('U1: a refused add with its form already open shows an error and keeps the entered values', async () => {
+  it('a refused add with its form already open shows an error and keeps the entered values', async () => {
     const user = userEvent.setup()
     let resolveAppState!: (state: AppState) => void
     vi.mocked(api.fetchAppState).mockReturnValue(new Promise((resolve) => { resolveAppState = resolve }))
@@ -621,7 +621,7 @@ describe('SkillsToolsPage — External tools refusals, page load and unexpected 
     })
   })
 
-  it('U1: a refused edit with its form already open shows an error and keeps the entered values', async () => {
+  it('a refused edit with its form already open shows an error and keeps the entered values', async () => {
     const user = userEvent.setup()
     let resolveAppState!: (state: AppState) => void
     vi.mocked(api.fetchAppState).mockReturnValue(new Promise((resolve) => { resolveAppState = resolve }))
@@ -658,7 +658,7 @@ describe('SkillsToolsPage — External tools refusals, page load and unexpected 
     })
   })
 
-  it('U1: a refused remove with its confirmation already open shows an error and keeps the service', async () => {
+  it('a refused remove with its confirmation already open shows an error and keeps the service', async () => {
     const user = userEvent.setup()
     let resolveAppState!: (state: AppState) => void
     vi.mocked(api.fetchAppState).mockReturnValue(new Promise((resolve) => { resolveAppState = resolve }))
@@ -690,7 +690,7 @@ describe('SkillsToolsPage — External tools refusals, page load and unexpected 
     await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
   })
 
-  it('U2: a failed page load disables every service write control', async () => {
+  it('a failed page load disables every service write control', async () => {
     const cause = 'The skills folder could not be read'
     vi.mocked(api.fetchSkills).mockRejectedValueOnce(new ApiError(500, cause))
     world.servers = [HEALTHY]
@@ -706,7 +706,7 @@ describe('SkillsToolsPage — External tools refusals, page load and unexpected 
     for (const control of controls) expect(control, 'a failed page load keeps every service write disabled').toBeDisabled()
   })
 
-  it('07-a: a 503 that is not the bypass refusal shows an error without locking the service controls', async () => {
+  it('a 503 that is not the bypass refusal shows an error without locking the service controls', async () => {
     const user = userEvent.setup()
     world.servers = [HEALTHY]
     world.tools = [SEND_EMAIL, ...serviceTools(HEALTHY.id, ['qa_probe'])]

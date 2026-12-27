@@ -2,33 +2,36 @@
 // ModelPicker.late-agents.test.tsx.
 //
 // Behaviour under test:
-//   Row 1 — a chat that passes through the "__pending" state WITHOUT an
-//     ordinary first-send record (a kickoff-style materialization) keeps the
-//     automatic model it already had, and a LATER AGENT-ONLY change in that
-//     same chat then applies the NEW agent's default (nobody picked a model).
-//   Row 2 — a person leaves an ordinary pending first send in another chat
-//     and opens an EXISTING chat that has no saved explicit choice, a prior
-//     live-send timestamp in its bucket and its history still unloaded: when
-//     that chat's FIRST successful history arrives with a different last
-//     model, the chat derives its own history model — neither the pending
-//     draft nor the older timestamp may suppress that initial read.
-//   Row 3 — a NEW chat with chosen model X = openai/gpt-4o passes through
-//     "__pending" with no first-send record, then an EXISTING task chat is
-//     opened through the real attachToSession action: the opened chat shows
-//     ITS OWN stored model O = anthropic/claude-sonnet-4-5 (neither the agent
-//     default z-ai/glm-5.2 nor X) in state, field and next message, never X.
-//     The opened chat shows its own model because a pick belongs to the chat it
-//     was made in, and attachToSession only opens an EXISTING chat/task.
+//   The kickoff-style pending pass — a chat that passes through the "__pending"
+//     state WITHOUT an ordinary first-send record (a kickoff-style
+//     materialization) keeps the automatic model it already had, and a LATER
+//     AGENT-ONLY change in that same chat then applies the NEW agent's default
+//     (nobody picked a model).
+//   The pending-draft case — a person leaves an ordinary pending first send in
+//     another chat and opens an EXISTING chat that has no saved explicit
+//     choice, a prior live-send timestamp in its bucket and its history still
+//     unloaded: when that chat's FIRST successful history arrives with a
+//     different last model, the chat derives its own history model — neither
+//     the pending draft nor the older timestamp may suppress that initial read.
+//   Opening another chat — a NEW chat with chosen model X = openai/gpt-4o
+//     passes through "__pending" with no first-send record, then an EXISTING
+//     task chat is opened through the real attachToSession action: the opened
+//     chat shows ITS OWN stored model O = anthropic/claude-sonnet-4-5 (neither
+//     the agent default z-ai/glm-5.2 nor X) in state, field and next message,
+//     never X. The opened chat shows its own model because a pick belongs to
+//     the chat it was made in, and attachToSession only opens an EXISTING
+//     chat/task.
 //
 // Specification source (the oracles, NOT the implementation):
 //   - The requirement values above are requirements, not observations.
 //   - Precedence: own pick, stored choice, last model used in the chat, default
-//     of the agent. Row 1 pins "no pick exists, so the default follows the
-//     agent"; row 2 pins "no stored choice, so the first loaded transcript
-//     model wins".
+//     of the agent. The kickoff pass pins "no pick exists, so the default
+//     follows the agent"; the pending-draft case pins "no stored choice, so
+//     the first loaded transcript model wins".
 //   - The unchanged ordinary-first-send behaviour: a real send through
 //     startOrdinaryFirstSend mints the draft, switches to '__pending' and
-//     writes the bucket timestamp the row 2 fixture reproduces for chat B.
+//     writes the bucket timestamp the pending-draft fixture reproduces for
+//     chat B.
 //   - Oracle rule: expected values come from these requirements, never from
 //     the seed effect's current guards — the guards were read only to find the
 //     real action paths.
@@ -38,39 +41,43 @@
 // handleFrame / loadLatestHistory. Substituted: the HTTP edge (@/lib/api and
 // the fetchSessionMessages seam, staged answers), the socket sender (a
 // send-only stand-in recording frames and returning true), and two documented-
-// shape fixtures: row 2's bucket field (lastUserMessageAt) and row 3's stored
-// per-chat model choice in browser storage (omnipus.sessionModelChoice.v1).
+// shape fixtures: the pending-draft bucket field (lastUserMessageAt) and the
+// opened task chat's stored per-chat model choice in browser storage
+// (omnipus.sessionModelChoice.v1).
 //
-// Rows on the pre-change code:
-//   Row 1 is a GUARD — the effect's non-ordinary materialization branch
-//   retains the existing pair and the auto source falls through on an
-//   agent-only change; both halves must STAY green after the repair.
-//   Row 2 is RED — the seed-key guard burns the key while the draft is
-//   outstanding, so B's first loaded transcript model never applies (the
-//   interim agent default stays). The repair must turn it green.
-//   Row 3 (GUARD): an EXISTING task chat opened from the new chat shows its
-//   own stored model, never the new chat's pick.
+// Behaviour on the pre-change code:
+//   The kickoff-style pass is a GUARD — the effect's non-ordinary
+//   materialization branch retains the existing pair and the auto source falls
+//   through on an agent-only change; both halves must STAY green after the
+//   repair.
+//   The pending-draft case is RED — the seed-key guard burns the key while the
+//   draft is outstanding, so B's first loaded transcript model never applies
+//   (the interim agent default stays). The repair must turn it green.
+//   Opening another chat (GUARD): an EXISTING task chat opened from the new
+//   chat shows its own stored model, never the new chat's pick.
 //
 // Mutation notes (failability, verified later):
 //   - a repair that treats EVERY pending→real transition as ordinary (seeding
-//     over the retained pair) fails row 1's retention half;
+//     over the retained pair) fails the kickoff pass's retention half;
 //   - one that keeps the source 'user' across an agent-only change, or reads
-//     the WRONG agent's default, fails row 1's agent-change half;
+//     the WRONG agent's default, fails the kickoff pass's agent-change half;
 //   - one that keeps suppressing B's re-seed while a draft exists anywhere
 //     (the current guard's behaviour), or that consults lastUserMessageAt as
-//     a suppression reason, fails row 2;
+//     a suppression reason, fails the pending-draft case;
 //   - one that re-seeds B from the AGENT default instead of the transcript
-//     fails row 2's provider oracle (the default carries 'openrouter');
+//     fails the pending-draft case's provider oracle (the default carries
+//     'openrouter');
 //   - one that lets a new chat's explicit pick survive opening another chat
-//     (skipping the session-change reseed) fails row 3 by showing X there.
+//     (skipping the session-change reseed) fails the opened-chat case by
+//     showing X there.
 //
 // Known gaps (deliberate): the ordinary materialization with a record is
 // covered by the late-agents file; the deadline itself is the first-send
-// deadline suite. Row 2 arms the real 30 s deadline timer and never reaches it
-// (no fake clocks — the row's subject is the seed, not the deadline; the timer
-// is inert past the test).
+// deadline suite. The pending-draft case arms the real 30 s deadline timer and
+// never reaches it (no fake clocks — the case's subject is the seed, not the
+// deadline; the timer is inert past the test).
 //
-// Row 1 note: the agent-only change uses the explicit store write the picker
+// Kickoff-pass note: the agent-only change uses the explicit store write the picker
 // suite itself uses (ModelPicker.test.tsx: same session, other agent, inside
 // act) with an instrument assertion that the agent really changed — because
 // setActiveSession KEEPS the current agent when the session is already the
@@ -231,9 +238,10 @@ function recordedMessages(sent: ClientFrame[]): RecordedMessage[] {
     .map((frame) => frame as unknown as RecordedMessage)
 }
 
-// A plain client-clock epoch one minute before row 2's planted user row
-// (2026-12-26T09:00:00.000Z): the field is an epoch number, never compared
-// against a frame clock. Declared before its use in row 2.
+// A plain client-clock epoch one minute before the pending-draft case's planted
+// user row (2026-12-26T09:00:00.000Z): the field is an epoch number, never
+// compared against a frame clock. Declared before its use in the pending-draft
+// case.
 const STAMP_EARLIER_MS = Date.parse('2026-12-26T08:59:00.000Z')
 
 // ── ResizeObserver / scrollIntoView stubs (cmdk inside the popover) ────────────
@@ -264,7 +272,7 @@ function makeClient() {
 
 /** The answers-already-there order: TWO answers per kind — the warm-up fetch
  *  and the mount-time refetch (staleTime 0; the catalogue refetches on mount
- *  'always'). Used by both rows: neither makes an answer arrive late. */
+ *  'always'). Used by both cases: neither makes an answer arrive late. */
 async function stageWarmCache(client: QueryClient) {
   gates.stageResolved('agents', DEFAULT_AGENTS)
   gates.stageResolved('agents', DEFAULT_AGENTS)
@@ -311,7 +319,7 @@ async function waitForChip(): Promise<HTMLElement> {
 beforeEach(() => {
   // Every test uses its OWN session ids (model-choice.ts keeps a module-level
   // page-choice cache). The chat store resets deeper here than in the
-  // late-agents file: the draft rows mint real buckets, so containers start fresh.
+  // late-agents file: the draft cases mint real buckets, so containers start fresh.
   localStorage.clear()
   vi.clearAllMocks()
   gates.reset()
@@ -331,7 +339,7 @@ afterEach(() => {
   for (const client of clients.splice(0)) client.clear()
 })
 
-// ── Row 1 — the non-ordinary pending pass and the agent-only change — GUARD ──
+// ── The non-ordinary pending pass and the agent-only change — GUARD ──────────
 
 describe('ModelPicker — a kickoff-style pending pass without a first-send record', () => {
   it('keeps the automatic model through the pending pass and the materialization, then an agent-only change applies the new agent\'s default', async () => {
@@ -386,7 +394,7 @@ describe('ModelPicker — a kickoff-style pending pass without a first-send reco
   })
 })
 
-// ── Row 2 — a draft left elsewhere must not stop another chat's first read — RED ──
+// ── A draft left elsewhere must not stop another chat's first read — RED ─────
 
 describe('ModelPicker — a pending draft in another chat, and an existing chat without a saved choice', () => {
   it('derives the chat\'s own first loaded history model although a draft is outstanding and an older send timestamp sits in the bucket', async () => {
@@ -456,9 +464,9 @@ describe('ModelPicker — a pending draft in another chat, and an existing chat 
 //
 // Contract: a pick belongs to the chat it was made in. `attachToSession` only
 // runs when an EXISTING chat or task is opened, so the transition from the new
-// chat (chosen X = openai/gpt-4o) to `sess-row5-typed-arrival` is switching to
-// another chat, not the new chat's first send. The opened chat shows its OWN
-// model, never X.
+// chat (chosen X = openai/gpt-4o) to the opened task chat below is switching
+// to another chat, not the new chat's first send. The opened chat shows its
+// OWN model, never X.
 //
 // The opened chat is given its own stored pick in the documented model-choice
 // shape: O = anthropic/claude-sonnet-4-5, neither the agent default
@@ -468,7 +476,8 @@ describe('ModelPicker — a pending draft in another chat, and an existing chat 
 // Real action paths: enterNewChat mints the new-chat key and seeds the agent
 // default; the selector is what `/model` opens and the person picks X; the
 // pending pass has pendingFirstSend === null (the non-ordinary shape of this
-// file's row 1); attachToSession is the real action that opens a REAL session
+// file's kickoff pass); attachToSession is the real action that opens a REAL
+// session
 // id and sets attachedSessionType = 'task' in the same transition. The only
 // planted value is the documented stored choice for the opened chat's id.
 describe('ModelPicker — a model picked in a new chat stays there; opening another chat shows that chat\'s own model', () => {
