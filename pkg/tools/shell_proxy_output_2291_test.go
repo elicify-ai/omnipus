@@ -117,7 +117,7 @@ func TestShellProxyAddressKeepsAddressButHidesLogin2291(t *testing.T) {
 	require.Equal(t, 1, approval.callCount())
 	require.Equal(t, int32(1), proxied.Load())
 	require.Zero(t, unexpected.Load())
-	want := "http://[FILTERED]@" + tool.proxy.Addr() + "\n"
+	want := "http://[FILTERED]:@" + tool.proxy.Addr() + "\n"
 	equalProxyOutput2291(t, "foreground result", result.ForLLM, want)
 	equalProxyOutput2291(t, "foreground feedback", result.ForUser, want)
 }
@@ -131,7 +131,7 @@ func checkVerboseProxyOutput2291(t *testing.T, result *ToolResult, login string)
 		if !strings.Contains(output.text, "with user '[FILTERED]'\n") {
 			t.Errorf("%s did not replace the plain proxy login", output.surface)
 		}
-		if !strings.Contains(strings.ToLower(output.text), "> proxy-authorization: basic [filtered]\n") {
+		if !strings.Contains(strings.ToLower(output.text), "> proxy-authorization: basic [filtered]\r\n") {
 			t.Errorf("%s did not replace the encoded proxy login", output.surface)
 		}
 		if login != "" && (strings.Contains(output.text, login) || strings.Contains(output.text, encodedProxyLogin2291(login))) {
@@ -361,4 +361,100 @@ func TestShellBackgroundCompletionNoteSaysLogin2291(t *testing.T) {
 	session.mu.Lock()
 	defer session.mu.Unlock()
 	require.Equal(t, "Output read earlier showed [FILTERED] where a login was hidden.", session.completionOutputLocked())
+}
+
+// #2291: background Git uses the same proxy login method as foreground Git.
+func TestSandboxLimitsEnvBackgroundSetsGitProxyAuthMethod2291(t *testing.T) {
+	const key = "GIT_HTTP_PROXY_AUTHMETHOD"
+	t.Setenv(key, "")
+	authMethods := func(limits sandbox.Limits) []string {
+		var methods []string
+		for _, entry := range sandboxLimitsEnv(limits) {
+			if value, ok := strings.CutPrefix(entry, key+"="); ok {
+				methods = append(methods, value)
+			}
+		}
+		return methods
+	}
+
+	t.Run("with_proxy_login", func(t *testing.T) {
+		limits := sandbox.Limits{EgressProxyAddr: "127.0.0.1:8080", EgressProxyToken: "fixture-login-2291"}
+		require.Equal(t, []string{"basic"}, authMethods(limits), "a proxy login needs exactly one Git auth method")
+	})
+	t.Run("without_proxy", func(t *testing.T) {
+		require.Zero(t, len(authMethods(sandbox.Limits{})), "Git proxy auth must be absent without a proxy")
+	})
+}
+
+// #2291: one approval remains valid for a running background command.
+func TestShellOnceApprovalRemainsValidDuringBackgroundRun2291(t *testing.T) {
+	firstArrived, releaseFirst := make(chan struct{}), make(chan struct{})
+	var firstHits, secondHits, unexpected atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.Header.Get("X-Forwarded-For") != "" {
+			switch r.URL.RequestURI() {
+			case "/first":
+				if firstHits.Add(1) == 1 {
+					close(firstArrived)
+					select {
+					case <-releaseFirst:
+						_, _ = io.WriteString(w, "first response\n")
+					case <-r.Context().Done():
+					}
+					return
+				}
+			case "/second":
+				secondHits.Add(1)
+				_, _ = io.WriteString(w, "second response\n")
+				return
+			}
+		}
+		unexpected.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	t.Cleanup(origin.Close)
+	released := false
+	defer func() {
+		if !released {
+			close(releaseFirst)
+		}
+	}()
+
+	tool, ctx, approval := proxyCommandFixture2291(t)
+	approval.recordGrant = false
+	completed := make(chan *ToolResult, 1)
+	start := tool.ExecuteAsync(ctx, map[string]any{
+		"action": "run", "command": curl2291 + origin.URL + "/first " + origin.URL + "/second",
+		"run_in_background": true, "timeout_seconds": float64(20),
+	}, func(_ context.Context, result *ToolResult) { completed <- result })
+	require.NotNil(t, start)
+	require.False(t, start.IsError, "approved background command did not start")
+	var session generated.BashSessionResult
+	require.True(t, json.Unmarshal([]byte(start.ForLLM), &session) == nil, "invalid background start response")
+	require.NotEmpty(t, session.SessionId)
+	select {
+	case <-firstArrived:
+	case <-completed:
+		t.Fatal("background command ended before the first proxied request")
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first proxied request did not reach the origin")
+	}
+	read := tool.Execute(ctx, map[string]any{"action": "read", "session_id": session.SessionId})
+	require.NotNil(t, read)
+	require.False(t, read.IsError, "could not read background status")
+	var running generated.BashSessionResult
+	require.True(t, json.Unmarshal([]byte(read.ForLLM), &running) == nil, "invalid background status response")
+	require.Equal(t, string(StatusRunning), running.Status, "the first response must be held while the command is still running")
+	require.Zero(t, secondHits.Load(), "the second request arrived before the first response was released")
+	close(releaseFirst)
+	released = true
+
+	result := waitProxyCommand2291(t, completed)
+	require.Equal(t, 1, approval.callCount(), "both requests must use one approval")
+	require.Equal(t, []string{"127.0.0.1"}, approval.lastArg["hosts"], "approval must name the fixture website")
+	require.Zero(t, len(tool.approvalGrants.NetworkTokensForSession(ToolTranscriptSessionID(ctx))), "one-time approval must not create a chat login")
+	require.Zero(t, unexpected.Load(), "the origin received a direct, repeated or unexpected request")
+	require.Equal(t, int32(1), firstHits.Load(), "expected one first request")
+	require.Equal(t, int32(1), secondHits.Load(), "approval did not carry over to the second request of the running command")
+	require.False(t, result.IsError, "the background command failed")
 }
