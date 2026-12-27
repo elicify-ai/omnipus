@@ -28,6 +28,7 @@ func TestRetiredInputSourceReleasesMouseAndKeyBeforeFreshInput(t *testing.T) {
 			return nil
 		})
 		lv.viewers["viewer"] = struct{}{}
+		lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: lv.tabCtx, targetID: "input-fixture-target"}}}
 		lv.cssViewportW, lv.cssViewportH = 800, 600
 		reg := &LiveViewRegistry{mgr: lv.mgr, views: map[string]*LiveView{lv.sessionID: lv}}
 		old, cancel := context.WithCancel(context.Background())
