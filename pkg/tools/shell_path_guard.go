@@ -354,12 +354,28 @@ func (t *ExecTool) guardCommandClassified(ctx context.Context, command, cwd stri
 	// the whole match here would re-introduce the leading space/operator into
 	// every candidate and break both filepath.Abs and the safePaths lookup.
 	matchIndices := absolutePathPattern.FindAllStringSubmatchIndex(cmd, -1)
+	// A write target in a connected folder or the workspace is judged by its
+	// full name (shell_folder_words.go); the scan resumes after the folder's
+	// own name, so every later path in the text is still a candidate.
+	folders := newFolderWords(cmd, turnPolicy, config.OmnipusHomeDir())
+	resumeAt := 0
+	// partialNameRefusal is the refusal of a candidate that stops inside a
+	// known folder's name. It is returned only when no later path is refused:
+	// that path says better what is wrong.
+	partialNameRefusal := ""
 	for _, loc := range matchIndices {
 		start, end := loc[2], loc[3]
-		if start < 0 || end < 0 {
+		if start < resumeAt || end < 0 {
 			continue
 		}
 		raw := cmd[start:end]
+		if word, ok := folders.at(start, end); ok && word.inside {
+			if msg := t.checkPathSegment(word.path, cwdPath, mountRoots, turnPolicy, readPolicyOK, classifier.classify(start), false); msg != "" {
+				return msg, false
+			}
+			resumeAt = word.rootEnd
+			continue
+		}
 
 		// EXPANSION-DERIVED CANDIDATE (code review round 3, 2026-08-24).
 		//
@@ -447,11 +463,17 @@ func (t *ExecTool) guardCommandClassified(ctx context.Context, command, cwd stri
 
 		use.quotedStandAlone = !expansionDerived && standAloneQuotedLiteral(cmd, start, end) // T11 #882, conditions 1-3 and 6
 		if msg := t.checkPathSegment(raw, cwdPath, mountRoots, turnPolicy, readPolicyOK, use, expansionDerived); msg != "" {
+			if folders.cuts(raw) {
+				if partialNameRefusal == "" {
+					partialNameRefusal = msg
+				}
+				continue
+			}
 			return msg, false
 		}
 	}
 
-	return "", false
+	return partialNameRefusal, false
 }
 
 // guardProtectedOperands scans the command TEXT for absolute-path candidates
@@ -550,6 +572,29 @@ func (t *ExecTool) guardProtectedOperands(ctx context.Context, command string) (
 				}
 			}
 			return ProtectedInternalFileMessage(p), true
+		}
+	}
+	if policyOK && t.restrictToWorkspace {
+		return t.folderTargetRefusal(cmd, classifier, turnPolicy, home)
+	}
+	return "", false
+}
+
+// folderTargetRefusal checks every write target in a connected folder or the
+// workspace by its full name (shell_folder_words.go). It runs after, and in
+// addition to, the scan in guardProtectedOperands.
+func (t *ExecTool) folderTargetRefusal(cmd string, classifier pathUseClassifier, turnPolicy fspolicy.FSPolicy, home string) (string, bool) {
+	folders := newFolderWords(cmd, turnPolicy, home)
+	for _, loc := range absolutePathPattern.FindAllStringSubmatchIndex(cmd, -1) {
+		word, ok := folders.at(loc[2], loc[3])
+		if !ok {
+			continue
+		}
+		if refusal, gated := projectSkillOperandRefusal(word.path, classifier.classify(loc[2]), turnPolicy); gated {
+			return refusal, false
+		}
+		if t.operandIsProtected(word.path, turnPolicy, true, home) {
+			return ProtectedInternalFileMessage(word.path), true
 		}
 	}
 	return "", false
