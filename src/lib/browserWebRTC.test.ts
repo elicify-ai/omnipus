@@ -13,7 +13,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { BrowserWebRTCSession, translateWebRTCFallbackReason, pcFactoryWithICEServers } from './browserWebRTC'
+import { BrowserWebRTCSession, translateWebRTCFallbackReason, pcFactoryWithICEServers, waitForIceGatheringComplete } from './browserWebRTC'
 
 // Operator directive (JPEG-fallback removal) — WebRTC is the only live-video
 // path now, so every onFallback reason must translate to an honest,
@@ -1891,6 +1891,18 @@ describe('live browser connection', () => {
     expect(h.peers).toHaveLength(1)
   })
 
+  it('counts candidate lines and unusable addresses separately in the gathering refusal', async () => {
+    const peer = makeGatheringPeer({})
+    const unusable = ['127.0.0.2', '0.0.0.0'].map(address => fakeHostCandidate.replace('192.0.2.10', address))
+    // The truncated candidate is a third line, but not a loopback or unspecified address.
+    updateGathering(peer, ...unusable, 'a=candidate:3')
+    const { promise } = waitForIceGatheringComplete(asRTCPeerConnection(peer), gatheringDeadlineMs)
+    await Promise.all([
+      expect(promise).rejects.toThrow(/\b3 found, 2 of them\b/),
+      finishGathering(peer),
+    ])
+  })
+
   it.each([
     { kind: 'loopback', addresses: ['127.0.0.2', '::1'] },
     { kind: 'the IPv4 unspecified address', addresses: ['0.0.0.0'] },
@@ -1950,6 +1962,22 @@ describe('live browser connection', () => {
     await advance(2_999 - addressGraceMs)
     h.expectOffers()
     await advance(1)
+    updateGathering(peer, fakeHostCandidate, relayCandidate)
+    await advance(0)
+    h.expectOffers(candidateSdp(fakeHostCandidate, relayCandidate))
+    await finishGathering(peer)
+    h.expectOffers(candidateSdp(fakeHostCandidate, relayCandidate))
+    expect(h.peers).toHaveLength(1)
+  })
+
+  it('waits for the relay address when only a turns: relay is configured', async () => {
+    const h = harness({ config: { iceServers: [{ urls: ['turns:relay.example.test:5349'] }] } })
+    const peer = await h.start()
+    updateGathering(peer, fakeHostCandidate)
+    await advance(addressGraceMs)
+    h.expectOffers()
+    await advance(3_000 - addressGraceMs)
+    h.expectOffers()
     updateGathering(peer, fakeHostCandidate, relayCandidate)
     await advance(0)
     h.expectOffers(candidateSdp(fakeHostCandidate, relayCandidate))
@@ -2195,7 +2223,8 @@ describe('live browser connection', () => {
       ['closed-by-server', 'server_closed'], ['stream-stopped', 'server_closed'], ['offer_superseded', 'server_closed'],
       ['answer-timeout', 'no_answer'],
       ['ice-failed', 'network_lost'], ['ice-disconnected-timeout', 'network_lost'], ['connection-failed', 'network_lost'],
-      ['ice-gathering-empty', 'network_lost'], ['offer-send-failed', 'network_lost'], ['future-reason', 'other'],
+      ['ice-gathering-empty', 'network_lost'], ['offer-send-failed', 'network_lost'],
+      ['answered-not-connected', 'network_lost'], ['future-reason', 'other'],
     ] as const
     for (const [reason, cause] of cases) {
       const h = harness()
@@ -2476,11 +2505,7 @@ describe('live browser connection', () => {
       await advance(1)
       expect(peer.close, 'peer retired at the post-answer deadline').toHaveBeenCalledTimes(1)
       expect(h.reportsConnectionEvents, 'no connection events are reported').toBe(true)
-      // The cause is specified; the timeout's internal reason spelling is not.
-      const planned = [
-        { kind: 'dropped', cause: 'network_lost', reason: expect.any(String), retrying: true },
-        retry(1, firstRetryMs),
-      ]
+      const planned = [drop('answered-not-connected', 'network_lost'), retry(1, firstRetryMs)]
       expect(reports.events).toEqual(planned)
       await advance(firstRetryMs - 1)
       expect(h.peers).toHaveLength(1)
@@ -2509,6 +2534,31 @@ describe('live browser connection', () => {
       await finishGathering(second)
       h.expectOffers(videoOffer, finalOffer)
       expect(h.peers[0].close).toHaveBeenCalledTimes(1)
+    })
+
+    it('uses the short address wait again after a fresh start interrupts a full-gathering retry', async () => {
+      const h = harness()
+      await beginChecking(h)
+      await advance(limitMs + firstRetryMs)
+      expect(h.peers).toHaveLength(2)
+      const retryPeer = h.peers[1]
+      publishMediaOffer(retryPeer, videoOffer, fakeHostCandidate)
+      await advance(addressGraceMs)
+      h.expectOffers(videoOffer)
+
+      h.session.stop()
+      expect(retryPeer.close).toHaveBeenCalledTimes(1)
+      const restartedSend = vi.fn(() => true)
+      h.session.start(restartedSend)
+      await advance(0)
+      expect(h.peers).toHaveLength(3)
+      publishMediaOffer(h.peers[2], videoOffer, fakeHostCandidate)
+      await advance(addressGraceMs - 1)
+      expect(restartedSend, 'fresh start before the short wait elapses').toHaveBeenCalledTimes(0)
+      await advance(1)
+      expect(restartedSend.mock.calls, 'fresh start sends at the short wait without gathering completion')
+        .toEqual([[{ sdp: videoOffer, offer_id: 3 }]])
+      h.expectOffers(videoOffer)
     })
 
     it('keeps the first peer when ICE connects before the post-answer deadline', async () => {
