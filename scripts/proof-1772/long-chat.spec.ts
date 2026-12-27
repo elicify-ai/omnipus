@@ -3,6 +3,7 @@
 // long-chat.jsonl has 169 entries with made-up text: answers, tool cards, a
 // delegated helper with its result. Up to the top, to the end, up again, five
 // speeds in turn; at last the helper line is expanded and collapsed.
+// CLICK_ONLY=yes: only the last part, right after opening the chat.
 // START=n: continue with the speeds from try n + 1.
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
@@ -66,6 +67,7 @@ test('the page stays while a long saved chat is scrolled', async ({ browser }, t
     const receipt: Record<string, unknown> = { version, try: n, px, pause, state: 'stayed', pages }
     const heights: Record<string, number> = {}
     const trail: string[] = []
+    const clicks: { open?: boolean; height: number }[] = []
     const drive = async (phase: string, by: number, steps: number, until: (view: NonNullable<Awaited<ReturnType<typeof look>>>) => boolean, hold = 1500) => {
       let still = 0
       for (let step = 1; step <= steps; step += 1) {
@@ -92,17 +94,21 @@ test('the page stays while a long saved chat is scrolled', async ({ browser }, t
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
       const line = page.getByTestId('helper-event-line').filter({ hasText: 'A delegated session handed back (final)' }).last()
       let lineSeen = false
-      const ok = await drive('up', px, 600, view => { lineSeen ||= view.rows.some(row => row.line); return view.st <= 1 })
+      const ok = process.env.CLICK_ONLY === 'yes' || await drive('up', px, 600, view => { lineSeen ||= view.rows.some(row => row.line); return view.st <= 1 })
         && await drive('down', -px, 600, view => view.sh - view.st - view.view <= 1)
         && await drive('up-again', px, 600, view => view.st <= 1)
       receipt.top = await look(page)
       receipt.lineSeen = lineSeen
       if (ok) {
-        await drive('to-line', 250, 900, view => view.rows.some(row => row.line && row.y > 100 && row.y < 600), 0)
+        if (process.env.CLICK_ONLY !== 'yes') await drive('to-line', 250, 900, view => view.rows.some(row => row.line && row.y > 100 && row.y < 600), 0)
         for (let click = 1; click <= 5 && !(await crash()); click += 1) {
           receipt.step = `click:${click}`
           await line.locator('summary').click({ timeout: 8000 })
           await page.waitForTimeout(500)
+          if (await crash()) break
+          const shown = await line.evaluate(element => { const box = element.closest('details') ?? element.querySelector('details'); return { open: box?.open, height: Math.round(element.getBoundingClientRect().height) } })
+          clicks.push(shown)
+          expect(shown.open, `click ${click} on the helper line ${click % 2 ? 'opens' : 'closes'} it`).toBe(click % 2 === 1)
         }
       }
     } catch (error) {
@@ -113,7 +119,7 @@ test('the page stays while a long saved chat is scrolled', async ({ browser }, t
     else if (failure) Object.assign(receipt, { state: 'not finished', error: String(failure).slice(0, 400) })
     receipt.heights = Object.values(heights)
     console.log(`SCROLL ${version} try ${n}, wheel ${px} px every ${pause} ms: ${String(receipt.state)} at ${String(receipt.step)}`)
-    console.log('SCROLLDATA ' + JSON.stringify({ ...receipt, trail }))
+    console.log('SCROLLDATA ' + JSON.stringify({ ...receipt, clicks, trail }))
     expect(found, `the page stays while scrolling, at ${String(receipt.step)}`).toBeUndefined()
     if (failure) throw failure
   } finally {
