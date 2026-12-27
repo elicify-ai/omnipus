@@ -52,9 +52,10 @@ const WIDE_VIEWPORT = { width: 1680, height: 812 };
 const FIXED_TOP_PX = 16;
 const FIXED_END_PX = 8;
 const PLACE_TOLERANCE_PX = 1;
-// After one turn of the phone and back, the top line was measured 1.86 px
-// lower in every try on the version that lands. This row guards against losing
-// the line: it allows up to 2 px of movement.
+// Measured on this version: after one turn of the phone and back, the top
+// line was 1.86 px lower, the same in every try. The limit is 2 px: about a
+// tenth of a line, which nobody notices. This row is there to catch a lost
+// line. A value just above 2 px is to be examined; the limit isn't raised.
 const TURN_PLACEMENT_TOLERANCE_PX = 2;
 
 const LIST = '[data-testid="virtualized-message-list"]';
@@ -1655,32 +1656,13 @@ async function scrollToEnd(page: Page) {
   await expect(page.getByTestId('stop-btn'), 'SETUP: no answer is being written').toHaveCount(0, { timeout: 30_000 });
   await expect.poll(async () => {
     const state = await listState(page);
-    const button = page.locator(`${LIST} button[aria-label="Return to latest"]`);
-    if (state.distanceToEnd > PLACE_TOLERANCE_PX && (await button.count())) {
-      try {
-        await button.first().click({ timeout: 2_000 });
-      } catch (err) {
-        // A click may fail only because the button vanished when the list
-        // reached its end by itself: the button must be gone and the list at
-        // its end. Any other failed click is a setup failure.
-        const now = await listState(page);
-        const buttonsLeft = await button.count();
-        if (buttonsLeft === 0 && now.distanceToEnd <= PLACE_TOLERANCE_PX) {
-          console.log(
-            `[scrollToEnd] the "Return to latest" click failed but the button is gone and the list is at its end: ` +
-            `scrollTop ${fmt(now.scrollTop)} px, ${fmt(now.distanceToEnd)} px from the end`,
-          );
-        } else {
-          const why = err instanceof Error ? err.message : String(err);
-          throw new Error(
-            `SETUP: the chat could not be scrolled to its end: the "Return to latest" button click failed; ` +
-            `${buttonsLeft} "Return to latest" button(s) in the list; ` +
-            `the list is at scrollTop ${fmt(now.scrollTop)} px, scrollHeight ${fmt(now.scrollHeight)} px, ` +
-            `clientHeight ${fmt(now.clientHeight)} px, ${fmt(now.distanceToEnd)} px from the end. ${why}`,
-            { cause: err },
-          );
-        }
-      }
+    if (state.distanceToEnd > PLACE_TOLERANCE_PX) {
+      // Found and pressed in one step, so the button cannot vanish in between.
+      // This is setup; that a person can press the button is not what this row checks.
+      await page.locator(LIST).evaluate((list) => {
+        const button = list.querySelector<HTMLButtonElement>('button[aria-label="Return to latest"]');
+        if (button && button.getAttribute('aria-disabled') !== 'true') button.click();
+      });
     }
     return (await listState(page)).distanceToEnd;
   }, { message: 'SETUP: the chat is at its end', timeout: 20_000 }).toBeLessThanOrEqual(PLACE_TOLERANCE_PX);

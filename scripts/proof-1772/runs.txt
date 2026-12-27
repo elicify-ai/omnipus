@@ -101,7 +101,8 @@
 #done fault-line-crash fault-line-crash*3,ours*5 gateway bash scripts/proof-1772/hand-back.sh
 #done row-hand-back-release release*5 gateway bash scripts/proof-1772/hand-back.sh
 #done fault-reload-again fault-reload-again*3 gateway ROWS="reload while reading" bash scripts/proof-1772/back.sh
-f-row-6 ours*3 gateway ROWS="row 6: older messages arriving" bash scripts/proof-1772/back.sh
+#done f-row-6 ours*3 gateway ROWS="row 6: older messages arriving" bash scripts/proof-1772/back.sh
+#done f-row-c ours*3 gateway ROWS="side panel opened again while reading" bash scripts/proof-1772/back.sh
+#done fault-chat-again fault-chat-again*1 gateway ROWS="menu click on the chat being read" bash scripts/proof-1772/back.sh
+#done fault-reload-again fault-reload-again*1 gateway ROWS="reload while reading" bash scripts/proof-1772/back.sh
 f-row-c ours*3 gateway ROWS="side panel opened again while reading" bash scripts/proof-1772/back.sh
-fault-chat-again fault-chat-again*1 gateway ROWS="menu click on the chat being read" bash scripts/proof-1772/back.sh
-fault-reload-again fault-reload-again*1 gateway ROWS="reload while reading" bash scripts/proof-1772/back.sh
