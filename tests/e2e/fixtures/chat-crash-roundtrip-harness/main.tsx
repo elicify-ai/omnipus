@@ -26,7 +26,7 @@ const entries: Message[] = tokens.map((token, index) => {
   if (token === 'u24') return { ...base, role: 'user', content: 'Please continue with the saved note.' }
   const [turn, cardText, textText, codeText] = token.slice(1).split(':')
   const cards = Number(cardText), lines = Number(textText), code = Number(codeText)
-  const narrative = Array.from({ length: lines }, (_, line) => `Saved note ${index}, paragraph line ${line + 1}.`).join('\n')
+  const narrative = Array.from({ length: lines }, (_, line) => `Saved note ${index}, paragraph line ${line + 1}.`).join(input.shape === 'mixed saved answers' ? '\n\n' : '\n')
   const codeBlock = code ? `\n\n\`\`\`typescript\n${Array.from({ length: code }, (_, line) => `const savedValue${index}_${line} = ${line};`).join('\n')}\n\`\`\`` : ''
   return { ...base, role: 'assistant', turn_id: `saved-answer-${turn}`, content: narrative + codeBlock,
     ...(cards ? { tool_calls: Array.from({ length: cards }, (_, call) => ({
