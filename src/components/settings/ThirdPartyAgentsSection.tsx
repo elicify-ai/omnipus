@@ -314,16 +314,11 @@ export function ThirdPartyAgentsSection() {
 
   return (
     <section className="space-y-[var(--space-2-5)]" data-testid="third-party-agents-section">
-      <div className="space-y-[var(--space-1)]">
-        <h3 className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)]">
-          Third-party agents
-        </h3>
-        <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-relaxed">
-          The program each third-party CLI runs, and the standard parameters Omnipus adds to every run of that CLI,
-          after the agent&apos;s own flags. Only a person can set these here; agents cannot change them. Each program
-          path is checked when you save.
-        </p>
-      </div>
+      {/* The page heading above already names the section and says who can set it. */}
+      <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-relaxed">
+        The program each third-party CLI runs, and the standard parameters Omnipus adds to every run of that CLI,
+        after the agent&apos;s own flags. Each program path is checked when you save.
+      </p>
 
       {CLI_ROWS.map(({ cli, label }) => {
         const pathValue = body.clis[cli]?.path ?? ''
