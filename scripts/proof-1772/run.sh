@@ -8,6 +8,7 @@ base="$(cat "$here/commit.txt")"
 release=ceb4f819d5b961b3c9934ebf98058176f604c490
 earlier=00f156f25f96dd470de1f1b4bd53927c4cd225be   # version E
 previous=18647f1dfbc721bfa81203e0211484170c9f86e0  # version F
+joined=64c951af3490228e4651816830b077a88d4cfc64    # version F joined with the later release
 swapped=( # the release has these files as they were; src/main.tsx holds the scroll restoring
   src/components/chat/ChatMessageList.tsx
   src/components/chat/HistoryBoundary.tsx
@@ -22,7 +23,7 @@ echo "commit under test: $base (workflow and tests: $(git rev-parse HEAD))"
 echo "command: $command"
 
 # Everything except tests and this proof must be byte-identical to the commit.
-if ! git fetch -q --depth=1 origin "$base" "$release" "$earlier" "$previous"; then
+if ! git fetch -q --depth=1 origin "$base" "$release" "$earlier" "$previous" "$joined"; then
   printf 'INVALID: the commits are not available\nexit=1\n'
   exit 1
 fi
@@ -54,6 +55,16 @@ prepare() { # puts the product files of version $1 in place, and builds the app 
     release)
       from="$release"
       git checkout -q "$release" -- "${swapped[@]}" || return 1
+      ;;
+    joined | joined-*) # the joined version; joined-NAME also applies NAME.patch
+      from="$joined"
+      git checkout -q "$joined" -- src pkg || return 1
+      git diff --quiet "$joined" -- src pkg || return 1
+      echo "src and pkg equal to $joined: yes"
+      [ "$1" != joined ] || { sha256sum src/components/chat/ChatMessageList.tsx; return 0; }
+      sha256sum "$here/${1#joined-}.patch"
+      git apply -v "$here/${1#joined-}.patch" || return 1
+      git diff -U0 "$joined" -- src pkg
       ;;
     *)
       sha256sum "$here/$1.patch"

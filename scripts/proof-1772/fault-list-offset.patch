@@ -1,0 +1,11 @@
+--- a/src/components/chat/ChatMessageList.tsx
++++ b/src/components/chat/ChatMessageList.tsx
+@@ -104,7 +104,7 @@
+   const before = place()
+   virtualizer.measure()
+   const after = place()
+-  if (before !== undefined && after !== undefined) virtualizer.scrollOffset = top + after - before
++  if (before !== undefined && after !== undefined) virtualizer.scrollOffset = top
+ }
+ 
+ /**
