@@ -1310,7 +1310,7 @@ async function waitChatAfterBack(panel: Panel, sessionId: string, catchUpsBefore
   await waitHistoryQuiet(page, traffic);
   const rest = await waitForListRest(page);
   console.log(`[back] ${label}: catchUp=${sawCatchUp} rest=${rest} url=${page.url()}`);
-  expect(rest, `SETUP: the chat list comes to rest after the browser's Back button returns to the chat (${label})`).toBe(true);
+  expect(rest, `${label}: the chat list comes to rest after the browser's Back button returns to the chat`).toBe(true);
 }
 
 async function readInTheMiddle(panel: Panel, scrollPx = 400) {

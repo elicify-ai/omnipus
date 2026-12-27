@@ -4,6 +4,7 @@
 # versions: one or more, separated by commas, run one after the other on one machine:
 #   ours     the commit in commit.txt
 #   E        ours with its list and side panel files as in the earlier commit 00f156f25f
+#   F        the same with the commit 18647f1dfb
 #   release  ours with its list and side panel files as in the release
 #   <other>  ours with scripts/proof-1772/<other>.patch applied
 #   E*10     every test of the command ten times (--repeat-each), none left out
@@ -60,6 +61,16 @@
 #done back2-wide release*3,ours*10 gateway ROWS="back button.*at a wide screen" bash scripts/proof-1772/back.sh
 #done panel-all-2 ours gateway bash scripts/proof-1772/panel.sh
 # a large chat, two panel rounds through the menu; then the same with all row heights forgotten
-earlier-library release*3,E*5,ours*20 gateway CASE=earlier PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
-earlier-turned-library E*3,ours*3 gateway CASE=earlier TURN=yes PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
-earlier-turned-browser E*3,ours*3 gateway CASE=earlier TURN=yes PANEL=browser npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#done earlier-library release*3,E*5,ours*20 gateway CASE=earlier PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#done earlier-turned-library E*3,ours*3 gateway CASE=earlier TURN=yes PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#done earlier-turned-browser E*3,ours*3 gateway CASE=earlier TURN=yes PANEL=browser npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+# one run for the next commit; the older version comes along once per job, to show that the test can still turn red
+#next g-crash-two release,ours*20 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|two large saved answers'
+#next g-crash-mixed release,ours*20 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|mixed saved answers'
+#next g-jump E,ours*20 gateway CASE=earlier PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#next g-jump-turned E,ours*20 gateway CASE=earlier TURN=yes PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#next g-back-phone release,ours*10 gateway ROWS="back button: a chat|at phone width" bash scripts/proof-1772/back.sh
+#next g-back-wide release,ours*10 gateway ROWS="back button.*at a wide screen" bash scripts/proof-1772/back.sh
+#next g-panel-all ours gateway bash scripts/proof-1772/panel.sh
+#next g-row-7 release,ours*10 gateway ROWS="row 7" bash scripts/proof-1772/back.sh
+#next g-late-height release*3,F*3,ours*10 gateway npx playwright test tests/e2e/chat-late-height.spec.ts --config tests/e2e/chat-late-height.local.config.ts

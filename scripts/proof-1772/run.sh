@@ -6,7 +6,8 @@ here=scripts/proof-1772
 name="$1"
 base="$(cat "$here/commit.txt")"
 release=ceb4f819d5b961b3c9934ebf98058176f604c490
-earlier=00f156f25f96dd470de1f1b4bd53927c4cd225be
+earlier=00f156f25f96dd470de1f1b4bd53927c4cd225be   # version E
+previous=18647f1dfbc721bfa81203e0211484170c9f86e0  # version F
 swapped=( # the release has these files as they were; src/main.tsx holds the scroll restoring
   src/components/chat/ChatMessageList.tsx
   src/components/chat/HistoryBoundary.tsx
@@ -21,7 +22,7 @@ echo "commit under test: $base (workflow and tests: $(git rev-parse HEAD))"
 echo "command: $command"
 
 # Everything except tests and this proof must be byte-identical to the commit.
-if ! git fetch -q --depth=1 origin "$base" "$release" "$earlier"; then
+if ! git fetch -q --depth=1 origin "$base" "$release" "$earlier" "$previous"; then
   printf 'INVALID: the commits are not available\nexit=1\n'
   exit 1
 fi
@@ -45,9 +46,10 @@ prepare() { # puts the product files of version $1 in place, and builds the app 
   git checkout -q HEAD -- src || return 1
   case "$1" in
     ours) ;;
-    E)
+    E | F)
       from="$earlier"
-      git checkout -q "$earlier" -- "${swapped[@]}" || return 1
+      [ "$1" = E ] || from="$previous"
+      git checkout -q "$from" -- "${swapped[@]}" || return 1
       ;;
     release)
       from="$release"
@@ -62,7 +64,7 @@ prepare() { # puts the product files of version $1 in place, and builds the app 
       echo "sha256 $now $f (equal to ${from:0:10})"
     else
       echo "sha256 $now $f (differs from ${from:0:10})"
-      case "$1" in E | ours | release) return 1 ;; esac
+      case "$1" in E | F | ours | release) return 1 ;; esac
     fi
   done
   [ "$needs" = gateway ] || return 0
