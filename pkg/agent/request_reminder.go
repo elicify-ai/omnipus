@@ -136,11 +136,12 @@ func (al *AgentLoop) remindUnansweredRequests(sessionID string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := al.bus.PublishInbound(ctx, bus.InboundMessage{
-		Channel:   "webchat",
-		ChatID:    "request-reminder:" + sessionID,
-		Sender:    bus.SenderInfo{CanonicalID: "request-reminder:" + sessionID},
-		Content:   requestReminderText(ids),
-		SessionID: sessionID,
+		Channel:       "webchat",
+		ChatID:        "request-reminder:" + sessionID,
+		Sender:        bus.SenderInfo{CanonicalID: "request-reminder:" + sessionID},
+		Content:       requestReminderText(ids),
+		SessionID:     sessionID,
+		ContinuesChat: true,
 		// Non-human, exactly like the reply-refusal note: never UserInitiated or
 		// OperatorPrompt, admitted as the owner-wake principal.
 		Metadata: map[string]string{"agent_id": agentID, requestReminderMetadataKey: "1", ownerWakeMetadataKey: "1"},

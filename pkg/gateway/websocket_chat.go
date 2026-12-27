@@ -1216,14 +1216,19 @@ func (hcm *wsHandlerHandleChatMessage) buildInboundMessage() {
 	// whitespace first; empty / whitespace-only values are dropped so the agent
 	// falls back to its configured model. The map is created lazily here so a
 	// model_name-only frame still produces a populated Metadata on the wire.
+	hcm.applyModelChoice(&hcm.msg.Metadata)
+}
+
+// applyModelChoice writes the frame's model, provider and effort into meta.
+func (hcm *wsHandlerHandleChatMessage) applyModelChoice(meta *map[string]string) {
 	trimmedModel := strings.TrimSpace(hcm.modelName)
 	if trimmedModel != "" {
-		if hcm.msg.Metadata == nil {
-			hcm.msg.Metadata = map[string]string{}
+		if *meta == nil {
+			*meta = map[string]string{}
 		}
-		hcm.msg.Metadata["model_name"] = trimmedModel
+		(*meta)["model_name"] = trimmedModel
 	}
-	hcm.choice.apply(&hcm.msg.Metadata)
+	hcm.choice.apply(meta)
 }
 
 // buildTranscriptAttachments resolves each accepted media ref into a

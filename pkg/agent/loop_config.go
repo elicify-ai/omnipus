@@ -396,8 +396,8 @@ func (al *AgentLoop) mutateConfigLocked(fn func(*config.Config) error) (*config.
 // in-memory conversation state and avoids a config hot-reload that would drop
 // the WebSocket (#73). The new model must already be persisted to config (the
 // REST handler writes config.json first) so resolution observes it. Returns the
-// previous primary model. Shared by the switch_model tool and the
-// PUT /api/v1/agents/{id} model-change path.
+// previous primary model. Used by the /model command; a model picked for one
+// message never comes here (handleModelSwitch works on a private copy).
 func (al *AgentLoop) ApplyAgentModel(agentID, model string) (string, error) {
 	return al.ApplyAgentModelPair(agentID, "", model)
 }
@@ -417,22 +417,43 @@ func (al *AgentLoop) ApplyAgentModelPair(agentID, provider, model string) (strin
 	if !ok {
 		return "", fmt.Errorf("agent %q not found", agentID)
 	}
+	oldModel, replaced, err := al.switchInstanceModel(agent, provider, model)
+	if err != nil {
+		return "", err
+	}
+	// Close the replaced provider if it holds resources (e.g. a stateful
+	// session).
+	if stateful, ok := replaced.(providers.StatefulProvider); ok {
+		stateful.Close()
+	}
+	return oldModel, nil
+}
 
+// switchInstanceModel resolves the exact (provider, model) pair and sets it on
+// agent as one unit: model, provider, candidates, provider pool, window and
+// answer limit. agent is the shared instance (ApplyAgentModelPair) or one
+// turn's private copy (handleModelSwitch). It returns the model and the
+// provider it replaced (nil when the provider stayed) and closes nothing: only
+// the caller knows whether the old provider is still in use. On error agent is
+// unchanged.
+func (al *AgentLoop) switchInstanceModel(
+	agent *AgentInstance, provider, model string,
+) (oldModel string, replaced providers.LLMProvider, err error) {
 	al.mu.RLock()
 	cfg := al.cfg
 	al.mu.RUnlock()
 
 	modelCfg, err := ResolveModelPairCfg(cfg, provider, model, agent.Home)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	nextProvider, _, err := providers.CreateProviderFromConfig(modelCfg)
 	if err != nil {
-		return "", fmt.Errorf("failed to initialize model %q: %w", model, err)
+		return "", nil, fmt.Errorf("failed to initialize model %q: %w", model, err)
 	}
 	nextCandidates := switchCandidates(cfg, provider, modelCfg.Model, agent)
 	if len(nextCandidates) == 0 {
-		return "", fmt.Errorf("model %q did not resolve to any provider candidates", model)
+		return "", nil, fmt.Errorf("model %q did not resolve to any provider candidates", model)
 	}
 
 	// FR-007: rebuild the provider pool so the new model switch has every
@@ -450,7 +471,7 @@ func (al *AgentLoop) ApplyAgentModelPair(agentID, provider, model string) (strin
 	window := ResolveWindow(cfg, windowProvider, windowModel, agent.ID)
 
 	agent.mu.Lock()
-	oldModel := agent.Model
+	oldModel = agent.Model
 	oldProvider := agent.Provider
 	agent.Model = model
 	agent.Provider = nextProvider
@@ -481,14 +502,10 @@ func (al *AgentLoop) ApplyAgentModelPair(agentID, provider, model string) (strin
 	agent.needsProviderID = newBuild.primaryProvider
 	agent.mu.Unlock()
 
-	// Close the previous provider if it holds resources (e.g. a stateful
-	// session) and is actually being replaced.
-	if oldProvider != nil && oldProvider != nextProvider {
-		if stateful, ok := oldProvider.(providers.StatefulProvider); ok {
-			stateful.Close()
-		}
+	if oldProvider == nextProvider {
+		return oldModel, nil, nil
 	}
-	return oldModel, nil
+	return oldModel, oldProvider, nil
 }
 
 // SetReloadFunc sets the callback function for triggering config reload.
