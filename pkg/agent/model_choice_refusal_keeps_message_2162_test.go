@@ -544,7 +544,7 @@ func TestModelChoice2162Row30_ServerReminderAndReplyNoticeUsePickedModel(t *test
 }
 
 func TestModelChoice2162Row32_FailedChoiceWriteRefusesNewAndJoiningMessages(t *testing.T) {
-	// Founder ruling 2026-10-11 (translate_error.go::translateTurnFailure):
+	// Decided behaviour (translate_error.go::translateTurnFailure):
 	// failure to store the person's own message is unknown/retryable inside
 	// the runtime and carries this fixed sentence, not transcript_save_failed.
 	const saveRefusal = "Sorry, I couldn't save your message — please try again later."
