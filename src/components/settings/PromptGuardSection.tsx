@@ -70,7 +70,7 @@ export function PromptGuardSection({ draft }: { draft: PromptGuardDraft }): Reac
     <section className="space-y-[var(--space-2-5)]">
       <Card className="p-[var(--space-3)] space-y-[var(--space-3)]">
         <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-relaxed">
-          Controls how untrusted tool output is sanitised before passing to the agent.
+          Controls how text from web pages and files is checked before an agent reads it.
         </p>
 
         <RadioGroup
