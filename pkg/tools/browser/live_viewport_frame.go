@@ -370,6 +370,13 @@ func (r *LiveViewRegistry) RefreshCaptureFrameContext(caller context.Context, se
 	if !ok || expected == nil || lv.mgr == nil {
 		return fmt.Errorf("browser live: capture panel unavailable")
 	}
+	// A page watch that gave up cannot mark the picture of a feed built after it.
+	lv.mu.Lock()
+	if w := lv.documentWatch; w != nil && w.failed.Load() && lv.isActiveLocked() {
+		w.cancel()
+		lv.installDocumentWatchLocked(lv.listenCtx, lv.tabCtx, true)
+	}
+	lv.mu.Unlock()
 	tabCtx, _, err := lv.mgr.activeTargetSnapshot(sessionID)
 	if err != nil {
 		return err

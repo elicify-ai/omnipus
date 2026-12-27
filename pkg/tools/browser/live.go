@@ -829,7 +829,7 @@ func (lv *LiveView) hasEpochLocked() bool {
 // still document — runCDPWithTimeout's doc comment). Attaching a viewer
 // now registers its watches under one lv.mu acquisition without waiting for
 // CDP. The document watch discovers the current page asynchronously after
-// registration and reports failures through the viewer's status sink.
+// registration; its failures are only logged.
 //
 // Returns controlledByOther (ADR-039 UAT BE-1): true when sessionID is
 // already controlled by a viewer other than viewerID at the moment of this
@@ -860,7 +860,12 @@ func (lv *LiveView) attach(
 	controlledByOther := lv.controller != "" && lv.controller != viewerID
 
 	if lv.isActiveLocked() {
-		// Already watching this session — this viewer piggybacks on it.
+		// Already watching this session — this viewer piggybacks on it. Only a
+		// page watch that has ended is replaced; a healthy picture stays.
+		if w := lv.documentWatch; w != nil && w.ended() {
+			w.cancel()
+			lv.installDocumentWatchLocked(lv.listenCtx, lv.tabCtx, true)
+		}
 		return controlledByOther, nil
 	}
 

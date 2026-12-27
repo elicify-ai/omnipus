@@ -35,6 +35,7 @@ type liveDocumentWatch struct {
 	processed   atomic.Uint64
 	failed      atomic.Bool
 	cancel      context.CancelFunc
+	spent       atomic.Pointer[liveDocumentWork] // the page change whose two rounds both failed
 }
 
 type liveDocumentEvent struct {
@@ -55,6 +56,7 @@ type liveDocumentWork struct {
 	deadline        time.Time
 	committed       bool
 	reconciled      bool
+	retried         bool
 	failureReported bool
 	historyURL      string // where a history navigation goes, without its fragment
 	phase           uint64
@@ -83,7 +85,15 @@ func (lv *LiveView) installDocumentWatchLocked(listenCtx, targetCtx context.Cont
 // capture locks there: a command holding such a lock may await that reader.
 func (w *liveDocumentWatch) enqueue(event any) {
 	switch e := event.(type) {
-	case *page.EventFrameStartedNavigating, *page.EventFrameNavigated, *page.EventNavigatedWithinDocument, *network.EventLoadingFailed, *liveDocumentInitial:
+	case *page.EventFrameStartedNavigating, *page.EventNavigatedWithinDocument, *liveDocumentInitial:
+	case *page.EventFrameNavigated:
+		if e.Frame != nil && e.Frame.ParentID != "" {
+			return
+		}
+	case *network.EventLoadingFailed:
+		if e.Type != network.ResourceTypeDocument {
+			return
+		}
 	case *network.EventRequestWillBeSent:
 		if e.Type != network.ResourceTypeDocument {
 			return
@@ -100,11 +110,34 @@ func (w *liveDocumentWatch) enqueue(event any) {
 	select {
 	case w.events <- entry:
 	default:
-		if w.failed.CompareAndSwap(false, true) {
+		if w.ctx.Err() == nil {
 			w.cancel()
-			go w.emitFailure("The browser could not keep up with page changes. Reload the page or retry the browser connection.")
+			go w.giveUp()
 		}
 	}
+}
+
+// giveUp runs on its own goroutine after the event queue was full: it takes locks
+// that the protocol reader must not wait for. Events were lost, so the shown
+// picture proves nothing any more: the page change opened here stays open until
+// a new watch takes over. failed is set last, so that watch always comes later.
+func (w *liveDocumentWatch) giveUp() {
+	w.lv.mu.Lock()
+	current := w.lv.documentWatch == w
+	w.lv.mu.Unlock()
+	cs := w.lv.mgr.CaptureSessionForPanel(w.lv.sessionID)
+	active, target, err := w.lv.mgr.activeTargetSnapshot(w.lv.sessionID)
+	if current && cs != nil && err == nil && active == w.target {
+		_, err = cs.beginDocumentTransition(string(target))
+	}
+	w.failed.Store(true)
+	logger.WarnCF("browser", "live view could not keep up with page changes", map[string]any{"session_id": w.lv.sessionID, "error": err})
+}
+
+// ended reports whether only a new watch can bring the picture back.
+func (w *liveDocumentWatch) ended() bool {
+	work := w.spent.Load()
+	return w.failed.Load() || work != nil && work.cs.documentTransitionCurrent(work.token)
 }
 
 func (w *liveDocumentWatch) processEvents() {
@@ -137,8 +170,12 @@ func (w *liveDocumentWatch) initialize(initializePicture bool) {
 	w.mu.Lock()
 	var work *liveDocumentWork
 	var beginErr error
+	var phase uint64
 	if initializePicture && w.work == nil {
 		work, beginErr = w.beginLocked("")
+		if work != nil {
+			phase = work.phase
+		}
 	}
 	w.mu.Unlock()
 	if beginErr != nil {
@@ -152,8 +189,10 @@ func (w *liveDocumentWatch) initialize(initializePicture bool) {
 		return err
 	}))
 	if err != nil {
-		if work != nil || w.lv.mgr.CaptureSessionForPanel(w.lv.sessionID) == nil {
-			w.reportFailure(work, err)
+		if work != nil {
+			w.endRound(work, phase, err)
+		} else if w.lv.mgr.CaptureSessionForPanel(w.lv.sessionID) == nil {
+			w.reportFailure(nil, err)
 		}
 		return
 	}
@@ -232,11 +271,31 @@ func (w *liveDocumentWatch) watchDeadline(work *liveDocumentWork, phase uint64, 
 		painting := work.committed
 		w.mu.Unlock()
 		if painting {
-			w.reportFailure(work, fmt.Errorf("new document did not provide a confirmed picture in time"), phase)
+			w.endRound(work, phase, fmt.Errorf("new document did not provide a confirmed picture in time"))
 		} else {
 			logger.InfoCF("browser", "live view navigation is still pending", map[string]any{"session_id": w.lv.sessionID})
 		}
 	}
+}
+
+// endRound gives a page change exactly one more round for its picture. The round
+// is a record of its own, so a late failure of the first one no longer counts.
+func (w *liveDocumentWatch) endRound(work *liveDocumentWork, phase uint64, err error) {
+	w.reportFailure(work, err, phase)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.work != work || work.phase != phase || !w.owns(work) {
+		return
+	}
+	if work.retried {
+		w.spent.Store(work)
+		return
+	}
+	work.phaseCancel()
+	next := &liveDocumentWork{cs: work.cs, token: work.token, loaderID: work.loaderID, historyURL: work.historyURL, settling: true, retried: true}
+	w.work = next
+	w.startPhaseLocked(next, true)
+	go w.resumeUnchangedWithoutFrame(next)
 }
 
 // A page that Chrome takes back out of its memory keeps the loader of its first
@@ -565,17 +624,4 @@ func (w *liveDocumentWatch) reportFailure(work *liveDocumentWork, err error, pha
 		w.mu.Unlock()
 	}
 	logger.WarnCF("browser", "live view document refresh failed", map[string]any{"session_id": w.lv.sessionID, "error": err.Error()})
-	w.emitFailure("The browser could not confirm the new page picture. Reload the page or retry the browser connection.")
-}
-
-func (w *liveDocumentWatch) emitFailure(message string) {
-	w.lv.mu.Lock()
-	current := w.lv.documentWatch == w
-	sinks := w.lv.snapshotStatusSinksLocked()
-	w.lv.mu.Unlock()
-	if current {
-		for _, sink := range sinks {
-			sink(message)
-		}
-	}
 }
