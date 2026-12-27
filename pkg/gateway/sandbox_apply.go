@@ -232,6 +232,25 @@ type applySandboxState struct {
 // never bind the HTTP listener). The returned result is still populated so
 // the caller can inspect what was attempted, but the error overrides it.
 func applySandbox(opts SandboxApplyOptions) (result *SandboxApplyResult, err error) {
+	// A restart runs /proc/self/exe, and Linux then names the process "exe".
+	// The stop command recognises the gateway by this name. It must be written
+	// before the hardening: after that the gateway cannot write this file.
+	if runtime.GOOS == "linux" {
+		if err := os.WriteFile("/proc/self/comm", []byte("omnipus"), 0o600); err != nil {
+			slog.Warn("gateway.process_name_failed",
+				"error", err,
+				"impact", "the stop command may not recognise this gateway")
+		}
+	}
+
+	// First of all, so that it holds in every sandbox mode and with every
+	// backend. A failure is logged, not fatal.
+	if err := sandbox.HardenGatewaySelf(); err != nil {
+		slog.Warn("sandbox.harden_gateway_self_failed",
+			"error", err,
+			"impact", "/proc/<gateway>/environ may be readable by same-uid children")
+	}
+
 	as := &applySandboxState{opts: opts}
 
 	if result, stop, err := as.resolveFilesystemModel(); stop {
@@ -725,21 +744,8 @@ func onDiscardedThread(fn func()) {
 	<-done
 }
 
-// applyLinuxSandbox hardens the gateway, applies Landlock before seccomp, and records the final Linux state.
+// applyLinuxSandbox applies Landlock before seccomp and records the final Linux state.
 func (as *applySandboxState) applyLinuxSandbox() (*SandboxApplyResult, error) {
-	// Step 5.5 — process-level self-hardening (PR_SET_DUMPABLE=0). Closes
-	// C6 from the insider-pentest report: same-uid children can read
-	// /proc/<gateway-pid>/environ — and therefore OMNIPUS_MASTER_KEY /
-	// OMNIPUS_BEARER_TOKEN — without this. Applied BEFORE Landlock so a
-	// failure still surfaces via slog. Applied unconditionally because
-	// the property is independent of sandbox mode — even ModeOff benefits
-	// from /proc hardening.
-	if err := sandbox.HardenGatewaySelf(); err != nil {
-		slog.Warn("sandbox.harden_gateway_self_failed",
-			"error", err,
-			"impact", "/proc/<gateway>/environ may be readable by same-uid children")
-	}
-
 	// Step 6 — Apply Landlock. Seccomp Install MUST run after this
 	// (FR-J-002) because seccomp filters all syscalls including
 	// landlock_*; reversing the order would cause Install to block

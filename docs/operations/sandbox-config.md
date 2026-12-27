@@ -69,6 +69,8 @@ Note: there is no `experimental.workspace_shell_enabled` feature flag. `bash` (A
 | `permissive` | Build ruleset and add rules. Set `NNP`. **Skip** `landlock_restrict_self` on every kernel, because it would enforce the rules. Install seccomp with `SECCOMP_RET_LOG`. | Policy is computed and audit-logged; nothing is blocked. `permissiveNagBanner` repeats every 60s. |
 | `off` | No Apply, no Install. Logs `sandbox.disabled` at WARN. | No kernel enforcement. If `OMNIPUS_ENV=production`, `productionNagBanner` repeats every 60s. |
 
+On Linux, in every mode including `off`, a program without administrator rights under the same account cannot attach to the main Omnipus process as a debugger, and that process writes no core dump if it crashes; if this can't be set, Omnipus starts all the same and logs a warning (`sandbox.harden_gateway_self_failed`). With the sandbox off, this does not protect files that the same account can read.
+
 Source: `pkg/sandbox/sandbox.go:83-102`, `pkg/sandbox/sandbox_linux.go:367-407`, `pkg/gateway/sandbox_apply.go:247-263`.
 
 An empty or missing `sandbox.mode` means `enforce` (`pkg/gateway/sandbox_apply.go::resolveMode`). That is the same on a fresh install and after you saved other sandbox fields, such as an allowed folder, and the same in a container and outside one. Only three things change it: a saved `mode`, the environment variable `OMNIPUS_SANDBOX_MODE`, which outranks the saved one, and `--sandbox`, which outranks both. To turn the sandbox off, save `off`; leaving the field empty does not do it. The mode is what you chose; **Settings → Sandbox & network** shows whether the protection is active.
