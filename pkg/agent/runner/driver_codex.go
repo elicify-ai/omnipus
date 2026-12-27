@@ -66,7 +66,8 @@ type codexStreamItem struct {
 }
 
 // codexSandboxStartFailurePrefix begins the output of a command that never
-// ran because Codex's own sandbox (bubblewrap) could not start.
+// ran because Codex's own sandbox (bubblewrap) could not start. It means that
+// only while Codex runs with its own sandbox on (see recordCommand).
 const codexSandboxStartFailurePrefix = "bwrap:"
 
 // codexNoCommandRanMessage is the fatal error a person sees when every
@@ -538,10 +539,14 @@ func (d *CodexDriver) parseLine(
 }
 
 // recordCommand counts one completed command_execution item. It is a start
-// failure when the command ended with a nonzero exit code and its output
-// begins with the sandbox start error; no RunEvent is emitted for it.
+// failure when Codex runs with its own sandbox on (workspace-write), the
+// command ended with a nonzero exit code and its output begins with the
+// sandbox start error. With Codex's own sandbox off (danger-full-access),
+// such output comes from the command itself and is an ordinary result. No
+// RunEvent is emitted for it.
 func (d *CodexDriver) recordCommand(item *codexStreamItem) {
-	startFailure := item.ExitCode != nil && *item.ExitCode != 0 &&
+	startFailure := CodexSandboxMode() == "workspace-write" &&
+		item.ExitCode != nil && *item.ExitCode != 0 &&
 		strings.HasPrefix(item.AggregatedOutput, codexSandboxStartFailurePrefix)
 	d.mu.Lock()
 	defer d.mu.Unlock()
