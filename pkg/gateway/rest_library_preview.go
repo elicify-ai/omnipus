@@ -586,9 +586,7 @@ func (p *libraryPreviewRoutes) handleServeLibraryPreview(w http.ResponseWriter, 
 	if strings.EqualFold(r.Header.Get("Sec-Fetch-Dest"), "document") && libraryPreviewRendersInline(relRaw) {
 		writeLibraryPreviewErrorPage(w, r, http.StatusForbidden,
 			"This preview only opens inside Omnipus",
-			"Preview links show untrusted files inside an isolated frame in the Library. "+
-				"Opened as a page of its own, a file could imitate Omnipus itself. "+
-				"Go back to the Library and open the file there.")
+			"Previews open only inside Omnipus. Go back to the Library and open the file there.")
 		return
 	}
 

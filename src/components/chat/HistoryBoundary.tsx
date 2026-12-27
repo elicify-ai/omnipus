@@ -40,7 +40,7 @@ function historyScroller(element: HTMLElement | null): HTMLElement | null {
  * older history, so one request attempt keeps one polite status (D8). The
  * in-history placement then keeps only the unavailable-history recovery.
  */
-export function HistoryBoundary({ action, average = 80, placement = 'history' }: { action: HistoryActionKind; average?: number; placement?: 'history' | 'floating' }) {
+export function HistoryBoundary({ action, average = () => 80, placement = 'history' }: { action: HistoryActionKind; average?: () => number; placement?: 'history' | 'floating' }) {
   // #1449 FE-1: the normal chat's session or the group on screen.
   const source = useConversationSource()
   const sid = source.key
@@ -63,10 +63,10 @@ export function HistoryBoundary({ action, average = 80, placement = 'history' }:
     // Return is an explicit latest read, even while history recovery is unavailable.
     if (action !== 'latest' && current?.error) { void source.retry(action).catch(logHistoryRejection(action)); return }
     const region = historyScroller(ref.current)
-    const size = historyPageSizing(region?.clientHeight || 800, average)
+    const size = historyPageSizing(region?.clientHeight || 800, average())
     if (action === 'older') void source.beginOlder(size).catch(logHistoryRejection(action))
     else if (action === 'newer') void source.loadNewer(size).catch(logHistoryRejection(action))
-    else if (action === 'latest') void source.returnToLatest({ ...size, limit: Math.min(100, Math.max(20, Math.ceil(HISTORY_OPENING_SCREENS * (region?.clientHeight || 800) / average))) }).catch(logHistoryRejection(action))
+    else if (action === 'latest') void source.returnToLatest({ ...size, limit: Math.min(100, Math.max(20, Math.ceil(HISTORY_OPENING_SCREENS * (region?.clientHeight || 800) / average()))) }).catch(logHistoryRejection(action))
     else void source.refresh().catch(logHistoryRejection(action))
   }
   const recover = () => {

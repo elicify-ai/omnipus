@@ -12,12 +12,14 @@ package gateway
 
 import (
 	gen "github.com/elicify-ai/omnipus/pkg/api/generated"
+	"github.com/elicify-ai/omnipus/pkg/skills"
 )
 
 // applyAgentFullSkillsTokens sets full_skills_tokens on a wire Agent. It is
 // left absent when the agent has no running instance or its stored skill
-// levels cannot be read (the reason is logged).
-func (a *restAPI) applyAgentFullSkillsTokens(ag *gen.Agent, agentID string) {
+// levels cannot be read (the reason is logged). shared is the skill-folder
+// reads of one request over many agents; nil for a single agent.
+func (a *restAPI) applyAgentFullSkillsTokens(ag *gen.Agent, agentID string, shared *skills.SharedReads) {
 	ag.FullSkillsTokens = nil
 	if a.agentLoop == nil {
 		return
@@ -30,7 +32,7 @@ func (a *restAPI) applyAgentFullSkillsTokens(ag *gen.Agent, agentID string) {
 	if !ok || inst == nil || inst.ContextBuilder == nil {
 		return
 	}
-	tokens, err := inst.ContextBuilder.InstalledFullSkillsTokens()
+	tokens, err := inst.ContextBuilder.InstalledFullSkillsTokens(shared)
 	if err != nil {
 		logsafeWarn("rest: agent Full skills size could not be computed", "agent_id", agentID, "error", err)
 		return

@@ -118,6 +118,8 @@ var (
 	ctxKeySessionOwner          = &toolCtxKey{"sessionOwner"}
 	ctxKeyWorkspaceID           = &toolCtxKey{"workspaceID"}
 	ctxKeyTurnWorkspaceDir      = &toolCtxKey{"turnWorkspaceDir"}
+	ctxKeyIsolationProjectObjs  = &toolCtxKey{"isolationProjectObjectsDir"}
+	ctxKeyIsolationProjectRoot  = &toolCtxKey{"isolationProjectLinkRoot"}
 	ctxKeyCitationTracker       = &toolCtxKey{"citationTracker"}
 	ctxKeyDelegationDepth       = &toolCtxKey{"delegationDepth"}
 	ctxKeyToolCallID            = &toolCtxKey{"toolCallID"}
@@ -372,6 +374,36 @@ func WithTurnWorkspaceDir(ctx context.Context, dir string) context.Context {
 // root exactly as before the flag existed.
 func TurnWorkspaceDir(ctx context.Context) string {
 	v, _ := ctx.Value(ctxKeyTurnWorkspaceDir).(string)
+	return v
+}
+
+// WithIsolationProjectObjectsDir returns a child context carrying the one
+// project folder a turn in an isolated copy may read: the project's objects
+// folder that the copy's alternates line names (#1979 FR-008). The agent
+// loop sets it only after the copy check passed, with the value the check
+// compared. It feeds only the kernel rules of the turn's children
+// (FSPolicy.ProjectObjectsDir); the file tools never read through it.
+// linkRoot is the folder the kernel rule for dir is opened from without
+// following links (gitevidence.ProjectLinkRoot). An empty dir is a no-op.
+func WithIsolationProjectObjectsDir(ctx context.Context, dir, linkRoot string) context.Context {
+	if dir == "" {
+		return ctx
+	}
+	ctx = context.WithValue(ctx, ctxKeyIsolationProjectObjs, dir)
+	return context.WithValue(ctx, ctxKeyIsolationProjectRoot, linkRoot)
+}
+
+// IsolationProjectLinkRoot extracts the linkRoot WithIsolationProjectObjectsDir
+// set, or "".
+func IsolationProjectLinkRoot(ctx context.Context) string {
+	v, _ := ctx.Value(ctxKeyIsolationProjectRoot).(string)
+	return v
+}
+
+// IsolationProjectObjectsDir extracts the value WithIsolationProjectObjectsDir
+// set, or "".
+func IsolationProjectObjectsDir(ctx context.Context) string {
+	v, _ := ctx.Value(ctxKeyIsolationProjectObjs).(string)
 	return v
 }
 

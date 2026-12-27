@@ -304,7 +304,7 @@ describe('EffortControl — chip presentation', () => {
     vi.mocked(fetchProviders).mockResolvedValue([{id:'openrouter',name:'openrouter',display_name:'OpenRouter',status:'connected',models:['openai/gpt-6.1-sol','deepseek/deepseek-v4.1-flash','budget-only-model']}] as Provider[])
     vi.mocked(updateMemorySettings).mockImplementation(async body=>{if(failSave)throw new Error('SAVE-FAILED-7731');return ({...saved,...body}) as unknown as MemorySettings})
     renderWithCatalog(<MemorySection />)
-    await screen.findByText('Memory & Recap')
+    await screen.findByTestId('recap-model-trigger')
     await screen.findByRole('button',{name:new RegExp('^Effort.*'+(oldEffort==='off'?'Off':'Medium'),'i')})
     await user.click(screen.getByTestId('recap-model-trigger'))
     await user.click(await screen.findByText(target,{exact:true}))

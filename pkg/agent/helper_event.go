@@ -31,32 +31,42 @@ func (al *AgentLoop) saveHelperEvent(destination, sourceID string, event generat
 }
 
 func (al *AgentLoop) saveHelperEventRow(destination, id string, event generated.HelperEvent) error {
-	store := al.GetSessionStore()
+	event.Text = al.filterWakeText(event.Text)
+	written, err := appendHelperEventEntry(al.GetSessionStore(), destination, id, &event)
+	if err != nil {
+		return err
+	}
+	if written {
+		al.emitEvent(EventKindHelperEvent, EventMeta{Source: "helper_event"}, HelperEventFrameFor(destination, id, event))
+	}
+	return nil
+}
+
+// appendHelperEventEntry saves event as the helper line id in destination's
+// chat, once: a line with the same id already there is kept as it is.
+// written reports whether this call added it.
+func appendHelperEventEntry(store *session.UnifiedStore, destination, id string, event *generated.HelperEvent) (bool, error) {
 	if store == nil {
-		return fmt.Errorf("helper event: session store not configured")
+		return false, fmt.Errorf("helper event: session store not configured")
 	}
 	meta, err := store.GetMeta(destination)
 	if err != nil {
-		return fmt.Errorf("helper event: recipient %q unavailable: %w", destination, err)
+		return false, fmt.Errorf("helper event: recipient %q unavailable: %w", destination, err)
 	}
-	event.Text = al.filterWakeText(event.Text)
 	if strings.TrimSpace(event.Text) == "" || event.HelperSessionId == "" || id == "" {
-		return fmt.Errorf("helper event: source, helper and text are required")
+		return false, fmt.Errorf("helper event: source, helper and text are required")
 	}
 	if event.CreatedAt.IsZero() {
 		event.CreatedAt = time.Now().UTC()
 	}
 	written, err := store.AppendTranscriptOnce(destination, session.TranscriptEntry{
 		ID: id, Type: session.EntryTypeSystem, Role: "system", Content: event.Text,
-		AgentID: meta.AgentID, Timestamp: event.CreatedAt, SystemSubtype: "helper_event", HelperEvent: &event,
+		AgentID: meta.AgentID, Timestamp: event.CreatedAt, SystemSubtype: "helper_event", HelperEvent: event,
 	})
 	if err != nil {
-		return fmt.Errorf("save helper event %q: %w", id, err)
+		return false, fmt.Errorf("save helper event %q: %w", id, err)
 	}
-	if written {
-		al.emitEvent(EventKindHelperEvent, EventMeta{Source: "helper_event"}, HelperEventFrameFor(destination, id, event))
-	}
-	return nil
+	return written, nil
 }
 
 func (al *AgentLoop) filterWakeText(text string) string {

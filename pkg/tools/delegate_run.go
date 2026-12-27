@@ -77,6 +77,25 @@ type RequestedSkillRefusalError struct{ Text string }
 
 func (e *RequestedSkillRefusalError) Error() string { return e.Text }
 
+// DelegateIsolationRefusalError is returned by the session launcher when a
+// run request's isolation fails a pre-launch check (#1979 FR-004, refusals
+// R1-R7 and R9). Text is the exact refusal, returned to the parent as the
+// tool error as written. No child session exists. Declared here for the same
+// tools<->agent-cycle reason as above.
+type DelegateIsolationRefusalError struct{ Text string }
+
+func (e *DelegateIsolationRefusalError) Error() string { return e.Text }
+
+// DelegateAdmissionStoppedError is returned by Dispatch when an isolated
+// child's admission settled the existing session as stopped (#1979 FR-030,
+// deferred outcomes D-A1..D-A4). The session exists and its id is never
+// withdrawn: the tool result names it with the stopped state and Text, the
+// exact outcome. Declared here for the same tools<->agent-cycle reason as
+// above.
+type DelegateAdmissionStoppedError struct{ Text string }
+
+func (e *DelegateAdmissionStoppedError) Error() string { return e.Text }
+
 // delegateTargetCannotReportResult is the visible refusal for
 // ErrDelegateTargetCannotReport. It names the agent and the policy, and says
 // plainly that this is a policy configuration problem, not a lifecycle
@@ -241,6 +260,7 @@ type delegateToolExecuteRun struct {
 	requestedSkill string
 	snap           *ContextSnapshot
 	goal           *steer.GoalSpec
+	isolation      *steer.IsolationRequest
 }
 
 func (t *DelegateTool) executeRun(ctx context.Context, args map[string]any, cb AsyncCallback) *ToolResult {
@@ -298,6 +318,7 @@ func (dt *delegateToolExecuteRun) launchAndDispatch(_ AsyncCallback) *ToolResult
 		RequestedSkill:    strings.TrimSpace(dt.requestedSkill),
 		ContextReferences: dt.snapshotReferences(),
 		ContextNotes:      dt.snapshotNotes(),
+		Isolation:         dt.isolation,
 	})
 	if err != nil {
 		// ADR-072 D9/FR-053/FR-054: a requested_skill dispatch failure is a
@@ -323,12 +344,20 @@ func (dt *delegateToolExecuteRun) launchAndDispatch(_ AsyncCallback) *ToolResult
 		if errors.As(err, &skillRefusal) {
 			return ErrorResult(skillRefusal.Text).WithError(err)
 		}
+		var isolationRefusal *DelegateIsolationRefusalError
+		if errors.As(err, &isolationRefusal) {
+			return ErrorResult(isolationRefusal.Text).WithError(err)
+		}
 		if result := steeringUnavailableResult(err); result != nil {
 			return result
 		}
 		return ErrorResult(fmt.Sprintf("delegate: launch: %v", err)).WithError(err)
 	}
 	dispatch, err := dt.t.launcher.Dispatch(dt.ctx, launch.SessionID, launch.Generation)
+	var admissionStopped *DelegateAdmissionStoppedError
+	if errors.As(err, &admissionStopped) {
+		return delegateAdmissionStoppedResult(launch, admissionStopped).WithError(err)
+	}
 	if err != nil {
 		if result := steeringUnavailableResult(err); result != nil {
 			return result
@@ -359,6 +388,22 @@ func (dt *delegateToolExecuteRun) launchAndDispatch(_ AsyncCallback) *ToolResult
 		result += "\n" + delegateQueuedNotice(dispatch)
 	}
 	return NewToolResult(result)
+}
+
+// delegateAdmissionStoppedResult reports an isolated child whose admission
+// stopped it in the same call (#1979 FR-030): the session id and the stopped
+// state, then the exact outcome text. The session is never withdrawn.
+func delegateAdmissionStoppedResult(launch steer.LaunchResult, stopped *DelegateAdmissionStoppedError) *ToolResult {
+	payload, err := json.Marshal(generated.DelegateSessionResponse{
+		Generation: launch.Generation,
+		SessionId:  launch.SessionID,
+		State:      generated.DelegateSessionResponseStateStopped,
+		Is3p:       launch.Is3P,
+	})
+	if err != nil {
+		return ErrorResult(stopped.Text)
+	}
+	return ErrorResult(string(payload) + "\n" + stopped.Text)
 }
 
 // delegateQueuedNotice is the sentence a queued delegate run appends after
@@ -515,12 +560,44 @@ func (dt *delegateToolExecuteRun) validateRequest() (*ToolResult, bool) {
 	if err := ValidateContextSnapshot(dt.snap, defaultSnapshotMaxBytes, defaultSnapshotMaxRefs); err != nil {
 		return ErrorResult(err.Error()).WithError(err), true
 	}
+	isolation, hasIsolation, isoErr := parseDelegateIsolation(dt.args)
+	if isoErr != nil {
+		return ErrorResult(isoErr.Error()).WithError(isoErr), true
+	}
+	if hasIsolation {
+		dt.isolation = &isolation
+	}
 	goal, err := parseDelegateGoal(dt.args["criteria"], dt.args["dod"])
 	if err != nil {
 		return ErrorResult(fmt.Sprintf("goal: %v", err)).WithError(err), true
 	}
 	dt.goal = goal
 	return nil, false
+}
+
+// parseDelegateIsolation reads run's optional isolation object (#1979,
+// DelegateRunAction.isolation): an object with exactly one property, repo, a
+// non-empty string. Absent or null means no isolation. The path rules
+// themselves (R1-R7, R9) are the launcher's pre-launch checks.
+func parseDelegateIsolation(args map[string]any) (steer.IsolationRequest, bool, error) {
+	raw, present := args["isolation"]
+	if !present || raw == nil {
+		return steer.IsolationRequest{}, false, nil
+	}
+	obj, ok := raw.(map[string]any)
+	if !ok {
+		return steer.IsolationRequest{}, false, errors.New("isolation must be an object with one field, repo")
+	}
+	for key := range obj {
+		if key != "repo" {
+			return steer.IsolationRequest{}, false, fmt.Errorf("invalid_argument: isolation.%s (isolation takes only repo)", key)
+		}
+	}
+	repo, ok := obj["repo"].(string)
+	if !ok || strings.TrimSpace(repo) == "" {
+		return steer.IsolationRequest{}, false, errors.New("isolation.repo is required and must be a non-empty string: the repository folder, relative to the workspace root (for example work/my-project)")
+	}
+	return steer.IsolationRequest{Repo: repo}, true, nil
 }
 
 // authorizeDelegation applies the delegation policy and resolves the authorized depth.

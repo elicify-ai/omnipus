@@ -41,9 +41,18 @@ func SkillAllowanceActive(agentID, skillKey string) bool {
 // one agent, read from home: the stored values, the C-5 verification and
 // the trust approval of the current revision.
 func InstalledSkillDecision(home string, settings config.PersistedSkillSettings, agentSkills *config.AgentSkillsCfg, slug string, granted bool) (SkillDecision, error) {
+	return installedSkillDecision(home, settings, agentSkills, slug, granted, nil)
+}
+
+// installedSkillDecision is InstalledSkillDecision with the skill's
+// verification taken from shared (nil: read alone).
+func installedSkillDecision(
+	home string, settings config.PersistedSkillSettings, agentSkills *config.AgentSkillsCfg, slug string, granted bool,
+	shared *skills.SharedReads,
+) (SkillDecision, error) {
 	key := config.NormalizeSkillKey(slug)
 	skillsDir := filepath.Join(home, "skills")
-	verified, revision, err := skills.SkillVerified(skillsDir, slug)
+	verified, revision, err := shared.SkillVerified(skillsDir, slug)
 	if err != nil {
 		return SkillDecision{Outcome: SkillOutcomeDeny, Reason: SkillDenyPermission}, err
 	}

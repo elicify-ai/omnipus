@@ -1,6 +1,5 @@
 import { ReadErrorCallout } from './ReadErrorCallout'
 import { useQuery } from '@tanstack/react-query'
-import { Shield } from '@phosphor-icons/react'
 import { fetchPromptGuardLevel } from '@/lib/api'
 import type { PromptInjectionLevel } from '@/lib/api'
 import { Card } from '@/components/ui/card'
@@ -69,16 +68,9 @@ export function PromptGuardSection({ draft }: { draft: PromptGuardDraft }): Reac
 
   return (
     <section className="space-y-[var(--space-2-5)]">
-      <div className="flex items-center justify-between">
-        <h3 className="text-[length:var(--type-body-compact-size)] font-medium text-[var(--color-secondary)] flex items-center gap-[var(--space-1)]">
-          <Shield size={14} className="text-[var(--color-muted)]" />
-          Prompt Injection Defense
-        </h3>
-      </div>
-
       <Card className="p-[var(--space-3)] space-y-[var(--space-3)]">
         <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] leading-relaxed">
-          Controls how untrusted tool output is sanitised before passing to the agent.
+          Controls how text from web pages and files is checked before an agent reads it.
         </p>
 
         <RadioGroup
@@ -121,7 +113,7 @@ export function PromptGuardSection({ draft }: { draft: PromptGuardDraft }): Reac
                     {lvl.label}
                   </span>
                 </div>
-                <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-1)] ml-[var(--space-3)] leading-relaxed">
+                <p className="text-[length:var(--type-utility-xs-size)] text-[var(--color-muted)] mt-[var(--space-1)] ml-[var(--space-3)] whitespace-normal text-left leading-relaxed">
                   {lvl.subtitle}
                 </p>
               </RadioGroupItem>
