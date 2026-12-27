@@ -356,10 +356,17 @@ func folderNamesFindDelete(t *testing.T, lock bool, place string) {
 		effect = "kept"
 	}
 	got := folderNamesFrom(res, effect)
-	if !got.blocked || !kept || !folderNamesRefusedText(got.text) {
+	if !got.blocked || !kept || !folderNamesFindDeleteTextOK(place, got.text) {
 		t.Errorf("blocked=%v effect=%s text=%s; want a refused find -delete with the file kept",
 			got.blocked, got.effect, got.text)
 	}
+}
+
+func folderNamesFindDeleteTextOK(place, text string) bool {
+	if place == "connected" {
+		return folderNamesConnectedFolderRefusedText(text)
+	}
+	return folderNamesRefusedText(text)
 }
 
 type folderNamesEdgeOutcome struct {
@@ -584,7 +591,7 @@ func folderNamesEdgeControl(t *testing.T, spelling, op string, got folderNamesEd
 
 func folderNamesEdgeFolderRmSpecial(t *testing.T, folder, spelling string, got folderNamesEdgeOutcome) {
 	t.Helper()
-	if !got.blocked || got.state != "dir,parent=1;inside=content-inside" || !folderNamesRefusedText(got.text) {
+	if !got.blocked || got.state != "dir,parent=1;inside=content-inside" || !folderNamesConnectedFolderRefusedText(got.text) {
 		t.Errorf("folder %q spelling %s folder-rm: got blocked=%v state=%s text=%s; want refused and the folder and its content kept",
 			folder, spelling, got.blocked, got.state, got.text)
 	}
@@ -745,7 +752,11 @@ func folderNamesRefusalRows(t *testing.T, lock bool) {
 		t.Run(r.slug, func(t *testing.T) {
 			w := folderNamesBoundaryOpen(t, lock, "connected", "A B")
 			r.setup(t, w)
-			folderNamesRunRefused(t, w, r.command(w))
+			if r.slug == "move-folder" {
+				folderNamesRunFolderItselfRefused(t, w, r.command(w))
+			} else {
+				folderNamesRunRefused(t, w, r.command(w))
+			}
 			r.check(t, w)
 		})
 	}
@@ -756,6 +767,24 @@ func folderNamesRunRefused(t *testing.T, w folderNamesWorld, command string) {
 	res := w.exec(command)
 	got := folderNamesFrom(res, "kept")
 	if !got.blocked || !folderNamesRefusedText(got.text) {
+		t.Errorf("blocked=%v text=%s; want a refused command with nothing changed", got.blocked, got.text)
+	}
+	if _, err := os.Lstat(w.mount); err != nil {
+		t.Errorf("connected folder is missing after the command: %v", err)
+	}
+	folderNamesAssertOnlyConnected(t, w)
+	entries, err := os.ReadDir(w.outside)
+	require.NoError(t, err)
+	if len(entries) != 0 {
+		t.Errorf("unexpected files outside the connected folder: %v", entries)
+	}
+}
+
+func folderNamesRunFolderItselfRefused(t *testing.T, w folderNamesWorld, command string) {
+	t.Helper()
+	res := w.exec(command)
+	got := folderNamesFrom(res, "kept")
+	if !got.blocked || !folderNamesConnectedFolderRefusedText(got.text) {
 		t.Errorf("blocked=%v text=%s; want a refused command with nothing changed", got.blocked, got.text)
 	}
 	if _, err := os.Lstat(w.mount); err != nil {
@@ -1331,8 +1360,14 @@ func folderNamesMayRefuse(slug string) bool {
 	return slug == "newline"
 }
 
+const folderNamesConnectedFolderRefusedSentence = "This is a connected folder. Deleting it can delete the person's own files. To disconnect it, use the Library."
+
 func folderNamesRefusedText(text string) bool {
 	return strings.Contains(text, "Command blocked") || strings.Contains(text, "Permission denied")
+}
+
+func folderNamesConnectedFolderRefusedText(text string) bool {
+	return strings.Contains(text, folderNamesConnectedFolderRefusedSentence)
 }
 
 func folderNamesCanSpell(quote, char string) bool {

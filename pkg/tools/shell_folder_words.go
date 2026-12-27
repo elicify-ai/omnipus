@@ -5,6 +5,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -13,8 +14,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/fspolicy"
 	"github.com/elicify-ai/omnipus/pkg/shellrule"
+	"github.com/elicify-ai/omnipus/pkg/workspace"
 )
 
 // folderWriteCommands are the commands whose operands are the files they write
@@ -256,15 +259,193 @@ func (w folderWords) writeTarget(path string, wordStart int) (folderItself, ok b
 		return false, false
 	}
 	name := w.text.cmd[words[0][0]:words[0][1]]
+	taken := slices.ContainsFunc(w.text.takenAway(name, words[1:]), func(word [2]int) bool {
+		return word[0] == wordStart
+	})
 	switch name {
-	case "rm", "rmdir", "unlink", "shred":
-		return false, true
 	case "mv":
-		return isLastOperand(w.text.cmd[words[0][0]:segEnd], path), true
+		return !taken && isLastOperand(w.text.cmd[words[0][0]:segEnd], path), true
 	case "cp":
 		return true, isLastOperand(w.text.cmd[words[0][0]:segEnd], path)
 	}
-	return true, folderWriteCommands[name]
+	return !taken, folderWriteCommands[name]
+}
+
+// connectedFolderKept answers a command that deletes or moves a connected folder.
+const connectedFolderKept = "This is a connected folder. Deleting it can delete the person's own files. " +
+	"To disconnect it, use the Library."
+
+// unfilteredFindWords are the options with which find deletes a whole folder.
+var unfilteredFindWords = setOf("-H", "-L", "-P", "-delete", "-depth", "-mount", "-print", "-print0", "-xdev")
+
+// takenPath is a path that a command deletes or moves, as verb says. With glob it ends in a pattern.
+type takenPath struct {
+	path, verb string
+	glob       bool
+}
+
+// connectedFolderRefusal returns the refusal of cmd, started in the folder cwd,
+// when it deletes or moves a connected folder of the turn, and "" otherwise. It
+// is for common commands and does not follow the shell's grammar or Windows.
+func connectedFolderRefusal(ctx context.Context, cmd, cwd string) string {
+	home := config.OmnipusHomeDir()
+	if runtime.GOOS == "windows" || home == "" {
+		return ""
+	}
+	cmd = strings.TrimSpace(commandText(cmd))
+	mask, _ := shellQuoteMask(cmd)
+	taken := pathUseClassifier{cmd: cmd, mask: mask}.takenPaths(cwd)
+	workspaceID := turnMountWorkspaceID(ctx, home)
+	work, err := workspace.SafeWorkDir(home, workspaceID)
+	if err != nil || len(taken) == 0 { // err: no workspace, so no connected folder
+		return ""
+	}
+	mounts, _ := workspace.LoadMounts(home, workspaceID) // logs an unreadable list itself
+	for _, mount := range mounts {
+		for _, t := range taken {
+			if !t.names(mount, work) {
+				continue
+			}
+			if t.glob {
+				return fmt.Sprintf("%s The command also covers the connected folder %q. "+
+					"%s the other files by name; the connected folder stays.", connectedFolderKept, mount.Name, t.verb)
+			}
+			return connectedFolderKept
+		}
+	}
+	return ""
+}
+
+// names reports whether t is the folder mount or its link in work, in any spelling the file system accepts.
+func (t takenPath) names(mount workspace.Mount, work string) bool {
+	paths := []string{t.path}
+	if trimmed := strings.TrimRight(t.path, "/"); t.glob {
+		paths = nil
+		parent, pattern := filepath.Split(trimmed)
+		for _, name := range []string{mount.Name, filepath.Base(mount.HostPath)} {
+			match, err := filepath.Match(pattern, name)
+			if err == nil && match && (name[0] != '.' || pattern[0] == '.') {
+				paths = append(paths, parent+name+t.path[len(trimmed):])
+			}
+		}
+	}
+	folder, folderErr := os.Stat(mount.HostPath)
+	link, linkErr := os.Lstat(filepath.Join(work, mount.Name))
+	isLink := linkErr == nil && link.Mode()&os.ModeSymlink != 0
+	return slices.ContainsFunc(paths, func(path string) bool {
+		info, err := os.Lstat(path) // follows a link that a slash ends
+		return err == nil && (folderErr == nil && os.SameFile(info, folder) || isLink && os.SameFile(info, link))
+	})
+}
+
+// commandText returns cmd up to a here-document, without comments and joined line ends.
+func commandText(cmd string) string {
+	var out strings.Builder
+	var quote, last byte // last: the unescaped byte before c, a backslash for an escaped one
+	for i := 0; i < len(cmd); i++ {
+		c := cmd[i]
+		switch {
+		case c == '\\' && quote != '\'' && i+1 < len(cmd):
+			i++
+			if cmd[i] != '\n' {
+				out.WriteString(cmd[i-1 : i+1])
+				last = c
+			}
+			continue
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote != 0:
+		case c == '\'' || c == '"':
+			quote = c
+		case strings.HasPrefix(cmd[i:], "<<"):
+			return out.String()
+		case c == '#' && (last == 0 || endsLiteralWord(last)):
+			comment, _, _ := strings.Cut(cmd[i:], "\n")
+			i += len(comment) - 1
+			continue
+		}
+		out.WriteByte(c)
+		last = c
+	}
+	return out.String()
+}
+
+// takenPaths returns the paths that the commands in the text delete or move
+// when they start in dir. A cd counts only as "cd folder &&" at the very start;
+// after any other one a relative path is left out.
+func (c pathUseClassifier) takenPaths(dir string) []takenPath {
+	var taken []takenPath
+	for i := 0; i < len(c.cmd); i++ {
+		segStart, segEnd := c.segmentBounds(i)
+		i = segEnd // the separator, which the loop steps over
+		programs, _ := c.commandWordRoles(segStart, segEnd)
+		name, operands := "", [][2]int(nil)
+		words := c.segmentCommandWords(segStart, segEnd)
+		for k, word := range words { // the last program: the others are wrappers such as env
+			if programs[word[0]] {
+				name, operands = filepath.Base(stripShellQuotes(c.cmd[word[0]:word[1]])), words[k+1:]
+			}
+		}
+		if name == "cd" || name == "pushd" || name == "popd" {
+			var to takenPath
+			if segStart == 0 && len(operands) == 1 && strings.HasPrefix(c.cmd[segEnd:], "&&") {
+				to, _ = c.pathAt(operands[0], dir)
+			}
+			dir = to.path
+		}
+		for _, word := range c.takenAway(name, operands) {
+			if path, ok := c.pathAt(word, dir); ok {
+				path.verb = map[bool]string{true: "Move", false: "Delete"}[name == "mv"]
+				taken = append(taken, path)
+			}
+		}
+	}
+	return taken
+}
+
+// pathAt returns the path that word names in the folder dir. ok is false for a
+// word with a variable or braces, and for a relative path when dir is empty.
+func (c pathUseClassifier) pathAt(word [2]int, dir string) (path takenPath, ok bool) {
+	raw := c.cmd[word[0]:word[1]]
+	value, _, literal := literalWord(c.cmd, word[0])
+	if word[0] > 0 && !endsLiteralWord(c.cmd[word[0]-1]) || !literal && strings.ContainsAny(raw, "$`") ||
+		word[1] < len(c.cmd) && !endsLiteralWord(c.cmd[word[1]]) {
+		return takenPath{}, false
+	}
+	if !literal {
+		value = stripShellQuotes(raw)
+	}
+	switch {
+	case strings.HasPrefix(raw, "~/"):
+		userHome, _ := os.UserHomeDir()
+		value = userHome + value[1:]
+	case filepath.IsAbs(value):
+	case dir == "":
+		return takenPath{}, false
+	default:
+		value = dir + "/" + value // not cleaned: the system resolves ".."
+	}
+	return takenPath{path: value, glob: !literal}, true
+}
+
+// takenAway is the one list of commands that delete or move their operands.
+func (c pathUseClassifier) takenAway(name string, operands [][2]int) [][2]int {
+	has := func(option func(string) bool) bool {
+		return slices.ContainsFunc(operands, func(word [2]int) bool {
+			text := stripShellQuotes(c.cmd[word[0]:word[1]])
+			return strings.HasPrefix(text, "-") && option(text)
+		})
+	}
+	switch {
+	case name == "rm" || name == "rmdir" || name == "unlink" || name == "shred":
+		return operands
+	case name == "mv" && !has(func(text string) bool { return strings.Contains(text, "t") }): // -t: another order
+		return operands[:max(len(operands)-1, 0)]
+	case name == "find" && has(func(text string) bool { return text == "-delete" }) &&
+		!has(func(text string) bool { return !unfilteredFindWords[text] }):
+		return operands
+	}
+	return nil
 }
 
 // isLastOperand reports whether path is the last word of a cp or mv command
