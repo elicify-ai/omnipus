@@ -1,0 +1,166 @@
+// Package images calls the providers that create and change pictures. It is
+// separate from the chat factory in pkg/providers, which must not name
+// providers.
+package images
+
+import (
+	"context"
+
+	"github.com/elicify-ai/omnipus/pkg/logger"
+)
+
+// Request is one picture to create or, with Images, to change. The caller has
+// already checked every field and filled in the defaults (FR-01, FR-19).
+type Request struct {
+	Prompt  string
+	Images  []Input // starting pictures, in the person's order; empty = create
+	Shape   string  // "square", "landscape" or "portrait"
+	Quality string  // "low", "medium" or "high"
+	Model   string  // the model id as stored in the setting
+	CallID  string  // the tool call's id, for the log only; never sent (FR-18)
+}
+
+// Input is one starting picture. It has no file name or path, so neither can
+// reach the provider.
+type Input struct {
+	Data     []byte // the file's bytes, unchanged
+	MIMEType string // from the content: "image/png", "image/jpeg" or "image/webp"
+}
+
+// Usage holds the token numbers the provider reported. nil means not reported;
+// a missing number is never estimated or set to 0 (FR-17, FR-39).
+type Usage struct {
+	Input  *int
+	Output *int
+	Total  *int
+}
+
+// Result is all that is kept of a provider's answer (FR-17).
+type Result struct {
+	Data  []byte // the picture's bytes, already decoded from the answer
+	Usage Usage
+}
+
+// Caller makes pictures through one connection.
+type Caller interface {
+	// Create sends at most one picture request and never repeats it (FR-14).
+	// A failure is an *Error, with two exceptions. An error from the last check
+	// before sending (FR-16) comes back unchanged. Stop, which is a canceled
+	// ctx, gives an error that matches context.Canceled if the complete answer
+	// was not read yet; if it was, the picture comes back even after Stop
+	// (FR-37). The time limit of 11 minutes is not Stop: it is CaseTimeout
+	// (FR-15).
+	Create(ctx context.Context, r Request) (Result, error)
+}
+
+// FailureKind says why no picture was made. The values are those of `kind` in
+// the spec's "Error lines"; the link shown to the person depends on it (FR-34).
+type FailureKind string
+
+// The seven kinds.
+const (
+	KindNotSetUp          FailureKind = "not_set_up"
+	KindSignInAgain       FailureKind = "sign_in_again"
+	KindNoCredit          FailureKind = "no_credit"
+	KindPlanUsedUp        FailureKind = "plan_used_up"
+	KindRefused           FailureKind = "refused"
+	KindConnectionDropped FailureKind = "connection_dropped"
+	KindOther             FailureKind = "other"
+)
+
+// FailureCase says which row of the spec's "Error lines" applies, so that the
+// person gets exactly that row's sentence (FR-34). Only the rows a Caller can
+// cause are here; the tool has the rows of its own checks and of saving.
+type FailureCase string
+
+const (
+	// Found by the last check before sending (FR-16). Nothing was sent.
+	CaseProviderRemoved FailureCase = "provider_removed"
+	CaseOwnAddress      FailureCase = "own_address"
+	CaseSignedOut       FailureCase = "signed_out" // no sign-in or key stored
+
+	// The ChatGPT sign-in is stored but no longer works.
+	CaseSignInEnded FailureCase = "sign_in_ended"
+
+	// Only if the provider's answer says so; otherwise CaseProviderError.
+	CaseKeyRejected     FailureCase = "key_rejected"
+	CaseOutOfCredit     FailureCase = "out_of_credit"
+	CasePlanUsedUp      FailureCase = "plan_used_up"
+	CaseContentRules    FailureCase = "content_rules"
+	CaseTooManyRequests FailureCase = "too_many_requests"
+
+	// CaseNotReached needs certainty that nothing was sent: address not found,
+	// or connection never opened. It then wins over every case below, also at
+	// a timeout.
+	CaseNotReached FailureCase = "not_reached"
+	CaseDropped    FailureCase = "dropped" // while or after sending, unclear whether it was sent, or answer cut off
+	CaseTimeout    FailureCase = "timeout" // the time limit of FR-15
+
+	CaseProviderError   FailureCase = "provider_error"    // any other error answer
+	CaseNoUsablePicture FailureCase = "no_usable_picture" // no usable picture in the answer (FR-17, FR-22)
+)
+
+// kindOfCase is the only place that ties a case to its kind.
+var kindOfCase = map[FailureCase]FailureKind{
+	CaseProviderRemoved: KindNotSetUp,
+	CaseOwnAddress:      KindNotSetUp,
+	CaseSignedOut:       KindSignInAgain,
+	CaseSignInEnded:     KindSignInAgain,
+	CaseKeyRejected:     KindSignInAgain,
+	CaseOutOfCredit:     KindNoCredit,
+	CasePlanUsedUp:      KindPlanUsedUp,
+	CaseContentRules:    KindRefused,
+	CaseNotReached:      KindConnectionDropped,
+	CaseDropped:         KindConnectionDropped,
+	CaseTimeout:         KindConnectionDropped,
+	CaseTooManyRequests: KindOther,
+	CaseProviderError:   KindOther,
+	CaseNoUsablePicture: KindOther,
+}
+
+// maxProviderTextRunes is the most provider error text the log may hold (FR-18).
+const maxProviderTextRunes = 300
+
+// Error is the failure of a picture request.
+type Error struct {
+	Case   FailureCase
+	Status int // the answer's HTTP status, for the log; 0 = no answer
+
+	// providerText is unexported so that it leaves only through
+	// ProviderTextForLog.
+	providerText string
+}
+
+// NewError builds an Error. providerText is the provider's own error text, or
+// "" if there is none. Pass it uncut: it is cleaned of secrets first and
+// shortened after, so that no part of a key survives at the cut (FR-18).
+func NewError(c FailureCase, status int, providerText string) *Error {
+	clean, failure := logger.MaskSecretTextOrFailure(providerText)
+	if failure != nil {
+		clean = failure.Error() // never the text itself; the log then says why it is missing
+	}
+	if r := []rune(clean); len(r) > maxProviderTextRunes {
+		clean = string(r[:maxProviderTextRunes])
+	}
+	return &Error{Case: c, Status: status, providerText: clean}
+}
+
+// Kind returns the kind that belongs to the case; an unknown case is KindOther.
+func (e *Error) Kind() FailureKind {
+	if k, ok := kindOfCase[e.Case]; ok {
+		return k
+	}
+	return KindOther
+}
+
+// Error returns only the case, never the provider's text or the status (FR-18).
+func (e *Error) Error() string { return string(e.Case) }
+
+// GoString keeps the provider's text out of %#v (FR-18).
+func (e *Error) GoString() string { return e.Error() }
+
+// ProviderTextForLog returns the provider's error text, cleaned and shortened.
+// It is for the log only, never for the chat or a model (FR-18).
+func (e *Error) ProviderTextForLog() string {
+	return e.providerText
+}
