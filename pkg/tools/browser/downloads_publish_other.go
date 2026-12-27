@@ -1,3 +1,5 @@
+//go:build !linux && !darwin
+
 package browser
 
 import (
@@ -5,8 +7,8 @@ import (
 	"os"
 )
 
-// linkInto is not available on Windows: a download is copied into the open folder.
+// linkInto is not available here: a download is copied into the open folder.
 func linkInto(string, *os.Root, string) error { return errors.ErrUnsupported }
 
-// renameNew is not available on Windows.
+// renameNew is not available here.
 func renameNew(*os.Root, string, string) error { return errors.ErrUnsupported }
