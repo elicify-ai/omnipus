@@ -401,6 +401,29 @@ for(const action of ['Cancel','Escape'])test(`S-86 chat: ${action} on nothing se
  await page.getByTestId('effort-chip').click();await expect(page.getByRole('radio',{name:/^(Not set|Agent's setting)/i})).toHaveAttribute('aria-checked','true')
 })
 
+for(const viewport of [{width:1280,height:900},PHONE]){
+ test.describe(`${viewport.width} px with no models`,()=>{
+  test.use({viewport,hasTouch:viewport===PHONE})
+
+  test('an empty model list keeps Enter manually inside the model field and clickable',async({page,effort})=>{
+   await page.route('**/api/v1/providers',route=>route.fulfill({json:[]}))
+   await open(page,effort)
+   const empty=page.getByTestId('composer-model-selector')
+   const enter=empty.getByRole('button',{name:'Enter manually',exact:true})
+   const chip=page.getByTestId('effort-chip')
+   await expect(enter).toBeVisible()
+   await expect(chip).toHaveText('Provider default')
+   const enterBox=await boxOf(enter,'Enter manually')
+   const chipBox=await boxOf(chip,'effort control')
+   expect(enterBox.x+enterBox.width,'Enter manually ends before the effort control').toBeLessThanOrEqual(chipBox.x)
+   expectInside(enterBox,await boxOf(empty.locator('xpath=..'),'model field'),'Enter manually in the model field')
+   if(viewport===PHONE)await expectFullyInsideRow(page,enter,'Enter manually')
+   await enter.click()
+   await expect(page.getByRole('textbox',{name:'Model slug',exact:true})).toBeVisible()
+  })
+ })
+}
+
 // At phone width the composer context row scrolls sideways. The model-details
 // text and Retry, and the effort control and model button, must fit inside its
 // visible area without sideways scrolling; visibility alone does not prove it.
