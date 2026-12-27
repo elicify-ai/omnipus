@@ -151,6 +151,8 @@ func TestLibraryPreview_TopLevelNavigationToAnAttachmentDownloads(t *testing.T) 
 		top := h.get(tokenURL(tok.Token, rel), "document")
 		assert.Equal(t, http.StatusForbidden, top.Code, "%s renders inline, so D-106 refuses it top-level", rel)
 		assert.Contains(t, top.Body.String(), "only opens inside Omnipus", rel)
+		assert.Contains(t, top.Body.String(), "Previews open only inside Omnipus. Go back to the Library and open the file there.", rel)
+		assert.NotContains(t, top.Body.String(), "untrusted", rel)
 		assert.NotContains(t, top.Body.String(), "FIX4-", rel)
 		assert.NotContains(t, top.Body.String(), "bundle entry", rel)
 		// Path forms that normalise to the same inline file must not slip past

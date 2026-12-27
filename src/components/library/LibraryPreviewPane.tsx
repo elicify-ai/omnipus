@@ -45,7 +45,8 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { X, ArrowLeft, SpinnerGap, ShieldWarning, ArrowClockwise, WarningCircle } from '@phosphor-icons/react'
+import { X, ArrowLeft, SpinnerGap, ArrowClockwise, WarningCircle } from '@phosphor-icons/react'
+import { Callout } from '@/components/ui/callout'
 import { QueryErrorState } from '@/components/shared/QueryErrorState'
 import {
   fetchLibraryContent,
@@ -375,18 +376,15 @@ export function LibraryPreviewPane({
 
 function UntrustedContentBoundary() {
   return (
-    <div
+    <Callout
+      variant="info"
       role="note"
-      aria-label="Untrusted content"
+      aria-label="About this preview"
       data-testid="library-preview-untrusted-boundary"
-      className="flex shrink-0 items-center gap-[var(--space-2)] border-b border-[var(--color-warning)]/40 bg-[var(--color-warning)]/10 px-[var(--space-2-5)] py-[var(--space-1)]"
+      className="shrink-0 rounded-none"
     >
-      <ShieldWarning size={14} weight="fill" className="shrink-0 text-[var(--color-warning)]" />
-      <p className="text-[length:var(--type-caption-size)] leading-snug text-[var(--color-warning)]">
-        Untrusted content — Omnipus did not write this page. It runs isolated: it cannot read your
-        session or reach the network.
-      </p>
-    </div>
+      This page runs on its own. It can't read your session or reach the network.
+    </Callout>
   )
 }
 

@@ -155,11 +155,38 @@ func NewSkillsLoader(workspace string, globalSkills string, builtinSkills string
 }
 
 func (sl *SkillsLoader) ListSkills() []SkillInfo {
+	return sl.ListSkillsShared(nil)
+}
+
+// ListSkillsShared is ListSkills, except that a skills folder already in
+// shared is not read again. A nil shared reads every folder.
+func (sl *SkillsLoader) ListSkillsShared(shared *SharedReads) []SkillInfo {
 	skills := make([]SkillInfo, 0)
 	seen := make(map[string]bool)
 
+	add := func(found []SkillInfo, source string) {
+		for _, info := range found {
+			// Dedup by ID (the directory slug), not by Name (the frontmatter
+			// display name): two skills with the same slug but different display
+			// names (e.g. a workspace "summarize" with name "summarize" and a
+			// global "summarize" with name "Summarize") are the SAME skill and
+			// must surface once. ID is the stable identifier — Name is human
+			// text and may legitimately differ across copies.
+			if seen[info.ID] {
+				continue
+			}
+			seen[info.ID] = true
+			info.Source = source
+			skills = append(skills, info)
+		}
+	}
+
 	addSkills := func(dir, source string) {
 		if dir == "" {
+			return
+		}
+		if found, ok := shared.folder(dir); ok {
+			add(found, source)
 			return
 		}
 		dirs, err := os.ReadDir(dir)
@@ -169,6 +196,7 @@ func (sl *SkillsLoader) ListSkills() []SkillInfo {
 			}
 			return
 		}
+		var found []SkillInfo
 		for _, d := range dirs {
 			if !d.IsDir() {
 				continue
@@ -187,7 +215,7 @@ func (sl *SkillsLoader) ListSkills() []SkillInfo {
 			// §9.5: resolve the instruction file by Lstat/Readlink only and
 			// read it bounded; an oversized or unresolvable instruction file
 			// is omitted from the loadable set (logged once per scan).
-			metadata, metaErr := sl.getSkillMetadataChecked(skillFile)
+			metadata, content, metaErr := sl.readSkillMetadataChecked(skillFile)
 			if metaErr != nil {
 				if !errors.Is(metaErr, os.ErrNotExist) {
 					slog.Warn("skills: skill omitted from the menu", "skill", d.Name(), "source", source, "error", metaErr)
@@ -222,18 +250,11 @@ func (sl *SkillsLoader) ListSkills() []SkillInfo {
 				slog.Warn("invalid skill from "+source, "name", info.Name, "error", err)
 				continue
 			}
-			// Dedup by ID (the directory slug), not by Name (the frontmatter
-			// display name): two skills with the same slug but different display
-			// names (e.g. a workspace "summarize" with name "summarize" and a
-			// global "summarize" with name "Summarize") are the SAME skill and
-			// must surface once. ID is the stable identifier — Name is human
-			// text and may legitimately differ across copies.
-			if seen[info.ID] {
-				continue
-			}
-			seen[info.ID] = true
-			skills = append(skills, info)
+			found = append(found, info)
+			shared.keepBody(skillFile, content)
 		}
+		shared.keepFolder(dir, found)
+		add(found, source)
 	}
 
 	// Priority: workspace > global > builtin
@@ -455,8 +476,11 @@ func (sl *SkillsLoader) BuildSkillsMenu(allow func(name string) bool, project Pr
 // slug no allowed skill already claims (D4.2). isProject is keyed by the
 // lower-cased slug.
 func (sl *SkillsLoader) MenuCandidates(allow func(name string) bool, project ProjectShelf) ([]SkillInfo, map[string]bool) {
-	allSkills := sl.ListSkills()
+	return MenuCandidatesOf(sl.ListSkills(), allow, project)
+}
 
+// MenuCandidatesOf is MenuCandidates over an already-read ListSkills result.
+func MenuCandidatesOf(allSkills []SkillInfo, allow func(name string) bool, project ProjectShelf) ([]SkillInfo, map[string]bool) {
 	eligible := make([]SkillInfo, 0, len(allSkills)+len(project))
 	isProject := make(map[string]bool, len(project))
 	seen := make(map[string]struct{}, len(allSkills)+len(project))
@@ -540,6 +564,13 @@ func (sl *SkillsLoader) getSkillMetadata(skillPath string) *SkillMetadata {
 // getSkillMetadataChecked preserves content-read failures separately from
 // readable metadata that a caller may reject through validation.
 func (sl *SkillsLoader) getSkillMetadataChecked(skillPath string) (*SkillMetadata, error) {
+	metadata, _, err := sl.readSkillMetadataChecked(skillPath)
+	return metadata, err
+}
+
+// readSkillMetadataChecked is getSkillMetadataChecked that also returns the
+// bytes it read.
+func (sl *SkillsLoader) readSkillMetadataChecked(skillPath string) (*SkillMetadata, []byte, error) {
 	content, err := readInstructionForMetadata(skillPath)
 	if err != nil {
 		logger.WarnCF("skills", "Failed to read skill metadata",
@@ -547,9 +578,9 @@ func (sl *SkillsLoader) getSkillMetadataChecked(skillPath string) (*SkillMetadat
 				"skill_path": skillPath,
 				"error":      err.Error(),
 			})
-		return nil, err
+		return nil, nil, err
 	}
-	return sl.parseSkillMetadata(skillPath, content), nil
+	return sl.parseSkillMetadata(skillPath, content), content, nil
 }
 
 // parseSkillMetadata parses already-read instruction bytes; skillPath names

@@ -36,6 +36,14 @@ type SkillMenuView struct {
 	// either side): the grant alone decides, as before.
 	decided bool
 	stamp   string
+	// shared keeps the skill-folder reads of one request; nil reads alone.
+	shared *skills.SharedReads
+}
+
+// WithSharedReads returns the view with its decisions using shared.
+func (v SkillMenuView) WithSharedReads(shared *skills.SharedReads) SkillMenuView {
+	v.shared = shared
+	return v
 }
 
 // ReadSkillMenuView reads the menu state of agentID under home, with the
@@ -145,7 +153,7 @@ func (v SkillMenuView) Decision(s skills.SkillInfo, project bool) (SkillDecision
 	if project {
 		return projectSkillDecision(v.home, v.settings, v.agentSkills, v.key(s, true), filepath.Dir(s.Path))
 	}
-	return InstalledSkillDecision(v.home, v.settings, v.agentSkills, s.ID, true)
+	return installedSkillDecision(v.home, v.settings, v.agentSkills, s.ID, true, v.shared)
 }
 
 // MenuLevel answers skills.SkillMenuLevel for this view. An unreadable
