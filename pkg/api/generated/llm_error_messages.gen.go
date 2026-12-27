@@ -113,7 +113,7 @@ var LLMErrorUserMessages = map[string]string{
 	"schema":                         "We sent the model provider a request it couldn’t process — that’s a bug on our side, not yours. Retry the turn, or open Verbose chat for technical details.",
 	"agent_not_configured":           "This agent isn’t on any workspace yet, so it has nowhere to work. Add it to a workspace team to get started.",
 	"workspace_unavailable":          "This agent’s working folder could not be opened. Check that the disk has space and the folder is writable.",
-	"model_unavailable":              "The model you picked isn’t available for this turn, so this reply used the previous model. Check the model in Settings.",
+	"model_unavailable":              "The model you picked isn't available. Any reply here came from the agent's own model. Pick another model or check it in Settings.",
 	"model_retired":                  "This model is no longer offered by its provider. Pick a new model in the agent's settings.",
 	"needs_provider":                 "Your sign-in for this provider expired. Sign in again under Settings → Providers.",
 	"model_unassigned":               "This agent has no model. Pick one in the agent's settings.",

@@ -136,7 +136,7 @@ x-user-messages:
     message: "This agent’s working folder could not be opened. Check that the disk has space and the folder is writable."
     attribution: config
   model_unavailable:
-    message: "The model you picked isn’t available for this turn, so this reply used the previous model. Check the model in Settings."
+    message: "The model you picked isn't available. Any reply here came from the agent's own model. Pick another model or check it in Settings."
     attribution: config
   model_retired:
     # Kept in lockstep with contracts/components/schemas/LLMError.yaml (D9/D11:
