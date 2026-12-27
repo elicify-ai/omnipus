@@ -258,6 +258,14 @@
       ]
     },
     {
+      "group": "ui-chat-roundtrip",
+      "key_slot": "a",
+      "port": 6086,
+      "specs": [
+        "tests/e2e/chat-crash-roundtrip.spec.ts"
+      ]
+    },
+    {
       "group": "llm-hot-reload",
       "key_slot": "b",
       "port": 6068,
