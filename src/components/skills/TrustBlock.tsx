@@ -10,7 +10,7 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import type { ToolPolicy } from '@/lib/api/generated/openapi-types'
 import type { PermissionSaveQueue } from '@/lib/permissionSaveQueue'
 import { SaveStatusLine } from './PermissionRow'
-import { POLICIES, POLICY_WORDS } from './skillsToolsModel'
+import { POLICIES, POLICY_WORDS, PROSE_MEASURE } from './skillsToolsModel'
 
 const MEANINGS: Record<ToolPolicy, string> = {
   allow: 'Unverified skills install and load without a check.',
@@ -66,7 +66,7 @@ export function TrustBlock({ queue, disabled }: { queue: PermissionSaveQueue; di
       </dl>
       {trust === 'allow' && (
         <Callout variant="warning">
-          <CalloutDescription>Allow turns off the check for unverified skills. Choose Ask to turn it back on.</CalloutDescription>
+          <CalloutDescription className={PROSE_MEASURE}>Allow turns off the check for unverified skills. Choose Ask to turn it back on.</CalloutDescription>
         </Callout>
       )}
       <SaveStatusLine queue={queue} section="skill_trust" />

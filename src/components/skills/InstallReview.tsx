@@ -114,7 +114,7 @@ export function InstallReview({
   return (
     <section
       aria-label={`Review ${review.skillName}`}
-      className="flex flex-col gap-[var(--space-2)] rounded-md border border-[var(--color-border)] p-[var(--space-3)]"
+      className="flex flex-col gap-[var(--space-2)] rounded-md border border-[var(--color-border)] p-[var(--space-3)] [&>p]:max-w-[28rem]"
     >
       <div className="flex flex-wrap items-baseline gap-[var(--space-2)]">
         <h3 className="font-mono text-[length:var(--type-body-compact-size)] font-semibold text-[var(--color-secondary)]">{review.skillName}</h3>

@@ -45,15 +45,18 @@ function reply(appendMessage: (message: ChatMessage) => void, content: string): 
  * conversation", gold dot). Nothing goes to the server.
  */
 export function runWebEffortCommand(argument: string, appendMessage: (message: ChatMessage) => void): void {
+  const loadingReply = "This model's effort options are still loading. Try again in a moment."
   const { nextModel, nextModelProvider, nextEffort, setNextEffort } = useChatStore.getState()
   const { activeAgentId, activeSessionId } = useSessionStore.getState()
   if (!nextModel) {
-    reply(appendMessage, 'Pick a model for this chat first; effort belongs to a model.')
+    const agentsState = queryClient.getQueryState(['agents'])
+    const agentsLoading = agentsState?.status === 'pending' && agentsState.fetchStatus === 'fetching'
+    reply(appendMessage, agentsLoading ? loadingReply : 'Pick a model for this chat first; effort belongs to a model.')
     return
   }
   const catalog = queryClient.getQueryData<ProvidersCatalog>(PROVIDERS_CATALOG_QUERY_KEY)
   if (!catalog) {
-    reply(appendMessage, "This model's effort options are still loading. Try again in a moment.")
+    reply(appendMessage, loadingReply)
     return
   }
   const decision = decideWebEffort(
