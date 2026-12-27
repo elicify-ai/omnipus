@@ -32,6 +32,7 @@ import { startBrowserVideoDiagnostics } from './browserVideoDiagnostics'
 //     `hasConnectedOnce`/`firstAnswerTimeoutMs` below — it is NOT always
 //     `answerTimeoutMs`)
 //   - the server closing the "input" data channel of a connected peer
+//   - no connection within `disconnectedGraceMs` of an accepted answer
 //   - ICE connection state 'failed'
 //   - ICE connection state 'disconnected' for longer than `disconnectedGraceMs`
 //     (default 15s) without recovering to 'connected'/'completed'
@@ -109,6 +110,7 @@ const DROP_CAUSES = new Map<string, DropCause>([
   ['stream-stopped', 'server_closed'],
   ['offer_superseded', 'server_closed'],
   ['answer-timeout', 'no_answer'],
+  ['answered-not-connected', 'network_lost'],
   ['ice-failed', 'network_lost'],
   ['ice-disconnected-timeout', 'network_lost'],
   ['connection-failed', 'network_lost'],
@@ -138,8 +140,8 @@ export interface BrowserWebRTCSessionOptions { // not-wire-format: local constru
    * legitimate cold start can take 25s+, well past the regular
    * `answerTimeoutMs` default of 5s). */
   firstAnswerTimeoutMs?: number
-  /** ms an ICE `disconnected` state is tolerated before falling back.
-   * Default 15000. */
+  /** ms an ICE `disconnected` state is tolerated before falling back, and
+   * ms an accepted answer may take to become a connection. Default 15000. */
   disconnectedGraceMs?: number
   /** ms before the FIRST automatic re-offer after a fallback; each further
    * consecutive retry doubles it. Default 1000. */
@@ -531,6 +533,8 @@ export class BrowserWebRTCSession {
    * while there is none to report. */
   private downSince: number | null = null
 
+  /** Limits the current attempt: first until the answer, then until it
+   * connects (`_startConnectTimeout`). */
   private answerTimeoutTimer: ReturnType<typeof setTimeout> | null = null
   private disconnectedTimer: ReturnType<typeof setTimeout> | null = null
   /** Cancels the planned retry, whether it waits for its timer or for the tab
@@ -679,6 +683,7 @@ export class BrowserWebRTCSession {
     void pc.setRemoteDescription({ type: 'answer', sdp: frame.sdp }).then(() => {
       if (this.pc !== pc) return
       this._clearAnswerTimeout()
+      if (this._state === 'offering') this._startConnectTimeout()
       this.peerIdentity = identity
       if (this.remoteStream) this.streamCb?.(this.remoteStream, identity)
     }).catch((err: unknown) => {
@@ -971,7 +976,10 @@ export class BrowserWebRTCSession {
       this.inputCloseCb?.()
       // The gateway closes this channel together with the viewer's peer, and
       // the browser reports that long before ICE notices. Our own teardown
-      // clears `inputChannel` first, so it never gets here.
+      // clears `inputChannel` first, so it never gets here. An `error` before
+      // the close changes nothing: a server that aborts the connection looks
+      // exactly like that, and if only this channel broke, one new connection
+      // after about a second is acceptable.
       if (this.inputChannel === dc && this._state === 'connected') this._fallback('closed-by-server')
     }
     // No onerror handling beyond the readyState-gated `sendInput` return —
@@ -990,6 +998,16 @@ export class BrowserWebRTCSession {
       this.answerTimeoutTimer = null
       if (this._state === 'offering') this._fallback('answer-timeout')
     }, timeoutMs)
+  }
+
+  /** Takes over from the answer timeout once the answer is in. ICE may stay in
+   * 'checking' for as long as the search for addresses runs, so without this
+   * an attempt that cannot connect would never end. */
+  private _startConnectTimeout(): void {
+    this.answerTimeoutTimer = setTimeout(() => {
+      this.answerTimeoutTimer = null
+      if (this._state === 'offering') this._fallback('answered-not-connected')
+    }, this.disconnectedGraceMs)
   }
 
   private _clearAnswerTimeout(): void {
