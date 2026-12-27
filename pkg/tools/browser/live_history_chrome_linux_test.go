@@ -58,22 +58,30 @@ func newHistoryChrome(t *testing.T, status int, pageBack <-chan struct{}) *histo
 
 func newHistoryChromeAt(t *testing.T, status int, pageBack <-chan struct{}, address string) *historyChrome {
 	t.Helper()
+	f := newChromePictureFixture(t, "history", historyPages(t, status, pageBack), address, nil)
+	f.click(t, 50, 50)
+	f.requireClicks(t, "/a", 1)
+	return f
+}
+
+func newChromePictureFixture(t *testing.T, label string, pageHandler http.HandlerFunc, address string, setup func(*BrowserManager, string, context.Context) error) *historyChrome {
+	t.Helper()
 	if os.Getenv("OMNIPUS_BROWSER_E2E") != "1" {
 		t.Skip("set OMNIPUS_BROWSER_E2E=1 to run the live picture against a real Chrome")
 	}
 	execPath := requireBrowserOrFail(t)
 	extDir, err := captureext.Seed(t.TempDir())
 	require.NoError(t, err)
-	coord, _ := spikeLaunchChrome(t, "history", execPath, extDir)
+	coord, _ := spikeLaunchChrome(t, label, execPath, extDir)
 	mgr, err := NewBrowserManager(BrowserConfig{
 		Enabled: true, Headless: true, PageTimeout: 30 * time.Second,
 		ExecPath: execPath, ExtensionDir: extDir, ExtensionID: captureext.ExtensionID, TrustPathChrome: true,
 	}, security.NewSSRFChecker([]string{"127.0.0.1"}))
 	require.NoError(t, err)
-	mgr.AttachSharedChrome(coord, browserTestKey("history"))
+	mgr.AttachSharedChrome(coord, browserTestKey(label))
 	t.Cleanup(mgr.Shutdown)
 
-	site := httptest.NewServer(historyPages(t, status, pageBack))
+	site := httptest.NewServer(pageHandler)
 	t.Cleanup(site.Close)
 	t.Cleanup(site.CloseClientConnections)
 	panel := mgr.OperatorSessionID()
@@ -81,11 +89,14 @@ func newHistoryChromeAt(t *testing.T, status int, pageBack <-chan struct{}, addr
 	require.NoError(t, err)
 	open, cancel := context.WithTimeout(tab, historyChromeWait)
 	defer cancel()
-	require.NoError(t, runTab(open, tabStep(chromedp.Navigate(site.URL+address))), "open the history fixture")
+	require.NoError(t, runTab(open, tabStep(chromedp.Navigate(site.URL+address))), "open the Chrome picture fixture")
+	if setup != nil {
+		require.NoError(t, setup(mgr, panel, open), "prepare the page before starting capture")
+	}
 	events := watchHistoryChrome(t, tab)
 
 	cs, err := mgr.EnsureCaptureSessionForPanel(panel, func() (*CaptureSession, error) {
-		return NewCaptureSession(mgr, "history", panel, webrtc.Config{StunServer: ""}, func(string, []byte) {}, t.Logf)
+		return NewCaptureSession(mgr, label, panel, webrtc.Config{StunServer: ""}, func(string, []byte) {}, t.Logf)
 	})
 	require.NoError(t, err)
 	f := &historyChrome{mgr: mgr, cs: cs, tab: tab, panel: panel, site: site.URL, events: events}
@@ -102,8 +113,6 @@ func newHistoryChromeAt(t *testing.T, status int, pageBack <-chan struct{}, addr
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return cs.FrameState().Ready && cs.Stats().VideoPackets > 0 },
 		historyChromeWait, 100*time.Millisecond, "setup: Chrome did not send the first confirmed picture")
-	f.click(t, 50, 50)
-	f.requireClicks(t, "/a", 1)
 	return f
 }
 
