@@ -1,10 +1,11 @@
 """Counts the tries in a Playwright list log and names the invalid ones.
 
-A try is invalid, not red, when it never reached its starting point: the test
-says so itself (SETUP, OPEN, BLOCKED, INVALID), the message list never appeared,
-or it failed in a helper that only prepares (server, sign-in, opening the chat,
-first scroll). Quoted source lines are not looked at. The first error line of
-every other red try is printed, so that a crash can be told from a timeout. The exit code of the run is not changed by this.
+A try is invalid, not red, when it never reached its starting point: its error
+message starts with SETUP: (or OPEN:, BLOCKED:, INVALID:), or it broke off
+without a failed assertion because the message list never appeared or in a helper
+that only prepares. Every other failed assertion is red. Quoted source lines are
+not looked at. The first error line of every try that is not green is printed.
+The exit code of the run is not changed by this.
 """
 import re
 import sys
@@ -16,20 +17,21 @@ for word in ("passed", "failed", "flaky", "skipped", "did not run"):
     found = re.search(rf"^ +(\d+) {word}\b", text, re.M)
     counts[word] = int(found.group(1)) if found else 0
 blocks = re.split(r"^ +\d+\) ", text, flags=re.M)[1:]
-no_start = re.compile(
-    r"\b(SETUP|OPEN|BLOCKED|INVALID|setup):"
-    r"|(waitForSelector|waitFor|waitForFunction): (Timeout|Test timeout)[\s\S]{0,400}virtualized-message-list"
+marked = re.compile(r"(SETUP|OPEN|BLOCKED|INVALID):")
+broke_off = re.compile(
+    r"(waitForSelector|waitFor|waitForFunction): (Timeout|Test timeout)[\s\S]{0,400}virtualized-message-list"
     r"|\bat (async )?(signInThroughTheForm|openSavedChatAtTheEnd|seedSavedMessages|scrollUpByWheel|(Function\.|new )?GatewayProcess)\b"
     r"|GatewayProcess \w+ failed|[Ff]ixture \"panel\""
 )
 invalid, red = [], []
 for block in blocks:
     title = block.splitlines()[0].strip(" ─")
-    if no_start.search(block):
-        invalid.append(title)
-    else:
-        error = re.search(r"^ +((\w*Error|Test timeout).*)$", block, re.M)
-        red.append(f"{title}: {error.group(1)[:300] if error else 'no error line'}")
+    error = re.search(r"^ +((?:\w*Error|Test timeout).*)$", block, re.M)
+    message = error.group(1) if error else "no error line"
+    asserted = re.search(r"\bexpect\(|^ +(Expected|Received)\b", block, re.M)
+    start = re.sub(r"^\w*Error: ", "", message)
+    kind = invalid if marked.match(start) or (not asserted and broke_off.search(block)) else red
+    kind.append(f"{title}: {message[:300]}")
 if not any(counts.values()):
     print("INVALID, no test ran")
 else:
