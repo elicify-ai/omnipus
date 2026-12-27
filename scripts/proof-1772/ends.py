@@ -9,7 +9,16 @@ def shot(s):
 
 
 steps = {}
+shapes = {}
 for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
+    if line.startswith("EXPAND {"):
+        t = json.loads(line[7:])
+        entry = shapes.setdefault((t["messages"], t["lines"]), {"kept": 0, "CRASH": 0, "INVALID": 0, "at": []})
+        entry[t["state"]] += 1
+        entry["list"] = f"{t['list']}, heights {t['heights'][:2]}"
+        if t["state"] != "kept":
+            entry["at"].append(f"{t['at']} {t['error'][:160]}".strip())
+        continue
     if "TRY {" not in line:
         continue
     t = json.loads(line.split("TRY ", 1)[1])
@@ -40,6 +49,10 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
         print(f"      at {b[0]} ms: scrollTop {a[1]} -> {b[1]}, height {a[2]} -> {b[2]}, line moved {b[3]}")
     entry = steps.setdefault(t["step"], [0, 0, 0])
     entry[2 if t.get("invalid") else 1 if t["jumped"] else 0] += 1
+for (messages, lines), e in shapes.items():
+    print(f"  {messages} messages, {lines} lines: crashed {e['CRASH']}, stayed {e['kept']}, invalid {e['INVALID']} | {e['list']}" + (f" | {e['at'][0]}" if e["at"] else ""))
+if shapes:
+    print("  all shapes together: " + ", ".join(f"{word} {sum(e[key] for e in shapes.values())}" for word, key in (("crashed", "CRASH"), ("stayed", "kept"), ("invalid", "INVALID"))))
 for step, (kept, jumped, invalid) in steps.items():
     print(f"  step {step}: kept {kept}, jumped {jumped}, invalid {invalid}")
 if steps:

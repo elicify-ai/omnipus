@@ -44,9 +44,13 @@
 #later end-library-none-before release,E,ours gateway PANEL=library SECOND=no STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
 #later end-library-none-after release,E,ours gateway PANEL=library SECOND=no STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
 # a panel was open before; the position noted then lies in rows never drawn: short trial
-earlier-trial-library E*2,ours gateway CASE=earlier PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
-earlier-trial-browser E*2,ours gateway CASE=earlier PANEL=browser npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#done earlier-trial-library E*2,ours gateway CASE=earlier PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#done earlier-trial-browser E*2,ours gateway CASE=earlier PANEL=browser npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
 # the Back button of the browser
-back-check ours check bash scripts/proof-1772/back-check.sh
-back-phone release*3,E*3,ours*10 gateway ROWS="back button: a chat|at phone width" bash scripts/proof-1772/back.sh
-back-wide release*3,E*3,ours*10 gateway ROWS="back button.*at a wide screen" bash scripts/proof-1772/back.sh
+#done back-check ours check bash scripts/proof-1772/back-check.sh
+#done back-phone release*3,E*3,ours*10 gateway ROWS="back button: a chat|at phone width" bash scripts/proof-1772/back.sh
+#done back-wide release*3,E*3,ours*10 gateway ROWS="back button.*at a wide screen" bash scripts/proof-1772/back.sh
+# the same trial with rows that are really tall
+earlier-trial-two E*2,ours gateway CASE=earlier PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+# a helper's collapsed line is expanded and collapsed, twenty shapes per pass
+expand-shapes release*3,ours*2 gateway npx playwright test scripts/proof-1772/expand.spec.ts --config scripts/proof-1772/answer-end.config.ts

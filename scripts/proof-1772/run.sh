@@ -81,6 +81,14 @@ show_servers() { # how each server ended, and the last lines of a few of them
   done
 }
 
+if [ "$needs" = gateway ]; then
+  export PROOF_SEED_BINARY="$RUNNER_TEMP/proof-seed"
+  if ! CGO_ENABLED=0 go build -tags goolm,stdjson -o "$PROOF_SEED_BINARY" "./$here/seed"; then
+    printf 'INVALID: the tool that writes the made-up chats was not built\nexit=1\n'
+    exit 1
+  fi
+fi
+
 summary=()
 failed=0
 IFS=, read -ra list <<< "$versions"

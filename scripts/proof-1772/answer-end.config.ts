@@ -1,9 +1,9 @@
-// Only for answer-end.spec.ts: it starts its own server, so there is no global setup.
+// For the tests in this folder: they start their own server, so there is no global setup.
 import { defineConfig } from '@playwright/test'
 
 export default defineConfig({
   testDir: '.',
-  testMatch: 'answer-end.spec.ts',
+  testMatch: ['answer-end.spec.ts', 'expand.spec.ts'],
   expect: { timeout: 20_000 },
   retries: 0,
   workers: 1,

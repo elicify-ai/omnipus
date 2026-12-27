@@ -15,8 +15,6 @@
 // "done", or with a second message waiting the frame with the last words, because
 // "done" then comes only after the second answer.
 
-import { execFileSync } from 'node:child_process'
-import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { GatewayProcess } from '../../tests/e2e/fixtures/gateway-process'
 import { E2E_FALLBACK } from '../../tests/e2e/fixtures/e2e-model'
@@ -24,6 +22,7 @@ import { startHeldStreamProvider, type HeldStreamProvider } from '../../tests/e2
 import { createTerminalSession } from '../../tests/e2e/fixtures/terminal-outcome-acceptance'
 import { openSessionByDeepLink } from '../../tests/e2e/fixtures/session-setup'
 import { chatInput, openSidebar } from '../../tests/e2e/fixtures/selectors'
+import { answer, question, toolCard, writeChat, type Entry } from './made-up-chat'
 
 const LIST = '[data-testid="virtualized-message-list"]'
 const LAST_WORD = 'ANSWERENDSHERE'
@@ -241,27 +240,15 @@ async function openPanel(page: Page) {
   await expect(page.getByTestId('panel-close'), 'SETUP: the panel can be closed').toBeVisible()
 }
 
-type Rows = [shape: string, count: number, bytes: number][]
+/** Rows of very different heights: one line next to several thousand px. */
+const mixedChat = (): Entry[] => Array.from({ length: 160 }, (_, i) =>
+  [question(i), toolCard(i), answer(1), question(1000 + i), answer(4), toolCard(1000 + i), answer(12), answer(i % 16 === 7 ? 45 : 2)][i % 8]!)
 
-/** Few rows, very different heights: about 70 px next to several thousand. */
-function mixedRows(): Rows {
-  const rows: Rows = [['varied', 60, 0], ['tools', 25, 320], ['varied', 35, 0]]
-  for (let i = 0; i < 9; i += 1) rows.push(['text', 1, 9000 + 1500 * (i % 4)], ['varied', 1 + (i % 3), 0], ['tools', 1 + (i % 2), 320])
-  return rows
-}
-
-async function openChat(page: Page, gateway: GatewayProcess, finish: () => void, rows = mixedRows()) {
+async function openChat(page: Page, gateway: GatewayProcess, finish: () => void, entries = mixedChat()) {
   const ids = await createTerminalSession(gateway)
   await gateway.kill9()
   gateway.assertStoppedForFixture()
-  const seed = process.env.OMNIPUS_CHAT_HISTORY_SEED_BINARY
-  if (!seed) throw new Error('SETUP: the tool that writes the saved chat is missing')
-  let start = 0
-  for (const [shape, count, bytes] of rows) {
-    execFileSync(seed, ['--sessions-root', path.join(gateway.homeDir, 'sessions'), '--session', ids.session.id, '--label', 'end',
-      '--count', String(count), '--start', String(start), '--shape', shape, '--body-bytes', String(bytes)])
-    start += count
-  }
+  writeChat(gateway, ids.session.id, entries)
   await gateway.restart()
 
   await page.exposeFunction('__finishAnswer', finish)
@@ -398,8 +385,12 @@ test.describe('a panel was open before', () => {
     let gateway: GatewayProcess | undefined
     try {
       gateway = await GatewayProcess.start({ apiBase: model.url, model: E2E_FALLBACK.model, adminUsername: 'panel-reader' })
-      // From old to new: very tall rows, then rows of very different heights, then short ones.
-      await openChat(page, gateway, () => {}, [['text', 120, 8000], ['varied', 60, 0], ['tools', 12, 320], ['varied', 8, 0]])
+      // From old to new: very tall answers, then rows of very different heights, then short ones.
+      await openChat(page, gateway, () => {}, [
+        ...Array.from({ length: 60 }, () => answer(40)),
+        ...Array.from({ length: 72 }, (_, i) => [question(i), answer(3), toolCard(i), answer(18)][i % 4]!),
+        ...Array.from({ length: 45 }, (_, i) => [question(i), toolCard(100 + i), answer(1)][i % 3]!),
+      ])
       await goToEnd(page)
 
       // The first panel, through the menu: an answer comes in and ends while it covers the chat.
