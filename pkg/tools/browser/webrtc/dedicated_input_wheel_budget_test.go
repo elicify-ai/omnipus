@@ -19,7 +19,7 @@ func TestDedicatedWheelContinuationSurvivesSlowAcknowledgement(t *testing.T) {
 			if *f.ReliableSeq == 1 {
 				close(entered)
 				select {
-				case <-time.After(1200 * time.Millisecond):
+				case <-time.After(2 * time.Second):
 				case <-ctx.Done():
 					return
 				}
@@ -27,13 +27,13 @@ func TestDedicatedWheelContinuationSurvivesSlowAcknowledgement(t *testing.T) {
 			delivered = append(delivered, f)
 		}, func(reason string) { failures = append(failures, reason) })
 		defer q.close()
-		q.setActiveDispatchBudget(2 * time.Second)
+		q.setActiveDispatchBudget(3 * time.Second)
 		q.submit(false, pressureWheel(1, 0, 10))
 		<-entered
 		for seq := 2; seq <= 21; seq++ {
 			q.submit(false, pressureWheel(seq, 0, 10))
 		}
-		time.Sleep(1300 * time.Millisecond)
+		time.Sleep(2*time.Second + time.Nanosecond)
 		synctest.Wait()
 		require.Empty(t, failures)
 		require.Len(t, delivered, 2)
@@ -48,38 +48,34 @@ func TestDedicatedWheelContinuationSurvivesSlowAcknowledgement(t *testing.T) {
 
 func TestDedicatedWheelContinuationRetainsActiveDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		entered := make(chan struct{})
-		failures := make(chan string, 1)
-		calls := 0
-		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) { calls++; close(entered); <-ctx.Done() }, func(reason string) { failures <- reason })
+		var started []int
+		var ended bool
+		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
+			seq := *f.ReliableSeq
+			started = append(started, seq)
+			if seq == 1 {
+				<-ctx.Done()
+				ended = true
+			}
+		}, func(reason string) { t.Errorf("wheel cutoff failed the connection: %q", reason) })
 		defer q.close()
-		q.setActiveDispatchBudget(2 * time.Second)
+		q.setActiveDispatchBudget(3 * time.Second)
 		q.submit(false, pressureWheel(1, 0, 10))
-		<-entered
+		synctest.Wait()
 		q.submit(false, pressureWheel(2, 0, 10))
+		time.Sleep(time.Second)
+		q.submit(false, pressureWheel(3, 0, 20))
 		time.Sleep(2*time.Second - time.Nanosecond)
 		synctest.Wait()
-		select {
-		case failure := <-failures:
-			t.Fatalf("expiry before active deadline: %s", failure)
-		default:
-		}
+		require.False(t, ended, "compatible merge shortened the active deadline")
+		require.Equal(t, []int{1}, started)
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
-		require.Equal(t, "reliable input queue expired", <-failures)
-		// The pre-channel version asserted the failure COUNT (require.Len
-		// == 1); a bare receive only asserts "at least one". Settle the
-		// bubble once more and drain: a second, spurious expiry would
-		// otherwise pass unnoticed. (A sender blocked on the size-1
-		// buffer is durably blocked, so Wait returns and the receive
-		// above frees it.)
+		require.True(t, ended, "compatible merge extended the active deadline")
+		require.Equal(t, []int{1}, started, "waiting batch must not run")
+		q.submit(false, pressureWheel(4, 0, 30))
 		synctest.Wait()
-		select {
-		case extra := <-failures:
-			t.Fatalf("expected exactly one expiry, got a second: %s", extra)
-		default:
-		}
-		require.Equal(t, 1, calls)
+		require.Equal(t, []int{1, 4}, started, "same connection continues without replay")
 	})
 }
 
@@ -90,107 +86,113 @@ func TestDedicatedWheelContinuationBoundariesRemainStrict(t *testing.T) {
 	}{
 		{"direction", func(f *generated.BrowserInputFrame) { v := -10.0; f.DeltaY = &v }},
 		{"position", func(f *generated.BrowserInputFrame) { v := 121.0; f.X = &v }},
-		{"capture", func(f *generated.BrowserInputFrame) {
-			v := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-			f.CaptureId = &v
-		}},
-		{"generation", func(f *generated.BrowserInputFrame) { v := 8; f.CaptureGeneration = &v }},
 		{"modifiers", func(f *generated.BrowserInputFrame) { v := 2; f.Modifiers = &v }},
 		{"click", func(f *generated.BrowserInputFrame) { f.Kind = "mouse_down"; v := 1; f.GestureBarrier = &v }},
 		{"key", func(f *generated.BrowserInputFrame) { f.Kind = "key_down"; v := 1; f.GestureBarrier = &v }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				entered := make(chan struct{})
-				failures := make(chan string, 1)
-				calls := 0
-				q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) { calls++; close(entered); <-ctx.Done() }, func(reason string) { failures <- reason })
+				var started []int
+				var failures []string
+				ended := 0
+				q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
+					started = append(started, *f.ReliableSeq)
+					if *f.ReliableSeq == 1 {
+						<-ctx.Done()
+						ended++
+					}
+				}, func(reason string) { failures = append(failures, reason) })
 				defer q.close()
-				q.setActiveDispatchBudget(2 * time.Second)
+				q.setActiveDispatchBudget(3 * time.Second)
 				q.submit(false, pressureWheel(1, 0, 10))
-				<-entered
+				synctest.Wait()
 				next := pressureWheel(2, 0, 10)
 				tc.change(&next)
 				q.submit(false, next)
-				time.Sleep(time.Second - time.Nanosecond)
+				time.Sleep(3*time.Second - time.Nanosecond)
 				synctest.Wait()
-				select {
-				case failure := <-failures:
-					t.Fatalf("expiry before strict deadline: %s", failure)
-				default:
-				}
+				require.Zero(t, ended, "incompatible waiting input shortened the running budget")
+				require.Equal(t, []int{1}, started)
+				require.Empty(t, failures)
 				time.Sleep(time.Nanosecond)
 				synctest.Wait()
-				require.Equal(t, "reliable input queue expired", <-failures)
-				// The pre-channel version asserted the failure COUNT (require.Len
-				// == 1); a bare receive only asserts "at least one". Settle the
-				// bubble once more and drain: a second, spurious expiry would
-				// otherwise pass unnoticed. (A sender blocked on the size-1
-				// buffer is durably blocked, so Wait returns and the receive
-				// above frees it.)
+				require.Equal(t, 1, ended, "the dissimilar input must not extend the budget")
+				require.Equal(t, []int{1}, started, "waiting input must not run")
+				require.Empty(t, failures, "a scoped drop is not a connection failure")
+				fresh := progressText(0, 3)
+				fresh.GestureBarrier = next.GestureBarrier
+				q.submit(false, fresh)
 				synctest.Wait()
-				select {
-				case extra := <-failures:
-					t.Fatalf("expected exactly one expiry, got a second: %s", extra)
-				default:
-				}
-				require.Equal(t, 1, calls)
+				require.Equal(t, []int{1, 3}, started)
+				require.Empty(t, failures)
 			})
 		})
 	}
 }
 
-func TestDedicatedWheelContinuationLateMixedActionRestoresOldDeadline(t *testing.T) {
+func TestDedicatedWheelAndLateMixedActionShareUniformDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		entered := make(chan struct{})
-		var failures []string
-		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, _ generated.BrowserInputFrame) { close(entered); <-ctx.Done() }, func(reason string) { failures = append(failures, reason) })
+		var ended bool
+		var dispatched []int
+		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, frame generated.BrowserInputFrame) {
+			seq := *frame.ReliableSeq
+			dispatched = append(dispatched, seq)
+			if seq == 1 {
+				<-ctx.Done()
+				ended = true
+			}
+		}, func(reason string) { t.Errorf("mixed input failed the connection: %q", reason) })
 		defer q.close()
-		q.setActiveDispatchBudget(2 * time.Second)
+		q.setActiveDispatchBudget(3 * time.Second)
 		q.submit(false, pressureWheel(1, 0, 10))
-		<-entered
+		synctest.Wait()
 		q.submit(false, pressureWheel(2, 0, 10))
 		time.Sleep(1100 * time.Millisecond)
+		q.submit(false, releaseBudgetFrame("key_down", 3, 1))
+		time.Sleep(1900*time.Millisecond - time.Nanosecond)
 		synctest.Wait()
-		require.Empty(t, failures)
-		next := pressureWheel(3, 0, 10)
-		next.Kind = "key_down"
-		barrier := 1
-		next.GestureBarrier = &barrier
-		q.submit(false, next)
+		require.False(t, ended, "late mixed input shortened the running deadline")
+		require.Equal(t, []int{1}, dispatched)
+		time.Sleep(time.Nanosecond)
 		synctest.Wait()
-		require.Equal(t, []string{"reliable input queue expired"}, failures, "mixed input must not inherit wheel-only admission")
+		require.True(t, ended, "late mixed input extended the running deadline")
+		require.Equal(t, []int{1}, dispatched, "waiting wheel and key must be dropped, not replayed")
 	})
 }
 
-func TestDedicatedWheelContinuationHeldInputRemainsStrict(t *testing.T) {
+func TestDedicatedWheelWithHeldInputUsesUniformDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		entered := make(chan struct{})
-		var failures []string
+		var delivered []string
+		var ended bool
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
-			if f.Kind == "key_down" {
-				return
+			delivered = append(delivered, f.Kind)
+			if f.Kind == "wheel" {
+				<-ctx.Done()
+				ended = true
 			}
-			close(entered)
-			<-ctx.Done()
-		}, func(reason string) { failures = append(failures, reason) })
+		}, func(reason string) { t.Errorf("wheel with held input failed the connection: %q", reason) })
 		defer q.close()
-		q.setActiveDispatchBudget(2 * time.Second)
-		key := pressureWheel(1, 0, 10)
-		key.Kind = "key_down"
+		q.setActiveDispatchBudget(3 * time.Second)
+		q.submit(false, releaseBudgetFrame("key_down", 1, 1))
+		synctest.Wait()
 		barrier := 1
-		key.GestureBarrier = &barrier
-		q.submit(false, key)
+		for seq := 2; seq <= 3; seq++ {
+			item := pressureWheel(seq, 0, 10)
+			item.GestureBarrier = &barrier
+			q.submit(false, item)
+			synctest.Wait()
+		}
+		time.Sleep(3*time.Second - time.Nanosecond)
 		synctest.Wait()
-		first := pressureWheel(2, 0, 10)
-		first.GestureBarrier = &barrier
-		q.submit(false, first)
-		<-entered
-		next := pressureWheel(3, 0, 10)
-		next.GestureBarrier = &barrier
-		q.submit(false, next)
-		time.Sleep(time.Second)
+		require.False(t, ended, "held input must not shorten the wheel's budget")
+		require.Equal(t, []string{"key_down", "wheel"}, delivered)
+		time.Sleep(time.Nanosecond)
 		synctest.Wait()
-		require.Equal(t, []string{"reliable input queue expired"}, failures)
+		require.True(t, ended)
+		fresh := progressText(0, 4)
+		fresh.GestureBarrier = &barrier
+		q.submit(false, fresh)
+		synctest.Wait()
+		require.Equal(t, []string{"key_down", "wheel", "text"}, delivered)
 	})
 }

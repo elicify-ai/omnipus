@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -72,8 +71,8 @@ func TestBrowserInputTimingCounterBoundaries(t *testing.T) {
 
 func TestBrowserInputTimingUsesLocalOffsetsAndRedactsPayload(t *testing.T) {
 	var seq atomic.Uint64
-	sensitive := "private URL, typed text, or supplied capture identifier"
-	frame := generated.BrowserInputFrame{Kind: "mouse_up", CaptureId: &sensitive, Text: &sensitive, Url: &sensitive}
+	sensitive := "private URL or typed text"
+	frame := generated.BrowserInputFrame{Kind: "mouse_up", Text: &sensitive, Url: &sensitive}
 	origin := time.Unix(100, 0)
 	p := newBrowserInputTiming(true, &seq, frame, origin)
 	require.NotNil(t, p)
@@ -95,13 +94,10 @@ func TestBrowserInputTimingUsesLocalOffsetsAndRedactsPayload(t *testing.T) {
 	p.mark("cdp_done")
 	now = origin.Add(40 * time.Millisecond)
 	p.finish()
-	require.Equal(t, map[string]any{"input_ordinal": uint64(1), "kind": "mouse_up", "input_epoch": 0, "control_epoch": 0, "reliable_seq": 0, "hover_seq": 0, "first_reliable_seq": 0, "last_reliable_seq": 0, "input_count": 1, "capture_id": "", "capture_generation": 0, "received_unix_ms": int64(100000), "stage_offsets_ms": map[string]float64{"queue_started": 10, "cdp_start": 25, "cdp_done": 37, "finished": 40}, "outcome": "not_dispatched"}, record)
+	require.Equal(t, map[string]any{"input_ordinal": uint64(1), "kind": "mouse_up", "input_epoch": 0, "control_epoch": 0, "reliable_seq": 0, "hover_seq": 0, "first_reliable_seq": 0, "last_reliable_seq": 0, "input_count": 1, "received_unix_ms": int64(100000), "stage_offsets_ms": map[string]float64{"queue_started": 10, "cdp_start": 25, "cdp_done": 37, "finished": 40}, "outcome": "not_dispatched"}, record)
 	raw, err := json.Marshal(record)
 	require.NoError(t, err)
 	require.NotContains(t, string(raw), sensitive)
-	valid := strings.Repeat("a", 64)
-	frame.CaptureId = &valid
-	require.Equal(t, valid, newBrowserInputTiming(true, &seq, frame, origin).captureID)
 }
 
 func TestBrowserInputTimingQueuedDiscardIsReported(t *testing.T) {

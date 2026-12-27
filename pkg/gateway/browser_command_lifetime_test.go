@@ -109,7 +109,7 @@ func TestBrowserConnectionCloseUnblocksReaderWithoutPeerCooperation(t *testing.T
 func TestBrowserInputConverterPreservesPositiveCaptureClaims(t *testing.T) {
 	id := "capture-proof"
 	for _, n := range []int{-1, 0, 37} {
-		frame := generated.BrowserInputFrame{Kind: "mouse_move", CaptureId: &id, CaptureGeneration: &n}
+		frame := generated.BrowserInputFrame{Kind: "mouse_move"}
 		in := browserInputFrameToLiveInput(frame)
 		require.Equal(t, id, in.CaptureID)
 		want := uint64(0)

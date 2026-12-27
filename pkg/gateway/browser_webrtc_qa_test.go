@@ -249,138 +249,51 @@ func newQAInputHarness(t *testing.T, dcRecorder func(viewerID string, raw []byte
 // in the queue/worker path) rather than ordinary scheduling noise.
 const testInputDispatchBudget = 300 * time.Millisecond
 
-// TestWebRTCInputRoundTrip_LatencyAndPayloadIntegrity closes the two gaps
-// TestWebRTCEndToEndInProcess's assertion (c) deliberately left open — see
-// that test's own doc comment: "observed at the deepest seam reachable...";
-// it only asserts dcFramesObserved > 0 (SOME frame arrived), never that the
-// frame RECEIVED is the frame SENT, and never measures how long the round
-// trip took. This test asserts both, over the SAME real
-// DC -> queue -> worker -> contextual input sink production path, and sends a
-// SECOND, differently-valued frame to prove the sink is not echoing a
-// hardcoded/constant payload (a differentiation check — two different
-// inputs must produce two differently-shaped observations).
+// Exercise the real dedicated channel, binary decode, and the actual Chrome
+// command payload at the CDP edge. Two distinct inputs guard against an echo
+// or hard-coded delivery, with the original 300 ms dispatch threshold.
 func TestWebRTCInputRoundTrip_LatencyAndPayloadIntegrity(t *testing.T) {
-	type observedFrame struct {
-		viewerID string
-		raw      []byte
-		at       time.Time
+	type dispatched struct {
+		method string
+		params map[string]json.RawMessage
+		at     time.Time
 	}
-	recvCh := make(chan observedFrame, 4)
-	h := newQAInputHarness(t, func(viewerID string, raw []byte) {
-		recvCh <- observedFrame{viewerID: viewerID, raw: append([]byte(nil), raw...), at: time.Now()}
+	commands := make(chan dispatched, 4)
+	c := openGatewayInputClient(t, func(method string, params map[string]json.RawMessage) (bool, string) {
+		commands <- dispatched{method, params, time.Now()}
+		return false, ""
 	})
-
-	recvNext := func(timeout time.Duration) observedFrame {
-		t.Helper()
-		select {
-		case f := <-recvCh:
-			return f
-		case <-time.After(timeout):
-			t.Fatal("input frame never reached contextual input sink")
-			return observedFrame{}
+	for _, tc := range []struct {
+		method, raw string
+		want        map[string]any
+	}{
+		{"Input.dispatchMouseEvent", `{"kind":"mouse_down","button":"left","x":123.5,"y":19.25,"capture_width":800,"capture_height":600,"modifiers":9}`,
+			map[string]any{"type": "mousePressed", "button": "left", "x": 123.5, "y": 19.25, "modifiers": float64(9)}},
+		{"Input.dispatchKeyEvent", `{"kind":"key_down","key":"ArrowLeft","code":"ArrowLeft","key_code":37}`,
+			map[string]any{"type": "rawKeyDown", "key": "ArrowLeft", "code": "ArrowLeft", "windowsVirtualKeyCode": float64(37)}},
+	} {
+		seq := 1
+		if tc.method == "Input.dispatchKeyEvent" {
+			seq = 2
 		}
+		afterSend := time.Now()
+		c.send(t, seq, seq, tc.raw)
+		select {
+		case got := <-commands:
+			require.Equal(t, tc.method, got.method)
+			for key, want := range tc.want {
+				var value any
+				require.NoError(t, json.Unmarshal(got.params[key], &value), "CDP parameter %s", key)
+				require.Equal(t, want, value, "CDP parameter %s", key)
+			}
+			if seq == 2 {
+				require.NotContains(t, got.params, "x", "key must not reuse pointer coordinates")
+			}
+			require.Less(t, got.at.Sub(afterSend), testInputDispatchBudget)
+		case <-c.ctx.Done():
+			t.Fatal("dedicated input did not reach Chrome")
+		}
+		require.Equal(t, gatewayInputReceipt(8, seq, false), c.next(t))
 	}
-
-	// --- Frame 1: a distinctive payload unlikely to collide with any
-	// zero-value default — non-integer coordinates and a modifiers bit
-	// combination (Alt=1 | Shift=8 = 9, per browser.LiveInput's documented
-	// bit field: Alt=1, Ctrl=2, Meta=4, Shift=8). ---
-	x1, y1 := 123.456, -987.654
-	modifiers1 := 9
-	frame1 := generated.BrowserInputFrame{
-		Type:      "browser_input",
-		Kind:      "mouse_move",
-		X:         &x1,
-		Y:         &y1,
-		Modifiers: &modifiers1,
-	}
-	data1, err := json.Marshal(frame1)
-	require.NoError(t, err)
-
-	sendAt1 := time.Now()
-	require.NoError(t, h.viewer.inputDC.SendText(string(data1)))
-	got1 := recvNext(e2eWait)
-	elapsed1 := got1.at.Sub(sendAt1)
-
-	// (a) Payload integrity: byte-for-byte AND field-for-field.
-	require.Equal(t, string(data1), string(got1.raw),
-		"sink must receive the EXACT bytes sent, byte for byte — not a re-encoded or hardcoded substitute")
-	var decoded1 generated.BrowserInputFrame
-	require.NoError(t, json.Unmarshal(got1.raw, &decoded1))
-	require.Equal(t, "mouse_move", decoded1.Kind)
-	require.NotNil(t, decoded1.X)
-	require.NotNil(t, decoded1.Y)
-	require.Equal(t, x1, *decoded1.X)
-	require.Equal(t, y1, *decoded1.Y)
-	require.NotNil(t, decoded1.Modifiers)
-	require.Equal(t, modifiers1, *decoded1.Modifiers)
-	require.NotEmpty(t, got1.viewerID)
-
-	// (b) Latency budget.
-	require.Lessf(
-		t,
-		elapsed1,
-		testInputDispatchBudget,
-		"input dispatch took %s, want < %s (see testInputDispatchBudget's doc comment for the evidence behind this budget)",
-		elapsed1,
-		testInputDispatchBudget,
-	)
-	t.Logf(
-		"OBSERVED input round-trip dispatch latency (frame 1, mouse_move): %s (budget %s)",
-		elapsed1,
-		testInputDispatchBudget,
-	)
-
-	// --- Frame 2: a DIFFERENT kind, DIFFERENT field set, no coordinates at
-	// all — a hardcoded/stubbed sink that just echoed frame 1's shape back
-	// (or ignored its input entirely) would fail one of the assertions
-	// below. This is the anti-shortcut "differentiation" check: two
-	// different inputs must produce two differently-shaped observations. ---
-	key2 := "a"
-	code2 := "KeyA"
-	keyCode2 := 65
-	frame2 := generated.BrowserInputFrame{
-		Type:    "browser_input",
-		Kind:    "key_down",
-		Key:     &key2,
-		Code:    &code2,
-		KeyCode: &keyCode2,
-	}
-	data2, err := json.Marshal(frame2)
-	require.NoError(t, err)
-
-	sendAt2 := time.Now()
-	require.NoError(t, h.viewer.inputDC.SendText(string(data2)))
-	got2 := recvNext(e2eWait)
-	elapsed2 := got2.at.Sub(sendAt2)
-
-	require.Equal(t, string(data2), string(got2.raw))
-	var decoded2 generated.BrowserInputFrame
-	require.NoError(t, json.Unmarshal(got2.raw, &decoded2))
-	require.Equal(t, "key_down", decoded2.Kind)
-	require.NotEqual(
-		t,
-		decoded1.Kind,
-		decoded2.Kind,
-		"the two frames must be observed as genuinely different, not a hardcoded echo",
-	)
-	require.Nil(
-		t,
-		decoded2.X,
-		"key_down frame must carry no X — a hardcoded responder echoing frame 1's shape would fail this",
-	)
-	require.NotNil(t, decoded2.Key)
-	require.Equal(t, key2, *decoded2.Key)
-	require.NotNil(t, decoded2.Code)
-	require.Equal(t, code2, *decoded2.Code)
-	require.NotNil(t, decoded2.KeyCode)
-	require.Equal(t, keyCode2, *decoded2.KeyCode)
-
-	require.Lessf(t, elapsed2, testInputDispatchBudget,
-		"second frame's input dispatch took %s, want < %s", elapsed2, testInputDispatchBudget)
-	t.Logf(
-		"OBSERVED input round-trip dispatch latency (frame 2, key_down): %s (budget %s)",
-		elapsed2,
-		testInputDispatchBudget,
-	)
+	require.Empty(t, commands)
 }

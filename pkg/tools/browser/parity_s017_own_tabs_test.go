@@ -187,7 +187,6 @@ func (w *parityWheel) personInput(t *testing.T, in LiveInput) {
 			w.capture.CommitFrameBoundary(f.Generation, f.TargetID, w.frameTS)
 			f = w.capture.FrameState()
 		}
-		in.CaptureID, in.CaptureGeneration = f.CaptureID, f.Generation
 		err := w.mgr.Live().Input(sid, "person", in)
 		if err == nil {
 			return
