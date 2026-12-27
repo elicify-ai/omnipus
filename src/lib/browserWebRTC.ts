@@ -31,6 +31,7 @@ import { startBrowserVideoDiagnostics } from './browserVideoDiagnostics'
 //   - no answer within the current answer timeout of sending the offer (see
 //     `hasConnectedOnce`/`firstAnswerTimeoutMs` below — it is NOT always
 //     `answerTimeoutMs`)
+//   - the server closing the "input" data channel of a connected peer
 //   - ICE connection state 'failed'
 //   - ICE connection state 'disconnected' for longer than `disconnectedGraceMs`
 //     (default 15s) without recovering to 'connected'/'completed'
@@ -169,6 +170,8 @@ interface BrowserWebRTCStateSignal { // not-wire-format: locally widened view of
    * classifies, this explains. */
   reason_detail?: string
   active?: boolean
+  /** The offer this frame is about, if the gateway names one. */
+  offer_id?: number
 }
 
 export const DEFAULT_STUN_SERVER = 'stun:stun.l.google.com:19302'
@@ -704,8 +707,11 @@ export class BrowserWebRTCSession {
    * session had already connected: an ordinary in-flight `offering` attempt
    * with `active:false` and NO reason is still treated as ambiguous/benign
    * rather than assumed to be a failure.
+   *
+   * A frame about an older offer says nothing about the current one.
    */
   applyState(frame: BrowserWebRTCStateSignal): void {
+    if (frame.offer_id !== undefined && frame.offer_id !== this.offerId) return
     if (!frame.available) {
       if (this._state === 'offering' || this._state === 'connected') {
         this._fallback(frame.reason ?? 'unavailable', frame.reason_detail)
@@ -934,7 +940,13 @@ export class BrowserWebRTCSession {
   private _wireInputChannel(dc: RTCDataChannel): void {
     this.inputChannel = dc
     dc.onopen = () => this.inputOpenCb?.()
-    dc.onclose = () => this.inputCloseCb?.()
+    dc.onclose = () => {
+      this.inputCloseCb?.()
+      // The gateway closes this channel together with the viewer's peer, and
+      // the browser reports that long before ICE notices. Our own teardown
+      // clears `inputChannel` first, so it never gets here.
+      if (this.inputChannel === dc && this._state === 'connected') this._fallback('closed-by-server')
+    }
     // No onerror handling beyond the readyState-gated `sendInput` return —
     // a channel error surfaces to the caller as "DC not open, use WS" the
     // next time it tries to send, with no separate error plumbing needed.
@@ -1059,13 +1071,14 @@ export class BrowserWebRTCSession {
       this.cancelIceGathering()
       this.cancelIceGathering = null
     }
-    if (this.inputChannel) {
+    const inputChannel = this.inputChannel
+    this.inputChannel = null
+    if (inputChannel) {
       try {
-        this.inputChannel.close()
+        inputChannel.close()
       } catch {
         // best-effort
       }
-      this.inputChannel = null
     }
     const pc = this.pc
     this.pc = null
