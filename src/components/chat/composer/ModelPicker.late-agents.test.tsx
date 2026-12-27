@@ -171,8 +171,8 @@ const AGENT_JIM = {
   status: 'idle', description: 'Orchestrator', // no model — point 4's agent without one
 }
 const DEFAULT_AGENTS = [AGENT_MIA, AGENT_REX, AGENT_JIM]
-// The reloaded list's mia default is deliberately DIFFERENT — row 10 must keep
-// the seeded value anyway ("as today").
+// The reloaded list's mia default is deliberately DIFFERENT — the seeded value must keep
+// its value anyway ("as today").
 const RELOADED_AGENTS = [
   { ...AGENT_MIA, model: 'x-ai/renamed-default' },
   AGENT_REX,
@@ -414,7 +414,7 @@ async function stageEmptyModelListLateAgents(client: QueryClient) {
   return agents
 }
 
-/** The worst case for row 6: nothing has arrived yet. Returns the held
+/** The worst case, nothing has arrived yet: returns the held
  *  answers so the test releases them in its own order. A later-mounted
  *  EffortControl refetches the catalogue on mount ('always'), so the catalogue
  *  gets a second staged answer for that moment. */
@@ -532,7 +532,7 @@ afterEach(() => {
   for (const client of clients.splice(0)) client.clear()
 })
 
-// ── Row 1: effort control appears once agents land — RED on pre-change code ──
+// ── Effort control appears once agents land — RED on pre-change code ─────────
 
 describe('ModelPicker — the agents answer arrives last', () => {
   it('the effort control appears with the agent\'s model and its provider once the list lands', async () => {
@@ -559,10 +559,10 @@ describe('ModelPicker — the agents answer arrives last', () => {
     )
   })
 
-  // Guard: control row for row 1: the SAME assertions in the normal order
-  // (cache warm at mount). Red would mean the harness or fixtures are broken,
-  // not the code.
-  it('the normal order (cache warm at mount) reaches the same state — control row', async () => {
+  // Guard: control case for the late arrival: the SAME assertions in the normal
+  // order (cache warm at mount). Red would mean the harness or fixtures are
+  // broken, not the code.
+  it('the normal order (cache warm at mount) reaches the same state — control case', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     openChat('sess-warm-open')
@@ -783,8 +783,8 @@ describe('ModelPicker — an agent the seed cannot resolve', () => {
 
 // ── Point 5: once set, later data does not change it — RED on pre-change code ──
 //
-// RED on the pre-change code (first-load half). This row and the history-loads
-// row below set up near-identical message arrays with opposite expectations —
+// RED on the pre-change code (first-load half). This case and the history-loads
+// case below set up near-identical message arrays with opposite expectations —
 // the chat can tell them apart ONLY by history.historyLoaded (set by
 // history-merge.ts). Here the history is loaded FIRST (historyLoaded true),
 // and the later message is LIVE traffic; the seeded value stays whatever the
@@ -891,7 +891,7 @@ describe('ModelPicker — the __pending first-send rules under late answers', ()
 // Messages arriving late must not leave the agent default showing instead of
 // the last model used in the chat. The load runs through the REAL read path
 // (historyLoaded false -> true, history-merge.ts), which is exactly what
-// distinguishes this row from the live-message freeze row above. RED on the
+// distinguishes this case from the live-message freeze case above. RED on the
 // pre-change code: the value stays the default because the seed effect's
 // seed-key guard returns before looking at the transcript.
 describe('ModelPicker — the chat history arrives after the seed', () => {
@@ -1064,6 +1064,105 @@ describe('ModelPicker — back to the agent default while the history is loading
     expect(field).toHaveValue(typed)
     const storedAfterHistory = JSON.parse(localStorage.getItem('omnipus.sessionModelChoice.v1') ?? '{}') as Record<string, { model?: string }>
     expect(storedAfterHistory['sess-clear-then-type']?.model).toBe(typed)
+  })
+})
+
+// ── Emptying the model field ──────────────────────────────────────────────────
+//
+// Sources of the expected values (not the implementation):
+//   - docs/using-omnipus-ui.md, "Choosing a model and its effort": the chat's
+//     effort choice is kept per chat together with the chat's model choice and
+//     starts again at Not set; docs/providers-and-models.md, "The model a chat
+//     keeps": returning to the agent's default is how a chat stops using a
+//     picked model.
+//   - The screen requirements for the model/effort picker: emptying the field
+//     clears the chosen model and effort, shows the notice "Reverted to agent
+//     default for next message", and makes the next message carry no model
+//     choice.
+describe('ModelPicker — emptying the model field', () => {
+  it('drops the chosen effort and the model, so the next message carries neither', async () => {
+    const user = userEvent.setup()
+    const client = makeClient()
+    await stageWarmEmptyModelList(client)
+    openChat('sess-empty-drops-effort')
+    renderPicker(client)
+    await settleWithinAct()
+
+    // Choose a model by its full name (the list is empty, so the manual text
+    // field is the way in) and choose effort High.
+    const field = await openManualModelField(user)
+    await user.clear(field)
+    await user.type(field, 'openai/gpt-4o')
+    await settleWithinAct()
+    expect(useChatStore.getState().nextModel, 'instrument: the typed model is set').toBe('openai/gpt-4o')
+    const chip = await waitForChip()
+    await user.click(chip)
+    await user.click(screen.getByRole('radio', { name: 'High' }))
+    await vi.waitFor(() => expect(useChatStore.getState().nextEffort).toBe('high'))
+    expect(useChatStore.getState().nextEffortByCommand).toBe(false)
+    expect(screen.getByTestId('effort-chip').textContent).toBe('High')
+
+    // Empty the field.
+    await user.clear(field)
+    await settleWithinAct()
+    expect(screen.getByRole('textbox', { name: 'Model slug' })).toHaveValue('')
+    expect(useChatStore.getState().nextModel, 'the model is cleared').toBeNull()
+    expect(useChatStore.getState().nextModelProvider, 'the model provider is cleared').toBeNull()
+    expect(useChatStore.getState().nextEffort, 'the chosen effort is cleared with the model').toBe('')
+    expect(useChatStore.getState().nextEffortByCommand, 'no command-set effort is left behind').toBe(false)
+    expect(screen.queryByTestId('effort-chip')).not.toBeInTheDocument()
+
+    // Send: the request carries no model and no effort.
+    const sent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(sent), isConnected: true }) })
+    act(() => { useChatStore.getState().sendMessage('message after emptying the field', modelChoiceNow()) })
+    const messages = recordedMessages(sent)
+    expect(messages, 'instrument: the message really went out').toHaveLength(1)
+    expect(messages[0].content).toBe('message after emptying the field')
+    expect(messages[0].metadata?.model_name, 'the next message names no model').toBeUndefined()
+    expect(messages[0].metadata?.provider, 'the next message names no provider').toBeUndefined()
+    expect(messages[0].metadata?.reasoning_effort, 'the next message carries no effort').toBeUndefined()
+  })
+
+  it('shows the reverted notice and names no model on the next request after a send and emptying the field', async () => {
+    const user = userEvent.setup()
+    const client = makeClient()
+    await stageWarmEmptyModelList(client)
+    openChat('sess-empty-after-send')
+    renderPicker(client)
+    await settleWithinAct()
+
+    // Pick another model than the agent's default and send with it.
+    const field = await openManualModelField(user)
+    await user.clear(field)
+    await user.type(field, 'openai/gpt-4o')
+    await settleWithinAct()
+    expect(useChatStore.getState().nextModel, 'instrument: another model is chosen').toBe('openai/gpt-4o')
+    const sent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(sent), isConnected: true }) })
+    act(() => { useChatStore.getState().sendMessage('first message with another model', modelChoiceNow()) })
+    const firstMessages = recordedMessages(sent)
+    expect(firstMessages, 'instrument: the first message really went out').toHaveLength(1)
+    expect(firstMessages[0].metadata?.model_name, 'instrument: the first request names the chosen model').toBe('openai/gpt-4o')
+
+    // Clear earlier toasts so the check below proves this empty step adds the notice.
+    act(() => { useUiStore.setState({ toasts: [] }) })
+
+    await user.clear(field)
+    await settleWithinAct()
+    expectRevertedToast()
+    expect(useChatStore.getState().nextModel, 'the model is cleared').toBeNull()
+    expect(screen.getByRole('textbox', { name: 'Model slug' })).toHaveValue('')
+
+    // The next request names no model.
+    const nextSent: ClientFrame[] = []
+    act(() => { useConnectionStore.setState({ connection: fakeConnection(nextSent), isConnected: true }) })
+    act(() => { useChatStore.getState().sendMessage('next message after the notice', modelChoiceNow()) })
+    const nextMessages = recordedMessages(nextSent)
+    expect(nextMessages, 'instrument: the next message really went out').toHaveLength(1)
+    expect(nextMessages[0].content).toBe('next message after the notice')
+    expect(nextMessages[0].metadata?.model_name, 'the next request names no model').toBeUndefined()
+    expect(nextMessages[0].metadata?.reasoning_effort, 'the next request carries no effort').toBeUndefined()
   })
 })
 
@@ -1363,7 +1462,7 @@ describe('ModelPicker — the history-load rule set', () => {
     await vi.waitFor(() => expect(useChatStore.getState().nextEffort).toBe('high'))
 
     // The chat's own history lands before the leave, ending on a DIFFERENT
-    // model than the pick — a load must not touch an explicit pick (row d).
+    // model than the pick — a load must not touch an explicit pick.
     gates.stageResolved('history', stagedPage('sess-return-pick', [{ rank: 14, model: 'z-ai/glm-5.2' }]))
     await act(async () => { await useChatStore.getState().loadLatestHistory('sess-return-pick') })
     await settleWithinAct()
@@ -1401,14 +1500,14 @@ describe('ModelPicker — the history-load rule set', () => {
 // Behaviour under test (source: docs/providers-and-models.md, "The model a chat
 // keeps"): a model or effort chosen while the chat's messages are loading is
 // kept after the history arrives.
-//   Row 1: a model chosen via `/model` before the chat's history loads stays X
-//     after a history with another model arrives — in the field and on the next
-//     message sent. "A model or effort you choose, or a model you send a
-//     message with, while those messages are loading is kept instead."
-//   Row 2: `/effort high` or the effort field used alone before the history
-//     loads keeps High after the history arrives, if the model allows it.
-//   Row 4: a message sent with model X, then only the agent changes in the same
-//     chat — X stays.
+//   A model chosen via `/model` before the chat's history loads stays X after a
+//     history with another model arrives — in the field and on the next message
+//     sent. "A model or effort you choose, or a model you send a message with,
+//     while those messages are loading is kept instead."
+//   `/effort high` or the effort field used alone before the history loads
+//     keeps High after the history arrives, if the model allows it.
+//   A message sent with model X, then only the agent changes in the same chat —
+//     X stays.
 //
 // Action paths: `/model` in the web composer is a client command that opens
 // the composer selector (setModelSelectorOpen(true)); the person then picks X.
@@ -1417,8 +1516,8 @@ describe('ModelPicker — the history-load rule set', () => {
 // aria-label/text, or exact wire field value.
 
 describe('ModelPicker: the model and effort fields', () => {
-  // Row 1 (guard): passes on today's product and must stay green.
-  it('row 1 (guard): the model chosen via /model before the history loads stays X in the field and on the next message', async () => {
+  // Guard: passes on today's product and must stay green.
+  it('the model chosen via /model before the history loads stays X in the field and on the next message', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     const sid = 'sess-row1-model-before-history'
@@ -1456,8 +1555,8 @@ describe('ModelPicker: the model and effort fields', () => {
     expect(messages[0].metadata?.model_name).toBe('openai/gpt-4o')
   })
 
-  // Row 2 (chip alone): High chosen before the history loads stays High.
-  it('row 2 (chip alone): High chosen with the effort chip before the history loads stays High after another model\'s history arrives', async () => {
+  // Effort chip alone: High chosen before the history loads stays High.
+  it('High chosen with the effort chip before the history loads stays High after another model\'s history arrives', async () => {
     const user = userEvent.setup()
     const client = makeClient()
     await stageWarmCache(client)
@@ -1498,8 +1597,8 @@ describe('ModelPicker: the model and effort fields', () => {
     expect(messages[0].metadata?.reasoning_effort).toBe('high')
   })
 
-  // Row 2 (/effort command): `/effort high` before the history loads stays High.
-  it('row 2 (/effort command): /effort high before the history loads stays High after another model\'s history arrives', async () => {
+  // /effort command: `/effort high` before the history loads stays High.
+  it('/effort high before the history loads stays High after another model\'s history arrives', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     const sid = 'sess-row2-effort-command-before-history'
@@ -1550,8 +1649,8 @@ describe('ModelPicker: the model and effort fields', () => {
     }
   })
 
-  // Row 4 (guard): a message sent with X keeps X when only the agent changes.
-  it('row 4: a message sent with X, then only the agent changes in the same chat — X stays in the field and on the next message', async () => {
+  // Guard: a message sent with X keeps X when only the agent changes.
+  it('a message sent with X, then only the agent changes in the same chat — X stays in the field and on the next message', async () => {
     const client = makeClient()
     await stageWarmCache(client)
     const sid = 'sess-row4-sent-agent-switch'
