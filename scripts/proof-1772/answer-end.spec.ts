@@ -33,6 +33,9 @@ const STEPS = (process.env.STEPS ?? '0').split(',').map(Number)
 // moved under it, older messages have been loaded since, and the person reads
 // below a stretch whose rows were never drawn. The position noted under the first
 // panel lies in that stretch.
+// TURN=yes: the phone is turned and back before the second panel, so that the
+// list forgets every row height and the rows at the noted position are not measured.
+const TURN = process.env.TURN === 'yes'
 const CASE = process.env.CASE === 'earlier' ? 'earlier' : 'steps'
 const WINDOW_MS = 25
 const VALID_WANTED = 3
@@ -425,10 +428,16 @@ test.describe('a panel was open before', () => {
         await page.mouse.wheel(0, 400)
         await page.waitForTimeout(50)
       }
+      if (TURN) {
+        await page.setViewportSize({ width: 812, height: 375 })
+        await page.waitForTimeout(1000)
+        await page.setViewportSize({ width: 375, height: 812 })
+      }
       await page.waitForTimeout(1500)
       const line = await pickLine(page)
       const last = await fresh()
       expect(enough(last), 'SETUP: the noted position still lies in a stretch never drawn').toBe(true)
+      if (TURN) console.log(`setup: after turning, height ${last.sh}, reading at ${Math.round(last.st)}, never drawn above ${Math.round(last.end)}`)
       expect(last.st, 'SETUP: the person reads below that stretch').toBeGreaterThan(last.end)
       expect(await page.evaluate(() => window.__rec.noted), 'SETUP: the noted position is still the one from the first panel').toBe(noted)
 
@@ -456,12 +465,13 @@ test.describe('a panel was open before', () => {
         const rows = [...list.querySelectorAll('[data-index]')].map(row => Math.round(row.getBoundingClientRect().height))
         return { rows, grown: list.scrollHeight - heightBefore }
       }, [LIST, noted!] as [string, number])
-      console.log(`TRY ${JSON.stringify({ version: process.env.PROOF_VERSION ?? '?', earlier: true, panel: PANEL, try: testInfo.repeatEachIndex + 1, jumped, noted: Math.round(noted!), neverDrawnAbove: Math.round(last.end), movedOpen, heights,
+      console.log(`TRY ${JSON.stringify({ version: process.env.PROOF_VERSION ?? '?', earlier: true, panel: `${PANEL}${TURN ? ', phone turned before' : ''}`, try: testInfo.repeatEachIndex + 1, jumped, noted: Math.round(noted!), neverDrawnAbove: Math.round(last.end), movedOpen, heights,
         line: line.id, before, open, at1, at5, opened: Math.round(opened - close), trace })}`)
       expect(model.evidence.errors, 'SETUP: the stand-in model saw only its own prompts').toEqual([])
       expect(movedOpen, 'the list does not move while the panel is open').toBeLessThanOrEqual(1)
       expect([at1.moved, at5.moved].map(moved => moved === null ? 'line gone' : Math.abs(moved) > 1 ? `${moved} px` : 'kept'), 'the line a person reads stays where it was within 1 px').toEqual(['kept', 'kept'])
-      expect(heights.grown, 'SETUP: the rows at the noted position are clearly taller than the list had assumed').toBeGreaterThan(1000)
+      // Only for the second step: without it the rows' real heights are known already, which is no obstacle to the first.
+      if (TURN) expect(Math.abs(at5.sh - before.sh) + Math.abs(heights.grown), 'SETUP: the rows at the noted position were not measured before').toBeGreaterThan(1000)
     } finally {
       try { if (gateway) { await gateway.kill9(); await gateway.stop() } } finally { await model.close() }
     }

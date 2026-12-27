@@ -55,7 +55,11 @@
 # a helper's collapsed line is expanded and collapsed, twenty shapes per pass
 #done expand-shapes release*3,ours*2 gateway npx playwright test scripts/proof-1772/expand.spec.ts --config scripts/proof-1772/answer-end.config.ts
 # the Back rows with the corrected wheel check, and all side panel rows once
-back2-check ours check bash scripts/proof-1772/back-check.sh
-back2-phone release*3,ours*10 gateway ROWS="back button: a chat|at phone width" bash scripts/proof-1772/back.sh
-back2-wide release*3,ours*10 gateway ROWS="back button.*at a wide screen" bash scripts/proof-1772/back.sh
-panel-all-2 ours gateway bash scripts/proof-1772/panel.sh
+#done back2-check ours check bash scripts/proof-1772/back-check.sh
+#done back2-phone release*3,ours*10 gateway ROWS="back button: a chat|at phone width" bash scripts/proof-1772/back.sh
+#done back2-wide release*3,ours*10 gateway ROWS="back button.*at a wide screen" bash scripts/proof-1772/back.sh
+#done panel-all-2 ours gateway bash scripts/proof-1772/panel.sh
+# a large chat, two panel rounds through the menu; then the same with all row heights forgotten
+earlier-library release*3,E*5,ours*20 gateway CASE=earlier PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+earlier-turned-library E*3,ours*3 gateway CASE=earlier TURN=yes PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+earlier-turned-browser E*3,ours*3 gateway CASE=earlier TURN=yes PANEL=browser npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
