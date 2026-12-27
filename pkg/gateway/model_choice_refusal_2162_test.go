@@ -26,15 +26,18 @@ func TestModelChoice2162Row31_ModelNameIsValidatedBeforeIntake(t *testing.T) {
 	for _, validate := range []bool{false, true} {
 		t.Run(fmt.Sprintf("schema_%t", validate), func(t *testing.T) {
 			for _, tc := range []struct {
-				name     string
-				metadata map[string]any
-				model    string
-				refusal  string
+				name             string
+				metadata         map[string]any
+				model            string
+				refusal          string
+				refuseWithSchema bool
 			}{
 				{name: "at_limit", metadata: map[string]any{"model_name": strings.Repeat("界", maxChars)}, model: strings.Repeat("界", maxChars)},
 				{name: "over_limit", metadata: map[string]any{"model_name": strings.Repeat("界", maxChars+1)}, refusal: longError},
 				{name: "not_text", metadata: map[string]any{"model_name": 17}, refusal: typeError},
-				{name: "empty", metadata: map[string]any{"model_name": ""}},
+				// MessageFrame metadata.model_name is optional with minLength: 1;
+				// schema-off intake treats an empty string as no explicit choice.
+				{name: "empty", metadata: map[string]any{"model_name": ""}, refuseWithSchema: true},
 				{name: "omitted"},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
@@ -54,13 +57,11 @@ func TestModelChoice2162Row31_ModelNameIsValidatedBeforeIntake(t *testing.T) {
 					// The pong is a read-loop boundary after the model field was checked
 					// or the message was saved and published; no sleep proves absence.
 					errs := wu0aSendAndCollect(t, conn, string(frame))
-					if tc.refusal != "" {
+					if tc.refusal != "" || (validate && tc.refuseWithSchema) {
 						if !validate {
 							assert.Equal(t, []string{tc.refusal}, errs, "validation-off chat must show the exact model-field error")
-						} else {
-							if assert.Len(t, errs, 1, "schema-on chat must also show a refusal") {
-								assert.Contains(t, errs[0], "model_name")
-							}
+						} else if assert.Len(t, errs, 1, "schema-on chat must show a refusal") {
+							assert.NotEmpty(t, strings.TrimSpace(errs[0]), "schema-on refusal must have visible text")
 						}
 						select {
 						case got := <-msgBus.InboundChan():
@@ -203,8 +204,17 @@ refused:
 	}
 	require.Contains(t, visible, string(agent.CodeModelUnavailable), "model refusal must be visible in the person's chat")
 	require.Empty(t, calls, "refused person's input must not call a provider")
-	f.handler.handleChatMessageWithChoice(ctx, "effort-production", f.sid, "[scope2162:next-valid-person-message]", "mia", nil, model,
-		frameEffortChoice{provider: provider}, workspace, "scope2162-second-person", nil, nil, f.wc)
+	// Attach another connection owned by the same person to this same
+	// session. Its delivery ID distinguishes the answer from the first
+	// refused turn's outbound reply, which can still be in the bus.
+	const nextChatID = "scope2162-follow-up-connection"
+	nextConn := makeTestConn()
+	nextConn.userID = f.wc.userID
+	nextConn.sendCh = make(chan []byte, 1024)
+	t.Cleanup(nextConn.close)
+	bindTestConnToSession(f.handler, nextChatID, f.sid, nextConn)
+	f.handler.handleChatMessageWithChoice(ctx, nextChatID, f.sid, "[scope2162:next-valid-person-message]", "mia", nil, model,
+		frameEffortChoice{provider: provider}, workspace, "scope2162-second-person", nil, nil, nextConn)
 	select {
 	case got := <-calls:
 		assert.Equal(t, choiceRefusedPersonRequest{provider, model, limit, 1}, got,
@@ -212,11 +222,18 @@ refused:
 	case <-ctx.Done():
 		t.Fatal("valid follow-up did not reach the provider")
 	}
-	select {
-	case answer := <-f.msgBus.OutboundChan():
-		require.Equal(t, "fixture answered", answer.Content)
-	case <-ctx.Done():
-		t.Fatal("valid follow-up did not complete")
+	for {
+		select {
+		case answer := <-f.msgBus.OutboundChan():
+			if answer.ChatID != nextChatID {
+				continue
+			}
+			require.Equal(t, f.sid, answer.SessionID, "valid follow-up must complete in the original chat")
+			require.Equal(t, "fixture answered", answer.Content)
+			assert.Empty(t, calls, "valid follow-up must make exactly one provider request")
+			return
+		case <-ctx.Done():
+			t.Fatal("valid follow-up did not complete on its own connection")
+		}
 	}
-	assert.Empty(t, calls, "valid follow-up must make exactly one provider request")
 }

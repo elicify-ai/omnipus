@@ -73,7 +73,12 @@ func (p *choiceRetentionPeer) endpoint(t *testing.T, provider string, reply func
 			call.texts = append(call.texts, text)
 			switch msg.Role {
 			case "user":
-				lastUser, toolResult = text, false
+				// The request can end in an unmarked, user-role clock note.
+				// Script replies from the last marked input without dropping
+				// any messages from the request recorded for assertions.
+				if strings.Contains(text, "[scope2162:") {
+					lastUser, toolResult = text, false
+				}
 			case "tool":
 				toolResult = true
 			}
@@ -128,7 +133,7 @@ func newChoiceRetentionFixture(t *testing.T, reply func(*http.Request, string, b
 	return f, p
 }
 
-func choiceRetentionRefusal(t *testing.T, f *choiceExtFixture, p *choiceRetentionPeer, sid string, code LLMErrorCode, stage string, run func() error) error {
+func choiceRetentionRefusal(t *testing.T, f *choiceExtFixture, p *choiceRetentionPeer, sid string, code LLMErrorCode, stage string, run func() error, wantMessage ...string) error {
 	t.Helper()
 	before := len(p.snapshot())
 	sub := f.al.SubscribeEvents(256)
@@ -141,6 +146,9 @@ func choiceRetentionRefusal(t *testing.T, f *choiceExtFixture, p *choiceRetentio
 			payload.SessionID == sid && payload.Stage == stage &&
 			strings.TrimSpace(payload.Message) != "" {
 			visible = append(visible, payload.Code)
+			if len(wantMessage) > 0 && payload.Code == string(code) {
+				assert.Equal(t, wantMessage[0], payload.Message, "exact text of the scoped refusal")
+			}
 		}
 	}
 	assert.Contains(t, visible, string(code), "refusal must be visible in the affected chat at %s (turn error: %v)", stage, err)
@@ -212,8 +220,8 @@ func choiceRetentionUnreadablePick(t *testing.T, onlyPick bool) {
 	f, p := newChoiceRetentionFixture(t, nil)
 	first := choiceRetentionSeed(t, f, p)
 	sid := first.SessionID
-	path := filepath.Join(f.store.BaseDir(), sid, "meta.json")
-	f.stopLoop() // A cold open must not serve a cached pick while disk is unreadable.
+	dir := filepath.Join(f.store.BaseDir(), sid)
+	path := filepath.Join(dir, "meta.json")
 	valid, err := os.ReadFile(path)
 	require.NoError(t, err)
 	invalid := []byte("{")
@@ -229,7 +237,18 @@ func choiceRetentionUnreadablePick(t *testing.T, onlyPick bool) {
 	}
 	require.NoError(t, os.WriteFile(path, invalid, 0o600))
 	t.Cleanup(func() { assert.NoError(t, os.WriteFile(path, valid, 0o600), "restore fixture identity") })
-	f.open(t)
+	if cached, cacheErr := f.store.GetMeta(sid); cacheErr == nil {
+		require.Equal(t, session.ModelPick{Provider: choiceP2, Model: choiceX}, cached.ModelPick)
+		t.Log("live metadata cache still serves the saved pick after the file became unreadable")
+		// Rare: the read fault is exposed only when the chat is not cached.
+		// A directory taken offline and listed is evicted by the real store;
+		// put the same directory back with its damaged file, without restart.
+		parked := filepath.Join(t.TempDir(), sid)
+		require.NoError(t, os.Rename(dir, parked))
+		_, listErr := f.store.ListSessions()
+		require.NoError(t, os.Rename(parked, dir))
+		require.NoError(t, listErr)
+	}
 	_, readErr := f.store.GetMeta(sid)
 	require.ErrorContains(t, readErr, "meta.json", "the saved choice really cannot be read")
 	token := choicePrompt("unreadable-model-background-result")
@@ -237,8 +256,8 @@ func choiceRetentionUnreadablePick(t *testing.T, onlyPick bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), choiceWait)
 	defer cancel()
 	turnErr := choiceRetentionRefusal(t, f, p, sid, CodeUnknown, "model_switch", func() error {
-		_, _, err := f.al.processMessage(ctx, wake)
-		return err
+		_, _, processErr := f.al.processMessage(ctx, wake)
+		return processErr
 	})
 	assert.ErrorContains(t, turnErr, "couldn't read which model was picked", "refusal must come from the saved-pick read, not an earlier gate")
 	require.NoError(t, os.WriteFile(path, valid, 0o600))
@@ -373,9 +392,15 @@ func TestModelChoice2162Row29_GoalTeachingFollowUpsKeepPickedModel(t *testing.T)
 			followUps: []string{goalStatusBareClaimSteer, "A second bare completion claim cost a round"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			claims := make(chan string, 1)
 			f, p := newChoiceRetentionFixture(t, func(_ *http.Request, lastUser string, _ bool) (string, string, string) {
-				if strings.Contains(lastUser, "[scope2162:ask-for-goal-claim]") {
-					return tc.claim, "", ""
+				if strings.Contains(lastUser, choicePrompt("ask-for-goal-claim")) {
+					select {
+					case claim := <-claims:
+						return claim, "", ""
+					default:
+						// A follow-up may still carry the marked request in its history.
+					}
 				}
 				return choiceAnswer, "", ""
 			})
@@ -394,8 +419,10 @@ func TestModelChoice2162Row29_GoalTeachingFollowUpsKeepPickedModel(t *testing.T)
 				t.Cleanup(cancel)
 				claim := choiceChat(first.SessionID, "ask-for-goal-claim", choiceP2, choiceX)
 				before := len(p.snapshot())
+				claims <- tc.claim
 				_, _, err := f.al.processMessage(ctx, claim)
 				require.NoError(t, err)
+				require.Empty(t, claims, "the provider returned the scripted claim, rather than its ordinary answer")
 				choiceRetentionRequirePicked(t, p, before, "person's goal turn", claim.Content)
 				wake := choiceRetentionReceive(t, ctx, f.bus)
 				require.Equal(t, first.SessionID, wake.SessionID)
@@ -448,6 +475,10 @@ func TestModelChoice2162Row30_ServerReminderAndReplyNoticeUsePickedModel(t *test
 }
 
 func TestModelChoice2162Row32_FailedChoiceWriteRefusesNewAndJoiningMessages(t *testing.T) {
+	// Founder ruling 2026-10-11 (translate_error.go::translateTurnFailure):
+	// failure to store the person's own message is unknown/retryable inside
+	// the runtime and carries this fixed sentence, not transcript_save_failed.
+	const saveRefusal = "Sorry, I couldn't save your message — please try again later."
 	for _, joining := range []bool{false, true} {
 		name := "new_turn"
 		if joining {
@@ -472,11 +503,15 @@ func TestModelChoice2162Row32_FailedChoiceWriteRefusesNewAndJoiningMessages(t *t
 			defer cancel()
 			if !joining {
 				choiceRetentionBlockPickWrite(t, f, first.SessionID)
-				turnErr := choiceRetentionRefusal(t, f, p, first.SessionID, CodeTranscriptSaveFailed, "model_switch", func() error {
-					_, _, err := f.al.processMessage(ctx, newInput)
-					return err
-				})
+				turnErr := choiceRetentionRefusal(t, f, p, first.SessionID, CodeUnknown, "model_switch", func() error {
+					_, _, processErr := f.al.processMessage(ctx, newInput)
+					return processErr
+				}, saveRefusal)
 				require.ErrorContains(t, turnErr, "model pick", "the model-choice write itself failed")
+				classified := TranslateTurnError(turnErr)
+				assert.Equal(t, CodeUnknown, classified.Code)
+				assert.Equal(t, saveRefusal, classified.Message)
+				assert.True(t, classified.Retryable, "the runtime classification allows retry")
 				return
 			}
 			live := choiceChat(first.SessionID, "answer-in-progress", choiceP2, choiceX)
@@ -501,10 +536,11 @@ func TestModelChoice2162Row32_FailedChoiceWriteRefusesNewAndJoiningMessages(t *t
 				select {
 				case e := <-sub.C:
 					payload, ok := e.Payload.(ErrorPayload)
-					if !ok || e.Kind != EventKindError || payload.SessionID != first.SessionID || payload.Code != string(CodeTranscriptSaveFailed) {
+					if !ok || e.Kind != EventKindError || payload.SessionID != first.SessionID {
 						continue
 					}
-					assert.NotEmpty(t, strings.TrimSpace(payload.Message), "joining refusal is visible in the affected chat")
+					assert.Equal(t, string(CodeUnknown), payload.Code, "joining save failure uses the same message classification")
+					assert.Equal(t, saveRefusal, payload.Message, "joining refusal is visible in the affected chat")
 					w.cancel()
 					<-w.done
 					assert.Len(t, p.snapshot(), 2, "the failed joining input must not cause another provider request")
