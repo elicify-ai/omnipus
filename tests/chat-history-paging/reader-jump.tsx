@@ -20,6 +20,18 @@ const positions = Array.from({ length: count }, (_, index) => pos(index + 1))
 type Range = readonly [from: number, to: number]
 const oldRange: Range = [initialRow - 3, initialRow + 5]
 
+// Opt-in layout edge: the native maximum changes with the content height.
+// This sets the effective browser position without delivering its later event.
+function emulateClampedScroll(region: HTMLElement): () => void {
+  let top = region.scrollTop
+  Object.defineProperty(region, 'scrollTop', {
+    configurable: true,
+    get: () => top,
+    set: (value: number) => { top = Math.max(0, Math.min(value, region.scrollHeight - region.clientHeight)) },
+  })
+  return () => { region.scrollTop = top }
+}
+
 function Reader({ range, revision, prefix }: { range: Range; revision: number; prefix: (index: number) => number }) {
   const ref = useRef<HTMLDivElement>(null)
   const messages = useChatStore(state => state.messages)
@@ -48,7 +60,9 @@ export function stopReaderJump() {
   vi.unstubAllGlobals()
 }
 
-export async function startReaderJump() {
+export async function startReaderJump({ atEnd = false } = {}) {
+  const start = atEnd ? count - viewHeight / rowHeight : initialRow
+  const startingRange: Range = atEnd ? [start - 3, count] : oldRange
   queryClient.clear()
   useChatStore.setState(useChatStore.getInitialState(), true)
   useSessionStore.setState(useSessionStore.getInitialState(), true)
@@ -87,21 +101,22 @@ export async function startReaderJump() {
   vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) {
     return this.matches(scroller) ? prefix(count) : readScrollHeight.call(this)
   })
-  const view = render(<Reader range={oldRange} revision={0} prefix={prefix} />)
+  const view = render(<Reader range={startingRange} revision={0} prefix={prefix} />)
   const region = screen.getByTestId('jump-scroller')
+  const applyNativeClamp = atEnd ? emulateClampedScroll(region) : undefined
   Object.defineProperty(region, 'scrollTo', { value: ({ top }: ScrollToOptions) => { if (top !== undefined) region.scrollTop = top } })
   await act(async () => {
-    region.scrollTop = initialRow * rowHeight
+    region.scrollTop = start * rowHeight
     fireEvent.scroll(region)
   })
   const row = (index: number) => region.querySelector<HTMLElement>(`[data-row="${index}"]`)
-  const expectPlace = (index: number, top: number, phase: string) => {
+  const expectPlace = (index: number, top: number, phase: string, offset = 0) => {
     const first = [...region.querySelectorAll<HTMLElement>('[data-row]')]
       .find(element => element.getBoundingClientRect().bottom > 0 && element.getBoundingClientRect().top < viewHeight)
     expect({ position: first?.dataset.historyPosition, offset: first?.getBoundingClientRect().top, top: region.scrollTop }, phase)
-      .toStrictEqual({ position: positions[index], offset: 0, top })
+      .toStrictEqual({ position: positions[index], offset, top })
   }
-  expectPlace(initialRow, initialRow * rowHeight, 'setup: the old saved row is exactly at the viewport top')
+  expectPlace(start, start * rowHeight, 'setup: the old saved row is exactly at the viewport top')
   let revision = 0
   let scrollEvents = 0
   let wheelEvents = 0
@@ -111,7 +126,12 @@ export async function startReaderJump() {
   return {
     region, row, expectPlace, ...observed,
     grow(index: number) { heights[index] += growth },
-    async redraw(range: Range = oldRange) {
+    shrinkAndClamp(index: number) {
+      if (!applyNativeClamp) throw new Error('setup: this reader did not opt into native clamping')
+      heights[index] -= growth
+      applyNativeClamp()
+    },
+    async redraw(range: Range = startingRange) {
       await act(async () => { view.rerender(<Reader range={range} revision={++revision} prefix={prefix} />) })
       expect(region.dataset.revision, 'the redraw really committed').toBe(String(revision))
     },
