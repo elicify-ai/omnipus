@@ -253,7 +253,7 @@ The dates and contents come from the plan, not from reading those branches.
 
 | Epic | Lands | Shared area | Order |
 |---|---|---|---|
-| #2305 Fewer permission questions | Sat 2 Jan | `auto_approve.go`, possibly `defaults.go` and `seed.go`; its spec is on `teama/2305-spec` | #2305 first; we add one entry on top |
+| #2305 Fewer permission questions | Sat 2 Jan | `auto_approve.go`, possibly `defaults.go` and `seed.go`; its spec is on `teama/2305-spec` | Either order; whoever lands second takes the other in. One line `create_image: AutoRuns`, because a tool missing from the table asks. If #2305 turns that default around first, the line goes |
 | #1604 Clear errors | Tue 29 Dec | Chat error lines | #1604 first; we use its parts |
 | #2162 Model choice per chat | Tue 29 Dec | Agent loop | #2162 first; we merge on top |
 | #2388 Starting visibility | open | `tool_visibility.go`, one line | Either; whoever is second removes our line |

@@ -947,10 +947,11 @@ One landing, one branch, no second writer in a file.
 
 | Step or lane | Owner | Content | Files that need special care |
 |---|---|---|---|
-| **0** | Backend 1 | Contracts and generated files, `images.go`, recorder interface, the one field in `result.go`, example file of the result line for A and D | After #1604 has landed |
-| **A** Make, save, show, stop | Backend 1 | Tool, loop, result line, media in the chat, permission | `hooks.go`; `auto_approve.go` on top of #2305 |
+| **0a** | Backend 3 | `images.go`: the types, and one error with the failure kind and the provider's text for the log only | Alone and first, from 27 Dec; does not wait for #1604 |
+| **0** | Backend 1 | Contracts and generated files, link from the kinds in `images.go` to the contract, recorder interface, the one field in `result.go`, example file of the result line for A and D | After #1604 has landed |
+| **A** Make, save, show, stop | Backend 1 | Tool, loop, result line, media in the chat, permission | `hooks.go`; `auto_approve.go`: one line `create_image: AutoRuns`, never in the list that asks. Whoever lands second, this or #2305, takes the other in; from 1 Jan 18:00Z #2305 goes first |
 | **B** Setting and counting | Backend 2 | Setting, removal, Usage, `pkg/session`, `pkg/sysagent/tools` | The function that writes the entry is named in step 0 |
-| **C** Providers | Backend 3, or backend 2 after B | `images_api.go`, `rows.go`, `google.go`, `chatgpt.go` | One owner for `rows.go` from the start |
+| **C** Providers | Backend 3 | `images_api.go`, `rows.go`, `google.go`, `chatgpt.go` | Right after 0a, before #1604. One owner for `rows.go`. Stays inside `pkg/providers/images/`. A row only once its real answers are recorded |
 | **D** Screens | Frontend | Settings and Usage, then the chat; reads the result line | Chat part after #1604 |
 
 ---
@@ -1031,7 +1032,7 @@ The owner of a lane writes its pages; `docs-verifier` checks them.
 
 ## Assumptions
 
-- #1604, #2162 and #2305 (not read) land before the lanes that touch the same files.
+- #1604 and #2162 land before the lanes that touch the same files. #2305 may land before or after this work (Project Manager, 27 Dec).
 - Keys for OpenAI and Google and an agreed time with the founder's ChatGPT account are there before 4 Jan.
 - 4 pictures, 40 MB, 16 megapixels, 16 MB and 10 seconds are assumptions, not measurements.
 - The lead's recordings (one real create and one tried change per connection) exist before lane C writes a **[U]** row. They are not the proof for landing.
