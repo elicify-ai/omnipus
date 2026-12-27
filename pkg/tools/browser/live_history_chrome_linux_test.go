@@ -31,13 +31,14 @@ body { margin: 0 }
 button, a { display: block; width: 200px; height: 100px }
 </style>
 <script>window.clicks = 0</script>
-<button onclick="window.clicks++; this.textContent = window.clicks">Click counter</button>`
+<button id="section" onclick="window.clicks++; this.textContent = window.clicks">Click counter</button>`
 
 type historyChromeEvent struct {
-	url    string
-	loader cdp.LoaderID
-	start  bool
-	kind   page.NavigationType
+	url      string
+	fragment string
+	loader   cdp.LoaderID
+	start    bool
+	kind     page.NavigationType
 }
 
 type historyChrome struct {
@@ -51,6 +52,11 @@ type historyChrome struct {
 }
 
 func newHistoryChrome(t *testing.T, status int, pageBack <-chan struct{}) *historyChrome {
+	t.Helper()
+	return newHistoryChromeAt(t, status, pageBack, "/a")
+}
+
+func newHistoryChromeAt(t *testing.T, status int, pageBack <-chan struct{}, address string) *historyChrome {
 	t.Helper()
 	if os.Getenv("OMNIPUS_BROWSER_E2E") != "1" {
 		t.Skip("set OMNIPUS_BROWSER_E2E=1 to run the live picture against a real Chrome")
@@ -75,7 +81,7 @@ func newHistoryChrome(t *testing.T, status int, pageBack <-chan struct{}) *histo
 	require.NoError(t, err)
 	open, cancel := context.WithTimeout(tab, historyChromeWait)
 	defer cancel()
-	require.NoError(t, runTab(open, tabStep(chromedp.Navigate(site.URL+"/a"))), "open the history fixture")
+	require.NoError(t, runTab(open, tabStep(chromedp.Navigate(site.URL+address))), "open the history fixture")
 	events := watchHistoryChrome(t, tab)
 
 	cs, err := mgr.EnsureCaptureSessionForPanel(panel, func() (*CaptureSession, error) {
@@ -152,7 +158,7 @@ func watchHistoryChrome(t *testing.T, tab context.Context) <-chan historyChromeE
 			if e.Frame == nil || e.Frame.ID != main || e.Frame.ParentID != "" {
 				return
 			}
-			nav = historyChromeEvent{url: e.Frame.URL, loader: e.Frame.LoaderID, kind: e.Type}
+			nav = historyChromeEvent{url: e.Frame.URL, fragment: e.Frame.URLFragment, loader: e.Frame.LoaderID, kind: e.Type}
 		default:
 			return
 		}
@@ -172,29 +178,36 @@ func (f *historyChrome) historyEnd(t *testing.T, path string, restored bool) his
 		require.Equal(t, page.NavigationTypeBackForwardCacheRestore, end.kind, "proves nothing: page was not restored from memory")
 	} else {
 		require.Equal(t, page.NavigationTypeNavigation, end.kind, "404 Back must be an ordinary navigation")
-		require.NotEmpty(t, start, "404 Back did not report a document number at start")
-		require.Equal(t, start, end.loader, "404 Back start and end must name the same document")
+		require.NotEmpty(t, start.loader, "404 Back did not report a document number at start")
+		require.Equal(t, start.loader, end.loader, "404 Back start and end must name the same document")
 	}
 	require.NotEmpty(t, end.loader, "Chrome completion did not identify a document")
-	t.Logf("Chrome %s completion for %s (start/end document IDs equal: %t)", end.kind, path, start == end.loader)
+	t.Logf("Chrome %s completion for %s (start/end document IDs equal: %t)", end.kind, path, start.loader == end.loader)
 	return end
 }
 
-func (f *historyChrome) waitNavigation(t *testing.T, path string, restored bool) (cdp.LoaderID, historyChromeEvent) {
+func (f *historyChrome) waitNavigation(t *testing.T, path string, restored bool) (historyChromeEvent, historyChromeEvent) {
 	t.Helper()
 	timer := time.NewTimer(historyChromeWait)
 	defer timer.Stop()
-	var start cdp.LoaderID
+	documentPath, _, withFragment := strings.Cut(path, "#")
+	var start historyChromeEvent
 	for {
 		select {
 		case event := <-f.events:
-			if event.url != f.site+path {
+			url := event.url
+			if withFragment {
+				// Match the document but keep raw URLs, so a protocol mismatch
+				// is reported rather than silently filtered out.
+				url, _, _ = strings.Cut(url, "#")
+			}
+			if url != f.site+documentPath {
 				continue
 			}
 			if !event.start {
 				return start, event
 			}
-			start = event.loader
+			start = event
 		case <-timer.C:
 			if restored {
 				t.Fatalf("proves nothing: page was not restored from memory (no main-frame completion for %s)", path)
@@ -298,6 +311,30 @@ func TestBrowserHistoryChromeClickAfterBack(t *testing.T) {
 	before := f.cs.FrameState().Generation
 	f.back(t)
 	f.clickAfterHistory(t, before, "/a", true, 2)
+}
+
+func TestBrowserHistoryChromeClickAfterBackToFragment(t *testing.T) {
+	const path = "/a"
+	address := path + historySectionFragment
+	f := newHistoryChromeAt(t, http.StatusOK, nil, address)
+	f.followLink(t)
+	before := f.cs.FrameState().Generation
+	f.back(t)
+	start, end := f.waitNavigation(t, address, true)
+	t.Logf("Chrome Back events: start URL=%q; end URL=%q URLFragment=%q type=%s", start.url, end.url, end.fragment, end.kind)
+	require.Equal(t, page.NavigationTypeBackForwardCacheRestore, end.kind, "proves nothing: page was not restored from memory")
+	require.Equal(t, f.site+address, start.url, "Chrome start URL must include the fragment")
+	require.Equal(t, f.site+path, end.url, "Chrome frame URL must exclude the fragment")
+	require.Equal(t, historySectionFragment, end.fragment, "Chrome frame must report the fragment separately")
+	require.NotEmpty(t, start.loader, "Chrome start must identify the provisional document")
+	require.NotEmpty(t, end.loader, "Chrome completion must identify the restored document")
+	require.NotEqual(t, start.loader, end.loader, "cached Back must restore the original document ID")
+	f.waitDocumentPicture(t, before, end)
+	f.click(t, 50, 50)
+	f.requireClicks(t, path, 2)
+	ctx, cancel := context.WithTimeout(f.tab, historyChromeWait)
+	defer cancel()
+	require.Equal(t, historySectionFragment, readPage[string](t, ctx, "location.hash"), "click must hit the restored fragment page")
 }
 
 func TestBrowserHistoryChromeClickAfterBackAndForward(t *testing.T) {
