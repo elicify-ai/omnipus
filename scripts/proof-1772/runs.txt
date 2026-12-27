@@ -2,10 +2,10 @@
 #   <name> <versions> <page|gateway|check> <command, to the end of the line>
 # A line that starts with "#done" has run already and is kept for the record.
 # versions: one or more, separated by commas, run one after the other on one machine:
-#   E        the commit in commit.txt
-#   ours     the same as E, for a newer commit in commit.txt
-#   release  E with its list and side panel files as in the release
-#   <other>  E with scripts/proof-1772/<other>.patch applied
+#   ours     the commit in commit.txt
+#   E        ours with its list and side panel files as in the earlier commit 00f156f25f
+#   release  ours with its list and side panel files as in the release
+#   <other>  ours with scripts/proof-1772/<other>.patch applied
 #   E*10     every test of the command ten times (--repeat-each), none left out
 # page: the test builds its own page. gateway: the app is built for each version first.
 # check: no browser test, only the exit code counts.
@@ -26,11 +26,11 @@
 # panel-rest: the list must also come to rest after the panel closes. Row 2 for release and E*10, then all rows once.
 #done panel-rest release*2,E*10,E gateway bash scripts/proof-1772/panel.sh
 
-# last runs, waiting for the new commit in commit.txt; take "#ready " away to start them
-#ready crash-long-two release*5,ours*20 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|two large saved answers'
-#ready crash-long-mixed release*5,ours*20 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|mixed saved answers'
-#ready panel-last release*2,ours*10,release,ours gateway bash scripts/proof-1772/panel.sh
+# long runs with the newer commit
+crash-long-two release*5,ours*20 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|two large saved answers'
+crash-long-mixed release*5,ours*20 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|mixed saved answers'
+panel-last release*2,ours*10,release,ours gateway bash scripts/proof-1772/panel.sh
 
 # an answer ends close to the moment a side panel is closed; first a short trial
-end-trial-second E gateway PANEL=browser SECOND=yes STEPS=-150,0,150 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
-end-trial-none E gateway PANEL=browser SECOND=no STEPS=-150,0,150 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#done end-trial-second E gateway PANEL=browser SECOND=yes STEPS=-150,0,150 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#done end-trial-none E gateway PANEL=browser SECOND=no STEPS=-150,0,150 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
