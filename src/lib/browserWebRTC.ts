@@ -13,9 +13,9 @@ import { startBrowserVideoDiagnostics } from './browserVideoDiagnostics'
 // implementation — see BrowserLiveView.webrtcSink.test.tsx's own note on
 // this) and keeps `browserLiveWs.ts` free of any PC/ICE concerns.
 //
-// Non-trickle offer/answer only (ADR-047 D4 — spike-proven simplest): the
-// offer is not sent until `RTCPeerConnection.iceGatheringState` reaches
-// 'complete', so there is no `onicecandidate`/trickle handling here at all.
+// One complete offer, one answer (ADR-047 D4 — spike-proven simplest):
+// addresses are never sent separately, so the offer waits until it holds a
+// usable one — see `waitForIceGatheringComplete` for exactly how long.
 //
 // Fallback contract (operator directive — JPEG-fallback removal): there is
 // NO second sink to drop back to any more. This class's only job on
@@ -109,11 +109,9 @@ export interface BrowserWebRTCSessionOptions { // not-wire-format: local constru
   /** Max CONSECUTIVE failed re-offers before giving up until the next
    * `start()`. Reset by a successful connect. Default 5. */
   maxRetries?: number
-  /** ms to wait for `RTCPeerConnection.iceGatheringState` to reach
-   * 'complete' before giving up and sending the offer with whatever
-   * candidates have gathered so far (non-trickle still works with a partial
-   * candidate set — better than wedging in 'offering' forever on a stuck
-   * gathering). Default 12000. */
+  /** Outer limit in ms for the address search. The offer then goes out with
+   * the addresses found so far, or not at all if none can be used — see
+   * `waitForIceGatheringComplete`. Default 12000. */
   iceGatheringTimeoutMs?: number
 }
 
@@ -186,49 +184,125 @@ const DEFAULT_MAX_RETRIES = 5
 // candidates, Pion had nothing to pair against, and ICE failed 30s later with
 // no indication why. Every live-browser session on macOS hit this.
 export const DEFAULT_ICE_GATHERING_TIMEOUT_MS = 12000
+// The search for ALL addresses can take far longer than the first usable one
+// (measured on macOS: first address after about 0.5s, search still running
+// after 40s). This short wait lets a STUN address join the offer.
+const FIRST_ADDRESS_WAIT_MS = 500
 
 function defaultPcFactory(): RTCPeerConnection {
   return new RTCPeerConnection({ iceServers: [{ urls: DEFAULT_STUN_SERVER }] })
 }
 
-/** A bounded wait for `pc.iceGatheringState` to reach 'complete', shared by
- * the media (`BrowserWebRTCSession`) and dedicated-input
- * (`BrowserInputWebRTCSession`) offer paths so neither wedges forever on a
- * stuck gathering (see `DEFAULT_ICE_GATHERING_TIMEOUT_MS`'s doc comment) and
- * neither duplicates this timer/listener bookkeeping. */
+/** What the local description offers the other side so far. */
+interface LocalAddresses { // not-wire-format: local result of reading candidate lines; never serialized
+  /** An address good enough to send the offer for. */
+  usable: boolean
+  /** Any address worth offering once the search is over: also link-local and
+   * TCP-active ones, which rarely help but may be all there is. */
+  any: boolean
+  relay: boolean
+}
+
+function readLocalAddresses(pc: RTCPeerConnection): LocalAddresses {
+  const found: LocalAddresses = { usable: false, any: false, relay: false }
+  for (const line of (pc.localDescription?.sdp ?? '').split('\n')) {
+    // a=candidate:<foundation> <component> <transport> <priority> <address> <port> typ <type> …
+    const fields = line.trim().toLowerCase().split(/\s+/)
+    if (!fields[0].startsWith('a=candidate:') || fields.length < 8 || fields[6] !== 'typ') continue
+    const address = fields[4]
+    // Loopback and unspecified addresses mean nothing to another machine.
+    if (/^127\./.test(address) || ['0.0.0.0', '::', '::1'].includes(address)) continue
+    found.any = true
+    const linkLocal = /^169\.254\./.test(address) || /^fe[89ab][0-9a-f]:/.test(address)
+    // The server never dials a TCP-active address; the browser can still dial out.
+    const tcpActive = fields[2] === 'tcp' && fields[fields.indexOf('tcptype') + 1] === 'active'
+    if (!linkLocal && !tcpActive) found.usable = true
+    if (fields[7] === 'relay') found.relay = true
+  }
+  return found
+}
+
+function hasRelayServer(pc: RTCPeerConnection): boolean {
+  return (pc.getConfiguration().iceServers ?? []).some((server) =>
+    [server.urls].flat().some((url) => /^turns?:/i.test(url)))
+}
+
+/** The wait before an offer goes out, shared by the media
+ * (`BrowserWebRTCSession`) and dedicated-input (`BrowserInputWebRTCSession`)
+ * paths. */
 export interface BoundedIceGathering { // not-wire-format: local return shape of a client-side timer/listener helper; never serialized
-  /** Resolves once `pc.iceGatheringState` reaches 'complete', or once
-   * `timeoutMs` elapses — whichever comes first. Never rejects. After it
-   * resolves, check `pc.iceGatheringState === 'complete'` to tell which one
-   * happened: 'complete' means gathering actually finished; anything else
-   * means the bound elapsed with a partial (possibly empty) candidate set. */
+  /** Resolves when the offer may be sent, or on `cancel()`. Rejects when the
+   * search ended, or `timeoutMs` elapsed, without one address worth
+   * offering: such an offer could never connect. */
   promise: Promise<void>
-  /** Resolves `promise` immediately and tears down the timer/listener.
+  /** Resolves `promise` immediately and tears down the timers/listeners.
    * Idempotent. The caller MUST invoke this on teardown (peer
    * closed/superseded) so a bound timer/listener never outlives its
    * RTCPeerConnection or fires into a torn-down instance's state. */
   cancel: () => void
 }
 
-export function waitForIceGatheringComplete(pc: RTCPeerConnection, timeoutMs: number): BoundedIceGathering {
-  if (pc.iceGatheringState === 'complete') return { promise: Promise.resolve(), cancel: () => {} }
-  let finish: () => void = () => {}
-  const promise = new Promise<void>((resolve) => {
-    let timer: ReturnType<typeof setTimeout> | null = null
-    finish = () => {
-      if (timer !== null) {
-        clearTimeout(timer)
-        timer = null
-      }
+/**
+ * Waits until the local description is worth sending. The first of these ends
+ * the wait:
+ *   - the search for addresses is over;
+ *   - a usable address is there and FIRST_ADDRESS_WAIT_MS have passed since
+ *     the first one. If the server sent a relay, a relay address must be there
+ *     too: behind a strict firewall nothing else works;
+ *   - `timeoutMs` have passed.
+ * `waitForAll` switches the second rule off. Addresses found later never
+ * reach the server, so a caller whose previous attempt was answered but never
+ * connected uses it to offer everything the browser can find.
+ */
+export function waitForIceGatheringComplete(
+  pc: RTCPeerConnection,
+  timeoutMs: number,
+  { waitForAll = false }: { waitForAll?: boolean } = {},
+): BoundedIceGathering {
+  let cancel: () => void = () => {}
+  const promise = new Promise<void>((resolve, reject) => {
+    let firstAddressTimer: ReturnType<typeof setTimeout> | null = null
+    let firstAddressWaitOver = false
+    const tearDown = () => {
+      clearTimeout(limitTimer)
+      if (firstAddressTimer !== null) clearTimeout(firstAddressTimer)
       pc.onicegatheringstatechange = null
+      pc.onicecandidate = null
+    }
+    const searchOver = () => {
+      tearDown()
+      if (readLocalAddresses(pc).any) resolve()
+      else reject(new Error('no usable network address found'))
+    }
+    const check = () => {
+      if (pc.iceGatheringState === 'complete') {
+        searchOver()
+        return
+      }
+      if (waitForAll) return
+      const found = readLocalAddresses(pc)
+      if (!found.usable) return
+      if (firstAddressTimer === null) {
+        firstAddressTimer = setTimeout(() => {
+          firstAddressWaitOver = true
+          check()
+        }, FIRST_ADDRESS_WAIT_MS)
+      } else if (firstAddressWaitOver && (found.relay || !hasRelayServer(pc))) {
+        tearDown()
+        resolve()
+      }
+    }
+    const limitTimer = setTimeout(searchOver, timeoutMs)
+    cancel = () => {
+      tearDown()
       resolve()
     }
-    pc.onicegatheringstatechange = () => {
-      if (pc.iceGatheringState === 'complete') finish()
-    }
-    timer = setTimeout(finish, timeoutMs)
+    // The browser adds an address to the local description before this event.
+    pc.onicecandidate = check
+    pc.onicegatheringstatechange = check
+    check()
   })
-  return { promise, cancel: () => finish() }
+  return { promise, cancel: () => cancel() }
 }
 
 /**
@@ -400,6 +474,10 @@ export class BrowserWebRTCSession {
   private disconnectedTimer: ReturnType<typeof setTimeout> | null = null
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private cancelIceGathering: (() => void) | null = null
+  /** Set when an attempt was answered but never connected: the address the
+   * server needed may have come after the offer. Cleared by a connection and
+   * by `start()`. */
+  private waitForAllAddresses = false
   private receiverHealthTimer: ReturnType<typeof setInterval> | null = null
   private videoTrack: MediaStreamTrack | null = null
   private stopDiagnostics: (() => void) | null = null
@@ -505,6 +583,7 @@ export class BrowserWebRTCSession {
     }
     this.stopped = false
     this.retryCount = 0
+    this.waitForAllAddresses = false
     this.sendOfferFn = sendOffer
     this.expectedCapture = expectedCapture ? { ...expectedCapture } : undefined
     void this._beginOffer()
@@ -694,54 +773,26 @@ export class BrowserWebRTCSession {
     }
   }
 
-  // Bounded because a gathering process that never reaches 'complete' (a
-  // stuck STUN round trip, a flaky network) would otherwise wedge this
-  // promise forever, leaving the machine stuck in 'offering' with no offer
-  // ever sent and no fallback ever triggered. Non-trickle still works with
-  // whatever candidates gathered in the timeout window, so proceeding with a
-  // PARTIAL set beats never proceeding at all. On macOS the worst case is
-  // exactly zero candidates, not merely fewer types: the sole candidate can
-  // be an mDNS name whose registration outlasts the deadline (measured
-  // 3224ms against a 3000ms timeout). The bound wait itself lives in
-  // `waitForIceGatheringComplete` (shared with `BrowserInputWebRTCSession`);
-  // this method layers the media path's own "refuse an undeliverable empty
-  // offer" policy on top of it.
+  // Never ships an offer without a usable address: addresses are not sent
+  // later, so it could only fail 30s on with nothing pointing at the cause.
+  // `_fallback` reports the real reason at once instead (ADR-061 — no silent
+  // failures) and tears down `this.pc`, so `_beginOffer`'s own
+  // `if (this.pc !== pc) return` guard stops the offer from going out.
   private async _waitForIceGatheringComplete(pc: RTCPeerConnection): Promise<void> {
-    const gathering = waitForIceGatheringComplete(pc, this.iceGatheringTimeoutMs)
+    const gathering = waitForIceGatheringComplete(pc, this.iceGatheringTimeoutMs, { waitForAll: this.waitForAllAddresses })
     this.cancelIceGathering = gathering.cancel
-    await gathering.promise
-    this.cancelIceGathering = null
-    // Superseded/stopped mid-wait (`_cleanupPeer` calls `cancel()` above to
-    // unblock this await) — the caller's own `if (this.pc !== pc) return`
-    // guard after calling this method is belt-and-braces; this guard is what
-    // actually stops a torn-down instance from evaluating (or re-triggering)
-    // the empty-candidate fallback below.
-    if (this.pc !== pc || pc.iceGatheringState === 'complete') return
-    // Proceeding with a PARTIAL candidate set is fine. Proceeding with an
-    // EMPTY one never is: non-trickle means an offer carrying no candidates
-    // can only ever fail, 30s later, with ICE 'failed' and nothing pointing
-    // at the cause.
-    //
-    // `_fallback` reports a real, visible reason immediately (ADR-061 — no
-    // silent failures) instead of shipping a doomed offer and burning the
-    // full answer timeout waiting on a reply that could never arrive.
-    // `_fallback` tears down `this.pc` itself, so `_beginOffer`'s own
-    // `if (this.pc !== pc) return` guard — the same "superseded" check it
-    // already uses for a stop()/retry mid-flight — is what actually stops
-    // the offer from going out.
-    const gathered = (pc.localDescription?.sdp ?? '')
-      .split('\n')
-      .filter((l) => l.trim().startsWith('a=candidate:')).length
-    if (gathered === 0) {
+    try {
+      await gathering.promise
+    } catch {
+      if (this.pc !== pc) return
       console.warn(
-        `[browserWebRTC] ICE gathering timed out after ${this.iceGatheringTimeoutMs}ms with ZERO ` +
-          'candidates. Refusing to ship an undeliverable offer — signaling is non-trickle, so ' +
-          'candidates gathered after this point would never be sent anyway. Falling back now ' +
-          'instead of waiting 30s for an answer that could never come. On macOS this is usually ' +
-          'slow or blocked mDNS (.local) candidate registration.',
+        '[browserWebRTC] No usable network address found; the offer was not sent. ' +
+          'On macOS this is usually slow or blocked mDNS (.local) name registration.',
       )
       this._fallback('ice-gathering-empty')
+      return
     }
+    if (this.pc === pc) this.cancelIceGathering = null
   }
 
   private _wirePeerConnectionEvents(pc: RTCPeerConnection): void {
@@ -818,6 +869,7 @@ export class BrowserWebRTCSession {
         // session-lifetime cap and a long session on a flaky link would
         // still end up permanently stranded in the panel's failure state.
         this.retryCount = 0
+        this.waitForAllAddresses = false
       } else if (iceState === 'closed') {
         this._fallback('media-closed')
       } else if (iceState === 'failed') {
@@ -880,6 +932,8 @@ export class BrowserWebRTCSession {
    */
   private _fallback(reason: string, detail?: string): void {
     if (this._state === 'fallback') return
+    // `peerIdentity` exists only once this attempt's answer was accepted.
+    if (this._state === 'offering' && this.peerIdentity !== null) this.waitForAllAddresses = true
     this._cleanupPeer()
     this._setState('fallback')
     // A stop() mid-gather used to still fire onFallback after the panel
