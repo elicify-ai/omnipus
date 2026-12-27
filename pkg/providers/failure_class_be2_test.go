@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"syscall"
 	"testing"
 
@@ -28,7 +29,9 @@ func TestBE2ClassifyFailure_Table(t *testing.T) {
 		{"tls text", errors.New("tls: handshake failure"), FailureClassNetwork, FailureReasonTLS},
 		{"timeout", context.DeadlineExceeded, FailureClassNetwork, FailureReasonTimedOut},
 		{"reset", fmt.Errorf("read: %w", syscall.ECONNRESET), FailureClassNetwork, FailureReasonConnectionDropped},
-		{"eof", fmt.Errorf("failed to read from server: %w", io.EOF), FailureClassNetwork, FailureReasonConnectionDropped},
+		// A server that closes before it answers, as the HTTP client reports it:
+		// a *url.Error around io.EOF.
+		{"eof", &url.Error{Op: "Post", URL: "http://provider.invalid/v1", Err: io.EOF}, FailureClassNetwork, FailureReasonConnectionDropped},
 		{"stall", common.ErrStreamStalled, FailureClassNetwork, FailureReasonTimedOut},
 		{"429", &common.ProviderError{Status: 429}, FailureClassAPI, FailureReasonHTTPStatus},
 		{"529", &common.ProviderError{Status: 529}, FailureClassAPI, FailureReasonHTTPStatus},

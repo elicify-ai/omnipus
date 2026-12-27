@@ -31,7 +31,7 @@ afterEach(() => {
 describe('UserMessageDeliveryStatus', () => {
   it.each([
     ['queued', 'Not sent yet, will be sent automatically', "Not sent yet — it will be sent automatically as soon as you're back online."],
-    ['received', 'Received', 'Received by Omnipus. Mia will pick it up after finishing the current step.'],
+    ['received', 'Received', 'Received. Mia will pick it up after finishing the current step.'],
     ['working', 'Mia is working on it', 'Mia is working on this.'],
   ] as const)('renders the %s icon with its exact accessible label and tooltip', (state, label, tooltip) => {
     render(<UserMessageDeliveryStatus state={state} agentName="Mia" latest />)

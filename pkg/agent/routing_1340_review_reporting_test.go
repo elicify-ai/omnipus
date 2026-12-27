@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/providers"
@@ -19,14 +20,20 @@ import (
 
 func TestRouting1340_ReviewUnknownCompletionSanitized(t *testing.T) {
 	const canary = "sk-proj-review1340SECRET"
+	// A stream event of an unknown type is a provider error (notifications spec
+	// §13.8 row A3): the parent gets the line that names the provider, with none
+	// of the provider's words (§13.8.4). No address is known for this cause, so
+	// it is the form without one (contracts LLMError provider_error). A plain
+	// error stays the generic line.
 	for _, tc := range []struct {
-		name  string
-		cause error
-	}{{"stream", &common.StreamProviderError{Code: "new_provider_code", Message: "request payload " + canary}}, {"plain", fmt.Errorf("provider returned request payload %s", canary)}} {
+		name     string
+		cause    error
+		sentence string
+	}{{"stream", &common.StreamProviderError{Code: "new_provider_code", Message: "request payload " + canary}, "OpenRouter answered with an error. Fix: retry in a moment; if it repeats, switch model."}, {"plain", fmt.Errorf("provider returned request payload %s", canary), UserMessageForCode(CodeUnknown)}} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, cause := providers.NewFallbackChain(providers.NewCooldownTracker()).Execute(context.Background(), []providers.FallbackCandidate{{Provider: "openrouter", Model: "m"}}, func(context.Context, string, string) (*providers.LLMResponse, error) { return nil, tc.cause })
 			outcome, state, reason := completionDisposition(turnResult{}, cause, "")
-			want := "failed: " + UserMessageForCode(CodeUnknown)
+			want := "failed: " + tc.sentence
 			if outcome != steer.OutcomeFailed || state != session.LifecycleFailed || reason != want || strings.Contains(reason, canary) {
 				t.Errorf("untrusted provider failure persisted raw: outcome=%s state=%s reason=%q, want %q", outcome, state, reason, want)
 			}
@@ -50,6 +57,53 @@ func TestRouting1340_ReviewUnknownCompletionSanitized(t *testing.T) {
 	}
 }
 
+// The hand-back to the parent after the provider was retried (notifications
+// spec §13.8.4): a server error that outlasts the retries is a provider error,
+// so the parent gets the line that names the provider and the address, with no
+// word of the provider's. A single-model agent makes the first call and 5
+// retries (issue #1280).
+func TestRouting1340_ReviewHandBackAfterRetriesHasNoProviderWords(t *testing.T) {
+	const canary = "sk-proj-review1340SECRET"
+	client := &countingProvider1604{err: &common.ProviderError{Status: 503, Host: "127.0.0.1", Body: `{"error":{"message":"request payload ` + canary + `"}}`}}
+	a := &AgentInstance{ID: "routing1340", Model: "m", Candidates: []providers.FallbackCandidate{{Provider: "openrouter", Model: "m"}}}
+	a.StoreProviderPool(map[string]providers.LLMProvider{"openrouter": client})
+	f := newRouting1340ReviewFixture(t, nil, a)
+	f.al.SetProviderRetryWait(func(context.Context, time.Duration) error { return nil })
+	f.selectProvider(t)
+	if flow := f.rr.callLLMWithRetries(); flow != agentLoopRunTurnResponseNext {
+		t.Fatalf("provider-call flow=%v", flow)
+	}
+	if calls := client.calls.Load(); calls != 6 {
+		t.Fatalf("provider requests=%d, want 6 (the first call and 5 retries)", calls)
+	}
+	if f.rr.handleProviderResponse() != agentLoopRunTurnResponseReturn || f.rr.ret1 == nil {
+		t.Fatalf("failed turn did not exit with its error: %v", f.rr.ret1)
+	}
+	// Control: the provider's words were read and the chat line quotes them
+	// (§13.2, "API, final"; key masked, §13.3), so their absence from the
+	// hand-back below is not for want of words.
+	const chat = "OpenRouter (127.0.0.1) answered with an error: \"request payload [redacted]\". Fix: retry in a moment; if it repeats, switch model."
+	if llm := TranslateTurnError(f.rr.ret1); llm.Code != CodeProviderError || llm.Message != chat {
+		t.Fatalf("chat line after the retries: code=%q message=%q, want %q and %q", llm.Code, llm.Message, CodeProviderError, chat)
+	}
+	outcome, state, reason := completionDisposition(turnResult{}, f.rr.ret1, "")
+	const want = "failed: OpenRouter (127.0.0.1) answered with an error. Fix: retry in a moment; if it repeats, switch model."
+	if outcome != steer.OutcomeFailed || state != session.LifecycleFailed || reason != want || strings.Contains(reason, canary) {
+		t.Errorf("hand-back after the retries: outcome=%s state=%s reason=%q, want %q", outcome, state, reason, want)
+	}
+	message, err := (&AgentLoop{}).completionMessage(&session.LifecycleRecord{SessionID: "child", AgentID: "mia", Generation: 1}, outcome, "", reason)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := message.MarshalJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), canary) || strings.Contains(string(raw), "request payload") {
+		t.Fatalf("provider words entered the saved message: %s", raw)
+	}
+}
+
 // PTA F5/SFH F6: observe the ACTUAL producer's event. Never re-create its
 // Code/Message from a returned error as the test oracle.
 func TestRouting1340_ReviewActualLiveAndEmptyRetryPersistence(t *testing.T) {
@@ -59,11 +113,13 @@ func TestRouting1340_ReviewActualLiveAndEmptyRetryPersistence(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				body := `{"error":{"message":"account header missing sk-proj-review1340SECRET"}}`
 				code := "provider_request_rejected"
-				want := "Provider OpenRouter rejected the request for model attempted (HTTP 400: Bad Request; format). Set Detail level to Verbose in chat settings for details."
+				// Notifications spec §13.2 and wording baseline §1: the provider's
+				// message is quoted, its key masked (§13.3, §15.1 rule M4).
+				want := "OpenRouter rejected the request for attempted: \"account header missing [redacted]\". Retry; if it repeats, please report it to the Omnipus.ai team."
 				if badModel {
 					body = `{"error":{"code":"model_not_found","message":"not found sk-proj-review1340SECRET"}}`
 					code = "bad_model"
-					want = "Model attempted is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
+					want = "OpenRouter doesn't offer the model attempted: \"not found [redacted]\". Pick a new model in the agent's settings."
 				}
 				cause := &common.ProviderError{Status: 400, Body: body, RequestID: "review-request"}
 				err := providers.ClassifyError(cause, "openrouter", "attempted")
@@ -134,7 +190,9 @@ func TestRouting1340_ReviewRealHookFailureIdentity(t *testing.T) {
 	if f.rr.handleProviderResponse() != agentLoopRunTurnResponseReturn {
 		t.Fatal("failed hook-modified request did not exit")
 	}
-	const want = "Model hook-model is not offered by provider OpenRouter (bad_model). Pick a new model in the agent's settings."
+	// Notifications spec §13.2 and wording baseline §1 row bad_model ("Pick a
+	// new model", §13.2 of 2026-12-02), quoting the provider (§13.3).
+	const want = "OpenRouter doesn't offer the model hook-model: \"model not found\". Pick a new model in the agent's settings."
 	p := f.errorPayload(t)
 	entry := f.errorEntry(t)
 	if p.Message != want || p.ProviderError == nil || p.ProviderError.Model != "hook-model" || entry.Content != want || entry.ErrorCode != "bad_model" {
@@ -152,7 +210,8 @@ func TestRouting1340_ReviewRouteCauseIsLiveOnly(t *testing.T) {
 	if f.rr.handleProviderResponse() != agentLoopRunTurnResponseReturn {
 		t.Fatal("route refusal did not end the turn")
 	}
-	const want = "OpenRouter cannot serve model m: no usable connection could be set up from its saved settings, so no request was sent. Check the provider's API key and endpoint settings."
+	// Notifications spec §13.7, the 2026-12-03 rule for model_route_unavailable.
+	const want = "I couldn't connect to OpenRouter with its saved settings, so nothing was sent. Check the API key and address in Settings → Providers."
 	p, entry := f.errorPayload(t), f.errorEntry(t)
 	wire := WireLLMError(p)
 	if p.Code != "model_route_unavailable" || p.Message != want || p.ProviderError == nil || p.ProviderError.Status != 0 || entry.Content != want || entry.ErrorCode != "model_route_unavailable" || !entry.ProviderMessage {
