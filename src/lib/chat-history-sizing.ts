@@ -1,34 +1,37 @@
 import type { AttachSessionFrame } from '@/lib/api/generated/asyncapi-types'
 import type { HistoryPageSizing } from '@/store/chat/types'
 
-/** Latest 100 distinct stable drawn rows in one width/presentation generation. */
+/**
+ * Latest 100 distinct stable drawn rows in one width/presentation generation.
+ * A row seen again counts as the latest one, also at an unchanged height: with
+ * more than 100 rows drawn, the same rows then always give the same average,
+ * whatever order they were first seen in (#1772).
+ */
 export class HistoryRowMeasurements {
   private samples = new Map<string, number>()
-  private total = 0
-  get average(): number { return this.samples.size ? Math.max(1, this.total / this.samples.size) : 80 }
+  get average(): number {
+    if (!this.samples.size) return 80
+    let total = 0
+    for (const height of this.samples.values()) total += height
+    return Math.max(1, total / this.samples.size)
+  }
   get count(): number { return this.samples.size }
   observe(key: string, height: number, stable = true): boolean {
     if (!stable || !Number.isFinite(height) || height <= 0) return false
-    const previous = this.samples.get(key)
-    if (previous === height) return false
-    if (previous !== undefined) { this.total -= previous; this.samples.delete(key) }
+    const changed = this.samples.get(key) !== height
+    this.samples.delete(key)
     this.samples.set(key, height)
-    this.total += height
-    if (this.samples.size > 100) {
-      const first = this.samples.keys().next().value!
-      this.total -= this.samples.get(first)!
-      this.samples.delete(first)
-    }
-    return true
+    if (this.samples.size > 100) this.samples.delete(this.samples.keys().next().value!)
+    return changed
   }
   retainPositions(positions: ReadonlySet<string>): void {
-    for (const [key, height] of this.samples) {
+    for (const key of this.samples.keys()) {
       let kept = positions.has(key)
       for (let i = key.indexOf(':'); !kept && i !== -1; i = key.indexOf(':', i + 1)) kept = positions.has(key.slice(0, i))
-      if (!kept) { this.samples.delete(key); this.total -= height }
+      if (!kept) this.samples.delete(key)
     }
   }
-  reset(): void { this.samples.clear(); this.total = 0 }
+  reset(): void { this.samples.clear() }
 }
 /**
  * How many screens of history a conversation opens with, and a return to the

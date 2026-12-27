@@ -1,5 +1,5 @@
-import React, { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
-import { defaultRangeExtractor, elementScroll, useVirtualizer, type Range } from '@tanstack/react-virtual'
+import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { defaultRangeExtractor, elementScroll, useVirtualizer, type Range, type Virtualizer } from '@tanstack/react-virtual'
 import { ThreadPrimitive } from '@assistant-ui/react'
 import type { ChatMessage } from '@/store/chat'
 import type { DelegationEvent } from '@/lib/delegationEvents.types'
@@ -81,6 +81,48 @@ function keepFocusedRow(range: Range, scroller: HTMLElement | null, keys: readon
   const from = Math.min(drawn[0], index), to = Math.max(drawn[drawn.length - 1], index)
   if (to - from >= drawn.length + FOCUS_KEEP_DISTANCE) return drawn
   return Array.from({ length: to - from + 1 }, (_, i) => from + i)
+}
+
+/**
+ * Make the virtualizer read every estimate again and keep the drawn rows drawn.
+ * Rows above the reader can all change by a few pixels at once, which moves the
+ * drawn rows by thousands of pixels in a long list. The scroll position follows
+ * one layout pass later, once the list has its new height; before that the
+ * browser would cut it off at the old end. Drawing in between would throw the
+ * rows out and mount them again. So the virtualizer's own offset goes ahead by
+ * exactly the distance the scroll position is going to move: that of the place
+ * the viewport holds. With no place held the scroll position stays, and the rows
+ * are drawn where it is (#1772).
+ */
+function reestimateRows(virtualizer: Virtualizer<HTMLDivElement, Element>, heldOffset: () => number | 'end' | undefined): void {
+  const place = () => {
+    const total = virtualizer.getTotalSize() // Also rebuilds measurementsCache after measure().
+    const offset = heldOffset()
+    return offset === 'end' ? total : offset
+  }
+  const top = virtualizer.scrollOffset ?? 0
+  const before = place()
+  virtualizer.measure()
+  const after = place()
+  if (before !== undefined && after !== undefined) virtualizer.scrollOffset = top + after - before
+}
+
+/**
+ * The browser writes a computed height with six digits (90.0938), the resize
+ * observer reports it in full (90.09375). A difference within that rounding is
+ * the same height, not a change.
+ */
+const READ_ROUNDING = 1e-5
+
+/**
+ * A row's height, or undefined while it has no box: the chat is hidden, or the
+ * row has left the page. The 0 read there is not a height and must not be
+ * remembered. A silent saved row that draws nothing does have a box; its 0 is
+ * real (#1772).
+ */
+function drawnRowHeight(element: HTMLElement, reported?: number): number | undefined {
+  const height = reported ?? historyLayoutHeight(element)
+  return height === 0 && element.getClientRects().length === 0 ? undefined : height
 }
 
 /** The message ids that own a tool call — the owner half of the store record. */
@@ -292,15 +334,30 @@ function VirtualizedMessageListInner({
   const rowKeys = useMemo(() => historicalMessages.map(historyRowKey), [historicalMessages])
   const getItemKey = useCallback((index: number) => rowKeys[index] ?? index, [rowKeys])
 
+  // The last real height of every row measured at this width and verbosity. The
+  // virtualizer's own cache cannot serve: it leaves out a row whose height equals
+  // its estimate, and measure() empties it (#1772).
+  const [measuredHeights] = useState(() => new Map<React.Key, number>())
+  // The row elements on the page whose height has been read. A row without a box
+  // is left out, so it is read as soon as it has one.
+  const readElements = useRef<ReadonlySet<HTMLElement>>(new Set())
+  // The average the estimates of unmeasured rows are made with. It changes only
+  // together with reestimateRows, which keeps the reader's rows drawn.
+  const estimatedWith = useRef(80)
+  // A list that starts in the middle of a conversation has only a guess for the
+  // rows above and below: there the first real average counts at once.
+  const awaitsAverage = useRef(viewport.historical)
+
   const virtualizer = useVirtualizer({
     count: historicalMessages.length,
     getScrollElement: () => scrollContainerRef.current,
     // A positively silent saved record draws nothing (rowForMessage returns
     // null), so before it is ever measured it reserves no canvas either:
     // a full-row guess would be blank space the reader can land on (D8).
-    estimateSize: index => isSilentHistoryRecord(historicalMessages[index], ownerIds)
+    // A row that was measured keeps that height; only the others use the average.
+    estimateSize: index => measuredHeights.get(getItemKey(index)) ?? (isSilentHistoryRecord(historicalMessages[index], ownerIds)
       ? 0
-      : Math.max(1, drawnHistoryRows(historicalMessages[index], verboseChatEnabled)) * viewport.average,
+      : Math.max(1, drawnHistoryRows(historicalMessages[index], verboseChatEnabled)) * estimatedWith.current),
     getItemKey,
     rangeExtractor: range => keepFocusedRow(range, scrollContainerRef.current, rowKeys),
     scrollMargin: viewport.prefix,
@@ -313,32 +370,77 @@ function VirtualizedMessageListInner({
     // transform-independent layout size useHistoryViewport samples; like the
     // default, a call without an observer entry keeps an existing measurement.
     measureElement: (element, entry, instance) => {
-      const box = entry?.borderBoxSize?.[0]
-      if (box) return box.blockSize
-      const cached = instance.itemSizeCache.get(instance.options.getItemKey(instance.indexFromElement(element)))
-      return cached ?? historyLayoutHeight(element as HTMLElement)
+      const key = instance.options.getItemKey(instance.indexFromElement(element))
+      const reported = entry?.borderBoxSize?.[0]?.blockSize
+      const height = reported === undefined && measuredHeights.has(key) ? measuredHeights.get(key) : drawnRowHeight(element as HTMLElement, reported)
+      if (height === undefined) return instance.options.estimateSize(instance.indexFromElement(element))
+      measuredHeights.set(key, height)
+      return height
     },
   })
 
+  const { average: averageRow, heldOffset } = viewport
+  const rowsDrawn = virtualizer.getVirtualItems().length > 0
   virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => !viewport.historical
   useLayoutEffect(() => {
-    virtualizer.measure()
-    // measure() drops EVERY cached size, including mounted rows whose size did
-    // not change: their ResizeObserver never reports again, so they would fall
-    // back to a full-row estimate. A silent saved row (helper lifecycle) draws
-    // nothing, so that estimate became blank canvas and the live-end pin showed
-    // empty space (final-campaign blank history). Re-measure what is mounted,
-    // after recomputing the (now estimated) offsets resizeItem compares against.
-    virtualizer.getTotalSize()
+    // A new width or the verbose switch can change the height of every row:
+    // forget them all and read the drawn rows again, because a row that keeps
+    // its height gives no resize event.
+    measuredHeights.clear()
+    for (const element of scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-index]') ?? []) {
+      const height = drawnRowHeight(element)
+      if (height !== undefined) measuredHeights.set(virtualizer.options.getItemKey(Number(element.dataset.index)), height)
+    }
+    estimatedWith.current = averageRow()
+    reestimateRows(virtualizer, heldOffset)
+  }, [virtualizer, measuredHeights, averageRow, heldOffset, viewport.widthGeneration, verboseChatEnabled])
+  useLayoutEffect(() => {
+    const kept = new Set<React.Key>(rowKeys)
+    for (const key of measuredHeights.keys()) if (!kept.has(key)) measuredHeights.delete(key)
+    for (const key of virtualizer.itemSizeCache.keys()) if (!kept.has(key as React.Key)) virtualizer.itemSizeCache.delete(key)
+    // Other rows were loaded, or the first ones are drawn: estimate the
+    // unmeasured ones with the average as it is now. Never on a new average
+    // alone: that comes from drawing rows, so it would let one measurement
+    // cause the next (#1772). While a person reads older messages it waits:
+    // the list would change its height under a scroll bar they hold.
+    const average = averageRow()
+    if (average === estimatedWith.current || (viewport.historical && !awaitsAverage.current)) return
+    awaitsAverage.current = false
+    estimatedWith.current = average
+    reestimateRows(virtualizer, heldOffset)
+  }, [virtualizer, measuredHeights, averageRow, heldOffset, viewport.historical, rowKeys, rowsDrawn])
+  useLayoutEffect(() => {
+    // Know the height of every drawn row before the browser paints. While the
+    // list scrolls, the virtualizer leaves a newly drawn row to its resize
+    // observer, and the row can be gone again before that reports. The list then
+    // works with no height or an outdated one: it goes back and forth between
+    // two ranges in every frame and part of the view stays empty. So read every
+    // row that was not on the page after the last drawing, all together, also
+    // one with a remembered height: it can have changed while the row was away
+    // (an opened card comes back closed). A row that stays on the page is not
+    // read again, and an unchanged height changes nothing, so this ends as soon
+    // as the heights are right. Later growth comes from the observer, and the
+    // average is not touched (#1772).
+    const read = new Set<HTMLElement>()
+    const changed: { index: number; height: number }[] = []
     for (const element of scrollContainerRef.current?.querySelectorAll<HTMLElement>('[data-index]') ?? []) {
       const index = Number(element.dataset.index)
-      if (Number.isInteger(index)) virtualizer.resizeItem(index, historyLayoutHeight(element))
+      const key = getItemKey(index)
+      if (readElements.current.has(element) && measuredHeights.has(key)) {
+        read.add(element)
+        continue
+      }
+      const height = drawnRowHeight(element)
+      if (height === undefined) continue
+      read.add(element)
+      const known = measuredHeights.get(key)
+      if (known !== undefined && Math.abs(height - known) <= known * READ_ROUNDING) continue
+      measuredHeights.set(key, height)
+      changed.push({ index, height })
     }
-  }, [virtualizer, viewport.average, viewport.widthGeneration, verboseChatEnabled])
-  useLayoutEffect(() => {
-    const kept = new Set(historicalMessages.map(historyRowKey))
-    for (const key of virtualizer.itemSizeCache.keys()) if (!kept.has(String(key))) virtualizer.itemSizeCache.delete(key)
-  }, [virtualizer, historicalMessages])
+    readElements.current = read
+    for (const { index, height } of changed) virtualizer.resizeItem(index, height)
+  })
   const virtualItems = virtualizer.getVirtualItems()
 
   function virtualAnchorOffset(position: string): number | undefined {
