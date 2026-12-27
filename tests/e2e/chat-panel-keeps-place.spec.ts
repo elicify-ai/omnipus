@@ -52,9 +52,10 @@ const WIDE_VIEWPORT = { width: 1680, height: 812 };
 const FIXED_TOP_PX = 16;
 const FIXED_END_PX = 8;
 const PLACE_TOLERANCE_PX = 1;
-// After one turn of the phone and back, the top line was measured 1.86 px
-// lower in every try on the version that lands. This row guards against losing
-// the line: it allows up to 2 px of movement.
+// Measured on this version: after one turn of the phone and back, the top
+// line was 1.86 px lower, the same in every try. The limit is 2 px: about a
+// tenth of a line, which nobody notices. This row is there to catch a lost
+// line. A value just above 2 px is to be examined; the limit isn't raised.
 const TURN_PLACEMENT_TOLERANCE_PX = 2;
 
 const LIST = '[data-testid="virtualized-message-list"]';
