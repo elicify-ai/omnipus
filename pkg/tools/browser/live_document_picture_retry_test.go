@@ -3,6 +3,8 @@ package browser
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -24,13 +26,21 @@ func TestRefusedDocumentPictureStartsBoundedRecovery(t *testing.T) {
 				f := newDocumentEventFixture(t)
 				health := &healthRecorder{}
 				f.cs.SetOnVideoHealth(health.observe)
-				var attempts []CaptureFrameState
+				var attemptsMu sync.Mutex
+				var recordedAttempts []CaptureFrameState
+				snapshotAttempts := func() []CaptureFrameState {
+					attemptsMu.Lock()
+					defer attemptsMu.Unlock()
+					return slices.Clone(recordedAttempts)
+				}
 				_, _, err := f.cs.BindIngestRecaptureContext(context.Background(), func(string, *string, int, int, int) error { return nil }, func(_ context.Context, frame CaptureFrameState, current func() bool) error {
 					if !current() {
 						return context.Canceled
 					}
-					attempts = append(attempts, frame)
-					if len(attempts) == 1 || alwaysRefused {
+					attemptsMu.Lock()
+					defer attemptsMu.Unlock()
+					recordedAttempts = append(recordedAttempts, frame)
+					if len(recordedAttempts) == 1 || alwaysRefused {
 						return errors.New("encoder refused the new picture")
 					}
 					return nil
@@ -40,6 +50,7 @@ func TestRefusedDocumentPictureStartsBoundedRecovery(t *testing.T) {
 				f.commit("next")
 				close(f.paint)
 				synctest.Wait()
+				attempts := snapshotAttempts()
 				require.Len(t, attempts, 2, "refusal must issue one immediate repeat before the clock advances")
 				require.Equal(t, attempts[0].TargetID, attempts[1].TargetID)
 				require.Equal(t, attempts[0].Generation, attempts[1].Generation)
@@ -49,6 +60,7 @@ func TestRefusedDocumentPictureStartsBoundedRecovery(t *testing.T) {
 				}
 				time.Sleep(15 * time.Second)
 				synctest.Wait()
+				attempts = snapshotAttempts()
 				if alwaysRefused {
 					require.Len(t, attempts, 1+maxIngestRecoveryAttempts, "one refused original plus the existing retry budget")
 					require.Equal(t, 1, health.count(VideoHealthUnrecoverable))

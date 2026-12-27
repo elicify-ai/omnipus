@@ -89,8 +89,8 @@ func TestLiveInputCallerCancellationPreservesUnrelatedDispatchError(t *testing.T
 		cancel()
 		return fault
 	})
-	picture := installInputTestPicture(t, lv)
-	err := lv.dispatchInputContext(caller, "viewer", inputWithTestPicture(picture, LiveInput{Kind: "text", Text: "one input"}))
+	installInputTestPicture(t, lv)
+	err := lv.dispatchInputContext(caller, "viewer", LiveInput{Kind: "text", Text: "one input"})
 	if !errors.Is(err, fault) || errors.Is(err, context.Canceled) || calls != 1 {
 		t.Fatalf("caller cancellation masked unrelated dispatch failure: calls=%d err=%v", calls, err)
 	}

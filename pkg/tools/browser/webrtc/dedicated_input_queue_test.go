@@ -21,7 +21,7 @@ func pressureWheel(seq int, dx, dy float64) generated.BrowserInputFrame {
 func TestDedicatedInputQueueWheelPendingMerge(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})
-		var dispatched []generated.BrowserInputFrame
+		var dispatchedRecord inputObservationLog[generated.BrowserInputFrame]
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
 			if *f.ReliableSeq == 1 {
 				close(entered)
@@ -31,7 +31,7 @@ func TestDedicatedInputQueueWheelPendingMerge(t *testing.T) {
 					return
 				}
 			}
-			dispatched = append(dispatched, f)
+			dispatchedRecord.add(f)
 		}, func(reason string) { t.Errorf("unexpected failure: %s", reason) })
 		defer q.close()
 		q.submit(false, pressureWheel(1, 0, 10))
@@ -40,6 +40,7 @@ func TestDedicatedInputQueueWheelPendingMerge(t *testing.T) {
 		q.submit(false, pressureWheel(3, 0, 30))
 		close(release)
 		synctest.Wait()
+		dispatched := dispatchedRecord.snapshot()
 		if len(dispatched) != 2 {
 			t.Fatalf("pending compatible wheels dispatched %d times; want active plus one merged pending dispatch", len(dispatched))
 		}
@@ -48,6 +49,7 @@ func TestDedicatedInputQueueWheelPendingMerge(t *testing.T) {
 		}
 		q.submit(false, pressureWheel(4, 0, 40))
 		synctest.Wait()
+		dispatched = dispatchedRecord.snapshot()
 		if len(dispatched) != 3 || *dispatched[2].ReliableSeq != 4 {
 			t.Fatal("merged sequence admission lost the next valid action")
 		}
@@ -57,11 +59,11 @@ func TestDedicatedInputQueueWheelPendingMerge(t *testing.T) {
 func TestDedicatedInputQueueWheelSustainedPressure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		failed := make(chan string, 1)
-		var total float64
+		var totalRecord inputObservationCell[float64]
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
 			select {
 			case <-time.After(75 * time.Millisecond):
-				total += *f.DeltaY
+				totalRecord.update(func(value float64) float64 { return value + *f.DeltaY })
 			case <-ctx.Done():
 			}
 		}, func(reason string) { failed <- reason })
@@ -75,6 +77,7 @@ func TestDedicatedInputQueueWheelSustainedPressure(t *testing.T) {
 		if len(failed) != 0 {
 			t.Fatalf("ordinary compatible wheel pressure failed: %s", <-failed)
 		}
+		total := totalRecord.snapshot()
 		if total != 1200 {
 			t.Fatalf("delivered wheel delta=%v want1200", total)
 		}
@@ -98,7 +101,7 @@ func TestDedicatedInputQueueWheelNonMergeBoundaries(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				entered, release := make(chan struct{}), make(chan struct{})
-				var got []generated.BrowserInputFrame
+				var gotRecord inputObservationLog[generated.BrowserInputFrame]
 				q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
 					if *f.ReliableSeq == 1 {
 						close(entered)
@@ -108,7 +111,7 @@ func TestDedicatedInputQueueWheelNonMergeBoundaries(t *testing.T) {
 							return
 						}
 					}
-					got = append(got, f)
+					gotRecord.add(f)
 				}, func(reason string) { t.Errorf("unexpected failure: %s", reason) })
 				defer q.close()
 				q.submit(false, pressureWheel(1, 0, 1))
@@ -123,6 +126,7 @@ func TestDedicatedInputQueueWheelNonMergeBoundaries(t *testing.T) {
 				q.submit(false, b)
 				close(release)
 				synctest.Wait()
+				got := gotRecord.snapshot()
 				if len(got) != 3 || *got[1].ReliableSeq != 2 || *got[2].ReliableSeq != 3 {
 					t.Fatal("incompatible wheels were merged or reordered")
 				}
@@ -134,7 +138,7 @@ func TestDedicatedInputQueueWheelNonMergeBoundaries(t *testing.T) {
 func TestDedicatedInputQueueWheelDoesNotCrossActionsOrHeldInput(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})
-		var got []int
+		var gotRecord inputObservationLog[int]
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
 			if *f.ReliableSeq == 1 {
 				close(entered)
@@ -144,7 +148,7 @@ func TestDedicatedInputQueueWheelDoesNotCrossActionsOrHeldInput(t *testing.T) {
 					return
 				}
 			}
-			got = append(got, *f.ReliableSeq)
+			gotRecord.add(*f.ReliableSeq)
 		}, func(reason string) { t.Errorf("unexpected failure: %s", reason) })
 		defer q.close()
 		q.submit(false, pressureWheel(1, 0, 10))
@@ -173,6 +177,7 @@ func TestDedicatedInputQueueWheelDoesNotCrossActionsOrHeldInput(t *testing.T) {
 		q.submit(false, up)
 		close(release)
 		synctest.Wait()
+		got := gotRecord.snapshot()
 		if len(got) != 8 {
 			t.Fatalf("dispatched sequence=%v want1through8", got)
 		}
@@ -186,11 +191,11 @@ func TestDedicatedInputQueueWheelDoesNotCrossActionsOrHeldInput(t *testing.T) {
 
 func TestDedicatedInputQueueWheelMergedOldestExpiry(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var started []int
+		var startedRecord inputObservationLog[int]
 		first, second := make(chan struct{}), make(chan struct{})
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, frame generated.BrowserInputFrame) {
 			seq := *frame.ReliableSeq
-			started = append(started, seq)
+			startedRecord.add(seq)
 			var wait <-chan struct{}
 			switch seq {
 			case 1:
@@ -223,6 +228,7 @@ func TestDedicatedInputQueueWheelMergedOldestExpiry(t *testing.T) {
 		synctest.Wait()
 		q.submit(false, progressText(0, 5))
 		synctest.Wait()
+		started := startedRecord.snapshot()
 		if !reflect.DeepEqual(started, []int{1, 2, 5}) {
 			t.Fatalf("merge refreshed the oldest waiting deadline or stopped later input: %v", started)
 		}
@@ -255,7 +261,7 @@ func TestDedicatedInputQueueWheelSequenceGapStillFails(t *testing.T) {
 func TestDedicatedInputQueueWheelMergedRetirement(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		entered := make(chan struct{})
-		var got []int
+		var gotRecord inputObservationLog[int]
 		failed := make(chan string, 1)
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
 			if *f.ControlEpoch == 0 {
@@ -263,7 +269,7 @@ func TestDedicatedInputQueueWheelMergedRetirement(t *testing.T) {
 				<-ctx.Done()
 				return
 			}
-			got = append(got, *f.ReliableSeq)
+			gotRecord.add(*f.ReliableSeq)
 		}, func(reason string) { failed <- reason })
 		defer q.close()
 		q.submit(false, pressureWheel(1, 0, 10))
@@ -286,6 +292,7 @@ func TestDedicatedInputQueueWheelMergedRetirement(t *testing.T) {
 		q.submit(false, fresh)
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
+		got := gotRecord.snapshot()
 		if len(got) != 1 || got[0] != 1 || len(failed) != 0 {
 			t.Fatalf("retired merged work affected replacement: got%v failed%d", got, len(failed))
 		}
@@ -295,8 +302,8 @@ func TestDedicatedInputQueueWheelMergedRetirement(t *testing.T) {
 func TestDedicatedInputQueueWheelTimingRange(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		entered, release := make(chan struct{}), make(chan struct{})
-		var timings []InputQueueTiming
-		var frames []generated.BrowserInputFrame
+		var timingsRecord inputObservationLog[InputQueueTiming]
+		var framesRecord inputObservationLog[generated.BrowserInputFrame]
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
 			if *f.ReliableSeq == 1 {
 				close(entered)
@@ -308,8 +315,8 @@ func TestDedicatedInputQueueWheelTimingRange(t *testing.T) {
 		}, func(reason string) { t.Errorf("unexpected failure: %s", reason) })
 		defer q.close()
 		q.setTimingObserver(func(f generated.BrowserInputFrame, timing InputQueueTiming) {
-			frames = append(frames, f)
-			timings = append(timings, timing)
+			framesRecord.add(f)
+			timingsRecord.add(timing)
 		})
 		firstAt := time.Now()
 		q.submit(false, pressureWheel(1, 0, 10))
@@ -321,6 +328,7 @@ func TestDedicatedInputQueueWheelTimingRange(t *testing.T) {
 		q.submit(false, pressureWheel(3, 0, 30))
 		close(release)
 		synctest.Wait()
+		timings, frames := timingsRecord.snapshot(), framesRecord.snapshot()
 		if len(timings) != 2 {
 			t.Fatalf("timing rows=%d want2", len(timings))
 		}
@@ -424,10 +432,10 @@ func TestDedicatedInputQueueRejectsHoverActionsAndSaturation(t *testing.T) {
 	t.Run("saturation drops waiting input without canceling the running sink", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			release := make(chan struct{})
-			var started []int
+			var startedRecord inputObservationLog[int]
 			q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, frame generated.BrowserInputFrame) {
 				seq := *frame.ReliableSeq
-				started = append(started, seq)
+				startedRecord.add(seq)
 				if seq == 1 {
 					select {
 					case <-release:
@@ -444,11 +452,13 @@ func TestDedicatedInputQueueRejectsHoverActionsAndSaturation(t *testing.T) {
 				q.submit(false, progressText(0, seq))
 			}
 			synctest.Wait()
+			started := startedRecord.snapshot()
 			if !reflect.DeepEqual(started, []int{1}) {
 				t.Fatalf("waiting input overtook the running sink: %v", started)
 			}
 			close(release)
 			synctest.Wait()
+			started = startedRecord.snapshot()
 			if !reflect.DeepEqual(started, []int{1, overflow + 1}) {
 				t.Fatalf("backlog replayed or new input lost: %v", started)
 			}
@@ -561,17 +571,17 @@ func TestDedicatedInputQueueReliableAgeBoundary(t *testing.T) {
 	} {
 		t.Run(sample.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				var started []int
-				var ended bool
+				var startedRecord inputObservationLog[int]
+				var endedRecord inputObservationCell[bool]
 				release := make(chan struct{})
 				q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, frame generated.BrowserInputFrame) {
 					seq := *frame.ReliableSeq
-					started = append(started, seq)
+					startedRecord.add(seq)
 					if seq == 1 {
 						select {
 						case <-release:
 						case <-ctx.Done():
-							ended = true
+							endedRecord.store(true)
 						}
 					}
 				}, func(reason string) { t.Errorf("waiting pressure failed the connection: %q", reason) })
@@ -586,11 +596,13 @@ func TestDedicatedInputQueueReliableAgeBoundary(t *testing.T) {
 				q.submit(false, third)
 				time.Sleep(sample.age)
 				synctest.Wait()
+				ended := endedRecord.snapshot()
 				if ended != (sample.age >= 3*time.Second) {
 					t.Fatalf("running command cutoff at %s = %t", sample.age, ended)
 				}
 				close(release)
 				synctest.Wait()
+				started := startedRecord.snapshot()
 				if !reflect.DeepEqual(started, sample.want) {
 					t.Fatalf("dispatch=%v, want %v", started, sample.want)
 				}
@@ -598,6 +610,7 @@ func TestDedicatedInputQueueReliableAgeBoundary(t *testing.T) {
 				fresh.GestureBarrier = &barrier
 				q.submit(false, fresh)
 				synctest.Wait()
+				started = startedRecord.snapshot()
 				if want := append(sample.want, 4); !reflect.DeepEqual(started, want) {
 					t.Fatalf("same-round fresh input did not continue: dispatch=%v, want %v", started, want)
 				}
@@ -608,14 +621,14 @@ func TestDedicatedInputQueueReliableAgeBoundary(t *testing.T) {
 
 func TestDedicatedInputQueueExpiryCancelsBlockedSourceWithoutMoreArrivals(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		var started []int
-		var canceled bool
+		var startedRecord inputObservationLog[int]
+		var canceledRecord inputObservationCell[bool]
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, frame generated.BrowserInputFrame) {
 			seq := *frame.ReliableSeq
-			started = append(started, seq)
+			startedRecord.add(seq)
 			if seq == 1 {
 				<-ctx.Done()
-				canceled = true
+				canceledRecord.store(true)
 			}
 		}, func(reason string) { t.Errorf("queue timer failed the connection: %q", reason) })
 		defer q.close()
@@ -625,16 +638,19 @@ func TestDedicatedInputQueueExpiryCancelsBlockedSourceWithoutMoreArrivals(t *tes
 		q.submit(false, progressText(0, 2))
 		time.Sleep(3*time.Second - time.Nanosecond)
 		synctest.Wait()
+		canceled, started := canceledRecord.snapshot(), startedRecord.snapshot()
 		if canceled || !reflect.DeepEqual(started, []int{1}) {
 			t.Fatalf("early cutoff or reordered dispatch: canceled=%t started=%v", canceled, started)
 		}
 		time.Sleep(time.Nanosecond)
 		synctest.Wait()
+		canceled, started = canceledRecord.snapshot(), startedRecord.snapshot()
 		if !canceled || !reflect.DeepEqual(started, []int{1}) {
 			t.Fatalf("timer did not cut off the active command and discard waiting work: canceled=%t started=%v", canceled, started)
 		}
 		q.submit(false, progressText(0, 3))
 		synctest.Wait()
+		started = startedRecord.snapshot()
 		if !reflect.DeepEqual(started, []int{1, 3}) {
 			t.Fatalf("fresh input failed to dispatch without replay: %v", started)
 		}
@@ -689,9 +705,9 @@ func TestDedicatedInputQueueExpiryContinuesWithoutControl(t *testing.T) {
 		var finishOnce sync.Once
 		release := func() { finishOnce.Do(func() { close(finish) }) }
 		defer release()
-		var dispatched [][2]int
+		var dispatchedRecord inputObservationLog[[2]int]
 		q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, frame generated.BrowserInputFrame) {
-			dispatched = append(dispatched, [2]int{*frame.ControlEpoch, *frame.ReliableSeq})
+			dispatchedRecord.add([2]int{*frame.ControlEpoch, *frame.ReliableSeq})
 			if *frame.ReliableSeq == 1 {
 				close(entered)
 				<-ctx.Done()
@@ -717,6 +733,7 @@ func TestDedicatedInputQueueExpiryContinuesWithoutControl(t *testing.T) {
 		fresh.GestureBarrier = &barrier
 		q.submit(false, fresh)
 		synctest.Wait()
+		dispatched := dispatchedRecord.snapshot()
 		if want := [][2]int{{0, 1}, {0, 3}}; !reflect.DeepEqual(dispatched, want) {
 			t.Fatalf("same-round dispatch=%v, want %v", dispatched, want)
 		}
@@ -743,8 +760,8 @@ func TestDedicatedInputQueueWheelCapacityAdmission(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				entered, release := make(chan struct{}), make(chan struct{})
-				var delivered []generated.BrowserInputFrame
-				var failures []string
+				var deliveredRecord inputObservationLog[generated.BrowserInputFrame]
+				var failuresRecord inputObservationLog[string]
 				q := newDedicatedInputQueue(context.Background(), 1, 0, func(ctx context.Context, f generated.BrowserInputFrame) {
 					if *f.ReliableSeq == 1 {
 						close(entered)
@@ -754,8 +771,8 @@ func TestDedicatedInputQueueWheelCapacityAdmission(t *testing.T) {
 							return
 						}
 					}
-					delivered = append(delivered, f)
-				}, func(reason string) { failures = append(failures, reason) })
+					deliveredRecord.add(f)
+				}, func(reason string) { failuresRecord.add(reason) })
 				defer q.close()
 				q.submit(false, pressureWheel(1, 0, 1))
 				<-entered
@@ -776,27 +793,32 @@ func TestDedicatedInputQueueWheelCapacityAdmission(t *testing.T) {
 				q.submit(false, next)
 				if tc.wantFailure == "reliable input queue full" {
 					synctest.Wait()
+					failures, delivered := failuresRecord.snapshot(), deliveredRecord.snapshot()
 					if len(failures) != 0 || len(delivered) != 0 {
 						t.Fatalf("overflow failed or ran work early: failures=%v delivered=%d", failures, len(delivered))
 					}
 					q.submit(false, pressureWheel(seq+1, 0, 5))
 					close(release)
 					synctest.Wait()
+					delivered = deliveredRecord.snapshot()
 					if len(delivered) != 2 || *delivered[0].ReliableSeq != 1 || *delivered[1].ReliableSeq != seq+1 || *delivered[1].DeltaY != 5 {
 						t.Fatalf("overflow replayed pending wheels or lost fresh input: %+v", delivered)
 					}
 					return
 				}
 				if tc.wantFailure != "" {
+					failures := failuresRecord.snapshot()
 					if !reflect.DeepEqual(failures, []string{tc.wantFailure}) {
 						t.Fatalf("failures=%v want [%s]", failures, tc.wantFailure)
 					}
 					synctest.Wait()
+					delivered := deliveredRecord.snapshot()
 					if len(delivered) != 0 {
 						t.Fatalf("canceled queue delivered %d actions", len(delivered))
 					}
 					return
 				}
+				failures := failuresRecord.snapshot()
 				if len(failures) != 0 {
 					t.Fatalf("compatible admission failed: %v", failures)
 				}
@@ -806,6 +828,7 @@ func TestDedicatedInputQueueWheelCapacityAdmission(t *testing.T) {
 				if tc.delta > 0 {
 					wantCount--
 				}
+				delivered := deliveredRecord.snapshot()
 				if len(delivered) != wantCount {
 					t.Fatalf("delivered=%d want %d", len(delivered), wantCount)
 				}
@@ -823,6 +846,7 @@ func TestDedicatedInputQueueWheelCapacityAdmission(t *testing.T) {
 				}
 				q.submit(false, pressureWheel(seq+1, 0, 5))
 				synctest.Wait()
+				failures, delivered = failuresRecord.snapshot(), deliveredRecord.snapshot()
 				if len(failures) != 0 || len(delivered) != wantCount+1 || *delivered[len(delivered)-1].ReliableSeq != seq+1 {
 					t.Fatalf("next sequential input lost: failures=%v count=%d", failures, len(delivered))
 				}

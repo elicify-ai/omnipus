@@ -140,9 +140,3 @@ func installInputTestPicture(t *testing.T, lv *LiveView) CaptureFrameState {
 	_, _, frame := newPanelPicture(t, lv, lv.sessionID, "input-fixture-target")
 	return frame
 }
-
-// Older fixtures still install a picture for their media or lifecycle setup.
-// That picture does not supply an input identity.
-func inputWithTestPicture(_ CaptureFrameState, in LiveInput) LiveInput {
-	return in
-}
