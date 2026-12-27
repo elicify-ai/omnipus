@@ -6,6 +6,7 @@ here=scripts/proof-1772
 name="$1"
 base="$(cat "$here/commit.txt")"
 release=ceb4f819d5b961b3c9934ebf98058176f604c490
+earlier=00f156f25f96dd470de1f1b4bd53927c4cd225be
 swapped=( # the release has these files as they were; src/main.tsx holds the scroll restoring
   src/components/chat/ChatMessageList.tsx
   src/components/chat/HistoryBoundary.tsx
@@ -20,7 +21,7 @@ echo "commit under test: $base (workflow and tests: $(git rev-parse HEAD))"
 echo "command: $command"
 
 # Everything except tests and this proof must be byte-identical to the commit.
-if ! git fetch -q --depth=1 origin "$base" "$release"; then
+if ! git fetch -q --depth=1 origin "$base" "$release" "$earlier"; then
   printf 'INVALID: the commits are not available\nexit=1\n'
   exit 1
 fi
@@ -43,7 +44,11 @@ prepare() { # puts the product files of version $1 in place, and builds the app 
   local f now want from="$base"
   git checkout -q HEAD -- src || return 1
   case "$1" in
-    E | ours) ;;
+    ours) ;;
+    E)
+      from="$earlier"
+      git checkout -q "$earlier" -- "${swapped[@]}" || return 1
+      ;;
     release)
       from="$release"
       git checkout -q "$release" -- "${swapped[@]}" || return 1
@@ -97,7 +102,7 @@ for entry in "${list[@]}"; do
   export PROOF_VERSION="$version"
   log="$RUNNER_TEMP/$version.log"
   echo "$run"
-  bash -c "$run" 2>&1 | tee "$log" | cut -c1-3000 # one test prints very long lines
+  bash -c "$run" 2>&1 | tee "$log" | cut -c1-9000 # one test prints very long lines
   code="${PIPESTATUS[0]}"
   echo "version $entry exit=$code"
   if [ "$code" -ne 0 ]; then

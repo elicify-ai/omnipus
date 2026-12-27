@@ -44,6 +44,10 @@ interface Recorder {
   lineAt: { id: string; index: number; text: string; top: number }
   run(offset: number, latency: number, second: boolean): Promise<{ close: number; end: number; release: number; done: number | null; firstMove: number | null; maxMove: number; at1: Shot; at5: Shot; lastEvents: string }>
   shot(): Shot
+  /** Samples the list from now on, until run() has measured: [time, scrollTop, content height, line moved]. */
+  follow(): void
+  trace: [number, number, number, number | null][]
+  following: boolean
   onEnd?: () => void
 }
 declare global { interface Window { __rec: Recorder; __finishAnswer(): Promise<void> } }
@@ -52,7 +56,7 @@ test.describe.configure({ retries: 0 })
 test.use({ viewport: { width: 375, height: 812 }, storageState: { cookies: [], origins: [] } })
 
 function installRecorder(lastWord: string, listSel: string) {
-  const rec = { frames: [] as { type: string; at: number; last: boolean }[], lineAt: { id: '', index: 0, text: '', top: 0 } } as Recorder
+  const rec = { frames: [] as { type: string; at: number; last: boolean }[], lineAt: { id: '', index: 0, text: '', top: 0 }, trace: [] as [number, number, number, number | null][], following: false } as unknown as Recorder
   window.__rec = rec
   const Native = window.WebSocket
   // Only listens: every socket and every message stays the real one.
@@ -84,6 +88,20 @@ function installRecorder(lastWord: string, listSel: string) {
     const top = lineTop()
     return { st: list?.scrollTop ?? -1, sh: list?.scrollHeight ?? -1, ch: list?.clientHeight ?? -1, w: list?.clientWidth ?? -1,
       moved: top === null ? null : Math.round((top - rec.lineAt.top) * 100) / 100, drawnRows: list?.querySelectorAll('[data-index]').length ?? 0 }
+  }
+  rec.follow = () => {
+    rec.trace = []
+    rec.following = true
+    const sample = () => {
+      if (!rec.following) return
+      const last = rec.trace.at(-1)
+      const list = document.querySelector<HTMLElement>(listSel)
+      const now = performance.now(), st = list?.scrollTop ?? -1, sh = list?.scrollHeight ?? -1
+      // Every jump of the position or shrinking of the list, otherwise four times a second.
+      if (!last || Math.abs(st - last[1]) > 1 || sh < last[2] - 1 || now - last[0] >= 250) rec.trace.push([now, st, sh, rec.shot().moved])
+      requestAnimationFrame(sample)
+    }
+    sample()
   }
   rec.run = async (offset, latency, second) => {
     const button = document.querySelector<HTMLElement>('[data-testid="panel-close"]')
@@ -128,6 +146,7 @@ function installRecorder(lastWord: string, listSel: string) {
     await watch(from + 5000)
     const at5 = rec.shot()
     rec.onEnd = undefined
+    rec.following = false
     const kinds = rec.frames.filter((frame, i, all) => frame.type !== all[i - 1]?.type || frame.last).slice(-12)
     return { close, end, release, done: rec.frames.find(frame => frame.type === 'done')?.at ?? null, firstMove, maxMove: Math.round(maxMove * 100) / 100,
       at1, at5, lastEvents: kinds.map(frame => `${frame.type}${frame.last ? '*' : ''}@${Math.round(frame.at - close)}`).join(' ') }
@@ -285,18 +304,21 @@ for (const step of STEPS) {
         await readFurtherUp(page, READ_ABOVE_END_PX)
         await pickLine(page)
         const before = await page.evaluate(() => window.__rec.shot())
+        await page.evaluate(() => window.__rec.follow())
         await openPanel(page)
+        const opened = await page.evaluate(() => performance.now())
         await page.waitForTimeout(400)
         const held = record.held
         const got = await page.evaluate(([offset, ms, second]) => window.__rec.run(offset as number, ms as number, second as boolean), [step, latency(), SECOND] as const)
         latencies.push(got.end - got.release)
+        const trace = (await page.evaluate(() => window.__rec.trace)).map(([at, st, sh, moved]) => [Math.round(at - got.close), Math.round(st), sh, moved])
         const reached = Math.round(got.end - got.close)
         const why = !held ? 'the answer had ended before' : Math.abs(reached - step) > WINDOW_MS ? `ended at ${reached} ms`
           : before.moved !== 0 ? 'the line moved before the panel was opened' : ''
         const jumped = [got.at1, got.at5].some(shot => shot.moved === null || Math.abs(shot.moved) > 1)
         if (!why) { valid += 1; if (jumped) jumps.push(`try ${n - 2}: ${got.at1.moved ?? 'line gone'} / ${got.at5.moved ?? 'line gone'} px`) }
         console.log(`TRY ${JSON.stringify({ version: process.env.PROOF_VERSION ?? '?', panel: PANEL, second: SECOND, step, reached, try: n - 2, invalid: why || undefined, jumped,
-          before, at1: got.at1, at5: got.at5, firstMove: got.firstMove, maxMove: got.maxMove, done: got.done === null ? null : Math.round(got.done - got.close), events: got.lastEvents })}`)
+          before, at1: got.at1, at5: got.at5, firstMove: got.firstMove, maxMove: got.maxMove, done: got.done === null ? null : Math.round(got.done - got.close), events: got.lastEvents, opened: Math.round(opened - got.close), trace })}`)
         await goToEnd(page)
       }
       console.log(`model: ${JSON.stringify({ errors: model.evidence.errors.slice(0, 5), unmatched: model.evidence.unmatchedStreams })}`)

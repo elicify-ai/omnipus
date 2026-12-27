@@ -21,6 +21,12 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
         f" | before: {shot(t['before'])} | 1 s: {shot(t['at1'])} | 5 s: {shot(t['at5'])}"
         f" | largest move {t['maxMove']} px, first after {'-' if t['firstMove'] is None else round(t['firstMove'])} ms | done at {t['done']} ms"
     )
+    opened = [x for x in t.get("trace", []) if t["opened"] <= x[0] <= 0]
+    if opened:
+        print(f"      while open: scrollTop {min(x[1] for x in opened)} to {max(x[1] for x in opened)}, height {min(x[2] for x in opened)} to {max(x[2] for x in opened)}")
+    jumps = [(a, b) for a, b in zip(t.get("trace", []), t.get("trace", [])[1:]) if abs(b[1] - a[1]) > 1 or b[2] < a[2] - 1]
+    for a, b in jumps[:8]:
+        print(f"      at {b[0]} ms: scrollTop {a[1]} -> {b[1]}, height {a[2]} -> {b[2]}, line moved {b[3]}")
     entry = steps.setdefault(t["step"], [0, 0, 0])
     entry[2 if t.get("invalid") else 1 if t["jumped"] else 0] += 1
 for step, (kept, jumped, invalid) in steps.items():
