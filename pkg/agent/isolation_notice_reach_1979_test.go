@@ -17,11 +17,13 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -724,5 +726,140 @@ func TestNoticeReach1979_DeliveredAgainAfterRestart(t *testing.T) {
 		if strings.Contains(message, final) {
 			t.Errorf("the restart reports a problem with the hand-back: %s", message)
 		}
+	}
+}
+
+// notice1979ServeTwoReads answers two reads of the file at path, each through
+// its own named pipe (the second one waits at second): the first with content,
+// the second with an entry the store refuses. The real file, waiting at kept,
+// is put back before the second answer is written.
+func notice1979ServeTwoReads(path, second, kept string, content []byte) error {
+	answer := func(next string, data []byte) error {
+		w, err := os.OpenFile(path, os.O_WRONLY, 0) // returns once a reader has opened it
+		if err != nil {
+			return err
+		}
+		err = os.Rename(next, path)
+		if err == nil {
+			_, err = w.Write(data)
+		}
+		return errors.Join(err, w.Close())
+	}
+	if err := answer(second, content); err != nil {
+		return err
+	}
+	return answer(kept, []byte("{}\n"))
+}
+
+// Spec docs/internal/specs/delegation-isolated-workspace-spec.md, "Parent
+// isolation notice and restart delivery" (issue #1979): "If the notice cannot
+// be read when the parent's input is built, building the input fails with that
+// error, and the error is logged. The parent is not woken without the notice.
+// The notice stays saved and without a receipt; a restart delivers it, and the
+// parent can read it in its inbox before then."
+//
+// Building the input reads the parent's saved messages twice: the stored
+// reports first, then the notice. Named pipes stand in for the file so that
+// only the second read fails: the first gets the real content, the second an
+// entry without a sequence number, which the store refuses.
+func TestNoticeReach1979_UnreadableNoticeStopsTheWake(t *testing.T) {
+	r := newNotice1979Rig(t, false, nil)
+	// The helper is held at its first model call: nothing else reads the file.
+	notice1979Progress(t, r, r.child.id+"-report", notice1979Report)
+	rec := wake1979Record(t, r.al, r.child.id)
+	deliverer, ok := r.al.getUpwardDeliverer().(*SteerUpwardDeliverer)
+	if !ok {
+		t.Fatalf("setup: the upward deliverer is %T", r.al.getUpwardDeliverer())
+	}
+	message, err := isolationNoticeMessage(rec, "notice1979 the copy stays")
+	if err != nil {
+		t.Fatalf("setup: notice: %v", err)
+	}
+	if _, err = deliverer.Deliver(context.Background(), steer.UpwardEvent{
+		ChildSessionID: rec.SessionID, Generation: rec.Generation, Outcome: steer.OutcomeLifecycleNotice,
+		Message: message, SuppressWake: true,
+	}); err != nil {
+		t.Fatalf("setup: save the notice: %v", err)
+	}
+	inbox := r.al.GetMessageInboxStore()
+	final := fmt.Sprintf("%s:%d:final", r.child.id, r.child.generation)
+	var handback generated.SessionMessage
+	if err = handback.FromSessionMessageHandback(generated.SessionMessageHandback{
+		MessageId: final, SessionId: r.child.id, CreatedAt: time.Now().UTC(), Depth: 1,
+		SenderIdentity: r.agentID, Mode: generated.SessionMessageHandbackModeFinal,
+		ResultSoFar: notice1979Answer, Artifacts: []string{}, OpenQuestions: []string{},
+	}); err != nil {
+		t.Fatalf("setup: hand-back: %v", err)
+	}
+	appended, err := inbox.Append(r.parent, handback)
+	if err != nil {
+		t.Fatalf("setup: save the hand-back: %v", err)
+	}
+
+	files, err := filepath.Glob(filepath.Join(r.al.GetConfig().Agents.Defaults.Home, "session_messages", "*.jsonl"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("setup: the parent's saved messages: %v (%v)", files, err)
+	}
+	path, second, kept := files[0], files[0]+".second", files[0]+".kept"
+	content, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("setup: read %s: %v", path, err)
+	}
+	if err = os.Rename(path, kept); err != nil {
+		t.Fatalf("setup: set the file aside: %v", err)
+	}
+	// Runs before the held helper is let go, so no later write meets a pipe.
+	t.Cleanup(func() {
+		if restoreErr := os.Rename(kept, path); restoreErr != nil && !errors.Is(restoreErr, os.ErrNotExist) {
+			t.Errorf("put the parent's saved messages back: %v", restoreErr)
+		}
+	})
+	for _, pipe := range []string{path, second} {
+		if err = syscall.Mkfifo(pipe, 0o600); err != nil {
+			t.Fatalf("setup: named pipe %s: %v", pipe, err)
+		}
+	}
+	served := make(chan error, 1)
+	go func() { served <- notice1979ServeTwoReads(path, second, kept, content) }()
+
+	_, built := deliverer.wakeOwnerOrStore(context.Background(), r.al, r.al.GetSessionLifecycleStore(), r.parent, rec,
+		steer.UpwardEvent{ChildSessionID: r.child.id, Outcome: steer.OutcomeFinalAnswer, Message: handback},
+		handback, appended)
+
+	select {
+	case err = <-served:
+		if err != nil {
+			t.Fatalf("setup: the named pipes: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatalf("setup: the parent's saved messages were not read twice (building returned %v)", built)
+	}
+
+	if !errors.Is(built, session.ErrInboxUnsequencedEntry) {
+		t.Errorf("building the parent's input returned %v, want the error of the notice read", built)
+	}
+	if body, n := notice1979Saved(t, r.al, r.parent, final); n != 0 {
+		t.Errorf("the parent's input was built without the notice (%d saved):\n%s", n, body)
+	}
+	unread, _, _, err := inbox.Drain(r.parent, r.child.id, "", session.DefaultInboxUnackedMax)
+	if err != nil {
+		t.Fatalf("read the parent's inbox: %v", err)
+	}
+	id := isolationNoticeID(r.child.id, r.child.generation)
+	var held int
+	for _, m := range unread {
+		if messageIDOf(m) == id {
+			held++
+		}
+	}
+	if held != 1 {
+		t.Errorf("unread notices in the parent's inbox = %d, want 1", held)
+	}
+	receipts, err := (&SteerBootRecovery{Sessions: r.al.GetSessionStore()}).consumedIDs(r.parent)
+	if err != nil {
+		t.Fatalf("read the parent's receipts: %v", err)
+	}
+	if receipts[id] {
+		t.Errorf("the notice has a receipt, so no restart would deliver it")
 	}
 }
