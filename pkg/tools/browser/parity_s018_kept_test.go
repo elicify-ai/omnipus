@@ -14,7 +14,7 @@ package browser
 // spec's "Existing tests that change" table says they run again here. They
 // are written as acceptance rows so the re-run is one suite; if one is
 // green today it is green because the kept behaviour holds, and the run
-// that proves it is the developer's red run.
+// before the change proves it.
 
 import (
 	"os"

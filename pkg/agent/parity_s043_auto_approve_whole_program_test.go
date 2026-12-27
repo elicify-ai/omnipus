@@ -75,7 +75,7 @@ func parityS043SetAskPolicies(t *testing.T, al *AgentLoop) {
 }
 
 // parityS043SetStubSchemas gives the stand-in tools the four tools' accepted
-// final parameter objects (build/texts/TEXTS-DRAFT-2-accepted.md, checked
+// final parameter objects (the accepted texts, checked
 // against the spec's field table rows 10/11/17/18 — identical). The registry
 // validates each call's arguments against the tool's declared schema
 // (pkg/tools/registry.go → validateToolArgs): without real schemas the stubs
@@ -176,8 +176,7 @@ func TestParity_S043_3_AutoApproveOn_NoneOfTheFourAsks(t *testing.T) {
 // ToolSearch loads them: the scripted agent's FIRST step in these tests is
 // the ToolSearch call that loads the four names, as a real agent takes —
 // without it the calls die as "not among the tools offered" and never reach
-// the permission layer these tests exist to exercise (found in the
-// developer's 08-joined-1.log run).
+// the permission layer these tests exist to exercise.
 
 // TestParity_S043_3_AutoApproveOn_RealToolsRegisteredAndNobodyAsked: the
 // same run against the REAL catalog — no stubs. The script loads the four
