@@ -288,7 +288,14 @@ func wireWorkingDirInjectors(al *AgentLoop, registry *AgentRegistry) {
 		}
 
 		id := agentID
-		agentInst.ContextBuilder.WithWorkingDirInjector(func(workspaceID string) string {
+		agentInst.ContextBuilder.WithWorkingDirInjector(func(workspaceID, sessionID string) string {
+			// A helper in its own copy of a project works in that copy, not in
+			// the shared directory: say so first. The copy lookup is the one
+			// the turn roots in (isolationTurnRoot); on an error that turn is
+			// refused anyway, so no block is given.
+			if block, isolated := isolationWorkingDirBlock(al, id, sessionID); isolated {
+				return block
+			}
 			// Omnipus operates from its agent home although it is a member of
 			// the default workspace (L1 amendment §2.2 D4). Keep context
 			// consistent with turn admission.
@@ -383,6 +390,35 @@ func wireWorkingDirInjectors(al *AgentLoop, registry *AgentRegistry) {
 			)
 		})
 	}
+}
+
+// isolationWorkingDirBlock returns the working-directory block for a session
+// that works in its own copy of a project (its own copy or one inherited from
+// the helper that started it), and isolated true. A session without a copy
+// returns isolated false, so the shared-directory block applies as before.
+// A copy lookup error is logged and gives an empty block.
+func isolationWorkingDirBlock(al *AgentLoop, agentID, sessionID string) (block string, isolated bool) {
+	root, _, err := al.isolationTurnRoot(sessionID)
+	if err != nil {
+		logger.WarnCF(
+			"agent.env",
+			"wireWorkingDirInjectors: isolated copy lookup failed — omitting working-directory block",
+			map[string]any{"agent_id": agentID, "session_id": sessionID, "error": err.Error()},
+		)
+		return "", true
+	}
+	if root == "" {
+		return "", false
+	}
+	return fmt.Sprintf(
+		"## Working Directory (exception to the Environment section above)\n"+
+			"You work in your own copy of a project. Your file tools (read_file, write_file, "+
+			"edit_file, list_directory, bash, etc.) work in this copy, not in the workspace's "+
+			"shared directory:\n\n%s\n\n"+
+			"Use RELATIVE paths for file operations. Do not report the shared directory or "+
+			"agents/%s/ as the place of your files.",
+		root, agentID,
+	), true
 }
 
 // wireProjectShelfResolvers installs a per-workspace project-shelf resolver
