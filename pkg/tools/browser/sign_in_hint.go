@@ -6,6 +6,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -201,7 +202,7 @@ func (p *pageFrames) askEmbedded(limit context.Context, f *pageFrame, asked *ato
 	if err != nil {
 		p.failed(f, err, limit)
 		f.children = nil
-		if limit.Err() != nil {
+		if limit.Err() != nil || errors.Is(err, context.DeadlineExceeded) { // the question has a timer of its own
 			f.awaitAnswer()
 			f.session = nil // the end of the call has nothing to ask it
 		}
