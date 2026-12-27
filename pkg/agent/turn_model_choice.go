@@ -30,6 +30,13 @@ func modelPickFromMetadata(meta map[string]string) session.ModelPick {
 	}
 }
 
+// turnModelPicked reports whether a person picked the model of the turn with
+// this metadata. An effort alone picks no model.
+func turnModelPicked(meta map[string]string) bool {
+	pick := modelPickFromMetadata(meta)
+	return pick.Model != "" || pick.Provider != ""
+}
+
 // savePersonModelPick keeps the pick of a person's message for the turns that
 // continue it, or clears the previous one when the message has none. Any other
 // message leaves it alone. A chat with no saved session has nothing that could

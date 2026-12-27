@@ -860,7 +860,8 @@ func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConducto
 	rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.mu.RLock()
 
 	var usedLight bool
-	rp.rc.rx.rr.rq.ri.rf.rt.activeCandidates, rp.rc.rx.rr.rq.ri.activeModel, usedLight = rp.rc.rx.rr.rq.ri.rf.rt.al.selectCandidates(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent, rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage, rp.rc.rx.rr.rq.ri.messages)
+	rp.rc.rx.rr.rq.ri.rf.rt.activeCandidates, rp.rc.rx.rr.rq.ri.activeModel, usedLight = rp.rc.rx.rr.rq.ri.rf.rt.al.selectCandidates(rp.rc.rx.rr.rq.ri.rf.rt.ts.agent, rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage, rp.rc.rx.rr.rq.ri.messages,
+		turnModelPicked(rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.Metadata))
 	rt := rp.rc.rx.rr.rq.ri.rf.rt
 	rt.activeProvider = rt.ts.agent.Provider
 	rt.providerSelectionErr = nil
