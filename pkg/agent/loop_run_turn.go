@@ -754,6 +754,9 @@ func (rp *agentLoopRunTurnPrepare) assembleInitialContext() (agentLoopRunTurnCon
 	if _, windowExempt, windowUnknown := rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.windowSnapshot(); windowUnknown && !windowExempt {
 		rp.rc.rx.rr.rq.ri.turnStatus = TurnEndStatusError
 		windowErr := fmt.Errorf("%w: agent_id=%s model=%s", ErrContextWindowUnknown, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.ID, rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.Model)
+		if flow, stop := rp.saveTurnInput(); stop {
+			return flow, true
+		}
 		llm := TranslateTurnError(windowErr)
 		rp.rc.rx.rr.rq.ri.rf.rt.al.emitEvent(
 			EventKindError,
@@ -841,20 +844,8 @@ func (rp *agentLoopRunTurnPrepare) selectTurnProvider() agentLoopRunTurnConducto
 		}
 	}
 
-	// Save user message to session
-	if !rp.rc.rx.rr.rq.ri.rf.rt.ts.opts.NoHistory && !rp.rc.rx.rr.rq.ri.rf.rt.ts.userInputInWindow && (strings.TrimSpace(rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage) != "" || len(rp.rc.rx.rr.rq.ri.rf.rt.ts.media) > 0) {
-		rootMsg := providers.Message{
-			Role:    "user",
-			Content: rp.rc.rx.rr.rq.ri.rf.rt.ts.userMessage,
-			Media:   append([]string(nil), rp.rc.rx.rr.rq.ri.rf.rt.ts.media...),
-		}
-		if _, err := rp.rc.rx.rr.rq.ri.rf.rt.ts.appendWindowMessage(rootMsg, rp.rc.rx.rr.rq.ri.rf.rt.al.inputProducer(rp.rc.rx.rr.rq.ri.rf.rt.ts)); err != nil {
-			rt := rp.rc.rx.rr.rq.ri.rf.rt
-			var status TurnEndStatus
-			rp.rc.ret0, status, rp.rc.ret1 = rt.al.contextWindowTurnExit(rt.ts, rt.iteration, rt.llmModel, err)
-			rp.rc.rx.rr.rq.ri.turnStatus = status
-			return agentLoopRunTurnConductorReturn
-		}
+	if flow, stop := rp.saveTurnInput(); stop {
+		return flow
 	}
 
 	rp.rc.rx.rr.rq.ri.rf.rt.ts.agent.mu.RLock()

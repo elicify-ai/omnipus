@@ -116,12 +116,9 @@ func (al *AgentLoop) assembleMessages(
 	// A re-read launch or revive instruction that is already the newest line of
 	// the model window is not added a second time (nor archived again). One that
 	// is archived for the person's view only is still supplied here.
-	ts.userInputInWindow = false
-	if ts.opts.InputAlreadyArchived && len(history) > 0 {
-		if last := history[len(history)-1]; last.Role == "user" && last.Content == userMsg {
-			ts.userInputInWindow = true
-			userMsg, media = "", nil
-		}
+	ts.userInputInWindow = ts.opts.InputAlreadyArchived && newestLineIsInput(history, userMsg)
+	if ts.userInputInWindow {
+		userMsg, media = "", nil
 	}
 	// Read before the build: a skill change committed during it makes the
 	// next turn refreeze the menu once more instead of missing the change.

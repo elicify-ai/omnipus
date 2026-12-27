@@ -154,6 +154,9 @@ func (rp *agentLoopRunTurnPrepare) refuseModelPick(cause error) (agentLoopRunTur
 			"session_id": rt.ts.transcriptSessionID,
 			"error":      cause.Error(),
 		})
+	if flow, stop := rp.saveRefusedInput(); stop {
+		return flow, true
+	}
 	llm := TranslateTurnError(cause)
 	llm.Message = userVisibleTurnError(cause)
 	rt.al.emitTurnErrorFrame(rt.ts, rt.ts.eventMeta("runTurn", "turn.error"), "model_switch", "model_switch", llm)
