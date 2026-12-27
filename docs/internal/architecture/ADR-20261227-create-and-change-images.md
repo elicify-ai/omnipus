@@ -66,7 +66,7 @@ type Caller  interface { Create(ctx context.Context, r Request) (Result, error) 
 - `images_api.go` is the Images interface, `google.go` is Google's own call, `rows.go` is one table read as data.
 - **A row holds** the provider id, complete create and change addresses, way of calling, sign-in kind, how starting pictures are sent, how `shape` and `quality` translate (to quality, resolution or pixels, or left out), and a fixed model list where there is no live one.
 - **MiniMax:** the picture address stands in the row, not derived from the chat address, because that one is an Anthropic-style address. `minimax` and `minimax-coding-plan` are two rows, each with its own proof (D9); the two minimax.cn rows stay out.
-- **Check at call time, not only in the list:** immediately before sending, the tool checks again that the row exists, the account is connected, and `api_base` is unchanged. A provider entry with its own address is refused, because its key could go to a host it was not meant for. Tests pass the address through the constructor.
+- **Check at call time, not only in the list:** immediately before sending, the tool checks again that the row exists, the account is connected, and `api_base` is unchanged. A model known to only create is refused here when there is a starting picture; an unknown one is sent, and the provider decides (Chief Architect, 27 Dec, 14:52Z). A provider entry with its own address is refused, because its key could go to a host it was not meant for. Tests pass the address through the constructor.
 - **ChatGPT** reuses the token source (`NewStoreOAuthTokenSource`), not `CodexProvider`, whose fields are private. Token and account come from one read and are used together. The setting names a provider, not an account, so whoever is signed in counts. Refreshing the token does not listen to Stop, so the tool checks for Stop again after the token is there and before sending.
 - No fallback to another provider or from sign-in to a key.
 
@@ -79,7 +79,7 @@ type Caller  interface { Create(ctx context.Context, r Request) (Result, error) 
 5. Removing a provider clears the pair and reports the role `image`, which `ProviderDependent` already has.
 6. Model list: OpenRouter live, others from the row, ChatGPT one entry "ChatGPT images". If the live list fails, the screen says so and allows a typed model id.
 
-**States on the card:** not chosen; chosen; no longer available (provider removed, signed out, address changed, or model gone from the list). "Can create and change pictures" appears only for a model from the list. A typed id shows "not checked". The live list is read for display, never for the write.
+**States on the card:** not chosen; chosen; no longer available (provider removed, signed out, or address changed); not checked (the model is not in the loaded list, or the list could not be loaded). "Can create and change pictures" appears only for a model from the list. No origin of the choice is stored, so a typed id and a model gone from the list look the same (changed after the attack on the spec, 27 Dec; for the Chief Architect to see). The live list is read for display, never for the write.
 
 **Agent tools (parity).** An agent that holds `set_config` may do what the user can do:
 
@@ -105,7 +105,7 @@ No seeded agent holds `set_config`, exactly as for the default chat model. An ag
 | Topic | Rule |
 |---|---|
 | Limits, in this order | Cap on the whole answer: the encoded size of the largest allowed picture plus 16 MB for fields we drop (assumption; measured 1.4 MB). Then the picture itself (`GetMaxMediaSize`); then width and height, at most 16 megapixels; only then full decoding |
-| Ending | From the content: PNG, JPEG, WebP. Asked for `boat.png` and a JPEG comes back: `boat.jpg`, and the result says so |
+| Ending | From the content: PNG, JPEG, WebP. Asked for `boat.png` and a JPEG comes back: `boat.jpg`, and the result names the real type (`saved_as`) |
 | Name taken | `boat (1).png`, the Library's form and its check that ignores upper and lower case (`transfer.go::CreateUnique`). The final name, with ending and number, is checked again; a name that became too long is shortened before the ending |
 | Writing | New `PathHandle.WriteNew`: create the final name exclusively, so an existing file is never replaced; write, sync, close. If writing fails, remove only the file just created. Today's `WriteFile` replaces files |
 | Shared check | `read_image.go::inspectionImageResult` is private and knows PNG and JPEG only; its check is moved out and gains WebP |
@@ -138,9 +138,10 @@ For LINE and WeCom the result says "saved" and never claims that the picture arr
 | "This is a created picture" | `MediaFrame.tool_call_id`. The app looks up that call in the same reply and checks that it is `create_image`; previews and browser screenshots never match |
 | Small row | Two or more created pictures in one reply; one picture is shown large |
 | Error line and its link | `image_failed` with its `kind` (below) |
+| Path of the file; shown or not; other file type; finished before Stop | `CreateImageResult`: `path`, `shown`, optional `library_ref` and `saved_as` (Chief Architect, 27 Dec, 14:52Z). Not in the result union, like `BashSessionResult`. After Stop: status stopped plus `path` |
 
 - **Duplicates: no rule of our own.** A picture is created before it can be sent, and reopening already keeps the first copy of a path (`history_page_media.go::filtered`, `replay.go::buildMediaFrame`), so the created one stays, with its link. One row proves it. `buildMediaFrame` sets the call id only for page thumbnails today; that line changes.
-- **`image_failed` only means that no picture was made or saved.** Its `kind` is one of seven: not set up, sign in again, no credit, plan used up, refused, connection dropped, other. The link depends on `kind`, never on the text; the sentence is in `reason`, which live and replay already lift into the error line (`parseStructuredToolFailure`, `applyPersistedFailureReason`). The spec goes through every point of the membership checklist in ADR-060, D1.
+- **`image_failed` only means that no picture was made or saved.** Its `kind` is one of seven: not set up, sign in again, no credit, plan used up, refused, connection dropped, other. The link depends on `kind`, never on the text; the sentence for the person is in `reason`, the instruction for the agent in `message`; `reason` is what live and replay already lift into the error line (`parseStructuredToolFailure`, `applyPersistedFailureReason`). The spec goes through every point of the membership checklist in ADR-060, D1.
 - **"Try again"** sends a normal chat message that asks for this one picture again, only on the user's click. It does not repeat the whole turn.
 - **No seconds counter:** the running tool line has none. Existing buttons, viewer and keyboard handling are reused; accessibility rows are in the spec.
 
@@ -192,9 +193,9 @@ The path comes from the file's real place (`library/resolve.go::ResolveHostPath`
 | Showing | No picture is delivered once Stop was accepted, also in the first 3 seconds, where today only the later hard stop is checked (`loop_run_turn_tools.go::guardAndDispatch`). The tool line says "Stopped. The picture was already finished and is saved as images/boat.png." |
 | Shutdown | The normal drain time applies; if it runs out, the picture can be lost |
 
-- **Saving fails after a valid picture:** `image_failed`, kind "other": "The picture may already be charged, but it could not be saved. Do not try again unless the user asks." The picture is counted.
+- **Saving fails after a valid picture:** `image_failed`, kind "other". The person reads that it was made, may be charged and could not be saved; "Do not try again unless the user asks" stands only in `message`. The picture is counted.
 - **No repeat by our code.** The tool uses neither the model fallback chain nor the OpenAI library. Go's client may repeat a request on a dead connection and follows 307 and 308 by sending the body again. So: a fresh connection per call, `GetBody` unset, redirects refused, and no `Idempotency-Key`, because Go reads that header as permission to repeat. A test counts requests at the server for a dropped connection, a timeout, 429, 500 and 307.
-- **Text after a timeout:** "The picture may already be charged. Do not try again unless the user asks."
+- **For the agent after a timeout (`message`):** "The picture may already be charged. Do not try again unless the user asks."
 - **Restart:** no tool call is run again by itself (`session_recovery.go::RecoverOrphanedToolCalls`). Two existing mechanisms start the **work** again, so a new picture may be made: a delegated helper is continued (`boot_helper_resume.go::resumeRestartHelper`), and an interrupted one-time scheduled job is run again (`cron/service.go::initRunStateReplayingUnsafe`). Both stay as they are.
 
 ### D8. Trust boundary
@@ -262,12 +263,12 @@ The Chief Architect's map (`decisions/2026-12-27-ca-2310-parallel-map.md`) decid
 
 | Side | Files |
 |---|---|
-| Contracts | `contracts/openapi.yaml`, `asyncapi.yaml` (`image_failed` inline and in the result union, text of `MediaFrame`); schemas: new `ImageModel.yaml`, `ImageModelUpdateRequest.yaml`, `ImageModelList.yaml`; `ModelTokens.yaml`, `MediaFrame.yaml`; all generated files, `pkg/gateway/inboundschemas/` |
+| Contracts | `contracts/openapi.yaml`, `asyncapi.yaml` (`image_failed` inline and in the result union, `CreateImageResult` inline, text of `MediaFrame`); schemas: new `ImageModel.yaml`, `ImageModelUpdateRequest.yaml`, `ImageModelList.yaml`; `ModelTokens.yaml`, `MediaFrame.yaml`; all generated files, `pkg/gateway/inboundschemas/` |
 | Calling | new `pkg/providers/images/` (`images.go`, `images_api.go`, `rows.go`, `chatgpt.go`, `google.go`) |
 | Tool (`pkg/tools`) | new `create_image.go`; `send_file.go`, `send_file_answer.go`, `read_image.go`, `resolvepath.go`, `result.go`, `auto_approve.go`, `general_builtin_catalog.go` |
-| Loop (`pkg/agent`) | `loop_wire.go`, `loop_run_turn_tools.go`, `loop_media.go`, one new small file for the recorder; check only: `session_end.go`, `upload_workpath.go` |
+| Loop (`pkg/agent`) | `loop_wire.go`, `loop_run_turn_tools.go`, `started_tool_outcome.go`, `loop_media.go`, one new small file for the recorder; check only: `session_end.go`, `upload_workpath.go` |
 | Record (`pkg/session`) | `daypartition.go`, `entry_stats.go`, `usage.go`, `transcript_effects.go`, `chat_history_reduce.go`, `chat_history_build.go`; check only: `unified.go`, `unified_stats_flush.go`, `unified_meta_files.go` |
-| Gateway (`pkg/gateway`) | `rest.go`, new `rest_image_model.go`, `rest_default_model.go`, `rest_config.go`, `provider_dependents.go`, `rest_providers_delete.go`, `rest_stats.go`, `webchat_channel.go`, `replay.go`, `history_page_media.go`; check only: `central_builtin_registry.go`, `rest_sessions.go`, `history_page_prepare.go`, `tool_result_store.go` |
+| Gateway (`pkg/gateway`) | `rest.go`, new `rest_image_model.go`, `rest_default_model.go`, `rest_config.go`, `provider_dependents.go`, `rest_providers_delete.go`, `rest_stats.go`, `webchat_channel.go`, `websocket_forward_hub.go`, `replay.go`, `history_page_media.go`; check only: `central_builtin_registry.go`, `rest_sessions.go`, `history_page_prepare.go`, `tool_result_store.go` |
 | Setting and permission | `pkg/config/config.go`, `defaults.go`, `tool_visibility.go`; `pkg/coreagent/seed.go`, `role_policies_adr090.go`; `pkg/sysagent/tools/config.go`, `provider.go`, `diag.go` |
 | Guard, old-field tests | `scripts/check-no-handwritten-wire-types.sh` (failure register); `provider_dependents_test.go`, `deps_restore_test.go` |
 | Screens: settings, usage | new `src/components/settings/ImageModelCard.tsx`; `ProvidersSection.tsx`, `savePlanner.ts`, `RemoveProviderDialog.tsx`, `src/lib/api/providers.ts`, `UsageScreen.tsx` |
