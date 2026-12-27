@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
 	"github.com/stretchr/testify/require"
@@ -291,42 +290,6 @@ func TestLiveDocumentInitializationRetainsItsOriginalWork(t *testing.T) {
 			})
 		})
 	}
-}
-
-func TestLiveDocumentTransitionCancelsAdmittedOldPictureInput(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := newDocumentEventFixture(t)
-		entered := make(chan struct{})
-		previous := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
-			if len(actions) == 1 {
-				if _, ok := commandParams[input.InsertTextParams](actions[0]); ok {
-					close(entered)
-					<-ctx.Done()
-					return ctx.Err()
-				}
-			}
-			return previous(ctx, timeout, actions...)
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		result := make(chan error, 1)
-		go func() {
-			result <- f.lv.dispatchInputContext(ctx, "viewer", inputWithTestPicture(f.before, LiveInput{Kind: "text", Text: "old picture"}))
-		}()
-		<-entered
-		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "next"})
-		synctest.Wait()
-		select {
-		case err := <-result:
-			require.ErrorIs(t, err, context.Canceled)
-			require.True(t, IsBenignLiveInputError(err), "ordinary page replacement must not force a connection error")
-		default:
-			cancel()
-			<-result
-			t.Error("retired picture left admitted input alive until its unrelated request timeout")
-		}
-	})
 }
 
 // Err may observe cancellation just before it returns. This controlled context

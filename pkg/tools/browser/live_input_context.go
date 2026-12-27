@@ -163,41 +163,11 @@ func (lv *LiveView) dispatchInputContext(caller context.Context, viewerID string
 	_, tracked := state.held[heldInputID{target: targetCtx, viewer: viewerID, key: inputHoldKey(in), source: in.SourceContext}]
 	releasing := in.Kind == "key_up" || in.Kind == "mouse_up"
 	lv.mu.Unlock()
-	// Ordinary interaction must describe the committed picture. Navigation
-	// controls and an already-owned release do not depend on that picture.
-	var frameLifetime context.Context
-	if (!tracked || !releasing) && !navigationInputKind(in.Kind) {
-		lv.mu.Lock()
-		document := lv.documentWatch
-		lv.mu.Unlock()
-		if document.inputPending() {
-			return benignInputError("browser live: page change pending; wait for the current picture")
-		}
-		if lv.mgr == nil {
-			return benignInputError("browser live: no capture for this panel; wait for the current picture")
-		}
-		cs := lv.mgr.CaptureSessionForPanel(lv.sessionID)
-		if cs == nil {
-			return benignInputError("browser live: no capture for this panel; wait for the current picture")
-		}
-		frame := cs.FrameState()
-		activeCtx, activeID, err := lv.mgr.activeTargetSnapshot(lv.sessionID)
-		if err != nil || activeCtx != targetCtx || activeID == "" || string(activeID) != frame.TargetID {
-			return benignInputError("browser live: displayed target changed; wait for the current picture")
-		}
-		if !frame.Ready || in.CaptureID == "" || in.CaptureID != frame.CaptureID || in.CaptureGeneration == 0 || in.CaptureGeneration != frame.Generation {
-			return benignInputError("browser live: displayed frame changed; wait for the current picture")
-		}
-		var current bool
-		frameLifetime, current = cs.inputFrameLifetime(in.CaptureID, in.CaptureGeneration)
-		if !current {
-			return benignInputError("browser live: displayed frame retired before input admission")
-		}
-		stopFrame := context.AfterFunc(frameLifetime, cancel)
-		defer stopFrame()
-		if frameLifetime.Err() != nil {
-			cancel()
-		}
+	// The displayed picture never decides whether input runs: a page change or a
+	// missing capture leaves it on the same tab. Navigation controls and an
+	// already-owned release do not depend on which tab is active either.
+	if (!tracked || !releasing) && !navigationInputKind(in.Kind) && lv.inputTargetReplaced(targetCtx) {
+		return inputTargetChangedError(in.Kind)
 	}
 	lv.mu.Lock()
 	allowed := tracked && releasing || lv.allowInputLocked(in.Kind)
@@ -215,10 +185,20 @@ func (lv *LiveView) dispatchInputContext(caller context.Context, viewerID string
 		// coordinate mapping) still owes cleanup of any previously accepted hold.
 		lv.recordHeldInput(targetCtx, viewerID, in, false)
 	}
-	if errors.Is(err, context.Canceled) && frameLifetime != nil && frameLifetime.Err() != nil && caller.Err() == nil && targetCtx.Err() == nil && !inputSourceEnded(in.SourceContext) {
-		return benignInputError("browser live: displayed picture retired during input: %w", context.Canceled)
-	}
 	return err
+}
+
+// inputTargetReplaced reports whether target is no longer known to be the
+// panel's active tab. That includes a panel without an entry, without an active
+// tab, or with one that has ended: the manager drops its entry before it closes
+// the tabs, so an old tab can still look usable. This is about the tab only,
+// never about the picture.
+func (lv *LiveView) inputTargetReplaced(target context.Context) bool {
+	if lv.mgr == nil {
+		return true
+	}
+	active, _, err := lv.mgr.activeTargetSnapshot(lv.sessionID)
+	return err != nil || active != target
 }
 
 // Rate admission follows serialized press completion so an in-flight press
@@ -381,8 +361,8 @@ func (lv *LiveView) dispatchTrackedInput(ctx, targetCtx context.Context, viewerI
 	if skip {
 		return nil
 	}
-	// The input connection itself establishes human ownership after picture,
-	// source, coordinate and action validation. A separate WS take could race
+	// The input connection itself establishes human ownership after source,
+	// coordinate and action validation. A separate WS take could race
 	// the first data-channel event. Hover and matching releases never take over.
 	if in.SourceContext != nil && lv.mgr.cfg.TakeControlEnabled {
 		switch in.Kind {

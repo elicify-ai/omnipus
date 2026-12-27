@@ -11,26 +11,33 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/api/generated"
 )
 
-const InputBinaryProtocol = "omnipus.input.v1"
+const InputBinaryProtocol = "omnipus.input.v2"
 const inputBinaryMaxBytes = 64 * 1024
 
 var inputBinaryKinds = [...]string{"mouse_move", "mouse_down", "mouse_up", "wheel", "key_down", "key_up", "text"}
 
-// capture_generation and capture_id left the message; their places keep the later
-// fields on their bits.
+// capture_generation and capture_id left the message in v2; their places keep
+// the later fields on their bits, and a packet that sets them is refused.
 var inputBinaryFields = [...]string{"x", "y", "capture_width", "capture_height", "button", "delta_x", "delta_y", "key", "code", "key_code", "text", "modifiers", "url", "capture_generation", "capture_id", "input_epoch", "control_epoch", "reliable_seq", "hover_seq", "gesture_barrier"}
+
+const (
+	inputBinaryVersion      = 2
+	inputBinaryRetiredMask  = 1<<13 | 1<<14
+	inputBinaryHeaderLength = 9
+)
+
 var errInputBinary = errors.New("invalid browser input binary packet")
 
 func inputBinaryString(field string) bool {
 	switch field {
-	case "button", "key", "code", "text", "url", "capture_id":
+	case "button", "key", "code", "text", "url":
 		return true
 	}
 	return false
 }
 
 // EncodeInputPacket is the Go fixture encoder; production sending is TypeScript.
-// It preserves field presence for v1. Semantic validation remains
+// It preserves field presence for v2. Semantic validation remains
 // the receiver's existing generated schema and dedicated queue admission.
 func EncodeInputPacket(frame generated.BrowserInputFrame) ([]byte, error) {
 	if frame.Type != "browser_input" {
@@ -58,7 +65,7 @@ func EncodeInputPacket(frame generated.BrowserInputFrame) ([]byte, error) {
 	if err := json.Unmarshal(raw, &values); err != nil {
 		return nil, errInputBinary
 	}
-	packet := []byte{'O', 'B', 'I', 1, kind, 0, 0, 0, 0}
+	packet := []byte{'O', 'B', 'I', inputBinaryVersion, kind, 0, 0, 0, 0}
 	var mask uint32
 	for bit, field := range inputBinaryFields {
 		value, present := values[field]
@@ -92,15 +99,15 @@ func EncodeInputPacket(frame generated.BrowserInputFrame) ([]byte, error) {
 // The caller must still apply the existing schema and ownership checks.
 func DecodeInputPacket(packet []byte) (generated.BrowserInputFrame, error) {
 	var frame generated.BrowserInputFrame
-	if len(packet) < 9 || len(packet) > inputBinaryMaxBytes || string(packet[:3]) != "OBI" || packet[3] != 1 || packet[4] < 1 || int(packet[4]) > len(inputBinaryKinds) {
+	if len(packet) < inputBinaryHeaderLength || len(packet) > inputBinaryMaxBytes || string(packet[:3]) != "OBI" || packet[3] != inputBinaryVersion || packet[4] < 1 || int(packet[4]) > len(inputBinaryKinds) {
 		return frame, errInputBinary
 	}
 	mask := binary.LittleEndian.Uint32(packet[5:9])
-	if mask>>len(inputBinaryFields) != 0 {
+	if mask>>len(inputBinaryFields) != 0 || mask&inputBinaryRetiredMask != 0 {
 		return frame, errInputBinary
 	}
 	frame.Type, frame.Kind = "browser_input", inputBinaryKinds[packet[4]-1]
-	offset := 9
+	offset := inputBinaryHeaderLength
 	for bit, field := range inputBinaryFields {
 		if mask&(1<<bit) == 0 {
 			continue

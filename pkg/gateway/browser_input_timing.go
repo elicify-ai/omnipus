@@ -33,8 +33,6 @@ type browserInputTiming struct {
 	received                                        time.Time
 	ordinal                                         uint64
 	kind                                            string
-	captureID                                       string
-	generation                                      int
 	offsets                                         map[string]float64
 	outcome                                         string
 	benignReason                                    string
@@ -267,7 +265,7 @@ func (p *browserInputTiming) emitRecord() {
 			}
 		}
 	}
-	args := []any{"input_ordinal", p.ordinal, "kind", p.kind, "input_epoch", p.inputEpoch, "control_epoch", p.controlEpoch, "reliable_seq", p.reliableSeq, "hover_seq", p.hoverSeq, "first_reliable_seq", p.firstReliableSeq, "last_reliable_seq", p.lastReliableSeq, "input_count", p.inputCount, "capture_id", p.captureID, "capture_generation", p.generation, "received_unix_ms", p.received.UnixMilli(), "stage_offsets_ms", p.offsets, "outcome", p.outcome}
+	args := []any{"input_ordinal", p.ordinal, "kind", p.kind, "input_epoch", p.inputEpoch, "control_epoch", p.controlEpoch, "reliable_seq", p.reliableSeq, "hover_seq", p.hoverSeq, "first_reliable_seq", p.firstReliableSeq, "last_reliable_seq", p.lastReliableSeq, "input_count", p.inputCount, "received_unix_ms", p.received.UnixMilli(), "stage_offsets_ms", p.offsets, "outcome", p.outcome}
 	if p.benignReason != "" {
 		args = append(args, "benign_reason", p.benignReason)
 	}
