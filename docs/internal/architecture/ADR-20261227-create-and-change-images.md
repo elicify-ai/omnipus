@@ -3,245 +3,259 @@
 Author: architect, Claude Opus 5.6
 
 - **Status:** Proposed
-- **Date:** 2026-12-27
+- **Date:** 2026-12-27, corrected the same day after attack round 1
 - **Epic:** [#2310](https://github.com/elicify-ai/omnipus/issues/2310), lane Feature
 - **Code read at:** `100c0e569` (release tip). Read only: nothing was built or run.
-- **Certainty:** claims about code with a `file::symbol` are **Verified** by reading. Anything else is marked Inferred, Unmeasured or Unknown.
+- **Certainty:** statements about today's code with a `file::symbol` are **Verified** by reading. Decisions are not built yet. Anything else is marked Inferred, Unmeasured or Unknown.
+- **Builds on:** "Two-layer tool-policy model" (ADR-077), "Token-Usage Tracking (tokens only, read-time aggregation)" (ADR-023), "Structured tool-failure family" (ADR-060), "Subscription login policy, provider deletion, the default model, and the provider UX at 190 providers" (ADR-068).
 
 ## Summary
 
-One tool (`create_image`), one setting ("Image model"), two ways of calling. The Chief Architect's shape holds. Four things in the code need a small change first, or the feature loses money or pictures: a failed delivery replaces the tool result, the 120-second web limit, accounting that ignores the provider's price, and old text settings that would break loading if their name were reused.
+One tool (`create_image`), one setting ("Image model"), two ways of calling. A picture is an ordinary file in the workspace, shown in the chat, and counted with its tokens on the Usage page. No money is shown and no price is read.
+
+Existing code is reused, but five places need a small change: a failed delivery erases the success, the web client stops at 120 seconds, chat accounting would mix pictures with chat calls, Usage hides rows without tokens, and the agent is not told the path of a picture attached again from the chat.
 
 ## Context: already decided, not reopened
 
 | Decision | Source |
 |---|---|
-| One tool `create_image`; one "Image model" pair; Images interface plus Google's own call; ordinary file; no automatic retry; the "not in the first version" list | [Epic brief](https://github.com/elicify-ai/omnipus/issues/2310), comment of 27 Dec 12:52Z |
+| One tool, one setting, Images interface plus Google's own call, ordinary file, no automatic retry, "not in the first version" list | [Epic brief](https://github.com/elicify-ai/omnipus/issues/2310), 27 Dec 12:52Z |
 | OpenRouter, OpenAI (key and ChatGPT sign-in), Google (key), MiniMax (key). Grok (#2391) and videos (#2329) are out | Founder, same epic, 13:09Z and 13:11Z |
-| R1. From a provider answer take only the picture and the price; drop the rest at once, unknown fields included | [Chief Architect, 14:05Z](https://discord.com/channels/1554243476504191036/1562043990717501513/1586746894661722225) |
-| R2. File ending follows the content; asked for `boat.png` and a JPEG comes back: save `boat.jpg` and say so | same |
-| R3. One common `quality`; each provider row translates it, or leaves it out if the model has none | same |
-| R4. Auto-approve on: no question. Off: the tool's normal permission applies | same |
-| R5. No question on a fresh install | [Founder, 14:07Z](https://discord.com/channels/1554243476504191036/1586731841958969476/1586747391854247968) |
+| Content decides the file ending; one common `quality`; the auto-approve rule | [Chief Architect, 14:05Z](https://discord.com/channels/1554243476504191036/1562043990717501513/1586746894661722225) |
+| No question before a picture on a fresh install | [Founder, 14:07Z](https://discord.com/channels/1554243476504191036/1586731841958969476/1586747391854247968) |
+| No `size`; no warning for the old fields; "Change this picture" uses the existing attachment path; "Try again" only on the user's click | Chief Architect, 14:12Z |
+| Waiting frame, "Change this picture" link, small row for two or more pictures | Founder, 14:15Z |
+| Tokens only, no money. From an answer take only the picture and the input, output and total tokens if reported. Missing stays missing | Founder and Chief Architect, 14:16Z |
+| Group chats show no money, and a picture does not touch the group chat cost at all. The visible cost line goes in a separate small fix | Founder, 14:19Z; Chief Architect, 14:20Z |
 
-Measured by the lead on 27 Dec with OpenRouter: 6 to 7 seconds, 0.037 to 0.052 USD, 0.6 to 1.1 MB per picture. Each answer also held 0.8 to 1.4 MB of encrypted `image_edit_details`. The price is in `usage.cost`. ChatGPT sign-in pictures are **Unmeasured**.
+Measured by the lead with OpenRouter: 6 to 7 seconds and 0.6 to 1.1 MB per picture, plus 0.8 to 1.4 MB of encrypted `image_edit_details` per answer. ChatGPT sign-in pictures are **Unmeasured**.
 
 ## Decisions
 
-### D1. The tool: where it lives and who can use it
+### D1. The tool and who can use it
 
-**Today.** A tool needs all of these to be reachable: the catalog (`pkg/tools/general_builtin_catalog.go::GeneralBuiltinMetadata`), the global ceiling (`pkg/config/defaults.go::defaultToolPoliciesGeneral`), the name list and agent seeds (`pkg/coreagent/seed.go::allStaticToolNames`, `NewCustomAgentToolsCfg`), and the live instance (`pkg/agent/loop_wire.go::registerHandoffAndSkills`). Seeds deny every tool they do not name (`denyAllThenOverride`), so a ceiling entry alone gives new agents nothing.
-
-**Decision.** `create_image` is a static builtin in `pkg/tools/create_image.go`, wired next to `send_file`.
+**Decision.** `create_image` is a static builtin in `pkg/tools/create_image.go`, wired next to `send_file` in `loop_wire.go::registerHandoffAndSkills`.
 
 | Item | Value |
 |---|---|
-| Ceiling | `allow` (R5) |
+| Global ceiling | `allow` |
 | New Main and Worker agents, and the five ordinary built-in agents | `allow`, like `write_file` and `send_file` |
-| Omnipus, Judge, PlanSupervisor | `deny` |
-| Auto-approve class | `AutoRuns` in `pkg/tools/auto_approve.go::autoApproveClasses` |
-| Starting visibility | Name and short description (`pkg/config/tool_visibility.go::nameAndDescriptionStartingTools`); the default "Hidden" would work against "the tool has to be found" |
+| Omnipus, Judge, PlanSupervisor | `deny` in their seeds |
+| Auto-approve class | `AutoRuns` in `auto_approve.go::autoApproveClasses` |
+| Starting visibility | Name and short description, as a one-line exception in `tool_visibility.go::nameAndDescriptionStartingTools`. #2388 makes this the default; the line then goes |
 
-**Does `allow` ask?** No, with Auto-approve on or off: `loop_run_turn_tools.go::resolveAskPolicy` returns before any question unless the policy is `ask`. This also holds for scheduled runs, so they can spend money unattended.
+- **`allow` never asks,** with Auto-approve on or off (`loop_run_turn_tools.go::resolveAskPolicy`). So scheduled and other unattended agents can also make pictures without a question; the user guide says this in one sentence.
+- **If the user sets `ask`:** a card appears when Auto-approve is off and none when it is on. Approvals given for one set of arguments do not cover another description (`loop_policy.go::checkStandingGrant`), so "ask once per chat" does not exist. `deny` always wins.
+- **A saved Omnipus agent** has no entry for the new tool and follows the ceiling, so it could use it (Inferred). No code for this: there are no installations to carry over, and Omnipus may already write files and use a paid chat model. System agents get their policies again at every start (`seed_system.go::systemAgentSeed`).
 
-**If the user sets `ask`.** With Auto-approve off, a card appears. With it on, there is no card, but only because of the class entry: a tool missing from that table asks even then (`ClassifyAutoApprove`). A user who wants a card every time must also turn Auto-approve off for that chat or agent. Unattended runs refuse an `ask` tool when Auto-approve is off (`autoDenyHeadlessAsk`). `deny` always wins.
-
-**Not possible today:** "ask once per chat". A remembered approval is looked up with the call's arguments (`loop_policy.go::checkStandingGrant`), so each new description would ask again.
-
-**Existing installs.** `ReconcileToolPolicyCeiling` adds missing entries, so upgraded installs also get `allow`. `SeedConfig` gives core agents their policies only when it creates them, so saved agents, including a saved Omnipus, have no entry and follow the ceiling (Inferred). System agents such as the Judge get their policies again at every start, so they get the `deny`. No money can be spent until someone picks an image model. The spec tests both cases.
-
-**Parameters:** `prompt` (required), `images` (paths, optional), `shape` (square, landscape, portrait), `size` (small, medium, large), `quality` (low, medium, high; default medium), `name` (optional). No provider names (R3). A size is always sent where the model accepts one.
+**Parameters:** `prompt` (required), `images` (paths, optional), `shape` (square, landscape, portrait; default square), `quality` (low, medium, high; default medium), `name` (optional). No provider words.
 
 ### D2. Two ways of calling
 
-**Today.** No image call exists. Chat clients come from `factory_provider.go::CreateProviderFromConfig`; `TestFactory_NoVendorCases` forbids provider names there.
-
-**Decision.** A new package, `pkg/providers/images`, outside that factory:
+**Decision.** A new package `pkg/providers/images`, outside the chat factory, because `TestFactory_NoVendorCases` forbids provider names there:
 
 ```go
-type Request struct { Prompt string; Images []Input; Shape, Size, Quality, Model string }
-type Result  struct { Data []byte; PriceUSD *float64 }   // nil = provider gave no price
+type Request struct { Prompt string; Images []Input; Shape, Quality, Model string }
+type Usage   struct { Input, Output, Total *int }          // nil = not reported
+type Result  struct { Data []byte; Usage Usage }
 type Caller  interface { Create(ctx context.Context, r Request) (Result, error) }
 ```
 
-- `images_api.go`: the Images interface. `google.go`: Google's own call. `rows.go`: one table, read as data.
-- **A row holds** provider id, complete create and change addresses, way of calling, sign-in kind, how starting pictures are sent, quality and size translation, and a fixed model list where there is no live one.
-- **MiniMax:** the picture address stands in the row, never derived from the chat address, which is `https://api.minimax.io/anthropic/v1` in `providers_catalog.json`. The catalog has two rows at minimax.io: `minimax` and `minimax-coding-plan`. Both get an image row, because the brief speaks of plan allowance. The two minimax.cn rows stay out.
-- **Own address:** a provider entry with a changed `api_base` is not offered for pictures. Otherwise its key could go to a host it was not meant for. Tests inject the address through the constructor.
-- **Keys:** `config.ModelConfig.APIKey()` of the configured row.
-- **ChatGPT:** `NewStoreOAuthTokenSource("openai-chatgpt", DefaultCredentialStore, …)`, which returns token and account and refreshes them. `CodexProvider` keeps its own fields private, so we reuse the token source, not the provider. Headers follow `newCodexProviderWithBaseURL`. An expired sign-in gives `ErrProviderNeedsSignIn`.
-- No fallback to another provider or to the API key.
+- `images_api.go` is the Images interface, `google.go` is Google's own call, `rows.go` is one table read as data.
+- **A row holds** the provider id, complete create and change addresses, way of calling, sign-in kind, how starting pictures are sent, how `shape` and `quality` translate (to quality, resolution or pixels, or left out), and a fixed model list where there is no live one.
+- **MiniMax:** the picture address stands in the row, not derived from the chat address, because that one is an Anthropic-style address. `minimax` and `minimax-coding-plan` both get a row; the two minimax.cn rows stay out.
+- **Check at call time, not only in the list:** immediately before sending, the tool checks again that the row exists, the account is connected, and `api_base` is unchanged. A provider entry with its own address is refused, because its key could go to a host it was not meant for. Tests pass the address through the constructor.
+- **ChatGPT** reuses the token source (`NewStoreOAuthTokenSource`), not `CodexProvider`, whose fields are private. Refreshing the token does not listen to Stop, so the tool checks for Stop again after the token is there and before sending.
+- No fallback to another provider or from sign-in to a key.
 
 ### D3. The setting
 
-**Today.** `image_model` (text) and `image_model_fallbacks` (list) sit in `pkg/config/config.go::AgentDefaults`. Production uses: `provider_dependents.go`, `rest_providers_delete.go`, and the variable `OMNIPUS_AGENTS_DEFAULTS_IMAGE_MODEL`. Tests use them in `provider_dependents_test.go` and `pkg/sysagent/tools/deps_restore_test.go`.
-
 **Decision.**
 
-1. New key `agents.defaults.image_creation_model` = `{provider, model}`. **Not** the old name: an old file holding text there would fail to load as a pair.
-2. Remove both old fields, the variable and every reader. An old value is ignored with one warning at load, like `migration.go::warnRemovedModelFallbacks`. No conversion: it meant something else.
-3. Contracts, written first: `ImageModel.yaml`, `ImageModelUpdateRequest.yaml`, `ImageModelList.yaml`; `GET` and `PUT` and `DELETE /api/v1/providers/image-model`; `GET /api/v1/providers/image-models`. Both path words become reserved, like `default-model`. `DELETE` clears the setting: the way to turn the feature off.
-4. The write follows `rest_default_model.go::putDefaultModel` but checks the image rows, not the chat catalog. `providers.ResolveDefaultModelRow` would refuse `openai/gpt-image-2.6-flare`: the built-in list does not contain it.
-5. Removing a provider clears the pair and still reports the role `image`, which `ProviderDependent` already has.
-6. Model list: OpenRouter live (`/api/v1/images/models`), others from the row, ChatGPT one entry "ChatGPT images". If the live list fails, say so and allow a typed model id.
+1. New key `agents.defaults.image_creation_model` = `{provider, model}`. Not the old name: an old file holding text there would fail to load as a pair.
+2. Remove `image_model`, `image_model_fallbacks`, the variable `OMNIPUS_AGENTS_DEFAULTS_IMAGE_MODEL` and every reader, without a warning or conversion. There are no installations to carry over.
+3. `GET`, `PUT` and `DELETE /api/v1/providers/image-model`; `GET /api/v1/providers/image-models`. Both words join `rest_default_model.go::isReservedProviderPathSegment`, so no provider can take these names; no migration.
+4. `PUT` checks row, account, address and model under the config lock, in the same step as the write. The check uses the image rows, because the chat catalog check can refuse image models missing from a provider's own list.
+5. Removing a provider clears the pair and reports the role `image`, which `ProviderDependent` already has.
+6. Model list: OpenRouter live, others from the row, ChatGPT one entry "ChatGPT images". If the live list fails, the screen says so and allows a typed model id.
 
-**Agent tools (parity).**
+**States on the card:** not chosen; chosen; no longer available (provider removed, signed out, address changed, or model gone from the list). "Can create and change pictures" appears only for a model from the list. A typed id shows "not checked".
+
+**Agent tools (parity).** An agent that holds `set_config` may do what the user can do:
 
 | Property | User (screen, API) | Agent |
 |---|---|---|
-| Read the current pair and possible models | yes | `list_models` gains `image_model` and `image_models` |
-| Set provider and model; clear | yes | `set_config` on the new key, with the same check as the `PUT`; null clears it |
+| Read the pair and the possible models | yes | `list_models` gains `image_model` and `image_models` |
+| Set provider and model; clear | yes | `set_config` on the new key or on `agents.defaults`, with the same check as `PUT`; null clears it |
 
-No seeded agent may call `set_config`: it is a management tool, denied by the custom-agent seed and absent from `role_policies_adr090.go::omnipusSupportedTools`. The default chat model has the same limit. Decision: keep it and document it as the deliberate difference; granting it would open far more than this setting. The agent then tells the user to open Settings, Providers, Image model. Parity test: a new `TestImageModel_AgentAndRESTParity` in `pkg/sysagent/tools`.
+No seeded agent holds `set_config`, exactly as for the default chat model. Such an agent tells the user to open Settings, Providers, Image model. Test: new `TestImageModel_AgentAndRESTParity` in `pkg/sysagent/tools`.
 
 ### D4. Saving the file
 
-**Today.** `resolvepath.go::ResolveTurnFSPolicy` gives the working folder: the workspace's, or the agent's own home if it has none. `PathHandle.WriteFile` replaces an existing file, and there is no "create only if new" method. The image check in `read_image.go::inspectionImageResult` is private, returns a tool result and accepts PNG and JPEG only.
+**Before paying,** the tool checks everything that can fail without the provider:
 
-**Decision.**
+| Check | Rule |
+|---|---|
+| Name | A file name, never a path; valid on Windows and macOS through the shared `pathsafe.SanitizeRules` |
+| Folder | `images/` in the working folder (`resolvepath.go::ResolveTurnFSPolicy`); it is created and a temporary file is opened in it. If that fails, nothing is sent |
+| Starting pictures | The same file rule as `send_file` (`resolveAutoCheckedPath`), read as its answer path does: the path must still lead to the same file. PNG, JPEG, WebP; at most 4 (assumption). No separate consent step: sending follows the tool's permission |
+
+**After the answer:**
 
 | Topic | Rule |
 |---|---|
-| Folder | `images/` in the working folder; `name` is a file name, never a path |
-| Name taken | `boat (2).png`, the form the Library uses (`pkg/library/transfer.go`); new `PathHandle.WriteNew` creates only if absent, so two calls at once cannot overwrite each other |
-| Ending | from the content (R2); PNG, JPEG and WebP accepted |
-| Size | `AgentDefaults.GetMaxMediaSize` (20 MB by default) and 16 megapixels; the answer body is capped before decoding |
-| Check | the picture must decode; extract the check from `read_image.go` and share it |
-| Starting pictures | the same read check as `send_file` (`resolveAutoCheckedPath`); PNG, JPEG, WebP; HEIC refused with a clear text; at most 4 (assumption) |
-| Chat outside a workspace | the agent's own folder, `images/`. The picture appears in the chat but is **not** in a Library; the result says so |
+| Limits, in this order | Cap on the answer body; cap on the picture (`GetMaxMediaSize`, 20 MB by default); width and height read first, at most 16 megapixels; only then full decoding |
+| Ending | From the content: PNG, JPEG, WebP. Asked for `boat.png` and a JPEG comes back: `boat.jpg`, and the result says so |
+| Writing | New `PathHandle.WriteNew`: write the temporary file completely, then publish it under a name that must not exist. `os.Root.Link` refuses an existing name. Where the disk has no hard links, claim the name first and then rename onto the claimed file (Inferred; tested on all three platforms) |
+| Name taken | `boat (1).png`, the Library's form and its check that ignores upper and lower case (`transfer.go::CreateUnique`) |
 
-Uploaded pictures are already reachable as `.library/<name>` (`upload_workpath.go::LibraryDirName`). `pkg/media/resize` is not used: its limits belong to chat models.
+Existing `WriteFile` replaces files, so it cannot be used. `read_image.go::inspectionImageResult` is private and accepts PNG and JPEG only, so its check is moved out and shared.
+
+**A chat outside a workspace** saves in the agent's own folder. The picture shows in the chat but is not in a Library; the result says so.
 
 ### D5. Showing it
 
-**Today.** `ToolResult.Media` leads to `SendMedia` or the web chat, and the picture also goes to the chat model (`loop_media.go::attachToolResultMedia`).
+**Decision.** Reuse the path of `send_file` (`ToolResult.Media`); its store-and-pin part becomes a shared helper. The picture also goes to the chat model as today (`loop_media.go::attachToolResultMedia`), when that model can read pictures and it fits. Reason: the agent can check and describe what it made, and a second rule for one tool would cost more than it saves. The result text always names the file path, and says the picture is already shown.
 
-**Decision.** Reuse that path. Move the store-and-pin part of `send_file` into a shared helper. The result names the file and adds the Library link on web chat (`LinkLine`).
-
-**Must change: a paid picture must survive a failed delivery.** When `SendMedia` fails, the loop replaces the whole result with "failed to deliver attachment". The model would think that nothing was made and may pay again. A new internal flag on `ToolResult` keeps the success and adds "saved as …, but could not be sent to this chat".
+**Saved and delivered are two facts.** Today a failed `SendMedia` replaces the whole result with "failed to deliver attachment", so the model would think nothing was made and may pay again. A new internal flag on `ToolResult` keeps the success and adds "saved as …, but could not be sent to this chat".
 
 | Chat | What the code does |
 |---|---|
-| Web chat | picture |
-| Telegram | photo; as a file if Telegram refuses the dimensions |
-| Matrix, QQ, Weixin, Feishu (64-bit) | picture message |
-| WeCom | picture up to 2 MB, otherwise a file |
-| Discord, Slack | file upload; shown inline by the app (Inferred) |
-| LINE | **only the text** `[image: name]`, reported as success |
-| DingTalk, Google Chat, IRC, WhatsApp | cannot send media: error |
-| Feishu on 32-bit | error |
+| Web chat, Telegram, Matrix, QQ, Weixin, Feishu (64-bit) | Picture |
+| WeCom | Picture if its format and size fit (2 MB), otherwise a file. If the upload fails it sends **only a placeholder text** and reports success |
+| Discord, Slack | File upload; shown inline by the app (Inferred) |
+| LINE | **Only the text** `[image: name]`, reported as success |
+| DingTalk, Google Chat, IRC, WhatsApp, Feishu (32-bit) | Cannot send media: error |
+| A chat app feeding an agent's Main conversation | Not sent out on purpose (`connector_egress.go::mainConnectorTurn`); the agent attaches it with `answer_request`, and the result says so |
 
-**Main conversations are different.** If a chat app feeds an agent's Main conversation, the file is deliberately **not** sent out (`connector_egress.go::mainConnectorTurn`, `mainConnectorMediaNote`). The agent must attach it with `answer_request`. We keep that rule; the result text tells the agent. For LINE, the result says the picture itself was not delivered.
+For LINE and WeCom the result says "saved" and never claims that the picture arrived. Two real chat apps are tested.
 
-### D6. Money
+**What the web chat needs, and which existing field carries it** (live and after reopening):
 
-**Today.** `prompt_cache_accounting.go::accountProviderCall` calculates the price from the catalog (`promptcache.Price`) and has no place for a reported price. It also calls `SetLastUsage`, which describes the chat model's last call. An image call must not go through it.
+| On screen | Carrier |
+|---|---|
+| Waiting frame in the right shape | `shape` in the tool call's parameters; absent means square. The frame keeps its height and the picture fits into it |
+| Running, finished, stopped | The tool call's status |
+| "This is a created picture" | `MediaFrame.tool_call_id`, today only sent for page thumbnails, now also for `create_image`, live and in replay. Its contract text changes |
+| Small row | Two or more created pictures in one reply; one picture is shown large |
+| Error line and its link | A new member `image_failed` of the structured failure family, with a fixed `kind` and a sentence. Live and replay already read that family (`parseStructuredToolFailure`, `applyPersistedFailureReason`) |
+
+- **Trap:** `media-identity.ts::mediaDedupKey` includes the tool call id. If the agent then calls `send_file` for the same file, the picture would appear twice. The id may count in that key only for page thumbnails.
+- **No seconds counter:** no counter was found in the running tool line, so "0:12" is left out, as the Chief Architect decided.
+- Existing buttons, picture viewer and keyboard handling are reused; the accessibility rows are in the spec.
+
+**"Change this picture"** adds the picture to the message box with `addLibraryAttachment`. No new kind of attachment:
+
+1. The chat address `/api/v1/media/<id>` is the stored reference `media://<id>` one to one, so a small helper turns it back. Sending accepts such a reference today (`websocket_chat.go::collectAcceptedMedia`), and it stays valid because `send_file` pins it.
+2. **Missing today:** the agent would get the picture but not its path (`loop_media.go::buildUploadAnnouncement` returns nothing for such a reference), and `images` needs a path. So for a user's attachment that lies in the current workspace, the server adds its workspace path to the message.
+3. The link appears only when the picture has a Library location (`library_ref`). In a chat without a workspace it is left out.
+
+### D6. Counting pictures and tokens
+
+`prompt_cache_accounting.go::accountProviderCall` must not be used: it changes the chat model's last use and group chat cost.
 
 **Decision.**
 
-- The tool reports each paid call through a recorder that the loop puts into the tool's context. It fires **when the provider answers**, before saving, delivery or Stop can drop the result. An aborted turn returns early in `loop_run_turn_tools.go`, so a field on the result would be lost.
-- New `turnState.accountImageCall` writes one invisible transcript entry, adds to turn and group-chat cost, and leaves last-usage alone.
+- **One entry per picture call,** of a new type `image_call`, in the existing chat record: provider, image model, reported token numbers. No text, no price, no billing class. The loop gives the tool a recorder; it writes the entry directly with `AppendTranscriptStrict` when the provider answers with a valid picture. The entry is not a chat message: replay, history pages and the text sent to the model leave it out, and the message count does not rise.
+- **Contract:** `ModelTokens` gains an optional number `pictures`. `total` stays required. Pictures above 0 and total 0 means "tokens not reported". If a provider reports input or output but no total, `total` is the sum of what it did report.
+- **No silent mixing:** in `by_model`, pictures get their own key, built by one function as `provider: model`, for example `openrouter: openai/gpt-image-2.6-flare`. Today's keys are bare model ids (`entry_stats.go`), so the same model used for chat, or through two providers, would otherwise merge. `by_provider` gets the tokens only.
+- **Picture tokens count in the page totals.** `usage.go::AggregateUsage` calculates the "(unknown)" rest as total minus the model rows; leaving pictures out of one side would make that number wrong.
+- **Usage page:** a table "Image model, Pictures, Tokens"; rows with `pictures` above 0 go there and not into the chat model list. Today the page drops rows without tokens and shows itself as empty when the total is 0 (`UsageScreen.tsx`); both conditions change.
+- **Agent parity:** `get_usage` (`diag.go`) returns the same `pictures` number.
+- **Group chats:** not touched.
 
-| Case | Class (`promptcache/price.go`) | Text |
-|---|---|---|
-| Price reported | `priced`, exact | "0.04 USD" |
-| No price, or the wait was stopped or timed out | `unpriced` | "price unknown", never 0 |
-| ChatGPT sign-in | `subscription` | "part of your ChatGPT plan" |
+### D7. Time, Stop, no repeat by our code
 
-- New stored facts: a mark for "price reported by the provider", and a count of unpriced **calls**. Today only unpriced tokens are counted, so a picture without tokens would silently look free.
-- Group chats: `roomCallCost` prefers an installed price calculator over the call's own price; a reported price must win.
-- R1 also drops token counts, so pictures do not appear in token totals. For OpenAI, Google and MiniMax this means "price unknown". See Q2.
-
-**Where cost is visible today.** Confirmed: only group chats show dollars (`RoomHeader.tsx`, `ParticipantsPanel.tsx`). `sessionCost` is kept in the chat store but no screen shows it. `UsageScreen.tsx` shows tokens, and `/stats/tokens` promises "No dollar estimates". `docs/settings.md` is right.
-
-**What showing it would need** (open, Q1):
-
-| Place | Work |
-|---|---|
-| Usage page | cost, unpriced-call count and plan-call count in `TokenUsageSummary.yaml`, `AgentTokenEntry.yaml` and `ModelTokens.yaml`; `session.ModelTokens` has no cost field yet; a column and total on the page. Chat costs there are catalog estimates and picture prices are exact: show pictures as their own line |
-| Chat | cost and class on the tool result in `asyncapi.yaml` and in stored history; one line under the picture |
-
-### D7. Time, Stop, no second payment
-
-| Layer | Today | Decision |
-|---|---|---|
-| Turn, tool runner | no time limit (`loop_run_turn.go` uses only a cancel; `registry.go` has none) | none |
-| Web client | `common.NewHTTPClient`: 120 seconds in total | own client, 660 seconds |
-| Gateway write limit, 30 seconds | web requests only; the picture is made inside the turn | no change |
-| "Typing" in chat apps | ends after 5 minutes (`manager.go::typingStopTTL`) | accept; not extended |
-
-- **Stop:** `cancel.go::RequestCancel` first asks gently, then cancels the turn after 3 seconds (`requestHardAbort`). That ends the request, so Stop can take about 3 seconds. The provider may still charge.
-- **While waiting:** the web chat shows the running tool. The tool description tells the agent to announce a wait first. No new progress message.
-- **No repeat by our code.** The tool does not use the model fallback chain or the OpenAI library. Go's web client may repeat a request on a dead connection or a refused stream, and follows 307/308 redirects by sending the body again. So: a fresh connection per call, `GetBody` unset, redirects refused, and **no** `Idempotency-Key` header, because Go treats that header as permission to repeat. A test counts requests on the server for a dropped connection, a timeout, 429, 500 and 307.
-- **What remains:** the model can call the tool again, and a restarted task run could ask again (`task_run_loop.go`). After a timeout the text says: "The picture may already be charged. Do not try again unless the user asks."
+- **Own web client with 660 seconds.** `common.NewHTTPClient` stops at 120 seconds. The turn and the tool runner have no limit of their own, and the gateway's 30-second write limit concerns web requests only. "Typing" in chat apps ends after 5 minutes; accepted.
+- **Stop before the answer** ends the request, after up to about 3 seconds (`cancel.go`). The tool call is saved as cancelled, so the chat shows "Stopped. The picture may still be charged." live and later.
+- **Stop after a valid picture has arrived:** checking, saving and the usage entry finish anyway, on a context that Stop does not cancel. The turn still ends, so that picture is not shown in the chat; it is in `images/`.
+- **No repeat by our code.** The tool uses neither the model fallback chain nor the OpenAI library. Go's client may repeat a request on a dead connection and follows 307 and 308 by sending the body again. So: a fresh connection per call, `GetBody` unset, redirects refused, and no `Idempotency-Key`, because Go reads that header as permission to repeat. A test counts requests at the server for a dropped connection, a timeout, 429, 500 and 307.
+- **Text after a timeout:** "The picture may already be charged. Do not try again unless the user asks." "Try again" on screen works only on the user's click.
+- **Restart:** no tool call is run again by itself. `session_recovery.go::RecoverOrphanedToolCalls` marks it and removes it from what the model sees. A delegated helper is continued automatically, though (`boot_helper_resume.go::resumeRestartHelper`), so its model may ask again: see "Accepted limits".
 
 ### D8. Trust boundary
 
-- Decode only `b64_json` and `usage.cost` (Google: the picture part). Test R1: a large extra field must appear in no history, log or model call. The raw body is never logged.
-- **A web address instead of data:** refused, never fetched. No server-side request to a foreign address is possible. Every row asks for data; that OpenAI, MiniMax and ChatGPT honour this is Unmeasured, and a connection that returns only an address needs a new decision.
-- `common.GuardTransport` still applies on the hosted edition.
-- **Errors** become fixed texts: not set up, sign in again, no credit, too many requests, refused by content rules, timed out, provider error, answer was not a picture. The provider's own error message goes to the log only, shortened to 300 characters and with secrets removed; it never reaches the model.
-- The price must be a finite number of 0 or more; otherwise "price unknown".
-- Descriptions and starting pictures go to the image provider, which may differ from the chat provider. The Settings text says so.
+- Decode only the picture and the three token numbers; drop everything else at once, unknown fields included. Token numbers must be whole, 0 or more, otherwise they count as not reported. Test: a large extra field appears in no history, log or model call.
+- **A web address instead of data** is refused and never fetched. That OpenAI, MiniMax and ChatGPT always return data is Unmeasured; one that does not needs a new decision.
+- `common.GuardTransport` applies on the hosted edition.
+- **Error kinds:** no model chosen, sign in again, out of credit, plan used up, too many requests, refused by content rules, connection dropped, timed out, provider error, not a picture, could not be saved. The log gets only the kind and the status number. The provider's own text goes nowhere.
+- Descriptions and starting pictures go to the image provider, which may differ from the chat provider. The Settings card says so.
 
-### D9. ChatGPT sign-in: what lands if it does not work
+### D9. ChatGPT sign-in
 
-It is its own row and its own test. If the lead's measurement fails, or it cannot create **and** change, the row and its Settings entry are left out and the other four connections land. No hidden switch and no fallback to the API key. The founder is told, because he named it for the first version.
+Its own row and its own test. If the lead's measurement fails, or it cannot create **and** change, the lead asks the founder. Leaving it out is his decision, because he named it for the first version. No hidden switch and no fallback to the key.
+
+**Condition for landing:** a real create and a real change on each of the five connections, and the hands-on test on the exact commit. The founder's limit for all proof is 5 USD; it is tracked in the proof file, not in the product.
 
 ## Where the brief and the code disagree
 
-1. **"The tool also hands the picture to the chat"**: not in a Main conversation fed by a chat app, not on LINE, and four chat apps cannot send media at all (D5).
-2. **Delivery is not safe to reuse as it is:** a failed delivery erases the success of a paid call (D5).
-3. **`accountProviderCall` cannot be reused:** it ignores reported prices and changes last-usage (D6).
-4. **"Same cost display as a chat model"**: there is none outside group chats (D6). So the proof "cost in the chat compared with the bill" cannot be done as written.
-5. **`read_image.go` and `pkg/media/resize` are not ready to reuse** (D4).
-6. **"Only the 'what uses this provider' list still reads them"**: provider removal, an environment variable and a restore test also use the old fields (D3).
-7. **"Chosen like the default model"**: the picker can be reused, its server check cannot (D3).
-8. **The ordinary web client stops at 120 seconds**, not 600 (D7).
+1. **"The tool also hands the picture to the chat":** not in a Main conversation fed by a chat app, not on LINE, and four chat apps cannot send media (D5).
+2. **Delivery cannot be reused unchanged:** a failure erases the success (D5).
+3. **"Change this picture" is not only a screen change:** the agent needs the path (D5).
+4. **"Same display as a chat model":** chat accounting cannot be reused, and Usage hides rows without tokens (D6).
+5. **`read_image.go` and `WriteFile` cannot be reused unchanged** (D4).
+6. **More than the "what uses this provider" list reads the old fields:** provider removal, a variable and tests do too (D3).
+7. **The ordinary web client stops at 120 seconds,** not 600 (D7).
 
 ## Consequences
 
-**Positive:** no new dependency and no plug-in system; a further provider is one table row; paid pictures are saved and counted even if delivery fails.
+**Positive:** no new dependency and no plug-in system; a further provider is one table row; a finished picture is saved and counted even if delivery fails; a picture can be changed from the chat with parts that exist.
 
-**Negative:** three shared places in the agent loop change (delivery failure, recorder, cost entry), so the hands-on test on the exact commit is mandatory. Each picture also goes to the chat model and adds input cost there. Four of the five connections report no price.
+**Negative:** shared places in the agent loop change (failed delivery, recorder, path of a user's attachment). Each picture may also go to the chat model and use input tokens there.
 
-**Neutral:** no spending limit exists in the product, and this epic adds none.
+**Neutral:** the product has no spending limit, and this epic adds none.
 
-## Open founder questions
+## Accepted limits
 
-- **Q1. Where is the price shown?** Usage page only (he leans this way), in the chat, or both. The data is stored either way.
-- **Q2 (Chief Architect).** R1 drops token counts too. Keep it (recommended: simple, but such pictures leave no trace on a tokens-only Usage page), or also keep the token total?
+| Limit | Why accepted |
+|---|---|
+| A crash or Stop before the answer, or an answer without a usable picture, leaves no usage entry, although the provider may charge | A record before sending would need a journal for a rare case; the page counts pictures, and there is none |
+| The model may call the tool again, for example a delegated helper continued after a restart | Only our code's own repeats are prevented; the texts tell the model not to repeat |
+| After Stop, a finished picture is in `images/` but not in the chat | Stop ends the turn; the file is not lost |
+| If only some calls report tokens, the row shows the reported sum; a reported 0 looks like "not reported" | One number per model, no second counter |
+| A period counts whole chats by last use | This is how Usage works for all tokens today |
+| Picture input tokens slightly lower the cache-hit percentage | Same totals for everything |
+| A saved Omnipus agent can use the tool | See D1 |
 
 ## Risks
 
 | Risk | Answer |
 |---|---|
-| ChatGPT pictures Unmeasured; address not documented | D9 |
-| OpenAI and Google keys come later; MiniMax calls also unmeasured | build against recorded shapes; no landing without a real create and change on each |
-| Quality and size differ per model | the row leaves out what a model does not know; OpenRouter lists it per model |
-| Upgraded installs give a saved Omnipus the tool | test in the spec (D1) |
+| ChatGPT pictures Unmeasured, address not documented | D9 |
+| OpenAI, Google and MiniMax answers Unmeasured, including which token numbers they report | Build against recorded answers; no landing without real calls |
+| Live and reopened chats may group several pictures differently | Unmeasured; one spec row compares both |
+| The frame may move the reading place | One spec row measures it |
 
 ## Overlaps with other epics
 
-- **#2305 Fewer permission questions:** no spec yet. Likely `auto_approve.go`, `defaults.go`, `seed.go` (Inferred).
-- **#2162:** its GitHub text is about a missing effort chip when a chat opens, not model choice in general. Little overlap (Inferred).
-- **#1604:** its GitHub text is the notifications epic, not model or connection errors. Possible overlap in chat error lines only (Inferred).
+The dates and contents come from the plan, not from reading those branches.
+
+| Epic | Lands | Shared area | Order |
+|---|---|---|---|
+| #2305 Fewer permission questions | Sat 2 Jan | `auto_approve.go`, possibly `defaults.go` and `seed.go`; its spec is on `teama/2305-spec` | #2305 first; we add one entry on top |
+| #1604 Clear errors | Tue 29 Dec | Chat error lines | #1604 first; we use its parts |
+| #2162 Model choice per chat | Tue 29 Dec | Agent loop | #2162 first; we merge on top |
+| #2388 Starting visibility | open | `tool_visibility.go`, one line | Either; whoever is second removes our line |
 
 ## Files per building step (input for the parallel map)
 
-**Step 1: tool, setting, saving, showing, OpenRouter.** Contracts first, one owner.
+**Step 1: tool, setting, saving, showing, counting, OpenRouter.** Contracts first, one owner.
 
 | Side | Files |
 |---|---|
-| Contracts | `contracts/openapi.yaml`, new `ImageModel*.yaml` schemas, generated files |
-| Server: calling | new `pkg/providers/images/` (`images.go`, `images_api.go`, `rows.go`) |
-| Server: tool | new `pkg/tools/create_image.go`; `send_file.go`, `read_image.go`, `resolvepath.go`, `result.go`, `auto_approve.go`, `general_builtin_catalog.go` |
-| Server: loop and cost | `pkg/agent/loop_wire.go`, `loop_run_turn_tools.go`, `prompt_cache_accounting.go`, `room_request.go`; `pkg/session/daypartition.go`, `entry_stats.go` |
-| Server: setting and permission | `pkg/config/config.go`, `migration.go`, `defaults.go`, `tool_visibility.go`; `pkg/coreagent/seed.go`, `role_policies_adr090.go`; `pkg/gateway/rest.go`, new `rest_image_model.go`, `provider_dependents.go`, `rest_providers_delete.go`; `pkg/sysagent/tools/config.go`, `provider.go` |
-| Screens | new `src/components/settings/ImageModelCard.tsx`; `ProvidersSection.tsx`, `savePlanner.ts`, `RemoveProviderDialog.tsx`; `src/lib/api/providers.ts`; the tool's label in the chat |
-| If Q1 says so | Usage: `rest_stats.go`, `UsageScreen.tsx`, three token schemas. Chat: `asyncapi.yaml`, the tool result line |
+| Contracts | `contracts/openapi.yaml`, `asyncapi.yaml` (`image_failed`, text of `MediaFrame`); schemas: new `ImageModel.yaml`, `ImageModelUpdateRequest.yaml`, `ImageModelList.yaml`; `ModelTokens.yaml`, `MediaFrame.yaml`; all generated files, `pkg/gateway/inboundschemas/` |
+| Calling | new `pkg/providers/images/` (`images.go`, `images_api.go`, `rows.go`) |
+| Tool (`pkg/tools`) | new `create_image.go`; `send_file.go`, `send_file_answer.go`, `read_image.go`, `resolvepath.go`, `result.go`, `auto_approve.go`, `general_builtin_catalog.go` |
+| Loop (`pkg/agent`) | `loop_wire.go`, `loop_run_turn_tools.go`, `loop_media.go`, one new small file for the recorder |
+| Record (`pkg/session`) | `daypartition.go`, `entry_stats.go`, `usage.go`, `chat_history_reduce.go`, `chat_history_build.go`; check only: `unified.go`, `unified_stats_flush.go`, `unified_meta_files.go` |
+| Gateway (`pkg/gateway`) | `rest.go`, new `rest_image_model.go`, `rest_default_model.go`, `provider_dependents.go`, `rest_providers_delete.go`, `rest_stats.go`, `webchat_channel.go`, `replay.go`; check only: `rest_sessions.go`, `history_page_prepare.go`, `tool_result_store.go` |
+| Setting and permission | `pkg/config/config.go`, `defaults.go`, `tool_visibility.go`; `pkg/coreagent/seed.go`, `role_policies_adr090.go`; `pkg/sysagent/tools/config.go`, `provider.go`, `diag.go` |
+| Old-field tests | `provider_dependents_test.go`, `deps_restore_test.go` |
+| Screens: settings, usage | new `src/components/settings/ImageModelCard.tsx`; `ProvidersSection.tsx`, `savePlanner.ts`, `RemoveProviderDialog.tsx`, `src/lib/api/providers.ts`, `UsageScreen.tsx` |
+| Screens: chat | new `src/components/chat/tools/CreateImageToolUI.tsx`; `OmnipusRuntimeProvider.tsx`, `HistoricalToolCallBlock.tsx`, `ToolCallBadge.tsx`, `ChatScreen.tsx`, `toolVisibility.ts`, `AssistantMediaList.tsx`, `AssistantMediaItem.tsx`, `previewGroups.ts`, `media-identity.ts`, `media-frames.ts` |
+| Screens: change link | `src/lib/library-attachment.ts`, `ComposerMediaLibrary.tsx` |
 
-**Step 2: OpenAI key, MiniMax, ChatGPT sign-in.** `rows.go`, `images_api.go`, new `chatgpt.go` for the sign-in, their tests. No screen files.
+**Step 2: OpenAI key, MiniMax, ChatGPT sign-in.** `rows.go`, `images_api.go`, new `chatgpt.go`, their tests. No screen files.
 
 **Step 3: Google.** New `google.go`, one row in `rows.go`, tests. No screen files.
 
@@ -249,4 +263,14 @@ It is its own row and its own test. If the lead's measurement fails, or it canno
 
 ## User documentation to change
 
-`docs/providers-and-models.md` (choosing an image model, what each connection supports), `docs/settings.md` (the new card; the Usage text if Q1 changes it), `docs/tools.md` and `docs/reference/built-in-tools.md` (the tool and its permission), `docs/library.md` (the `images` folder), `docs/connectors.md` with the LINE, DingTalk, Google Chat, IRC and WhatsApp pages (what arrives there), `docs/security.md` (what is sent to the image provider), `docs/operations/configuration.md` (new key, removed keys), `docs/troubleshooting.md` (error texts).
+| Page under `docs/` | What |
+|---|---|
+| `providers-and-models.md` | Choosing an image model; what each connection supports |
+| `settings.md` | The new card and its states; the picture table under Usage |
+| `tools.md`, `reference/built-in-tools.md` | The tool, its permission, and that unattended and scheduled agents can also make pictures without a question |
+| `using-omnipus-ui.md` | Waiting frame, small row, "Change this picture" |
+| `library.md` | The `images` folder |
+| `connectors.md` and the pages for LINE, WeCom, DingTalk, Google Chat, IRC, WhatsApp and Feishu | What arrives there |
+| `security.md` | What is sent to the image provider |
+| `operations/configuration.md`, `operations/observability.md` | New key, removed keys; how pictures and tokens are counted |
+| `troubleshooting.md` | The error texts |
