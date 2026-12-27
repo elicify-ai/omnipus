@@ -256,7 +256,9 @@
         "tests/e2e/chat-code-block-keeps-place.spec.ts",
         "tests/e2e/chat-message-order.late-pages.spec.ts",
         "tests/e2e/chat-panel-keeps-place.spec.ts",
-        "tests/e2e/chat-helper-hand-back.spec.ts"
+        "tests/e2e/chat-helper-hand-back.spec.ts",
+        "tests/e2e/screen-alignment-2340.spec.ts",
+        "tests/e2e/screen-repair-boundaries-2340.spec.ts"
       ]
     },
     {
