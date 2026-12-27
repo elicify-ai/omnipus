@@ -27,10 +27,19 @@
 #done panel-rest release*2,E*10,E gateway bash scripts/proof-1772/panel.sh
 
 # long runs with the newer commit
-crash-long-two release*5,ours*20 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|two large saved answers'
-crash-long-mixed release*5,ours*20 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|mixed saved answers'
-panel-last release*2,ours*10,release,ours gateway bash scripts/proof-1772/panel.sh
+#done crash-long-two release*5,ours*20 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|two large saved answers'
+#done crash-long-mixed release*5,ours*20 page DEBUG=pw:browser npx playwright test tests/e2e/chat-crash-roundtrip.spec.ts --config scripts/proof-1772/crash.config.ts --project default --workers 1 --retries 0 --reporter line --grep 'rest instrument|mixed saved answers'
+#done panel-last release*2,ours*10,release,ours gateway bash scripts/proof-1772/panel.sh
 
 # an answer ends close to the moment a side panel is closed; first a short trial
 #done end-trial-second E gateway PANEL=browser SECOND=yes STEPS=-150,0,150 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
 #done end-trial-none E gateway PANEL=browser SECOND=no STEPS=-150,0,150 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+# all steps from 300 ms before to 300 ms after closing, three tries each
+end-browser-second-before release,E,ours gateway PANEL=browser SECOND=yes STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+end-browser-second-after release,E,ours gateway PANEL=browser SECOND=yes STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+end-browser-none-before release,E,ours gateway PANEL=browser SECOND=no STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+end-browser-none-after release,E,ours gateway PANEL=browser SECOND=no STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+end-library-second-before release,E,ours gateway PANEL=library SECOND=yes STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+end-library-second-after release,E,ours gateway PANEL=library SECOND=yes STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+end-library-none-before release,E,ours gateway PANEL=library SECOND=no STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+end-library-none-after release,E,ours gateway PANEL=library SECOND=no STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts

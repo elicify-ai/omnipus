@@ -197,6 +197,8 @@ async function pickLine(page: Page) {
       return { id: line.id, top }
     }, LIST)
     if (picked) return picked
+    // Inside one huge row there may be no whole line in view: read a little further.
+    if (i % 3 === 2) await page.mouse.wheel(0, -300)
     await page.waitForTimeout(80)
   }
   throw new Error('SETUP: no line held still before the panel was opened')
@@ -247,7 +249,10 @@ for (const step of STEPS) {
       const seed = process.env.OMNIPUS_CHAT_HISTORY_SEED_BINARY
       if (!seed) throw new Error('SETUP: the tool that writes the saved chat is missing')
       let start = 0
-      for (const [shape, count, bytes] of [['varied', 60, 0], ['tools', 25, 320], ['varied', 40, 0], ['tools', 30, 320], ['varied', 55, 0]] as const) {
+      // Few rows, very different heights: about 70 px next to several thousand.
+      const rows: [string, number, number][] = [['varied', 60, 0], ['tools', 25, 320], ['varied', 35, 0]]
+      for (let i = 0; i < 9; i += 1) rows.push(['text', 1, 9000 + 1500 * (i % 4)], ['varied', 1 + (i % 3), 0], ['tools', 1 + (i % 2), 320])
+      for (const [shape, count, bytes] of rows) {
         execFileSync(seed, ['--sessions-root', path.join(gateway.homeDir, 'sessions'), '--session', ids.session.id, '--label', 'end',
           '--count', String(count), '--start', String(start), '--shape', shape, '--body-bytes', String(bytes)])
         start += count
@@ -266,10 +271,6 @@ for (const step of STEPS) {
       await expect(page.locator(`${LIST} [data-index]`).first(), 'SETUP: the saved chat is open').toBeVisible({ timeout: 20_000 })
       await page.waitForTimeout(1500)
 
-      // Older messages are loaded first, so that many rows above are not drawn.
-      const box = (await page.locator(LIST).boundingBox())!
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
-      for (let i = 0; i < 40 && (await place(page)).sh < 50_000; i += 1) { await page.mouse.wheel(0, -1500); await page.waitForTimeout(150) }
       const loaded = await place(page)
       await goToEnd(page)
 
