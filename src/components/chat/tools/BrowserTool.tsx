@@ -45,7 +45,7 @@ const RAW_STRING_RESULT_TOOLS = new Set([
   'browser_screenshot',
 ])
 
-function parseResult(saved: unknown, toolName: string): GenericBrowserResult {
+function parseResult(saved: unknown, toolName: string, isError: boolean): GenericBrowserResult {
   // A reloaded result is the saved { text } envelope; its text is what the
   // live frame carried, so it is parsed the same way (#2059).
   const result = savedResultText(withoutOmnipusNote(toolName, saved))
@@ -66,6 +66,8 @@ function parseResult(saved: unknown, toolName: string): GenericBrowserResult {
       if (RAW_STRING_RESULT_TOOLS.has(toolName)) {
         return { text: unwrapped }
       }
+      // A refused or failed call answers with its reason in plain words.
+      if (isError) return { error: unwrapped }
       console.warn(
         `[BrowserTool] ${toolName} returned non-JSON string result`,
         err,
@@ -141,7 +143,7 @@ export function BrowserToolBlock({
   const hasResult = result != null
   const hasDetail = !isRunning && hasResult
 
-  const parsed = parseResult(result, toolName)
+  const parsed = parseResult(result, toolName, !!isError)
   const notes = [parsed.dialog, parsed.note].filter((note) => typeof note === 'string' && note !== '')
 
   // Always resolves to a real config — a terminal state (completed, no
