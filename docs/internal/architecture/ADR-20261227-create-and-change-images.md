@@ -30,7 +30,7 @@ Existing code is reused, with small changes where it does not fit: a failed deli
 | No rule of our own for duplicates; the provider's error text goes into the log only; a Stop line for a finished picture (replaced at 15:10Z, see D7); the parallel map | Chief Architect, 14:47Z: `decisions/2026-12-27-ca-2310-parallel-map.md` in the coordination repo |
 | Group chats show no money, and a picture does not touch the group chat cost at all. The visible cost line goes in a separate small fix | Founder, 14:19Z; Chief Architect, 14:20Z |
 
-Measured by the lead with OpenRouter: 6 to 7 seconds and 0.6 to 1.1 MB per picture, plus 0.8 to 1.4 MB of encrypted `image_edit_details` per answer. Measured with the ChatGPT sign-in on a Pro account, model `gpt-image-2`, one call each: created in 13.7 seconds (PNG, 1.7 MB, 363 tokens in total), changed in 20.3 seconds (PNG, 1.5 MB, 2,163 tokens in total). Both answers held the picture as data and `total_tokens`. Both times 1024 × 1024 and medium were asked; both came as 1536 × 1024, one low and one medium. So shape and quality are not promised.
+Measured by the lead with OpenRouter: 6 to 7 seconds and 0.6 to 1.1 MB per picture, plus 0.8 to 1.4 MB of encrypted `image_edit_details` per answer. Measured with the ChatGPT sign-in on a Pro account, model `gpt-image-2`, one call each: created in 13.7 seconds (PNG, 1.7 MB, 363 tokens in total), changed in 20.3 seconds (PNG, 1.5 MB, 2,163 tokens in total). Both answers held the picture as data and `total_tokens`. Both times 1024 × 1024 and medium were asked; both came as 1536 × 1024, one low and one medium. So shape and quality are not promised. Measured with a MiniMax plan key, model `MiniMax-H3-Image`, one call each: created in 29.8 seconds (PNG, 1.3 MB, 6,374 tokens in total), changed in 18.1 seconds (PNG, 1.3 MB, 9,254 tokens in total). Both came as data and as 1024 × 1024, as asked.
 
 ## Decisions
 
@@ -65,7 +65,7 @@ type Caller  interface { Create(ctx context.Context, r Request) (Result, error) 
 
 - `images_api.go` is the Images interface, `google.go` is Google's own call, `rows.go` is one table read as data.
 - **A row holds** the provider id, complete create and change addresses, way of calling, sign-in kind, how starting pictures are sent, how `shape` and `quality` translate (to quality, resolution or pixels, or left out), and a fixed model list where there is no live one.
-- **MiniMax:** the picture address stands in the row, not derived from the chat address, because that one is an Anthropic-style address. `minimax` and `minimax-coding-plan` are two rows, each with its own proof (D9); the two minimax.cn rows stay out.
+- **MiniMax:** the picture address stands in the row, not derived from the chat address, because that one is an Anthropic-style address: `https://api.minimax.io/v1/images/generations` and `/edits`, the same way of calling as OpenAI's Images interface. Model `MiniMax-H3-Image`; the older `image-01` only uses a person as a reference and is not offered. A size is always sent, because the default is about 16 megapixels. It has no quality setting. `minimax` and `minimax-coding-plan` are two rows, each with its own proof (D9); the two minimax.cn rows stay out.
 - **Check at call time, not only in the list:** immediately before sending, the tool checks again that the row exists, the account is connected, and `api_base` is unchanged. A model known to only create is refused here when there is a starting picture; an unknown one is sent, and the provider decides (Chief Architect, 27 Dec, 14:52Z). A provider entry with its own address is refused, because its key could go to a host it was not meant for. Tests pass the address through the constructor.
 - **ChatGPT** reuses the token source (`NewStoreOAuthTokenSource`), not `CodexProvider`, whose fields are private. Token and account come from one read and are used together. The setting names a provider, not an account, so whoever is signed in counts. Refreshing the token does not listen to Stop, so the tool checks for Stop again after the token is there and before sending.
 - No fallback to another provider or from sign-in to a key.
@@ -201,7 +201,7 @@ The path comes from the file's real place (`library/resolve.go::ResolveHostPath`
 ### D8. Trust boundary
 
 - Decode only the picture and the three token numbers; drop everything else at once, unknown fields included. Token numbers must be whole, from 0 to 1 billion (assumption), otherwise they count as not reported. Test: a large extra field appears in no history, log or model call.
-- **A web address instead of data** is refused and never fetched. ChatGPT returned data in both measured calls. That OpenAI and MiniMax always do is Unmeasured; one that does not needs a new decision.
+- **A web address instead of data** is refused and never fetched. ChatGPT and MiniMax returned data in the measured calls; MiniMax must be asked for it, its default is an address. That OpenAI always does is Unmeasured; one that does not needs a new decision.
 - `common.GuardTransport` applies on the hosted edition.
 - **Errors** use the seven kinds of D5. A timeout is "connection dropped"; too many requests, a provider error and an answer that is not a picture are "other", each with its own fixed sentence. If it is certain that nothing was sent, "not reached" always wins. No file name or other text from outside gets into `image_failed`, because the existing warning for suspicious text would break it. The log gets the kind, the status number and the provider's own error text: at most 300 characters, through the existing cleaning of secrets. That text never goes to the model or into the chat. Without it nobody could solve "other", for example an account that must be verified first.
 - Descriptions and starting pictures go to the image provider, which may differ from the chat provider. The Settings card says so.
@@ -243,7 +243,7 @@ The brief counts on parts that cannot be reused unchanged: handing the picture t
 | Risk | Answer |
 |---|---|
 | ChatGPT: creating and changing measured once each; address not documented; shape and quality not followed; codes for "plan used up" and "refused" Unmeasured | D9; the agent is told the real size (Chief Architect, 27 Dec, 16:00Z) |
-| OpenAI, Google and MiniMax answers Unmeasured, including which token numbers they report | Build against recorded answers; no landing without real calls |
+| Answers of OpenAI, Google and a MiniMax key without a plan Unmeasured, including which token numbers they report | Build against recorded answers; no landing without real calls |
 | Live and reopened chats may put several pictures of one turn into different messages | Unmeasured; one spec row compares both |
 | The frame may move the reading place | One spec row measures it |
 

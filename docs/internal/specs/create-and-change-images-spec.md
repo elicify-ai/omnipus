@@ -15,7 +15,7 @@ Author: architect, Claude Opus 5.6
 
 The ADR holds the design and its reasons; "ADR D5" means decision D5 there.
 
-**Certainty.** Answers from OpenRouter and ChatGPT were measured (ADR, "Context"). Answers from **OpenAI, Google and MiniMax, and all error codes, are Unmeasured**, marked **[U]**. Their tests use recorded real answers, never an invented shape.
+**Certainty.** Answers from OpenRouter, ChatGPT and MiniMax (plan key) were measured (ADR, "Context"). Answers from **OpenAI, Google and a MiniMax key without a plan, and all error codes, are Unmeasured**, marked **[U]**. Their tests use recorded real answers, never an invented shape.
 
 ---
 
@@ -630,7 +630,7 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 - **Then** no question is asked and the file is in "images" of the task's working folder
 
 **S-43 Create and change with every connection** — US-8.1, Happy
-- **Given** a recorded real answer of the connection: OpenRouter, ChatGPT; **[U]** OpenAI key, Google, `minimax`, `minimax-coding-plan`
+- **Given** a recorded real answer of the connection: OpenRouter, ChatGPT, `minimax-coding-plan`; **[U]** OpenAI key, Google, `minimax`
 - **When** a picture is created and then changed
 - **Then** address, method, sign-in, shape, quality and starting picture are what the test itself lists for it, and the file is valid
 
