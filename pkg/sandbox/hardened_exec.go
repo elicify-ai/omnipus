@@ -573,7 +573,7 @@ func runOnCurrentThread(ctx context.Context, argv []string, env []string, lim Li
 	}
 	// After the program variables, which add their own git settings: the
 	// run's proxy login is not given to a credential helper to keep.
-	cmd.Env = withProxyLoginNotStored(cmd.Env, lim)
+	addProxyLoginNotStored(cmd, lim)
 
 	// Apply platform-specific hardening (Setpgid+Pdeathsig+prlimit on
 	// Linux, rlimit on darwin, Job Object on windows). Failure to apply
@@ -751,6 +751,16 @@ func withProxyLoginNotStored(env []string, lim Limits) []string {
 		return env
 	}
 	return append(env, proxyLoginNotStoredEnv(env, lim.EgressProxyAddr)...)
+}
+
+// addProxyLoginNotStored appends proxyLoginNotStoredEnv to cmd's finished
+// environment when lim has a proxy and a token. It only appends: the
+// environment cmd already has stays as it is, and it never starts cmd.
+func addProxyLoginNotStored(cmd *exec.Cmd, lim Limits) {
+	if lim.EgressProxyAddr == "" || lim.EgressProxyToken == "" {
+		return
+	}
+	cmd.Env = append(cmd.Env, proxyLoginNotStoredEnv(cmd.Env, lim.EgressProxyAddr)...)
 }
 
 // proxyLoginNotStoredEnv returns the git environment settings that give the
