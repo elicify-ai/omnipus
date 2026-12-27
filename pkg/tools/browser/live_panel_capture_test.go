@@ -141,8 +141,8 @@ func installInputTestPicture(t *testing.T, lv *LiveView) CaptureFrameState {
 	return frame
 }
 
-func inputWithTestPicture(frame CaptureFrameState, in LiveInput) LiveInput {
-	in.CaptureID = frame.CaptureID
-	in.CaptureGeneration = frame.Generation
+// Older fixtures still install a picture for their media or lifecycle setup.
+// That picture does not supply an input identity.
+func inputWithTestPicture(_ CaptureFrameState, in LiveInput) LiveInput {
 	return in
 }

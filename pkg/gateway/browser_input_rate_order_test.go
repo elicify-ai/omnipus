@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 	pion "github.com/pion/webrtc/v4"
@@ -52,7 +51,7 @@ func TestGatewayRateDropsCannotCoverInterleavedAcceptedInput(t *testing.T) {
 		c.send(t, seq, 0, fmt.Sprintf(`{"kind":"text","text":"input-%d"}`, seq))
 	}
 
-	window := time.Now()
+	freezeGatewayInputRateWindow(t, c)
 	for seq := 1; seq <= 3; seq++ {
 		sendText(seq)
 		nextCommand(fmt.Sprintf("input-%d", seq))
@@ -86,7 +85,6 @@ func TestGatewayRateDropsCannotCoverInterleavedAcceptedInput(t *testing.T) {
 	}
 	require.Equal(t, gatewayInputReceipt(8, 7, false), finished)
 	require.Equal(t, gatewayInputReceipt(9, 8, true), c.next(t), "accepted 6 and 7 separate refusals 5 and 8")
-	require.Less(t, time.Since(window), time.Second, "fixture did not exercise one rate window")
 	c.send(t, 9, 0, `{"kind":"wheel","x":10,"y":10,"capture_width":800,"capture_height":600,"delta_y":33}`)
 	nextCommand("mouseWheel:33")
 	require.Equal(t, gatewayInputReceipt(8, 9, false), c.next(t))

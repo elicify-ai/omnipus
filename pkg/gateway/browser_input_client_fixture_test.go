@@ -15,10 +15,11 @@ import (
 )
 
 type gatewayInputClient struct {
-	ctx      context.Context
-	fixture  handlerContextFixture
-	reliable *pion.DataChannel
-	feedback chan pion.DataChannelMessage
+	ctx        context.Context
+	fixture    handlerContextFixture
+	inputEpoch int
+	reliable   *pion.DataChannel
+	feedback   chan pion.DataChannelMessage
 }
 
 func openGatewayInputClient(t *testing.T, hook fixtureCDPInputHook) *gatewayInputClient {
@@ -27,6 +28,11 @@ func openGatewayInputClient(t *testing.T, hook fixtureCDPInputHook) *gatewayInpu
 	f := newHandlerContextAtCDP(t, false, url, observe, discovered, queried)
 	f.state.setDedicatedInput(true)
 	t.Cleanup(func() { f.state.setDedicatedInput(false) })
+	return offerGatewayInputClient(t, f, 1, 1)
+}
+
+func offerGatewayInputClient(t *testing.T, f handlerContextFixture, inputEpoch, offerID int) *gatewayInputClient {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(f.original, 8*time.Second)
 	t.Cleanup(cancel)
 	settings := pion.SettingEngine{}
@@ -53,7 +59,7 @@ func openGatewayInputClient(t *testing.T, hook fixtureCDPInputHook) *gatewayInpu
 	case <-ctx.Done():
 		t.Fatal("local input offer did not gather")
 	}
-	raw, err := json.Marshal(generated.BrowserInputOfferFrame{Type: "browser_input_offer", SessionId: "chat", AgentId: f.agentID, OfferId: 1, InputEpoch: 1, ControlEpoch: 0, Sdp: pc.LocalDescription().SDP})
+	raw, err := json.Marshal(generated.BrowserInputOfferFrame{Type: "browser_input_offer", SessionId: "chat", AgentId: f.agentID, OfferId: offerID, InputEpoch: inputEpoch, ControlEpoch: 0, Sdp: pc.LocalDescription().SDP})
 	require.NoError(t, err)
 	f.handler.dispatchDedicatedInputOffer(f.conn, f.state, "fixture-viewer", raw, f.cfg)
 	select {
@@ -62,6 +68,10 @@ func openGatewayInputClient(t *testing.T, hook fixtureCDPInputHook) *gatewayInpu
 		var answer generated.BrowserInputAnswerFrame
 		require.NoError(t, json.Unmarshal(out.data, &answer))
 		require.Equal(t, "browser_input_answer", answer.Type)
+		require.Equal(t, "chat", answer.SessionId)
+		require.Equal(t, inputEpoch, answer.InputEpoch)
+		require.Equal(t, offerID, answer.OfferId)
+		require.Zero(t, answer.ControlEpoch)
 		require.NoError(t, pc.SetRemoteDescription(pion.SessionDescription{Type: pion.SDPTypeAnswer, SDP: answer.Sdp}))
 	case <-ctx.Done():
 		t.Fatal("gateway did not answer the input offer")
@@ -71,7 +81,7 @@ func openGatewayInputClient(t *testing.T, hook fixtureCDPInputHook) *gatewayInpu
 		require.True(t, f.conn.canSendFrame(out))
 		var state generated.BrowserInputStateFrame
 		require.NoError(t, json.Unmarshal(out.data, &state))
-		require.Equal(t, generated.BrowserInputStateFrame{Type: "browser_input_state", SessionId: "chat", State: "ready", OfferId: 1, InputEpoch: 1}, state)
+		require.Equal(t, generated.BrowserInputStateFrame{Type: "browser_input_state", SessionId: "chat", State: "ready", OfferId: offerID, InputEpoch: inputEpoch}, state)
 	case <-ctx.Done():
 		t.Fatal("gateway did not announce the input connection ready")
 	}
@@ -80,14 +90,14 @@ func openGatewayInputClient(t *testing.T, hook fixtureCDPInputHook) *gatewayInpu
 	case <-ctx.Done():
 		t.Fatal("input channel did not open")
 	}
-	return &gatewayInputClient{ctx, f, reliable, feedback}
+	return &gatewayInputClient{ctx: ctx, fixture: f, inputEpoch: inputEpoch, reliable: reliable, feedback: feedback}
 }
 
 func (c *gatewayInputClient) send(t *testing.T, seq, barrier int, raw string) {
 	t.Helper()
 	var frame generated.BrowserInputFrame
 	require.NoError(t, json.Unmarshal([]byte(raw), &frame))
-	frame.Type, frame.InputEpoch, frame.ControlEpoch = "browser_input", payloadInt(1), payloadInt(0)
+	frame.Type, frame.InputEpoch, frame.ControlEpoch = "browser_input", payloadInt(c.inputEpoch), payloadInt(0)
 	frame.ReliableSeq, frame.GestureBarrier = &seq, &barrier
 	packet, err := webrtc.EncodeInputPacket(frame)
 	require.NoError(t, err)
@@ -95,11 +105,15 @@ func (c *gatewayInputClient) send(t *testing.T, seq, barrier int, raw string) {
 }
 
 func gatewayInputReceipt(kind byte, seq int, lost bool) []byte {
+	return gatewayInputReceiptForEpoch(kind, 1, seq, lost)
+}
+
+func gatewayInputReceiptForEpoch(kind byte, inputEpoch, seq int, lost bool) []byte {
 	bytes := []byte{'O', 'B', 'I', 2, kind, 0, 0x80, 0x11, 0}
 	if kind == 9 {
 		bytes[7] = 0x61
 	}
-	for _, n := range []int{1, 0, seq} {
+	for _, n := range []int{inputEpoch, 0, seq} {
 		bytes = binary.LittleEndian.AppendUint64(bytes, math.Float64bits(float64(n)))
 	}
 	if kind == 9 {
