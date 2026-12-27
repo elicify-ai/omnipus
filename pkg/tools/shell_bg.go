@@ -81,6 +81,19 @@ func (t *ExecTool) runBackground(
 	ownerSessionID string,
 	cb AsyncCallback,
 ) *ToolResult {
+	// #2291: the one-time proxy login in lim is withdrawn by default when
+	// this function returns, so every failed start (hardening, program
+	// variables, the God floor, the start itself) ends it, and so does any
+	// early return added later. Once the command is really running, the
+	// default is skipped and the completion goroutine withdraws it after
+	// cmd.Wait instead.
+	commandRunning := false
+	defer func() {
+		if !commandRunning {
+			t.withdrawOnceProxyLogin(lim.EgressProxyToken)
+		}
+	}()
+
 	started := time.Now()
 	sessionID := generateSessionID()
 	session := &ProcessSession{
@@ -133,6 +146,10 @@ func (t *ExecTool) runBackground(
 		closePipes()
 		return ErrorResult(fmt.Sprintf("failed to start command: %v", err))
 	}
+	// #2291 row A: after the program variables, which add their own git
+	// settings — git is not to hand this command's proxy login to a
+	// credential helper to keep, as on the foreground path (sandbox.Run).
+	sandbox.AddProxyLoginNotStored(cmd, lim)
 
 	session.outputBuffer = &bytes.Buffer{}
 	session.programMasked = len(set.Tokens) > 0
@@ -158,6 +175,8 @@ func (t *ExecTool) runBackground(
 		return ErrorResult(fmt.Sprintf("failed to start command: %v", startErr))
 	}
 
+	// The command is running: its own end withdraws the one-time login.
+	commandRunning = true
 	session.PID = cmd.Process.Pid
 	// FR-011: report the spawned background child to the scheduled-run
 	// process tracker (if the caller installed one) so it can be
@@ -256,6 +275,9 @@ func (t *ExecTool) runBackground(
 	// misleading generic-failure summary, see that function's doc comment).
 	go func() {
 		waitErr := cmd.Wait() // returns once the child's output is copied through
+		// #2291: the command has ended — naturally, or by kill, time limit
+		// or chat stop, which all end here — so its one-time login ends too.
+		t.withdrawOnceProxyLogin(lim.EgressProxyToken)
 		closePipes()
 		pipeWG.Wait()
 
