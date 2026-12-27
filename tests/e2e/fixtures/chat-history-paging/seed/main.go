@@ -22,7 +22,7 @@ func main() {
 	count := flag.Int("count", 240, "source group count")
 	start := flag.Int("start", 0, "first fixture ordinal")
 	bodyBytes := flag.Int("body-bytes", 0, "ASCII tool-result or content bytes")
-	shape := flag.String("shape", "text", "text, varied, tools, or normal")
+	shape := flag.String("shape", "text", "text, varied, tools, paragraphs, or normal")
 	clearAt := flag.String("clear-at", "", "comma-separated ordinals replaced with exact clear markers")
 	imageURL := flag.String("image-url", "", "external image in first entry")
 	flag.Parse()
@@ -59,6 +59,9 @@ func main() {
 		switch *shape {
 		case "varied":
 			entry.Content += strings.Repeat("\n\nA paragraph with enough words to wrap naturally in the real chat column.", []int{0, 1, 4, 24}[i%4])
+		case "paragraphs":
+			// bodyBytes paragraphs of wrapping text: one tall row.
+			entry.Content += strings.Repeat("\n\nA paragraph with enough words to wrap naturally in the real chat column.", *bodyBytes)
 		case "tools":
 			entry.Content = "" // One finished logical tool row, not narration + tool.
 			entry.ToolCalls = []session.ToolCall{{

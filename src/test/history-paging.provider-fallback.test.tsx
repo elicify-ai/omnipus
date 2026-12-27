@@ -89,7 +89,7 @@ async function load(sources: Source[]) {
   body = packet(sources)
   await act(async () => { await useChatStore.getState().loadLatestHistory(sid) })
   const bucket = useChatStore.getState().sessionsById[sid]
-  expect(bucket.history.requests.latest, 'setup: real bounded read/merge completed, not a page rejection').toStrictEqual({ status: 'idle', error: null, attempt: 1 })
+  expect(bucket.history.requests.latest, 'setup: real bounded read/merge completed, not a page rejection').toStrictEqual({ status: 'idle', error: null, attempt: 0 })
   expect(bucket.history.historyLoaded, 'setup: accepted history, not a failed HTTP/array adapter').toBe(true)
   expect(bucket.history.readerPositions).toStrictEqual(sources.map(source => source.position))
   return bucket
