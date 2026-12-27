@@ -2,9 +2,11 @@ title: BrowserInputDroppedFrame
 description: >
   Server -> client, only on the ordered input data channel (input-reliable,
   protocol omnipus.input.v2, binary kind 9); never on the WebSocket. Waiting
-  inputs were dropped because they waited 3 s, because a running input reached
-  its 3 s, because the queue was full, or because a control command discarded
-  them; or a running input was cut off and nothing was waiting. Every button
+  inputs were dropped because they waited 3 s (also for a control command that
+  never came), because a running input reached its 3 s, because the queue was
+  full, or because a control command discarded them; an input was refused
+  because too many came at once, or arrived after its control epoch was over;
+  or a running input was cut off and nothing was waiting. Every button
   and key held by this viewer is released before a later input runs. The
   connection stays open, input is not paused, and nothing is sent again.
 type: object

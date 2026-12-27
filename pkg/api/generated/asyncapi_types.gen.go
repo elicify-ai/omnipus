@@ -250,7 +250,7 @@ type BrowserInputControlAckFrame struct {
 	Type              string  `json:"type"`
 }
 
-// BrowserInputDroppedFrame — Server -> client, only on the ordered input data channel (input-reliable, protocol omnipus.input.v2, binary kind 9); never on the WebSocket. Waiting inputs were dropped because they waited 3 s, because a running input reached its 3 s, because the queue was full, or because a control command discarded them; or a running input was cut off and nothing was waiting. Every button and key held by this viewer is released before a later input runs. The connection stays open, input is not paused, and nothing is sent again.
+// BrowserInputDroppedFrame — Server -> client, only on the ordered input data channel (input-reliable, protocol omnipus.input.v2, binary kind 9); never on the WebSocket. Waiting inputs were dropped because they waited 3 s (also for a control command that never came), because a running input reached its 3 s, because the queue was full, or because a control command discarded them; an input was refused because too many came at once, or arrived after its control epoch was over; or a running input was cut off and nothing was waiting. Every button and key held by this viewer is released before a later input runs. The connection stays open, input is not paused, and nothing is sent again.
 type BrowserInputDroppedFrame struct {
 	// Control epoch whose reliable_seq numbering is meant. When a control command discards older waiting inputs, this is the epoch those inputs were sent in, not the new one.
 	ControlEpoch int `json:"control_epoch"`
@@ -263,7 +263,7 @@ type BrowserInputDroppedFrame struct {
 	Type       string `json:"type"`
 }
 
-// BrowserInputFinishedFrame — Server -> client, only on the ordered input data channel (input-reliable, protocol omnipus.input.v2, binary kind 8); never on the WebSocket. Every ordered input up to finished_through_seq has ended: carried out, cut off after starting, or refused for a reason other than too many at once. It never moves backwards within one control_epoch. Dropped inputs are reported with browser_input_dropped.
+// BrowserInputFinishedFrame — Server -> client, only on the ordered input data channel (input-reliable, protocol omnipus.input.v2, binary kind 8); never on the WebSocket. Every ordered input up to finished_through_seq has ended: carried out, cut off after starting, or refused for a reason other than too many at once. It never moves backwards within one control_epoch. Inputs already reported with browser_input_dropped are the exception: they were not carried out, even when a later finished_through_seq passes them.
 type BrowserInputFinishedFrame struct {
 	// Control epoch whose reliable_seq numbering is meant.
 	ControlEpoch int `json:"control_epoch"`

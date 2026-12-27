@@ -1,5 +1,8 @@
 # Dedicated browser input binary v1
 
+**Replaced on 27 December 2026 (#2334) by `docs/internal/browser-input-binary-v2.md`.
+The server no longer accepts v1. Kept as a record.**
+
 The two existing dedicated data channels use the DCEP protocol name
 `omnipus.input.v1`. Both peers must use this version. JSON gesture packets and
 unknown protocols/versions fail closed; there is no input transport fallback.
