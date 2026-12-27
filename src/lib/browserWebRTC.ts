@@ -20,7 +20,8 @@ import { startBrowserVideoDiagnostics } from './browserVideoDiagnostics'
 // Fallback contract (operator directive — JPEG-fallback removal): there is
 // NO second sink to drop back to any more. This class's only job on
 // fallback is to clean up its own PC/data-channel state and tell the caller
-// via `onFallback(reason)`; BrowserLiveView.tsx (the sole caller) turns that
+// via `onConnectionEvent` (and, until the panel has moved over, via
+// `onFallback(reason)`); BrowserLiveView.tsx (the sole caller) turns that
 // into a persistent, honest, user-visible failure state — never a silent
 // degrade — since a fallback here now means live video simply stopped
 // working, full stop. (What the backend capture pipeline does independently
@@ -33,14 +34,15 @@ import { startBrowserVideoDiagnostics } from './browserVideoDiagnostics'
 //   - ICE connection state 'failed'
 //   - ICE connection state 'disconnected' for longer than `disconnectedGraceMs`
 //     (default 15s) without recovering to 'connected'/'completed'
-// Retry (revised 2026-07-30 UAT — see DEFAULT_MAX_RETRIES): up to
-// `maxRetries` (default 5) CONSECUTIVE automatic re-offers, with exponential
-// backoff starting at `retryDelayMs` (default 15s) and doubling each attempt.
-// The counter RESETS on every successful connect, so only a sustained
-// inability to connect exhausts it; once exhausted the caller must call
-// `start()` again (a fresh re-attach) to re-arm. `start()` always resets the
-// budget. This replaced a one-shot boolean that stranded the panel in a
-// failed state permanently after a single failed re-offer.
+// Retry (see DEFAULT_MAX_RETRIES): up to `maxRetries` (default 9)
+// CONSECUTIVE automatic re-offers, with exponential backoff starting at
+// `retryDelayMs` (default 1s) and doubling each attempt. The counter RESETS
+// on every successful connect, so only a sustained inability to connect
+// exhausts it; once exhausted the caller must call `start()` again (a fresh
+// re-attach) to re-arm. `start()` always resets the budget. An automatic
+// re-offer names no capture: the one from `start()` may be gone by then, and
+// the server refuses an outdated one. It names the current one in its answer.
+// A retry that comes due in a hidden tab waits until the tab is visible.
 //
 // Answer-timeout duration (fix-wave, MED — reviewer finding 4): the gateway's
 // legitimate COLD START (capture start ~20s + bringToFront ~5s + tracks wait)
@@ -78,6 +80,37 @@ export interface BrowserPeerIdentity extends BrowserCaptureIdentity { // not-wir
  * carry on with any more — see `onFallback`'s doc comment above). */
 export type BrowserWebRTCState = 'idle' | 'offering' | 'connected' | 'fallback'
 
+/** What happened to the connection. `cause` groups the reasons for the log;
+ * `reason` is the exact one and `detail` the server's own sentence, if any. */
+export type BrowserConnectionEvent = // not-wire-format: local callback between two files of the web app
+  | {
+      kind: 'dropped'
+      cause: 'server_closed' | 'no_answer' | 'network_lost' | 'other'
+      reason: string
+      detail?: string
+      /** false = it has given up; only `start()` helps now. */
+      retrying: boolean
+    }
+  /** `inMs` above 0: the try is planned. 0: it starts now. */
+  | { kind: 'trying-again'; attempt: number; maxAttempts: number; inMs: number }
+  /** Connected again; the first picture comes a little later. */
+  | { kind: 'back'; attempts: number; downMs: number }
+
+type DropCause = Extract<BrowserConnectionEvent, { kind: 'dropped' }>['cause']
+
+/** Reasons not listed here, also ones we do not know yet, are 'other'. */
+const DROP_CAUSES = new Map<string, DropCause>([
+  ['closed-by-server', 'server_closed'],
+  ['stream-stopped', 'server_closed'],
+  ['offer_superseded', 'server_closed'],
+  ['answer-timeout', 'no_answer'],
+  ['ice-failed', 'network_lost'],
+  ['ice-disconnected-timeout', 'network_lost'],
+  ['connection-failed', 'network_lost'],
+  ['ice-gathering-empty', 'network_lost'],
+  ['offer-send-failed', 'network_lost'],
+])
+
 export interface BrowserWebRTCSessionOptions { // not-wire-format: local constructor options for the client-side PC state machine (timer durations + injected RTCPeerConnection factory for tests); never serialized, never crosses the gateway/SPA boundary
   /**
    * Factory for the underlying `RTCPeerConnection` — injected so tests can
@@ -104,10 +137,10 @@ export interface BrowserWebRTCSessionOptions { // not-wire-format: local constru
    * Default 15000. */
   disconnectedGraceMs?: number
   /** ms before the FIRST automatic re-offer after a fallback; each further
-   * consecutive retry doubles it. Default 15000. */
+   * consecutive retry doubles it. Default 1000. */
   retryDelayMs?: number
   /** Max CONSECUTIVE failed re-offers before giving up until the next
-   * `start()`. Reset by a successful connect. Default 5. */
+   * `start()`. Reset by a successful connect. Default 9. */
   maxRetries?: number
   /** Outer limit in ms for the address search. The offer then goes out with
    * the addresses found so far, or not at all if none can be used — see
@@ -162,7 +195,7 @@ export const DEFAULT_FIRST_ANSWER_TIMEOUT_MS = 30000
 // the client (5s) and server (10s) both gave up, in that order, on a link
 // that would have come back.
 const DEFAULT_DISCONNECTED_GRACE_MS = 15000
-const DEFAULT_RETRY_DELAY_MS = 15000
+const DEFAULT_RETRY_DELAY_MS = 1000
 // DEFAULT_MAX_RETRIES (same UAT): the retry budget used to be a single
 // one-shot boolean (`retriedOnce`) — after ONE failed re-offer the panel was
 // stranded in picture mode for the rest of the session with no way back
@@ -170,8 +203,8 @@ const DEFAULT_RETRY_DELAY_MS = 15000
 // wrong policy: the transport recovers, but nothing ever tries again. The
 // budget is now a counter with exponential backoff, and it RESETS on every
 // successful connection, so only a sustained inability to connect
-// (5 consecutive failures, ~15s/30s/60s/120s/240s apart) gives up for good.
-const DEFAULT_MAX_RETRIES = 5
+// (9 consecutive failures, 1s/2s/4s … 256s apart) gives up for good.
+const DEFAULT_MAX_RETRIES = 9
 // 3000 was a hair-trigger that macOS loses. Measured on darwin 2026-08-12 in a
 // real browser on this machine: gathering completes at ~3224ms and yields
 // exactly ONE candidate, an mDNS `<uuid>.local` host candidate. Chrome
@@ -469,10 +502,17 @@ export class BrowserWebRTCSession {
   /** Consecutive failed re-offer attempts. Reset to 0 by `start()` and by
    * every successful transition to 'connected' — see DEFAULT_MAX_RETRIES. */
   private retryCount = 0
+  /** Changes with every `start()` and `stop()`, so code that has just called
+   * out to the owner can tell whether it still speaks for the current run. */
+  private run = 0
+  /** When the current outage began; null while there is none to report. */
+  private downSince: number | null = null
 
   private answerTimeoutTimer: ReturnType<typeof setTimeout> | null = null
   private disconnectedTimer: ReturnType<typeof setTimeout> | null = null
-  private retryTimer: ReturnType<typeof setTimeout> | null = null
+  /** Cancels the planned retry, whether it waits for its timer or for the tab
+   * to become visible. Null when none is planned. */
+  private cancelRetry: (() => void) | null = null
   private cancelIceGathering: (() => void) | null = null
   /** Set when an attempt was answered but never connected: the address the
    * server needed may have come after the offer. Cleared by a connection and
@@ -486,6 +526,7 @@ export class BrowserWebRTCSession {
   private inputOpenCb: (() => void) | null = null
   private inputCloseCb: (() => void) | null = null
   private fallbackCb: ((reason: string, detail?: string) => void) | null = null
+  private connectionEventCb: ((event: BrowserConnectionEvent) => void) | null = null
 
   constructor(options: BrowserWebRTCSessionOptions = {}) {
     this.pcFactory = options.pcFactory ?? defaultPcFactory
@@ -554,6 +595,16 @@ export class BrowserWebRTCSession {
   }
 
   /**
+   * Reports outages in a fixed order: `dropped`, `trying-again` (planned),
+   * `trying-again` (starting), then `back` or the next `dropped`. A first
+   * connection that simply works, and a short interruption that heals within
+   * `disconnectedGraceMs`, report nothing. Nothing follows `stop()`.
+   */
+  onConnectionEvent(cb: (event: BrowserConnectionEvent) => void): void {
+    this.connectionEventCb = cb
+  }
+
+  /**
    * Begins (or re-begins) the non-trickle offer/answer exchange. No-ops if
    * already offering or connected — the caller (BrowserLiveView) may see
    * repeated `browser_webrtc_state{available:true}` frames while a session
@@ -577,10 +628,9 @@ export class BrowserWebRTCSession {
     // fires later and calls _beginOffer on what is now a healthy session,
     // creating a second RTCPeerConnection alongside the one this start()
     // just began and leaking the first (its close() is never called).
-    if (this.retryTimer !== null) {
-      clearTimeout(this.retryTimer)
-      this.retryTimer = null
-    }
+    this._cancelRetry()
+    this.run++
+    this.downSince = null
     this.stopped = false
     this.retryCount = 0
     this.waitForAllAddresses = false
@@ -692,10 +742,8 @@ export class BrowserWebRTCSession {
    * call repeatedly (idle → idle is a no-op besides re-clearing timers). */
   stop(): void {
     this.stopped = true
-    if (this.retryTimer !== null) {
-      clearTimeout(this.retryTimer)
-      this.retryTimer = null
-    }
+    this.run++
+    this._cancelRetry()
     this._cleanupPeer()
     this._setState('idle')
   }
@@ -784,12 +832,8 @@ export class BrowserWebRTCSession {
     try {
       await gathering.promise
     } catch {
-      if (this.pc !== pc) return
-      console.warn(
-        '[browserWebRTC] No usable network address found; the offer was not sent. ' +
-          'On macOS this is usually slow or blocked mDNS (.local) name registration.',
-      )
-      this._fallback('ice-gathering-empty')
+      // On macOS usually slow or blocked mDNS (.local) name registration.
+      if (this.pc === pc) this._fallback('ice-gathering-empty')
       return
     }
     if (this.pc === pc) this.cancelIceGathering = null
@@ -868,8 +912,15 @@ export class BrowserWebRTCSession {
         // already-recovered one. Without this reset the counter would be a
         // session-lifetime cap and a long session on a flaky link would
         // still end up permanently stranded in the panel's failure state.
+        const attempts = this.retryCount
         this.retryCount = 0
         this.waitForAllAddresses = false
+        if (this.downSince !== null) {
+          const downMs = Math.round(performance.now() - this.downSince)
+          this.downSince = null
+          console.info(`[browserWebRTC] Connected again after ${attempts} attempt(s), ${downMs}ms.`)
+          this.connectionEventCb?.({ kind: 'back', attempts, downMs })
+        }
       } else if (iceState === 'closed') {
         this._fallback('media-closed')
       } else if (iceState === 'failed') {
@@ -939,27 +990,59 @@ export class BrowserWebRTCSession {
     // A stop() mid-gather used to still fire onFallback after the panel
     // closed (the gathering timeout is a local setTimeout). Do not notify.
     if (this.stopped) return
-    // Called with ONE argument when there is no detail, not with an explicit
-    // `undefined` second one. The locally-raised fallbacks (ice-failed,
-    // answer-timeout, …) genuinely carry no gateway cause, and a callback
-    // signature that always passes a second slot would quietly turn every
-    // existing `toHaveBeenCalledWith(reason)` assertion into a two-argument
-    // one — a churn with no meaning, over a distinction that is real.
-    if (detail === undefined) {
-      this.fallbackCb?.(reason)
-    } else {
-      this.fallbackCb?.(reason, detail)
-    }
-    if (this.retryCount >= this.maxRetries) return
+    this.downSince ??= performance.now()
+    const retrying = this.retryCount < this.maxRetries
     // Exponential backoff, capped by the attempt count: a transient blip
     // recovers on the first retry (retryDelayMs), while a genuinely-down
-    // relay is not hammered every 15s for the life of the panel.
-    const delay = this.retryDelayMs * 2 ** this.retryCount
-    this.retryCount++
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null
-      if (!this.stopped) void this._beginOffer()
-    }, delay)
+    // relay is not hammered every second for the life of the panel.
+    const inMs = this.retryDelayMs * 2 ** this.retryCount
+    if (retrying) {
+      this.retryCount++
+      const timer = setTimeout(() => this._retryWhenVisible(), inMs)
+      this.cancelRetry = () => clearTimeout(timer)
+    }
+    this._reportDrop(reason, detail, retrying, inMs)
+  }
+
+  /** The one place that tells the owner about a drop. A callback may call
+   * `stop()` or `start()`; what is left of this report is then void. */
+  private _reportDrop(reason: string, detail: string | undefined, retrying: boolean, inMs: number): void {
+    const run = this.run
+    const cause = DROP_CAUSES.get(reason) ?? 'other'
+    const attempt = this.retryCount
+    console.warn(
+      `[browserWebRTC] Connection dropped (${cause}: ${reason}${detail ? `; ${detail}` : ''}). ` +
+        (retrying ? `Attempt ${attempt} of ${this.maxRetries} in ${inMs}ms.` : 'No attempts left.'),
+    )
+    // Called with ONE argument when there is no detail, not with an explicit
+    // `undefined` second one: the locally-raised fallbacks genuinely carry no
+    // gateway cause.
+    if (detail === undefined) this.fallbackCb?.(reason)
+    else this.fallbackCb?.(reason, detail)
+    if (this.run !== run) return
+    this.connectionEventCb?.({ kind: 'dropped', cause, reason, ...(detail === undefined ? {} : { detail }), retrying })
+    if (this.run !== run || !retrying) return
+    this.connectionEventCb?.({ kind: 'trying-again', attempt, maxAttempts: this.maxRetries, inMs })
+  }
+
+  /** Starts the due retry, or holds it, unspent, while the tab is hidden. */
+  private _retryWhenVisible(): void {
+    this._cancelRetry()
+    if (document.visibilityState === 'hidden') {
+      const onVisibilityChange = () => this._retryWhenVisible()
+      document.addEventListener('visibilitychange', onVisibilityChange)
+      this.cancelRetry = () => document.removeEventListener('visibilitychange', onVisibilityChange)
+      return
+    }
+    const run = this.run
+    this.expectedCapture = undefined
+    this.connectionEventCb?.({ kind: 'trying-again', attempt: this.retryCount, maxAttempts: this.maxRetries, inMs: 0 })
+    if (this.run === run) void this._beginOffer()
+  }
+
+  private _cancelRetry(): void {
+    this.cancelRetry?.()
+    this.cancelRetry = null
   }
 
   private _cleanupPeer(): void {
