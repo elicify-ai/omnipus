@@ -129,9 +129,11 @@ func TestVersionQuestion_HangingPATHCandidatesDoNotAddUp(t *testing.T) {
 	}
 	t.Setenv("PATH", bin)
 	t.Setenv("OMNIPUS_BROWSER_FORCE_MANAGED", "")
-	platform, err := cftPlatform()
-	require.NoError(t, err)
-	managed := seedManagedBinary(t, installRootFor(cfg), platform)
+	platform, noManaged := cftPlatform()
+	var managed string
+	if noManaged == nil {
+		managed = seedManagedBinary(t, installRootFor(cfg), platform)
+	}
 	synctest.Test(t, func(t *testing.T) {
 		asked := answerVersionAfter(t, func(program string) time.Duration {
 			if filepath.Dir(program) == bin {
@@ -141,6 +143,13 @@ func TestVersionQuestion_HangingPATHCandidatesDoNotAddUp(t *testing.T) {
 		})
 		begin := time.Now()
 		got, err := (&execPathCaches{}).resolve(t.Context(), cfg)
+		if noManaged != nil {
+			// Linux on arm64 has no managed Chrome: the search ends there, after the same limit.
+			require.EqualError(t, err, noManaged.Error())
+			require.Equal(t, 90*time.Second, time.Since(begin))
+			require.Equal(t, 1, *asked, "nothing more is started from PATH once the limit is used up")
+			return
+		}
 		require.NoError(t, err)
 		require.Equal(t, managed, got)
 		require.Equal(t, 91*time.Second, time.Since(begin))

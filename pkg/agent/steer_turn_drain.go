@@ -321,6 +321,7 @@ func (al *AgentLoop) abandonSteeredQueuedSteering(
 		itemID := item.correlationID
 		if item.wake != nil {
 			itemID = item.wake.messageID
+			al.releaseWakePublication(item.wake.transcriptSessionID, item.wake.messageID)
 		}
 		if itemID == "" {
 			itemID = fmt.Sprintf("item %d", i+1)

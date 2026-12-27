@@ -4069,6 +4069,11 @@ type DelegateRunAction = {
       }>
     | undefined;
   goal?: Goal | undefined;
+  isolation?:
+    | {
+        repo: string;
+      }
+    | undefined;
 };
 type DelegateStatusAction = {
   action: "status";
@@ -4137,6 +4142,9 @@ type DelegateStatusResponse = {
       }>
     | undefined;
   unacked_count: number;
+  isolation_path?: string | undefined;
+  isolation_branch?: string | undefined;
+  isolation_changed?: boolean | undefined;
 };
 type SessionLifecycleRecord = {
   session_id: string;
@@ -10309,6 +10317,7 @@ export const DelegateRunAction = z.object({
     .partial()
     .optional(),
   goal: Goal.optional(),
+  isolation: z.object({ repo: z.string().min(1) }).optional(),
 }) satisfies z.ZodType<DelegateRunAction>;
 export const DelegateStatusAction = z.object({
   action: z.literal("status"),
@@ -10410,6 +10419,9 @@ export const DelegateStatusResponse: z.ZodType<DelegateStatusResponse> =
       .partial()
       .optional(),
     unacked_count: z.number().int().gte(0),
+    isolation_path: z.string().optional(),
+    isolation_branch: z.string().optional(),
+    isolation_changed: z.boolean().optional(),
   });
 export const DelegateNotDeliveredSummary: z.ZodType<DelegateNotDeliveredSummary> =
   z.object({
@@ -10446,6 +10458,9 @@ export const DelegatePeekResponse = z.object({
   latest_checkpoint_summary: z.string().optional(),
   latest_progress_text: z.string().optional(),
   latest_progress_pct: z.number().int().gte(0).lte(100).optional(),
+  isolation_path: z.string().optional(),
+  isolation_branch: z.string().optional(),
+  isolation_changed: z.boolean().optional(),
 });
 export const MessageParentProgress = z.object(
   {

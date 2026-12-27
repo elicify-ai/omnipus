@@ -1,11 +1,13 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
-	"runtime"
+	"runtime/pprof"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -150,8 +152,10 @@ func TestRequestText_TabClosedMeanwhile(t *testing.T) {
 			go func() { ended <- requestText(t, registry, 1) }()
 			reached := false
 			for limit := time.Now().Add(20 * time.Second); !reached && time.Now().Before(limit); time.Sleep(10 * time.Millisecond) {
-				stacks := make([]byte, 1<<20)
-				reached = strings.Contains(string(stacks[:runtime.Stack(stacks, true)]), "browser.requestDetails(")
+				// The profile lists every goroutine, however many there are.
+				var stacks bytes.Buffer
+				_ = pprof.Lookup("goroutine").WriteTo(&stacks, 1) // a buffer takes everything
+				reached = strings.Contains(stacks.String(), "browser.requestDetails+")
 			}
 			c := chromedp.FromContext(tab)
 			_, err = cdp.Call(context.Background(), c.Browser, target.CloseTarget, target.CloseTargetParams{TargetID: c.Target.TargetID})
@@ -180,13 +184,26 @@ func TestRequestText_PageDoesNotAnswer(t *testing.T) {
 	registry, mgr := parityRegistry(t)
 	mgr.cfg.PageTimeout = 2 * time.Second
 	pages := a16PageServer(t)
-	parityNavigate(t, registry, pages.url+"/gone")
-	res := parityExec(t, registry, "browser_evaluate", map[string]any{
-		"js": "setTimeout(() => { var end = Date.now() + 5000; while (Date.now() < end) {} }, 0); 'x'",
+	// The page waits for this answer and does nothing else until the test ends.
+	waits, end := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	pages.mux.HandleFunc("/wait", func(http.ResponseWriter, *http.Request) {
+		once.Do(func() { close(waits) })
+		<-end
 	})
-	require.False(t, res.IsError, res.ForLLM)
-	time.Sleep(200 * time.Millisecond)
-	res = requestText(t, registry, 1)
+	defer close(end)
+	parityNavigate(t, registry, pages.url+"/gone")
+	_, tab := onlyTab(t, mgr)
+	go func() {
+		_, _ = chromedp.Run(tab, chromedp.Evaluate[any](
+			`var r = new XMLHttpRequest(); r.open("GET", "/wait", false); r.send()`))
+	}()
+	select {
+	case <-waits:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the page never asked")
+	}
+	res := requestText(t, registry, 1)
 	require.True(t, res.IsError, res.ForLLM)
 	require.Contains(t, res.ForLLM, "the tab stopped answering")
 }

@@ -55,10 +55,14 @@
 package sandbox
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // gitReadVerbs is the D17 allow-set: the git subcommands that only READ the
@@ -312,25 +316,347 @@ func (g *GitGuard) CheckGitPathWrite(path string) ExecDecision {
 	return allowExec()
 }
 
-// enclosingProtectedWorkdir reports the canonical protected work dir that
-// contains dir (or equals it), if any. Used to decide whether a git invocation
-// whose effective cwd is dir operates on a protected repo.
+// enclosingProtectedWorkdir reports the canonical protected work dir whose
+// evidence repository a git command run in dir would act on, if any.
+//
+// FR-020 (#1979): the deciding fact is the repository dir resolves to, never a
+// path prefix. dir is resolved the way git discovers a repository
+// (classifyWorkingDir): symlinks, ".git" files (gitdir pointers, worktree
+// links) and the common dir are followed. An independent repository with its
+// own top level and common dir is not protected, even inside a work dir. A
+// folder inside a protected work dir whose repository cannot be determined
+// stays protected (fail closed); the direct git argv path adds the stricter
+// fail-closed rule for undeterminable targets anywhere (decideGit).
 func (g *GitGuard) enclosingProtectedWorkdir(dir string) (string, bool) {
+	resolved := resolvePathBestEffort(dir, "")
+	verdict, gitDir := g.classifyWorkingDir(resolved)
+	switch verdict {
+	case repoEvidence:
+		return filepath.Dir(gitDir), true
+	case repoOther:
+		return "", false
+	}
 	for _, wd := range g.resolvedWorkdirs() {
-		if pathIsUnder(dir, wd) {
+		if pathIsUnder(resolved, wd) {
 			return wd, true
 		}
 	}
 	return "", false
 }
 
+// repoVerdict is the result of resolving which repository a git command acts on
+// (FR-020, #1979).
+type repoVerdict int
+
+const (
+	// repoNone: no repository was found from the folder up to the root.
+	repoNone repoVerdict = iota
+	// repoOther: an independent repository that is not a protected evidence repo.
+	repoOther
+	// repoEvidence: a protected evidence repository (its working tree, its .git,
+	// a worktree of it, or a git dir that shares its metadata).
+	repoEvidence
+	// repoUnknown: the target could not be resolved (unreadable or malformed
+	// .git, dangling symlink, missing --git-dir target).
+	repoUnknown
+)
+
+// maxGitFileSize bounds the read of a ".git" file, a "commondir" file or
+// "HEAD"; real ones hold one line. A larger file fails closed.
+const maxGitFileSize = 4096
+
+// classifyWorkingDir resolves the repository a git command started in dir
+// (already absolute and symlink-resolved) acts on, following git's discovery:
+// at each folder from dir up to the root, a ".git" entry (directory, symlink or
+// gitdir file) decides; a ".git" directory that is not a valid git dir is
+// skipped, as git skips it. Reaching a protected work dir is the evidence
+// repository, whether or not its .git exists yet. A folder that is itself a git
+// dir sharing the evidence metadata is the evidence repository too; that check
+// only adds refusals. It returns the matched protected .git for repoEvidence.
+func (g *GitGuard) classifyWorkingDir(dir string) (repoVerdict, string) {
+	if dir == "" {
+		return repoUnknown, ""
+	}
+	workdirs := g.resolvedWorkdirs()
+	for d := dir; ; {
+		for _, wd := range workdirs {
+			if d == wd {
+				return repoEvidence, filepath.Join(wd, ".git")
+			}
+		}
+		if st, err := os.Stat(d); err == nil && st.IsDir() {
+			verdict, gitDir := g.classifyGitEntry(filepath.Join(d, ".git"), false)
+			if verdict != repoNone {
+				return verdict, gitDir
+			}
+			if validGitDir(d) {
+				// An unreadable setting in this git dir fails closed too.
+				if v, gd := g.verdictForGitDir(d); v == repoEvidence || v == repoUnknown {
+					return v, gd
+				}
+			}
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) && !isNotDirErr(err) {
+			return repoUnknown, ""
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return repoNone, ""
+		}
+		d = parent
+	}
+}
+
+// classifyGitEntry resolves one ".git" entry or one --git-dir value p. With
+// explicit false (discovery), a missing entry or a ".git" directory that is not
+// a valid git dir is repoNone, so the walk goes on as git's does. With explicit
+// true (--git-dir), git uses p or fails, so anything unresolvable is
+// repoUnknown.
+func (g *GitGuard) classifyGitEntry(p string, explicit bool) (repoVerdict, string) {
+	miss := repoNone
+	if explicit {
+		miss = repoUnknown
+	}
+	if _, err := os.Lstat(p); err != nil {
+		if errors.Is(err, fs.ErrNotExist) || isNotDirErr(err) {
+			return miss, ""
+		}
+		return repoUnknown, ""
+	}
+	target, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return repoUnknown, ""
+	}
+	st, err := os.Stat(target)
+	if err != nil {
+		return repoUnknown, ""
+	}
+	if st.IsDir() {
+		// A git folder whose metadata cannot be read is a route that cannot
+		// be resolved: fail closed (FR-020, D9 row 6d). Only a readable but
+		// invalid folder is skipped, as git skips it.
+		if _, readErr := readDirNoBlock(target); readErr != nil {
+			return repoUnknown, ""
+		}
+		// A "commondir" that is there but cannot be resolved by the one path
+		// rule leaves the repository undeterminable; it is not skipped as an
+		// invalid folder.
+		if _, lerr := os.Lstat(filepath.Join(target, "commondir")); lerr == nil {
+			if _, ok := gitCommonDir(target); !ok {
+				return repoUnknown, ""
+			}
+		}
+		if !validGitDir(target) {
+			// The evidence .git itself is never "invalid enough" to skip.
+			if v, gd := g.verdictForGitDir(target); v == repoEvidence {
+				return v, gd
+			}
+			return miss, ""
+		}
+		return g.verdictForGitDir(target)
+	}
+	if !st.Mode().IsRegular() {
+		return repoUnknown, ""
+	}
+	// A gitdir file ("gitdir: <path>"): git reads it and fails when it is
+	// malformed or names no git dir, so neither case walks further.
+	pointed, ok := readGitdirFile(target, filepath.Dir(p))
+	if !ok {
+		return repoUnknown, ""
+	}
+	pointedReal, err := filepath.EvalSymlinks(pointed)
+	if err != nil {
+		return repoUnknown, ""
+	}
+	v, gd := g.verdictForGitDir(pointedReal)
+	if v == repoEvidence {
+		return v, gd
+	}
+	// A pointed git dir that is invalid, or whose settings cannot be read,
+	// fails closed (FR-020).
+	if !validGitDir(pointedReal) || v == repoUnknown {
+		return repoUnknown, ""
+	}
+	return repoOther, ""
+}
+
+// readGitdirFile parses a gitdir file at path and returns the git dir it names,
+// resolved on the file system. A relative pointer counts from base, the folder
+// holding the ".git" file, as git counts it; links are followed before a later
+// "..", as git does (resolveGitPathValue). A pointer whose target is missing
+// or cannot be resolved returns ok false.
+func readGitdirFile(path, base string) (string, bool) {
+	data, ok := readSmallFile(path)
+	if !ok {
+		return "", false
+	}
+	// As git reads it: only trailing line ends are removed, then the line
+	// must start with "gitdir: ". Anything unusual in the value is refused
+	// by the one path rule.
+	line := strings.TrimRight(data, "\r\n")
+	if !strings.HasPrefix(line, "gitdir: ") {
+		return "", false
+	}
+	pointed := line[len("gitdir: "):]
+	realBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return "", false
+	}
+	return resolveGitPathValue(pointed, realBase)
+}
+
+// readSmallFile reads path, a ".git" file, "commondir" or "HEAD", when it is
+// a regular file of at most maxGitFileSize bytes. It opens without blocking
+// and checks the opened file, so a named pipe in its place, also one swapped
+// in after an earlier check, cannot hang the guard; a larger file is not read
+// whole and returns ok false, which callers treat as unresolvable.
+func readSmallFile(path string) (string, bool) {
+	f, err := openGitFileNoBlock(path)
+	if err != nil {
+		return "", false
+	}
+	data, readOK := readRegularBounded(f, maxGitFileSize)
+	// A failed close counts as a failed read: callers then treat the target
+	// as unresolvable, which fails closed.
+	if closeErr := f.Close(); closeErr != nil || !readOK {
+		return "", false
+	}
+	return string(data), true
+}
+
+// undeterminedPolicyRulePrefix starts the policy rule of every refusal whose
+// target repository could not be determined (fail closed, FR-020).
+const undeterminedPolicyRulePrefix = "git.sandbox.deny: undetermined target treated as protected repo (fail closed, FR-020) — "
+
+// undeterminedGitReason is the one refusal a person sees when the repository
+// a git command would change could not be determined, whatever the cause.
+func undeterminedGitReason(verb string) string {
+	return "git '" + verb + "' is refused: Omnipus could not safely read which repository this command would change. " +
+		"Check the project's `.git` file and the core.worktree setting in `.git/config`."
+}
+
+// gitCommonDir returns the resolved common dir of the git dir gitDir: the
+// target of its "commondir" file when present (a linked worktree), else gitDir.
+func gitCommonDir(gitDir string) (string, bool) {
+	cd := filepath.Join(gitDir, "commondir")
+	if _, err := os.Lstat(cd); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return gitDir, true
+		}
+		return "", false
+	}
+	data, ok := readSmallFile(cd)
+	if !ok {
+		return "", false
+	}
+	// As git reads it: only trailing line ends are removed. A relative value
+	// counts from the git dir; the one path rule resolves it.
+	return resolveGitPathValue(strings.TrimRight(data, "\r\n"), gitDir)
+}
+
+// verdictForGitDir decides whether the resolved git dir gitDir is, or shares
+// metadata with, a protected evidence repository: gitDir or its common dir at or
+// under a protected .git, or any top-level entry of either (objects, refs, HEAD,
+// packed-refs, …) resolving there through a symlink. Otherwise repoOther; an
+// unreadable common dir or entry list is repoUnknown.
+func (g *GitGuard) verdictForGitDir(gitDir string) (repoVerdict, string) {
+	common, ok := gitCommonDir(gitDir)
+	if !ok {
+		return repoUnknown, ""
+	}
+	protected := g.resolvedGitDirs()
+	under := func(p string) (string, bool) {
+		for _, gd := range protected {
+			if pathIsUnder(p, gd) {
+				return gd, true
+			}
+		}
+		return "", false
+	}
+	for _, d := range []string{gitDir, common} {
+		if gd, hit := under(d); hit {
+			return repoEvidence, gd
+		}
+	}
+	for _, d := range []string{gitDir, common} {
+		entries, err := readDirNoBlock(d)
+		if err != nil {
+			return repoUnknown, ""
+		}
+		for _, e := range entries {
+			if e.Type()&fs.ModeSymlink == 0 {
+				continue
+			}
+			linkTarget, err := filepath.EvalSymlinks(filepath.Join(d, e.Name()))
+			if err != nil {
+				continue // a dangling link reaches nothing
+			}
+			if gd, hit := under(linkTarget); hit {
+				return repoEvidence, gd
+			}
+		}
+	}
+	// A core.worktree that points into a protected .git makes git write that
+	// folder on checkout; an unreadable config fails closed.
+	return g.worktreeConfigVerdict(gitDir, common)
+}
+
+// validGitDir approximates git's is_git_directory, at least as strictly as
+// git: a HEAD that is a "ref: refs/…" line, an object id, or a symlink into
+// refs/; and objects/ and refs/ directories in the common dir. Being stricter
+// than git only makes the walk go further up, which can only add refusals.
+func validGitDir(d string) bool {
+	common, ok := gitCommonDir(d)
+	if !ok {
+		return false
+	}
+	for _, sub := range []string{"objects", "refs"} {
+		st, err := os.Stat(filepath.Join(common, sub))
+		if err != nil || !st.IsDir() {
+			return false
+		}
+	}
+	head := filepath.Join(d, "HEAD")
+	fi, err := os.Lstat(head)
+	if err != nil {
+		return false
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		link, err := os.Readlink(head)
+		return err == nil && strings.HasPrefix(link, "refs/")
+	}
+	if !fi.Mode().IsRegular() {
+		return false
+	}
+	data, ok := readSmallFile(head)
+	if !ok {
+		return false
+	}
+	line := strings.TrimSpace(strings.SplitN(data, "\n", 2)[0])
+	if strings.HasPrefix(line, "ref:") {
+		return strings.HasPrefix(strings.TrimSpace(line[len("ref:"):]), "refs/")
+	}
+	return objectIDLine.MatchString(line)
+}
+
+// objectIDLine matches a detached HEAD: a SHA-1 or SHA-256 object id.
+var objectIDLine = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// isNotDirErr reports a lookup through a path component that is a file.
+func isNotDirErr(err error) bool { return errors.Is(err, syscall.ENOTDIR) }
+
 // resolvePathBestEffort turns p into an absolute, cleaned, symlink-resolved
 // path. Relative paths are joined onto base (or the process cwd when base is
-// empty). Canonicalization failures (path does not exist yet) degrade to a
-// cleaned absolute path so the guard never silently allows on a resolve error.
+// empty). The part of the path that exists is walked step by step like git
+// walks it (walkGitPath: a link before a later ".."), and a missing rest is
+// appended. When that walk cannot answer (a step through /proc, a special
+// entry, too many links), canonicalization degrades to a cleaned absolute
+// path so the guard never silently allows on a resolve error.
 func resolvePathBestEffort(p, base string) string {
 	if p == "" {
 		return ""
+	}
+	if walked, ok := walkBestEffort(p, base); ok {
+		return walked
 	}
 	if !filepath.IsAbs(p) {
 		if base != "" {
@@ -363,8 +689,12 @@ func baseName(cmd string) string {
 // Decision order (fail-closed):
 //  1. No protected repos registered → allow (guard inactive).
 //  2. `git` invocation → parse global options (-C, --git-dir, -c, --no-pager,
-//     …) to find the EFFECTIVE repo location and the subcommand verb. If the
-//     effective repo is protected and the verb is not a D17 read verb → deny.
+//     …) to find the EFFECTIVE repo location and the subcommand verb. The
+//     repository is resolved by real paths (FR-020, #1979): symlinks, gitdir
+//     files, worktree links and the common dir are followed. If it is a
+//     protected evidence repo, or cannot be resolved (fail closed), and the
+//     verb is not a D17 read verb → deny. An independent repository, also
+//     one under a protected work dir, follows the normal tool policy.
 //  3. Shell wrapper (`sh -c <script>`) whose effective cwd is a protected repo,
 //     or whose script names a protected .git path with a mutating construct →
 //     deny.
@@ -445,7 +775,7 @@ func (g *GitGuard) inspectGitArgs(args []string, cwd string) ExecDecision {
 	if effCwd == "" {
 		effCwd = "."
 	}
-	var gitDirOverride string
+	var gitDirOverride, workTree string
 	var verb string
 
 	i := 0
@@ -472,6 +802,16 @@ func (g *GitGuard) inspectGitArgs(args []string, cwd string) ExecDecision {
 		case strings.HasPrefix(a, "--git-dir="):
 			gitDirOverride = a[len("--git-dir="):]
 			i++
+		case a == "--work-tree":
+			if i+1 < len(args) {
+				workTree = args[i+1]
+				i += 2
+				continue
+			}
+			i++
+		case strings.HasPrefix(a, "--work-tree="):
+			workTree = a[len("--work-tree="):]
+			i++
 		case gitGlobalTakesNext(a):
 			// Option that consumes the next token; skip both.
 			i += 2
@@ -494,7 +834,7 @@ func (g *GitGuard) inspectGitArgs(args []string, cwd string) ExecDecision {
 			}
 			// Remaining args after the verb (args[i+1:]) are the subcommand's
 			// own arguments; we look at them below for `commit --amend` detail.
-			return g.decideGit(verb, args[i+1:], effCwd, gitDirOverride, cwd)
+			return g.decideGit(verb, args[i+1:], effCwd, gitDirOverride, workTree, cwd)
 		}
 	}
 	// No verb found (e.g. `git --version`) → nothing to gate.
@@ -513,33 +853,22 @@ func gitGlobalTakesNext(a string) bool {
 
 // decideGit applies D17 given a resolved verb, its args, the effective cwd, and
 // an optional --git-dir override.
-func (g *GitGuard) decideGit(verb string, verbArgs []string, effCwd, gitDirOverride, rawCwd string) ExecDecision {
-	// Determine whether this git invocation operates on a protected repo.
-	protected := false
-	var gitDir string
-	if gitDirOverride != "" {
-		resolved := resolvePathBestEffort(gitDirOverride, rawCwd)
-		if p, gd := g.matchesProtectedGit(resolved); p {
-			protected, gitDir = true, gd
-		} else {
-			// A --git-dir that IS exactly a protected .git (equality, not "under").
-			for _, gd := range g.resolvedGitDirs() {
-				if resolved == gd {
-					protected, gitDir = true, gd
-					break
-				}
-			}
-		}
-	} else {
-		resolvedCwd := resolvePathBestEffort(effCwd, "")
-		if wd, ok := g.enclosingProtectedWorkdir(resolvedCwd); ok {
-			protected = true
-			gitDir = filepath.Join(wd, ".git")
-		}
-	}
+func (g *GitGuard) decideGit(verb string, verbArgs []string, effCwd, gitDirOverride, workTree, rawCwd string) ExecDecision {
+	// Determine which repository this git invocation acts on (FR-020, #1979):
+	// the --git-dir target or git's discovery from the effective cwd, with
+	// symlinks, gitdir files and the common dir followed. Only a protected
+	// evidence repository is guarded. The guard fails closed: a target that
+	// cannot be resolved (a malformed or unreadable .git, a dangling link, a
+	// missing --git-dir target) is treated as the evidence repository. A
+	// folder with no repository at all is not guarded, as before FR-020
+	// (TestGitSandbox_AllowsUnrelated and the H55 allowed rows).
+	verdict, gitDir := g.gitTarget(effCwd, gitDirOverride, workTree, rawCwd)
+	protected := verdict == repoEvidence || verdict == repoUnknown
+	undetermined := verdict == repoUnknown
 
 	if !protected {
-		// git operating on some other repo (or no repo) — not our concern.
+		// git operating on an independent repository, or where no repository
+		// exists — normal tool policy.
 		// Return an explicit allow WITH a PolicyRule so InspectExec treats the
 		// git branch as handled and does not fall through to the mutator scan.
 		return ExecDecision{Allowed: true, Verb: strings.ToLower(verb), PolicyRule: "git.sandbox.allow: not a protected repo"}
@@ -559,13 +888,73 @@ func (g *GitGuard) decideGit(verb string, verbArgs []string, effCwd, gitDirOverr
 	if op.Verb == "commit" && hasAmend(verbArgs) {
 		reason = "git 'commit --amend' would rewrite the protected evidence history"
 	}
+	policyRule := "git.sandbox.deny: " + op.PolicyRule
+	if undetermined {
+		reason = undeterminedGitReason(op.Verb)
+		policyRule = undeterminedPolicyRulePrefix + op.PolicyRule
+	}
 	return ExecDecision{
 		Allowed:    false,
 		Verb:       op.Verb,
 		GitDir:     gitDir,
 		Reason:     reason,
-		PolicyRule: "git.sandbox.deny: " + op.PolicyRule,
+		PolicyRule: policyRule,
 	}
+}
+
+// gitTarget resolves the repository a direct git invocation acts on. With a
+// --git-dir value, that value is the git dir (resolved against the effective
+// cwd, where git resolves it, and against the starting cwd; either reaching a
+// protected repo counts); otherwise git's discovery from effCwd decides. A
+// --work-tree value that leads into a protected .git is the evidence
+// repository. Every value goes through the one path rule
+// (resolveGitPathValue); one that cannot be resolved, like an effective cwd
+// joinDir could not resolve (""), is repoUnknown.
+func (g *GitGuard) gitTarget(effCwd, gitDirOverride, workTree, rawCwd string) (repoVerdict, string) {
+	if effCwd == "" {
+		return repoUnknown, ""
+	}
+	cwdResolved := resolvePathBestEffort(effCwd, "")
+	workTreeVerdict := repoOther
+	if workTree != "" {
+		resolved, ok := resolveGitPathValue(workTree, cwdResolved)
+		if !ok {
+			workTreeVerdict = repoUnknown
+		} else if p, gd := g.matchesProtectedGit(resolved); p {
+			return repoEvidence, gd
+		}
+	}
+	if gitDirOverride == "" {
+		v, gd := g.classifyWorkingDir(cwdResolved)
+		if v == repoEvidence || workTreeVerdict != repoUnknown {
+			return v, gd
+		}
+		return repoUnknown, ""
+	}
+	bases := []string{cwdResolved}
+	if rawCwd != "" && rawCwd != effCwd {
+		bases = append(bases, resolvePathBestEffort(rawCwd, ""))
+	}
+	result, resultDir := workTreeVerdict, ""
+	for _, base := range bases {
+		resolved, ok := resolveGitPathValue(gitDirOverride, base)
+		if !ok {
+			result, resultDir = repoUnknown, ""
+			continue
+		}
+		if p, gd := g.matchesProtectedGit(resolved); p {
+			return repoEvidence, gd
+		}
+		v, gd := g.classifyGitEntry(resolved, true)
+		switch v {
+		case repoEvidence:
+			return v, gd
+		case repoOther:
+		default:
+			result, resultDir = v, gd
+		}
+	}
+	return result, resultDir
 }
 
 // hasAmend reports whether the commit subcommand args request --amend.
@@ -578,16 +967,45 @@ func hasAmend(args []string) bool {
 	return false
 }
 
-// joinDir applies git's -C semantics: a relative path is joined onto the
-// current effective dir; an absolute path replaces it.
+// joinDir applies git's -C semantics through the one path rule
+// (resolveGitPathValue): a relative path counts from the current effective
+// dir, an absolute path replaces it, links are followed before a later "..".
+// A value that cannot be resolved returns "", and "" stays "" for every later
+// -C; the caller treats "" as a repository that cannot be determined.
 func joinDir(cur, next string) string {
+	if cur == "" {
+		return ""
+	}
 	if next == "" {
 		return cur
 	}
-	if filepath.IsAbs(next) {
-		return filepath.Clean(next)
+	base := resolvePathBestEffort(cur, "")
+	resolved, ok := resolveGitPathValue(next, base)
+	if !ok {
+		return ""
 	}
-	return filepath.Clean(filepath.Join(cur, next))
+	return resolved
+}
+
+// walkBestEffort is the best-effort form of the one path walk used by
+// resolvePathBestEffort: base (or the process cwd) is resolved first, then p
+// is walked from it; a missing rest is appended.
+func walkBestEffort(p, base string) (string, bool) {
+	if !filepath.IsAbs(p) {
+		if base == "" {
+			wd, err := os.Getwd()
+			if err != nil {
+				return "", false
+			}
+			base = wd
+		}
+		realBase, err := filepath.EvalSymlinks(base)
+		if err != nil || !filepath.IsAbs(realBase) {
+			return "", false
+		}
+		base = realBase
+	}
+	return walkGitPath(p, base, false)
 }
 
 // inspectShell scans a shell interpreter's arguments for a `-c <script>` and,
@@ -658,17 +1076,47 @@ func (g *GitGuard) inspectShell(args []string, cwd string) ExecDecision {
 	}
 
 	// (a) mutating git verbs anywhere in the script, when cwd is a protected
-	//     repo or the script names a path inside one.
+	//     repo or the script names a path inside one. A script that is exactly
+	//     one plain git command with a listed subcommand is decided instead by
+	//     the exact check (decidePlainGitScript, #1979); the push checks above
+	//     and check (b) below still apply to it. Every refusal here says how to
+	//     work in a project.
 	if cwdProtected {
-		for _, pat := range gitMutatingScriptPatterns() {
-			if strings.Contains(lower, pat) {
-				return ExecDecision{
-					Allowed:    false,
-					Reason:     "shell script runs a mutating git command in the protected evidence repo",
-					PolicyRule: "git.sandbox.deny: shell wrapper mutates protected repo (pattern '" + pat + "')",
+		decided := false
+		if words, ok := splitPlainGitScript(strings.Trim(script, " \t")); ok {
+			if d, handled := g.decidePlainGitScript(words, cwd); handled {
+				if !d.Allowed {
+					// A reason that already ends a sentence is followed by
+					// the hint after one space, any other after ". ".
+					sep := ". "
+					if strings.HasSuffix(d.Reason, ".") {
+						sep = " "
+					}
+					d.Reason += sep + plainGitCommandHint
+					return d
+				}
+				decided = true
+			}
+		}
+		if !decided {
+			for _, pat := range gitMutatingScriptPatterns() {
+				if strings.Contains(lower, pat) {
+					return ExecDecision{
+						Allowed:    false,
+						Reason:     "shell script runs a mutating git command in the protected evidence repo. " + plainGitCommandHint,
+						PolicyRule: "git.sandbox.deny: shell wrapper mutates protected repo (pattern '" + pat + "')",
+					}
 				}
 			}
 		}
+	}
+
+	// The literal git path values a script passes (-C, --git-dir,
+	// --work-tree, GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR) are judged by the
+	// one path rule (#1979), wherever the script starts. This only adds
+	// refusals.
+	if d, denied := shellGitEnvRefusal(g.scriptGitPathVerdict(script, cwd), lower); denied {
+		return d
 	}
 
 	// (b) explicit protected .git path token combined with any mutating
@@ -839,6 +1287,10 @@ func (g *GitGuard) scriptNamesProtectedWorkdir(script, cwd string) bool {
 	if len(g.resolvedWorkdirs()) == 0 {
 		return false
 	}
+	// A quoted word that is an absolute path naming a folder or file that
+	// exists is judged whole (a folder name with a space); any other quoted
+	// word is judged by its pieces (maskExistingQuotedPaths).
+	script = maskExistingQuotedPaths(script, cwd)
 	fields := strings.FieldsFunc(script, func(r rune) bool {
 		switch r {
 		case ' ', '\t', '\n', '\r', ';', '&', '|', '(', ')', '"', '\'', '=':
@@ -862,6 +1314,7 @@ func (g *GitGuard) scriptNamesProtectedWorkdir(script, cwd string) bool {
 		}
 	}
 	for _, f := range fields {
+		f = unmaskQuotedBlanks(f)
 		candidates := []string{f}
 		if strings.HasPrefix(f, "-C") && len(f) > 2 {
 			candidates = append(candidates, f[2:])

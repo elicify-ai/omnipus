@@ -146,6 +146,9 @@ func WithChrome(t *testing.T, fn func(ctx context.Context)) {
 		chromedp.ExecPath(execPath),
 		chromedp.NoFirstRun,
 		chromedp.NoDefaultBrowserCheck,
+		// Ubuntu, as on GitHub's machines, does not allow Chrome's own sandbox and
+		// Chrome ends at once. The program starts Chrome without it too.
+		chromedp.NoSandbox,
 	)
 	allocCtx, cancelAlloc := chromedp.NewExecAllocator(context.Background(), opts...)
 	defer cancelAlloc()
