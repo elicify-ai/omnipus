@@ -87,9 +87,12 @@ func choice26Provider(t *testing.T, route, model string, models []string, calls 
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var request struct {
-			Model    string                           `json:"model"`
-			Stream   bool                             `json:"stream"`
-			Messages []struct{ Role, Content string } `json:"messages"`
+			Model    string `json:"model"`
+			Stream   bool   `json:"stream"`
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
 		} // not-wire-format: external model transport
 		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 			t.Errorf("decode helper provider request: %v", err)
