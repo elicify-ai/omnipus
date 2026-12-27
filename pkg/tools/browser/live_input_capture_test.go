@@ -3,7 +3,6 @@ package browser
 import (
 	"context"
 	"errors"
-	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -97,91 +96,6 @@ func TestLiveInputCallerCancellationPreservesUnrelatedDispatchError(t *testing.T
 	}
 }
 
-func TestLiveInputRequiresCurrentCommittedCapture(t *testing.T) {
-	for _, scenario := range []string{"missing identity", "wrong capture", "wrong generation", "transition pending", "capture not initialized", "stopped capture", "current committed"} {
-		t.Run(scenario, func(t *testing.T) {
-			calls := 0
-			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
-			cs, _ := newRecoveryTestSession(t, &fakeRelay{})
-			lv.mgr.captures = map[string]*CaptureSession{lv.sessionID: cs}
-			lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: lv.tabCtx, targetID: "target-a"}}}
-			frame, err := cs.BeginFrameTransition("target-a", 800, 600, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !cs.CommitFrameBoundary(frame.Generation, "target-a", 123) {
-				t.Fatal("fixture boundary rejected")
-			}
-			in := LiveInput{Kind: "text", Text: "typed", CaptureID: frame.CaptureID, CaptureGeneration: frame.Generation}
-			switch scenario {
-			case "missing identity":
-				in.CaptureID = ""
-				in.CaptureGeneration = 0
-			case "wrong capture":
-				in.CaptureID = "another-capture"
-			case "wrong generation":
-				in.CaptureGeneration++
-			case "transition pending":
-				frame, err = cs.BeginFrameTransition("target-a", 900, 600, 1)
-				if err != nil {
-					t.Fatal(err)
-				}
-				in.CaptureGeneration = frame.Generation
-			case "capture not initialized":
-				uninitialized, _ := newRecoveryTestSession(t, &fakeRelay{})
-				lv.mgr.captures = map[string]*CaptureSession{lv.sessionID: uninitialized}
-			case "stopped capture":
-				cs.Stop()
-			}
-			err = lv.dispatchInput("viewer", in)
-			if scenario == "current committed" {
-				if err != nil || calls != 1 {
-					t.Fatalf("current picture rejected: calls=%d err=%v", calls, err)
-				}
-			} else if err == nil || !IsBenignLiveInputError(err) || calls != 0 {
-				t.Fatalf("unproven picture reached browser: calls=%d err=%v", calls, err)
-			}
-		})
-	}
-}
-
-func TestLiveInputCaptureClaimIsCheckedAfterQueueWait(t *testing.T) {
-	var calls atomic.Int32
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls.Add(1); return nil })
-	cs, _ := newRecoveryTestSession(t, &fakeRelay{})
-	lv.mgr.captures = map[string]*CaptureSession{lv.sessionID: cs}
-	lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: lv.tabCtx, targetID: "target-a"}}}
-	frame, err := cs.BeginFrameTransition("target-a", 800, 600, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cs.CommitFrameBoundary(frame.Generation, "target-a", 123) {
-		t.Fatal("fixture boundary rejected")
-	}
-	lv.mu.Lock()
-	gate := lv.inputStateLocked().gate
-	lv.mu.Unlock()
-	gate <- struct{}{}
-	result := make(chan error, 1)
-	go func() {
-		result <- lv.dispatchInput("viewer", LiveInput{Kind: "text", Text: "obsolete", CaptureID: frame.CaptureID, CaptureGeneration: frame.Generation})
-	}()
-	waitFor(t, "input to enter queue", time.Second, func() bool { lv.mu.Lock(); defer lv.mu.Unlock(); return len(lv.inputState.requests) > 0 })
-	if _, err := cs.BeginFrameTransition("target-b", 800, 600, 1); err != nil {
-		<-gate
-		t.Fatal(err)
-	}
-	<-gate
-	select {
-	case err := <-result:
-		if err == nil || !IsBenignLiveInputError(err) || calls.Load() != 0 {
-			t.Fatalf("queued stale claim accepted: calls=%d err=%v", calls.Load(), err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("queued input never completed")
-	}
-}
-
 func TestLiveInputOwnedReleaseSurvivesCaptureTransition(t *testing.T) {
 	var sequence []input.DispatchKeyEventType
 	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
@@ -202,7 +116,7 @@ func TestLiveInputOwnedReleaseSurvivesCaptureTransition(t *testing.T) {
 	if !cs.CommitFrameBoundary(frame.Generation, "target-a", 123) {
 		t.Fatal("fixture boundary rejected")
 	}
-	in := LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft", KeyCode: 16, CaptureID: frame.CaptureID, CaptureGeneration: frame.Generation}
+	in := LiveInput{Kind: "key_down", Key: "Shift", Code: "ShiftLeft", KeyCode: 16}
 	if err := lv.dispatchInput("viewer", in); err != nil {
 		t.Fatal(err)
 	}

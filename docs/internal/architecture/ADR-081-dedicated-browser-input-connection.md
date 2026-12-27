@@ -15,7 +15,7 @@ Inputs that haven't started wait in order for at most 3 s; then they are dropped
 
 **The server answers on the ordered input channel** (protocol `omnipus.input.v2`): up to which input it is finished, also for refused ones, and whether waiting ones were dropped. An open page with the old protocol is told to reload.
 
-**Unchanged:** two connections per viewer, one ordered channel and one for hover positions; no input through the WebSocket or the media connection; no fallback and no double sending; drag movement stays ordered with the buttons; scroll steps may be added up, never thrown away except by the 3 s rule; the input connection gives no additional rights.
+**Unchanged:** two connections per viewer, one ordered channel and one for hover positions; no input through the WebSocket or the media connection; no fallback and no double sending; drag movement stays ordered with the buttons; scroll steps may be added up, never thrown away except by the 3 s rule, the limit on inputs per second, a full queue or a command such as "Back"; the input connection gives no additional rights.
 
 **Catch:** while the picture is interrupted, the page may already look different from what the person sees. A click can then hit something else. This was accepted so that the view always reacts; the picture is dimmed once it has been missing for 2 s.
 

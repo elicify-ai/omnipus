@@ -46,7 +46,8 @@ func TestLiveInputTimingStages(t *testing.T) {
 			require.Len(t, budgets, 2, "both initial and Chrome budgets must be observed even on failure")
 			require.Positive(t, budgets["cdp_start"])
 			require.LessOrEqual(t, budgets["cdp_start"], budgets["live_budget"])
-			require.LessOrEqual(t, budgets["live_budget"], interactiveInputTimeout)
+			require.Equal(t, 3*time.Second, interactiveInputTimeout)
+			require.LessOrEqual(t, budgets["live_budget"], 3*time.Second)
 			require.Equal(t, []string{"live_entry", "tab_gate_wait", "tab_gate_acquired", "input_gate_wait", "input_gate_acquired", "admission_done", "cdp_start", "cdp_done"}, stages)
 		})
 	}

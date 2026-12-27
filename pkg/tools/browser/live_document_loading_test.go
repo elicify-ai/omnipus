@@ -23,7 +23,8 @@ func TestLiveDocumentProvisionalWaitIsNotPictureFailure(t *testing.T) {
 		reported := f.watch.work.failureReported
 		f.watch.mu.Unlock()
 		require.False(t, reported, "network wait was classified as a picture failure")
-		require.False(t, f.cs.AcceptsInputGeneration(f.before.CaptureID, f.before.Generation))
+		require.False(t, f.cs.FrameState().Ready, "provisional navigation cannot publish media")
+		require.Greater(t, f.cs.FrameState().Generation, f.before.Generation)
 	})
 }
 

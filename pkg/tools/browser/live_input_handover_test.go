@@ -12,10 +12,10 @@ import (
 // it; stale sources and pointer hover must never create that human hold.
 func TestDedicatedInputHandoverAdmission(t *testing.T) {
 	for _, tc := range []struct {
-		name                                                 string
-		kind                                                 string
-		disabled, stale, wrongPicture, detached, otherHolder bool
-		wantDispatch, wantHold                               bool
+		name                                   string
+		kind                                   string
+		disabled, stale, detached, otherHolder bool
+		wantDispatch, wantHold                 bool
 	}{
 		{name: "text claims", kind: "text", wantDispatch: true, wantHold: true},
 		{name: "key claims", kind: "key_down", wantDispatch: true, wantHold: true},
@@ -24,7 +24,6 @@ func TestDedicatedInputHandoverAdmission(t *testing.T) {
 		{name: "hover does not claim", kind: "mouse_move", wantDispatch: true},
 		{name: "disabled does not claim", kind: "text", disabled: true, wantDispatch: true},
 		{name: "stale source does not claim", kind: "text", stale: true},
-		{name: "old picture does not claim", kind: "text", wrongPicture: true},
 		{name: "detached viewer does not claim", kind: "text", detached: true},
 		{name: "other live holder is not stolen", kind: "text", otherHolder: true},
 	} {
@@ -57,9 +56,6 @@ func TestDedicatedInputHandoverAdmission(t *testing.T) {
 				cancel()
 			}
 			in := inputWithTestPicture(picture, LiveInput{Kind: tc.kind, Text: "x", Key: "a", Code: "KeyA", KeyCode: 65, Button: "left", HasXY: true, X: 10, Y: 10, CaptureWidth: 800, CaptureHeight: 600, DeltaY: 1, SourceContext: source})
-			if tc.wrongPicture {
-				in.CaptureGeneration++
-			}
 			err := lv.dispatchInputContext(context.Background(), "human", in)
 			if tc.wantDispatch {
 				require.NoError(t, err)

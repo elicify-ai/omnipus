@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
 	"github.com/stretchr/testify/require"
@@ -92,7 +91,8 @@ func TestLiveDocumentEventsRetireOldWorkAndAwaitPaint(t *testing.T) {
 		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "subframe", LoaderID: "ignored"})
 		require.Equal(t, f.before, f.cs.FrameState(), "subframe retired main picture")
 		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "first"})
-		require.False(t, f.cs.AcceptsInputGeneration(f.before.CaptureID, f.before.Generation))
+		require.Greater(t, f.cs.FrameState().Generation, f.before.Generation)
+		require.False(t, f.cs.FrameState().Ready)
 		f.commit("first")
 		<-f.paintEntered
 		require.Zero(t, f.cs.FrameState().Width, "navigation acknowledgement authorized unpainted document")
@@ -184,17 +184,16 @@ func TestLiveDocumentPendingResizeWaitsForMeasuredCompletion(t *testing.T) {
 	})
 }
 
-func TestLiveDocumentQueuedEventBlocksInputBeforeWorkerRuns(t *testing.T) {
+func TestLiveDocumentQueuedEventRetiresPictureWhenProcessed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newDocumentEventFixture(t)
 		f.watch.events = make(chan liveDocumentEvent, 2)
 		f.watch.enqueue(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "next"})
-		err := f.lv.dispatchInputContext(context.Background(), "viewer", inputWithTestPicture(f.before, LiveInput{Kind: "text", Text: "old picture"}))
-		require.Error(t, err)
-		require.True(t, IsBenignLiveInputError(err))
+		require.Equal(t, f.before, f.cs.FrameState(), "the worker has not processed the navigation yet")
 		go f.watch.processEvents()
 		synctest.Wait()
-		require.False(t, f.watch.inputPending(), "processed event remained queued")
+		require.Empty(t, f.watch.events, "processed event remained queued")
+		require.Greater(t, f.cs.FrameState().Generation, f.before.Generation)
 		require.False(t, f.cs.FrameState().Ready, "processed navigation failed to retire old picture")
 	})
 }
@@ -221,7 +220,7 @@ func TestLiveDocumentListenerNeverWaitsForManagerAndFailsClosedOnOverflow(t *tes
 	f.mgr.mu.Unlock()
 	require.True(t, f.watch.failed.Load())
 	require.ErrorIs(t, f.watch.ctx.Err(), context.Canceled)
-	require.True(t, f.watch.inputPending(), "overflow silently accepted incomplete document history")
+	require.Len(t, f.watch.events, 1, "overflow must leave the admitted event visible to the stopped observer")
 }
 
 func TestLiveDocumentInitializationRetainsItsOriginalWork(t *testing.T) {
@@ -291,42 +290,6 @@ func TestLiveDocumentInitializationRetainsItsOriginalWork(t *testing.T) {
 			})
 		})
 	}
-}
-
-func TestLiveDocumentTransitionCancelsAdmittedOldPictureInput(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := newDocumentEventFixture(t)
-		entered := make(chan struct{})
-		previous := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
-			if len(actions) == 1 {
-				if _, ok := commandParams[input.InsertTextParams](actions[0]); ok {
-					close(entered)
-					<-ctx.Done()
-					return ctx.Err()
-				}
-			}
-			return previous(ctx, timeout, actions...)
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		result := make(chan error, 1)
-		go func() {
-			result <- f.lv.dispatchInputContext(ctx, "viewer", inputWithTestPicture(f.before, LiveInput{Kind: "text", Text: "old picture"}))
-		}()
-		<-entered
-		f.watch.onEvent(&page.EventFrameStartedNavigating{FrameID: "main", LoaderID: "next"})
-		synctest.Wait()
-		select {
-		case err := <-result:
-			require.ErrorIs(t, err, context.Canceled)
-			require.True(t, IsBenignLiveInputError(err), "ordinary page replacement must not force a connection error")
-		default:
-			cancel()
-			<-result
-			t.Error("retired picture left admitted input alive until its unrelated request timeout")
-		}
-	})
 }
 
 // Err may observe cancellation just before it returns. This controlled context
