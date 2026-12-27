@@ -209,7 +209,8 @@ func choicePrompt(marker string) string { return "[scope2162:" + marker + "]" }
 func choiceChat(sid, marker, provider, model string) bus.InboundMessage {
 	msg := bus.InboundMessage{
 		Channel: "webchat", ChatID: "chat-" + sid, SessionID: sid, Content: choicePrompt(marker),
-		Sender: bus.SenderInfo{CanonicalID: "webchat_user"}, GatewayUserID: "daniel", UserInitiated: true,
+		Sender: bus.SenderInfo{CanonicalID: "webchat_user"}, GatewayUserID: "daniel",
+		UserInitiated: true, OperatorPrompt: true,
 	}
 	if model != "" {
 		msg.Metadata = map[string]string{"model_name": model}
@@ -240,6 +241,8 @@ func TestModelChoice2162_TelegramUsesAgentModelAfterChatOverride(t *testing.T) {
 	}
 	f.al.SetAddressDeps(&fakeAddressDeps{eligible: map[string]bool{testHarnessWorkspaceMembershipID + "/" + choiceAgent: true}})
 	msg := connMsg("2162-telegram-peer", choicePrompt("telegram"))
+	// The fixture starts after BaseChannel.HandleMessage marked the person's input.
+	msg.UserInitiated, msg.OperatorPrompt = true, true
 	refusal, err := f.al.admitBoundConnectorInputCtx(context.Background(), &msg)
 	require.NoError(t, err, "bound Telegram admission")
 	require.Empty(t, refusal, "bound Telegram admission must accept the message")
