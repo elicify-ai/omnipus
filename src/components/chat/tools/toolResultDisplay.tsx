@@ -45,6 +45,7 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { fetchToolResult } from '@/lib/api'
 import { savedResultText } from '@/lib/savedToolResult'
+import { displayShortenedToolText, displayToolResultText, visibleResultValue } from '@/lib/untrustedToolContent'
 import { Button } from '@/components/ui/button'
 import { humanByteSize } from '@/lib/historyPreview'
 import type { TruncatedResult, MarshalErrorResult } from '@/lib/ws'
@@ -171,7 +172,7 @@ export function isSentinelResolution(
 export function resolveToolResult(result: unknown, error?: unknown): ResolvedToolResult {
   // #1284: a protected-file refusal may arrive as the error text instead of
   // the result; either way it gets its own block (never a plain failure).
-  if (isProtectedFileRefusal(error)) return { kind: 'protectedFile', message: error }
+  if (isProtectedFileRefusal(error)) return { kind: 'protectedFile', message: displayToolResultText(error) }
   if (result === undefined || result === null || result === '') {
     return { kind: 'empty' }
   }
@@ -197,12 +198,12 @@ export function resolveToolResult(result: unknown, error?: unknown): ResolvedToo
   if (isMarshalErrorResult(result)) {
     return { kind: 'marshalError', sentinel: result }
   }
-  if (isProtectedFileRefusal(result)) return { kind: 'protectedFile', message: result }
-  if (typeof result === 'string') return { kind: 'text', text: result }
-  if (isTextEnvelopeResult(result)) return { kind: 'text', text: result.text }
+  if (isProtectedFileRefusal(result)) return { kind: 'protectedFile', message: displayToolResultText(result) }
+  if (typeof result === 'string') return { kind: 'text', text: displayToolResultText(result) }
+  if (isTextEnvelopeResult(result)) return { kind: 'text', text: displayToolResultText(result.text) }
   // A saved synchronous delegate failure is { error: true, text }; live it is the text (#2059).
   const savedText = savedResultText(result)
-  if (typeof savedText === 'string') return { kind: 'text', text: savedText }
+  if (typeof savedText === 'string') return { kind: 'text', text: displayToolResultText(savedText) }
   try {
     return { kind: 'json', text: JSON.stringify(result, null, 2) }
   } catch {
@@ -248,14 +249,14 @@ export function ToolResultRefDisplay({
       {/* Preview */}
       {!data && (
         <pre className="text-[length:var(--type-caption-size)] text-[var(--color-secondary)] whitespace-pre-wrap break-all max-h-48 overflow-auto mb-[var(--space-1)]">
-          {sentinel.preview}
+          {displayShortenedToolText(sentinel.preview)}
         </pre>
       )}
 
       {/* Full result once fetched */}
       {data !== undefined && (
         <pre className="text-[length:var(--type-caption-size)] text-[var(--color-secondary)] whitespace-pre-wrap break-all max-h-96 overflow-auto mb-[var(--space-1)]">
-          {safeJson(data)}
+          {safeJson(visibleResultValue(data))}
         </pre>
       )}
 
@@ -304,7 +305,7 @@ export function ClientTruncatedDisplay({ sentinel }: { sentinel: ClientTruncated
         </span>
       </div>
       <pre className="text-[length:var(--type-caption-size)] text-[var(--color-secondary)] whitespace-pre-wrap break-all max-h-48 overflow-auto">
-        {sentinel.preview}
+        {displayShortenedToolText(sentinel.preview)}
       </pre>
     </div>
   )
@@ -467,7 +468,7 @@ export function ToolResultSentinelBody({
           aria-label="Tool output"
           className="text-[length:var(--type-caption-size)] text-[var(--color-secondary)] whitespace-pre-wrap break-all max-h-48 overflow-auto"
         >
-          {resolved.sentinel.preview}
+          {displayShortenedToolText(resolved.sentinel.preview)}
         </pre>
       </>
     )

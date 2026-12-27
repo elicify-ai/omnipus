@@ -523,7 +523,14 @@ describe('LibraryPreviewPane — the untrusted-content boundary (US-2 AS-4 / FR-
     // the page can neither paint nor scroll away.
     expect(boundary.contains(frame)).toBe(false)
     expect(boundary.parentElement).toBe(screen.getByTestId('library-preview-pane'))
-    expect(boundary).toHaveTextContent(/untrusted/i)
+    expect(boundary).toHaveTextContent(
+      "This page runs on its own. It can't read your session or reach the network.",
+    )
+    expect(boundary).not.toHaveTextContent(/untrusted/i)
+    expect(boundary).toHaveAccessibleName('About this preview')
+    expect(boundary).toHaveAttribute('data-variant', 'info')
+    expect(boundary.innerHTML).not.toContain('color-warning')
+    expect(boundary.innerHTML).not.toContain('Shield')
     // Dies on: deleting the `{kind === 'html' && <UntrustedContentBoundary/>}`
     // line, or moving it inside the scrolling body.
 

@@ -6957,7 +6957,9 @@ paths:
       description: >
         Deep-merges the body into config.json (maps merge one level deep;
         scalars and arrays replace). Refusals, in order, before anything is
-        written: 403 for a credential-like field (providers, or a key whose
+        written: 503 for a write that touches tools.mcp while dev_mode_bypass
+        is active or the request has no configuration snapshot;
+        403 for a credential-like field (providers, or a key whose
         folded name contains api_key, secret or password — a raw GET /config
         echo is refused here); 403 for a blocked path (sandbox, security,
         credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …);
@@ -7024,6 +7026,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
   /config/gateway/rotate-token:
     post:
       operationId: rotateGatewayToken
@@ -10520,6 +10524,8 @@ paths:
           $ref: '#/components/responses/400BadRequest'
         '401':
           $ref: '#/components/responses/401Unauthorized'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
   /mcp-servers/{id}:
     delete:
       operationId: deleteMcpServer
@@ -10545,6 +10551,8 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
     patch:
       operationId: patchMcpServer
       summary: Update an MCP server
@@ -10581,6 +10589,8 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
   /mcp-servers/{id}/test:
     post:
       operationId: testMcpServer
@@ -10611,6 +10621,8 @@ paths:
           $ref: '#/components/responses/401Unauthorized'
         '404':
           $ref: '#/components/responses/404NotFound'
+        '503':
+          $ref: '#/components/responses/503BypassActive'
   /mcp-servers/{id}/tools:
     get:
       operationId: listMcpServerTools

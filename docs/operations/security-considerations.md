@@ -27,6 +27,8 @@ inside `cfg.Sandbox.DevServerPortRange` (default
 `[18000, 18999]`) plus the gateway listener on port `5000`. Any `bind(2)` to a
 port outside that allow-list returns `EACCES` from the kernel — including
 `bind(0.0.0.0:5173)` from a shell-spawned dev server.
+Shell commands and `environment_setup` runs in [God Mode](../security.md#god-mode)
+have no port limit.
 
 This means an agent calling `bash` with `npx vite --host 0.0.0.0 --port 5173` will
 fail at the bind syscall, regardless of the agent's tool policy. The only
@@ -47,7 +49,7 @@ shell-spawned process can technically bind anywhere. Plan to upgrade to kernel
 
 ## Kernel-enforced outbound port allow-list (raw TCP egress, #155)
 
-On Linux kernels with Landlock ABI v4 (kernel 6.8 and later for the gateway's tested baseline; see `pkg/sandbox/sandbox_linux.go:67`), `connect(2)` from programs started through the sandbox is restricted to the union of the ports below. A `bash` command's own per-turn policy is narrower under Auto-approve: see the egress-proxy bullet.
+On Linux kernels with Landlock ABI v4 (kernel 6.8 and later for the gateway's tested baseline; see `pkg/sandbox/sandbox_linux.go:67`), `connect(2)` from programs started through the sandbox is restricted to the union of the ports below. A `bash` command's own per-turn policy is narrower under Auto-approve: see the egress-proxy bullet. Shell commands and `environment_setup` runs in God Mode have no outbound port limit.
 
 - **`{53, 80, 443}`** — DNS, HTTP, HTTPS. Defined as `sandbox.DefaultConnectPorts` in `pkg/sandbox/sandbox.go`.
 - **`cfg.Sandbox.DevServerPortRange`** — every port in the configured range (default `[18000, 18999]`). Lets children connect back to gateway-owned dev servers and other agents' running web_serve sessions.

@@ -10,7 +10,7 @@ Secret filtering adds another layer. It replaces registered credential values be
 
 ## When you would use it
 
-Review security settings before agents handle private files or untrusted content. Set stricter tool policies for actions that could change data, spend money, or contact another service.
+Review security settings before agents handle private files or content from outside. Set stricter tool policies for actions that could change data, spend money, or contact another service.
 
 Use the credential vault when you add an application programming interface key, connector token, or another secret. Review the audit log when you need to understand an allowed, denied, or failed action.
 
@@ -249,11 +249,12 @@ Generic file tools retain the turn's authorized working area and these reading a
 |---|---|
 | The agent's workspace work tree and folders you mounted into it | Read and write, as configured |
 | The agent's own working files when the turn is rooted in its agent home | Read and write; definitions, memory, sessions and internal subfolders stay protected |
+| The programs installed for the agent's own workspace, and its document cache (`toolchains/environment/local` and `cache/documents`; each workspace has its own folder there) | Read and run the programs; read and write the document cache. File tools can also change the programs; in the standard set-up `bash` cannot. An agent that works from its own folder cannot change them |
 | Downloaded media and attachment staging | Read only |
 | Uploaded files belonging to the acting chat or its root chat | Read only |
 | The skill folders an agent may load (instructions, scripts, templates) | Read only. An agent whose `edit_skill` is not Deny can read every installed skill |
 
-Omnipus's setup work can also reach other workspaces' work folders and their mounted folders. That does not open workspace records, private memory, or other internal files. `read_file`, `list_directory` and `grep` can open the skill folders the agent may load, `SKILL.md` included. A skill the agent may not load stays hidden, and listing the skills folder itself is refused. Folders whose name starts with a dot, such as Omnipus's own working folders, are never reachable. See [Skill folders are protected by mode](#skill-folders-are-protected-by-mode).
+Omnipus's setup work can also reach other workspaces' work folders and their mounted folders, and it can read the programs installed for those workspaces with its file tools. In `bash` it can read and run them; in the standard set-up it cannot change them. While God Mode is on and the kernel sandbox is active, `bash` cannot open these programs at all; the file tools still can read them. That does not open workspace records, private memory, or other internal files. `read_file`, `list_directory` and `grep` can open the skill folders the agent may load, `SKILL.md` included. A skill the agent may not load stays hidden, and listing the skills folder itself is refused. Folders whose name starts with a dot, such as Omnipus's own working folders, are never reachable. See [Skill folders are protected by mode](#skill-folders-are-protected-by-mode).
 
 These file-tool reading allowances do not grant listing the skills folder or writing to it. Writes into a skill follow the skill rules below. Shell children use a separate kernel allowance set: the uploaded-file and installed-skill-helper allowances above are not general shell grants. Managed runtime execution has its own read/execute-only allowances when a kernel policy is active.
 
@@ -351,7 +352,7 @@ When a tool needs your decision, an approval card appears in the chat the reques
 
 The card never takes focus. Typing in the message box or pressing Escape does not count as approving or denying a request. Selecting **Stop** in the owning chat cancels that chat's pending approvals, including requests from its helpers and their helpers. The cards resolve as cancelled, the waiting helper executions stop, and the unapproved actions do not run. Another chat's pending approvals stay pending. This does not turn an ordinary Stop into Stop all for helpers that are already working without a pending approval. Work already performed is not undone. Cleanup selects requests present when Stop is received; a fresh request raised by a later resumed execution is not withdrawn by that older Stop. If Approve wins before a selected request is cancelled, its action is not revoked, and Stop reports the already-approved request. If saved helper data cannot be read, Stop reports incomplete cleanup instead of claiming that every request was cancelled. These operational Stop outcomes appear in **Notifications**. In the sidebar, select your username at the bottom, then choose **Notifications**. These notices are not failed replies and do not end or replace a reply that is still running.
 
-An unanswered request expires without running the action. Expiry is a timeout, not a denial by you. When the server confirms that a request has resolved, its card closes. If an expiry notice remains visible, select **Dismiss**. After a page reload or reconnect, a request that is still pending returns as a complete card with the same answers as before.
+An unanswered request expires without running the action. By default the wait is ten minutes; an operator can change it with the `gateway.tool_approval_timeout` setting. Expiry is a timeout, not a denial by you. When the server confirms that a request has resolved, its card closes. If an expiry notice remains visible, select **Dismiss**. After a page reload or reconnect, a request that is still pending returns as a complete card with the same answers as before.
 
 **Where a request came from.** When the work being approved was triggered by someone other than you in the web app, the card names it: *"while answering <person> on <connection>"* for a channel message, *"for group <name>"* for a group-chat request, *"asked by <Agent>"* for another agent's request. A conversation that has taken in several such inputs shows the most significant one — a channel person first, then a group, then another agent — and keeps the first of each kind; it never drops back to a lesser one. A request that is already waiting keeps the label it was raised with.
 
@@ -361,11 +362,14 @@ An unanswered request expires without running the action. Expiry is a timeout, n
 
 Cards no longer offer **Always Allow**. A lasting Allow is a stored setting: set the tool or skill to Allow on **Skills & Tools**, or for one agent on its Tools tab.
 
+**Adding a folder.** The folder card is about permission to change files. Its “this computer” wording refers to the computer running Omnipus, which may be different from the device where you opened the web app. Approving lets the named agent change files in that folder until you remove it. Declining keeps it read-only for that agent; it does not hide files the account running Omnipus can already read.
+
 #### What a time choice covers
 
 - **The whole tool, for one agent.** On an ordinary tool card, a time choice lets that agent use the tool with any arguments. Shell cards stay narrow: a command card remembers the exact command or the start you chose (see "Command rules compared with one-time approvals" below), a file prompt one path with its access, a network prompt the named addresses.
 - **Everywhere that agent works.** It covers the agent in all its chats, its task, plan and scheduled runs, and the helpers it starts for itself. Other agents still ask, and so does work handed to another agent.
-- **It ends** when the time is up, when Omnipus restarts, or when that tool's or skill's stored permission changes (on **Skills & Tools**, on an agent's Tools tab, or by editing `config.json`). Saving the same value again ends nothing. Each ended allowance is written to the audit log. Deleting the agent ends its allowances too.
+- **It ends** when the time is up, when Omnipus restarts, or when that tool's or skill's stored permission changes (on **Skills & Tools**, on an agent's Tools tab, through a chat with Omnipus, or by editing `config.json`). Saving the same value again ends nothing. Deleting the agent ends its allowances too.
+- **Who ended it.** A permission change that ends a running allowance writes an audit entry. A screen change names the signed-in person. A change through a chat names its recorded owner, not always the person who wrote the message. For a new chat through a connected channel, this is the operator account; for a new scheduled run, the person who created the schedule. An existing conversation keeps its owner. Without a recorded owner, or for a background configuration reload, the entry names `system`. A time limit running out adds no new entry; the original approval already records its end time.
 - **Nothing is saved.** A time choice lives in memory only and is never written to `config.json`. There is no list of running allowances to review.
 - **Some cards have no time choice.** `set_channel_outbound` always asks. `environment_setup`, `request_mount`, `send_email`, `browser_evaluate` and `set_config` offer **Approve Once** and **Deny** only, so you see every action they take.
 
@@ -577,7 +581,7 @@ The application's default-deny rule also covers new internal locations before th
 
 On Linux and macOS with the sandbox Off, Permissive or degraded/unavailable, the same no-kernel limitation applies: file-tool checks remain, but the command-text check alone does not contain arbitrary shell programs. Check the actual enforcement and capabilities in **Settings → Sandbox & network**, not just the operating-system name or version.
 
-An authorized `environment_setup` run can create and read new files directly inside its selected installation folder, as well as use its selected cache and temporary folders. This does not authorize writes to sibling workspaces or unrelated operator-granted folders.
+An authorized `environment_setup` run can create and read new files directly inside its selected installation folder, as well as use its selected cache and temporary folders. This does not authorize writes to sibling workspaces or unrelated operator-granted folders. In God Mode a setup run is not limited to that folder: it can write wherever God Mode allows.
 
 ### Skill folders are protected by mode
 

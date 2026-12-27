@@ -258,6 +258,8 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 	// use) covers it by construction on both platforms.
 	policy.DeniedPathPrefixes = append(policy.DeniedPathPrefixes, fspolicy.HomeGlobPrefixes(in.HomePath)...)
 
+	policy.ClosedFolders = workFolderPlacesClosed(authored, in)
+
 	if in.Floor {
 		return deriveFloorPolicy(authored, in, policy, branchRoots)
 	}
@@ -328,7 +330,7 @@ func DeriveKernelPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput) SandboxP
 		writeDenied = nil
 	}
 	policy.DeniedPaths = append(denied, projectSkillKernelDenies(authored)...)
-	policy.WriteDeniedPaths = withSkillsWriteDeny(writeDenied, in.HomePath)
+	policy.WriteDeniedPaths = withSkillsWriteDeny(leaveToClosedFolders(writeDenied, policy.ClosedFolders), in.HomePath)
 
 	// The directory NODES on the chain down to each allowed branch, plus the
 	// home itself (amendment §2 D5: the home is a denied node — reachable,
@@ -617,7 +619,7 @@ func deriveFloorPolicy(authored fspolicy.FSPolicy, in TurnPolicyInput, policy Sa
 	// runtime shapes — a published shared generation is rx for a God child
 	// exactly as for an ordinary one (round-1 chief ruling; the workflow test
 	// chmods the program owner-writable so only the kernel can deny).
-	policy.WriteDeniedPaths = withSkillsWriteDeny(writeDenied, in.HomePath)
+	policy.WriteDeniedPaths = withSkillsWriteDeny(leaveToClosedFolders(writeDenied, policy.ClosedFolders), in.HomePath)
 	policy.DeniedNodes = fspolicy.KernelDeniedNodesFor(in.HomePath, floorWork, allowanceBranchRoots...)
 	// The read-only branches must also survive the LINUX grant expansion: a
 	// branch root is granted with ITS access class instead of the blanket

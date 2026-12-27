@@ -13,16 +13,21 @@ import { humanByteSize } from '@/lib/historyPreview'
 import { isHistoryEntryPlaceholder, useHistoryEntryRead } from '@/lib/historyEntryReads'
 import { getToolBadgeStatusConfig } from '@/lib/toolStatusConfig'
 import { HistoryEntryReadOutcome } from '../historyEntryOutcome'
+import { displayShortenedToolText, displayToolResultText, visibleResultValue } from '@/lib/untrustedToolContent'
 import { safeJson } from './toolResultDisplay'
 
 /** The full result as text: a plain `text`/`content` string envelope, else its JSON. */
 function fullOutputText(result: unknown): string {
-  if (typeof result === 'string') return result
+  if (typeof result === 'string') return displayToolResultText(result)
   if (result && typeof result === 'object' && !Array.isArray(result)) {
     const record = result as Record<string, unknown>
     for (const key of ['text', 'content'] as const) {
-      if (typeof record[key] === 'string' && Object.keys(record).length === 1) return record[key] as string
+      const text = record[key]
+      if (typeof text === 'string' && Object.keys(record).length === 1) {
+        return displayToolResultText(text)
+      }
     }
+    return safeJson(visibleResultValue(result))
   }
   return safeJson(result)
 }
@@ -57,7 +62,7 @@ export function HistoryPreviewToolCall({ tc, marker, sessionId, historyPosition 
             <pre tabIndex={0} role="region" aria-label="Tool output" className={outputClass}>{fullOutputText(fullCall.result)}</pre>
           ) : (
             <>
-              <pre tabIndex={0} role="region" aria-label="Tool output preview" className={outputClass}>{marker.preview}</pre>
+              <pre tabIndex={0} role="region" aria-label="Tool output preview" className={outputClass}>{displayShortenedToolText(marker.preview)}</pre>
               {historyPosition
                 ? <HistoryEntryReadOutcome read={read} placeholder={placeholder} incomplete={read.isSuccess && !fullCall} />
                 : <p className="font-body text-[length:var(--type-caption-size)] text-[var(--color-muted)]">Only the saved preview is available here.</p>}

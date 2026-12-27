@@ -18,6 +18,8 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/entity"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 )
 
 // pendingSuffix is the file suffix of a pending record. It must never be
@@ -194,11 +196,42 @@ func syncRecordsDir(dir string) error {
 	return nil
 }
 
+// DiscardError is a DiscardPending that could not remove everything. It says
+// which of the three things are still there.
+type DiscardError struct {
+	PendingRecord   bool
+	AgentFolder     bool
+	InstalledPlaces bool // installed programs or document cache
+	Err             error
+}
+
+func (e *DiscardError) Error() string { return e.Err.Error() }
+func (e *DiscardError) Unwrap() error { return e.Err }
+
+// Is matches environmentsetup.ErrPlacesRemain whenever the places remain, also
+// when an earlier step failed and their removal was never tried.
+func (e *DiscardError) Is(target error) bool {
+	return e.InstalledPlaces && target == environmentsetup.ErrPlacesRemain
+}
+
+// placesRemain reports whether agent id has installed programs or a document
+// cache. What cannot be checked counts as there.
+func (s *Store) placesRemain(id string) bool {
+	left, err := environmentsetup.RemainingWorkdirPlaces(s.home, environmentsetup.AgentKey(id))
+	if err != nil {
+		logger.WarnF("agentstore: could not check for installed programs or a document cache; reporting them as remaining",
+			map[string]any{"agent_id": id, "error": err.Error()})
+		return true
+	}
+	return len(left) > 0
+}
+
 // DiscardPending is compensation C2: it deletes <id>.pending, then the
-// agents/<id>/ folder with everything in it. It refuses when <id>.json exists,
+// agents/<id>/ folder with everything in it, then the installed programs and
+// document cache kept for that folder. It refuses when <id>.json exists,
 // so it never deletes a published agent, and it is idempotent: an absent
-// record or folder is not an error. It runs under the entity lock for id, so
-// it cannot interleave with CreatePendingState for the same id.
+// record or folder is not an error. A removal that fails is a *DiscardError.
+// It runs under the entity lock for id, so it cannot interleave with CreatePendingState for the same id.
 func (s *Store) DiscardPending(id string) error {
 	if err := ValidateAgentID(id); err != nil {
 		return err
@@ -211,13 +244,22 @@ func (s *Store) DiscardPending(id string) error {
 		if exists {
 			return errors.New("agent is already published; a published agent is never discarded")
 		}
-		pending := s.pendingPath(id)
+		pending, folder := s.pendingPath(id), filepath.Dir(s.soulPath(id))
 		if removeErr := s.removeFile(pending); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
-			return fmt.Errorf("remove pending record %s: %w", filepath.Base(pending), removeErr)
+			folderExists, folderErr := existsOnDisk(folder)
+			return &DiscardError{
+				PendingRecord: true, AgentFolder: folderExists || folderErr != nil, InstalledPlaces: s.placesRemain(id),
+				Err: fmt.Errorf("remove pending record %s: %w", filepath.Base(pending), removeErr),
+			}
 		}
-		folder := filepath.Dir(s.soulPath(id))
 		if removeErr := os.RemoveAll(folder); removeErr != nil {
-			return fmt.Errorf("pending record removed, but the agent folder %s remains: %w", folder, removeErr)
+			return &DiscardError{
+				AgentFolder: true, InstalledPlaces: s.placesRemain(id),
+				Err: fmt.Errorf("pending record removed, but the agent folder %s remains: %w", folder, removeErr),
+			}
+		}
+		if removeErr := environmentsetup.RemoveWorkdirPlaces(s.home, environmentsetup.AgentKey(id)); removeErr != nil {
+			return &DiscardError{InstalledPlaces: true, Err: fmt.Errorf("pending record and agent folder removed, but %w", removeErr)}
 		}
 		return nil
 	})

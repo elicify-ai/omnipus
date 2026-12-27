@@ -117,6 +117,12 @@ An agent that tries to start a message on a connector set to **Only answer** is 
 
 An agent's started message is reported as `accepted for sending … (delivery not confirmed)`. That only means it was handed over for sending. If sending fails later, or the message is dropped because the connector's queue is full, no notice is posted in the chat; the failure appears only in the gateway log, as `Send failed` or `Outbound queue full, message dropped`. Ordinary replies keep their usual in-chat notices. On Discord, a direct message to a person is refused, and logged the same way, when Discord does not let the bot open the direct message, or does not answer within 5 seconds (for example while rate limiting it). A message that was refused is never sent later.
 
+## The app could not confirm who is signed in
+
+If the connection drops while the app checks who is signed in, it shows **Could not confirm who is signed in, so nothing for this account has loaded.** No account activity starts until the server answers that check.
+
+The app tries again automatically when the browser reports that the connection is back. Between failed checks it also retries after 1, 2, 4, 8 and 16 seconds, then every 30 seconds. **Retry** stays available if you want to ask again yourself. These retries do not reload the page or sign you out just because a request failed.
+
 ## Every request returns 401 Unauthorized
 
 The web app signs you in once, then uses a session cookie; signing in does not give you a token. Scripts must send a Bearer token: the one in the file `cli.token` in the Omnipus home folder, or the one `omnipus onboard` showed for your account. `OMNIPUS_BEARER_TOKEN` works only while there is no account and no command-line token.
@@ -127,7 +133,7 @@ The web app signs you in once, then uses a session cookie; signing in does not g
 | `unauthorized: missing Bearer token` | A script sent no token, or your browser session expired | Sign in again, or send a Bearer token |
 | `unauthorized: invalid Bearer token` | The token matches no account and no command-line token. Tokens that earlier versions created at browser sign-in usually stop working the next time that person signs in. To end all tokens of an account for certain, change its password. | Use the token in `cli.token`. |
 
-For local development only, `"dev_mode_bypass": true` under `gateway` lets requests through with no token; the gateway warns at boot and answers 503 on admin routes while it is on. Never enable it on a machine others can reach.
+For local development only, `"dev_mode_bypass": true` under `gateway` lets requests through with no token. The gateway warns at boot. While bypass is on, the REST API returns HTTP 503 on protected `/api/v1/` admin routes, including requests to add, edit, delete, or test an MCP server. The **Skills & Tools** screen disables those controls while bypass is on. Configuration saves through the REST API also return 503 if they include MCP server settings (`tools.mcp`), even if the values are unchanged, or set the whole `tools` section to `null`. Never enable it on a machine others can reach.
 
 In development mode the **Settings > Sign-in** list of signed-in browsers is refused on purpose (403) and shows "Signed-in browsers could not be loaded". It works again once `dev_mode_bypass` is off and you sign in.
 
@@ -484,7 +490,7 @@ The shell guard reads the command's text and refuses anything that looks like a 
 
 ## A shell command stops with "this command was not started"
 
-**"this system does not let Omnipus open folders inside the working folder safely. Update the container software or allow the openat2 system call, then run it again"**: the command did not run, and nothing was changed. On Linux, Omnipus limits which folders a command can use before it starts. For that it needs `openat2`, a call to the operating system, and something on this machine blocks it.
+**"this system does not let Omnipus open the command's folders safely. Update the container software or allow the openat2 system call, then run it again"**: the command did not run, and nothing was changed. On Linux, Omnipus limits which folders a command can use before it starts. For that it needs `openat2`, a call to the operating system, and something on this machine blocks it.
 
 The likely cause is a custom seccomp profile: a list of the system calls a container may make. Docker's own profile has allowed `openat2` since version 20.10.0, but a custom profile, or one copied from an older version, can miss it.
 

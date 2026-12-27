@@ -1,9 +1,9 @@
 ---
 name: install-skill
-description: Use when the user wants a skill installed from the catalogue (W6).
+description: Use when the user wants a skill installed from the catalogue.
 metadata:
   category: tools
-  display_name: Install Skill (W6)
+  display_name: Install Skill
 ---
 # Install a skill from the catalogue (W6)
 

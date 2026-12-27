@@ -159,7 +159,7 @@ func (t *AgentPermissionsTool) Execute(ctx context.Context, args map[string]any)
 	}
 	var activation agentstore.ActivationStatus
 	var message string
-	if err := applyStoredPermissionsLive(t.deps, store, id); err != nil {
+	if err := applyStoredPermissionsLive(ctx, t.deps, store, id); err != nil {
 		activation, message = agentstore.ActivationFailed, err.Error()
 	} else {
 		activation, message = publishAgentActivation(t.deps, id)

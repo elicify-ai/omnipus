@@ -1603,7 +1603,7 @@ export interface paths {
         get: operations["getConfig"];
         /**
          * Update the generic configuration (deep merge, one level)
-         * @description Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — "retention settings can only be changed through PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) — or any effective Performance value — "performance settings can only be changed through PUT /api/v1/performance" (FR-100) — or that does not decode into the configuration ("this write does not decode: …"), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set ("the log level is set by the OMNIPUS_LOG_LEVEL environment variable …", Settings redesign #1519, S-01). The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
+         * @description Deep-merges the body into config.json (maps merge one level deep; scalars and arrays replace). Refusals, in order, before anything is written: 503 for a write that touches tools.mcp while dev_mode_bypass is active or the request has no configuration snapshot; 403 for a credential-like field (providers, or a key whose folded name contains api_key, secret or password — a raw GET /config echo is refused here); 403 for a blocked path (sandbox, security, credentials, gateway.users, agents.list, gateway.dev_mode_bypass, …); 400 for a merged result that changes any effective retention value — "retention settings can only be changed through PUT /api/v1/settings/retention" (Settings redesign #1519, FR-044) — or any effective Performance value — "performance settings can only be changed through PUT /api/v1/performance" (FR-100) — or that does not decode into the configuration ("this write does not decode: …"), or that would change the protected agent defaults (#904), or that changes the saved gateway.log_level while OMNIPUS_LOG_LEVEL is set ("the log level is set by the OMNIPUS_LOG_LEVEL environment variable …", Settings redesign #1519, S-01). The read-only gateway.log_level_env_override is dropped from the body before the merge; it is never stored. A write that stored config.json and then failed to refresh the live settings answers 500 ErrorResponse with code "saved_not_refreshed" and details.keys naming the dotted keys the body changed — saved, not in use — with the keys recorded as apply_failed entries in GET /config/pending-restart inside the write lock, before the response is sent (FR-102). A failure before the write answers 500 without that code. A successful write answers 200 with the configuration map (the GET shape).
          */
         put: operations["updateConfig"];
         post?: never;
@@ -16151,7 +16151,7 @@ export interface components {
             staging_id: string;
             /** @description The agents the import had already published and the undo removed, in manifest order, each with the work removed with it. Empty when no agent was published yet. */
             removed_with_work?: components["schemas"]["PackageImportRemovedAgent"][];
-            /** @description What could not be removed or was kept on purpose. On import_rollback_incomplete: team_entry, delegation_edges, pending_record, agent_folder, skill_folder, connector_entry, connector_key:<server>/<KEY>, memory_folder, workspace_record, workspace_files, unverified_addition:<ref>/<path>, unverified_item:<ref> or before_image_missing:<ref> (names, never values). On import_rolled_back (CA ruling 78): only unverified_addition and unverified_item entries, which never make the undo incomplete. unverified_addition:<ref>/<path>: a file the import may have added whose ownership could not be proven, so it is kept; <path> is relative to the item's folder with "/" separators, never a host path. A part owned by another element (work files, knowledge, memory) is named under its owner's ref, with the part's local folder in front of the path (CA ruling 123): unverified_addition:workspace:<id>/work/u1.md, unverified_addition:agent:<id>/memory/<file>. unverified_item:<ref>: an item the import may have changed but cannot prove it did; kept as it is, so it may now be the imported version. A ref never contains "/", so an entry splits at the first "/" after the code prefix (CA ruling 80). At most 50 entries (CA ruling 80); leftover_count gives the full number. */
+            /** @description What could not be removed or was kept on purpose. On import_rollback_incomplete: team_entry, delegation_edges, pending_record, agent_folder, installed_programs_or_document_cache (kept beside the work folder of an agent or workspace that is itself gone), skill_folder, connector_entry, connector_key:<server>/<KEY>, memory_folder, workspace_record, workspace_files, unverified_addition:<ref>/<path>, unverified_item:<ref> or before_image_missing:<ref> (names, never values). On import_rolled_back (CA ruling 78): only unverified_addition and unverified_item entries, which never make the undo incomplete. unverified_addition:<ref>/<path>: a file the import may have added whose ownership could not be proven, so it is kept; <path> is relative to the item's folder with "/" separators, never a host path. A part owned by another element (work files, knowledge, memory) is named under its owner's ref, with the part's local folder in front of the path (CA ruling 123): unverified_addition:workspace:<id>/work/u1.md, unverified_addition:agent:<id>/memory/<file>. unverified_item:<ref>: an item the import may have changed but cannot prove it did; kept as it is, so it may now be the imported version. A ref never contains "/", so an entry splits at the first "/" after the code prefix (CA ruling 80). At most 50 entries (CA ruling 80); leftover_count gives the full number. */
             leftovers?: string[];
             /** @description CA ruling 80. The full number of leftovers on import_rolled_back and import_rollback_incomplete (leftovers lists at most 50). Set whenever leftovers is set. */
             leftover_count?: number;
@@ -25939,6 +25939,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            503: components["responses"]["503BypassActive"];
         };
     };
     rotateGatewayToken: {
@@ -29148,6 +29149,7 @@ export interface operations {
             };
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
+            503: components["responses"]["503BypassActive"];
         };
     };
     deleteMcpServer: {
@@ -29172,6 +29174,7 @@ export interface operations {
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
             404: components["responses"]["404NotFound"];
+            503: components["responses"]["503BypassActive"];
         };
     };
     patchMcpServer: {
@@ -29202,6 +29205,7 @@ export interface operations {
             400: components["responses"]["400BadRequest"];
             401: components["responses"]["401Unauthorized"];
             404: components["responses"]["404NotFound"];
+            503: components["responses"]["503BypassActive"];
         };
     };
     testMcpServer: {
@@ -29227,6 +29231,7 @@ export interface operations {
             };
             401: components["responses"]["401Unauthorized"];
             404: components["responses"]["404NotFound"];
+            503: components["responses"]["503BypassActive"];
         };
     };
     listMcpServerTools: {

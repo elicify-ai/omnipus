@@ -1,6 +1,7 @@
 // sessions.ts: Sessions, the message union, wire adapters and the session tree
 
 import { maybeDevToast } from '../dev-toast'
+import { displayToolResultText } from '@/lib/untrustedToolContent'
 import { clearRedirectedTurnMarkers, normalizeTruncationReason, type TruncationReason } from '../truncation'
 import type { ZodType } from 'zod'
 import type { components } from '@/lib/api/generated/openapi-types'
@@ -728,7 +729,7 @@ function rawToToolCall(raw: RawToolCall): ToolCall {
     params: raw.parameters ?? {},
     result: raw.result,
     duration_ms: raw.duration_ms,
-    error: raw.error,
+    error: typeof raw.error === 'string' ? displayToolResultText(raw.error) : raw.error,
   }
 }
 

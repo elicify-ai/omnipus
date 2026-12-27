@@ -326,7 +326,7 @@ func (t *SetGoalTool) Category() ToolCategory { return CategoryTasks }
 // Description implements Tool.
 func (t *SetGoalTool) Description() string {
 	return "Register or update THIS session's goal record: the restated goal statement (definition), " +
-		"its acceptance criteria, and its Definition of Done (ADR-088). Use mode:register (the default) " +
+		"its acceptance criteria, and its Definition of Done. Use mode:register (the default) " +
 		"the first time you author this goal's record — your confident first move on a freshly activated " +
 		"goal, or after the operator has answered your clarifying questions. Use mode:update to steer an " +
 		"already-registered record when the operator's message or your own judgment changes it: the whole " +

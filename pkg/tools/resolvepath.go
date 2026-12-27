@@ -29,6 +29,8 @@ package tools
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -1098,6 +1100,9 @@ func (rp *resolvePath) resolveValidatedPath() (*PathHandle, error) {
 				if handle, ok, mountErr := rp.readConfinedMountHandle(realAbs); ok {
 					return handle, mountErr
 				}
+				if handle, ok, ownErr := rp.ownPlaceHandle(realAbs); ok {
+					return handle, ownErr
+				}
 				return nil, fmt.Errorf(
 					"%w: %q resolves to %q, outside the effective working directory %q (read-confined turn)",
 					ErrOutsideScope, rp.rawPath, realAbs, rp.policy.WorkDir)
@@ -1143,6 +1148,9 @@ func (rp *resolvePath) resolveValidatedPath() (*PathHandle, error) {
 				}
 				handle.skillsWriteAudit = skillsWriteAudit
 				return handle, nil
+			}
+			if handle, ok, ownErr := rp.ownPlaceHandle(realAbs); ok {
+				return handle, ownErr
 			}
 			return nil, fmt.Errorf("%w: %q resolves to %q, outside the effective working directory %q and no mount covers it",
 				ErrOutsideScope, rp.rawPath, realAbs, rp.policy.WorkDir)
@@ -1358,6 +1366,43 @@ func (rp *resolvePath) readConfinedMountHandle(realAbs string) (*PathHandle, boo
 		// relying on that guard alone. newMountRootHandle's FSOpWrite/
 		// FSOpServe call site (resolveValidatedPath, above) never sets this.
 		handle.readOnly = true
+	}
+	return handle, true, err
+}
+
+// ownPlaceHandle admits realAbs when it lies in one of the turn's own places
+// (HomeGuard.OwnPlaces) and that place allows the operation: a write needs a
+// writable one or programs the file tools may change (mayWriteOwnPrograms),
+// a preview may not serve the programs of an agent's own folder, and every
+// other operation is open in all of them. ok is false when the operation is
+// not allowed, and when the place does not exist yet: a file tool never
+// creates one. The handle is anchored at the place, like a mount's, so a
+// folder swapped for an outward link afterwards fails the operation.
+func (rp *resolvePath) ownPlaceHandle(realAbs string) (*PathHandle, bool, error) {
+	place, own := fspolicy.OwnPlaceFor(realAbs, rp.policy)
+	if !own || (rp.op == FSOpWrite && !place.Writable && !mayWriteOwnPrograms(rp.policy)) {
+		return nil, false, nil
+	}
+	programs := filepath.Join(rp.policy.HomeGuard.Home, filepath.FromSlash(fspolicy.InstalledProgramsRoot))
+	if rp.op == FSOpServe && !mayWriteOwnPrograms(rp.policy) && fspolicy.CoversForDeny(programs, place.Path) {
+		return nil, false, nil
+	}
+	info, err := os.Stat(place.Path)
+	if errors.Is(err, fs.ErrNotExist) || (err == nil && !info.IsDir()) {
+		return nil, false, nil // no such place: the caller reports its own refusal
+	}
+	if err != nil {
+		// Say what is wrong without the folder's path on the server.
+		cause := err
+		var pathErr *fs.PathError
+		if errors.As(err, &pathErr) {
+			cause = pathErr.Err
+		}
+		return nil, true, fmt.Errorf("the installed programs or the document cache of this work folder cannot be opened: %w", cause)
+	}
+	handle, err := newMountRootHandle(place.Path, realAbs, realAbs, rp.policy)
+	if handle != nil {
+		handle.readOnly = rp.op != FSOpWrite
 	}
 	return handle, true, err
 }
@@ -1641,6 +1686,16 @@ func ResolveTurnFSPolicy(ctx context.Context, agentHome string, restrict bool, g
 		for _, sessionID := range []string{ToolTranscriptSessionID(ctx), ToolRootChatSessionID(ctx)} {
 			if dir, ok := media.SessionUploadsDir(sessionID); ok {
 				policy.HomeGuard.Allow = append(policy.HomeGuard.Allow, fspolicy.AllowRoot{Path: filepath.Clean(dir), Writable: false})
+			}
+		}
+		policy.HomeGuard.OwnPlaces = turnOwnPlaces(policy.HomeGuard.Home, policy.WorkDir)
+		// The setup authority reads each workspace's work folder; the programs
+		// installed for that folder lie beside it and stay readable with it.
+		for _, root := range policy.SetupRoots {
+			for _, place := range turnOwnPlaces(policy.HomeGuard.Home, root) {
+				if !place.Writable {
+					policy.HomeGuard.Allow = append(policy.HomeGuard.Allow, place)
+				}
 			}
 		}
 		// Skills spec r15 §6.1 item 1: the loadable set and the editor read
@@ -1976,11 +2031,9 @@ func writeFileAtomicRoot(root *os.Root, relPath string, data []byte) error {
 	// Use atomic write pattern with explicit sync for flash storage
 	// reliability. Using 0o600 (owner read/write only) for secure default
 	// permissions.
-	tmpRelPath := fmt.Sprintf(".tmp-%d-%d", os.Getpid(), time.Now().UnixNano())
-
-	tmpFile, err := root.OpenFile(tmpRelPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	tmpFile, tmpRelPath, err := openExclusiveTempInRoot(root)
 	if err != nil {
-		return fmt.Errorf("failed to open temp file: %w", err)
+		return err
 	}
 
 	if _, err := tmpFile.Write(data); err != nil {
@@ -2032,4 +2085,26 @@ func writeFileAtomicRoot(root *os.Root, relPath string, data []byte) error {
 	}
 
 	return nil
+}
+
+// A random suffix keeps two writes that start together from choosing the
+// same temporary name. A name that is already taken is tried again, up to
+// a fixed number of times; any other open error is returned at once.
+func openExclusiveTempInRoot(root *os.Root) (*os.File, string, error) {
+	const exclusiveTempAttempts = 10000
+	var buf [8]byte
+	for attempt := 0; attempt < exclusiveTempAttempts; attempt++ {
+		if _, err := rand.Read(buf[:]); err != nil {
+			return nil, "", fmt.Errorf("failed to open temp file: %w", err)
+		}
+		name := ".tmp-" + hex.EncodeToString(buf[:])
+		f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err == nil {
+			return f, name, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", fmt.Errorf("failed to open temp file: %w", err)
+		}
+	}
+	return nil, "", fmt.Errorf("failed to open temp file: %w", os.ErrExist)
 }

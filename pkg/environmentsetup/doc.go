@@ -12,8 +12,9 @@
 // approval and sandbox machinery. This package decides only WHERE an
 // installation lives and WHEN it becomes visible:
 //
-//   - Workspace scope writes live inside the reserved subtree
-//     <workspace>/.omnipus/env (direct write, no staging).
+//   - Workspace scope writes live beside the work folder, never in it, at
+//     <dataRoot>/toolchains/environment/local/<key>/env (direct write, no
+//     staging). WorkdirKey computes <key> from the work folder.
 //   - Shared scope writes live in a pre-allocated immutable generation
 //     directory under <dataRoot>/toolchains/environment/shared/. Publication
 //     adds the generation to published.json atomically; the tree is never

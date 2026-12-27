@@ -20,6 +20,7 @@ import {
 import { detectToolResultSentinels, isHistoryResultPreview, isProtectedFileRefusal, isProtectedInternalFileDenial } from './toolResultSentinels'
 import { humanByteSize } from '@/lib/historyPreview'
 import { savedResultText } from '@/lib/savedToolResult'
+import { displayShortenedToolText, visibleResultValue } from '@/lib/untrustedToolContent'
 import {
   ClientTruncatedDisplay,
   DelegationFailureDisplay,
@@ -269,7 +270,7 @@ export function GenericToolCall({
     !fileExistsRefusal &&
     !permissionDenied
       ? // A reloaded result is the saved { text } envelope; show its text, as live (#2059).
-        savedResultText(result)
+        visibleResultValue(savedResultText(result))
       : undefined
 
   return (
@@ -366,7 +367,7 @@ export function GenericToolCall({
 
               {historyPreview && (
                 <pre tabIndex={0} role="region" aria-label="Tool output preview" className="text-[length:var(--type-caption-size)] text-[var(--color-secondary)] whitespace-pre-wrap break-all max-h-48 overflow-auto">
-                  {`Preview of ${humanByteSize(historyPreview.original_size_bytes)}\n${historyPreview.preview}`}
+                  {`Preview of ${humanByteSize(historyPreview.original_size_bytes)}\n${displayShortenedToolText(historyPreview.preview)}`}
                 </pre>
               )}
 

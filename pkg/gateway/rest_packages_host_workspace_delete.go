@@ -20,6 +20,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/task"
@@ -48,6 +49,7 @@ const (
 	leftDelegationStore   = "delegation store"
 	leftMedia             = "media"
 	leftWorkspaceFolder   = "workspace folder"
+	leftWorkspacePlaces   = "installed programs or document cache"
 )
 
 // Cleanup manifest line prefixes (D6-12): written once before any delete
@@ -105,10 +107,15 @@ func (w *packageWorkspaceAccess) deleteWorkspace(ctx context.Context, a *restAPI
 	rd.removeBrowserAndStores()
 	if _, statErr := os.Lstat(workspace.WorkspaceDir(a.homePath, id)); statErr == nil {
 		rd.removeMediaAndDirectory()
+	} else {
+		rd.removeProgramsAndCache() // a retry after the folder itself went
 	}
 	left, err := verifyWorkspaceDeleted(a, id, targets)
 	if err != nil {
 		return out, fmt.Errorf("workspace import: verify delete of %s: %w", id, err)
+	}
+	if len(left) == 1 && left[0] == leftWorkspacePlaces {
+		return out, fmt.Errorf("%w: workspace %s: %w", omnpkg.ErrWorkspaceCleanupIncomplete, id, environmentsetup.ErrPlacesRemain)
 	}
 	if len(left) > 0 {
 		return out, fmt.Errorf("%w: workspace %s left: %s", omnpkg.ErrWorkspaceCleanupIncomplete, id, strings.Join(left, ", "))
@@ -425,6 +432,13 @@ func verifyWorkspaceDeleted(a *restAPI, id string, t deleteTargets) ([]string, e
 	}
 	if ok && !holdsAny(folder, leftPaths) {
 		add(leftWorkspaceFolder, folder)
+	}
+	places, err := environmentsetup.RemainingWorkdirPlaces(a.homePath, environmentsetup.WorkspaceKey(id))
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", leftWorkspacePlaces, err)
+	}
+	for _, path := range places {
+		add(leftWorkspacePlaces, path)
 	}
 	return left, nil
 }

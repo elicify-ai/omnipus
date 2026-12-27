@@ -1507,11 +1507,12 @@ func (t *EvaluateTool) Scope() tools.ToolScope       { return tools.ScopeCore }
 func (t *EvaluateTool) Category() tools.ToolCategory { return tools.CategoryBrowser }
 func (t *EvaluateTool) Description() string {
 	return "Execute JavaScript in the active tab's page context (run scripts, read/manipulate the DOM). " +
-		"Enabled by default on a standard installation. An operator can still turn it off for the whole " +
-		"installation by setting sandbox.browser_evaluate_enabled=false; if they have, this tool returns a " +
-		"result whose error names that setting explicitly, which is how you tell an installation-wide " +
-		"disable apart from your own tool policy denying you (a policy denial removes the tool from your " +
-		"list entirely, so you would not be reading this). " +
+		"Enabled by default on a standard installation. When the browser family is on " +
+		"(tools.browser.enabled: true) and your tool policy permits this tool, an operator can still turn " +
+		"script execution off for the whole installation by setting sandbox.browser_evaluate_enabled=false; " +
+		"a call then returns an error naming that script setting, which is how you tell an installation-wide " +
+		"script disable apart from your own tool policy. When the whole browser family is off, no browser " +
+		"tool is offered at all, including this one. " +
 		"The result's `result` field holds your expression's JSON-serialized value; a genuine JavaScript " +
 		"null and a non-serializable value (a DOM node, function, or circular reference) BOTH come back as " +
 		"result: null — the only way to tell them apart is a `note` field present ONLY on the " +

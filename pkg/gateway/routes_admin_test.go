@@ -88,6 +88,14 @@ var allAdminRoutes = []bypassGatedRoute{
 	{http.MethodGet, "/api/v1/settings/retention", ""},
 	{http.MethodPut, "/api/v1/settings/retention", `{"session_days":30}`},
 	{http.MethodPost, "/api/v1/security/retention/sweep", ""},
+	// These entries feed the hand-rolled middleware tests and
+	// TestRedteam_AdminRoutes_BypassCoverage_RealMux, which counts 404s as skips.
+	// TestMCPServers_RealMux_DevModeBypass in rest_mcp_bypass_test.go is the
+	// binding proof for MCP-server writes.
+	{http.MethodPost, "/api/v1/mcp-servers", `{"name":"new-server","transport":"stdio","command":"/nonexistent-mcp-test-bin"}`},
+	{http.MethodDelete, "/api/v1/mcp-servers/example", ""},
+	{http.MethodPost, "/api/v1/mcp-servers/example/test", ""},
+	{http.MethodPatch, "/api/v1/mcp-servers/example", `{"enabled":false}`},
 }
 
 // stateChangingAdminRoutes returns only the routes with state-changing methods

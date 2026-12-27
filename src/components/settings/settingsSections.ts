@@ -205,7 +205,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
   S('protection', 'Security health', 'Score and issues to fix.'),
   S('protection', 'Auto-approve', 'Agents run tools set to Ask without stopping for you.'),
   S('protection', 'God Mode', 'Lets every agent do anything without asking. For test installs only.'),
-  S('protection', 'Prompt injection defense', 'Defense level for text from web pages, files and email.'),
+  S('protection', 'Prompt injection defense', 'Defense level for text from web pages and files.'),
   S('protection', 'Rate limits', 'Model calls per hour and tool calls per minute for each agent.'),
   S('protection', 'Audit log', 'Every tool call and permission decision.'),
   S('sandbox', 'Sandbox mode', 'Enforce, permissive or off.'),

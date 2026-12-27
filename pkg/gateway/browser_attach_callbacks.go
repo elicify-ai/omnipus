@@ -12,7 +12,21 @@ import (
 // returns. Tab snapshots coalesce without waiting for a slow transport.
 func browserAttachCallbacks(wc *browserWSConn, attachment context.Context, sessionID, viewerID string) (browser.StatusSink, browser.ControlSink, browser.TabsSink) {
 	status := func(message string) {
-		wc.sendCriticalScopedGen(sessionErrorStatus(sessionID, message), dropContext(sessionID, viewerID, "status-death"), attachment, nil)
+		sent := wc.sendCriticalScopedGen(sessionErrorStatus(sessionID, message), dropContext(sessionID, viewerID, "status-death"), attachment, nil)
+		// #1302: the family's off sentence is TERMINAL for this attachment —
+		// the same refusal a fresh connection gets, delivered through the
+		// sink the attached panel is already on. The close is scheduled
+		// behind the frame so the explanation is on the wire first; the
+		// panel then shows the off notice and its Retry makes a fresh
+		// connection instead of reusing a retired attachment. Every other
+		// status message keeps the existing non-terminal behaviour.
+		// The close is queued only when the notice itself was admitted, and
+		// it carries the notice's own attachment scope: a superseded
+		// attachment must neither speak nor close over a replacement's
+		// connection.
+		if sent && message == browser.ErrBrowsingDisabled.Error() {
+			wc.enqueueCloseAfterWriteFor(attachment)
+		}
 	}
 	control := func(other bool) {
 		wc.sendCriticalScopedGen(generated.BrowserStatusFrame{

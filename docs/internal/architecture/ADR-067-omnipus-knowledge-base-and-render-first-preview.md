@@ -674,7 +674,7 @@ Audio extensions in scope: `.mp3`, `.m4a`, `.aac`, `.ogg`, `.opus`, `.wav`, `.fl
 > **HTTP 200** rather than a 404. See spec FR-018a/b/c.
 
 **Untrusted-content chrome** remains required for HTML: a persistent, non-spoofable boundary
-in Omnipus chrome outside the frame.
+in Omnipus chrome outside the frame. **Correction 2026-12-26:** the note is named "About this preview" and reads "This page runs on its own. It can't read your session or reach the network."
 
 #### D15.7 — PDF.js hardening: the parser runs on our origin
 

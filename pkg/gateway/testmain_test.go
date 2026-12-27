@@ -30,19 +30,22 @@ func TestMain(m *testing.M) {
 	isolatedProcessHome = home
 	testutil.RegisterGatewayRunner(RunContext)
 	// #1125 (random red, issue-2332 runs 71b/71c): a chat test here is not an
-	// admission test — the host's real memory reading must not decide it (the
-	// same ruling wu15_rooms_admission_test.go already applies per test). On a
+	// admission test — the host's real memory reading must not decide it. On a
 	// memory-short CI machine the live gate floors concurrent agent turns at 2
 	// and refuses the third chat ("At capacity", reason=memory_pressure), which
 	// timed out TestSendOriginRegressions' attach_session catch-up waiting for
-	// its done frame. Install the healthy reading the other tests here already
-	// stub (no pressure, 8 GB free) ONCE, before any test runs. Tests with
-	// their own reading keep working on top: SetMemoryProviderForTest's
-	// restore function restores the reading in force BEFORE it (verified in
-	// pkg/config/config_retention.go::SetMemoryProviderForTest), so a
-	// t.Cleanup'd per-test stub returns to this stub, never to the machine.
-	// The restore func is dropped deliberately: the process exits after
-	// m.Run(), and os.Exit skips deferred calls anyway.
+	// its done frame. Install the healthy reading (no pressure, 8 GB free)
+	// ONCE, before any test runs, and no test here sets it again: a single
+	// test must not re-stub the reading while a helper turn from an earlier
+	// test may still run — that leftover turn reads the reading through
+	// MemoryPressureHigh, and the re-stub races it (PR #2363 first CI run,
+	// job 160373331656: a steered turn outlived its test's drain budget and
+	// the next test's SetMemoryProviderForTest collided with its read). The
+	// restore function returns to the reading in force BEFORE it (verified in
+	// pkg/config/config_retention.go::SetMemoryProviderForTest) — so a
+	// per-test stub's cleanup is that same write again, not a way out.
+	// The restore func of this install is dropped deliberately: the process
+	// exits after m.Run(), and os.Exit skips deferred calls anyway.
 	_ = config.SetMemoryProviderForTest(
 		func() (bool, bool) { return false, true },
 		func() (uint64, bool) { return 8 << 30, true },

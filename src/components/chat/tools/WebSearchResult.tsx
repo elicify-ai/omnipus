@@ -8,6 +8,7 @@ import { showsDetailRow } from '@/lib/detail-level'
 import { useSessionStore } from '@/store/session'
 import { shouldRenderToolCall } from '@/lib/toolVisibility'
 import { getToolBadgeStatusConfig, isCancelledStatus } from '@/lib/toolStatusConfig'
+import { PROTECTION_HIGH_HIDDEN_TEXT } from '@/lib/untrustedToolContent'
 import {
   ToolResultSentinelBody,
   isSentinelResolution,
@@ -166,8 +167,7 @@ export function WebSearchBlock({
   // "0 results" for the parse-nothing case (previously silent: no count text
   // shown at all when hasStructured was false). Running/error/cancelled show
   // the shared status label instead, matching BashOutput/WebFetchPreview.
-  const countOrStatusLabel =
-    isRunning || isError || isCancelled ? statusConfig.label : `${parsed.results.length} results`
+  const countOrStatusLabel = isRunning || isError || isCancelled ? statusConfig.label : content === PROTECTION_HIGH_HIDDEN_TEXT ? 'Hidden' : `${parsed.results.length} results`
 
   return (
     // Flat text-line design (ticket "Tool components in chat", P2): no card
