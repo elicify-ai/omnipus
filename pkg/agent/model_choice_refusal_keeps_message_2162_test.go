@@ -17,6 +17,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/credentials"
 	"github.com/elicify-ai/omnipus/pkg/fileutil"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/plan"
 	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/session"
@@ -255,11 +256,33 @@ func choiceRetentionUnreadablePick(t *testing.T, onlyPick bool) {
 	wake := choiceRetentionBackground(t, f, first, token)
 	ctx, cancel := context.WithTimeout(t.Context(), choiceWait)
 	defer cancel()
-	turnErr := choiceRetentionRefusal(t, f, p, sid, CodeUnknown, "model_switch", func() error {
-		_, _, processErr := f.al.processMessage(ctx, wake)
-		return processErr
-	})
+	before := len(p.snapshot())
+	sub := f.al.SubscribeEvents(256)
+	defer f.al.UnsubscribeEvents(sub.ID)
+	readLog := captureLogFile(t, logger.ERROR)
+	_, _, turnErr := f.al.processMessage(ctx, wake)
 	assert.ErrorContains(t, turnErr, "couldn't read which model was picked", "refusal must come from the saved-pick read, not an earlier gate")
+	assert.Len(t, p.snapshot(), before, "a chat with an unreadable pick must not call a provider")
+	// D3: unlike a removed model in a readable chat, a chat with unreadable
+	// identity has no verified audience, so its live error must not be sent.
+	for _, event := range drainEvents(sub.C) {
+		if payload, ok := event.Payload.(ErrorPayload); ok && event.Kind == EventKindError {
+			assert.NotEqual(t, sid, payload.SessionID, "no live error may go to the chat while it is unreadable")
+		}
+	}
+	const diagnostic = "the model picked for this chat could not be saved or read; no provider call made"
+	var matching int
+	for line := range strings.SplitSeq(strings.TrimSpace(readLog()), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		var entry map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &entry), "captured server log must be structured JSON")
+		if entry["message"] == diagnostic && entry["level"] == "error" && entry["session_id"] == sid {
+			matching++
+		}
+	}
+	assert.Equal(t, 1, matching, "server must log the model-pick read refusal with the affected session id")
 	require.NoError(t, os.WriteFile(path, valid, 0o600))
 	_, err = f.store.GetMeta(sid)
 	require.NoError(t, err, "the original chat is readable again")
@@ -287,8 +310,8 @@ func TestModelChoice2162Row27d_UnknownWindowKeepsBackgroundResult(t *testing.T) 
 	choiceRetentionNext(t, f, p, first.SessionID, token)
 }
 
-func TestModelChoice2162Row18_RedeliveredHelperResultReachesNextTurnOnce(t *testing.T) {
-	const report = "[scope2162:redelivered-helper-result]"
+func recoveredChoiceHelperWake(t *testing.T, report string) (*choiceExtFixture, *choiceRetentionPeer, bus.InboundMessage) {
+	t.Helper()
 	release := make(chan struct{})
 	open := sync.OnceFunc(func() { close(release) })
 	defer open()
@@ -328,6 +351,15 @@ func TestModelChoice2162Row18_RedeliveredHelperResultReachesNextTurnOnce(t *test
 	wake := choiceRetentionReceive(t, ctx, f.bus)
 	require.Equal(t, sid, wake.AsyncTranscriptSessionID)
 	require.Equal(t, recs[0].FinalDelivery.MessageID, wake.Metadata["steer_message_id"])
+	return f, p, wake
+}
+
+func TestModelChoice2162Row18_RedeliveredHelperResultReachesNextTurnOnce(t *testing.T) {
+	const report = "[scope2162:redelivered-helper-result]"
+	f, p, wake := recoveredChoiceHelperWake(t, report)
+	sid := wake.AsyncTranscriptSessionID
+	ctx, cancel := context.WithTimeout(t.Context(), choiceWait)
+	defer cancel()
 	w := &sessionWorker{parent: f.al, scope: "agent:" + choiceAgent + ":session:" + sid}
 	choiceRetentionRefusal(t, f, p, sid, CodeModelUnavailable, "model_switch", func() error {
 		w.processTurn(ctx, wake)
@@ -343,6 +375,43 @@ func TestModelChoice2162Row18_RedeliveredHelperResultReachesNextTurnOnce(t *test
 	w.processTurn(ctx, redelivery)
 	assert.Len(t, p.snapshot(), beforeRetry, "redelivery cannot borrow the configured provider")
 	choiceRetentionNext(t, f, p, sid, report)
+}
+
+func TestModelChoice2162Row39_RefusedWakeDoesNotDuplicateAlreadySavedInput(t *testing.T) {
+	const report = "[scope2162:already-saved-helper-result]"
+	f, p, wake := recoveredChoiceHelperWake(t, report)
+	sid := wake.AsyncTranscriptSessionID
+	savedID := "saved-input-" + wake.Metadata["steer_message_id"]
+	archive, err := session.NewArchiveDayStore(f.store.BaseDir(), sid)
+	require.NoError(t, err)
+	savedCopies := func() []session.ArchiveAddress {
+		var addresses []session.ArchiveAddress
+		// Count every model-bearing copy in the same chat, not just entries
+		// with the expected id. Neither a display-only helper event nor an
+		// archive reference to this payload carries a second model input body.
+		require.NoError(t, archive.ScanAll(func(addr session.ArchiveAddress, record session.ArchiveRecord) bool {
+			if record.ModelMessage != nil {
+				for range strings.Count(record.ModelMessage.Content, report) {
+					addresses = append(addresses, addr)
+				}
+			}
+			return true
+		}))
+		return addresses
+	}
+	before := savedCopies()
+	require.Len(t, before, 1, "instrument: the actual producer saved one copy in this chat before the wake ran")
+	require.Equal(t, savedID, before[0].EntryID, "stored result is the one named by the wake")
+	ctx, cancel := context.WithTimeout(t.Context(), choiceWait)
+	defer cancel()
+	worker := &sessionWorker{parent: f.al, scope: "agent:" + choiceAgent + ":session:" + sid}
+	choiceRetentionRefusal(t, f, p, sid, CodeModelUnavailable, "model_switch", func() error {
+		worker.processTurn(ctx, wake)
+		return nil
+	})
+	assert.Equal(t, before, savedCopies(), "refusal must keep exactly the one already-saved payload, at its original address")
+	choiceRetentionNext(t, f, p, sid, report)
+	assert.Equal(t, before, savedCopies(), "placing the saved input must not append a second body")
 }
 
 func TestModelChoice2162Row28_SubmittedSecretContinuesOnPickedModel(t *testing.T) {
