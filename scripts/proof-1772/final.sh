@@ -146,6 +146,16 @@ case "$1" in
     esac
     npx playwright test "${specs[@]}" --config "$here/final.config.ts" --grep "$only" --repeat-each=3 ${LIST:+--list}
     ;;
+  release-units) # unit tests of the parts the newer release changes
+    npx vitest run --reporter=verbose src/components/library/search/ src/components/screens/ src/components/settings/ src/components/skills/ src/components/ui/
+    ;;
+  release-screens) # browser tests of the parts the newer release changes; each starts its own private app
+    back
+    rm -rf pkg/gateway/spa build /tmp/omnipus-ci
+    npx vite build && cp -r dist/spa pkg/gateway/spa && [ -n "$(ls -A pkg/gateway/spa/assets)" ] || { echo "INVALID: the web part was not built"; exit 1; }
+    GOOS=linux GOARCH=amd64 make -o spa-embed build "VERSION=${commit:0:10}" "GIT_COMMIT=${commit:0:8}" && cp build/omnipus-linux-amd64 /tmp/omnipus-ci && /tmp/omnipus-ci version || { echo "INVALID: the app was not built"; exit 1; }
+    OMNIPUS_EXPECT_BUILD_SHA="$commit" npx playwright test screen-alignment-2340.spec.ts screen-repair-boundaries-2340.spec.ts library-search-filters.spec.ts library-active-workspace.spec.ts skills-tools.spec.ts --config "$here/final.config.ts" ${LIST:+--list}
+    ;;
   design) # the design system checks that need all three browsers, and the cheap ones beside them
     npx playwright install --with-deps chromium firefox webkit || { echo "INVALID: the browsers were not installed"; exit 1; }
     bad=0
