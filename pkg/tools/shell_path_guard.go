@@ -358,6 +358,8 @@ func (t *ExecTool) guardCommandClassified(ctx context.Context, command, cwd stri
 	// full name (shell_folder_words.go); the scan resumes after the folder's
 	// own name, so every later path in the text is still a candidate.
 	folders := newFolderWords(cmd, turnPolicy, config.OmnipusHomeDir())
+	_, named := fspolicy.GrantedRootOf(cwdPath, []string{folders.work})
+	folders.startsInWork = named == len(cwdPath)
 	resumeAt := 0
 	// partialNameRefusal is the refusal of a candidate that stops inside a
 	// known folder's name. It is returned only when no later path is refused:
@@ -469,7 +471,7 @@ func (t *ExecTool) guardCommandClassified(ctx context.Context, command, cwd stri
 				}
 				continue
 			}
-			return msg, false
+			return msg + folders.connectedHint(start), false
 		}
 	}
 
