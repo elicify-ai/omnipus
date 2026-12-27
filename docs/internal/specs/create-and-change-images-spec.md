@@ -205,7 +205,7 @@ Exact texts; the rest of this spec names them by their "When". `{provider}` is t
 | `sign_in_again` | Signed out here: no sign-in or key stored, noticed before sending | {provider} is signed out in Omnipus, so no picture was made. Sign in or enter the key again. | Open provider settings |
 | `sign_in_again` | Key rejected | {provider} did not accept the saved key, so I can't make pictures. Enter a new key. | Open provider settings |
 | `no_credit` | Out of credit | {provider} says your account is out of credit. Top it up, or choose another image model. | Choose an image model |
-| `plan_used_up` | ChatGPT plan | Your ChatGPT plan has no pictures left for now. Wait, or choose another image model. | Choose an image model |
+| `plan_used_up` | Plan used up: the connection is a plan (ChatGPT, MiniMax) and the answer says so | Your {provider} plan has no pictures left for now. Wait, or choose another image model. | Choose an image model |
 | `refused` | Content rules | {provider} declined this picture because of its content rules. Describe it differently and ask again. | none |
 | `connection_dropped` | Not reached: certain that nothing was sent | I can't reach {provider}, so no picture was made. Check your network or proxy. | Try again |
 | `connection_dropped` | Dropped: while or after sending, unclear whether it was sent, or the answer is cut off | The connection to {provider} dropped before the picture arrived. It may have been charged, so I didn't try again. | Try again |
@@ -659,7 +659,7 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 - **FR-05**: Every writer MUST use the same check with the same texts, only when the pair changes, without a network call.
 - **FR-06**: The old fields and the old variable MUST have no effect and MUST NOT stop the start; no code reads them.
 - **FR-07**: Removing a provider MUST name the image model in the dialog and clear the pair.
-- **FR-08**: A connection MUST be selectable only when a real create of it is recorded and its change was measured by the lead before the build. If the measurement shows that changing does not work, its models MUST be marked "can only create". Using a picture only as a reference to a person does not count as changing. One rule in the row table decides this for list, setting, tool and `set_config`. OpenRouter's list is live, the others are fixed, ChatGPT is one entry. A failed OpenRouter list MUST allow a typed id for OpenRouter only.
+- **FR-08**: A connection MUST be selectable only when a real create of it is recorded and its change was measured by the lead before the build. If the measurement shows that changing does not work, its models MUST be marked "can only create". Using a picture only as a reference to a person does not count as changing. One rule in the row table decides this for list, setting, tool and `set_config`. OpenRouter's list is live, the others are fixed, ChatGPT is one entry. OpenRouter's list MUST contain only models whose `supported_parameters` name `aspect_ratio`, because a shape is always sent; if that leaves none, the list counts as failed, not as empty. A failed OpenRouter list MUST allow a typed id for OpenRouter only.
 - **FR-09**: The card MUST follow "Settings card". "Remove" MUST clear the pair.
 - **FR-10**: `image-model` and `image-models` MUST never be accepted as provider names.
 - **FR-11**: An agent with `set_config` and `list_models` MUST be able to do what the table "Agent parity" says.
@@ -765,7 +765,7 @@ Go packages are written without `pkg/`; "images" is `pkg/providers/images`. T-05
 | T-05 one check | B, gateway, sysagent/tools | FR-05 | S-32 | All values × all writers; stored file unchanged; 0 network calls; unrelated save and clearing while signed out succeed |
 | T-06 old file | B, config, gateway | FR-06 | S-31 | Real loader, old fields as text and as list, variable set; other settings equal; a search finds no reader |
 | T-07 provider removed | B, gateway | FR-07 | S-29 | Dependent with role `image`; pair gone from the file |
-| T-08 list | B, gateway | FR-08 | S-28, S-30, S-44 | At the registered address: the set of S-28 exactly; an unproven row is missing and refused by `PUT` and `set_config`; a measured create-only row is offered and marked; a failed list keeps the other groups; empty but loaded differs from failed; `can_change` absent stays absent; 401 and 503 before OpenRouter is asked |
+| T-08 list | B, gateway | FR-08 | S-28, S-30, S-44 | At the registered address: the set of S-28 exactly; an unproven row is missing and refused by `PUT` and `set_config`; a measured create-only row is offered and marked; a failed list keeps the other groups; empty but loaded differs from failed; `can_change` absent stays absent; 401 and 503 before OpenRouter is asked. On the recorded list exactly the two models without `aspect_ratio` are missing |
 | T-09 reserved names | B, gateway | FR-10 | S-32 | Both words refused wherever a provider id is taken; similar names still work |
 | T-10 card | D, Vitest settings | FR-04, FR-08, FR-09 | S-27, S-28, S-29, S-30, S-33 | Position, every row of "Settings card" and of S-29, note on data; typed id with OpenRouter while Google stays selectable; "Remove" with the keyboard |
 | T-11 removal dialog | D, Vitest settings | FR-07 | S-29 | The dialog names "Image model" |
@@ -951,7 +951,7 @@ One landing, one branch, no second writer in a file.
 | **0** | Backend 1 | Contracts and generated files, link from the kinds in `images.go` to the contract, recorder interface, the one field in `result.go`, example file of the result line for A and D | After #1604 has landed |
 | **A** Make, save, show, stop | Backend 1 | Tool, loop, result line, media in the chat, permission | `hooks.go`; `auto_approve.go`: one line `create_image: AutoRuns`, never in the list that asks. Whoever lands second, this or #2305, takes the other in; from 1 Jan 18:00Z #2305 goes first |
 | **B** Setting and counting | Backend 2 | Setting, removal, Usage, `pkg/session`, `pkg/sysagent/tools` | The function that writes the entry is named in step 0 |
-| **C** Providers | Backend 3 | `images_api.go`, `rows.go`, `google.go`, `chatgpt.go` | Right after 0a, before #1604. One owner for `rows.go`. Stays inside `pkg/providers/images/`. A row only once its real answers are recorded |
+| **C** Providers | Backend 3 | `images_api.go`, `rows.go`, `google.go`, `chatgpt.go` | Right after 0a, before #1604. One owner for `rows.go`. Stays inside `pkg/providers/images/`. A row only once its real answers are recorded. Also one function that loads OpenRouter's list; lane B decides when to load it and keeps the last result |
 | **D** Screens | Frontend | Settings and Usage, then the chat; reads the result line | Chat part after #1604 |
 
 ---
