@@ -10,7 +10,6 @@
 //     (fills the message box, sends nothing), and the mute/unmute/remove menu;
 //   - Add participant (disabled with its explanation in the team room);
 //   - Delete group (squads and ad-hoc groups);
-//   - "Cost so far", marked incomplete when a model call was unpriced;
 //   - "Invitation context": generating, the summary text, or
 //     "Invitation context: unavailable" (D20). The text is read only through
 //     the group record (getRoom): the panel refetches it when the live status
@@ -32,7 +31,7 @@ import { ErrorState } from '@/components/ui/error-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { mutationFailureMessage } from '@/lib/mutationOutcome'
 import { useUiStore } from '@/store/ui'
-import { ROOM_ASK_AGAIN_EVENT, deliveryLabel, formatAllocatedCost, type RoomAskAgainDetail } from './roomModel'
+import { ROOM_ASK_AGAIN_EVENT, deliveryLabel, type RoomAskAgainDetail } from './roomModel'
 import { DeleteGroup, MainChatLink, MemberMenu, useMembership } from './roomMembership'
 import { needsAttention, useRoomCardRequestIds, useRoomView, type RoomView } from './useRoomView'
 
@@ -207,15 +206,6 @@ function ParticipantsContent({ roomId, workspaceId }: { roomId: string; workspac
       <div className="flex flex-wrap items-center gap-[var(--space-2)]">
         <AddParticipant target={{ kind: 'room', room }} />
         <DeleteGroup room={room} />
-      </div>
-      <div data-testid="participants-cost" className="flex items-baseline justify-between gap-[var(--space-2)]">
-        <span className="text-[length:var(--type-caption-size)] text-[var(--color-muted)]">Cost so far</span>
-        <span className="flex items-baseline gap-[var(--space-1)]">
-          <span className="text-[length:var(--type-body-compact-size)] text-[var(--color-secondary)]">{formatAllocatedCost(room.allocated_cost_micro_usd)}</span>
-          {room.allocated_cost_unpriced && (
-            <span className="text-[length:var(--type-caption-size)] text-[var(--color-warning)]">incomplete — includes unpriced model calls</span>
-          )}
-        </span>
       </div>
       <InvitationContext view={view} status={status} />
     </div>

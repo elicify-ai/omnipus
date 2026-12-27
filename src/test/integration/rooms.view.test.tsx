@@ -89,35 +89,36 @@ async function compose(text: string) {
 }
 
 describe('RoomScreen header and request states — FR-171/175/201; §6.11', () => {
-  it('[US-17 AS-6; S-52] the panel shows current members and cost so far, not the whole main-turn cost', async () => {
+  it('[#2310; S-52] the panel shows current members without showing money', async () => {
     await open()
     await showParticipants()
     const panel = await screen.findByTestId('participants-panel')
     for (const name of ['Mia', 'Jim', 'Researcher2']) expect(within(panel).getByText(name, { exact: true })).toBeVisible()
-    // 10_000 micro-usd is one cent. S-52 names the line "Cost so far".
-    expect(within(panel).getByText('Cost so far', { exact: true })).toBeVisible()
-    expect(within(panel).getByText('$0.01', { exact: true })).toBeVisible()
-    expect(within(panel).queryByText('$0.03', { exact: true })).toBeNull()
-    expect(within(panel).queryByText(/incomplete/i)).toBeNull()
+    expect(panel).not.toHaveTextContent(/\$/)
+    expect(panel).not.toHaveTextContent(/cost\s+so\s+far/i)
+    expect(panel).not.toHaveTextContent(/incomplete/i)
   })
 
-  it('[S-57] an unpriced turn marks the cost incomplete without inventing a price', async () => {
+  it('[#2310; S-57] an unpriced turn leaves members visible without money or an incomplete marker', async () => {
     net.currentRoom = room({ allocated_cost_unpriced: true })
     await open(snapshot({ allocated_cost_unpriced: true }))
     await showParticipants()
     const panel = await screen.findByTestId('participants-panel')
-    expect(within(panel).getByText(/incomplete/i)).toBeVisible()
-    expect(within(panel).getByText('$0.01', { exact: true })).toBeVisible()
+    expect(within(panel).getByText('Mia', { exact: true })).toBeVisible()
+    expect(panel).not.toHaveTextContent(/\$/)
+    expect(panel).not.toHaveTextContent(/incomplete/i)
   })
 
-  it('[FR-171; K45; S-52] live metadata updates the cost and the incomplete mark without adding the old total twice', async () => {
+  it('[#2310; K45; S-52] live metadata shows the new mute without money or an incomplete marker', async () => {
     const harness = await open()
     await showParticipants()
-    await harness.emit(meta({ allocated_cost_micro_usd: 20_000, allocated_cost_unpriced: true }))
     const panel = await screen.findByTestId('participants-panel')
-    expect(await within(panel).findByText('$0.02', { exact: true })).toBeVisible()
-    expect(within(panel).getByText(/incomplete/i)).toBeVisible()
-    expect(within(panel).queryByText('$0.01', { exact: true })).toBeNull()
+    const jim = within(panel).getByTestId('participant-row-jim')
+    expect(within(jim).queryByText('muted', { exact: true })).toBeNull()
+    await harness.emit(meta({ muted: ['jim'], allocated_cost_micro_usd: 20_000, allocated_cost_unpriced: true }))
+    expect(await within(jim).findByText('muted', { exact: true })).toBeVisible()
+    expect(panel).not.toHaveTextContent(/\$/)
+    expect(panel).not.toHaveTextContent(/incomplete/i)
   })
 
   const labels: Array<{ state: RoomDeliveryState['state']; reason?: string; label: string }> = [

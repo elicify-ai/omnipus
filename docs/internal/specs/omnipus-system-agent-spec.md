@@ -3526,6 +3526,7 @@ The product's central behaviours (ask before a change, ask on genuine ambiguity,
 - **FR-169**: Approvals, questions and secret cards raised while a member works on a room request MUST appear in that agent's main chat (standard behaviour, with the attention marker); the room MUST show that member as `waiting_on_user` ("waiting for you in <Agent>'s main chat").
 - **FR-170**: `/pause` in a room MUST stop the room from sending to agents and cancel its not-yet-started (queued, held or awaiting-approval) requests; messages written while paused stay in the room and are not delivered; `/resume` MUST start sending new messages again. Work already running in an agent's main chat MUST NOT be touched: it finishes, its answer appears in the room marked "after pause", and its @-mentions are not passed on (FQ-RM-1).
 - **FR-171**: The room header MUST show the members and the room's "allocated cost" computed by the §6.14 formula, with unpriced turns flagged.
+  - **Founder decision 27 Dec 2026: group chats show no money.** In FR-171, the group no longer displays the amount or the unpriced marker. The server calculation and API fields stay unchanged.
 - **FR-202**: In an agent's main chat, room traffic (requests and the agent's room answers) MUST appear as compact, collapsed entries "From group <name>: …", expandable, visible to the agent and the user (GC-9 A).
 - **FR-204**: Every squad and ad-hoc room MUST have at least two member agents; creation with fewer MUST be refused; removing a member that would leave fewer MUST be refused; a workspace change that leaves fewer MUST make the room read-only until another agent joins; the team room follows FR-160 (FQ-RM-2 B). Separate-context extra chats are out of scope.
 - **FR-205**: A room MUST accept only `/pause`, `/resume`, `/mute @Agent`, `/unmute @Agent`, `/members` and `/help` (which lists only these); every other command MUST be refused with "Rooms don't steer agents — use <Agent>'s main chat" and a link to the main chat of each member (or of the @-named agent).
@@ -4046,6 +4047,7 @@ Non-blocking, for the founder's attention at approval (OR-OBS-003): Omnipus hold
 - External-program workers keep their own runtime; no secret card or private secrets.
 - R-A1–R-A3 are documented, not mitigated beyond the ask list.
 - **R-A4 (founder-accepted 2026-10-13, after a stress test):** no limit on agent-to-agent replies in rooms (each reply is a turn in the answering agent's main session); two agents can keep answering each other with no human present, each reply costing money. Mitigation is visibility only: allocated cost per room in the header and `/pause` (GC-5, FQ-RM-1).
+  - **Founder decision 27 Dec 2026: group chats show no money.** For R-A4, the only remaining safeguards are `/pause` and the token counts on the Usage page.
 - Rooms need at least two agents (FQ-RM-2 B). Separate-context "extra chats" and external channel people in rooms are out of scope (later features).
 
 ### 19.1 Founder-accepted risks (consolidated, dated 2026-10-13)

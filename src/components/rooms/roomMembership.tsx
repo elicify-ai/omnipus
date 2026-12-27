@@ -1,7 +1,6 @@
-// roomMembership — the group membership controls shared by the group
-// surfaces (#1449: moved out of RoomHeader for the Participants panel, logic
-// unchanged): the member's main-chat link, the mute/unmute/remove menu, its
-// update call and Delete group (squads and ad-hoc groups only, FR-208).
+// roomMembership — the Participants panel's group membership controls (#1449):
+// the member's main-chat link, the mute/unmute/remove menu and its update call,
+// and Delete group (squads and ad-hoc groups only, FR-208).
 
 import { useState } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'

@@ -29,11 +29,6 @@ export function memberMainSessionId(workspace: Workspace | undefined, agentId: s
   return mainSessionIdOfMember(workspace?.member_configs?.[agentId])
 }
 
-/** §6.14: micro-dollars shown rounded to the cent. */
-export function formatAllocatedCost(microUsd: number): string {
-  return `$${(microUsd / 1_000_000).toFixed(2)}`
-}
-
 /** "rate_limit" → "rate limit": a server reason code read as words. */
 function readableReason(reason: string): string {
   return reason.replace(/_/g, ' ')

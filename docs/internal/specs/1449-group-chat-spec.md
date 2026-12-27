@@ -232,6 +232,8 @@ A person wants the participant list out of the way until needed (R4, D6): a smal
 6. **Given** costs include an unpriced model call, **When** the panel shows the cost, **Then** it says the cost is incomplete.
 7. **Given** the panel is open, **When** the person leaves the group, **Then** the panel closes.
 
+**Founder decision 27 Dec 2026: group chats show no money.** In US-7, the cost display in acceptance scenario 3 and the incomplete marker in acceptance scenario 6 are superseded. The other panel content and controls stay.
+
 ### User Story 8 - Start a group from a chat, with an invisible summary (Priority: P1)
 
 A person in an agent's main chat wants to add another agent; this starts a new group in a new session, and the invited agent gets a short background summary that is never posted in the chat (R6, D9, D10, D18, D20).
@@ -1202,6 +1204,8 @@ Expected values come from this spec, the cited contract schemas and the ADR; nev
 - **When** the panel is open
 - **Then** each member row shows its status and a link to the member's own chat with a menu, and the panel shows Add participant, "Cost so far" and "Invitation context"
 
+**Founder decision 27 Dec 2026: group chats show no money.** In S-52, the panel shows no cost line. The unpriced case in S-57 shows neither an amount nor an incomplete marker.
+
 #### Scenario: S-53 Ask again fills the message box with that member addressed
 **Traces to**: User Story 7, Acceptance Scenario 4
 **Category**: Alternate Path
@@ -1853,6 +1857,8 @@ Procedure and independence rules: root `CLAUDE.md` ("Hands-on pipeline"), `.clau
 | UAT-35 (D27) | US-2 AS 2.3, US-4 AS 4.6; S-150 | Set `session_messaging.steer_body` to 1,000 and send a group message of 1,001 characters; then set it to 131,072 and send 70,000 characters | First: refused naming the 1,000-byte limit; then refused naming the 65,536-byte limit; a 1,000-character message is accepted at the first setting; nothing refused is posted | message size, operator setting | Change the setting, send both sizes, compare each error text with the limit in force | Stable: T-65 |
 | UAT-36 (AE, D28) | US-9 AS 9.10; S-151 | Address Jarvis in two groups at once so one step answers both requests, with work that needs a tool approval | The card is shown only in Jarvis's own chat; both groups show Jarvis's attention animation with "Open Jarvis's main chat"; after approving there, both animations stop | approvals, origin rule, live view | Open both groups in a second browser; confirm no card in either; follow one link; approve; confirm both animations stop | Not yet: needs a real model that batches both requests |
 
+**Founder decision 27 Dec 2026: group chats show no money.** For UAT-17, verify that the Participants panel shows no amount or incomplete marker, even for an unpriced call. Keep the other panel and layout checks.
+
 ### Test Implementation Order
 
 Names are placeholders; qa-lead names the real tests in RED. Order follows the ADR's corrected order (BE-0, QA-R1, FE-0, FE-C, FE-1, QA-R3, BE-1..BE-4, QA-R4, FE-2, FE-3, QA-M).
@@ -2218,6 +2224,7 @@ Retired by D21 (stop request and stop outcome datasets); ids are not reused.
 - **FR-033**: System MUST show in the header slot one Participants button containing up to three avatars, an overflow marker for more, and the member count, with `aria-pressed` reflecting the panel.
 - **FR-034**: System MUST open the Participants panel only on demand, MUST NOT list it as a strip entry, and MUST close it when the person leaves the group.
 - **FR-035**: System MUST show in the panel per member the status, a link to its main chat and a mute/unmute/remove menu, plus Add participant (disabled with the existing explanation in the team room), delete for squads and ad-hoc groups, "Cost so far" with an incomplete marker when unpriced, and "Invitation context".
+  - **Founder decision 27 Dec 2026: group chats show no money.** In FR-035, omit the cost line and the unpriced marker; keep the other panel content.
 - **FR-036**: System MUST fill the message box with the member addressed when the person chooses Ask again on an interrupted request, and MUST NOT send it.
 - **FR-037**: System MUST keep the chat column unchanged when the panel opens.
 
