@@ -284,11 +284,7 @@ func (w *liveDocumentWatch) endRound(work *liveDocumentWork, phase uint64, err e
 	w.reportFailure(work, err, phase)
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.work != work || work.phase != phase || !w.owns(work) {
-		return
-	}
-	if work.retried {
-		w.spent.Store(work)
+	if work.retried || w.work != work || work.phase != phase || !w.owns(work) {
 		return
 	}
 	work.phaseCancel()
@@ -621,6 +617,9 @@ func (w *liveDocumentWatch) reportFailure(work *liveDocumentWork, err error, pha
 			return
 		}
 		work.failureReported = true
+		if work.retried {
+			w.spent.Store(work)
+		}
 		w.mu.Unlock()
 	}
 	logger.WarnCF("browser", "live view document refresh failed", map[string]any{"session_id": w.lv.sessionID, "error": err.Error()})
