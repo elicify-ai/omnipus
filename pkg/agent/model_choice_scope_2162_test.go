@@ -22,7 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// #2162 and cli-minimization-spec.md US3: a caller may select one turn's model;
+// #2162 and cli-minimization-spec.md US-2: a caller may select one turn's model;
 // omission means the agent's configured model, not the last selection.
 // IDs and replies are synthetic. Both providers use real HTTP adapters.
 const (

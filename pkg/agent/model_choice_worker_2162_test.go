@@ -94,6 +94,9 @@ waitForAnswer:
 	require.NotEmpty(t, lateCalls, "the person's new input, not just the later background result, reached a provider")
 	old := choiceExtExpected(choiceP2, choiceX, choiceExtClamped)
 	assert.Equal(t, old, firstCalls[0])
+	for _, call := range lateCalls {
+		assert.Equal(t, old.choiceRequest, call.choiceRequest, "the late text is answered on the running turn's pair")
+	}
 	old.FileResult = true
 	var toolCalls []choiceExtCall
 	for _, call := range append(firstCalls, lateCalls...) {
@@ -108,4 +111,5 @@ waitForAnswer:
 	require.Len(t, nextCalls, 1, "one provider request for the next turn")
 	t.Logf("next-turn pair: expected=%+v observed=%+v", choiceRequest{choiceP2, choiceY}, nextCalls[0].choiceRequest)
 	assert.Equal(t, choiceRequest{choiceP2, choiceY}, nextCalls[0].choiceRequest, "the worker's next turn uses the later human selection")
+	assert.Equal(t, choiceExtClamped, nextCalls[0].Limit, "the next turn's answer limit must match the configured fixture limit")
 }

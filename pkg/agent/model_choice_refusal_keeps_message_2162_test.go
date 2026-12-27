@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -11,10 +12,16 @@ import (
 	"sync"
 	"testing"
 
+	generated "github.com/elicify-ai/omnipus/pkg/api/generated"
 	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/credentials"
+	"github.com/elicify-ai/omnipus/pkg/fileutil"
+	"github.com/elicify-ai/omnipus/pkg/plan"
+	"github.com/elicify-ai/omnipus/pkg/secretrequest"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
+	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -56,6 +63,13 @@ func (p *choiceRetentionPeer) endpoint(t *testing.T, provider string, reply func
 		lastUser, toolResult := "", false
 		for _, msg := range req.Messages {
 			text := string(msg.Content)
+			if len(msg.Content) > 0 && msg.Content[0] == '"' {
+				if err := json.Unmarshal(msg.Content, &text); err != nil {
+					t.Errorf("decode provider message content: %v", err)
+					http.Error(w, "invalid content", http.StatusBadRequest)
+					return
+				}
+			}
 			call.texts = append(call.texts, text)
 			switch msg.Role {
 			case "user":
@@ -189,6 +203,12 @@ func TestModelChoice2162Row27_UnavailablePickKeepsBackgroundResult(t *testing.T)
 }
 
 func TestModelChoice2162Row27b_UnreadablePickKeepsBackgroundResult(t *testing.T) {
+	t.Run("corrupt_metadata", func(t *testing.T) { choiceRetentionUnreadablePick(t, false) })
+	t.Run("invalid_model_pick_only", func(t *testing.T) { choiceRetentionUnreadablePick(t, true) })
+}
+
+func choiceRetentionUnreadablePick(t *testing.T, onlyPick bool) {
+	t.Helper()
 	f, p := newChoiceRetentionFixture(t, nil)
 	first := choiceRetentionSeed(t, f, p)
 	sid := first.SessionID
@@ -196,7 +216,18 @@ func TestModelChoice2162Row27b_UnreadablePickKeepsBackgroundResult(t *testing.T)
 	f.stopLoop() // A cold open must not serve a cached pick while disk is unreadable.
 	valid, err := os.ReadFile(path)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(path, []byte("{"), 0o600))
+	invalid := []byte("{")
+	if onlyPick {
+		var fields map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(valid, &fields))
+		require.Contains(t, fields, "model_pick", "the original pick was persisted")
+		// Leave all identity fields intact on disk. A type fault in just the
+		// pick can still fail the typed decoder for the entire metadata file.
+		fields["model_pick"] = json.RawMessage(`true`)
+		invalid, err = json.Marshal(fields)
+		require.NoError(t, err)
+	}
+	require.NoError(t, os.WriteFile(path, invalid, 0o600))
 	t.Cleanup(func() { assert.NoError(t, os.WriteFile(path, valid, 0o600), "restore fixture identity") })
 	f.open(t)
 	_, readErr := f.store.GetMeta(sid)
@@ -293,6 +324,254 @@ func TestModelChoice2162Row18_RedeliveredHelperResultReachesNextTurnOnce(t *test
 	w.processTurn(ctx, redelivery)
 	assert.Len(t, p.snapshot(), beforeRetry, "redelivery cannot borrow the configured provider")
 	choiceRetentionNext(t, f, p, sid, report)
+}
+
+func TestModelChoice2162Row28_SubmittedSecretContinuesOnPickedModel(t *testing.T) {
+	f, p := newChoiceRetentionFixture(t, nil)
+	first := choiceRetentionSeed(t, f, p)
+	owner := first.GatewayUserID
+	require.NoError(t, f.store.SetMeta(first.SessionID, session.MetaPatch{Owner: &owner}))
+	vault := credentials.NewStore(filepath.Join(f.home, "credentials.json"))
+	require.NoError(t, vault.UnlockWithKey(bytes.Repeat([]byte{0x39}, 32)))
+	t.Cleanup(vault.Close)
+	f.al.WireSysagentDeps(&systools.Deps{Home: f.home, GetCfg: f.al.GetConfig, CredStore: vault})
+
+	ctx, cancel := context.WithTimeout(t.Context(), choiceWait)
+	defer cancel()
+	reg := f.al.SecretRequests()
+	card, err := reg.Create(ctx, first.SessionID, choiceAgent, first.ChatID, "", secretrequest.Input{Purpose: "Configure a fixture endpoint", Endpoint: "https://api.openai.com/v1"})
+	require.NoError(t, err)
+	require.Equal(t, "pending", card.Card.State)
+	values := map[string]string{"api_key": secretWakeAcceptanceValue}
+	submitted, err := reg.Submit(card.Card.RequestId, owner, generated.SecretSubmitRequest{Values: &values})
+	require.NoError(t, err)
+	require.Equal(t, "submitted", submitted.Card.State)
+	wake := choiceRetentionReceive(t, ctx, f.bus)
+	require.Equal(t, first.SessionID, wake.SessionID)
+	require.Equal(t, card.Card.RequestId, wake.Metadata[secretResumeMetadataKey])
+	before := len(p.snapshot())
+	answer, _, err := f.al.processSecretResume(ctx, wake)
+	require.NoError(t, err, "submitted card starts the real continuation")
+	require.Equal(t, choiceAnswer, answer)
+	got := choiceRetentionRequirePicked(t, p, before, "submitted secret card", "Secret request "+card.Card.RequestId+" was submitted.")
+	for _, text := range got.texts {
+		if strings.Contains(text, secretWakeAcceptanceValue) {
+			t.Fatal("secret value must not appear in the model request")
+		}
+	}
+}
+
+func TestModelChoice2162Row29_GoalTeachingFollowUpsKeepPickedModel(t *testing.T) {
+	for _, tc := range []struct {
+		name, claim string
+		busy        bool
+		followUps   []string
+	}{
+		{name: "adjudication_in_progress", claim: "[goal:evidence] checked the fixture output\nGOAL_STATUS: met", busy: true,
+			followUps: []string{"An adjudication for this goal is already running"}},
+		{name: "first_and_repeated_bare_claim", claim: "GOAL_STATUS: met",
+			followUps: []string{goalStatusBareClaimSteer, "A second bare completion claim cost a round"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, p := newChoiceRetentionFixture(t, func(_ *http.Request, lastUser string, _ bool) (string, string, string) {
+				if strings.Contains(lastUser, "[scope2162:ask-for-goal-claim]") {
+					return tc.claim, "", ""
+				}
+				return choiceAnswer, "", ""
+			})
+			first := choiceRetentionSeed(t, f, p)
+			seedActiveGoalRecord(t, first.SessionID, "Report the fixture outcome", nil, nil)
+			if tc.busy {
+				pe := NewPlanEngine(f.al, plan.New(t.TempDir()), nil, nil)
+				f.al.SetPlanEngine(pe)
+				t.Cleanup(pe.Stop)
+				require.NoError(t, pe.VerifierRegistry().Register(verifierUnitForGoal(first.SessionID), "fixture-active-verifier"))
+			}
+			for _, followUp := range tc.followUps {
+				// The HTTP fixture's completion claim drives the real post-turn
+				// producer. Neither the follow-up message nor its flags are made here.
+				ctx, cancel := context.WithTimeout(t.Context(), choiceWait)
+				t.Cleanup(cancel)
+				claim := choiceChat(first.SessionID, "ask-for-goal-claim", choiceP2, choiceX)
+				before := len(p.snapshot())
+				_, _, err := f.al.processMessage(ctx, claim)
+				require.NoError(t, err)
+				choiceRetentionRequirePicked(t, p, before, "person's goal turn", claim.Content)
+				wake := choiceRetentionReceive(t, ctx, f.bus)
+				require.Equal(t, first.SessionID, wake.SessionID)
+				require.Contains(t, wake.Content, followUp, "expected the actual goal producer's message")
+				before = len(p.snapshot())
+				f.turn(t, wake)
+				choiceRetentionRequirePicked(t, p, before, followUp, followUp)
+			}
+		})
+	}
+}
+
+func TestModelChoice2162Row30_ServerReminderAndReplyNoticeUsePickedModel(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		produce    func(*testing.T, context.Context, *choiceExtFixture, string)
+	}{
+		{name: "unanswered_request", text: "Request fixture-unanswered is still unanswered", produce: func(t *testing.T, _ context.Context, f *choiceExtFixture, sid string) {
+			const requestID = "fixture-unanswered"
+			// Seed the pending request as admission does, then mark it delivered;
+			// the production reminder owns the decision, content, and bus emission.
+			f.al.pendingRequests.Store(requestID, sid)
+			f.al.markRequestDelivered(sid, requestID)
+			f.al.remindUnansweredRequests(sid)
+		}},
+		{name: "reply_not_delivered", text: "Your last reply was not delivered to anyone outside this conversation", produce: func(t *testing.T, ctx context.Context, f *choiceExtFixture, sid string) {
+			ag, ok := f.al.GetRegistry().GetAgent(choiceAgent)
+			require.True(t, ok)
+			f.al.refuseMainConnectorDefaultSend(ctx, "telegram.fixture", sid, ag)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, p := newChoiceRetentionFixture(t, nil)
+			main, err := f.store.GetOrCreateMainSession(testHarnessWorkspaceMembershipID, choiceAgent)
+			require.NoError(t, err)
+			first := choiceChat(main.ID, "main-with-choice", choiceP2, choiceX)
+			f.turn(t, first)
+			choiceRetentionRequirePicked(t, p, 0, "person's initial main chat turn", first.Content)
+			ctx, cancel := context.WithTimeout(t.Context(), choiceWait)
+			defer cancel()
+			tc.produce(t, ctx, f, main.ID)
+			wake := choiceRetentionReceive(t, ctx, f.bus)
+			require.Equal(t, main.ID, wake.SessionID)
+			require.Contains(t, wake.Content, tc.text)
+			before := len(p.snapshot())
+			f.turn(t, wake)
+			choiceRetentionRequirePicked(t, p, before, tc.name, tc.text)
+		})
+	}
+}
+
+func TestModelChoice2162Row32_FailedChoiceWriteRefusesNewAndJoiningMessages(t *testing.T) {
+	for _, joining := range []bool{false, true} {
+		name := "new_turn"
+		if joining {
+			name = "joining_running_answer"
+		}
+		t.Run(name, func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			signalEntered, open := sync.OnceFunc(func() { close(entered) }), sync.OnceFunc(func() { close(release) })
+			f, p := newChoiceRetentionFixture(t, func(r *http.Request, lastUser string, _ bool) (string, string, string) {
+				if strings.Contains(lastUser, "[scope2162:answer-in-progress]") {
+					signalEntered()
+					select {
+					case <-release:
+					case <-r.Context().Done():
+					}
+				}
+				return choiceAnswer, "", ""
+			})
+			first := choiceRetentionSeed(t, f, p)
+			newInput := choiceChat(first.SessionID, "choice-that-cannot-be-written", choiceP1, choiceDefault)
+			ctx, cancel := context.WithTimeout(t.Context(), choiceWait)
+			defer cancel()
+			if !joining {
+				choiceRetentionBlockPickWrite(t, f, first.SessionID)
+				turnErr := choiceRetentionRefusal(t, f, p, first.SessionID, CodeTranscriptSaveFailed, "model_switch", func() error {
+					_, _, err := f.al.processMessage(ctx, newInput)
+					return err
+				})
+				require.ErrorContains(t, turnErr, "model pick", "the model-choice write itself failed")
+				return
+			}
+			live := choiceChat(first.SessionID, "answer-in-progress", choiceP2, choiceX)
+			target, err := f.al.buildContinuationTarget(live)
+			require.NoError(t, err)
+			w := newSessionWorker(target.SessionKey, f.al, func() {})
+			sub := f.al.SubscribeEvents(256)
+			defer f.al.UnsubscribeEvents(sub.ID)
+			require.True(t, w.enqueue(live))
+			go w.runLoop()
+			defer func() { open(); w.cancel(); <-w.done }()
+			select {
+			case <-entered:
+			case <-ctx.Done():
+				t.Fatal("original answer did not reach the provider barrier")
+			}
+			choiceRetentionRequirePicked(t, p, 1, "the already-running answer", live.Content)
+			choiceRetentionBlockPickWrite(t, f, first.SessionID)
+			w.enqueue(newInput)
+			open()
+			for {
+				select {
+				case e := <-sub.C:
+					payload, ok := e.Payload.(ErrorPayload)
+					if !ok || e.Kind != EventKindError || payload.SessionID != first.SessionID || payload.Code != string(CodeTranscriptSaveFailed) {
+						continue
+					}
+					assert.NotEmpty(t, strings.TrimSpace(payload.Message), "joining refusal is visible in the affected chat")
+					w.cancel()
+					<-w.done
+					assert.Len(t, p.snapshot(), 2, "the failed joining input must not cause another provider request")
+					for _, call := range p.snapshot() {
+						assert.NotContains(t, strings.Join(call.texts, "\n"), newInput.Content, "the refused text must not be sent to a provider")
+					}
+					return
+				case <-ctx.Done():
+					t.Fatalf("no visible save refusal for the joining input; provider request count=%d", len(p.snapshot()))
+				}
+			}
+		})
+	}
+}
+
+// A directory at the lock-file path blocks the real write even as root, while
+// leaving meta.json and other transcript files readable and intact.
+func choiceRetentionBlockPickWrite(t *testing.T, f *choiceExtFixture, sid string) {
+	t.Helper()
+	path := fileutil.SidecarLockPath(filepath.Join(f.store.BaseDir(), sid, "meta.json"))
+	original, blocked := path+".fixture-original", path+".fixture-blocked"
+	require.NoError(t, os.Rename(path, original), "the initial pick has a real on-disk write lock")
+	dirInstalled := false
+	t.Cleanup(func() {
+		if dirInstalled {
+			assert.NoError(t, os.Rename(path, blocked), "move the fixture's directory out of the way")
+		}
+		assert.NoError(t, os.Rename(original, path), "restore the original lock path")
+	})
+	require.NoError(t, os.Mkdir(path, 0o700))
+	dirInstalled = true
+	meta, err := f.store.GetMeta(sid)
+	require.NoError(t, err, "this is a saved-choice write fault, not a read fault")
+	require.Equal(t, session.ModelPick{Provider: choiceP2, Model: choiceX}, meta.ModelPick)
+}
+
+func TestModelChoice2162Row33_BackgroundResultKeepsPickWithLightRoutingOn(t *testing.T) {
+	const lightProvider, lightModel = "scope-retained-light-provider", "scope-retained-light-model"
+	f, p := newChoiceRetentionFixture(t, nil)
+	f.stopLoop()
+	f.cfg.Providers = append(f.cfg.Providers, &config.ModelConfig{
+		Provider: lightProvider, Protocol: "openai-compatible", Custom: true,
+		APIBase: p.endpoint(t, lightProvider, nil), Model: lightModel, Models: []string{lightModel},
+	})
+	f.cfg.Agents.Defaults.Routing = &config.RoutingConfig{Enabled: true, LightModel: lightModel, Threshold: 0.99}
+	f.open(t)
+	control := choiceChat(f.chatSession(t), "light-control", "", "")
+	f.turn(t, control)
+	got := p.snapshot()
+	require.Len(t, got, 1)
+	require.Equal(t, choiceExtExpected(lightProvider, lightModel, choiceExtLimit), got[0].pair, "positive control: light routing selects a different provider when unpicked")
+	first := choiceChat(f.chatSession(t), "light-with-choice", choiceP2, choiceX)
+	f.turn(t, first)
+	choiceRetentionRequirePicked(t, p, 1, "person picked a model with light routing on", first.Content)
+	const token = "[scope2162:small-background-result]"
+	wake := choiceRetentionBackground(t, f, first, token)
+	f.turn(t, wake)
+	choiceRetentionRequirePicked(t, p, 2, "background result must not fall through to the light provider", token)
+}
+
+func choiceRetentionRequirePicked(t *testing.T, p *choiceRetentionPeer, before int, label, content string) choiceRetentionCall {
+	t.Helper()
+	got := p.snapshot()[before:]
+	require.Len(t, got, 1, "%s: exactly one provider request", label)
+	assert.Equal(t, choiceExtExpected(choiceP2, choiceX, choiceExtClamped), got[0].pair, "%s: provider, model and answer limit", label)
+	assert.Contains(t, strings.Join(got[0].texts, "\n"), content, "%s: actual producer input in the request", label)
+	return got[0]
 }
 
 func choiceRetentionReceive(t *testing.T, ctx context.Context, b *bus.MessageBus) bus.InboundMessage {

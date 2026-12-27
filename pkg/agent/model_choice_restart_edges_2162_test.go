@@ -8,6 +8,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/elicify-ai/omnipus/pkg/bus"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/steer"
 	"github.com/stretchr/testify/assert"
@@ -103,6 +104,13 @@ func choiceRestartWithReports(t *testing.T, modelRemoved, twoChats bool) {
 			t.Fatalf("timed out waiting for %d pending recovered helper results: %v", len(children), ctx.Err())
 		}
 	}
+	// Retry recovery synchronously, then mark the end of the inbound stream it
+	// could have published. The marker is never sent to any model.
+	require.NoError(t, r.Run(ctx))
+	const endOfRecovery = "fixture-end-of-recovery"
+	require.NoError(t, f.bus.PublishInbound(ctx, bus.InboundMessage{Content: endOfRecovery}))
+	gotNext := choiceRetentionReceive(t, ctx, f.bus)
+	assert.Equal(t, endOfRecovery, gotNext.Content, "no second recovery wake after consuming every expected result; got session=%s message_id=%s", gotNext.AsyncTranscriptSessionID, gotNext.Metadata["steer_message_id"])
 	if modelRemoved {
 		p.assertCalls(t, "report-a")
 		f.turn(t, choiceChat(idA, "recover-with-valid-model", choiceP1, choiceDefault))
