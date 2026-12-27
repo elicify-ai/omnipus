@@ -131,7 +131,8 @@ func TestDedicatedReleaseBudgetRetainsStrictMixedAndMismatchExpiry(t *testing.T)
 				if variant == "following text" {
 					q.submit(false, releaseBudgetFrame("text", seq+1, barrier))
 				}
-				want := []string{press}
+				want := make([]string, 1, 2)
+				want[0] = press
 				if variant == "other held key" {
 					want = []string{"key_down", press}
 				}

@@ -72,7 +72,9 @@ func TestOldBrowserInputProtocolPublishesScopedReloadState(t *testing.T) {
 			if !f.conn.canSendFrame(out) {
 				continue
 			}
-			var header struct{ Type string }
+			var header struct {
+				Type string `json:"type"`
+			}
 			require.NoError(t, json.Unmarshal(out.data, &header))
 			switch header.Type {
 			case "browser_input_state":

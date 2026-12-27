@@ -19,11 +19,11 @@ func goldenInputPacket(t *testing.T, name string) ([]byte, json.RawMessage) {
 	t.Helper()
 	var fixture struct {
 		Packets []struct {
-			Name    string
-			Length  int
-			Hex     string
-			Message json.RawMessage
-		}
+			Name    string          `json:"name"`
+			Length  int             `json:"length"`
+			Hex     string          `json:"hex"`
+			Message json.RawMessage `json:"message"`
+		} `json:"packets"`
 	}
 	raw, err := os.ReadFile("../../../../contracts/testdata/browser-input-v2-packets.json")
 	require.NoError(t, err)
@@ -77,8 +77,8 @@ func TestInputBinaryReadsOnlyExactVersionTwoPacket(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, golden, encoded)
 	for size := 0; size < len(golden); size++ {
-		_, err := DecodeInputPacket(golden[:size])
-		require.ErrorIs(t, err, errInputBinary, "truncated at byte %d", size)
+		_, decodeErr := DecodeInputPacket(golden[:size])
+		require.ErrorIs(t, decodeErr, errInputBinary, "truncated at byte %d", size)
 	}
 	v1 := append([]byte(nil), golden...)
 	v1[3] = 1
@@ -115,8 +115,8 @@ func openInputFeedbackConnection(t *testing.T, protocol string, sink func(contex
 			t.Error("input peer teardown did not join")
 		}
 		if client != nil {
-			if err := client.Close(); err != nil {
-				t.Error(err)
+			if closeErr := client.Close(); closeErr != nil {
+				t.Error(closeErr)
 			}
 		}
 	})

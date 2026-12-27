@@ -24,7 +24,7 @@ func TestDedicatedInputJoinsHeldReleaseBeforeFreshWork(t *testing.T) {
 			// This optional interface keeps the other RED tests buildable before
 			// the peer exposes its held-input drain hook.
 			type heldReleasePeer interface {
-				SetHeldRelease(func(context.Context, context.Context) error)
+				SetHeldRelease(release func(ctx, retired context.Context) error)
 			}
 			events := make(chan string, 16)
 			f := openInputFeedbackConnection(t, InputBinaryProtocol, func(ctx context.Context, frame generated.BrowserInputFrame) {

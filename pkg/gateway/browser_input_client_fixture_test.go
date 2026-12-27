@@ -136,7 +136,9 @@ func (c *gatewayInputClient) next(t *testing.T) []byte {
 			if !c.fixture.conn.canSendFrame(out) {
 				continue
 			}
-			var header struct{ Type string }
+			var header struct {
+				Type string `json:"type"`
+			}
 			require.NoError(t, json.Unmarshal(out.data, &header))
 			if header.Type == "browser_input_state" {
 				t.Fatalf("input ended with a connection state instead of feedback: %s", out.data)
