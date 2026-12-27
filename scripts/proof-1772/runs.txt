@@ -51,6 +51,11 @@
 #done back-phone release*3,E*3,ours*10 gateway ROWS="back button: a chat|at phone width" bash scripts/proof-1772/back.sh
 #done back-wide release*3,E*3,ours*10 gateway ROWS="back button.*at a wide screen" bash scripts/proof-1772/back.sh
 # the same trial with rows that are really tall
-earlier-trial-two E*2,ours gateway CASE=earlier PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#done earlier-trial-two E*2,ours gateway CASE=earlier PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
 # a helper's collapsed line is expanded and collapsed, twenty shapes per pass
-expand-shapes release*3,ours*2 gateway npx playwright test scripts/proof-1772/expand.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#done expand-shapes release*3,ours*2 gateway npx playwright test scripts/proof-1772/expand.spec.ts --config scripts/proof-1772/answer-end.config.ts
+# the Back rows with the corrected wheel check, and all side panel rows once
+back2-check ours check bash scripts/proof-1772/back-check.sh
+back2-phone release*3,ours*10 gateway ROWS="back button: a chat|at phone width" bash scripts/proof-1772/back.sh
+back2-wide release*3,ours*10 gateway ROWS="back button.*at a wide screen" bash scripts/proof-1772/back.sh
+panel-all-2 ours gateway bash scripts/proof-1772/panel.sh
