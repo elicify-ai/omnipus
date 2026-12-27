@@ -45,7 +45,7 @@ Step 0, one commit, before any other code; the Chief Architect sees it first.
 
 | Schema | New / changed | File | Carries (required unless it says otherwise) |
 |---|---|---|---|
-| `ImageModel` | new | `contracts/components/schemas/ImageModel.yaml` | `provider`, `model`, `state` (`ready`, `unavailable`), and only with `unavailable` a `reason` (`provider_missing`, `not_connected`, `address_changed`). No origin is stored |
+| `ImageModel` | new | `contracts/components/schemas/ImageModel.yaml` | `provider`, `model`, `state` (`ready`, `unavailable`), and only with `unavailable` a `reason` (`provider_missing`, `not_connected`, `address_changed`). With two causes the first of this order counts. `provider_missing` also stands for a stored provider that cannot make pictures. No origin is stored |
 | `ImageModelUpdateRequest` | new | `…/ImageModelUpdateRequest.yaml` | `provider`, `model`, both required and not empty; nothing else |
 | `ImageModelList` | new | `…/ImageModelList.yaml` | `groups`, may be empty. Each: provider id, provider name, `list_failed` (yes: not loaded or failed; no: `models` is the complete list, even if empty), `models`. Each model: id, name, optional `can_change`. **Absent means unknown, never "no"** |
 | `ModelTokens` | changed | `…/ModelTokens.yaml` | Optional whole number `pictures`, 0 or more. `total` stays required; its description changes: with pictures it need not be the sum of the parts (dataset "Tokens", rows 3, 4, 6). Usage, `/stats/tokens` and the chat details use it |
@@ -310,7 +310,7 @@ All other accepted limits: ADR, "Accepted limits".
 
 **Requests to the provider:** 1 per tool call, 0 if a check fails or Stop comes before sending; never more.
 
-**Error messages of the setting:** 400 with `field`: `provider` "provider is required", "provider not configured" (unknown), "provider not connected" (signed out), "provider cannot make pictures", "provider uses its own address"; `model` "model is required".
+**Error messages of the setting:** 400 with `field`: `provider` "provider is required", "provider not configured" (unknown), "provider not connected" (signed out), "provider cannot make pictures", "provider uses its own address"; `model` "model is required", "model must be at most 256 characters".
 
 **Limits:**
 
