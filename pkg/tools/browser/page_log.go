@@ -127,8 +127,9 @@ type pageLog struct {
 	// drives are the times in which a person drove the browser with this page
 	// open. What the page wrote and loaded then is not kept.
 	drives []drive
-	// personal holds the numbers of the requests of these times, over all pages.
-	personal map[int]bool
+	// personal holds the numbers of the last requests of these times, over all
+	// pages, and nothing else is kept of them.
+	personal []int
 }
 
 // drive is one time in which a person drove. until is zero while they still do.
@@ -169,11 +170,23 @@ func (l *pageLog) driven(held bool, at time.Time) {
 	}
 	l.messages = slices.DeleteFunc(l.messages, func(m pageMessage) bool { return l.isPersonal(m.at) })
 	l.requests = slices.DeleteFunc(l.requests, func(r *pageRequest) bool {
-		if l.isPersonal(r.at) {
-			l.personal[r.number] = true
+		if !l.isPersonal(r.at) {
+			return false
 		}
-		return l.personal[r.number]
+		if l.byID[r.id] == r {
+			delete(l.byID, r.id)
+		}
+		l.leaveOut(r.number)
+		return true
 	})
+}
+
+// leaveOut keeps the number of a request that is not listed. The caller holds l.mu.
+func (l *pageLog) leaveOut(number int) {
+	if len(l.personal) == maxPageRequests {
+		l.personal = slices.Delete(l.personal, 0, 1)
+	}
+	l.personal = append(l.personal, number)
 }
 
 // isPersonal reports whether a person drove at that time. The caller holds l.mu.
@@ -221,7 +234,6 @@ var _ = watchBrowsers(browserWatcher{
 
 func newPageLog() *pageLog {
 	return &pageLog{
-		personal: make(map[int]bool),
 		byID:     make(map[network.RequestID]*pageRequest),
 		imitated: make(map[network.RequestID]bool),
 		seen:     make(map[cdp.FrameID]seenMessages),
@@ -408,7 +420,8 @@ func (l *pageLog) sent(source context.Context, e *network.EventRequestWillBeSent
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if first := l.byID[e.RequestID]; first != nil {
+	first := l.byID[e.RequestID]
+	if first != nil {
 		if e.RedirectResponse == nil {
 			return // told by two connections
 		}
@@ -423,11 +436,14 @@ func (l *pageLog) sent(source context.Context, e *network.EventRequestWillBeSent
 		kind: e.Type, started: e.Timestamp, imitated: l.imitated[e.RequestID],
 	}
 	delete(l.imitated, e.RequestID)
-	l.byID[r.id] = r
-	if l.isPersonal(r.at) {
-		l.personal[r.number] = true
+	// Sent on from a request that is not here: that one was the person's.
+	sentOn := first == nil && e.RedirectResponse != nil && len(l.drives) > 0
+	if sentOn || l.isPersonal(r.at) {
+		delete(l.byID, r.id)
+		l.leaveOut(r.number)
 		return
 	}
+	l.byID[r.id] = r
 	if len(l.requests) == maxPageRequests {
 		oldest := l.requests[0]
 		l.droppedRequests++
@@ -868,7 +884,7 @@ func requestDetails(c tabCall, tool string, number int) (text string, about map[
 			break
 		}
 	}
-	known, personal := number <= l.lastNumber, l.personal[number]
+	known, personal := number <= l.lastNumber, slices.Contains(l.personal, number)
 	l.mu.Unlock()
 	switch {
 	case !known:
