@@ -233,7 +233,7 @@ function defaultPcFactory(): RTCPeerConnection {
   return new RTCPeerConnection({ iceServers: [{ urls: DEFAULT_STUN_SERVER }] })
 }
 
-/** What the local description offers the other side so far. */
+/** What the local description offers the server so far. */
 interface LocalAddresses { // not-wire-format: local result of reading candidate lines; never serialized
   /** An address good enough to send the offer for. */
   usable: boolean
@@ -243,9 +243,24 @@ interface LocalAddresses { // not-wire-format: local result of reading candidate
   relay: boolean
 }
 
+/**
+ * The part of the offer whose addresses the server uses. All media share one
+ * connection, and the server takes its addresses only from the section named
+ * first in the BUNDLE group, or from the first section without a group. The
+ * browser gathers for each section separately, so an address elsewhere does
+ * not help.
+ */
+function addressSection(sdp: string): string {
+  const sections = sdp.split(/^(?=m=)/m).filter((part) => part.startsWith('m='))
+  if (sections.length === 0) return sdp
+  const mid = /^a=group:BUNDLE (\S+)/m.exec(sdp)?.[1]
+  if (mid === undefined) return sections[0]
+  return sections.find((section) => section.split(/\r?\n/).includes(`a=mid:${mid}`)) ?? ''
+}
+
 function readLocalAddresses(pc: RTCPeerConnection): LocalAddresses {
   const found: LocalAddresses = { usable: false, any: false, relay: false }
-  for (const line of (pc.localDescription?.sdp ?? '').split('\n')) {
+  for (const line of addressSection(pc.localDescription?.sdp ?? '').split('\n')) {
     // a=candidate:<foundation> <component> <transport> <priority> <address> <port> typ <type> …
     const fields = line.trim().toLowerCase().split(/\s+/)
     if (!fields[0].startsWith('a=candidate:') || fields.length < 8 || fields[6] !== 'typ') continue
