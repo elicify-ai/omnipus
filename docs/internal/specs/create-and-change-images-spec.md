@@ -698,7 +698,7 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 - **FR-34**: Each case MUST show exactly the text and link of "Error lines", live and after reopening; the link depends on the kind only.
 - **FR-35**: "Try again" MUST send one normal message for this one picture, to its chat, only on a click.
 - **FR-36**: An accepted Stop MUST close the door for showing at once: nothing that was not already handed over is shown or sent, no `media` is saved for it, and waiting calls of the turn MUST NOT start. What was handed over before stays.
-- **FR-37**: The request ends at today's hard cut (up to about 3 seconds after Stop), and its end MUST decide about the file. No complete answer by then: nothing saved or counted. Complete answer: check, save and count, and wait at most 10 seconds for it.
+- **FR-37**: The request ends at today's hard cut (up to about 3 seconds after Stop), and its end MUST decide about the file. No complete answer by then: nothing saved or counted. Complete answer: check, count and save. Checking and counting take at most 10 seconds together. Saving is always tried; on a stuck disk it can take longer.
 - **FR-38**: If saving fails, only the file just created MUST be removed, and the picture MUST be counted.
 
 **Counting**
