@@ -253,8 +253,13 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 	}
 	defer state.finishWebRTCOffer(epoch)
 	currentOrigin := func() bool { return state.webRTCRequestOriginCurrent(request) }
+	// answered is set once the panel got an answer to this offer, or the reason
+	// why there is none.
+	answered := false
 	send := func(frame any, sessionID, kind string) bool {
-		return wc.sendCriticalScopedGen(frame, dropContext(sessionID, viewerID, kind), request.attachment.ctx, currentOrigin)
+		sent := wc.sendCriticalScopedGen(frame, dropContext(sessionID, viewerID, kind), request.attachment.ctx, currentOrigin)
+		answered = answered || sent
+		return sent
 	}
 	var frame generated.BrowserWebRTCOfferFrame
 	if err := json.Unmarshal(data, &frame); err != nil {
@@ -273,6 +278,17 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 		send(operationErrorStatus(sessID, "browser_webrtc_offer: valid offer_id and paired capture claims are required"), sessID, "webrtc-offer-invalid-claims")
 		return
 	}
+	// An offer that ends any other way was discarded before it became the live
+	// connection. Without a word the panel would wait for its answer.
+	defer func() {
+		if answered {
+			return
+		}
+		reason := "offer_superseded"
+		wc.sendCriticalScopedGen(generated.BrowserWebRTCStateFrame{
+			Type: string(generated.WsFrameTypeBrowserWebrtcState), SessionId: &sessID, Available: true, Reason: &reason, OfferId: frame.OfferId,
+		}, dropContext(sessID, viewerID, "webrtc-state:"+reason), request.attachment.ctx, func() bool { return state.webRTCOfferDiscardReportable(request) })
+	}()
 	sendState := func(available, active, audio bool, reason string, cause error) {
 		status := generated.BrowserWebRTCStateFrame{Type: string(generated.WsFrameTypeBrowserWebrtcState), SessionId: &sessID, Available: available}
 		if active {
@@ -437,6 +453,7 @@ func (h *BrowserWSHandler) handleWebRTCOffer(
 		cs.CleanupViewerOffer(viewerHandle)
 		return
 	}
+	answered = true
 	stats := cs.Stats()
 	active := generated.BrowserWebRTCStateFrame{Type: string(generated.WsFrameTypeBrowserWebrtcState), SessionId: &sessID, Available: true, Active: boolPtr(true)}
 	if stats.HasAudio {
