@@ -124,6 +124,11 @@ type fixtureCDPInputHook func(method string, params map[string]json.RawMessage) 
 
 func newViewportCDPEndpointWithInput(t *testing.T, pending bool, holdMethods []string, inputHook fixtureCDPInputHook, metricsHooks ...func(int, int, float64)) (string, func(int, int, float64), <-chan struct{}, <-chan struct{}, *cdpAnswerHold) {
 	t.Helper()
+	return newViewportCDPEndpointWithTarget(t, pending, holdMethods, inputHook, nil, metricsHooks...)
+}
+
+func newViewportCDPEndpointWithTarget(t *testing.T, pending bool, holdMethods []string, inputHook fixtureCDPInputHook, targetID func() string, metricsHooks ...func(int, int, float64)) (string, func(int, int, float64), <-chan struct{}, <-chan struct{}, *cdpAnswerHold) {
+	t.Helper()
 	hold := newCDPAnswerHold(holdMethods...)
 	lifetime, cancel := context.WithCancel(context.Background())
 	var observationMu sync.Mutex
@@ -170,6 +175,9 @@ func newViewportCDPEndpointWithInput(t *testing.T, pending bool, holdMethods []s
 			switch command.Method {
 			case "Target.createTarget":
 				result["targetId"] = "verified-target"
+				if targetID != nil {
+					result["targetId"] = targetID()
+				}
 			case "Target.createBrowserContext":
 				result["browserContextId"] = "fixture-context"
 			case "Target.attachToTarget":

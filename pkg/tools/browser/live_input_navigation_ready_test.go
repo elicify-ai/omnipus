@@ -45,7 +45,9 @@ func TestLiveInputBackWorksWithoutReadyPicture(t *testing.T) {
 			})
 			lv.viewers["viewer"] = struct{}{}
 			reg := &LiveViewRegistry{mgr: lv.mgr, views: map[string]*LiveView{lv.sessionID: lv}}
-			if scenario != "missing" {
+			if scenario == "missing" {
+				lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: lv.tabCtx, targetID: "input-fixture-target"}}}
+			} else {
 				installInputTestPicture(t, lv)
 				cs := lv.mgr.CaptureSessionForPanel(lv.sessionID)
 				if scenario == "stale" {
