@@ -713,7 +713,7 @@ Server acceptance (added 27 December 2026; the numbers K1 to K16 are only for th
 | K9d | "Back" was pressed twice quickly | A click arrives before both commands, two rounds ahead | It runs once, after the second "Back" | S11 |
 | K9e | A click is sent just before "Back" | "Back" arrives first, the click after it | The click is not carried out; M2 names the click's own, lower `control_epoch`; the connection stays up and the next click runs. A mere mouse movement in the same place is not reported | S11 |
 | K10 | Two older inputs wait | "Back" discards them | M2 with the old `control_epoch` | S11 |
-| K11 | More than 100 clicks or keys within one second | The limit refuses one | It is reported as dropped, never as finished: after all earlier ones have ended and before any M1 with a higher number. Several refused with no accepted input between them give one M2 with the highest number | S3, S12 |
+| K11 | More than 100 clicks or keys within one second | The limit refuses one | It is reported as dropped, never as finished: after all earlier ones have ended and before any M1 with a higher number. Several refused with no accepted input between them give one M2 with the highest number. Example: 5 refused, 6 and 7 accepted, 8 refused gives M2 for 5, then 6 and 7 run, then M2 for 8 | S3, S12 |
 | K12 | An offer has become the live connection | The server throws away another offer | M5 names only the other one | S7, S13 |
 | K13 | Every new picture is refused | Time passes | The number of repeats stays inside the existing limit | S6, S14 |
 | K14 | A mouse press without a picture size, then a complete one | Both arrive | Only the first is refused; M1 reaches the second | S17 |
@@ -745,6 +745,6 @@ Inputs that haven't started wait in order for at most 3 s; then they are dropped
 
 **The server answers on the ordered input channel** (protocol `omnipus.input.v2`): up to which input it is finished, also for refused ones, and whether waiting ones were dropped. An open page with the old protocol is told to reload.
 
-**Unchanged:** two connections per viewer, one ordered channel and one for hover positions; no input through the WebSocket or the media connection; no fallback and no double sending; drag movement stays ordered with the buttons; scroll steps may be added up, never thrown away except by the 3 s rule; the input connection gives no additional rights.
+**Unchanged:** two connections per viewer, one ordered channel and one for hover positions; no input through the WebSocket or the media connection; no fallback and no double sending; drag movement stays ordered with the buttons; scroll steps may be added up, never thrown away except by the 3 s rule, the limit on inputs per second, a full queue or a command such as "Back"; the input connection gives no additional rights.
 
 **Catch:** while the picture is interrupted, the page may already look different from what the person sees. A click can then hit something else. This was accepted so that the view always reacts; the picture is dimmed once it has been missing for 2 s.
