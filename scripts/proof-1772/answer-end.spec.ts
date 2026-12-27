@@ -30,6 +30,11 @@ const LAST_WORD = 'ANSWERENDSHERE'
 const PANEL = process.env.PANEL === 'library' ? 'library' : 'browser'
 const SECOND = process.env.SECOND === 'yes'
 const STEPS = (process.env.STEPS ?? '0').split(',').map(Number)
+// CASE=earlier: no answer is running. A panel was open once before while the list
+// moved under it, older messages have been loaded since, and the person reads
+// below a stretch whose rows were never drawn. The position noted under the first
+// panel lies in that stretch.
+const CASE = process.env.CASE === 'earlier' ? 'earlier' : 'steps'
 const WINDOW_MS = 25
 const VALID_WANTED = 3
 const TRIES_MAX = 6
@@ -48,6 +53,10 @@ interface Recorder {
   follow(): void
   trace: [number, number, number, number | null][]
   following: boolean
+  /** The highest place a row was ever drawn at, counted from the end of the content. */
+  drawnFromEnd: number
+  /** The last scroll position while the app was not the first thing in the page (a menu or panel lay before it). */
+  noted: number | null
   onEnd?: () => void
 }
 declare global { interface Window { __rec: Recorder; __finishAnswer(): Promise<void> } }
@@ -72,6 +81,23 @@ function installRecorder(lastWord: string, listSel: string) {
       })
     }
   }
+  rec.drawnFromEnd = 0
+  rec.noted = null
+  document.addEventListener('scroll', event => {
+    const list = event.target instanceof Element && event.target.matches(listSel) ? event.target : null
+    const app = list?.closest('body > *')
+    if (list && app && app !== document.body.firstElementChild) rec.noted = list.scrollTop
+  }, true)
+  const watchDrawn = () => {
+    const list = document.querySelector<HTMLElement>(listSel)
+    const first = list?.querySelector<HTMLElement>('[data-index]')
+    if (list && first) {
+      const top = first.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop
+      rec.drawnFromEnd = Math.max(rec.drawnFromEnd, list.scrollHeight - top)
+    }
+    requestAnimationFrame(watchDrawn)
+  }
+  requestAnimationFrame(watchDrawn)
   const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))
   const lineTop = () => {
     let element = rec.line
@@ -215,6 +241,41 @@ async function openPanel(page: Page) {
   await expect(page.getByTestId('panel-close'), 'SETUP: the panel can be closed').toBeVisible()
 }
 
+type Rows = [shape: string, count: number, bytes: number][]
+
+/** Few rows, very different heights: about 70 px next to several thousand. */
+function mixedRows(): Rows {
+  const rows: Rows = [['varied', 60, 0], ['tools', 25, 320], ['varied', 35, 0]]
+  for (let i = 0; i < 9; i += 1) rows.push(['text', 1, 9000 + 1500 * (i % 4)], ['varied', 1 + (i % 3), 0], ['tools', 1 + (i % 2), 320])
+  return rows
+}
+
+async function openChat(page: Page, gateway: GatewayProcess, finish: () => void, rows = mixedRows()) {
+  const ids = await createTerminalSession(gateway)
+  await gateway.kill9()
+  gateway.assertStoppedForFixture()
+  const seed = process.env.OMNIPUS_CHAT_HISTORY_SEED_BINARY
+  if (!seed) throw new Error('SETUP: the tool that writes the saved chat is missing')
+  let start = 0
+  for (const [shape, count, bytes] of rows) {
+    execFileSync(seed, ['--sessions-root', path.join(gateway.homeDir, 'sessions'), '--session', ids.session.id, '--label', 'end',
+      '--count', String(count), '--start', String(start), '--shape', shape, '--body-bytes', String(bytes)])
+    start += count
+  }
+  await gateway.restart()
+
+  await page.exposeFunction('__finishAnswer', finish)
+  await page.addInitScript(`(${installRecorder.toString()})(${JSON.stringify(LAST_WORD)}, ${JSON.stringify(LIST)})`)
+  await page.goto(gateway.baseURL)
+  await page.locator('#login-username').pressSequentially(gateway.adminUsername)
+  await page.locator('#login-password').pressSequentially(gateway.adminPassword)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.locator('#login-username'), 'SETUP: signed in').toBeHidden({ timeout: 20_000 })
+  await openSessionByDeepLink(page, ids.session.id, gateway.baseURL)
+  await expect(page.locator(`${LIST} [data-index]`).first(), 'SETUP: the saved chat is open').toBeVisible({ timeout: 20_000 })
+  await page.waitForTimeout(1500)
+}
+
 async function startAnswer(page: Page, model: HeldStreamProvider, n: number, second: boolean) {
   const record = model.evidence.promptRecords.find(entry => entry.promptIncludes === answerPrompt(n))!
   await chatInput(page).fill(answerPrompt(n))
@@ -226,7 +287,7 @@ async function startAnswer(page: Page, model: HeldStreamProvider, n: number, sec
   await expect(chatInput(page), 'SETUP: the second message is sent').toHaveValue('')
 }
 
-for (const step of STEPS) {
+for (const step of CASE === 'steps' ? STEPS : []) {
   test(`${PANEL}, second message ${SECOND ? 'waiting' : 'none'}, answer ends ${step} ms after closing`, async ({ page }) => {
     test.setTimeout(420_000)
     const total = 2 + TRIES_MAX
@@ -243,34 +304,8 @@ for (const step of STEPS) {
     let gateway: GatewayProcess | undefined
     try {
       gateway = await GatewayProcess.start({ apiBase: model.url, model: E2E_FALLBACK.model, adminUsername: 'panel-reader' })
-      const ids = await createTerminalSession(gateway)
-      await gateway.kill9()
-      gateway.assertStoppedForFixture()
-      const seed = process.env.OMNIPUS_CHAT_HISTORY_SEED_BINARY
-      if (!seed) throw new Error('SETUP: the tool that writes the saved chat is missing')
-      let start = 0
-      // Few rows, very different heights: about 70 px next to several thousand.
-      const rows: [string, number, number][] = [['varied', 60, 0], ['tools', 25, 320], ['varied', 35, 0]]
-      for (let i = 0; i < 9; i += 1) rows.push(['text', 1, 9000 + 1500 * (i % 4)], ['varied', 1 + (i % 3), 0], ['tools', 1 + (i % 2), 320])
-      for (const [shape, count, bytes] of rows) {
-        execFileSync(seed, ['--sessions-root', path.join(gateway.homeDir, 'sessions'), '--session', ids.session.id, '--label', 'end',
-          '--count', String(count), '--start', String(start), '--shape', shape, '--body-bytes', String(bytes)])
-        start += count
-      }
-      await gateway.restart()
-
       let current = 0
-      await page.exposeFunction('__finishAnswer', () => { model.release(answerPrompt(current)) })
-      await page.addInitScript(`(${installRecorder.toString()})(${JSON.stringify(LAST_WORD)}, ${JSON.stringify(LIST)})`)
-      await page.goto(gateway.baseURL)
-      await page.locator('#login-username').pressSequentially(gateway.adminUsername)
-      await page.locator('#login-password').pressSequentially(gateway.adminPassword)
-      await page.getByRole('button', { name: 'Sign in' }).click()
-      await expect(page.locator('#login-username'), 'SETUP: signed in').toBeHidden({ timeout: 20_000 })
-      await openSessionByDeepLink(page, ids.session.id, gateway.baseURL)
-      await expect(page.locator(`${LIST} [data-index]`).first(), 'SETUP: the saved chat is open').toBeVisible({ timeout: 20_000 })
-      await page.waitForTimeout(1500)
-
+      await openChat(page, gateway, () => model.release(answerPrompt(current)))
       const loaded = await place(page)
       await goToEnd(page)
 
@@ -330,3 +365,114 @@ for (const step of STEPS) {
     }
   })
 }
+
+/** The way a person opens it on a phone: the panels menu of the workspace, or the browser button below the message box. */
+async function openLikeAPerson(page: Page, panel: 'library' | 'browser') {
+  if (panel === 'browser') {
+    await page.getByRole('button', { name: 'Open browser', exact: true }).click({ timeout: 15_000 })
+  } else {
+    await page.getByRole('button', { name: 'Open panels menu' }).click({ timeout: 15_000 })
+    await page.waitForTimeout(400)
+    await page.getByRole('menuitem', { name: 'Library', exact: true }).click({ timeout: 15_000 })
+  }
+  await expect(page.locator(`#side-panel-title-${panel}`), 'SETUP: the panel is open').toBeVisible({ timeout: 20_000 })
+}
+
+async function closeLikeAPerson(page: Page) {
+  const back = page.locator('[data-testid="panel-back"]:visible')
+  await (await back.count() ? back.first() : page.getByTestId('panel-close')).click()
+  await expect(page.getByTestId('side-panel'), 'SETUP: the panel is closed').toHaveCount(0)
+}
+
+test.describe('a panel was open before', () => {
+  test.use({ hasTouch: true, isMobile: true })
+  if (CASE !== 'earlier') return
+  test(`${PANEL}, noted position in a stretch never drawn`, async ({ page }, testInfo) => {
+    test.setTimeout(240_000)
+    const model = await startHeldStreamProvider({
+      promptIncludes: 'unused', chunkIntervalMs: 40,
+      chunkText: '\n\nA made-up paragraph of the running answer.',
+      releaseText: `\n\n${LAST_WORD}`,
+      scripts: [{ promptIncludes: answerPrompt(1), behavior: 'hold' as const }],
+    })
+    let gateway: GatewayProcess | undefined
+    try {
+      gateway = await GatewayProcess.start({ apiBase: model.url, model: E2E_FALLBACK.model, adminUsername: 'panel-reader' })
+      // From old to new: very tall rows, then rows of very different heights, then short ones.
+      await openChat(page, gateway, () => {}, [['text', 120, 8000], ['varied', 60, 0], ['tools', 12, 320], ['varied', 8, 0]])
+      await goToEnd(page)
+
+      // The first panel, through the menu: an answer comes in and ends while it covers the chat.
+      await startAnswer(page, model, 1, false)
+      await openLikeAPerson(page, 'library')
+      await page.waitForTimeout(1000)
+      model.release(answerPrompt(1))
+      await page.waitForTimeout(700)
+      await closeLikeAPerson(page)
+      await goToEnd(page)
+      const noted = await page.evaluate(() => window.__rec.noted)
+      expect(noted, 'SETUP: the list moved while a menu or panel lay before it').not.toBeNull()
+
+      // Up through the chat until enough is loaded and the noted position lies in a stretch never drawn.
+      const fresh = () => page.evaluate(sel => {
+        const list = document.querySelector<HTMLElement>(sel)!
+        return { end: list.scrollHeight - window.__rec.drawnFromEnd, sh: list.scrollHeight, st: list.scrollTop, ch: list.clientHeight }
+      }, LIST)
+      const enough = (at: { end: number; sh: number; ch: number }) => at.sh >= 50_000 && noted! + at.ch + 1500 < at.end
+      const box = (await page.locator(LIST).boundingBox())!
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      for (let i = 0; i < 500 && !enough(await fresh()); i += 1) {
+        await page.mouse.wheel(0, -300)
+        await page.waitForTimeout(40)
+      }
+      await page.waitForTimeout(800)
+      const top = await fresh()
+      console.log(`setup: noted ${noted}, never drawn above ${Math.round(top.end)}, height ${top.sh}, reading at ${Math.round(top.st)}`)
+      expect(enough(top), 'SETUP: the noted position lies in a stretch never drawn').toBe(true)
+      // Down again by hand, to a place clearly below that stretch.
+      for (let i = 0; i < 12; i += 1) {
+        await page.mouse.wheel(0, 400)
+        await page.waitForTimeout(50)
+      }
+      await page.waitForTimeout(1500)
+      const line = await pickLine(page)
+      const last = await fresh()
+      expect(enough(last), 'SETUP: the noted position still lies in a stretch never drawn').toBe(true)
+      expect(last.st, 'SETUP: the person reads below that stretch').toBeGreaterThan(last.end)
+      expect(await page.evaluate(() => window.__rec.noted), 'SETUP: the noted position is still the one from the first panel').toBe(noted)
+
+      const before = await page.evaluate(() => window.__rec.shot())
+      await page.evaluate(() => window.__rec.follow())
+      await openLikeAPerson(page, PANEL)
+      const opened = await page.evaluate(() => performance.now())
+      await page.waitForTimeout(2500)
+      const open = await page.evaluate(() => window.__rec.shot())
+      const close = await page.evaluate(() => performance.now())
+      await closeLikeAPerson(page)
+      await page.waitForTimeout(1000)
+      const at1 = await page.evaluate(() => window.__rec.shot())
+      await page.waitForTimeout(4000)
+      const at5 = await page.evaluate(() => window.__rec.shot())
+      const trace = (await page.evaluate(() => { window.__rec.following = false; return window.__rec.trace })).map(([at, st, sh, moved]) => [Math.round(at - close), Math.round(st), sh, moved] as const)
+      const movedOpen = Math.max(0, ...trace.filter(([at]) => at <= 0).map(([, st]) => Math.abs(st - Math.round(before.st))))
+      const jumped = movedOpen > 1 || [at1, at5].some(shot => shot.moved === null || Math.abs(shot.moved) > 1)
+      // Only now: how much taller are the rows at the noted position than the list had assumed?
+      const heights = await page.evaluate(async ([sel, target]) => {
+        const list = document.querySelector<HTMLElement>(sel)!
+        const heightBefore = list.scrollHeight
+        list.scrollTop = target
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        const rows = [...list.querySelectorAll('[data-index]')].map(row => Math.round(row.getBoundingClientRect().height))
+        return { rows, grown: list.scrollHeight - heightBefore }
+      }, [LIST, noted!] as [string, number])
+      console.log(`TRY ${JSON.stringify({ version: process.env.PROOF_VERSION ?? '?', earlier: true, panel: PANEL, try: testInfo.repeatEachIndex + 1, jumped, noted: Math.round(noted!), neverDrawnAbove: Math.round(last.end), movedOpen, heights,
+        line: line.id, before, open, at1, at5, opened: Math.round(opened - close), trace })}`)
+      expect(model.evidence.errors, 'SETUP: the stand-in model saw only its own prompts').toEqual([])
+      expect(movedOpen, 'the list does not move while the panel is open').toBeLessThanOrEqual(1)
+      expect([at1.moved, at5.moved].map(moved => moved === null ? 'line gone' : Math.abs(moved) > 1 ? `${moved} px` : 'kept'), 'the line a person reads stays where it was within 1 px').toEqual(['kept', 'kept'])
+      expect(heights.grown, 'SETUP: the rows at the noted position are clearly taller than the list had assumed').toBeGreaterThan(1000)
+    } finally {
+      try { if (gateway) { await gateway.kill9(); await gateway.stop() } } finally { await model.close() }
+    }
+  })
+})

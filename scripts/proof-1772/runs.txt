@@ -35,11 +35,18 @@
 #done end-trial-second E gateway PANEL=browser SECOND=yes STEPS=-150,0,150 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
 #done end-trial-none E gateway PANEL=browser SECOND=no STEPS=-150,0,150 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
 # all steps from 300 ms before to 300 ms after closing, three tries each
-end-browser-second-before release,E,ours gateway PANEL=browser SECOND=yes STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
-end-browser-second-after release,E,ours gateway PANEL=browser SECOND=yes STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
-end-browser-none-before release,E,ours gateway PANEL=browser SECOND=no STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
-end-browser-none-after release,E,ours gateway PANEL=browser SECOND=no STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
-end-library-second-before release,E,ours gateway PANEL=library SECOND=yes STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
-end-library-second-after release,E,ours gateway PANEL=library SECOND=yes STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
-end-library-none-before release,E,ours gateway PANEL=library SECOND=no STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
-end-library-none-after release,E,ours gateway PANEL=library SECOND=no STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#later end-browser-second-before release,E,ours gateway PANEL=browser SECOND=yes STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#later end-browser-second-after release,E,ours gateway PANEL=browser SECOND=yes STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#later end-browser-none-before release,E,ours gateway PANEL=browser SECOND=no STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#later end-browser-none-after release,E,ours gateway PANEL=browser SECOND=no STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#later end-library-second-before release,E,ours gateway PANEL=library SECOND=yes STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#later end-library-second-after release,E,ours gateway PANEL=library SECOND=yes STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#later end-library-none-before release,E,ours gateway PANEL=library SECOND=no STEPS=-300,-250,-200,-150,-100,-50,0 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+#later end-library-none-after release,E,ours gateway PANEL=library SECOND=no STEPS=50,100,150,200,250,300 npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+# a panel was open before; the position noted then lies in rows never drawn: short trial
+earlier-trial-library E*2,ours gateway CASE=earlier PANEL=library npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+earlier-trial-browser E*2,ours gateway CASE=earlier PANEL=browser npx playwright test scripts/proof-1772/answer-end.spec.ts --config scripts/proof-1772/answer-end.config.ts
+# the Back button of the browser
+back-check ours check bash scripts/proof-1772/back-check.sh
+back-phone release*3,E*3,ours*10 gateway ROWS="back button: a chat|at phone width" bash scripts/proof-1772/back.sh
+back-wide release*3,E*3,ours*10 gateway ROWS="back button.*at a wide screen" bash scripts/proof-1772/back.sh

@@ -39,6 +39,9 @@ else:
         f"passed={counts['passed']} red={counts['failed'] - len(invalid)} invalid={len(invalid)}"
         f" skipped={counts['skipped']} not-run={counts['did not run']} flaky={counts['flaky']}"
     )
+back = sum("did not show after up to 5 Back presses" in line for line in invalid)
+if back:
+    print(f"  of the invalid ones, {back} never came back to the chat after 5 Back presses: may be a real fault")
 for title in invalid:
     print(f"  invalid: {title}")
 for line in red:

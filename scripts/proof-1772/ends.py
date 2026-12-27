@@ -13,6 +13,17 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
     if "TRY {" not in line:
         continue
     t = json.loads(line.split("TRY ", 1)[1])
+    if t.get("earlier"):
+        print(
+            f"  {t['panel']}, try {t['try']}: {'JUMP' if t['jumped'] else 'kept'}, list moved while open: {t['movedOpen']} px, line moved: {t['at5']['moved']} px"
+            f" | before: {shot(t['before'])} | open 2.5 s: {shot(t['open'])} | 1 s after: {shot(t['at1'])} | 5 s: {shot(t['at5'])}"
+            f" | noted position {t['noted']}, rows never drawn above {t['neverDrawnAbove']}, rows there {t['heights']['rows']} px, height grew by {t['heights']['grown']} px when drawn at the end"
+        )
+        for a, b in [(a, b) for a, b in zip(t["trace"], t["trace"][1:]) if abs(b[1] - a[1]) > 1 or abs(b[2] - a[2]) > 1][:8]:
+            print(f"      at {b[0]} ms: scrollTop {a[1]} -> {b[1]}, height {a[2]} -> {b[2]}, line moved {b[3]}")
+        entry = steps.setdefault("earlier panel", [0, 0, 0])
+        entry[1 if t["jumped"] else 0] += 1
+        continue
     state = f"INVALID ({t['invalid']})" if t.get("invalid") else "JUMP" if t["jumped"] else "kept"
     if t.get("invalid") and t["jumped"]:
         state += ", but the line moved"
@@ -30,6 +41,6 @@ for line in open(sys.argv[1], encoding="utf-8", errors="replace"):
     entry = steps.setdefault(t["step"], [0, 0, 0])
     entry[2 if t.get("invalid") else 1 if t["jumped"] else 0] += 1
 for step, (kept, jumped, invalid) in steps.items():
-    print(f"  step {step} ms: kept {kept}, jumped {jumped}, invalid {invalid}")
+    print(f"  step {step}: kept {kept}, jumped {jumped}, invalid {invalid}")
 if steps:
     print("  together: kept {}, jumped {}, invalid {}".format(*(sum(v[i] for v in steps.values()) for i in range(3))))
