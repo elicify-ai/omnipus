@@ -400,11 +400,10 @@ async function portRow(): Promise<HTMLElement> {
  * label"; "icon buttons name their target"; "Program fields name the
  * program").
  *
- * 'model-providers' is witnessed by its row's own heading "Providers" per
- * the team-lead ruling on the part-25 report (FR-001 names the section
- * "Providers" and the index entry "Model providers" opens that row, so the
- * heading is spec-named, not taken from the implementation; the marker
- * stays where it is in production).
+ * 'model-providers' is witnessed by its row's own "Model providers" block
+ * heading. The outer section is titled "Providers"; that section title is
+ * not the row's witness. The index entry "Model providers" opens the block
+ * with the same exact name, and its marker remains on that block.
  *
  * The locator (findSpecWitness, CHECK R9-01; ownership per CHECK R10-01)
  * binds each phrase by the row's WITNESS_KIND: a control by accessible role
@@ -546,8 +545,8 @@ const WITNESS_EXTRA_CONTROL_ROLES: Record<string, readonly WitnessControlRole[]>
  *    disclosure for that row; spec:544's naming rules). Its witness leg is
  *    role + exact accessible name ONLY — the own-text leg never applies
  *    (CHECK R10-01).
- *  - `heading` — the spec names the row by a heading: ruling B's
- *    "Providers" section heading for Model providers (FR-001), and the
+ *  - `heading` — the spec names the row by a heading: the row's own
+ *    "Model providers" block heading, and the
  *    protection/network/storage rows the map names by their row heading.
  *  - `name-line` — the spec names the row by a read-only value or the
  *    row's/group's own name line; these are the ONLY rows the own-text leg
@@ -599,7 +598,7 @@ const WITNESS_KINDS: Record<string, WitnessKind> = {
   'sign-out-other-browsers': 'control', // spec S2 / US-8 scenario 3: the "Sign out other browsers…" bulk control
   'signed-in-browsers': 'name-line', // spec line 466: the search entry's own name as the row's name line
   // heading rows — the map/ruling names the row by its heading
-  'model-providers': 'heading', // ruling B, FR-001: the row's own "Providers" heading
+  'model-providers': 'heading', // The row's own "Model providers" block heading.
   'connected-programs': 'heading', // S1: Connected programs
   'security-health': 'heading', // row 34: "Security health"
   'god-mode': 'heading', // row 59; D-9 row 8: "God Mode" (the action button carries "…")
@@ -784,7 +783,8 @@ function headingWitness(matches: Element[], row: Element): Element | null {
  *    control row.
  *  - heading: the heading role with the exact name; the row must carry its
  *    own heading, and the only tolerated outside match is the section-title
- *    h2 (ruling B's "Providers" against the FR-001 section title).
+ *    h2 when it has the same exact name. "Model providers" is witnessed
+ *    by its own block heading, not the differently named "Providers" h2.
  *  - name-line: the element whose OWN visible text is exactly the phrase —
  *    again all matches inside the marked row. Restricted to the rows
  *    WITNESS_KINDS lists as value/name-line rows, each citing its spec

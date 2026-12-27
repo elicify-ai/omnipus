@@ -103,9 +103,9 @@ async function fullyPainted(locator: Locator, label: string, substring?: string)
   expect(outside, `${label}: every glyph fits its rendered box, not merely its DOM/accessibility name`).toEqual([])
   return measured
 }
-async function noSidewaysScroll(page: Page) {
+async function noSidewaysScroll(page: Page, width = PHONE.width) {
   expect(await page.evaluate(() => ({ viewport: innerWidth, scroll: document.documentElement.scrollWidth })),
-    'R6: no whole-page horizontal scrolling at 390px').toEqual({ viewport: PHONE.width, scroll: PHONE.width })
+    `R6: no whole-page horizontal scrolling at ${width}px`).toEqual({ viewport: width, scroll: width })
 }
 async function contentBox(page: Page) {
   return page.getByRole('heading', { name: 'Skills & Tools', exact: true }).evaluate((heading) => {
@@ -193,7 +193,7 @@ async function touchTargets(scope: Locator) {
   return observations
 }
 
-for (const viewport of [DESKTOP, PHONE]) {
+for (const viewport of [DESKTOP, PHONE, ...[320, 375, 768].map((width) => ({ width, height: PHONE.height }))]) {
   test(`R1/R5: Skills & Tools wrapper and tab content match the reference at ${viewport.width}px`, async ({ browser, native }, info) => {
     await usingPage(browser, native, viewport, async (page) => {
       await openPage(page, native)
@@ -203,11 +203,11 @@ for (const viewport of [DESKTOP, PHONE]) {
       await attach(info, 'content-geometry', { outer, tabs, viewport })
       // Wireframe .st-wrap is a border-box 1080px cap including 24px gutters.
       expect(outer.width, 'R1: Skills content stops at the documented 1080px wrapper cap')
-        .toBeCloseTo(viewport.width === DESKTOP.width ? 1080 : PHONE.width, 0)
-      const margin = viewport.width === DESKTOP.width ? 24 : 16
+        .toBeCloseTo(Math.min(viewport.width, 1080), 0)
+      const margin = viewport.width >= 768 ? 24 : 16
       expect(tabs.left - outer.left, 'R5: reference left content gutter').toBeCloseTo(margin, 0)
       expect(outer.right - tabs.right, 'R5: reference right content gutter').toBeCloseTo(margin, 0)
-      if (viewport.width === PHONE.width) await noSidewaysScroll(page)
+      await noSidewaysScroll(page, viewport.width)
     })
   })
 }
@@ -256,6 +256,7 @@ test('R3: --sandbox is a single rendered line across phone and desktop wrap boun
       expect(chars.map((glyph) => glyph.char).join('')).toBe('--sandbox')
       const tops = chars.map((glyph) => glyph.top)
       expect(Math.max(...tops) - Math.min(...tops), `R3: --sandbox never splits into two lines at ${width}px`).toBeLessThanOrEqual(EPSILON)
+      if (width === 320) await noSidewaysScroll(page, width)
       receipts.push({ width, flag: chars })
     })
   }
@@ -294,12 +295,13 @@ for (const viewport of [DESKTOP, PHONE]) {
 
 test('CONTROL R4: next/previous still update the complete Calendar range across a year boundary', async ({ browser, native }) => {
   const workspace = await workspaceFor(native, 'mia')
-  await usingPage(browser, native, PHONE, async (page) => {
+  for (const viewport of [PHONE, DESKTOP]) await usingPage(browser, native, viewport, async (page) => {
     await page.goto(`${native.gateway.baseURL}/#/workspaces/${workspace.id}/calendar?at=${Date.UTC(2026, 11, 24, 12)}`)
     const toolbar = page.getByTestId('calendar-toolbar'), title = page.getByTestId('calendar-title')
     await expect(toolbar).toBeVisible()
     await toolbar.getByRole('button', { name: 'Go to next period', exact: true }).click()
     await expect(title).toHaveText(/Dec(?:ember)?\s+28,?\s+2026\s*[–—-]\s*Jan(?:uary)?\s+3,?\s+2027/)
+    await fullyPainted(title, `R4 complete year-crossing date at ${viewport.width}px`)
     await toolbar.getByRole('button', { name: 'Go to previous period', exact: true }).click()
     await expect(title).toHaveText(/Dec(?:ember)?\s+21\s*[–—-]\s*27,?\s+2026/)
   })

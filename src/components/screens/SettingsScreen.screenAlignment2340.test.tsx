@@ -97,6 +97,35 @@ describe('#2340 R3 — every Settings subsection introduction once', () => {
       'R3: the same person-only explanation is not printed in both shell and body').toHaveLength(1)
   })
 
+  it('Protection shows the prompt injection defense heading exactly once, regardless of case', async () => {
+    const { content } = await open('protection')
+    expect(within(content).getAllByRole('heading', { name: /^Prompt injection defense$/i }),
+      'one prompt injection defense title in the real shell and body').toHaveLength(1)
+  })
+
+  it('Data and retention prints its storage explanation exactly once', async () => {
+    const { content } = await open('data')
+    const paragraphs = Array.from(content.querySelectorAll('p')).map(text)
+    expect(paragraphs.filter((paragraph) => paragraph === 'What Omnipus stores on this server, and how long it keeps chats and memory.'),
+      'one storage explanation in the section introduction').toHaveLength(1)
+    expect(paragraphs.filter((paragraph) => paragraph === 'What Omnipus stores on this computer.'),
+      'the old storage introduction is not repeated inside Storage').toHaveLength(0)
+  })
+
+  it('Providers shows one Voice input heading and label without a second Integrations title', async () => {
+    const { content } = await open('providers')
+    expect(within(content).getAllByRole('heading', { name: /^Voice input$/i })).toHaveLength(1)
+    expect(within(content).getAllByText(/^Voice input$/i), 'the heading is the only Voice input label').toHaveLength(1)
+    expect(within(content).queryAllByRole('heading', { name: /^Integrations$/i })).toEqual([])
+    expect(within(content).getAllByRole('heading', { name: /^Model providers$/i })).toHaveLength(1)
+  })
+
+  it('Protection keeps the God Mode section title without the removed God-mode caption', async () => {
+    const { content } = await open('protection')
+    expect(within(content).getAllByRole('heading', { name: /^God Mode$/i })).toHaveLength(1)
+    expect(within(content).queryAllByText(/^God-mode$/i), 'no second hyphenated God-mode caption').toEqual([])
+  })
+
   it('CONTROL R3: preserves the Settings page title, section navigation and the one Limits introduction', async () => {
     const { content, transport } = await open('limits')
     expect(screen.getAllByRole('heading', { name: 'Settings' })).toHaveLength(1)

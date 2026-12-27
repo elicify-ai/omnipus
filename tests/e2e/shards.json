@@ -250,7 +250,8 @@
         "tests/e2e/mcp-learn-more-touch.spec.ts",
         "tests/e2e/library-active-workspace.spec.ts",
         "tests/e2e/library-search-filters.spec.ts",
-        "tests/e2e/screen-alignment-2340.spec.ts"
+        "tests/e2e/screen-alignment-2340.spec.ts",
+        "tests/e2e/screen-repair-boundaries-2340.spec.ts"
       ]
     },
     {
