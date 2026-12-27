@@ -16,6 +16,7 @@ import { saveChatChoice } from '@/lib/effort/chatEffortChoice'
 interface ModelOpening {
   key: string
   source: 'auto' | 'user' | 'sent'
+  followAgentDefault: boolean
   pendingMessageId: string | null
   historyComplete: boolean
   modelFilled: boolean
@@ -125,15 +126,18 @@ export function ModelPicker({
   // may replace an automatic default once; an empty page also completes it.
   // Picks and live sends win; later messages, pages and reconnects never re-seed.
   const modelOpening = useRef<ModelOpening>({
-    key: '', source: 'auto', pendingMessageId: null,
+    key: '', source: 'auto', followAgentDefault: false, pendingMessageId: null,
     historyComplete: false, modelFilled: false, lastUserMessageAt: null,
   })
   useEffect(() => {
     const opening = modelOpening.current
+    const sentSinceOpening = lastUserMessageAt !== null && lastUserMessageAt !== opening.lastUserMessageAt
+    if (sentSinceOpening) opening.followAgentDefault = false
     const seedKey = `${activeSessionId ?? ''}::${activeAgentId ?? ''}`
     if (seedKey !== opening.key) {
       const prevSession = opening.key.split('::')[0]
       opening.key = seedKey
+      if (activeSessionId !== prevSession) opening.followAgentDefault = false
       if (activeSessionId === '__pending') {
         opening.pendingMessageId = useChatStore.getState().pendingFirstSend?.clientMessageId ?? null
         return
@@ -152,9 +156,17 @@ export function ModelPicker({
       if (activeSessionId !== prevSession) opening.source = 'auto'
       else if (opening.source !== 'auto') return
 
-      opening.historyComplete = historyLoaded
+      opening.historyComplete = historyLoaded || opening.followAgentDefault
       opening.lastUserMessageAt = lastUserMessageAt
       opening.modelFilled = false
+      if (opening.followAgentDefault) {
+        // An explicit clear follows the new agent, not the transcript.
+        // A missing default may still arrive with the agents list later.
+        opening.modelFilled = activeAgentModel !== null
+        setNextEffort('', false)
+        setNextModel(activeAgentModel, activeAgentProvider)
+        return
+      }
       const { choice: storedChoice, failure } = readSessionModelChoice(activeSessionId)
       warnModelChoiceStorageFailure(failure)
       if (storedChoice) {
@@ -174,7 +186,6 @@ export function ModelPicker({
     }
     if (activeSessionId === '__pending' || opening.source !== 'auto') return
 
-    const sentSinceOpening = lastUserMessageAt !== null && lastUserMessageAt !== opening.lastUserMessageAt
     if (sentSinceOpening && nextModel) {
       opening.source = 'sent'
       return
@@ -209,6 +220,8 @@ export function ModelPicker({
     // Clearing is the user's own action, not a derived seed. Return to
     // auto-follow so a later agent-only change may apply its default.
     modelOpening.current.source = 'auto'
+    modelOpening.current.followAgentDefault = true
+    modelOpening.current.lastUserMessageAt = lastUserMessageAt
     // Clear the session's explicit choice at once; no send or response required.
     // Keep the field empty, using the agent default on send.
     // History and late agents must not refill it during this opening.
@@ -233,6 +246,7 @@ export function ModelPicker({
   const commitPair = useCallback((pair: { model: string; provider: string }) => {
     if (!pair.model) return
     modelOpening.current.source = 'user'
+    modelOpening.current.followAgentDefault = false
     setNextModel(pair.model, pair.provider || null, 'user')
   }, [setNextModel, modelOpening])
 
