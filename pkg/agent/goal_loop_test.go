@@ -14,6 +14,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -398,6 +399,47 @@ func TestGoalCommand_StatusAndClear(t *testing.T) {
 			t.Fatalf("%s: goal is still ACTIVE: %q", verb, after.Prompt)
 		}
 	}
+}
+
+func TestGoalCommand_StatusShowsTokensWithoutMoney(t *testing.T) {
+	t.Run("nonzero_session_cost", func(t *testing.T) {
+		al, _ := newGoalLoopTestLoop(t, &mockProvider{}, nil)
+		agentInst, _ := al.GetRegistry().GetAgent("native-agent")
+		store, sid := newGoalTestSession(t, al, agentInst.ID)
+		activateTestGoalRecord(t, sid, "Make the tests pass")
+
+		const tokens, cost = 120, 0.125
+		if err := store.AppendTranscript(sid, session.TranscriptEntry{
+			ID: "recorded-usage", Role: "assistant", Content: "Still working.",
+			Tokens: tokens, Cost: cost, Timestamp: time.Now().UTC(),
+		}); err != nil {
+			t.Fatalf("record session usage: %v", err)
+		}
+		meta, err := store.GetMeta(sid)
+		if err != nil {
+			t.Fatalf("read session usage: %v", err)
+		}
+		if meta.Stats.TokensTotal != tokens || meta.Stats.Cost != cost {
+			t.Fatalf("stored usage = %d tokens, cost %g; want %d tokens, cost %g", meta.Stats.TokensTotal, meta.Stats.Cost, tokens, cost)
+		}
+
+		opts := processOptions{
+			TranscriptStore: store, TranscriptSessionID: sid,
+			Channel: "webchat", ChatID: "c1", SessionKey: "sk1", UserInitiated: true,
+		}
+		reply, handled := al.handleCommand(context.Background(),
+			bus.InboundMessage{Content: "/goal status", UserInitiated: true}, agentInst, &opts)
+		if !handled {
+			t.Fatalf("/goal status was not handled: %q", reply)
+		}
+		const want = "Token spend (session, visible-only): 120 tokens"
+		if !slices.Contains(strings.Split(reply, "\n"), want) {
+			t.Errorf("/goal status reply = %q; want exact line %q", reply, want)
+		}
+		if strings.Contains(reply, "$") {
+			t.Errorf("/goal status reply contains a dollar sign: %q", reply)
+		}
+	})
 }
 
 func TestGoalCommand_AdmissionRefusal(t *testing.T) {
