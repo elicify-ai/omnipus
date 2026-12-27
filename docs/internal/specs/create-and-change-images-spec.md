@@ -15,7 +15,7 @@ Author: architect, Claude Opus 5.6
 
 The ADR holds the design and its reasons; "ADR D5" means decision D5 there.
 
-**Certainty.** OpenRouter answers were measured (ADR, "Context"). Answers from **OpenAI, Google, MiniMax and ChatGPT are Unmeasured**, marked **[U]**. Their tests use recorded real answers, never an invented shape.
+**Certainty.** Answers from OpenRouter and ChatGPT were measured (ADR, "Context"). Answers from **OpenAI, Google and MiniMax, and all error codes, are Unmeasured**, marked **[U]**. Their tests use recorded real answers, never an invented shape.
 
 ---
 
@@ -399,6 +399,16 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 - **When** the chat is `<way>`
 - **Then** each looks the same as live (way: reconnected, reopened, reached by scrolling up through older pages)
 
+**S-48 Another shape than asked** — US-1.2, Edge
+- **Given** the shape `<asked>` was asked, and the answer has 1536 × 1024 pixels
+- **When** the picture is saved
+- **Then** the text for the agent `<line>`, the screen shows the picture without a line about it, and no second picture is made
+
+| asked | line |
+|---|---|
+| square | holds "The picture is 1536 × 1024, not square as asked." |
+| landscape | holds no such line |
+
 ### Feature: Change a picture
 
 **S-08 "Change this picture" attaches the file** — US-2.1, Happy
@@ -620,7 +630,7 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 - **Then** no question is asked and the file is in "images" of the task's working folder
 
 **S-43 Create and change with every connection** — US-8.1, Happy
-- **Given** a recorded real answer of the connection: OpenRouter; **[U]** OpenAI key, ChatGPT, Google, `minimax`, `minimax-coding-plan`
+- **Given** a recorded real answer of the connection: OpenRouter, ChatGPT; **[U]** OpenAI key, Google, `minimax`, `minimax-coding-plan`
 - **When** a picture is created and then changed
 - **Then** address, method, sign-in, shape, quality and starting picture are what the test itself lists for it, and the file is valid
 
@@ -655,7 +665,7 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 
 **Calling the provider**
 - **FR-12**: Creating and changing MUST work with each offered connection.
-- **FR-13**: Each row MUST translate `shape` and `quality` for its provider and leave out what it does not support. MiniMax always gets a size.
+- **FR-13**: Each row MUST translate `shape` and `quality` for its provider and leave out what it does not support. MiniMax always gets a size. No provider's result is promised: if the saved picture has another shape than asked, the text for the agent MUST say so in one line, as in S-48. Square means that the sides differ by at most 5 %.
 - **FR-14**: One tool call MUST send at most one picture request: no repeat by the tool, redirect, `Idempotency-Key`, other provider or key; a new connection each time.
 - **FR-15**: The whole picture request, the answer's content included, MUST take at most 660 seconds.
 - **FR-16**: Provider, account and address MUST be checked again right before sending, and Stop again after a sign-in refresh.
@@ -769,7 +779,7 @@ Go packages are written without `pkg/`; "images" is `pkg/providers/images`. T-05
 | T-20 address instead of picture | C, images | FR-17 | S-16 | A second server behind the address gets 0 requests (control: a direct call reaches it); kind `other` |
 | T-21 error text | C, A, images, agent | FR-18 | S-45 | S-45 with made-up keys; kind and status in the log; live, saved and chat request without any of it. The "written out" line exists after a complete write, not after none or half a write |
 | T-22 checks before sending | A, tools, agent | FR-08, FR-19 | S-26, S-44, S-46 | An unproven connection; datasets "Names" and "Starting pictures"; every row of S-46, also a list that worked first and failed later; count at the server; S-46's refusal through the real tool, live and saved, with kind |
-| T-23 ending | A, tools | FR-20 | S-24 | PNG, JPEG, WebP under each wrong name; content readable |
+| T-23 ending, shape | A, tools | FR-13, FR-20 | S-24, S-48 | PNG, JPEG, WebP under each wrong name; content readable. Both rows of S-48, count at the server 1; portrait asked and landscape received; sides that differ by 5 % and by 6 % |
 | T-24 never replace | A, tools | FR-21 | S-09 | Original equal byte by byte; numbers 1 and 2; `Boat.png` exists and `boat.png` is asked: `boat (1).png`; name of 255 bytes; 8 calls at once give 8 files |
 | T-25 output limits | C, A, images, tools | FR-22 | S-25, S-16 | Dataset "Created picture"; folder empty after a refusal |
 | T-26 Stop before | A, agent | FR-36, FR-37 | S-20, S-47 | Stop once the stand-in has this call's request; the last byte comes after the hard cut: no file, no entry, connection closed, status `cancelled` ("Stopped"). Control: the same without Stop makes the picture. S-47: the waiting call never starts |
@@ -786,7 +796,7 @@ Go packages are written without `pkg/`; "images" is `pkg/providers/images`. T-05
 | T-37 kind per case | A, C, tools, images, agent, gateway | FR-33, FR-34 | S-16 | Each "When" gives its kind and text; "Do not try again" only in `message`. The real registered tool through the loop, with a missing starting file named `return met.png` (sets off the existing warning): same object, sentence and kind live and saved. A timeout before sending gives "Not reached"; half a write gives "Dropped"; a refusal without a stated reason gives "Provider error" |
 | T-38 "Try again" | D, Vitest chat | FR-35 | S-18 | One message with the exact text of S-18, to the failed picture's chat; two quick clicks send one; after a new failure a click sends again; without a click none, also after a reconnect |
 | T-39 frame and picture | D, Vitest chat | FR-24, FR-25 | S-01, S-02, S-13 | Frame per shape; gone when finished, stopped or failed; links by the looked-up call; id of a `preview_document` or unknown call: no link |
-| T-40 reading place | D, browser | FR-24 | S-02, S-07 | Reader scrolled up, picture above and below, 3 shapes, success and failure, row forming: a marked line moves by at most 1 px. A frame of wrong height must fail the measurement |
+| T-40 reading place | D, browser | FR-24 | S-02, S-07 | Reader scrolled up, picture above and below, 3 shapes, success and failure, row forming, and a square frame with a 1536 × 1024 picture: a marked line moves by at most 1 px. A frame of wrong height must fail the measurement |
 | T-41 row | D, Vitest chat and `src/store` | FR-26, FR-27 | S-07, S-14, S-15 | Start, picture and result messages in their real order, no turn added by the test, also without text before the first call: finished, failed, finished, text between, then a new turn with one picture; a turn without a person; a message typed during the turn; a turn across a page border. The right ids in the row, one error below, every picture with its link. Same live, after catch-up and reopening; screenshot not counted |
 | T-42 phone and keyboard | D, browser | FR-28 | S-05, S-06 | Real Tab, Enter, Escape at 360 px and with the page laid out at 200 %. A picture, a row, an error link, the model list, "Remove"; in the row, after reopening, "Change this picture" for the **second** picture; focus when the row forms, a frame fails, or a lone picture fails without a link; one announcement at the start, one at the end, none after reopening; a tap in the middle and near each edge hits its own target |
 | T-43 change link | D, Vitest chat, `src/lib` | FR-31 | S-08 | Attached once after two clicks, text stays, focus; with two pictures the message holds exactly the reference of the clicked one's `MediaFrame`. With the real viewer, which gives the focus back when it closes: open a picture from a row, select "Change this picture", and at the end the message box has the focus. The viewer opened from the Library does not have the two actions |
@@ -901,7 +911,7 @@ A row whose cause did not happen is **OPEN**, not passed. Every row has screensh
 
 #### Pictures and cost of the proof
 
-Limit 5.00 USD (founder); 0.13 USD used. Known prices, OpenRouter, **medium** quality, one call each (lead, 27 Dec): created with `openai/gpt-image-2.6-flare` 0.044, created with `google/gemini-nano-banana-3` 0.037, changed with the first 0.052 USD. All others are **Unknown**; ChatGPT is expected to use the plan **[U]**.
+Limit 5.00 USD (founder); 0.13 USD used. Known prices, OpenRouter, **medium** quality, one call each (lead, 27 Dec): created with `openai/gpt-image-2.6-flare` 0.044, created with `google/gemini-nano-banana-3` 0.037, changed with the first 0.052 USD. All others are **Unknown**; ChatGPT uses the plan.
 
 | Connection | Tester | Validator | Lead, before the build |
 |---|---|---|---|
@@ -955,7 +965,7 @@ The owner of a lane writes its pages; `docs-verifier` checks them.
 
 | TODO | Lane | Page | What changes |
 |---|---|---|---|
-| DOC-01 | B | `docs/providers-and-models.md` | "Choosing an image model": which connections, what each can do, ChatGPT uses the plan, no own addresses |
+| DOC-01 | B | `docs/providers-and-models.md` | "Choosing an image model": which connections, what each can do, ChatGPT uses the plan and may choose another shape or quality, no own addresses |
 | DOC-02 | B | `docs/settings.md` | Card "Image model"; pictures in Usage, "tokens not reported" |
 | DOC-03 | A | `docs/tools.md`, `docs/reference/built-in-tools.md` | Only the new tool: what it does, its permission, and that agents working alone can make pictures without a question |
 | DOC-04 | D | `docs/using-omnipus-ui.md` | "The chat area": waiting frame, row, "Change this picture", "Try again", the "Stopped" line |
@@ -982,7 +992,7 @@ The owner of a lane writes its pages; `docs-verifier` checks them.
 | FR-10 | T-09 | none |
 | FR-11 | T-15 | DOC-03 |
 | FR-12 | T-12, T-44 | DOC-01 |
-| FR-13 | T-13 | none |
+| FR-13 | T-13, T-23 | DOC-01 |
 | FR-14 | T-14, T-16 | DOC-09, DOC-10 |
 | FR-15 | T-17 | DOC-09 |
 | FR-16 | T-18 | DOC-07 |
@@ -1022,7 +1032,6 @@ The owner of a lane writes its pages; `docs-verifier` checks them.
 
 - #1604, #2162 and #2305 (not read) land before the lanes that touch the same files.
 - Keys for OpenAI and Google and an agreed time with the founder's ChatGPT account are there before 4 Jan.
-- ChatGPT pictures work **[U]**; if not, the founder decides (ADR D9).
 - 4 pictures, 40 MB, 16 megapixels, 16 MB and 10 seconds are assumptions, not measurements.
 - The lead's recordings (one real create and change per connection) exist before lane C writes a **[U]** row. They are not the proof for landing.
 
@@ -1030,7 +1039,7 @@ The owner of a lane writes its pages; `docs-verifier` checks them.
 
 ### 2026-12-27
 
-- Worked in: founder and Chief Architect 14:16Z; Chief Architect 14:47Z, 14:52Z, 15:09Z, 15:10Z, 15:31Z, and his check of 15:44Z (fits with three changes: signed-out card, viewer, SC-01).
+- Worked in: founder and Chief Architect 14:16Z; Chief Architect 14:47Z, 14:52Z, 15:09Z, 15:10Z, 15:31Z, and his check of 15:44Z (fits with three changes: signed-out card, viewer, SC-01). After the ChatGPT measurement, 16:00Z: S-48, and shape and quality are not promised.
 - Q: Saving failed after Stop? → A: "If it was finished and saved" (lead, after attack round 2).
 
 Small choices made here, open to objection: two log lines per request; `shown` is always no for WeCom, also after a successful upload; the "Signed out here" and "Starting pictures" lines; the text "provider not connected"; frame shapes 3:2 and 2:3; default file name from the description; 16 megapixels counted as 16,777,216; audit event for a changed image model; reserving twice a measured cost.
