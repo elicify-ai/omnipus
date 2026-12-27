@@ -31,7 +31,7 @@ const (
 )
 
 type attachmentChoiceRequest struct {
-	Provider string
+	Provider string `json:"-"` // HTTP endpoint identity, not a request field.
 	Model    string `json:"model"`
 	Limit    int    `json:"max_tokens"`
 	Messages []struct {
