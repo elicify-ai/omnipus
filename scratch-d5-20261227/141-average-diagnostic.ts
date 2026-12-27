@@ -1,6 +1,7 @@
 // Scratch only. Return every original DOM value unchanged. The virtualizer
 // snapshot is diagnostic output only; no assertion uses it as an oracle.
 import { useChatStore } from '@/store/chat'
+import { VirtualizedMessageList } from '@/components/chat/ChatMessageList'
 
 interface VirtualizerReadView {
   measurementsCache: Array<{ key: string | number; size: number }>
@@ -9,7 +10,37 @@ interface VirtualizerReadView {
   options: { count: number }
 }
 interface HookView { memoizedState: unknown; next?: HookView }
-interface FiberView { memoizedState?: HookView; return?: FiberView; alternate?: FiberView }
+interface FiberView { type?: unknown; memoizedState?: HookView; return?: FiberView; alternate?: FiberView }
+
+function findList(region: Element): FiberView | undefined {
+  const prop = Object.keys(region).find(key => key.startsWith('__reactFiber$'))
+  if (!prop) return undefined
+  for (let fiber: FiberView | undefined = (region as unknown as Record<string, FiberView>)[prop]; fiber; fiber = fiber.return) {
+    if (fiber.type === VirtualizedMessageList) return fiber
+  }
+  return undefined
+}
+
+function readAppliedAverage(fiber: FiberView | undefined): number | undefined {
+  if (!fiber) return undefined
+  const matches = new Set<{ current: number }>()
+  function isAverageRef(value: unknown): value is { current: number } {
+    return typeof value === 'object' && value !== null && 'current' in value && typeof value.current === 'number' && Number.isFinite(value.current)
+  }
+  for (const branch of [fiber, fiber.alternate]) {
+    for (let hook = branch?.memoizedState; hook; hook = hook.next) {
+      const readElements = hook.next?.memoizedState as { current?: unknown } | undefined
+      const estimatedWith = hook.next?.next?.memoizedState
+      const awaitsAverage = hook.next?.next?.next?.memoizedState as { current?: unknown } | undefined
+      // Match the exact order measuredHeights / readElements / estimatedWith /
+      // awaitsAverage in the actual F list, and reject ambiguous matches.
+      if (hook.memoizedState instanceof Map && readElements?.current instanceof Set
+        && [...readElements.current].every(node => node instanceof HTMLElement && node.hasAttribute('data-index'))
+        && isAverageRef(estimatedWith) && typeof awaitsAverage?.current === 'boolean') matches.add(estimatedWith)
+    }
+  }
+  return matches.size === 1 ? [...matches][0].current : undefined
+}
 
 // Read the actual instance attached to this DOM element. Do not call even
 // its getters: their memoisation might change the measurement we observe.
@@ -29,6 +60,7 @@ function findInstance(region: Element): VirtualizerReadView | undefined {
 }
 
 let phase = 'startup'
+let logicalRowsFor: (position: string) => number
 let sequence = 0
 const byPosition = new Map<string, Record<string, unknown>[]>()
 const snapshots = new Map<string, { phase: string; size: number; key: string | number; mode: string }[]>()
@@ -55,7 +87,8 @@ function origin() {
   return new Error().stack?.split('\n').slice(3, 10).map(line => line.trim().replaceAll(process.cwd() + '/', '')) ?? []
 }
 
-export function installTrace() {
+export function installTrace(logicalRows: (position: string) => number) {
+  logicalRowsFor = logicalRows
   byPosition.clear()
   snapshots.clear()
   phase = 'startup'
@@ -115,7 +148,11 @@ export function installTrace() {
   }
 }
 
-export function markTrace(label: string) { phase = label }
+export function markTrace(label: string) {
+  phase = label
+  const region = document.querySelector<HTMLElement>('[data-testid="virtualized-message-list"]')
+  if (region) traceSizes(region, `${label}: before`)
+}
 
 export function traceReadingPlace(region: HTMLElement) {
   const viewport = region.getBoundingClientRect()
@@ -139,13 +176,29 @@ export function traceRest(region: HTMLElement, label: string, before: ReturnType
 export function traceSizes(region: HTMLElement, label: string) {
   const instance = findInstance(region)
   const { readerPositions, viewMode } = useChatStore.getState().history
+  const heldPerLogicalRow = new Map<number, number>()
+  let unreadWithoutSize = 0
+  let neverRead = 0
   for (const [index, position] of readerPositions.entries()) {
     const item = instance?.measurementsCache[index]
+    const readConnected = byPosition.get(position)?.some(event => event.connected && typeof event.height === 'number') ?? false
+    if (!readConnected) {
+      neverRead++
+      if (!item) unreadWithoutSize++
+      else {
+        const ratio = item.size / logicalRowsFor(position)
+        heldPerLogicalRow.set(ratio, (heldPerLogicalRow.get(ratio) ?? 0) + 1)
+      }
+    }
     if (!item) continue
     let changes = snapshots.get(position)
     if (!changes) { changes = []; snapshots.set(position, changes) }
     if (changes.at(-1)?.size !== item.size) changes.push({ phase: label, size: item.size, key: item.key, mode: viewMode })
   }
+  const appliedAverageRef = readAppliedAverage(findList(region))
+  const refMatchesRatios = appliedAverageRef === undefined || heldPerLogicalRow.size === 0 || unreadWithoutSize > 0
+    ? null : [...heldPerLogicalRow.keys()].every(ratio => ratio === appliedAverageRef)
+  console.info('D5_AVERAGE', JSON.stringify({ label, viewMode, appliedAverageRef: appliedAverageRef ?? 'UNKNOWN: no unique matching F hook sequence', refMatchesRatios, neverRead, unreadWithoutSize, heldPerLogicalRow: [...heldPerLogicalRow] }))
 }
 
 export function traceMissing(positions: readonly string[], witness: ReadonlyMap<string, number>, logicalRows: (position: string) => number) {
