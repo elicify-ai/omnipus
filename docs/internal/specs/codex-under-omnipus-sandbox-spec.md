@@ -47,8 +47,8 @@ helpers on outside command-line programs are not restricted by the Omnipus sandb
 - Narrower than "all commands failed", on purpose: a command such as `grep` or `test` ends
   with an error code when the answer is simply "no". A helper that then gives the right
   answer has finished.
-- It builds on the command results the driver already reads (`command_execution`,
-  `toolResult`).
+- On this base the driver did not read command results yet; this change adds reading
+  `command_execution` items, and the decision rests on them.
 
 ## 4. Texts
 
