@@ -174,7 +174,8 @@ func programFailures1604(t *testing.T) []handBackCase1604 {
 // not count.
 func catalogueLine1604(code LLMErrorCode, line string) bool {
 	c := string(code)
-	templates := []string{generated.LLMErrorUserMessages[c], generated.LLMErrorProviderMessages[c], generated.LLMErrorNeutralMessages[c]}
+	templates := make([]string, 0, 3+len(generated.LLMErrorMessageVariants[c])+len(generated.LLMErrorNeutralVariants[c]))
+	templates = append(templates, generated.LLMErrorUserMessages[c], generated.LLMErrorProviderMessages[c], generated.LLMErrorNeutralMessages[c])
 	for _, variant := range generated.LLMErrorMessageVariants[c] {
 		templates = append(templates, variant)
 	}
