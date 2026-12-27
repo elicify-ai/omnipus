@@ -301,9 +301,17 @@ func (w *liveDocumentWatch) onEvent(event any) {
 		if work != nil && work.cs.documentTransitionCurrent(work.token) && work.loaderID != "" && work.loaderID != e.Frame.LoaderID && !work.restoredBy(e) {
 			break
 		}
+		// Another restored page has replaced the one being painted. That paint
+		// proof can only fail now, so prove the new page. It keeps the address:
+		// one more restore for it may still follow.
+		replaced := work != nil && work.cs.documentTransitionCurrent(work.token) && work.settling && work.loaderID != "" && work.loaderID != e.Frame.LoaderID
 		w.loaderID = e.Frame.LoaderID
-		if work == nil || !work.cs.documentTransitionCurrent(work.token) {
+		if work == nil || !work.cs.documentTransitionCurrent(work.token) || replaced {
+			previous := work
 			work, err = w.beginLocked(e.Frame.LoaderID)
+			if work != nil && replaced {
+				work.historyURL = previous.historyURL
+			}
 		}
 		if work != nil {
 			work.loaderID = e.Frame.LoaderID
