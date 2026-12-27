@@ -31,7 +31,7 @@ import { E2E_FALLBACK } from './fixtures/e2e-model';
 import { startHeldStreamProvider, type HeldStreamProvider } from './fixtures/held-stream-provider';
 import { createTerminalSession } from './fixtures/terminal-outcome-acceptance';
 import { openSessionByDeepLink } from './fixtures/session-setup';
-import { chatInput, openSidebar } from './fixtures/selectors';
+import { chatInput, navLink, openSidebar } from './fixtures/selectors';
 import { SessionHistoryResponse } from '../../src/lib/api/generated/schemas';
 import {
   assertPage,
@@ -45,6 +45,7 @@ const REPO = fileURLToPath(new URL('../../', import.meta.url));
 const PHONE_VIEWPORT = { width: 375, height: 812 };
 const TURNED_VIEWPORT = { width: 812, height: 375 };
 const TABLE_VIEWPORT = { width: 768, height: 812 };
+const WIDE_VIEWPORT = { width: 1680, height: 812 };
 
 // The list's own fixed inner space from the contract: 16 px at the very top and
 // 8 px at the very end.
@@ -304,11 +305,13 @@ async function scrollUpByWheel(page: Page, px: number, options: { whileAnswerStr
   const before = await listState(page);
   expect(before.distanceToEnd, 'positive control: the wheel starts from the end of the chat').toBeLessThanOrEqual(PLACE_TOLERANCE_PX);
   const target = Math.max(px, 400);
+  let asked = 0;
   for (let i = 0; i < 60; i += 1) {
     const now = await listState(page);
     if (now.distanceToEnd >= target) break;
     const step = Math.max(30, Math.min(120, target - now.distanceToEnd));
     await page.mouse.wheel(0, -step);
+    asked += step;
     await page.waitForTimeout(120);
   }
   const rest = await waitForListRest(page);
@@ -319,6 +322,15 @@ async function scrollUpByWheel(page: Page, px: number, options: { whileAnswerStr
   }
   const state = await listState(page);
   const moved = before.scrollTop - state.scrollTop;
+  // Growing content can push the distance from the end without the wheel having
+  // moved anything, so the list itself must have moved up by about the amount of
+  // wheel scroll sent.
+  const wheelTolerance = Math.max(60, asked * 0.25);
+  expect(
+    Math.abs(moved - asked),
+    `SETUP: the wheel really moved the chat list up: asked for ${fmt(asked)} px of wheel scroll, ` +
+    `scrollTop moved up ${fmt(moved)} px (before ${fmt(before.scrollTop)} px, after ${fmt(state.scrollTop)} px, tolerance ${fmt(wheelTolerance)} px)`,
+  ).toBeLessThanOrEqual(wheelTolerance);
   const where =
     `the chat sits at least ${target} px from its end before the panel opens: it is ${fmt(state.distanceToEnd)} px from the end ` +
     `(scrollTop ${fmt(state.scrollTop)} px, scrollHeight ${fmt(state.scrollHeight)} px, clientHeight ${fmt(state.clientHeight)} px, moved ${fmt(moved)} px)`;
@@ -1203,5 +1215,256 @@ test.describe('768 px width', () => {
   test('row 1 and 3 at 768 px: the Library panel is measured, and rows 1 and 3 run there only if it covers the chat', async ({ panel }) => {
     test.setTimeout(300_000);
     await wideViewportChecks(panel);
+  });
+});
+
+// ── Browser Back keeps the line being read ──────────────────────────────────
+//
+// A person reads in the middle of a long saved chat, goes to another screen of
+// the app by the menu, and presses the browser's Back button. The chat shows
+// the same line at the same place: it moves by at most 1 px once the list is
+// at rest. The same holds when a side panel was opened while reading and left
+// closed or open before leaving, at phone width and at a width where the panel
+// does not change the chat's (message column's) width.
+
+function catchUpCount(traffic: Traffic, sessionId: string): number {
+  return traffic.frames.filter((f) => f.type === 'catch_up_complete' && f.session_id === sessionId).length;
+}
+
+async function chatShowsOnScreen(page: Page, sessionId: string): Promise<boolean> {
+  return page.evaluate(({ sid }) => {
+    const bound = document.querySelector(`[data-active-session-id="${sid}"]`);
+    const chat = document.querySelector<HTMLElement>('[data-testid="chat-column"]');
+    if (!bound || !chat) return false;
+    const r = chat.getBoundingClientRect();
+    const style = getComputedStyle(chat);
+    return style.display !== 'none' && style.visibility !== 'hidden' && r.height > 0 && r.width > 0;
+  }, { sid: sessionId });
+}
+
+// Waits until the chat is back and has settled: the replay finished, the
+// opening cover is gone, the catch-up frame arrived (when the app sends one),
+// the history is quiet and the list holds still for two steady passes.
+async function waitChatAfterBack(panel: Panel, sessionId: string, catchUpsBefore: number, label: string) {
+  const { page, traffic } = panel;
+  await expect(page.locator(`[data-active-session-id="${sessionId}"]`), `${label}: the chat is shown after Back`).toBeVisible({ timeout: 20_000 });
+  await expect(chatInput(page), `${label}: the chat composer is shown after Back`).toBeVisible({ timeout: 20_000 });
+  await expect(chatInput(page), `${label}: the chat finished replaying after Back`).toBeEnabled({ timeout: 30_000 });
+  await expect(page.getByTestId('chat-open-cover'), `${label}: the chat opening cover is gone after Back`).toHaveCount(0);
+  let sawCatchUp = catchUpCount(traffic, sessionId) > catchUpsBefore;
+  const frameDeadline = Date.now() + 8000;
+  while (!sawCatchUp && Date.now() < frameDeadline) {
+    await page.waitForTimeout(50);
+    sawCatchUp = catchUpCount(traffic, sessionId) > catchUpsBefore;
+  }
+  await waitHistoryQuiet(page, traffic);
+  await waitForListRest(page);
+  // The router hands the saved place back after the route renders; wait for a
+  // second steady pass before the place is read.
+  await page.waitForTimeout(400);
+  await waitHistoryQuiet(page, traffic);
+  const rest = await waitForListRest(page);
+  console.log(`[back] ${label}: catchUp=${sawCatchUp} rest=${rest} url=${page.url()}`);
+  expect(rest, `SETUP: the chat list comes to rest after the browser's Back button returns to the chat (${label})`).toBe(true);
+}
+
+async function readInTheMiddle(panel: Panel, scrollPx = 400) {
+  const { page, traffic } = panel;
+  await scrollUpByWheel(page, scrollPx);
+  await waitHistoryQuiet(page, traffic);
+  expect(await waitForListRest(page), 'SETUP: the chat list is at rest before the person leaves the chat').toBe(true);
+  const before = await listState(page);
+  const ref = await readableParagraph(page);
+  expect(ref.top, 'positive control: the paragraph sits inside the visible list').toBeGreaterThanOrEqual(before.top - 1);
+  expect(ref.top + ref.height, 'positive control: the paragraph sits inside the visible list').toBeLessThanOrEqual(before.bottom + 1);
+  console.log(
+    `[back] start: ${fmt(before.distanceToEnd)} px from the end before leaving the chat (scrollTop ${fmt(before.scrollTop)} px, ` +
+    `scrollHeight ${fmt(before.scrollHeight)} px, list width ${fmt(before.width)} px); paragraph ${ref.messageId}#${ref.paragraphIndex} at top ${fmt(ref.top)} px`,
+  );
+  return { before, ref };
+}
+
+async function expectParagraphAfterBack(page: Page, ref: ParagraphRef, beforeScrollTop: number, label: string) {
+  const after = await readParagraphPlace(page, ref);
+  if (!after.present) {
+    const digest = await visibleDigest(page);
+    throw new Error(
+      `${label}: the paragraph (message ${ref.messageId}, paragraph ${ref.paragraphIndex}, "${ref.text.slice(0, 60)}…") ` +
+      `was at ${fmt(ref.top)} px from the top of the screen before leaving the chat. ` +
+      `After the browser's Back button the paragraph is not back in the view: ${after.reason}. ` +
+      `The list is ${whereIsList(after)} (scrollTop ${fmt(after.scrollTop)} px, scrollHeight ${fmt(after.scrollHeight)} px, ` +
+      `clientHeight ${fmt(after.clientHeight)} px, ${fmt(after.distanceToEnd)} px from the end). Visible now: ${digest}.`,
+    );
+  }
+  expect(after.text, `${label}: the same saved paragraph text after Back`).toBe(ref.text);
+  const moved = after.top - ref.top;
+  expect(
+    Math.abs(moved),
+    `${label}: after the browser's Back button the same paragraph must sit within 1 px of where it was on the screen: ` +
+    `before top ${fmt(ref.top)} px (scrollTop ${fmt(beforeScrollTop)} px), after top ${fmt(after.top)} px, moved ${fmt(moved)} px. ` +
+    `The list is ${whereIsList(after)} (scrollTop ${fmt(after.scrollTop)} px, scrollHeight ${fmt(after.scrollHeight)} px, ` +
+    `clientHeight ${fmt(after.clientHeight)} px, ${fmt(after.distanceToEnd)} px from the end).`,
+  ).toBeLessThanOrEqual(PLACE_TOLERANCE_PX);
+  console.log(
+    `[back] ${label}: paragraph ${ref.messageId}#${ref.paragraphIndex} top ${fmt(ref.top)} -> ${fmt(after.top)} px, moved ${fmt(moved)} px; ` +
+    `scrollTop ${fmt(beforeScrollTop)} -> ${fmt(after.scrollTop)} px, ${fmt(after.distanceToEnd)} px from the end`,
+  );
+  return after;
+}
+
+async function leaveToSkillsByMenu(page: Page) {
+  await openSidebar(page);
+  await navLink(page, '/#/skills').click({ timeout: 15_000 });
+  await expect(page.getByRole('heading', { name: 'Skills & Tools', exact: true }), 'the menu opens the Skills & Tools screen').toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-active-session-id]'), 'the chat screen is no longer shown').toHaveCount(0);
+  await page.waitForTimeout(250);
+}
+
+async function openLibraryPanel(page: Page) {
+  await openSidebar(page);
+  await page.getByTestId('sidebar-library-button').click({ timeout: 15_000 });
+  await expect(page.getByTestId('side-panel'), 'the Library panel opens').toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('#side-panel-title-library'), 'the open panel is the Library panel').toHaveText('Library');
+  await expect(page.locator('nav[aria-label="Main navigation"]'), 'the sidebar closes after opening the panel').toBeHidden();
+}
+
+async function closeLibraryPanel(page: Page) {
+  await expect(page.getByTestId('panel-close'), 'the panel close button is shown').toBeVisible();
+  await page.getByTestId('panel-close').click();
+  await expect(page.getByTestId('side-panel'), 'the Library panel closes').toHaveCount(0);
+}
+
+// Presses Back until the chat column is on screen (at phone width a panel left
+// open comes back over the chat first), then waits for the chat to settle.
+async function backUntilChatShows(panel: Panel, sessionId: string, catchUpsBefore: number, label: string) {
+  const { page } = panel;
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    await page.goBack();
+    const deadline = Date.now() + 10_000;
+    let panelCoversChat = false;
+    while (Date.now() < deadline) {
+      if (await chatShowsOnScreen(page, sessionId)) break;
+      const covered = await page.evaluate(({ sid }) => {
+        const bound = document.querySelector(`[data-active-session-id="${sid}"]`);
+        const panelEl = document.querySelector('[data-testid="side-panel"]');
+        return !!bound && !!panelEl;
+      }, { sid: sessionId });
+      if (covered) {
+        panelCoversChat = true;
+        break;
+      }
+      await page.waitForTimeout(100);
+    }
+    if (await chatShowsOnScreen(page, sessionId)) {
+      console.log(`[back] ${label}: the chat shows after ${attempt} Back press(es); url=${page.url()}`);
+      await waitChatAfterBack(panel, sessionId, catchUpsBefore, label);
+      return;
+    }
+    if (panelCoversChat) {
+      console.log(`[back] ${label}: Back press ${attempt} brought the chat back with the panel over it; pressing Back again`);
+      await page.waitForTimeout(500);
+    }
+  }
+  throw new Error(`SETUP: ${label}: the chat did not show after up to 5 Back presses (url ${page.url()})`);
+}
+
+async function messageColumnWidth(page: Page): Promise<number> {
+  return page.evaluate(({ listSel }) => {
+    const list = document.querySelector<HTMLElement>(listSel);
+    const content = list?.querySelector('[data-history-content]')?.parentElement;
+    if (!list || !content) throw new Error('the chat message column is not in the page');
+    return content.getBoundingClientRect().width;
+  }, { listSel: LIST });
+}
+
+async function backKeepsTheLine(panel: Panel, label: string, beforeLeave: () => Promise<void>, options: { backs?: boolean } = {}) {
+  const { page, traffic, sessionId } = panel;
+  const { before, ref } = await readInTheMiddle(panel);
+  const catchUpsBefore = catchUpCount(traffic, sessionId);
+  await beforeLeave();
+  if (options.backs) await backUntilChatShows(panel, sessionId, catchUpsBefore, label);
+  else {
+    await page.goBack();
+    await waitChatAfterBack(panel, sessionId, catchUpsBefore, label);
+  }
+  await expectParagraphAfterBack(page, ref, before.scrollTop, label);
+}
+
+test.describe('browser Back keeps the line being read', () => {
+  test.describe('at 375 px', () => {
+    test.use({ viewport: PHONE_VIEWPORT });
+
+    test('back button: a chat left while reading shows the same paragraph within 1 px', async ({ panel }) => {
+      test.setTimeout(300_000);
+      await backKeepsTheLine(panel, 'back from another screen', async () => {
+        await leaveToSkillsByMenu(panel.page);
+      });
+    });
+
+    test('back button with a side panel opened and closed at phone width: the same paragraph stays within 1 px', async ({ panel }) => {
+      test.setTimeout(300_000);
+      await backKeepsTheLine(panel, 'side panel closed before leaving at phone width', async () => {
+        await openLibraryPanel(panel.page);
+        await panel.page.waitForTimeout(200);
+        await closeLibraryPanel(panel.page);
+        await waitHistoryQuiet(panel.page, panel.traffic);
+        expect(await waitForListRest(panel.page), 'SETUP: the chat list comes to rest after the panel closes before leaving').toBe(true);
+        await leaveToSkillsByMenu(panel.page);
+      });
+    });
+
+    test('back button with a side panel left open at phone width: the same paragraph stays within 1 px', async ({ panel }) => {
+      test.setTimeout(300_000);
+      await backKeepsTheLine(panel, 'side panel left open at phone width', async () => {
+        await openLibraryPanel(panel.page);
+        await panel.page.waitForTimeout(200);
+        await expect(panel.page.getByTestId('chat-column'), 'positive control: the open panel covers the chat at phone width').toBeHidden();
+        // The menu is reached by the sidebar's keyboard shortcut while the
+        // panel covers the chat.
+        await panel.page.keyboard.press('Control+b');
+        await panel.page.locator('nav[aria-label="Main navigation"]').waitFor({ state: 'visible', timeout: 5_000 });
+        await navLink(panel.page, '/#/skills').click({ timeout: 15_000 });
+        await expect(panel.page.getByRole('heading', { name: 'Skills & Tools', exact: true }), 'the menu opens the Skills & Tools screen').toBeVisible({ timeout: 20_000 });
+        await panel.page.waitForTimeout(250);
+      }, { backs: true });
+    });
+  });
+
+  test.describe('at a wide screen where the panel does not change the chat text width', () => {
+    test.use({ viewport: WIDE_VIEWPORT });
+
+    test('back button with a side panel opened and closed at a wide screen: the same paragraph stays within 1 px', async ({ panel }) => {
+      test.setTimeout(300_000);
+      await backKeepsTheLine(panel, 'side panel closed before leaving at a wide screen', async () => {
+        const beforeCol = await messageColumnWidth(panel.page);
+        await openLibraryPanel(panel.page);
+        await panel.page.waitForTimeout(250);
+        const openedCol = await messageColumnWidth(panel.page);
+        expect(
+          Math.abs(openedCol - beforeCol),
+          `positive control: opening the panel does not change the chat text column's width at ${WIDE_VIEWPORT.width} px: before ${fmt(beforeCol)} px, open ${fmt(openedCol)} px`,
+        ).toBeLessThanOrEqual(PLACE_TOLERANCE_PX);
+        await closeLibraryPanel(panel.page);
+        await panel.page.waitForTimeout(200);
+        expect(await waitForListRest(panel.page), 'SETUP: the chat list comes to rest after the panel closes before leaving').toBe(true);
+        await leaveToSkillsByMenu(panel.page);
+      });
+    });
+
+    test('back button with a side panel left open at a wide screen: the same paragraph stays within 1 px', async ({ panel }) => {
+      test.setTimeout(300_000);
+      await backKeepsTheLine(panel, 'side panel left open at a wide screen', async () => {
+        const beforeCol = await messageColumnWidth(panel.page);
+        await openLibraryPanel(panel.page);
+        await panel.page.waitForTimeout(250);
+        const openedCol = await messageColumnWidth(panel.page);
+        expect(
+          Math.abs(openedCol - beforeCol),
+          `positive control: opening the panel does not change the chat text column's width at ${WIDE_VIEWPORT.width} px: before ${fmt(beforeCol)} px, open ${fmt(openedCol)} px`,
+        ).toBeLessThanOrEqual(PLACE_TOLERANCE_PX);
+        await expect(panel.page.getByTestId('chat-column'), 'positive control: the chat stays on screen beside the docked panel at a wide screen').toBeVisible();
+        await leaveToSkillsByMenu(panel.page);
+      }, { backs: true });
+    });
   });
 });
