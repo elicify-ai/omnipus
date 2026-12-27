@@ -114,6 +114,61 @@ func TestRefusedSupersededDocumentPictureDoesNotStartRecovery(t *testing.T) {
 	})
 }
 
+func TestMissingDocumentPictureIsReportedOnceWhenIngestNeverReturns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const reportLimit = 15 * time.Second
+		f := newDocumentEventFixture(t)
+		health := &healthRecorder{}
+		f.cs.SetOnVideoHealth(health.observe)
+		old, cancelOld := context.WithCancel(context.Background())
+		defer cancelOld()
+		attempts := make(chan CaptureFrameState, 12)
+		oldControl := make(chan string, 12)
+		refuse := make(chan struct{}, 1)
+		defer close(refuse)
+		_, epoch, err := f.cs.BindIngestRecaptureContext(old,
+			func(action string, _ *string, _, _, _ int) error {
+				if action == "recapture" {
+					oldControl <- action
+				}
+				return nil
+			},
+			func(_ context.Context, frame CaptureFrameState, _ func() bool) error {
+				attempts <- frame
+				<-refuse
+				return errors.New("encoder disconnected before accepting the picture")
+			}, func() {})
+		require.NoError(t, err)
+		startDocumentRefusalTestFrame(f, "next")
+		close(f.paint)
+		synctest.Wait()
+		missing := nextDocumentRefusalTestFrame(t, attempts)
+		require.Greater(t, missing.Generation, f.before.Generation)
+		require.Equal(t, f.cs.FrameState(), missing)
+		require.False(t, missing.Ready)
+
+		cancelOld()
+		f.cs.UnbindIngest(epoch)
+		refuse <- struct{}{}
+		time.Sleep(reportLimit)
+		synctest.Wait()
+		require.Empty(t, attempts, "no new picture request may go to the dead connection")
+		require.Empty(t, oldControl, "no unqualified picture request may go to the dead connection")
+		require.Equal(t, 1, health.count(VideoHealthUnrecoverable), "by 15 s there must be exactly one terminal missing-picture report")
+		event, ok := health.last(VideoHealthUnrecoverable)
+		require.True(t, ok)
+		require.Equal(t, missing.Generation, event.Frame.Generation)
+		require.Equal(t, missing.TargetID, event.Frame.TargetID)
+		require.False(t, event.Frame.Ready)
+
+		time.Sleep(reportLimit)
+		synctest.Wait()
+		require.Empty(t, attempts)
+		require.Empty(t, oldControl)
+		require.Equal(t, 1, health.count(VideoHealthUnrecoverable), "continuing loss must not repeat the terminal report")
+	})
+}
+
 func ignoreDocumentRefusalTestControl(string, *string, int, int, int) error { return nil }
 
 func startDocumentRefusalTestFrame(f *documentEventFixture, loader cdp.LoaderID) {

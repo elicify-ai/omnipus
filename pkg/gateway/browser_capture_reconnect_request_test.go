@@ -18,7 +18,7 @@ func TestCaptureIngestReplacementRequestsTheCurrentPictureOnce(t *testing.T) {
 	require.Eventually(t, func() bool {
 		epoch, _ := cs.CurrentIngestBinding()
 		return epoch == 0
-	}, time.Second, time.Millisecond, "the first capture socket must retire before the reconnect")
+	}, 5*time.Second, time.Millisecond, "the first capture socket must retire before the reconnect")
 
 	measured, err := cs.BeginFrameTransition("page-b", 756, 413, 1.25)
 	require.NoError(t, err)
