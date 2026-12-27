@@ -118,6 +118,13 @@ func (al *AgentLoop) assembleMessages(
 	// is archived for the person's view only is still supplied here.
 	ts.userInputInWindow = ts.opts.InputAlreadyArchived && newestLineIsInput(history, userMsg)
 	if ts.userInputInWindow {
+		if userMsg != "" {
+			// Trimming and normalization find the turn's own message by its
+			// exact text, so the turn goes on with the text as stored.
+			ts.mu.Lock()
+			ts.userMessage = history[len(history)-1].Content
+			ts.mu.Unlock()
+		}
 		userMsg, media = "", nil
 	}
 	// Read before the build: a skill change committed during it makes the
