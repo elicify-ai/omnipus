@@ -139,9 +139,9 @@ func (al *AgentLoop) upwardModelInput(child *session.LifecycleRecord, msg genera
 	}
 	// #1979: the round's isolated copy notice did not wake the parent; it
 	// goes in here, ahead of the reports and outside their size budget.
-	notice, err := roundIsolationNotice(inbox, recipient, child)
-	if err != nil {
-		return "", err
+	notice, noticeErr := roundIsolationNotice(inbox, recipient, child)
+	if noticeErr != nil {
+		return "", noticeErr
 	}
 	if notice != "" {
 		body += "\n\n" + notice
