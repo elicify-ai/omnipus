@@ -288,6 +288,7 @@ func TestModelChoice2162Row9_RecoveredHelperOutcomeKeepsChoiceUntilNextMessage(t
 	choiceExtHelperWake(t, true)
 }
 
+// This covers the ordinary background notifier. Goal follow-up producers are exercised separately in the goal continuation test.
 func TestModelChoice2162Row13_BackgroundResultKeepsChatModel(t *testing.T) {
 	p := &choiceExtPeer{}
 	f := newChoiceExtFixture(t, p)

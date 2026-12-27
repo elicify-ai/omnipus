@@ -20,9 +20,20 @@ import (
 )
 
 func TestModelChoice2162Row25_ReplyToModelLessAddressedMessageUsesOwnerDefault(t *testing.T) {
+	choiceAddressedReply(t, false)
+}
+
+func TestModelChoice2162Row25b_ReplyToAddressedMessageContinuesNewPick(t *testing.T) {
+	choiceAddressedReply(t, true)
+}
+
+func choiceAddressedReply(t *testing.T, addressedPick bool) {
+	t.Helper()
 	const (
 		owner, peer                               = "mia", "ray"
 		configured, picked, peerModel             = "scope-owner-default", "scope-owner-picked", "scope-peer-model"
+		addressedModel                            = "scope-owner-addressed-model"
+		limit                                     = 4096
 		ownerProvider, pickProvider, peerProvider = "scope-owner-provider", "scope-picked-provider", "scope-peer-provider"
 		first                                     = "[scope2162:owner-first]"
 		ask                                       = "[scope2162:peer-ask]"
@@ -30,7 +41,10 @@ func TestModelChoice2162Row25_ReplyToModelLessAddressedMessageUsesOwnerDefault(t
 		ownerDone                                 = "ANSWER-scope-owner-saw-peer"
 		peerDone                                  = "ANSWER-scope-peer-done"
 	)
-	type call struct{ Provider, Model, Kind string }
+	type call struct {
+		Provider, Model, Kind string
+		Limit                 int
+	}
 	calls := make(chan call, 12)
 	requestID := regexp.MustCompile(`request_id="([^"\n]+)"`)
 	serve := func(provider string) string {
@@ -39,6 +53,7 @@ func TestModelChoice2162Row25_ReplyToModelLessAddressedMessageUsesOwnerDefault(t
 			var req struct {
 				Model    string `json:"model"`
 				Stream   bool   `json:"stream"`
+				Limit    int    `json:"max_tokens"`
 				Messages []struct {
 					Role    string `json:"role"`
 					Content string `json:"content"`
@@ -63,7 +78,7 @@ func TestModelChoice2162Row25_ReplyToModelLessAddressedMessageUsesOwnerDefault(t
 				}
 			}
 			select {
-			case calls <- call{provider, req.Model, kind}:
+			case calls <- call{provider, req.Model, kind, req.Limit}:
 			case <-r.Context().Done():
 				return
 			}
@@ -127,8 +142,8 @@ func TestModelChoice2162Row25_ReplyToModelLessAddressedMessageUsesOwnerDefault(t
 	t.Setenv(config.EnvHome, home)
 	work := filepath.Join(home, "workspace")
 	window := 128000
-	local := func(provider, model string) *config.ModelConfig {
-		return &config.ModelConfig{Provider: provider, Protocol: "openai-compatible", Custom: true, APIBase: serve(provider), Model: model, Models: []string{model}}
+	local := func(provider, model string, more ...string) *config.ModelConfig {
+		return &config.ModelConfig{Provider: provider, Protocol: "openai-compatible", Custom: true, APIBase: serve(provider), Model: model, Models: append([]string{model}, more...)}
 	}
 	cfg := &config.Config{
 		Agents: config.AgentsConfig{
@@ -138,7 +153,7 @@ func TestModelChoice2162Row25_ReplyToModelLessAddressedMessageUsesOwnerDefault(t
 				{ID: peer, Name: "Peer", Type: config.AgentTypeCustom, Home: work, ContextWindowOverride: &window, Model: &config.AgentModelConfig{Provider: peerProvider, Primary: peerModel}},
 			},
 		},
-		Providers: []*config.ModelConfig{local(ownerProvider, configured), local(pickProvider, picked), local(peerProvider, peerModel)},
+		Providers: []*config.ModelConfig{local(ownerProvider, configured), local(pickProvider, picked, addressedModel), local(peerProvider, peerModel)},
 	}
 	cfg.Sandbox.ToolPolicies = config.DefaultToolPolicyCeiling()
 	cfg.Sandbox.ToolPolicies["send_message"] = string(config.ToolPolicyAllow)
@@ -163,14 +178,21 @@ func TestModelChoice2162Row25_ReplyToModelLessAddressedMessageUsesOwnerDefault(t
 			return call{}
 		}
 	}
-	assert.Equal(t, call{pickProvider, picked, "first owner turn"}, read(), "instrument: the owner actually used the chosen pair first")
-	f.handler.handleChatMessageToRecipient(ctx, "effort-production", f.sid, ask, owner, nil, "", workspaceID, "scope-2162-peer-send", nil,
-		&addressing.Pair{WorkspaceID: workspaceID, AgentID: peer}, f.wc)
+	assert.Equal(t, call{pickProvider, picked, "first owner turn", limit}, read(), "instrument: the owner actually used the chosen pair first")
+	recipient := &addressing.Pair{WorkspaceID: workspaceID, AgentID: peer}
+	ownerWake := call{ownerProvider, configured, "owner return wake", limit}
+	if addressedPick {
+		f.handler.handleChatMessageWithChoice(ctx, "effort-production", f.sid, ask, owner, nil, addressedModel,
+			frameEffortChoice{provider: pickProvider}, workspaceID, "scope-2162-peer-send", nil, recipient, f.wc)
+		ownerWake = call{pickProvider, addressedModel, "owner return wake", limit}
+	} else {
+		f.handler.handleChatMessageToRecipient(ctx, "effort-production", f.sid, ask, owner, nil, "", workspaceID, "scope-2162-peer-send", nil, recipient, f.wc)
+	}
 	got := []call{read(), read(), read()}
-	want := []call{{peerProvider, peerModel, "peer tool call"}, {peerProvider, peerModel, "peer continuation"}, {ownerProvider, configured, "owner return wake"}}
+	want := []call{{peerProvider, peerModel, "peer tool call", limit}, {peerProvider, peerModel, "peer continuation", limit}, ownerWake}
 	t.Logf("addressed provider requests: expected=%+v observed=%+v", want, got)
 	assert.Equal(t, want[0], got[0], "the addressed person message starts the peer, not the source chat's agent")
-	assert.ElementsMatch(t, want, got, "peer requests never borrow the owner's pick; answer makes owner use configured pair")
+	assert.ElementsMatch(t, want, got, "the peer keeps its model and the answer follows the current choice for the source chat")
 	mainID, err := session.MainSessionID(workspaceID, peer)
 	require.NoError(t, err)
 	require.Eventually(t, func() bool {
