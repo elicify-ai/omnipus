@@ -293,12 +293,34 @@ async function waitForListRest(page: Page, maxMs = 8000): Promise<boolean> {
   }, { listSel: LIST, limitMs: maxMs });
 }
 
+// The message rows that are on screen inside the chat list right now, each by
+// its own message identity with the position of its top edge.
+async function visibleRowTops(page: Page): Promise<{ id: string; top: number }[]> {
+  return page.evaluate(({ listSel }) => {
+    const list = document.querySelector<HTMLElement>(listSel);
+    if (!list) return [];
+    const lr = list.getBoundingClientRect();
+    const rows: { id: string; top: number }[] = [];
+    for (const el of list.querySelectorAll<HTMLElement>('[data-index] [data-message-id]')) {
+      const id = el.dataset.messageId;
+      if (!id) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height <= 0 || r.width <= 0) continue;
+      if (r.bottom <= lr.top + 2 || r.top >= lr.bottom - 2) continue;
+      rows.push({ id, top: r.top });
+    }
+    return rows;
+  }, { listSel: LIST });
+}
+
 // Turns the real wheel until the chat sits at least px from its end, so the
 // reader is reading inside the chat and not at its end. The virtualized list
-// re-measures rows as they come into view and adjusts its own scroll offset,
-// so the final distance can land anywhere at or above the target; the start
-// point is printed and must keep the reader at least 400 px from the end and
-// 400 px from the top of the loaded chat.
+// re-measures rows as they come into view and then corrects its own scroll
+// offset so the text stays put, so scrollTop does not tell how far the wheel
+// moved the list. Instead, each wheel step follows a message row that is on
+// screen before and after the step and adds up how far its top edge moved down.
+// The start point is printed and must keep the reader at least 400 px from the
+// end and 400 px from the top of the loaded chat.
 async function scrollUpByWheel(page: Page, px: number, options: { whileAnswerStreams?: boolean } = {}): Promise<number> {
   const scroller = page.getByTestId('virtualized-message-list');
   await scroller.hover();
@@ -306,13 +328,34 @@ async function scrollUpByWheel(page: Page, px: number, options: { whileAnswerStr
   expect(before.distanceToEnd, 'positive control: the wheel starts from the end of the chat').toBeLessThanOrEqual(PLACE_TOLERANCE_PX);
   const target = Math.max(px, 400);
   let asked = 0;
+  let movedDown = 0;
+  let measuredSteps = 0;
   for (let i = 0; i < 60; i += 1) {
     const now = await listState(page);
     if (now.distanceToEnd >= target) break;
     const step = Math.max(30, Math.min(120, target - now.distanceToEnd));
+    const middle = now.top + now.height / 2;
+    const beforeRows = (await visibleRowTops(page)).sort((a, b) => Math.abs(a.top - middle) - Math.abs(b.top - middle));
     await page.mouse.wheel(0, -step);
     asked += step;
     await page.waitForTimeout(120);
+    const afterRows = new Map((await visibleRowTops(page)).map((r) => [r.id, r.top]));
+    const kept = beforeRows.find((r) => afterRows.has(r.id));
+    const keptTop = kept ? afterRows.get(kept.id) : undefined;
+    expect(
+      kept && keptTop !== undefined,
+      `SETUP: a message row stays on screen across one wheel step (step ${i + 1}, wheel ${fmt(step)} px up): ` +
+      `${beforeRows.length} rows on screen before the step, ${afterRows.size} after`,
+    ).toBe(true);
+    if (!kept || keptTop === undefined) break;
+    const delta = keptTop - kept.top;
+    movedDown += delta;
+    measuredSteps += 1;
+    const afterState = await listState(page);
+    console.log(
+      `[wheel] step ${i + 1}: wheel ${fmt(step)} px up; row ${kept.id} top ${fmt(kept.top)} -> ${fmt(keptTop)} px, ` +
+      `moved down ${fmt(delta)} px; scrollTop ${fmt(now.scrollTop)} -> ${fmt(afterState.scrollTop)} px (for information)`,
+    );
   }
   const rest = await waitForListRest(page);
   // While an answer is still being written the list keeps changing, so rest is
@@ -321,25 +364,27 @@ async function scrollUpByWheel(page: Page, px: number, options: { whileAnswerStr
     expect(rest, 'SETUP: the chat list comes to rest after scrolling up, before the panel opens').toBe(true);
   }
   const state = await listState(page);
-  const moved = before.scrollTop - state.scrollTop;
+  const scrolledTop = before.scrollTop - state.scrollTop;
   // Growing content can push the distance from the end without the wheel having
-  // moved anything, so the list itself must have moved up by about the amount of
-  // wheel scroll sent.
+  // moved anything, so the rows on screen must have moved down by about the
+  // amount of wheel scroll sent.
   const wheelTolerance = Math.max(60, asked * 0.25);
   expect(
-    Math.abs(moved - asked),
-    `SETUP: the wheel really moved the chat list up: asked for ${fmt(asked)} px of wheel scroll, ` +
-    `scrollTop moved up ${fmt(moved)} px (before ${fmt(before.scrollTop)} px, after ${fmt(state.scrollTop)} px, tolerance ${fmt(wheelTolerance)} px)`,
+    Math.abs(movedDown - asked),
+    `SETUP: the wheel really moved the chat list up: asked for ${fmt(asked)} px of wheel scroll, the rows on screen moved down ` +
+    `${fmt(movedDown)} px across ${measuredSteps} measured steps (tolerance ${fmt(wheelTolerance)} px); ` +
+    `scrollTop moved up ${fmt(scrolledTop)} px (before ${fmt(before.scrollTop)} px, after ${fmt(state.scrollTop)} px), for information only`,
   ).toBeLessThanOrEqual(wheelTolerance);
   const where =
     `the chat sits at least ${target} px from its end before the panel opens: it is ${fmt(state.distanceToEnd)} px from the end ` +
-    `(scrollTop ${fmt(state.scrollTop)} px, scrollHeight ${fmt(state.scrollHeight)} px, clientHeight ${fmt(state.clientHeight)} px, moved ${fmt(moved)} px)`;
+    `(scrollTop ${fmt(state.scrollTop)} px, scrollHeight ${fmt(state.scrollHeight)} px, clientHeight ${fmt(state.clientHeight)} px, ` +
+    `rows moved down ${fmt(movedDown)} px)`;
   expect(state.distanceToEnd, where).toBeGreaterThanOrEqual(target);
   expect(
     state.scrollTop,
     `positive control: the reader is at least 400 px below the top of the loaded chat (scrollTop ${fmt(state.scrollTop)} px)`,
   ).toBeGreaterThanOrEqual(400);
-  return moved;
+  return movedDown;
 }
 
 // Picks a readable paragraph of a saved message that is fully on screen, nearest
