@@ -401,17 +401,10 @@ func effortPagingAssertContributorCut(t *testing.T, f *effortProductionTurn, t1d
 	if remaining := 62*time.Second - time.Since(t1done); remaining > 0 {
 		time.Sleep(remaining)
 	}
-	// This turn PINS model A. The authored unpinned turn cannot reach A any
-	// more: the pinned-B turns above legitimately persisted their pair switch
-	// on the shared agent (S-15/D5 pair switch — loop_config.go::
-	// handleModelSwitch flips agent.Model/agent.Candidates on the agent, not
-	// per session), so an unpinned turn now starts from B and never consults
-	// A at all — that, not the cooldown alone, is what removed A's
-	// contribution in this scenario's first version. Pinning A restores the
-	// scenario's intent: A is attempted first, its billed call is written by
-	// production accounting, and B answers after it. The cooldown wait above
-	// is still what makes that A attempt deterministic: without it the chain
-	// skips A on the 60 s curve and B answers alone.
+	// This turn explicitly requests model A, independent of the earlier B
+	// requests. The prior cooldown must still expire: then A is attempted
+	// first, production accounting records its billed call, and B answers
+	// after it. Without the cooldown wait, the chain skips A.
 	f.turn(t, "PAGE-T1", "A")
 	second, err := f.al.GetSessionStore().ReadTranscript(f.sid)
 	require.NoError(t, err)
