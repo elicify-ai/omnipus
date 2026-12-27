@@ -57,7 +57,7 @@ One limit: two models from different vendors with the same long model name, for 
 
 ### The model a chat keeps
 
-The chat's model picker remembers the model you picked **for that one conversation**. Leave the conversation and come back, switch to another chat and back, or reload the browser — the picker shows the model you last chose there, and that is the model the next message uses. The choice is kept per browser until you pick a different model in that conversation.
+The chat's model picker remembers the model you picked **for that one conversation**. Leave the conversation and come back, switch to another chat and back, or reload the browser — the picker shows the model you last chose there, and that is the model the next message uses. The choice is kept per browser until you pick a different model in that conversation. Chat loops (`/loop`) and scheduled runs use the model set for the agent, not the one you picked in the chat.
 
 If a chat has no remembered choice, the agent's default is shown until its earlier messages load; then the model last used in that chat takes over. A model or effort you choose, or a model you send a message with, while those messages are loading is kept instead.
 
