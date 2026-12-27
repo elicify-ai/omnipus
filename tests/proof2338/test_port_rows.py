@@ -452,8 +452,8 @@ class ApprovalCards(unittest.TestCase):
         rows = load("port_rows")
         scenarios = [("network_preflight", None, None, "network_preflight", "none", True),
                      ("blind_preflight", None, None, "blind_preflight", "none", True),
-                     ("fs_preflight_blind", None, None, "none", "kind", False),
-                     ("untrusted-card-secret", None, None, "none", "kind", False),
+                     ("fs_preflight_blind", None, None, "other", "kind", False),
+                     ("untrusted-card-secret", None, None, "other", "kind", False),
                      ("blind_preflight", "command", "untrusted-command-secret", "blind_preflight", "command", False),
                      ("blind_preflight", "session_id", "untrusted-session-secret", "blind_preflight", "session", False),
                      ("blind_preflight", "agent_id", "untrusted-agent-secret", "blind_preflight", "agent", False),
@@ -498,6 +498,92 @@ class ApprovalCards(unittest.TestCase):
                 self.assertEqual(lines, [f"port-row name=blocked seen={seen} network_approved={'yes' if allowed else 'no'} "
                                         f"card={card_kind} refusal={refusal} result={verdict} reason={reason}"])
                 self.assertNotIn("untrusted", "\n".join(lines))
+
+
+class OffControlApproval(unittest.TestCase):
+    def drive_card(self, label, kind, field=None, value=None):
+        rows = load("port_rows")
+        card = {"type": "tool_approval_required", "session_id": "s", "agent_id": "agent",
+                "tool_name": "bash", "approval_id": "a",
+                "offered_actions": ["allow_once", "allow_for", "deny", "cancel"],
+                "args": {"command": "exact"}}
+        if kind is not None:
+            card["args"].update(adr092_kind=kind, note="fixture note")
+        if field == "command":
+            card["args"][field] = value
+        elif field is not None:
+            card[field] = value
+        posts, hits, lines = [], [], []
+
+        class Chat:
+            def __init__(self, *args):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def turn(self, sid, agent, prompt, answer):
+                if not answer(card):
+                    return False
+                hits.append(1)
+                return True
+
+        def api(port, token, method, path, body=None):
+            if path == "/api/v1/sessions":
+                return 201, {"id": "s"}
+            posts.append((method, path, body))
+            return 200, {"status": "ok", "action": "allow_once"}
+
+        def run_step(step, container, directory, prompt, local_exec):
+            rc, _ = local_exec(prompt)
+            return 1, {"id": "current"}, "PORT-ANSWER=PORTREADY2338", rc, 0, False
+
+        driver = SimpleNamespace(PROOF_ACCOUNT_TOKEN="fixture", AGENT_ID="agent", out=lines.append,
+            _ws_send=None, bash_step=lambda name, command: {"kind": "bash", "command": "exact"},
+            scripted_prompt=lambda *args: "prompt", run_step=run_step)
+        with patch.object(rows, "api", side_effect=api), patch.object(rows.port_io, "Chat", Chat):
+            result = rows.drive(driver, 1, "unused", ROOT, SimpleNamespace(count=lambda port: len(hits)), 5433, label)
+        rows.record(driver, [], label, result[0], True, "ready", *result[1:])
+        return result, posts, lines
+
+    def test_control_approves_both_non_network_cards_without_claiming_network(self):
+        for kind, card in ((None, "ordinary"), ("no_sandbox_ask", "no_sandbox_ask")):
+            with self.subTest(card=card):
+                result, posts, lines = self.drive_card("off-control", kind)
+                self.assertEqual(result, ("connected", False, card, "none"))
+                self.assertEqual(posts, [("POST", "/api/v1/tool-approvals/a", {"action": "allow_once"})])
+                self.assertEqual(lines, ["port-row name=off-control seen=connected network_approved=no "
+                                         f"card={card} refusal=none result=PASS reason=connected"])
+
+    def test_both_non_network_cards_are_refused_in_enforced_rows(self):
+        for label in ("blocked", "enabled", "reblocked"):
+            for kind, card in ((None, "ordinary"), ("no_sandbox_ask", "no_sandbox_ask")):
+                with self.subTest(row=label, card=card):
+                    result, posts, _ = self.drive_card(label, kind)
+                    self.assertEqual(result, ("call-unverified", False, card, "kind"))
+                    self.assertEqual(posts, [])
+
+    def test_control_refuses_mismatched_non_network_cards(self):
+        cases = (("command", "wrong", "command"), ("session_id", "wrong", "session"),
+                 ("agent_id", "wrong", "agent"), ("offered_actions", ["allow_for"], "kind"),
+                 ("tool_name", "other", "kind"), ("approval_id", "", "kind"))
+        for kind, card in ((None, "ordinary"), ("no_sandbox_ask", "no_sandbox_ask")):
+            for field, value, refusal in cases:
+                with self.subTest(card=card, field=field):
+                    result, posts, _ = self.drive_card("off-control", kind, field, value)
+                    self.assertEqual(result, ("call-unverified", False, card, refusal))
+                    self.assertEqual(posts, [])
+
+    def test_control_refuses_other_kinds_and_prints_only_fixed_label(self):
+        for kind in ("fs_preflight_blind", "untrusted-kind", ""):
+            result, posts, lines = self.drive_card("off-control", kind)
+            self.assertEqual(result, ("call-unverified", False, "other", "kind"))
+            self.assertEqual(posts, [])
+            self.assertEqual(lines, ["port-row name=off-control seen=call-unverified network_approved=no "
+                                     "card=other refusal=kind result=FAIL reason=call-unverified"])
 
 
 class PortWorkflow(unittest.TestCase):

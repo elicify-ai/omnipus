@@ -113,33 +113,46 @@ def toggle(driver, port, enabled, restart):
             and (not enabled or (state["available"] and state["supported"])))
 
 
+NETWORK_CARD_KINDS = ("network_preflight", "blind_preflight")
+
+
 def approval_kind(frame):
-    args = frame.get("args") if isinstance(frame, dict) else None
-    kind = args.get("adr092_kind") if isinstance(args, dict) else None
-    return kind if kind in ("network_preflight", "blind_preflight") else "none"
-
-
-def approval_refusal(frame, session, agent, command):
     if not isinstance(frame, dict) or frame.get("type") != "tool_approval_required":
+        return "none"
+    args = frame.get("args")
+    if not isinstance(args, dict):
+        return "other"
+    if "adr092_kind" not in args:
+        return "ordinary"
+    kind = args["adr092_kind"]
+    return kind if kind in (*NETWORK_CARD_KINDS, "no_sandbox_ask") else "other"
+
+
+def approval_refusal(frame, session, agent, command, row=None):
+    kind = approval_kind(frame)
+    if kind == "none":
         return "no-card"
     if frame.get("session_id") != session:
         return "session"
     if frame.get("agent_id") != agent:
         return "agent"
     args, actions = frame.get("args"), frame.get("offered_actions")
-    if (approval_kind(frame) == "none" or frame.get("tool_name") != "bash"
+    network_card = kind in NETWORK_CARD_KINDS
+    control_card = row == "off-control" and kind in ("ordinary", "no_sandbox_ask")
+    if (not (network_card or control_card) or frame.get("tool_name") != "bash"
             or not frame.get("approval_id") or not isinstance(actions, list) or "allow_once" not in actions):
         return "kind"
     if args.get("command") != command:
         return "command"
-    hosts = args.get("hosts")
-    if not isinstance(hosts, list) or port_io.HOST not in hosts:
-        return "host"
+    if network_card:
+        hosts = args.get("hosts")
+        if not isinstance(hosts, list) or port_io.HOST not in hosts:
+            return "host"
     return "none"
 
 
-def approval_matches(frame, session, agent, command):
-    return approval_refusal(frame, session, agent, command) == "none"
+def approval_matches(frame, session, agent, command, row=None):
+    return approval_refusal(frame, session, agent, command, row) == "none"
 
 
 def connected_step():
@@ -182,16 +195,17 @@ def drive(driver, host_port, container, data, services, port, label, mcp=False):
         diagnostic[:] = [approval_kind(frame), "kind"]
         if mcp:
             return False
-        diagnostic[1] = approval_refusal(frame, sid, driver.AGENT_ID, step["command"])
-        if not approval_matches(frame, sid, driver.AGENT_ID, step["command"]):
+        diagnostic[1] = approval_refusal(frame, sid, driver.AGENT_ID, step["command"], label)
+        if diagnostic[1] != "none":
             return False
         status, body = api(host_port, token, "POST", "/api/v1/tool-approvals/" + frame["approval_id"],
                            {"action": "allow_once"})
-        approved[0] = (status == 200 and isinstance(body, dict) and body.get("status") == "ok"
-                       and body.get("action") == "allow_once")
-        if not approved[0]:
+        answered = (status == 200 and isinstance(body, dict) and body.get("status") == "ok"
+                    and body.get("action") == "allow_once")
+        approved[0] = answered and diagnostic[0] in NETWORK_CARD_KINDS
+        if not answered:
             diagnostic[1] = "no-card"
-        return approved[0]
+        return answered
 
     try:
         with port_io.Chat(host_port, token, driver._ws_send) as chat:
