@@ -151,6 +151,7 @@ interface FakeDataChannel {
 }
 
 interface FakePc {
+  getConfiguration: () => RTCConfiguration
   addTransceiver: ReturnType<typeof vi.fn>
   createDataChannel: ReturnType<typeof vi.fn>
   createOffer: ReturnType<typeof vi.fn>
@@ -182,6 +183,7 @@ const fakeMediaOfferSdp = `fake-offer-sdp\r\n${fakeHostCandidate}\r\n`
 function makeFakePc(gatheredSdp = fakeMediaOfferSdp): FakePc {
   const dc = makeFakeDataChannel()
   const pc: FakePc = {
+    getConfiguration: () => ({}),
     addTransceiver: vi.fn(),
     createDataChannel: vi.fn(() => dc),
     createOffer: vi.fn(async () => ({ type: 'offer', sdp: 'fake-offer-sdp' })),
