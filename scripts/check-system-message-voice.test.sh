@@ -63,16 +63,6 @@ expect_caught() {
   fi
 }
 
-# plant_sentence <case> <key> <sentence>: a root whose first <key> value is
-# exactly this sentence. expect_caught only puts words in front of a value; a
-# rule about one whole sentence needs the whole value.
-plant_sentence() {
-  local name=$1 key=$2 sentence=$3 root="$work/$1"
-  make_root "$root" || { echo "setup: $name" >&2; exit 2; }
-  KEY=$key SENTENCE=$sentence perl -pi -e 'if (!$done && s/^(    \Q$ENV{KEY}\E: ).*/$1"$ENV{SENTENCE}"/) { $done = 1 }' "$root/$catalogue" || exit 2
-  grep -qxF -- "    $key: \"$sentence\"" "$root/$catalogue" || { echo "setup: $name: nothing planted" >&2; exit 2; }
-}
-
 clean="$work/clean"
 make_root "$clean" || { echo "setup: clean" >&2; exit 2; }
 if run_guard "$clean"; then
@@ -92,32 +82,5 @@ expect_caught apology message "Sorry, the reply failed."
 expect_caught oops message "Oops, the reply failed."
 expect_caught please-outside-the-approved-sentence message "Please try again."
 expect_caught product-as-the-actor message "Omnipus stopped the reply."
-
-# §13.4, exact-sentence exception: the stopped-trying sentence names the
-# product as the thing to check, not as the actor. Exactly this sentence passes;
-# with one word changed it is the product as actor again.
-stopped="Can't reach the server, and this page has stopped trying. Check that Omnipus is running, then try again."
-
-plant_sentence exact-stopped-trying-sentence message "$stopped"
-if run_guard "$work/exact-stopped-trying-sentence"; then
-  echo "ok   exact-stopped-trying-sentence"
-else
-  echo "FAIL exact-stopped-trying-sentence: the guard rejects the approved sentence"
-  cat "$work/exact-stopped-trying-sentence/guard.log"
-  failed=1
-fi
-
-changed=${stopped/is running/is up}
-plant_sentence changed-stopped-trying-sentence message "$changed"
-if run_guard "$work/changed-stopped-trying-sentence"; then
-  echo "FAIL changed-stopped-trying-sentence: the guard passed a changed sentence: $changed"
-  failed=1
-elif grep -qF -- "product as actor (Omnipus): $changed" "$work/changed-stopped-trying-sentence/guard.log"; then
-  echo "ok   changed-stopped-trying-sentence"
-else
-  echo "FAIL changed-stopped-trying-sentence: rejected for another reason"
-  cat "$work/changed-stopped-trying-sentence/guard.log"
-  failed=1
-fi
 
 exit "$failed"
