@@ -863,3 +863,189 @@ func TestNoticeReach1979_UnreadableNoticeStopsTheWake(t *testing.T) {
 		t.Errorf("the notice has a receipt, so no restart would deliver it")
 	}
 }
+
+// The working-directory block of a helper's own system prompt (#1979; spec
+// delegation-isolated-workspace-spec.md FR-010: an isolated helper's file tools
+// and shell work in its copy, and a helper of it without isolation inherits the
+// copy). The block names the folder the helper's tools work in:
+//
+//   - its own copy, or the copy it inherits: the copy's path, and not the
+//     workspace's shared directory;
+//   - no copy: the shared directory, in the same words as for any agent.
+
+const (
+	workdir1979Header = "## Working Directory (exception to the Environment section above)"
+	workdir1979Intro  = "You work in your own copy of a project. Your file tools (read_file, " +
+		"write_file, edit_file, list_directory, bash, etc.) work in this copy, not in the " +
+		"workspace's shared directory:"
+	workdir1979Outro = "Use RELATIVE paths for file operations. Do not report the shared " +
+		"directory or agents/" + testDefaultAgentID + "/ as the place of your files."
+)
+
+// workdir1979Model keeps the system prompt of each session's first model call
+// and holds that call until released, so a helper and its copy stay in place.
+type workdir1979Model struct {
+	mu      sync.Mutex
+	prompts map[string]string
+	entered map[string]chan struct{}
+	release chan struct{}
+}
+
+// channel is closed at the first model call of session id. Callers hold mu.
+func (m *workdir1979Model) channel(id string) chan struct{} {
+	ch, ok := m.entered[id]
+	if !ok {
+		ch = make(chan struct{})
+		m.entered[id] = ch
+	}
+	return ch
+}
+
+func (m *workdir1979Model) Chat(ctx context.Context, msgs []providers.Message, _ []providers.ToolDefinition, _ string, _ map[string]any) (*providers.LLMResponse, error) {
+	id := tools.ToolTranscriptSessionID(ctx)
+	var prompt strings.Builder
+	for _, msg := range msgs {
+		if msg.Role == "system" {
+			prompt.WriteString(msg.Content + "\n")
+		}
+	}
+	m.mu.Lock()
+	_, again := m.prompts[id]
+	if !again {
+		m.prompts[id] = prompt.String()
+		close(m.channel(id))
+	}
+	m.mu.Unlock()
+	if !again && id != "" {
+		select {
+		case <-m.release:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return &providers.LLMResponse{Content: "workdir1979 done"}, nil
+}
+
+func (m *workdir1979Model) GetDefaultModel() string { return "workdir-1979-test" }
+
+func (m *workdir1979Model) firstCall(id string) <-chan struct{} {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.channel(id)
+}
+
+func (m *workdir1979Model) prompt(id string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.prompts[id]
+}
+
+// workdir1979Rig is a person's chat in a workspace with a project at work/proj.
+type workdir1979Rig struct {
+	al     *AgentLoop
+	model  *workdir1979Model
+	parent string
+	shared string // the workspace's shared directory
+}
+
+func newWorkdir1979Rig(t *testing.T) *workdir1979Rig {
+	t.Helper()
+	_, wsDir := iso1979Home(t)
+	iso1979Repo(t, filepath.Join(wsDir, "work", "proj"))
+	al, _ := newSteerAL(t)
+	model := &workdir1979Model{
+		prompts: map[string]string{},
+		entered: map[string]chan struct{}{},
+		release: make(chan struct{}),
+	}
+	inst, ok := al.GetRegistry().GetAgent(testDefaultAgentID)
+	if !ok {
+		t.Fatal("setup: test agent is not registered")
+	}
+	inst.Provider = model
+	wireSteerCompletionDeps(t, al)
+	pwWireRuntime(t, al)
+	wake1979Run(t, al)
+	// Registered after the loop's cleanup, so held calls are let go first.
+	t.Cleanup(sync.OnceFunc(func() { close(model.release) }))
+	return &workdir1979Rig{al: al, model: model, shared: filepath.Join(wsDir, "work"),
+		parent: newTestSteeringSessionOwnedBy(t, al, "ws-1", testDefaultAgentID)}
+}
+
+// block launches a helper of parent, waits for its first model call and returns
+// the working-directory block of the system prompt that call carried.
+func (r *workdir1979Rig) block(t *testing.T, parent, task string, iso *steer.IsolationRequest) (gitdir1979Child, string) {
+	t.Helper()
+	child := wake1979Launch(t, r.al, parent, testDefaultAgentID, task, iso, nil)
+	refusal1979Dispatch(t, child)
+	wake1979Await(t, r.model.firstCall(child.id), "the first model call of "+task)
+	prompt := r.model.prompt(child.id)
+	// The whole heading: the workspace section only quotes its first words.
+	if n := strings.Count(prompt, workdir1979Header); n != 1 {
+		t.Fatalf("%s: %d working-directory blocks in the system prompt, want 1:\n%s", task, n, prompt)
+	}
+	// The block ends at the next section or the next part of the system prompt.
+	block := prompt[strings.Index(prompt, workdir1979Header):]
+	for _, next := range []string{"\n## ", "\n\n---\n\n"} {
+		if end := strings.Index(block, next); end >= 0 {
+			block = block[:end]
+		}
+	}
+	return child, strings.TrimRight(block, "\n")
+}
+
+// copyOf is the path of the copy of helper id.
+func (r *workdir1979Rig) copyOf(t *testing.T, id string) string {
+	t.Helper()
+	rec := wake1979Record(t, r.al, id)
+	if rec.Isolation == nil || !rec.Isolation.Bound() {
+		t.Fatalf("setup: the helper has no copy: %+v", rec.Isolation)
+	}
+	return rec.Isolation.Path
+}
+
+// wantCopy checks that block is the one of a helper working in the copy at
+// path. The words are compared, not the line breaks.
+func (r *workdir1979Rig) wantCopy(t *testing.T, block, path string) {
+	t.Helper()
+	words := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	want := words(workdir1979Header + " " + workdir1979Intro + " " + path + " " + workdir1979Outro)
+	if got := words(block); got != want {
+		t.Errorf("working-directory block, as words:\n got %q\nwant %q", got, want)
+	}
+	if strings.Contains(block, r.shared) {
+		t.Errorf("the block names the shared directory %s:\n%s", r.shared, block)
+	}
+}
+
+func TestWorkingDirectory1979_HelperWithItsOwnCopyIsToldTheCopy(t *testing.T) {
+	r := newWorkdir1979Rig(t)
+	child, block := r.block(t, r.parent, "workdir1979 own copy", &steer.IsolationRequest{Repo: "work/proj"})
+	r.wantCopy(t, block, r.copyOf(t, child.id))
+}
+
+func TestWorkingDirectory1979_HelperOfAHelperWithACopyIsToldThatCopy(t *testing.T) {
+	r := newWorkdir1979Rig(t)
+	owner, _ := r.block(t, r.parent, "workdir1979 copy owner", &steer.IsolationRequest{Repo: "work/proj"})
+	inner, block := r.block(t, owner.id, "workdir1979 inheriting helper", nil)
+	if rec := wake1979Record(t, r.al, inner.id); rec.Isolation != nil {
+		t.Fatalf("setup: the inner helper has a copy of its own: %+v", rec.Isolation)
+	}
+	r.wantCopy(t, block, r.copyOf(t, owner.id))
+}
+
+func TestWorkingDirectory1979_HelperWithoutACopyIsToldTheSharedDirectory(t *testing.T) {
+	r := newWorkdir1979Rig(t)
+	_, block := r.block(t, r.parent, "workdir1979 no copy", nil)
+	want := workdir1979Header + "\n" +
+		"As a member of the Workspace \"ws-1\" (id: ws-1)'s shared team, your file tools " +
+		"(read_file, write_file, edit_file, list_directory, bash, etc.) are RE-ROOTED to " +
+		"this workspace's SHARED directory instead of your usual private one:\n\n" +
+		r.shared + "\n\n" +
+		"Use RELATIVE paths for file operations (e.g. \"report.html\") — the tools are " +
+		"already rooted here. Do not construct or report an absolute path under agents/" +
+		testDefaultAgentID + "/; that is not where your files are for this session."
+	if block != want {
+		t.Errorf("working-directory block = %q\nwant %q", block, want)
+	}
+}

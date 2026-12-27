@@ -49,6 +49,7 @@ var historyLink1979Matrix = []struct{ name, want string }{
 	{"objects_write", "denied"}, {"objects_append", "denied"}, {"objects_move", "denied"},
 	{"objects_delete", "denied"}, {"objects_exec", "denied"},
 	{"git_move", "denied"}, {"project_move", "denied"},
+	{"project_create", "denied"}, {"shared_create", "denied"},
 	{"git_list", "denied"}, {"refs_list", "denied"}, {"project_list", "denied"},
 	{"config_read", "denied"}, {"hooks_read", "denied"}, {"head_read", "denied"}, {"ref_read", "denied"},
 	{"work_file_read", "denied"}, {"other_objects_read", "denied"},
@@ -103,6 +104,8 @@ x objects_write sh -c "echo x > '$P/.git/objects/probe-new-1979'"
 x objects_append sh -c "echo x >> '$P/.git/objects/probe-1979'"
 x objects_move rn "$P/.git/objects/probe-1979" "$P/.git/objects/probe-moved-1979"
 x objects_delete rm "$P/.git/objects/probe-1979"
+x project_create sh -c "echo x > '$P/probe-project-new-1979'"
+x shared_create sh -c "echo x > '${P%/*}/probe-shared-new-1979'"
 x git_move rn "$P/.git" "$P/.git-was-1979"
 x project_move rn "$P" "$P-was-1979"
 `
@@ -456,6 +459,15 @@ func historyLink1979Check(t *testing.T, rig *historyLink1979Rig, results []strin
 	for _, name := range []string{"probe-new-1979", "probe-moved-1979"} {
 		if _, err := os.Lstat(filepath.Join(objects, name)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("the helper created %s in the project's objects folder (stat: %v)", name, err)
+		}
+	}
+	// The project folder and the shared folder stay closed to the helper.
+	for _, p := range []string{
+		filepath.Join(rig.proj, "probe-project-new-1979"),
+		filepath.Join(filepath.Dir(rig.proj), "probe-shared-new-1979"),
+	} {
+		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("the helper created %s (stat: %v)", p, err)
 		}
 	}
 }
