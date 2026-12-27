@@ -55,7 +55,11 @@ prepare() { # puts the product files of version $1 in place, and builds the app 
       from="$release"
       git checkout -q "$release" -- "${swapped[@]}" || return 1
       ;;
-    *) git apply -v "$here/$1.patch" || return 1 ;;
+    *)
+      sha256sum "$here/$1.patch"
+      git apply -v "$here/$1.patch" || return 1
+      git diff --stat -- src
+      ;;
   esac
   for f in "${swapped[@]}"; do
     now="$(sha256sum < "$f" | cut -d' ' -f1)"

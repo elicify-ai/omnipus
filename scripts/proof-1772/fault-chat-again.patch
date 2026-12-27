@@ -1,0 +1,28 @@
+diff --git a/src/components/search/SearchModal.tsx b/src/components/search/SearchModal.tsx
+--- a/src/components/search/SearchModal.tsx
++++ b/src/components/search/SearchModal.tsx
+@@ -22,6 +22,7 @@
+ import { fetchAgents, fetchSessions, renameSession, deleteSession, getErrorMessage, readSessionFetchCoverage } from '@/lib/api'
+ import type { Session, Workspace, Agent } from '@/lib/api'
+ import { useUiStore } from '@/store/ui'
++import { useChatStore } from '@/store/chat'
+ import { useSessionStore } from '@/store/session'
+ import { useWorkspacesStore } from '@/store/workspacesStore'
+ import { useSelectSession } from '@/components/chat/useSelectSession'
+@@ -174,6 +175,16 @@
+   const selectSession = useSelectSession({
+     agents,
+     workspaces,
++    onSelected: (session) => {
++      if (mode !== 'sessions' || session.id !== activeSessionId) return
++      requestAnimationFrame(() => {
++        if (useSessionStore.getState().activeSessionId !== session.id) return
++        // Planted fault: selecting the chat already being read forgets the place.
++        void useChatStore.getState().returnToLatestHistory(session.id).catch(() => {
++          console.error('[planted J] latest read failed')
++        })
++      })
++    },
+     onClose: close,
+   })
+   const wsMap = useMemo(() => new Map(workspaces.map((workspace) => [workspace.id, workspace])), [workspaces])
