@@ -554,6 +554,12 @@ func (al *AgentLoop) enqueueSteeringFromMessage(msg bus.InboundMessage) error {
 	if handled {
 		return nil
 	}
+	// The running turn keeps its model; the pick of a message that joins it
+	// counts from the next turn. A failed save rejects the message here, so it
+	// runs as its own turn, which reports the failure.
+	if pickErr := al.saveJoiningModelPick(msg, route.SessionKey); pickErr != nil {
+		return pickErr
+	}
 	// The steering queue uses route.SessionKey ("agent:<id>:<sid>") — the same
 	// key that runTurn registered the active turn under in activeTurnStates.
 	pmsg := providers.Message{
@@ -661,6 +667,11 @@ func (al *AgentLoop) reviveInactiveInbound(route routing.ResolvedRoute, msg bus.
 			return false, fmt.Errorf("enqueueSteeringFromMessage: ordinary root %q continuation refused after intake closed: %w", sessionID, context.Canceled)
 		}
 		return true, nil
+	}
+	// The revived turn is rebuilt from the session, not from this message, so
+	// the pick of the message must be in the session first.
+	if pickErr := al.saveJoiningModelPick(msg, route.SessionKey); pickErr != nil {
+		return false, pickErr
 	}
 	// #1231: msg.TranscriptEntryID is set by the producer only after it
 	// durably stored THIS message (the web chat send, a bound connector, the
@@ -1743,6 +1754,9 @@ func (al *AgentLoop) continueWithConsumedSteering(
 		SkipInitialSteeringPoll:       true,
 		ConsumedInputOrigins:          consumedOrigins,
 		executionDisposition:          ordinaryDispositionFromContext(ctx),
+		// The person's message left over from the last turn saved its pick when
+		// it was queued.
+		continuesChat: true,
 		// FIX 1 (re-review): see AgentLoop.resolveWorkspaceIDForContinuation
 		// (loop.go) for the resolution this value is sourced from — this
 		// function previously left WorkspaceID unset entirely, degrading a

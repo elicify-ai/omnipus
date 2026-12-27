@@ -481,7 +481,11 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 		return tools.BashChildPATH(ctx, turnTools)
 	})
 
-	// FR-011, FR-012: detect a per-thread model switch via the inbound message
+	if pickErr := loadContinuedModelPick(rp.rc.rx.rr.rq.ri.rf.rt.ts); pickErr != nil {
+		return rp.refuseModelPick(pickErr)
+	}
+
+	// FR-011, FR-012: detect a per-turn model choice via the inbound message
 	// metadata. When the user-selected model differs from the agent's currently
 	// loaded model, run handleModelSwitch BEFORE the first LLM call so the next
 	// request sees the compressed, annotated history. handleModelSwitch is a
@@ -568,8 +572,9 @@ func (rp *agentLoopRunTurnPrepare) resolveWorkspaceAndModel() (agentLoopRunTurnC
 				// pick now resolves, so this branch only fires for a genuinely
 				// unroutable model (no passthrough provider configured).
 			} else if switchedAgent != nil {
-				// Re-point the turn at the (possibly mutated) agent so
-				// subsequent reads of ts.agent.Model reflect the switch.
+				// Re-point the turn at its private copy so subsequent reads
+				// of ts.agent.Model reflect the switch. The shared agent is
+				// unchanged.
 				rp.rc.rx.rr.rq.ri.rf.rt.ts.agent = switchedAgent
 			}
 		}

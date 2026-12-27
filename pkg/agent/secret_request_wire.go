@@ -178,7 +178,8 @@ func (al *AgentLoop) dispatchSecretResume(rec secretrequest.Record) error {
 	msg := bus.InboundMessage{
 		Channel: "webchat", ChatID: rec.ChatID, SessionID: rec.Card.SessionId,
 		Content: secretrequest.ResumeMessage(rec), GatewayUserID: rec.Owner,
-		Metadata: map[string]string{"agent_id": rec.Card.ActingAgentId, secretResumeMetadataKey: rec.Card.RequestId, ownerWakeMetadataKey: "1"},
+		ContinuesChat: true,
+		Metadata:      map[string]string{"agent_id": rec.Card.ActingAgentId, secretResumeMetadataKey: rec.Card.RequestId, ownerWakeMetadataKey: "1"},
 		// The continuation keeps the provenance of the turn that raised the
 		// card, stored on the request (live and post-restart dispatch both
 		// come here). A missing, empty or malformed stored origin is

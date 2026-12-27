@@ -153,6 +153,11 @@ func (al *AgentLoop) enqueueHelperSteeringFromMessage(msg bus.InboundMessage, ag
 		}
 		return nil
 	}
+	// The working helper keeps its model; the pick counts from its next turn,
+	// as in enqueueSteeringFromMessage.
+	if err = al.saveJoiningModelPick(msg, msg.SessionID); err != nil {
+		return err
+	}
 	_, _, err = al.enqueueInboundSteeringMessage(msg.SessionID, agentID, providers.Message{
 		Role: "user", Content: msg.Content, Media: append([]string(nil), msg.Media...),
 	}, msg.TranscriptEntryID, inboundInputOrigin(msg))

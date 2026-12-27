@@ -117,6 +117,13 @@ type AttentionMark struct {
 	SeenOrder    int64 `json:"seen_order"`
 }
 
+// ModelPick is what the person picked in the composer for one message. A blank
+// field was not picked.
+type ModelPick struct {
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+}
+
 // SessionMeta is the meta.json file per Appendix E §E.5.1.
 type SessionMeta struct {
 	ID        string        `json:"id"`
@@ -176,6 +183,14 @@ type SessionMeta struct {
 	// clearing or ON removes the key (false is never written). Server-only:
 	// never mapped to the generated Session or any other response.
 	AutoApproveOff bool `json:"auto_approve_off,omitempty"`
+
+	// ModelPick is the model the person picked on their latest message in this
+	// chat (#2162). A turn that continues that message without a new one (a
+	// helper finished, a card was answered) runs on it, also after a restart.
+	// A message without a pick clears it. It is not Model/Provider above, which
+	// name no pick. Server-only: never mapped to the generated Session or any
+	// other response.
+	ModelPick ModelPick `json:"model_pick,omitzero"`
 
 	// v2 multi-agent fields (joined session model)
 	AgentIDs            []string          `json:"agent_ids,omitempty"`

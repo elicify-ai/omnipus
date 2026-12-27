@@ -172,6 +172,14 @@ type InboundMessage struct {
 	// pkg/bus is not on the gateway/SPA wire boundary, so Constraint #8
 	// does not apply.
 	OperatorPrompt bool `json:"operator_prompt,omitempty"`
+	// ContinuesChat is true when this message is not a new message of the
+	// person but carries on the work of their latest one in the same chat: a
+	// card answer, another agent's answer, a goal follow-up, a redirect. The
+	// turn it starts keeps the model the person picked on that message. A
+	// producer that leaves it false gets the agent's configured model. Messages
+	// on the "system" channel always continue a chat and need no mark. Internal
+	// plumbing like the two fields above, not a wire type.
+	ContinuesChat bool `json:"continues_chat,omitempty"`
 }
 
 // OutboundMessage.Operation values (channels-spec-r8 FR-040).

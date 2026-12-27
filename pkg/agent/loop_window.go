@@ -351,9 +351,11 @@ func estimateHistoryTokens(history []providers.Message) int {
 	return sumMessageTokens(history)
 }
 
-// handleModelSwitch is the switch-time re-window path (FR-011). It is invoked
-// when an incoming bus message carries a model_name metadata that differs from
-// the agent's current Model.
+// handleModelSwitch gives one turn the model its message asks for (FR-011). It
+// is invoked when the turn's metadata names a model or provider other than the
+// agent's own. The switch happens on a private copy of the agent: the shared
+// agent, its window and its provider connection stay as they are, so no other
+// chat, channel or scheduled run sees the choice (#2162).
 //
 // Behavior:
 //  1. Resolve the new model's ContextWindow.
@@ -363,16 +365,9 @@ func estimateHistoryTokens(history []providers.Message) int {
 //     windowTrim inherits FR-003's last-user-Turn floor (MAJ-06).
 //  4. Upsize (Noop): Skip stays forward-only (US-6.2). Extra room is used by
 //     new turns; evicted turns are reachable via recall_conversation.
-//  5. Update agent.Model to the new model and return the agent.
+//  5. Set model, provider, candidates and window on the copy and return it.
 //
-// The function is intentionally side-effect-light on the agent: it does NOT
-// touch agent.Provider / agent.Candidates — those are resolved by the
-// existing ApplyAgentModel path (FR-004). handleModelSwitch is the
-// conversation-shape half of the switch; ApplyAgentModel is the
-// provider/credential half. The turn flow wires both.
-//
-// Returns the (possibly mutated) agent so callers can keep using the same
-// pointer.
+// Returns the agent it was given when no switch is needed or the switch fails.
 func (al *AgentLoop) handleModelSwitch(
 	ctx context.Context,
 	agent *AgentInstance,
@@ -396,20 +391,21 @@ func (al *AgentLoop) handleModelSwitch(
 		return agent, nil
 	}
 
+	turnAgent := agent.snapshotForExternalDispatch()
 	history := agent.Sessions.GetHistory(sessionKey)
 	currentConvTokens := estimateHistoryTokens(history)
 
 	// ADR-066 D2: the new model's window comes from the ONE resolver, keyed
 	// by the new primary's (provider, model) and this agent's id — the same
-	// call NewAgentInstance and ApplyAgentModel make, so the switch-time
+	// call NewAgentInstance and switchInstanceModel make, so the switch-time
 	// re-window, the pre-turn trim and the mid-turn check compare against
 	// one budget B (B-06). An unresolvable model keeps the agent's current
-	// window (the "unknown model = no-op switch" behaviour — ApplyAgentModel
+	// window (the "unknown model = no-op switch" behaviour — switchInstanceModel
 	// below will fail and the turn continues on the previous model), but
 	// the miss MUST be surfaced: discarding it would let a typo'd
 	// `metadata.model_name` silently route the next call through the
 	// agent's PRIMARY model — the exact FR-007 failure mode.
-	newContextWindow, _, _ := agent.windowSnapshot()
+	newContextWindow := turnAgent.ContextWindow
 	al.mu.RLock()
 	cfg := al.cfg
 	al.mu.RUnlock()
@@ -429,9 +425,8 @@ func (al *AgentLoop) handleModelSwitch(
 	}
 
 	// FR-011: Re-window via windowTrim when the new model's window is
-	// smaller than the current conversation. windowTrim uses the agent's
-	// current ContextWindow; temporarily override it with newContextWindow
-	// so the trim targets the new model's budget.
+	// smaller than the current conversation. windowTrim uses the window of
+	// the agent it is given, so the copy gets the new one first.
 	//
 	// UPSIZE: Skip stays forward-only (US-6.2). Extra room goes to new
 	// turns; evicted turns are reachable via recall_conversation.
@@ -440,19 +435,8 @@ func (al *AgentLoop) handleModelSwitch(
 	// An exempt or unknown new window (0) is a Noop: nothing to trim against.
 	action := decideSwitchCompressAction(currentConvTokens, newContextWindow)
 	if action == SwitchActionCompress {
-		// Temporarily set the agent's context window to the new model's window
-		// so windowTrim computes the correct budget. We restore it after the
-		// trim; ApplyAgentModel (below) sets the canonical value under the
-		// instance lock together with the rest of the model identity.
-		agent.mu.Lock()
-		oldContextWindow := agent.ContextWindow
-		agent.ContextWindow = newContextWindow
-		agent.mu.Unlock()
-
-		compression, trimOK := al.windowTrim(agent, transcriptID, sessionKey)
-		agent.mu.Lock()
-		agent.ContextWindow = oldContextWindow
-		agent.mu.Unlock()
+		turnAgent.ContextWindow = newContextWindow
+		compression, trimOK := al.windowTrim(turnAgent, transcriptID, sessionKey)
 		if compression.Err != nil {
 			return agent, fmt.Errorf("handleModelSwitch: context checkpoint: %w", compression.Err)
 		}
@@ -470,24 +454,13 @@ func (al *AgentLoop) handleModelSwitch(
 		}
 	}
 
-	// 5. Orchestrate the full in-memory model swap under the agent mutex.
-	//    ApplyAgentModel resolves Model + Provider + Candidates atomically
-	//    (FR-004 / FR-011), which is what the next LLM call will read. We
-	//    run the whole swap inside agent.mu so concurrent runTurn readers
-	//    never observe a torn (new Model, old Provider) state — that's the
-	//    race the Go race detector was flagging on the bare `agent.Model =`
-	//    write.
-	//
-	//    ApplyAgentModel takes its own agent.mu lock internally, so we
-	//    dispatch it and rely on its serialization rather than double-locking.
-	if _, applyErr := al.ApplyAgentModelPair(agent.ID, pairProvider, newModel); applyErr != nil {
-		// ApplyAgentModel failed — leave the in-memory state untouched and
-		// surface the error. We do NOT fall back to the bare Model write
-		// because that would re-introduce the torn-state race.
-		return agent, fmt.Errorf("handleModelSwitch: ApplyAgentModel(%q): %w", newModel, applyErr)
+	// 5. Set the whole model identity on the copy. On failure the copy is
+	//    dropped and the turn keeps the agent it had.
+	if _, _, switchErr := al.switchInstanceModel(turnAgent, pairProvider, newModel); switchErr != nil {
+		return agent, fmt.Errorf("handleModelSwitch: switch to %q: %w", newModel, switchErr)
 	}
 
-	return agent, nil
+	return turnAgent, nil
 }
 
 // withExpiryNote appends the FR-007 agent expiry notice (why the window starts
