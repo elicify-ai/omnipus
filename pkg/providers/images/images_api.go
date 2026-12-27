@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -86,7 +87,7 @@ func newCaller(c Connection, baseURL string, limit time.Duration) (Caller, error
 		return nil, errors.New("image connection has no picture size limit")
 	}
 	if _, err := newHTTPClient(c.Proxy); err != nil {
-		return nil, err
+		return nil, NewError(CaseNotReached, 0, err.Error())
 	}
 	createURL, err := atBase(r.createURL, baseURL)
 	if err != nil {
@@ -188,11 +189,14 @@ func stopped(ctx context.Context) error {
 }
 
 // send makes the one request and reads the complete answer. Its error is final.
-// From client.Do on, every error is an *Error or stopped; logEnd relies on it.
+// Every error is an *Error or stopped; logEnd relies on it.
 func (c *caller) send(ctx context.Context, r Request, token, accountID string) (int, []byte, error) {
+	unsent := func(step string, err error) error {
+		return NewError(CaseNotReached, 0, c.logText(step+": "+err.Error(), r.Prompt, token, accountID))
+	}
 	body, err := json.Marshal(c.requestBody(r))
 	if err != nil {
-		return 0, nil, fmt.Errorf("image request body: %w", err)
+		return 0, nil, unsent("request body", err)
 	}
 	address := c.createURL
 	if len(r.Images) > 0 {
@@ -200,7 +204,7 @@ func (c *caller) send(ctx context.Context, r Request, token, accountID string) (
 	}
 	client, err := newHTTPClient(c.conn.Proxy)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, unsent("client", err)
 	}
 	defer client.CloseIdleConnections()
 
@@ -217,7 +221,7 @@ func (c *caller) send(ctx context.Context, r Request, token, accountID string) (
 	})
 	req, err := http.NewRequestWithContext(traced, http.MethodPost, address, bytes.NewReader(body))
 	if err != nil {
-		return 0, nil, fmt.Errorf("image request: %w", err)
+		return 0, nil, unsent("request", err)
 	}
 	req.GetBody = nil // Go can't send the body a second time (FR-14)
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -272,6 +276,11 @@ func (c *caller) requestBody(r Request) map[string]any {
 	for field, value := range c.row.fixed {
 		body[field] = value
 	}
+	if c.row.count != nil {
+		if field, value := c.row.count(r.Model); field != "" {
+			body[field] = value
+		}
+	}
 	if c.row.quality != nil {
 		if field, value := c.row.quality(r.Model, r.Quality); field != "" {
 			body[field] = value
@@ -293,8 +302,8 @@ func (c *caller) requestBody(r Request) map[string]any {
 func (c *caller) parsePicture(answer []byte, prompt, token, accountID string) (Result, error) {
 	var a struct {
 		Data []struct {
-			B64JSON string         `json:"b64_json"`
-			Error   map[string]any `json:"error"`
+			B64JSON string           `json:"b64_json"`
+			Error   *json.RawMessage `json:"error"`
 		} `json:"data"`
 		Usage json.RawMessage `json:"usage"`
 	}
@@ -304,12 +313,16 @@ func (c *caller) parsePicture(answer []byte, prompt, token, accountID string) (R
 		return Result{}, NewError(CaseNoUsablePicture, http.StatusOK, "")
 	}
 	if len(a.Data) == 0 || a.Data[0].B64JSON == "" {
-		e := parseError(answer)
 		if len(a.Data) > 0 && a.Data[0].Error != nil {
-			e = errorFields(a.Data[0].Error)
+			answer = slices.Concat([]byte(`{"error":`), *a.Data[0].Error, []byte(`}`))
 		}
+		e := parseError(answer)
 		failure := c.row.failure(http.StatusOK, e)
-		if failure == CaseProviderError { // no reason that the row knows
+		switch {
+		// Not IsContentPolicyRejection: with status 200 it always says no.
+		case common.IsContentPolicyRefusal(string(answer)):
+			failure = CaseContentRules
+		case failure == CaseProviderError: // no reason that the row knows
 			failure = CaseNoUsablePicture
 		}
 		return Result{}, NewError(failure, http.StatusOK, c.logText(e.message, prompt, token, accountID))
@@ -442,7 +455,7 @@ func (c *caller) logEnd(r Request, err error, token, accountID string) {
 		fields["provider_text"] = failure.ProviderTextForLog()
 	case errors.Is(err, context.Canceled):
 		fields["outcome"] = "stopped"
-	default: // Recheck, or the request could not be built
+	default: // only an error of Recheck
 		cause := c.logText(err.Error(), r.Prompt, token, accountID)
 		fields["outcome"] = "failed before sending"
 		fields["cause"] = NewError(CaseProviderError, 0, cause).ProviderTextForLog()

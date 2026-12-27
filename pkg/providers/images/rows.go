@@ -58,6 +58,10 @@ type row struct {
 	// that nothing is sent (FR-13). nil = the connection has no such setting.
 	quality func(model, quality string) (field, value string)
 
+	// count asks for one picture; an empty field means that nothing is sent.
+	// nil = the connection is not asked.
+	count func(model string) (field string, value int)
+
 	imagesField string                   // the field that carries the starting pictures
 	image       func(dataURL string) any // one entry of imagesField
 
@@ -94,10 +98,10 @@ var rows = []row{
 		name:         "OpenRouter",
 		createURL:    "https://openrouter.ai/api/v1/images",
 		changeURL:    "https://openrouter.ai/api/v1/images",
-		fixed:        map[string]any{"n": 1},
 		shapeField:   "aspect_ratio",
 		shapes:       map[string]string{"square": "1:1", "landscape": "3:2", "portrait": "2:3"},
 		quality:      openRouterQuality,
+		count:        openRouterCount,
 		imagesField:  "input_references",
 		image:        openRouterImage,
 		inputTokens:  "prompt_tokens",
@@ -171,6 +175,16 @@ func openRouterQuality(model, quality string) (field, value string) {
 	}
 }
 
+// openRouterCount leaves out "n" for krea: OpenRouter's model list does not name
+// it for any krea model, so it can be refused. All other makers get it, because
+// OpenRouter documents no default.
+func openRouterCount(model string) (field string, value int) {
+	if maker, _, _ := strings.Cut(model, "/"); maker == "krea" {
+		return "", 0
+	}
+	return "n", 1
+}
+
 // openRouterFailure follows https://openrouter.ai/docs/api/reference/errors-and-debugging.
 func openRouterFailure(status int, e errorAnswer) FailureCase {
 	switch {
@@ -193,9 +207,11 @@ func openRouterFailure(status int, e errorAnswer) FailureCase {
 // In an answer with status 200 the code is a field of its own.
 var miniMaxCode = regexp.MustCompile(`\((\d{4})\)\s*$`)
 
-// miniMaxFailure follows https://platform.minimax.io/docs/api-reference/image-generation-h3
-// and https://platform.minimax.io/docs/api-reference/errorcode. "Usage limit"
-// means the plan's own quota: https://platform.minimax.io/docs/token-plan/faq.
+// miniMaxFailure follows
+// https://platform.minimax.io/docs/api-reference/image-generation-h3-generations.md,
+// https://platform.minimax.io/docs/api-reference/image-generation-h3-edits.md and
+// https://platform.minimax.io/docs/api-reference/errorcode.md. "Usage limit"
+// means the plan's own quota: https://platform.minimax.io/docs/token-plan/faq.md.
 func miniMaxFailure(status int, e errorAnswer) FailureCase {
 	code := e.code
 	if m := miniMaxCode.FindStringSubmatch(e.message); m != nil {
