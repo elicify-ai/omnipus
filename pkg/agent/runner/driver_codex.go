@@ -70,9 +70,13 @@ type codexStreamItem struct {
 // only while Codex runs with its own sandbox on (see recordCommand).
 const codexSandboxStartFailurePrefix = "bwrap:"
 
-// codexNoCommandRanMessage is the fatal error a person sees when every
-// command of a run ended with that start failure.
-const codexNoCommandRanMessage = "Codex couldn't run any command, because its own sandbox can't start on this computer."
+// ErrorTypeCodexOwnSandboxStart is the ErrorEvent.Type of a run in which every
+// command ended with that start failure. The driver reports the cause; the
+// sentence a person sees comes from the error catalogue.
+const ErrorTypeCodexOwnSandboxStart = "codex.own-sandbox-start"
+
+// codexNoCommandRanMessage is the log text of that fatal error.
+const codexNoCommandRanMessage = "codex: no command ran: every command failed because Codex's own sandbox could not start"
 
 // codexCommandTally counts the completed commands of one run and how many of
 // them never ran because Codex's own sandbox could not start.
@@ -96,7 +100,7 @@ func codexCompletionEvent(runID string, tally codexCommandTally) RunEvent {
 			Kind:      EventKindError,
 			RunID:     runID,
 			Timestamp: time.Now().UTC(),
-			Err:       &ErrorEvent{Message: codexNoCommandRanMessage, Fatal: true},
+			Err:       &ErrorEvent{Message: codexNoCommandRanMessage, Fatal: true, Type: ErrorTypeCodexOwnSandboxStart},
 		}
 	}
 	return RunEvent{Kind: EventKindEnd, RunID: runID, Timestamp: time.Now().UTC()}
