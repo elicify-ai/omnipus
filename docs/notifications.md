@@ -17,7 +17,7 @@ The centre opens on the right side of the page. **Escape** closes it and puts fo
 
 **Filter.** The row at the top is **All · Needs you · Tasks & plans · System-wide**. Each option shows how many unread entries it holds; while the list is first loading, or if it could not be loaded, no counts are shown. Choose one to see only that category; the left and right arrow keys move between the options. The centre opens on **All** each time.
 
-**Entries.** Newest first. Each entry shows an icon and colour for how serious it is, the title, a short description and how long ago it happened. If the agent gave a reason for a failed task, the description quotes it, shortened to one line; otherwise it names a short cause. The task's **Result** has the full text. An unread entry has a tinted background, a bold title and a small dot next to its time; a read entry has a grey title. An entry that was dealt with elsewhere (for example an approval you answered in the chat, or a task that later ran successfully) shows **Handled**.
+**Entries.** Newest first. Each entry shows an icon and colour for how serious it is, the title, a short description and how long ago it happened. If the agent gave a reason for a failed task, the description quotes it, shortened to one line; otherwise it names a short cause. For more, open the run's chat or look at the task's **Result**. An unread entry has a tinted background, a bold title and a small dot next to its time; a read entry has a grey title. An entry that was dealt with elsewhere (for example an approval you answered in the chat, or a task that later ran successfully) shows **Handled**.
 
 **Open an entry.** Select it. The entry is marked read, the centre closes, and you go to where the event happened:
 
@@ -61,7 +61,7 @@ There are three categories. The three **Needs you** kinds are always on: an agen
 | Tasks & plans | Goal given up | Off | Off |
 | System-wide | Knowledge base search index rebuilt after drift | On | Off |
 
-A secure card for a website, for a login or for the [second step of a sign-in](browser.md#when-the-website-asks-for-a-second-step), counts as a question of the agent. It is **Handled** when the card closes.
+A secure card for a website, for a login or for the [second step of a sign-in](browser.md#when-the-website-asks-for-a-second-step), counts as a question of the agent: the entry says, for example, "Mia asked you a question" and opens the chat with the card. It is **Handled** when the card closes.
 
 Your own actions never notify you: moving a task on the Board, stopping a plan, or stopping a run you started produce no entry.
 

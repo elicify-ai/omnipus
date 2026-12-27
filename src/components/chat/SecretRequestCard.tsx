@@ -194,17 +194,31 @@ export function SecretRequestCard({ entry }: { entry: SecretRequestEntry }) {
       className="my-[var(--space-2)] rounded-[var(--radius-medium)] border border-[var(--color-border)] bg-[var(--color-surface-1)] p-[var(--space-3)] text-[length:var(--type-body-compact-size)]"
     >
       <CardHeader request={request} detailsId={detailsId} purposeId={purposeId} />
-      {!terminal && <PendingForm entry={entry} describedBy={readOutWith(request, purposeId, detailsId)} onFocusLeft={announce} />}
-      <div className={terminal ? 'mt-[var(--space-2-5)] flex flex-wrap items-center gap-[var(--space-2)]' : undefined}>
-        {/* Here from the start: a status that appears together with its text is often not read out. */}
-        <div role="status" aria-live="polite" className={terminal ? 'flex-1' : undefined}>
-          {terminal && <EndText request={request} />}
-          {!terminal && announced && <span className="sr-only">{askerLine(request)}. {request.purpose}</span>}
+      <div className="mt-[var(--space-2-5)] flex flex-col gap-[var(--space-2-5)]">
+        {!terminal && <PendingForm entry={entry} describedBy={readOutWith(request, purposeId, detailsId)} onFocusLeft={announce} />}
+        <div className={terminal ? 'flex flex-wrap items-center gap-[var(--space-2)]' : undefined}>
+          {/* The card's only status, here from the start: one that appears together with its text is often not read out.
+              It shows between the fields and the buttons, which come last by their order. */}
+          <div role="status" aria-live="polite" className={terminal ? 'flex-1' : undefined} data-testid="secret-request-status">
+            {terminal ? <EndText request={request} /> : <PendingStatus entry={entry} announced={announced} />}
+          </div>
+          {terminal && <EndActions entry={entry} />}
         </div>
-        {terminal && <EndActions entry={entry} />}
       </div>
     </section>
   )
+}
+
+/** While the card is open: how the sending goes; before that, the card itself if it did not take the focus. */
+function PendingStatus({ entry, announced }: { entry: SecretRequestEntry; announced: boolean }) {
+  const { request, localPhase, localMessage } = entry
+  const line = 'text-[length:var(--type-caption-size)]'
+  if (localPhase === 'submitting') return <p className={`${line} text-[var(--color-muted)]`}>Submitting…</p>
+  if (localPhase === 'unknown') {
+    return <p className={`${line} text-[var(--color-warning)]`}>Submission unknown — checking with the server. Your values will not be sent again.</p>
+  }
+  if (localPhase === 'rejected' && localMessage) return <p className={`${line} text-[var(--color-error)]`}>{localMessage}</p>
+  return announced ? <span className="sr-only">{askerLine(request)}. {request.purpose}</span> : null
 }
 
 function askerLine(request: SessionStateSecretRequest): string {
@@ -330,7 +344,7 @@ function usePendingSubmit(entry: SecretRequestEntry, clearValues: () => void) {
 }
 
 function PendingForm({ entry, describedBy, onFocusLeft }: { entry: SecretRequestEntry; describedBy?: string; onFocusLeft: () => void }) {
-  const { request, localPhase, localMessage, checkRequired } = entry
+  const { request, localPhase, checkRequired } = entry
   const [values, setValues] = useState<Record<string, string>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
@@ -417,7 +431,7 @@ function PendingForm({ entry, describedBy, onFocusLeft }: { entry: SecretRequest
   }
 
   return (
-    <div ref={form} className="mt-[var(--space-2-5)] space-y-[var(--space-2-5)]">
+    <div ref={form} className="contents">
       {request.fields.map((field, index) => (
         <Field key={field.key} label={field.label} error={errors[field.key]} required>
           <Input
@@ -444,18 +458,13 @@ function PendingForm({ entry, describedBy, onFocusLeft }: { entry: SecretRequest
           />
         </Field>
       ))}
-      <div role="status" aria-live="polite" className="text-[length:var(--type-caption-size)]" data-testid="secret-request-status">
-        {busy && <span className="text-[var(--color-muted)]">Submitting…</span>}
-        {unknown && <span className="text-[var(--color-warning)]">Submission unknown — checking with the server. Your values will not be sent again.</span>}
-        {localPhase === 'rejected' && localMessage && <span className="text-[var(--color-error)]">{localMessage}</span>}
-      </div>
       {/* A whole-card problem is an alert, like a field error (FR-109). */}
       {(formError || malformed) && (
-        <p role="alert" className="text-[length:var(--type-caption-size)] text-[var(--color-error)]" data-testid="secret-request-form-error">
+        <p role="alert" className="order-last text-[length:var(--type-caption-size)] text-[var(--color-error)]" data-testid="secret-request-form-error">
           {malformed ? 'This request cannot be filled in — it asks for no fields or too many. The agent can ask again.' : formError}
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-[var(--space-2)]">
+      <div className="order-last flex flex-wrap items-center gap-[var(--space-2)]">
         {unknown ? (
           <Button type="button" variant="outline" size="sm" onClick={() => void checkState()} data-testid="secret-request-check">
             Check again

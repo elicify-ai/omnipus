@@ -5,10 +5,14 @@ package browserpages
 //
 // The spec's acceptance level is "real Chrome", and the spec's TDD plan says
 // the job where these tests run treats a missing Chrome as a FAILURE. That is
-// why this helper never skips: an environment without a usable Chrome fails
-// the test with the reason, it does not silently green it. (The in-package
-// skipIfNoBrowser of pkg/tools/browser is deliberately NOT reused for that
-// reason.)
+// why an environment without a usable Chrome fails the test with the reason,
+// it does not silently green it. (The in-package skipIfNoBrowser of
+// pkg/tools/browser is deliberately NOT reused for that reason.)
+//
+// One platform is different: Chrome for Testing has no linux/arm64 build, so
+// there the test skips when no Chrome is installed (SkipIfLinuxArm64HasNoChrome).
+// scripts/chrome-tests-outside-browser.py names those skips and holds that the
+// same tests pass on amd64.
 
 import (
 	"context"
@@ -22,10 +26,40 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// RequireChrome returns the path to a usable Chrome or FAILS the test —
-// never skips. Resolution order: the explicit override the CI job sets
-// (OMNIPUS_BROWSER_TEST_CHROME), $PATH names, the macOS .app locations, the
-// program's managed install under ~/.omnipus/browser/chromium.
+// chromeNames are the programs RequireChrome looks for on $PATH.
+var chromeNames = []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"}
+
+// NoChromeOnLinuxArm64 is the reason given for the skip.
+// scripts/chrome-tests-outside-browser.py knows the skip by this text.
+const NoChromeOnLinuxArm64 = "no Chrome on linux/arm64: Chrome for Testing has no build for it and none is installed here"
+
+// SkipIfLinuxArm64HasNoChrome skips on linux/arm64 when no Chrome is installed.
+// Call it only after the search for a usable Chrome came back empty: a Chrome
+// that is installed and does not start stays a failure, like everywhere else.
+func SkipIfLinuxArm64HasNoChrome(t *testing.T) {
+	t.Helper()
+	if skipWithoutChrome(runtime.GOOS, runtime.GOARCH, chromeInstalled()) {
+		t.Skip(NoChromeOnLinuxArm64)
+	}
+}
+
+func skipWithoutChrome(goos, goarch string, installed bool) bool {
+	return goos == "linux" && goarch == "arm64" && !installed
+}
+
+func chromeInstalled() bool {
+	for _, name := range chromeNames {
+		if _, err := exec.LookPath(name); err == nil {
+			return true
+		}
+	}
+	return managedChrome() != ""
+}
+
+// RequireChrome returns the path to a usable Chrome or FAILS the test; only
+// linux/arm64 without any Chrome skips. Resolution order: the explicit override
+// the CI job sets (OMNIPUS_BROWSER_TEST_CHROME), $PATH names, the macOS .app
+// locations, the program's managed install under ~/.omnipus/browser/chromium.
 func RequireChrome(t *testing.T) string {
 	t.Helper()
 	if p, ok := os.LookupEnv("OMNIPUS_BROWSER_TEST_CHROME"); ok && p != "" {
@@ -34,7 +68,7 @@ func RequireChrome(t *testing.T) string {
 		}
 		t.Fatalf("browserpages: OMNIPUS_BROWSER_TEST_CHROME=%q does not run (--version failed); a missing Chrome is a failure here, not a skip", p)
 	}
-	for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser"} {
+	for _, name := range chromeNames {
 		if p, err := exec.LookPath(name); err == nil && usableChrome(p) {
 			return p
 		}
@@ -52,6 +86,7 @@ func RequireChrome(t *testing.T) string {
 	if p := managedChrome(); p != "" && usableChrome(p) {
 		return p
 	}
+	SkipIfLinuxArm64HasNoChrome(t)
 	t.Fatalf("browserpages: no usable Chrome found (override with OMNIPUS_BROWSER_TEST_CHROME); " +
 		"a missing Chrome is a failure here, not a skip")
 	return ""

@@ -85,8 +85,8 @@ func TestSignInStep_Code_ThePageChangesBetweenTheBoxes(t *testing.T) {
 			s.card.open = answered(tools.SignInAnswered, testCode)
 			res := parityExec(t, s.registry, "browser_type", askCode(nil))
 			require.True(t, res.IsError, res.ForLLM)
-			require.True(t, strings.HasSuffix(res.ForLLM, "the page changed after 3 of 6 characters of the code were entered. "+
-				"Look at the page before you ask again."), res.ForLLM)
+			require.Equal(t, "browser_type: the page changed after 3 of 6 characters of the code were entered. "+
+				"Look at the page before you ask again", res.ForLLM)
 			require.Equal(t, tools.SignInNotTyped, s.card.closed[0])
 			require.Equal(t, "4,8,1,,,", s.eval(t, "boxes.map(box => box.value).join()"))
 			require.Equal(t, "", s.eval(t, "(document.getElementById('new') || {value: ''}).value"))

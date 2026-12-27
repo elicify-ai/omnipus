@@ -175,8 +175,8 @@ func probeChromiumBinaryWithTimeout(
 		chromeStartObserver("probe")
 	}
 	var err error
-	if runVersionProbe != nil {
-		err = runVersionProbe(probeCtx, probeCmd)
+	if answerVersionQuestion != nil {
+		_, err = answerVersionQuestion(probeCtx, path)
 	} else {
 		err = probeCmd.Run()
 	}

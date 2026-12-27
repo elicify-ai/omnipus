@@ -378,7 +378,7 @@ func (m *BrowserManager) followAnswers(ctx context.Context, sid string, tab cont
 		case *fetch.EventRequestPaused:
 			go a.answer(tab, chromedp.FromContext(tab).Target, e)
 		case *page.EventFrameNavigated:
-			if e.Frame.ID == a.mainFrame {
+			if e.Frame != nil && e.Frame.ID == a.mainFrame {
 				a.pageShown(e.Frame.LoaderID, e.Frame.URL)
 			}
 		}
@@ -454,8 +454,14 @@ func noteOpenedTab(info *target.Info) {
 var _ = watchBrowsers(browserWatcher{
 	name: "imitated answers in opened tabs",
 	tabOpened: func(ctx context.Context, m *BrowserManager, tab context.Context, id target.ID) error {
-		browser := chromedp.FromContext(tab).Browser
-		found, err := cdp.Call(ctx, browser, target.GetTargetInfo, target.GetTargetInfoParams{TargetID: id})
+		c := chromedp.FromContext(tab)
+		if c == nil || c.Browser == nil {
+			return errors.New("the new tab has no connection to a browser")
+		}
+		found, err := cdp.Call(ctx, c.Browser, target.GetTargetInfo, target.GetTargetInfoParams{TargetID: id})
+		if err == nil && found.TargetInfo == nil {
+			err = errors.New("the browser gave no information about the new tab")
+		}
 		if err != nil {
 			return err
 		}
@@ -486,7 +492,8 @@ var _ = watchBrowsers(browserWatcher{
 		}()
 		listenTab(tab, func(ev any) {
 			// The main page of a tab has the id of the tab.
-			if e, ok := ev.(*page.EventFrameNavigated); ok && e.Frame.ID == cdp.FrameID(id) && !madeByPage(e.Frame.URL) {
+			e, ok := ev.(*page.EventFrameNavigated)
+			if ok && e.Frame != nil && e.Frame.ID == cdp.FrameID(id) && !madeByPage(e.Frame.URL) {
 				leavePage(tab)
 				openedTabs.mu.Lock()
 				defer openedTabs.mu.Unlock()
@@ -558,6 +565,9 @@ func leavePage(tab context.Context) {
 // answer decides about one request that the browser holds back in the tab or in an
 // embedded page, which lives as long as life.
 func (a *tabAnswers) answer(life context.Context, s cdp.Session, e *fetch.EventRequestPaused) {
+	if e.Request == nil {
+		e.Request = &network.Request{} // it still needs an answer
+	}
 	var action tabAction = newTabCommand(fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: e.RequestID})
 	// While a person drives, the page is theirs and gets the real answers.
 	if !a.mgr.Live().IsStoodDown(a.sid) {

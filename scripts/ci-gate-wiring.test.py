@@ -498,6 +498,40 @@ class AgentUnitStepTest(RaceHalvesCase):
         self.assert_step(self.ROOT_FAILS_ONCE, self.SUB_FAILS_ONCE, 0, 3)
 
 
+class ChromeTestsOutsideBrowserTest(unittest.TestCase):
+    """What skips on arm64 without a Chrome passes by name on amd64."""
+
+    SCRIPT = 'scripts/chrome-tests-outside-browser.py'
+
+    def uses(self, workflow):
+        jobs = yaml.safe_load((ROOT / '.github/workflows' / workflow).read_text(encoding='utf-8'))['jobs']
+        return jobs, [(name, step) for name, job in jobs.items() for step in job.get('steps', ())
+                      if self.SCRIPT in step.get('run', '')]
+
+    def test_one_required_amd64_job_with_a_declared_chrome_must_pass_them(self):
+        jobs, uses = self.uses('pr.yml')
+        self.assertEqual([name for name, _ in uses], ['browser-e2e-outside'])
+        job, step = jobs['browser-e2e-outside'], uses[0][1]
+        self.assertEqual(step['run'].strip(), f'python3 {self.SCRIPT} must-pass')
+        self.assertEqual(step['env'], {'OMNIPUS_BROWSER_TEST_CHROME': '${{ steps.chrome.outputs.chrome-path }}'})
+        self.assertTrue(any(s.get('id') == 'chrome' and s['uses'].startswith('browser-actions/setup-chrome@')
+                            for s in job['steps']))
+        self.assertEqual(job['runs-on'], 'ubuntu-latest')
+        self.assertIn('browser-e2e-outside', jobs['ci-required']['needs'])
+        self.assertNotIn('continue-on-error', job)
+        self.assertNotIn('if', step)
+        self.assertNotIn('continue-on-error', step)
+
+    def test_only_the_arm64_leg_names_its_skips(self):
+        jobs, uses = self.uses('cross-platform.yml')
+        self.assertEqual([name for name, _ in uses], ['matrix'])
+        step = uses[0][1]
+        self.assertEqual(step['run'].strip(), f'python3 {self.SCRIPT} may-skip')
+        self.assertEqual(step['if'], "${{ !cancelled() && matrix.arch == 'arm64' }}")
+        self.assertNotIn('continue-on-error', step)
+        self.assertIn({'os': 'ubuntu-24.04-arm', 'arch': 'arm64'}, jobs['matrix']['strategy']['matrix']['include'])
+
+
 class RaceJobTest(RaceHalvesCase):
     """What holds for the whole race job: its plan, its step conditions and its gate."""
 
