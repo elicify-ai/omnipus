@@ -2,8 +2,8 @@
 
 Author: architect, Claude Opus 5.6
 
-- **Status:** Proposed
-- **Date:** 2026-12-27, corrected the same day after attack rounds 1 and 2
+- **Status:** Proposed; checked by the Chief Architect on 2026-12-27 at 14:47Z: fits, his two changes are in
+- **Date:** 2026-12-27, corrected the same day after two attack rounds
 - **Epic:** [#2310](https://github.com/elicify-ai/omnipus/issues/2310), lane Feature
 - **Code read at:** `100c0e569` (release tip). Read only: nothing was built or run.
 - **Certainty:** statements about today's code with a `file::symbol` are **Verified** by reading. Decisions are not built yet. Anything else is marked Inferred, Unmeasured or Unknown.
@@ -27,6 +27,7 @@ Existing code is reused, with small changes where it does not fit: a failed deli
 | Waiting frame, "Change this picture" link, small row for two or more pictures | Founder, 14:15Z |
 | Tokens only, no money. From an answer take only the picture and the input, output and total tokens if reported. Missing stays missing | Founder and Chief Architect, 14:16Z |
 | One Usage row per bare model name, with `pictures` added; `MediaFrame.tool_call_id` plus a check that the call is `create_image`; one failure member `image_failed` with fixed reasons, and the link depends on the reason; the server announces the path of every attached Library file | Chief Architect, 14:27Z (message 1586752414004813978) |
+| No rule of our own for duplicates; the provider's error text goes into the log only; a Stop line for a finished picture; the parallel map | Chief Architect, 14:47Z: `decisions/2026-12-27-ca-2310-parallel-map.md` in the coordination repo |
 | Group chats show no money, and a picture does not touch the group chat cost at all. The visible cost line goes in a separate small fix | Founder, 14:19Z; Chief Architect, 14:20Z |
 
 Measured by the lead with OpenRouter: 6 to 7 seconds and 0.6 to 1.1 MB per picture, plus 0.8 to 1.4 MB of encrypted `image_edit_details` per answer. ChatGPT sign-in pictures are **Unmeasured**.
@@ -138,7 +139,7 @@ For LINE and WeCom the result says "saved" and never claims that the picture arr
 | Small row | Two or more created pictures in one reply; one picture is shown large |
 | Error line and its link | `image_failed` with its `kind` (below) |
 
-- **Duplicates:** if the agent also sends the same file with `send_file` in the same reply, one picture stays, and the created one wins in any order. Today the app keys on call id and address (`media-identity.ts::mediaDedupKey`), while replay and history pages drop later copies by path (`replay.go`, `history_page_media.go::filtered`); all follow this rule. Page thumbnails keep theirs. A picture sent again in another reply stays visible.
+- **Duplicates: no rule of our own.** A picture is created before it can be sent, and reopening already keeps the first copy of a path (`history_page_media.go::filtered`, `replay.go::buildMediaFrame`), so the created one stays, with its link. One row proves it. `buildMediaFrame` sets the call id only for page thumbnails today; that line changes.
 - **`image_failed` only means that no picture was made or saved.** Its `kind` is one of seven: not set up, sign in again, no credit, plan used up, refused, connection dropped, other. The link depends on `kind`, never on the text; the sentence is in `reason`, which live and replay already lift into the error line (`parseStructuredToolFailure`, `applyPersistedFailureReason`). The spec goes through every point of the membership checklist in ADR-060, D1.
 - **"Try again"** sends a normal chat message that asks for this one picture again, only on the user's click. It does not repeat the whole turn.
 - **No seconds counter:** the running tool line has none. Existing buttons, viewer and keyboard handling are reused; accessibility rows are in the spec.
@@ -188,7 +189,7 @@ The path comes from the file's real place (`library/resolve.go::ResolveHostPath`
 |---|---|
 | Before it | Stop wins. The request ends when Stop cancels the turn, up to about 3 seconds after the click (`cancel.go`); an answer that is complete before that cut counts as "after it". No file, no entry; the chat shows "Stopped. The picture may still be charged." |
 | After it | Checking, saving and counting finish inside the same call, on a context that Stop does not cancel, with their own limit of 10 seconds (assumption) and no further network |
-| Showing | Nothing is delivered once Stop was accepted, also in the first 3 seconds, where today only the later hard stop is checked (`loop_run_turn_tools.go::guardAndDispatch`). The file is in `images/` |
+| Showing | No picture is delivered once Stop was accepted, also in the first 3 seconds, where today only the later hard stop is checked (`loop_run_turn_tools.go::guardAndDispatch`). The tool line says "Stopped. The picture was already finished and is saved as images/boat.png." |
 | Shutdown | The normal drain time applies; if it runs out, the picture can be lost |
 
 - **Saving fails after a valid picture:** `image_failed`, kind "other": "The picture may already be charged, but it could not be saved. Do not try again unless the user asks." The picture is counted.
@@ -201,7 +202,7 @@ The path comes from the file's real place (`library/resolve.go::ResolveHostPath`
 - Decode only the picture and the three token numbers; drop everything else at once, unknown fields included. Token numbers must be whole, from 0 to 1 billion (assumption), otherwise they count as not reported. Test: a large extra field appears in no history, log or model call.
 - **A web address instead of data** is refused and never fetched. That OpenAI, MiniMax and ChatGPT always return data is Unmeasured; one that does not needs a new decision.
 - `common.GuardTransport` applies on the hosted edition.
-- **Errors** use the seven kinds of D5. A timeout is "connection dropped"; too many requests, a provider error and an answer that is not a picture are "other", each with its own fixed sentence. The log gets only the kind and the status number. The provider's own text goes nowhere.
+- **Errors** use the seven kinds of D5. A timeout is "connection dropped"; too many requests, a provider error and an answer that is not a picture are "other", each with its own fixed sentence. The log gets the kind, the status number and the provider's own error text: at most 300 characters, through the existing cleaning of secrets. That text never goes to the model or into the chat. Without it nobody could solve "other", for example an account that must be verified first.
 - Descriptions and starting pictures go to the image provider, which may differ from the chat provider. The Settings card says so.
 
 ### D9. ChatGPT sign-in
@@ -226,7 +227,8 @@ The brief counts on parts that cannot be reused unchanged: handing the picture t
 |---|---|
 | Stop or a crash before the complete answer, or an answer without a usable picture, leaves no usage entry, although the provider may charge | A record before sending would need a journal for a rare case |
 | The model may ask again, for example in a continued helper; an interrupted one-time scheduled job runs again and may make the picture again | Only our code's own repeats are prevented; the scheduler works like this for every job |
-| After Stop, a finished picture is in `images/` but not in the chat. At shutdown or in a crash it can be lost | Stop ends the turn; no journal |
+| After Stop, a finished picture is in `images/` but not in the chat; if the turn is already cut off, the line naming the file is missing too. At shutdown or in a crash the picture can be lost | Stop ends the turn; no journal |
+| If the agent also sends the same file with `send_file`, the picture can appear twice until the chat is reopened. A file sent again in a later reply disappears after reopening | Rare, and the second part is so today for every file; the result text tells the agent that the picture is already shown |
 | For a few milliseconds a half-written file is visible; a crash in that moment can leave one | Simpler than publishing in two steps, and nothing is ever replaced |
 | Two names that differ only in upper and lower case, made at the same moment on a case-sensitive disk, can both exist | Very rare, and no file is lost |
 | If a file was replaced under the same name, "Change this picture" uses the current file | No checksum; the user sees that name in the Library |
@@ -254,14 +256,14 @@ The dates and contents come from the plan, not from reading those branches.
 | #2162 Model choice per chat | Tue 29 Dec | Agent loop | #2162 first; we merge on top |
 | #2388 Starting visibility | open | `tool_visibility.go`, one line | Either; whoever is second removes our line |
 
-## Files per building step (input for the parallel map)
+## Files (input for the parallel map)
 
-**Step 1: tool, setting, saving, showing, counting, OpenRouter.** Contracts first, one owner.
+The Chief Architect's map (`decisions/2026-12-27-ca-2310-parallel-map.md`) decides the order and the owners: step 0 contracts and types, then lane A make, save, show, stop; lane B setting and counting; lane C providers; lane D screens.
 
 | Side | Files |
 |---|---|
 | Contracts | `contracts/openapi.yaml`, `asyncapi.yaml` (`image_failed` inline and in the result union, text of `MediaFrame`); schemas: new `ImageModel.yaml`, `ImageModelUpdateRequest.yaml`, `ImageModelList.yaml`; `ModelTokens.yaml`, `MediaFrame.yaml`; all generated files, `pkg/gateway/inboundschemas/` |
-| Calling | new `pkg/providers/images/` (`images.go`, `images_api.go`, `rows.go`) |
+| Calling | new `pkg/providers/images/` (`images.go`, `images_api.go`, `rows.go`, `chatgpt.go`, `google.go`) |
 | Tool (`pkg/tools`) | new `create_image.go`; `send_file.go`, `send_file_answer.go`, `read_image.go`, `resolvepath.go`, `result.go`, `auto_approve.go`, `general_builtin_catalog.go` |
 | Loop (`pkg/agent`) | `loop_wire.go`, `loop_run_turn_tools.go`, `loop_media.go`, one new small file for the recorder; check only: `session_end.go`, `upload_workpath.go` |
 | Record (`pkg/session`) | `daypartition.go`, `entry_stats.go`, `usage.go`, `transcript_effects.go`, `chat_history_reduce.go`, `chat_history_build.go`; check only: `unified.go`, `unified_stats_flush.go`, `unified_meta_files.go` |
@@ -269,12 +271,8 @@ The dates and contents come from the plan, not from reading those branches.
 | Setting and permission | `pkg/config/config.go`, `defaults.go`, `tool_visibility.go`; `pkg/coreagent/seed.go`, `role_policies_adr090.go`; `pkg/sysagent/tools/config.go`, `provider.go`, `diag.go` |
 | Guard, old-field tests | `scripts/check-no-handwritten-wire-types.sh` (failure register); `provider_dependents_test.go`, `deps_restore_test.go` |
 | Screens: settings, usage | new `src/components/settings/ImageModelCard.tsx`; `ProvidersSection.tsx`, `savePlanner.ts`, `RemoveProviderDialog.tsx`, `src/lib/api/providers.ts`, `UsageScreen.tsx` |
-| Screens: chat | new `src/components/chat/tools/CreateImageToolUI.tsx`; `OmnipusRuntimeProvider.tsx`, `HistoricalToolCallBlock.tsx`, `toolResultSentinels.ts`, `GenericToolCall.tsx`, `ToolCallBadge.tsx`, `ChatScreen.tsx`, `toolVisibility.ts`, `AssistantMediaList.tsx`, `AssistantMediaItem.tsx`, `previewGroups.ts`, `media-identity.ts`, `media-frames.ts`, `history-state.ts` |
+| Screens: chat | new `src/components/chat/tools/CreateImageToolUI.tsx`; `OmnipusRuntimeProvider.tsx`, `HistoricalToolCallBlock.tsx`, `toolResultSentinels.ts`, `GenericToolCall.tsx`, `ToolCallBadge.tsx`, `ChatScreen.tsx`, `toolVisibility.ts`, `AssistantMediaList.tsx`, `AssistantMediaItem.tsx`, `previewGroups.ts`, `media-frames.ts` |
 | Screens: change link | `src/lib/library-attachment.ts`, `ComposerMediaLibrary.tsx` |
-
-**Step 2: OpenAI key, MiniMax, ChatGPT sign-in.** `rows.go`, `images_api.go`, new `chatgpt.go`, their tests. No screen files.
-
-**Step 3: Google.** New `google.go`, one row in `rows.go`, tests. No screen files. `rows.go` is the only production file shared by steps 2 and 3; give it one owner.
 
 ## User documentation to change
 
