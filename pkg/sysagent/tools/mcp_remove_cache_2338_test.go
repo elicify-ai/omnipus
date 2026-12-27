@@ -2,6 +2,7 @@ package systools_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -41,7 +42,7 @@ func TestMCPRemove_RemovesItsCacheFolder(t *testing.T) {
 	if !thereAtDisconnect {
 		t.Fatal("the cache folder was removed before the server was disconnected")
 	}
-	if _, err := os.Lstat(filepath.Dir(cache.NPM)); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Dir(cache.NPM)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the cache folder is still there (err=%v)", err)
 	}
 }

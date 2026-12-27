@@ -1,14 +1,18 @@
+//go:build linux
+
 package mcp
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/elicify-ai/omnipus/pkg/config"
+	"github.com/elicify-ai/omnipus/pkg/environmentsetup"
 	"github.com/elicify-ai/omnipus/pkg/sandbox"
 )
 
@@ -16,7 +20,7 @@ var cacheEnvironmentKeys = []string{"npm_config_cache", "UV_CACHE_DIR", "UV_TOOL
 
 func cacheFixture(t *testing.T) string {
 	t.Helper()
-	root, err := os.MkdirTemp("", "stdio-cache-test-")
+	root, err := os.MkdirTemp("/var/tmp", "stdio-cache-test-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,6 +33,7 @@ func cacheFixture(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Setenv(config.EnvHome, home)
+	cacheEnvironmentEnforce(t, home)
 	return home
 }
 
@@ -72,7 +77,7 @@ func cacheServerFolder(t *testing.T, home string, env map[string]string) string 
 			if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 				t.Fatalf("%s must name an existing plain directory: %q, err=%v", key, dir, err)
 			}
-			if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+			if info.Mode().Perm() != 0o700 {
 				t.Errorf("cache directory %q mode=%#o, want 0700", dir, info.Mode().Perm())
 			}
 		}
@@ -81,6 +86,9 @@ func cacheServerFolder(t *testing.T, home string, env map[string]string) string 
 }
 
 func TestStdioCacheDefaultsArePrivateAndStable(t *testing.T) {
+	if cacheEnvironmentChild(t) {
+		return
+	}
 	home := cacheFixture(t)
 	cfg := config.MCPServerConfig{Command: "local-server"}
 	first := cacheEnv(t, "catalog", cfg)
@@ -97,6 +105,9 @@ func TestStdioCacheDefaultsArePrivateAndStable(t *testing.T) {
 }
 
 func TestStdioCacheNamesHaveDistinctConfinedFolders(t *testing.T) {
+	if cacheEnvironmentChild(t) {
+		return
+	}
 	home := cacheFixture(t)
 	folders := make(map[string]string)
 	for _, name := range []string{"catalog", "a b", "a-b", "a/b", "a.b", "a_b", ".", "..", "../catalog", "/catalog", "catalog/../../escape"} {
@@ -112,6 +123,9 @@ func TestStdioCacheNamesHaveDistinctConfinedFolders(t *testing.T) {
 }
 
 func TestStdioCacheExplicitValuesWinIndependently(t *testing.T) {
+	if cacheEnvironmentChild(t) {
+		return
+	}
 	home := cacheFixture(t)
 	keys := append(append([]string(nil), cacheEnvironmentKeys...), "NPM_CONFIG_CACHE")
 	for _, source := range []string{"config", "file", "config-over-file"} {
@@ -162,6 +176,9 @@ func TestStdioCacheExplicitValuesWinIndependently(t *testing.T) {
 }
 
 func TestStdioCacheAddsOnlyFourVariablesAndKeepsHome(t *testing.T) {
+	if cacheEnvironmentChild(t) {
+		return
+	}
 	cacheFixture(t)
 	t.Setenv("HOME", filepath.Join(config.OmnipusHomeDir(), "person-home"))
 	baseline := envSliceToMap(sandbox.ScrubGatewayEnv())
@@ -188,6 +205,9 @@ func TestStdioCacheAddsOnlyFourVariablesAndKeepsHome(t *testing.T) {
 }
 
 func TestStdioCacheRefusesLinkedRoot(t *testing.T) {
+	if cacheEnvironmentChild(t) {
+		return
+	}
 	home := cacheFixture(t)
 	target := filepath.Join(filepath.Dir(home), "link-target")
 	if err := os.MkdirAll(target, 0o700); err != nil {
@@ -210,6 +230,9 @@ func TestStdioCacheRefusesLinkedRoot(t *testing.T) {
 }
 
 func TestStdioCacheRefusesLinkedServerFolder(t *testing.T) {
+	if cacheEnvironmentChild(t) {
+		return
+	}
 	home := cacheFixture(t)
 	cfg := config.MCPServerConfig{Command: "local-server"}
 	link := cacheServerFolder(t, home, cacheEnv(t, "catalog", cfg))
@@ -233,5 +256,106 @@ func TestStdioCacheRefusesLinkedServerFolder(t *testing.T) {
 	entries, readErr := os.ReadDir(target)
 	if readErr != nil || len(entries) != 0 {
 		t.Errorf("linked target changed: entries=%v, err=%v", entries, readErr)
+	}
+}
+
+// Distinct names remain distinct even when their readable folder prefixes match.
+func TestStdioCacheAdditionalNamePairsNeverShareOrNestFolders(t *testing.T) {
+	if cacheEnvironmentChild(t) {
+		return
+	}
+	home := cacheFixture(t)
+	pairs := [][2]string{
+		{"Catalog", "catalog"},
+		{"catalog", "catalog "},
+		{strings.Repeat("a", 40) + "-left", strings.Repeat("a", 40) + "-right"},
+		{"é", "ø"},
+	}
+	folders := make(map[string]string)
+	for i, pair := range pairs {
+		t.Run(fmt.Sprintf("pair_%d", i), func(t *testing.T) {
+			one := cacheServerFolder(t, home, cacheEnv(t, pair[0], config.MCPServerConfig{Command: "local-server"}))
+			two := cacheServerFolder(t, home, cacheEnv(t, pair[1], config.MCPServerConfig{Command: "local-server"}))
+			if one == two {
+				t.Fatalf("distinct exact names %q and %q share a server folder %q", pair[0], pair[1], one)
+			}
+			folders[pair[0]], folders[pair[1]] = one, two
+			for _, order := range [][2]string{{one, two}, {two, one}} {
+				rel, err := filepath.Rel(order[0], order[1])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if filepath.IsLocal(rel) {
+					t.Fatalf("one server folder contains another: %q contains %q", order[0], order[1])
+				}
+			}
+		})
+	}
+	for _, name := range []string{"catalog", "a b", "a-b", "a/b", "a.b", "a_b", ".", "..", "../catalog", "/catalog", "catalog/../../escape"} {
+		folders[name] = cacheServerFolder(t, home, cacheEnv(t, name, config.MCPServerConfig{Command: "local-server"}))
+	}
+	for name, folder := range folders {
+		for other, otherFolder := range folders {
+			if name != other {
+				rel, err := filepath.Rel(folder, otherFolder)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if filepath.IsLocal(rel) {
+					t.Errorf("server %q folder contains or shares server %q folder", name, other)
+				}
+			}
+		}
+	}
+}
+
+func TestStdioCacheFourDefaultsHaveDistinctExpectedLeaves(t *testing.T) {
+	if cacheEnvironmentChild(t) {
+		return
+	}
+	home := cacheFixture(t)
+	env := cacheEnv(t, "catalog", config.MCPServerConfig{Command: "local-server"})
+	server := cacheServerFolder(t, home, env)
+	expected := map[string]string{
+		"npm_config_cache": "npm", "UV_CACHE_DIR": "uv", "UV_TOOL_DIR": "uv-tools", "UV_PYTHON_INSTALL_DIR": "uv-python",
+	}
+	seen := make(map[string]string)
+	for _, key := range cacheEnvironmentKeys {
+		value := env[key]
+		if other, found := seen[value]; found {
+			t.Errorf("%s and %s share the same leaf %q", key, other, value)
+		}
+		seen[value] = key
+		if got, want := value, filepath.Join(server, expected[key]); got != want {
+			t.Errorf("%s=%q, want exact server leaf %q", key, got, want)
+		}
+	}
+	if len(seen) != 4 {
+		t.Errorf("default variables use %d distinct folders, want 4", len(seen))
+	}
+}
+
+func TestStdioCacheEnforceRemovalDeletesOwnAndPreservesOther(t *testing.T) {
+	if cacheEnvironmentChild(t) {
+		return
+	}
+	home := cacheFixture(t)
+	if !sandbox.StartLockedConfines() {
+		t.Fatal("Enforce removal requires actual child confinement")
+	}
+	own := cacheServerFolder(t, home, cacheEnv(t, "catalog", config.MCPServerConfig{Command: "local-server"}))
+	other := cacheServerFolder(t, home, cacheEnv(t, "another-server", config.MCPServerConfig{Command: "local-server"}))
+	marker := filepath.Join(other, "npm", "marker")
+	if err := os.WriteFile(marker, []byte("other-cache-kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := environmentsetup.RemoveServerCache(home, "catalog"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(own); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("own server folder remains after Enforce removal: %v", err)
+	}
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "other-cache-kept" {
+		t.Errorf("other server cache changed: bytes=%q err=%v", data, err)
 	}
 }
