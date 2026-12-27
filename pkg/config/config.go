@@ -995,7 +995,10 @@ type AgentDefaults struct {
 	// (migration.go::warnRemovedModelFallbacks).
 	ImageModel          string   `json:"image_model,omitempty"           env:"OMNIPUS_AGENTS_DEFAULTS_IMAGE_MODEL"`
 	ImageModelFallbacks []string `json:"image_model_fallbacks,omitempty"`
-	MaxTokens           int      `json:"max_tokens"                      env:"OMNIPUS_AGENTS_DEFAULTS_MAX_TOKENS"`
+	// ImageCreationModel is the image model all agents use; nil = none chosen
+	// (#2310). A pointer, so that null clears it.
+	ImageCreationModel *ImageCreationModel `json:"image_creation_model,omitempty"`
+	MaxTokens          int                 `json:"max_tokens"                      env:"OMNIPUS_AGENTS_DEFAULTS_MAX_TOKENS"`
 	// context_window was deleted by ADR-066 D2 (FR-004, T066-09). The global
 	// default lives in ContextSettings.DefaultContextWindow (the `context`
 	// key, D9) and every agent's window is resolved by the D2 ladder
