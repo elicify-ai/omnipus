@@ -12,17 +12,13 @@
 //     that chat's FIRST successful history arrives with a different last
 //     model, the chat derives its own history model — neither the pending
 //     draft nor the older timestamp may suppress that initial read.
-//   Row 3 (order 106 row 5, turned around by Chief Architect 26 Dec 22:28Z) —
-//     a NEW chat with chosen model X = openai/gpt-4o passes through
+//   Row 3 — a NEW chat with chosen model X = openai/gpt-4o passes through
 //     "__pending" with no first-send record, then an EXISTING task chat is
 //     opened through the real attachToSession action: the opened chat shows
 //     ITS OWN stored model O = anthropic/claude-sonnet-4-5 (neither the agent
 //     default z-ai/glm-5.2 nor X) in state, field and next message, never X.
-//     Expected: green guard; guard fault named in the row comment. The first
-//     version of order 106 row 5 expected X to stay; that was wrong because a
-//     pick belongs to the chat it was made in, and attachToSession only opens
-//     an EXISTING chat/task — switching chats, not the new chat's first send
-//     (report 107, reason and CA direction recorded there).
+//     The opened chat shows its own model because a pick belongs to the chat it
+//     was made in, and attachToSession only opens an EXISTING chat/task.
 //
 // Specification source (the oracles, NOT the implementation):
 //   - The requirement values above are requirements, not observations.
@@ -52,9 +48,8 @@
 //   Row 2 is RED — the seed-key guard burns the key while the draft is
 //   outstanding, so B's first loaded transcript model never applies (the
 //   interim agent default stays). The repair must turn it green.
-//   Row 3 (order 106 row 5, turned around) — GUARD: an EXISTING task chat
-//   opened from the new chat shows its own stored model, never the new chat's
-//   pick; the guard fault is named in the row comment (numbers in report 107).
+//   Row 3 (GUARD): an EXISTING task chat opened from the new chat shows its
+//   own stored model, never the new chat's pick.
 //
 // Mutation notes (failability, verified later):
 //   - a repair that treats EVERY pending→real transition as ordinary (seeding
@@ -457,10 +452,9 @@ describe('ModelPicker — a pending draft in another chat, and an existing chat 
   })
 })
 
-// ── Order 106 row 5 (turned around by CA 26 Dec 22:28Z) — opening another chat shows its own model ──
+// ── Opening another chat shows its own model ────────────────────────────────
 //
-// Contract (CA 26 Dec 22:28Z; order 106 row 5 was mistaken when it expected X
-// to stay): a pick belongs to the chat it was made in. `attachToSession` only
+// Contract: a pick belongs to the chat it was made in. `attachToSession` only
 // runs when an EXISTING chat or task is opened, so the transition from the new
 // chat (chosen X = openai/gpt-4o) to `sess-row5-typed-arrival` is switching to
 // another chat, not the new chat's first send. The opened chat shows its OWN
@@ -477,14 +471,7 @@ describe('ModelPicker — a pending draft in another chat, and an existing chat 
 // file's row 1); attachToSession is the real action that opens a REAL session
 // id and sets attachedSessionType = 'task' in the same transition. The only
 // planted value is the documented stored choice for the opened chat's id.
-//
-// Guard fault for the checker (if this row is green): remove the
-// `activeSessionId !== prevSession` session-change reseed in ModelPicker's
-// seed effect (or keep `modelSelectionSource.current = 'user'` across the
-// session change / return before reading the opened chat's stored choice) —
-// the new chat's X = openai/gpt-4o then comes along into the opened chat,
-// turning the state, field aria-label/text and next-message metadata red.
-describe('ModelPicker — order 106 row 5 (turned around): a model picked in a new chat stays there; opening another chat shows that chat\'s own model', () => {
+describe('ModelPicker — a model picked in a new chat stays there; opening another chat shows that chat\'s own model', () => {
   it('shows the opened task chat\'s own stored model anthropic/claude-sonnet-4-5 after attach and never the new chat pick openai/gpt-4o', async () => {
     const CHOSEN_X = 'openai/gpt-4o'
     const OWNED_O = 'anthropic/claude-sonnet-4-5'
