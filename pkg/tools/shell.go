@@ -36,6 +36,7 @@ package tools
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -734,6 +735,13 @@ func (t *ExecTool) executeRun(ctx context.Context, args map[string]any, cb Async
 	programSet, execEnv, programNotice := programAttachment(ctx, turnPrograms, command, cwd, execEnv, lim)
 	turnNotice = joinNotice(turnNotice, programNotices(turnPrograms))
 	turnNotice = joinNotice(turnNotice, programNotice)
+	// The proxy login rides in the child's proxy address; hide it, plain and
+	// in the Basic form verbose clients print, wherever the output goes.
+	if lim.EgressProxyToken != "" {
+		programSet.Tokens = append(append([]string(nil), programSet.Tokens...),
+			lim.EgressProxyToken,
+			base64.StdEncoding.EncodeToString([]byte(lim.EgressProxyToken+":")))
+	}
 
 	if runInBackground {
 		ownerSessionID := ToolTranscriptSessionID(ctx)

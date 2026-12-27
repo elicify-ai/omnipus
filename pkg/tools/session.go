@@ -367,10 +367,11 @@ func (s *ProcessSession) Read() string {
 	return data
 }
 
-// maskedEarlierNote is appended to a background completion when a program
-// token was replaced by [FILTERED] in output an earlier read already
-// drained, and the unread rest no longer shows it (S-104).
-const maskedEarlierNote = "Output read earlier showed [FILTERED] where a connected program's token was hidden."
+// maskedEarlierNote is appended to a background completion when a login
+// (a connected program's token or the built-in proxy login) was replaced by
+// [FILTERED] in output an earlier read already drained, and the unread rest
+// no longer shows it (S-104).
+const maskedEarlierNote = "Output read earlier showed [FILTERED] where a login was hidden."
 
 // completionOutputLocked returns the unread output for the completion,
 // adding maskedEarlierNote when the replacement was only in output a read
