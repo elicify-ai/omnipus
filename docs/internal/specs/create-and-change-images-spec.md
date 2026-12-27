@@ -1,4 +1,4 @@
-Status: In review
+Status: Approved
 
 ADR: [ADR-20261227 — Create and change images](../architecture/ADR-20261227-create-and-change-images.md)
 
@@ -157,7 +157,7 @@ Wireframe part 5.
 
 1. **Given** nothing is chosen, **When** Settings, Providers opens, **Then** the card "Image model" sits right below "Default model" and says that agents can't make pictures yet.
 2. **Given** connected providers, **When** the list opens, **Then** it shows only those, only models that make pictures, and one entry "ChatGPT images" for the ChatGPT sign-in.
-3. **Given** a chosen model, **When** its provider is signed out or gets another address, **Then** the card says it can't be used any more; before a provider is removed, the person is warned; a model that is only missing from the list may still work.
+3. **Given** a chosen model, **When** its provider is signed out, **Then** the card says to sign in again; when it gets another address, that it can't be used any more; before a provider is removed, the person is warned; a model that is only missing from the list may still work.
 4. **Given** OpenRouter's list can't be loaded, **When** the list opens, **Then** it says so and takes a typed model id for OpenRouter, shown as "Not checked".
 5. **Given** a settings file from before, with the old image fields, **When** Omnipus starts, **Then** it starts normally and no image model is chosen.
 6. **Given** a chosen model, **When** the person selects "Remove", **Then** the card says "Not chosen" and agents can't make pictures.
@@ -238,7 +238,8 @@ Exact texts; the rest of this spec names them by their "When". `{provider}` is t
 | # | Case | Decided from | Text |
 |---|---|---|---|
 | 1 | No pair | the setting | Not chosen. Agents can't make pictures yet. |
-| 2 | Signed out, own address, provider missing | `state` | Can't be used any more. Choose another image model. |
+| 2a | Signed out | `reason` `not_connected` | {provider} is signed out. Sign in again, or choose another image model. |
+| 2b | Own address, provider missing | the other two values of `reason` | Can't be used any more. Choose another image model. |
 | 3 | List failed or not loaded, or a provider without a list | `list_failed` | Not checked |
 | 4 | List loaded, model not in it | `models` | Not in {provider}'s list. It may not work. |
 | 5 | `can_change` yes | `models` | Can create and change pictures |
@@ -271,7 +272,7 @@ Choose the image model (US-5), ask for a picture (US-1), change it (US-2), find 
 - Tab order: picture, "Open in Library", "Change this picture". Enter opens or activates; Escape closes the enlarged picture and returns to it.
 - The picture's text alternative is its file name. A frame's start ("Making the picture") and its end are announced once each; old messages are not.
 - "Change this picture" closes the viewer, if open, and moves the focus to the message box; selecting it twice attaches the file once.
-- Each thumbnail in a row is a button with its file name. It opens the existing viewer (`MediaLightbox.tsx`) and the focus goes into it; its toolbar gets "Open in Library" and "Change this picture" for this picture. If the focus is on a picture when the row forms, it stays there; if a frame fails, it goes to the link of its error line, else to the next picture, else to the message box.
+- Each thumbnail in a row is a button with its file name. It opens the existing viewer (`MediaLightbox.tsx`) and the focus goes into it; its toolbar gets "Open in Library" and "Change this picture" for this picture, only when the caller hands them in; opened from the Library, a diagram or preview pages it stays as it is. If the focus is on a picture when the row forms, it stays there; if a frame fails, it goes to the link of its error line, else to the next picture, else to the message box.
 - Error links, model list, text field and "Remove" work with Tab and Enter. At 360 px width and at 200 % zoom nothing is cut off and nothing scrolls sideways.
 
 ## Design-System Components
@@ -541,8 +542,8 @@ US-1.2 = User Story 1, Acceptance Scenario 2. "Stand-in" is a local server in th
 | change | case |
 |---|---|
 | the provider is removed | 1; the removal dialog named the image model |
-| the provider is signed out, also while the list fails | 2 |
-| the provider gets its own address | 2 |
+| the provider is signed out, also while the list fails | 2a |
+| the provider gets its own address | 2b |
 | the list fails | 3 |
 | a loaded list, also an empty one, lacks the model | 4 |
 | sign-in and list are back | 5 or 6 |
@@ -788,7 +789,7 @@ Go packages are written without `pkg/`; "images" is `pkg/providers/images`. T-05
 | T-40 reading place | D, browser | FR-24 | S-02, S-07 | Reader scrolled up, picture above and below, 3 shapes, success and failure, row forming: a marked line moves by at most 1 px. A frame of wrong height must fail the measurement |
 | T-41 row | D, Vitest chat and `src/store` | FR-26, FR-27 | S-07, S-14, S-15 | Start, picture and result messages in their real order, no turn added by the test, also without text before the first call: finished, failed, finished, text between, then a new turn with one picture; a turn without a person; a message typed during the turn; a turn across a page border. The right ids in the row, one error below, every picture with its link. Same live, after catch-up and reopening; screenshot not counted |
 | T-42 phone and keyboard | D, browser | FR-28 | S-05, S-06 | Real Tab, Enter, Escape at 360 px and with the page laid out at 200 %. A picture, a row, an error link, the model list, "Remove"; in the row, after reopening, "Change this picture" for the **second** picture; focus when the row forms, a frame fails, or a lone picture fails without a link; one announcement at the start, one at the end, none after reopening; a tap in the middle and near each edge hits its own target |
-| T-43 change link | D, Vitest chat, `src/lib` | FR-31 | S-08 | Attached once after two clicks, text stays, focus; with two pictures the message holds exactly the reference of the clicked one's `MediaFrame` |
+| T-43 change link | D, Vitest chat, `src/lib` | FR-31 | S-08 | Attached once after two clicks, text stays, focus; with two pictures the message holds exactly the reference of the clicked one's `MediaFrame`. With the real viewer, which gives the focus back when it closes: open a picture from a row, select "Change this picture", and at the end the message box has the focus. The viewer opened from the Library does not have the two actions |
 | T-44 change, end to end | A, gateway | FR-31, FR-32, FR-12 | S-09, S-10, S-11 | Through the real gateway: the registered tool makes two different pictures; a person's message carries the reference from the second one's real `MediaFrame`; the scripted chat model uses only the announced path; the stand-in gets exactly the second picture. Controls: a sent photo and a Library file work; a dead reference gives 0 requests |
 | T-45 entry and tokens | B, A, session, agent | FR-39 | S-35, S-36, S-39 | Dataset "Tokens"; one entry per picture; written before saving ends; failed write keeps the success |
 | T-46 invisible entry | B, A, session, agent, gateway | FR-40 | S-37 | The real readers on a stored file: with and without the entry the same visible items, neighbours at page borders, recap and its fallback, message count, cancel target and chat request; running and rebuilt history. Control: an ordinary added entry changes them |
@@ -920,7 +921,7 @@ Failures that can't be caused by hand: T-16, T-17, T-26 to T-28. Can later run a
 
 ## Success Criteria
 
-- **SC-01**: Before the landing each offered connection has one real created and one real changed picture on the frozen commit, with proof that the original was sent. If the commit changes, the proof is made again. A row without it is taken out before; for one of the five named connections the founder decides.
+- **SC-01**: Before the landing each offered connection has one real created and one real changed picture on the frozen commit, with proof that the original was sent. If the commit changes later, the proof of a connection is made again only if the difference touches `pkg/providers/images`, the tool, or the way a starting picture reaches the provider; otherwise it stands and the landing request names the difference. A row without it is taken out before; for one of the five named connections the founder decides.
 - **SC-02**: Over all fault tests the stand-in counts 1 request per call for faults after sending, 0 where a check before sending fails.
 - **SC-03**: Movement of the reading place is at most 1 px in all cases of T-40.
 - **SC-04**: The increase on the Usage page equals the calls marked "counted: yes" in the tester's list, difference 0.
@@ -1029,7 +1030,7 @@ The owner of a lane writes its pages; `docs-verifier` checks them.
 
 ### 2026-12-27
 
-- Worked in: founder and Chief Architect 14:16Z; Chief Architect 14:47Z, 14:52Z, 15:09Z, 15:10Z, 15:31Z.
+- Worked in: founder and Chief Architect 14:16Z; Chief Architect 14:47Z, 14:52Z, 15:09Z, 15:10Z, 15:31Z, and his check of 15:44Z (fits with three changes: signed-out card, viewer, SC-01).
 - Q: Saving failed after Stop? → A: "If it was finished and saved" (lead, after attack round 2).
 
 Small choices made here, open to objection: two log lines per request; `shown` is always no for WeCom, also after a successful upload; the "Signed out here" and "Starting pictures" lines; the text "provider not connected"; frame shapes 3:2 and 2:3; default file name from the description; 16 megapixels counted as 16,777,216; audit event for a changed image model; reserving twice a measured cost.

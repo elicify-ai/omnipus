@@ -79,7 +79,7 @@ type Caller  interface { Create(ctx context.Context, r Request) (Result, error) 
 5. Removing a provider clears the pair and reports the role `image`, which `ProviderDependent` already has.
 6. Model list: OpenRouter live, others from the row, ChatGPT one entry "ChatGPT images". If the live list fails, the screen says so and allows a typed model id.
 
-**States on the card:** not chosen; chosen; no longer available (provider missing, signed out, or address changed); "Not in OpenRouter's list. It may not work." (list loaded, model missing); not checked (list not loaded, or a provider without a list). "Can create and change pictures" appears only for a model from the list. No origin of the choice is stored, so a typed id and a model gone from the list look the same (Chief Architect, 27 Dec, 15:10Z). The live list is read for display, never for the write.
+**States on the card:** not chosen; chosen; signed out ("Sign in again, or choose another image model."); no longer available (provider missing, or address changed); "Not in OpenRouter's list. It may not work." (list loaded, model missing); not checked (list not loaded, or a provider without a list). "Can create and change pictures" appears only for a model from the list. No origin of the choice is stored, so a typed id and a model gone from the list look the same (Chief Architect, 27 Dec, 15:10Z). The live list is read for display, never for the write.
 
 **Agent tools (parity).** An agent that holds `set_config` may do what the user can do:
 
@@ -210,7 +210,7 @@ The path comes from the file's real place (`library/resolve.go::ResolveHostPath`
 
 Its own row and its own test. If the lead's measurement fails, or it cannot create **and** change, the lead asks the founder. Leaving it out is his decision, because he named it for the first version. No hidden switch and no fallback to the key.
 
-**Condition for landing:** a connection row can be selected once a real create **and** a real change with it are recorded, before the build. It lands only if both also worked on the frozen commit; otherwise it is taken out, or the founder decides. The five connections the founder named need both. The two MiniMax rows are proven separately; if one is unproven, that row is left out. Also the hands-on test on the exact commit. The founder's limit for all proof is 5 USD; it is tracked in the proof file, not in the product.
+**Condition for landing:** a connection row can be selected once a real create **and** a real change with it are recorded, before the build. It lands only if both also worked on the frozen commit (a later commit needs it again only where the way to the provider changed: spec, SC-01); otherwise it is taken out, or the founder decides. The five connections the founder named need both. The two MiniMax rows are proven separately; if one is unproven, that row is left out. Also the hands-on test on the exact commit. The founder's limit for all proof is 5 USD; it is tracked in the proof file, not in the product.
 
 ## Where the brief and the code disagree
 
