@@ -3,12 +3,10 @@
 // User-facing behaviour under test: scrolling through saved messages never crashes
 // the chat, and after one scroll the list comes to rest.
 //
-// The crash mechanism: a code block changes height every time it is drawn (empty
-// until highlighted, then it grows), that changes the drawn-row average, the average
-// change makes the virtualized list drop every measured row height and re-measure
-// only mounted rows, rows above fall back to estimates, the drawn range moves so the
-// code block unmounts, remounts empty, grows again — each pass leaving another update
-// pending until React aborts with error #185 (Maximum update depth exceeded).
+// The original crash: a late row resize changed the drawn-row average, which
+// discarded measurements and moved the drawn range. Repeated remounts and
+// re-measurement could keep scheduling updates until React threw #185. Code
+// now keeps its height across colouring; this suite still drives the real list.
 //
 // Real layout is required (row heights, the highlight delay, the virtualizer's
 // measurements), so these are browser tests against the REAL list, store,
@@ -67,8 +65,8 @@ const VIEWPORT = { width: 1100, height: 900 }
 
 // Case 1 — the reduced crashing list. Row 6's top lands 40 px below the top of the
 // viewport (row 0 just outside the drawn range above), then one 100 px scroll down:
-// row 12 (the code block) is then the last extra row below the drawn range, mounts
-// empty, highlights, grows — and the update loop runs until React throws #185.
+// row 12 (the code block) is then the last extra row below the drawn range.
+// This case observes its colouring and waits for the real list to settle.
 const CASE_13_ROWS = 'u75,0,0,0,0,0,u800,u800,0,0,0,0,k0'
 const CASE_13 = { rows: CASE_13_ROWS, anchorRow: 6, targetY: 40, down: 100, codeIndex: 12 }
 // Case 2 — a 29-row list of mixed real row heights (fractional pixel heights are
@@ -105,8 +103,8 @@ function longListRows(lastCodeIndex: number): string {
   // every 37th row after it and at lastCodeIndex, a delegate row every 4th
   // row, u24 otherwise; the ":kt" tail makes the code row at lastCodeIndex a
   // kt row (code PLUS one successful tool call), so the asserted code row is
-  // itself re-wrapped by the verbose switch and the growth proof below can
-  // watch THAT row grow. The 2,000 spelled-out tokens encode to an ~18-20 KB
+  // a natural-height code row we can track through window index changes. The
+  // read_file card is present even with verbose off. The spelled-out tokens encode to an ~18-20 KB
   // URL hash — past Node's default 16 KB request-line limit, so the harness
   // server refused the navigation and every long case died before first paint.
   return `@long:2000:37:12:${lastCodeIndex}:kt`
@@ -209,7 +207,7 @@ const SETTLE_PAGE_FN = `
         if (!list) { done(null); return }
         // Colouring-arrival marker: react-shiki renders the HIGHLIGHTED output as a
         // <pre class="shiki <theme>"> element inside its container; before it
-        // completes the container holds only the language label, no <pre>.
+        // completes the container shows plain code, with no highlighted <pre>.
         if (list.querySelector('[data-index="' + req.codeIndex + '"] pre.shiki')) { done(performance.now() - started); return }
         if (performance.now() - started > req.colouringTimeoutMs) { done(-1); return }
         setTimeout(poll, 100)
@@ -440,6 +438,32 @@ async function holdHighlightTheme(page: Page) {
   return { requests, release, dispose: async () => { release(); await page.unroute(pattern, handler) } }
 }
 
+async function readLastCodeRow(page: Page, position?: string) {
+  return page.evaluate(({ sel, position }) => {
+    const pos = position ?? window.__store.getState().messages.at(-1)?.historyPosition
+    if (!pos) return null
+    const row = document.querySelector<HTMLElement>(`${sel} [data-index][data-history-position="${pos}"]`)
+    if (!row) return null
+    const box = row.getBoundingClientRect()
+    const pre = row.querySelector('pre.shiki')
+    const code = pre ?? row.querySelector('[data-testid="shiki-container"]')
+    const codeBox = code?.getBoundingClientRect()
+    const fallback = !pre && code ? getComputedStyle(code, '::before') : null
+    return {
+      position: pos, index: Number(row.dataset.index), height: box.height, scrollHeight: row.scrollHeight,
+      highlighted: !!pre, visible: getComputedStyle(row).visibility === 'visible',
+      plainSource: fallback?.display === 'block' && fallback.visibility === 'visible' ? fallback.content : '',
+      codeInsideRow: !!codeBox && codeBox.height > 0 && codeBox.top >= box.top - 1 && codeBox.bottom <= box.bottom + 1,
+    }
+  }, { sel: LIST_SEL, position })
+}
+
+function expectNaturalLastCodeRow(row: NonNullable<Awaited<ReturnType<typeof readLastCodeRow>>>, phase: string) {
+  expect(row.height, `${phase}: the last code row must be at least 180 px, not another entry's 24 px pin (measured ${row.height} px)`).toBeGreaterThanOrEqual(180)
+  expect(row.height, `${phase}: the last code row must show its whole content, not clip it with overflow:hidden`).toBeGreaterThanOrEqual(row.scrollHeight - 2)
+  expect(row.codeInsideRow, `${phase}: the whole code body must sit inside the last row's own box`).toBe(true)
+}
+
 /**
  * Load a long list, enter history reading, scroll to the very end,
  * prove the last rows are really drawn/highlighted/visible, flip the real
@@ -462,38 +486,18 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
     }
     const servedBuildId = await page.evaluate(() => window.__buildId)
     expect(servedBuildId, `the page under test is not the build of this run (its marker is ${servedBuildId}, this run is ${runBuildId}) — the harness output folder or build id collided with another run`).toBe(runBuildId)
-    // Highlight growth, part 1 — the 'highlight' variant only,
-    // captured at the earliest moment, BEFORE the older fills: the directive's
-    // kt tail row (the last code row, with its tool card) exists from the latest
-    // page on, and its code block is still unhighlighted. Its data-index SHIFTS
-    // while the fills grow the reader window (the newest-100 slice renders it at
-    // index 99; the full 500-row window at 499), so the row is tracked by its
-    // stable data-history-position instead. Part 2 (after measure + growth
-    // assert) runs after the tail asserts below. The real growth mechanism is
-    // the highlight: a code block is empty until shiki lands, then it grows —
-    // the same height change the crash mechanism turns into the update loop.
-    // (The verbose switch is NOT a growth mechanism for this row: read_file is
-    // not in toolVisibility's hide-by-default list, so its card renders with
-    // verbose off too.) A misindexed windowed row
-    // wears another entry's fixed height:overflow:hidden pin and cannot grow.
-    let growthBefore: { position: string; height: number; highlighted: boolean } | null = null
-    if (oneCase.growthProof === 'highlight') {
-      for (let attempt = 0; attempt < 20; attempt++) {
-        growthBefore = await page.evaluate(() => {
-          const last = window.__store.getState().messages.at(-1)
-          const pos = last?.historyPosition
-          if (!pos) return null
-          const row = document.querySelector(`[data-testid="virtualized-message-list"] [data-history-position="${pos}"]`)
-          if (!row) return null
-          return { position: pos, height: row.getBoundingClientRect().height, highlighted: !!row.querySelector('pre.shiki') }
-        })
-        if (growthBefore) break
-        await page.waitForTimeout(100)
-      }
-      expect(growthBefore, 'setup: the latest page never rendered its last (kt) row before the older fills — the highlight growth proof cannot run').not.toBeNull()
-      expect(growthBefore!.highlighted, 'setup: the kt row was already highlighted before the growth proof could measure it — the row grew before the proof started (fixture timing), so the growth assert below would compare two finished states').toBe(false)
-      expect(themeGate!.requests.length, 'setup: the actual highlight theme request was held before the first physical height read').toBeGreaterThan(0)
-      themeGate!.release()
+    // Follow the same saved row from the latest page into the shifted window.
+    // Keep the theme held until the row is measured at its new window index,
+    // where it could accidentally pick up a neighbour's fixed-height rule.
+    let lastCodePosition: string | undefined
+    if (themeGate) {
+      await expect.poll(async () => (await readLastCodeRow(page))?.index, {
+        message: 'setup: the latest page draws its last code row at index 99 before the older fills',
+      }).toBe(99)
+      const latest = await readLastCodeRow(page)
+      expect(latest, 'setup: the last code row remains drawn before the older fills').not.toBeNull()
+      expect(latest!.highlighted, 'setup: the latest code row must start before colouring').toBe(false)
+      lastCodePosition = latest!.position
     }
     await page.waitForTimeout(400)
     await page.evaluate(sid => window.__store.getState().enterHistoryReading(sid), SID)
@@ -527,6 +531,21 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
     // the older fills), so the scroll-to-end can be a small correction; the end
     // position itself is the oracle, not the distance moved.
     expect(landed!.distanceToEnd, 'the reader never reached the end of the list — the settle verdict below would not describe an end reader').toBeLessThanOrEqual(1)
+    let pendingCodeRow: Awaited<ReturnType<typeof readLastCodeRow>> = null
+    if (themeGate) {
+      await expect.poll(async () => {
+        const row = await readLastCodeRow(page, lastCodePosition!)
+        return row?.visible ? row.index : null
+      }, { message: 'setup: the same last code row is visible at its new window index' }).toBe(oneCase.codeIndex)
+      pendingCodeRow = await readLastCodeRow(page, lastCodePosition!)
+      expect(pendingCodeRow, 'setup: the last code row is drawn after the window moves').not.toBeNull()
+      expect(pendingCodeRow!.highlighted, 'setup: the row must still be awaiting colouring for the first height measurement').toBe(false)
+      expect(themeGate.requests.length, 'setup: the actual highlight theme request is held').toBeGreaterThan(0)
+      expectNaturalLastCodeRow(pendingCodeRow!, 'before colouring')
+      expect(pendingCodeRow!.plainSource, 'before colouring the row shows the original plain code').toContain('one line')
+      themeGate.release()
+      await page.locator(`${LIST_SEL} [data-index="${oneCase.codeIndex}"] pre.shiki`).waitFor({ state: 'attached', timeout: 12_000 })
+    }
     const tail = await page.evaluate(({ sel, codeIndex }) => {
       const list = document.querySelector(sel)
       if (!list) return null
@@ -553,26 +572,17 @@ async function runVerboseCase(page: Page, oneCase: { rows: string; codeIndex: nu
     expect(tail!.codeDrawn, 'the last code row is drawn').toBe(true)
     expect(tail!.codeVisible, 'the last code row is inside the viewport').toBe(true)
     expect(tail!.codeHighlighted, 'the last code row finished highlighting (pre.shiki present)').toBe(true)
-    // Highlight growth, part 2 — the harness pins must map to
-    // the window index so THIS code row carries its own kt shape. Two variants:
-    // 'highlight' (the last-row case): the row tracked by its stable
-    // data-history-position must have GROWN across its highlight (part 1
-    // measured it unhighlighted, before the fills). A misindexed
-    // windowed row wears another entry's fixed 24 px height:overflow:hidden pin
-    // and cannot grow at all. 'unclipped' (the 11th-last case): the row mounts
-    // mid-fill, so its unhighlighted state cannot be captured honestly; instead
-    // the row must carry its own natural shape — no overflow:hidden clip
-    // (rect.height ≥ scrollHeight − 2), a real code row's height (the u24-style
-    // clip pins 24 px), and its highlighted code fully inside the row box.
-    if (oneCase.growthProof === 'highlight') {
-      const growthAfter = await page.evaluate(pos => {
-        const row = document.querySelector(`[data-testid="virtualized-message-list"] [data-history-position="${pos}"]`)
-        if (!row) return null
-        return { height: row.getBoundingClientRect().height, highlighted: !!row.querySelector('pre.shiki') }
-      }, growthBefore!.position)
-      expect(growthAfter, 'the kt row left the drawn set before the growth proof finished').not.toBeNull()
-      expect(growthAfter!.highlighted, 'the kt row never finished highlighting — the growth assert would compare two unhighlighted states').toBe(true)
-      expect(growthAfter!.height - growthBefore!.height, `the last code row must really grow across its highlight (before ${growthBefore!.height} px, after ${growthAfter!.height} px) — a row that cannot grow is wearing another entry's fixed height:overflow:hidden pin (a misindexed pin: entry 1989 got entry 489's height), and the rest verdict below would not describe a list whose code rows re-wrap`).toBeGreaterThan(10)
+    // The last-row case checks its own natural geometry on both sides of
+    // colouring. The 11th-last case mounts mid-fill and checks its coloured shape.
+    if (themeGate) {
+      const after = await readLastCodeRow(page, lastCodePosition!)
+      expect(after, 'the same last code row stays drawn after colouring').not.toBeNull()
+      expect(after!.index, 'the same last code row is still at its shifted window index').toBe(oneCase.codeIndex)
+      expect(after!.highlighted, 'the last code row really finished colouring').toBe(true)
+      expectNaturalLastCodeRow(after!, 'after colouring')
+      const before = pendingCodeRow!.height
+      console.log(`last code row at shifted window index ${after!.index}: ${before} → ${after!.height} px across colouring`)
+      expect(Math.abs(after!.height - before), 'the last code row keeps its own natural height across colouring (within 1 px)').toBeLessThanOrEqual(1)
     } else {
       const own = await page.evaluate(({ sel, codeIdx }) => {
         const row = document.querySelector(`${sel} [data-index="${codeIdx}"]`)

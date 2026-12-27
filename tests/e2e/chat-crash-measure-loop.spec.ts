@@ -2,8 +2,8 @@
 // crash React or remove the conversation. Real list/store/virtualizer/highlighter;
 // synthetic persisted records and network responses only. Every undeclared
 // console/page error fails; the chat must remain covered and come to rest.
-// The two dense/sparse growth journeys are guards. The natural multi-part
-// saved-answer case reproduces React#185 on3849bbe916.
+// The dense-card and sparse late-resize journeys are guards. The multi-part
+// saved-answer journey exercises the original maximum-update-depth failure.
 import { test, expect, type Browser } from '@playwright/test'
 import type http from 'node:http'
 // Type-only: the harness page's window.__store (set by
@@ -36,7 +36,8 @@ declare global {
     __scrollSettle: (request: SettleRequest) => Promise<SettleResult>
     __buildId: string
     __crashDrive: boolean
-    __crashObserved: { maxCards: number; highlightedDuringDrive: number; grewDuringDrive: number }
+    __crashObserved: { maxCards: number; highlightedDuringDrive: number; untouchedCodeTransitions: number; maxColourHeightChange: number; lateCardGrowthPx: number }
+    __openLateCard: () => void
   }
 }
 
@@ -47,8 +48,8 @@ const VIEWPORT = { width: 1100, height: 900 }
 // Three natural-height blocks:21 saved rows,14+16+28+22=80 cards per block,
 //240 total. The drive asserts more than100 cards are simultaneously drawn.
 const CASE_CARDS = { rows: '@crashgrow:3', h: LIST_H, w: LIST_W }
-// A sparse guard: the same asynchronous highlighting and multi-screen
-// layout, but only48cards total, separating growth from high card density.
+// A sparse guard: open one real saved file card during the drive to grow its
+// row after drawing. Colours arrive separately; only 48 cards are in the fixture.
 const CASE_HIGHLIGHT = { rows: '@crashfew:3', h: LIST_H, w: LIST_W }
 
 // Console errors and page errors that reach the page during a healthy run.
@@ -121,7 +122,7 @@ const SETTLE_PAGE_FN = `
         if (!list) { done(null); return }
         // Colouring-arrival marker: react-shiki renders the HIGHLIGHTED output as a
         // <pre class="shiki <theme>"> element inside its container; before it
-        // completes the container holds only the language label, no <pre>.
+        // completes the container has no highlighted <pre>.
         if (list.querySelector('[data-index="' + req.codeIndex + '"] pre.shiki')) { done(performance.now() - started); return }
         if (performance.now() - started > req.colouringTimeoutMs) { done(-1); return }
         setTimeout(poll, 100)
@@ -254,32 +255,58 @@ async function driveAndAssert(browser: Browser, rows: string): Promise<void> {
   page.on('pageerror', e => errors.push(e.stack || String(e)))
   try {
     await page.addInitScript(`window.__scrollSettle = ${SETTLE_PAGE_FN}`)
-    // Observe real mounted DOM/layout, not an instrumented average or cache.
-    // Start at document load so even code that finishes between navigation
-    // and the first wheel step is distinguishable from in-drive growth.
-    await page.addInitScript(() => {
+    // Sample actual mounted row geometry from document load, so colouring
+    // before wheel input cannot be credited as a change during the drive.
+    const sparse = rows === CASE_HIGHLIGHT.rows
+    await page.addInitScript(({ sparse }) => {
       window.__crashDrive = false
-      window.__crashObserved = { maxCards: 0, highlightedDuringDrive: 0, grewDuringDrive: 0 }
-      const previous = new Map<string, { height: number; highlighted: boolean }>()
+      const observed = window.__crashObserved = {
+        maxCards: 0, highlightedDuringDrive: 0, untouchedCodeTransitions: 0, maxColourHeightChange: 0, lateCardGrowthPx: 0,
+      }
+      let openRequested = false
+      let opened: { row: HTMLElement; toggle: HTMLButtonElement; height: number } | null = null
+      window.__openLateCard = () => { openRequested = true }
+      const previous = new WeakMap<HTMLElement, { pendingHeight: number | undefined; colouredBlocks: number }>()
       const sample = () => {
         const list = document.querySelector('[data-testid="virtualized-message-list"]')
         if (list) {
-          window.__crashObserved.maxCards = Math.max(window.__crashObserved.maxCards, list.querySelectorAll('[data-history-tool-row]').length)
+          observed.maxCards = Math.max(observed.maxCards, list.querySelectorAll('[data-history-tool-row]').length)
+          const viewport = openRequested && !opened ? list.getBoundingClientRect() : null
           for (const row of list.querySelectorAll<HTMLElement>('[data-index]')) {
-            const key = row.dataset.historyAnchor ?? row.dataset.index!
-            const now = { height: row.getBoundingClientRect().height, highlighted: !!row.querySelector('pre.shiki') }
-            const before = previous.get(key)
-            if (window.__crashDrive && before && !before.highlighted && now.highlighted) {
-              window.__crashObserved.highlightedDuringDrive++
-              if (now.height > before.height) window.__crashObserved.grewDuringDrive++
+            const height = row.getBoundingClientRect().height
+            const colouredBlocks = row.querySelectorAll('pre.shiki').length
+            const before = previous.get(row)
+            if (window.__crashDrive && before && colouredBlocks > before.colouredBlocks) {
+              if (before.colouredBlocks === 0) observed.highlightedDuringDrive++
+              if (sparse && opened?.row !== row && before.pendingHeight !== undefined) {
+                if (colouredBlocks === 2) observed.untouchedCodeTransitions++
+                observed.maxColourHeightChange = Math.max(observed.maxColourHeightChange, Math.abs(height - before.pendingHeight))
+              }
             }
-            previous.set(key, now)
+            if (window.__crashDrive && opened?.row === row && opened.toggle.getAttribute('aria-expanded') === 'true'
+                && opened.toggle.closest('[data-history-tool-row]')?.querySelector('pre')) {
+              observed.lateCardGrowthPx = Math.max(observed.lateCardGrowthPx, height - opened.height)
+            }
+            // Both fixture fences must already be coloured on the growth row.
+            if (sparse && window.__crashDrive && viewport && !opened && before && colouredBlocks === 2) {
+              const toggle = [...row.querySelectorAll<HTMLButtonElement>('[data-testid="file-read-toggle"][aria-expanded="false"]')].find(button => {
+                const rect = button.getBoundingClientRect()
+                return rect.height > 0 && rect.top >= viewport.top && rect.bottom <= viewport.bottom && getComputedStyle(button).visibility === 'visible'
+              })
+              if (toggle) {
+                // Open the existing saved file preview, not a test height pin.
+                // Its content enters the real row and the list measures the resize.
+                opened = { row, toggle, height }
+                toggle.click()
+              }
+            }
+            previous.set(row, { pendingHeight: colouredBlocks === 0 ? height : before?.pendingHeight, colouredBlocks })
           }
         }
         requestAnimationFrame(sample)
       }
       requestAnimationFrame(sample)
-    })
+    }, { sparse })
     const hash = encodeURIComponent(JSON.stringify({ rows, h: LIST_H, w: LIST_W }))
     await page.goto(`${harnessUrl}#${hash}`)
     await page.waitForSelector(`${LIST_SEL} [data-index], [data-harness-fatal]`, { state: 'attached', timeout: 15000 })
@@ -312,6 +339,7 @@ async function driveAndAssert(browser: Browser, rows: string): Promise<void> {
     // Phase 1 - five 800 px wheel steps.
     for (let step = 0; step < 5; step++) {
       await page.mouse.wheel(0, -800)
+      if (sparse && step === 0) await page.evaluate(() => window.__openLateCard())
       await page.waitForTimeout(300)
     }
     // Phase 2 - 700 px every 250 ms, ten steps (the crash hit the 3rd-6th).
@@ -319,6 +347,7 @@ async function driveAndAssert(browser: Browser, rows: string): Promise<void> {
       await page.mouse.wheel(0, -700)
       await page.waitForTimeout(250)
     }
+    if (sparse) await page.evaluate(() => { window.__crashDrive = false })
     // ---- The verdict -------------------------------------------------------
     const crash185 = errors.filter(e => /#185|Maximum update depth/i.test(e))
     expect(crash185, `React maximum-update-depth crash observed during the drive (${crash185.length} report(s)); first: ${crash185[0] ?? '(none captured)'}`).toEqual([])
@@ -332,7 +361,9 @@ async function driveAndAssert(browser: Browser, rows: string): Promise<void> {
     else {
       expect(observed.maxCards, 'the height-change guard does not accidentally use the dense-card condition').toBeLessThan(100)
       expect(observed.highlightedDuringDrive, 'code highlighting completed after the rows were drawn, during the wheel drive').toBeGreaterThan(0)
-      expect(observed.grewDuringDrive, 'at least one already-drawn code row really grew during highlighting').toBeGreaterThan(0)
+      expect(observed.lateCardGrowthPx, 'at least one already-drawn row really grew when its saved file card opened during the wheel drive').toBeGreaterThan(0)
+      expect(observed.untouchedCodeTransitions, 'at least one drawn code row changed colour without opening a file card').toBeGreaterThan(0)
+      expect(observed.maxColourHeightChange, 'colouring alone changes a drawn code row height by at most 1 px').toBeLessThanOrEqual(1)
     }
     const afterDrive = await page.evaluate(sel => {
       const list = document.querySelector(sel)
@@ -479,7 +510,7 @@ test('(a) more than 100 cards drawn at once: a reloaded chat scrolled up while c
   await driveAndAssert(browser, CASE_CARDS.rows)
 })
 
-test('(b) row heights still changing after drawing (few cards): the same drive stays inside what a person can see', async ({ browser }) => {
+test('(b) sparse late-resize guard: changing a drawn row’s height during scrolling keeps the visible area covered', async ({ browser }) => {
   test.setTimeout(180_000)
   await driveAndAssert(browser, CASE_HIGHLIGHT.rows)
 })
