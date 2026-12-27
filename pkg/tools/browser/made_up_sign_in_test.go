@@ -56,6 +56,23 @@ func TestSignInStep_ImitatedPage(t *testing.T) {
 		require.Equal(t, tools.SignInNotTyped, s.card.closed[0])
 	})
 
+	// The third box loads something from the rule and waits for it, so the fourth
+	// one is on an imitated page. A part of the code is in it by then.
+	t.Run("part of the code, the page changed between the boxes", func(t *testing.T) {
+		s := newSignInTest(t, codeBoxes(`<input type="text">`, `box.addEventListener('input', () => { if (i === 2) {
+  var more = new XMLHttpRequest(); more.open('GET', '/more.js', false); more.send(); window.more = more.responseText; } });`))
+		s.card.open = answered(tools.SignInAnswered, testCode)
+		open(t, s, s.pages.url+"/step", rule(s.pages.url+"/more.js", map[string]any{"body": "here"}))
+		res := parityExec(t, s.registry, "browser_type", askCode(nil))
+		require.Len(t, s.card.asked, 1)
+		require.Equal(t, "here", s.eval(t, "window.more"), "the rule answered")
+		require.True(t, res.IsError, res.ForLLM)
+		require.Equal(t, "browser_type: the page changed after 3 of 6 characters of the code were entered. "+
+			"Look at the page before you ask again\nimitated_answers: 1", res.ForLLM)
+		require.Equal(t, "4,8,1,,,", s.eval(t, "boxes.map(box => box.value).join()"))
+		require.Equal(t, tools.SignInNotTyped, s.card.closed[0])
+	})
+
 	t.Run("a rule that only blocks", func(t *testing.T) {
 		s := newSignInTest(t, page)
 		s.card.open = answered(tools.SignInAnswered, testCode)
