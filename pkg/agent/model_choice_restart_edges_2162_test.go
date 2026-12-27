@@ -81,7 +81,8 @@ func choiceRestartWithReports(t *testing.T, modelRemoved, twoChats bool) {
 	defer cancel()
 	r := SteerBootRecovery{Lifecycle: f.al.GetSessionLifecycleStore(), Sessions: f.store, Inbox: f.al.GetMessageInboxStore(), Classifier: NewSteerRecordClassifier(f.al.GetSessionLifecycleStore(), f.store), Deliverer: f.al.getUpwardDeliverer(), BootEpoch: f.boot, OperatorNotice: func(message string) { t.Log(message) }}
 	require.NoError(t, r.Run(ctx))
-	for range children {
+	// Wakes can arrive in any order; each validated wake removes a pending entry.
+	for len(children) > 0 {
 		select {
 		case msg := <-f.bus.InboundChan():
 			id, isParent := children[msg.AsyncTranscriptSessionID]
@@ -99,7 +100,7 @@ func choiceRestartWithReports(t *testing.T, modelRemoved, twoChats bool) {
 				f.turn(t, msg)
 			}
 		case <-ctx.Done():
-			t.Fatal("production boot did not publish the pending helper result")
+			t.Fatalf("timed out waiting for %d pending recovered helper results: %v", len(children), ctx.Err())
 		}
 	}
 	if modelRemoved {
