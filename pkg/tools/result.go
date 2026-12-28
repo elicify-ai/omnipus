@@ -70,6 +70,10 @@ type ToolResult struct {
 	// group for the person, which never enters model-media admission.
 	DocumentPreview *DocumentPreview `json:"-"`
 
+	// CreatedPicture is the picture create_image saved. Nil on every other
+	// result and on every failure.
+	CreatedPicture *CreatedPicture `json:"-"`
+
 	// ArtifactTags exposes local artifact paths back to the LLM in a structured
 	// form, e.g. "[file:/tmp/example.png]". This is used when a tool produced a
 	// reusable local artifact but did not deliver it to the user yet.
@@ -178,6 +182,16 @@ type ToolResult struct {
 	// replaces the result drops both together. Nil on every other tool and on
 	// every error.
 	OpenInLibrary *LibraryOpenTarget `json:"-"`
+}
+
+// CreatedPicture stands in for generated.CreateImageResult until that type is in
+// the contract.
+// not-wire-format: in-process only; nothing writes it as JSON
+type CreatedPicture struct {
+	Path       string                // "images/red-boat.png"
+	Shown      bool                  // the agent loop fills it in later; the tool leaves it false
+	LibraryRef *generated.LibraryRef // nil = not in a Library
+	SavedAs    *string               // "PNG", "JPEG" or "WebP"; nil = the asked ending fits, or none was asked
 }
 
 // LibraryOpenTarget is the open request show_to_user hands the gateway. Not

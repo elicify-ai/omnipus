@@ -229,6 +229,12 @@ func computeProviderDependents(cfg *config.Config, providerID string) []gen.Prov
 			Role: gen.ProviderDependentRoleImage,
 		})
 	}
+	if m := d.ImageCreationModel; !m.IsZero() && strings.TrimSpace(m.Provider) == providerID {
+		deps = append(deps, gen.ProviderDependent{
+			Id: "agents.defaults.image_creation_model", Name: "Image model",
+			Role: gen.ProviderDependentRoleImage,
+		})
+	}
 	if slugHits(d.RecapModel) {
 		deps = append(deps, gen.ProviderDependent{
 			Id: "agents.defaults.recap_model", Name: "Recap model",
