@@ -34,10 +34,62 @@ import { createServer, type Server } from 'node:http'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { deflateSync } from 'node:zlib'
 import { expect, test, type Browser, type Page } from '@playwright/test'
 
 const SID = 'sess_create_image_browser'
 const BUILD_ID_PREFIX = 'create-image-chat'
+const WIDE_PICTURE_WIDTH = 1536
+const WIDE_PICTURE_HEIGHT = 1024
+
+function crc32(bytes: Buffer): number {
+  let crc = 0xffffffff
+  for (const byte of bytes) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const length = Buffer.alloc(4)
+  length.writeUInt32BE(data.length, 0)
+  const kind = Buffer.from(type, 'ascii')
+  const checksum = Buffer.alloc(4)
+  checksum.writeUInt32BE(crc32(Buffer.concat([kind, data])), 0)
+  return Buffer.concat([length, kind, data, checksum])
+}
+
+function solidPng(width: number, height: number, rgb: readonly [number, number, number]): Buffer {
+  const rowLength = 1 + width * 3
+  const row = Buffer.alloc(rowLength)
+  row[0] = 0
+  for (let x = 0; x < width; x++) {
+    row[1 + x * 3] = rgb[0]
+    row[2 + x * 3] = rgb[1]
+    row[3 + x * 3] = rgb[2]
+  }
+  const raw = Buffer.alloc(rowLength * height)
+  for (let y = 0; y < height; y++) row.copy(raw, y * rowLength)
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header[8] = 8
+  header[9] = 2
+  header[10] = 0
+  header[11] = 0
+  header[12] = 0
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', deflateSync(raw)),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+// A real 1536 × 1024 PNG served at every fixture media address, so the
+// browser's native <img> load (and a later clipboard PNG copy) has real bytes.
+const WIDE_PICTURE = solidPng(WIDE_PICTURE_WIDTH, WIDE_PICTURE_HEIGHT, [0xb3, 0x33, 0x33])
 
 let server: Server | undefined
 let origin: string
@@ -62,6 +114,15 @@ test.beforeAll(async () => {
   }
   server = createServer((request, response) => {
     const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
+    if (pathname.startsWith('/api/v1/media/')) {
+      response.writeHead(200, {
+        'Content-Type': 'image/png',
+        'Content-Length': String(WIDE_PICTURE.length),
+        'Cache-Control': 'no-store',
+      })
+      response.end(WIDE_PICTURE)
+      return
+    }
     const file = resolve(out, `.${pathname === '/' ? '/index.html' : pathname}`)
     if (!file.startsWith(`${out}${sep}`)) { response.writeHead(403).end(); return }
     const stream = createReadStream(file)
@@ -285,6 +346,28 @@ async function waitForPictureCall(page: Page, callId: string): Promise<void> {
   await page.waitForFunction((id) => document.querySelector(`[data-created-image-focus="picture"][data-image-call-id="${id}"]`) !== null, callId, { timeout: 8_000 })
 }
 
+async function waitForLoadedPicture(page: Page, callId: string): Promise<{ complete: boolean; naturalWidth: number; naturalHeight: number; src: string }> {
+  await page.waitForFunction((id) => {
+    const picture = document.querySelector<HTMLImageElement>(`img[data-testid="create-image-enlarge"][data-image-call-id="${id}"]`)
+    return !!picture && picture.complete && picture.naturalWidth === 1536 && picture.naturalHeight === 1024
+  }, callId, { timeout: 8_000 })
+  const state = await page.evaluate((id) => {
+    const picture = document.querySelector<HTMLImageElement>(`img[data-testid="create-image-enlarge"][data-image-call-id="${id}"]`)
+    if (!picture) return null
+    return {
+      complete: picture.complete,
+      naturalWidth: picture.naturalWidth,
+      naturalHeight: picture.naturalHeight,
+      src: picture.getAttribute('src') ?? '',
+    }
+  }, callId)
+  expect(state, `the picture for ${callId} is an <img> element`).not.toBeNull()
+  expect(state!.complete, `the picture for ${callId} finished loading`).toBe(true)
+  expect(state!.naturalWidth, `the picture for ${callId} loaded at its 1536 px intrinsic width`).toBe(WIDE_PICTURE_WIDTH)
+  expect(state!.naturalHeight, `the picture for ${callId} loaded at its 1024 px intrinsic height`).toBe(WIDE_PICTURE_HEIGHT)
+  return state!
+}
+
 async function openFixtureAt(
   browser: Browser,
   viewport: { width: number; height: number },
@@ -453,17 +536,19 @@ test('T-40: waiting frames have the three shapes, frame→picture and frame→fa
     const before = await lineTop(page, anchor)
     expect(before, 'SETUP: the marked reading line is in the DOM').not.toBeNull()
 
-    // Square call arrives as a 1536 × 1024 picture (the harness serves that SVG).
+    // Square call arrives as a 1536 × 1024 picture (the fixture server serves that PNG).
     await frame(page, mediaFrame('call-browser-square', [part(mediaUrl('m-wide'), 'wide.png', lib('images/wide.png'))]))
     await frame(page, resultFrame('call-browser-square', successText('images/wide.png'), 'success'))
     await waitForTestId(page, 'create-image-picture')
+    const loaded = await waitForLoadedPicture(page, 'call-browser-square')
+    expect(loaded.src, 'the picture is served from its media web address').toBe(mediaUrl('m-wide'))
     const afterPicture = await lineTop(page, anchor)
     expect(afterPicture, 'the marked reading line is still in the DOM').not.toBeNull()
     expect(Math.abs((afterPicture as number) - (before as number)), 'the marked line moves by at most 1 px when the square frame shows a 1536 × 1024 picture').toBeLessThanOrEqual(1)
-    const pictureBox = await box(page, 'call-browser-square', 'create-image-picture')
-    expect(pictureBox, 'the square picture takes the frame’s place').not.toBeNull()
-    expect(Math.abs((pictureBox as { width: number }).width - 300), 'square picture slot stays 300 px wide').toBeLessThanOrEqual(1)
-    expect(Math.abs((pictureBox as { height: number }).height - 300), 'square picture slot stays 300 px tall (a wrong height fails the reading-line check)').toBeLessThanOrEqual(1)
+    const pictureBox = await box(page, 'call-browser-square', 'create-image-enlarge')
+    expect(pictureBox, 'the square picture itself takes the frame’s place').not.toBeNull()
+    expect(Math.abs((pictureBox as { width: number }).width - 300), 'square picture itself is 300 px wide').toBeLessThanOrEqual(1)
+    expect(Math.abs((pictureBox as { height: number }).height - 300), 'square picture itself is 300 px tall (a wrong height fails the reading-line check)').toBeLessThanOrEqual(1)
 
     // Landscape call: failure replaces its frame with the error line; the line stays still.
     const beforeFailure = await lineTop(page, anchor)

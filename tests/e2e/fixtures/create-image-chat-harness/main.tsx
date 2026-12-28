@@ -66,19 +66,16 @@ const FIXTURE_PROVIDERS = [{
   has_models_endpoint: true, has_api_key: true,
 }]
 const WITH_PROVIDERS = new URLSearchParams(location.search).get('providers') === '1'
+const nativeFetch = window.fetch.bind(window)
 window.fetch = async (input, init) => {
   const url = new URL(String(input instanceof Request ? input.url : input), location.origin)
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
   if (url.pathname === `/api/v1/sessions/${SID}/messages`) return json(EMPTY_HISTORY)
   if (url.pathname === '/api/v1/providers') return json(WITH_PROVIDERS ? FIXTURE_PROVIDERS : [])
   if (url.pathname.startsWith('/api/v1/media/')) {
-    // A 1536 × 1024 picture: the T-40 square-frame case serves a wide picture
-    // into a square frame so the layout check has a real image with larger
-    // intrinsic dimensions than its frame.
-    return new Response(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="1024" viewBox="0 0 1536 1024"><rect width="1536" height="1024" fill="#b33"/></svg>',
-      { status: 200, headers: { 'Content-Type': 'image/svg+xml' } },
-    )
+    // The fixture HTTP server serves a real 1536 × 1024 PNG at this address;
+    // let the browser fetch it as it would in the product (also for Copy).
+    return nativeFetch(input, init)
   }
   if (url.pathname === '/api/v1/agents') {
     return json([{ id: 'agent-1', name: 'Mia', color: '#6E8BA8', icon: 'lightbulb', figure: 'Omnipus', role: 'general' }])
