@@ -1,7 +1,6 @@
 package gateway
 
 import (
-	"bytes"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -54,7 +53,7 @@ func TestR8c_SettingsSaveRefusalHasNoPathAndLogsIt_Q58(t *testing.T) {
 	planted := t11bWorkspaceExe(t, f.api.homePath)
 	before := f.disk(t)
 
-	var diagnostic bytes.Buffer
+	var diagnostic syncBuffer
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&diagnostic, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	t.Cleanup(func() { slog.SetDefault(previous) })
