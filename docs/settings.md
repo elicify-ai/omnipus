@@ -214,6 +214,8 @@ The rate limits live in Settings, Protection. Two numbers, both per agent: model
 
 Profile holds one setting your agents read every turn: **Workspace Context**. It is a free-text page about you — your role, your preferences, how you like answers — saved automatically and shared with all agents. Your display name, timezone, and font size are personal display choices stored in this browser, so they do not follow you to another machine. The timezone list offers every time zone your browser knows, for example `Africa/Nairobi` or `Asia/Singapore`, plus `UTC`; type in its search field to find one. Zones whose city starts with what you type come first, so after `Tok` the top row is `Asia/Tokyo`. When you change your password and the current password you typed is wrong, Profile says **Current password is incorrect.** and you stay signed in. Any other failure shows its own error under the password fields instead. If your sign-in has expired, Omnipus takes you back to the sign-in screen.
 
+To search for a timezone with the keyboard, focus **Timezone** and press Enter. The outline shows that the search field has focus and is ready for typing.
+
 Below **Chat display**, Profile also holds **Notifications**: for each kind of event, whether it creates an entry in the notification centre and whether it also pops up. See [Choose what notifies you](notifications.md#choose-what-notifies-you).
 
 ## System agents

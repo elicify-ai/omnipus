@@ -20,7 +20,8 @@ const CommandInput = React.forwardRef<
   React.ComponentRef<typeof CommandPrimitive.Input>,
   React.ComponentPropsWithoutRef<typeof CommandPrimitive.Input>
 >(({ className, ...props }, ref) => (
-  <div className="flex items-center border-b px-[var(--space-2-5)]" style={{ borderColor: 'var(--color-border)' }}>
+  // Leave room for the global focus outline inside the clipped command surface.
+  <div className="flex shrink-0 items-center border-b px-[var(--space-2-5)] py-[var(--space-1)]" style={{ borderColor: 'var(--color-border)' }}>
     <CommandPrimitive.Input
       ref={ref}
       // U7-4 / FR-070: on a coarse pointer the search field keeps the touch
