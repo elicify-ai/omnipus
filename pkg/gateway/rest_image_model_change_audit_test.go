@@ -12,6 +12,7 @@ import (
 
 	"github.com/elicify-ai/omnipus/pkg/config"
 	"github.com/elicify-ai/omnipus/pkg/gateway/ctxkey"
+	"github.com/elicify-ai/omnipus/pkg/gateway/middleware"
 	"github.com/elicify-ai/omnipus/pkg/session"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 )
@@ -60,9 +61,22 @@ func TestImageModelWritesAuditOnlyChangedPairsWithTheOrigin(t *testing.T) {
 	}, laneB2OpenRouterRef, laneB2MiniMaxRef)
 	f.requireRoute(t, laneB2ImageModelPath)
 	f.requireRoute(t, configPath)
+	t.Setenv("OMNIPUS_BEARER_TOKEN", "")
+	_, err := config.UpdateConfigFile(f.api.configPath(), func(doc map[string]any) error {
+		ensureMap(doc, "gateway")["users"] = []config.UserConfig{{Username: imageAuditPerson, PasswordHash: "x"}}
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, f.api.refreshConfigAndRewireServices(f.api.configPath()))
+	signIn, _ := laneCSeedStoreUser(t, f.api.homePath, imageAuditPerson)
 	put := func(path, body string) *httptest.ResponseRecorder {
-		r := imageAuditRequest(http.MethodPut, path, body, f.api.agentLoop.GetConfig())
-		r.Header.Set("Authorization", "Bearer "+laneB2Bearer)
+		r := httptest.NewRequest(http.MethodPut, path, strings.NewReader(body))
+		r.RemoteAddr = imageAuditSource + ":23456"
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(&http.Cookie{Name: middleware.SessionCookieName, Value: signIn})
+		r.AddCookie(&http.Cookie{Name: middleware.CSRFCookieNameHTTP, Value: laneCFixtureCSRF})
+		r.Header.Set(middleware.CSRFHeaderName, laneCFixtureCSRF)
+		r = r.WithContext(context.WithValue(r.Context(), ctxkey.ConfigContextKey{}, f.api.agentLoop.GetConfig()))
 		w := httptest.NewRecorder()
 		f.reg.mux.ServeHTTP(w, r)
 		return w

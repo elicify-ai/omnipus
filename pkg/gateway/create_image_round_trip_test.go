@@ -151,6 +151,8 @@ func (m *imageSocketModel) request(step imageSocketStep, messages []providers.Me
 		ToolCalls: []providers.ToolCall{{ID: step.id, Type: "function", Name: step.tool, Function: &call}}}, nil
 }
 
+const imageSocketFixtureAPIKey = "noncredential-test-value"
+
 type imageSocketFixture struct {
 	*historyD16Harness
 	model *imageSocketModel
@@ -183,7 +185,7 @@ func newImageSocketFixtureWithConfig(t *testing.T, configure func(*config.Config
 	cred := credentials.NewStore(filepath.Join(home, "image-socket-fixture-credentials.json"))
 	require.NoError(t, cred.UnlockWithKey(make([]byte, 32)))
 	t.Cleanup(cred.Close)
-	require.NoError(t, cred.Set(credName, "noncredential-test-value"))
+	require.NoError(t, cred.Set(credName, imageSocketFixtureAPIKey))
 	model := &imageSocketModel{steps: steps, observed: make(chan imageSocketObservation, len(steps))}
 	h := newHistoryD16Harness(t, home, cfg, model, false)
 	a, ok := h.loop.GetRegistry().GetAgent("mia")
