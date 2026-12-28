@@ -2,6 +2,7 @@ package browser
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -94,20 +95,26 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 	if drop {
 		want = lookToAct
 	}
-	sent, field := false, ""
+	sent, field, unsure := false, "", ""
 	err = onElement(c, t.Name(), loc, want, drop, func(el *foundElement) (err error) {
 		el.addPlace(result)
 		if drop {
 			err = dropFiles(el, files, taken)
+			unsure = "Whether the page took all of the dropped files can't be checked."
 		} else {
-			field, err = putFiles(el, t.Name(), files, taken)
+			field, unsure, err = putFiles(el, t.Name(), files, taken)
 		}
 		sent = el.sent
 		return err
 	})
 	if err != nil {
+		decision, reason := audit.DecisionDeny, "attach_failed"
+		var notHeld *notInFieldError
+		if errors.As(err, &notHeld) {
+			decision, reason = audit.DecisionAllow, "not_in_field" // the page was given all of them
+		}
 		for _, f := range files {
-			t.recordUploadDecision(ctx, key, owner, f.resolved, pageOrigin, audit.DecisionDeny, "attach_failed", err.Error())
+			t.recordUploadDecision(ctx, key, owner, f.resolved, pageOrigin, decision, reason, err.Error())
 		}
 		if stopped := stoppedByPerson(ctx, mgr, key, owner, t.Name(), &t.browserAudit, err); stopped != nil {
 			return stopped
@@ -125,7 +132,11 @@ func (t *UploadFileTool) Execute(ctx context.Context, args map[string]any) *tool
 		field = displayLocator(loc)
 	}
 	result["field"] = field
-	result["note"] = "Handed to the page; the site may already have received it."
+	note := "Handed to the page; the site may already have received it."
+	if unsure != "" {
+		note += " " + unsure
+	}
+	result["note"] = note
 	return jsonResult(result)
 }
 
