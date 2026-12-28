@@ -24,22 +24,25 @@ package browser
 // Chrome process and one --user-data-dir per workspace. The per-agent window,
 // the CreateTarget call and the seam went with it. Tabs are now created only by
 // chromedp.NewContext (manager.go's bootstrapBrowserCtx/createTab), and Chrome
-// sizes those from --window-size, which in headless is also the virtual screen
-// a window can never exceed.
+// sizes those from --window-size. That flag doesn't size the screen: measured on
+// Chrome 159 in new headless, a page saw a screen of 800x600 around a window of
+// 2560x1440. --screen-info sets the screen, to the same size.
 //
-// That leaves exactly ONE place the size is set — the launch flag — and one
-// invariant worth guarding: that flag and live.go's agentWindowWidth/Height
-// must stay in lockstep. Both files say so in prose; nothing enforced it. The
-// old unit test could not be repointed at Register (there is nothing there to
+// That leaves exactly ONE place the size is set — the launch flags — and one
+// invariant worth guarding: those flags and live.go's agentWindowWidth/Height
+// must stay in lockstep. The old unit test could not be repointed at Register
+// (there is nothing there to
 // observe any more), so it is replaced by a test of the surviving mechanism.
 //
-// Two tests cover this:
+// Three tests cover this:
 //
 //   - TestChromeLaunchFlags_WindowSizePinnedToAgentWindowSize is the
 //     REVERT-PROOF unit test: hermetic, no Chrome, no network. It reads the
 //     real launch flags and asserts --window-size is present exactly once and
 //     carries exactly agentWindowWidth,agentWindowHeight. It fails if either
 //     number is changed without the other, and if the flag is dropped.
+//   - TestChromeLaunchFlags_ScreenHasTheSizeOfTheWindow does the same for
+//     --screen-info.
 //   - TestCoordinator_Register_NewAgentWindow_MatchesAgentWindowSize is the
 //     live-Chrome end-to-end test (needs a real Chrome, drives two separate
 //     agents) verifying the ACTUAL resulting behavior via the real CDP
@@ -54,7 +57,7 @@ import (
 	"testing"
 
 	"github.com/chromedp/cdproto/browser"
-	"github.com/chromedp/chromedp"
+	"github.com/chromedp/cdproto/cdp"
 )
 
 // TestChromeLaunchFlags_WindowSizePinnedToAgentWindowSize is the REVERT-PROOF
@@ -95,10 +98,32 @@ func TestChromeLaunchFlags_WindowSizePinnedToAgentWindowSize(t *testing.T) {
 		t.Errorf(
 			"chromeHardeningBaseFlags(): window-size flag = %q, want %q "+
 				"(D17 regression — exec_resolver.go's --window-size and live.go's "+
-				"agentWindowWidth/agentWindowHeight must stay in lockstep: the flag "+
-				"is headless Chrome's virtual SCREEN, and a window can never exceed it)",
+				"agentWindowWidth/agentWindowHeight must stay in lockstep)",
 			found[0], want,
 		)
+	}
+}
+
+// TestChromeLaunchFlags_ScreenHasTheSizeOfTheWindow — the start switches carry
+// exactly one --screen-info, with exactly the size of --window-size. Read from
+// the two flags themselves, so neither can drift from the other.
+func TestChromeLaunchFlags_ScreenHasTheSizeOfTheWindow(t *testing.T) {
+	const windowPrefix, screenPrefix = "--window-size=", "--screen-info="
+
+	var windows, screens []string
+	for _, arg := range chromeHardeningBaseFlags() {
+		if size, ok := strings.CutPrefix(arg, windowPrefix); ok {
+			windows = append(windows, size)
+		}
+		if size, ok := strings.CutPrefix(arg, screenPrefix); ok {
+			screens = append(screens, size)
+		}
+	}
+	if len(windows) != 1 || len(screens) != 1 {
+		t.Fatalf("found window sizes %q and screens %q, want exactly one of each", windows, screens)
+	}
+	if want := "{" + strings.Replace(windows[0], ",", "x", 1) + "}"; screens[0] != want {
+		t.Errorf("%s%s, want %s: the screen must have the size of the window", screenPrefix, screens[0], want)
 	}
 }
 
@@ -107,7 +132,7 @@ func TestChromeLaunchFlags_WindowSizePinnedToAgentWindowSize(t *testing.T) {
 // BrowserManager.Session — the same context every real browser tool call
 // runs against). browser.GetWindowForTarget() with no explicit TargetID
 // resolves it "as part of session" (cdproto's own doc comment on
-// WithTargetID) — running it via chromedp.Run(tabCtx, ...) executes
+// WithTargetID) — running it via runTab(tabCtx, ...) executes
 // through that tab's own, fully-attached CDP session, avoiding the
 // "No web contents in the target" (-32000) error a bare/ad-hoc executor
 // hit against a freshly-created, not-yet-fully-attached target during
@@ -116,12 +141,12 @@ func windowBoundsForSession(t *testing.T, tabCtx context.Context) *browser.Bound
 	t.Helper()
 
 	var bounds *browser.Bounds
-	err := chromedp.Run(tabCtx, chromedp.ActionFunc(func(ctx context.Context) error {
-		_, b, gerr := browser.GetWindowForTarget().Do(ctx)
+	err := runTab(tabCtx, tabActionFunc(func(ctx context.Context, s cdp.Session) error {
+		w, gerr := cdp.Call(ctx, s, browser.GetWindowForTarget, browser.GetWindowForTargetParams{})
 		if gerr != nil {
 			return gerr
 		}
-		bounds = b
+		bounds = w.Bounds
 		return nil
 	}))
 	if err != nil {

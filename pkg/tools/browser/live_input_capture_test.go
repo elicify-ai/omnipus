@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/input"
-	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 func TestLiveInputTabOperationWaitUsesCallerBudget(t *testing.T) {
 	calls := 0
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return nil })
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
 	release, err := lv.mgr.acquireLiveTabCommand(context.Background(), lv.sessionID)
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +46,7 @@ func TestLiveInputCallerCancellationIdentitySurvivesRelay(t *testing.T) {
 			t.Run(gateKind+"/"+mode, func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					calls := 0
-					lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return nil })
+					lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
 					if gateKind == "tab" {
 						release, err := lv.mgr.acquireLiveTabCommand(context.Background(), lv.sessionID)
 						if err != nil {
@@ -85,7 +85,7 @@ func TestLiveInputCallerCancellationPreservesUnrelatedDispatchError(t *testing.T
 	defer cancel()
 	fault := errors.New("controlled browser transport failure")
 	calls := 0
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error {
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error {
 		calls++
 		cancel()
 		return fault
@@ -101,7 +101,7 @@ func TestLiveInputRequiresCurrentCommittedCapture(t *testing.T) {
 	for _, scenario := range []string{"missing identity", "wrong capture", "wrong generation", "transition pending", "capture not initialized", "stopped capture", "current committed"} {
 		t.Run(scenario, func(t *testing.T) {
 			calls := 0
-			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls++; return nil })
+			lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls++; return nil })
 			cs, _ := newRecoveryTestSession(t, &fakeRelay{})
 			lv.mgr.captures = map[string]*CaptureSession{lv.sessionID: cs}
 			lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: lv.tabCtx, targetID: "target-a"}}}
@@ -147,7 +147,7 @@ func TestLiveInputRequiresCurrentCommittedCapture(t *testing.T) {
 
 func TestLiveInputCaptureClaimIsCheckedAfterQueueWait(t *testing.T) {
 	var calls atomic.Int32
-	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...chromedp.Action) error { calls.Add(1); return nil })
+	lv := newNavigateTestLiveView(t, func(context.Context, time.Duration, ...tabAction) error { calls.Add(1); return nil })
 	cs, _ := newRecoveryTestSession(t, &fakeRelay{})
 	lv.mgr.captures = map[string]*CaptureSession{lv.sessionID: cs}
 	lv.mgr.sessions[lv.sessionID] = &sessionEntry{tabs: []*tabEntry{{ctx: lv.tabCtx, targetID: "target-a"}}}
@@ -183,10 +183,10 @@ func TestLiveInputCaptureClaimIsCheckedAfterQueueWait(t *testing.T) {
 }
 
 func TestLiveInputOwnedReleaseSurvivesCaptureTransition(t *testing.T) {
-	var sequence []input.KeyType
-	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...chromedp.Action) error {
+	var sequence []input.DispatchKeyEventType
+	lv := newNavigateTestLiveView(t, func(_ context.Context, _ time.Duration, actions ...tabAction) error {
 		for _, action := range actions {
-			if key, ok := action.(*input.DispatchKeyEventParams); ok {
+			if key, ok := commandParams[input.DispatchKeyEventParams](action); ok {
 				sequence = append(sequence, key.Type)
 			}
 		}
@@ -213,7 +213,7 @@ func TestLiveInputOwnedReleaseSurvivesCaptureTransition(t *testing.T) {
 	if err := lv.dispatchInput("viewer", in); err != nil {
 		t.Fatal(err)
 	}
-	if len(sequence) != 2 || sequence[0] != input.KeyRawDown || sequence[1] != input.KeyUp {
+	if len(sequence) != 2 || sequence[0] != kb.KeyRawDown || sequence[1] != kb.KeyUp {
 		t.Fatalf("transition stranded owned key: %v", sequence)
 	}
 }

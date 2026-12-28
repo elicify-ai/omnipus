@@ -393,29 +393,58 @@ func TestUploadFile_AttachesFileFromWorkDir(t *testing.T) {
 		"the page's own change listener never saw a file. The tool reported success without "+
 			"anything reaching the input")
 
-	// The result says ATTACHED, not accepted. An agent that reads this as
-	// "the site took my file" will report a success that never happened.
-	assert.Contains(t, res.ForLLM, "not necessarily accepted")
+	// FR-001 fixes the sentence: "Handed to the page; the site may already
+	// have received it." The agent must never read the upload as a promise
+	// that the site took the file — some sites send at once, and the tool
+	// cannot know.
+	assert.Contains(t, res.ForLLM, "Handed to the page; the site may already have received it")
 }
 
 // TestUploadFile_DeniedAtChokepointOutsideRoots proves the refusal happens at
 // tools.ResolvePath — BEFORE Chrome is handed anything — and that nothing was
 // attached.
 //
+// FR-001: "every file this agent may read, decided by the same check as
+// read_file." The file that proves it is one that EXISTS and that the program
+// protects: credentials.json with made-up content in this test's own
+// OMNIPUS_HOME (fspolicy's unconditional carve-out; t.Setenv keeps the real
+// installation out of it). A missing file being refused proves nothing about
+// a forbidden one, so the set-up is proven first: os.Stat finds the file, and
+// read_file refuses it with the carve-out's own wording — not "no such file".
+//
 // Asserting only "the call errored" would pass on a build that handed the path
 // to Chrome and let Chrome fail, which is a completely different security
 // posture: the file would already have left this process's confinement.
 func TestUploadFile_DeniedAtChokepointOutsideRoots(t *testing.T) {
+	omniHome := t.TempDir()
+	t.Setenv("OMNIPUS_HOME", omniHome)
+	secretMark := "made-up-not-real"
+	protected := filepath.Join(omniHome, "credentials.json")
+	require.NoError(t, os.WriteFile(protected,
+		[]byte(`{"agent":"test","secret":"`+secretMark+`"}`), 0o600))
+	_, statErr := os.Stat(protected)
+	require.NoError(t, statErr, "the protected file must exist — a missing file proves nothing")
+
+	// read_file is the parity anchor the spec names: it must refuse this file
+	// BECAUSE it is protected, never because it is missing.
+	rf := tools.NewReadFileTool(omniHome, true, 10<<20)
+	rfRes := rf.Execute(context.Background(), map[string]any{"path": protected})
+	require.True(t, rfRes.IsError, "read_file must refuse the protected file; got: %s", rfRes.ForLLM)
+	require.Contains(t, rfRes.ForLLM, "carve-out",
+		"the refusal must name the protection, not a missing file; got: %s", rfRes.ForLLM)
+	require.NotContains(t, rfRes.ForLLM, "no such file",
+		"the refusal must not be about a missing file; got: %s", rfRes.ForLLM)
+
 	registry, mgr := interactPage(t)
-
 	agentHome := t.TempDir()
-	outside := filepath.Join(t.TempDir(), "secret.txt")
-	require.NoError(t, os.WriteFile(outside, []byte("secret"), 0o600))
-
 	res := newUploadTool(t, mgr, agentHome).Execute(context.Background(),
-		map[string]any{"selector": "#file-input", "path": outside})
+		map[string]any{"selector": "#file-input", "path": protected})
 	require.NotNil(t, res)
-	require.True(t, res.IsError, "a path outside the work dir and every mount must be refused; got: %s", res.ForLLM)
+	require.True(t, res.IsError, "a file the agent may not read must be refused; got: %s", res.ForLLM)
+	require.Contains(t, res.ForLLM, "No file was attached",
+		"the refusal is M-01's own words (FR-001); got: %s", res.ForLLM)
+	require.NotContains(t, res.ForLLM, secretMark,
+		"the protected file's content must not surface in the answer; got: %s", res.ForLLM)
 
 	assert.Equal(t, "no-file", readFixtureText(t, registry, "#file-log"),
 		"the refused file reached the page anyway. The refusal must land before SetUploadFiles is "+
@@ -428,15 +457,27 @@ func TestUploadFile_DeniedAtChokepointOutsideRoots(t *testing.T) {
 //
 // The denied half is the load-bearing one. A trail that records only what
 // succeeded cannot answer "did this agent TRY to hand out a file it was not
-// allowed to reach?", which is the question the event exists for.
+// allowed to reach?", which is the question the event exists for. FR-001 (with
+// the ADR-046 change it keeps) moved uploads from the filesystem WRITE rule to
+// the READ rule — "decided by the same check as read_file" — so the refused
+// file is one that EXISTS and that the program protects (credentials.json with
+// made-up content in this test's own OMNIPUS_HOME; t.Setenv keeps the real
+// installation out of it), and the event's fs_op records the rule that
+// actually decided: read.
 func TestUploadFile_EmitsAuditEvent(t *testing.T) {
+	omniHome := t.TempDir()
+	t.Setenv("OMNIPUS_HOME", omniHome)
+	protected := filepath.Join(omniHome, "credentials.json")
+	require.NoError(t, os.WriteFile(protected,
+		[]byte(`{"agent":"test","secret":"made-up-not-real"}`), 0o600))
+	_, statErr := os.Stat(protected)
+	require.NoError(t, statErr, "the protected file must exist — a missing file proves nothing")
+
 	_, mgr := interactPage(t)
 
 	harness := newAuditHarness(t)
 	agentHome := t.TempDir()
 	writeInWorkDir(t, agentHome, "report.txt", "hello")
-	outside := filepath.Join(t.TempDir(), "secret.txt")
-	require.NoError(t, os.WriteFile(outside, []byte("secret"), 0o600))
 
 	tool := newUploadTool(t, mgr, agentHome)
 	tool.SetAuditLogger(harness.log)
@@ -444,8 +485,8 @@ func TestUploadFile_EmitsAuditEvent(t *testing.T) {
 
 	okRes := tool.Execute(ctx, map[string]any{"selector": "#file-input", "path": "report.txt"})
 	require.False(t, okRes.IsError, "the allowed upload must succeed; got: %s", okRes.ForLLM)
-	denyRes := tool.Execute(ctx, map[string]any{"selector": "#file-input", "path": outside})
-	require.True(t, denyRes.IsError, "the outside-roots upload must be refused; got: %s", denyRes.ForLLM)
+	denyRes := tool.Execute(ctx, map[string]any{"selector": "#file-input", "path": protected})
+	require.True(t, denyRes.IsError, "the protected upload must be refused; got: %s", denyRes.ForLLM)
 
 	// The event name is the UNDERSCORE form. A dotted name fails the
 	// AuditEntry contract's pattern and blanks the operator's whole Audit Log
@@ -460,10 +501,16 @@ func TestUploadFile_EmitsAuditEvent(t *testing.T) {
 		assert.Equal(t, "browser_upload_file", e["tool"])
 		details, ok := e["details"].(map[string]any)
 		require.True(t, ok, "event carries no details block: %v", e)
-		assert.Equal(t, "write", details["fs_op"],
-			"fs_op must record WHICH filesystem rule admitted the path; an upload is classed as a "+
-				"write because the path is handed to a process outside this one's confinement")
-		assert.NotEmpty(t, details["fs_op_reason"])
+		assert.Equal(t, "read", details["fs_op"],
+			"fs_op must record WHICH filesystem rule admitted the path. FR-001 moved the upload "+
+				"from the write rule to the READ rule — the same check as read_file — so an "+
+				"upload is classed as a read now")
+		// fs_op_reason is gone: it explained why the WRITE rule applied to a
+		// file that is only read, and under the read rule there is nothing to
+		// explain.
+		_, hasReason := details["fs_op_reason"]
+		assert.False(t, hasReason,
+			"fs_op_reason must be absent; got %q", details["fs_op_reason"])
 		assert.NotEmpty(t, details["resolved_path"],
 			"the RESOLVED path, not the relative one an operator cannot act on")
 		switch e["decision"] {
@@ -471,6 +518,9 @@ func TestUploadFile_EmitsAuditEvent(t *testing.T) {
 			sawAllow = true
 		case "deny":
 			sawDeny = true
+			rp, _ := details["resolved_path"].(string)
+			assert.Contains(t, rp, "credentials.json",
+				"the denied event must be the protected file's event, not another refusal; got: %s", rp)
 		}
 	}
 	assert.True(t, sawAllow, "no allow-decision event was recorded")

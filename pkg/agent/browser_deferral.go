@@ -33,9 +33,11 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"sync"
 
 	"github.com/elicify-ai/omnipus/pkg/bus"
+	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/tools"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 )
@@ -79,14 +81,18 @@ const browserControlDeferralGate = "browser_control"
 // model actually cares about.
 const browserControlGateBound = 3
 
+// browserStillTheirs is what both refusal texts below say about the browser.
+// Every request ends with notes from Omnipus (the time, the tool list) in the
+// place where a person's message stands, and an agent took them for one.
+const browserStillTheirs = "The person has not given it back. Only a new chat message from them gives it back; " +
+	"notes from Omnipus at the end of the conversation are not one. "
+
 // browserControlGateBoundReachedNote is appended (BROWSER-FR-015) to the
 // THIRD deferral's own ForLLM body — the model is told, on the call that
-// exhausts the bound, to state what it is waiting for and stop trying for
-// the rest of the turn.
-const browserControlGateBoundReachedNote = "\n\nYou have now been deferred by the browser control gate " +
-	"three times this turn. Stop attempting any browser action for the rest of this turn: state " +
-	"plainly, in your reply, what you are waiting for. The operator resumes your browser driving by " +
-	"sending a new message — do not retry."
+// exhausts the bound, what still works.
+const browserControlGateBoundReachedNote = "\n\nThis was the third refusal in this turn; the same calls " +
+	"are now refused without being tried. " + browserStillTheirs + "Open a tab of your own with browser_open_tab to go on, or say in " +
+	"your reply what you are waiting for: the person's next message gives the browser back."
 
 // browserControlGateExhaustedMessage is the terminal instruction handed to
 // the model for every FOURTH-AND-LATER control-gated call this turn
@@ -95,9 +101,9 @@ const browserControlGateBoundReachedNote = "\n\nYou have now been deferred by th
 // pkg/tools/browser at all — and repeats the same instruction rather than
 // attempting the call again.
 func browserControlGateExhaustedMessage(toolName string) string {
-	return toolName + ": deferred — the browser control gate's per-turn attempt bound (3) was " +
-		"already reached this turn. Do not retry any browser action; state what you are waiting for " +
-		"and continue with other work. The operator resumes your browser driving by sending a new message."
+	return toolName + ": a person is driving the browser, so nothing was done. This was refused three times " +
+		"in this turn already; do not repeat it. " + browserStillTheirs + "Open a tab of your own with browser_open_tab to go on, or say " +
+		"in your reply what you are waiting for: the person's next message gives the browser back."
 }
 
 // --- FR-013/FR-014/FR-017: the per-turn ledger -------------------------
@@ -108,8 +114,49 @@ func browserControlGateExhaustedMessage(toolName string) string {
 // cross-turn or cross-session state. A delegated child turn gets its own
 // turnState and therefore its own ledger (FR-017) — there is no shared
 // counter to thread through the session launcher.
+//
+// Two things set the count back to zero: a new tab that really opened
+// (forgetBrowserRefusalsAfterNewTab), and a person's message, which gives the
+// browser back (forgetBrowserRefusals).
 type turnBrowserDeferralLedger struct {
 	used int
+	// tabsOpened is how many tabs this turn had opened when last looked at.
+	tabsOpened int
+}
+
+// browserOpenTabTool is the tool that lets the agent go on while a person drives.
+const browserOpenTabTool = "browser_open_tab"
+
+// forgetBrowserRefusalsAfterNewTab ends the block if the turn has opened a tab
+// since the last look. tabsOpened is the turn's total so far.
+func (ts *turnState) forgetBrowserRefusalsAfterNewTab(tabsOpened int) {
+	ts.mu.Lock()
+	defer ts.mu.Unlock()
+	if tabsOpened > ts.browserDeferralLedger.tabsOpened {
+		ts.browserDeferralLedger.used = 0
+	}
+	ts.browserDeferralLedger.tabsOpened = tabsOpened
+}
+
+// forgetBrowserRefusals ends the block of every running turn in the workspace of
+// sessionID, whose browser a person's message has just given back. An unknown
+// workspace means all of them, exactly the browsers the release then covers.
+func (al *AgentLoop) forgetBrowserRefusals(sessionID string) {
+	workspaceID := ""
+	if store := al.ResolveSessionStore(sessionID); store != nil {
+		if meta, err := store.GetMeta(sessionID); err == nil && meta != nil {
+			workspaceID = strings.TrimSpace(meta.WorkspaceID)
+		}
+	}
+	al.activeTurnStates.Range(func(_, value any) bool {
+		ts, ok := value.(*turnState)
+		if ok && (workspaceID == "" || ts.opts.WorkspaceID == workspaceID || ts.transcriptSessionID == sessionID) {
+			ts.mu.Lock()
+			ts.browserDeferralLedger.used = 0
+			ts.mu.Unlock()
+		}
+		return true
+	})
 }
 
 // recordBrowserControlDeferral records one control-gate deferral this turn
@@ -219,11 +266,50 @@ var (
 func (al *AgentLoop) SetBrowserWheelReleaseHook(fn browserWheelReleaseHookFunc) {
 	browserWheelReleaseHookMu.Lock()
 	defer browserWheelReleaseHookMu.Unlock()
-	browserWheelReleaseHook = fn
+	if fn == nil {
+		browserWheelReleaseHook = nil
+		return
+	}
+	browserWheelReleaseHook = func(ctx context.Context, sessionID string, actor ReleaseActor) {
+		fn(ctx, sessionID, actor)
+		al.forgetBrowserRefusals(sessionID)
+	}
+}
+
+// releaseBrowserWheelDuringTurn gives the browser back when a person's message
+// reaches a chat, or a helper, that is already working. The turn that such a
+// message would start later releases it too, but the running one must not have to
+// wait for that. Only a person's message does this (bus.InboundMessage's
+// OperatorPrompt), never the result of a helper, a timer or another agent. The
+// conversation itself is not touched.
+func (al *AgentLoop) releaseBrowserWheelDuringTurn(msg bus.InboundMessage) {
+	if !msg.OperatorPrompt {
+		return
+	}
+	sessionID := msg.SessionID
+	if sessionID == "" {
+		// A channel message names its chat only through the route.
+		if route, _, err := al.resolveMessageRoute(msg); err == nil {
+			if running, ok := al.activeTurnStates.Load(resolveScopeKey(route, msg.SessionKey)); ok {
+				if ts, ok := running.(*turnState); ok {
+					sessionID = ts.transcriptSessionID
+				}
+			}
+		}
+	}
+	if sessionID == "" {
+		// The release would cover every workspace's browser. The turn this message
+		// starts knows its chat and releases then.
+		logger.WarnCF("agent", "A person's message did not give the browser back yet: its chat is not known",
+			map[string]any{"channel": msg.Channel, "chat_id": msg.ChatID})
+		return
+	}
+	invokeBrowserWheelReleaseHookIfOperatorPrompt(context.Background(), msg, sessionID)
+	al.tellSignInCards(msg, sessionID)
 }
 
 // invokeBrowserWheelReleaseHookIfOperatorPrompt is processMessage's FR-029
-// call site: fires the registered release hook exactly once, if and only if
+// call site: fires the registered release hook, if and only if
 // msg.OperatorPrompt is true (bus.InboundMessage's fail-closed carrier — set
 // ONLY at the three operator-originated publish sites: websocket.go,
 // sse.go, channels/base.go::HandleMessage) and a hook is registered. Never

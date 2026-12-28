@@ -55,17 +55,19 @@ func normalizeToolResult(
 		var refs []string
 		var extractedNotes []string
 
-		result.ForLLM, refs, extractedNotes = extractInlineMediaRefs(
-			ctx,
-			result.ForLLM,
-			toolName,
-			store,
-			channel,
-			chatID,
-			seen,
-		)
-		result.Media = append(result.Media, refs...)
-		notes = append(notes, extractedNotes...)
+		if result.CutText == nil {
+			result.ForLLM, refs, extractedNotes = extractInlineMediaRefs(
+				ctx,
+				result.ForLLM,
+				toolName,
+				store,
+				channel,
+				chatID,
+				seen,
+			)
+			result.Media = append(result.Media, refs...)
+			notes = append(notes, extractedNotes...)
+		}
 
 		result.ForUser, refs, extractedNotes = extractInlineMediaRefs(
 			ctx,
@@ -80,7 +82,11 @@ func normalizeToolResult(
 		notes = append(notes, extractedNotes...)
 	}
 
-	result.ForLLM = sanitizeToolLLMContent(result.ForLLM)
+	// Text that the tool has cut itself is what it says it is. A long word in it
+	// or the address of a picture is part of what the agent asked for.
+	if result.CutText == nil {
+		result.ForLLM = sanitizeToolLLMContent(result.ForLLM)
+	}
 
 	if len(result.Media) > 0 && len(notes) > 0 {
 		if strings.TrimSpace(result.ForLLM) == "" {

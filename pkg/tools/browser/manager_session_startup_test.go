@@ -102,7 +102,7 @@ func TestCreateFirstTab_BoundedAttach_DoesNotHangOnStuckAttach(t *testing.T) {
 	t.Cleanup(func() { firstAttachTimeout = orig })
 
 	start := time.Now()
-	err := mgr.createFirstTab("bounded-attach-session")
+	err := mgr.createFirstTab(context.Background(), "bounded-attach-session")
 	elapsed := time.Since(start)
 
 	if err == nil {

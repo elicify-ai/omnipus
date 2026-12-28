@@ -20,7 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
@@ -142,13 +141,29 @@ func gateFixtureTab(t *testing.T) (context.Context, *BrowserManager) {
 	return tabCtx, mgr
 }
 
+// gateFor finds the element the selector names and runs the actionability gate
+// on it — the new one-element path of the old waitActionable(ctx, tool, sel,
+// sel, limit), moved with the new search.
+func gateFor(t *testing.T, tabCtx context.Context, mgr *BrowserManager, tool, sel string, limit time.Duration) (gateOutcome, error) {
+	t.Helper()
+	c, stop := startTabCall(mgr, context.Background(), tabCtx, limit+2*time.Second)
+	defer stop()
+	found, done, err := findElements(c, tool, Locator{Selector: sel}, lookToAct, limit)
+	if err != nil {
+		return gateOutcome{}, err
+	}
+	defer done()
+	return waitElementActionable(found.els[0], tool)
+}
+
 // TestWaitActionable_AllFourConditions is the table the whole design exists
 // for: each row is an element that fails exactly one condition, and the error
 // must name THAT condition — not "context deadline exceeded", which is equally
 // true of all of them and tells an agent nothing about what to do next.
+// Moved to findElements + waitElementActionable, same expected values.
 func TestWaitActionable_AllFourConditions(t *testing.T) {
 	skipIfNoBrowser(t)
-	tabCtx, _ := gateFixtureTab(t)
+	tabCtx, mgr := gateFixtureTab(t)
 
 	cases := []struct {
 		name     string
@@ -166,7 +181,7 @@ func TestWaitActionable_AllFourConditions(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := waitActionable(tabCtx, "browser_click", tc.selector, tc.selector, 1200*time.Millisecond)
+			_, err := gateFor(t, tabCtx, mgr, "browser_click", tc.selector, 1200*time.Millisecond)
 			if err == nil {
 				t.Fatalf("%s must not pass the gate", tc.selector)
 			}
@@ -189,7 +204,7 @@ func TestWaitActionable_AllFourConditions(t *testing.T) {
 	// The control: an ordinary, clickable button passes, and fast.
 	t.Run("plain button passes", func(t *testing.T) {
 		start := time.Now()
-		if err := waitActionable(tabCtx, "browser_click", "#ok", "#ok", 5*time.Second); err != nil {
+		if _, err := gateFor(t, tabCtx, mgr, "browser_click", "#ok", 5*time.Second); err != nil {
 			t.Fatalf("a plainly clickable button must pass the gate; got %v", err)
 		}
 		if d := time.Since(start); d > 2*time.Second {
@@ -201,10 +216,11 @@ func TestWaitActionable_AllFourConditions(t *testing.T) {
 // TestWaitActionable_IndeterminateHitTestPasses — a hit test that cannot be
 // PERFORMED is not evidence the click is wrong. A closed shadow root cannot be
 // descended, so it degrades to a recorded pass rather than a hard failure —
-// with the counter incremented, so an operator can see it happened.
+// with the counter incremented, so an operator can see it happened. Moved to
+// findElements + waitElementActionable, same expected values.
 func TestWaitActionable_IndeterminateHitTestPasses(t *testing.T) {
 	skipIfNoBrowser(t)
-	tabCtx, _ := gateFixtureTab(t)
+	tabCtx, mgr := gateFixtureTab(t)
 
 	for _, tc := range []struct {
 		name     string
@@ -215,7 +231,7 @@ func TestWaitActionable_IndeterminateHitTestPasses(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := gateIndeterminateTotal()
-			out, err := waitActionableOutcome(tabCtx, "browser_click", tc.selector, tc.selector, 2*time.Second)
+			out, err := gateFor(t, tabCtx, mgr, "browser_click", tc.selector, 2*time.Second)
 			if err != nil {
 				t.Fatalf("%s must not FAIL the gate — an un-performable hit test is not evidence the "+
 					"click is wrong; got %v", tc.name, err)
@@ -233,7 +249,7 @@ func TestWaitActionable_IndeterminateHitTestPasses(t *testing.T) {
 	// The control: an element the hit test CAN answer must not be reported as
 	// indeterminate, or the field means nothing.
 	t.Run("a plain element is determinate", func(t *testing.T) {
-		out, err := waitActionableOutcome(tabCtx, "browser_click", "#ok", "#ok", 3*time.Second)
+		out, err := gateFor(t, tabCtx, mgr, "browser_click", "#ok", 3*time.Second)
 		if err != nil {
 			t.Fatalf("unexpected: %v", err)
 		}
@@ -244,18 +260,19 @@ func TestWaitActionable_IndeterminateHitTestPasses(t *testing.T) {
 }
 
 // TestWaitActionable_IncrementsFailureCounters — FR-032, per condition.
+// Moved to findElements + waitElementActionable, same expected values.
 func TestWaitActionable_IncrementsFailureCounters(t *testing.T) {
 	skipIfNoBrowser(t)
-	tabCtx, _ := gateFixtureTab(t)
+	tabCtx, mgr := gateFixtureTab(t)
 
 	before := gateFailureTotal(CondEnabled)
-	_ = waitActionable(tabCtx, "browser_click", "#disabled-btn", "#disabled-btn", 600*time.Millisecond)
+	_, _ = gateFor(t, tabCtx, mgr, "browser_click", "#disabled-btn", 600*time.Millisecond)
 	if gateFailureTotal(CondEnabled) != before+1 {
 		t.Errorf("the %q failure counter did not move", CondEnabled)
 	}
 	// And it did NOT move a different condition's counter.
 	beforeHit := gateFailureTotal(CondHitTestable)
-	_ = waitActionable(tabCtx, "browser_click", "#disabled-btn", "#disabled-btn", 600*time.Millisecond)
+	_, _ = gateFor(t, tabCtx, mgr, "browser_click", "#disabled-btn", 600*time.Millisecond)
 	if gateFailureTotal(CondHitTestable) != beforeHit {
 		t.Error("a disabled element must not be counted against hit-testable — per-condition means per-condition")
 	}
@@ -263,16 +280,20 @@ func TestWaitActionable_IncrementsFailureCounters(t *testing.T) {
 
 // TestWaitActionable_FastPathRoundTripCount — FR-007. Exactly two
 // Runtime.evaluate round trips inside the gate on the fast path, and the
-// counter is scoped to the GATE, never to the tool: chromedp.Click issues its
-// own DOM.getBoxModel, DOM.resolveNode, DOM.scrollIntoViewIfNeeded,
-// DOM.getContentQuads and two Input.dispatchMouseEvent AFTER the gate returns,
-// so a counter wrapping browser_click would assert something false.
+// counter is scoped to the GATE, never to the tool. Moved to findElements +
+// waitElementActionable; the count the gate itself issues is unchanged.
 func TestWaitActionable_FastPathRoundTripCount(t *testing.T) {
 	skipIfNoBrowser(t)
-	tabCtx, _ := gateFixtureTab(t)
+	tabCtx, mgr := gateFixtureTab(t)
+
+	c, stop := startTabCall(mgr, context.Background(), tabCtx, 7*time.Second)
+	defer stop()
+	found, done, err := findElements(c, "browser_click", Locator{Selector: "#ok"}, lookToAct, 5*time.Second)
+	require.NoError(t, err, "fast path must resolve")
+	defer done()
 
 	armGateEvalCounter()
-	err := waitActionable(tabCtx, "browser_click", "#ok", "#ok", 5*time.Second)
+	_, err = waitElementActionable(found.els[0], "browser_click")
 	n := disarmGateEvalCounter()
 	if err != nil {
 		t.Fatalf("fast path must pass: %v", err)
@@ -287,14 +308,15 @@ func TestWaitActionable_FastPathRoundTripCount(t *testing.T) {
 // TestActionabilityGate_RevertSwitchIsLive — FR-034. Flipping the setting
 // changes behaviour with no restart, which is the entire reason the switch
 // exists: an operator whose site regresses needs something to turn NOW.
+// Moved to findElements + waitElementActionable, same expected values.
 func TestActionabilityGate_RevertSwitchIsLive(t *testing.T) {
 	skipIfNoBrowser(t)
-	tabCtx, _ := gateFixtureTab(t)
+	tabCtx, mgr := gateFixtureTab(t)
 	t.Cleanup(func() { SetActionabilityGate(ActionabilityGateFull) })
 
 	// Under the full gate, the covered button fails on hit-testability.
 	SetActionabilityGate(ActionabilityGateFull)
-	err := waitActionable(tabCtx, "browser_click", "#covered", "#covered", 900*time.Millisecond)
+	_, err := gateFor(t, tabCtx, mgr, "browser_click", "#covered", 900*time.Millisecond)
 	var na *ErrNotActionable
 	if !errors.As(err, &na) || na.Failed != CondHitTestable {
 		t.Fatalf("full gate must reject the covered button on hit-testability; got %v", err)
@@ -303,7 +325,7 @@ func TestActionabilityGate_RevertSwitchIsLive(t *testing.T) {
 	// Flip it. No restart, no re-wiring: the same element now passes, because
 	// visible_only is the pre-change behaviour verbatim.
 	SetActionabilityGate(ActionabilityGateVisibleOnly)
-	if err := waitActionable(tabCtx, "browser_click", "#covered", "#covered", 2*time.Second); err != nil {
+	if _, err := gateFor(t, tabCtx, mgr, "browser_click", "#covered", 2*time.Second); err != nil {
 		t.Fatalf("visible_only is the OLD behaviour verbatim — a covered but visible element passed before "+
 			"this change and must pass under the revert; got %v", err)
 	}
@@ -312,11 +334,12 @@ func TestActionabilityGate_RevertSwitchIsLive(t *testing.T) {
 // TestWaitActionable_StabilityOneFrameApart — CondStable is proven across RT1
 // and RT2 and nowhere else. An element animating continuously never presents
 // two identical boxes one frame apart, and that is what the gate detects.
+// Moved to findElements + waitElementActionable, same expected values.
 func TestWaitActionable_StabilityOneFrameApart(t *testing.T) {
 	skipIfNoBrowser(t)
-	tabCtx, _ := gateFixtureTab(t)
+	tabCtx, mgr := gateFixtureTab(t)
 
-	err := waitActionable(tabCtx, "browser_click", "#mover", "#mover", 1200*time.Millisecond)
+	_, err := gateFor(t, tabCtx, mgr, "browser_click", "#mover", 1200*time.Millisecond)
 	var na *ErrNotActionable
 	if !errors.As(err, &na) {
 		t.Fatalf("an element that never stops moving must fail the gate; got %v", err)
@@ -327,7 +350,7 @@ func TestWaitActionable_StabilityOneFrameApart(t *testing.T) {
 	// The scope of the guarantee, stated as a test rather than left to be
 	// discovered: a STATIC element is stable, so the check is not simply
 	// always-false.
-	if err := waitActionable(tabCtx, "browser_click", "#ok", "#ok", 3*time.Second); err != nil {
+	if _, err := gateFor(t, tabCtx, mgr, "browser_click", "#ok", 3*time.Second); err != nil {
 		t.Fatalf("a static element must read as stable, or CondStable rejects everything; got %v", err)
 	}
 }
@@ -366,10 +389,7 @@ func TestGateFixture_MoverAdvancesEveryFrame(t *testing.T) {
 		}
 		window.requestAnimationFrame(tick);
 	})`, samples)
-	require.NoError(t, chromedp.Run(tabCtx, chromedp.Evaluate(script, &xs,
-		func(p *runtime.EvaluateParams) *runtime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		})), "sampling #mover across consecutive frames must succeed")
+	require.NoError(t, runTab(tabCtx, evaluateScript(script, &xs, chromedp.EvalAwaitPromise)), "sampling #mover across consecutive frames must succeed")
 	require.Len(t, xs, samples, "the in-page sampler must return one reading per frame")
 
 	for i := 1; i < len(xs); i++ {

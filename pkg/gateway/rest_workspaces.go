@@ -29,6 +29,7 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/logger"
 	"github.com/elicify-ai/omnipus/pkg/omnpkg"
 	"github.com/elicify-ai/omnipus/pkg/session"
+	systools "github.com/elicify-ai/omnipus/pkg/sysagent/tools"
 	"github.com/elicify-ai/omnipus/pkg/task"
 	"github.com/elicify-ai/omnipus/pkg/tools/browser"
 	"github.com/elicify-ai/omnipus/pkg/workspace"
@@ -1634,6 +1635,7 @@ type restAPIHandleWorkspaceDelete struct {
 	placesRemoveFailed bool // installed programs or document cache left behind
 	installRunning     bool // the reason: an installation is running there
 	mainsReleaseFailed bool
+	loginsRemoveFailed bool
 	// expectedRevision is the combined revision an import's Undo expects
 	// (B6 D6-11); "" for every ordinary delete. checkBeforeRemoval compares
 	// it inside removeRecord's LockID hold.
@@ -1858,6 +1860,12 @@ func (rd *restAPIHandleWorkspaceDelete) removeBrowserAndStores() {
 	if err := workspace.DeleteDelegationStore(rd.a.homePath, rd.id); err != nil {
 		logsafeWarn("rest: delete workspace: cascade delegation store", "id", rd.id, "error", err)
 	}
+
+	// The website logins agents kept for this workspace go with it.
+	if err := systools.RemoveWebsiteLogins(rd.a.credStore, rd.id, ""); err != nil {
+		rd.loginsRemoveFailed = true
+		logsafeError("rest: delete workspace: saved website logins", "id", rd.id, "error", err)
+	}
 }
 
 // removeMediaAndDirectory cascades media deletion and removes the workspace directory while recording partial failures.
@@ -1981,6 +1989,7 @@ func (rd *restAPIHandleWorkspaceDelete) auditAndRespond() {
 					"dir_remove_failed":    rd.dirRemoveFailed,
 					"places_remove_failed": rd.placesRemoveFailed,
 					"mains_release_failed": rd.mainsReleaseFailed,
+					"logins_remove_failed": rd.loginsRemoveFailed,
 				},
 			},
 		); err != nil {
@@ -2001,7 +2010,7 @@ func (rd *restAPIHandleWorkspaceDelete) auditAndRespond() {
 	// this endpoint. The caller can confirm the workspace itself is gone
 	// via a follow-up GET (404) and inspect whatever survives on disk /
 	// in the media library via GET /workspaces/{id}/media.
-	if rd.mediaCascadeFailed || rd.dirRemoveFailed || rd.mainsReleaseFailed || rd.placesRemoveFailed {
+	if rd.mediaCascadeFailed || rd.dirRemoveFailed || rd.mainsReleaseFailed || rd.placesRemoveFailed || rd.loginsRemoveFailed {
 		msg := "workspace deleted, but media library cleanup failed; see server logs"
 		stage := "remove_media"
 		placesReason := ""
@@ -2014,6 +2023,10 @@ func (rd *restAPIHandleWorkspaceDelete) auditAndRespond() {
 			// gate hides it and nothing else can delete it. Name it first.
 			msg = "workspace deleted, but one or more of its main chats could not be removed; see server logs"
 			stage = "remove_main_chats"
+		case rd.loginsRemoveFailed:
+			// Name the passwords before leftover files.
+			msg = "workspace deleted, but the website logins saved for it could not be deleted; see server logs"
+			stage = "remove_website_logins"
 		case rd.mediaCascadeFailed && rd.dirRemoveFailed:
 			msg = "workspace deleted, but media library cleanup and on-disk directory removal both failed; see server logs"
 			stage = "remove_media_and_directory"

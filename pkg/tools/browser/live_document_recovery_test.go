@@ -10,7 +10,6 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/chromedp"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,7 +20,7 @@ func TestLiveDocumentStaleRecoveryIsBoundedAndFailureReportedOnce(t *testing.T) 
 		f.lv.statusSinks = map[string]StatusSink{"viewer": func(message string) { statuses <- message }}
 		var paints atomic.Int32
 		previous := f.lv.runCDP
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			if len(actions) == 1 {
 				if _, ok := actions[0].(documentPaintAction); ok {
 					attempt := paints.Add(1)
@@ -108,7 +107,7 @@ func TestLiveDocumentStaleAfterPaintReconcilesBeforeCompletion(t *testing.T) {
 		close(f.paint)
 		previous := f.lv.runCDP
 		var paints atomic.Int32
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			err := previous(ctx, timeout, actions...)
 			if len(actions) == 1 {
 				if _, ok := actions[0].(documentPaintAction); ok && paints.Add(1) == 1 {
@@ -135,7 +134,7 @@ func TestLiveDocumentRecoveryFencesEventsProcessedDuringRead(t *testing.T) {
 		f := newDocumentEventFixture(t)
 		previous := f.lv.runCDP
 		var paintFailed atomic.Bool
-		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+		f.lv.runCDP = func(ctx context.Context, timeout time.Duration, actions ...tabAction) error {
 			if len(actions) == 1 {
 				if _, ok := actions[0].(documentPaintAction); ok {
 					paintFailed.Store(true)

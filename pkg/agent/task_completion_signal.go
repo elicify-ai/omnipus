@@ -151,6 +151,9 @@ type taskCompletionSignal struct {
 	// maxFoundSignalResultChars either way (see truncateFoundSignalOutput).
 	// Only meaningful when Verdict != verdictNotFound.
 	Result string
+	// Summary is the TASK_SUMMARY text alone, "" when no summary follows the
+	// marker (Result is then the raw output).
+	Summary string
 }
 
 // Found reports whether a TASK_STATUS marker was located at all
@@ -305,7 +308,7 @@ func parseTaskCompletionSignal(output string) taskCompletionSignal {
 		verdict = verdictSuccess
 	}
 
-	result := output
+	result, summary := output, ""
 	for j := statusIdx + 1; j < len(lines); j++ {
 		if fenced[j] {
 			continue
@@ -326,13 +329,14 @@ func parseTaskCompletionSignal(output string) taskCompletionSignal {
 					trailing = append(trailing, strings.TrimRight(l, "\r"))
 				}
 				summaryLines := append([]string{m[1]}, trailing...)
-				result = strings.TrimSpace(strings.Join(summaryLines, "\n"))
+				summary = strings.TrimSpace(strings.Join(summaryLines, "\n"))
+				result = summary
 			}
 		}
 		break
 	}
 
-	return taskCompletionSignal{Verdict: verdict, Result: truncateFoundSignalOutput(result)}
+	return taskCompletionSignal{Verdict: verdict, Result: truncateFoundSignalOutput(result), Summary: summary}
 }
 
 // maxFailClosedOutputChars bounds the raw agent output embedded in a

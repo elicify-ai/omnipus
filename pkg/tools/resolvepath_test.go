@@ -851,11 +851,9 @@ func TestResolvePath_MidStringDotDotReentry_Read_NowOpen(t *testing.T) {
 // resolveAutoCheckedPath (auto_approve.go), which wraps that same
 // ResolvePathAllowingPatterns call with the post-resolution RecheckAutoPin
 // step and passes the identical, still-correct FSOp value straight through.
-// browser_screenshot's own call site was reworded from a literal
-// "browser_screenshot" tool name and a `filename` parameter to t.Name() and
-// screenshotFilename() in the same lane (still FSOpWrite, unchanged
-// semantics) — see 8c4e33e07/88df6af3a. These snippets are re-pointed to
-// that new, equally strict form; none of the pinned FSOp values changed.
+// browser_screenshot delegates its save to page_picture.go::saveInWorkFolder.
+// Pin both that delegation and the helper's FSOpWrite call: a correct helper
+// that the screenshot no longer uses must not make this guard pass.
 func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 	_, thisFile, _, ok := runtime.Caller(0)
 	if !ok {
@@ -924,9 +922,15 @@ func TestGenericTools_PassDocumentedFSOp(t *testing.T) {
 		},
 		{
 			dir:     browserDir,
-			file:    "tools.go",
+			file:    "page_picture.go",
 			tool:    "browser_screenshot",
-			snippet: `tools.ResolvePath(ctx, policy, t.Name(), "", tools.FSOpWrite, screenshotFilename())`,
+			snippet: `tools.ResolvePath(ctx, policy, tool, "", tools.FSOpWrite, name)`,
+		},
+		{
+			dir:     browserDir,
+			file:    "tool_screenshot.go",
+			tool:    "browser_screenshot delegates the save",
+			snippet: `saveInWorkFolder(ctx, t.Name(), scope.files, name, data)`,
 		},
 		// "workspace_read (REST handler)" (pkg/gateway/rest_workspace.go
 		// HandleWorkspace, FR-2.3c) is deliberately NOT pinned here anymore.

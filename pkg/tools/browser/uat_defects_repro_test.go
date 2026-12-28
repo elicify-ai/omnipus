@@ -72,7 +72,7 @@ func TestRepro_Defect1_OpenTab_SessionSurvives(t *testing.T) {
 	// the lazy-create branch.
 	firstCtx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(firstCtx, chromedp.Navigate("about:blank")))
+	require.NoError(t, runTab(firstCtx, tabStep(chromedp.Navigate("about:blank"))))
 
 	openTool := &OpenTabTool{res: newFixedResolver(mgr)}
 	res := openTool.Execute(context.Background(), map[string]any{})
@@ -86,7 +86,7 @@ func TestRepro_Defect1_OpenTab_SessionSurvives(t *testing.T) {
 	sessCtx, err := mgr.Session(testSessionID)
 	require.NoError(t, err, "browser session must still resolve after browser_open_tab")
 	var title string
-	err = chromedp.Run(sessCtx, chromedp.Navigate("about:blank"), chromedp.Title(&title))
+	err = runTab(sessCtx, tabStep(chromedp.Navigate("about:blank")), tabRead(chromedp.Title(), &title))
 	require.NoError(t, err, "a subsequent browser tool call must still work after browser_open_tab — this is Defect 1's exact symptom")
 
 	listTool := &ListTabsTool{res: newFixedResolver(mgr)}
@@ -109,7 +109,7 @@ func TestRepro_Defect2_SwitchAndClose_NoActiveSessionOrMismatch(t *testing.T) {
 	// Tab 0: about:blank (title "").
 	tab0Ctx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(tab0Ctx, chromedp.Navigate("about:blank")))
+	require.NoError(t, runTab(tab0Ctx, tabStep(chromedp.Navigate("about:blank"))))
 
 	// Tab 1: opened via the real tool, given a DISTINCT, identifiable page so
 	// a content mismatch after switching is unambiguous.
@@ -120,8 +120,8 @@ func TestRepro_Defect2_SwitchAndClose_NoActiveSessionOrMismatch(t *testing.T) {
 
 	tab1Ctx, err := mgr.Session(testSessionID) // now resolves the NEW active tab (tab 1)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(tab1Ctx,
-		chromedp.Navigate("data:text/html,<title>TAB-ONE-MARKER</title><h1>tab one</h1>")))
+	require.NoError(t, runTab(tab1Ctx,
+		tabStep(chromedp.Navigate("data:text/html,<title>TAB-ONE-MARKER</title><h1>tab one</h1>"))))
 
 	// Switch back to tab 0 via the real LLM-facing tool.
 	switchTool := &SwitchTabTool{res: newFixedResolver(mgr)}
@@ -137,7 +137,7 @@ func TestRepro_Defect2_SwitchAndClose_NoActiveSessionOrMismatch(t *testing.T) {
 	activeCtx, err := mgr.Session(testSessionID)
 	require.NoError(t, err, "no active session after browser_switch_tab — reproduces Defect 2")
 	var liveTitle string
-	require.NoError(t, chromedp.Run(activeCtx, chromedp.Title(&liveTitle)))
+	require.NoError(t, runTab(activeCtx, tabRead(chromedp.Title(), &liveTitle)))
 	require.NotEqual(t, "TAB-ONE-MARKER", liveTitle,
 		"content-mismatch defect: Session() still resolves tab 1's context after switching to tab 0")
 
@@ -163,7 +163,7 @@ func TestRepro_Defect2_CloseLastTab_ReplacementBehavior(t *testing.T) {
 
 	tab0Ctx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(tab0Ctx, chromedp.Navigate("about:blank")))
+	require.NoError(t, runTab(tab0Ctx, tabStep(chromedp.Navigate("about:blank"))))
 
 	closeTool := &CloseTabTool{res: newFixedResolver(mgr)}
 	res := closeTool.Execute(context.Background(), map[string]any{"index": float64(0)})
@@ -196,7 +196,7 @@ func TestRepro_Defect1And2_WithLiveViewerAttached(t *testing.T) {
 
 	tab0Ctx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(tab0Ctx, chromedp.Navigate("about:blank")))
+	require.NoError(t, runTab(tab0Ctx, tabStep(chromedp.Navigate("about:blank"))))
 
 	var mu sync.Mutex
 	var statusEvents []string
@@ -233,8 +233,8 @@ func TestRepro_Defect1And2_WithLiveViewerAttached(t *testing.T) {
 
 	newTabCtx, err := mgr.Session(testSessionID)
 	require.NoError(t, err)
-	require.NoError(t, chromedp.Run(newTabCtx,
-		chromedp.Navigate("data:text/html,<title>TAB-ONE-MARKER</title>")))
+	require.NoError(t, runTab(newTabCtx,
+		tabStep(chromedp.Navigate("data:text/html,<title>TAB-ONE-MARKER</title>"))))
 
 	switchTool := &SwitchTabTool{res: newFixedResolver(mgr)}
 	switchRes := switchTool.Execute(context.Background(), map[string]any{"index": float64(0)})

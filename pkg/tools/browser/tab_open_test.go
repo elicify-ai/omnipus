@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/cdp/jsonv2"
 	"github.com/chromedp/cdproto/target"
 )
 
@@ -34,29 +35,31 @@ type fakeTabExecutor struct {
 	closeErr    error
 }
 
-func (f *fakeTabExecutor) Execute(_ context.Context, method string, params, res any) error {
+func (f *fakeTabExecutor) Call(_ context.Context, method string, params, res any) error {
 	f.mu.Lock()
 	f.calls = append(f.calls, method)
 	f.params = append(f.params, params)
 	f.mu.Unlock()
 	switch method {
-	case target.CommandCreateTarget:
+	case target.CreateTarget.Method:
 		if f.createErr != nil {
 			return f.createErr
 		}
-		out, ok := res.(*target.CreateTargetReturns)
+		out, ok := res.(*target.CreateTargetResult)
 		if !ok {
 			return errors.New("fake: unexpected result type for Target.createTarget")
 		}
 		out.TargetID = f.createdID
 		return nil
-	case target.CommandActivateTarget:
+	case target.ActivateTarget.Method:
 		return f.activateErr
-	case target.CommandCloseTarget:
+	case target.CloseTarget.Method:
 		return f.closeErr
 	}
 	return errors.New("fake: unexpected command " + method)
 }
+
+func (*fakeTabExecutor) Subscribe(string) (<-chan jsonv2.Value, func()) { return nil, func() {} }
 
 func (f *fakeTabExecutor) snapshot() ([]string, []any) {
 	f.mu.Lock()
@@ -64,7 +67,7 @@ func (f *fakeTabExecutor) snapshot() ([]string, []any) {
 	return append([]string(nil), f.calls...), append([]any(nil), f.params...)
 }
 
-var _ cdp.Executor = (*fakeTabExecutor)(nil)
+var _ cdp.Session = (*fakeTabExecutor)(nil)
 
 func assertCalls(t *testing.T, got []string, want ...string) {
 	t.Helper()
@@ -85,8 +88,8 @@ func TestOpenActivatedTarget_ActivatesTheNewTabBeforeReturningIt(t *testing.T) {
 	}
 
 	calls, params := exec.snapshot()
-	assertCalls(t, calls, target.CommandCreateTarget, target.CommandActivateTarget)
-	create, ok := params[0].(*target.CreateTargetParams)
+	assertCalls(t, calls, target.CreateTarget.Method, target.ActivateTarget.Method)
+	create, ok := params[0].(target.CreateTargetParams)
 	if !ok {
 		t.Fatalf("createTarget params type = %T", params[0])
 	}
@@ -96,7 +99,7 @@ func TestOpenActivatedTarget_ActivatesTheNewTabBeforeReturningIt(t *testing.T) {
 	if create.BrowserContextID != "" {
 		t.Errorf("no browser context was given, but createTarget carried %q", create.BrowserContextID)
 	}
-	activate, ok := params[1].(*target.ActivateTargetParams)
+	activate, ok := params[1].(target.ActivateTargetParams)
 	if !ok {
 		t.Fatalf("activateTarget params type = %T", params[1])
 	}
@@ -112,7 +115,7 @@ func TestOpenActivatedTarget_CreatesTheTabInTheParentsBrowserContext(t *testing.
 		t.Fatalf("openActivatedTarget: %v", err)
 	}
 	_, params := exec.snapshot()
-	create, ok := params[0].(*target.CreateTargetParams)
+	create, ok := params[0].(target.CreateTargetParams)
 	if !ok {
 		t.Fatalf("createTarget params type = %T", params[0])
 	}
@@ -136,8 +139,8 @@ func TestOpenActivatedTarget_ActivationFailureClosesTheCreatedTab(t *testing.T) 
 	}
 
 	calls, params := exec.snapshot()
-	assertCalls(t, calls, target.CommandCreateTarget, target.CommandActivateTarget, target.CommandCloseTarget)
-	closeParams, ok := params[2].(*target.CloseTargetParams)
+	assertCalls(t, calls, target.CreateTarget.Method, target.ActivateTarget.Method, target.CloseTarget.Method)
+	closeParams, ok := params[2].(target.CloseTargetParams)
 	if !ok {
 		t.Fatalf("closeTarget params type = %T", params[2])
 	}
@@ -153,7 +156,7 @@ func TestOpenActivatedTarget_CreateFailureSendsNothingElse(t *testing.T) {
 		t.Fatal("expected the create failure to be returned")
 	}
 	calls, _ := exec.snapshot()
-	assertCalls(t, calls, target.CommandCreateTarget)
+	assertCalls(t, calls, target.CreateTarget.Method)
 }
 
 // fakeSteps records what openNewTab asked of each step.

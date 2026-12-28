@@ -29,8 +29,8 @@ const specLineCap = 140
 
 // --- Fresh-install classification (Dataset D7 row 18) ---
 
-// TestToolSurface_FreshInstall_FullSetExact pins ADR-090 §5.4's 36 ordinary
-// full definitions on a surface with no stored levels. ToolSearch is the 37th
+// TestToolSurface_FreshInstall_FullSetExact pins ADR-090 §5.4's 37 ordinary
+// full definitions on a surface with no stored levels. ToolSearch is the 38th
 // upfront name, classified as infra.
 func TestToolSurface_FreshInstall_FullSetExact(t *testing.T) {
 	var fresh ToolSurface
@@ -491,7 +491,7 @@ var scopeCoreFullTierTools = map[string]bool{
 }
 
 // TestManifestNamesResolveInCatalog guards against the silent-rename class of
-// regression (the §7 tool-rename bug): if a tool of the 36-tool oracle, or the
+// regression (the §7 tool-rename bug): if a tool of the 37-tool oracle, or the
 // infra tool, is renamed in the catalog without updating the starting levels,
 // the renamed tool silently starts Hidden. This test fails loudly when an
 // oracle name no longer corresponds to a registered builtin.
@@ -667,7 +667,7 @@ var knowledgeManifestToolNames = []string{
 
 // TestVisibility_KnowledgeToolsAreSearchOnly pins the ADR-068 knowledge
 // family's starting level: all eight start Hidden (Dataset D7 row 18: every
-// static tool outside the 36 and serve_web), deliberately — lazy, unlisted,
+// static tool outside the 37 and serve_web), deliberately — lazy, unlisted,
 // findable through ToolSearch, never full and never listed.
 //
 // Registration is unconditional for every agent (instance.go's
@@ -675,7 +675,7 @@ var knowledgeManifestToolNames = []string{
 // governed entirely by this starting level: full tools are charged a full JSON
 // schema on every turn regardless of whether they were used; hidden tools are
 // charged nothing until loaded and cost zero manifest-block text either. A
-// tool moved from this set into the 36 or into the listed set would silently
+// tool moved from this set into the 37 or into the listed set would silently
 // reintroduce a fixed per-turn cost across every agent; this test exists so
 // that move can only ever be deliberate.
 func TestVisibility_KnowledgeToolsAreSearchOnly(t *testing.T) {
@@ -695,7 +695,7 @@ func TestVisibility_KnowledgeToolsAreSearchOnly(t *testing.T) {
 
 // TestVisibility_GrepIsUpfront pins the ADR-081 D11 / ADR-090 ruling for the
 // "grep" agent tool (unified-search-and-grep-spec.md MV-7): grep is one of the
-// 36 tools that start Full (Dataset D7 row 18) and is never listed as a lazy
+// 37 tools that start Full (Dataset D7 row 18) and is never listed as a lazy
 // line.
 func TestVisibility_GrepIsUpfront(t *testing.T) {
 	const name = "grep"

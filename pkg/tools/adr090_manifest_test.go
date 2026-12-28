@@ -9,17 +9,18 @@ import (
 	"github.com/elicify-ai/omnipus/pkg/coreagent"
 )
 
-// adr090FullTools is the literal set of 36 tools the request pipeline sent as
-// full definitions before Skills & Tools (ADR-090 section 5.4;
+// adr090FullTools is the literal set of 37 tools that start at full: the 36
+// tools the request pipeline sent as full definitions before Skills & Tools (ADR-090 section 5.4;
 // pkg/tools/manifest.go at 4e34afa416, the build Dataset D7 takes its oracle
 // from). Dataset D7 row 18 keeps exactly these at the full level on a fresh
-// install, so a transcription here is the oracle and nothing in this package
+// install, plus request_secret, so that an agent always sees the card for a
+// login. A transcription here is the oracle and nothing in this package
 // may derive it from the production lists.
 var adr090FullTools = []string{
 	"AskUserQuestion", "Skill", "answer_request", "append_file", "bash", "create_plan", "create_task", "delegate", "edit_file",
 	"execute_plan", "fetch_url", "get_workspace", "goal_claim", "grep", "inspect_session", "library_list", "library_read",
 	"list_agents", "list_directory", "list_jobs", "list_mounts", "list_tasks", "message_parent", "plan_correct", "read_file",
-	"recall_conversation", "recall_memory", "remember", "search_web", "send_file", "send_message", "set_goal", "set_todos",
+	"recall_conversation", "recall_memory", "remember", "request_secret", "search_web", "send_file", "send_message", "set_goal", "set_todos",
 	"stop_plan", "update_task", "write_file",
 }
 
@@ -47,12 +48,12 @@ func staticCatalogAndOracleNames() []string {
 }
 
 // TestADR090_GlobalVisibility37 pins Dataset D7 row 18 over the whole static
-// catalog: a surface with no stored level starts the 36 tools above at full,
+// catalog: a surface with no stored level starts the 37 tools above at full,
 // serve_web at name_and_description and every other static tool at hidden;
 // ToolSearch is the one infrastructure tool, locked at full (D7 row 16). The
 // fixed lists this test used to read are deleted (C-15); the oracle is the
 // literal above, checked in both directions so neither a tool that falls out
-// of the 36 nor a tool that slips in goes unseen.
+// of the 37 nor a tool that slips in goes unseen.
 func TestADR090_GlobalVisibility37(t *testing.T) {
 	wantFull := append([]string(nil), adr090FullTools...)
 	sort.Strings(wantFull)
@@ -75,7 +76,7 @@ func TestADR090_GlobalVisibility37(t *testing.T) {
 		}
 	}
 	if !reflect.DeepEqual(gotFull, wantFull) {
-		t.Fatalf("tools starting at full = %#v, want the literal 36-tool set %#v", gotFull, wantFull)
+		t.Fatalf("tools starting at full = %#v, want the literal 37-tool set %#v", gotFull, wantFull)
 	}
 	if want := []string{"serve_web"}; !reflect.DeepEqual(gotListed, want) {
 		t.Fatalf("tools starting at name_and_description = %#v, want %#v", gotListed, want)

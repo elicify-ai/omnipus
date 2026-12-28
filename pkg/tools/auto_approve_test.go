@@ -86,6 +86,13 @@ var founderRunsNames = []string{
 	"browser_switch_tab",
 	"browser_close_tab",
 	"browser_handover",
+	// Browser parity spec #2306 FR-043: upload and page scripts run under
+	// Auto-approve (AutoAsks until now), and the two new tools browser_login
+	// and browser_steps join as AutoRuns from their first entry.
+	"browser_evaluate",
+	"browser_upload_file",
+	"browser_login",
+	"browser_steps",
 	"get_config",
 	"get_usage",
 	"list_providers",
@@ -108,8 +115,8 @@ var founderAsksNames = []string{
 	"send_email",
 	"reply",
 	"delete_task",
-	"browser_evaluate",
-	"browser_upload_file",
+	// Browser parity spec #2306 FR-043: browser_evaluate and
+	// browser_upload_file leave the ask-list — with Auto-approve on they run.
 	"set_config",
 	"run_doctor",
 	"configure_provider",
@@ -140,8 +147,11 @@ var founderRunsIfArgsNames = []string{
 }
 
 func TestAutoApprove_ClassTableMatchesFounderFile(t *testing.T) {
-	if len(founderRunsNames) != 76 || len(founderAsksNames) != 25 {
-		t.Fatalf("founder lists: %d runs, %d asks; spec §3.8 says 81 and 28 minus the four retired *_in_workspace tools (DEL-23) and switch_agent (U8 DEL-07/DEL-21) = 77 and 27, minus get_agent_tools and read_agent_metadata (retired by r17 7.12) = 75 and 27, plus r15 §10 get_skill read and minus create_skill/remove_skill = 76 and 25", len(founderRunsNames), len(founderAsksNames))
+	// Browser parity spec #2306 FR-043: 80 runs (76 + browser_evaluate +
+	// browser_upload_file + the new browser_login and browser_steps) and 23
+	// asks (25 - the two browser tools that leave the ask-list).
+	if len(founderRunsNames) != 80 || len(founderAsksNames) != 23 {
+		t.Fatalf("founder lists: %d runs, %d asks; spec §3.8 says 81 and 28 minus the four retired *_in_workspace tools (DEL-23) and switch_agent (U8 DEL-07/DEL-21) = 77 and 27, minus get_agent_tools and read_agent_metadata (retired by r17 7.12) = 75 and 27, plus r15 §10 get_skill read and minus create_skill/remove_skill = 76 and 25; browser parity #2306 FR-043 moves browser_evaluate and browser_upload_file to runs and adds browser_login and browser_steps = 80 and 23", len(founderRunsNames), len(founderAsksNames))
 	}
 	runsIf := map[string]bool{}
 	for _, n := range founderRunsIfArgsNames {
@@ -188,9 +198,10 @@ func TestAutoApprove_ClassTableMatchesFounderFile(t *testing.T) {
 	// adds set_channel_outbound (+1, AutoAsks): 120 + 1 = 121. Read-only
 	// preview_document (office-preview AD-13; founder confirmation,
 	// 2026-10-30 07:50Z) joins as class runs: 122. Plus show_to_user
-	// (chat-links spec test 12, FR-019; AutoRuns): total 123.
-	if len(table) != 123 {
-		t.Errorf("table has %d entries, want 123 (104 founder-file tools after DEL-23 removed the four *_in_workspace task tools and U8 removed switch_agent, plus bash plus create_email_draft -- D45, 2026-09-26 -- plus the three mail attachment tools, ADR-20261001 F3 / w4 US-3, founder Q4=A, 2026-10-02 -- plus answer_request, founder gap 5, 2026-10-11 -- plus the nine omnipus-system-agent §6.5 tools, 2026-10-13; r17 and r15 §10 changes as above -- plus show_to_user, chat-links FR-019; +1 set_channel_outbound, channels FR-032; +1 preview_document, office-preview AD-13)", len(table))
+	// (chat-links spec test 12, FR-019; AutoRuns): total 123. Browser parity
+	// #2306 FR-043 adds browser_login and browser_steps (+2 = 125).
+	if len(table) != 125 {
+		t.Errorf("table has %d entries, want 125 (104 founder-file tools after DEL-23 removed the four *_in_workspace task tools and U8 removed switch_agent, plus bash plus create_email_draft -- D45, 2026-09-26 -- plus the three mail attachment tools, ADR-20261001 F3 / w4 US-3, founder Q4=A, 2026-10-02 -- plus answer_request, founder gap 5, 2026-10-11 -- plus the nine omnipus-system-agent §6.5 tools, 2026-10-13; r17 and r15 §10 changes as above -- plus show_to_user, chat-links FR-019; +1 set_channel_outbound, channels FR-032; +1 preview_document, office-preview AD-13; +2 browser_login and browser_steps, browser parity #2306 FR-043)", len(table))
 	}
 	if got := table["preview_document"]; got != AutoRuns {
 		t.Errorf("preview_document class = %s, want runs (read-only; founder confirmation 2026-10-30)", got)
